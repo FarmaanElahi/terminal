@@ -1,0 +1,211 @@
+/**
+ * Domain types — trimmed ports of terminal-data/src/types/*.ts, adapted for
+ * a local-only extension (no user_id, no server-side ids, all timestamps are
+ * optional ISO strings).
+ */
+
+// ---------- Symbol + watchlists ----------
+
+export interface Symbol {
+  /** Canonical "EXCHANGE:TICKER" — matches the ws-proxy format. */
+  readonly ticker: string;
+  readonly name?: string;
+  readonly market?: string;
+  readonly exchange?: string;
+  readonly type?: string;
+  readonly currency?: string;
+  readonly logoUrl?: string;
+}
+
+/**
+ * - `simple` — user-defined static set of symbols.
+ * - `color`  — symbols partitioned by colour (membership is mutually exclusive
+ *              across colours of the same colour-list).
+ * - `combo`  — union of other lists' membership.
+ * - `system` — TradingView scanner query (e.g. "NSE Large Cap"). Membership is
+ *              materialised by `POST /scan` at runtime and is NOT stored in
+ *              prefs.json. The query body lives in `scanQuery`.
+ */
+export type ListType = "simple" | "color" | "combo" | "system";
+
+/**
+ * TradingView scanner query — mirrored from the proxy's `POST /scan` body.
+ * Lives in `@terminal/shared` so prefs.json can roundtrip system-list
+ * definitions cleanly.
+ *
+ * Useful columns (non-exhaustive — see TV's field reference):
+ *   - `name`, `description`, `type`, `currency`
+ *   - `close`, `volume`, `change`, `change_abs`, `market_cap_basic`
+ *   - `sector`, `industry`
+ *   - `indexes` — array of `{ name, proname }` for every TV index the stock
+ *     is a member of. Useful for filtering NIFTY 50 / NIFTY 500 / S&P 500
+ *     subsets without a per-index scan.
+ *
+ * Field reference:
+ *   https://shner-elmo.github.io/TradingView-Screener/fields/stocks.html
+ */
+export interface ScanQuery {
+  /** TV market scopes — e.g. "india", "america", "crypto". */
+  markets?: string[];
+  /** Optional exchange filter — e.g. "NSE", "BSE", "NASDAQ", "NYSE". */
+  exchanges?: string[];
+  /** TV column field names (e.g. "name", "close", "market_cap_basic"). */
+  columns?: string[];
+  sort_by?: string;
+  sort_order?: "asc" | "desc";
+  range?: [number, number];
+  filter?: Array<{ left: string; operation: string; right: string | number | boolean }>;
+  lang?: string;
+}
+
+export interface List {
+  readonly id: string;
+  name: string;
+  type: ListType;
+  /** Empty (and ignored) for `system` lists — populated from the proxy. */
+  symbols: string[];
+  /** Only for color lists. */
+  color?: string;
+  /** Only for combo lists. */
+  sourceListIds?: string[];
+  /** Only for system lists — the TV scanner query that defines membership. */
+  scanQuery?: ScanQuery;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// ---------- Screener ----------
+
+export type ColumnType = "value" | "condition";
+
+export interface ColumnDef {
+  readonly id: string;
+  name: string;
+  type: ColumnType;
+  formula?: string;
+  timeframe?: string;
+  /** Evaluate N bars in the past (0 = current bar). */
+  barAgo?: number;
+  /** Filter state. */
+  filter?: "active" | "inactive" | "off";
+  /** Display formatting. */
+  format?: ColumnFormat;
+  color?: string;
+  width?: number;
+}
+
+export interface ColumnFormat {
+  decimals?: number;
+  prefix?: string;
+  suffix?: string;
+  numberFormat?: "india" | "us" | "plain";
+  positiveColor?: string;
+  negativeColor?: string;
+}
+
+export interface ColumnSet {
+  readonly id: string;
+  name: string;
+  /**
+   * Widget-internal column descriptors. The shape is owned by the consuming
+   * widget (the screener defines its own `ScreenerColumn` discriminated
+   * union). Validated at read time by the widget's resolver.
+   */
+  columns: unknown[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ConditionDef {
+  readonly id: string;
+  formula: string;
+  trueWhen?: "now" | "x_bar_ago" | "within_last";
+  trueWhenParam?: number;
+  timeframe?: string;
+}
+
+export interface ConditionSet {
+  readonly id: string;
+  name: string;
+  conditions: ConditionDef[];
+  conditionalLogic: "and" | "or";
+}
+
+// ---------- Formulas (user-defined functions) ----------
+
+export interface Formula {
+  readonly id: string;
+  name: string;
+  body: string;
+  defaults?: Record<string, number>;
+  description?: string;
+}
+
+// ---------- Alerts ----------
+
+export type AlertStatus = "active" | "paused" | "triggered" | "expired";
+export type AlertFrequency = "once" | "once_per_minute" | "once_per_bar" | "end_of_day";
+/**
+ * Synthesised beep families. Each maps to a `playBeep(...)` recipe in
+ * `lib/audio.ts` (Web Audio API). All synthesised — no audio files
+ * shipped in the extension bundle.
+ */
+export type AlertSound = "none" | "beep" | "buzzer" | "digital" | "chime";
+
+export interface Alert {
+  readonly id: string;
+  name: string;
+  symbol: string;
+  /** Trigger formula in the screener DSL (e.g. `C > 1500`, `RSI(C,14) > 80`). */
+  formula: string;
+  /** Timeframe to evaluate against. Default `1D`. */
+  timeframe?: string;
+  /** Optional formula guards — alert fires only when ALL guards are truthy. */
+  guardConditions?: string[];
+  /** How often to re-arm after firing. Default `once`. */
+  frequency?: AlertFrequency;
+  status: AlertStatus;
+  /** ISO date string. Alert auto-transitions to `expired` past this. */
+  expiresAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  lastTriggeredAt?: string;
+  /** Lifetime count — bumped each time the alert fires. */
+  triggerCount?: number;
+  /** Delivery channels — at least one must be enabled to fire externally. */
+  channels?: AlertChannel[];
+  /** Sound to play on fire. `none` = silent. */
+  alertSound?: AlertSound;
+}
+
+export type AlertChannel = "in_app" | "chrome_notification" | "sound";
+
+export interface AlertLog {
+  readonly id: string;
+  alertId: string;
+  symbol: string;
+  value?: number;
+  message?: string;
+  timestamp: string;
+  read?: boolean;
+}
+
+// ---------- Preferences (persisted as prefs.json) ----------
+
+export interface Preferences {
+  readonly version: 1;
+  lists: List[];
+  columnSets: ColumnSet[];
+  conditionSets: ConditionSet[];
+  formulas: Formula[];
+  alerts: Alert[];
+  layout?: unknown; // opaque — defined by the layout engine
+  settings: Settings;
+}
+
+export interface Settings {
+  wsUrl: string;
+  theme: "dark" | "light";
+  alertsEnabled: boolean;
+  alertDefaultChannels: AlertChannel[];
+}

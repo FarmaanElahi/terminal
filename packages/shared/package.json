@@ -1,0 +1,25 @@
+{
+  "name": "@terminal/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure TypeScript core: formula engine, OHLCV ring buffer, screener — no DOM, no Chrome deps",
+  "exports": {
+    ".": "./src/index.ts",
+    "./formula": "./src/formula/index.ts",
+    "./ohlcv": "./src/ohlcv/index.ts",
+    "./screener": "./src/screener/index.ts",
+    "./types": "./src/types/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

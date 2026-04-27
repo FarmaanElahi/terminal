@@ -1,0 +1,64 @@
+/**
+ * Widget registry bootstrap — call `registerAllWidgets()` exactly once during
+ * app boot (before the layout engine mounts) to populate the global widget
+ * registry.
+ *
+ * Status:
+ *   - `screener`        — full implementation (M4 ✓)
+ *   - `mini_chart`      — full implementation, list-driven grid (M4 ✓)
+ *   - `alerts`          — full implementation, direct TV streaming (M4 ✓)
+ *   - `formula_editor`  — placeholder; Monaco-backed editor pending
+ */
+
+import { AlertsWidget } from "../components/widgets/alerts/alerts-widget.js";
+import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
+import { placeholder } from "../components/widgets/placeholder-widget.js";
+import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
+import { registerWidget } from "./widget-registry.js";
+
+let registered = false;
+
+export function registerAllWidgets(): void {
+  if (registered) return;
+  registered = true;
+
+  // The screener IS the watchlist. A "watchlist view" is just a screener with
+  // a basic column set (price + change %); a "real screener" is the same
+  // widget with formula columns and a condition set. Lists feeding the
+  // screener can be user-defined (simple / color / combo) or system-defined
+  // (e.g. "NSE stocks", "F&O") — see `ListType` in @terminal/shared.
+  registerWidget({
+    type: "screener",
+    title: "Screener",
+    icon: "TableProperties",
+    component: ScreenerWidget,
+    defaultSettings: { listId: null, columnSetId: null, conditionSetId: null },
+  });
+
+  registerWidget({
+    type: "mini_chart",
+    title: "Mini-Chart",
+    icon: "LineChart",
+    component: MiniChartWidget,
+    defaultSettings: { timeframe: "1D", lookback: 500 },
+  });
+
+  registerWidget({
+    type: "alerts",
+    title: "Alerts",
+    icon: "Bell",
+    component: AlertsWidget,
+    defaultSettings: {},
+  });
+
+  registerWidget({
+    type: "formula_editor",
+    title: "Formula Editor",
+    icon: "LayoutGrid",
+    component: placeholder(
+      "formula editor",
+      "Monaco-backed editor for user-defined functions. Lazy-loaded. Milestone 4.",
+    ),
+    defaultSettings: {},
+  });
+}

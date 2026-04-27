@@ -1,0 +1,407 @@
+/**
+ * Sidepanel-side alert runner — direct TradingView streaming.
+ *
+ * Each alert opens its **own** `bus.subscribeBars(symbol, tf, count, …)`
+ * and keeps a private `Bar[]` buffer. When TV sends a `bar_update` for
+ * that subscription, we merge the bar(s) into the buffer and re-evaluate
+ * the alert's formula immediately. No detour through the screener's
+ * `OhlcvStore` ring buffer; no global cache-notify driving other alerts.
+ *
+ * Benefits over the cache-coupled design:
+ *
+ *   - **Uniform intraday cadence.** The cache's `applyQuote` only patches
+ *     the *1D* bar. With direct streaming, a `5m` alert re-evaluates on
+ *     every TV `bar_update` for the 5m bar (same as the mini-chart) —
+ *     not just on quote ticks bumping today's daily.
+ *
+ *   - **Decoupled from screener lifecycle.** Alerts keep firing whether
+ *     or not any screener / mini-chart is mounted on the same symbol.
+ *     The bus client still ref-counts, so multiple consumers of the
+ *     same `(symbol, resolution)` pair share one upstream chart session.
+ *
+ *   - **Less re-render work.** Each alert's bar updates trigger only its
+ *     own evaluation, not a sweep over every active alert.
+ *
+ * Side-effects on fire:
+ *
+ *   1. `prefs.recordAlertFired(id)` bumps `triggerCount` + `lastTriggeredAt`.
+ *   2. Logs store push — drives the Logs tab + AlertsWidget toast.
+ *   3. `playBeep(...)` — Web Audio synthesised tone family.
+ *   4. `chrome.notifications.create(...)` — only when sidepanel hidden.
+ *
+ * MV3 caveat unchanged: alerts fire while the sidepanel is open. The SW
+ * idles after ~30 s without a connected port, so closing the sidepanel
+ * tears down the WebSocket and stops new evaluations. v1 contract.
+ */
+
+import {
+  computeLookback,
+  evaluateLast,
+  parse,
+  shouldFire,
+  type Alert,
+  type Node,
+  type OhlcvView,
+} from "@terminal/shared";
+import { useEffect, useRef } from "react";
+
+import { playBeep } from "./audio.js";
+import { getBusClient } from "./bus-client.js";
+import type { Bar } from "./protocol.js";
+import { useAlertLogsStore } from "../stores/alert-logs-store.js";
+import { usePrefsStore } from "../stores/prefs-store.js";
+
+interface CompiledAlert {
+  formula: string;
+  /** Joined-string fingerprint of guard formulas — used for change detect. */
+  guardsKey: string;
+  /** Symbol|timeframe|formula|guards — full identity for re-subscription. */
+  compileKey: string;
+  ast: Node | null;
+  lookback: number;
+  guards: Array<{ ast: Node | null; lookback: number }>;
+  /** Last bars snapshot — driven by `bus.subscribeBars` callbacks. */
+  bars: Bar[];
+  /** Cached previous evaluation result for rising-edge detection. */
+  prev: boolean | null;
+  /** Disposers for this alert's bars subscription. */
+  disposers: Array<() => void>;
+  /** Compile error message — disables evaluation. */
+  error: string | null;
+}
+
+export function useAlertRunner(): void {
+  // Stable fingerprint of the active alert *set*. Used to gate
+  // subscriptions and reconcile compiles. The runner is a complete
+  // no-op when the user has no active alerts — no bars subscriptions,
+  // no compiled state.
+  const activeAlertIds = usePrefsStore((s) => {
+    const ids: string[] = [];
+    for (const a of s.alerts) {
+      if (a.status === "active") ids.push(a.id);
+    }
+    return ids.join("|");
+  });
+  const hasActive = activeAlertIds.length > 0;
+  const compiledRef = useRef<Map<string, CompiledAlert>>(new Map());
+
+  useEffect(() => {
+    const compiled = compiledRef.current;
+
+    if (!hasActive) {
+      // Drop everything when the active set goes empty.
+      for (const c of compiled.values()) {
+        for (const dispose of c.disposers) dispose();
+      }
+      compiled.clear();
+      return;
+    }
+
+    const alerts = usePrefsStore.getState().alerts;
+    const live = new Map<string, Alert>();
+    for (const a of alerts) {
+      if (a.status === "active") live.set(a.id, a);
+    }
+
+    // Drop alerts that disappeared / went inactive.
+    for (const [id, c] of compiled) {
+      if (!live.has(id)) {
+        for (const dispose of c.disposers) dispose();
+        compiled.delete(id);
+      }
+    }
+
+    // Add or refresh alerts whose formula / guards changed.
+    // Note: symbol or timeframe changes also need a re-subscribe; we
+    // bundle them into the compile key so any drift triggers a clean
+    // dispose + re-create.
+    for (const [id, alert] of live) {
+      const guards = alert.guardConditions ?? [];
+      const guardsKey = guards.join("\u0001");
+      const compileKey = `${alert.symbol}\u0002${alert.timeframe ?? "1D"}\u0002${alert.formula}\u0002${guardsKey}`;
+
+      const existing = compiled.get(id);
+      if (
+        existing !== undefined &&
+        existing.formula === alert.formula &&
+        existing.guardsKey === guardsKey &&
+        existing.compileKey === compileKey
+      ) {
+        // Compile state is reusable; the bus subscription is already
+        // open and ref-counted upstream.
+        continue;
+      }
+
+      // Replace the compile entry from scratch.
+      if (existing !== undefined) {
+        for (const dispose of existing.disposers) dispose();
+      }
+
+      const c: CompiledAlert = {
+        formula: alert.formula,
+        guardsKey,
+        compileKey,
+        ast: null,
+        lookback: 0,
+        guards: [],
+        bars: [],
+        prev: null,
+        disposers: [],
+        error: null,
+      };
+
+      try {
+        const ast = parse(alert.formula);
+        c.ast = ast;
+        c.lookback = computeLookback(ast);
+      } catch (err) {
+        c.error = err instanceof Error ? err.message : String(err);
+      }
+
+      for (const g of guards) {
+        try {
+          const ast = parse(g);
+          c.guards.push({ ast, lookback: computeLookback(ast) });
+        } catch (err) {
+          c.error = err instanceof Error ? err.message : String(err);
+          c.guards.push({ ast: null, lookback: 0 });
+        }
+      }
+
+      // Lookback for the bus subscription: max formula/guard lookback
+      // plus a small head-room. Lower-bound at 50 so cross detection
+      // has at least a few bars even for trivial `C > X` formulas.
+      const reqCount = Math.max(
+        50,
+        c.lookback,
+        ...c.guards.map((g) => g.lookback),
+      );
+      const tf = alert.timeframe ?? "1D";
+
+      // Direct bar subscription — TV via the SW Port. `onInitial` seeds
+      // the bars buffer; `onUpdate` merges incoming bar(s) and triggers
+      // a single-alert re-evaluation. The bus client ref-counts identical
+      // (symbol, resolution) pairs, so multiple alerts on the same key
+      // share one upstream chart session with the screener and mini-chart.
+      const dispose = getBusClient().subscribeBars(
+        alert.symbol,
+        tf,
+        reqCount,
+        {
+          onInitial: (initial) => {
+            c.bars = initial.slice();
+            c.prev = null; // first eval after bars arrive doesn't fire
+            void evaluateAndDispatch(id, alert, c);
+          },
+          onUpdate: (updates) => {
+            c.bars = mergeBars(c.bars, updates);
+            void evaluateAndDispatch(id, alert, c);
+          },
+        },
+      );
+      c.disposers.push(dispose);
+
+      compiled.set(id, c);
+    }
+    // We deliberately depend on the stable id fingerprint, not the
+    // alerts array reference. Re-running on every `lastTriggeredAt`
+    // bump would dispose + re-subscribe bars on every fire.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAlertIds, hasActive]);
+}
+
+// ─── Per-alert evaluation ───────────────────────────────────────────
+
+/**
+ * Evaluate one alert against its current bar buffer. Decides via the
+ * shared `shouldFire(...)` engine whether to publish, then dispatches
+ * side-effects in one place. Lookups for the live alert state come
+ * from the prefs store (one cheap read per call), so this stays
+ * responsive to pause / resume / status flips that the user issues
+ * while the bars are streaming in.
+ */
+function evaluateAndDispatch(
+  id: string,
+  alertSnapshot: Alert,
+  c: CompiledAlert,
+): void {
+  if (c.ast === null || c.error !== null) return;
+  const bars = c.bars;
+  if (bars.length < c.lookback) return;
+
+  // Pull the *current* alert from the store — lets us short-circuit
+  // when the user paused / deleted between subscription init and the
+  // first onUpdate.
+  const alert = usePrefsStore.getState().alerts.find((a) => a.id === id);
+  if (alert === undefined || alert.status !== "active") return;
+
+  const view = barsToView(bars);
+
+  let truthy: boolean;
+  try {
+    const r = evaluateLast(c.ast, view);
+    truthy =
+      typeof r === "boolean"
+        ? r
+        : typeof r === "number" && Number.isFinite(r)
+          ? r > 0
+          : false;
+  } catch {
+    return;
+  }
+
+  if (truthy && c.guards.length > 0) {
+    for (const g of c.guards) {
+      if (g.ast === null || bars.length < g.lookback) {
+        truthy = false;
+        break;
+      }
+      try {
+        const gr = evaluateLast(g.ast, view);
+        const gTruthy =
+          typeof gr === "boolean"
+            ? gr
+            : typeof gr === "number" && Number.isFinite(gr)
+              ? gr > 0
+              : false;
+        if (!gTruthy) {
+          truthy = false;
+          break;
+        }
+      } catch {
+        truthy = false;
+        break;
+      }
+    }
+  }
+
+  const nowMs = Date.now();
+  if (shouldFire(alert, c.prev, truthy, nowMs)) {
+    const lastClose = bars[bars.length - 1]![4];
+    dispatchFire(alert, lastClose);
+  }
+  c.prev = truthy;
+  // alertSnapshot is reserved for a future "fire under this snapshot's
+  // settings" semantic — currently unused but kept on the call signature
+  // so consumers don't have to rewrap.
+  void alertSnapshot;
+}
+
+function dispatchFire(alert: Alert, value: number | undefined): void {
+  usePrefsStore.getState().recordAlertFired(alert.id);
+
+  useAlertLogsStore.getState().push({
+    alertId: alert.id,
+    symbol: alert.symbol,
+    value,
+    message: buildMessage(alert, value),
+  });
+
+  const channels = alert.channels ?? ["in_app", "chrome_notification", "sound"];
+
+  if (channels.includes("sound")) {
+    playBeep(alert.alertSound ?? "beep");
+  }
+
+  if (channels.includes("chrome_notification")) {
+    void fireChromeNotification(alert, value);
+  }
+}
+
+function buildMessage(alert: Alert, value: number | undefined): string {
+  const v = typeof value === "number" ? ` (${value.toFixed(2)})` : "";
+  return `${alert.symbol} · ${alert.formula}${v}`;
+}
+
+async function fireChromeNotification(
+  alert: Alert,
+  value: number | undefined,
+): Promise<void> {
+  // Skip when the sidepanel is the user's focus — the in-app toast
+  // already covers the foreground case and a desktop notification on
+  // top would be noisy.
+  if (
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible"
+  ) {
+    return;
+  }
+  if (typeof chrome === "undefined" || chrome.notifications === undefined) {
+    return;
+  }
+  try {
+    chrome.notifications.create(`alert-${alert.id}-${Date.now()}`, {
+      type: "basic",
+      iconUrl: chrome.runtime.getURL("manifest.json").replace(
+        /manifest\.json$/,
+        "src/sidepanel/index.html",
+      ),
+      title: alert.name !== "" ? alert.name : `Alert: ${alert.symbol}`,
+      message: buildMessage(alert, value),
+      priority: 1,
+    });
+  } catch (err) {
+    console.warn("[alert-runner] chrome.notifications failed:", err);
+  }
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────
+
+/**
+ * Merge a batch of bar updates into the existing array. `bus.subscribeBars`
+ * delivers bars in time-ascending order. Updates almost always fall
+ * into one of two cases:
+ *
+ *   - **Tick into the current bar** — same timestamp as the last bar.
+ *     Replace the last entry in place.
+ *   - **New bar boundary** — strictly newer timestamp than the last bar.
+ *     Append.
+ *
+ * The third (rare) case is a backfill / correction in the middle of the
+ * array; we fall through to a `findIndex` for that one symbol's worth
+ * of work, which is fine.
+ */
+function mergeBars(existing: Bar[], updates: ReadonlyArray<Bar>): Bar[] {
+  if (updates.length === 0) return existing;
+  if (existing.length === 0) return [...updates];
+  const out = existing.slice();
+  for (const u of updates) {
+    const last = out[out.length - 1]!;
+    if (u[0] === last[0]) {
+      out[out.length - 1] = u;
+    } else if (u[0] > last[0]) {
+      out.push(u);
+    } else {
+      const idx = out.findIndex((b) => b[0] === u[0]);
+      if (idx !== -1) out[idx] = u;
+      else out.push(u);
+    }
+  }
+  return out;
+}
+
+/**
+ * Project a `Bar[]` into the column-oriented `OhlcvView` the formula
+ * evaluator expects. We allocate fresh Float64Arrays per call — for a
+ * 500-bar alert evaluating a few times per minute that's a few KB of
+ * GC pressure, which is well below anything noticeable.
+ */
+function barsToView(bars: ReadonlyArray<Bar>): OhlcvView {
+  const n = bars.length;
+  const open = new Float64Array(n);
+  const high = new Float64Array(n);
+  const low = new Float64Array(n);
+  const close = new Float64Array(n);
+  const volume = new Float64Array(n);
+  const timestamp = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const b = bars[i]!;
+    timestamp[i] = b[0];
+    open[i] = b[1];
+    high[i] = b[2];
+    low[i] = b[3];
+    close[i] = b[4];
+    volume[i] = b[5];
+  }
+  return { length: n, open, high, low, close, volume, timestamp };
+}

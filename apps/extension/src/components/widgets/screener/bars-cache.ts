@@ -1,0 +1,572 @@
+/**
+ * Bars cache shared across all screener instances.
+ *
+ * Strategy:
+ *   - **Initial subscribe (1D)**: try the FSA-backed candle cache first; on
+ *     miss, one-shot `/bars` (chart opened, fetched, closed). Writes back
+ *     to FSA so next session is instant.
+ *   - **Initial subscribe (1W / 1M / 3M / 6M / 12M)**: subscribe to the
+ *     underlying 1D series and aggregate locally. No separate fetch.
+ *   - **1D quote-driven updates**: each quote tick supplies today's
+ *     `open_price` / `high_price` / `low_price` / `volume` / `lp` directly
+ *     from TradingView. After updating today's 1D bar, the trailing bar of
+ *     every active derived timeframe for that symbol is recomputed.
+ *   - **`refreshBars(symbols)` / `persistBars(symbols)`**: force-fetch
+ *     daily history and write to FSA. The global "Sync market data" action
+ *     uses `persistBars` (no in-memory store) for thousands of symbols.
+ *
+ * Future (in-plan):
+ *   - End-of-session scheduled refresh.
+ *
+ * Streaming intraday bars are now live: the proxy pushes `bar_update`
+ * for the forming bar on every timeframe, and BarStreamHub fans those
+ * out to subscribers (mini-chart, alert-runner, this cache when bars
+ * are ref-counted in for the screener).
+ */
+
+import { OhlcvStore, type Candle } from "@terminal/shared";
+
+import { getBusClient } from "../../../lib/bus-client.js";
+import type { Bar, QuoteData } from "../../../lib/protocol.js";
+import { readCandles, writeCandles } from "../../../lib/storage/candle-cache.js";
+
+import {
+  aggregateBars,
+  dailyMultiplier,
+  isDerivedTimeframe,
+  trailingDerivedBar,
+  type DerivedTimeframe,
+} from "./bars-aggregate.js";
+
+/** Capacity per (symbol, timeframe). 5000 = ~20 years of daily history. */
+const CAPACITY = 5_000;
+/** What `refreshBars` fetches per symbol (matches CAPACITY by design). */
+const FULL_REFRESH_COUNT = 5_000;
+/** First-time subscriber when no FSA cache: fetch this many bars. */
+const MIN_INITIAL_BARS = 200;
+
+export type BarsState = "idle" | "loading" | "loaded" | "error";
+
+interface CacheEntry {
+  state: BarsState;
+  refCount: number;
+  error?: string;
+}
+
+const store = new OhlcvStore(CAPACITY);
+const entries = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<void>>();
+const listeners = new Set<() => void>();
+
+/**
+ * Per-symbol set of derived timeframes that currently have subscribers.
+ * Used to decide which derived (symbol, tf) pairs to recompute when the
+ * underlying 1D series changes.
+ */
+const derivedSubscribers = new Map<string, Set<DerivedTimeframe>>();
+
+function makeKey(symbol: string, timeframe: string): string {
+  return `${symbol}|${timeframe}`;
+}
+
+/**
+ * Coalesced notify — multiple `notify()` calls within the same animation
+ * frame fire listeners ONCE on the next paint. Critical for large lists:
+ * when 3,000 bars finish loading from FSA the per-symbol notifies would
+ * otherwise trigger 3,000 React re-renders × 3,000-row builds each. This
+ * collapses the burst to a single re-render per frame.
+ *
+ * Using `requestAnimationFrame` (where available) ties the cadence to the
+ * browser's paint loop. Falls back to a 0ms timer for non-browser contexts
+ * (vitest in node).
+ */
+let notifyScheduled = false;
+function notify(): void {
+  if (notifyScheduled) return;
+  notifyScheduled = true;
+  const fire = (): void => {
+    notifyScheduled = false;
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch (err) {
+        console.error("[terminal:bars-cache] listener threw:", err);
+      }
+    }
+  };
+  if (typeof requestAnimationFrame !== "undefined") {
+    requestAnimationFrame(fire);
+  } else {
+    setTimeout(fire, 0);
+  }
+}
+
+export function subscribeToCache(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export function getView(symbol: string, timeframe: string) {
+  return store.getView(symbol, timeframe);
+}
+
+export function getState(symbol: string, timeframe: string): BarsState {
+  return entries.get(makeKey(symbol, timeframe))?.state ?? "idle";
+}
+
+/**
+ * Increment ref-count for `(symbol, timeframe)` and trigger a one-shot fetch
+ * if the cache hasn't loaded yet. Returns a disposer that decrements the ref.
+ *
+ * For derived timeframes (1W, 1M, 3M, 6M, 12M) this routes through the
+ * underlying 1D subscription and aggregates locally — no separate fetch.
+ *
+ * The cache stays warm even at refCount=0 — bars are useful if the user
+ * re-opens the same screener; they're cleared at the next page reload.
+ */
+export function subscribeBars(
+  symbol: string,
+  timeframe: string,
+  lookback: number,
+): () => void {
+  if (isDerivedTimeframe(timeframe)) {
+    return subscribeDerivedBars(symbol, timeframe, lookback);
+  }
+
+  const k = makeKey(symbol, timeframe);
+  let entry = entries.get(k);
+  if (entry === undefined) {
+    entry = { state: "idle", refCount: 0 };
+    entries.set(k, entry);
+  }
+  entry.refCount += 1;
+
+  if (entry.state === "idle" || entry.state === "error") {
+    void loadBars(symbol, timeframe, lookback);
+  }
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const e = entries.get(k);
+    if (e === undefined) return;
+    e.refCount -= 1;
+  };
+}
+
+/**
+ * Subscribe to a derived timeframe (1W / 1M / 3M / 6M / 12M).
+ *   - Holds an underlying 1D subscription so the daily series is loaded.
+ *   - Tracks itself in `derivedSubscribers` so post-load and per-tick
+ *     aggregation can find it.
+ *   - Triggers an initial aggregate; subsequent updates are driven by the
+ *     1D path (loadBars or applyQuote) calling `recomputeDerived`.
+ */
+function subscribeDerivedBars(
+  symbol: string,
+  tf: DerivedTimeframe,
+  lookback: number,
+): () => void {
+  // Make sure the underlying 1D series will cover this lookback.
+  const dailyLookback = lookback * dailyMultiplier(tf);
+  const dailyDispose = subscribeBars(symbol, "1D", dailyLookback);
+
+  const k = makeKey(symbol, tf);
+  let entry = entries.get(k);
+  if (entry === undefined) {
+    entry = { state: "idle", refCount: 0 };
+    entries.set(k, entry);
+  }
+  entry.refCount += 1;
+
+  let trackedSet = derivedSubscribers.get(symbol);
+  if (trackedSet === undefined) {
+    trackedSet = new Set();
+    derivedSubscribers.set(symbol, trackedSet);
+  }
+  trackedSet.add(tf);
+
+  // Try an initial aggregate now (may be a no-op if 1D isn't loaded yet —
+  // loadBars's success path will trigger another aggregate when ready).
+  fullAggregate(symbol, tf);
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const e = entries.get(k);
+    if (e !== undefined) e.refCount -= 1;
+    const tracked = derivedSubscribers.get(symbol);
+    if (tracked !== undefined) {
+      // Only un-track if no other widget on the same (symbol, tf) is around.
+      if ((e?.refCount ?? 0) <= 0) {
+        tracked.delete(tf);
+        if (tracked.size === 0) derivedSubscribers.delete(symbol);
+      }
+    }
+    dailyDispose();
+  };
+}
+
+/** Aggregate the full 1D series for `symbol` into `tf` and store the result. */
+function fullAggregate(symbol: string, tf: DerivedTimeframe): void {
+  const dailyView = store.getView(symbol, "1D");
+  if (dailyView === null || dailyView.length === 0) return;
+  const bars = aggregateBars(dailyView, tf);
+  if (bars.length === 0) return;
+  store.loadHistory(symbol, tf, bars);
+  const e = entries.get(makeKey(symbol, tf));
+  if (e !== undefined) {
+    e.state = "loaded";
+    e.error = undefined;
+  }
+}
+
+/** Re-aggregate just the trailing (in-progress) bar for `tf`. Called per tick. */
+function recomputeTrailingDerived(symbol: string, tf: DerivedTimeframe): void {
+  const dailyView = store.getView(symbol, "1D");
+  if (dailyView === null) return;
+  const bar = trailingDerivedBar(dailyView, tf);
+  if (bar === null) return;
+  store.addRealtime(symbol, tf, bar);
+}
+
+/** Run `fn` for every derived tf currently subscribed for `symbol`. */
+function forEachDerived(
+  symbol: string,
+  fn: (tf: DerivedTimeframe) => void,
+): void {
+  const tracked = derivedSubscribers.get(symbol);
+  if (tracked === undefined) return;
+  for (const tf of tracked) fn(tf);
+}
+
+export interface SyncProgressFn {
+  (done: number, total: number, lastSymbol: string, ok: boolean): void;
+}
+
+export interface CancelToken {
+  readonly cancelled: boolean;
+}
+
+/**
+ * Default parallelism for `persistBars`. Tuned conservatively:
+ *   - The proxy multiplexes one upstream WS to TV; each chart session
+ *     does ~5 message round-trips. A handful of concurrent sessions
+ *     interleave fine over a single connection.
+ *   - TV's upstream may rate-limit at higher fan-out — empirically 8 is a
+ *     comfortable steady state without rejections.
+ *   - The FSA write path is sequential per directory entry; high parallelism
+ *     buys little there.
+ */
+const DEFAULT_CONCURRENCY = 8;
+
+/**
+ * Bulk-persist daily candles for many symbols to FSA without keeping them
+ * in memory. Used by the global "Sync market data" action — for thousands
+ * of symbols, pinning every ring buffer in RAM is unworkable.
+ *
+ * Runs `concurrency` symbols in parallel via a simple worker pool: every
+ * worker pulls the next index off a shared counter and processes it; the
+ * pool drains when the counter passes the symbol-list length.
+ *
+ * The in-memory `OhlcvStore` is filled lazily by `subscribeBars` when a
+ * screener actually displays a symbol. If a symbol is already in the store
+ * (because a widget is showing it), this function refreshes that copy too.
+ */
+export async function persistBars(
+  symbols: readonly string[],
+  timeframe: string = "1D",
+  count: number = FULL_REFRESH_COUNT,
+  onProgress?: SyncProgressFn,
+  cancel?: CancelToken,
+  concurrency: number = DEFAULT_CONCURRENCY,
+): Promise<{ ok: number; failed: number }> {
+  let nextIndex = 0;
+  let completed = 0;
+  let ok = 0;
+  let failed = 0;
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (cancel?.cancelled === true) return;
+      const i = nextIndex++;
+      if (i >= symbols.length) return;
+      const symbol = symbols[i]!;
+      let success = false;
+      try {
+        const result = await getBusClient().getBars(symbol, timeframe, count);
+        const candles = barsToCandles(result.bars);
+        try {
+          getBusClient().closeChart(result.chartId);
+        } catch {
+          // best-effort
+        }
+        if (candles.length > 0) {
+          await writeCandles(symbol, timeframe, candles);
+
+          // If a screener is actively displaying this (symbol, tf), refresh
+          // the in-memory store too so the live view reflects the new data.
+          const k = makeKey(symbol, timeframe);
+          const entry = entries.get(k);
+          if (entry !== undefined) {
+            store.loadHistory(symbol, timeframe, candles);
+            entry.state = "loaded";
+            entry.error = undefined;
+            // 1D refresh → re-aggregate any derived TFs of this symbol.
+            if (timeframe === "1D") {
+              forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+            }
+            notify();
+          }
+        }
+        success = true;
+      } catch (err) {
+        console.warn(
+          `[terminal:bars-cache] persistBars(${symbol}, ${timeframe}) failed:`,
+          err,
+        );
+      }
+      // Progress is reported in completion order, not submission order — the
+      // counter still advances monotonically, so the UI stays well-behaved.
+      completed++;
+      if (success) ok++;
+      else failed++;
+      onProgress?.(completed, symbols.length, symbol, success);
+    }
+  };
+
+  const pool = Math.max(1, Math.min(concurrency, symbols.length || 1));
+  await Promise.all(Array.from({ length: pool }, () => worker()));
+  return { ok, failed };
+}
+
+/**
+ * Force-refresh `symbols` at `timeframe` (default 1D), pulling
+ * FULL_REFRESH_COUNT candles per symbol and overwriting the FSA cache. Also
+ * loads results into the in-memory store. Used for refreshing a small known
+ * list; for thousands of symbols use `persistBars` instead.
+ */
+export async function refreshBars(
+  symbols: readonly string[],
+  timeframe: string = "1D",
+  onProgress?: SyncProgressFn,
+): Promise<{ ok: number; failed: number }> {
+  let ok = 0;
+  let failed = 0;
+  for (let i = 0; i < symbols.length; i++) {
+    const symbol = symbols[i]!;
+    const k = makeKey(symbol, timeframe);
+    const entry = entries.get(k) ?? { state: "idle", refCount: 0 };
+    entries.set(k, entry);
+    entry.state = "loading";
+    notify();
+    try {
+      await fetchAndStore(symbol, timeframe, FULL_REFRESH_COUNT, /* writeFsa */ true);
+      entry.state = "loaded";
+      entry.error = undefined;
+      if (timeframe === "1D") {
+        forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+      }
+      ok++;
+    } catch (err) {
+      entry.state = "error";
+      entry.error = err instanceof Error ? err.message : String(err);
+      failed++;
+    }
+    onProgress?.(i + 1, symbols.length, symbol, entry.state === "loaded");
+    notify();
+  }
+  return { ok, failed };
+}
+
+// ─── internal ───────────────────────────────────────────────────────
+
+/**
+ * Cap on concurrent `loadBars` invocations. Subscribing a 3,000-symbol
+ * screener fires 3,000 reads at once; the browser's FSA queue serializes
+ * them anyway, but a soft cap keeps the queue responsive (we yield slots
+ * to the rest of the app between batches) and keeps `/bars` fetches from
+ * stampeding the proxy on cache misses. 16 is empirically responsive.
+ */
+const LOAD_BARS_MAX_CONCURRENCY = 16;
+let loadBarsActive = 0;
+const loadBarsQueue: Array<() => void> = [];
+
+function acquireLoadBarsSlot(): Promise<void> {
+  if (loadBarsActive < LOAD_BARS_MAX_CONCURRENCY) {
+    loadBarsActive++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    loadBarsQueue.push(() => {
+      loadBarsActive++;
+      resolve();
+    });
+  });
+}
+
+function releaseLoadBarsSlot(): void {
+  loadBarsActive--;
+  const next = loadBarsQueue.shift();
+  if (next !== undefined) next();
+}
+
+async function loadBars(
+  symbol: string,
+  timeframe: string,
+  lookback: number,
+): Promise<void> {
+  const k = makeKey(symbol, timeframe);
+  const existing = inflight.get(k);
+  if (existing !== undefined) return existing;
+
+  const entry = entries.get(k);
+  if (entry !== undefined) entry.state = "loading";
+
+  const promise = (async () => {
+    await acquireLoadBarsSlot();
+    try {
+      // 1) Try FSA cache first (only daily timeframe supported in v1).
+      const cached = timeframe === "1D" ? await readCandles(symbol, timeframe) : null;
+      if (cached !== null && cached.length >= lookback) {
+        store.loadHistory(symbol, timeframe, cached);
+        const e = entries.get(k);
+        if (e !== undefined) {
+          e.state = "loaded";
+          e.error = undefined;
+        }
+        if (timeframe === "1D") {
+          forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+        }
+        notify();
+        return;
+      }
+
+      // 2) Network fetch — minimum lookback or MIN_INITIAL_BARS.
+      const want = Math.max(lookback, MIN_INITIAL_BARS);
+      await fetchAndStore(symbol, timeframe, want, /* writeFsa */ timeframe === "1D");
+
+      const e = entries.get(k);
+      if (e !== undefined) {
+        e.state = "loaded";
+        e.error = undefined;
+      }
+      if (timeframe === "1D") {
+        forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+      }
+      notify();
+    } catch (err) {
+      const e = entries.get(k);
+      if (e !== undefined) {
+        e.state = "error";
+        e.error = err instanceof Error ? err.message : String(err);
+      }
+      console.warn(
+        `[terminal:bars-cache] loadBars(${symbol}, ${timeframe}) failed:`,
+        err,
+      );
+      notify();
+    } finally {
+      inflight.delete(k);
+      releaseLoadBarsSlot();
+    }
+  })();
+  inflight.set(k, promise);
+  return promise;
+}
+
+async function fetchAndStore(
+  symbol: string,
+  timeframe: string,
+  count: number,
+  writeFsa: boolean,
+): Promise<void> {
+  const result = await getBusClient().getBars(symbol, timeframe, count);
+  const candles = barsToCandles(result.bars);
+  store.loadHistory(symbol, timeframe, candles);
+  try {
+    getBusClient().closeChart(result.chartId);
+  } catch {
+    // best-effort
+  }
+  if (writeFsa && candles.length > 0) {
+    try {
+      await writeCandles(symbol, timeframe, candles);
+    } catch (err) {
+      console.warn(
+        `[terminal:bars-cache] writeCandles(${symbol}, ${timeframe}) failed:`,
+        err,
+      );
+    }
+  }
+}
+
+/**
+ * Apply a quote tick to today's 1D bar.
+ *
+ * Quotes carry `open_price` / `high_price` / `low_price` / `volume` directly
+ * from TV — we use those rather than deriving from `lp`. This means any
+ * intraday spike/drop that TV's quote has captured is reflected, even if
+ * we missed the actual tick.
+ *
+ * Other timeframes are NOT touched by quotes (they'd be wrong: `lp` is
+ * 1D-aligned by definition).
+ */
+export function applyQuote(symbol: string, quote: QuoteData): void {
+  const lp = quote.lp;
+  if (typeof lp !== "number" || !Number.isFinite(lp)) return;
+
+  const view = store.getView(symbol, "1D");
+  if (view === null || view.length === 0) return;
+
+  const i = view.length - 1;
+  const lastTs = view.timestamp?.[i] ?? 0;
+  const open = numberOr(quote.open_price, view.open[i]!);
+  const high = numberOr(quote.high_price, view.high[i]!);
+  const low = numberOr(quote.low_price, view.low[i]!);
+  const volume = numberOr(quote.volume, view.volume[i]!);
+
+  // Skip when nothing meaningful changed.
+  if (
+    lp === view.close[i] &&
+    high === view.high[i] &&
+    low === view.low[i] &&
+    open === view.open[i] &&
+    volume === view.volume[i]
+  ) {
+    return;
+  }
+
+  store.addRealtime(symbol, "1D", {
+    t: lastTs,
+    o: open,
+    h: high,
+    l: low,
+    c: lp,
+    v: volume,
+  });
+
+  // Trailing-bar update for every active derived timeframe of this symbol.
+  forEachDerived(symbol, (tf) => recomputeTrailingDerived(symbol, tf));
+
+  notify();
+}
+
+function barsToCandles(bars: Bar[]): Candle[] {
+  return bars.map((b) => ({
+    t: b[0],
+    o: b[1],
+    h: b[2],
+    l: b[3],
+    c: b[4],
+    v: b[5],
+  }));
+}
+
+function numberOr<T>(v: unknown, fallback: T): number | T {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}

@@ -94,6 +94,68 @@ export class OhlcvStore {
     slot.size = n;
   }
 
+  /**
+   * Replace the buffer directly from typed-array column buffers — the fast
+   * path used by the IDB cache, which now stores bars column-wise to
+   * avoid the structured-clone cost of millions of `{t,o,h,l,c,v}`
+   * objects on cold load.
+   *
+   * Buffers must be the same length, already chronologically sorted, and
+   * de-duplicated. We trust the caller because the cache writer (us)
+   * controls all of those invariants — re-validating per row would
+   * defeat the whole reason this path exists.
+   */
+  loadHistoryColumns(
+    symbol: string,
+    timeframe: string,
+    cols: {
+      readonly t: ArrayLike<number>;
+      readonly o: ArrayLike<number>;
+      readonly h: ArrayLike<number>;
+      readonly l: ArrayLike<number>;
+      readonly c: ArrayLike<number>;
+      readonly v: ArrayLike<number>;
+    },
+  ): void {
+    const slot = this.ensure(symbol, timeframe);
+    const len = cols.t.length;
+    if (len === 0) {
+      slot.size = 0;
+      return;
+    }
+    const n = Math.min(len, slot.capacity);
+    const start = len - n;
+    if (
+      start === 0 &&
+      cols.t instanceof Float64Array &&
+      cols.o instanceof Float64Array &&
+      cols.h instanceof Float64Array &&
+      cols.l instanceof Float64Array &&
+      cols.c instanceof Float64Array &&
+      cols.v instanceof Float64Array &&
+      n === slot.timestamps.length
+    ) {
+      // Hot path: incoming buffers are full-capacity Float64Arrays. One
+      // typed-array copy each instead of an N-element loop.
+      slot.timestamps.set(cols.t);
+      slot.open.set(cols.o);
+      slot.high.set(cols.h);
+      slot.low.set(cols.l);
+      slot.close.set(cols.c);
+      slot.volume.set(cols.v);
+    } else {
+      for (let i = 0; i < n; i++) {
+        slot.timestamps[i] = cols.t[start + i]!;
+        slot.open[i] = cols.o[start + i]!;
+        slot.high[i] = cols.h[start + i]!;
+        slot.low[i] = cols.l[start + i]!;
+        slot.close[i] = cols.c[start + i]!;
+        slot.volume[i] = cols.v[start + i]!;
+      }
+    }
+    slot.size = n;
+  }
+
   /** Append or in-place-update the latest candle. */
   addRealtime(symbol: string, timeframe: string, candle: Candle): void {
     const slot = this.ensure(symbol, timeframe);

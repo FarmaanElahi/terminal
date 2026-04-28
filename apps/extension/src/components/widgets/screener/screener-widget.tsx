@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { useActiveListStore } from "../../../stores/active-list-store.js";
@@ -26,6 +26,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../ui/dropdown-menu.js";
+
+import { CreateAlertDialog } from "../alerts/create-alert-dialog.js";
 
 import { getBuiltInLists, isBuiltInListId } from "./built-in-lists.js";
 import { buildColorMembership } from "./color-ribbon.js";
@@ -43,7 +45,7 @@ import {
   type ScreenerColumn,
   type SortState,
 } from "./types.js";
-import { useScreenerData } from "./use-screener-data.js";
+import { sortRows, useScreenerData, type ScreenerRow } from "./use-screener-data.js";
 
 interface ScreenerSettings {
   listId?: string | null;
@@ -115,6 +117,41 @@ export function ScreenerWidget({
 
   const data = useScreenerData(listId, columns, sort, filtersBypassed);
 
+  // Sort/freeze model — see the long comment near `handleSortClick`.
+  // Declared up here so keyboard nav handlers can use the post-sort
+  // `displayRows` and "next/prev" matches the user's visible order.
+  const screenerAutoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
+  const [frozenSortKey, setFrozenSortKey] = useState<string[] | null>(null);
+  // List switch invalidates the frozen order — old symbols aren't even
+  // in the new universe.
+  useEffect(() => {
+    setFrozenSortKey(null);
+  }, [listId]);
+
+  const displayRows = useMemo<ScreenerRow[]>(() => {
+    if (screenerAutoSort && sort !== null) {
+      return sortRows(data.rows, sort);
+    }
+    if (frozenSortKey !== null) {
+      const bySymbol = new Map<string, ScreenerRow>();
+      for (const r of data.rows) bySymbol.set(r.symbol, r);
+      const out: ScreenerRow[] = [];
+      const seen = new Set<string>();
+      for (const sym of frozenSortKey) {
+        const row = bySymbol.get(sym);
+        if (row !== undefined) {
+          out.push(row);
+          seen.add(sym);
+        }
+      }
+      for (const r of data.rows) {
+        if (!seen.has(r.symbol)) out.push(r);
+      }
+      return out;
+    }
+    return data.rows;
+  }, [data.rows, sort, frozenSortKey, screenerAutoSort]);
+
   // Selected symbol — owned by this widget's channel (or the global
   // context if the pane has no channel color). Click + keyboard nav
   // both call setSelectedSymbol, which updates the layout store, fans
@@ -138,24 +175,24 @@ export function ScreenerWidget({
   // level (rather than per-row) so a single global handler is enough.
   const handleSelectByOffset = useCallback(
     (offset: number) => {
-      if (data.rows.length === 0) return;
+      if (displayRows.length === 0) return;
       const currentIdx = selectedSymbol === undefined
         ? -1
-        : data.rows.findIndex((r) => r.symbol === selectedSymbol);
+        : displayRows.findIndex((r) => r.symbol === selectedSymbol);
       const startIdx = currentIdx === -1 ? 0 : currentIdx;
-      const next = clamp(startIdx + offset, 0, data.rows.length - 1);
-      setSelectedSymbol(data.rows[next]!.symbol);
+      const next = clamp(startIdx + offset, 0, displayRows.length - 1);
+      setSelectedSymbol(displayRows[next]!.symbol);
     },
-    [data.rows, selectedSymbol, setSelectedSymbol],
+    [displayRows, selectedSymbol, setSelectedSymbol],
   );
 
   const handleSelectAbsolute = useCallback(
     (idx: number) => {
-      if (data.rows.length === 0) return;
-      const clamped = clamp(idx, 0, data.rows.length - 1);
-      setSelectedSymbol(data.rows[clamped]!.symbol);
+      if (displayRows.length === 0) return;
+      const clamped = clamp(idx, 0, displayRows.length - 1);
+      setSelectedSymbol(displayRows[clamped]!.symbol);
     },
-    [data.rows, setSelectedSymbol],
+    [displayRows, setSelectedSymbol],
   );
 
   // Color lists drive the per-row ribbon. There are exactly five — seeded
@@ -195,6 +232,13 @@ export function ScreenerWidget({
     initialName: string;
   }>({ open: false, mode: "save", targetId: null, initialName: "" });
 
+  // Right-click "Add alert…" on a row pops the create-alert dialog with
+  // the symbol pre-filled. The widget owns this state because each
+  // screener instance can have an independent in-flight alert draft.
+  const [alertDraftSymbol, setAlertDraftSymbol] = useState<string | null>(
+    null,
+  );
+
   // ─── Settings handlers ───────────────────────────────────────────
   const updateColumns = useCallback(
     (next: ScreenerColumn[]) => {
@@ -210,12 +254,63 @@ export function ScreenerWidget({
     [onSettingsChange],
   );
 
+  // Sort model:
+  //
+  // The widget owns the row order, not the data hook. When the user
+  // clicks a column header we *snapshot* the rows in sorted order into
+  // `frozenSortKey` (an array of symbols). Subsequent renders pull the
+  // latest row data for those symbols out of `data.rows` but render
+  // them in the frozen order — values update live, positions don't.
+  //
+  // The `sort` settings prop is used purely for the UI indicator
+  // (which header arrow to show) and clears itself on a timer in
+  // manual mode. The frozen order survives the indicator clearing —
+  // that's the whole point: "once sorted, keep it as it is".
+  //
+  // In auto-sort mode (opt-in), the active sort re-applies on every
+  // render and the frozen-key path is bypassed entirely.
+  const sortClearTimerRef = useRef<number | null>(null);
+  const SORT_INDICATOR_DURATION_MS = 1500;
+  useEffect(() => {
+    return () => {
+      if (sortClearTimerRef.current !== null) {
+        window.clearTimeout(sortClearTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSortClick = useCallback(
     (columnId: string) => {
-      onSettingsChange({ sort: nextSort(sort, columnId) });
+      const next = nextSort(sort, columnId);
+      onSettingsChange({ sort: next });
+      if (sortClearTimerRef.current !== null) {
+        window.clearTimeout(sortClearTimerRef.current);
+        sortClearTimerRef.current = null;
+      }
+      if (next === null) {
+        // Cycled back to "no sort" — drop the frozen order, fall back
+        // to natural row order.
+        setFrozenSortKey(null);
+      } else {
+        // Snapshot the *currently visible* rows in the new sort order.
+        // We sort `data.rows` (post-filter) so the frozen list reflects
+        // exactly what the user is looking at.
+        const sorted = sortRows(data.rows, next);
+        setFrozenSortKey(sorted.map((r) => r.symbol));
+      }
+      // Manual mode: the indicator fades after a moment; the frozen
+      // order stays. Auto mode: indicator stays as long as a sort is
+      // active.
+      if (!screenerAutoSort && next !== null) {
+        sortClearTimerRef.current = window.setTimeout(() => {
+          onSettingsChange({ sort: null });
+          sortClearTimerRef.current = null;
+        }, SORT_INDICATOR_DURATION_MS);
+      }
     },
-    [sort, onSettingsChange],
+    [sort, data.rows, onSettingsChange, screenerAutoSort],
   );
+
 
   /** Persist a new pixel width for one column (drag-to-resize). */
   const handleResizeColumn = useCallback(
@@ -364,13 +459,13 @@ export function ScreenerWidget({
           return;
         case "End":
           e.preventDefault();
-          handleSelectAbsolute(data.rows.length - 1);
+          handleSelectAbsolute(displayRows.length - 1);
           return;
         default:
           return;
       }
     },
-    [data.status, data.rows.length, handleSelectByOffset, handleSelectAbsolute],
+    [data.status, displayRows.length, handleSelectByOffset, handleSelectAbsolute],
   );
 
   return (
@@ -553,6 +648,17 @@ export function ScreenerWidget({
         </div>
       ) : null}
 
+      {/* Cold-load progress banner — formula columns are still being
+          evaluated across the universe. Filter/sort are deliberately
+          skipped during this window because partial results would
+          misrepresent matches; the user gets an explicit "almost there"
+          signal instead of silently incorrect filtered output. */}
+      {data.building && data.status === "ready" ? (
+        <div className="shrink-0 border-b border-border/60 bg-primary/5 px-3 py-1 text-[10px] text-primary">
+          Building columns… filter and sort apply once every row is evaluated.
+        </div>
+      ) : null}
+
       {/* ─── Body ───────────────────────────────────────────────────── */}
       <div className="flex-1 overflow-hidden">
         {data.status === "idle" ? (
@@ -572,7 +678,7 @@ export function ScreenerWidget({
           <EmptyState title="No symbols" body="The list resolved to zero symbols." />
         ) : (
           <ScreenerTable
-            rows={data.rows}
+            rows={displayRows}
             columns={columns.filter((c) => c.visible !== false)}
             sort={sort}
             onSortClick={handleSortClick}
@@ -587,6 +693,8 @@ export function ScreenerWidget({
             targetLists={targetLists}
             onResizeColumn={handleResizeColumn}
             onReorderColumns={handleReorderColumns}
+            onVisibleSymbolsChange={data.setVisibleSymbols}
+            onCreateAlert={(s) => setAlertDraftSymbol(s)}
           />
         )}
       </div>
@@ -625,6 +733,11 @@ export function ScreenerWidget({
           })
         }
         onConfirm={handleColumnSetDialogConfirm}
+      />
+      <CreateAlertDialog
+        open={alertDraftSymbol !== null}
+        defaultSymbol={alertDraftSymbol ?? undefined}
+        onClose={() => setAlertDraftSymbol(null)}
       />
     </div>
   );

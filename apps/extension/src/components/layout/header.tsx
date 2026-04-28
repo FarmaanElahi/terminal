@@ -1,11 +1,11 @@
-import { Database, FolderOpen, RefreshCw, Settings } from "lucide-react";
+import { Database, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { getBusClient } from "../../lib/bus-client.js";
 import type { WsStatus } from "../../lib/protocol.js";
-import { fsStore } from "../../lib/storage/fs-store.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
+import { SettingsSheet } from "../SettingsSheet.js";
 import { SyncDialog } from "../SyncDialog.js";
 
 /**
@@ -17,6 +17,7 @@ export function AppHeader(): React.ReactElement {
   const bus = useMemo(() => getBusClient(), []);
   const [status, setStatus] = useState<WsStatus>(bus.getStatus());
   const [syncOpen, setSyncOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => bus.onStatus(setStatus), [bus]);
 
   return (
@@ -44,18 +45,9 @@ export function AppHeader(): React.ReactElement {
           </button>
           <button
             type="button"
-            onClick={() => {
-              void fsStore.forget();
-            }}
+            onClick={() => setSettingsOpen(true)}
             className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="Change data folder"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="Settings (M5)"
+            title="Settings — export / import preferences, clear cache"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -63,6 +55,10 @@ export function AppHeader(): React.ReactElement {
       </header>
 
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
     </>
   );
 }

@@ -25,6 +25,16 @@ interface SystemListSpec {
   name: string;
   category: "market" | "exchange" | "index" | "combo" | "color" | "simple";
   scanQuery: ScanQuery;
+  /**
+   * For `category: "index"` only — the human-readable index name that
+   * appears in TV's `indexes` field (e.g. "NIFTY 50"). The screener's
+   * resolveUniverse uses this to filter the local symbol cache instead
+   * of asking the proxy for an index-membership scan, which TV doesn't
+   * expose as a first-class filter.
+   */
+  indexFilter?: string;
+  /** Cache key whose contents to filter when `indexFilter` is set. */
+  indexCacheKey?: string;
 }
 
 /**
@@ -101,27 +111,31 @@ const SYSTEM_LISTS: SystemListSpec[] = [
     },
   },
 
-  // ── Indexes (filter syntax TBD — currently shown but not resolvable) ─
-  // These are visible in the dialog under the "Index" tab. Picking one
-  // produces an empty universe today; once we crack the `indexes` column
-  // filter syntax (or add an explicit index→members mapping), they'll
-  // resolve correctly. Left here so the UI matches terminal-data 1:1.
+  // ── Indexes — resolved against the local symbol cache ──────────────
+  // We don't ask TV to filter by index membership (the proxy / scanner
+  // can't do that natively). Instead, the SyncDialog persists each
+  // symbol's `indexes[]` membership into `symbols/<cacheKey>.json`, and
+  // the screener's resolveUniverse loads that cache + filters by name.
+  // No cache → empty universe + a hint to sync first.
   {
     id: "sys:idx:NIFTY 50",
-    name: "NIFTY 50 Stock",
+    name: "NIFTY 50",
     category: "index",
+    indexFilter: "NIFTY 50",
+    indexCacheKey: "india_NSE",
     scanQuery: {
       markets: ["india"],
       exchanges: ["NSE"],
       sort_by: "market_cap_basic",
       sort_order: "desc",
-      // TODO: filter on indexes column once syntax is known.
     },
   },
   {
     id: "sys:idx:NIFTY 100",
-    name: "NIFTY 100 Stock",
+    name: "NIFTY 100",
     category: "index",
+    indexFilter: "NIFTY 100",
+    indexCacheKey: "india_NSE",
     scanQuery: {
       markets: ["india"],
       exchanges: ["NSE"],
@@ -131,8 +145,10 @@ const SYSTEM_LISTS: SystemListSpec[] = [
   },
   {
     id: "sys:idx:NIFTY 500",
-    name: "NIFTY 500 Stock",
+    name: "NIFTY 500",
     category: "index",
+    indexFilter: "NIFTY 500",
+    indexCacheKey: "india_NSE",
     scanQuery: {
       markets: ["india"],
       exchanges: ["NSE"],
@@ -152,6 +168,10 @@ export function getBuiltInLists(): List[] {
     type: "system",
     symbols: [],
     scanQuery: s.scanQuery,
+    ...(s.indexFilter !== undefined ? { indexFilter: s.indexFilter } : {}),
+    ...(s.indexCacheKey !== undefined
+      ? { indexCacheKey: s.indexCacheKey }
+      : {}),
   }));
 }
 
@@ -174,9 +194,14 @@ export function systemListCategory(id: string): SystemListCategory | null {
 }
 
 /**
- * True if this index id has a working filter syntax. Used by the dialog to
- * show a "coming soon" indicator on the row. Today: false for all `sys:idx:`.
+ * True if this index id can be resolved client-side. We resolve all of
+ * `sys:idx:*` from the local FSA cache now (sync writes the membership
+ * info), so this is always `true`. Kept as a function rather than a
+ * constant `true` so we can lock down individual indexes later if
+ * needed (e.g. an index whose membership we don't yet sync).
  */
-export function isIndexFilterSupported(_id: string): boolean {
-  return false;
+export function isIndexFilterSupported(id: string): boolean {
+  if (!id.startsWith("sys:idx:")) return false;
+  const spec = SYSTEM_LISTS.find((s) => s.id === id);
+  return spec?.indexFilter !== undefined;
 }

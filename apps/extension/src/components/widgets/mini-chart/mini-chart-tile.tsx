@@ -35,6 +35,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
@@ -56,6 +57,8 @@ interface MiniChartTileProps {
   /** Lookback in bars (initial fetch). Default 500. */
   lookback: number;
   maConfigs: ReadonlyArray<MAConfig>;
+  /** "linear" (default) or "log" price scale. */
+  scaleMode?: "linear" | "log";
   /** Click on the tile body sets the active chart symbol. */
   onSelect?: (symbol: string) => void;
   /**
@@ -73,11 +76,21 @@ interface MiniChartTileProps {
 
 const HEADER_HEIGHT = 28;
 
+/**
+ * Default visible bar count on first paint. The bus subscription fetches
+ * `lookback` bars (default 500), but the chart zooms in to show only the
+ * most recent slice — ~4 months on 1D, ~2 yr on 1W, ~14 trading days on
+ * 1h, etc. The user can scroll back / zoom out for more history without
+ * a refetch (the data is already loaded).
+ */
+const DEFAULT_VISIBLE_BARS = 100;
+
 export function MiniChartTile({
   symbol,
   timeframe,
   lookback,
   maConfigs,
+  scaleMode = "linear",
   onSelect,
   onCreateAlert,
 }: MiniChartTileProps): React.ReactElement {
@@ -91,6 +104,13 @@ export function MiniChartTile({
 
   const [bars, setBars] = useState<Bar[]>([]);
   const [quote, setQuote] = useState<QuoteData>({});
+
+  // Tracks whether the initial-zoom ("show the last DEFAULT_VISIBLE_BARS")
+  // has been applied for the current symbol/timeframe pair. Reset on
+  // symbol/timeframe change so the next subscription's first frame
+  // re-applies the zoom; subsequent live updates don't disturb the
+  // user's scroll/zoom position.
+  const initialZoomAppliedRef = useRef(false);
 
   // Pull every alert from the store and filter inside `useMemo` against
   // the tile's symbol. We deliberately don't `.filter()` *inside* the
@@ -135,6 +155,10 @@ export function MiniChartTile({
         borderColor: "rgba(120,120,120,0.15)",
         timeVisible: true,
         secondsVisible: false,
+        // Reserve a few empty bars between the last candle and the
+        // right-axis price scale so the latest candle and its price
+        // labels don't crowd the edge.
+        rightOffset: 4,
       },
       handleScroll: { vertTouchDrag: false },
     });
@@ -174,6 +198,7 @@ export function MiniChartTile({
   // Bar subscription — direct via bus.subscribeBars, no cache layer.
   useEffect(() => {
     setBars([]);
+    initialZoomAppliedRef.current = false;
     const bus = getBusClient();
     const dispose = bus.subscribeBars(symbol, timeframe, lookback, {
       onInitial: (initial) => setBars(initial),
@@ -233,7 +258,39 @@ export function MiniChartTile({
     }
     candle.setData(candleData);
     volume.setData(volumeData);
+
+    // Once the first batch of bars lands for a (symbol, timeframe), zoom
+    // in so only the most recent `DEFAULT_VISIBLE_BARS` are visible. We
+    // do this by logical range so it works the same regardless of
+    // timeframe — for a 1D chart that's ~4 months; for 1W it's ~2 years;
+    // etc. Subsequent live updates skip this branch so the user's
+    // scroll/zoom doesn't snap back on every tick.
+    if (!initialZoomAppliedRef.current) {
+      applyDefaultZoom(chartRef.current, bars.length);
+      if (bars.length > 0) initialZoomAppliedRef.current = true;
+    }
   }, [bars]);
+
+  // Imperative "reset view" — snaps the visible window back to the most
+  // recent `DEFAULT_VISIBLE_BARS`, regardless of where the user has
+  // scrolled / zoomed to. Bound to the header button.
+  const handleResetView = (): void => {
+    applyDefaultZoom(chartRef.current, bars.length);
+  };
+
+  // Apply linear / log scale mode whenever it changes. The right price
+  // scale is the candle series's; the volume series has its own scale
+  // (`"volume"`) that we leave on the default linear mode.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (chart === null) return;
+    chart.priceScale("right").applyOptions({
+      mode:
+        scaleMode === "log"
+          ? PriceScaleMode.Logarithmic
+          : PriceScaleMode.Normal,
+    });
+  }, [scaleMode]);
 
   // Sync alert price-lines with the candle series. Reconciles by id —
   // adds new ones, updates changed ones, removes the rest. Skipped when
@@ -371,6 +428,17 @@ export function MiniChartTile({
             ? `${chgPct > 0 ? "+" : ""}${chgPct.toFixed(2)}%`
             : ""}
         </span>
+        <button
+          type="button"
+          title="Reset view (last 100 bars)"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleResetView();
+          }}
+          className="ml-1 rounded-sm p-0.5 text-muted-foreground/0 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:text-muted-foreground group-hover:opacity-100"
+        >
+          <ResetIcon />
+        </button>
         {onCreateAlert !== undefined ? (
           <button
             type="button"
@@ -379,7 +447,7 @@ export function MiniChartTile({
               e.stopPropagation();
               onCreateAlert(symbol, suggestedPrice, timeframe);
             }}
-            className="ml-1 rounded-sm p-0.5 text-muted-foreground/0 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:text-muted-foreground group-hover:opacity-100"
+            className="ml-0.5 rounded-sm p-0.5 text-muted-foreground/0 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover:text-muted-foreground group-hover:opacity-100"
           >
             <BellIcon />
           </button>
@@ -413,6 +481,37 @@ function BellIcon(): React.ReactElement {
       <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
     </svg>
   );
+}
+
+/** Reset / "fit recent" glyph — circular arrow over a small frame. */
+function ResetIcon(): React.ReactElement {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={12}
+      height={12}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M3 12a9 9 0 1 0 3-6.7" />
+      <polyline points="3 4 3 9 8 9" />
+    </svg>
+  );
+}
+
+/**
+ * Snap the chart's visible window to the most recent
+ * `DEFAULT_VISIBLE_BARS`. No-op when the chart isn't mounted yet or
+ * there's no data to anchor to.
+ */
+function applyDefaultZoom(chart: IChartApi | null, barCount: number): void {
+  if (chart === null || barCount === 0) return;
+  const to = barCount - 1;
+  const from = Math.max(0, barCount - DEFAULT_VISIBLE_BARS);
+  chart.timeScale().setVisibleLogicalRange({ from, to });
 }
 
 // ─── Alert → price-line projection ────────────────────────────────────

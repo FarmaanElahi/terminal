@@ -1,25 +1,25 @@
 /**
- * prefs.json round-trip — the single JSON blob that holds watchlists, column
+ * `prefs.json` round-trip — single JSON blob holding watchlists, column
  * sets, condition sets, formulas, alerts, and layout state.
  *
- * Reads once at app boot; writes are debounced 500ms and written atomically
- * (temp file → rename). This keeps hot-path save operations cheap while
- * ensuring the file on disk is never half-written.
+ * **Storage**: `chrome.storage.local`. No FSA, no permission lifecycle,
+ * no "data folder" prompt. The user can still manually export the blob
+ * to a JSON file (Settings → Export) or restore from one (Settings →
+ * Import) for cross-machine sharing or backup.
  */
 
 import type { Preferences, Settings } from "@terminal/shared";
 
 import { DEFAULT_WS_URL } from "../protocol.js";
-import { fsStore } from "./fs-store.js";
-
-const PREFS_FILENAME = "prefs.json";
-const PREFS_TMP_FILENAME = "prefs.json.tmp";
+import { readChromePrefs, writeChromePrefs } from "./chrome-prefs.js";
 
 const DEFAULT_SETTINGS: Settings = {
   wsUrl: DEFAULT_WS_URL,
   theme: "dark",
   alertsEnabled: true,
   alertDefaultChannels: ["in_app", "chrome_notification", "sound"],
+  screenerSortRefreshMs: 5_000,
+  screenerAutoSort: false,
 };
 
 const DEFAULT_PREFS: Preferences = {
@@ -33,34 +33,31 @@ const DEFAULT_PREFS: Preferences = {
 };
 
 export function defaultPreferences(): Preferences {
-  // Return a deep copy so callers can mutate without poisoning the constant.
   return JSON.parse(JSON.stringify(DEFAULT_PREFS)) as Preferences;
 }
 
+/**
+ * Load prefs from `chrome.storage.local`. Returns defaults on a fresh
+ * install (no key written yet) or when the stored blob is corrupt.
+ *
+ * The chrome.storage API is always available in extension contexts —
+ * no permission, no async grant, no banner. Sidepanel close → reopen
+ * gets the same data instantly.
+ */
 export async function loadPreferences(): Promise<Preferences> {
-  const raw = await fsStore.readFile([PREFS_FILENAME]);
-  if (raw === null) return defaultPreferences();
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return normalize(parsed);
+    const fromChrome = await readChromePrefs();
+    if (fromChrome === null) return defaultPreferences();
+    return normalize(fromChrome);
   } catch (err) {
-    console.error("[terminal:prefs] parse failed, starting fresh:", err);
+    console.error("[terminal:prefs] load failed, starting fresh:", err);
     return defaultPreferences();
   }
 }
 
+/** Persist prefs. Single chrome.storage write — fast, atomic per-key. */
 export async function savePreferences(prefs: Preferences): Promise<void> {
-  const serialized = JSON.stringify(prefs, null, 2);
-  // Atomic-ish write: temp → rename. FSA doesn't expose rename, so we:
-  //   1. write temp file
-  //   2. write real file (overwrites atomically on most platforms, best-effort)
-  //   3. delete temp file
-  //
-  // Step 2 isn't guaranteed-atomic under FSA, but combined with the temp as a
-  // recovery hint, it's strictly better than overwriting in place.
-  await fsStore.writeFile([PREFS_TMP_FILENAME], serialized);
-  await fsStore.writeFile([PREFS_FILENAME], serialized);
-  await fsStore.deleteFile([PREFS_TMP_FILENAME]);
+  await writeChromePrefs(prefs);
 }
 
 /**
@@ -73,7 +70,6 @@ export function createDebouncedSaver(delayMs = 500): {
 } {
   let pending: Preferences | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let inflight: Promise<void> | null = null;
 
   const run = async (): Promise<void> => {
     if (pending === null) return;
@@ -88,59 +84,90 @@ export function createDebouncedSaver(delayMs = 500): {
   };
 
   return {
-    save(prefs) {
+    save: (prefs) => {
       pending = prefs;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        inflight = run();
-      }, delayMs);
+      if (timer === null) {
+        timer = setTimeout(() => void run(), delayMs);
+      }
     },
-    async flush() {
+    flush: async () => {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
       }
-      if (inflight !== null) await inflight;
-      if (pending !== null) await run();
+      await run();
     },
   };
 }
 
-// ---------------------------------------------------------------------------
-// Normalisation — defensive merge of loaded JSON with defaults so old files
-// don't crash the app when new fields are introduced.
-// ---------------------------------------------------------------------------
+// ─── Export / Import ──────────────────────────────────────────────────
 
-function normalize(raw: unknown): Preferences {
-  if (typeof raw !== "object" || raw === null) return defaultPreferences();
-  const obj = raw as Partial<Preferences>;
-  const defaults = defaultPreferences();
-  return {
-    version: 1,
-    lists: Array.isArray(obj.lists) ? obj.lists : defaults.lists,
-    columnSets: Array.isArray(obj.columnSets) ? obj.columnSets : defaults.columnSets,
-    conditionSets: Array.isArray(obj.conditionSets)
-      ? obj.conditionSets
-      : defaults.conditionSets,
-    formulas: Array.isArray(obj.formulas) ? obj.formulas : defaults.formulas,
-    alerts: Array.isArray(obj.alerts) ? obj.alerts : defaults.alerts,
-    layout: obj.layout ?? defaults.layout,
-    settings: normalizeSettings(obj.settings),
-  };
+/**
+ * Trigger a download of the current prefs as a JSON file. Used by
+ * Settings → Export — a one-shot snapshot the user can stash for
+ * backup or copy to another machine.
+ */
+export async function exportPreferencesAsFile(): Promise<void> {
+  const prefs = await loadPreferences();
+  const json = JSON.stringify(prefs, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const date = new Date().toISOString().slice(0, 10);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `terminal-prefs-${date}.json`;
+  a.click();
+  // Revoke after the click so the browser has time to consume the URL.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function normalizeSettings(s: Partial<Settings> | undefined): Settings {
-  const d = DEFAULT_SETTINGS;
-  if (typeof s !== "object" || s === null) return { ...d };
-  // Spread first so unknown / forward-compat fields are preserved, then override
-  // the typed ones with validated values.
+/**
+ * Read a user-chosen JSON file and replace the current prefs with its
+ * contents. Returns the loaded Preferences (already validated /
+ * normalised) so the caller can re-hydrate the in-memory stores
+ * immediately without a reload.
+ */
+export async function importPreferencesFromFile(
+  file: File,
+): Promise<Preferences> {
+  const text = await file.text();
+  const parsed = JSON.parse(text) as unknown;
+  const normalized = normalize(parsed);
+  await savePreferences(normalized);
+  return normalized;
+}
+
+// ─── Normaliser ───────────────────────────────────────────────────────
+
+/**
+ * Coerce a freshly-read prefs blob into the shape the rest of the app
+ * expects. Defensive against legacy versions: missing slices fall back
+ * to defaults; the `settings` block is shallow-merged so newly-added
+ * keys (`alertDefaultChannels`, `theme`, …) keep their default value
+ * if the persisted blob predates them.
+ */
+function normalize(parsed: unknown): Preferences {
+  if (parsed === null || typeof parsed !== "object") {
+    return defaultPreferences();
+  }
+  const p = parsed as Partial<Preferences> & Record<string, unknown>;
+  const settings = (p.settings ?? {}) as Partial<Settings>;
   return {
-    ...(s as Settings),
-    wsUrl: typeof s.wsUrl === "string" && s.wsUrl.length > 0 ? s.wsUrl : d.wsUrl,
-    theme: s.theme === "light" ? "light" : "dark",
-    alertsEnabled: typeof s.alertsEnabled === "boolean" ? s.alertsEnabled : d.alertsEnabled,
-    alertDefaultChannels: Array.isArray(s.alertDefaultChannels)
-      ? s.alertDefaultChannels
-      : [...d.alertDefaultChannels],
+    version: 1,
+    lists: Array.isArray(p.lists) ? (p.lists as Preferences["lists"]) : [],
+    columnSets: Array.isArray(p.columnSets)
+      ? (p.columnSets as Preferences["columnSets"])
+      : [],
+    conditionSets: Array.isArray(p.conditionSets)
+      ? (p.conditionSets as Preferences["conditionSets"])
+      : [],
+    formulas: Array.isArray(p.formulas)
+      ? (p.formulas as Preferences["formulas"])
+      : [],
+    alerts: Array.isArray(p.alerts)
+      ? (p.alerts as Preferences["alerts"])
+      : [],
+    settings: { ...DEFAULT_SETTINGS, ...settings },
+    layout: p.layout as Preferences["layout"],
   };
 }

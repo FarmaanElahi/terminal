@@ -28,7 +28,11 @@ import { OhlcvStore, type Candle } from "@terminal/shared";
 
 import { getBusClient } from "../../../lib/bus-client.js";
 import type { Bar, QuoteData } from "../../../lib/protocol.js";
-import { readCandles, writeCandles } from "../../../lib/storage/candle-cache.js";
+import {
+  readCandles,
+  readManyCandles,
+  writeCandles,
+} from "../../../lib/storage/candle-cache.js";
 
 import {
   aggregateBars,
@@ -57,6 +61,22 @@ const store = new OhlcvStore(CAPACITY);
 const entries = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
+
+/**
+ * Per-symbol monotonic version counter. Bumped whenever any timeframe of
+ * the symbol's bars changes (load, applyQuote, derived re-aggregate). The
+ * screener uses this to skip `buildRow` work for rows whose symbol hasn't
+ * changed — without this, a single quote tick on one symbol would invalidate
+ * the buildRow cache for all 3 000 rows on every animation frame, which is
+ * the dominant source of scroll-stutter under live data.
+ */
+const symbolVersions = new Map<string, number>();
+function bumpSymbol(symbol: string): void {
+  symbolVersions.set(symbol, (symbolVersions.get(symbol) ?? 0) + 1);
+}
+export function getSymbolVersion(symbol: string): number {
+  return symbolVersions.get(symbol) ?? 0;
+}
 
 /**
  * Per-symbol set of derived timeframes that currently have subscribers.
@@ -126,6 +146,86 @@ export function getState(symbol: string, timeframe: string): BarsState {
  * The cache stays warm even at refCount=0 — bars are useful if the user
  * re-opens the same screener; they're cleared at the next page reload.
  */
+/**
+ * Cold-load fast path. Reads every `(symbol, timeframe)` from IDB in a
+ * **single transaction**, hydrates the in-memory `OhlcvStore`, and
+ * marks the matching entries as `"loaded"`. Subsequent
+ * `subscribeBars(...)` calls for those keys then short-circuit — no
+ * second IDB hit, no `loadBars` queued.
+ *
+ * Without this, the screener would open one IDB transaction per symbol
+ * (3 000+ on NSE), each paying ~1–5 ms of transaction setup. With the
+ * batch path, the same data lands in tens of ms.
+ *
+ * Best-effort — IDB / parsing errors fall through silently; missing
+ * keys still go through the normal `subscribeBars` → network path.
+ */
+export async function prefetchBars(
+  symbols: ReadonlyArray<string>,
+  timeframes: ReadonlyArray<string>,
+): Promise<void> {
+  if (symbols.length === 0 || timeframes.length === 0) return;
+
+  // Skip derived timeframes — those don't have their own cache; they
+  // aggregate from 1D on demand. The 1D timeframe handles itself
+  // through this prefetch when present.
+  const realTfs = timeframes.filter((tf) => !isDerivedTimeframe(tf));
+  if (realTfs.length === 0) return;
+
+  const keys: Array<{ symbol: string; timeframe: string }> = [];
+  for (const symbol of symbols) {
+    for (const tf of realTfs) {
+      const k = makeKey(symbol, tf);
+      const entry = entries.get(k);
+      // Skip pairs already loaded / in-flight — the existing entry
+      // owns the load lifecycle and we don't want to overwrite a
+      // network response that's already underway.
+      if (entry !== undefined && entry.state !== "idle" && entry.state !== "error") {
+        continue;
+      }
+      keys.push({ symbol, timeframe: tf });
+    }
+  }
+  if (keys.length === 0) return;
+
+  let cached: Awaited<ReturnType<typeof readManyCandles>>;
+  try {
+    cached = await readManyCandles(keys);
+  } catch (err) {
+    console.warn("[bars-cache] prefetch failed:", err);
+    return;
+  }
+  if (cached.size === 0) return;
+
+  const touched = new Set<string>();
+  for (const { symbol, timeframe } of keys) {
+    const k = makeKey(symbol, timeframe);
+    const cols = cached.get(k);
+    if (cols === undefined || cols.t.length === 0) continue;
+    // Fast path: typed-array buffers come straight from IDB structured
+    // clone. `loadHistoryColumns` does up to six `TypedArray.set()`
+    // copies — orders of magnitude faster than the per-candle loop the
+    // old `loadHistory` path took on cold load.
+    store.loadHistoryColumns(symbol, timeframe, cols);
+    let entry = entries.get(k);
+    if (entry === undefined) {
+      entry = { state: "loaded", refCount: 0 };
+      entries.set(k, entry);
+    } else {
+      entry.state = "loaded";
+      entry.error = undefined;
+    }
+    touched.add(symbol);
+  }
+  // Recompute every active derived (1W / 1M / …) once after the bulk
+  // load so subscribers see consistent data.
+  for (const symbol of symbols) {
+    forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+  }
+  for (const symbol of touched) bumpSymbol(symbol);
+  notify();
+}
+
 export function subscribeBars(
   symbol: string,
   timeframe: string,
@@ -430,10 +530,10 @@ async function loadBars(
   const promise = (async () => {
     await acquireLoadBarsSlot();
     try {
-      // 1) Try FSA cache first (only daily timeframe supported in v1).
+      // 1) Try IDB cache first (only daily timeframe supported in v1).
       const cached = timeframe === "1D" ? await readCandles(symbol, timeframe) : null;
-      if (cached !== null && cached.length >= lookback) {
-        store.loadHistory(symbol, timeframe, cached);
+      if (cached !== null && cached.t.length >= lookback) {
+        store.loadHistoryColumns(symbol, timeframe, cached);
         const e = entries.get(k);
         if (e !== undefined) {
           e.state = "loaded";
@@ -442,6 +542,7 @@ async function loadBars(
         if (timeframe === "1D") {
           forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
         }
+        bumpSymbol(symbol);
         notify();
         return;
       }
@@ -458,6 +559,7 @@ async function loadBars(
       if (timeframe === "1D") {
         forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
       }
+      bumpSymbol(symbol);
       notify();
     } catch (err) {
       const e = entries.get(k);
@@ -553,6 +655,7 @@ export function applyQuote(symbol: string, quote: QuoteData): void {
   // Trailing-bar update for every active derived timeframe of this symbol.
   forEachDerived(symbol, (tf) => recomputeTrailingDerived(symbol, tf));
 
+  bumpSymbol(symbol);
   notify();
 }
 

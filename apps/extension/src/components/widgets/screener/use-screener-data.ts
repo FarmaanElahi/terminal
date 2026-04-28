@@ -27,6 +27,7 @@ import {
 } from "@terminal/shared";
 import {
   startTransition,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ import {
   cacheKeyForScanQuery,
   enrichFromCache,
   readSymbolCache,
+  readSymbolCacheByIndex,
   staticBagFromMeta,
   STATIC_FIELD_ORDER,
 } from "../../../lib/symbols-cache.js";
@@ -48,7 +50,9 @@ import { usePrefsStore } from "../../../stores/prefs-store.js";
 import {
   applyQuote,
   getState as getBarsState,
+  getSymbolVersion,
   getView,
+  prefetchBars,
   subscribeBars,
   subscribeToCache,
   type BarsState,
@@ -95,6 +99,24 @@ export interface ScreenerData {
   status: ScreenerStatus;
   error?: string;
   listName: string | null;
+  /**
+   * Push the current viewport's visible symbol slice. The hook uses this to
+   * scope the live-quote subscription to what the user can actually see.
+   *
+   * TradingView's WS upstream caps at ~1200 active quote symbols per
+   * connection — subscribing to a 3 000-symbol universe silently drops
+   * everything past the cap. The screener is virtualized (≤ 60 rows on
+   * screen at once), so there's no point paying for quotes the user can't
+   * see. Caller should debounce so scroll bursts don't churn subscriptions.
+   */
+  setVisibleSymbols: (symbols: ReadonlyArray<string>) => void;
+  /**
+   * `true` while the cold-load chunked build is still walking the
+   * universe. Filter and sort do **not** apply to `rows` while this is
+   * true — caller can show a "Building columns…" indicator so the user
+   * understands the table will reflow once compute finishes.
+   */
+  building: boolean;
 }
 
 interface CompiledFormula {
@@ -176,6 +198,17 @@ async function resolveUniverse(
 
   // ── System lists: cache → /scan fallback ─────────────────────────
   if (list.type === "system" && list.scanQuery !== undefined) {
+    // Index-filtered system list (sys:idx:*) — load the source-market's
+    // symbol cache and filter client-side by `idx` membership. The
+    // proxy can't filter on TV's `indexes` column directly; we get
+    // around it by storing the array in our cache during sync.
+    if (list.indexFilter !== undefined && list.indexCacheKey !== undefined) {
+      return resolveIndexUniverse(
+        list.indexFilter,
+        list.indexCacheKey,
+        isCancelled,
+      );
+    }
     return resolveSystemUniverse(list.scanQuery, extraScanFields, isCancelled);
   }
 
@@ -228,6 +261,35 @@ async function resolveUniverse(
   const symbols = [...list.symbols];
   const staticBySymbol = new Map<string, StaticBag>();
   await enrichFromCache(symbols, staticBySymbol);
+  return { symbols, staticBySymbol };
+}
+
+/**
+ * Resolve an index-membership system list (e.g. `sys:idx:NIFTY 50`) by
+ * filtering the local symbol cache. Requires `cacheKey`'s file to exist
+ * — typically populated by SyncDialog. When the cache is missing or
+ * empty for the requested index, we return an empty universe; the
+ * screener UI surfaces an "empty" state and the user can be prompted
+ * via the toolbar to run a sync.
+ *
+ * No network fallback: TV's scanner can't filter by `indexes` natively,
+ * so the only path is the local cache.
+ */
+async function resolveIndexUniverse(
+  indexName: string,
+  cacheKey: string,
+  isCancelled: () => boolean,
+): Promise<{ symbols: string[]; staticBySymbol: Map<string, StaticBag> }> {
+  const matched = await readSymbolCacheByIndex(cacheKey, indexName);
+  const symbols: string[] = [];
+  const staticBySymbol = new Map<string, StaticBag>();
+  if (isCancelled() || matched === null) {
+    return { symbols, staticBySymbol };
+  }
+  for (const meta of matched) {
+    symbols.push(meta.s);
+    staticBySymbol.set(meta.s, staticBagFromMeta(meta));
+  }
   return { symbols, staticBySymbol };
 }
 
@@ -377,6 +439,22 @@ export function useScreenerData(
   const [error, setError] = useState<string | undefined>(undefined);
   const symbolsRef = useRef<string[]>([]);
 
+  // Symbols currently in the rendered viewport — drives the live-quote
+  // subscription. Stored as a sorted CSV so we can use it as an effect dep
+  // without needing structural array compares.
+  const [visibleKey, setVisibleKey] = useState<string>("");
+  const visibleSymbolsRef = useRef<readonly string[]>([]);
+  const setVisibleSymbols = useCallback(
+    (symbols: ReadonlyArray<string>) => {
+      const sorted = [...new Set(symbols)].sort();
+      const key = sorted.join(",");
+      if (key === visibleSymbolsRef.current.join(",")) return;
+      visibleSymbolsRef.current = sorted;
+      setVisibleKey(key);
+    },
+    [],
+  );
+
   // ─── Steps 1 & 2: resolve universe + static columns ──────────────────
   useEffect(() => {
     if (list === null) {
@@ -456,25 +534,28 @@ export function useScreenerData(
   // ─── Step 3: subscribe to live quotes; mutate bars cache + base rows ─
   useEffect(() => {
     if (status !== "ready") return;
-    const symbols = symbolsRef.current;
+    const symbols = visibleSymbolsRef.current;
     if (symbols.length === 0) return;
 
-    const unsubscribe = bus.subscribe(symbols, (symbol, data) => {
-      // Quotes drive: (a) built-in Last / Chg % / Volume columns directly,
-      // and (b) today's 1D bar via applyQuote — that's correct because `lp`
-      // and `lp_time` are 1D-aligned by definition. Other timeframes are
-      // NOT touched by quotes.
-      applyQuote(symbol, data);
-
-      // Quote ticks fire 10s of times per second across the universe. Mark
-      // the resulting state update as a transition so React can interrupt
-      // it for urgent input/scroll work — the screener is allowed to lag a
-      // frame behind clicks rather than the other way around.
+    // Quote ticks fire 10s of times per second across the universe. Without
+    // batching, each tick allocates a fresh 3 000-row array via `prev.map`,
+    // and `startTransition` ends up perpetually deferring commits — the UI
+    // looks frozen on big lists. Batch all incoming quote merges into a
+    // single per-frame flush so each animation frame produces exactly one
+    // O(N) pass regardless of how many ticks landed in that frame.
+    const pending = new Map<string, QuoteData>();
+    let rafId: number | null = null;
+    const flush = (): void => {
+      rafId = null;
+      if (pending.size === 0) return;
+      const snapshot = new Map(pending);
+      pending.clear();
       startTransition(() => {
         setBaseRows((prev) => {
           let changed = false;
           const next = prev.map((row) => {
-            if (row.symbol !== symbol) return row;
+            const data = snapshot.get(row.symbol);
+            if (data === undefined) return row;
             const merged: QuoteData = { ...row.quote, ...data };
             if (sameQuote(row.quote, merged)) return row;
             changed = true;
@@ -483,9 +564,39 @@ export function useScreenerData(
           return changed ? next : prev;
         });
       });
+    };
+
+    const unsubscribe = bus.subscribe(symbols, (symbol, data) => {
+      // Quotes drive: (a) built-in Last / Chg % / Volume columns directly,
+      // and (b) today's 1D bar via applyQuote — that's correct because `lp`
+      // and `lp_time` are 1D-aligned by definition. Other timeframes are
+      // NOT touched by quotes.
+      applyQuote(symbol, data);
+
+      const prev = pending.get(symbol);
+      pending.set(symbol, prev !== undefined ? { ...prev, ...data } : data);
+      if (rafId === null) {
+        rafId =
+          typeof requestAnimationFrame !== "undefined"
+            ? requestAnimationFrame(flush)
+            : (setTimeout(flush, 16) as unknown as number);
+      }
     });
-    return unsubscribe;
-  }, [status, bus]);
+    return () => {
+      unsubscribe();
+      if (rafId !== null) {
+        if (typeof cancelAnimationFrame !== "undefined") {
+          cancelAnimationFrame(rafId);
+        } else {
+          clearTimeout(rafId);
+        }
+        rafId = null;
+      }
+      pending.clear();
+    };
+    // visibleKey changes when the viewport's symbol set changes — that's
+    // the signal to tear down the old subscription and bind a new one.
+  }, [status, bus, visibleKey]);
 
   // ─── Step 4: stream bars per (symbol × formula timeframe) ──────────
   useEffect(() => {
@@ -506,15 +617,29 @@ export function useScreenerData(
       if (comp.lookback > prev) byTimeframe.set(col.timeframe, comp.lookback);
     }
 
-    // Open one streaming subscription per `(symbol, tf)`. The bars-cache
-    // ref-counts these so multiple widgets / tabs share an upstream chart.
+    // Warm IDB cache in a single transaction before opening per-symbol
+    // subscriptions. Without this, each `subscribeBars` call below opens
+    // its own IDB transaction (3000+ symbols × N timeframes = thousands of
+    // round-trips, observed as multi-second cold-load lag for formula
+    // columns). The batch read populates entries as "loaded" so the
+    // subsequent `subscribeBars` calls short-circuit without re-reading.
+    let cancelled = false;
     const disposers: Array<() => void> = [];
-    for (const symbol of symbols) {
-      for (const [tf, lookback] of byTimeframe) {
-        disposers.push(subscribeBars(symbol, tf, lookback));
+    void (async () => {
+      try {
+        await prefetchBars(symbols, [...byTimeframe.keys()]);
+      } catch {
+        // prefetchBars already logs; swallow and fall through to per-symbol path.
       }
-    }
+      if (cancelled) return;
+      for (const symbol of symbols) {
+        for (const [tf, lookback] of byTimeframe) {
+          disposers.push(subscribeBars(symbol, tf, lookback));
+        }
+      }
+    })();
     return () => {
+      cancelled = true;
       for (const dispose of disposers) dispose();
     };
   }, [status, compiled]);
@@ -523,28 +648,242 @@ export function useScreenerData(
   useBarsCacheTick();
 
   // ─── Step 6: build rows with computed column values + apply filters + sort ──
-  const rows = useMemo<ScreenerRow[]>(() => {
-    // Per-row memoized build: when a quote arrives `setBaseRows` returns a
-    // new array but only the *changed* row's reference is fresh — every
-    // other row is the same object identity. The `buildRow` cache uses
-    // that identity as a WeakMap key so unaffected rows reuse their
-    // previous `{values, cellStates}` instead of re-evaluating every
-    // column on every tick. Bars updates and column edits invalidate via
-    // the version + compiled args.
-    const built = baseRows.map((row) =>
-      buildRow(row, compiled, barsCacheVersion),
-    );
-    const filtered = bypassFilters ? built : filterRows(built, compiled.columns);
-    if (sort === null) return filtered;
-    return sortRows(filtered, sort);
+  //
+  // The `buildRow` pass costs ~one `evaluateLast` per (row × formula column).
+  // For 3 000 symbols × 4 formulas that's 12 000 AST walks on cold load —
+  // synchronously this blocked paint for several seconds. We chunk the build
+  // with a per-frame time budget so the main thread stays responsive: each
+  // batch runs until it has consumed ~`FRAME_BUDGET_MS`, then yields via
+  // `setTimeout(0)` and resumes on the next macrotask.
+  //
+  // Per-row identity caching (`buildRowCache`, keyed on row + symbolVer)
+  // makes incremental ticks cheap — only the changed symbol's row recomputes,
+  // every other row is a cache hit. So this loop is fast on subsequent runs
+  // and effectively only chunks during the genuine cold load.
+
+  /**
+   * Last successfully-built `ScreenerRow` per symbol. Used as the fallback
+   * for rows the chunked build hasn't reached yet — instead of emitting
+   * empty placeholders (which made cells flicker to "—" during scroll),
+   * we surface whatever values the row had at the previous full build.
+   *
+   * Keyed by symbol (not BaseRow identity) so it survives `setBaseRows`
+   * replacements that produce fresh BaseRow instances for the same
+   * universe. Tied to a `compiled` snapshot — when the column set changes,
+   * cached rows are invalid (different columns / formulas) and the map
+   * gets cleared.
+   *
+   * Declared *before* `placeholderRows` because the latter reads it during
+   * its own initialisation; reversing the order trips a TDZ
+   * `ReferenceError`.
+   */
+  const everBuiltRef = useRef<{
+    compiled: CompiledColumns | null;
+    rows: Map<string, ScreenerRow>;
+  }>({ compiled: null, rows: new Map() });
+
+  // Synchronous placeholders for the current `baseRows`. When the user
+  // switches lists, `baseRows` changes in the same render the table renders
+  // — without these, the consumer would briefly see the *previous* list's
+  // computed rows (the chunked-build state below trails by at least one
+  // microtask). Each slot prefers the symbol's last successful build (so
+  // re-visits to a symbol keep their values instead of going back to "—"),
+  // falling back to an empty-cell row for first-time symbols.
+  //
+  // Crucial: only reuse the cached row when its *compiled* snapshot matches
+  // the currently-rendered column set. Otherwise the cached row's
+  // `values` are keyed by the previous compile's column IDs, and the new
+  // table tries to read fields that don't exist — `row.values[newId]`
+  // comes back `undefined`, which crashed `formatValue` downstream.
+  // Adding mini-chart (which calls `useScreenerData` with `[]` columns,
+  // a different `compiled` reference) was the trigger.
+  const placeholderRows = useMemo<ScreenerRow[]>(() => {
+    const everBuiltState = everBuiltRef.current;
+    const reuseCache = everBuiltState.compiled === compiled;
+    return baseRows.map((row) => {
+      if (reuseCache) {
+        const cached = everBuiltState.rows.get(row.symbol);
+        if (cached !== undefined) return cached;
+      }
+      return { ...row, values: {}, cellStates: {} };
+    });
+  }, [baseRows, compiled]);
+
+  const [computed, setComputed] = useState<{
+    forBaseRows: BaseRow[] | null;
+    rows: ScreenerRow[];
+    /**
+     * `true` while the chunked build is still in progress. Filter/sort do
+     * not apply during this window because partial results misrepresent
+     * which rows pass the filter (an unbuilt row's value is `null`,
+     * making it look like a fail-the-filter row when it might actually
+     * match once evaluated). The widget can surface this as a "Building…"
+     * indicator if it wants.
+     */
+    building: boolean;
+  }>({ forBaseRows: null, rows: [], building: false });
+
+  /**
+   * Last filter+sort application — reused across ticks so the table doesn't
+   * reorder on every quote update. Sort runs *only* on explicit user
+   * action (column-header click, filter toggle, column edit, list
+   * switch). Live data updates re-filter the rows but keep the captured
+   * order — the user stays oriented to whatever symbol they were looking
+   * at, instead of watching the table reshuffle on every tick.
+   *
+   * The user can opt back into "auto-sort on every tick" via Settings →
+   * Screener → Auto-sort, which makes the previous live-sorting behaviour
+   * available for users who actually want rank changes to surface
+   * continuously (the rest of the time, manual is far less disorienting).
+   */
+  const autoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
+  const lastApplyRef = useRef<{
+    baseRows: BaseRow[];
+    compiled: CompiledColumns;
+    sort: SortState | null;
+    bypassFilters: boolean;
+    order: string[];
+    at: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (baseRows.length === 0) {
+      setComputed({ forBaseRows: baseRows, rows: [], building: false });
+      return;
+    }
+    let cancelled = false;
+    const FRAME_BUDGET_MS = 8;
+    const apply = (built: ScreenerRow[]): ScreenerRow[] => {
+      const filtered = bypassFilters
+        ? built
+        : filterRows(built, compiled.columns);
+      return sort !== null ? sortRows(filtered, sort) : filtered;
+    };
+
+    // Build order: visible viewport first, then everything else. The
+    // visible window is what the user is staring at — finishing those
+    // formula evaluations first means the table appears responsive even
+    // though the long tail of off-screen rows is still being built.
+    const visible = new Set(visibleSymbolsRef.current);
+    const order: number[] = new Array(baseRows.length);
+    let head = 0;
+    let tail = baseRows.length;
+    for (let i = 0; i < baseRows.length; i++) {
+      if (visible.has(baseRows[i]!.symbol)) order[head++] = i;
+      else order[--tail] = i;
+    }
+
+    // Sparse build buffer: each slot is filled by `buildRow` as the loop
+    // visits it. Placeholders are *not* eagerly allocated — on the
+    // common tick path the loop completes in one synchronous chunk
+    // (cache hits) and the buffer ends fully populated. We only
+    // materialise placeholders if we yield, and only for slots not yet
+    // visited — saves ~3 000 object allocations per quote tick.
+    //
+    // Reset `everBuiltRef` on column-set change — the cached rows are
+    // invalid for the new compiled set (different columns / formulas).
+    if (everBuiltRef.current.compiled !== compiled) {
+      everBuiltRef.current = { compiled, rows: new Map() };
+    }
+    const everBuilt = everBuiltRef.current.rows;
+
+    const built: Array<ScreenerRow | undefined> = new Array(baseRows.length);
+
+    // No intermediate setComputed — pushing partial state mid-build was
+    // the source of the "filtering shows a building list and then snaps
+    // to the real list" flicker. We yield to keep the main thread
+    // responsive (so scroll/clicks don't freeze during the build), but
+    // *don't* swap rows on screen until the build finishes. The user
+    // keeps seeing the previous state until the new state is fully
+    // ready, with no transient unfiltered-universe view.
+    void (async () => {
+      let lastYield = performance.now();
+      for (let k = 0; k < order.length; k++) {
+        const idx = order[k]!;
+        const row = buildRow(baseRows[idx]!, compiled);
+        built[idx] = row;
+        everBuilt.set(baseRows[idx]!.symbol, row);
+        const now = performance.now();
+        if (now - lastYield > FRAME_BUDGET_MS && k + 1 < order.length) {
+          await new Promise<void>((r) => setTimeout(r, 0));
+          if (cancelled) return;
+          lastYield = performance.now();
+        }
+      }
+      if (cancelled) return;
+      // Final pass — every row has real values. Decide whether to re-run
+      // filter+sort (expensive, reorders the table) or reuse the order
+      // from the previous apply (cheap, table stays stable while cells
+      // continue to flash). Filter is *always* fresh — only the sort
+      // reorder is throttled, so rows that newly match the filter
+      // appear (at the end), and rows that no longer match disappear,
+      // every tick.
+      const allBuilt = built as ScreenerRow[];
+      const filtered = bypassFilters
+        ? allBuilt
+        : filterRows(allBuilt, compiled.columns);
+
+      // useScreenerData no longer owns sort ordering. The screener-widget
+      // now manages its own `frozenSortKey` (a list of symbols in
+      // sorted order, captured at click time and held until the user
+      // re-sorts). That gives the user the explicit "snap once, freeze
+      // forever" behaviour they asked for: sort indicator can fade out
+      // independently of the actual row order, and quote ticks here
+      // pass through filtered rows in natural order — the widget
+      // reorders them for display using its frozen key. This hook is
+      // now strictly: build → filter → return. Sort is a UI concern.
+      const finalRows = filtered;
+
+      // Skip the state update when the result is element-wise identical
+      // to what's already on screen. Saves a downstream React render +
+      // virtualizer recompute when nothing actually changed for the
+      // viewport (e.g. a quote arrived for a row whose cell values
+      // didn't move and whose filter membership didn't change).
+      setComputed((prev) => {
+        if (
+          prev.forBaseRows === baseRows &&
+          !prev.building &&
+          prev.rows.length === finalRows.length
+        ) {
+          let same = true;
+          for (let i = 0; i < finalRows.length; i++) {
+            if (prev.rows[i] !== finalRows[i]) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        return { forBaseRows: baseRows, rows: finalRows, building: false };
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseRows, compiled, barsCacheVersion, sort, bypassFilters]);
+  }, [baseRows, compiled, sort, bypassFilters, barsCacheVersion, autoSort]);
+
+  // If the most recent compute pass was for a stale `baseRows` (list switch
+  // mid-render, before the effect above gets a chance to push a fresh
+  // result), fall back to the synchronous placeholder set so the user
+  // never sees the previous list's symbols in the new list's window.
+  const rows =
+    computed.forBaseRows === baseRows ? computed.rows : placeholderRows;
+
+  // Treat as "building" only while the result is for the current
+  // baseRows — a stale-tagged compute pass means we're showing
+  // placeholders synchronously, which already implies "no filter/sort".
+  const building =
+    computed.forBaseRows === baseRows ? computed.building : true;
 
   return {
     rows,
     status,
     error,
     listName: list?.name ?? null,
+    setVisibleSymbols,
+    building,
   };
 }
 
@@ -561,7 +900,10 @@ export function useScreenerData(
  */
 interface CachedRowBuild {
   compiled: CompiledColumns;
-  barsVer: number;
+  /** Bars version of `row.symbol` at build time (per-symbol counter from
+   *  bars-cache). Cache is reused only when the symbol's bars are
+   *  unchanged — a quote on AAPL won't invalidate MSFT's row. */
+  symbolVer: number;
   built: ScreenerRow;
 }
 const buildRowCache = new WeakMap<BaseRow, CachedRowBuild>();
@@ -569,13 +911,13 @@ const buildRowCache = new WeakMap<BaseRow, CachedRowBuild>();
 function buildRow(
   row: BaseRow,
   compiled: CompiledColumns,
-  barsVer: number,
 ): ScreenerRow {
+  const symbolVer = getSymbolVersion(row.symbol);
   const cached = buildRowCache.get(row);
   if (
     cached !== undefined &&
     cached.compiled === compiled &&
-    cached.barsVer === barsVer
+    cached.symbolVer === symbolVer
   ) {
     return cached.built;
   }
@@ -628,7 +970,7 @@ function buildRow(
     }
   }
   const built: ScreenerRow = { ...row, values, cellStates };
-  buildRowCache.set(row, { compiled, barsVer, built });
+  buildRowCache.set(row, { compiled, symbolVer, built });
   return built;
 }
 
@@ -685,7 +1027,7 @@ function compiledScanFieldsKey(compiled: CompiledColumns): string {
  * numerically; strings sort lexicographically; nulls sort last regardless of
  * direction (so unfilled cells don't outrank real data).
  */
-function sortRows(rows: ScreenerRow[], sort: SortState): ScreenerRow[] {
+export function sortRows(rows: ScreenerRow[], sort: SortState): ScreenerRow[] {
   const dir = sort.direction === "asc" ? 1 : -1;
   const out = [...rows];
   out.sort((a, b) => {
@@ -708,14 +1050,22 @@ function sortRows(rows: ScreenerRow[], sort: SortState): ScreenerRow[] {
 /**
  * Drop rows that don't satisfy every column-level filter.
  *
- * Rules per column with `filter.state !== "off"`:
- *   - For numeric value columns with a threshold (`op` + `params[0]`):
- *     * `state === "active"`   → row passes when value op threshold is true
- *     * `state === "inactive"` → row passes when it's NOT true
- *   - For columns without a usable threshold (filter.op missing, value
- *     non-numeric, etc.): the filter is treated as off — row passes.
- *   - Rows whose value is `null` for an active filter column don't pass
- *     (the filter says "must match" and we have nothing to test).
+ * Pending vs. failing distinction is critical here. A row's formula cell
+ * can be `null` for two very different reasons:
+ *
+ *   1. **Pending** — the symbol's bars haven't finished loading yet (cell
+ *      state is `idle` or `loading`). The formula was never evaluated, so
+ *      we don't actually know whether it would pass the filter. Dropping
+ *      these rows used to make filtered views *systematically miss
+ *      symbols* until the user scrolled them into view (which triggered
+ *      bars/quotes and finally produced a value). We now keep pending
+ *      rows in the result with empty cells — they'll either stay (pass)
+ *      or drop out (fail) once their bars finish loading and the next
+ *      build reflects the real value.
+ *
+ *   2. **Evaluated to null** — bars are loaded but the formula yielded
+ *      `null` (e.g. divide by zero, lookback exceeds available history,
+ *      compile error). These genuinely fail the filter and are dropped.
  *
  * `bypassFilters` mode skips this entirely (handled by the caller).
  */
@@ -732,10 +1082,14 @@ function filterRows(
 
       // Condition columns: filter on the boolean directly.
       // `active` keeps only TRUE rows, `inactive` keeps only FALSE rows.
-      // Cells with null (still computing / errored) drop on a hard filter.
       if (col.kind === "condition") {
         const v = row.values[col.id];
-        if (typeof v !== "boolean") return false;
+        if (typeof v !== "boolean") {
+          // Pending bars → keep; evaluated-to-null → drop.
+          const state = row.cellStates[col.id];
+          if (state === "idle" || state === "loading") continue;
+          return false;
+        }
         if (f.state === "active" && !v) return false;
         if (f.state === "inactive" && v) return false;
         continue;
@@ -746,7 +1100,12 @@ function filterRows(
       const threshold = f.params?.[0];
       if (op === undefined || typeof threshold !== "number") continue;
       const v = row.values[col.id];
-      if (typeof v !== "number") return false;
+      if (typeof v !== "number") {
+        // Same pending-vs-failed distinction as above.
+        const state = row.cellStates[col.id];
+        if (state === "idle" || state === "loading") continue;
+        return false;
+      }
       const matches = op === "gt" ? v > threshold : v < threshold;
       if (f.state === "active" && !matches) return false;
       if (f.state === "inactive" && matches) return false;

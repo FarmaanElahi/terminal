@@ -1,0 +1,60 @@
+/**
+ * `chrome.storage.local` — the single source of truth for `prefs.json`.
+ *
+ * No permission lifecycle, no prompt, no banner. Available in every
+ * extension context (sidepanel, SW, content scripts) so background
+ * work (chrome.alarms, SW alert evaluators) reads the same blob the
+ * sidepanel writes.
+ *
+ * 10 MB quota — prefs.json is typically tens of KB, even with
+ * thousands of alerts and user lists.
+ *
+ * Cross-machine sharing is handled out-of-band by Settings → Export /
+ * Import, which serialises the current blob to a JSON file the user
+ * can email to themselves / drop into iCloud / etc.
+ */
+
+import type { Preferences } from "@terminal/shared";
+
+const KEY = "terminal:prefs";
+
+export async function readChromePrefs(): Promise<Preferences | null> {
+  if (typeof chrome === "undefined" || chrome.storage === undefined) {
+    return null;
+  }
+  try {
+    const result = await chrome.storage.local.get(KEY);
+    const raw = result[KEY];
+    if (typeof raw !== "string" || raw.length === 0) return null;
+    return JSON.parse(raw) as Preferences;
+  } catch (err) {
+    console.warn("[terminal:chrome-prefs] read failed:", err);
+    return null;
+  }
+}
+
+export async function writeChromePrefs(prefs: Preferences): Promise<void> {
+  if (typeof chrome === "undefined" || chrome.storage === undefined) {
+    return;
+  }
+  try {
+    // Stringify rather than store the object directly — keeps the
+    // chrome.storage entry as a single value (faster get/set, no
+    // per-key quota math) and matches the on-disk JSON shape so the
+    // two stores stay structurally identical.
+    await chrome.storage.local.set({ [KEY]: JSON.stringify(prefs) });
+  } catch (err) {
+    console.warn("[terminal:chrome-prefs] write failed:", err);
+  }
+}
+
+export async function clearChromePrefs(): Promise<void> {
+  if (typeof chrome === "undefined" || chrome.storage === undefined) {
+    return;
+  }
+  try {
+    await chrome.storage.local.remove(KEY);
+  } catch (err) {
+    console.warn("[terminal:chrome-prefs] clear failed:", err);
+  }
+}

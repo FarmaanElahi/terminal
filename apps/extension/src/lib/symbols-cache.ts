@@ -34,7 +34,7 @@
  */
 
 import type { ScanQuery, ScanResponse } from "./protocol.js";
-import { fsStore } from "./storage/fs-store.js";
+import { getOne, putOne, STORE_SYMBOLS } from "./storage/idb.js";
 
 /** Bumped if the schema changes incompatibly (consumers should ignore older). */
 const CACHE_VERSION = 1;
@@ -70,6 +70,14 @@ export interface SymbolMeta {
    * build the per-symbol logo URL: `https://s3-symbol-logo.tradingview.com/{logo}.svg`
    */
   logo?: string;
+  /**
+   * Index memberships — TV's `indexes` field, projected to plain string
+   * names (e.g. `["NIFTY 50", "NIFTY 100", "NIFTY BANK"]`). Drives index
+   * watchlists (`sys:idx:*`) — the screener filters the cache by
+   * `idx.includes("NIFTY 50")` instead of round-tripping `/scan` with a
+   * proxy filter the upstream scanner doesn't natively support.
+   */
+  idx?: string[];
   /** Last close at sync time (snapshot, not live). */
   c?: number;
   /** Volume at sync time (snapshot). */
@@ -93,6 +101,7 @@ export const STATIC_FIELD_ORDER = [
   "market_cap_basic",
   "type",
   "logoid",
+  "indexes",
   "close",
   "volume",
   "change",
@@ -128,11 +137,9 @@ export function cacheKeyForScanQuery(q: ScanQuery): string {
   return `${m}_${e}`;
 }
 
-function pathFor(key: string): readonly string[] {
-  // Sanitise — keys never contain slashes, but be defensive.
-  const safe = key.replace(/[\/\\]/g, "_");
-  return ["symbols", `${safe}.json`];
-}
+// `pathFor` is gone — IDB takes the cache key verbatim, no filesystem
+// path mangling needed. Kept the export name `readSymbolCache(key)` so
+// the rest of the module + every consumer stays unchanged.
 
 /**
  * Map an `EXCHANGE:TICKER` symbol back to the cache file most likely to
@@ -226,49 +233,60 @@ export async function enrichFromCache(
  * Callers should be prepared for a no-op (cache miss) and fall back to
  * paying for a live /scan.
  */
+/**
+ * Filter the symbols in a cache file by index membership. Returns only
+ * those whose `idx` array (TV's `indexes` projected to names) contains
+ * `indexName`. Returns `null` when the cache file is missing — callers
+ * should surface a useful "Sync the market first" empty state.
+ */
+export async function readSymbolCacheByIndex(
+  cacheKey: string,
+  indexName: string,
+): Promise<SymbolMeta[] | null> {
+  const file = await readSymbolCache(cacheKey);
+  if (file === null) return null;
+  return file.symbols.filter((m) => m.idx?.includes(indexName) === true);
+}
+
 export async function readSymbolCache(key: string): Promise<CacheFile | null> {
-  if (fsStore.getState().kind !== "ready") return null;
-  let raw: string | null;
   try {
-    raw = await fsStore.readFile(pathFor(key));
-  } catch (err) {
-    console.warn("[symbols-cache] read failed:", err);
-    return null;
-  }
-  if (raw === null) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<CacheFile>;
+    const rec = await getOne<CacheFile>(STORE_SYMBOLS, key);
+    if (rec === null) return null;
     if (
-      parsed.v !== CACHE_VERSION ||
-      typeof parsed.key !== "string" ||
-      typeof parsed.refreshedAt !== "string" ||
-      !Array.isArray(parsed.symbols)
+      rec.v !== CACHE_VERSION ||
+      typeof rec.key !== "string" ||
+      typeof rec.refreshedAt !== "string" ||
+      !Array.isArray(rec.symbols)
     ) {
       return null;
     }
-    return parsed as CacheFile;
-  } catch {
+    return rec;
+  } catch (err) {
+    console.warn("[terminal:symbols-cache] read failed:", err);
     return null;
   }
 }
 
 /**
- * Write a freshly-fetched universe to disk under `key`. Atomic-ish via the
- * underlying FSA writable (truncate-then-write — old content is gone the
- * moment `close()` resolves).
+ * Write a freshly-fetched universe to IDB under `key`. Replaces any
+ * existing record for that key in a single transaction — IDB's `put`
+ * is atomic, so callers don't need to worry about partial writes.
  */
 export async function writeSymbolCache(
   key: string,
   symbols: SymbolMeta[],
 ): Promise<void> {
-  if (fsStore.getState().kind !== "ready") return;
   const file: CacheFile = {
     v: CACHE_VERSION,
     key,
     refreshedAt: new Date().toISOString(),
     symbols,
   };
-  await fsStore.writeFile(pathFor(key), JSON.stringify(file));
+  try {
+    await putOne(STORE_SYMBOLS, file);
+  } catch (err) {
+    console.warn("[terminal:symbols-cache] write failed:", err);
+  }
 }
 
 /**
@@ -289,6 +307,7 @@ export function metaFromScanRow(
     mcap,
     type,
     logo,
+    indexes,
     close,
     volume,
     chp,
@@ -301,6 +320,17 @@ export function metaFromScanRow(
   if (typeof mcap === "number" && Number.isFinite(mcap)) meta.mc = mcap;
   if (typeof type === "string" && type.length > 0) meta.t = type;
   if (typeof logo === "string" && logo.length > 0) meta.logo = logo;
+  // TV returns `indexes` as `[{name, proname}, …]`. We strip to just the
+  // human-readable names — that's what the UI filters on.
+  if (Array.isArray(indexes)) {
+    const idx: string[] = [];
+    for (const entry of indexes) {
+      if (entry === null || typeof entry !== "object") continue;
+      const n = (entry as { name?: unknown }).name;
+      if (typeof n === "string" && n.length > 0) idx.push(n);
+    }
+    if (idx.length > 0) meta.idx = idx;
+  }
   if (typeof close === "number" && Number.isFinite(close)) meta.c = close;
   if (typeof volume === "number" && Number.isFinite(volume)) meta.v = volume;
   if (typeof chp === "number" && Number.isFinite(chp)) meta.chp = chp;

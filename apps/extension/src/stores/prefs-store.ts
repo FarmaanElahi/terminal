@@ -30,6 +30,8 @@ const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   alertsEnabled: true,
   alertDefaultChannels: ["in_app", "chrome_notification", "sound"],
+  screenerSortRefreshMs: 5_000,
+  screenerAutoSort: false,
 };
 
 /**

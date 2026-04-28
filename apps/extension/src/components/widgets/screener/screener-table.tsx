@@ -64,6 +64,20 @@ interface ScreenerTableProps {
    * from every other color list (handled by `addSymbolsToList`).
    */
   targetLists: ReadonlyArray<List>;
+  /**
+   * Push the symbols that are currently inside (or near) the rendered
+   * viewport so the screener data hook can scope its live-quote
+   * subscription to them. Required because TradingView's WS upstream caps
+   * at ~1 200 active quote symbols per connection — a 3 000-symbol
+   * universe would otherwise silently lose realtime updates for
+   * everything past the cap.
+   */
+  onVisibleSymbolsChange?: (symbols: ReadonlyArray<string>) => void;
+  /**
+   * "Create alert…" context-menu item. Receives the row's symbol; the
+   * widget owns the alert-dialog state and uses this as the seed.
+   */
+  onCreateAlert?: (symbol: string) => void;
 }
 
 /** Per-column default width (px). User-set `column.width` overrides. */
@@ -130,6 +144,8 @@ export function ScreenerTable({
   targetLists,
   onResizeColumn,
   onReorderColumns,
+  onVisibleSymbolsChange,
+  onCreateAlert,
 }: ScreenerTableProps): React.ReactElement {
   // Live-resize preview state. While the user is mid-drag, we render the
   // column at the *preview* width without committing to settings; on
@@ -182,8 +198,38 @@ export function ScreenerTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSymbol]);
 
+  // (Previously this useLayoutEffect tried to "anchor" the scroll across
+  // `rows` reference changes by re-scrolling to keep the same top
+  // symbol visible. With auto-sort gone the row order is now stable
+  // across ticks, so the anchor isn't needed — and worse, it was
+  // racing the user's actual scroll: the anchor symbol was captured at
+  // the *previous* render, so a fast scroll between renders
+  // re-snapped the viewport back to where the user just left. Removed.
+  // Virtualizer scroll position survives same-length, same-symbol-order
+  // rows array changes naturally.)
+
   const virtualItems = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
+
+  // Push the rendered (overscan-included) symbol slice up to the data
+  // hook so it can scope the live-quote subscription. Debounced so a
+  // scroll burst doesn't churn through unsub/sub round-trips on every
+  // pixel; the visible-quote effect tolerates a ~150ms catch-up.
+  const visibleKey = useMemo(() => {
+    const out: string[] = [];
+    for (const v of virtualItems) {
+      const r = rows[v.index];
+      if (r !== undefined) out.push(r.symbol);
+    }
+    return out.join(",");
+  }, [virtualItems, rows]);
+  useEffect(() => {
+    if (onVisibleSymbolsChange === undefined) return;
+    const handle = window.setTimeout(() => {
+      onVisibleSymbolsChange(visibleKey === "" ? [] : visibleKey.split(","));
+    }, 150);
+    return () => window.clearTimeout(handle);
+  }, [visibleKey, onVisibleSymbolsChange]);
   const paddingTop = virtualItems.length > 0 ? virtualItems[0]!.start : 0;
   const paddingBottom =
     virtualItems.length > 0
@@ -275,6 +321,7 @@ export function ScreenerTable({
                 isSelected={row.symbol === selectedSymbol}
                 onSelect={onSelectSymbol}
                 targetLists={targetLists}
+                onCreateAlert={onCreateAlert}
               />
             );
           })}
@@ -477,6 +524,7 @@ const Row = memo(function Row({
   isSelected,
   onSelect,
   targetLists,
+  onCreateAlert,
 }: {
   row: ScreenerRow;
   columns: ScreenerColumn[];
@@ -486,6 +534,7 @@ const Row = memo(function Row({
   isSelected: boolean;
   onSelect: (symbol: string) => void;
   targetLists: ReadonlyArray<List>;
+  onCreateAlert?: (symbol: string) => void;
 }): React.ReactElement {
   return (
     <ContextMenu>
@@ -530,7 +579,11 @@ const Row = memo(function Row({
           })}
         </tr>
       </ContextMenuTrigger>
-      <RowContextMenuContent symbol={row.symbol} targetLists={targetLists} />
+      <RowContextMenuContent
+        symbol={row.symbol}
+        targetLists={targetLists}
+        onCreateAlert={onCreateAlert}
+      />
     </ContextMenu>
   );
 });
@@ -548,9 +601,11 @@ const Row = memo(function Row({
 function RowContextMenuContent({
   symbol,
   targetLists,
+  onCreateAlert,
 }: {
   symbol: string;
   targetLists: ReadonlyArray<List>;
+  onCreateAlert?: (symbol: string) => void;
 }): React.ReactElement {
   const updateList = usePrefsStore((s) => s.updateList);
   const allLists = usePrefsStore((s) => s.lists);
@@ -630,6 +685,11 @@ function RowContextMenuContent({
           )}
         </ContextMenuSubContent>
       </ContextMenuSub>
+      {onCreateAlert !== undefined ? (
+        <ContextMenuItem onSelect={() => onCreateAlert(symbol)}>
+          Add alert…
+        </ContextMenuItem>
+      ) : null}
       <ContextMenuItem
         onSelect={() => {
           void navigator.clipboard?.writeText(tickerOnly);
@@ -668,21 +728,13 @@ const Cell = memo(function Cell({
   logoid?: string;
 }): React.ReactElement {
   const cellRef = useRef<HTMLTableCellElement>(null);
-  const prevRef = useRef<ColumnValue>(value);
 
-  // Cell flash on numeric value change.
-  useEffect(() => {
-    const cell = cellRef.current;
-    if (cell === null) return;
-    const prev = prevRef.current;
-    prevRef.current = value;
-    if (typeof value !== "number" || typeof prev !== "number") return;
-    if (prev === value) return;
-    const cls = value > prev ? "cell-flash-up" : "cell-flash-down";
-    cell.classList.remove("cell-flash-up", "cell-flash-down");
-    void cell.offsetHeight;
-    cell.classList.add(cls);
-  }, [value]);
+  // Cell flash on value change was disabled — the constant up/down flicker
+  // across thousands of rows ticking adds visual noise without conveying
+  // anything the user actually uses (the value itself + chg% column tell
+  // the same story more clearly). It was also causing a layout repaint
+  // per cell per tick, which compounded into the scroll jank we just
+  // chased down.
 
   const isCondition = column.kind === "condition";
   const numeric = isNumericColumn(column);
@@ -860,7 +912,12 @@ function isNumericColumn(col: ScreenerColumn): boolean {
 }
 
 function formatValue(v: ColumnValue, fmt: ColumnFormat | undefined): string {
-  if (v === null) return "—";
+  // `v === undefined` covers an in-flight render where a row's `values`
+  // map doesn't yet contain an entry for this column's id (e.g. a cached
+  // placeholder row built against a stale compile). Type-system says
+  // `ColumnValue` excludes `undefined`, but we'd rather render "—" than
+  // crash on `(undefined).toLocaleString()`.
+  if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "✓" : "✗";
   if (typeof v === "string") return v;
   const decimals = fmt?.decimals ?? 2;

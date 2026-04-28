@@ -103,32 +103,48 @@ export function ListEditor({
 
   if (!open) return null;
 
+  // Built-in color lists are special: name / type / color are owned by the
+  // seed template and the store ignores any patch fields except `symbols`.
+  // The editor still opens for them (so the user can manage membership in
+  // bulk) — we just hide the type selector and lock the name field.
+  const isColorList =
+    initial !== null && isBuiltInColorListId(initial.id);
+
+  // For *creating* a list we still require at least one symbol / source —
+  // otherwise the user ends up with an empty list they didn't mean to make.
+  // For *editing* we let through any change, including an empty result, so
+  // the user can clear out the entire list (or whittle a combo down to
+  // zero sources) without the save button silently disabling.
   const canSave =
-    name.trim().length > 0 &&
-    (type === "combo"
-      ? sourceListIds.length > 0
-      : parsed.valid.length > 0);
+    (isColorList || name.trim().length > 0) &&
+    (initial !== null ||
+      (type === "combo"
+        ? sourceListIds.length > 0
+        : parsed.valid.length > 0));
 
   const handleSave = (): void => {
     if (!canSave) return;
-    // Refuse to overwrite a built-in color list via this editor — the prefs
-    // store rejects color-typed creates anyway, but the early check keeps
-    // the error path local.
-    if (initial !== null && isBuiltInColorListId(initial.id)) {
-      onClose();
-      return;
-    }
     const comboPatch =
       type === "combo"
         ? { sourceListIds, symbols: [] as string[] }
         : { sourceListIds: undefined };
     if (initial !== null) {
-      updateList(initial.id, {
-        name: name.trim(),
-        type,
-        symbols: type === "combo" ? [] : parsed.valid,
-        ...comboPatch,
-      });
+      // Color list path: only `symbols` matters — the store strips
+      // everything else for built-in color lists. Send just symbols so
+      // we don't carry stale name/type values across the call (cosmetic
+      // — the store would discard them anyway).
+      if (isColorList) {
+        updateList(initial.id, {
+          symbols: parsed.valid,
+        });
+      } else {
+        updateList(initial.id, {
+          name: name.trim(),
+          type,
+          symbols: type === "combo" ? [] : parsed.valid,
+          ...comboPatch,
+        });
+      }
       onSaved(initial.id);
     } else {
       const created = createList({
@@ -176,31 +192,43 @@ export function ListEditor({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. My Watchlist"
-              autoFocus
-              className="w-full rounded-sm border border-border bg-input px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
+              autoFocus={!isColorList}
+              disabled={isColorList}
+              className="w-full rounded-sm border border-border bg-input px-2 py-1 text-xs text-foreground outline-none focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
             />
+            {isColorList ? (
+              <p className="text-[10px] text-muted-foreground">
+                Built-in color list — name and color are fixed; only the
+                membership list is editable here.
+              </p>
+            ) : null}
           </Field>
 
-          <Field label="Type">
-            <div className="flex items-center gap-2">
-              <TypeButton
-                active={type === "simple"}
-                onClick={() => setType("simple")}
-              >
-                Simple
-              </TypeButton>
-              <TypeButton
-                active={type === "combo"}
-                onClick={() => setType("combo")}
-              >
-                Combo
-              </TypeButton>
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Color lists are five fixed buckets — tag symbols with the row
-              ribbon instead of creating new color lists here.
-            </p>
-          </Field>
+          {/* Color lists can't change type — they're permanently `color`.
+              Hide the selector entirely so the dialog stays focused on
+              what the user can actually edit. */}
+          {isColorList ? null : (
+            <Field label="Type">
+              <div className="flex items-center gap-2">
+                <TypeButton
+                  active={type === "simple"}
+                  onClick={() => setType("simple")}
+                >
+                  Simple
+                </TypeButton>
+                <TypeButton
+                  active={type === "combo"}
+                  onClick={() => setType("combo")}
+                >
+                  Combo
+                </TypeButton>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                Color lists are five fixed buckets — tag symbols with the row
+                ribbon instead of creating new color lists here.
+              </p>
+            </Field>
+          )}
 
           {type === "combo" ? (
             <Field label="Source lists">
@@ -390,13 +418,22 @@ function Field({
   label: string;
   children: React.ReactNode;
 }): React.ReactElement {
+  // `<div>` not `<label>` — the children include controls that have
+  // their own click semantics (combo checkboxes wrapped in their own
+  // labels, the symbol-search panel result buttons, the symbols
+  // textarea). Wrapping in an outer `<label>` made every click on a
+  // descendant also dispatch a synthetic click on the *first* form
+  // control inside, which (a) raced focus with whatever the user
+  // actually clicked and (b) produced nested-label DOM, which has
+  // undefined behaviour across browsers — checkbox toggles and search
+  // result clicks both stopped working reliably.
   return (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
       {children}
-    </label>
+    </div>
   );
 }
 

@@ -70,6 +70,15 @@ export interface List {
   sourceListIds?: string[];
   /** Only for system lists — the TV scanner query that defines membership. */
   scanQuery?: ScanQuery;
+  /**
+   * For index-flavoured system lists (e.g. NIFTY 50): name of the index
+   * to filter against TV's `indexes` field, plus the symbol-cache key
+   * whose contents to filter. The screener resolves this against the
+   * local FSA cache, populated by SyncDialog. Falls through to "empty +
+   * needs sync" when the cache is missing.
+   */
+  indexFilter?: string;
+  indexCacheKey?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -208,4 +217,21 @@ export interface Settings {
   theme: "dark" | "light";
   alertsEnabled: boolean;
   alertDefaultChannels: AlertChannel[];
+  /**
+   * How often (ms) the screener re-applies sort order on live updates.
+   * Currently unused — kept in the schema for back-compat with prefs
+   * blobs written by older builds. The current sort model is governed
+   * by `screenerAutoSort` instead.
+   */
+  screenerSortRefreshMs: number;
+  /**
+   * When `true`, the screener re-applies the active sort on every quote
+   * tick — rows continuously reshuffle as data changes (the classic
+   * "auto-sort" behaviour). When `false` (default), sorting is a
+   * one-shot: clicking a header sorts the currently-visible rows once,
+   * the captured order stays frozen against subsequent ticks, and the
+   * sort indicator clears after a short delay so the user can see at a
+   * glance that the table isn't "live-sorting" anymore.
+   */
+  screenerAutoSort: boolean;
 }

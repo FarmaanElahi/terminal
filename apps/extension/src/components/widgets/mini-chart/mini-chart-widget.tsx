@@ -27,7 +27,12 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { List } from "@terminal/shared";
-import { ChevronDown, Grid2x2, List as ListIcon } from "lucide-react";
+import {
+  ChevronDown,
+  Grid2x2,
+  List as ListIcon,
+  SlidersHorizontal,
+} from "lucide-react";
 import type React from "react";
 import { useMemo, useRef, useState } from "react";
 
@@ -35,6 +40,14 @@ import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import { CreateAlertDialog } from "../alerts/create-alert-dialog.js";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../../ui/dropdown-menu.js";
 import {
   Select,
   SelectContent,
@@ -44,6 +57,7 @@ import {
 } from "../../ui/select.js";
 import { getBuiltInLists, isBuiltInListId } from "../screener/built-in-lists.js";
 import { ListSelectionDialog } from "../screener/list-selection-dialog.js";
+import type { ScreenerColumn } from "../screener/types.js";
 import { useScreenerData } from "../screener/use-screener-data.js";
 
 import { MiniChartTile } from "./mini-chart-tile.js";
@@ -59,6 +73,8 @@ interface MiniChartSettings {
   /** Persisted MA overlay configs. Defaults to EMA 10/20/50/200 with the
    *  user-specified palette (orange/green/red/blue). */
   maConfigs?: MAConfig[];
+  /** Price-axis scale mode. `"linear"` (default) or `"log"`. */
+  scaleMode?: "linear" | "log";
 }
 
 const DEFAULT_TIMEFRAME = "1D";
@@ -79,7 +95,18 @@ const TIMEFRAMES: ReadonlyArray<{ value: string; label: string }> = [
   { value: "1M", label: "1M" },
 ];
 
-const GRID_COLUMN_OPTIONS = [2, 3, 4] as const;
+const GRID_COLUMN_OPTIONS = [1, 2, 3, 4] as const;
+
+/**
+ * Module-level constant — `useScreenerData(listId, [], null, false)` would
+ * otherwise hand the hook a fresh empty array per render. The hook
+ * memoises `compiled` against the columns reference, so a fresh array
+ * means a fresh `compiled`, which means the build effect's dep set
+ * changes every render and `setComputed` re-fires in a loop (React
+ * error #185 — "maximum update depth exceeded"). Sharing one array
+ * across all renders keeps `compiled` stable.
+ */
+const EMPTY_COLUMNS: ScreenerColumn[] = [];
 
 export function MiniChartWidget({
   instanceId,
@@ -95,6 +122,8 @@ export function MiniChartWidget({
     () => resolveMAConfigs(typed.maConfigs),
     [typed.maConfigs],
   );
+  const scaleMode: "linear" | "log" =
+    typed.scaleMode === "log" ? "log" : "linear";
 
   // Click-to-select wires through the channel system: clicking a tile
   // sets the active symbol on this widget's channel, which the screener,
@@ -105,7 +134,7 @@ export function MiniChartWidget({
   // scan / combo / simple / color). Empty columns + no sort + no filters
   // means we only pay for the universe resolution; no formula passes,
   // no buildRow churn.
-  const data = useScreenerData(listId, [], null, false);
+  const data = useScreenerData(listId, EMPTY_COLUMNS, null, false);
   const symbols = useMemo(
     () => data.rows.map((r) => r.symbol),
     [data.rows],
@@ -215,6 +244,70 @@ export function MiniChartWidget({
             ))}
           </SelectContent>
         </Select>
+
+        {/* Configure dropdown — MA toggles + scale mode. Persist on every
+            click so the user's preference survives a layout reload. */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              title="Configure overlays"
+              className="flex h-7 w-7 items-center justify-center rounded-sm border border-border/50 bg-background/50 text-muted-foreground hover:bg-background/80 hover:text-foreground"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              Moving averages
+            </DropdownMenuLabel>
+            {maConfigs.map((ma) => (
+              <DropdownMenuCheckboxItem
+                key={ma.id}
+                checked={ma.enabled}
+                // Keep the menu open so the user can flip several MAs at
+                // once without re-opening the dropdown each time.
+                onSelect={(e) => e.preventDefault()}
+                onCheckedChange={(next) => {
+                  const updated = maConfigs.map((m) =>
+                    m.id === ma.id ? { ...m, enabled: next === true } : m,
+                  );
+                  onSettingsChange({ maConfigs: updated });
+                }}
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full border border-border/40"
+                  style={{ backgroundColor: ma.color }}
+                />
+                <span className="flex-1 truncate">
+                  {ma.maType.toUpperCase()} {ma.length}
+                </span>
+              </DropdownMenuCheckboxItem>
+            ))}
+
+            <DropdownMenuSeparator />
+
+            <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              Price scale
+            </DropdownMenuLabel>
+            <DropdownMenuCheckboxItem
+              checked={scaleMode === "linear"}
+              onSelect={(e) => e.preventDefault()}
+              onCheckedChange={() =>
+                onSettingsChange({ scaleMode: "linear" })
+              }
+            >
+              Linear
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem
+              checked={scaleMode === "log"}
+              onSelect={(e) => e.preventDefault()}
+              onCheckedChange={() => onSettingsChange({ scaleMode: "log" })}
+            >
+              Logarithmic
+            </DropdownMenuCheckboxItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* ─── Body ────────────────────────────────────────────────── */}
@@ -262,6 +355,7 @@ export function MiniChartWidget({
                       timeframe={timeframe}
                       lookback={lookback}
                       maConfigs={maConfigs}
+                      scaleMode={scaleMode}
                       onSelect={setSelectedSymbol}
                       onCreateAlert={(s, price, tf) => {
                         // Round to 2 dp so the seed formula reads cleanly
@@ -309,7 +403,7 @@ export function MiniChartWidget({
 function clampColumns(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_GRID_COLUMNS;
   const i = Math.floor(n);
-  if (i < 2) return 2;
+  if (i < 1) return 1;
   if (i > 4) return 4;
   return i;
 }

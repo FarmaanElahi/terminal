@@ -1,6 +1,30 @@
-import { X } from "lucide-react";
+/**
+ * Tiny name-prompt modal for "Save as new set…" and "Rename set…".
+ *
+ * Backed by Radix `Dialog` so it stacks correctly above the parent
+ * `EditColumnsDialog` (also Radix, separate portal). The hand-rolled
+ * fixed-div version that lived here previously had a subtle bug:
+ * React events bubble up the *React tree*, not the DOM tree, so a
+ * click inside the save dialog (e.g. on the name input) propagated
+ * through the React-tree ancestor chain back into the
+ * EditColumnsDialog's column rows underneath, selecting them. Radix
+ * portals each dialog as a body-level sibling and traps the events
+ * properly.
+ */
+
 import type React from "react";
 import { useEffect, useState } from "react";
+
+import { Button } from "../../ui/button.js";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../ui/dialog.js";
+import { Input } from "../../ui/input.js";
+import { Label } from "../../ui/label.js";
 
 interface SaveColumnSetDialogProps {
   open: boolean;
@@ -12,14 +36,13 @@ interface SaveColumnSetDialogProps {
   onConfirm: (name: string) => void;
 }
 
-/** Tiny name-prompt modal for "Save as new set…" and "Rename set…". */
 export function SaveColumnSetDialog({
   open,
   mode,
   initialName,
   onClose,
   onConfirm,
-}: SaveColumnSetDialogProps): React.ReactElement | null {
+}: SaveColumnSetDialogProps): React.ReactElement {
   const [name, setName] = useState("");
 
   useEffect(() => {
@@ -27,72 +50,50 @@ export function SaveColumnSetDialog({
     setName(initialName ?? "");
   }, [open, initialName]);
 
-  if (!open) return null;
-
   const canSave = name.trim().length > 0;
-
   const handleConfirm = (): void => {
     if (!canSave) return;
     onConfirm(name.trim());
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60"
-      onClick={onClose}
-    >
-      <div
-        className="flex w-[360px] flex-col gap-3 rounded-sm border border-border bg-card p-4 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold">
+    <Dialog open={open} onOpenChange={(io) => !io && onClose()}>
+      <DialogContent className="w-full max-w-[360px] gap-0 overflow-hidden p-0">
+        <DialogHeader className="border-b border-border px-5 py-3">
+          <DialogTitle>
             {mode === "save" ? "Save column set" : "Rename column set"}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-3 p-5">
+          <Label className="flex flex-col gap-1.5">
+            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              Name
+            </span>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Momentum scan"
+              autoFocus
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleConfirm();
+                }
+              }}
+            />
+          </Label>
         </div>
 
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-            Name
-          </span>
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Momentum scan"
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleConfirm();
-              if (e.key === "Escape") onClose();
-            }}
-            className="w-full rounded-sm border border-border bg-input px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
-          />
-        </label>
-
-        <div className="mt-1 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-sm bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:opacity-90"
-          >
+        <DialogFooter className="gap-2 border-t border-border bg-muted/20 px-5 py-3">
+          <Button variant="ghost" size="sm" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!canSave}
-            onClick={handleConfirm}
-            className="rounded-sm bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-40"
-          >
+          </Button>
+          <Button size="sm" disabled={!canSave} onClick={handleConfirm}>
             {mode === "save" ? "Save" : "Rename"}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

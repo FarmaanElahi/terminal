@@ -10,7 +10,6 @@ import { CommandPalette } from "../components/CommandPalette.js";
 import { LayoutEngine } from "../components/dashboard/layout-engine.js";
 import { WidgetPortalProvider } from "../components/dashboard/widget-portal.js";
 import { AppHeader } from "../components/layout/header.js";
-import { OnboardingGate } from "../components/OnboardingGate.js";
 import { getBusClient } from "../lib/bus-client.js";
 import { hydrateStores, subscribeStoresToPrefs } from "../lib/prefs-sync.js";
 import { registerAllWidgets } from "../lib/register-widgets.js";
@@ -29,20 +28,21 @@ registerAllWidgets();
 /**
  * App root.
  *
- * Boot sequence:
- *   OnboardingGate (FSA permission gate)
- *     → Workspace:
- *         load prefs.json
- *         hydrateStores(prefs)            (layout-store + prefs-store)
- *         subscribeStoresToPrefs(saver)   (push every change back to disk)
- *         render AppHeader + LayoutEngine
+ * Boot sequence (all chrome.storage.local-driven, no permission flow):
+ *   1. Load `prefs.json` from chrome.storage.local — instant, always
+ *      available.
+ *   2. `hydrateStores(prefs)` — populate layout-store + prefs-store.
+ *   3. `subscribeStoresToPrefs(saver)` — every store mutation
+ *      debounce-saves back to chrome.storage.
+ *   4. Render AppHeader + LayoutEngine.
+ *
+ * Cross-machine prefs sharing is handled by Settings → Export / Import,
+ * not by a permanent FSA mount. Bulk artifacts (candles, symbols
+ * universe) live in IndexedDB — readable from both sidepanel and SW so
+ * background work can use them.
  */
 export function App(): React.ReactElement {
-  return (
-    <OnboardingGate>
-      <Workspace />
-    </OnboardingGate>
-  );
+  return <Workspace />;
 }
 
 function Workspace(): React.ReactElement {

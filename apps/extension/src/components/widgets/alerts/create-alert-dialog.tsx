@@ -29,9 +29,13 @@ import {
 } from "@terminal/shared";
 import { Plus, Trash2, Volume2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
+
+// Monaco editor — lazy-loaded; falls back to a plain textarea while the
+// ~3 MB bundle resolves on first dialog open.
+const FormulaEditor = lazy(() => import("../../FormulaEditor.js"));
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { Button } from "../../ui/button.js";
 import {
@@ -268,14 +272,25 @@ export function CreateAlertDialog({
 
           {/* Trigger formula */}
           <Field label="Trigger when…">
-            <textarea
-              value={formula}
-              onChange={(e) => setFormula(e.target.value)}
-              rows={3}
-              spellCheck={false}
-              placeholder="e.g. C > 1500 or RSI(C,14) > 80"
-              className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
-            />
+            <Suspense
+              fallback={
+                <textarea
+                  value={formula}
+                  onChange={(e) => setFormula(e.target.value)}
+                  rows={3}
+                  spellCheck={false}
+                  placeholder="e.g. C > 1500 or RSI(C,14) > 80"
+                  className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
+                />
+              }
+            >
+              <FormulaEditor
+                value={formula}
+                onChange={setFormula}
+                placeholder="e.g. C > 1500 or RSI(C,14) > 80"
+                height={80}
+              />
+            </Suspense>
             {formula.trim().length === 0 ? (
               <p className="text-[10px] text-muted-foreground">
                 C / O / H / L / V plus SMA, EMA, MIN, MAX, RSI. Same DSL as
@@ -442,12 +457,18 @@ function Field({
   label: string;
   children: React.ReactNode;
 }): React.ReactElement {
+  // `<div>` rather than `<label>` — the formula editor (Monaco) and
+  // guard editors live inside Field, and a wrapping `<label>` forwards
+  // every click on its descendants to the *first* form control inside
+  // it, which races Monaco's own focus/click handling and made the
+  // editor uneditable. The visible label text is plain — no implicit
+  // association needed.
   return (
-    <label className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-1.5">
       <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
       {children}
-    </label>
+    </div>
   );
 }

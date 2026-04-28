@@ -1,7 +1,11 @@
 import { FormulaError, parse } from "@terminal/shared";
 import { Settings2 } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+
+// Monaco is heavy (~3 MB) — lazy-load. The Suspense fallback below is a
+// plain textarea so the dialog stays usable while Monaco resolves.
+const FormulaEditor = lazy(() => import("../../FormulaEditor.js"));
 
 import { Button } from "../../ui/button.js";
 import {
@@ -508,16 +512,22 @@ function FormulaSourceFields({
       <Section title="Calculation Source">
         <div className="space-y-2">
           <Label>Formula</Label>
-          <textarea
-            value={column.formula}
-            onChange={(e) =>
-              update<FormulaColumn>({ formula: e.target.value })
+          <Suspense
+            fallback={
+              <FallbackTextarea
+                value={column.formula}
+                onChange={(v) => update<FormulaColumn>({ formula: v })}
+                placeholder="e.g. C / MINC20"
+              />
             }
-            rows={4}
-            spellCheck={false}
-            className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
-            placeholder="e.g. C / MINC20"
-          />
+          >
+            <FormulaEditor
+              value={column.formula}
+              onChange={(v) => update<FormulaColumn>({ formula: v })}
+              placeholder="e.g. C / MINC20"
+              height={96}
+            />
+          </Suspense>
           {validation.ok ? (
             column.formula.trim().length > 0 ? (
               <p className="text-[10px] text-success">parses cleanly</p>
@@ -591,16 +601,22 @@ function ConditionSourceFields({
       <Section title="Condition Expression">
         <div className="space-y-2">
           <Label>Expression</Label>
-          <textarea
-            value={column.formula}
-            onChange={(e) =>
-              update<ConditionColumn>({ formula: e.target.value })
+          <Suspense
+            fallback={
+              <FallbackTextarea
+                value={column.formula}
+                onChange={(v) => update<ConditionColumn>({ formula: v })}
+                placeholder="e.g. C > SMAC50"
+              />
             }
-            rows={4}
-            spellCheck={false}
-            className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
-            placeholder="e.g. C > SMAC50"
-          />
+          >
+            <FormulaEditor
+              value={column.formula}
+              onChange={(v) => update<ConditionColumn>({ formula: v })}
+              placeholder="e.g. C > SMAC50"
+              height={96}
+            />
+          </Suspense>
           {validation.ok ? (
             column.formula.trim().length > 0 ? (
               <p className="text-[10px] text-success">parses cleanly</p>
@@ -726,6 +742,33 @@ function ColorInput({
         className="flex-1 font-mono"
       />
     </div>
+  );
+}
+
+/**
+ * Fallback textarea rendered while Monaco is still loading on first
+ * dialog open. Same shape and styling as the original textarea, so the
+ * user can already start typing — Monaco upgrades the field in place
+ * once its bundle resolves.
+ */
+function FallbackTextarea({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+}): React.ReactElement {
+  return (
+    <textarea
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      rows={4}
+      spellCheck={false}
+      placeholder={placeholder}
+      className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
+    />
   );
 }
 

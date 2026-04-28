@@ -77,10 +77,14 @@ export interface ScanQuery {
 /**
  * Raw TV scanner response — `s` is the symbol ("EXCHANGE:TICKER"), `d` is
  * an array of values aligned with the `columns` request order.
+ *
+ * Most fields are scalar (string / number / boolean / null) but a few —
+ * notably `indexes` — return arrays of small objects (e.g. `[{name, proname}]`).
+ * We widen the cell type to `unknown` and let consumers narrow per column.
  */
 export interface ScanResponse {
   totalCount: number;
-  data: Array<{ s: string; d: Array<string | number | boolean | null> }>;
+  data: Array<{ s: string; d: Array<unknown> }>;
 }
 
 // ---------------------------------------------------------------------------

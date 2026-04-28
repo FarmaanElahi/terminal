@@ -699,6 +699,36 @@ export function ScreenerWidget({
         )}
       </div>
 
+      {/* Status bar — bottom-left counter showing how many symbols are
+          currently rendered vs the underlying universe. With a filter
+          active the user gets an immediate sense of how aggressive the
+          filter is; without one it's a simple universe size readout.
+          The counter sits in a thin shrink-0 row so it stays visible
+          regardless of how the table scrolls. */}
+      {data.status === "ready" ? (
+        <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card/50 px-3 py-1 text-[10px] text-muted-foreground">
+          {hasActiveFilters && !filtersBypassed ? (
+            <span className="font-tabular tabular-nums">
+              <span className="text-foreground">
+                {displayRows.length.toLocaleString()}
+              </span>{" "}
+              of{" "}
+              <span className="text-foreground">
+                {data.totalCount.toLocaleString()}
+              </span>{" "}
+              symbols match
+            </span>
+          ) : (
+            <span className="font-tabular tabular-nums">
+              <span className="text-foreground">
+                {data.totalCount.toLocaleString()}
+              </span>{" "}
+              symbol{data.totalCount === 1 ? "" : "s"}
+            </span>
+          )}
+        </div>
+      ) : null}
+
       {/* ─── Modals ─────────────────────────────────────────────────── */}
       <EditColumnsDialog
         open={editColumnsOpen}

@@ -117,6 +117,13 @@ export interface ScreenerData {
    * understands the table will reflow once compute finishes.
    */
   building: boolean;
+  /**
+   * Size of the resolved universe *before* per-column filters are
+   * applied. The widget pairs this with `rows.length` to render a
+   * "filtered / total" status counter — so the user can tell at a
+   * glance how many symbols their filter is hiding.
+   */
+  totalCount: number;
 }
 
 interface CompiledFormula {
@@ -884,6 +891,7 @@ export function useScreenerData(
     listName: list?.name ?? null,
     setVisibleSymbols,
     building,
+    totalCount: baseRows.length,
   };
 }
 

@@ -235,6 +235,8 @@ export function SettingsSheet({
  */
 function ScreenerSection(): React.ReactElement {
   const autoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
+  const eodEnabled = usePrefsStore((s) => s.settings.enableEodRefresh);
+  const eodHour = usePrefsStore((s) => s.settings.eodRefreshHourLocal);
   const updateSettings = usePrefsStore((s) => s.updateSettings);
   return (
     <Section
@@ -252,6 +254,42 @@ function ScreenerSection(): React.ReactElement {
         />
         Auto-sort on data updates
       </label>
+      <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">
+        <label className="flex items-center gap-2 text-[11px] text-foreground">
+          <input
+            type="checkbox"
+            checked={eodEnabled}
+            onChange={(e) =>
+              updateSettings({ enableEodRefresh: e.target.checked })
+            }
+            className="h-3.5 w-3.5 accent-primary"
+          />
+          Auto-refresh candles after market close
+        </label>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          The service worker checks once an hour and pulls fresh history
+          for every cached symbol once the local time crosses the
+          configured hour. Runs at most once per ~12 h.
+        </p>
+        <label className="flex items-center gap-2 text-[11px] text-foreground">
+          Refresh after (24 h, local time)
+          <input
+            type="number"
+            min={0}
+            max={23}
+            step={1}
+            value={eodHour}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n) && n >= 0 && n <= 23) {
+                updateSettings({ eodRefreshHourLocal: Math.round(n) });
+              }
+            }}
+            disabled={!eodEnabled}
+            className="h-7 w-16 rounded-sm border border-border/60 bg-background/40 px-2 text-[11px] tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
+          />
+        </label>
+      </div>
     </Section>
   );
 }

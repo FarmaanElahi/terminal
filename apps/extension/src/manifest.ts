@@ -32,7 +32,14 @@ export default defineManifest({
     service_worker: "src/background/index.ts",
     type: "module",
   },
-  permissions: ["sidePanel", "storage", "notifications", "scripting", "tabs"],
+  permissions: [
+    "sidePanel",
+    "storage",
+    "notifications",
+    "scripting",
+    "tabs",
+    "alarms",
+  ],
   host_permissions: [
     "wss://tv-realtime.devfarmaan.workers.dev/*",
     "ws://localhost:8787/*",

@@ -32,6 +32,9 @@ const DEFAULT_SETTINGS: Settings = {
   alertDefaultChannels: ["in_app", "chrome_notification", "sound"],
   screenerSortRefreshMs: 5_000,
   screenerAutoSort: false,
+  enableEodRefresh: true,
+  eodRefreshHourLocal: 16,
+  favouriteListIds: [],
 };
 
 /**

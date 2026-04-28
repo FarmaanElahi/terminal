@@ -125,6 +125,22 @@ export async function deleteOne(
   });
 }
 
+/**
+ * List every primary key in a store. Used by the end-of-day refresher
+ * to enumerate which `(symbol, timeframe)` pairs are currently cached
+ * — those are the ones we re-fetch after market close to keep the
+ * dataset fresh for the next session.
+ */
+export async function listKeys(storeName: string): Promise<string[]> {
+  const db = await openDB();
+  return new Promise<string[]>((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly");
+    const req = tx.objectStore(storeName).getAllKeys();
+    req.onsuccess = () => resolve((req.result as IDBValidKey[]).map((k) => String(k)));
+    req.onerror = () => reject(req.error);
+  });
+}
+
 /** Wipe one store entirely. Used by the "Clear cache" affordance. */
 export async function clearStore(storeName: string): Promise<void> {
   const db = await openDB();

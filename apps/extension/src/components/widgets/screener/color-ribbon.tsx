@@ -43,10 +43,12 @@ import { useColorTagStore } from "./color-tag-store.js";
  * when tagged; muted-foreground/25 when not). This matches terminal-data:
  * an outline-only mode would visually re-introduce the lucide look.
  */
-function FlagGlyph({
+export function FlagGlyph({
   className,
+  style,
 }: {
   className?: string;
+  style?: React.CSSProperties;
 }): React.ReactElement {
   return (
     <svg
@@ -58,6 +60,7 @@ function FlagGlyph({
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
+      style={style}
     >
       <path d="M0 0h24l-8 12 8 12H0V0z" fill="currentColor" />
     </svg>

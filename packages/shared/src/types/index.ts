@@ -234,4 +234,27 @@ export interface Settings {
    * glance that the table isn't "live-sorting" anymore.
    */
   screenerAutoSort: boolean;
+  /**
+   * Auto-refresh the IDB candle cache after market close. The SW
+   * checks once an hour; when local time is past
+   * `eodRefreshHourLocal` and the previous refresh was more than ~12 h
+   * ago, it walks every cached `(symbol, timeframe)` key and pulls
+   * fresh bars over the proxy's HTTP `/bars` endpoint. Default
+   * enabled — keeps the dataset current without the user having to
+   * trigger a manual sync.
+   */
+  enableEodRefresh: boolean;
+  /**
+   * Local hour-of-day after which the EOD refresh is allowed to run
+   * (24 h, browser-local time). Default 16 — about 30 min after NSE
+   * close in IST and well before US session for IST-based users.
+   */
+  eodRefreshHourLocal: number;
+  /**
+   * Lists the user has pinned to the screener toolbar's favourites
+   * strip. Stored as an ordered array of list IDs (insertion order
+   * controls display order). Empty by default — the user opts in via
+   * the star button in the list-selection dialog.
+   */
+  favouriteListIds: string[];
 }

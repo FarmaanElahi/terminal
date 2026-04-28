@@ -16,6 +16,7 @@ import { DEFAULT_WS_URL, type WsStatus } from "../lib/protocol.js";
 import { BarStreamHub } from "./bar-stream-hub.js";
 import { Bus } from "./bus.js";
 import { ChartHub } from "./chart-hub.js";
+import { setupEodRefresh } from "./eod-refresh.js";
 import { QuoteHub } from "./quote-hub.js";
 import { WsClient, type ProxyClientMsg, type ProxyServerMsg } from "./ws-client.js";
 
@@ -118,6 +119,12 @@ async function boot(): Promise<void> {
   });
 
   ws.connect();
+
+  // Hook the end-of-day refresher into the same `ws` instance so it can
+  // derive the proxy's HTTP origin from the current WS URL — keeps the
+  // refresh aimed at whichever proxy the user has configured (prod /
+  // localhost / staging) without an extra setting.
+  setupEodRefresh(() => ws.getUrl());
 }
 
 function dispatchProxy(

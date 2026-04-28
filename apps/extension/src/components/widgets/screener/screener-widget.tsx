@@ -30,7 +30,7 @@ import {
 import { CreateAlertDialog } from "../alerts/create-alert-dialog.js";
 
 import { getBuiltInLists, isBuiltInListId } from "./built-in-lists.js";
-import { buildColorMembership } from "./color-ribbon.js";
+import { buildColorMembership, FlagGlyph } from "./color-ribbon.js";
 import { copySymbolsToClipboard } from "./copy-symbols.js";
 import { EditColumnsDialog } from "./edit-columns-dialog.js";
 import { ListEditor } from "./list-editor.js";
@@ -426,6 +426,23 @@ export function ScreenerWidget({
   const selectedUserList =
     listId !== null && !isBuiltInListId(listId) ? selectedList : null;
 
+  // Favourites — user-curated subset of `allLists` to surface as
+  // quick-pick circles in the toolbar. Resolved by `favouriteListIds`
+  // from settings, in insertion order; ids that no longer point at a
+  // real list (deleted, renamed) are silently skipped.
+  const favouriteListIds = usePrefsStore(
+    (s) => s.settings.favouriteListIds,
+  );
+  const favouriteLists = useMemo(() => {
+    const byId = new Map(allLists.map((l) => [l.id, l]));
+    const out: typeof allLists = [];
+    for (const id of favouriteListIds) {
+      const l = byId.get(id);
+      if (l !== undefined) out.push(l);
+    }
+    return out;
+  }, [favouriteListIds, allLists]);
+
   // Keyboard handler — attached to the widget root with `tabIndex={0}` so
   // the user can arrow-navigate the screener after clicking on it.
   // Stop propagation on Up/Down so the layout's pane navigation doesn't
@@ -482,7 +499,7 @@ export function ScreenerWidget({
         <button
           type="button"
           onClick={() => setListDialogOpen(true)}
-          className="flex h-7 items-center gap-1.5 rounded-sm border border-border/50 bg-background/50 px-2.5 text-xs font-medium text-foreground hover:bg-background/80"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-sm border border-border/50 bg-background/50 px-2.5 text-xs font-medium text-foreground hover:bg-background/80"
         >
           {selectedList?.type === "color" &&
           typeof selectedList.color === "string" &&
@@ -499,47 +516,71 @@ export function ScreenerWidget({
           </span>
           <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
         </button>
-        <button
-          type="button"
-          onClick={() => setListEditor({ open: true, initial: null })}
-          className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          title="Create list"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-        {selectedUserList !== null ? (
-          <button
-            type="button"
-            title="Edit list"
-            onClick={() =>
-              setListEditor({ open: true, initial: selectedUserList })
-            }
-            className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Pencil className="h-3 w-3" />
-          </button>
-        ) : null}
 
-        {/* Search & add — opens the command palette scoped to the active
-            list. Same destination as Cmd+K, just discoverable via the
-            visible button. */}
-        <button
-          type="button"
-          title="Search & add symbols (⌘K)"
-          onClick={() => useCommandPaletteStore.getState().setOpen(true)}
-          className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Search className="h-3.5 w-3.5" />
-        </button>
+        {/* Favourites strip — opt-in quick-pick icons for lists the
+            user has pinned via the star button in the list-selection
+            dialog. Stays empty until they pin something, so the
+            toolbar is uncluttered by default. Color lists render as
+            the same flag-ribbon glyph the symbol-row ribbon uses
+            (filled with the bucket's color) — the visual is shared
+            across the screener so "blue flag = my blue list" works
+            uniformly. Simple / combo lists use the first letter of
+            their name. The active list gets a primary-color ring.
+            Overflow scrolls horizontally so the toolbar stays a
+            single row. */}
+        <div className="scrollbar-thin flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {favouriteLists.map((l) => {
+            const isActive = listId === l.id;
+            // Sized to match a default Lucide icon button (p-1 around a
+            // ~14 px glyph). The circle itself is h-3.5 w-3.5 so the
+            // entire control reads visually as one more icon in the
+            // toolbar row, not a chunky avatar tile.
+            const ring = isActive
+              ? "ring-1 ring-primary ring-offset-1 ring-offset-card"
+              : "hover:ring-1 hover:ring-border/80";
+            const initial = l.name.charAt(0).toUpperCase();
+            const isColorList =
+              l.type === "color" &&
+              typeof l.color === "string" &&
+              l.color.length > 0;
+            return (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => handleListChange(l.id)}
+                title={l.name}
+                className="shrink-0 rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <span
+                  className={`flex h-3.5 w-3.5 items-center justify-center overflow-hidden rounded-full border border-border/60 bg-background/40 transition-shadow ${ring}`}
+                >
+                  {isColorList ? (
+                    // Inline `color` so `currentColor` in the glyph
+                    // resolves to the bucket's swatch — same visual as
+                    // the symbol-row ribbon.
+                    <FlagGlyph
+                      className="h-2.5 w-2.5"
+                      style={{ color: l.color }}
+                    />
+                  ) : (
+                    <span className="font-mono text-[8px] font-semibold leading-none text-foreground">
+                      {initial}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-        <div className="flex-1" />
-
-        {/* FilterX (bypass) — only visible when there's at least one active filter */}
+        {/* FilterX (bypass) — only visible when there's at least one active
+            filter. Sits between favourites and the kebab so it stays
+            within easy reach without crowding the row. */}
         {hasActiveFilters ? (
           <button
             type="button"
             onClick={handleToggleBypassFilters}
-            className={`rounded-sm p-1 transition-colors ${
+            className={`shrink-0 rounded-sm p-1 transition-colors ${
               filtersBypassed
                 ? "bg-warning/10 text-warning"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -558,43 +599,51 @@ export function ScreenerWidget({
           </button>
         ) : null}
 
-        {/* Edit columns */}
-        <button
-          type="button"
-          onClick={() => setEditColumnsOpen(true)}
-          className={`rounded-sm p-1 transition-colors hover:bg-muted hover:text-foreground ${
-            dirty ? "text-warning" : "text-muted-foreground"
-          }`}
-          title={
-            activeSet !== null
-              ? dirty
-                ? `Edit columns — ${activeSet.name} has unsaved changes`
-                : `Edit columns — ${activeSet.name}`
-              : "Edit columns"
-          }
-        >
-          <Columns3 className="h-3.5 w-3.5" />
-        </button>
-
-        {/* List options kebab */}
+        {/* Single overflow kebab — folds in everything that used to live
+            as separate buttons (new list, search & add, edit columns)
+            plus the per-list actions (rename/edit, delete, copy). The
+            extra click is worth it: the toolbar reads as "list +
+            favourites + filter toggle" without an iconbar of fiddly
+            actions distracting from the active universe. */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="List options"
+              className="shrink-0 rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              title="More options"
             >
               <MoreVertical className="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuItem
+              onSelect={() => setListEditor({ open: true, initial: null })}
+            >
+              <Plus className="h-3 w-3" />
+              New list
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => useCommandPaletteStore.getState().setOpen(true)}
+            >
+              <Search className="h-3 w-3" />
+              Add symbols to list…
+              <span className="ml-auto font-tabular text-[10px] text-muted-foreground">
+                ⌘K
+              </span>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setListDialogOpen(true)}>
               <ListIcon className="h-3 w-3" />
-              Add symbol list
+              Browse all lists…
             </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setEditColumnsOpen(true)}>
-              <Columns3 className="h-3 w-3" />
-              Edit columns
+              <Columns3 className={`h-3 w-3 ${dirty ? "text-warning" : ""}`} />
+              <span className={dirty ? "text-warning" : ""}>
+                Edit columns
+                {activeSet !== null
+                  ? ` — ${activeSet.name}${dirty ? " *" : ""}`
+                  : ""}
+              </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -609,9 +658,9 @@ export function ScreenerWidget({
                 </span>
               ) : null}
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
             {selectedUserList !== null ? (
               <>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() =>
                     setListEditor({ open: true, initial: selectedUserList })
@@ -632,11 +681,7 @@ export function ScreenerWidget({
                   Delete list
                 </DropdownMenuItem>
               </>
-            ) : (
-              <DropdownMenuItem disabled>
-                Built-in list — no actions
-              </DropdownMenuItem>
-            )}
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

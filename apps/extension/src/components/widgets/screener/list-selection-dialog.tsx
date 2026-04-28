@@ -1,5 +1,5 @@
 import type { List } from "@terminal/shared";
-import { Check, Copy, ListIcon, Search } from "lucide-react";
+import { Check, Copy, ListIcon, Search, Star } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
 
@@ -180,6 +180,22 @@ function ListTable({
   isCombo: boolean;
   onSelect: (id: string) => void;
 }): React.ReactElement {
+  // Favourites — pinned to the screener's toolbar strip. Toggled per-row
+  // via the star button. Stored as an ordered array of ids in
+  // settings; insertion order controls the display order in the
+  // toolbar, so a freshly-favourited list appears at the end of the
+  // strip rather than alphabetically.
+  const favouriteIds = usePrefsStore(
+    (s) => s.settings.favouriteListIds,
+  );
+  const updateSettings = usePrefsStore((s) => s.updateSettings);
+  const favSet = useMemo(() => new Set(favouriteIds), [favouriteIds]);
+  const toggleFavourite = (id: string): void => {
+    const next = favSet.has(id)
+      ? favouriteIds.filter((x) => x !== id)
+      : [...favouriteIds, id];
+    updateSettings({ favouriteListIds: next });
+  };
   if (rows.length === 0) {
     return (
       <div className="flex h-32 items-center justify-center text-xs text-muted-foreground">
@@ -264,19 +280,48 @@ function ListTable({
                 {countFor(list)}
               </td>
               <td className="border-b border-border/50 px-1">
-                {canCopyHere ? (
+                <div className="flex items-center justify-end gap-0.5">
+                  {/* Star toggle — pin to the screener's favourites
+                      strip. Stays visible (not hover-only) when
+                      already favourited so the user can find it
+                      again to unpin. */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      void copySymbolsToClipboard(list.symbols);
+                      toggleFavourite(list.id);
                     }}
-                    title="Copy symbols (comma-separated EXCHANGE:TICKER)"
-                    className="rounded-sm p-1 text-muted-foreground/40 opacity-0 transition-all hover:bg-muted hover:text-foreground group-hover:opacity-100"
+                    title={
+                      favSet.has(list.id)
+                        ? "Remove from toolbar favourites"
+                        : "Pin to toolbar favourites"
+                    }
+                    className={cn(
+                      "rounded-sm p-1 transition-all hover:bg-muted hover:text-foreground",
+                      favSet.has(list.id)
+                        ? "text-warning"
+                        : "text-muted-foreground/40 opacity-0 group-hover:opacity-100",
+                    )}
                   >
-                    <Copy className="h-3 w-3" />
+                    <Star
+                      className="h-3 w-3"
+                      fill={favSet.has(list.id) ? "currentColor" : "none"}
+                    />
                   </button>
-                ) : null}
+                  {canCopyHere ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void copySymbolsToClipboard(list.symbols);
+                      }}
+                      title="Copy symbols (comma-separated EXCHANGE:TICKER)"
+                      className="rounded-sm p-1 text-muted-foreground/40 opacity-0 transition-all hover:bg-muted hover:text-foreground group-hover:opacity-100"
+                    >
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  ) : null}
+                </div>
               </td>
             </tr>
           );

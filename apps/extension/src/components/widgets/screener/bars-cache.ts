@@ -7,10 +7,12 @@
  *     to FSA so next session is instant.
  *   - **Initial subscribe (1W / 1M / 3M / 6M / 12M)**: subscribe to the
  *     underlying 1D series and aggregate locally. No separate fetch.
- *   - **1D quote-driven updates**: each quote tick supplies today's
- *     `open_price` / `high_price` / `low_price` / `volume` / `lp` directly
- *     from TradingView. After updating today's 1D bar, the trailing bar of
- *     every active derived timeframe for that symbol is recomputed.
+ *   - **1D snapshot updates**: the screener polls `/scan` every 10 s with
+ *     OHLCV + `daily-bar.time` columns and feeds each row into
+ *     `applyScanSnapshot`. That patches today's 1D bar and recomputes the
+ *     trailing bar of every active derived timeframe for the symbol.
+ *     (Quote ticks no longer touch this cache — they only drive the
+ *     screener's built-in `Last / Chg % / Volume` row columns.)
  *   - **`refreshBars(symbols)` / `persistBars(symbols)`**: force-fetch
  *     daily history and write to FSA. The global "Sync market data" action
  *     uses `persistBars` (no in-memory store) for thousands of symbols.
@@ -27,7 +29,7 @@
 import { OhlcvStore, type Candle } from "@terminal/shared";
 
 import { getBusClient } from "../../../lib/bus-client.js";
-import type { Bar, QuoteData } from "../../../lib/protocol.js";
+import type { Bar } from "../../../lib/protocol.js";
 import {
   readCandles,
   readManyCandles,
@@ -64,7 +66,7 @@ const listeners = new Set<() => void>();
 
 /**
  * Per-symbol monotonic version counter. Bumped whenever any timeframe of
- * the symbol's bars changes (load, applyQuote, derived re-aggregate). The
+ * the symbol's bars changes (load, applyScanSnapshot, derived re-aggregate). The
  * screener uses this to skip `buildRow` work for rows whose symbol hasn't
  * changed — without this, a single quote tick on one symbol would invalidate
  * the buildRow cache for all 3 000 rows on every animation frame, which is
@@ -263,7 +265,7 @@ export function subscribeBars(
  *   - Tracks itself in `derivedSubscribers` so post-load and per-tick
  *     aggregation can find it.
  *   - Triggers an initial aggregate; subsequent updates are driven by the
- *     1D path (loadBars or applyQuote) calling `recomputeDerived`.
+ *     1D path (loadBars or applyScanSnapshot) calling `recomputeDerived`.
  */
 function subscribeDerivedBars(
   symbol: string,
@@ -608,48 +610,69 @@ async function fetchAndStore(
 }
 
 /**
- * Apply a quote tick to today's 1D bar.
- *
- * Quotes carry `open_price` / `high_price` / `low_price` / `volume` directly
- * from TV — we use those rather than deriving from `lp`. This means any
- * intraday spike/drop that TV's quote has captured is reflected, even if
- * we missed the actual tick.
- *
- * Other timeframes are NOT touched by quotes (they'd be wrong: `lp` is
- * 1D-aligned by definition).
+ * Snapshot of today's 1D OHLCV from the `/scan` poll. `t` is the bar's
+ * timestamp in seconds since epoch (TV's `daily-bar.time` column).
  */
-export function applyQuote(symbol: string, quote: QuoteData): void {
-  const lp = quote.lp;
-  if (typeof lp !== "number" || !Number.isFinite(lp)) return;
+export interface ScanSnapshot {
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+/**
+ * Apply a periodic `/scan` snapshot to today's 1D bar. Mutates only the
+ * in-memory `OhlcvStore` — the FSA-backed candle cache stays untouched
+ * because today's bar isn't final (the EOD background refresh writes
+ * closed bars).
+ *
+ * If the loaded series ends on an older day than the snapshot, append a
+ * new bar (handles the open-screener-across-midnight case). If the
+ * snapshot is older than the trailing bar, drop it as stale.
+ */
+export function applyScanSnapshot(symbol: string, snap: ScanSnapshot): void {
+  if (
+    !Number.isFinite(snap.t) ||
+    !Number.isFinite(snap.o) ||
+    !Number.isFinite(snap.h) ||
+    !Number.isFinite(snap.l) ||
+    !Number.isFinite(snap.c) ||
+    !Number.isFinite(snap.v)
+  ) {
+    return;
+  }
 
   const view = store.getView(symbol, "1D");
   if (view === null || view.length === 0) return;
 
   const i = view.length - 1;
   const lastTs = view.timestamp?.[i] ?? 0;
-  const open = numberOr(quote.open_price, view.open[i]!);
-  const high = numberOr(quote.high_price, view.high[i]!);
-  const low = numberOr(quote.low_price, view.low[i]!);
-  const volume = numberOr(quote.volume, view.volume[i]!);
 
-  // Skip when nothing meaningful changed.
+  // Stale snapshot — the loaded series already has a bar past this timestamp.
+  if (snap.t < lastTs) return;
+
+  // Same-day snapshot: skip when nothing changed (cheap fast-path that
+  // saves a re-aggregate + notify across thousands of symbols).
   if (
-    lp === view.close[i] &&
-    high === view.high[i] &&
-    low === view.low[i] &&
-    open === view.open[i] &&
-    volume === view.volume[i]
+    snap.t === lastTs &&
+    snap.o === view.open[i] &&
+    snap.h === view.high[i] &&
+    snap.l === view.low[i] &&
+    snap.c === view.close[i] &&
+    snap.v === view.volume[i]
   ) {
     return;
   }
 
   store.addRealtime(symbol, "1D", {
-    t: lastTs,
-    o: open,
-    h: high,
-    l: low,
-    c: lp,
-    v: volume,
+    t: snap.t,
+    o: snap.o,
+    h: snap.h,
+    l: snap.l,
+    c: snap.c,
+    v: snap.v,
   });
 
   // Trailing-bar update for every active derived timeframe of this symbol.
@@ -668,8 +691,4 @@ function barsToCandles(bars: Bar[]): Candle[] {
     c: b[4],
     v: b[5],
   }));
-}
-
-function numberOr<T>(v: unknown, fallback: T): number | T {
-  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }

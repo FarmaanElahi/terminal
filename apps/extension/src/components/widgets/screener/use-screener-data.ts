@@ -8,8 +8,12 @@
  *   3. Pre-compile every formula column (parse → AST + lookback).
  *   4. Subscribe to live quotes via the bus — per-symbol updates to
  *      `lp`, `chp`, `volume` etc. fill the built-in Last/Chg %/Volume
- *      columns. **Quotes do NOT update the bars cache** (they're
- *      1D-aligned; mixing them into multi-timeframe bars would be wrong).
+ *      columns. Quotes do NOT touch the bars cache.
+ *   4b. Poll /scan every 10s with OHLCV + daily-bar.time columns and
+ *      feed each row into the bars cache via `applyScanSnapshot`. This
+ *      replaces the old quote-driven 1D-bar mutation: TV's per-symbol
+ *      quote stream gets rate-limited at scale, and formulas only need
+ *      near-realtime updates anyway.
  *   5. Open a streaming bars subscription per `(symbol × formula timeframe)`
  *      — initial bars + live `bar_update` push from the proxy keep the
  *      bars cache fresh at the actual requested timeframe.
@@ -48,7 +52,7 @@ import {
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 
 import {
-  applyQuote,
+  applyScanSnapshot,
   getState as getBarsState,
   getSymbolVersion,
   getView,
@@ -368,6 +372,111 @@ function uniq<T>(arr: T[]): T[] {
   return Array.from(new Set(arr));
 }
 
+// ─── Periodic /scan snapshot — keeps today's 1D bar fresh ────────────────
+//
+// Replaces the old quote-driven `applyQuote` path (which couldn't keep up
+// with universes of 3 000+ symbols). One bulk POST /scan every 10 s with
+// just the OHLCV + daily-bar.time columns is two orders of magnitude
+// cheaper than maintaining a quote subscription per symbol, and "near
+// realtime" is good enough for formula evaluation.
+
+const SNAPSHOT_COLUMNS = [
+  "open",
+  "high",
+  "low",
+  "close",
+  "volume",
+  "daily-bar.time",
+] as const;
+const SNAPSHOT_INTERVAL_MS = 10_000;
+const SNAPSHOT_PAGE_SIZE = 5_000;
+
+/**
+ * True when the list resolves through a TV scope (markets/exchanges) we can
+ * pass to `/scan` directly. Index-filtered system lists (`sys:idx:*`) and
+ * user-curated lists (simple/color/combo) need an explicit ticker filter.
+ */
+function listUsesSystemScope(list: List): boolean {
+  return (
+    list.type === "system" &&
+    list.scanQuery !== undefined &&
+    list.indexFilter === undefined
+  );
+}
+
+/**
+ * Translate a `/scan` row into an `applyScanSnapshot` call. Column order
+ * matches `SNAPSHOT_COLUMNS`. Silently drops rows missing any field.
+ */
+function applySnapshotRow(symbol: string, d: ReadonlyArray<unknown>): void {
+  const o = d[0];
+  const h = d[1];
+  const l = d[2];
+  const c = d[3];
+  const v = d[4];
+  const t = d[5];
+  if (
+    typeof o !== "number" ||
+    typeof h !== "number" ||
+    typeof l !== "number" ||
+    typeof c !== "number" ||
+    typeof v !== "number" ||
+    typeof t !== "number"
+  ) {
+    return;
+  }
+  applyScanSnapshot(symbol, { t, o, h, l, c, v });
+}
+
+/**
+ * Fetch one OHLCV+ts snapshot pass for the resolved universe and feed
+ * each row into the bars cache. Paginates for big system scopes; for
+ * ticker-explicit lists, batches by `SNAPSHOT_PAGE_SIZE`.
+ *
+ * `isAborted` is checked between pages so a tear-down mid-poll halts
+ * promptly without a stray `applyScanSnapshot` after unmount.
+ */
+async function refreshSnapshot(
+  list: List,
+  symbols: ReadonlyArray<string>,
+  isAborted: () => boolean,
+): Promise<void> {
+  const bus = getBusClient();
+
+  if (listUsesSystemScope(list)) {
+    let offset = 0;
+    let totalCount = Number.POSITIVE_INFINITY;
+    while (!isAborted() && offset < totalCount) {
+      const query: ScanQuery = {
+        ...list.scanQuery!,
+        columns: [...SNAPSHOT_COLUMNS],
+        range: [offset, offset + SNAPSHOT_PAGE_SIZE],
+      };
+      const resp = await bus.scan(query);
+      if (isAborted()) return;
+      totalCount = resp.totalCount;
+      for (const row of resp.data) applySnapshotRow(row.s, row.d);
+      if (resp.data.length === 0) break;
+      offset += resp.data.length;
+    }
+    return;
+  }
+
+  // Ticker-explicit fallback (simple / color / combo / index-filtered).
+  for (let offset = 0; offset < symbols.length; offset += SNAPSHOT_PAGE_SIZE) {
+    if (isAborted()) return;
+    const slice = symbols.slice(offset, offset + SNAPSHOT_PAGE_SIZE);
+    const query: ScanQuery = {
+      symbols: { tickers: [...slice] },
+      columns: [...SNAPSHOT_COLUMNS],
+      range: [0, slice.length],
+    };
+    const resp = await bus.scan(query);
+    if (isAborted()) return;
+    for (const row of resp.data) applySnapshotRow(row.s, row.d);
+  }
+}
+
 // Module-level "version" counter — bumped on every bars-cache notify.
 let barsCacheVersion = 0;
 subscribeToCache(() => {
@@ -574,12 +683,10 @@ export function useScreenerData(
     };
 
     const unsubscribe = bus.subscribe(symbols, (symbol, data) => {
-      // Quotes drive: (a) built-in Last / Chg % / Volume columns directly,
-      // and (b) today's 1D bar via applyQuote — that's correct because `lp`
-      // and `lp_time` are 1D-aligned by definition. Other timeframes are
-      // NOT touched by quotes.
-      applyQuote(symbol, data);
-
+      // Quotes drive the built-in Last / Chg % / Volume row columns. They
+      // no longer touch the bars cache — today's 1D bar is refreshed by
+      // the periodic /scan poll below (Step 4b) so formulas don't depend
+      // on the (rate-limited, lossy) per-symbol quote stream.
       const prev = pending.get(symbol);
       pending.set(symbol, prev !== undefined ? { ...prev, ...data } : data);
       if (rafId === null) {
@@ -650,6 +757,44 @@ export function useScreenerData(
       for (const dispose of disposers) dispose();
     };
   }, [status, compiled]);
+
+  // ─── Step 4b: poll /scan every 10s to refresh today's 1D bar ─────────
+  //
+  // Replaces the old `applyQuote`-driven 1D bar mutation. One bulk request
+  // per cycle keeps formulas near-realtime without subscribing to a quote
+  // stream per symbol (which TV rate-limits at scale). Runs whenever the
+  // screener is mounted with a resolved universe — no market-hours gate.
+  useEffect(() => {
+    if (status !== "ready") return;
+    if (list === null) return;
+    if (symbolsRef.current.length === 0) return;
+
+    let cancelled = false;
+    const isAborted = (): boolean => cancelled;
+
+    const tick = async (): Promise<void> => {
+      try {
+        await refreshSnapshot(list, symbolsRef.current, isAborted);
+      } catch (err) {
+        if (cancelled) return;
+        console.warn("[terminal:screener] snapshot /scan failed:", err);
+      }
+    };
+
+    void tick();
+    const intervalId = setInterval(() => {
+      void tick();
+    }, SNAPSHOT_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+    // `resolveKey` re-fires the effect when the universe identity changes.
+    // `list` and `symbolsRef` are read at tick-time — current values are
+    // sufficient and explicit deps would re-fire on unrelated mutations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, resolveKey]);
 
   // ─── Step 5: tick on bars-cache mutation so we re-evaluate ───────────
   useBarsCacheTick();

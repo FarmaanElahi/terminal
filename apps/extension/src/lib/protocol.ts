@@ -63,6 +63,12 @@ export interface ScanQuery {
   markets?: string[];
   /** Optional exchange filter — e.g. "NSE", "BSE", "NASDAQ", "NYSE". */
   exchanges?: string[];
+  /**
+   * Explicit ticker filter (TV-native). When present, overrides
+   * markets/exchanges scoping — useful for snapshotting a known
+   * symbol list (e.g. the screener's resolved universe).
+   */
+  symbols?: { tickers?: string[]; query?: { types?: string[] } };
   /** TV column field names to fetch alongside each symbol. */
   columns?: string[];
   sort_by?: string;

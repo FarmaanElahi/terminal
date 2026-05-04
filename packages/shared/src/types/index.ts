@@ -49,6 +49,12 @@ export interface ScanQuery {
   markets?: string[];
   /** Optional exchange filter — e.g. "NSE", "BSE", "NASDAQ", "NYSE". */
   exchanges?: string[];
+  /**
+   * Explicit ticker filter — TradingView-native. Takes precedence over
+   * `markets`/`exchanges` when present and lets us target an arbitrary
+   * symbol set in a single `/scan` call.
+   */
+  symbols?: { tickers?: string[]; query?: { types?: string[] } };
   /** TV column field names (e.g. "name", "close", "market_cap_basic"). */
   columns?: string[];
   sort_by?: string;

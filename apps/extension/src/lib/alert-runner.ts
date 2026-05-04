@@ -9,10 +9,10 @@
  *
  * Benefits over the cache-coupled design:
  *
- *   - **Uniform intraday cadence.** The cache's `applyQuote` only patches
- *     the *1D* bar. With direct streaming, a `5m` alert re-evaluates on
- *     every TV `bar_update` for the 5m bar (same as the mini-chart) —
- *     not just on quote ticks bumping today's daily.
+ *   - **Uniform intraday cadence.** The screener's bars cache only refreshes
+ *     today's *1D* bar (via the periodic `/scan` snapshot). With direct
+ *     streaming, a `5m` alert re-evaluates on every TV `bar_update` for the
+ *     5m bar (same as the mini-chart) — not just on a 10 s daily snapshot.
  *
  *   - **Decoupled from screener lifecycle.** Alerts keep firing whether
  *     or not any screener / mini-chart is mounted on the same symbol.

@@ -237,6 +237,9 @@ function ScreenerSection(): React.ReactElement {
   const autoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
   const eodEnabled = usePrefsStore((s) => s.settings.enableEodRefresh);
   const eodHour = usePrefsStore((s) => s.settings.eodRefreshHourLocal);
+  const snapshotRefreshSeconds = usePrefsStore(
+    (s) => s.settings.screenerSnapshotRefreshSeconds,
+  );
   const updateSettings = usePrefsStore((s) => s.updateSettings);
   return (
     <Section
@@ -254,6 +257,33 @@ function ScreenerSection(): React.ReactElement {
         />
         Auto-sort on data updates
       </label>
+      <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">
+        <label className="flex items-center gap-2 text-[11px] text-foreground">
+          Snapshot refresh
+          <input
+            type="number"
+            min={5}
+            max={300}
+            step={1}
+            value={snapshotRefreshSeconds}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n) && n >= 5 && n <= 300) {
+                updateSettings({
+                  screenerSnapshotRefreshSeconds: Math.round(n),
+                });
+              }
+            }}
+            className="h-7 w-16 rounded-sm border border-border/60 bg-background/40 px-2 text-[11px] tabular-nums focus:border-primary focus:outline-none"
+          />
+          seconds
+        </label>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          How often the screener polls <code>/scan</code> to refresh
+          today&apos;s OHLCV bar for formula columns. Lower = fresher
+          formulas, more requests. Range 5–300 s.
+        </p>
+      </div>
       <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">
         <label className="flex items-center gap-2 text-[11px] text-foreground">
           <input

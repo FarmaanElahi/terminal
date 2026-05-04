@@ -257,6 +257,14 @@ export interface Settings {
    */
   eodRefreshHourLocal: number;
   /**
+   * How often the screener polls `/scan` to refresh today's 1D OHLCV bar
+   * for formula evaluation, in seconds. Lower values = fresher formulas
+   * but more requests against the proxy. Default 10.
+   *
+   * Clamped to [5, 300] in the settings UI.
+   */
+  screenerSnapshotRefreshSeconds: number;
+  /**
    * Lists the user has pinned to the screener toolbar's favourites
    * strip. Stored as an ordered array of list IDs (insertion order
    * controls display order). Empty by default — the user opts in via

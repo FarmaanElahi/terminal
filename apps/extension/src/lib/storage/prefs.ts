@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS: Settings = {
   screenerAutoSort: false,
   enableEodRefresh: true,
   eodRefreshHourLocal: 16,
+  screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],
 };
 

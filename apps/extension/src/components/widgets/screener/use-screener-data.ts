@@ -375,10 +375,12 @@ function uniq<T>(arr: T[]): T[] {
 // ─── Periodic /scan snapshot — keeps today's 1D bar fresh ────────────────
 //
 // Replaces the old quote-driven `applyQuote` path (which couldn't keep up
-// with universes of 3 000+ symbols). One bulk POST /scan every 10 s with
+// with universes of 3 000+ symbols). One bulk POST /scan per cycle with
 // just the OHLCV + daily-bar.time columns is two orders of magnitude
 // cheaper than maintaining a quote subscription per symbol, and "near
 // realtime" is good enough for formula evaluation.
+//
+// Cadence is user-configurable via `settings.screenerSnapshotRefreshSeconds`.
 
 const SNAPSHOT_COLUMNS = [
   "open",
@@ -388,8 +390,9 @@ const SNAPSHOT_COLUMNS = [
   "volume",
   "daily-bar.time",
 ] as const;
-const SNAPSHOT_INTERVAL_MS = 10_000;
 const SNAPSHOT_PAGE_SIZE = 5_000;
+const SNAPSHOT_INTERVAL_MIN_SECONDS = 5;
+const SNAPSHOT_INTERVAL_MAX_SECONDS = 300;
 
 /**
  * True when the list resolves through a TV scope (markets/exchanges) we can
@@ -516,6 +519,9 @@ export function useScreenerData(
   // Combo resolution needs to traverse all known user lists; the system
   // catalog is a constant pulled inside `resolveUniverse`.
   const userLists = usePrefsStore((s) => s.lists);
+  const snapshotRefreshSeconds = usePrefsStore(
+    (s) => s.settings.screenerSnapshotRefreshSeconds,
+  );
 
   // Stable string fingerprint of "what would change the resolved universe".
   // Used as the effect dep so the universe-resolution + quote-subscription
@@ -758,16 +764,23 @@ export function useScreenerData(
     };
   }, [status, compiled]);
 
-  // ─── Step 4b: poll /scan every 10s to refresh today's 1D bar ─────────
+  // ─── Step 4b: poll /scan to refresh today's 1D bar ─────────────────
   //
   // Replaces the old `applyQuote`-driven 1D bar mutation. One bulk request
   // per cycle keeps formulas near-realtime without subscribing to a quote
   // stream per symbol (which TV rate-limits at scale). Runs whenever the
   // screener is mounted with a resolved universe — no market-hours gate.
+  // Cadence is configurable via `settings.screenerSnapshotRefreshSeconds`.
   useEffect(() => {
     if (status !== "ready") return;
     if (list === null) return;
     if (symbolsRef.current.length === 0) return;
+
+    const intervalMs =
+      Math.min(
+        SNAPSHOT_INTERVAL_MAX_SECONDS,
+        Math.max(SNAPSHOT_INTERVAL_MIN_SECONDS, snapshotRefreshSeconds),
+      ) * 1000;
 
     let cancelled = false;
     const isAborted = (): boolean => cancelled;
@@ -784,17 +797,17 @@ export function useScreenerData(
     void tick();
     const intervalId = setInterval(() => {
       void tick();
-    }, SNAPSHOT_INTERVAL_MS);
+    }, intervalMs);
 
     return () => {
       cancelled = true;
       clearInterval(intervalId);
     };
-    // `resolveKey` re-fires the effect when the universe identity changes.
-    // `list` and `symbolsRef` are read at tick-time — current values are
-    // sufficient and explicit deps would re-fire on unrelated mutations.
+    // `resolveKey` re-fires when the universe identity changes;
+    // `snapshotRefreshSeconds` re-fires when the user retunes cadence.
+    // `list` and `symbolsRef` are read at tick-time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, resolveKey]);
+  }, [status, resolveKey, snapshotRefreshSeconds]);
 
   // ─── Step 5: tick on bars-cache mutation so we re-evaluate ───────────
   useBarsCacheTick();

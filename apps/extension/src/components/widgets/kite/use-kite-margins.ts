@@ -5,7 +5,7 @@
  * picker share the same in-memory store.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { create } from "zustand";
 
 import { getBusClient } from "../../../lib/bus-client.js";
@@ -81,8 +81,17 @@ const useMarginsStore = create<MarginsState>((set) => ({
 
 /**
  * Fetch (or read from cache) the user/margins snapshot for an account.
- * `bumpKey` lets callers force a refresh — pass a number that changes
- * to invalidate.
+ *
+ * `bumpKey` is a "please refresh" signal — change its value to force a
+ * refetch (e.g. each time the dialog opens). Reuse the same value to
+ * stick with the cached snapshot.
+ *
+ * The fetch effect only depends on `accountId` and `bumpKey`; the
+ * zustand selectors at the top of the hook drive re-renders for `data`
+ * / `loading` without re-firing the effect — otherwise the
+ * `setInflight` call inside the effect would update the store, which
+ * would re-run the effect, which would call setInflight again, which
+ * would loop.
  */
 export function useKiteMargins(
   accountId: string | null,
@@ -93,30 +102,42 @@ export function useKiteMargins(
 } {
   const cache = useMarginsStore((s) => s.cache);
   const inflight = useMarginsStore((s) => s.inflight);
-  // Re-render on any cache change. zustand's selector handles this.
+  // Re-render on any rev change so callers see fresh cache values.
   useMarginsStore((s) => s.rev);
 
   const data = accountId === null ? null : (cache.get(accountId) ?? null);
   const loading = accountId !== null && inflight.has(accountId);
 
+  // Track the last bumpKey we acted on so a re-render with the same
+  // bumpKey doesn't redundantly fetch.
+  const lastBumpRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (accountId === null) return;
-    const existing = cache.get(accountId);
+    const store = useMarginsStore.getState();
+    const existing = store.cache.get(accountId);
     const fresh =
       existing !== undefined && Date.now() - existing.fetchedAt < TTL_MS;
-    if (fresh && bumpKey === 0) return;
-    if (useMarginsStore.getState().inflight.has(accountId)) return;
 
-    const store = useMarginsStore.getState();
+    const bumpChanged =
+      lastBumpRef.current !== null && lastBumpRef.current !== bumpKey;
+    const firstRun = lastBumpRef.current === null;
+    lastBumpRef.current = bumpKey;
+
+    // Skip when we already have a fresh snapshot and the caller didn't
+    // ask for a refresh.
+    if (fresh && !bumpChanged && !firstRun) return;
+    if (fresh && !bumpChanged) return;
+    // Already fetching — let the in-flight call resolve.
+    if (store.inflight.has(accountId)) return;
+
     store.setInflight(accountId, true);
     getBusClient()
       .callKiteRest(accountId, "margins.get", {})
       .then((raw) => {
         const eq = (raw as KiteMarginsRaw)?.equity;
         const available =
-          eq?.available?.live_balance ??
-          eq?.available?.cash ??
-          0;
+          eq?.available?.live_balance ?? eq?.available?.cash ?? 0;
         const net = eq?.net ?? 0;
         const used = sumOfNumbers(eq?.utilised);
         store.setSnapshot(accountId, {
@@ -132,9 +153,7 @@ export function useKiteMargins(
       .finally(() => {
         store.setInflight(accountId, false);
       });
-    // We deliberately depend on `bumpKey`; re-running the inflight check
-    // and TTL check above keeps redundant fetches out.
-  }, [accountId, bumpKey, cache, inflight]);
+  }, [accountId, bumpKey]);
 
   return { data, loading };
 }

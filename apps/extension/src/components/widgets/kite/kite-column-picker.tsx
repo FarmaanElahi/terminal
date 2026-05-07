@@ -77,82 +77,95 @@ export function KiteColumnPicker<R>({
           <span>Columns</span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-[60vh] w-64 overflow-y-auto p-1">
-        <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-          Visible (drag-free; use arrows)
-        </div>
-        {value.length === 0 ? (
-          <div className="px-2 py-1 text-[11px] text-muted-foreground">
-            No columns selected.
+      <DropdownMenuContent
+        align="end"
+        // Cap to the viewport height Radix exposes via this CSS var; the
+        // base `DropdownMenuContent` keeps `overflow-hidden`, so the actual
+        // scroll container has to be the inner div below.
+        className="flex w-64 flex-col p-0"
+        style={{
+          maxHeight:
+            "min(70vh, var(--radix-dropdown-menu-content-available-height))",
+        }}
+      >
+        <div className="flex-1 overflow-y-auto p-1">
+          <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+            Visible (use arrows to reorder)
           </div>
-        ) : null}
-        {value.map((id, i) => {
-          const col = registry.find((c) => c.id === id);
-          if (col === undefined) return null;
-          return (
-            <div
-              key={id}
-              className="flex items-center gap-1 rounded-sm px-2 py-1 hover:bg-muted/40"
-            >
-              <input
-                type="checkbox"
-                className="accent-primary"
-                checked
-                onChange={() => toggle(id)}
-              />
-              <span className="flex-1 truncate text-xs">{col.label}</span>
-              <button
-                type="button"
-                disabled={i === 0}
-                onClick={() => move(id, -1)}
-                className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-20"
-                title="Move up"
-              >
-                ↑
-              </button>
-              <button
-                type="button"
-                disabled={i === value.length - 1}
-                onClick={() => move(id, 1)}
-                className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-20"
-                title="Move down"
-              >
-                ↓
-              </button>
+          {value.length === 0 ? (
+            <div className="px-2 py-1 text-[11px] text-muted-foreground">
+              No columns selected.
             </div>
-          );
-        })}
-
-        {available.length > 0 ? (
-          <>
-            <DropdownMenuSeparator />
-            <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-              Available
-            </div>
-            {available.map((col) => (
+          ) : null}
+          {value.map((id, i) => {
+            const col = registry.find((c) => c.id === id);
+            if (col === undefined) return null;
+            return (
               <div
-                key={col.id}
+                key={id}
                 className="flex items-center gap-1 rounded-sm px-2 py-1 hover:bg-muted/40"
               >
                 <input
                   type="checkbox"
                   className="accent-primary"
-                  checked={false}
-                  onChange={() => toggle(col.id)}
+                  checked
+                  onChange={() => toggle(id)}
                 />
                 <span className="flex-1 truncate text-xs">{col.label}</span>
+                <button
+                  type="button"
+                  disabled={i === 0}
+                  onClick={() => move(id, -1)}
+                  className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-20"
+                  title="Move up"
+                >
+                  ↑
+                </button>
+                <button
+                  type="button"
+                  disabled={i === value.length - 1}
+                  onClick={() => move(id, 1)}
+                  className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-20"
+                  title="Move down"
+                >
+                  ↓
+                </button>
               </div>
-            ))}
-          </>
-        ) : null}
+            );
+          })}
 
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onClick={reset}
-          className="text-[11px] text-muted-foreground"
-        >
-          Reset to defaults
-        </DropdownMenuItem>
+          {available.length > 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                Available
+              </div>
+              {available.map((col) => (
+                <div
+                  key={col.id}
+                  className="flex items-center gap-1 rounded-sm px-2 py-1 hover:bg-muted/40"
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-primary"
+                    checked={false}
+                    onChange={() => toggle(col.id)}
+                  />
+                  <span className="flex-1 truncate text-xs">{col.label}</span>
+                </div>
+              ))}
+            </>
+          ) : null}
+        </div>
+
+        <div className="shrink-0 border-t border-border bg-popover p-1">
+          <DropdownMenuItem
+            onClick={reset}
+            className="text-[11px] text-muted-foreground"
+          >
+            Reset to defaults
+          </DropdownMenuItem>
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -154,7 +154,9 @@ async function handleOauthExchange(
   }
   try {
     const out = await exchangeRequestToken(cfg, body as OauthExchangeRequest);
-    return jsonResp(out.body, out.status, cors);
+    const extra: Record<string, string> = {};
+    if (out.retryAfter !== undefined) extra["Retry-After"] = out.retryAfter;
+    return jsonResp(out.body, out.status, { ...cors, ...extra });
   } catch (err) {
     return jsonResp(
       { error: err instanceof Error ? err.message : "exchange failed" },

@@ -15,6 +15,7 @@
  */
 
 import { getAccount, updateAccount } from "../lib/kite-credentials.js";
+import { fetchWithRetry } from "./retry.js";
 
 export interface KiteOauthOk {
   ok: true;
@@ -74,15 +75,28 @@ export async function runKiteOauth(args: RunArgs): Promise<KiteOauthResult> {
 
   let resp: Response;
   try {
-    resp = await fetch(`${args.workerUrl.replace(/\/$/, "")}/oauth/exchange`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        api_key: account.apiKey,
-        api_secret: account.apiSecret,
-        request_token: requestToken,
-      }),
-    });
+    resp = await fetchWithRetry(
+      `${args.workerUrl.replace(/\/$/, "")}/oauth/exchange`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: account.apiKey,
+          api_secret: account.apiSecret,
+          request_token: requestToken,
+        }),
+      },
+      {
+        // request_token is single-use and expires in minutes — give the
+        // exchange a couple of attempts on 429/5xx but don't burn the
+        // whole token's life if the upstream is sustained-down.
+        maxAttempts: 3,
+        onRetry: ({ attempt, delayMs, reason }) =>
+          console.log(
+            `[kite-oauth] exchange retry ${attempt} after ${delayMs}ms (${reason})`,
+          ),
+      },
+    );
   } catch (err) {
     return {
       ok: false,

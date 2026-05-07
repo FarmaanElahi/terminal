@@ -11,6 +11,7 @@
 
 import type { KiteRestOp } from "../lib/protocol.js";
 import { getAccount, type KiteAccount } from "../lib/kite-credentials.js";
+import { fetchWithRetry } from "./retry.js";
 
 interface OpDef {
   method: "GET" | "POST" | "PUT" | "DELETE";
@@ -179,14 +180,27 @@ export class KiteRestClient {
 
     let resp: Response;
     try {
-      resp = await fetch(url, {
-        method: def.method,
-        headers,
-        body:
-          def.method === "GET" || def.method === "DELETE"
-            ? undefined
-            : built.body ?? "",
-      });
+      resp = await fetchWithRetry(
+        url,
+        {
+          method: def.method,
+          headers,
+          body:
+            def.method === "GET" || def.method === "DELETE"
+              ? undefined
+              : built.body ?? "",
+        },
+        {
+          // Order placement / modify / cancel are write ops — duplicate
+          // submission on a network blip is worse than a transient error
+          // bubbling up. Restrict those to a single retry on 429 only.
+          maxAttempts: isWriteOp(op) ? 2 : 4,
+          onRetry: ({ attempt, delayMs, reason }) =>
+            console.log(
+              `[kite-rest] ${op} retry ${attempt} after ${delayMs}ms (${reason})`,
+            ),
+        },
+      );
     } catch (err) {
       return {
         ok: false,
@@ -237,6 +251,19 @@ export class KiteRestClient {
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────
+
+const WRITE_OPS = new Set<KiteRestOp>([
+  "orders.place",
+  "orders.modify",
+  "orders.cancel",
+  "gtt.place",
+  "gtt.modify",
+  "gtt.cancel",
+]);
+
+function isWriteOp(op: KiteRestOp): boolean {
+  return WRITE_OPS.has(op);
+}
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object";

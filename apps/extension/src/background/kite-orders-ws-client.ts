@@ -100,6 +100,11 @@ export class KiteOrdersWsClient {
       // bad — don't reconnect with the same token, the hub will re-arm us
       // after a fresh OAuth login. 1008 is the standardised "policy
       // violation" close; same treatment.
+      //
+      // 1013 ("Try Again Later") is what the worker uses when Kite's
+      // /user/profile probe came back transiently broken (429 / 5xx /
+      // network) — keep the client in retry mode so we reconnect once
+      // the upstream recovers.
       const terminal =
         ev.code === 1008 ||
         ev.code === 4001 ||
@@ -113,6 +118,11 @@ export class KiteOrdersWsClient {
         this.handlers.onAuthFailed?.();
         this.closed = true;
         return;
+      }
+      if (ev.code === 1013) {
+        console.warn(
+          `[kite-orders-ws] try-again-later from worker (${ev.reason || "no reason"}) — backing off`,
+        );
       }
       if (!this.closed) this.scheduleReconnect();
     });

@@ -53,11 +53,19 @@ export async function computeChecksum(
 /**
  * Exchange a `request_token` for an `access_token` against Kite's
  * `/session/token`. The api_secret never leaves the worker.
+ *
+ * Returns Kite's `Retry-After` header when present so the caller can
+ * forward it through to the extension and the extension's retry helper
+ * can sleep the right amount.
  */
 export async function exchangeRequestToken(
   cfg: Config,
   req: OauthExchangeRequest,
-): Promise<{ status: number; body: OauthExchangeResponse | unknown }> {
+): Promise<{
+  status: number;
+  body: OauthExchangeResponse | unknown;
+  retryAfter?: string;
+}> {
   const checksum = await computeChecksum(
     req.api_key,
     req.request_token,
@@ -87,7 +95,12 @@ export async function exchangeRequestToken(
     // Kite wraps successful responses in `{ status: "success", data: { ... } }`.
     body = (body as { data: unknown }).data;
   }
-  return { status: resp.status, body };
+  const retryAfter = resp.headers.get("Retry-After");
+  return {
+    status: resp.status,
+    body,
+    ...(retryAfter !== null ? { retryAfter } : {}),
+  };
 }
 
 /**

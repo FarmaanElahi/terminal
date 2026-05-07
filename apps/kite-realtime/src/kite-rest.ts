@@ -58,13 +58,14 @@ export async function kiteRequest(
   // Kite always returns JSON; we forward as text so the extension can
   // re-parse without us double-encoding errors.
   const text = await resp.text();
-  return {
-    status: resp.status,
-    body: text,
-    headers: {
-      "Content-Type": resp.headers.get("Content-Type") ?? "application/json",
-    },
+  const responseHeaders: Record<string, string> = {
+    "Content-Type": resp.headers.get("Content-Type") ?? "application/json",
   };
+  // Propagate Kite's rate-limit hints verbatim — the extension's
+  // fetchWithRetry helper inspects them for backoff.
+  const retryAfter = resp.headers.get("Retry-After");
+  if (retryAfter !== null) responseHeaders["Retry-After"] = retryAfter;
+  return { status: resp.status, body: text, headers: responseHeaders };
 }
 
 /**

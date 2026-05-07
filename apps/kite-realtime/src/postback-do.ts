@@ -22,9 +22,19 @@ interface WsAttachment {
   authed_at: number;
 }
 
-/** Close codes used by this DO. 4xxx is the application-private range. */
+/**
+ * Close codes used by this DO.
+ *
+ * `4xxx` is the application-private range; we split auth failures into
+ * "permanent" (token bad — the client should give up and prompt
+ * re-login) and "transient" (rate-limited / upstream blip — the client
+ * should reconnect with backoff). Code 1013 is the standardised "Try
+ * Again Later" close — used for transient cases since extensions /
+ * proxies can recognise it.
+ */
+const CLOSE_TRY_AGAIN_LATER = 1013;
 const CLOSE_AUTH_REQUIRED = 4001; // first message must be `auth`
-const CLOSE_AUTH_FAILED = 4002; // /user/profile rejected the credentials
+const CLOSE_AUTH_FAILED = 4002; // /user/profile permanently rejected creds
 const CLOSE_BAD_PAYLOAD = 4003; // malformed JSON / unexpected message shape
 
 interface KitePostbackEvent {
@@ -124,16 +134,24 @@ export class KitePostbackDO {
       this.closeWith(ws, CLOSE_BAD_PAYLOAD, "auth missing api_key/access_token");
       return;
     }
-    const userId = await this.resolveUserId(apiKey, accessToken);
-    if (userId === null) {
+    const result = await this.resolveUserId(apiKey, accessToken);
+    if (result.kind === "transient") {
+      this.closeWith(
+        ws,
+        CLOSE_TRY_AGAIN_LATER,
+        `transient: ${result.reason}`,
+      );
+      return;
+    }
+    if (result.kind === "rejected") {
       this.closeWith(ws, CLOSE_AUTH_FAILED, "kite rejected credentials");
       return;
     }
-    const att: WsAttachment = { user_id: userId, authed_at: Date.now() };
+    const att: WsAttachment = { user_id: result.userId, authed_at: Date.now() };
     ws.serializeAttachment(att);
-    this.indexAttach(userId, ws);
+    this.indexAttach(result.userId, ws);
     try {
-      ws.send(JSON.stringify({ type: "welcome", user_id: userId }));
+      ws.send(JSON.stringify({ type: "welcome", user_id: result.userId }));
     } catch {
       // best-effort
     }
@@ -215,14 +233,22 @@ export class KitePostbackDO {
   // ─── Kite auth probe ──────────────────────────────────────────────
 
   /**
-   * Calls `GET /user/profile` with the supplied credentials. Returns the
-   * `user_id` on success, `null` on any failure (HTTP error, malformed
-   * response, network).
+   * Calls `GET /user/profile` with the supplied credentials and
+   * classifies the response so the caller can pick the right WS close
+   * code.
+   *
+   *   - `ok`        — credentials are valid; here is the user_id
+   *   - `rejected`  — Kite said 401/403; user must re-login
+   *   - `transient` — 429 / 5xx / network error; client should retry
    */
   private async resolveUserId(
     apiKey: string,
     accessToken: string,
-  ): Promise<string | null> {
+  ): Promise<
+    | { kind: "ok"; userId: string }
+    | { kind: "rejected" }
+    | { kind: "transient"; reason: string }
+  > {
     try {
       const resp = await fetch(`${this.cfg.kiteRestBase}/user/profile`, {
         headers: {
@@ -231,15 +257,33 @@ export class KitePostbackDO {
           Accept: "application/json",
         },
       });
-      if (!resp.ok) return null;
-      const body = (await resp.json()) as {
-        status?: string;
-        data?: { user_id?: string };
+      if (resp.ok) {
+        const body = (await resp.json()) as {
+          status?: string;
+          data?: { user_id?: string };
+        };
+        const id = body?.data?.user_id;
+        return typeof id === "string" && id !== ""
+          ? { kind: "ok", userId: id }
+          : { kind: "rejected" };
+      }
+      // 429 + transient 5xx classes are retryable — let the client
+      // reconnect later. Everything else (401/403/4xx) is permanent.
+      if (
+        resp.status === 429 ||
+        resp.status === 502 ||
+        resp.status === 503 ||
+        resp.status === 504
+      ) {
+        return { kind: "transient", reason: `HTTP ${resp.status}` };
+      }
+      return { kind: "rejected" };
+    } catch (err) {
+      // Network errors are by definition transient.
+      return {
+        kind: "transient",
+        reason: err instanceof Error ? err.message : "network",
       };
-      const id = body?.data?.user_id;
-      return typeof id === "string" && id !== "" ? id : null;
-    } catch {
-      return null;
     }
   }
 }

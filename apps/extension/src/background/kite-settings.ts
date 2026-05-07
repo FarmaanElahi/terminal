@@ -9,7 +9,7 @@
 
 import type { Preferences } from "@terminal/shared";
 
-const DEFAULT_KITE_WORKER_URL = "https://kite-realtime.devfarmaan.workers.dev";
+const DEFAULT_KITE_WORKER_URL = "https://kite.devfarmaan.workers.dev";
 const PREFS_KEY = "terminal:prefs";
 
 export interface KiteSwSettings {

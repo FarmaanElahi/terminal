@@ -46,7 +46,7 @@ export default defineManifest({
     "ws://localhost:8787/*",
     "https://tv-realtime.devfarmaan.workers.dev/*",
     "http://localhost:8787/*",
-    "https://kite-realtime.devfarmaan.workers.dev/*",
+    "https://kite.devfarmaan.workers.dev/*",
     "http://localhost:8788/*",
     "wss://ws.kite.trade/*",
     "https://api.kite.trade/*",

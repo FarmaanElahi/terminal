@@ -25,7 +25,7 @@ import { create } from "zustand";
 
 import { DEFAULT_WS_URL } from "../lib/protocol.js";
 
-const DEFAULT_KITE_WORKER_URL = "https://kite-realtime.devfarmaan.workers.dev";
+const DEFAULT_KITE_WORKER_URL = "https://kite.devfarmaan.workers.dev";
 
 const DEFAULT_SETTINGS: Settings = {
   wsUrl: DEFAULT_WS_URL,

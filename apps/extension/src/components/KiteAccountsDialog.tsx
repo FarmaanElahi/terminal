@@ -91,7 +91,7 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
               onChange={(e) =>
                 updateSettings({ kiteWorkerUrl: e.target.value })
               }
-              placeholder="https://kite-realtime.devfarmaan.workers.dev"
+              placeholder="https://kite.devfarmaan.workers.dev"
               className="h-7 w-full rounded-sm border border-border bg-card px-1.5 font-mono text-xs"
             />
             <span className="text-[10px] text-muted-foreground">

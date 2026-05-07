@@ -23,7 +23,7 @@ function useKiteFetch<T>(
   accountId: string | null,
   op: KiteRestOp,
   payload: unknown,
-  refreshOnOrder: (order: KiteOrder) => boolean = () => true,
+  refreshOnOrder?: (order: KiteOrder) => boolean,
 ): FetchState<T> & { refresh: () => void } {
   const [state, setState] = useState<FetchState<T>>({
     data: null,
@@ -32,6 +32,13 @@ function useKiteFetch<T>(
   });
   const inflight = useRef(0);
 
+  // Key the dep on a stringified payload — most callers pass an inline `{}`
+  // which is a fresh reference every render. JSON.stringify returns a stable
+  // string, so React's dep-array equality holds across renders and we don't
+  // re-create `refresh` on every commit (which would fire `useEffect(refresh,
+  // [refresh])` forever and flood both REST and the WS hub).
+  const payloadKey = JSON.stringify(payload ?? null);
+
   const refresh = useCallback(() => {
     if (accountId === null) {
       setState({ data: null, loading: false, error: null });
@@ -39,8 +46,9 @@ function useKiteFetch<T>(
     }
     const seq = ++inflight.current;
     setState((s) => ({ ...s, loading: true, error: null }));
+    const parsed: unknown = payloadKey === "null" ? null : JSON.parse(payloadKey);
     getBusClient()
-      .callKiteRest(accountId, op, payload)
+      .callKiteRest(accountId, op, parsed)
       .then((data) => {
         if (seq !== inflight.current) return;
         setState({ data: data as T, loading: false, error: null });
@@ -53,17 +61,22 @@ function useKiteFetch<T>(
           error: err instanceof Error ? err.message : "request failed",
         });
       });
-  }, [accountId, op, payload]);
+  }, [accountId, op, payloadKey]);
 
   useEffect(refresh, [refresh]);
 
-  // Auto-refresh on order updates the caller cares about.
+  // Auto-refresh on order updates the caller cares about. The filter ref
+  // dodges the "new function each render" trap — callers can pass an inline
+  // arrow without re-installing the subscription on every commit.
+  const filterRef = useRef(refreshOnOrder);
+  filterRef.current = refreshOnOrder;
   useEffect(() => {
     if (accountId === null) return;
     return getBusClient().subscribeKiteOrders(accountId, (_id, order) => {
-      if (refreshOnOrder(order)) refresh();
+      const f = filterRef.current;
+      if (f === undefined || f(order)) refresh();
     });
-  }, [accountId, refresh, refreshOnOrder]);
+  }, [accountId, refresh]);
 
   return { ...state, refresh };
 }

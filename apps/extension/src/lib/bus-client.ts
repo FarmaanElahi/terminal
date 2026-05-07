@@ -29,6 +29,7 @@ import {
   type SymbolHit,
   type WsStatus,
 } from "./protocol.js";
+import { searchSymbols } from "./tv-search.js";
 
 type QuoteHandler = (symbol: string, data: QuoteData) => void;
 type StatusHandler = (status: WsStatus) => void;
@@ -45,10 +46,6 @@ interface PendingBars {
 }
 interface PendingMore {
   resolve: (bars: Bar[]) => void;
-  reject: (err: Error) => void;
-}
-interface PendingSearch {
-  resolve: (results: SymbolHit[]) => void;
   reject: (err: Error) => void;
 }
 interface PendingScan {
@@ -83,7 +80,6 @@ export class BusClient {
 
   private readonly pendingBars = new Map<string, PendingBars>();
   private readonly pendingMore = new Map<string, PendingMore>();
-  private readonly pendingSearch = new Map<string, PendingSearch>();
   private readonly pendingScan = new Map<string, PendingScan>();
 
   /** Active streaming bar subscriptions, keyed by `symbol|resolution`. */
@@ -189,12 +185,14 @@ export class BusClient {
 
   // --- search ---
 
+  /**
+   * Symbol search hits TradingView's `symbol-search.tradingview.com`
+   * endpoint directly from the sidepanel — extensions bypass CORS for
+   * hosts in `host_permissions`, and `*://*.tradingview.com/*` is
+   * already declared. No SW round-trip; one less hop.
+   */
   search(query: string, limit?: number): Promise<SymbolHit[]> {
-    const reqId = this.nextReqId("s");
-    return new Promise((resolve, reject) => {
-      this.pendingSearch.set(reqId, { resolve, reject });
-      this.send({ t: "search", reqId, query, ...(limit !== undefined ? { limit } : {}) });
-    });
+    return searchSymbols(query, limit !== undefined ? { limit } : {});
   }
 
   /**
@@ -514,14 +512,6 @@ export class BusClient {
         }
         return;
       }
-      case "search-result": {
-        const p = this.pendingSearch.get(msg.reqId);
-        if (p === undefined) return;
-        this.pendingSearch.delete(msg.reqId);
-        if (msg.error !== undefined) p.reject(new Error(msg.error));
-        else p.resolve(msg.results ?? []);
-        return;
-      }
       case "scan-result": {
         const p = this.pendingScan.get(msg.reqId);
         if (p === undefined) return;
@@ -614,8 +604,6 @@ export class BusClient {
     this.pendingBars.clear();
     for (const p of this.pendingMore.values()) p.reject(err);
     this.pendingMore.clear();
-    for (const p of this.pendingSearch.values()) p.reject(err);
-    this.pendingSearch.clear();
     for (const p of this.pendingScan.values()) p.reject(err);
     this.pendingScan.clear();
     for (const p of this.pendingKiteRest.values()) p.reject(err);

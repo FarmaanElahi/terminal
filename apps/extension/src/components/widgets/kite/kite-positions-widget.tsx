@@ -170,6 +170,15 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
   );
 }
 
+/**
+ * Live LTPs come from the existing tv-realtime quote stream — Kite's
+ * own WebSocket requires the streaming subscription, so we re-use the
+ * TradingView ticker we already have. `EXCHANGE:TRADINGSYMBOL` is the
+ * shared format.
+ *
+ * Returned map is keyed by `instrument_token` so the table renderer can
+ * stay agnostic.
+ */
 function useLivePositionLtps(
   accountId: string | null,
   positions: KitePosition[],
@@ -177,20 +186,23 @@ function useLivePositionLtps(
   const [ltps, setLtps] = useState<Map<number, number>>(new Map());
   useEffect(() => {
     if (accountId === null || positions.length === 0) return;
-    const tokens = positions.map((p) => p.instrument_token);
-    const unsub = getBusClient().subscribeKiteTicks(
-      accountId,
-      tokens,
-      "ltp",
-      (_id, tick) => {
-        if (tick.ltp === undefined) return;
-        setLtps((prev) => {
-          const next = new Map(prev);
-          next.set(tick.instrument_token, tick.ltp as number);
-          return next;
-        });
-      },
-    );
+    const symbolToToken = new Map<string, number>();
+    for (const p of positions) {
+      symbolToToken.set(`${p.exchange}:${p.tradingsymbol}`, p.instrument_token);
+    }
+    const symbols = [...symbolToToken.keys()];
+    const unsub = getBusClient().subscribe(symbols, (symbol, data) => {
+      const token = symbolToToken.get(symbol);
+      if (token === undefined) return;
+      const lp = typeof data.lp === "number" ? data.lp : undefined;
+      if (lp === undefined) return;
+      setLtps((prev) => {
+        if (prev.get(token) === lp) return prev;
+        const next = new Map(prev);
+        next.set(token, lp);
+        return next;
+      });
+    });
     return () => {
       unsub();
     };

@@ -149,6 +149,7 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
   );
 }
 
+/** Live LTPs via the tv-realtime quote stream (see positions widget for why). */
 function useHoldingsLtps(
   accountId: string | null,
   holdings: KiteHolding[],
@@ -156,20 +157,23 @@ function useHoldingsLtps(
   const [ltps, setLtps] = useState<Map<number, number>>(new Map());
   useEffect(() => {
     if (accountId === null || holdings.length === 0) return;
-    const tokens = holdings.map((h) => h.instrument_token);
-    const unsub = getBusClient().subscribeKiteTicks(
-      accountId,
-      tokens,
-      "ltp",
-      (_id, tick) => {
-        if (tick.ltp === undefined) return;
-        setLtps((prev) => {
-          const next = new Map(prev);
-          next.set(tick.instrument_token, tick.ltp as number);
-          return next;
-        });
-      },
-    );
+    const symbolToToken = new Map<string, number>();
+    for (const h of holdings) {
+      symbolToToken.set(`${h.exchange}:${h.tradingsymbol}`, h.instrument_token);
+    }
+    const symbols = [...symbolToToken.keys()];
+    const unsub = getBusClient().subscribe(symbols, (symbol, data) => {
+      const token = symbolToToken.get(symbol);
+      if (token === undefined) return;
+      const lp = typeof data.lp === "number" ? data.lp : undefined;
+      if (lp === undefined) return;
+      setLtps((prev) => {
+        if (prev.get(token) === lp) return prev;
+        const next = new Map(prev);
+        next.set(token, lp);
+        return next;
+      });
+    });
     return () => {
       unsub();
     };

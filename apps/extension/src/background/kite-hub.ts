@@ -1,48 +1,39 @@
 /**
- * Per-account Kite WS multiplexer + REST gateway. Mirrors the role of
- * `quote-hub.ts` for ticks and order updates, plus a thin pass-through to
- * `KiteRestClient` for REST ops.
+ * Per-account Kite gateway.
  *
- * Per (accountId, clientId):
- *   - tick subs ref-count by `instrument_token` × `mode`. The hub keeps the
- *     WS subscribed to the union of every client's wants and emits per-tick
- *     fanout only to clients who care about that token.
- *   - order updates are a single bool — clients opt in to the account's
- *     order stream and get every `order` event.
+ * Order updates flow over a WebSocket to the kite-realtime worker, which
+ * receives Kite's HTTP postbacks and fans them out to the connected
+ * extension service workers — see `kite-orders-ws-client.ts`. This avoids
+ * the Kite Connect streaming subscription that wraps `wss://ws.kite.trade`.
  *
- * On `kite-order-update`, the hub also fires a Chrome notification when
- * the user's `kiteNotifyOnOrderUpdate` is true and the order status is in
- * a terminal set.
+ * Live LTPs for positions / holdings are sourced from the existing
+ * tv-realtime quote stream (TradingView ticker format `EXCHANGE:SYMBOL`),
+ * not from Kite. The hub itself does not handle ticks — widgets call the
+ * `BusClient.subscribe(symbols, …)` surface directly.
+ *
+ * REST (orders / margins / GTT / portfolio / quotes) is proxied through
+ * the kite-realtime worker for CORS reasons; `KiteRestClient` owns that.
  */
 
-import type {
-  KiteOrder,
-  KiteTick,
-  KiteTickMode,
-  WsStatus,
-} from "../lib/protocol.js";
+import type { KiteOrder, WsStatus } from "../lib/protocol.js";
 import {
   getAccount,
   isTokenStale,
   updateAccount,
   type KiteAccount,
 } from "../lib/kite-credentials.js";
+import { KiteOrdersWsClient } from "./kite-orders-ws-client.js";
 import { KiteRestClient } from "./kite-rest-client.js";
-import { KiteWsClient } from "./kite-ws-client.js";
 
 type ClientId = string;
-type Token = number;
 
 interface AccountState {
-  ws: KiteWsClient | null;
-  /** token → set of (clientId, mode) — used for fanout filter + ref-counting. */
-  tickSubs: Map<Token, Map<ClientId, KiteTickMode>>;
+  ws: KiteOrdersWsClient | null;
   /** Set of clients listening to order updates. */
   orderClients: Set<ClientId>;
 }
 
 export interface KiteHubFanout {
-  onTick: (clientId: ClientId, accountId: string, tick: KiteTick) => void;
   onOrderUpdate: (
     clientId: ClientId,
     accountId: string,
@@ -53,13 +44,14 @@ export interface KiteHubFanout {
     accountId: string,
     status: WsStatus,
   ) => void;
-  /** Fired when an account's token has been invalidated (403 or WS auth fail). */
+  /** Fired when an account's token has been invalidated (403 / WS auth fail). */
   onAuthRequired: (accountId: string) => void;
 }
 
 interface KiteHubOptions {
-  /** Whether to fire chrome.notifications on terminal order events. */
   notifyOnOrderUpdate: () => boolean;
+  /** Sync getter for the kite-realtime worker base URL. */
+  getWorkerUrl: () => string;
 }
 
 const TERMINAL_ORDER_STATUSES = new Set([
@@ -79,75 +71,47 @@ export class KiteHub {
 
   // ─── Subscriptions ────────────────────────────────────────────────
 
-  async subTicks(
-    clientId: ClientId,
-    accountId: string,
-    tokens: Token[],
-    mode: KiteTickMode,
-  ): Promise<void> {
-    if (tokens.length === 0) return;
-    const state = await this.ensureWs(accountId);
-    if (state === null) return;
-    for (const t of tokens) {
-      let perClient = state.tickSubs.get(t);
-      if (perClient === undefined) {
-        perClient = new Map();
-        state.tickSubs.set(t, perClient);
-      }
-      perClient.set(clientId, mode);
-    }
-    state.ws?.subscribeTokens(tokens, mode);
-  }
-
-  unsubTicks(
-    clientId: ClientId,
-    accountId: string,
-    tokens: Token[],
-  ): void {
-    const state = this.accounts.get(accountId);
-    if (state === undefined) return;
-    const fullyDropped: Token[] = [];
-    for (const t of tokens) {
-      const perClient = state.tickSubs.get(t);
-      if (perClient === undefined) continue;
-      perClient.delete(clientId);
-      if (perClient.size === 0) {
-        state.tickSubs.delete(t);
-        fullyDropped.push(t);
-      }
-    }
-    if (fullyDropped.length > 0) state.ws?.unsubscribeTokens(fullyDropped);
-    this.maybeReleaseWs(accountId);
-  }
-
   async subOrders(clientId: ClientId, accountId: string): Promise<void> {
     const state = await this.ensureWs(accountId);
     if (state === null) return;
     state.orderClients.add(clientId);
-    state.ws?.setOrderUpdates(true);
   }
 
   unsubOrders(clientId: ClientId, accountId: string): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     state.orderClients.delete(clientId);
-    if (state.orderClients.size === 0) state.ws?.setOrderUpdates(false);
     this.maybeReleaseWs(accountId);
+  }
+
+  /**
+   * Tick subscriptions are now handled at the sidepanel layer via the
+   * existing tv-realtime quote stream. The kite-* tick wire types stay
+   * for backwards compatibility but are no-ops on the hub.
+   */
+  async subTicks(
+    _clientId: ClientId,
+    _accountId: string,
+    _tokens: number[],
+    _mode: import("../lib/protocol.js").KiteTickMode,
+  ): Promise<void> {
+    /* no-op — see header comment */
+  }
+
+  unsubTicks(
+    _clientId: ClientId,
+    _accountId: string,
+    _tokens: number[],
+  ): void {
+    /* no-op */
   }
 
   /** Drop every subscription owned by a client (called on port disconnect). */
   dropClient(clientId: ClientId): void {
-    for (const [accountId, state] of this.accounts) {
-      const droppedTokens: Token[] = [];
-      for (const [t, perClient] of state.tickSubs) {
-        if (perClient.delete(clientId) && perClient.size === 0) {
-          state.tickSubs.delete(t);
-          droppedTokens.push(t);
-        }
-      }
-      if (droppedTokens.length > 0) state.ws?.unsubscribeTokens(droppedTokens);
+    for (const accountId of [...this.accounts.keys()]) {
+      const state = this.accounts.get(accountId);
+      if (state === undefined) continue;
       state.orderClients.delete(clientId);
-      if (state.orderClients.size === 0) state.ws?.setOrderUpdates(false);
       this.maybeReleaseWs(accountId);
     }
   }
@@ -162,7 +126,6 @@ export class KiteHub {
           expired: true,
         });
         this.fanout.onAuthRequired(accountId);
-        // Tear down the WS — it'll need fresh credentials.
         this.shutdownAccount(accountId);
       } else if (res.ok) {
         await updateAccount(accountId, { lastVerifiedAt: Date.now() });
@@ -187,7 +150,6 @@ export class KiteHub {
     }
   }
 
-  /** Tear down everything — used on extension shutdown / SW restart. */
   shutdownAll(): void {
     for (const id of [...this.accounts.keys()]) this.shutdownAccount(id);
   }
@@ -206,19 +168,15 @@ export class KiteHub {
       this.fanout.onAuthRequired(accountId);
       return null;
     }
-    state = {
-      ws: null,
-      tickSubs: new Map(),
-      orderClients: new Set(),
-    };
+    state = { ws: null, orderClients: new Set() };
     this.accounts.set(accountId, state);
-    state.ws = new KiteWsClient(
+    state.ws = new KiteOrdersWsClient(
       {
+        workerUrl: this.opts.getWorkerUrl(),
         apiKey: account.apiKey,
         accessToken: account.accessToken,
       },
       {
-        onTick: (tick) => this.dispatchTick(accountId, tick),
         onOrderUpdate: (order) => this.dispatchOrder(accountId, order),
         onStatus: (status) => this.broadcastStatus(accountId, status),
         onAuthFailed: () => {
@@ -233,16 +191,6 @@ export class KiteHub {
     );
     state.ws.connect();
     return state;
-  }
-
-  private dispatchTick(accountId: string, tick: KiteTick): void {
-    const state = this.accounts.get(accountId);
-    if (state === undefined) return;
-    const perClient = state.tickSubs.get(tick.instrument_token);
-    if (perClient === undefined) return;
-    for (const clientId of perClient.keys()) {
-      this.fanout.onTick(clientId, accountId, tick);
-    }
   }
 
   private dispatchOrder(accountId: string, order: KiteOrder): void {
@@ -278,12 +226,7 @@ export class KiteHub {
   private broadcastStatus(accountId: string, status: WsStatus): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
-    const recipients = new Set<ClientId>();
-    for (const perClient of state.tickSubs.values()) {
-      for (const c of perClient.keys()) recipients.add(c);
-    }
-    for (const c of state.orderClients) recipients.add(c);
-    for (const c of recipients) {
+    for (const c of state.orderClients) {
       this.fanout.onWsStatus(c, accountId, status);
     }
   }
@@ -291,8 +234,7 @@ export class KiteHub {
   private maybeReleaseWs(accountId: string): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
-    if (state.ws?.hasSubscriptions() === true) return;
-    if (state.tickSubs.size > 0 || state.orderClients.size > 0) return;
+    if (state.orderClients.size > 0) return;
     this.shutdownAccount(accountId);
   }
 

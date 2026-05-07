@@ -154,6 +154,26 @@ describe("/oauth/exchange", () => {
   });
 });
 
+describe("/postback", () => {
+  it("400s when KITE_POSTBACK DO is not bound (smoke)", async () => {
+    const res = await handleHttp(
+      new Request("https://w/postback", {
+        method: "POST",
+        headers: {
+          Origin: EXT_ORIGIN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ user_id: "U1", order_id: "O1", status: "COMPLETE" }),
+      }),
+      env,
+      cfg,
+    );
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("KITE_POSTBACK");
+  });
+});
+
 describe("/api proxy", () => {
   it("requires X-Kite-API-Key + X-Kite-Access-Token", async () => {
     const res = await handleHttp(

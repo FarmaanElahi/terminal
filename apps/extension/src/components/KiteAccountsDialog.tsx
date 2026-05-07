@@ -58,6 +58,29 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
           and you'll be prompted to log in again.
         </p>
 
+        <div className="rounded-sm border border-border bg-input p-2 text-[11px]">
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+            Kite app setup
+          </div>
+          <ul className="mt-1 space-y-1 text-foreground">
+            <li>
+              <strong>Redirect URL:</strong>{" "}
+              <code className="rounded-sm bg-card px-1 py-0.5 text-[10px]">
+                {`${(settings.kiteWorkerUrl ?? "https://kite.devfarmaan.workers.dev").replace(/\/$/, "")}/oauth/callback`}
+              </code>
+            </li>
+            <li>
+              <strong>Postback URL:</strong>{" "}
+              <code className="rounded-sm bg-card px-1 py-0.5 text-[10px]">
+                {`${(settings.kiteWorkerUrl ?? "https://kite.devfarmaan.workers.dev").replace(/\/$/, "")}/postback`}
+              </code>
+              <span className="ml-1 text-muted-foreground">
+                — order updates flow through this single URL.
+              </span>
+            </li>
+          </ul>
+        </div>
+
         <div className="overflow-y-auto">
           {accounts.length === 0 ? (
             <div className="rounded-sm border border-dashed border-border p-4 text-center text-[11px] text-muted-foreground">

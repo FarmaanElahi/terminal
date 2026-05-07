@@ -25,7 +25,7 @@ import type { Config, OauthExchangeRequest, WorkerEnv } from "./protocol";
 
 export async function handleHttp(
   req: Request,
-  _env: WorkerEnv,
+  env: WorkerEnv,
   cfg: Config,
 ): Promise<Response> {
   const url = new URL(req.url);
@@ -66,6 +66,14 @@ export async function handleHttp(
     return handleOauthExchange(req, cfg, cors);
   }
 
+  // ── Postback ────────────────────────────────────────────────────────────
+  // Single public URL. Kite POSTs every order state change here; the body's
+  // `user_id` field decides which connected WS clients receive the fan-out.
+  // Forwarded to the singleton KitePostbackDO via DO RPC.
+  if (path === "/postback" && method === "POST") {
+    return handlePostback(req, env, cors);
+  }
+
   // ── REST passthrough ────────────────────────────────────────────────────
   if (path.startsWith("/api/")) {
     return handleApiProxy(req, url, path, method, cfg, cors);
@@ -92,6 +100,31 @@ function handleOauthCallback(
   }
   const target = buildCallbackRedirect(extId, params);
   return Response.redirect(target, 302);
+}
+
+async function handlePostback(
+  req: Request,
+  env: WorkerEnv,
+  cors: Record<string, string>,
+): Promise<Response> {
+  if (env.KITE_POSTBACK === undefined) {
+    return jsonResp({ error: "KITE_POSTBACK DO not bound" }, 500, cors);
+  }
+  const stub = env.KITE_POSTBACK.get(env.KITE_POSTBACK.idFromName("global"));
+  // Forward the original body verbatim — DO does the JSON parsing and
+  // user_id-based fan-out, returning `{ ok, delivered }`.
+  const body = await req.text();
+  const upstream = await stub.fetch("https://do/_/postback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  const text = await upstream.text();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...cors,
+  };
+  return new Response(text, { status: upstream.status, headers });
 }
 
 async function handleOauthExchange(

@@ -11,5 +11,13 @@ KITE_API_VERSION = "3"
 # the worker echoes the request `Origin` header back when it matches.
 CORS_ALLOW_ORIGIN_PATTERNS = "chrome-extension://*,http://localhost:*,http://127.0.0.1:*"
 
+[[durable_objects.bindings]]
+name = "KITE_POSTBACK"
+class_name = "KitePostbackDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["KitePostbackDO"]
+
 [observability]
 enabled = true

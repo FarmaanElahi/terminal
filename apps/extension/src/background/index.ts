@@ -129,8 +129,6 @@ async function boot(): Promise<void> {
   const kiteHub = new KiteHub(
     kiteRest,
     {
-      onTick: (clientId, accountId, tick) =>
-        bus.sendTo(clientId, { t: "kite-tick", accountId, tick }),
       onOrderUpdate: (clientId, accountId, order) =>
         bus.sendTo(clientId, { t: "kite-order-update", accountId, order }),
       onWsStatus: (clientId, accountId, status) =>
@@ -140,6 +138,7 @@ async function boot(): Promise<void> {
     },
     {
       notifyOnOrderUpdate: () => kiteNotifyOnOrderUpdate,
+      getWorkerUrl: () => cachedKiteWorkerUrl,
     },
   );
 

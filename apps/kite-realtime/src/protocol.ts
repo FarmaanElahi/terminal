@@ -11,6 +11,8 @@ export interface WorkerEnv {
   KITE_LOGIN_BASE?: string;
   KITE_API_VERSION?: string;
   CORS_ALLOW_ORIGIN_PATTERNS?: string;
+  /** Durable Object namespace for postback fan-out. Bound in wrangler.toml. */
+  KITE_POSTBACK?: DurableObjectNamespace;
 }
 
 export interface Config {

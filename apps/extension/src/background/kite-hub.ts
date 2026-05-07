@@ -44,7 +44,13 @@ export interface KiteHubFanout {
     accountId: string,
     order: KiteOrder,
   ) => void;
-  onWsStatus: (
+  /**
+   * Fan-out for the per-account live-data stream status. Today the
+   * stream is the SW's `KiteOrderPoller`; status flips between
+   * "connecting" / "connected" / "disconnected" depending on whether
+   * recent polls succeeded.
+   */
+  onStreamStatus: (
     clientId: ClientId,
     accountId: string,
     status: WsStatus,
@@ -91,29 +97,6 @@ export class KiteHub {
     if (state === undefined) return;
     state.orderClients.delete(clientId);
     this.maybeReleasePoller(accountId);
-  }
-
-  /**
-   * Tick subscriptions are handled at the sidepanel layer via the
-   * existing tv-realtime quote stream. Kept as no-ops on the hub for
-   * back-compat with the wire protocol — the bus dispatcher still
-   * passes through the kite-sub-ticks / kite-unsub-ticks messages.
-   */
-  async subTicks(
-    _clientId: ClientId,
-    _accountId: string,
-    _tokens: number[],
-    _mode: import("../lib/protocol.js").KiteTickMode,
-  ): Promise<void> {
-    /* no-op */
-  }
-
-  unsubTicks(
-    _clientId: ClientId,
-    _accountId: string,
-    _tokens: number[],
-  ): void {
-    /* no-op */
   }
 
   /** Drop every subscription owned by a client (called on port disconnect). */
@@ -245,7 +228,7 @@ export class KiteHub {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     for (const c of state.orderClients) {
-      this.fanout.onWsStatus(c, accountId, status);
+      this.fanout.onStreamStatus(c, accountId, status);
     }
   }
 

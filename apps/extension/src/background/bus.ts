@@ -181,12 +181,6 @@ export class Bus {
           destination: "page",
         });
         return;
-      case "kite-sub-ticks":
-        void this.deps.kiteHub.subTicks(client.id, msg.accountId, msg.tokens, msg.mode);
-        return;
-      case "kite-unsub-ticks":
-        this.deps.kiteHub.unsubTicks(client.id, msg.accountId, msg.tokens);
-        return;
       case "kite-sub-orders":
         void this.deps.kiteHub.subOrders(client.id, msg.accountId);
         return;

@@ -157,8 +157,8 @@ async function boot(): Promise<void> {
     {
       onOrderUpdate: (clientId, accountId, order) =>
         bus.sendTo(clientId, { t: "kite-order-update", accountId, order }),
-      onWsStatus: (clientId, accountId, status) =>
-        bus.sendTo(clientId, { t: "kite-ws-status", accountId, status }),
+      onStreamStatus: (clientId, accountId, status) =>
+        bus.sendTo(clientId, { t: "kite-stream-status", accountId, status }),
       onAuthRequired: (accountId) =>
         bus.broadcast({ t: "kite-auth-required", accountId }),
     },

@@ -40,44 +40,8 @@ export interface QuoteData {
 export type WsStatus = "connecting" | "connected" | "disconnected";
 
 // ---------------------------------------------------------------------------
-// Kite (Zerodha) — see ./kite-types.ts for the data shapes.
+// Kite (Zerodha)
 // ---------------------------------------------------------------------------
-
-export type KiteTickMode = "ltp" | "quote" | "full";
-
-export interface KiteTick {
-  /** Numeric instrument token (NOT the EXCHANGE:TICKER form). */
-  instrument_token: number;
-  mode: KiteTickMode;
-  /** Last traded price. */
-  ltp?: number;
-  /** Last traded quantity. */
-  ltq?: number;
-  /** Volume traded for the day. */
-  volume?: number;
-  /** Total buy / sell quantity in the order book. */
-  total_buy_quantity?: number;
-  total_sell_quantity?: number;
-  /** Average traded price. */
-  avg_traded_price?: number;
-  /** Day OHLC. */
-  ohlc?: { open: number; high: number; low: number; close: number };
-  /** Net change vs previous close, percent. */
-  change?: number;
-  /** Open interest (futures / options). */
-  oi?: number;
-  oi_high?: number;
-  oi_low?: number;
-  /** Last traded time (Unix s). */
-  last_traded_time?: number;
-  /** Exchange ack timestamp (Unix s). */
-  exchange_timestamp?: number;
-  /** 5-level market depth, full mode only. */
-  depth?: {
-    buy: Array<{ price: number; quantity: number; orders: number }>;
-    sell: Array<{ price: number; quantity: number; orders: number }>;
-  };
-}
 
 /**
  * Subset of Kite's order schema. The wire shape mirrors what `GET /orders`
@@ -252,13 +216,6 @@ export type ClientMsg =
    */
   | { t: "tv-change-symbol"; symbol: string }
   // ── Kite ────────────────────────────────────────────────────────────────
-  | {
-      t: "kite-sub-ticks";
-      accountId: string;
-      tokens: number[];
-      mode: KiteTickMode;
-    }
-  | { t: "kite-unsub-ticks"; accountId: string; tokens: number[] }
   | { t: "kite-sub-orders"; accountId: string }
   | { t: "kite-unsub-orders"; accountId: string }
   | {
@@ -333,7 +290,6 @@ export type ServerMsg =
    */
   | { t: "tv-symbol-changed"; symbol: string }
   // ── Kite ────────────────────────────────────────────────────────────────
-  | { t: "kite-tick"; accountId: string; tick: KiteTick }
   | { t: "kite-order-update"; accountId: string; order: KiteOrder }
   | {
       t: "kite-rest-result";
@@ -346,9 +302,14 @@ export type ServerMsg =
     }
   /** SW signals that an account's access_token failed (403 TokenException). */
   | { t: "kite-auth-required"; accountId: string }
-  /** Direct WS state per-account. */
+  /**
+   * Per-account live-data stream status. Today the source is the SW's
+   * `KiteOrderPoller` (the `WsStatus` shape is reused for back-compat;
+   * "connected" means the most recent /orders poll succeeded,
+   * "disconnected" means consecutive failures).
+   */
   | {
-      t: "kite-ws-status";
+      t: "kite-stream-status";
       accountId: string;
       status: WsStatus;
     };

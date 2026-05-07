@@ -1,4 +1,4 @@
-import { AlertTriangle, KeyRound, WifiOff } from "lucide-react";
+import { AlertTriangle, CloudAlert, KeyRound } from "lucide-react";
 import type React from "react";
 import { useEffect, useState } from "react";
 
@@ -21,14 +21,14 @@ export function KiteStatusBanner({ accountId }: Props): React.ReactElement | nul
   const account = useKiteStore((s) =>
     accountId === null ? null : (s.accounts.find((a) => a.id === accountId) ?? null),
   );
-  const [wsStatus, setWsStatus] = useState<WsStatus>("disconnected");
+  const [streamStatus, setStreamStatus] = useState<WsStatus>("disconnected");
   const [loggingIn, setLoggingIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (accountId === null) return;
-    return getBusClient().onKiteWsStatus(accountId, (_id, status) =>
-      setWsStatus(status),
+    return getBusClient().onKiteStreamStatus(accountId, (_id, status) =>
+      setStreamStatus(status),
     );
   }, [accountId]);
 
@@ -97,11 +97,11 @@ export function KiteStatusBanner({ accountId }: Props): React.ReactElement | nul
     );
   }
 
-  if (wsStatus === "disconnected") {
+  if (streamStatus === "disconnected") {
     return (
       <Banner kind="muted">
-        <WifiOff className="h-3.5 w-3.5" />
-        <span>WS disconnected — reconnecting…</span>
+        <CloudAlert className="h-3.5 w-3.5" />
+        <span>Order poll failing — retrying…</span>
       </Banner>
     );
   }

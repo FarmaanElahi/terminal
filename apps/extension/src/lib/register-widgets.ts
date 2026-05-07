@@ -11,6 +11,9 @@
  */
 
 import { AlertsWidget } from "../components/widgets/alerts/alerts-widget.js";
+import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
+import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
+import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-widget.js";
 import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
@@ -60,5 +63,28 @@ export function registerAllWidgets(): void {
       "Monaco-backed editor for user-defined functions. Lazy-loaded. Milestone 4.",
     ),
     defaultSettings: {},
+  });
+
+  // ── Kite (Zerodha) ─────────────────────────────────────────────────
+  registerWidget({
+    type: "kite_positions",
+    title: "Kite Positions",
+    icon: "Briefcase",
+    component: KitePositionsWidget,
+    defaultSettings: { accountId: null },
+  });
+  registerWidget({
+    type: "kite_holdings",
+    title: "Kite Holdings",
+    icon: "Wallet",
+    component: KiteHoldingsWidget,
+    defaultSettings: { accountId: null },
+  });
+  registerWidget({
+    type: "kite_orders",
+    title: "Kite Orders",
+    icon: "ListChecks",
+    component: KiteOrdersWidget,
+    defaultSettings: { accountId: null, tab: "orders" },
   });
 }

@@ -25,6 +25,8 @@ import { create } from "zustand";
 
 import { DEFAULT_WS_URL } from "../lib/protocol.js";
 
+const DEFAULT_KITE_WORKER_URL = "https://kite-realtime.devfarmaan.workers.dev";
+
 const DEFAULT_SETTINGS: Settings = {
   wsUrl: DEFAULT_WS_URL,
   theme: "dark",
@@ -36,6 +38,8 @@ const DEFAULT_SETTINGS: Settings = {
   eodRefreshHourLocal: 16,
   screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],
+  kiteWorkerUrl: DEFAULT_KITE_WORKER_URL,
+  kiteNotifyOnOrderUpdate: true,
 };
 
 /**

@@ -24,6 +24,9 @@ import {
 } from "../lib/protocol.js";
 import type { BarStreamHub } from "./bar-stream-hub.js";
 import type { ChartHub, ChartResult } from "./chart-hub.js";
+import type { KiteHub } from "./kite-hub.js";
+import { runKiteOauth } from "./kite-oauth.js";
+import { readKiteSettings } from "./kite-settings.js";
 import type { QuoteHub } from "./quote-hub.js";
 import type { WsClient } from "./ws-client.js";
 
@@ -38,6 +41,7 @@ export interface BusDeps {
   quoteHub: QuoteHub;
   chartHub: ChartHub;
   barStreamHub: BarStreamHub;
+  kiteHub: KiteHub;
   /** Looks up the current WS status (source of truth lives in ws-client). */
   getWsStatus: () => WsStatus;
   /**
@@ -111,6 +115,7 @@ export class Bus {
       this.deps.quoteHub.dropClient(id);
       this.deps.chartHub.dropClient(id);
       this.deps.barStreamHub.dropClient(id);
+      this.deps.kiteHub.dropClient(id);
     });
   }
 
@@ -177,6 +182,98 @@ export class Bus {
           destination: "page",
         });
         return;
+      case "kite-sub-ticks":
+        void this.deps.kiteHub.subTicks(client.id, msg.accountId, msg.tokens, msg.mode);
+        return;
+      case "kite-unsub-ticks":
+        this.deps.kiteHub.unsubTicks(client.id, msg.accountId, msg.tokens);
+        return;
+      case "kite-sub-orders":
+        void this.deps.kiteHub.subOrders(client.id, msg.accountId);
+        return;
+      case "kite-unsub-orders":
+        this.deps.kiteHub.unsubOrders(client.id, msg.accountId);
+        return;
+      case "kite-rest":
+        void this.handleKiteRest(client, msg.reqId, msg.accountId, msg.op, msg.payload);
+        return;
+      case "kite-oauth":
+        void this.handleKiteOauth(client, msg.reqId, msg.accountId);
+        return;
+      case "kite-verify":
+        void this.handleKiteVerify(client, msg.reqId, msg.accountId);
+        return;
+      case "kite-refresh-accounts":
+        // No-op at the SW level — the hub watches chrome.storage.onChanged.
+        return;
+    }
+  }
+
+  private async handleKiteRest(
+    client: Client,
+    reqId: string,
+    accountId: string,
+    op: import("../lib/protocol.js").KiteRestOp,
+    payload: unknown,
+  ): Promise<void> {
+    const r = await this.deps.kiteHub.callRest(accountId, op, payload);
+    if (r.ok) {
+      client.post({ t: "kite-rest-result", reqId, ok: true, data: r.data });
+    } else {
+      client.post({
+        t: "kite-rest-result",
+        reqId,
+        ok: false,
+        status: r.status,
+        error: r.error ?? `HTTP ${r.status}`,
+      });
+    }
+  }
+
+  private async handleKiteOauth(
+    client: Client,
+    reqId: string,
+    accountId: string,
+  ): Promise<void> {
+    const settings = await readKiteSettings();
+    const r = await runKiteOauth({
+      accountId,
+      workerUrl: settings.workerUrl,
+    });
+    if (r.ok) {
+      client.post({
+        t: "kite-rest-result",
+        reqId,
+        ok: true,
+        data: { userId: r.userId, loginTime: r.loginTime },
+      });
+    } else {
+      client.post({
+        t: "kite-rest-result",
+        reqId,
+        ok: false,
+        status: 0,
+        error: r.error,
+      });
+    }
+  }
+
+  private async handleKiteVerify(
+    client: Client,
+    reqId: string,
+    accountId: string,
+  ): Promise<void> {
+    const r = await this.deps.kiteHub.verify(accountId);
+    if (r.ok) {
+      client.post({ t: "kite-rest-result", reqId, ok: true, data: { ok: true } });
+    } else {
+      client.post({
+        t: "kite-rest-result",
+        reqId,
+        ok: false,
+        status: 0,
+        error: r.error ?? "verify failed",
+      });
     }
   }
 

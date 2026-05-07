@@ -10,9 +10,11 @@ import { CommandPalette } from "../components/CommandPalette.js";
 import { LayoutEngine } from "../components/dashboard/layout-engine.js";
 import { WidgetPortalProvider } from "../components/dashboard/widget-portal.js";
 import { AppHeader } from "../components/layout/header.js";
+import { KiteOrderDialog } from "../components/widgets/kite/kite-order-dialog.js";
 import { getBusClient } from "../lib/bus-client.js";
 import { hydrateStores, subscribeStoresToPrefs } from "../lib/prefs-sync.js";
 import { registerAllWidgets } from "../lib/register-widgets.js";
+import { hydrateKiteStore } from "../stores/kite-store.js";
 import {
   createDebouncedSaver,
   defaultPreferences,
@@ -69,6 +71,7 @@ function Workspace(): React.ReactElement {
       if (cancelled) return;
 
       hydrateStores(prefs);
+      void hydrateKiteStore();
       setPrefsLoaded(true);
     };
     void boot();
@@ -140,6 +143,7 @@ function Workspace(): React.ReactElement {
           </div>
         </WidgetPortalProvider>
         <CommandPalette />
+        <KiteOrderDialog />
       </div>
     </DndProvider>
   );

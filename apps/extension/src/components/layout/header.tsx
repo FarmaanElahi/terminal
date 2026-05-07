@@ -1,10 +1,11 @@
-import { Database, RefreshCw, Settings } from "lucide-react";
+import { Database, KeyRound, RefreshCw, Settings } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { getBusClient } from "../../lib/bus-client.js";
 import type { WsStatus } from "../../lib/protocol.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
+import { KiteAccountsDialog } from "../KiteAccountsDialog.js";
 import { SettingsSheet } from "../SettingsSheet.js";
 import { SyncDialog } from "../SyncDialog.js";
 
@@ -18,6 +19,7 @@ export function AppHeader(): React.ReactElement {
   const [status, setStatus] = useState<WsStatus>(bus.getStatus());
   const [syncOpen, setSyncOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [kiteOpen, setKiteOpen] = useState(false);
   useEffect(() => bus.onStatus(setStatus), [bus]);
 
   return (
@@ -45,6 +47,14 @@ export function AppHeader(): React.ReactElement {
           </button>
           <button
             type="button"
+            onClick={() => setKiteOpen(true)}
+            className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            title="Kite accounts — add credentials, log in, manage tokens"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             title="Settings — export / import preferences, clear cache"
@@ -55,6 +65,7 @@ export function AppHeader(): React.ReactElement {
       </header>
 
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
+      <KiteAccountsDialog open={kiteOpen} onClose={() => setKiteOpen(false)} />
       <SettingsSheet
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

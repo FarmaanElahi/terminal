@@ -13,10 +13,14 @@
  */
 
 import { DEFAULT_WS_URL, type WsStatus } from "../lib/protocol.js";
+import { listAccounts } from "../lib/kite-credentials.js";
 import { BarStreamHub } from "./bar-stream-hub.js";
 import { Bus } from "./bus.js";
 import { ChartHub } from "./chart-hub.js";
 import { setupEodRefresh } from "./eod-refresh.js";
+import { KiteHub } from "./kite-hub.js";
+import { KiteRestClient } from "./kite-rest-client.js";
+import { readKiteSettings } from "./kite-settings.js";
 import { QuoteHub } from "./quote-hub.js";
 import { WsClient, type ProxyClientMsg, type ProxyServerMsg } from "./ws-client.js";
 
@@ -106,11 +110,45 @@ async function boot(): Promise<void> {
     onMessage: (msg) => dispatchProxy(msg, quoteHub, chartHub, barStreamHub),
   });
 
+  // ── Kite ──
+  // Snapshot worker URL + notification toggle from chrome.storage.local
+  // (mirror of prefs.json). Refresh whenever prefs change.
+  const initialKiteSettings = await readKiteSettings();
+  let cachedKiteWorkerUrl = initialKiteSettings.workerUrl;
+  let kiteNotifyOnOrderUpdate = initialKiteSettings.notifyOnOrderUpdate;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes["terminal:prefs"] === undefined) return;
+    void readKiteSettings().then((s) => {
+      cachedKiteWorkerUrl = s.workerUrl;
+      kiteNotifyOnOrderUpdate = s.notifyOnOrderUpdate;
+    });
+  });
+
+  const kiteRest = new KiteRestClient(() => cachedKiteWorkerUrl);
+  const kiteHub = new KiteHub(
+    kiteRest,
+    {
+      onTick: (clientId, accountId, tick) =>
+        bus.sendTo(clientId, { t: "kite-tick", accountId, tick }),
+      onOrderUpdate: (clientId, accountId, order) =>
+        bus.sendTo(clientId, { t: "kite-order-update", accountId, order }),
+      onWsStatus: (clientId, accountId, status) =>
+        bus.sendTo(clientId, { t: "kite-ws-status", accountId, status }),
+      onAuthRequired: (accountId) =>
+        bus.broadcast({ t: "kite-auth-required", accountId }),
+    },
+    {
+      notifyOnOrderUpdate: () => kiteNotifyOnOrderUpdate,
+    },
+  );
+
   const bus = new Bus({
     ws,
     quoteHub,
     chartHub,
     barStreamHub,
+    kiteHub,
     getWsStatus: () => currentStatus,
     setWsUrl: (url) => {
       void persistWsUrl(url);
@@ -119,6 +157,27 @@ async function boot(): Promise<void> {
   });
 
   ws.connect();
+
+  // ── Kite token-staleness probe on boot + daily alarm ──
+  void (async () => {
+    const accounts = await listAccounts();
+    await kiteHub.verifyStaleAccounts(accounts);
+  })();
+  try {
+    chrome.alarms.create("terminal:kite-verify", {
+      delayInMinutes: 60, // first run within an hour, in case SW boots before 06:00 IST
+      periodInMinutes: 60, // and hourly thereafter — verifyStaleAccounts is a no-op until past cutoff
+    });
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name !== "terminal:kite-verify") return;
+      void (async () => {
+        const accounts = await listAccounts();
+        await kiteHub.verifyStaleAccounts(accounts);
+      })();
+    });
+  } catch (err) {
+    console.warn("[terminal:kite] alarm setup failed:", err);
+  }
 
   // Hook the end-of-day refresher into the same `ws` instance so it can
   // derive the proxy's HTTP origin from the current WS URL — keeps the

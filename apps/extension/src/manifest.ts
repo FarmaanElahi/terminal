@@ -39,12 +39,17 @@ export default defineManifest({
     "scripting",
     "tabs",
     "alarms",
+    "identity",
   ],
   host_permissions: [
     "wss://tv-realtime.devfarmaan.workers.dev/*",
     "ws://localhost:8787/*",
     "https://tv-realtime.devfarmaan.workers.dev/*",
     "http://localhost:8787/*",
+    "https://kite-realtime.devfarmaan.workers.dev/*",
+    "http://localhost:8788/*",
+    "wss://ws.kite.trade/*",
+    "https://api.kite.trade/*",
     "*://*.tradingview.com/*",
   ],
   content_scripts: [

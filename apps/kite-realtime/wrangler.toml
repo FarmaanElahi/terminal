@@ -1,0 +1,15 @@
+name = "kite-realtime"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+KITE_REST_BASE = "https://api.kite.trade"
+KITE_LOGIN_BASE = "https://kite.zerodha.com/connect/login"
+KITE_API_VERSION = "3"
+# Comma-separated patterns. `chrome-extension://*` matches any extension origin —
+# the worker echoes the request `Origin` header back when it matches.
+CORS_ALLOW_ORIGIN_PATTERNS = "chrome-extension://*,http://localhost:*,http://127.0.0.1:*"
+
+[observability]
+enabled = true

@@ -271,4 +271,15 @@ export interface Settings {
    * the star button in the list-selection dialog.
    */
   favouriteListIds: string[];
+  /**
+   * Base URL for the kite-realtime Cloudflare Worker (no trailing slash).
+   * Used for OAuth callback exchange and Kite REST passthrough proxy. The
+   * Kite WebSocket is opened directly from the SW and bypasses this URL.
+   * Local dev: `http://localhost:8788`.
+   */
+  kiteWorkerUrl?: string;
+  /** Default Kite account id for new widgets / quick-order. */
+  kiteDefaultAccountId?: string;
+  /** Fire a Chrome notification on terminal Kite order events. Default true. */
+  kiteNotifyOnOrderUpdate?: boolean;
 }

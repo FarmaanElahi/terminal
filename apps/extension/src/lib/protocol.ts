@@ -39,6 +39,120 @@ export interface QuoteData {
 
 export type WsStatus = "connecting" | "connected" | "disconnected";
 
+// ---------------------------------------------------------------------------
+// Kite (Zerodha) — see ./kite-types.ts for the data shapes.
+// ---------------------------------------------------------------------------
+
+export type KiteTickMode = "ltp" | "quote" | "full";
+
+export interface KiteTick {
+  /** Numeric instrument token (NOT the EXCHANGE:TICKER form). */
+  instrument_token: number;
+  mode: KiteTickMode;
+  /** Last traded price. */
+  ltp?: number;
+  /** Last traded quantity. */
+  ltq?: number;
+  /** Volume traded for the day. */
+  volume?: number;
+  /** Total buy / sell quantity in the order book. */
+  total_buy_quantity?: number;
+  total_sell_quantity?: number;
+  /** Average traded price. */
+  avg_traded_price?: number;
+  /** Day OHLC. */
+  ohlc?: { open: number; high: number; low: number; close: number };
+  /** Net change vs previous close, percent. */
+  change?: number;
+  /** Open interest (futures / options). */
+  oi?: number;
+  oi_high?: number;
+  oi_low?: number;
+  /** Last traded time (Unix s). */
+  last_traded_time?: number;
+  /** Exchange ack timestamp (Unix s). */
+  exchange_timestamp?: number;
+  /** 5-level market depth, full mode only. */
+  depth?: {
+    buy: Array<{ price: number; quantity: number; orders: number }>;
+    sell: Array<{ price: number; quantity: number; orders: number }>;
+  };
+}
+
+/**
+ * Subset of Kite's order schema. The wire shape mirrors what `GET /orders`
+ * returns and what `wss://ws.kite.trade` pushes on `{type:"order"}` text
+ * frames — order_update events.
+ */
+export interface KiteOrder {
+  order_id: string;
+  parent_order_id?: string | null;
+  exchange_order_id?: string | null;
+  placed_by?: string;
+  variety: string;
+  status:
+    | "PUT ORDER REQ RECEIVED"
+    | "VALIDATION PENDING"
+    | "OPEN PENDING"
+    | "OPEN"
+    | "COMPLETE"
+    | "CANCELLED"
+    | "REJECTED"
+    | "TRIGGER PENDING"
+    | "MODIFY PENDING"
+    | "MODIFIED"
+    | string;
+  status_message?: string | null;
+  status_message_raw?: string | null;
+  order_timestamp?: string;
+  exchange_timestamp?: string | null;
+  exchange_update_timestamp?: string | null;
+  tradingsymbol: string;
+  exchange: string;
+  instrument_token: number;
+  transaction_type: "BUY" | "SELL";
+  order_type: "MARKET" | "LIMIT" | "SL" | "SL-M";
+  product: "CNC" | "NRML" | "MIS" | "MTF" | string;
+  validity: "DAY" | "IOC" | "TTL" | string;
+  validity_ttl?: number;
+  quantity: number;
+  filled_quantity: number;
+  pending_quantity: number;
+  cancelled_quantity?: number;
+  disclosed_quantity?: number;
+  average_price: number;
+  price: number;
+  trigger_price: number;
+  market_protection?: number;
+  meta?: Record<string, unknown>;
+  tag?: string | null;
+  guid?: string;
+  [k: string]: unknown;
+}
+
+/**
+ * The whitelisted REST surface the SW exposes to the sidepanel. Each op maps
+ * to a specific Kite endpoint; the worker enforces the same whitelist.
+ */
+export type KiteRestOp =
+  | "orders.list"
+  | "orders.history"
+  | "orders.place"
+  | "orders.modify"
+  | "orders.cancel"
+  | "margins.orders"
+  | "gtt.list"
+  | "gtt.get"
+  | "gtt.place"
+  | "gtt.modify"
+  | "gtt.cancel"
+  | "positions.get"
+  | "holdings.get"
+  | "profile.get"
+  | "margins.get"
+  | "quote.ohlc"
+  | "quote.ltp";
+
 /** TradingView search hit (proxy passes TV response through). */
 export interface SymbolHit {
   symbol: string;
@@ -136,7 +250,36 @@ export type ClientMsg =
    * isolated-world content script forwards via `window.postMessage` to a
    * MAIN-world content script that calls `TradingViewApi.changeSymbol(...)`.
    */
-  | { t: "tv-change-symbol"; symbol: string };
+  | { t: "tv-change-symbol"; symbol: string }
+  // ── Kite ────────────────────────────────────────────────────────────────
+  | {
+      t: "kite-sub-ticks";
+      accountId: string;
+      tokens: number[];
+      mode: KiteTickMode;
+    }
+  | { t: "kite-unsub-ticks"; accountId: string; tokens: number[] }
+  | { t: "kite-sub-orders"; accountId: string }
+  | { t: "kite-unsub-orders"; accountId: string }
+  | {
+      t: "kite-rest";
+      reqId: string;
+      accountId: string;
+      op: KiteRestOp;
+      /** Op-specific payload (form fields for orders, query for margins, …). */
+      payload?: unknown;
+    }
+  /** Trigger `chrome.identity.launchWebAuthFlow` for an account. */
+  | { t: "kite-oauth"; reqId: string; accountId: string }
+  /** Probe `/user/profile` to confirm the access token still works. */
+  | { t: "kite-verify"; reqId: string; accountId: string }
+  /**
+   * Re-read kite-credentials state from chrome.storage.local — used after
+   * the sidepanel mutates accounts (label rename, secret update). The hub
+   * already listens on `chrome.storage.onChanged`; this is an explicit
+   * fallback the UI can trigger.
+   */
+  | { t: "kite-refresh-accounts" };
 
 // ---------------------------------------------------------------------------
 // SW → Client
@@ -188,7 +331,27 @@ export type ServerMsg =
    * → SW → sidepanel. The sidepanel writes it onto the global channel so
    * every widget follows.
    */
-  | { t: "tv-symbol-changed"; symbol: string };
+  | { t: "tv-symbol-changed"; symbol: string }
+  // ── Kite ────────────────────────────────────────────────────────────────
+  | { t: "kite-tick"; accountId: string; tick: KiteTick }
+  | { t: "kite-order-update"; accountId: string; order: KiteOrder }
+  | {
+      t: "kite-rest-result";
+      reqId: string;
+      ok: boolean;
+      /** Parsed JSON body when ok; raw error message otherwise. */
+      data?: unknown;
+      status?: number;
+      error?: string;
+    }
+  /** SW signals that an account's access_token failed (403 TokenException). */
+  | { t: "kite-auth-required"; accountId: string }
+  /** Direct WS state per-account. */
+  | {
+      t: "kite-ws-status";
+      accountId: string;
+      status: WsStatus;
+    };
 
 export const PORT_NAME = "terminal";
 

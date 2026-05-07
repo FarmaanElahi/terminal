@@ -20,6 +20,10 @@ import {
   PORT_NAME,
   type Bar,
   type ClientMsg,
+  type KiteOrder,
+  type KiteRestOp,
+  type KiteTick,
+  type KiteTickMode,
   type QuoteData,
   type ScanQuery,
   type ScanResponse,
@@ -33,6 +37,10 @@ type StatusHandler = (status: WsStatus) => void;
 type BarUpdateHandler = (bars: Bar[]) => void;
 type BarInitialHandler = (bars: Bar[]) => void;
 type TvSymbolHandler = (symbol: string) => void;
+type KiteTickHandler = (accountId: string, tick: KiteTick) => void;
+type KiteOrderHandler = (accountId: string, order: KiteOrder) => void;
+type KiteWsStatusHandler = (accountId: string, status: WsStatus) => void;
+type KiteAuthRequiredHandler = (accountId: string) => void;
 
 interface PendingBars {
   resolve: (r: { chartId: string; bars: Bar[] }) => void;
@@ -49,6 +57,21 @@ interface PendingSearch {
 interface PendingScan {
   resolve: (response: ScanResponse) => void;
   reject: (err: Error) => void;
+}
+interface PendingKiteRest {
+  resolve: (data: unknown) => void;
+  reject: (err: Error) => void;
+}
+
+interface KiteTickStreamSub {
+  /** token → set of handlers (per-handler so unsubscribe can be precise). */
+  perToken: Map<number, Set<KiteTickHandler>>;
+  /** Highest mode any handler asked for — re-sent on every add. */
+  highestMode: KiteTickMode;
+}
+
+interface KiteOrderStreamSub {
+  handlers: Set<KiteOrderHandler>;
 }
 
 interface BarStreamSub {
@@ -77,6 +100,13 @@ export class BusClient {
   private readonly barStreams = new Map<string, BarStreamSub>();
   /** Map of pending bar-sub reqId → key, so bars-result resolves the right stream. */
   private readonly barReqIdToKey = new Map<string, string>();
+
+  // Kite — keyed by accountId.
+  private readonly kiteTickSubs = new Map<string, KiteTickStreamSub>();
+  private readonly kiteOrderSubs = new Map<string, KiteOrderStreamSub>();
+  private readonly kiteWsStatusHandlers = new Map<string, Set<KiteWsStatusHandler>>();
+  private readonly kiteAuthRequiredHandlers = new Set<KiteAuthRequiredHandler>();
+  private readonly pendingKiteRest = new Map<string, PendingKiteRest>();
 
   private reqSeq = 1;
 
@@ -295,6 +325,158 @@ export class BusClient {
     };
   }
 
+  // --- Kite ---
+
+  /**
+   * Subscribe to Kite ticks for a set of `instrument_token`s on an account.
+   * The handler fires for every matching tick arriving on the SW's WS.
+   */
+  subscribeKiteTicks(
+    accountId: string,
+    tokens: readonly number[],
+    mode: KiteTickMode,
+    handler: KiteTickHandler,
+  ): () => void {
+    let sub = this.kiteTickSubs.get(accountId);
+    if (sub === undefined) {
+      sub = { perToken: new Map(), highestMode: mode };
+      this.kiteTickSubs.set(accountId, sub);
+    }
+    if (modeRank(mode) > modeRank(sub.highestMode)) sub.highestMode = mode;
+    const newlySubscribed: number[] = [];
+    for (const t of tokens) {
+      let set = sub.perToken.get(t);
+      if (set === undefined) {
+        set = new Set();
+        sub.perToken.set(t, set);
+        newlySubscribed.push(t);
+      }
+      set.add(handler);
+    }
+    if (newlySubscribed.length > 0) {
+      this.send({
+        t: "kite-sub-ticks",
+        accountId,
+        tokens: newlySubscribed,
+        mode,
+      });
+    }
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      const s = this.kiteTickSubs.get(accountId);
+      if (s === undefined) return;
+      const removed: number[] = [];
+      for (const t of tokens) {
+        const set = s.perToken.get(t);
+        if (set === undefined) continue;
+        set.delete(handler);
+        if (set.size === 0) {
+          s.perToken.delete(t);
+          removed.push(t);
+        }
+      }
+      if (removed.length > 0) {
+        this.send({ t: "kite-unsub-ticks", accountId, tokens: removed });
+      }
+      if (s.perToken.size === 0) this.kiteTickSubs.delete(accountId);
+    };
+  }
+
+  /** Subscribe to order_update events for an account. */
+  subscribeKiteOrders(
+    accountId: string,
+    handler: KiteOrderHandler,
+  ): () => void {
+    let sub = this.kiteOrderSubs.get(accountId);
+    if (sub === undefined) {
+      sub = { handlers: new Set() };
+      this.kiteOrderSubs.set(accountId, sub);
+      this.send({ t: "kite-sub-orders", accountId });
+    }
+    sub.handlers.add(handler);
+    let disposed = false;
+    return () => {
+      if (disposed) return;
+      disposed = true;
+      const s = this.kiteOrderSubs.get(accountId);
+      if (s === undefined) return;
+      s.handlers.delete(handler);
+      if (s.handlers.size === 0) {
+        this.kiteOrderSubs.delete(accountId);
+        this.send({ t: "kite-unsub-orders", accountId });
+      }
+    };
+  }
+
+  /** REST passthrough — payload shape per `op` (see KiteRestOp). */
+  callKiteRest(
+    accountId: string,
+    op: KiteRestOp,
+    payload?: unknown,
+  ): Promise<unknown> {
+    const reqId = this.nextReqId("k");
+    return new Promise((resolve, reject) => {
+      this.pendingKiteRest.set(reqId, { resolve, reject });
+      this.send({ t: "kite-rest", reqId, accountId, op, payload });
+    });
+  }
+
+  /** Trigger `chrome.identity.launchWebAuthFlow`; resolves on success. */
+  startKiteOauth(
+    accountId: string,
+  ): Promise<{ userId?: string; loginTime?: string }> {
+    const reqId = this.nextReqId("k");
+    return new Promise((resolve, reject) => {
+      this.pendingKiteRest.set(reqId, {
+        resolve: (data) =>
+          resolve(
+            (data ?? {}) as { userId?: string; loginTime?: string },
+          ),
+        reject,
+      });
+      this.send({ t: "kite-oauth", reqId, accountId });
+    });
+  }
+
+  /** Probe `/user/profile` to confirm token validity. */
+  verifyKiteToken(accountId: string): Promise<void> {
+    const reqId = this.nextReqId("k");
+    return new Promise((resolve, reject) => {
+      this.pendingKiteRest.set(reqId, {
+        resolve: () => resolve(),
+        reject,
+      });
+      this.send({ t: "kite-verify", reqId, accountId });
+    });
+  }
+
+  onKiteWsStatus(
+    accountId: string,
+    handler: KiteWsStatusHandler,
+  ): () => void {
+    let set = this.kiteWsStatusHandlers.get(accountId);
+    if (set === undefined) {
+      set = new Set();
+      this.kiteWsStatusHandlers.set(accountId, set);
+    }
+    set.add(handler);
+    return () => {
+      const s = this.kiteWsStatusHandlers.get(accountId);
+      if (s === undefined) return;
+      s.delete(handler);
+      if (s.size === 0) this.kiteWsStatusHandlers.delete(accountId);
+    };
+  }
+
+  onKiteAuthRequired(handler: KiteAuthRequiredHandler): () => void {
+    this.kiteAuthRequiredHandlers.add(handler);
+    return () => {
+      this.kiteAuthRequiredHandlers.delete(handler);
+    };
+  }
+
   // --- internal ---
 
   private nextReqId(prefix: string): string {
@@ -438,6 +620,62 @@ export class BusClient {
         }
         return;
       }
+      case "kite-tick": {
+        const sub = this.kiteTickSubs.get(msg.accountId);
+        if (sub === undefined) return;
+        const handlers = sub.perToken.get(msg.tick.instrument_token);
+        if (handlers === undefined) return;
+        for (const h of handlers) {
+          try {
+            h(msg.accountId, msg.tick);
+          } catch (err) {
+            console.error("[terminal:bus-client] kite tick handler threw:", err);
+          }
+        }
+        return;
+      }
+      case "kite-order-update": {
+        const sub = this.kiteOrderSubs.get(msg.accountId);
+        if (sub === undefined) return;
+        for (const h of sub.handlers) {
+          try {
+            h(msg.accountId, msg.order);
+          } catch (err) {
+            console.error("[terminal:bus-client] kite order handler threw:", err);
+          }
+        }
+        return;
+      }
+      case "kite-rest-result": {
+        const p = this.pendingKiteRest.get(msg.reqId);
+        if (p === undefined) return;
+        this.pendingKiteRest.delete(msg.reqId);
+        if (msg.ok) p.resolve(msg.data);
+        else p.reject(new Error(msg.error ?? `HTTP ${msg.status ?? 0}`));
+        return;
+      }
+      case "kite-ws-status": {
+        const set = this.kiteWsStatusHandlers.get(msg.accountId);
+        if (set === undefined) return;
+        for (const h of set) {
+          try {
+            h(msg.accountId, msg.status);
+          } catch (err) {
+            console.error("[terminal:bus-client] kite ws-status handler threw:", err);
+          }
+        }
+        return;
+      }
+      case "kite-auth-required": {
+        for (const h of this.kiteAuthRequiredHandlers) {
+          try {
+            h(msg.accountId);
+          } catch (err) {
+            console.error("[terminal:bus-client] kite auth handler threw:", err);
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -450,6 +688,8 @@ export class BusClient {
     this.pendingSearch.clear();
     for (const p of this.pendingScan.values()) p.reject(err);
     this.pendingScan.clear();
+    for (const p of this.pendingKiteRest.values()) p.reject(err);
+    this.pendingKiteRest.clear();
 
     // Bar streams: drop any pending initial-fetch reqId; keep handlers so
     // callers can re-subscribe when the SW reconnects.
@@ -469,4 +709,8 @@ export function getBusClient(): BusClient {
     instance.connect();
   }
   return instance;
+}
+
+function modeRank(m: KiteTickMode): number {
+  return m === "ltp" ? 1 : m === "quote" ? 2 : 3;
 }

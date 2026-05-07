@@ -21,11 +21,21 @@ interface FetchState<T> {
   lastFetchedAt: number | null;
 }
 
+interface UseKiteFetchOptions {
+  refreshOnOrder?: (order: KiteOrder) => boolean;
+  /**
+   * Poll interval in ms. When > 0, the hook re-fires the request on a
+   * timer in addition to the on-mount + order-update triggers. Set to
+   * 0 / undefined to disable polling.
+   */
+  pollMs?: number;
+}
+
 function useKiteFetch<T>(
   accountId: string | null,
   op: KiteRestOp,
   payload: unknown,
-  refreshOnOrder?: (order: KiteOrder) => boolean,
+  options: UseKiteFetchOptions = {},
 ): FetchState<T> & { refresh: () => void } {
   const [state, setState] = useState<FetchState<T>>({
     data: null,
@@ -77,8 +87,8 @@ function useKiteFetch<T>(
   // Auto-refresh on order updates the caller cares about. The filter ref
   // dodges the "new function each render" trap — callers can pass an inline
   // arrow without re-installing the subscription on every commit.
-  const filterRef = useRef(refreshOnOrder);
-  filterRef.current = refreshOnOrder;
+  const filterRef = useRef(options.refreshOnOrder);
+  filterRef.current = options.refreshOnOrder;
   useEffect(() => {
     if (accountId === null) return;
     return getBusClient().subscribeKiteOrders(accountId, (_id, order) => {
@@ -86,6 +96,16 @@ function useKiteFetch<T>(
       if (f === undefined || f(order)) refresh();
     });
   }, [accountId, refresh]);
+
+  // Optional interval poll — used by widgets where the user has chosen a
+  // refresh cadence in widget settings. `0` / `undefined` disables it.
+  const pollMs = options.pollMs ?? 0;
+  useEffect(() => {
+    if (accountId === null) return;
+    if (pollMs <= 0) return;
+    const id = window.setInterval(refresh, pollMs);
+    return () => window.clearInterval(id);
+  }, [accountId, refresh, pollMs]);
 
   return { ...state, refresh };
 }
@@ -136,22 +156,25 @@ export interface KiteHolding {
   collateral_type?: string;
 }
 
-export function usePositions(accountId: string | null): FetchState<{
-  net: KitePosition[];
-  day: KitePosition[];
-}> & { refresh: () => void } {
-  return useKiteFetch(accountId, "positions.get", {});
-}
-
-export function useHoldings(accountId: string | null): FetchState<KiteHolding[]> & {
+export function usePositions(
+  accountId: string | null,
+  pollMs = 0,
+): FetchState<{ net: KitePosition[]; day: KitePosition[] }> & {
   refresh: () => void;
 } {
-  return useKiteFetch(accountId, "holdings.get", {});
+  return useKiteFetch(accountId, "positions.get", {}, { pollMs });
 }
 
-export function useOrders(accountId: string | null): FetchState<KiteOrder[]> & {
-  refresh: () => void;
-} {
+export function useHoldings(
+  accountId: string | null,
+  pollMs = 0,
+): FetchState<KiteHolding[]> & { refresh: () => void } {
+  return useKiteFetch(accountId, "holdings.get", {}, { pollMs });
+}
+
+export function useOrders(
+  accountId: string | null,
+): FetchState<KiteOrder[]> & { refresh: () => void } {
   return useKiteFetch(accountId, "orders.list", {});
 }
 
@@ -185,12 +208,7 @@ export function useGtts(
   accountId: string | null,
   pollMs = 30_000,
 ): FetchState<KiteGtt[]> & { refresh: () => void } {
-  const out = useKiteFetch<KiteGtt[]>(accountId, "gtt.list", {});
-  // GTT state is not on the WS — poll on an interval too.
-  useEffect(() => {
-    if (accountId === null) return;
-    const id = window.setInterval(out.refresh, pollMs);
-    return () => window.clearInterval(id);
-  }, [accountId, pollMs, out.refresh]);
-  return out;
+  // GTT state isn't pushed via order_update postbacks — depend on the
+  // hook's interval poll to refresh.
+  return useKiteFetch<KiteGtt[]>(accountId, "gtt.list", {}, { pollMs });
 }

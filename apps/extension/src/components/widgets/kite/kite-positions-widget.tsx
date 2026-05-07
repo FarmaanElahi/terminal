@@ -1,4 +1,3 @@
-import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo } from "react";
 
@@ -9,6 +8,7 @@ import type { WidgetProps } from "../../../types/layout.js";
 
 import { AccountPicker } from "./account-picker.js";
 import { KiteColumnPicker } from "./kite-column-picker.js";
+import { RefreshIntervalPicker } from "./refresh-interval-picker.js";
 import {
   DEFAULT_POSITION_COLUMNS,
   POSITION_COLUMNS,
@@ -30,6 +30,8 @@ interface PositionsSettings {
   accountId?: string | null;
   /** Ordered list of column ids selected by the user. */
   columns?: string[];
+  /** Auto-refresh interval in seconds; 0 disables. */
+  refreshSeconds?: number;
 }
 
 export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
@@ -50,7 +52,14 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
   );
   const setColumns = (ids: string[]) => props.onSettingsChange({ columns: ids });
 
-  const { data, loading, error, refresh, lastFetchedAt } = usePositions(accountId);
+  const refreshSeconds = settings.refreshSeconds ?? 10;
+  const setRefreshSeconds = (s: number) =>
+    props.onSettingsChange({ refreshSeconds: s });
+
+  const { data, loading, error, refresh, lastFetchedAt } = usePositions(
+    accountId,
+    refreshSeconds * 1000,
+  );
   const positions = useMemo(() => data?.net ?? [], [data]);
 
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
@@ -60,21 +69,16 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
       <div className="flex items-center gap-2 border-b border-border bg-topbar px-2 py-1">
         <AccountPicker accountId={accountId} onChange={setAccountId} />
         <span className="ml-auto" />
+        <RefreshIntervalPicker
+          value={refreshSeconds}
+          onChange={setRefreshSeconds}
+        />
         <KiteColumnPicker
           registry={POSITION_COLUMNS}
           defaults={DEFAULT_POSITION_COLUMNS}
           value={columns.map((c) => c.id)}
           onChange={setColumns}
         />
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={loading}
-          className="rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-          title="Refresh"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-        </button>
       </div>
 
       <KiteStatusBanner accountId={accountId} />
@@ -117,14 +121,14 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
                 key={`${p.exchange}:${p.tradingsymbol}:${p.product}`}
                 position={p}
                 columns={columns}
-                onSquareOff={() => {
+                onAction={(side, opts) => {
                   if (accountId === null) return;
                   showOrderDialog({
                     accountId,
                     symbol: `${p.exchange}:${p.tradingsymbol}`,
-                    transactionType: p.quantity > 0 ? "SELL" : "BUY",
-                    lockTransactionType: true,
-                    quantity: Math.abs(p.quantity),
+                    transactionType: side,
+                    lockTransactionType: opts?.lock ?? false,
+                    ...(opts?.quantity !== undefined ? { quantity: opts.quantity } : {}),
                     lastPrice: p.last_price,
                   });
                 }}
@@ -137,28 +141,48 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
       <LastRefreshed
         lastFetchedAt={lastFetchedAt}
         refreshing={loading}
-        rightSlot={`${positions.length} position${positions.length === 1 ? "" : "s"}`}
+        onRefresh={refresh}
+        pollSeconds={refreshSeconds}
+        countSlot={`${positions.length} position${positions.length === 1 ? "" : "s"}`}
       />
     </div>
   );
 }
 
+interface PositionAction {
+  side: "BUY" | "SELL";
+  /** When true, the order dialog locks the transaction-type toggle. */
+  lock?: boolean;
+  /** Pre-fill quantity (used by Exit). */
+  quantity?: number;
+}
+
 function PositionRow({
   position,
   columns,
-  onSquareOff,
+  onAction,
 }: {
   position: KitePosition;
   columns: KiteColumn<KitePosition>[];
-  onSquareOff: () => void;
+  onAction: (
+    side: "BUY" | "SELL",
+    opts?: { lock?: boolean; quantity?: number },
+  ) => void;
 }): React.ReactElement {
+  const isLong = position.quantity > 0;
+  const isShort = position.quantity < 0;
+
   return (
-    <tr className="border-b border-border/60 hover:bg-muted/40">
+    <tr className="group border-b border-border/60 hover:bg-muted/40">
       <td className="whitespace-nowrap px-2 py-1 text-left">
-        <span className="font-medium text-foreground">{position.tradingsymbol}</span>
-        <span className="ml-1 text-[10px] text-muted-foreground">
-          {position.exchange}
-        </span>
+        <div className="flex flex-col leading-tight">
+          <span className="font-medium text-foreground">
+            {position.tradingsymbol}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {position.exchange}
+          </span>
+        </div>
       </td>
       {columns.map((c) => (
         <td
@@ -171,18 +195,58 @@ function PositionRow({
         </td>
       ))}
       <td className="whitespace-nowrap px-2 py-1 text-right">
-        {position.quantity !== 0 ? (
-          <button
-            type="button"
-            title={position.quantity > 0 ? "Square off (SELL)" : "Cover (BUY)"}
-            onClick={onSquareOff}
-            className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground hover:opacity-90"
-          >
-            {position.quantity > 0 ? "Exit" : "Cover"}
-          </button>
-        ) : null}
+        <div className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <RowActionButton
+            label="Buy"
+            tone="success"
+            onClick={() => onAction("BUY")}
+          />
+          <RowActionButton
+            label="Sell"
+            tone="destructive"
+            onClick={() => onAction("SELL")}
+          />
+          {isLong || isShort ? (
+            <RowActionButton
+              label={isLong ? "Exit" : "Cover"}
+              tone="secondary"
+              onClick={() =>
+                onAction(isLong ? "SELL" : "BUY", {
+                  lock: true,
+                  quantity: Math.abs(position.quantity),
+                })
+              }
+            />
+          ) : null}
+        </div>
       </td>
     </tr>
+  );
+}
+
+function RowActionButton({
+  label,
+  tone,
+  onClick,
+}: {
+  label: string;
+  tone: "success" | "destructive" | "secondary";
+  onClick: () => void;
+}): React.ReactElement {
+  const cls =
+    tone === "success"
+      ? "bg-success text-success-foreground"
+      : tone === "destructive"
+        ? "bg-destructive text-destructive-foreground"
+        : "bg-secondary text-secondary-foreground";
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-sm px-1.5 py-0.5 text-[10px] font-medium hover:opacity-90 ${cls}`}
+    >
+      {label}
+    </button>
   );
 }
 

@@ -1,4 +1,3 @@
-import { RefreshCw } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo } from "react";
 
@@ -9,6 +8,7 @@ import type { WidgetProps } from "../../../types/layout.js";
 
 import { AccountPicker } from "./account-picker.js";
 import { KiteColumnPicker } from "./kite-column-picker.js";
+import { RefreshIntervalPicker } from "./refresh-interval-picker.js";
 import {
   DEFAULT_HOLDING_COLUMNS,
   HOLDING_COLUMNS,
@@ -29,6 +29,7 @@ import { useHoldings, type KiteHolding } from "./use-kite-data.js";
 interface HoldingsSettings {
   accountId?: string | null;
   columns?: string[];
+  refreshSeconds?: number;
 }
 
 export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
@@ -48,7 +49,14 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
   );
   const setColumns = (ids: string[]) => props.onSettingsChange({ columns: ids });
 
-  const { data, loading, error, refresh, lastFetchedAt } = useHoldings(accountId);
+  const refreshSeconds = settings.refreshSeconds ?? 30;
+  const setRefreshSeconds = (s: number) =>
+    props.onSettingsChange({ refreshSeconds: s });
+
+  const { data, loading, error, refresh, lastFetchedAt } = useHoldings(
+    accountId,
+    refreshSeconds * 1000,
+  );
   const holdings = data ?? [];
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
 
@@ -57,21 +65,16 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
       <div className="flex items-center gap-2 border-b border-border bg-topbar px-2 py-1">
         <AccountPicker accountId={accountId} onChange={setAccountId} />
         <span className="ml-auto" />
+        <RefreshIntervalPicker
+          value={refreshSeconds}
+          onChange={setRefreshSeconds}
+        />
         <KiteColumnPicker
           registry={HOLDING_COLUMNS}
           defaults={DEFAULT_HOLDING_COLUMNS}
           value={columns.map((c) => c.id)}
           onChange={setColumns}
         />
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={loading}
-          className="rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-          title="Refresh"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-        </button>
       </div>
 
       <KiteStatusBanner accountId={accountId} />
@@ -114,13 +117,13 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
                 key={`${h.exchange}:${h.tradingsymbol}`}
                 holding={h}
                 columns={columns}
-                onSell={() => {
+                onAction={(side) => {
                   if (accountId === null) return;
                   showOrderDialog({
                     accountId,
                     symbol: `${h.exchange}:${h.tradingsymbol}`,
-                    transactionType: "SELL",
-                    quantity: h.quantity,
+                    transactionType: side,
+                    ...(side === "SELL" ? { quantity: h.quantity } : {}),
                     lastPrice: h.last_price,
                   });
                 }}
@@ -133,7 +136,9 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
       <LastRefreshed
         lastFetchedAt={lastFetchedAt}
         refreshing={loading}
-        rightSlot={`${holdings.length} holding${holdings.length === 1 ? "" : "s"}`}
+        onRefresh={refresh}
+        pollSeconds={refreshSeconds}
+        countSlot={`${holdings.length} holding${holdings.length === 1 ? "" : "s"}`}
       />
     </div>
   );
@@ -142,19 +147,23 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
 function HoldingRow({
   holding,
   columns,
-  onSell,
+  onAction,
 }: {
   holding: KiteHolding;
   columns: KiteColumn<KiteHolding>[];
-  onSell: () => void;
+  onAction: (side: "BUY" | "SELL") => void;
 }): React.ReactElement {
   return (
-    <tr className="border-b border-border/60 hover:bg-muted/40">
+    <tr className="group border-b border-border/60 hover:bg-muted/40">
       <td className="whitespace-nowrap px-2 py-1 text-left">
-        <span className="font-medium text-foreground">{holding.tradingsymbol}</span>
-        <span className="ml-1 text-[10px] text-muted-foreground">
-          {holding.exchange}
-        </span>
+        <div className="flex flex-col leading-tight">
+          <span className="font-medium text-foreground">
+            {holding.tradingsymbol}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {holding.exchange}
+          </span>
+        </div>
       </td>
       {columns.map((c) => (
         <td
@@ -167,14 +176,22 @@ function HoldingRow({
         </td>
       ))}
       <td className="whitespace-nowrap px-2 py-1 text-right">
-        <button
-          type="button"
-          title="Sell"
-          onClick={onSell}
-          className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground hover:opacity-90"
-        >
-          Sell
-        </button>
+        <div className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+          <button
+            type="button"
+            onClick={() => onAction("BUY")}
+            className="rounded-sm bg-success px-1.5 py-0.5 text-[10px] font-medium text-success-foreground hover:opacity-90"
+          >
+            Buy
+          </button>
+          <button
+            type="button"
+            onClick={() => onAction("SELL")}
+            className="rounded-sm bg-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive-foreground hover:opacity-90"
+          >
+            Sell
+          </button>
+        </div>
       </td>
     </tr>
   );

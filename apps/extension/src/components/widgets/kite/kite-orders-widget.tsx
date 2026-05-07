@@ -1,4 +1,4 @@
-import { Edit2, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Edit2, Plus, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -92,19 +92,6 @@ export function KiteOrdersWidget(props: WidgetProps): React.ReactElement {
           <Plus className="h-3 w-3" />
           New
         </button>
-        <button
-          type="button"
-          onClick={tab === "orders" ? orders.refresh : gtts.refresh}
-          disabled={tab === "orders" ? orders.loading : gtts.loading}
-          className="rounded-sm p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
-          title="Refresh"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${
-              (tab === "orders" ? orders.loading : gtts.loading) ? "animate-spin" : ""
-            }`}
-          />
-        </button>
       </div>
 
       <KiteStatusBanner accountId={accountId} />
@@ -166,7 +153,9 @@ export function KiteOrdersWidget(props: WidgetProps): React.ReactElement {
       <LastRefreshed
         lastFetchedAt={tab === "orders" ? orders.lastFetchedAt : gtts.lastFetchedAt}
         refreshing={tab === "orders" ? orders.loading : gtts.loading}
-        rightSlot={
+        onRefresh={tab === "orders" ? orders.refresh : gtts.refresh}
+        pollSeconds={tab === "gtt" ? 30 : 0}
+        countSlot={
           tab === "orders"
             ? `${(orders.data ?? []).length} order${(orders.data ?? []).length === 1 ? "" : "s"}`
             : `${(gtts.data ?? []).length} GTT${(gtts.data ?? []).length === 1 ? "" : "s"}`

@@ -59,10 +59,7 @@ export class KiteOrdersWsClient {
     private readonly handlers: KiteOrdersWsHandlers,
   ) {
     const base = cfg.workerUrl.replace(/^http/, "ws").replace(/\/$/, "");
-    const u = new URL(`${base}/ws/orders`);
-    u.searchParams.set("api_key", cfg.apiKey);
-    u.searchParams.set("access_token", cfg.accessToken);
-    this.url = u.toString();
+    this.url = `${base}/ws/orders`;
     this.minBackoffMs = cfg.reconnectMinMs ?? 500;
     this.maxBackoffMs = cfg.reconnectMaxMs ?? 30_000;
   }
@@ -80,18 +77,38 @@ export class KiteOrdersWsClient {
     }
     this.ws = ws;
     ws.addEventListener("open", () => {
-      this.reconnectAttempt = 0;
-      this.setStatus("connected");
+      // The DO accepts the upgrade unconditionally and waits for an `auth`
+      // envelope as the first frame. Sending it before declaring ourselves
+      // "connected" — that flag flips after the worker's `welcome`.
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "auth",
+            api_key: this.cfg.apiKey,
+            access_token: this.cfg.accessToken,
+          }),
+        );
+      } catch (err) {
+        console.warn("[kite-orders-ws] auth send failed:", err);
+      }
     });
     ws.addEventListener("message", (ev) => this.onMessage(ev));
     ws.addEventListener("close", (ev) => {
       this.ws = null;
       this.setStatus("disconnected");
-      // Worker rejects with policy 1008 / 4401 on bad credentials; HTTP 401
-      // is rejected at handshake time, surfacing as code 1006 here. We can't
-      // perfectly distinguish, so on the *first* failure, give up
-      // immediately and let the hub re-arm us if/when the token rotates.
-      if (ev.code === 1008 || ev.code === 4001 || ev.code === 4002) {
+      // Private 4xxx codes from the worker DO mean the credentials are
+      // bad — don't reconnect with the same token, the hub will re-arm us
+      // after a fresh OAuth login. 1008 is the standardised "policy
+      // violation" close; same treatment.
+      const terminal =
+        ev.code === 1008 ||
+        ev.code === 4001 ||
+        ev.code === 4002 ||
+        ev.code === 4003;
+      if (terminal) {
+        console.warn(
+          `[kite-orders-ws] auth failed (close ${ev.code}: ${ev.reason || "no reason"})`,
+        );
         this.authFailed = true;
         this.handlers.onAuthFailed?.();
         this.closed = true;
@@ -141,10 +158,16 @@ export class KiteOrdersWsClient {
       console.warn("[kite-orders-ws] parse failed:", err);
       return;
     }
+    if (parsed.type === "welcome") {
+      // Worker confirmed the auth — only now are we really "connected"
+      // from the application's point of view.
+      this.reconnectAttempt = 0;
+      this.setStatus("connected");
+      return;
+    }
     if (parsed.type === "order_update" && parsed.order !== undefined) {
       this.handlers.onOrderUpdate(parsed.order);
     }
-    // `welcome` is informational; nothing to do.
   }
 
   private scheduleReconnect(): void {

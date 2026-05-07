@@ -22,6 +22,11 @@ interface WsAttachment {
   authed_at: number;
 }
 
+/** Close codes used by this DO. 4xxx is the application-private range. */
+const CLOSE_AUTH_REQUIRED = 4001; // first message must be `auth`
+const CLOSE_AUTH_FAILED = 4002; // /user/profile rejected the credentials
+const CLOSE_BAD_PAYLOAD = 4003; // malformed JSON / unexpected message shape
+
 interface KitePostbackEvent {
   user_id?: string;
   // Kite's actual payload shape — passthrough as-is to clients.
@@ -65,44 +70,81 @@ export class KitePostbackDO {
 
   // ─── WebSocket auth + accept ──────────────────────────────────────
 
-  private async handleWsUpgrade(url: URL): Promise<Response> {
-    const apiKey = url.searchParams.get("api_key") ?? "";
-    const accessToken = url.searchParams.get("access_token") ?? "";
-    if (apiKey === "" || accessToken === "") {
-      return new Response("api_key and access_token query params required", {
-        status: 400,
-      });
-    }
-
-    // Validate against Kite — a 200 here also gives us the user_id we need
-    // to route postbacks. The api_secret never enters the worker.
-    const userId = await this.resolveUserId(apiKey, accessToken);
-    if (userId === null) {
-      return new Response("invalid kite credentials", { status: 401 });
-    }
-
+  /**
+   * Accept the upgrade unconditionally and wait for the client's first
+   * message — which must be an `auth` envelope — before validating.
+   *
+   * Why not authenticate on the upgrade query string? Because an HTTP
+   * non-101 response during a WebSocket handshake surfaces in the browser
+   * as close code 1006 (abnormal closure), indistinguishable from network
+   * errors. Moving auth to the first message lets us close with a private
+   * 4xxx code on credential failures and a normal 1006 on transport
+   * issues — the client can then differentiate.
+   */
+  private async handleWsUpgrade(_url: URL): Promise<Response> {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    const att: WsAttachment = { user_id: userId, authed_at: Date.now() };
-    server.serializeAttachment(att);
+    // No attachment yet — set after auth. Hibernation rebuild treats
+    // attachments without a user_id as not-yet-authed and ignores them.
     this.state.acceptWebSocket(server);
-    this.indexAttach(userId, server);
-    try {
-      server.send(JSON.stringify({ type: "welcome", user_id: userId }));
-    } catch {
-      // ignore — best-effort welcome
-    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
   /**
    * `webSocketMessage` / `webSocketClose` are CF-runtime callbacks for the
-   * Hibernation API; we don't need messages from clients (they're
-   * one-directional listeners), but we tear down the index on close.
+   * Hibernation API. The first message must be an auth envelope; later
+   * messages are reserved for future ping/keepalive use.
    */
-  webSocketMessage(_ws: WebSocket, _msg: ArrayBuffer | string): void {
-    // No-op: this DO is a fan-out target. Future ping support could go here.
+  async webSocketMessage(ws: WebSocket, msg: ArrayBuffer | string): Promise<void> {
+    if (typeof msg !== "string") return;
+    let parsed: { type?: string; api_key?: string; access_token?: string };
+    try {
+      parsed = JSON.parse(msg) as typeof parsed;
+    } catch {
+      this.closeWith(ws, CLOSE_BAD_PAYLOAD, "invalid json");
+      return;
+    }
+    if (parsed.type !== "auth") {
+      // Unknown message before auth completes is a protocol error.
+      const att = readAttachment(ws);
+      if (att === null) {
+        this.closeWith(ws, CLOSE_AUTH_REQUIRED, "first message must be auth");
+      }
+      return;
+    }
+    const apiKey = parsed.api_key;
+    const accessToken = parsed.access_token;
+    if (
+      typeof apiKey !== "string" ||
+      typeof accessToken !== "string" ||
+      apiKey === "" ||
+      accessToken === ""
+    ) {
+      this.closeWith(ws, CLOSE_BAD_PAYLOAD, "auth missing api_key/access_token");
+      return;
+    }
+    const userId = await this.resolveUserId(apiKey, accessToken);
+    if (userId === null) {
+      this.closeWith(ws, CLOSE_AUTH_FAILED, "kite rejected credentials");
+      return;
+    }
+    const att: WsAttachment = { user_id: userId, authed_at: Date.now() };
+    ws.serializeAttachment(att);
+    this.indexAttach(userId, ws);
+    try {
+      ws.send(JSON.stringify({ type: "welcome", user_id: userId }));
+    } catch {
+      // best-effort
+    }
+  }
+
+  private closeWith(ws: WebSocket, code: number, reason: string): void {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // already closed
+    }
   }
 
   webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): void {

@@ -19,6 +19,7 @@ import {
   type ScanQuery,
   type ScanResponse,
   type ServerMsg,
+  type SymbolHit,
   type WsStatus,
 } from "../lib/protocol.js";
 import type { BarStreamHub } from "./bar-stream-hub.js";
@@ -144,6 +145,9 @@ export class Bus {
         return;
       case "close-chart":
         this.deps.chartHub.closeChart(client.id, msg.chartId);
+        return;
+      case "search":
+        void this.handleSearch(client, msg.reqId, msg.query, msg.limit);
         return;
       case "scan":
         void this.handleScan(client, msg.reqId, msg.query);
@@ -301,6 +305,46 @@ export class Bus {
     }
   }
 
+  private async handleSearch(
+    client: Client,
+    reqId: string,
+    query: string,
+    limit: number | undefined,
+  ): Promise<void> {
+    const origin = httpOriginFromWs(this.deps.ws.getUrl());
+    if (origin === "") {
+      client.post({
+        t: "search-result",
+        reqId,
+        error: "invalid WS URL — cannot derive HTTP origin",
+      });
+      return;
+    }
+    const url = new URL("/search", origin);
+    url.searchParams.set("q", query);
+    if (limit !== undefined) url.searchParams.set("limit", String(limit));
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        client.post({
+          t: "search-result",
+          reqId,
+          error: `HTTP ${res.status}`,
+        });
+        return;
+      }
+      const body = (await res.json()) as unknown;
+      const results = parseSearchResponse(body);
+      client.post({ t: "search-result", reqId, results });
+    } catch (err) {
+      client.post({
+        t: "search-result",
+        reqId,
+        error: err instanceof Error ? err.message : "search failed",
+      });
+    }
+  }
+
   private async handleScan(
     client: Client,
     reqId: string,
@@ -340,6 +384,42 @@ export class Bus {
       });
     }
   }
+}
+
+/**
+ * TradingView's search response shape varies a bit — it can be a plain array
+ * or `{ symbols_remaining, symbols: [...] }`. Normalize to `SymbolHit[]`.
+ *
+ * TV returns `symbol` as the bare ticker ("RELIANCE") and `exchange` as a
+ * separate field ("NSE"); downstream code (command palette, watchlist
+ * editor's search-and-add, etc.) expects the full TV-format ticker
+ * `EXCHANGE:TICKER`. We compose it here once so every consumer gets the
+ * expected shape — the alternative was duplicating the join logic at every
+ * call site, with the obvious "added 'RELIANCE' to my watchlist instead
+ * of 'NSE:RELIANCE'" bug as the tax for missing one.
+ */
+function parseSearchResponse(body: unknown): SymbolHit[] {
+  let raw: SymbolHit[];
+  if (Array.isArray(body)) {
+    raw = body as SymbolHit[];
+  } else if (body !== null && typeof body === "object" && "symbols" in body) {
+    const symbols = (body as { symbols: unknown }).symbols;
+    raw = Array.isArray(symbols) ? (symbols as SymbolHit[]) : [];
+  } else {
+    return [];
+  }
+  return raw.map((hit) => {
+    // Already in "EXCH:TICKER" form (some search providers normalise on
+    // their side) → leave as-is.
+    if (typeof hit.symbol === "string" && hit.symbol.includes(":")) {
+      return hit;
+    }
+    const exchange = typeof hit.exchange === "string" ? hit.exchange : "";
+    if (exchange.length === 0 || typeof hit.symbol !== "string") {
+      return hit;
+    }
+    return { ...hit, symbol: `${exchange}:${hit.symbol}` };
+  });
 }
 
 // Re-export for consumers that need to plumb chart/quote results back via Bus.

@@ -187,6 +187,7 @@ export type ClientMsg =
     }
   | { t: "more-bars"; reqId: string; chartId: string; count: number }
   | { t: "close-chart"; chartId: string }
+  | { t: "search"; reqId: string; query: string; limit?: number }
   | { t: "scan"; reqId: string; query: ScanQuery }
   /**
    * Subscribe to a streaming bar feed for `(symbol, resolution)`. Initial
@@ -248,6 +249,12 @@ export type ServerMsg =
       reqId: string;
       chartId?: string;
       bars?: Bar[];
+      error?: string;
+    }
+  | {
+      t: "search-result";
+      reqId: string;
+      results?: SymbolHit[];
       error?: string;
     }
   | {

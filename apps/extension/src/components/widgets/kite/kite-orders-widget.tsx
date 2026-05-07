@@ -368,20 +368,19 @@ function GttTable({
         <table className="w-full text-xs">
           <thead className="sticky top-0 z-10 bg-card">
             <tr className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              <th className="px-2 py-1 text-left font-medium">Status</th>
-              <th className="px-2 py-1 text-left font-medium">Type</th>
-              <th className="px-2 py-1 text-left font-medium">Symbol</th>
-              <th className="px-2 py-1 text-right font-medium">Trigger</th>
-              <th className="px-2 py-1 text-right font-medium">LTP</th>
-              <th className="px-2 py-1 text-left font-medium">Orders</th>
-              <th className="px-2 py-1 text-right" />
+              <th className="whitespace-nowrap px-2 py-1 text-left font-medium">Symbol</th>
+              <th className="whitespace-nowrap px-2 py-1 text-left font-medium">Status</th>
+              <th className="whitespace-nowrap px-2 py-1 text-left font-medium">Type</th>
+              <th className="whitespace-nowrap px-2 py-1 text-right font-medium">Trigger</th>
+              <th className="whitespace-nowrap px-2 py-1 text-right font-medium">LTP</th>
+              <th className="whitespace-nowrap px-2 py-1 text-left font-medium">Orders</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && !loading ? (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={6}
                   className="px-2 py-6 text-center text-[11px] text-muted-foreground"
                 >
                   No GTT triggers.
@@ -389,7 +388,32 @@ function GttTable({
               </tr>
             ) : null}
             {rows.map((g) => (
-              <tr key={g.id} className="border-b border-border/60 hover:bg-muted/40">
+              <tr
+                key={g.id}
+                className="group relative border-b border-border/60 hover:bg-muted/40"
+              >
+                <td className="whitespace-nowrap px-2 py-1 text-left">
+                  <div className="flex flex-col leading-tight">
+                    <span className="font-medium text-foreground">
+                      {g.condition.tradingsymbol}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {g.condition.exchange}
+                    </span>
+                  </div>
+                  {g.status === "active" ? (
+                    <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => onCancel(g.id)}
+                        className="flex items-center gap-1 rounded-sm bg-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive-foreground hover:opacity-90"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Cancel
+                      </button>
+                    </div>
+                  ) : null}
+                </td>
                 <td className="whitespace-nowrap px-2 py-1">
                   <span
                     className={`inline-block rounded-sm px-1.5 py-0.5 text-[10px] font-medium ${
@@ -401,12 +425,6 @@ function GttTable({
                 </td>
                 <td className="whitespace-nowrap px-2 py-1 text-[11px] text-muted-foreground">
                   {g.type}
-                </td>
-                <td className="whitespace-nowrap px-2 py-1">
-                  <span className="font-medium">{g.condition.tradingsymbol}</span>
-                  <span className="ml-1 text-[10px] text-muted-foreground">
-                    {g.condition.exchange}
-                  </span>
                 </td>
                 <td className="whitespace-nowrap px-2 py-1 text-right font-tabular">
                   {g.condition.trigger_values.map((v) => formatPrice(v)).join(" / ")}
@@ -421,18 +439,6 @@ function GttTable({
                         `${o.transaction_type} ${o.quantity} @ ${formatPrice(o.price)}`,
                     )
                     .join(" · ")}
-                </td>
-                <td className="whitespace-nowrap px-2 py-1 text-right">
-                  {g.status === "active" ? (
-                    <button
-                      type="button"
-                      title="Cancel"
-                      onClick={() => onCancel(g.id)}
-                      className="rounded-sm p-0.5 text-destructive hover:text-destructive/80"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  ) : null}
                 </td>
               </tr>
             ))}

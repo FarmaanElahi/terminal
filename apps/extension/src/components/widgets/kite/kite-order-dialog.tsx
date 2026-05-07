@@ -32,6 +32,15 @@ type GttType = "single" | "two-leg";
 const EXCHANGES = ["NSE", "BSE", "NFO", "BFO", "CDS", "BCD", "MCX"] as const;
 type Exchange = (typeof EXCHANGES)[number];
 
+/**
+ * Tailwind class applied to every `<input type="number">` in this dialog.
+ * Strips the native browser spinner controls (Chrome's hover-only up/down
+ * buttons + Firefox's textfield variant) — the form already has dedicated
+ * controls and the duplicates were just visual noise.
+ */
+const NUMBER_INPUT_CLASS =
+  "h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:m-0 [&::-webkit-outer-spin-button]:m-0";
+
 interface MarginInfo {
   total?: number;
   available?: number;
@@ -82,33 +91,49 @@ export function KiteOrderDialog(): React.ReactElement | null {
   });
   const [overrideMargin, setOverrideMargin] = useState(false);
 
-  // Reset form when the dialog opens with new prefill.
+  // Reset form ONLY on the close→open transition. Earlier we re-ran this
+  // effect every time `accounts` / `defaultAccount` changed reference, but
+  // any successful REST call updates `lastVerifiedAt` on the account
+  // record → `chrome.storage.onChanged` → `useKiteStore` re-emits a new
+  // accounts array → form wipes mid-typing. Stash the latest values in
+  // refs so the effect can read them without depending on them.
+  const prefillRef = useRef(prefill);
+  prefillRef.current = prefill;
+  const defaultAccountRef = useRef(defaultAccount);
+  defaultAccountRef.current = defaultAccount;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
   useEffect(() => {
     if (!open) return;
+    const p = prefillRef.current;
+    const da = defaultAccountRef.current;
+    const a = accountsRef.current;
+
     setErrorMsg(null);
     setSubmitting(false);
     setOverrideMargin(false);
     setMargin({ loading: false, info: null, error: null });
-    setMode(prefill.mode ?? "regular");
-    setAccountId(prefill.accountId ?? defaultAccount ?? accounts[0]?.id ?? null);
-    setVariety(prefill.variety ?? "regular");
-    if (prefill.symbol !== undefined) {
-      const idx = prefill.symbol.indexOf(":");
+    setMode(p.mode ?? "regular");
+    setAccountId(p.accountId ?? da ?? a[0]?.id ?? null);
+    setVariety(p.variety ?? "regular");
+    if (p.symbol !== undefined) {
+      const idx = p.symbol.indexOf(":");
       if (idx > 0) {
-        const ex = prefill.symbol.slice(0, idx) as Exchange;
+        const ex = p.symbol.slice(0, idx) as Exchange;
         if ((EXCHANGES as readonly string[]).includes(ex)) setExchange(ex);
-        setTradingsymbol(prefill.symbol.slice(idx + 1));
+        setTradingsymbol(p.symbol.slice(idx + 1));
       } else {
-        setTradingsymbol(prefill.symbol);
+        setTradingsymbol(p.symbol);
       }
     } else {
       setTradingsymbol("");
     }
-    setTransactionType(prefill.transactionType ?? "BUY");
-    setProduct(prefill.variety === "co" ? "MIS" : "MIS");
-    setOrderType(prefill.lastPrice !== undefined ? "LIMIT" : "MARKET");
-    setQuantity(prefill.quantity ?? 1);
-    const lp = prefill.lastPrice ?? 0;
+    setTransactionType(p.transactionType ?? "BUY");
+    setProduct(p.variety === "co" ? "MIS" : "MIS");
+    setOrderType(p.lastPrice !== undefined ? "LIMIT" : "MARKET");
+    setQuantity(p.quantity ?? 1);
+    const lp = p.lastPrice ?? 0;
     setPrice(lp);
     setTriggerPrice(0);
     setGttLastPrice(lp);
@@ -117,7 +142,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
     setGttTarget(lp > 0 ? Math.round(lp * 1.05 * 100) / 100 : 0);
     setGttLeg1Price(lp);
     setGttLeg2Price(lp);
-  }, [open, prefill, defaultAccount, accounts]);
+  }, [open]);
 
   // ── Pre-trade margin check (regular only, debounced) ──────────────
   const debounceRef = useRef<number | null>(null);
@@ -425,7 +450,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
               step={1}
               value={quantity}
               onChange={(e) => setQuantity(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
           <Field label="Product">
@@ -589,7 +614,7 @@ function RegularExtras({
           value={price}
           disabled={!showPrice}
           onChange={(e) => setPrice(Number(e.target.value))}
-          className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs disabled:opacity-50"
+          className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
         />
       </Field>
       <Field
@@ -603,7 +628,7 @@ function RegularExtras({
           value={triggerPrice}
           disabled={!showTrigger}
           onChange={(e) => setTriggerPrice(Number(e.target.value))}
-          className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs disabled:opacity-50"
+          className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
         />
       </Field>
       {variety !== "amo" ? (
@@ -660,7 +685,7 @@ function GttExtras({
           step={0.05}
           value={lastPrice}
           onChange={(e) => setLastPrice(Number(e.target.value))}
-          className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+          className={NUMBER_INPUT_CLASS}
         />
       </Field>
       {gttType === "single" ? (
@@ -672,7 +697,7 @@ function GttExtras({
               step={0.05}
               value={singleTrigger}
               onChange={(e) => setSingleTrigger(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
           <Field label="Limit price">
@@ -682,7 +707,7 @@ function GttExtras({
               step={0.05}
               value={leg1Price}
               onChange={(e) => setLeg1Price(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
         </>
@@ -695,7 +720,7 @@ function GttExtras({
               step={0.05}
               value={stopLoss}
               onChange={(e) => setStopLoss(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
           <Field label="Target trigger">
@@ -705,7 +730,7 @@ function GttExtras({
               step={0.05}
               value={target}
               onChange={(e) => setTarget(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
           <Field label="SL limit">
@@ -715,7 +740,7 @@ function GttExtras({
               step={0.05}
               value={leg1Price}
               onChange={(e) => setLeg1Price(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
           <Field label="Target limit">
@@ -725,7 +750,7 @@ function GttExtras({
               step={0.05}
               value={leg2Price}
               onChange={(e) => setLeg2Price(Number(e.target.value))}
-              className="h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs"
+              className={NUMBER_INPUT_CLASS}
             />
           </Field>
         </>

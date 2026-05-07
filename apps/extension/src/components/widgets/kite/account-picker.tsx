@@ -43,7 +43,13 @@ export function AccountPicker({ accountId, onChange }: Props): React.ReactElemen
           <ChevronDown className="h-3 w-3 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
+      {/*
+        z-[200] keeps the menu above the order dialog (z-100) and the
+        sync dialog (z-100) — the base DropdownMenuContent ships with z-50
+        which would otherwise leave the menu stacked below the dialog
+        backdrop and effectively invisible.
+      */}
+      <DropdownMenuContent align="start" className="z-[200]">
         {hydrated && accounts.length === 0 ? (
           <div className="px-2 py-1.5 text-xs text-muted-foreground">
             No Kite accounts configured.

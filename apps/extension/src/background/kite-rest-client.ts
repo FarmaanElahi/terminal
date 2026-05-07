@@ -250,6 +250,11 @@ function asObject(v: unknown): Record<string, unknown> {
 function asString(v: unknown, key: string): string {
   const o = asObject(v);
   const x = o[key];
+  // GTT triggers come back from Kite with `id: number`; converting them
+  // to strings here means callers don't have to remember to stringify.
+  if (typeof x === "number" && Number.isFinite(x)) {
+    return String(x);
+  }
   if (typeof x !== "string" || x === "") {
     throw new Error(`payload.${key} required`);
   }

@@ -1,61 +1,71 @@
 import { RefreshCw } from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
-import { getBusClient } from "../../../lib/bus-client.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useKiteStore, hydrateKiteStore } from "../../../stores/kite-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 
 import { AccountPicker } from "./account-picker.js";
+import { KiteColumnPicker } from "./kite-column-picker.js";
+import {
+  DEFAULT_POSITION_COLUMNS,
+  POSITION_COLUMNS,
+  resolveColumns,
+  type KiteColumn,
+} from "./kite-columns.js";
 import {
   formatInt,
+  formatPct,
   formatPnl,
   formatPrice,
   pnlClass,
 } from "./kite-formatting.js";
 import { KiteStatusBanner } from "./kite-status.js";
+import { LastRefreshed } from "./last-refreshed.js";
 import { usePositions, type KitePosition } from "./use-kite-data.js";
 
 interface PositionsSettings {
   accountId?: string | null;
+  /** Ordered list of column ids selected by the user. */
+  columns?: string[];
 }
 
 export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
   const settings = props.settings as PositionsSettings;
-  const defaultAccount = usePrefsStore(
-    (s) => s.settings.kiteDefaultAccountId,
-  );
+  const defaultAccount = usePrefsStore((s) => s.settings.kiteDefaultAccountId);
   const accounts = useKiteStore((s) => s.accounts);
-
   useEffect(() => {
     void hydrateKiteStore();
   }, []);
 
   const accountId =
-    settings.accountId ??
-    defaultAccount ??
-    accounts[0]?.id ??
-    null;
+    settings.accountId ?? defaultAccount ?? accounts[0]?.id ?? null;
   const setAccountId = (id: string) => props.onSettingsChange({ accountId: id });
 
-  const { data, loading, error, refresh } = usePositions(accountId);
-  const positions = useMemo(() => data?.net ?? [], [data]);
+  const columns = useMemo(
+    () => resolveColumns(POSITION_COLUMNS, settings.columns, DEFAULT_POSITION_COLUMNS),
+    [settings.columns],
+  );
+  const setColumns = (ids: string[]) => props.onSettingsChange({ columns: ids });
 
-  // Live LTP via direct kite-sub-ticks for every instrument in the table.
-  const liveLtp = useLivePositionLtps(accountId, positions);
+  const { data, loading, error, refresh, lastFetchedAt } = usePositions(accountId);
+  const positions = useMemo(() => data?.net ?? [], [data]);
 
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-border bg-topbar px-2 py-1">
-        <AccountPicker
-          accountId={accountId}
-          onChange={setAccountId}
-        />
+        <AccountPicker accountId={accountId} onChange={setAccountId} />
         <span className="ml-auto" />
+        <KiteColumnPicker
+          registry={POSITION_COLUMNS}
+          defaults={DEFAULT_POSITION_COLUMNS}
+          value={columns.map((c) => c.id)}
+          onChange={setColumns}
+        />
         <button
           type="button"
           onClick={refresh}
@@ -77,173 +87,126 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
         <table className="w-full text-xs">
           <thead className="sticky top-0 z-10 bg-card">
             <tr className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              <Th align="left">Symbol</Th>
-              <Th align="left">Product</Th>
-              <Th align="right">Qty</Th>
-              <Th align="right">Avg</Th>
-              <Th align="right">LTP</Th>
-              <Th align="right">P&amp;L</Th>
-              <Th align="right">Day chg</Th>
-              <Th align="right" />
+              <th className="whitespace-nowrap px-2 py-1 text-left font-medium">Symbol</th>
+              {columns.map((c) => (
+                <th
+                  key={c.id}
+                  className={`whitespace-nowrap px-2 py-1 font-medium ${
+                    c.align === "right" ? "text-right" : "text-left"
+                  }`}
+                >
+                  {c.label}
+                </th>
+              ))}
+              <th className="whitespace-nowrap px-2 py-1 text-right" />
             </tr>
           </thead>
           <tbody>
             {positions.length === 0 && !loading ? (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={columns.length + 2}
                   className="px-2 py-6 text-center text-[11px] text-muted-foreground"
                 >
                   No open positions.
                 </td>
               </tr>
             ) : null}
-            {positions.map((p) => {
-              const ltp = liveLtp.get(p.instrument_token) ?? p.last_price;
-              const livePnl =
-                ltp > 0
-                  ? (ltp - p.average_price) * p.quantity * (p.multiplier ?? 1)
-                  : p.pnl;
-              const dayChg = ltp - p.close_price;
-              const dayChgPct =
-                p.close_price > 0 ? (dayChg / p.close_price) * 100 : 0;
-              return (
-                <tr
-                  key={`${p.exchange}:${p.tradingsymbol}:${p.product}`}
-                  className="border-b border-border/60 hover:bg-muted/40"
-                >
-                  <Td align="left">
-                    <span className="font-medium text-foreground">
-                      {p.tradingsymbol}
-                    </span>
-                    <span className="ml-1 text-[10px] text-muted-foreground">
-                      {p.exchange}
-                    </span>
-                  </Td>
-                  <Td align="left" className="text-muted-foreground">
-                    {p.product}
-                  </Td>
-                  <Td align="right" className={p.quantity < 0 ? "text-destructive" : ""}>
-                    {formatInt(p.quantity)}
-                  </Td>
-                  <Td align="right">{formatPrice(p.average_price)}</Td>
-                  <Td align="right">{formatPrice(ltp)}</Td>
-                  <Td align="right" className={pnlClass(livePnl)}>
-                    {formatPnl(livePnl)}
-                  </Td>
-                  <Td align="right" className={pnlClass(dayChg)}>
-                    {formatPnl(dayChg * p.quantity * (p.multiplier ?? 1))}
-                    <span className="ml-1 text-[10px] text-muted-foreground">
-                      ({dayChgPct >= 0 ? "+" : ""}
-                      {dayChgPct.toFixed(2)}%)
-                    </span>
-                  </Td>
-                  <Td align="right">
-                    <div className="flex justify-end gap-1">
-                      <button
-                        type="button"
-                        title={p.quantity > 0 ? "Square off (SELL)" : "Cover (BUY)"}
-                        onClick={() => {
-                          if (accountId === null) return;
-                          showOrderDialog({
-                            accountId,
-                            symbol: `${p.exchange}:${p.tradingsymbol}`,
-                            transactionType: p.quantity > 0 ? "SELL" : "BUY",
-                            lockTransactionType: true,
-                            quantity: Math.abs(p.quantity),
-                            lastPrice: ltp,
-                          });
-                        }}
-                        className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground hover:opacity-90"
-                      >
-                        {p.quantity > 0 ? "Exit" : "Cover"}
-                      </button>
-                    </div>
-                  </Td>
-                </tr>
-              );
-            })}
+            {positions.map((p) => (
+              <PositionRow
+                key={`${p.exchange}:${p.tradingsymbol}:${p.product}`}
+                position={p}
+                columns={columns}
+                onSquareOff={() => {
+                  if (accountId === null) return;
+                  showOrderDialog({
+                    accountId,
+                    symbol: `${p.exchange}:${p.tradingsymbol}`,
+                    transactionType: p.quantity > 0 ? "SELL" : "BUY",
+                    lockTransactionType: true,
+                    quantity: Math.abs(p.quantity),
+                    lastPrice: p.last_price,
+                  });
+                }}
+              />
+            ))}
           </tbody>
         </table>
       </div>
+
+      <LastRefreshed
+        lastFetchedAt={lastFetchedAt}
+        refreshing={loading}
+        rightSlot={`${positions.length} position${positions.length === 1 ? "" : "s"}`}
+      />
     </div>
   );
 }
 
-/**
- * Live LTPs come from the existing tv-realtime quote stream — Kite's
- * own WebSocket requires the streaming subscription, so we re-use the
- * TradingView ticker we already have. `EXCHANGE:TRADINGSYMBOL` is the
- * shared format.
- *
- * Returned map is keyed by `instrument_token` so the table renderer can
- * stay agnostic.
- */
-function useLivePositionLtps(
-  accountId: string | null,
-  positions: KitePosition[],
-): Map<number, number> {
-  const [ltps, setLtps] = useState<Map<number, number>>(new Map());
-  useEffect(() => {
-    if (accountId === null || positions.length === 0) return;
-    const symbolToToken = new Map<string, number>();
-    for (const p of positions) {
-      symbolToToken.set(`${p.exchange}:${p.tradingsymbol}`, p.instrument_token);
-    }
-    const symbols = [...symbolToToken.keys()];
-    const unsub = getBusClient().subscribe(symbols, (symbol, data) => {
-      const token = symbolToToken.get(symbol);
-      if (token === undefined) return;
-      const lp = typeof data.lp === "number" ? data.lp : undefined;
-      if (lp === undefined) return;
-      setLtps((prev) => {
-        if (prev.get(token) === lp) return prev;
-        const next = new Map(prev);
-        next.set(token, lp);
-        return next;
-      });
-    });
-    return () => {
-      unsub();
-    };
-  }, [accountId, positions]);
-  return ltps;
-}
-
-function Th({
-  align,
-  children,
+function PositionRow({
+  position,
+  columns,
+  onSquareOff,
 }: {
-  align: "left" | "right";
-  children?: React.ReactNode;
+  position: KitePosition;
+  columns: KiteColumn<KitePosition>[];
+  onSquareOff: () => void;
 }): React.ReactElement {
   return (
-    <th
-      className={`whitespace-nowrap px-2 py-1 font-medium ${
-        align === "right" ? "text-right" : "text-left"
-      }`}
-    >
-      {children}
-    </th>
+    <tr className="border-b border-border/60 hover:bg-muted/40">
+      <td className="whitespace-nowrap px-2 py-1 text-left">
+        <span className="font-medium text-foreground">{position.tradingsymbol}</span>
+        <span className="ml-1 text-[10px] text-muted-foreground">
+          {position.exchange}
+        </span>
+      </td>
+      {columns.map((c) => (
+        <td
+          key={c.id}
+          className={`whitespace-nowrap px-2 py-1 ${
+            c.align === "right" ? "text-right font-tabular" : "text-left"
+          } ${c.pnlSign === true ? pnlClass(asNumber(c.pick(position))) : ""}`}
+        >
+          {formatCell(c, c.pick(position))}
+        </td>
+      ))}
+      <td className="whitespace-nowrap px-2 py-1 text-right">
+        {position.quantity !== 0 ? (
+          <button
+            type="button"
+            title={position.quantity > 0 ? "Square off (SELL)" : "Cover (BUY)"}
+            onClick={onSquareOff}
+            className="rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground hover:opacity-90"
+          >
+            {position.quantity > 0 ? "Exit" : "Cover"}
+          </button>
+        ) : null}
+      </td>
+    </tr>
   );
 }
 
-function Td({
-  align,
-  className,
-  children,
-}: {
-  align: "left" | "right";
-  className?: string;
-  children?: React.ReactNode;
-}): React.ReactElement {
-  return (
-    <td
-      className={`whitespace-nowrap px-2 py-1 ${
-        align === "right" ? "text-right font-tabular" : "text-left"
-      } ${className ?? ""}`}
-    >
-      {children}
-    </td>
-  );
+function asNumber(v: number | string | null | undefined): number | undefined {
+  return typeof v === "number" ? v : undefined;
+}
+
+function formatCell<R>(
+  c: KiteColumn<R>,
+  v: number | string | null | undefined,
+): React.ReactNode {
+  if (v === null || v === undefined) return "—";
+  if (typeof v === "string") return v;
+  switch (c.format) {
+    case "price":
+      return formatPrice(v);
+    case "int":
+      return formatInt(v);
+    case "pct":
+      return formatPct(v);
+    case "pnl":
+      return formatPnl(v);
+    case "raw":
+    default:
+      return String(v);
+  }
 }

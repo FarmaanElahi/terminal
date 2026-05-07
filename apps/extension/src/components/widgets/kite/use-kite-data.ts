@@ -17,6 +17,8 @@ interface FetchState<T> {
   data: T | null;
   loading: boolean;
   error: string | null;
+  /** Epoch ms of the last successful fetch — `null` until first response. */
+  lastFetchedAt: number | null;
 }
 
 function useKiteFetch<T>(
@@ -29,6 +31,7 @@ function useKiteFetch<T>(
     data: null,
     loading: false,
     error: null,
+    lastFetchedAt: null,
   });
   const inflight = useRef(0);
 
@@ -41,7 +44,7 @@ function useKiteFetch<T>(
 
   const refresh = useCallback(() => {
     if (accountId === null) {
-      setState({ data: null, loading: false, error: null });
+      setState({ data: null, loading: false, error: null, lastFetchedAt: null });
       return;
     }
     const seq = ++inflight.current;
@@ -51,15 +54,21 @@ function useKiteFetch<T>(
       .callKiteRest(accountId, op, parsed)
       .then((data) => {
         if (seq !== inflight.current) return;
-        setState({ data: data as T, loading: false, error: null });
+        setState({
+          data: data as T,
+          loading: false,
+          error: null,
+          lastFetchedAt: Date.now(),
+        });
       })
       .catch((err: unknown) => {
         if (seq !== inflight.current) return;
-        setState({
-          data: null,
+        setState((prev) => ({
+          data: prev.data,
           loading: false,
           error: err instanceof Error ? err.message : "request failed",
-        });
+          lastFetchedAt: prev.lastFetchedAt,
+        }));
       });
   }, [accountId, op, payloadKey]);
 

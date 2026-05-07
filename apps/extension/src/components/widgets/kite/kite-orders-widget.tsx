@@ -15,6 +15,7 @@ import {
   formatPrice,
 } from "./kite-formatting.js";
 import { KiteStatusBanner } from "./kite-status.js";
+import { LastRefreshed } from "./last-refreshed.js";
 import { useGtts, useOrders, type KiteGtt } from "./use-kite-data.js";
 
 interface OrdersSettings {
@@ -161,6 +162,16 @@ export function KiteOrdersWidget(props: WidgetProps): React.ReactElement {
           }}
         />
       )}
+
+      <LastRefreshed
+        lastFetchedAt={tab === "orders" ? orders.lastFetchedAt : gtts.lastFetchedAt}
+        refreshing={tab === "orders" ? orders.loading : gtts.loading}
+        rightSlot={
+          tab === "orders"
+            ? `${(orders.data ?? []).length} order${(orders.data ?? []).length === 1 ? "" : "s"}`
+            : `${(gtts.data ?? []).length} GTT${(gtts.data ?? []).length === 1 ? "" : "s"}`
+        }
+      />
     </div>
   );
 }

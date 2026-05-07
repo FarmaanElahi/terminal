@@ -104,14 +104,13 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
                   {c.label}
                 </th>
               ))}
-              <th className="whitespace-nowrap px-2 py-1 text-right" />
             </tr>
           </thead>
           <tbody>
             {holdings.length === 0 && !loading ? (
               <tr>
                 <td
-                  colSpan={columns.length + 2}
+                  colSpan={columns.length + 1}
                   className="px-2 py-6 text-center text-[11px] text-muted-foreground"
                 >
                   No holdings.
@@ -160,7 +159,7 @@ function HoldingRow({
   onAction: (side: "BUY" | "SELL") => void;
 }): React.ReactElement {
   return (
-    <tr className="group border-b border-border/60 hover:bg-muted/40">
+    <tr className="group relative border-b border-border/60 hover:bg-muted/40">
       <td className="whitespace-nowrap px-2 py-1 text-left">
         <div className="flex flex-col leading-tight">
           <span className="font-medium text-foreground">
@@ -170,19 +169,9 @@ function HoldingRow({
             {holding.exchange}
           </span>
         </div>
-      </td>
-      {columns.map((c) => (
-        <td
-          key={c.id}
-          className={`whitespace-nowrap px-2 py-1 ${
-            c.align === "right" ? "text-right font-tabular" : "text-left"
-          } ${c.pnlSign === true ? pnlClass(asNumber(c.pick(holding))) : ""}`}
-        >
-          {formatCell(c, c.pick(holding))}
-        </td>
-      ))}
-      <td className="whitespace-nowrap px-2 py-1 text-right">
-        <div className="flex justify-end gap-1">
+        {/* Floating Buy / Sell on hover — positioned absolute against the
+            <tr>, so the row stays clean by default. */}
+        <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
           <button
             type="button"
             onClick={() => onAction("BUY")}
@@ -199,6 +188,16 @@ function HoldingRow({
           </button>
         </div>
       </td>
+      {columns.map((c) => (
+        <td
+          key={c.id}
+          className={`whitespace-nowrap px-2 py-1 ${
+            c.align === "right" ? "text-right font-tabular" : "text-left"
+          } ${c.pnlSign === true ? pnlClass(asNumber(c.pick(holding))) : ""}`}
+        >
+          {formatCell(c, c.pick(holding))}
+        </td>
+      ))}
     </tr>
   );
 }

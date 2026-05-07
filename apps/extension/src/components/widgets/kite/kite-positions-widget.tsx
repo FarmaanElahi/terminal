@@ -112,14 +112,13 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
                   {c.label}
                 </th>
               ))}
-              <th className="whitespace-nowrap px-2 py-1 text-right" />
             </tr>
           </thead>
           <tbody>
             {positions.length === 0 && !loading ? (
               <tr>
                 <td
-                  colSpan={columns.length + 2}
+                  colSpan={columns.length + 1}
                   className="px-2 py-6 text-center text-[11px] text-muted-foreground"
                 >
                   No open positions.
@@ -183,7 +182,11 @@ function PositionRow({
   const isShort = position.quantity < 0;
 
   return (
-    <tr className="group border-b border-border/60 hover:bg-muted/40">
+    // `relative` here scopes the absolute-positioned action overlay below.
+    // The overlay sits inside the symbol cell DOM-wise but resolves its
+    // `right` against this <tr>, so it always lands at the row's right
+    // edge regardless of which cell is visually last.
+    <tr className="group relative border-b border-border/60 hover:bg-muted/40">
       <td className="whitespace-nowrap px-2 py-1 text-left">
         <div className="flex flex-col leading-tight">
           <span className="font-medium text-foreground">
@@ -193,6 +196,12 @@ function PositionRow({
             {position.exchange}
           </span>
         </div>
+        <RowActionsOverlay
+          isLong={isLong}
+          isShort={isShort}
+          quantity={position.quantity}
+          onAction={onAction}
+        />
       </td>
       {columns.map((c) => (
         <td
@@ -204,33 +213,54 @@ function PositionRow({
           {formatCell(c, c.pick(position))}
         </td>
       ))}
-      <td className="whitespace-nowrap px-2 py-1 text-right">
-        <div className="flex justify-end gap-1">
-          <RowActionButton
-            label="Buy"
-            tone="success"
-            onClick={() => onAction("BUY")}
-          />
-          <RowActionButton
-            label="Sell"
-            tone="destructive"
-            onClick={() => onAction("SELL")}
-          />
-          {isLong || isShort ? (
-            <RowActionButton
-              label={isLong ? "Exit" : "Cover"}
-              tone="secondary"
-              onClick={() =>
-                onAction(isLong ? "SELL" : "BUY", {
-                  lock: true,
-                  quantity: Math.abs(position.quantity),
-                })
-              }
-            />
-          ) : null}
-        </div>
-      </td>
     </tr>
+  );
+}
+
+/**
+ * Floating Buy / Sell / Exit overlay shown on row hover. Positioned
+ * absolute against the parent <tr> (which carries `position: relative`)
+ * so it lands at the row's right edge, with a small popover-style
+ * background to occlude whatever cell content sits beneath it.
+ *
+ * `pointer-events-none` until the row is hovered prevents the invisible
+ * overlay from stealing clicks intended for the row itself.
+ */
+function RowActionsOverlay({
+  isLong,
+  isShort,
+  quantity,
+  onAction,
+}: {
+  isLong: boolean;
+  isShort: boolean;
+  quantity: number;
+  onAction: (
+    side: "BUY" | "SELL",
+    opts?: { lock?: boolean; quantity?: number },
+  ) => void;
+}): React.ReactElement {
+  return (
+    <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+      <RowActionButton label="Buy" tone="success" onClick={() => onAction("BUY")} />
+      <RowActionButton
+        label="Sell"
+        tone="destructive"
+        onClick={() => onAction("SELL")}
+      />
+      {isLong || isShort ? (
+        <RowActionButton
+          label={isLong ? "Exit" : "Cover"}
+          tone="secondary"
+          onClick={() =>
+            onAction(isLong ? "SELL" : "BUY", {
+              lock: true,
+              quantity: Math.abs(quantity),
+            })
+          }
+        />
+      ) : null}
+    </div>
   );
 }
 

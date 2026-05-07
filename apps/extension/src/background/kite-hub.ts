@@ -31,7 +31,16 @@ interface AccountState {
   ws: KiteOrdersWsClient | null;
   /** Set of clients listening to order updates. */
   orderClients: Set<ClientId>;
+  /**
+   * Grace timer scheduled when the last client disappears. If a new
+   * client subscribes within the window we cancel the timer; otherwise
+   * the WS is torn down. Keeps the connection alive across rapid
+   * widget unmount/remount cycles.
+   */
+  graceTimer: ReturnType<typeof setTimeout> | null;
 }
+
+const RELEASE_GRACE_MS = 5_000;
 
 export interface KiteHubFanout {
   onOrderUpdate: (
@@ -75,6 +84,11 @@ export class KiteHub {
     const state = await this.ensureWs(accountId);
     if (state === null) return;
     state.orderClients.add(clientId);
+    // A new sub during the grace window cancels a pending teardown.
+    if (state.graceTimer !== null) {
+      clearTimeout(state.graceTimer);
+      state.graceTimer = null;
+    }
   }
 
   unsubOrders(clientId: ClientId, accountId: string): void {
@@ -168,7 +182,7 @@ export class KiteHub {
       this.fanout.onAuthRequired(accountId);
       return null;
     }
-    state = { ws: null, orderClients: new Set() };
+    state = { ws: null, orderClients: new Set(), graceTimer: null };
     this.accounts.set(accountId, state);
     state.ws = new KiteOrdersWsClient(
       {
@@ -235,12 +249,26 @@ export class KiteHub {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     if (state.orderClients.size > 0) return;
-    this.shutdownAccount(accountId);
+    if (state.graceTimer !== null) return;
+    state.graceTimer = setTimeout(() => {
+      const s = this.accounts.get(accountId);
+      if (s === undefined) return;
+      s.graceTimer = null;
+      // Re-check size — a client might have re-subscribed and the timer
+      // wasn't cleared in time (race between the setTimeout firing and
+      // the subOrders cancel call).
+      if (s.orderClients.size > 0) return;
+      this.shutdownAccount(accountId);
+    }, RELEASE_GRACE_MS);
   }
 
   private shutdownAccount(accountId: string): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
+    if (state.graceTimer !== null) {
+      clearTimeout(state.graceTimer);
+      state.graceTimer = null;
+    }
     state.ws?.close();
     this.accounts.delete(accountId);
   }

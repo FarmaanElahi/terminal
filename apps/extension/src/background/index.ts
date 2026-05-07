@@ -12,6 +12,8 @@
  * needs it before the sidepanel's FSA-backed prefs.json is available.
  */
 
+import type { Preferences } from "@terminal/shared";
+
 import { DEFAULT_WS_URL, type WsStatus } from "../lib/protocol.js";
 import { listAccounts } from "../lib/kite-credentials.js";
 import { BarStreamHub } from "./bar-stream-hub.js";
@@ -20,9 +22,34 @@ import { ChartHub } from "./chart-hub.js";
 import { setupEodRefresh } from "./eod-refresh.js";
 import { KiteHub } from "./kite-hub.js";
 import { KiteRestClient } from "./kite-rest-client.js";
-import { readKiteSettings } from "./kite-settings.js";
 import { QuoteHub } from "./quote-hub.js";
 import { WsClient, type ProxyClientMsg, type ProxyServerMsg } from "./ws-client.js";
+
+interface KiteSwSettings {
+  notifyOnOrderUpdate: boolean;
+  pollSeconds: number;
+}
+
+const PREFS_KEY = "terminal:prefs";
+
+async function readKiteSwSettings(): Promise<KiteSwSettings> {
+  try {
+    const raw = await chrome.storage.local.get(PREFS_KEY);
+    const blob = raw[PREFS_KEY];
+    if (typeof blob !== "string") return { notifyOnOrderUpdate: true, pollSeconds: 2 };
+    const prefs = JSON.parse(blob) as Preferences;
+    return {
+      notifyOnOrderUpdate: prefs.settings.kiteNotifyOnOrderUpdate !== false,
+      pollSeconds:
+        typeof prefs.settings.kiteOrderPollSeconds === "number" &&
+        prefs.settings.kiteOrderPollSeconds >= 1
+          ? prefs.settings.kiteOrderPollSeconds
+          : 2,
+    };
+  } catch {
+    return { notifyOnOrderUpdate: true, pollSeconds: 2 };
+  }
+}
 
 const WS_URL_STORAGE_KEY = "terminal:ws-url";
 
@@ -111,17 +138,16 @@ async function boot(): Promise<void> {
   });
 
   // ── Kite ──
-  // Snapshot worker URL + notification toggle from chrome.storage.local
-  // (mirror of prefs.json). Refresh whenever prefs change.
-  const initialKiteSettings = await readKiteSettings();
-  let cachedKiteWorkerUrl = initialKiteSettings.workerUrl;
-  let kiteNotifyOnOrderUpdate = initialKiteSettings.notifyOnOrderUpdate;
+  // Snapshot the SW-side Kite settings (notification toggle + poll
+  // interval) from chrome.storage.local — kept in sync via
+  // `chrome.storage.onChanged` so the user's settings flips take effect
+  // without a SW reload.
+  let kiteSettings = await readKiteSwSettings();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes["terminal:prefs"] === undefined) return;
-    void readKiteSettings().then((s) => {
-      cachedKiteWorkerUrl = s.workerUrl;
-      kiteNotifyOnOrderUpdate = s.notifyOnOrderUpdate;
+    void readKiteSwSettings().then((s) => {
+      kiteSettings = s;
     });
   });
 
@@ -137,8 +163,8 @@ async function boot(): Promise<void> {
         bus.broadcast({ t: "kite-auth-required", accountId }),
     },
     {
-      notifyOnOrderUpdate: () => kiteNotifyOnOrderUpdate,
-      getWorkerUrl: () => cachedKiteWorkerUrl,
+      notifyOnOrderUpdate: () => kiteSettings.notifyOnOrderUpdate,
+      getPollSeconds: () => kiteSettings.pollSeconds,
     },
   );
 

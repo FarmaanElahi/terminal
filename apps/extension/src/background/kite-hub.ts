@@ -1,18 +1,14 @@
 /**
  * Per-account Kite gateway.
  *
- * Order updates flow over a WebSocket to the kite-realtime worker, which
- * receives Kite's HTTP postbacks and fans them out to the connected
- * extension service workers — see `kite-orders-ws-client.ts`. This avoids
- * the Kite Connect streaming subscription that wraps `wss://ws.kite.trade`.
+ * Order events are produced by polling Kite's `/orders` endpoint and
+ * diffing the response — `KiteOrderPoller` — instead of a Cloudflare
+ * postback hop. The hub is now zero-infra: REST + OAuth go direct from
+ * the SW to api.kite.trade (host_permissions bypasses CORS), and order
+ * events are derived from the same REST surface.
  *
- * Live LTPs for positions / holdings are sourced from the existing
- * tv-realtime quote stream (TradingView ticker format `EXCHANGE:SYMBOL`),
- * not from Kite. The hub itself does not handle ticks — widgets call the
- * `BusClient.subscribe(symbols, …)` surface directly.
- *
- * REST (orders / margins / GTT / portfolio / quotes) is proxied through
- * the kite-realtime worker for CORS reasons; `KiteRestClient` owns that.
+ * Live LTPs for positions / holdings continue to be sourced from the
+ * existing tv-realtime quote stream, not Kite — see the position widget.
  */
 
 import type { KiteOrder, WsStatus } from "../lib/protocol.js";
@@ -22,20 +18,20 @@ import {
   updateAccount,
   type KiteAccount,
 } from "../lib/kite-credentials.js";
-import { KiteOrdersWsClient } from "./kite-orders-ws-client.js";
+import { KiteOrderPoller } from "./kite-order-poller.js";
 import { KiteRestClient } from "./kite-rest-client.js";
 
 type ClientId = string;
 
 interface AccountState {
-  ws: KiteOrdersWsClient | null;
+  poller: KiteOrderPoller | null;
   /** Set of clients listening to order updates. */
   orderClients: Set<ClientId>;
   /**
    * Grace timer scheduled when the last client disappears. If a new
    * client subscribes within the window we cancel the timer; otherwise
-   * the WS is torn down. Keeps the connection alive across rapid
-   * widget unmount/remount cycles.
+   * the poller is stopped. Saves a poll cycle on rapid widget
+   * unmount/remount.
    */
   graceTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -53,14 +49,14 @@ export interface KiteHubFanout {
     accountId: string,
     status: WsStatus,
   ) => void;
-  /** Fired when an account's token has been invalidated (403 / WS auth fail). */
+  /** Fired when an account's token has been invalidated (403 TokenException). */
   onAuthRequired: (accountId: string) => void;
 }
 
 interface KiteHubOptions {
   notifyOnOrderUpdate: () => boolean;
-  /** Sync getter for the kite-realtime worker base URL. */
-  getWorkerUrl: () => string;
+  /** Sync getter for the poll interval (seconds). */
+  getPollSeconds: () => number;
 }
 
 const TERMINAL_ORDER_STATUSES = new Set([
@@ -81,10 +77,9 @@ export class KiteHub {
   // ─── Subscriptions ────────────────────────────────────────────────
 
   async subOrders(clientId: ClientId, accountId: string): Promise<void> {
-    const state = await this.ensureWs(accountId);
+    const state = await this.ensurePoller(accountId);
     if (state === null) return;
     state.orderClients.add(clientId);
-    // A new sub during the grace window cancels a pending teardown.
     if (state.graceTimer !== null) {
       clearTimeout(state.graceTimer);
       state.graceTimer = null;
@@ -95,13 +90,14 @@ export class KiteHub {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     state.orderClients.delete(clientId);
-    this.maybeReleaseWs(accountId);
+    this.maybeReleasePoller(accountId);
   }
 
   /**
-   * Tick subscriptions are now handled at the sidepanel layer via the
-   * existing tv-realtime quote stream. The kite-* tick wire types stay
-   * for backwards compatibility but are no-ops on the hub.
+   * Tick subscriptions are handled at the sidepanel layer via the
+   * existing tv-realtime quote stream. Kept as no-ops on the hub for
+   * back-compat with the wire protocol — the bus dispatcher still
+   * passes through the kite-sub-ticks / kite-unsub-ticks messages.
    */
   async subTicks(
     _clientId: ClientId,
@@ -109,7 +105,7 @@ export class KiteHub {
     _tokens: number[],
     _mode: import("../lib/protocol.js").KiteTickMode,
   ): Promise<void> {
-    /* no-op — see header comment */
+    /* no-op */
   }
 
   unsubTicks(
@@ -126,13 +122,17 @@ export class KiteHub {
       const state = this.accounts.get(accountId);
       if (state === undefined) continue;
       state.orderClients.delete(clientId);
-      this.maybeReleaseWs(accountId);
+      this.maybeReleasePoller(accountId);
     }
   }
 
   // ─── REST passthrough ────────────────────────────────────────────
 
-  callRest = (accountId: string, op: Parameters<KiteRestClient["call"]>[1], payload: unknown) =>
+  callRest = (
+    accountId: string,
+    op: Parameters<KiteRestClient["call"]>[1],
+    payload: unknown,
+  ) =>
     this.rest.call(accountId, op, payload).then(async (res) => {
       if (res.tokenInvalid === true) {
         await updateAccount(accountId, {
@@ -147,7 +147,6 @@ export class KiteHub {
       return res;
     });
 
-  /** Probe `/user/profile` to confirm the account's access_token. */
   async verify(accountId: string): Promise<{ ok: boolean; error?: string }> {
     const r = await this.callRest(accountId, "profile.get", {});
     return r.ok
@@ -155,7 +154,6 @@ export class KiteHub {
       : { ok: false, error: r.error ?? `HTTP ${r.status}` };
   }
 
-  /** Run a verify on every account whose token is stale (past 06:00 IST). */
   async verifyStaleAccounts(accounts: KiteAccount[]): Promise<void> {
     for (const a of accounts) {
       if (a.accessToken === undefined || a.accessToken === "") continue;
@@ -170,9 +168,13 @@ export class KiteHub {
 
   // ─── Internals ────────────────────────────────────────────────────
 
-  private async ensureWs(accountId: string): Promise<AccountState | null> {
+  private async ensurePoller(accountId: string): Promise<AccountState | null> {
     let state = this.accounts.get(accountId);
-    if (state !== undefined) return state;
+    if (state !== undefined) {
+      // Apply any setting change since the poller was created.
+      state.poller?.setIntervalMs(this.pollIntervalMs());
+      return state;
+    }
     const account = await getAccount(accountId);
     if (
       account === undefined ||
@@ -182,18 +184,16 @@ export class KiteHub {
       this.fanout.onAuthRequired(accountId);
       return null;
     }
-    state = { ws: null, orderClients: new Set(), graceTimer: null };
+    state = { poller: null, orderClients: new Set(), graceTimer: null };
     this.accounts.set(accountId, state);
-    state.ws = new KiteOrdersWsClient(
+    state.poller = new KiteOrderPoller(
+      { accountId, intervalMs: this.pollIntervalMs() },
+      this.rest,
       {
-        workerUrl: this.opts.getWorkerUrl(),
-        apiKey: account.apiKey,
-        accessToken: account.accessToken,
-      },
-      {
-        onOrderUpdate: (order) => this.dispatchOrder(accountId, order),
+        onOrderUpdate: (order, terminalEdge) =>
+          this.dispatchOrder(accountId, order, terminalEdge),
         onStatus: (status) => this.broadcastStatus(accountId, status),
-        onAuthFailed: () => {
+        onAuthRequired: () => {
           void updateAccount(accountId, {
             accessToken: undefined,
             expired: true,
@@ -203,17 +203,21 @@ export class KiteHub {
         },
       },
     );
-    state.ws.connect();
+    state.poller.start();
     return state;
   }
 
-  private dispatchOrder(accountId: string, order: KiteOrder): void {
+  private dispatchOrder(
+    accountId: string,
+    order: KiteOrder,
+    terminalEdge: boolean,
+  ): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     for (const clientId of state.orderClients) {
       this.fanout.onOrderUpdate(clientId, accountId, order);
     }
-    this.maybeNotify(order);
+    if (terminalEdge) this.maybeNotify(order);
   }
 
   private maybeNotify(order: KiteOrder): void {
@@ -245,7 +249,7 @@ export class KiteHub {
     }
   }
 
-  private maybeReleaseWs(accountId: string): void {
+  private maybeReleasePoller(accountId: string): void {
     const state = this.accounts.get(accountId);
     if (state === undefined) return;
     if (state.orderClients.size > 0) return;
@@ -254,9 +258,6 @@ export class KiteHub {
       const s = this.accounts.get(accountId);
       if (s === undefined) return;
       s.graceTimer = null;
-      // Re-check size — a client might have re-subscribed and the timer
-      // wasn't cleared in time (race between the setTimeout firing and
-      // the subOrders cancel call).
       if (s.orderClients.size > 0) return;
       this.shutdownAccount(accountId);
     }, RELEASE_GRACE_MS);
@@ -269,7 +270,13 @@ export class KiteHub {
       clearTimeout(state.graceTimer);
       state.graceTimer = null;
     }
-    state.ws?.close();
+    state.poller?.stop();
     this.accounts.delete(accountId);
+  }
+
+  private pollIntervalMs(): number {
+    const sec = this.opts.getPollSeconds();
+    const clamped = Math.max(1, Math.min(10, Number.isFinite(sec) ? sec : 2));
+    return clamped * 1000;
   }
 }

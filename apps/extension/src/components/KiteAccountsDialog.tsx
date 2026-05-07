@@ -53,9 +53,9 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
 
         <p className="text-[11px] text-muted-foreground">
           Each account uses its own Kite Connect app credentials. The
-          api_secret never leaves your browser except on the OAuth exchange
-          call to your kite-realtime worker. Tokens expire daily at 06:00 IST
-          and you'll be prompted to log in again.
+          api_secret stays in chrome.storage.local; it travels only on
+          the direct token-exchange call to api.kite.trade. Tokens expire
+          daily at 06:00 IST and you'll be prompted to log in again.
         </p>
 
         <div className="rounded-sm border border-border bg-input p-2 text-[11px]">
@@ -69,17 +69,9 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
                 {chrome.identity.getRedirectURL()}
               </code>
               <span className="ml-1 text-muted-foreground">
-                — Chrome's per-extension OAuth callback. Token exchange
-                happens directly between the extension and Kite.
-              </span>
-            </li>
-            <li>
-              <strong>Postback URL:</strong>{" "}
-              <code className="rounded-sm bg-card px-1 py-0.5 text-[10px]">
-                {`${(settings.kiteWorkerUrl ?? "https://kite.devfarmaan.workers.dev").replace(/\/$/, "")}/postback`}
-              </code>
-              <span className="ml-1 text-muted-foreground">
-                — order updates flow through this single URL.
+                — paste this into the Kite developer console as the app's
+                redirect URL. No public server needed; OAuth and REST go
+                straight from the extension to Kite.
               </span>
             </li>
           </ul>
@@ -108,24 +100,33 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
 
         <AddAccountForm />
 
-        <div className="flex flex-col gap-1.5 rounded-sm border border-border bg-input p-2">
+        <div className="flex flex-col gap-2 rounded-sm border border-border bg-input p-2">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              Kite worker URL
-            </span>
+            <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
+              <span>Order poll interval</span>
+              <span className="font-tabular text-xs text-foreground">
+                {settings.kiteOrderPollSeconds ?? 2}s
+              </span>
+            </div>
             <input
-              value={settings.kiteWorkerUrl ?? ""}
+              type="range"
+              min={1}
+              max={10}
+              step={1}
+              value={settings.kiteOrderPollSeconds ?? 2}
               onChange={(e) =>
-                updateSettings({ kiteWorkerUrl: e.target.value })
+                updateSettings({ kiteOrderPollSeconds: Number(e.target.value) })
               }
-              placeholder="https://kite.devfarmaan.workers.dev"
-              className="h-7 w-full rounded-sm border border-border bg-card px-1.5 font-mono text-xs"
+              className="w-full accent-primary"
             />
             <span className="text-[10px] text-muted-foreground">
-              Local dev: <code>http://localhost:8788</code>
+              Order events are derived by re-fetching <code>/orders</code> on
+              this cadence and diffing the response. Lower = faster
+              notifications, more REST traffic. Kite's quota is ~10
+              req/sec/app — plenty of headroom.
             </span>
           </label>
-          <label className="mt-1 flex items-center gap-2 text-[11px]">
+          <label className="flex items-center gap-2 text-[11px]">
             <input
               type="checkbox"
               className="accent-primary"

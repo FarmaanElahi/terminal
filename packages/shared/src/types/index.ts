@@ -282,4 +282,19 @@ export interface Settings {
    * [1, 10] at runtime. Default 2.
    */
   kiteOrderPollSeconds?: number;
+  /**
+   * Sticky context for the order dialog — restored on next open so the
+   * user doesn't have to re-pick the same variety / product / type
+   * every time. Updated after a successful submission.
+   */
+  kiteLastOrderContext?: {
+    variety?: "regular" | "amo" | "co";
+    product?: "CNC" | "NRML" | "MIS";
+    orderType?: "MARKET" | "LIMIT" | "SL" | "SL-M";
+    validity?: "DAY" | "IOC";
+    exchange?: string;
+    /** GTT-mode equivalents. */
+    gttType?: "single" | "two-leg";
+    gttProduct?: "CNC" | "NRML" | "MIS";
+  };
 }

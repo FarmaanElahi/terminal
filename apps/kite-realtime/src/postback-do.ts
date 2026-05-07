@@ -304,7 +304,6 @@ function readAttachment(ws: WebSocket): WsAttachment | null {
 function loadCfg(env: WorkerEnv): Config {
   return {
     kiteRestBase: env.KITE_REST_BASE ?? "https://api.kite.trade",
-    kiteLoginBase: env.KITE_LOGIN_BASE ?? "https://kite.zerodha.com/connect/login",
     kiteApiVersion: env.KITE_API_VERSION ?? "3",
     corsAllowOriginPatterns: [],
   };

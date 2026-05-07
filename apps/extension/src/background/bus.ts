@@ -26,7 +26,6 @@ import type { BarStreamHub } from "./bar-stream-hub.js";
 import type { ChartHub, ChartResult } from "./chart-hub.js";
 import type { KiteHub } from "./kite-hub.js";
 import { runKiteOauth } from "./kite-oauth.js";
-import { readKiteSettings } from "./kite-settings.js";
 import type { QuoteHub } from "./quote-hub.js";
 import type { WsClient } from "./ws-client.js";
 
@@ -235,11 +234,7 @@ export class Bus {
     reqId: string,
     accountId: string,
   ): Promise<void> {
-    const settings = await readKiteSettings();
-    const r = await runKiteOauth({
-      accountId,
-      workerUrl: settings.workerUrl,
-    });
+    const r = await runKiteOauth({ accountId });
     if (r.ok) {
       client.post({
         t: "kite-rest-result",

@@ -1,13 +1,18 @@
 /**
- * SW-side fetch wrapper for the kite-realtime worker. Handles:
- *   - resolving the worker base URL from the prefs store
- *   - injecting `X-Kite-API-Key` + `X-Kite-Access-Token` from the account
- *   - mapping `KiteRestOp` → method + path + body shape
- *   - surfacing 403 TokenException so the hub can mark the account expired
+ * SW-side direct Kite REST client.
  *
- * NEVER reads `apiSecret` — that key only travels on `/oauth/exchange`,
- * handled separately by `kite-oauth.ts`.
+ * Chrome extensions bypass CORS for hosts declared in `host_permissions`,
+ * so the SW can hit `https://api.kite.trade` directly — no Cloudflare
+ * worker hop required. We just inject Kite's standard headers
+ * (`Authorization: token <key>:<token>` + `X-Kite-Version: 3`), unwrap
+ * Kite's `{ status, data }` envelope, and surface 403 TokenException so
+ * the hub can mark the account expired.
+ *
+ * NEVER reads `apiSecret` — that key only travels on the OAuth token
+ * exchange, handled separately by `kite-oauth.ts`.
  */
+const KITE_REST_BASE = "https://api.kite.trade";
+const KITE_API_VERSION = "3";
 
 import type { KiteRestOp } from "../lib/protocol.js";
 import { getAccount, type KiteAccount } from "../lib/kite-credentials.js";
@@ -119,9 +124,7 @@ export interface KiteRestResult {
 }
 
 export class KiteRestClient {
-  constructor(private readonly getWorkerUrl: () => string) {}
-
-  /** Issue a REST call against the Kite worker for a given account. */
+  /** Issue a REST call against `api.kite.trade` for a given account. */
   async call(
     accountId: string,
     op: KiteRestOp,
@@ -160,14 +163,13 @@ export class KiteRestClient {
         error: err instanceof Error ? err.message : "bad payload",
       };
     }
-    const base = this.getWorkerUrl().replace(/\/$/, "");
-    const url = `${base}/api${built.path}${
+    const url = `${KITE_REST_BASE}${built.path}${
       built.query !== undefined && built.query !== "" ? `?${built.query}` : ""
     }`;
 
     const headers: Record<string, string> = {
-      "X-Kite-API-Key": account.apiKey,
-      "X-Kite-Access-Token": account.accessToken ?? "",
+      Authorization: `token ${account.apiKey}:${account.accessToken ?? ""}`,
+      "X-Kite-Version": KITE_API_VERSION,
       Accept: "application/json",
     };
     if (def.method === "POST" || def.method === "PUT") {

@@ -1,17 +1,25 @@
 /**
- * SW-side OAuth orchestration. Driven by `kite-oauth` ClientMsg from the
- * sidepanel.
+ * SW-side OAuth — fully direct to Kite, no worker hop.
  *
- * Flow (exec):
- *   1. Build the Kite login URL with `redirect_params=ext_id=<chromeId>`.
- *   2. `chrome.identity.launchWebAuthFlow` opens a window; user logs in;
- *      Kite 302s to the worker; the worker 302s to
- *      `https://<extId>.chromiumapp.org/?request_token=…`.
- *   3. Chrome resolves the launchWebAuthFlow promise with that URL — we
- *      parse out `request_token` and POST it (with the api_key + api_secret
- *      from the account record) to the worker's `/oauth/exchange`.
- *   4. The exchange returns `{ access_token, user_id, login_time, … }` —
- *      we persist it on the account and clear the `expired` flag.
+ * Chrome extension `host_permissions` lets us hit `kite.trade` /
+ * `api.kite.trade` directly without CORS preflight. Combined with
+ * `chrome.identity.launchWebAuthFlow`, the entire OAuth round-trip
+ * stays inside the extension:
+ *
+ *   1. Build the Kite login URL with the account's `api_key`. Kite must
+ *      have the redirect URL registered as
+ *      `https://<extension-id>.chromiumapp.org/` (use
+ *      `chrome.identity.getRedirectURL()` to get the exact value).
+ *   2. `launchWebAuthFlow` opens a popup, the user authenticates, Kite
+ *      302s back to chromiumapp.org with `?request_token=…`.
+ *   3. Chrome resolves the launchWebAuthFlow promise with that URL.
+ *   4. The SW computes the SHA-256 checksum locally (api_key +
+ *      request_token + api_secret), POSTs to
+ *      `https://api.kite.trade/session/token`, and persists the resulting
+ *      access_token on the account record.
+ *
+ * The api_secret never leaves `chrome.storage.local` except on that
+ * single direct POST to Kite — which is what Kite requires anyway.
  */
 
 import { getAccount, updateAccount } from "../lib/kite-credentials.js";
@@ -30,12 +38,14 @@ export type KiteOauthResult = KiteOauthOk | KiteOauthErr;
 
 interface RunArgs {
   accountId: string;
-  workerUrl: string;
   loginBase?: string;
+  apiBase?: string;
   apiVersion?: string;
 }
 
 const DEFAULT_LOGIN_BASE = "https://kite.zerodha.com/connect/login";
+const DEFAULT_API_BASE = "https://api.kite.trade";
+const DEFAULT_API_VERSION = "3";
 
 export async function runKiteOauth(args: RunArgs): Promise<KiteOauthResult> {
   const account = await getAccount(args.accountId);
@@ -45,12 +55,11 @@ export async function runKiteOauth(args: RunArgs): Promise<KiteOauthResult> {
   if (account.apiKey === "" || account.apiSecret === "") {
     return { ok: false, error: "account is missing apiKey or apiSecret" };
   }
-  const extId = chrome.runtime.id;
+
   const loginUrl = buildLoginUrl(
     args.loginBase ?? DEFAULT_LOGIN_BASE,
-    args.apiVersion ?? "3",
+    args.apiVersion ?? DEFAULT_API_VERSION,
     account.apiKey,
-    extId,
   );
 
   let redirected: string | undefined;
@@ -73,27 +82,43 @@ export async function runKiteOauth(args: RunArgs): Promise<KiteOauthResult> {
     };
   }
 
+  // Compute the Kite session checksum locally and POST directly to
+  // /session/token. host_permissions on api.kite.trade make this a
+  // CORS-free fetch from the SW.
+  const checksum = await computeChecksum(
+    account.apiKey,
+    requestToken,
+    account.apiSecret,
+  );
+  const form = new URLSearchParams();
+  form.set("api_key", account.apiKey);
+  form.set("request_token", requestToken);
+  form.set("checksum", checksum);
+
+  const apiBase = args.apiBase ?? DEFAULT_API_BASE;
+  const apiVersion = args.apiVersion ?? DEFAULT_API_VERSION;
+
   let resp: Response;
   try {
     resp = await fetchWithRetry(
-      `${args.workerUrl.replace(/\/$/, "")}/oauth/exchange`,
+      `${apiBase}/session/token`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          api_key: account.apiKey,
-          api_secret: account.apiSecret,
-          request_token: requestToken,
-        }),
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "X-Kite-Version": apiVersion,
+          Accept: "application/json",
+        },
+        body: form.toString(),
       },
       {
         // request_token is single-use and expires in minutes — give the
-        // exchange a couple of attempts on 429/5xx but don't burn the
-        // whole token's life if the upstream is sustained-down.
+        // exchange a couple of attempts on 429/5xx but don't burn its
+        // life on a sustained outage.
         maxAttempts: 3,
         onRetry: ({ attempt, delayMs, reason }) =>
           console.log(
-            `[kite-oauth] exchange retry ${attempt} after ${delayMs}ms (${reason})`,
+            `[kite-oauth] /session/token retry ${attempt} after ${delayMs}ms (${reason})`,
           ),
       },
     );
@@ -103,58 +128,64 @@ export async function runKiteOauth(args: RunArgs): Promise<KiteOauthResult> {
       error: err instanceof Error ? err.message : "exchange request failed",
     };
   }
+
   const text = await resp.text();
-  let body: unknown = null;
+  let parsed: unknown = null;
   try {
-    body = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
-    body = { error: text };
+    parsed = { error: text };
   }
   if (!resp.ok) {
     const message =
-      isObject(body) && typeof (body as { message?: unknown }).message === "string"
-        ? ((body as { message: string }).message as string)
-        : isObject(body) && typeof (body as { error?: unknown }).error === "string"
-          ? ((body as { error: string }).error as string)
-          : `exchange HTTP ${resp.status}`;
+      isObject(parsed) && typeof (parsed as { message?: unknown }).message === "string"
+        ? ((parsed as { message: string }).message as string)
+        : `exchange HTTP ${resp.status}`;
     return { ok: false, error: message };
   }
-  if (!isObject(body) || typeof (body as { access_token?: unknown }).access_token !== "string") {
+
+  // Kite wraps successful responses in `{ status: "success", data: { ... } }`.
+  const body =
+    isObject(parsed) &&
+    (parsed as { status?: string }).status === "success" &&
+    isObject((parsed as { data?: unknown }).data)
+      ? ((parsed as { data: unknown }).data as Record<string, unknown>)
+      : isObject(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+
+  if (typeof body.access_token !== "string") {
     return { ok: false, error: "exchange returned no access_token" };
   }
-  const data = body as {
-    access_token: string;
-    public_token?: string;
-    user_id?: string;
-    user_name?: string;
-    login_time?: string;
-  };
   await updateAccount(args.accountId, {
-    accessToken: data.access_token,
-    publicToken: data.public_token,
-    userId: data.user_id,
-    userName: data.user_name,
-    loginTime: data.login_time,
+    accessToken: body.access_token as string,
+    publicToken:
+      typeof body.public_token === "string" ? (body.public_token as string) : undefined,
+    userId:
+      typeof body.user_id === "string" ? (body.user_id as string) : undefined,
+    userName:
+      typeof body.user_name === "string" ? (body.user_name as string) : undefined,
+    loginTime:
+      typeof body.login_time === "string"
+        ? (body.login_time as string)
+        : undefined,
     lastVerifiedAt: Date.now(),
     expired: false,
   });
   return {
     ok: true,
-    userId: data.user_id,
-    loginTime: data.login_time,
+    userId: typeof body.user_id === "string" ? (body.user_id as string) : undefined,
+    loginTime:
+      typeof body.login_time === "string" ? (body.login_time as string) : undefined,
   };
 }
 
-function buildLoginUrl(
-  base: string,
-  v: string,
-  apiKey: string,
-  extId: string,
-): string {
+function buildLoginUrl(base: string, v: string, apiKey: string): string {
   const u = new URL(base);
   u.searchParams.set("v", v);
   u.searchParams.set("api_key", apiKey);
-  u.searchParams.set("redirect_params", `ext_id=${extId}`);
+  // No `redirect_params` needed: Kite redirects to whatever URL is
+  // registered against the app, which is now chromiumapp.org directly.
   return u.toString();
 }
 
@@ -165,6 +196,18 @@ function extractRequestToken(redirectUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+async function computeChecksum(
+  apiKey: string,
+  requestToken: string,
+  apiSecret: string,
+): Promise<string> {
+  const data = new TextEncoder().encode(apiKey + requestToken + apiSecret);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(buf)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 function launchWebAuthFlow(url: string): Promise<string> {

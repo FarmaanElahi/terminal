@@ -66,8 +66,12 @@ export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement
             <li>
               <strong>Redirect URL:</strong>{" "}
               <code className="rounded-sm bg-card px-1 py-0.5 text-[10px]">
-                {`${(settings.kiteWorkerUrl ?? "https://kite.devfarmaan.workers.dev").replace(/\/$/, "")}/oauth/callback`}
+                {chrome.identity.getRedirectURL()}
               </code>
+              <span className="ml-1 text-muted-foreground">
+                — Chrome's per-extension OAuth callback. Token exchange
+                happens directly between the extension and Kite.
+              </span>
             </li>
             <li>
               <strong>Postback URL:</strong>{" "}

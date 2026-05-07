@@ -125,7 +125,7 @@ async function boot(): Promise<void> {
     });
   });
 
-  const kiteRest = new KiteRestClient(() => cachedKiteWorkerUrl);
+  const kiteRest = new KiteRestClient();
   const kiteHub = new KiteHub(
     kiteRest,
     {

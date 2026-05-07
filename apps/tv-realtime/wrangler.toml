@@ -1,0 +1,31 @@
+name = "tv-realtime"
+main = "src/index.ts"
+compatibility_date = "2025-10-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+QUOTE_SESSION_MAX_SYMBOLS = "1000"
+UNSUBSCRIBE_GRACE_MS = "30000"
+DEFAULT_QUOTE_FIELDS = "lp,lp_time,open_price,high_price,low_price,volume,regular_close,regular_close_time,ch,chp,short_name,description,type,exchange,currency_code"
+UPSTREAM_URL = "wss://data.tradingview.com/socket.io/websocket?from=chart%2F&type=chart"
+UPSTREAM_ORIGIN = "https://in.tradingview.com"
+UPSTREAM_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36"
+UPSTREAM_AUTH_TOKEN = "unauthorized_user_token"
+UPSTREAM_LOCALE = "en,IN"
+UPSTREAM_TIMEZONE = "Asia/Kolkata"
+RECONNECT_MIN_MS = "500"
+RECONNECT_MAX_MS = "10000"
+HTTP_CHART_IDLE_TTL_MS = "180000"
+HTTP_QUOTE_WAIT_MS = "5000"
+CORS_ALLOW_ORIGIN = "*"
+
+[[durable_objects.bindings]]
+name = "TV_PROXY"
+class_name = "TradingViewProxyDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["TradingViewProxyDO"]
+
+[observability]
+enabled = true

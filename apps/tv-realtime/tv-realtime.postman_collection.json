@@ -1,0 +1,222 @@
+{
+  "info": {
+    "name": "tv-realtime",
+    "description": "TradingView WebSocket proxy — HTTP endpoints for quotes and bars.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://<your-worker>.workers.dev",
+      "type": "string"
+    },
+    {
+      "key": "chart_id",
+      "value": "",
+      "type": "string",
+      "description": "Set automatically after 'Create Chart Session'."
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Get Health",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": ["{{base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Returns upstream connection state, client count, active subscriptions and sessions."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Bars",
+      "item": [
+        {
+          "name": "Get Bars — Daily",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/bars?symbol=NSE:RELIANCE&resolution=1D&count=10",
+              "host": ["{{base_url}}"],
+              "path": ["bars"],
+              "query": [
+                { "key": "symbol", "value": "NSE:RELIANCE" },
+                { "key": "resolution", "value": "1D" },
+                { "key": "count", "value": "10" }
+              ]
+            },
+            "description": "One-shot historical bars. Opens and closes a chart session internally.\n\nresolution options: 1, 3, 5, 15, 30, 60, 120, 240, 1D, 1W, 1M"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Bars — Weekly",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/bars?symbol=NSE:TCS&resolution=1W&count=10",
+              "host": ["{{base_url}}"],
+              "path": ["bars"],
+              "query": [
+                { "key": "symbol", "value": "NSE:TCS" },
+                { "key": "resolution", "value": "1W" },
+                { "key": "count", "value": "10" }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Bars — Intraday 60m",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/bars?symbol=NSE:RELIANCE&resolution=60&count=20",
+              "host": ["{{base_url}}"],
+              "path": ["bars"],
+              "query": [
+                { "key": "symbol", "value": "NSE:RELIANCE" },
+                { "key": "resolution", "value": "60" },
+                { "key": "count", "value": "20" }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Bars — US Stock",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/bars?symbol=NASDAQ:AAPL&resolution=1D&count=10",
+              "host": ["{{base_url}}"],
+              "path": ["bars"],
+              "query": [
+                { "key": "symbol", "value": "NASDAQ:AAPL" },
+                { "key": "resolution", "value": "1D" },
+                { "key": "count", "value": "10" }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Chart Sessions (Paginated Bars)",
+      "item": [
+        {
+          "name": "Create Chart Session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.chart_id) {",
+                  "  pm.collectionVariables.set('chart_id', res.chart_id);",
+                  "  console.log('chart_id saved:', res.chart_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/chart",
+              "host": ["{{base_url}}"],
+              "path": ["chart"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"symbol\": \"NSE:RELIANCE\",\n  \"resolution\": \"1D\",\n  \"count\": 5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "description": "Opens a persistent chart session. Saves chart_id to collection variable automatically."
+          },
+          "response": []
+        },
+        {
+          "name": "Load More Bars",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": {
+              "raw": "{{base_url}}/chart/{{chart_id}}/more",
+              "host": ["{{base_url}}"],
+              "path": ["chart", "{{chart_id}}", "more"]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"count\": 5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "description": "Extends the chart session further back in history. Returns only new (non-overlapping) bars."
+          },
+          "response": []
+        },
+        {
+          "name": "Close Chart Session",
+          "request": {
+            "method": "DELETE",
+            "url": {
+              "raw": "{{base_url}}/chart/{{chart_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["chart", "{{chart_id}}"]
+            },
+            "description": "Releases the chart session. HTTP-owned charts also auto-close after 3 minutes of inactivity."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Quotes",
+      "item": [
+        {
+          "name": "Get Single Quote (cached)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/quote?symbol=NSE:RELIANCE",
+              "host": ["{{base_url}}"],
+              "path": ["quote"],
+              "query": [
+                { "key": "symbol", "value": "NSE:RELIANCE" }
+              ]
+            },
+            "description": "Returns last cached quote. 404 if symbol has never been subscribed in this DO instance."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Batch Quotes",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/quotes?symbols=NSE:RELIANCE,NSE:TCS,NASDAQ:AAPL",
+              "host": ["{{base_url}}"],
+              "path": ["quotes"],
+              "query": [
+                { "key": "symbols", "value": "NSE:RELIANCE,NSE:TCS,NASDAQ:AAPL" }
+              ]
+            },
+            "description": "For any uncached symbols, briefly subscribes upstream and waits up to 5s (HTTP_QUOTE_WAIT_MS) before returning."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

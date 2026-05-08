@@ -41,6 +41,13 @@ const WIDGET_JS = customIndicatorsJs + "\n" + bridgeJs;
 const UPSTREAM_BASE =
   "https://trading-terminal.tradingview-widget.com/charting_library/";
 
+// Cache-busting tag baked into the `<script src>` URL of the widget
+// HTML. Bump this whenever `UPSTREAM_BASE` changes — different `v`
+// means a different URL, which forces every browser (even one that
+// cached the previous bootstrap as `immutable`) to fetch the new
+// entry on next page load.
+const LIBRARY_VERSION = "tt-1";
+
 const HTML = `<!doctype html>
 <html lang="en">
   <head>
@@ -54,7 +61,7 @@ const HTML = `<!doctype html>
       #status { position:fixed; inset:0; display:none; align-items:center; justify-content:center; font-size:12px; color:#94a3b8; }
       #status[data-visible="true"] { display:flex; }
     </style>
-    <script src="/cl/charting_library.standalone.js"></script>
+    <script src="/cl/charting_library.standalone.js?v=${LIBRARY_VERSION}"></script>
   </head>
   <body>
     <div id="chart"></div>
@@ -78,7 +85,9 @@ export function handleChartWidget(
       headers: withCors(
         {
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "public, max-age=300",
+          // Short TTL so a `LIBRARY_VERSION` bump (or any other HTML
+          // change) propagates to clients within a minute.
+          "Cache-Control": "public, max-age=60",
           // Lock down framing — the extension sidepanel is the only
           // expected embedder. (Chrome enforces this via CSP frame-src
           // on the parent side too.)

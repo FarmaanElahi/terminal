@@ -153,14 +153,20 @@ function SearchCombobox({
         .search(query.trim(), 24)
         .then((hits) => {
           if (seq !== reqIdRef.current) return;
-          // Kite trades NSE/BSE equities and F&O on those exchanges; the
-          // order dialog is wired to the regular variety, so restrict
-          // search results to spot equities on NSE / BSE. Hits coming
-          // back from TV are in `EXCHANGE:TRADINGSYMBOL` form (or have
-          // a separate `exchange` field — the parser normalises).
+          // Restrict to NSE / BSE — the order dialog drives Kite's
+          // `regular` variety on those exchanges. Be defensive about
+          // shape: TV sometimes returns the symbol pre-joined as
+          // `EXCHANGE:TRADINGSYMBOL`, sometimes as a bare ticker with
+          // exchange in a separate field. Match either.
           const filtered = hits.filter((h) => {
             const sym = typeof h.symbol === "string" ? h.symbol : "";
-            return sym.startsWith("NSE:") || sym.startsWith("BSE:");
+            const ex = typeof h.exchange === "string" ? h.exchange : "";
+            return (
+              sym.startsWith("NSE:") ||
+              sym.startsWith("BSE:") ||
+              ex === "NSE" ||
+              ex === "BSE"
+            );
           });
           setResults(filtered);
           setLoading(false);
@@ -175,15 +181,19 @@ function SearchCombobox({
     return () => window.clearTimeout(handle);
   }, [query]);
 
-  const pick = (hit: SymbolHit): void => {
-    if (typeof hit.symbol !== "string") return;
-    // Skip the search cycle that would otherwise fire when we update
-    // `query` below — we just resolved a selection, the dropdown
-    // should stay closed.
+  const commit = (
+    nextExchange: Exchange,
+    nextTradingsymbol: string,
+  ): void => {
     skipNextSearchRef.current = true;
     setOpen(false);
     setResults([]);
-    if (inputRef.current !== null) inputRef.current.blur();
+    onPick({ exchange: nextExchange, tradingsymbol: nextTradingsymbol });
+    setQuery(`${nextExchange}:${nextTradingsymbol}`);
+  };
+
+  const pick = (hit: SymbolHit): void => {
+    if (typeof hit.symbol !== "string") return;
     const idx = hit.symbol.indexOf(":");
     if (idx > 0) {
       const ex = hit.symbol.slice(0, idx);
@@ -191,11 +201,34 @@ function SearchCombobox({
       const matched = (EXCHANGES as readonly string[]).includes(ex)
         ? (ex as Exchange)
         : exchange;
-      onPick({ exchange: matched, tradingsymbol: ts });
-      setQuery(`${matched}:${ts}`);
+      commit(matched, ts);
+    } else if (
+      typeof hit.exchange === "string" &&
+      (EXCHANGES as readonly string[]).includes(hit.exchange)
+    ) {
+      commit(hit.exchange as Exchange, hit.symbol);
     } else {
-      onPick({ exchange, tradingsymbol: hit.symbol });
-      setQuery(`${exchange}:${hit.symbol}`);
+      commit(exchange, hit.symbol);
+    }
+  };
+
+  /**
+   * Try to commit whatever's currently in the input — used on Enter.
+   * Accepts `NSE:RELIANCE` directly, or just `RELIANCE` (uses the
+   * current exchange).
+   */
+  const commitTyped = (): void => {
+    const raw = query.trim().toUpperCase();
+    if (raw === "") return;
+    const idx = raw.indexOf(":");
+    if (idx > 0) {
+      const ex = raw.slice(0, idx);
+      const ts = raw.slice(idx + 1);
+      if ((EXCHANGES as readonly string[]).includes(ex) && ts !== "") {
+        commit(ex as Exchange, ts);
+      }
+    } else {
+      commit(exchange, raw);
     }
   };
 
@@ -222,7 +255,24 @@ function SearchCombobox({
             onFocus={() => {
               if (results.length > 0) setOpen(true);
             }}
-            placeholder="Search NSE / BSE / NFO …"
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                // If the dropdown has a top result and the user hasn't
+                // typed an explicit `EX:SYMBOL`, prefer the top hit;
+                // otherwise commit whatever's in the input directly.
+                const raw = query.trim().toUpperCase();
+                const looksExplicit = raw.includes(":");
+                if (!looksExplicit && results.length > 0 && results[0] !== undefined) {
+                  pick(results[0]);
+                } else {
+                  commitTyped();
+                }
+              } else if (e.key === "Escape") {
+                setOpen(false);
+              }
+            }}
+            placeholder="Search NSE / BSE (e.g. RELIANCE)"
             className={`${inputClass} pl-7 pr-7 font-mono`}
           />
           {selected ? (

@@ -264,6 +264,13 @@ export function UpstoxChartWidget({
       onSettingsChangeRef.current({ interval });
     });
     bridge.handleFire("saveState", (state) => {
+      let size = 0;
+      try {
+        size = JSON.stringify(state ?? "").length;
+      } catch {
+        /* ignore */
+      }
+      console.log(`[upstox-chart] saveState received (size=${size})`);
       onSettingsChangeRef.current({ chartState: state });
     });
 
@@ -342,6 +349,16 @@ export function UpstoxChartWidget({
       return template.content;
     });
     const fireInit = (): void => {
+      let savedSize = 0;
+      try {
+        savedSize = JSON.stringify(s.chartState ?? "").length;
+      } catch {
+        /* ignore */
+      }
+      console.log(
+        `[upstox-chart] firing init (chartState size=${savedSize}, ` +
+          `interval=${s.interval ?? "1D"}, symbol=${currentSymbolRef.current})`,
+      );
       bridge.fire("init", {
         initialSymbol: currentSymbolRef.current,
         initialResolution:

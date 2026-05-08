@@ -403,36 +403,65 @@
         // `widget.save()` and don't invoke the callback at all.
         // Handle both: register the callback AND fall through to the
         // Promise path so this works on either bundle version.
-        function captureAndPersist() {
+        function captureAndPersist(reason) {
           try {
+            console.log("[bridge] capture (" + reason + ")");
             var pushed = false;
             var push = function (state) {
               if (pushed) return;
               pushed = true;
+              var size = 0;
+              try { size = JSON.stringify(state || "").length; } catch (_e) {}
               console.log(
-                "[bridge] saveState",
-                "size=" + JSON.stringify(state || "").length,
+                "[bridge] saveState fire (" + reason + ", size=" + size + ")",
               );
               bridge.fire("saveState", state);
             };
-            var maybePromise = tv.save(push);
+            var maybePromise;
+            try {
+              maybePromise = tv.save(push);
+            } catch (err) {
+              console.warn("[bridge] tv.save threw:", err);
+              return;
+            }
             if (
               maybePromise !== null &&
               maybePromise !== undefined &&
               typeof maybePromise.then === "function"
             ) {
+              console.log("[bridge] tv.save returned a Promise — awaiting");
               maybePromise.then(push, function (err) {
                 console.warn("[bridge] tv.save promise rejected:", err);
               });
             }
           } catch (err) {
-            console.warn("[bridge] tv.save threw:", err);
+            console.warn("[bridge] captureAndPersist threw:", err);
           }
         }
-        tv.subscribe("onAutoSaveNeeded", function () {
-          console.log("[bridge] onAutoSaveNeeded fired");
-          captureAndPersist();
-        });
+        // Subscribe to the auto-save event. TV docs say it fires every
+        // `auto_save_delay` seconds when state changes.
+        try {
+          tv.subscribe("onAutoSaveNeeded", function () {
+            console.log("[bridge] onAutoSaveNeeded fired");
+            captureAndPersist("autosave");
+          });
+          console.log("[bridge] subscribed to onAutoSaveNeeded");
+        } catch (err) {
+          console.warn("[bridge] onAutoSaveNeeded subscribe failed:", err);
+        }
+        // Belt-and-suspenders: also poll every 10 s. Cheap insurance
+        // against auto-save events not firing on this TV build.
+        var pollHandle = setInterval(function () {
+          captureAndPersist("poll");
+        }, 10_000);
+        // Manual trigger surface for debugging — run window.__debugSave()
+        // in the iframe console to force a save round-trip.
+        window.__debugSave = function () {
+          captureAndPersist("debug");
+        };
+        // (We don't clear pollHandle on widget remove; the iframe
+        // disposes wholesale on reload.)
+        void pollHandle;
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);
       }

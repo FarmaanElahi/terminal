@@ -108,6 +108,12 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [gttLeg2Price, setGttLeg2Price] = useState<number>(0);
   const [gttProduct, setGttProduct] = useState<Product>("CNC");
 
+  // Live LTP via the existing tv-realtime quote stream — used to
+  // auto-populate the GTT `last_price` reference (Kite refuses to
+  // create a trigger if last_price isn't a sane current value) and
+  // shown next to the regular-order LIMIT field for context.
+  const liveLtp = useLiveLtp(exchange, tradingsymbol);
+
   // ── Margin hooks ──
   const { data: accountMargins, loading: marginsLoading } = useKiteMargins(
     accountId,
@@ -206,6 +212,23 @@ export function KiteOrderDialog(): React.ReactElement | null {
       if (orderType === "SL" || orderType === "SL-M") setOrderType("LIMIT");
     }
   }, [variety, orderType]);
+
+  // Auto-populate GTT defaults from the live LTP when we have one and
+  // the user hasn't typed in a reference yet. Kite rejects GTTs whose
+  // `last_price` is 0 or out of band, so this prevents a common
+  // failure mode when the dialog is opened from a context that didn't
+  // know the current price (screener context menu, etc.).
+  useEffect(() => {
+    if (mode !== "gtt" || step !== "form") return;
+    if (liveLtp === null || liveLtp <= 0) return;
+    if (gttLastPrice !== 0) return;
+    setGttLastPrice(liveLtp);
+    setGttSingleTrigger(roundTwo(liveLtp * 1.05));
+    setGttStopLoss(roundTwo(liveLtp * 0.95));
+    setGttTarget(roundTwo(liveLtp * 1.05));
+    setGttLeg1Price(liveLtp);
+    setGttLeg2Price(liveLtp);
+  }, [mode, step, liveLtp, gttLastPrice]);
 
   // ── Pre-trade margin check (regular only, debounced) ──
   const debounceRef = useRef<number | null>(null);
@@ -317,6 +340,26 @@ export function KiteOrderDialog(): React.ReactElement | null {
         accountId === null ? "Pick an account" : "Symbol and quantity required",
       );
       return;
+    }
+    if (mode === "gtt") {
+      if (gttLastPrice <= 0) {
+        setErrorMsg(
+          "Set the last-price reference (Kite uses it to validate the trigger).",
+        );
+        return;
+      }
+      if (gttType === "single" && gttSingleTrigger <= 0) {
+        setErrorMsg("Trigger value required.");
+        return;
+      }
+      if (gttType === "two-leg" && (gttStopLoss <= 0 || gttTarget <= 0)) {
+        setErrorMsg("Stop-loss and target trigger values required.");
+        return;
+      }
+      if (gttLeg1Price <= 0 || (gttType === "two-leg" && gttLeg2Price <= 0)) {
+        setErrorMsg("Limit price for each leg required.");
+        return;
+      }
     }
     setErrorMsg(null);
     setStep("confirm");
@@ -1676,4 +1719,34 @@ function SegBtn({
 
 function roundTwo(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/**
+ * Subscribe to the tv-realtime quote stream for one symbol while the
+ * dialog is open. Returns the latest LTP (or null until a tick lands).
+ * Cleans up automatically when the symbol changes or the component
+ * unmounts.
+ */
+function useLiveLtp(
+  exchange: string,
+  tradingsymbol: string,
+): number | null {
+  const [ltp, setLtp] = useState<number | null>(null);
+  useEffect(() => {
+    if (tradingsymbol === "") {
+      setLtp(null);
+      return;
+    }
+    const symbol = `${exchange}:${tradingsymbol}`;
+    setLtp(null);
+    const unsub = getBusClient().subscribe([symbol], (_sym, data) => {
+      if (typeof data.lp === "number" && data.lp > 0) {
+        setLtp(data.lp);
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [exchange, tradingsymbol]);
+  return ltp;
 }

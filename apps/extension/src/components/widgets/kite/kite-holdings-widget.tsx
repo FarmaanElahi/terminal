@@ -1,7 +1,6 @@
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
-import { getBusClient } from "../../../lib/bus-client.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useKiteStore, hydrateKiteStore } from "../../../stores/kite-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
@@ -59,11 +58,6 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
     refreshSeconds * 1000,
   );
   const holdings = data ?? [];
-  const liveLtps = useTvLtps(holdings);
-  const enriched = useMemo(
-    () => holdings.map((h) => enrichHolding(h, liveLtps.get(tvSymbol(h)))),
-    [holdings, liveLtps],
-  );
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
 
   return (
@@ -117,7 +111,7 @@ export function KiteHoldingsWidget(props: WidgetProps): React.ReactElement {
                 </td>
               </tr>
             ) : null}
-            {enriched.map((h) => (
+            {holdings.map((h) => (
               <HoldingRow
                 key={`${h.exchange}:${h.tradingsymbol}`}
                 holding={h}
@@ -200,57 +194,6 @@ function HoldingRow({
       ))}
     </tr>
   );
-}
-
-/** Live LTP subscription via tv-realtime (mirrors the positions widget). */
-function useTvLtps(holdings: KiteHolding[]): Map<string, number> {
-  const [ltps, setLtps] = useState<Map<string, number>>(new Map());
-  const key = holdings.map(tvSymbol).sort().join(",");
-  useEffect(() => {
-    if (key === "") return;
-    const symbols = key.split(",");
-    const unsub = getBusClient().subscribe(symbols, (symbol, data) => {
-      const lp = typeof data.lp === "number" ? data.lp : undefined;
-      if (lp === undefined) return;
-      setLtps((prev) => {
-        if (prev.get(symbol) === lp) return prev;
-        const next = new Map(prev);
-        next.set(symbol, lp);
-        return next;
-      });
-    });
-    return () => {
-      unsub();
-    };
-  }, [key]);
-  return ltps;
-}
-
-function tvSymbol(h: KiteHolding): string {
-  return `${h.exchange}:${h.tradingsymbol}`;
-}
-
-/**
- * Overlay live LTP onto the snapshot:
- *   - last_price            ← live ltp
- *   - pnl                   ← (ltp − avg) · qty
- *   - day_change            ← (ltp − close_price) · qty
- *   - day_change_percentage ← (ltp − close_price) / close_price · 100
- */
-function enrichHolding(
-  h: KiteHolding,
-  liveLtp: number | undefined,
-): KiteHolding {
-  const ltp = liveLtp ?? h.last_price;
-  const dayChangeAbsolute = ltp - h.close_price;
-  return {
-    ...h,
-    last_price: ltp,
-    pnl: (ltp - h.average_price) * h.quantity,
-    day_change: dayChangeAbsolute * h.quantity,
-    day_change_percentage:
-      h.close_price > 0 ? (dayChangeAbsolute / h.close_price) * 100 : 0,
-  };
 }
 
 function asNumber(v: number | string | null | undefined): number | undefined {

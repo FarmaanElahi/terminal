@@ -180,13 +180,24 @@ function PositionRow({
 }): React.ReactElement {
   const isLong = position.quantity > 0;
   const isShort = position.quantity < 0;
+  // Clicking anywhere on the row pushes the symbol into every open
+  // tradingview.com tab via the existing tv-change-symbol bridge.
+  // Action buttons in the overlay stop propagation so Buy/Sell/Exit
+  // don't double-fire.
+  const onRowClick = (): void => {
+    getBusClient().publishTvSymbol(`${position.exchange}:${position.tradingsymbol}`);
+  };
 
   return (
     // `relative` here scopes the absolute-positioned action overlay below.
     // The overlay sits inside the symbol cell DOM-wise but resolves its
     // `right` against this <tr>, so it always lands at the row's right
     // edge regardless of which cell is visually last.
-    <tr className="group relative border-b border-border/60 hover:bg-muted/40">
+    <tr
+      className="group relative cursor-pointer border-b border-border/60 hover:bg-muted/40"
+      onClick={onRowClick}
+      title={`Open ${position.exchange}:${position.tradingsymbol} on TradingView`}
+    >
       <td className="whitespace-nowrap px-2 py-1 text-left">
         <div className="flex flex-col leading-tight">
           <span className="font-medium text-foreground">
@@ -240,8 +251,15 @@ function RowActionsOverlay({
     opts?: { lock?: boolean; quantity?: number },
   ) => void;
 }): React.ReactElement {
+  // Stop clicks on the floating overlay from bubbling up to the <tr>'s
+  // onClick (which retargets the TV chart). Each button still triggers
+  // its own onAction; without this, Buy/Sell would also change the
+  // chart symbol behind the scenes.
   return (
-    <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
+    >
       <RowActionButton label="Buy" tone="success" onClick={() => onAction("BUY")} />
       <RowActionButton
         label="Sell"

@@ -158,8 +158,16 @@ function HoldingRow({
   columns: KiteColumn<KiteHolding>[];
   onAction: (side: "BUY" | "SELL") => void;
 }): React.ReactElement {
+  const onRowClick = (): void => {
+    getBusClient().publishTvSymbol(`${holding.exchange}:${holding.tradingsymbol}`);
+  };
+
   return (
-    <tr className="group relative border-b border-border/60 hover:bg-muted/40">
+    <tr
+      className="group relative cursor-pointer border-b border-border/60 hover:bg-muted/40"
+      onClick={onRowClick}
+      title={`Open ${holding.exchange}:${holding.tradingsymbol} on TradingView`}
+    >
       <td className="whitespace-nowrap px-2 py-1 text-left">
         <div className="flex flex-col leading-tight">
           <span className="font-medium text-foreground">
@@ -170,8 +178,13 @@ function HoldingRow({
           </span>
         </div>
         {/* Floating Buy / Sell on hover — positioned absolute against the
-            <tr>, so the row stays clean by default. */}
-        <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+            <tr>, so the row stays clean by default. Stops click
+            propagation so the buttons don't also fire the row's chart
+            click. */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
+        >
           <button
             type="button"
             onClick={() => onAction("BUY")}

@@ -19,6 +19,12 @@
  */
 
 (function () {
+  // Distinctive banner — bump the date when shipping a behaviour
+  // change so we can verify in the iframe console which build the
+  // user is actually running. Helps disambiguate cache hangover
+  // vs. real bugs.
+  console.log("[bridge] build 2026-05-09T03 (tv.load + poll + Promise-aware)");
+
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
   function createBridge(target) {
@@ -379,22 +385,36 @@
       // call `widget.load(state)` here as a belt-and-suspenders so
       // drawings + studies actually re-render on every reopen.
       if (args.savedState !== null && args.savedState !== undefined) {
+        var stateShape = "unknown";
+        try {
+          stateShape =
+            "type=" + typeof args.savedState +
+            ", size=" + JSON.stringify(args.savedState).length +
+            ", keys=" + (typeof args.savedState === "object"
+              ? Object.keys(args.savedState).slice(0, 5).join(",")
+              : "(string)");
+        } catch (_e) {}
+        console.log("[bridge] tv.load attempting (" + stateShape + ")");
         try {
           var loadResult = tv.load(args.savedState);
-          console.log("[bridge] tv.load called with saved state");
           if (
             loadResult !== null &&
             loadResult !== undefined &&
             typeof loadResult.then === "function"
           ) {
+            console.log("[bridge] tv.load returned Promise — awaiting");
             loadResult.then(
               function () { console.log("[bridge] tv.load resolved"); },
               function (err) { console.warn("[bridge] tv.load rejected:", err); }
             );
+          } else {
+            console.log("[bridge] tv.load returned (sync, no promise)");
           }
         } catch (err) {
           console.warn("[bridge] tv.load threw:", err);
         }
+      } else {
+        console.log("[bridge] no savedState provided — fresh chart");
       }
 
       if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {

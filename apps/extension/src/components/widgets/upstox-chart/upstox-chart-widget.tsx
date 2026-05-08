@@ -54,6 +54,7 @@ import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import {
+  accountKind,
   isTokenStale,
   type UpstoxAccount,
 } from "../../../lib/upstox-credentials.js";
@@ -471,7 +472,9 @@ function ChartHeader({
 
       <StatusPill status={status} />
 
-      {selected !== undefined && status !== "live" ? (
+      {selected !== undefined &&
+      status !== "live" &&
+      accountKind(selected) === "oauth" ? (
         <button
           type="button"
           onClick={() => void onLogin(selected.id)}

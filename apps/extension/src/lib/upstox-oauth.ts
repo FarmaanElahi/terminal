@@ -42,7 +42,18 @@ export async function runUpstoxOauth(
   if (account === undefined) {
     return { ok: false, error: `unknown account: ${args.accountId}` };
   }
-  if (account.clientId === "" || account.clientSecret === "") {
+  if ((account.kind ?? "oauth") !== "oauth") {
+    return {
+      ok: false,
+      error: "OAuth flow is only available for OAuth-kind accounts",
+    };
+  }
+  if (
+    account.clientId === undefined ||
+    account.clientId === "" ||
+    account.clientSecret === undefined ||
+    account.clientSecret === ""
+  ) {
     return { ok: false, error: "account is missing clientId or clientSecret" };
   }
 

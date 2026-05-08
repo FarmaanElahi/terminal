@@ -6,21 +6,160 @@
  * can use child iframes / blob URLs / inline scripts freely — none of
  * the MV3 sandbox limitations apply here.
  *
- * The bridge:
- *   - Loads `__terminalCustomIndicators` from the same-origin
- *     custom-indicators script and registers them via
- *     `custom_indicators_getter`.
- *   - Implements a Datafeed that proxies every call to the parent
- *     extension page via `window.postMessage`. The parent owns the
- *     symbols-cache, the bus client, and the Upstox token.
- *   - Echoes user-driven symbol/interval changes back to the parent
- *     so the extension's channel bus stays in sync.
+ * Talks to the parent extension widget over a small typed RPC + stream
+ * layer (mirror of `apps/extension/src/components/widgets/upstox-chart/message-bridge.ts`).
+ * The wire envelope is the same — see `chart-protocol.ts` in the
+ * extension. Add a new capability by registering one handler / one
+ * stream server here, plus its counterpart in the React widget.
  *
- * Wire shapes are mirrored from
- * `apps/extension/src/sandbox/chart-protocol.ts` — keep them in sync.
+ * `window.__terminalCustomIndicators` is populated by
+ * `custom-indicators.txt`, which is concatenated into the same
+ * `/widget.js` response above this file. TV consumes it via
+ * `custom_indicators_getter`.
  */
 
 (function () {
+  // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
+
+  function createBridge(target) {
+    const rpcHandlers = new Map();
+    const fireHandlers = new Map();
+    const streamServers = new Map();
+
+    const pendingRpc = new Map();
+    const inboundStreams = new Map();
+    const outboundStreams = new Map();
+    let reqSeq = 1;
+    let streamSeq = 1;
+
+    function send(env) {
+      try { target.postMessage(env, "*"); }
+      catch (err) { console.warn("[bridge] postMessage failed:", err); }
+    }
+
+    function handleRpcCall(env) {
+      const handler = rpcHandlers.get(env.m);
+      if (handler === undefined) {
+        send({ k: "rpc-err", id: env.id, e: "unknown method: " + env.m });
+        return;
+      }
+      Promise.resolve()
+        .then(() => handler(env.a))
+        .then((value) => send({ k: "rpc-ok", id: env.id, v: value }))
+        .catch((err) =>
+          send({
+            k: "rpc-err",
+            id: env.id,
+            e: err && err.message ? err.message : String(err),
+          })
+        );
+    }
+
+    function handleRpcOk(env) {
+      const p = pendingRpc.get(env.id);
+      if (!p) return;
+      pendingRpc.delete(env.id);
+      p.resolve(env.v);
+    }
+    function handleRpcErr(env) {
+      const p = pendingRpc.get(env.id);
+      if (!p) return;
+      pendingRpc.delete(env.id);
+      p.reject(new Error(env.e));
+    }
+    function handleFire(env) {
+      const handler = fireHandlers.get(env.m);
+      if (!handler) return;
+      try { handler(env.a); }
+      catch (err) { console.warn("[bridge] fire \"" + env.m + "\" threw:", err); }
+    }
+    function handleStreamOpen(env) {
+      const server = streamServers.get(env.m);
+      if (!server) {
+        send({ k: "stream-close", id: env.id });
+        return;
+      }
+      const emit = (event) => send({ k: "stream-event", id: env.id, v: event });
+      let cancel;
+      try { cancel = server(env.a, emit); }
+      catch (err) {
+        console.warn("[bridge] stream \"" + env.m + "\" open threw:", err);
+        send({ k: "stream-close", id: env.id });
+        return;
+      }
+      outboundStreams.set(env.id, { cancel: cancel });
+    }
+    function handleStreamEvent(env) {
+      const stream = inboundStreams.get(env.id);
+      if (!stream || stream.closed) return;
+      stream.onMessage(env.v);
+    }
+    function handleStreamClose(env) {
+      const inbound = inboundStreams.get(env.id);
+      if (inbound) { inbound.closed = true; inboundStreams.delete(env.id); }
+      const outbound = outboundStreams.get(env.id);
+      if (outbound) {
+        outboundStreams.delete(env.id);
+        try { outbound.cancel(); }
+        catch (err) { console.warn("[bridge] outbound cancel threw:", err); }
+      }
+    }
+
+    window.addEventListener("message", (ev) => {
+      if (ev.source !== target) return;
+      const env = ev.data;
+      if (!env || typeof env !== "object" || typeof env.k !== "string") return;
+      switch (env.k) {
+        case "rpc-call":     handleRpcCall(env);     return;
+        case "rpc-ok":       handleRpcOk(env);       return;
+        case "rpc-err":      handleRpcErr(env);      return;
+        case "fire":         handleFire(env);        return;
+        case "stream-open":  handleStreamOpen(env);  return;
+        case "stream-event": handleStreamEvent(env); return;
+        case "stream-close": handleStreamClose(env); return;
+      }
+    });
+
+    return {
+      handle: (m, fn) => rpcHandlers.set(m, fn),
+      handleFire: (m, fn) => fireHandlers.set(m, fn),
+      handleStream: (m, fn) => streamServers.set(m, fn),
+      call: (m, a) =>
+        new Promise((resolve, reject) => {
+          const id = "r" + reqSeq++;
+          pendingRpc.set(id, { resolve: resolve, reject: reject });
+          send({ k: "rpc-call", id: id, m: m, a: a });
+        }),
+      fire: (m, a) => send({ k: "fire", m: m, a: a }),
+      openStream: (m, a) => {
+        const id = "s" + streamSeq++;
+        let userCb = null;
+        inboundStreams.set(id, {
+          onMessage: (event) => {
+            if (userCb) {
+              try { userCb(event); }
+              catch (err) { console.warn("[bridge] stream cb threw:", err); }
+            }
+          },
+          closed: false,
+        });
+        send({ k: "stream-open", id: id, m: m, a: a });
+        return {
+          onMessage: (cb) => { userCb = cb; },
+          cancel: () => {
+            const stream = inboundStreams.get(id);
+            if (!stream || stream.closed) return;
+            stream.closed = true;
+            inboundStreams.delete(id);
+            send({ k: "stream-close", id: id });
+          },
+        };
+      },
+    };
+  }
+
+  // ── Chart wiring ────────────────────────────────────────────────
+
   const SUPPORTED_RESOLUTIONS = [
     "1", "2", "3", "5", "10", "15", "20", "30", "45",
     "60", "120", "180", "240",
@@ -31,109 +170,70 @@
   const containerEl = document.getElementById("chart");
   const statusEl = document.getElementById("status");
 
-  let widget = null;
-  let widgetReady = false;
-  let currentSymbol = "";
-  let currentResolution = "1D";
-  let pendingSetSymbol = null;
-
-  const post = (msg) => {
-    try {
-      window.parent.postMessage(msg, "*");
-    } catch (err) {
-      console.warn("[bridge] postMessage failed:", err);
-    }
-  };
-
-  const pendingBars = new Map();
-  const pendingResolve = new Map();
-  const subscriptions = new Map();
-  let reqSeq = 1;
-  const nextReqId = (prefix) => prefix + "-" + reqSeq++;
-
   function showStatus(text) {
-    if (statusEl === null) return;
+    if (!statusEl) return;
     statusEl.textContent = text;
     statusEl.dataset.visible = "true";
   }
   function hideStatus() {
-    if (statusEl === null) return;
+    if (!statusEl) return;
     statusEl.dataset.visible = "false";
   }
 
-  window.addEventListener("message", (ev) => {
-    const data = ev.data;
-    if (data === undefined || data === null || typeof data !== "object") return;
-    switch (data.kind) {
-      case "init":
-        mountWidget(data);
-        return;
-      case "set-symbol": {
-        if (widget !== null && widgetReady && data.symbol !== currentSymbol) {
-          currentSymbol = data.symbol;
-          try {
-            widget.activeChart().setSymbol(data.symbol);
-          } catch (err) {
-            console.warn("[bridge] setSymbol failed:", err);
-          }
-        } else if (!widgetReady) {
-          pendingSetSymbol = data.symbol;
-        }
-        return;
-      }
-      case "set-theme":
-        if (widget !== null && widgetReady) {
-          try { widget.changeTheme(data.theme); }
-          catch (err) { console.warn("[bridge] changeTheme failed:", err); }
-        }
-        return;
-      case "bars-result": {
-        const p = pendingBars.get(data.reqId);
-        if (p === undefined) return;
-        pendingBars.delete(data.reqId);
-        if (data.error !== undefined) p.reject(data.error);
-        else p.resolve(data.bars, data.noData);
-        return;
-      }
-      case "resolve-result": {
-        const p = pendingResolve.get(data.reqId);
-        if (p === undefined) return;
-        pendingResolve.delete(data.reqId);
-        p.resolve(data.info);
-        return;
-      }
-      case "tick": {
-        const sub = subscriptions.get(data.subId);
-        if (sub === undefined) return;
-        try { sub.onTick(data.bar); }
-        catch (err) { console.warn("[bridge] onTick threw:", err); }
-        return;
-      }
+  const bridge = createBridge(window.parent);
+
+  let widget = null;
+  let widgetReady = false;
+  let currentSymbol = "";
+  let pendingSetSymbol = null;
+  /** TV's `(symbolInfo, resolution, onTick, listenerGuid)` →
+   *  bridge stream handle. Lets us cancel cleanly when TV unsubscribes. */
+  const tvSubscriptions = new Map();
+
+  // ── Iframe-side methods (parent → iframe) ──────────────────────
+
+  bridge.handleFire("init", function (args) {
+    mountWidget(args);
+  });
+  bridge.handleFire("setSymbol", function (symbol) {
+    if (widget !== null && widgetReady && symbol !== currentSymbol) {
+      currentSymbol = symbol;
+      try { widget.activeChart().setSymbol(symbol); }
+      catch (err) { console.warn("[bridge] setSymbol failed:", err); }
+    } else if (!widgetReady) {
+      pendingSetSymbol = symbol;
+    }
+  });
+  bridge.handleFire("setTheme", function (theme) {
+    if (widget !== null && widgetReady) {
+      try { widget.changeTheme(theme); }
+      catch (err) { console.warn("[bridge] changeTheme failed:", err); }
     }
   });
 
+  // ── Datafeed (delegates to parent over the bridge) ─────────────
+
   function makeDatafeed() {
     return {
-      onReady(cb) {
-        setTimeout(() => cb({
-          supported_resolutions: SUPPORTED_RESOLUTIONS,
-          exchanges: [
-            { value: "NSE", name: "NSE", desc: "National Stock Exchange" },
-            { value: "BSE", name: "BSE", desc: "Bombay Stock Exchange" },
-          ],
-          symbols_types: [
-            { name: "Stock", value: "stock" },
-            { name: "Index", value: "index" },
-          ],
-        }), 0);
+      onReady: function (cb) {
+        setTimeout(function () {
+          cb({
+            supported_resolutions: SUPPORTED_RESOLUTIONS,
+            exchanges: [
+              { value: "NSE", name: "NSE", desc: "National Stock Exchange" },
+              { value: "BSE", name: "BSE", desc: "Bombay Stock Exchange" },
+            ],
+            symbols_types: [
+              { name: "Stock", value: "stock" },
+              { name: "Index", value: "index" },
+            ],
+          });
+        }, 0);
       },
-      searchSymbols(_userInput, _exchange, _symbolType, onResult) {
-        onResult([]);
-      },
-      resolveSymbol(symbolName, onResolve, onError) {
-        const reqId = nextReqId("resolve");
-        pendingResolve.set(reqId, {
-          resolve: (info) => {
+      searchSymbols: function (_q, _e, _t, onResult) { onResult([]); },
+      resolveSymbol: function (symbolName, onResolve, onError) {
+        bridge.call("resolveSymbol", symbolName).then(
+          function (info) {
             if (info === null) {
               onError("Upstox does not support this symbol");
               return;
@@ -159,57 +259,58 @@
               logo_urls: info.logoUrls,
             });
           },
-        });
-        post({ kind: "resolve-symbol", reqId, symbol: symbolName });
+          function (err) { onError(err && err.message ? err.message : String(err)); }
+        );
       },
-      getBars(symbolInfo, resolution, periodParams, onResult, onError) {
-        const reqId = nextReqId("bars");
-        pendingBars.set(reqId, {
-          resolve: (bars, noData) => {
-            onResult(
-              bars.map((b) => ({
-                time: b.ts,
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                volume: b.volume,
-              })),
-              { noData }
-            );
-          },
-          reject: onError,
-        });
-        post({
-          kind: "get-bars",
-          reqId,
-          symbol: symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name,
-          resolution,
-          fromSec: periodParams.from,
-          toSec: periodParams.to,
-          firstRequest: periodParams.firstDataRequest === true,
-        });
+      getBars: function (symbolInfo, resolution, periodParams, onResult, onError) {
+        bridge
+          .call("getBars", {
+            symbol: symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name,
+            resolution: resolution,
+            fromSec: periodParams.from,
+            toSec: periodParams.to,
+            firstRequest: periodParams.firstDataRequest === true,
+          })
+          .then(
+            function (result) {
+              const bars = result.bars.map(function (b) {
+                return {
+                  time: b.ts,
+                  open: b.open,
+                  high: b.high,
+                  low: b.low,
+                  close: b.close,
+                  volume: b.volume,
+                };
+              });
+              onResult(bars, { noData: result.noData });
+            },
+            function (err) { onError(err && err.message ? err.message : String(err)); }
+          );
       },
-      subscribeBars(symbolInfo, resolution, onTick, listenerGuid) {
+      subscribeBars: function (symbolInfo, resolution, onTick, listenerGuid) {
         const symbol = symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name;
-        subscriptions.set(listenerGuid, {
-          symbol,
-          resolution,
-          onTick: (b) => onTick({
+        const stream = bridge.openStream("bars", {
+          symbol: symbol,
+          resolution: resolution,
+        });
+        stream.onMessage(function (b) {
+          onTick({
             time: b.ts,
             open: b.open,
             high: b.high,
             low: b.low,
             close: b.close,
             volume: b.volume,
-          }),
+          });
         });
-        post({ kind: "subscribe-bars", subId: listenerGuid, symbol, resolution });
+        tvSubscriptions.set(listenerGuid, stream);
       },
-      unsubscribeBars(listenerGuid) {
-        if (!subscriptions.has(listenerGuid)) return;
-        subscriptions.delete(listenerGuid);
-        post({ kind: "unsubscribe-bars", subId: listenerGuid });
+      unsubscribeBars: function (listenerGuid) {
+        const stream = tvSubscriptions.get(listenerGuid);
+        if (!stream) return;
+        tvSubscriptions.delete(listenerGuid);
+        stream.cancel();
       },
     };
   }
@@ -220,7 +321,6 @@
       return;
     }
     currentSymbol = args.initialSymbol;
-    currentResolution = args.initialResolution;
     showStatus("Loading chart…");
 
     const tv = new TradingView.widget({
@@ -234,13 +334,15 @@
       theme: args.theme,
       timezone: "exchange",
       load_last_chart: false,
-      saved_data: args.savedState !== null && args.savedState !== undefined
-        ? args.savedState
-        : undefined,
+      saved_data:
+        args.savedState !== null && args.savedState !== undefined
+          ? args.savedState
+          : undefined,
       auto_save_delay: 5,
-      custom_indicators_getter: typeof window.__terminalCustomIndicators === "function"
-        ? window.__terminalCustomIndicators
-        : undefined,
+      custom_indicators_getter:
+        typeof window.__terminalCustomIndicators === "function"
+          ? window.__terminalCustomIndicators
+          : undefined,
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
@@ -258,7 +360,7 @@
     });
 
     widget = tv;
-    tv.onChartReady(() => {
+    tv.onChartReady(function () {
       widgetReady = true;
       hideStatus();
 
@@ -273,15 +375,14 @@
       }
 
       try {
-        tv.activeChart().onSymbolChanged().subscribe(null, () => {
+        tv.activeChart().onSymbolChanged().subscribe(null, function () {
           const next = tv.activeChart().symbol();
           if (next === currentSymbol) return;
           currentSymbol = next;
-          post({ kind: "symbol-changed", symbol: next });
+          bridge.fire("symbolChanged", next);
         });
-        tv.activeChart().onIntervalChanged().subscribe(null, (interval) => {
-          currentResolution = interval;
-          post({ kind: "interval-changed", interval });
+        tv.activeChart().onIntervalChanged().subscribe(null, function (interval) {
+          bridge.fire("intervalChanged", interval);
         });
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);
@@ -289,5 +390,5 @@
     });
   }
 
-  post({ kind: "ready" });
+  bridge.fire("ready");
 })();

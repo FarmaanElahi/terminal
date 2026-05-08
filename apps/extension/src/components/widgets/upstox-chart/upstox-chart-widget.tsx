@@ -6,24 +6,30 @@
  * run inside an MV3 sandbox extension page because Chrome forbids
  * `allow-same-origin` in extension sandbox CSP, and TradingView needs
  * same-origin child iframes. By hosting the chart at a real HTTPS
- * origin (the worker), all of TV's needs (inline scripts, blob
- * iframes, same-origin children, `new Function()`) are satisfied
- * naturally. The worker also reverse-proxies the TV CDN at <code>/cl/*</code>
- * so the library and its dynamically-imported chunks load with CORS.
+ * origin (the worker), all of TV's needs are satisfied naturally; the
+ * worker also reverse-proxies the TV CDN at `/cl/*` so library chunks
+ * load with CORS.
+ *
+ * Communication with the iframe is a typed RPC + event-stream bridge
+ * (`message-bridge.ts`) — the parent registers handlers for the
+ * methods the iframe will call (`resolveSymbol`, `getBars`, …) and
+ * fires methods the iframe exposes (`init`, `setSymbol`, `setTheme`).
+ * Future capabilities — Kite broker, alert bus, save/load — slot into
+ * the same bridge as one new entry per side, no envelope changes.
  *
  * Responsibilities at the parent (extension) level:
- *   - Resolve symbols via the symbols-cache (carries ISIN now). If the
- *     symbol is non-NSE/BSE or has no ISIN, return `null` to the iframe
- *     and overlay a "not supported" placeholder.
- *   - Translate iframe getBars(from, to) → bus `fetchUpstoxBars` and
- *     return tuples shaped for TV.
- *   - Translate iframe subscribeBars(symbol, resolution) → bus tick
- *     subscription; filter ticks by the matching feed-side interval.
- *   - Channel symbol sync — when another widget on the same channel
- *     changes the symbol, post `set-symbol`; when the user changes it
- *     inside TV, publish via `setSelectedSymbol`.
- *   - Header button: "Login to Upstox" / "Live" — toggles realtime by
- *     calling `setUpstoxToken(...)` on the bus.
+ *   - `resolveSymbol` → symbols-cache + Upstox instrument-key check.
+ *     `null` for symbols Upstox can't serve (overlay shown).
+ *   - `getBars`       → `fetchUpstoxBars` over the SW bus (V3 history
+ *                       + intraday).
+ *   - `bars` stream   → `subscribeUpstoxTicks` over the SW bus, filtered
+ *                       by matching resolution. Only opens when realtime
+ *                       is enabled (account selected, token fresh).
+ *   - `symbolChanged` / `intervalChanged` → persisted to widget settings
+ *                       and published on the channel bus.
+ *   - `setSymbol`     → fired into the iframe whenever another widget
+ *                       on the same channel publishes a new symbol.
+ *   - `setTheme`      → fired on layout-store theme changes.
  */
 
 import { CandlestickChart, RefreshCw } from "lucide-react";
@@ -53,10 +59,13 @@ import {
 } from "../../../lib/upstox-credentials.js";
 import { runUpstoxOauth } from "../../../lib/upstox-oauth.js";
 import type {
-  ParentToSandbox,
-  SandboxBar,
-  SandboxToParent,
+  IframeMethods,
+  IframeStreams,
+  ParentMethods,
+  ParentStreams,
+  ResolvedSymbolOrNull,
 } from "./chart-protocol.js";
+import { MessageBridge } from "./message-bridge.js";
 import { feedIntervalToUpstox, tvResolutionToUpstox } from "./tv-resolution.js";
 
 interface ChartSettings {
@@ -89,6 +98,13 @@ async function resolveWidgetUrl(): Promise<string> {
   }
 }
 
+type ChartBridge = MessageBridge<
+  ParentMethods,
+  IframeMethods,
+  ParentStreams,
+  IframeStreams
+>;
+
 export function UpstoxChartWidget({
   instanceId,
   settings,
@@ -106,22 +122,13 @@ export function UpstoxChartWidget({
     [],
   );
 
-  // Resolve the iframe URL once per mount cycle from the user's WS-URL
-  // setting. The reload button forces a remount via `reloadNonce`, so a
-  // flipped Settings value takes effect on next reload without
-  // rebuilding the extension.
   const [widgetUrl, setWidgetUrl] = useState<string | null>(null);
-
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const sandboxReadyRef = useRef(false);
   const [unsupported, setUnsupported] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const bridgeRef = useRef<ChartBridge | null>(null);
   const currentSymbolRef = useRef<string>(initialSymbol);
-  const tickSubsRef = useRef<Map<string, () => void>>(new Map());
-  const subDetailsRef = useRef<
-    Map<string, { instrumentKey: string; tvResolution: string }>
-  >(new Map());
 
   const onSettingsChangeRef = useRef(onSettingsChange);
   onSettingsChangeRef.current = onSettingsChange;
@@ -150,191 +157,164 @@ export function UpstoxChartWidget({
     }
   }, [bus, realtimeReady, realtimeAccount?.accessToken]);
 
-  // ── Sandbox postMessage bridge ─────────────────────────────────────
-  const post = useCallback((msg: ParentToSandbox): void => {
-    const cw = iframeRef.current?.contentWindow;
-    if (cw === null || cw === undefined) return;
-    cw.postMessage(msg, "*");
-  }, []);
+  /** Live `realtimeReady` snapshot for the bars-stream server below — it
+   *  decides whether to open an upstream tick subscription based on the
+   *  current value at the moment the iframe asks. */
+  const realtimeReadyRef = useRef(realtimeReady);
+  realtimeReadyRef.current = realtimeReady;
 
-  const handlerStateRef = useRef({ realtimeReady });
-  handlerStateRef.current.realtimeReady = realtimeReady;
+  // ── Bridge wiring ──────────────────────────────────────────────────
 
+  /** Resolve the iframe URL once per mount cycle. */
   useEffect(() => {
-    const handler = async (ev: MessageEvent): Promise<void> => {
-      if (ev.source !== iframeRef.current?.contentWindow) return;
-      const data = ev.data as SandboxToParent | undefined;
-      if (data === undefined || typeof data !== "object" || data === null)
-        return;
-      switch (data.kind) {
-        case "ready": {
-          sandboxReadyRef.current = true;
-          post({
-            kind: "init",
-            initialSymbol: currentSymbolRef.current,
-            initialResolution:
-              typeof s.interval === "string" && s.interval !== ""
-                ? s.interval
-                : "1D",
-            theme: theme === "dark" ? "dark" : "light",
-            savedState: s.chartState ?? null,
-          });
-          return;
-        }
-        case "resolve-symbol": {
-          const meta = await ensureSymbolMeta(data.symbol);
-          if (meta === null) {
-            setUnsupported(true);
-            post({ kind: "resolve-result", reqId: data.reqId, info: null });
-            return;
-          }
-          const key = toUpstoxInstrumentKey({
-            symbol: data.symbol,
-            type: meta.t ?? null,
-            ticker: meta.n ?? null,
-            isin: meta.isin ?? null,
-          });
-          if (key === null) {
-            setUnsupported(true);
-            post({ kind: "resolve-result", reqId: data.reqId, info: null });
-            return;
-          }
-          setUnsupported(false);
-          post({
-            kind: "resolve-result",
-            reqId: data.reqId,
-            info: metaToResolved(data.symbol, meta),
-          });
-          return;
-        }
-        case "get-bars": {
-          const meta = await ensureSymbolMeta(data.symbol);
-          const key =
-            meta !== null
-              ? toUpstoxInstrumentKey({
-                  symbol: data.symbol,
-                  type: meta.t ?? null,
-                  ticker: meta.n ?? null,
-                  isin: meta.isin ?? null,
-                })
-              : null;
-          if (key === null) {
-            post({
-              kind: "bars-result",
-              reqId: data.reqId,
-              bars: [],
-              noData: true,
-            });
-            return;
-          }
-          try {
-            const bars = await bus.fetchUpstoxBars({
-              instrumentKey: key,
-              resolution: data.resolution,
-              fromSec: data.fromSec,
-              toSec: data.toSec,
-            });
-            post({
-              kind: "bars-result",
-              reqId: data.reqId,
-              bars: bars.map((b) => ({
-                ts: b.ts,
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                volume: b.volume,
-              })),
-              noData: bars.length === 0,
-            });
-          } catch (err) {
-            post({
-              kind: "bars-result",
-              reqId: data.reqId,
-              bars: [],
-              noData: true,
-              error: err instanceof Error ? err.message : "fetch failed",
-            });
-          }
-          return;
-        }
-        case "subscribe-bars": {
-          if (!handlerStateRef.current.realtimeReady) return;
-          const meta = await ensureSymbolMeta(data.symbol);
-          const key =
-            meta !== null
-              ? toUpstoxInstrumentKey({
-                  symbol: data.symbol,
-                  type: meta.t ?? null,
-                  ticker: meta.n ?? null,
-                  isin: meta.isin ?? null,
-                })
-              : null;
-          if (key === null) return;
-
-          subDetailsRef.current.set(data.subId, {
-            instrumentKey: key,
-            tvResolution: data.resolution,
-          });
-          const wantedRes = tvResolutionToUpstox(data.resolution);
-          const cleanup = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
-            const incoming = feedIntervalToUpstox(tick.interval);
-            if (
-              wantedRes === null ||
-              incoming === null ||
-              incoming.unit !== wantedRes.unit ||
-              incoming.num !== wantedRes.num
-            ) {
-              return;
-            }
-            const bar: SandboxBar = {
-              ts: tick.ts,
-              open: tick.open,
-              high: tick.high,
-              low: tick.low,
-              close: tick.close,
-              volume: tick.volume,
-            };
-            post({ kind: "tick", subId: data.subId, bar });
-          });
-          tickSubsRef.current.set(data.subId, cleanup);
-          return;
-        }
-        case "unsubscribe-bars": {
-          const cleanup = tickSubsRef.current.get(data.subId);
-          if (cleanup !== undefined) {
-            cleanup();
-            tickSubsRef.current.delete(data.subId);
-          }
-          subDetailsRef.current.delete(data.subId);
-          return;
-        }
-        case "symbol-changed": {
-          if (data.symbol === currentSymbolRef.current) return;
-          currentSymbolRef.current = data.symbol;
-          onSettingsChangeRef.current({ symbol: data.symbol });
-          setSelectedSymbolRef.current(data.symbol);
-          tickSubsRef.current.forEach((c) => c());
-          tickSubsRef.current.clear();
-          subDetailsRef.current.clear();
-          return;
-        }
-        case "interval-changed": {
-          onSettingsChangeRef.current({ interval: data.interval });
-          tickSubsRef.current.forEach((c) => c());
-          tickSubsRef.current.clear();
-          subDetailsRef.current.clear();
-          return;
-        }
-        case "save-state": {
-          onSettingsChangeRef.current({ chartState: data.state });
-          return;
-        }
-      }
+    let cancelled = false;
+    void resolveWidgetUrl().then((url) => {
+      if (!cancelled) setWidgetUrl(url);
+    });
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [bus, post, s.chartState, s.interval, theme]);
+  }, [reloadNonce]);
+
+  const onIframeLoad = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (win === null || win === undefined) return;
+    if (bridgeRef.current !== null) {
+      bridgeRef.current.dispose();
+      bridgeRef.current = null;
+    }
+
+    const bridge: ChartBridge = new MessageBridge(win);
+    bridgeRef.current = bridge;
+
+    bridge.handle("resolveSymbol", async (symbol) => {
+      const meta = await ensureSymbolMeta(symbol);
+      if (meta === null) {
+        setUnsupported(true);
+        return null as ResolvedSymbolOrNull;
+      }
+      const key = toUpstoxInstrumentKey({
+        symbol,
+        type: meta.t ?? null,
+        ticker: meta.n ?? null,
+        isin: meta.isin ?? null,
+      });
+      if (key === null) {
+        setUnsupported(true);
+        return null as ResolvedSymbolOrNull;
+      }
+      setUnsupported(false);
+      return metaToResolved(symbol, meta);
+    });
+
+    bridge.handle("getBars", async (args) => {
+      const meta = await ensureSymbolMeta(args.symbol);
+      const key =
+        meta !== null
+          ? toUpstoxInstrumentKey({
+              symbol: args.symbol,
+              type: meta.t ?? null,
+              ticker: meta.n ?? null,
+              isin: meta.isin ?? null,
+            })
+          : null;
+      if (key === null) {
+        return { bars: [], noData: true };
+      }
+      const bars = await bus.fetchUpstoxBars({
+        instrumentKey: key,
+        resolution: args.resolution,
+        fromSec: args.fromSec,
+        toSec: args.toSec,
+      });
+      return {
+        bars: bars.map((b) => ({
+          ts: b.ts,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+        })),
+        noData: bars.length === 0,
+      };
+    });
+
+    bridge.handleFire("symbolChanged", (symbol) => {
+      if (symbol === currentSymbolRef.current) return;
+      currentSymbolRef.current = symbol;
+      onSettingsChangeRef.current({ symbol });
+      setSelectedSymbolRef.current(symbol);
+    });
+    bridge.handleFire("intervalChanged", (interval) => {
+      onSettingsChangeRef.current({ interval });
+    });
+    bridge.handleFire("saveState", (state) => {
+      onSettingsChangeRef.current({ chartState: state });
+    });
+    bridge.handleFire("ready", () => {
+      bridge.fire("init", {
+        initialSymbol: currentSymbolRef.current,
+        initialResolution:
+          typeof s.interval === "string" && s.interval !== ""
+            ? s.interval
+            : "1D",
+        theme: theme === "dark" ? "dark" : "light",
+        savedState: s.chartState ?? null,
+      });
+    });
+
+    bridge.handleStream("bars", (args, emit) => {
+      if (!realtimeReadyRef.current) {
+        // Realtime is off — return a no-op cancel; the iframe will
+        // still see history via getBars but no live ticks.
+        return () => {};
+      }
+      const wantedRes = tvResolutionToUpstox(args.resolution);
+      // Resolve the instrument key asynchronously, then open the
+      // Upstox tick subscription. We hold the cleanup in a closure
+      // so the bridge can cancel either before or after resolution.
+      let cleanupBus: (() => void) | null = null;
+      let cancelled = false;
+      void (async () => {
+        const meta = await ensureSymbolMeta(args.symbol);
+        if (cancelled || meta === null) return;
+        const key = toUpstoxInstrumentKey({
+          symbol: args.symbol,
+          type: meta.t ?? null,
+          ticker: meta.n ?? null,
+          isin: meta.isin ?? null,
+        });
+        if (cancelled || key === null) return;
+        cleanupBus = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
+          const incoming = feedIntervalToUpstox(tick.interval);
+          if (
+            wantedRes === null ||
+            incoming === null ||
+            incoming.unit !== wantedRes.unit ||
+            incoming.num !== wantedRes.num
+          ) {
+            return;
+          }
+          emit({
+            ts: tick.ts,
+            open: tick.open,
+            high: tick.high,
+            low: tick.low,
+            close: tick.close,
+            volume: tick.volume,
+          });
+        });
+      })();
+      return () => {
+        cancelled = true;
+        if (cleanupBus !== null) {
+          cleanupBus();
+          cleanupBus = null;
+        }
+      };
+    });
+  }, [bus, s.chartState, s.interval, theme]);
 
   // ── Channel symbol sync ────────────────────────────────────────────
   useEffect(() => {
@@ -347,37 +327,30 @@ export function UpstoxChartWidget({
     }
     currentSymbolRef.current = selectedSymbol;
     setUnsupported(false);
-    post({ kind: "set-symbol", symbol: selectedSymbol });
+    bridgeRef.current?.fire("setSymbol", selectedSymbol);
     onSettingsChangeRef.current({ symbol: selectedSymbol });
-  }, [selectedSymbol, post]);
+  }, [selectedSymbol]);
 
   // ── Theme sync ─────────────────────────────────────────────────────
   useEffect(() => {
-    if (!sandboxReadyRef.current) return;
-    post({ kind: "set-theme", theme: theme === "dark" ? "dark" : "light" });
-  }, [theme, post]);
+    bridgeRef.current?.fire("setTheme", theme === "dark" ? "dark" : "light");
+  }, [theme]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {
     return () => {
-      tickSubsRef.current.forEach((c) => c());
-      tickSubsRef.current.clear();
+      if (bridgeRef.current !== null) {
+        bridgeRef.current.dispose();
+        bridgeRef.current = null;
+      }
     };
   }, []);
 
-  // ── Resolve the widget URL ─────────────────────────────────────────
-  useEffect(() => {
-    let cancelled = false;
-    void resolveWidgetUrl().then((url) => {
-      if (!cancelled) setWidgetUrl(url);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [reloadNonce]);
-
   const reload = useCallback(() => {
-    sandboxReadyRef.current = false;
+    if (bridgeRef.current !== null) {
+      bridgeRef.current.dispose();
+      bridgeRef.current = null;
+    }
     setReloadNonce((n) => n + 1);
   }, []);
 
@@ -409,10 +382,7 @@ export function UpstoxChartWidget({
             ref={iframeRef}
             src={widgetUrl}
             title="Upstox chart"
-            // No `sandbox` attribute: the iframe is a real cross-origin
-            // page (the worker), so we want standard same-origin-to-
-            // itself behavior. The page sets its own CSP via the
-            // `Content-Security-Policy` response header from `/widget`.
+            onLoad={onIframeLoad}
             className="h-full w-full border-0"
           />
         ) : (

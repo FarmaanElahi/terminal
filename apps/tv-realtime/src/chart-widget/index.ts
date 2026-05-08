@@ -1,29 +1,35 @@
 /**
  * Chart-widget hosting on the worker.
  *
- *   GET /widget                 → small HTML shell that loads the
- *                                 (proxied) TradingView Charting Library
- *                                 and the postMessage bridge below.
- *   GET /widget.js              → the bridge JS (datafeed proxy + widget
- *                                 mount + symbol/interval echo).
- *   GET /widget-indicators.js   → the custom indicator registry that
- *                                 binds Smart Candle Classifier + RMV
- *                                 onto `window.__terminalCustomIndicators`.
- *   GET /cl/<rest>              → reverse proxy to
- *                                 `https://charting-library.tradingview-widget.com/charting_library/<rest>`
- *                                 with `Access-Control-Allow-Origin: *`
- *                                 added (the upstream CDN does not send
- *                                 CORS, so direct cross-origin imports
- *                                 from the chart page would fail).
+ *   GET /widget         → small HTML shell that loads the (proxied)
+ *                         TradingView Charting Library and the
+ *                         postMessage bridge below.
+ *   GET /widget.js      → the bridge JS (datafeed proxy + widget
+ *                         mount + symbol/interval echo).
+ *   GET /cl/<rest>      → reverse proxy to
+ *                         `https://charting-library.tradingview-widget.com/charting_library/<rest>`
+ *                         with `Access-Control-Allow-Origin: *`
+ *                         added (the upstream CDN does not send CORS,
+ *                         so direct cross-origin imports from the
+ *                         chart page would fail).
  *
  * The page exists here because MV3 sandbox pages can't run TradingView:
  * the library needs same-origin child iframes, but Chrome forbids
  * `allow-same-origin` in extension sandbox CSPs. Hosting it on a real
  * HTTPS origin sidesteps both constraints.
+ *
+ * `/widget.js` is the concatenation of `custom-indicators.txt`
+ * (Smart Candle Classifier + RMV registered onto
+ * `window.__terminalCustomIndicators`) followed by `bridge.txt` (the
+ * datafeed proxy + widget mount). They're kept as separate source
+ * files for readability and joined at serve time so the chart page
+ * needs only one `<script src="/widget.js">` tag.
  */
 
 import bridgeJs from "./bridge.txt";
 import customIndicatorsJs from "./custom-indicators.txt";
+
+const WIDGET_JS = customIndicatorsJs + "\n" + bridgeJs;
 
 const UPSTREAM_BASE =
   "https://charting-library.tradingview-widget.com/charting_library/";
@@ -42,7 +48,6 @@ const HTML = `<!doctype html>
       #status[data-visible="true"] { display:flex; }
     </style>
     <script src="/cl/charting_library.standalone.js"></script>
-    <script src="/widget-indicators.js"></script>
   </head>
   <body>
     <div id="chart"></div>
@@ -86,19 +91,7 @@ export function handleChartWidget(
   }
 
   if (url.pathname === "/widget.js") {
-    return new Response(bridgeJs, {
-      headers: withCors(
-        {
-          "Content-Type": "application/javascript; charset=utf-8",
-          "Cache-Control": "public, max-age=300",
-        },
-        cors,
-      ),
-    });
-  }
-
-  if (url.pathname === "/widget-indicators.js") {
-    return new Response(customIndicatorsJs, {
+    return new Response(WIDGET_JS, {
       headers: withCors(
         {
           "Content-Type": "application/javascript; charset=utf-8",

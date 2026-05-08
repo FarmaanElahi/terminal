@@ -41,9 +41,7 @@ export async function handleHttp(
   // without the MV3 sandbox restrictions on the extension side.
   if (
     req.method === "GET" &&
-    (url.pathname === "/widget" ||
-      url.pathname === "/widget.js" ||
-      url.pathname === "/widget-indicators.js")
+    (url.pathname === "/widget" || url.pathname === "/widget.js")
   ) {
     return handleChartWidget(url, cors);
   }
@@ -325,7 +323,7 @@ function indexHtml(): string {
   <ul>
     <li><a href="#overview">Overview</a> · <a href="#symbols">Symbol format</a></li>
     <li><a href="#ws">WebSocket API</a> — subscribe, unsubscribe, create_chart, load_more_bars, close_chart, ping; server pushes bar_update for live bar changes</li>
-    <li><a href="#http">HTTP API</a> — /search, /bars, /chart, /quote, /quotes, /scan, /widget, /cl/*, /health</li>
+    <li><a href="#http">HTTP API</a> — /search, /bars, /chart, /quote, /quotes, /scan, /widget, /widget.js, /cl/*, /health</li>
     <li><a href="#mcp">MCP server</a> — search_symbols, get_bars, get_quote, get_quotes, scan_symbols</li>
     <li><a href="#fields">Quote fields</a> · <a href="#bars-format">Bar format</a> · <a href="#errors">Errors</a></li>
     <li><a href="#config">Configuration</a> · <a href="#changelog">Changelog</a></li>

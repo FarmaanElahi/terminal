@@ -233,6 +233,24 @@ export interface ChartStorage {
   layouts: ChartStorageLayout[];
   studyTemplates: ChartStorageStudyTemplate[];
   drawingTemplates: ChartStorageDrawingTemplate[];
+  /**
+   * Color/style theme presets the user saved via the chart's Theme
+   * dropdown. Optional in the schema for back-compat with older blobs.
+   */
+  chartTemplates?: ChartStorageChartTemplate[];
+  /**
+   * Line-tools-and-groups blobs — the modern TT path for drawing
+   * persistence (independent of named chart layouts). The chart calls
+   * `saveLineToolsAndGroups` whenever drawings change; we round-trip
+   * the opaque state through here and hand it back on
+   * `getAllLineToolsAndGroups`.
+   *
+   * Keyed by `(layoutId, chartId)` joined with `|`. `layoutId` is `""`
+   * for unsaved layouts; the chart sends what it has. Storing per-key
+   * lets the same workspace span multiple charts each with their own
+   * drawings.
+   */
+  lineToolsAndGroups?: ChartStorageLineToolsEntry[];
 }
 
 export interface ChartStorageLayout {
@@ -257,6 +275,20 @@ export interface ChartStorageDrawingTemplate {
   toolName: string;
   name: string;
   content: string;
+}
+
+export interface ChartStorageChartTemplate {
+  /** Theme preset name as shown in TT's Theme dropdown. */
+  name: string;
+  /** Opaque JSON string from `saveChartTemplate(name, theme)`. */
+  content: string;
+}
+
+export interface ChartStorageLineToolsEntry {
+  /** `<layoutId>|<chartId>` — empty layoutId for unsaved layouts. */
+  key: string;
+  /** Opaque state object TT passes through saveLineToolsAndGroups. */
+  state: unknown;
 }
 
 export interface Settings {

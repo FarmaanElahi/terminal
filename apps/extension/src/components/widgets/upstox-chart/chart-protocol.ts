@@ -105,6 +105,17 @@ export interface ParentMethods {
   chartSaveDrawingTemplate(args: SaveDrawingTemplateArgs): Promise<void>;
   chartRemoveDrawingTemplate(args: DrawingTemplateRef): Promise<void>;
   chartLoadDrawingTemplate(args: DrawingTemplateRef): Promise<string>;
+
+  // Chart templates (theme presets — TT's Theme dropdown).
+  chartGetAllChartTemplates(): Promise<string[]>;
+  chartSaveChartTemplate(args: { name: string; content: string }): Promise<void>;
+  chartRemoveChartTemplate(name: string): Promise<void>;
+  chartLoadChartTemplate(name: string): Promise<unknown>;
+
+  // Line tools & groups (drawings persistence).
+  chartGetLineTools(args: LineToolsKey): Promise<unknown | null>;
+  chartSaveLineTools(args: LineToolsKey & { state: unknown }): Promise<void>;
+  chartRemoveLineTools(args: LineToolsKey): Promise<void>;
 }
 
 // ── Save/load adapter argument shapes ───────────────────────────
@@ -138,6 +149,13 @@ export interface SaveDrawingTemplateArgs {
 export interface DrawingTemplateRef {
   toolName: string;
   name: string;
+}
+
+export interface LineToolsKey {
+  /** Empty string when the chart isn't bound to a saved layout. */
+  layoutId: string;
+  /** Per-pane chart id within the layout. */
+  chartId: string;
 }
 
 /**

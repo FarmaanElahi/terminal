@@ -14,8 +14,10 @@
 import type {
   Alert,
   ChartStorage,
+  ChartStorageChartTemplate,
   ChartStorageDrawingTemplate,
   ChartStorageLayout,
+  ChartStorageLineToolsEntry,
   ChartStorageStudyTemplate,
   ColumnSet,
   ConditionSet,
@@ -140,6 +142,8 @@ const EMPTY_CHART_STORAGE: ChartStorage = {
   layouts: [],
   studyTemplates: [],
   drawingTemplates: [],
+  chartTemplates: [],
+  lineToolsAndGroups: [],
 };
 
 interface PrefsActions {
@@ -190,6 +194,10 @@ interface PrefsActions {
     template: ChartStorageDrawingTemplate,
   ) => void;
   chartStorageRemoveDrawingTemplate: (toolName: string, name: string) => void;
+  chartStorageSaveChartTemplate: (template: ChartStorageChartTemplate) => void;
+  chartStorageRemoveChartTemplate: (name: string) => void;
+  chartStorageSaveLineTools: (entry: ChartStorageLineToolsEntry) => void;
+  chartStorageRemoveLineTools: (key: string) => void;
 }
 
 export type PrefsStore = PrefsState & PrefsActions;
@@ -230,6 +238,8 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
         layouts: prefs.chartStorage?.layouts ?? [],
         studyTemplates: prefs.chartStorage?.studyTemplates ?? [],
         drawingTemplates: prefs.chartStorage?.drawingTemplates ?? [],
+        chartTemplates: prefs.chartStorage?.chartTemplates ?? [],
+        lineToolsAndGroups: prefs.chartStorage?.lineToolsAndGroups ?? [],
       },
     });
   },
@@ -446,6 +456,53 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
         ...state.chartStorage,
         drawingTemplates: state.chartStorage.drawingTemplates.filter(
           (t) => !(t.toolName === toolName && t.name === name),
+        ),
+      },
+    }));
+  },
+
+  chartStorageSaveChartTemplate: (template) => {
+    set((state) => {
+      const others = (state.chartStorage.chartTemplates ?? []).filter(
+        (t) => t.name !== template.name,
+      );
+      return {
+        chartStorage: {
+          ...state.chartStorage,
+          chartTemplates: [...others, template],
+        },
+      };
+    });
+  },
+  chartStorageRemoveChartTemplate: (name) => {
+    set((state) => ({
+      chartStorage: {
+        ...state.chartStorage,
+        chartTemplates: (state.chartStorage.chartTemplates ?? []).filter(
+          (t) => t.name !== name,
+        ),
+      },
+    }));
+  },
+  chartStorageSaveLineTools: (entry) => {
+    set((state) => {
+      const others = (state.chartStorage.lineToolsAndGroups ?? []).filter(
+        (e) => e.key !== entry.key,
+      );
+      return {
+        chartStorage: {
+          ...state.chartStorage,
+          lineToolsAndGroups: [...others, entry],
+        },
+      };
+    });
+  },
+  chartStorageRemoveLineTools: (key) => {
+    set((state) => ({
+      chartStorage: {
+        ...state.chartStorage,
+        lineToolsAndGroups: (state.chartStorage.lineToolsAndGroups ?? []).filter(
+          (e) => e.key !== key,
         ),
       },
     }));

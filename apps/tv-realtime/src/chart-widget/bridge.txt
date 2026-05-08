@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T04 (no localstorage flags + adapter logs)");
+  console.log("[bridge] build 2026-05-09T05 (full IExternalSaveLoadAdapter + line-tools)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -362,10 +362,16 @@
       // browser's localStorage in parallel, which (a) hides the user's
       // edits from our adapter and (b) fragments their layouts across
       // two stores. Adapter is the single source of truth.
+      //
+      // `saveload_separate_drawings_storage` switches drawings onto
+      // the modern adapter path (`saveLineToolsAndGroups`) so they
+      // persist independently of explicit Save dialogs — the user
+      // makes a drawing, we capture it, reload restores it.
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
         "study_templates",
+        "saveload_separate_drawings_storage",
       ],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",
@@ -609,6 +615,67 @@
         return bridge.call("chartRemoveDrawingTemplate", {
           toolName: toolName,
           name: name,
+        });
+      },
+
+      // ── Chart templates (TT Theme dropdown) ─────────────────────
+      getAllChartTemplates: function () {
+        console.log("[adapter] getAllChartTemplates");
+        return bridge.call("chartGetAllChartTemplates");
+      },
+      saveChartTemplate: function (newName, theme) {
+        var contentStr =
+          typeof theme === "string" ? theme : JSON.stringify(theme);
+        console.log("[adapter] saveChartTemplate", newName);
+        return bridge.call("chartSaveChartTemplate", {
+          name: newName,
+          content: contentStr,
+        });
+      },
+      removeChartTemplate: function (templateName) {
+        console.log("[adapter] removeChartTemplate", templateName);
+        return bridge.call("chartRemoveChartTemplate", templateName);
+      },
+      getChartTemplateContent: function (templateName) {
+        console.log("[adapter] getChartTemplateContent", templateName);
+        return bridge.call("chartLoadChartTemplate", templateName);
+      },
+
+      // ── Line tools & groups (drawings persistence) ──────────────
+      // TT calls these whenever individual drawings change. The
+      // signatures vary by TT version, so we accept a flexible
+      // (layoutId, chartId, state) shape and pack a stable key on the
+      // parent side. `null` from get* tells TT "no saved drawings".
+      getAllLineToolsAndGroups: function (layoutId, chartId) {
+        var key =
+          (layoutId === null || layoutId === undefined ? "" : String(layoutId)) +
+          "|" +
+          (chartId === null || chartId === undefined ? "" : String(chartId));
+        console.log("[adapter] getAllLineToolsAndGroups", key);
+        return bridge.call("chartGetLineTools", {
+          layoutId:
+            layoutId === null || layoutId === undefined ? "" : String(layoutId),
+          chartId:
+            chartId === null || chartId === undefined ? "" : String(chartId),
+        });
+      },
+      saveLineToolsAndGroups: function (state, layoutId, chartId) {
+        console.log("[adapter] saveLineToolsAndGroups", layoutId, chartId);
+        return bridge.call("chartSaveLineTools", {
+          layoutId:
+            layoutId === null || layoutId === undefined ? "" : String(layoutId),
+          chartId:
+            chartId === null || chartId === undefined ? "" : String(chartId),
+          state: state,
+        });
+      },
+      removeLineToolsAndGroups: function (layoutId, chartId) {
+        console.log("[adapter] removeLineToolsAndGroups", layoutId, chartId);
+        return bridge.call("chartRemoveLineTools", {
+          layoutId:
+            layoutId === null || layoutId === undefined ? "" : String(layoutId),
+          chartId:
+            chartId === null || chartId === undefined ? "" : String(chartId),
         });
       },
     };

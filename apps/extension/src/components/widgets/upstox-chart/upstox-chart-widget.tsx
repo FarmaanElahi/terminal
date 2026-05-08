@@ -280,18 +280,26 @@ export function UpstoxChartWidget({
     // → prefs-sync → chrome.storage.local pipeline.
     bridge.handle("chartGetAllLayouts", async () => {
       const layouts = usePrefsStore.getState().chartStorage.layouts;
-      return layouts.map((l) => ({
+      const meta = layouts.map((l) => ({
         id: l.id,
         name: l.name,
         symbol: l.symbol,
         resolution: l.resolution,
         modified_iso: new Date(l.modified).toISOString(),
       }));
+      console.log(`[upstox-chart] chartGetAllLayouts → ${meta.length} layout(s)`);
+      return meta;
     });
     bridge.handle("chartSaveLayout", async (args) => {
-      return usePrefsStore.getState().chartStorageSaveLayout(args);
+      const id = usePrefsStore.getState().chartStorageSaveLayout(args);
+      const total = usePrefsStore.getState().chartStorage.layouts.length;
+      console.log(
+        `[upstox-chart] chartSaveLayout name="${args.name}" → id=${id} (total layouts=${total})`,
+      );
+      return id;
     });
     bridge.handle("chartRemoveLayout", async (id) => {
+      console.log(`[upstox-chart] chartRemoveLayout ${id}`);
       usePrefsStore.getState().chartStorageRemoveLayout(id);
     });
     bridge.handle("chartLoadLayout", async (id) => {
@@ -299,6 +307,9 @@ export function UpstoxChartWidget({
         .getState()
         .chartStorage.layouts.find((l) => l.id === id);
       if (layout === undefined) throw new Error(`unknown layout: ${id}`);
+      console.log(
+        `[upstox-chart] chartLoadLayout ${id} → contentSize=${layout.content.length}`,
+      );
       return layout.content;
     });
 
@@ -347,6 +358,61 @@ export function UpstoxChartWidget({
         throw new Error(`unknown drawing template: ${toolName}/${name}`);
       }
       return template.content;
+    });
+
+    // ── Chart templates (Theme dropdown presets) ──────────────────
+    bridge.handle("chartGetAllChartTemplates", async () => {
+      const templates =
+        usePrefsStore.getState().chartStorage.chartTemplates ?? [];
+      console.log(
+        `[upstox-chart] chartGetAllChartTemplates → ${templates.length}`,
+      );
+      return templates.map((t) => t.name);
+    });
+    bridge.handle("chartSaveChartTemplate", async (template) => {
+      console.log(`[upstox-chart] chartSaveChartTemplate "${template.name}"`);
+      usePrefsStore.getState().chartStorageSaveChartTemplate(template);
+    });
+    bridge.handle("chartRemoveChartTemplate", async (name) => {
+      console.log(`[upstox-chart] chartRemoveChartTemplate "${name}"`);
+      usePrefsStore.getState().chartStorageRemoveChartTemplate(name);
+    });
+    bridge.handle("chartLoadChartTemplate", async (name) => {
+      const template = (
+        usePrefsStore.getState().chartStorage.chartTemplates ?? []
+      ).find((t) => t.name === name);
+      if (template === undefined) {
+        throw new Error(`unknown chart template: ${name}`);
+      }
+      try {
+        return JSON.parse(template.content) as unknown;
+      } catch {
+        return template.content as unknown;
+      }
+    });
+
+    // ── Line tools & groups (drawing persistence) ─────────────────
+    bridge.handle("chartGetLineTools", async ({ layoutId, chartId }) => {
+      const key = `${layoutId}|${chartId}`;
+      const entry = (
+        usePrefsStore.getState().chartStorage.lineToolsAndGroups ?? []
+      ).find((e) => e.key === key);
+      console.log(
+        `[upstox-chart] chartGetLineTools key=${key} → ${
+          entry !== undefined ? "hit" : "miss"
+        }`,
+      );
+      return entry?.state ?? null;
+    });
+    bridge.handle("chartSaveLineTools", async ({ layoutId, chartId, state }) => {
+      const key = `${layoutId}|${chartId}`;
+      console.log(`[upstox-chart] chartSaveLineTools key=${key}`);
+      usePrefsStore.getState().chartStorageSaveLineTools({ key, state });
+    });
+    bridge.handle("chartRemoveLineTools", async ({ layoutId, chartId }) => {
+      const key = `${layoutId}|${chartId}`;
+      console.log(`[upstox-chart] chartRemoveLineTools key=${key}`);
+      usePrefsStore.getState().chartStorageRemoveLineTools(key);
     });
     const fireInit = (): void => {
       let savedSize = 0;

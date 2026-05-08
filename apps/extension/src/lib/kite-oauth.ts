@@ -211,19 +211,73 @@ async function computeChecksum(
     .join("");
 }
 
+/**
+ * Drive the OAuth round-trip in a regular browser tab instead of
+ * `chrome.identity.launchWebAuthFlow`. The latter is finicky in MV3 —
+ * Chrome occasionally rejects the start URL with "Authorization page
+ * could not be loaded." even when the URL is fine. A normal tab + a
+ * `chrome.tabs.onUpdated` listener is more robust:
+ *
+ *   1. Open Kite's login URL in a new tab.
+ *   2. Listen for navigations on that tab.
+ *   3. The moment the URL matches the chromiumapp.org redirect we
+ *      registered with Kite, capture it and close the tab.
+ *
+ * The chromiumapp.org URL doesn't resolve via DNS, but we close the tab
+ * the instant we see the navigation starting — the user briefly sees a
+ * blank page at most.
+ */
 function launchWebAuthFlow(url: string): Promise<string> {
+  const expectedPrefix = chrome.identity.getRedirectURL();
   return new Promise((resolve, reject) => {
-    chrome.identity.launchWebAuthFlow(
-      { url, interactive: true },
-      (redirected) => {
-        const err = chrome.runtime.lastError;
-        if (err !== undefined && err.message !== undefined) {
-          reject(new Error(err.message));
-          return;
+    chrome.tabs.create({ url, active: true }, (tab) => {
+      const lastError = chrome.runtime.lastError;
+      if (lastError !== undefined && lastError.message !== undefined) {
+        reject(new Error(lastError.message));
+        return;
+      }
+      const tabId = tab?.id;
+      if (tabId === undefined) {
+        reject(new Error("could not create OAuth tab"));
+        return;
+      }
+
+      let settled = false;
+      const cleanup = (closeTab: boolean) => {
+        chrome.tabs.onUpdated.removeListener(onUpdated);
+        chrome.tabs.onRemoved.removeListener(onRemoved);
+        if (closeTab) {
+          chrome.tabs.remove(tabId).catch(() => {
+            // Tab might already be gone; ignore.
+          });
         }
-        resolve(redirected ?? "");
-      },
-    );
+      };
+
+      const onUpdated = (
+        id: number,
+        info: chrome.tabs.TabChangeInfo,
+        updatedTab: chrome.tabs.Tab,
+      ): void => {
+        if (id !== tabId || settled) return;
+        const u = info.url ?? updatedTab.url;
+        if (typeof u !== "string") return;
+        if (u.startsWith(expectedPrefix)) {
+          settled = true;
+          cleanup(true);
+          resolve(u);
+        }
+      };
+
+      const onRemoved = (id: number): void => {
+        if (id !== tabId || settled) return;
+        settled = true;
+        cleanup(false);
+        reject(new Error("OAuth tab closed before completion"));
+      };
+
+      chrome.tabs.onUpdated.addListener(onUpdated);
+      chrome.tabs.onRemoved.addListener(onRemoved);
+    });
   });
 }
 

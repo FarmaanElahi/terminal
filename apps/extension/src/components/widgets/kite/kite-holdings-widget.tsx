@@ -231,10 +231,16 @@ function tvSymbol(h: KiteHolding): string {
 }
 
 /**
- * Overlay live LTP onto the snapshot:
+ * Overlay live LTP onto the snapshot. P&L and day change use the
+ * combined long + T+1 holding (`quantity + t1_quantity`) — T+1 shares
+ * are the user's, just one settlement away, and their value moves with
+ * the market every tick. Without this, anything bought today shows a
+ * flat zero P&L because Kite's `quantity` field hasn't picked it up
+ * yet.
+ *
  *   - last_price            ← live ltp
- *   - pnl                   ← (ltp − avg) · qty
- *   - day_change            ← (ltp − close_price) · qty
+ *   - pnl                   ← (ltp − avg) · (qty + t1_qty)
+ *   - day_change            ← (ltp − close_price) · (qty + t1_qty)
  *   - day_change_percentage ← (ltp − close_price) / close_price · 100
  */
 function enrichHolding(
@@ -243,11 +249,12 @@ function enrichHolding(
 ): KiteHolding {
   const ltp = liveLtp ?? h.last_price;
   const dayChangeAbsolute = ltp - h.close_price;
+  const totalQty = (h.quantity ?? 0) + (h.t1_quantity ?? 0);
   return {
     ...h,
     last_price: ltp,
-    pnl: (ltp - h.average_price) * h.quantity,
-    day_change: dayChangeAbsolute * h.quantity,
+    pnl: (ltp - h.average_price) * totalQty,
+    day_change: dayChangeAbsolute * totalQty,
     day_change_percentage:
       h.close_price > 0 ? (dayChangeAbsolute / h.close_price) * 100 : 0,
   };

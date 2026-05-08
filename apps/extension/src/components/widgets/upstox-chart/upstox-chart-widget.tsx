@@ -252,7 +252,7 @@ export function UpstoxChartWidget({
     bridge.handleFire("saveState", (state) => {
       onSettingsChangeRef.current({ chartState: state });
     });
-    bridge.handleFire("ready", () => {
+    const fireInit = (): void => {
       bridge.fire("init", {
         initialSymbol: currentSymbolRef.current,
         initialResolution:
@@ -262,7 +262,14 @@ export function UpstoxChartWidget({
         theme: theme === "dark" ? "dark" : "light",
         savedState: s.chartState ?? null,
       });
-    });
+    };
+    // The iframe's `ready` fire happens at the end of bridge.txt — which
+    // executes BEFORE the iframe's `load` event reaches us. By the time
+    // we register handlers below, that initial `ready` is already past.
+    // Fix: send `init` directly (the iframe is loaded and listening for
+    // it by definition of `load`) and keep `ready` as a defensive
+    // re-trigger. The iframe-side `init` handler is idempotent.
+    bridge.handleFire("ready", fireInit);
 
     bridge.handleStream("bars", (args, emit) => {
       if (!realtimeReadyRef.current) {
@@ -314,6 +321,13 @@ export function UpstoxChartWidget({
         }
       };
     });
+
+    // All handlers registered — kick off the chart. The iframe is
+    // already loaded (we're inside its `load` callback) and its
+    // bridge.txt registered its message listener synchronously before
+    // the iframe finished, so this `init` reaches the iframe even
+    // though we missed its initial `ready` ping.
+    fireInit();
   }, [bus, s.chartState, s.interval, theme]);
 
   // ── Channel symbol sync ────────────────────────────────────────────

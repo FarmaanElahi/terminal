@@ -192,7 +192,14 @@
 
   // ── Iframe-side methods (parent → iframe) ──────────────────────
 
+  // Idempotent: parent fires `init` directly after creating its
+  // bridge AND keeps `ready` as a defensive re-trigger, so we may see
+  // multiple `init`s during a normal handshake. Only the first one
+  // mounts the chart; the rest are no-ops.
+  let mounted = false;
   bridge.handleFire("init", function (args) {
+    if (mounted) return;
+    mounted = true;
     mountWidget(args);
   });
   bridge.handleFire("setSymbol", function (symbol) {

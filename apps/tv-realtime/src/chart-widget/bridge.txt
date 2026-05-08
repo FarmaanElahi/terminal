@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T03 (tv.load + poll + Promise-aware)");
+  console.log("[bridge] build 2026-05-09T04 (no localstorage flags + adapter logs)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -357,11 +357,14 @@
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
           : undefined,
+      // Drop the localStorage feature flags — when `save_load_adapter`
+      // is also set, those tell TT to fork persistence to the
+      // browser's localStorage in parallel, which (a) hides the user's
+      // edits from our adapter and (b) fragments their layouts across
+      // two stores. Adapter is the single source of truth.
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
-        "use_localstorage_for_settings",
-        "save_chart_properties_to_local_storage",
         "study_templates",
       ],
       loading_screen: {
@@ -520,33 +523,50 @@
   // both save and load.
 
   function makeSaveLoadAdapter() {
+    function trace(method) {
+      console.log("[adapter] " + method + " called");
+    }
     return {
       getAllCharts: function () {
+        trace("getAllCharts");
         return bridge.call("chartGetAllLayouts");
       },
       saveChart: function (chartData) {
+        var contentStr =
+          typeof chartData.content === "string"
+            ? chartData.content
+            : JSON.stringify(chartData.content);
+        console.log(
+          "[adapter] saveChart",
+          "id=" + chartData.id,
+          "name=" + chartData.name,
+          "symbol=" + chartData.symbol,
+          "resolution=" + chartData.resolution,
+          "contentSize=" + contentStr.length,
+        );
         return bridge.call("chartSaveLayout", {
           id: chartData.id,
           name: chartData.name,
           symbol: chartData.symbol,
           resolution: chartData.resolution,
-          content:
-            typeof chartData.content === "string"
-              ? chartData.content
-              : JSON.stringify(chartData.content),
+          content: contentStr,
         });
       },
       removeChart: function (id) {
+        console.log("[adapter] removeChart", id);
         return bridge.call("chartRemoveLayout", id);
       },
       getChartContent: function (id) {
+        console.log("[adapter] getChartContent", id);
         return bridge.call("chartLoadLayout", id);
       },
 
       getAllStudyTemplates: function () {
+        trace("getAllStudyTemplates");
         return bridge.call("chartGetAllStudyTemplates");
       },
       saveStudyTemplate: function (templateData) {
+        console.log("[adapter] saveStudyTemplate", templateData.name);
         return bridge.call("chartSaveStudyTemplate", {
           name: templateData.name,
           content:
@@ -556,19 +576,27 @@
         });
       },
       removeStudyTemplate: function (templateData) {
+        console.log("[adapter] removeStudyTemplate", templateData.name);
         return bridge.call("chartRemoveStudyTemplate", templateData.name);
       },
       getStudyTemplateContent: function (templateData) {
+        console.log("[adapter] getStudyTemplateContent", templateData.name);
         return bridge.call("chartLoadStudyTemplate", templateData.name);
       },
 
       getDrawingTemplates: function (toolName) {
+        console.log("[adapter] getDrawingTemplates", toolName);
         return bridge.call("chartGetDrawingTemplates", toolName);
       },
       loadDrawingTemplate: function (toolName, name) {
-        return bridge.call("chartLoadDrawingTemplate", { toolName: toolName, name: name });
+        console.log("[adapter] loadDrawingTemplate", toolName, name);
+        return bridge.call("chartLoadDrawingTemplate", {
+          toolName: toolName,
+          name: name,
+        });
       },
       saveDrawingTemplate: function (toolName, name, content) {
+        console.log("[adapter] saveDrawingTemplate", toolName, name);
         return bridge.call("chartSaveDrawingTemplate", {
           toolName: toolName,
           name: name,
@@ -577,6 +605,7 @@
         });
       },
       removeDrawingTemplate: function (toolName, name) {
+        console.log("[adapter] removeDrawingTemplate", toolName, name);
         return bridge.call("chartRemoveDrawingTemplate", {
           toolName: toolName,
           name: name,

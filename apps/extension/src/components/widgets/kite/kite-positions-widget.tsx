@@ -1,6 +1,7 @@
 import type React from "react";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { getBusClient } from "../../../lib/bus-client.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useKiteStore, hydrateKiteStore } from "../../../stores/kite-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
@@ -62,6 +63,15 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
   );
   const positions = useMemo(() => data?.net ?? [], [data]);
 
+  // Live LTPs from the existing tv-realtime quote stream — Kite's static
+  // `last_price` only refreshes on widget poll. Each row carries the live
+  // value back through `enriched`.
+  const liveLtps = useTvLtps(positions);
+  const enriched = useMemo(
+    () => positions.map((p) => enrichPosition(p, liveLtps.get(tvSymbol(p)))),
+    [positions, liveLtps],
+  );
+
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
 
   return (
@@ -115,7 +125,7 @@ export function KitePositionsWidget(props: WidgetProps): React.ReactElement {
                 </td>
               </tr>
             ) : null}
-            {positions.map((p) => (
+            {enriched.map((p) => (
               <PositionRow
                 key={`${p.exchange}:${p.tradingsymbol}:${p.product}`}
                 position={p}
@@ -278,6 +288,85 @@ function RowActionButton({
       {label}
     </button>
   );
+}
+
+/**
+ * Subscribe to the existing tv-realtime quote stream for every position's
+ * `EXCHANGE:TRADINGSYMBOL` and return a map of symbol → live LTP. Kite's
+ * `last_price` field is only as fresh as the last `positions.get` poll —
+ * this gives the row sub-second updates.
+ */
+function useTvLtps(positions: KitePosition[]): Map<string, number> {
+  const [ltps, setLtps] = useState<Map<string, number>>(new Map());
+  // Symbol list keyed string so the effect re-runs only when it actually
+  // changes — avoids tearing down + re-subscribing on every poll cycle.
+  const key = positions.map(tvSymbol).sort().join(",");
+  useEffect(() => {
+    if (key === "") return;
+    const symbols = key.split(",");
+    const unsub = getBusClient().subscribe(symbols, (symbol, data) => {
+      const lp = typeof data.lp === "number" ? data.lp : undefined;
+      if (lp === undefined) return;
+      setLtps((prev) => {
+        if (prev.get(symbol) === lp) return prev;
+        const next = new Map(prev);
+        next.set(symbol, lp);
+        return next;
+      });
+    });
+    return () => {
+      unsub();
+    };
+  }, [key]);
+  return ltps;
+}
+
+function tvSymbol(p: KitePosition): string {
+  return `${p.exchange}:${p.tradingsymbol}`;
+}
+
+/**
+ * Overlay live LTP and live P&L on top of the Kite snapshot. The static
+ * `last_price` becomes the live tick; `m2m` becomes the live day P&L
+ * computed from today's buy/sell aggregates; `pnl` becomes the live
+ * total (unrealised mark + realised intraday).
+ *
+ * Day P&L formula:
+ *   day_pnl = day_sell_value − day_buy_value
+ *           + (day_buy_qty − day_sell_qty) · ltp · multiplier
+ *
+ * The first term realises intraday round-trips; the second marks the
+ * intraday open quantity. Works for both directions because a net-short
+ * day position yields a negative open_qty.
+ *
+ * Total live P&L (informally):
+ *   live_total = quantity · (ltp − average_price) · multiplier + realised
+ */
+function enrichPosition(
+  p: KitePosition,
+  liveLtp: number | undefined,
+): KitePosition {
+  const ltp = liveLtp ?? p.last_price;
+  const mult = p.multiplier ?? 1;
+  const dayBuyQty = p.day_buy_quantity ?? 0;
+  const dayBuyValue =
+    (p as KitePosition & { day_buy_value?: number }).day_buy_value ?? 0;
+  const daySellQty = p.day_sell_quantity ?? 0;
+  const daySellValue =
+    (p as KitePosition & { day_sell_value?: number }).day_sell_value ?? 0;
+  const dayOpenQty = dayBuyQty - daySellQty;
+  const liveDayPnl =
+    daySellValue - dayBuyValue + dayOpenQty * ltp * mult;
+  const liveTotalPnl =
+    p.quantity * (ltp - p.average_price) * mult + (p.realised ?? 0);
+
+  return {
+    ...p,
+    last_price: ltp,
+    m2m: liveDayPnl,
+    pnl: liveTotalPnl,
+    unrealised: p.quantity * (ltp - p.average_price) * mult,
+  };
 }
 
 function asNumber(v: number | string | null | undefined): number | undefined {

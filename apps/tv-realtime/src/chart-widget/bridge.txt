@@ -346,6 +346,7 @@
           ? args.savedState
           : undefined,
       auto_save_delay: 5,
+      save_load_adapter: makeSaveLoadAdapter(),
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
@@ -355,6 +356,7 @@
         "show_exchange_logos",
         "use_localstorage_for_settings",
         "save_chart_properties_to_local_storage",
+        "study_templates",
       ],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",
@@ -391,10 +393,92 @@
         tv.activeChart().onIntervalChanged().subscribe(null, function (interval) {
           bridge.fire("intervalChanged", interval);
         });
+        // Per-instance state persistence — TV calls `onAutoSaveNeeded`
+        // whenever drawings / studies / pane layout change. We dump
+        // the full state to JSON and fire it across so the parent
+        // stores it on the widget instance settings.
+        tv.subscribe("onAutoSaveNeeded", function () {
+          tv.save(function (state) {
+            bridge.fire("saveState", state);
+          });
+        });
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);
       }
     });
+  }
+
+  // ── save_load_adapter (named layouts + templates) ───────────────
+  // TV calls each method when the user opens its Save/Load dialog or
+  // the indicator/drawing template menus. We proxy straight to the
+  // parent over the bridge, which persists into prefs. The parent
+  // serialises layout content as a string — TV is happy with that on
+  // both save and load.
+
+  function makeSaveLoadAdapter() {
+    return {
+      getAllCharts: function () {
+        return bridge.call("chartGetAllLayouts");
+      },
+      saveChart: function (chartData) {
+        return bridge.call("chartSaveLayout", {
+          id: chartData.id,
+          name: chartData.name,
+          symbol: chartData.symbol,
+          resolution: chartData.resolution,
+          content:
+            typeof chartData.content === "string"
+              ? chartData.content
+              : JSON.stringify(chartData.content),
+        });
+      },
+      removeChart: function (id) {
+        return bridge.call("chartRemoveLayout", id);
+      },
+      getChartContent: function (id) {
+        return bridge.call("chartLoadLayout", id);
+      },
+
+      getAllStudyTemplates: function () {
+        return bridge.call("chartGetAllStudyTemplates");
+      },
+      saveStudyTemplate: function (templateData) {
+        return bridge.call("chartSaveStudyTemplate", {
+          name: templateData.name,
+          content:
+            typeof templateData.content === "string"
+              ? templateData.content
+              : JSON.stringify(templateData.content),
+        });
+      },
+      removeStudyTemplate: function (templateData) {
+        return bridge.call("chartRemoveStudyTemplate", templateData.name);
+      },
+      getStudyTemplateContent: function (templateData) {
+        return bridge.call("chartLoadStudyTemplate", templateData.name);
+      },
+
+      getDrawingTemplates: function (toolName) {
+        return bridge.call("chartGetDrawingTemplates", toolName);
+      },
+      loadDrawingTemplate: function (toolName, name) {
+        return bridge.call("chartLoadDrawingTemplate", { toolName: toolName, name: name });
+      },
+      saveDrawingTemplate: function (toolName, name, content) {
+        return bridge.call("chartSaveDrawingTemplate", {
+          toolName: toolName,
+          name: name,
+          content:
+            typeof content === "string" ? content : JSON.stringify(content),
+        });
+      },
+      removeDrawingTemplate: function (toolName, name) {
+        return bridge.call("chartRemoveDrawingTemplate", {
+          toolName: toolName,
+          name: name,
+        });
+      },
+    };
   }
 
   bridge.fire("ready");

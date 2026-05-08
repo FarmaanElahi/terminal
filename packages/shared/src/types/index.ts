@@ -216,6 +216,47 @@ export interface Preferences {
   alerts: Alert[];
   layout?: unknown; // opaque — defined by the layout engine
   settings: Settings;
+  /**
+   * TradingView Charting Library save/load adapter contents — named
+   * chart layouts, study templates, and drawing templates the user has
+   * saved. Per-instance chart state (drawings + studies of an open
+   * widget) is held separately on each widget instance's settings
+   * (`chartState`); this slice is the cross-instance "library" of
+   * named saves the chart's Save / Load dialog manages.
+   */
+  chartStorage?: ChartStorage;
+}
+
+// ---------- Chart Storage (TradingView save/load adapter) ----------
+
+export interface ChartStorage {
+  layouts: ChartStorageLayout[];
+  studyTemplates: ChartStorageStudyTemplate[];
+  drawingTemplates: ChartStorageDrawingTemplate[];
+}
+
+export interface ChartStorageLayout {
+  /** Stable id assigned on first save. TV sends it back on subsequent
+   *  `saveChart` calls so we update in place. */
+  id: string;
+  name: string;
+  symbol: string;
+  resolution: string;
+  /** Opaque JSON string from `widget.save()` — passed back verbatim. */
+  content: string;
+  /** Epoch ms of the most recent save. */
+  modified: number;
+}
+
+export interface ChartStorageStudyTemplate {
+  name: string;
+  content: string;
+}
+
+export interface ChartStorageDrawingTemplate {
+  toolName: string;
+  name: string;
+  content: string;
 }
 
 export interface Settings {

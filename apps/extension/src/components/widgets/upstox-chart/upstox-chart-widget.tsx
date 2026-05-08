@@ -51,6 +51,7 @@ import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import { getBusClient } from "../../../lib/bus-client.js";
 import { DEFAULT_WS_URL, httpOriginFromWs } from "../../../lib/protocol.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
+import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import {
@@ -264,6 +265,81 @@ export function UpstoxChartWidget({
     });
     bridge.handleFire("saveState", (state) => {
       onSettingsChangeRef.current({ chartState: state });
+    });
+
+    // ── TradingView save/load adapter handlers ────────────────────
+    // The iframe's save_load_adapter proxies these into prefs storage
+    // via the bridge. All persistence flows through the prefs-store
+    // → prefs-sync → chrome.storage.local pipeline.
+    bridge.handle("chartGetAllLayouts", async () => {
+      const layouts = usePrefsStore.getState().chartStorage.layouts;
+      return layouts.map((l) => ({
+        id: l.id,
+        name: l.name,
+        symbol: l.symbol,
+        resolution: l.resolution,
+        modified_iso: new Date(l.modified).toISOString(),
+      }));
+    });
+    bridge.handle("chartSaveLayout", async (args) => {
+      return usePrefsStore.getState().chartStorageSaveLayout(args);
+    });
+    bridge.handle("chartRemoveLayout", async (id) => {
+      usePrefsStore.getState().chartStorageRemoveLayout(id);
+    });
+    bridge.handle("chartLoadLayout", async (id) => {
+      const layout = usePrefsStore
+        .getState()
+        .chartStorage.layouts.find((l) => l.id === id);
+      if (layout === undefined) throw new Error(`unknown layout: ${id}`);
+      return layout.content;
+    });
+
+    bridge.handle("chartGetAllStudyTemplates", async () => {
+      return usePrefsStore
+        .getState()
+        .chartStorage.studyTemplates.map((t) => ({ name: t.name }));
+    });
+    bridge.handle("chartSaveStudyTemplate", async (template) => {
+      usePrefsStore.getState().chartStorageSaveStudyTemplate(template);
+    });
+    bridge.handle("chartRemoveStudyTemplate", async (name) => {
+      usePrefsStore.getState().chartStorageRemoveStudyTemplate(name);
+    });
+    bridge.handle("chartLoadStudyTemplate", async (name) => {
+      const template = usePrefsStore
+        .getState()
+        .chartStorage.studyTemplates.find((t) => t.name === name);
+      if (template === undefined) {
+        throw new Error(`unknown study template: ${name}`);
+      }
+      return template.content;
+    });
+
+    bridge.handle("chartGetDrawingTemplates", async (toolName) => {
+      return usePrefsStore
+        .getState()
+        .chartStorage.drawingTemplates.filter((t) => t.toolName === toolName)
+        .map((t) => t.name);
+    });
+    bridge.handle("chartSaveDrawingTemplate", async (template) => {
+      usePrefsStore.getState().chartStorageSaveDrawingTemplate(template);
+    });
+    bridge.handle("chartRemoveDrawingTemplate", async ({ toolName, name }) => {
+      usePrefsStore
+        .getState()
+        .chartStorageRemoveDrawingTemplate(toolName, name);
+    });
+    bridge.handle("chartLoadDrawingTemplate", async ({ toolName, name }) => {
+      const template = usePrefsStore
+        .getState()
+        .chartStorage.drawingTemplates.find(
+          (t) => t.toolName === toolName && t.name === name,
+        );
+      if (template === undefined) {
+        throw new Error(`unknown drawing template: ${toolName}/${name}`);
+      }
+      return template.content;
     });
     const fireInit = (): void => {
       bridge.fire("init", {

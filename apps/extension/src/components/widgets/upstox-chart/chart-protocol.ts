@@ -85,6 +85,59 @@ export interface ParentMethods {
   intervalChanged(interval: string): void;
   saveState(state: object): void;
   ready(): void;
+
+  // ── TradingView save/load adapter (named layouts + templates) ───
+  // Implementation lives in the parent so everything persists into
+  // `Preferences.chartStorage` alongside the rest of the app's prefs.
+  // The iframe exposes a save_load_adapter that proxies straight to
+  // these.
+  chartGetAllLayouts(): Promise<ChartLayoutMeta[]>;
+  chartSaveLayout(args: SaveLayoutArgs): Promise<string>;
+  chartRemoveLayout(id: string): Promise<void>;
+  chartLoadLayout(id: string): Promise<string>;
+
+  chartGetAllStudyTemplates(): Promise<{ name: string }[]>;
+  chartSaveStudyTemplate(template: { name: string; content: string }): Promise<void>;
+  chartRemoveStudyTemplate(name: string): Promise<void>;
+  chartLoadStudyTemplate(name: string): Promise<string>;
+
+  chartGetDrawingTemplates(toolName: string): Promise<string[]>;
+  chartSaveDrawingTemplate(args: SaveDrawingTemplateArgs): Promise<void>;
+  chartRemoveDrawingTemplate(args: DrawingTemplateRef): Promise<void>;
+  chartLoadDrawingTemplate(args: DrawingTemplateRef): Promise<string>;
+}
+
+// ── Save/load adapter argument shapes ───────────────────────────
+
+/** TV's `ChartMetaInfo` — what `getAllCharts` returns. */
+export interface ChartLayoutMeta {
+  id: string;
+  name: string;
+  symbol: string;
+  resolution: string;
+  /** ISO-8601 modified timestamp; TV displays this in the Save/Load dialog. */
+  modified_iso: string;
+}
+
+export interface SaveLayoutArgs {
+  /** Set when TV is overwriting an existing layout; absent on first save. */
+  id?: string;
+  name: string;
+  symbol: string;
+  resolution: string;
+  /** Opaque TV state JSON — pass back verbatim on `chartLoadLayout`. */
+  content: string;
+}
+
+export interface SaveDrawingTemplateArgs {
+  toolName: string;
+  name: string;
+  content: string;
+}
+
+export interface DrawingTemplateRef {
+  toolName: string;
+  name: string;
 }
 
 /**

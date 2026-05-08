@@ -25,6 +25,23 @@ export interface OrderDialogPrefill {
   mode?: OrderDialogMode;
   /** Initial variety (regular | amo | co). Ignored when mode === "gtt". */
   variety?: "regular" | "amo" | "co";
+  /**
+   * When set, the dialog opens in GTT-edit mode for an existing trigger.
+   * On submit it issues `gtt.modify` against `triggerId` instead of
+   * `gtt.place`. All other fields are still editable.
+   */
+  gttEdit?: {
+    triggerId: number;
+    type: "single" | "two-leg";
+    lastPrice: number;
+    triggerValues: number[];
+    legs: Array<{
+      transactionType: "BUY" | "SELL";
+      quantity: number;
+      product: "CNC" | "NRML" | "MIS";
+      price: number;
+    }>;
+  };
 }
 
 interface KiteOrderDialogStore {

@@ -107,6 +107,11 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [gttLeg1Price, setGttLeg1Price] = useState<number>(0);
   const [gttLeg2Price, setGttLeg2Price] = useState<number>(0);
   const [gttProduct, setGttProduct] = useState<Product>("CNC");
+  /**
+   * Non-null while the dialog is editing an existing GTT — the submit
+   * step issues `gtt.modify` against this id instead of `gtt.place`.
+   */
+  const [editingGttId, setEditingGttId] = useState<number | null>(null);
 
   // Live LTP via the existing tv-realtime quote stream — used to
   // auto-populate the GTT `last_price` reference (Kite refuses to
@@ -195,14 +200,44 @@ export function KiteOrderDialog(): React.ReactElement | null {
     const lp = p.lastPrice ?? 0;
     setPrice(lp);
     setTriggerPrice(0);
-    setGttLastPrice(lp);
-    setGttSingleTrigger(lp > 0 ? roundTwo(lp * 1.05) : 0);
-    setGttStopLoss(lp > 0 ? roundTwo(lp * 0.95) : 0);
-    setGttTarget(lp > 0 ? roundTwo(lp * 1.05) : 0);
-    setGttLeg1Price(lp);
-    setGttLeg2Price(lp);
-    setGttType(lc.gttType ?? "single");
-    setGttProduct(lc.gttProduct ?? "CNC");
+
+    // Editing an existing GTT — pull every field from the snapshot we
+    // were handed. Force mode to "gtt" and keep the trigger id so
+    // submit can route to gtt.modify.
+    if (p.gttEdit !== undefined) {
+      const e = p.gttEdit;
+      setMode("gtt");
+      setEditingGttId(e.triggerId);
+      setGttType(e.type);
+      setGttLastPrice(e.lastPrice);
+      const t0 = e.triggerValues[0] ?? 0;
+      const t1 = e.triggerValues[1] ?? 0;
+      if (e.type === "single") {
+        setGttSingleTrigger(t0);
+      } else {
+        setGttStopLoss(t0);
+        setGttTarget(t1);
+      }
+      const leg0 = e.legs[0];
+      if (leg0 !== undefined) {
+        setTransactionType(leg0.transactionType);
+        setQuantity(leg0.quantity);
+        setGttProduct(leg0.product);
+        setGttLeg1Price(leg0.price);
+      }
+      const leg1 = e.legs[1];
+      if (leg1 !== undefined) setGttLeg2Price(leg1.price);
+    } else {
+      setEditingGttId(null);
+      setGttLastPrice(lp);
+      setGttSingleTrigger(lp > 0 ? roundTwo(lp * 1.05) : 0);
+      setGttStopLoss(lp > 0 ? roundTwo(lp * 0.95) : 0);
+      setGttTarget(lp > 0 ? roundTwo(lp * 1.05) : 0);
+      setGttLeg1Price(lp);
+      setGttLeg2Price(lp);
+      setGttType(lc.gttType ?? "single");
+      setGttProduct(lc.gttProduct ?? "CNC");
+    }
   }, [open]);
 
   // Keep `product` in sync with `variety` (cover orders force MIS).
@@ -452,14 +487,25 @@ export function KiteOrderDialog(): React.ReactElement | null {
                   price: gttLeg2Price,
                 },
               ];
-        const data = (await getBusClient().callKiteRest(accountId, "gtt.place", {
-          type: gttType,
-          condition,
-          orders,
-        })) as { trigger_id?: number };
-        if (data?.trigger_id === undefined)
-          throw new Error("no trigger_id returned");
-        setSubmittedGtt({ triggerId: data.trigger_id });
+        if (editingGttId !== null) {
+          // Modify the existing trigger — Kite returns the same id back.
+          await getBusClient().callKiteRest(accountId, "gtt.modify", {
+            trigger_id: editingGttId,
+            type: gttType,
+            condition,
+            orders,
+          });
+          setSubmittedGtt({ triggerId: editingGttId });
+        } else {
+          const data = (await getBusClient().callKiteRest(
+            accountId,
+            "gtt.place",
+            { type: gttType, condition, orders },
+          )) as { trigger_id?: number };
+          if (data?.trigger_id === undefined)
+            throw new Error("no trigger_id returned");
+          setSubmittedGtt({ triggerId: data.trigger_id });
+        }
         updateSettings({
           kiteLastOrderContext: {
             ...(lastContext ?? {}),
@@ -493,12 +539,16 @@ export function KiteOrderDialog(): React.ReactElement | null {
             {step === "form"
               ? mode === "regular"
                 ? "Place order"
-                : "Place GTT"
+                : editingGttId !== null
+                  ? "Edit GTT"
+                  : "Place GTT"
               : step === "confirm"
                 ? "Confirm"
                 : mode === "regular"
                   ? "Order status"
-                  : "GTT created"}
+                  : editingGttId !== null
+                    ? "GTT updated"
+                    : "GTT created"}
           </h2>
           <button
             type="button"
@@ -612,6 +662,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
           ) : submittedGtt !== null ? (
             <GttCreatedView
               triggerId={submittedGtt.triggerId}
+              wasEdit={editingGttId !== null}
               onClose={close}
               onPlaceAnother={() => setStep("form")}
             />
@@ -1267,10 +1318,12 @@ function OrderStatusView({
 
 function GttCreatedView({
   triggerId,
+  wasEdit,
   onClose,
   onPlaceAnother,
 }: {
   triggerId: number | string;
+  wasEdit: boolean;
   onClose: () => void;
   onPlaceAnother: () => void;
 }): React.ReactElement {
@@ -1279,10 +1332,12 @@ function GttCreatedView({
       <div className="rounded-sm border border-border bg-input p-3 text-xs">
         <div className="flex items-center gap-2">
           <span className="rounded-sm bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
-            CREATED
+            {wasEdit ? "UPDATED" : "CREATED"}
           </span>
           <span className="text-[10px] text-muted-foreground">
-            Trigger is now active and will fire when the condition is met.
+            {wasEdit
+              ? "Trigger updated; Kite will use the new condition / orders."
+              : "Trigger is now active and will fire when the condition is met."}
           </span>
         </div>
         <div className="mt-2 font-mono text-[11px] text-muted-foreground">

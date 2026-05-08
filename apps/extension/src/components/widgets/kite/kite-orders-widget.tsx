@@ -136,6 +136,40 @@ export function KiteOrdersWidget(props: WidgetProps): React.ReactElement {
           rows={gtts.data ?? []}
           loading={gtts.loading}
           error={gtts.error}
+          onEdit={(g) => {
+            if (accountId === null) return;
+            const product =
+              g.orders[0]?.product === "CNC" ||
+              g.orders[0]?.product === "NRML" ||
+              g.orders[0]?.product === "MIS"
+                ? (g.orders[0].product as "CNC" | "NRML" | "MIS")
+                : "CNC";
+            const leg0 = g.orders[0];
+            showOrderDialog({
+              accountId,
+              symbol: `${g.condition.exchange}:${g.condition.tradingsymbol}`,
+              mode: "gtt",
+              transactionType: leg0?.transaction_type ?? "BUY",
+              quantity: leg0?.quantity ?? 1,
+              gttEdit: {
+                triggerId: g.id,
+                type: g.type,
+                lastPrice: g.condition.last_price,
+                triggerValues: g.condition.trigger_values,
+                legs: g.orders.map((o) => ({
+                  transactionType: o.transaction_type,
+                  quantity: o.quantity,
+                  product:
+                    o.product === "CNC" ||
+                    o.product === "NRML" ||
+                    o.product === "MIS"
+                      ? (o.product as "CNC" | "NRML" | "MIS")
+                      : product,
+                  price: o.price,
+                })),
+              },
+            });
+          }}
           onCancel={async (id) => {
             if (accountId === null) return;
             try {
@@ -351,12 +385,14 @@ function GttTable({
   rows,
   loading,
   error,
+  onEdit,
   onCancel,
 }: {
   accountId: string | null;
   rows: KiteGtt[];
   loading: boolean;
   error: string | null;
+  onEdit: (g: KiteGtt) => void;
   onCancel: (id: number) => void;
 }): React.ReactElement {
   return (
@@ -403,6 +439,14 @@ function GttTable({
                   </div>
                   {g.status === "active" ? (
                     <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded-sm bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => onEdit(g)}
+                        className="flex items-center gap-1 rounded-sm bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground hover:opacity-90"
+                      >
+                        <Edit2 className="h-3 w-3" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() => onCancel(g.id)}

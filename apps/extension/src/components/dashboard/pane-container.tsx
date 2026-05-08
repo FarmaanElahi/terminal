@@ -1,4 +1,4 @@
-import { ExternalLink, Maximize2, Minimize2, Plus, X } from "lucide-react";
+import { ExternalLink, Maximize2, Minimize2, Pencil, Plus, X } from "lucide-react";
 import type React from "react";
 import { memo, useCallback, useState } from "react";
 import { useDrag } from "react-dnd";
@@ -14,6 +14,8 @@ import type {
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "../ui/context-menu.js";
 
@@ -258,11 +260,26 @@ const TabButton = memo(function TabButton({
     [paneId, tab.id],
   );
 
+  const [isEditing, setIsEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+
   const channelColor = tab.channelColor;
   const channelBg = channelColor !== null ? CHANNEL_COLORS[channelColor] : null;
 
   const handleChannelChange = (color: ChannelColor | null): void => {
     useLayoutStore.getState().setTabChannel(tab.id, color);
+  };
+
+  const startEditing = (): void => {
+    setDraft(tab.title);
+    setIsEditing(true);
+  };
+
+  const commitEdit = (): void => {
+    if (draft.trim().length > 0) {
+      useLayoutStore.getState().renameTab(tab.id, draft);
+    }
+    setIsEditing(false);
   };
 
   return (
@@ -282,8 +299,15 @@ const TabButton = memo(function TabButton({
                 : "text-muted-foreground hover:bg-muted/30 hover:text-foreground"
             }
           `}
-          onClick={onClick}
+          onClick={() => {
+            if (!isEditing) onClick();
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEditing();
+          }}
           onKeyDown={(e) => {
+            if (isEditing) return;
             if (e.key === "Enter" || e.key === " ") onClick();
           }}
         >
@@ -293,9 +317,31 @@ const TabButton = memo(function TabButton({
           {channelBg !== null ? (
             <div className={`absolute bottom-0 left-0 top-0 w-[3px] ${channelBg}`} />
           ) : null}
-          <span className={`truncate ${channelBg !== null ? "pl-1" : ""}`}>
-            {tab.title}
-          </span>
+          {isEditing ? (
+            <input
+              className={`
+                h-4 w-full min-w-0 rounded-sm border border-primary bg-card px-1
+                text-xs outline-none
+                ${channelBg !== null ? "ml-1" : ""}
+              `}
+              value={draft}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitEdit}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") commitEdit();
+                if (e.key === "Escape") setIsEditing(false);
+              }}
+            />
+          ) : (
+            <span className={`truncate ${channelBg !== null ? "pl-1" : ""}`}>
+              {tab.title}
+            </span>
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -309,6 +355,11 @@ const TabButton = memo(function TabButton({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-[140px]">
+        <ContextMenuItem onSelect={() => setTimeout(startEditing, 0)}>
+          <Pencil className="mr-2 h-3 w-3" />
+          Rename
+        </ContextMenuItem>
+        <ContextMenuSeparator />
         <div className="px-2 py-1.5">
           <p className="mb-2 text-xs font-medium text-muted-foreground">
             Symbol Link

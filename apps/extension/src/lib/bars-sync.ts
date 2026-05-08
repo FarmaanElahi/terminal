@@ -40,6 +40,7 @@ export type SyncPhase =
   | "idle"
   | "discovering"
   | "fetching"
+  | "retrying"
   | "done"
   | "cancelled"
   | "error";
@@ -53,6 +54,10 @@ export interface SyncProgress {
   /** Last symbol the fetcher touched — for the "Doing X…" line. */
   currentSymbol?: string;
   error?: string;
+  /** During "retrying" phase: 1-based retry pass index. */
+  retryAttempt?: number;
+  /** During "retrying" phase: total retry passes that will be attempted. */
+  maxRetries?: number;
 }
 
 export interface SyncController {
@@ -81,6 +86,20 @@ export const SYNC_PRESETS: ReadonlyArray<
 
 /** TV scanner's max symbols per page. Empirically large; raise if needed. */
 const SCAN_PAGE_SIZE = 5_000;
+
+/**
+ * Failed downloads in the initial fetch pass are retried up to this many times
+ * on just the failed subset. Most failures are transient (TV rate-limits, proxy
+ * WS hiccups), so a couple of retry passes recovers the long tail without much
+ * extra wall-clock time.
+ */
+const MAX_RETRY_PASSES = 2;
+
+/**
+ * Pause between retry passes. Long enough for upstream rate-limit windows to
+ * roll over, short enough that the user doesn't think the sync stalled.
+ */
+const RETRY_DELAY_MS = 2_000;
 
 export interface SyncOptions {
   /**
@@ -147,16 +166,18 @@ export function syncAllBars(
       failed: 0,
     });
 
-    const result = await persistBars(
+    let failedSoFar = 0;
+    const initial = await persistBars(
       symbols,
       "1D",
       undefined,
-      (done, total, lastSymbol, _ok) => {
+      (done, total, lastSymbol, ok) => {
+        if (!ok) failedSoFar++;
         onProgress({
           phase: "fetching",
           totalSymbols: total,
           done,
-          failed: 0, // re-derived from persistBars's return — see below
+          failed: failedSoFar,
           currentSymbol: lastSymbol,
         });
       },
@@ -164,11 +185,59 @@ export function syncAllBars(
       options.concurrency,
     );
 
+    let cumulativeOk = initial.ok;
+    let pendingFailures = initial.failedSymbols;
+
+    for (
+      let attempt = 1;
+      attempt <= MAX_RETRY_PASSES &&
+      pendingFailures.length > 0 &&
+      !cancelled;
+      attempt++
+    ) {
+      await sleep(RETRY_DELAY_MS, cancel);
+      if (cancelled) break;
+
+      const retryBatch = pendingFailures;
+      let retryFailedSoFar = 0;
+      onProgress({
+        phase: "retrying",
+        totalSymbols: retryBatch.length,
+        done: 0,
+        failed: 0,
+        retryAttempt: attempt,
+        maxRetries: MAX_RETRY_PASSES,
+      });
+
+      const retryResult = await persistBars(
+        retryBatch,
+        "1D",
+        undefined,
+        (done, total, lastSymbol, ok) => {
+          if (!ok) retryFailedSoFar++;
+          onProgress({
+            phase: "retrying",
+            totalSymbols: total,
+            done,
+            failed: retryFailedSoFar,
+            currentSymbol: lastSymbol,
+            retryAttempt: attempt,
+            maxRetries: MAX_RETRY_PASSES,
+          });
+        },
+        cancel,
+        options.concurrency,
+      );
+
+      cumulativeOk += retryResult.ok;
+      pendingFailures = retryResult.failedSymbols;
+    }
+
     onProgress({
       phase: cancelled ? "cancelled" : "done",
       totalSymbols: symbols.length,
-      done: result.ok,
-      failed: result.failed,
+      done: cumulativeOk,
+      failed: pendingFailures.length,
     });
   })();
 
@@ -177,6 +246,24 @@ export function syncAllBars(
       cancelled = true;
     },
   };
+}
+
+/**
+ * Cancellable sleep — wakes early if the cancel flag flips, so the retry
+ * pause doesn't block a Cancel click for the full delay.
+ */
+function sleep(ms: number, cancel: CancelToken): Promise<void> {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = (): void => {
+      if (cancel.cancelled || Date.now() - start >= ms) {
+        resolve();
+        return;
+      }
+      setTimeout(tick, Math.min(100, ms - (Date.now() - start)));
+    };
+    tick();
+  });
 }
 
 /**

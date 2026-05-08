@@ -62,7 +62,9 @@ export function SyncDialog({
 
   const isRunning =
     progress !== null &&
-    (progress.phase === "discovering" || progress.phase === "fetching");
+    (progress.phase === "discovering" ||
+      progress.phase === "fetching" ||
+      progress.phase === "retrying");
 
   const isFinished =
     progress !== null &&
@@ -242,16 +244,20 @@ function ProgressBlock({
             ? "Discovering symbols…"
             : progress.phase === "fetching"
               ? `Fetching ${progress.done}/${progress.totalSymbols}`
-              : progress.phase === "done"
-                ? `Done — ${progress.done} ok, ${progress.failed} failed`
-                : progress.phase === "cancelled"
-                  ? `Cancelled — ${progress.done}/${progress.totalSymbols} done`
-                  : progress.phase === "error"
-                    ? "Error"
-                    : ""}
+              : progress.phase === "retrying"
+                ? `Retrying ${progress.done}/${progress.totalSymbols} (attempt ${progress.retryAttempt ?? 1}/${progress.maxRetries ?? 1})`
+                : progress.phase === "done"
+                  ? `Done — ${progress.done} ok, ${progress.failed} failed`
+                  : progress.phase === "cancelled"
+                    ? `Cancelled — ${progress.done}/${progress.totalSymbols} done`
+                    : progress.phase === "error"
+                      ? "Error"
+                      : ""}
         </span>
         <span className="font-tabular text-[10px] text-muted-foreground">
-          {progress.phase === "fetching" ? `${pct}%` : ""}
+          {progress.phase === "fetching" || progress.phase === "retrying"
+            ? `${pct}%`
+            : ""}
         </span>
       </div>
       <div className="h-1 overflow-hidden rounded-full bg-border">

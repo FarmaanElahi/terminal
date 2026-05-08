@@ -52,7 +52,6 @@ import {
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 
 import {
-  applyScanSnapshot,
   getState as getBarsState,
   getSymbolVersion,
   getView,
@@ -62,6 +61,11 @@ import {
   type BarsState,
 } from "./bars-cache.js";
 import { getBuiltInList, isBuiltInListId } from "./built-in-lists.js";
+import {
+  coldLoadSystemScan,
+  subscribeSnapshot,
+  type SnapshotSpec,
+} from "./scan-scheduler.js";
 import type {
   BuiltinField,
   ColumnValue,
@@ -128,6 +132,37 @@ export interface ScreenerData {
    * glance how many symbols their filter is hiding.
    */
   totalCount: number;
+  /**
+   * Count of rows passing the active filter. Held stable across
+   * transient quote-tick lag (when the chunked build hasn't yet
+   * recomputed for a fresh `baseRows` reference) so the footer
+   * counter doesn't flicker between filtered and unfiltered values.
+   */
+  filteredCount: number;
+  /**
+   * `Date.now()` at the moment the most recent /scan snapshot finished.
+   * `null` before the first snapshot completes, or after a list switch
+   * resets it. The widget uses this to render "refreshed Ns ago".
+   */
+  lastSnapshotAt: number | null;
+  /**
+   * Resolved /scan poll interval in milliseconds (clamped against
+   * `SNAPSHOT_INTERVAL_MIN/MAX_SECONDS`). Surfaces so the widget can
+   * render a "next in Ms" countdown without re-doing the clamp.
+   */
+  snapshotIntervalMs: number;
+  /**
+   * `true` while a /scan snapshot is in flight. Used to drive the
+   * "refreshing…" label and disable the manual refresh button.
+   */
+  refreshing: boolean;
+  /**
+   * Trigger an off-cycle /scan snapshot. No-op if a snapshot is
+   * already in flight. Resets the auto-poll cadence so the next
+   * automatic refresh happens `snapshotIntervalMs` after this manual
+   * one — not sooner.
+   */
+  refreshNow: () => void;
 }
 
 interface CompiledFormula {
@@ -336,34 +371,19 @@ async function resolveSystemUniverse(
     }
   }
 
-  // Cache miss (or extra fields needed) — fall back to paginated /scan.
+  // Cache miss (or extra fields needed) — fall back to paginated /scan
+  // via the shared scheduler so concurrent mounts (e.g. opening a second
+  // NSE screener while the first is still cold-loading) collapse to one
+  // upstream walk.
   const fieldOrder = uniq([
     ...(STATIC_FIELD_ORDER as ReadonlyArray<string>),
     ...extraScanFields,
   ]);
-  const SCAN_PAGE_SIZE = 5_000;
-  const bus = getBusClient();
-  let offset = 0;
-  while (!isCancelled()) {
-    const page = await bus.scan({
-      ...scanQuery,
-      columns: fieldOrder,
-      range: [offset, offset + SCAN_PAGE_SIZE],
-    });
-    if (isCancelled()) break;
-    for (const entry of page.data) {
-      const fields: StaticBag = {};
-      fieldOrder.forEach((field, i) => {
-        const v = entry.d[i];
-        if (typeof v === "string" || typeof v === "number" || v === null) {
-          fields[field] = v;
-        }
-      });
-      staticBySymbol.set(entry.s, fields);
-      symbols.push(entry.s);
-    }
-    offset += page.data.length;
-    if (page.data.length === 0 || symbols.length >= page.totalCount) break;
+  const result = await coldLoadSystemScan(scanQuery, fieldOrder);
+  if (isCancelled()) return { symbols, staticBySymbol };
+  for (const sym of result.symbols) symbols.push(sym);
+  for (const [sym, bag] of result.staticBySymbol) {
+    staticBySymbol.set(sym, { ...bag });
   }
   return { symbols, staticBySymbol };
 }
@@ -375,109 +395,51 @@ function uniq<T>(arr: T[]): T[] {
 // ─── Periodic /scan snapshot — keeps today's 1D bar fresh ────────────────
 //
 // Replaces the old quote-driven `applyQuote` path (which couldn't keep up
-// with universes of 3 000+ symbols). One bulk POST /scan per cycle with
-// just the OHLCV + daily-bar.time columns is two orders of magnitude
-// cheaper than maintaining a quote subscription per symbol, and "near
-// realtime" is good enough for formula evaluation.
+// with universes of 3 000+ symbols). The actual polling logic and request
+// shaping live in `scan-scheduler.ts` — that module fans many widgets
+// onto a single shared loop per universe so opening N screeners on the
+// same NSE list pays one `/scan` per cycle instead of N. The hook here
+// just registers a subscription and reflects the shared state into local
+// React state for the UI.
 //
 // Cadence is user-configurable via `settings.screenerSnapshotRefreshSeconds`.
 
-const SNAPSHOT_COLUMNS = [
-  "open",
-  "high",
-  "low",
-  "close",
-  "volume",
-  "daily-bar.time",
-] as const;
-const SNAPSHOT_PAGE_SIZE = 5_000;
 const SNAPSHOT_INTERVAL_MIN_SECONDS = 5;
 const SNAPSHOT_INTERVAL_MAX_SECONDS = 300;
 
 /**
- * True when the list resolves through a TV scope (markets/exchanges) we can
- * pass to `/scan` directly. Index-filtered system lists (`sys:idx:*`) and
- * user-curated lists (simple/color/combo) need an explicit ticker filter.
+ * True when the list defines a TV market scope (markets/exchanges) we can
+ * pass to `/scan` directly. All system lists carry a `scanQuery` that
+ * describes the underlying universe — including index-filtered ones like
+ * `sys:idx:NIFTY 50`, whose scanQuery is the full NSE/india market. We
+ * refresh against the *whole* market scope rather than enumerating the
+ * 50 index members, so:
+ *   - the bars cache fills for the entire market in one pass (other
+ *     screener panels covering NSE benefit from the same refresh);
+ *   - we don't pay per-ticker pagination cost for narrow index lists.
+ *
+ * User-curated lists (simple / color / combo) don't define a market —
+ * they're an arbitrary basket of tickers — so those still go through
+ * the ticker-explicit `tickers: [...]` path.
  */
 function listUsesSystemScope(list: List): boolean {
-  return (
-    list.type === "system" &&
-    list.scanQuery !== undefined &&
-    list.indexFilter === undefined
-  );
+  return list.type === "system" && list.scanQuery !== undefined;
 }
 
 /**
- * Translate a `/scan` row into an `applyScanSnapshot` call. Column order
- * matches `SNAPSHOT_COLUMNS`. Silently drops rows missing any field.
+ * Build the `SnapshotSpec` the scheduler keys its poller off. System-scope
+ * lists pool with every other widget that resolves to the same scanQuery;
+ * ticker-explicit lists pool by sorted ticker set.
  */
-function applySnapshotRow(symbol: string, d: ReadonlyArray<unknown>): void {
-  const o = d[0];
-  const h = d[1];
-  const l = d[2];
-  const c = d[3];
-  const v = d[4];
-  const t = d[5];
-  if (
-    typeof o !== "number" ||
-    typeof h !== "number" ||
-    typeof l !== "number" ||
-    typeof c !== "number" ||
-    typeof v !== "number" ||
-    typeof t !== "number"
-  ) {
-    return;
-  }
-  applyScanSnapshot(symbol, { t, o, h, l, c, v });
-}
-
-/**
- * Fetch one OHLCV+ts snapshot pass for the resolved universe and feed
- * each row into the bars cache. Paginates for big system scopes; for
- * ticker-explicit lists, batches by `SNAPSHOT_PAGE_SIZE`.
- *
- * `isAborted` is checked between pages so a tear-down mid-poll halts
- * promptly without a stray `applyScanSnapshot` after unmount.
- */
-async function refreshSnapshot(
+function snapshotSpecFor(
   list: List,
   symbols: ReadonlyArray<string>,
-  isAborted: () => boolean,
-): Promise<void> {
-  const bus = getBusClient();
-
+): SnapshotSpec | null {
   if (listUsesSystemScope(list)) {
-    let offset = 0;
-    let totalCount = Number.POSITIVE_INFINITY;
-    while (!isAborted() && offset < totalCount) {
-      const query: ScanQuery = {
-        ...list.scanQuery!,
-        columns: [...SNAPSHOT_COLUMNS],
-        range: [offset, offset + SNAPSHOT_PAGE_SIZE],
-      };
-      const resp = await bus.scan(query);
-      if (isAborted()) return;
-      totalCount = resp.totalCount;
-      for (const row of resp.data) applySnapshotRow(row.s, row.d);
-      if (resp.data.length === 0) break;
-      offset += resp.data.length;
-    }
-    return;
+    return { kind: "system", scanQuery: list.scanQuery! };
   }
-
-  // Ticker-explicit fallback (simple / color / combo / index-filtered).
-  for (let offset = 0; offset < symbols.length; offset += SNAPSHOT_PAGE_SIZE) {
-    if (isAborted()) return;
-    const slice = symbols.slice(offset, offset + SNAPSHOT_PAGE_SIZE);
-    const query: ScanQuery = {
-      symbols: { tickers: [...slice] },
-      columns: [...SNAPSHOT_COLUMNS],
-      range: [0, slice.length],
-    };
-    const resp = await bus.scan(query);
-    if (isAborted()) return;
-    for (const row of resp.data) applySnapshotRow(row.s, row.d);
-  }
+  if (symbols.length === 0) return null;
+  return { kind: "tickers", tickers: symbols };
 }
 
 // Module-level "version" counter — bumped on every bars-cache notify.
@@ -771,43 +733,72 @@ export function useScreenerData(
   // stream per symbol (which TV rate-limits at scale). Runs whenever the
   // screener is mounted with a resolved universe — no market-hours gate.
   // Cadence is configurable via `settings.screenerSnapshotRefreshSeconds`.
+  const snapshotIntervalMs = useMemo(
+    () =>
+      Math.min(
+        SNAPSHOT_INTERVAL_MAX_SECONDS,
+        Math.max(SNAPSHOT_INTERVAL_MIN_SECONDS, snapshotRefreshSeconds),
+      ) * 1000,
+    [snapshotRefreshSeconds],
+  );
+  const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  // Holds the active scheduler subscription so `refreshNow` can fire it
+  // without the consumer needing to wire up an effect. Identity is stable
+  // across re-renders; the effect below installs and tears it down based
+  // on universe + cadence.
+  const subscriptionRef = useRef<ReturnType<typeof subscribeSnapshot> | null>(
+    null,
+  );
+
   useEffect(() => {
     if (status !== "ready") return;
     if (list === null) return;
     if (symbolsRef.current.length === 0) return;
 
-    const intervalMs =
-      Math.min(
-        SNAPSHOT_INTERVAL_MAX_SECONDS,
-        Math.max(SNAPSHOT_INTERVAL_MIN_SECONDS, snapshotRefreshSeconds),
-      ) * 1000;
+    const spec = snapshotSpecFor(list, symbolsRef.current);
+    if (spec === null) return;
 
-    let cancelled = false;
-    const isAborted = (): boolean => cancelled;
+    const subscription = subscribeSnapshot(spec, {
+      cadenceMs: snapshotIntervalMs,
+    });
+    subscriptionRef.current = subscription;
 
-    const tick = async (): Promise<void> => {
-      try {
-        await refreshSnapshot(list, symbolsRef.current, isAborted);
-      } catch (err) {
-        if (cancelled) return;
-        console.warn("[terminal:screener] snapshot /scan failed:", err);
-      }
+    const sync = (): void => {
+      setLastSnapshotAt(subscription.getLastRunAt());
+      setRefreshing(subscription.getRefreshing());
     };
-
-    void tick();
-    const intervalId = setInterval(() => {
-      void tick();
-    }, intervalMs);
+    const off = subscription.subscribe(sync);
+    sync();
 
     return () => {
-      cancelled = true;
-      clearInterval(intervalId);
+      off();
+      subscription.dispose();
+      if (subscriptionRef.current === subscription) {
+        subscriptionRef.current = null;
+      }
     };
     // `resolveKey` re-fires when the universe identity changes;
-    // `snapshotRefreshSeconds` re-fires when the user retunes cadence.
-    // `list` and `symbolsRef` are read at tick-time.
+    // `snapshotIntervalMs` re-fires when the user retunes cadence.
+    // `list` and `symbolsRef` are read at subscribe-time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, resolveKey, snapshotRefreshSeconds]);
+  }, [status, resolveKey, snapshotIntervalMs]);
+
+  // Reset snapshot freshness state when the universe changes — a stale
+  // "refreshed Ns ago" referring to the previous list would mislead the
+  // user. The subscriber's first sync will set it again from the shared
+  // poller (which may already have a fresh `lastRunAt` from another
+  // widget that was open first).
+  useEffect(() => {
+    setLastSnapshotAt(null);
+    setRefreshing(false);
+  }, [resolveKey]);
+
+  const refreshNow = useCallback(() => {
+    const subscription = subscriptionRef.current;
+    if (subscription === null) return;
+    subscription.refreshNow();
+  }, []);
 
   // ─── Step 5: tick on bars-cache mutation so we re-evaluate ───────────
   useBarsCacheTick();
@@ -874,8 +865,32 @@ export function useScreenerData(
     });
   }, [baseRows, compiled]);
 
+  // Stable signature of `baseRows`'s symbol *set + order*. Tick mutations
+  // preserve length and symbol order (only `quote` fields swap), so this
+  // string is constant across quote ticks but flips on a real list switch
+  // or universe change. Pairs with `computed.forSymbolSig` so the consumer
+  // sees `computed.rows` even when `baseRows` got a fresh array reference
+  // from a tick — instead of falling back to placeholders and forcing the
+  // "X of Y symbols match" counter to flicker between filtered & unfiltered.
+  const baseRowsSig = useMemo(() => {
+    if (baseRows.length === 0) return "0";
+    const last = baseRows.length - 1;
+    return `${baseRows.length}|${baseRows[0]!.symbol}|${baseRows[last >> 1]!.symbol}|${baseRows[last]!.symbol}`;
+  }, [baseRows]);
+
   const [computed, setComputed] = useState<{
     forBaseRows: BaseRow[] | null;
+    /** Symbol-set signature for `forBaseRows`. See `baseRowsSig` above. */
+    forSymbolSig: string | null;
+    /**
+     * The `compiled` snapshot the latest result was built against. Used to
+     * decide whether the result is genuinely stale (column set changed,
+     * cold-load not yet complete) vs just lagging by one tick because
+     * `baseRows` swapped while the async build was in flight. The latter
+     * happens on every quote tick during market hours and must NOT flip
+     * the "building" flag — otherwise the indicator flashes constantly.
+     */
+    forCompiled: CompiledColumns | null;
     rows: ScreenerRow[];
     /**
      * `true` while the chunked build is still in progress. Filter/sort do
@@ -886,7 +901,13 @@ export function useScreenerData(
      * indicator if it wants.
      */
     building: boolean;
-  }>({ forBaseRows: null, rows: [], building: false });
+  }>({
+    forBaseRows: null,
+    forSymbolSig: null,
+    forCompiled: null,
+    rows: [],
+    building: false,
+  });
 
   /**
    * Last filter+sort application — reused across ticks so the table doesn't
@@ -913,7 +934,13 @@ export function useScreenerData(
 
   useEffect(() => {
     if (baseRows.length === 0) {
-      setComputed({ forBaseRows: baseRows, rows: [], building: false });
+      setComputed({
+        forBaseRows: baseRows,
+        forSymbolSig: baseRowsSig,
+        forCompiled: compiled,
+        rows: [],
+        building: false,
+      });
       return;
     }
     let cancelled = false;
@@ -1019,7 +1046,13 @@ export function useScreenerData(
           }
           if (same) return prev;
         }
-        return { forBaseRows: baseRows, rows: finalRows, building: false };
+        return {
+          forBaseRows: baseRows,
+          forSymbolSig: baseRowsSig,
+          forCompiled: compiled,
+          rows: finalRows,
+          building: false,
+        };
       });
     })();
 
@@ -1029,18 +1062,47 @@ export function useScreenerData(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseRows, compiled, sort, bypassFilters, barsCacheVersion, autoSort]);
 
-  // If the most recent compute pass was for a stale `baseRows` (list switch
-  // mid-render, before the effect above gets a chance to push a fresh
-  // result), fall back to the synchronous placeholder set so the user
-  // never sees the previous list's symbols in the new list's window.
-  const rows =
-    computed.forBaseRows === baseRows ? computed.rows : placeholderRows;
+  // If the symbol-set signature matches, `computed.rows` is valid for the
+  // *current* universe — even when `computed.forBaseRows !== baseRows`
+  // (which happens on every quote tick because `setBaseRows` always swaps
+  // the array ref). On a genuine list switch the signature flips and we
+  // fall back to `placeholderRows` so the user never sees the previous
+  // list's symbols in the new list's window. The `forBaseRows === baseRows`
+  // legacy check kept in OR so an exact-array match always wins (covers
+  // the freshly-set empty-universe case where sig is "0" both sides).
+  const sigMatch =
+    computed.forBaseRows === baseRows ||
+    computed.forSymbolSig === baseRowsSig;
+  const rows = sigMatch ? computed.rows : placeholderRows;
 
-  // Treat as "building" only while the result is for the current
-  // baseRows — a stale-tagged compute pass means we're showing
-  // placeholders synchronously, which already implies "no filter/sort".
-  const building =
-    computed.forBaseRows === baseRows ? computed.building : true;
+  // Hold the last filtered count across the brief lag between a quote
+  // tick mutating `baseRows` and the chunked build's `setComputed` —
+  // without this, the widget footer would flash universe-count → filtered
+  // for one paint per tick. Resets when the universe changes (sig flip).
+  const lastFilteredCountRef = useRef<number>(0);
+  const lastFilteredSigRef = useRef<string | null>(null);
+  if (sigMatch && computed.forSymbolSig !== null) {
+    lastFilteredCountRef.current = computed.rows.length;
+    lastFilteredSigRef.current = computed.forSymbolSig;
+  } else if (lastFilteredSigRef.current !== baseRowsSig) {
+    // Universe changed — drop the stale filtered count so the footer
+    // doesn't briefly show "47 of 3000" for a list that no longer
+    // contains any of those filtered symbols.
+    lastFilteredCountRef.current = baseRows.length;
+    lastFilteredSigRef.current = baseRowsSig;
+  }
+  const filteredCount = sigMatch
+    ? computed.rows.length
+    : lastFilteredCountRef.current;
+
+  // Building is keyed on `compiled`, not `baseRows`. `baseRows` gets a
+  // fresh array reference on every quote tick (each `setBaseRows` produces
+  // new objects for changed symbols), so identity-checking it would flip
+  // `building` to `true` between every tick render and the trailing
+  // setComputed — flashing the "Building columns…" banner continuously
+  // during market hours. `compiled` only changes on column edit/add/remove,
+  // which is the only time a genuine cold-rebuild happens.
+  const building = computed.forCompiled !== compiled;
 
   return {
     rows,
@@ -1050,6 +1112,11 @@ export function useScreenerData(
     setVisibleSymbols,
     building,
     totalCount: baseRows.length,
+    filteredCount,
+    lastSnapshotAt,
+    snapshotIntervalMs,
+    refreshing,
+    refreshNow,
   };
 }
 

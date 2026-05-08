@@ -386,11 +386,12 @@ export async function persistBars(
   onProgress?: SyncProgressFn,
   cancel?: CancelToken,
   concurrency: number = DEFAULT_CONCURRENCY,
-): Promise<{ ok: number; failed: number }> {
+): Promise<{ ok: number; failed: number; failedSymbols: string[] }> {
   let nextIndex = 0;
   let completed = 0;
   let ok = 0;
   let failed = 0;
+  const failedSymbols: string[] = [];
 
   const worker = async (): Promise<void> => {
     for (;;) {
@@ -435,15 +436,19 @@ export async function persistBars(
       // Progress is reported in completion order, not submission order — the
       // counter still advances monotonically, so the UI stays well-behaved.
       completed++;
-      if (success) ok++;
-      else failed++;
+      if (success) {
+        ok++;
+      } else {
+        failed++;
+        failedSymbols.push(symbol);
+      }
       onProgress?.(completed, symbols.length, symbol, success);
     }
   };
 
   const pool = Math.max(1, Math.min(concurrency, symbols.length || 1));
   await Promise.all(Array.from({ length: pool }, () => worker()));
-  return { ok, failed };
+  return { ok, failed, failedSymbols };
 }
 
 /**

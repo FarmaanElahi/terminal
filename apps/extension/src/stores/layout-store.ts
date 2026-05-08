@@ -172,6 +172,7 @@ interface LayoutActions {
   ) => void;
 
   setTabChannel: (tabId: string, color: ChannelColor | null) => void;
+  renameTab: (tabId: string, title: string) => void;
 
   floatPane: (paneId: string) => void;
   dockPane: (floatingId: string, targetPaneId: string, zone: DropZone) => void;
@@ -527,6 +528,33 @@ export const useLayoutStore = create<LayoutStore>((set, get) => ({
         return { ...node, children: node.children.map(updateIn) };
       };
       return mutateActiveLayout(state, (l) => ({ root: updateIn(l.root) }));
+    });
+  },
+
+  renameTab: (tabId, title) => {
+    const trimmed = title.trim();
+    if (trimmed.length === 0) return;
+    set((state) => {
+      const layout = state.layouts.find((l) => l.id === state.activeLayoutId);
+      if (layout === undefined) return {};
+      const updateIn = (node: LayoutNode): LayoutNode => {
+        if (node.type === "pane") {
+          return {
+            ...node,
+            tabs: node.tabs.map((t) =>
+              t.id === tabId ? { ...t, title: trimmed } : t,
+            ),
+          };
+        }
+        return { ...node, children: node.children.map(updateIn) };
+      };
+      return mutateActiveLayout(state, (l) => ({
+        root: updateIn(l.root),
+        floatingWindows: l.floatingWindows.map((fw) => ({
+          ...fw,
+          pane: updateIn(fw.pane) as PaneNode,
+        })),
+      }));
     });
   },
 

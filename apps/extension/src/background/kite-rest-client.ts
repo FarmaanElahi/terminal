@@ -191,16 +191,6 @@ export class KiteRestClient {
             def.method === "GET" || def.method === "DELETE"
               ? undefined
               : built.body ?? "",
-          // Bypass the HTTP cache. Kite's responses sometimes come with
-          // Cache-Control headers that make Chrome insert
-          // If-None-Match on subsequent requests; the orders poller
-          // (which hits /orders every couple of seconds) was getting
-          // back 304 Not Modified, which `resp.ok` reports as false,
-          // so the poller's failure-streak counter tripped and the
-          // status banner started showing "Order poll failing —
-          // retrying…". The bandwidth saved by caching is negligible
-          // here.
-          cache: "no-store",
         },
         {
           // Order placement / modify / cancel are write ops — duplicate
@@ -221,9 +211,9 @@ export class KiteRestClient {
       };
     }
 
-    // Belt-and-braces: if a 304 still slips through (intermediate proxy
-    // or service worker cache), pretend it was a 200 with empty data so
-    // the caller (poller) keeps the snapshot it already has.
+    // 304 Not Modified: Kite says our cached snapshot is still good.
+    // Surface as a successful no-op — the caller (poller) keeps the
+    // data it already has and skips diffing.
     if (resp.status === 304) {
       return { ok: true, status: 304, data: undefined };
     }

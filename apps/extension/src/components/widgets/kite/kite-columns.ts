@@ -200,6 +200,7 @@ export const HOLDING_COLUMNS: ReadonlyArray<KiteColumn<KiteHolding>> = [
 
 export const DEFAULT_HOLDING_COLUMNS: ReadonlyArray<string> = [
   "quantity",
+  "t1_quantity",
   "average_price",
   "last_price",
   "pnl",

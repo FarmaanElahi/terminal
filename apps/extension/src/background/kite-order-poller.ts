@@ -112,6 +112,13 @@ export class KiteOrderPoller {
       }
       this.failureStreak = 0;
       this.setStatus("connected");
+      // 304 path returns `data: undefined` from the REST client — the
+      // server vouches for our cached snapshot, so don't disturb it.
+      if (res.data === undefined) {
+        // schedule the next tick (the finally block in tick() handles
+        // it for the normal path; we still want it here on early-out).
+        return;
+      }
       const orders = Array.isArray(res.data) ? (res.data as KiteOrder[]) : [];
       this.diffAndEmit(orders);
     } catch (err) {

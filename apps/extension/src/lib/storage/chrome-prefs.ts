@@ -40,7 +40,17 @@ export async function readChromePrefs(): Promise<Preferences | null> {
     const result = await chrome.storage.local.get(KEY);
     const raw = result[KEY];
     if (typeof raw !== "string" || raw.length === 0) return null;
-    return JSON.parse(raw) as Preferences;
+    const prefs = JSON.parse(raw) as Preferences;
+    const cs = prefs.chartStorage;
+    console.log(
+      `[chrome-prefs] read ok (total=${raw.length}B, ` +
+        `layouts=${cs?.layouts?.length ?? 0}, ` +
+        `studyTpls=${cs?.studyTemplates?.length ?? 0}, ` +
+        `drawTpls=${cs?.drawingTemplates?.length ?? 0}, ` +
+        `chartTpls=${cs?.chartTemplates?.length ?? 0}, ` +
+        `lineTools=${cs?.lineToolsAndGroups?.length ?? 0})`,
+    );
+    return prefs;
   } catch (err) {
     console.warn("[terminal:chrome-prefs] read failed:", err);
     return null;
@@ -59,6 +69,15 @@ export async function writeChromePrefs(prefs: Preferences): Promise<void> {
     const json = JSON.stringify(prefs);
     lastWrittenJson = json;
     await chrome.storage.local.set({ [KEY]: json });
+    const cs = prefs.chartStorage;
+    console.log(
+      `[chrome-prefs] write ok (total=${json.length}B, ` +
+        `layouts=${cs?.layouts?.length ?? 0}, ` +
+        `studyTpls=${cs?.studyTemplates?.length ?? 0}, ` +
+        `drawTpls=${cs?.drawingTemplates?.length ?? 0}, ` +
+        `chartTpls=${cs?.chartTemplates?.length ?? 0}, ` +
+        `lineTools=${cs?.lineToolsAndGroups?.length ?? 0})`,
+    );
   } catch (err) {
     console.warn("[terminal:chrome-prefs] write failed:", err);
   }

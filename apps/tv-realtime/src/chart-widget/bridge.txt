@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T05 (full IExternalSaveLoadAdapter + line-tools)");
+  console.log("[bridge] build 2026-05-09T06 (load_last_chart + sorted layouts)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -346,7 +346,11 @@
       autosize: true,
       theme: args.theme,
       timezone: "exchange",
-      load_last_chart: false,
+      // Auto-load the most recently modified layout via our adapter
+      // on init. `getAllCharts` sorts newest-first on the parent side,
+      // so TT picks the layout the user most recently saved/edited.
+      // First-time UX: with no layouts yet, TT just opens fresh.
+      load_last_chart: true,
       saved_data:
         args.savedState !== null && args.savedState !== undefined
           ? args.savedState

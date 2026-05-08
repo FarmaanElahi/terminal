@@ -280,13 +280,18 @@ export function UpstoxChartWidget({
     // → prefs-sync → chrome.storage.local pipeline.
     bridge.handle("chartGetAllLayouts", async () => {
       const layouts = usePrefsStore.getState().chartStorage.layouts;
-      const meta = layouts.map((l) => ({
-        id: l.id,
-        name: l.name,
-        symbol: l.symbol,
-        resolution: l.resolution,
-        modified_iso: new Date(l.modified).toISOString(),
-      }));
+      // Sort newest-first so `load_last_chart: true` picks the most
+      // recently saved/edited layout when TT walks the array.
+      const meta = layouts
+        .slice()
+        .sort((a, b) => b.modified - a.modified)
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          symbol: l.symbol,
+          resolution: l.resolution,
+          modified_iso: new Date(l.modified).toISOString(),
+        }));
       console.log(`[upstox-chart] chartGetAllLayouts → ${meta.length} layout(s)`);
       return meta;
     });

@@ -1,0 +1,293 @@
+/**
+ * Chart-iframe bridge JS.
+ *
+ * Runs inside the chart page hosted by `GET /widget`. The page is at
+ * a real HTTPS origin (the worker), so the TradingView Charting Library
+ * can use child iframes / blob URLs / inline scripts freely — none of
+ * the MV3 sandbox limitations apply here.
+ *
+ * The bridge:
+ *   - Loads `__terminalCustomIndicators` from the same-origin
+ *     custom-indicators script and registers them via
+ *     `custom_indicators_getter`.
+ *   - Implements a Datafeed that proxies every call to the parent
+ *     extension page via `window.postMessage`. The parent owns the
+ *     symbols-cache, the bus client, and the Upstox token.
+ *   - Echoes user-driven symbol/interval changes back to the parent
+ *     so the extension's channel bus stays in sync.
+ *
+ * Wire shapes are mirrored from
+ * `apps/extension/src/sandbox/chart-protocol.ts` — keep them in sync.
+ */
+
+(function () {
+  const SUPPORTED_RESOLUTIONS = [
+    "1", "2", "3", "5", "10", "15", "20", "30", "45",
+    "60", "120", "180", "240",
+    "1D", "1W", "1M", "3M", "6M", "12M",
+  ];
+  const TV_LIBRARY_PATH = "/cl/";
+
+  const containerEl = document.getElementById("chart");
+  const statusEl = document.getElementById("status");
+
+  let widget = null;
+  let widgetReady = false;
+  let currentSymbol = "";
+  let currentResolution = "1D";
+  let pendingSetSymbol = null;
+
+  const post = (msg) => {
+    try {
+      window.parent.postMessage(msg, "*");
+    } catch (err) {
+      console.warn("[bridge] postMessage failed:", err);
+    }
+  };
+
+  const pendingBars = new Map();
+  const pendingResolve = new Map();
+  const subscriptions = new Map();
+  let reqSeq = 1;
+  const nextReqId = (prefix) => prefix + "-" + reqSeq++;
+
+  function showStatus(text) {
+    if (statusEl === null) return;
+    statusEl.textContent = text;
+    statusEl.dataset.visible = "true";
+  }
+  function hideStatus() {
+    if (statusEl === null) return;
+    statusEl.dataset.visible = "false";
+  }
+
+  window.addEventListener("message", (ev) => {
+    const data = ev.data;
+    if (data === undefined || data === null || typeof data !== "object") return;
+    switch (data.kind) {
+      case "init":
+        mountWidget(data);
+        return;
+      case "set-symbol": {
+        if (widget !== null && widgetReady && data.symbol !== currentSymbol) {
+          currentSymbol = data.symbol;
+          try {
+            widget.activeChart().setSymbol(data.symbol);
+          } catch (err) {
+            console.warn("[bridge] setSymbol failed:", err);
+          }
+        } else if (!widgetReady) {
+          pendingSetSymbol = data.symbol;
+        }
+        return;
+      }
+      case "set-theme":
+        if (widget !== null && widgetReady) {
+          try { widget.changeTheme(data.theme); }
+          catch (err) { console.warn("[bridge] changeTheme failed:", err); }
+        }
+        return;
+      case "bars-result": {
+        const p = pendingBars.get(data.reqId);
+        if (p === undefined) return;
+        pendingBars.delete(data.reqId);
+        if (data.error !== undefined) p.reject(data.error);
+        else p.resolve(data.bars, data.noData);
+        return;
+      }
+      case "resolve-result": {
+        const p = pendingResolve.get(data.reqId);
+        if (p === undefined) return;
+        pendingResolve.delete(data.reqId);
+        p.resolve(data.info);
+        return;
+      }
+      case "tick": {
+        const sub = subscriptions.get(data.subId);
+        if (sub === undefined) return;
+        try { sub.onTick(data.bar); }
+        catch (err) { console.warn("[bridge] onTick threw:", err); }
+        return;
+      }
+    }
+  });
+
+  function makeDatafeed() {
+    return {
+      onReady(cb) {
+        setTimeout(() => cb({
+          supported_resolutions: SUPPORTED_RESOLUTIONS,
+          exchanges: [
+            { value: "NSE", name: "NSE", desc: "National Stock Exchange" },
+            { value: "BSE", name: "BSE", desc: "Bombay Stock Exchange" },
+          ],
+          symbols_types: [
+            { name: "Stock", value: "stock" },
+            { name: "Index", value: "index" },
+          ],
+        }), 0);
+      },
+      searchSymbols(_userInput, _exchange, _symbolType, onResult) {
+        onResult([]);
+      },
+      resolveSymbol(symbolName, onResolve, onError) {
+        const reqId = nextReqId("resolve");
+        pendingResolve.set(reqId, {
+          resolve: (info) => {
+            if (info === null) {
+              onError("Upstox does not support this symbol");
+              return;
+            }
+            onResolve({
+              name: info.name,
+              full_name: info.symbol,
+              ticker: info.symbol,
+              description: info.description,
+              type: info.type,
+              session: "0915-1530",
+              exchange: info.exchange,
+              listed_exchange: info.exchange,
+              timezone: "Asia/Kolkata",
+              format: "price",
+              pricescale: info.pricescale,
+              minmov: 1,
+              has_intraday: true,
+              has_daily: true,
+              has_weekly_and_monthly: true,
+              supported_resolutions: SUPPORTED_RESOLUTIONS,
+              data_status: "streaming",
+              logo_urls: info.logoUrls,
+            });
+          },
+        });
+        post({ kind: "resolve-symbol", reqId, symbol: symbolName });
+      },
+      getBars(symbolInfo, resolution, periodParams, onResult, onError) {
+        const reqId = nextReqId("bars");
+        pendingBars.set(reqId, {
+          resolve: (bars, noData) => {
+            onResult(
+              bars.map((b) => ({
+                time: b.ts,
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume,
+              })),
+              { noData }
+            );
+          },
+          reject: onError,
+        });
+        post({
+          kind: "get-bars",
+          reqId,
+          symbol: symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name,
+          resolution,
+          fromSec: periodParams.from,
+          toSec: periodParams.to,
+          firstRequest: periodParams.firstDataRequest === true,
+        });
+      },
+      subscribeBars(symbolInfo, resolution, onTick, listenerGuid) {
+        const symbol = symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name;
+        subscriptions.set(listenerGuid, {
+          symbol,
+          resolution,
+          onTick: (b) => onTick({
+            time: b.ts,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+          }),
+        });
+        post({ kind: "subscribe-bars", subId: listenerGuid, symbol, resolution });
+      },
+      unsubscribeBars(listenerGuid) {
+        if (!subscriptions.has(listenerGuid)) return;
+        subscriptions.delete(listenerGuid);
+        post({ kind: "unsubscribe-bars", subId: listenerGuid });
+      },
+    };
+  }
+
+  function mountWidget(args) {
+    if (typeof TradingView === "undefined") {
+      showStatus("TradingView Charting Library failed to load — check the /cl/ proxy.");
+      return;
+    }
+    currentSymbol = args.initialSymbol;
+    currentResolution = args.initialResolution;
+    showStatus("Loading chart…");
+
+    const tv = new TradingView.widget({
+      symbol: args.initialSymbol,
+      interval: args.initialResolution,
+      container: containerEl,
+      datafeed: makeDatafeed(),
+      library_path: TV_LIBRARY_PATH,
+      locale: "en",
+      autosize: true,
+      theme: args.theme,
+      timezone: "exchange",
+      load_last_chart: false,
+      saved_data: args.savedState !== null && args.savedState !== undefined
+        ? args.savedState
+        : undefined,
+      auto_save_delay: 5,
+      custom_indicators_getter: typeof window.__terminalCustomIndicators === "function"
+        ? window.__terminalCustomIndicators
+        : undefined,
+      enabled_features: [
+        "show_symbol_logos",
+        "show_exchange_logos",
+        "use_localstorage_for_settings",
+        "save_chart_properties_to_local_storage",
+      ],
+      loading_screen: {
+        backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",
+        foregroundColor: "#6366f1",
+      },
+      overrides: {
+        "paneProperties.background": args.theme === "dark" ? "#09090b" : "#ffffff",
+        "paneProperties.backgroundType": "solid",
+      },
+    });
+
+    widget = tv;
+    tv.onChartReady(() => {
+      widgetReady = true;
+      hideStatus();
+
+      if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {
+        try {
+          tv.activeChart().setSymbol(pendingSetSymbol);
+          currentSymbol = pendingSetSymbol;
+        } catch (err) {
+          console.warn("[bridge] queued setSymbol failed:", err);
+        }
+        pendingSetSymbol = null;
+      }
+
+      try {
+        tv.activeChart().onSymbolChanged().subscribe(null, () => {
+          const next = tv.activeChart().symbol();
+          if (next === currentSymbol) return;
+          currentSymbol = next;
+          post({ kind: "symbol-changed", symbol: next });
+        });
+        tv.activeChart().onIntervalChanged().subscribe(null, (interval) => {
+          currentResolution = interval;
+          post({ kind: "interval-changed", interval });
+        });
+      } catch (err) {
+        console.warn("[bridge] subscribe to TV events failed:", err);
+      }
+    });
+  }
+
+  post({ kind: "ready" });
+})();

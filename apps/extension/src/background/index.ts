@@ -23,6 +23,7 @@ import { setupEodRefresh } from "./eod-refresh.js";
 import { KiteHub } from "./kite-hub.js";
 import { KiteRestClient } from "./kite-rest-client.js";
 import { QuoteHub } from "./quote-hub.js";
+import { UpstoxBarsHub } from "./upstox/upstox-bars-hub.js";
 import { WsClient, type ProxyClientMsg, type ProxyServerMsg } from "./ws-client.js";
 
 interface KiteSwSettings {
@@ -168,17 +169,38 @@ async function boot(): Promise<void> {
     },
   );
 
+  const upstoxBarsHub = new UpstoxBarsHub({
+    onTick: (clientId, instrumentKey, ohlc) => {
+      bus.sendTo(clientId, {
+        t: "upstox-bar-tick",
+        instrumentKey,
+        interval: ohlc.interval,
+        ts: ohlc.ts,
+        open: ohlc.open,
+        high: ohlc.high,
+        low: ohlc.low,
+        close: ohlc.close,
+        volume: ohlc.vol,
+      });
+    },
+    onStatus: (status) => {
+      bus.broadcast({ t: "upstox-feed-status", status });
+    },
+  });
+
   const bus = new Bus({
     ws,
     quoteHub,
     chartHub,
     barStreamHub,
     kiteHub,
+    upstoxBarsHub,
     getWsStatus: () => currentStatus,
     setWsUrl: (url) => {
       void persistWsUrl(url);
       ws.setUrl(url);
     },
+    setUpstoxToken: (token) => upstoxBarsHub.setToken(token),
   });
 
   ws.connect();

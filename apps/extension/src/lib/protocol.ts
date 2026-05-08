@@ -17,6 +17,21 @@
 /** `[timestamp_seconds, open, high, low, close, volume]` */
 export type Bar = [number, number, number, number, number, number];
 
+/**
+ * Upstox V3 candle bar surfaced over the bus. Timestamps are epoch ms
+ * (UTC); volume / oi are integers from Upstox. Wire shape kept flat so
+ * the chart-side datafeed can `.map()` directly into TV's bar object.
+ */
+export interface UpstoxBar {
+  ts: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  oi: number;
+}
+
 export interface QuoteData {
   lp?: number;
   lp_time?: number;
@@ -234,7 +249,34 @@ export type ClientMsg =
    * already listens on `chrome.storage.onChanged`; this is an explicit
    * fallback the UI can trigger.
    */
-  | { t: "kite-refresh-accounts" };
+  | { t: "kite-refresh-accounts" }
+  // ── Upstox ──────────────────────────────────────────────────────────────
+  /**
+   * One-shot historical / intraday candle fetch from Upstox V3 (public, no
+   * auth required). The SW uses an internal 60s cache + in-flight dedup so
+   * many simultaneous opens of the same chart share one HTTP fan-out.
+   */
+  | {
+      t: "upstox-bars";
+      reqId: string;
+      instrumentKey: string;
+      resolution: string;
+      fromSec?: number;
+      toSec?: number;
+    }
+  /**
+   * Subscribe / unsubscribe for live ticks via the singleton Upstox
+   * WebSocket feed. Requires `upstox-set-token` to have been called with
+   * a valid access token; otherwise the feed stays closed and no ticks
+   * are delivered (the chart's history still loads via REST).
+   */
+  | { t: "upstox-sub-bars"; instrumentKeys: string[] }
+  | { t: "upstox-unsub-bars"; instrumentKeys: string[] }
+  /**
+   * Hand the SW the access token to use for the realtime WS. Passing
+   * `null` (or empty string) tears down the feed.
+   */
+  | { t: "upstox-set-token"; token: string | null };
 
 // ---------------------------------------------------------------------------
 // SW → Client
@@ -310,7 +352,30 @@ export type ServerMsg =
       t: "kite-stream-status";
       accountId: string;
       status: WsStatus;
-    };
+    }
+  // ── Upstox ──────────────────────────────────────────────────────────────
+  | {
+      t: "upstox-bars-result";
+      reqId: string;
+      bars?: UpstoxBar[];
+      error?: string;
+    }
+  /** Streaming bar tick from the Upstox WS. `interval` is the Upstox
+   *  feed-side string ("I1", "1d", …) — consumers map it back to their
+   *  own resolution if needed. */
+  | {
+      t: "upstox-bar-tick";
+      instrumentKey: string;
+      interval: string;
+      ts: number;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+      volume: number;
+    }
+  /** Connection state of the singleton Upstox feed. */
+  | { t: "upstox-feed-status"; status: WsStatus };
 
 export const PORT_NAME = "terminal";
 

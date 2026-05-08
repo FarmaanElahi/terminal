@@ -26,6 +26,7 @@ import type { BarStreamHub } from "./bar-stream-hub.js";
 import type { ChartHub, ChartResult } from "./chart-hub.js";
 import type { KiteHub } from "./kite-hub.js";
 import type { QuoteHub } from "./quote-hub.js";
+import type { UpstoxBarsHub } from "./upstox/upstox-bars-hub.js";
 import type { WsClient } from "./ws-client.js";
 
 interface Client {
@@ -40,6 +41,7 @@ export interface BusDeps {
   chartHub: ChartHub;
   barStreamHub: BarStreamHub;
   kiteHub: KiteHub;
+  upstoxBarsHub: UpstoxBarsHub;
   /** Looks up the current WS status (source of truth lives in ws-client). */
   getWsStatus: () => WsStatus;
   /**
@@ -47,6 +49,8 @@ export interface BusDeps {
    * `set-ws-url` to the sidepanel.
    */
   setWsUrl: (url: string) => void;
+  /** Hand the SW a fresh Upstox access token (or null to clear). */
+  setUpstoxToken: (token: string | null) => void;
 }
 
 export class Bus {
@@ -114,6 +118,7 @@ export class Bus {
       this.deps.chartHub.dropClient(id);
       this.deps.barStreamHub.dropClient(id);
       this.deps.kiteHub.dropClient(id);
+      this.deps.upstoxBarsHub.dropClient(id);
     });
   }
 
@@ -195,6 +200,43 @@ export class Bus {
       case "kite-refresh-accounts":
         // No-op at the SW level — the hub watches chrome.storage.onChanged.
         return;
+      case "upstox-bars":
+        void this.handleUpstoxBars(client, msg.reqId, msg.instrumentKey, msg.resolution, msg.fromSec, msg.toSec);
+        return;
+      case "upstox-sub-bars":
+        this.deps.upstoxBarsHub.subscribe(client.id, msg.instrumentKeys);
+        return;
+      case "upstox-unsub-bars":
+        this.deps.upstoxBarsHub.unsubscribe(client.id, msg.instrumentKeys);
+        return;
+      case "upstox-set-token":
+        this.deps.setUpstoxToken(msg.token);
+        return;
+    }
+  }
+
+  private async handleUpstoxBars(
+    client: Client,
+    reqId: string,
+    instrumentKey: string,
+    resolution: string,
+    fromSec: number | undefined,
+    toSec: number | undefined,
+  ): Promise<void> {
+    try {
+      const bars = await this.deps.upstoxBarsHub.fetchBars({
+        instrumentKey,
+        resolution,
+        fromSec,
+        toSec,
+      });
+      client.post({ t: "upstox-bars-result", reqId, bars });
+    } catch (err) {
+      client.post({
+        t: "upstox-bars-result",
+        reqId,
+        error: err instanceof Error ? err.message : "fetch failed",
+      });
     }
   }
 

@@ -27,6 +27,7 @@ import {
   type ScanResponse,
   type ServerMsg,
   type SymbolHit,
+  type UpstoxBar,
   type WsStatus,
 } from "./protocol.js";
 
@@ -38,6 +39,19 @@ type TvSymbolHandler = (symbol: string) => void;
 type KiteOrderHandler = (accountId: string, order: KiteOrder) => void;
 type KiteStreamStatusHandler = (accountId: string, status: WsStatus) => void;
 type KiteAuthRequiredHandler = (accountId: string) => void;
+type UpstoxTickHandler = (
+  instrumentKey: string,
+  tick: {
+    interval: string;
+    ts: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+  },
+) => void;
+type UpstoxFeedStatusHandler = (status: WsStatus) => void;
 
 interface PendingBars {
   resolve: (r: { chartId: string; bars: Bar[] }) => void;
@@ -57,6 +71,10 @@ interface PendingScan {
 }
 interface PendingKiteRest {
   resolve: (data: unknown) => void;
+  reject: (err: Error) => void;
+}
+interface PendingUpstoxBars {
+  resolve: (bars: UpstoxBar[]) => void;
   reject: (err: Error) => void;
 }
 
@@ -99,6 +117,16 @@ export class BusClient {
   >();
   private readonly kiteAuthRequiredHandlers = new Set<KiteAuthRequiredHandler>();
   private readonly pendingKiteRest = new Map<string, PendingKiteRest>();
+
+  // Upstox.
+  private readonly pendingUpstoxBars = new Map<string, PendingUpstoxBars>();
+  /** instrumentKey → set of tick handlers. */
+  private readonly upstoxTickHandlers = new Map<
+    string,
+    Set<UpstoxTickHandler>
+  >();
+  private readonly upstoxFeedStatusHandlers = new Set<UpstoxFeedStatusHandler>();
+  private upstoxFeedStatus: WsStatus = "disconnected";
 
   private reqSeq = 1;
 
@@ -401,6 +429,85 @@ export class BusClient {
     };
   }
 
+  // ── Upstox ──────────────────────────────────────────────────────────────
+
+  /** One-shot REST candle fetch (history + intraday). */
+  fetchUpstoxBars(args: {
+    instrumentKey: string;
+    resolution: string;
+    fromSec?: number;
+    toSec?: number;
+  }): Promise<UpstoxBar[]> {
+    const reqId = this.nextReqId("u");
+    return new Promise((resolve, reject) => {
+      this.pendingUpstoxBars.set(reqId, { resolve, reject });
+      this.send({
+        t: "upstox-bars",
+        reqId,
+        instrumentKey: args.instrumentKey,
+        resolution: args.resolution,
+        ...(args.fromSec !== undefined ? { fromSec: args.fromSec } : {}),
+        ...(args.toSec !== undefined ? { toSec: args.toSec } : {}),
+      });
+    });
+  }
+
+  /**
+   * Subscribe to live ticks for `instrumentKey` from the singleton
+   * Upstox WebSocket. The SW ref-counts the upstream subscription, so
+   * many callers on the same key share one WS sub.
+   *
+   * Realtime ticks only flow if `setUpstoxToken` has been called with a
+   * valid access token. Without a token the feed stays closed; the
+   * subscribe call still returns a cleanup function — useful for
+   * idempotent mount/unmount paths.
+   */
+  subscribeUpstoxTicks(
+    instrumentKey: string,
+    handler: UpstoxTickHandler,
+  ): () => void {
+    let set = this.upstoxTickHandlers.get(instrumentKey);
+    const fresh = set === undefined;
+    if (set === undefined) {
+      set = new Set();
+      this.upstoxTickHandlers.set(instrumentKey, set);
+    }
+    set.add(handler);
+    if (fresh) {
+      this.send({ t: "upstox-sub-bars", instrumentKeys: [instrumentKey] });
+    }
+    return () => {
+      const s = this.upstoxTickHandlers.get(instrumentKey);
+      if (s === undefined) return;
+      s.delete(handler);
+      if (s.size === 0) {
+        this.upstoxTickHandlers.delete(instrumentKey);
+        this.send({
+          t: "upstox-unsub-bars",
+          instrumentKeys: [instrumentKey],
+        });
+      }
+    };
+  }
+
+  /** Hand the SW the access token to use for the realtime feed. */
+  setUpstoxToken(token: string | null): void {
+    this.send({ t: "upstox-set-token", token });
+  }
+
+  onUpstoxFeedStatus(handler: UpstoxFeedStatusHandler): () => void {
+    this.upstoxFeedStatusHandlers.add(handler);
+    // Snapshot current status synchronously.
+    try {
+      handler(this.upstoxFeedStatus);
+    } catch {
+      /* ignore */
+    }
+    return () => {
+      this.upstoxFeedStatusHandlers.delete(handler);
+    };
+  }
+
   // --- internal ---
 
   private nextReqId(prefix: string): string {
@@ -589,6 +696,52 @@ export class BusClient {
         }
         return;
       }
+      case "upstox-bars-result": {
+        const p = this.pendingUpstoxBars.get(msg.reqId);
+        if (p === undefined) return;
+        this.pendingUpstoxBars.delete(msg.reqId);
+        if (msg.error !== undefined) p.reject(new Error(msg.error));
+        else p.resolve(msg.bars ?? []);
+        return;
+      }
+      case "upstox-bar-tick": {
+        const set = this.upstoxTickHandlers.get(msg.instrumentKey);
+        if (set === undefined) return;
+        const tick = {
+          interval: msg.interval,
+          ts: msg.ts,
+          open: msg.open,
+          high: msg.high,
+          low: msg.low,
+          close: msg.close,
+          volume: msg.volume,
+        };
+        for (const h of set) {
+          try {
+            h(msg.instrumentKey, tick);
+          } catch (err) {
+            console.error(
+              "[terminal:bus-client] upstox tick handler threw:",
+              err,
+            );
+          }
+        }
+        return;
+      }
+      case "upstox-feed-status": {
+        this.upstoxFeedStatus = msg.status;
+        for (const h of this.upstoxFeedStatusHandlers) {
+          try {
+            h(msg.status);
+          } catch (err) {
+            console.error(
+              "[terminal:bus-client] upstox feed-status handler threw:",
+              err,
+            );
+          }
+        }
+        return;
+      }
     }
   }
 
@@ -603,6 +756,8 @@ export class BusClient {
     this.pendingScan.clear();
     for (const p of this.pendingKiteRest.values()) p.reject(err);
     this.pendingKiteRest.clear();
+    for (const p of this.pendingUpstoxBars.values()) p.reject(err);
+    this.pendingUpstoxBars.clear();
 
     // Bar streams: drop any pending initial-fetch reqId; keep handlers so
     // callers can re-subscribe when the SW reconnects.

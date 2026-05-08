@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "mirror:tv": "node scripts/mirror-charting-library.mjs"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

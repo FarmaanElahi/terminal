@@ -17,6 +17,7 @@ import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-w
 import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
+import { UpstoxChartWidget } from "../components/widgets/upstox-chart/upstox-chart-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -44,6 +45,22 @@ export function registerAllWidgets(): void {
     icon: "LineChart",
     component: MiniChartWidget,
     defaultSettings: { timeframe: "1D", lookback: 500 },
+  });
+
+  // Upstox-backed full chart — TradingView Charting Library inside a
+  // sandboxed iframe; bars from Upstox V3 (public history+intraday, WS
+  // realtime once the user logs in).
+  registerWidget({
+    type: "upstox_chart",
+    title: "Chart",
+    icon: "CandlestickChart",
+    component: UpstoxChartWidget,
+    defaultSettings: {
+      symbol: null,
+      interval: "1D",
+      realtimeAccountId: null,
+      chartState: null,
+    },
   });
 
   registerWidget({

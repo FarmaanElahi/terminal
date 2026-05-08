@@ -19,6 +19,7 @@ import {
 } from "../lib/prefs-sync.js";
 import { registerAllWidgets } from "../lib/register-widgets.js";
 import { hydrateKiteStore } from "../stores/kite-store.js";
+import { hydrateUpstoxStore } from "../stores/upstox-store.js";
 import {
   createDebouncedSaver,
   defaultPreferences,
@@ -76,6 +77,7 @@ function Workspace(): React.ReactElement {
 
       hydrateStores(prefs);
       void hydrateKiteStore();
+      void hydrateUpstoxStore();
       setPrefsLoaded(true);
     };
     void boot();

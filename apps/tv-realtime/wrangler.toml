@@ -29,3 +29,12 @@ new_sqlite_classes = ["TradingViewProxyDO"]
 
 [observability]
 enabled = true
+
+# Text imports for the chart widget bridge JS + custom indicators.
+# Keeps the source as plain `.txt` files so they ship as strings in the
+# worker bundle and the chart widget HTML can inline them without a
+# separate build step.
+[[rules]]
+type = "Text"
+globs = ["**/*.txt"]
+fallthrough = false

@@ -1,3 +1,7 @@
+import {
+  handleChartWidget,
+  handleChartingLibProxy,
+} from "./chart-widget/index";
 import { handleMcp } from "./mcp";
 import type { Config, WorkerEnv } from "./protocol";
 
@@ -28,6 +32,23 @@ export async function handleHttp(
 
   if (url.pathname === "/mcp") {
     return handleMcp(req, env, cfg);
+  }
+
+  // Chart-widget hosting: serves the iframe HTML + bridge JS + custom
+  // indicators registry, plus a CORS-enabled reverse proxy of the TV
+  // charting-library CDN. Everything is on this origin so the chart
+  // (which uses inline scripts and same-origin child iframes) can run
+  // without the MV3 sandbox restrictions on the extension side.
+  if (
+    req.method === "GET" &&
+    (url.pathname === "/widget" ||
+      url.pathname === "/widget.js" ||
+      url.pathname === "/widget-indicators.js")
+  ) {
+    return handleChartWidget(url, cors);
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/cl/")) {
+    return handleChartingLibProxy(url, cors);
   }
 
   const stub = env.TV_PROXY.get(env.TV_PROXY.idFromName("global"));
@@ -163,6 +184,7 @@ const DEFAULT_SCAN_COLUMNS = [
   "low",
   "volume",
   "market_cap_basic",
+  "isin",
 ];
 
 export async function scanSymbols(
@@ -303,7 +325,7 @@ function indexHtml(): string {
   <ul>
     <li><a href="#overview">Overview</a> · <a href="#symbols">Symbol format</a></li>
     <li><a href="#ws">WebSocket API</a> — subscribe, unsubscribe, create_chart, load_more_bars, close_chart, ping; server pushes bar_update for live bar changes</li>
-    <li><a href="#http">HTTP API</a> — /search, /bars, /chart, /quote, /quotes, /scan, /health</li>
+    <li><a href="#http">HTTP API</a> — /search, /bars, /chart, /quote, /quotes, /scan, /widget, /cl/*, /health</li>
     <li><a href="#mcp">MCP server</a> — search_symbols, get_bars, get_quote, get_quotes, scan_symbols</li>
     <li><a href="#fields">Quote fields</a> · <a href="#bars-format">Bar format</a> · <a href="#errors">Errors</a></li>
     <li><a href="#config">Configuration</a> · <a href="#changelog">Changelog</a></li>
@@ -455,7 +477,7 @@ DELETE /chart/ch_1</code></pre>
 {
   "markets": ["india", "america"],
   "exchanges": ["NSE","BSE","NASDAQ","NYSE"],
-  "columns": ["name","description","close","volume","market_cap_basic"],
+  "columns": ["name","description","close","volume","market_cap_basic","isin"],
   "sort_by": "market_cap_basic",
   "sort_order": "desc",
   "range": [0, 50]
@@ -474,6 +496,16 @@ DELETE /chart/ch_1</code></pre>
     <tr><td><code>lang</code></td><td>No</td><td><code>en</code></td><td>Locale for descriptions.</td></tr>
   </tbody>
 </table>
+
+<h3><span class="pill get">GET</span> /widget</h3>
+<p class="sub">Returns a small HTML page that hosts the proprietary TradingView Charting Library at this origin (so it can run with the same-origin guarantees the library needs — Chrome's MV3 sandbox CSP forbids <code>allow-same-origin</code>, which makes the library impossible to host inside an extension sandbox page). The page loads <code>/cl/charting_library.standalone.js</code> from the proxy (below), <code>/widget-indicators.js</code> for the in-house custom indicators (Smart Candle Classifier + RMV), and <code>/widget.js</code> for the postMessage bridge that proxies datafeed calls to the parent (the extension sidepanel).</p>
+<p class="sub">The page is intended to be embedded as an iframe by the terminal Chrome extension. Frame-ancestors is restricted to <code>'self'</code> and <code>chrome-extension:</code>.</p>
+
+<h3><span class="pill get">GET</span> /widget.js · /widget-indicators.js</h3>
+<p class="sub">Companion JS bundles for <code>/widget</code>. <code>/widget.js</code> hosts the datafeed bridge, widget mount, and symbol/interval echo. <code>/widget-indicators.js</code> registers the in-house custom indicators on <code>window.__terminalCustomIndicators</code> for the chart's <code>custom_indicators_getter</code>.</p>
+
+<h3><span class="pill get">GET</span> /cl/&lt;path&gt;</h3>
+<p class="sub">Reverse-proxy to <code>https://charting-library.tradingview-widget.com/charting_library/&lt;path&gt;</code>. The upstream CDN does not send CORS headers; we add <code>Access-Control-Allow-Origin: *</code> and a 24h cache so the chart's dynamic <code>import()</code> chunks resolve cleanly. Used by <code>/widget</code> as <code>library_path: "/cl/"</code>.</p>
 
 <h3><span class="pill get">GET</span> /health</h3>
 <pre><code>{ "upstream": "ready", "clients": 2, "subs": 3,
@@ -570,6 +602,8 @@ DELETE /chart/ch_1</code></pre>
 
 <h2 id="changelog">Changelog</h2>
 <ul class="changelog">
+  <li><span class="ver">2026-05-08</span>Added the chart-widget host: <code>GET /widget</code> serves the iframe HTML, <code>GET /widget.js</code> + <code>/widget-indicators.js</code> serve the postMessage bridge and in-house custom indicators, and <code>GET /cl/&lt;path&gt;</code> reverse-proxies the TradingView Charting Library CDN with CORS. Hosts the chart at a real same-origin so the extension can iframe it instead of running TradingView inside an MV3 sandbox page (which forbids <code>allow-same-origin</code>).</li>
+  <li><span class="ver">2026-05-08</span>Added <code>isin</code> to <code>POST /scan</code> default columns. Lets clients map TradingView symbols to Upstox V3 instrument keys (<code>NSE_EQ|&lt;ISIN&gt;</code>) without an extra round-trip.</li>
   <li><span class="ver">2026-04-28</span>WS chart sessions now push <code>bar_update</code> messages in real time as the current forming bar changes (<code>du</code> frames from TradingView upstream).</li>
   <li><span class="ver">2026-04-25</span>Added <code>POST /scan</code> HTTP endpoint and <code>scan_symbols</code> MCP tool — proxies TradingView's screener with configurable markets, exchanges, columns, sort, and pagination. <code>is_primary=true</code> is always applied internally.</li>
   <li><span class="ver">2026-04-23</span>HTTP and MCP handlers now await the upstream WebSocket handshake (up to <code>UPSTREAM_READY_TIMEOUT_MS</code>, default 10 s) before starting chart/quote RPCs — fixes cold-start <code>upstream_not_ready</code> errors on <code>/bars</code>, <code>/chart</code>, and <code>/quotes</code>.</li>

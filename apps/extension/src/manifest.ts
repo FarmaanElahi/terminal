@@ -48,6 +48,8 @@ export default defineManifest({
     "http://localhost:8787/*",
     "https://api.kite.trade/*",
     "https://kite.zerodha.com/*",
+    "https://api.upstox.com/*",
+    "wss://api.upstox.com/*",
     "*://*.tradingview.com/*",
   ],
   content_scripts: [
@@ -72,4 +74,12 @@ export default defineManifest({
       matches: ["<all_urls>"],
     },
   ],
+  // No `sandbox` block / `content_security_policy.sandbox`: the chart
+  // widget iframes the worker's `GET /widget` route directly. The worker
+  // hosts the TradingView Charting Library at a real HTTPS origin so
+  // none of MV3's extension-page CSP restrictions apply. The default
+  // extension page CSP (`script-src 'self' 'wasm-unsafe-eval'`) doesn't
+  // restrict `frame-src`, so the sidepanel can iframe the worker URL
+  // without further plumbing — `host_permissions` already covers
+  // network access to the worker.
 });

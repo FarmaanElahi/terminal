@@ -37,7 +37,7 @@ import type { ScanQuery, ScanResponse } from "./protocol.js";
 import { getOne, putOne, STORE_SYMBOLS } from "./storage/idb.js";
 
 /** Bumped if the schema changes incompatibly (consumers should ignore older). */
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 /**
  * The fields we persist per symbol. Two flavours:
@@ -86,6 +86,13 @@ export interface SymbolMeta {
   chp?: number;
   /** Absolute change at sync time. */
   ch?: number;
+  /**
+   * ISIN (International Securities Identification Number) — TV's `isin`
+   * field. Required to build Upstox V3 instrument keys
+   * (`NSE_EQ|<ISIN>` / `BSE_EQ|<ISIN>`). Indices and instruments outside
+   * NSE/BSE typically lack this.
+   */
+  isin?: string;
 }
 
 /**
@@ -106,6 +113,7 @@ export const STATIC_FIELD_ORDER = [
   "volume",
   "change",
   "change_abs",
+  "isin",
 ] as const;
 
 /** On-disk shape. */
@@ -312,6 +320,7 @@ export function metaFromScanRow(
     volume,
     chp,
     ch,
+    isin,
   ] = row.d;
   if (typeof name === "string" && name.length > 0) meta.n = name;
   if (typeof desc === "string" && desc.length > 0) meta.d = desc;
@@ -335,6 +344,7 @@ export function metaFromScanRow(
   if (typeof volume === "number" && Number.isFinite(volume)) meta.v = volume;
   if (typeof chp === "number" && Number.isFinite(chp)) meta.chp = chp;
   if (typeof ch === "number" && Number.isFinite(ch)) meta.ch = ch;
+  if (typeof isin === "string" && isin.length > 0) meta.isin = isin;
   return meta;
 }
 
@@ -358,5 +368,6 @@ export function staticBagFromMeta(
     volume: meta.v ?? null,
     change: meta.chp ?? null,
     change_abs: meta.ch ?? null,
+    isin: meta.isin ?? null,
   };
 }

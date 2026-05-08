@@ -1,4 +1,5 @@
 import {
+  CandlestickChart,
   Database,
   ExternalLink,
   KeyRound,
@@ -15,6 +16,7 @@ import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
 import { KiteAccountsDialog } from "../KiteAccountsDialog.js";
 import { SettingsSheet } from "../SettingsSheet.js";
 import { SyncDialog } from "../SyncDialog.js";
+import { UpstoxAccountsDialog } from "../UpstoxAccountsDialog.js";
 
 /**
  * Terminal app header — hosts the layout-tab list plus connectivity/storage
@@ -27,6 +29,7 @@ export function AppHeader(): React.ReactElement {
   const [syncOpen, setSyncOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kiteOpen, setKiteOpen] = useState(false);
+  const [upstoxOpen, setUpstoxOpen] = useState(false);
   const inFullTab = isFullTab();
   useEffect(() => bus.onStatus(setStatus), [bus]);
 
@@ -79,6 +82,14 @@ export function AppHeader(): React.ReactElement {
           </button>
           <button
             type="button"
+            onClick={() => setUpstoxOpen(true)}
+            className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            title="Upstox accounts — login to enable realtime market-data feed on charts"
+          >
+            <CandlestickChart className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={() => setSettingsOpen(true)}
             className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             title="Settings — export / import preferences, clear cache"
@@ -90,6 +101,10 @@ export function AppHeader(): React.ReactElement {
 
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
       <KiteAccountsDialog open={kiteOpen} onClose={() => setKiteOpen(false)} />
+      <UpstoxAccountsDialog
+        open={upstoxOpen}
+        onClose={() => setUpstoxOpen(false)}
+      />
       <SettingsSheet
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

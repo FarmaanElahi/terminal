@@ -111,7 +111,9 @@ export function handleChartWidget(
       headers: withCors(
         {
           "Content-Type": "application/javascript; charset=utf-8",
-          "Cache-Control": "public, max-age=300",
+          // Match /widget HTML's TTL so a bridge change propagates to
+          // clients within a minute alongside any HTML changes.
+          "Cache-Control": "public, max-age=60",
         },
         cors,
       ),

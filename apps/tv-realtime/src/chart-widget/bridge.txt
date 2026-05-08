@@ -393,14 +393,45 @@
         tv.activeChart().onIntervalChanged().subscribe(null, function (interval) {
           bridge.fire("intervalChanged", interval);
         });
-        // Per-instance state persistence — TV calls `onAutoSaveNeeded`
+        // Per-instance state persistence — TV fires `onAutoSaveNeeded`
         // whenever drawings / studies / pane layout change. We dump
         // the full state to JSON and fire it across so the parent
         // stores it on the widget instance settings.
+        //
+        // `widget.save(callback)` is the legacy CL API. Newer TV
+        // builds (Trading Terminal) return a Promise from
+        // `widget.save()` and don't invoke the callback at all.
+        // Handle both: register the callback AND fall through to the
+        // Promise path so this works on either bundle version.
+        function captureAndPersist() {
+          try {
+            var pushed = false;
+            var push = function (state) {
+              if (pushed) return;
+              pushed = true;
+              console.log(
+                "[bridge] saveState",
+                "size=" + JSON.stringify(state || "").length,
+              );
+              bridge.fire("saveState", state);
+            };
+            var maybePromise = tv.save(push);
+            if (
+              maybePromise !== null &&
+              maybePromise !== undefined &&
+              typeof maybePromise.then === "function"
+            ) {
+              maybePromise.then(push, function (err) {
+                console.warn("[bridge] tv.save promise rejected:", err);
+              });
+            }
+          } catch (err) {
+            console.warn("[bridge] tv.save threw:", err);
+          }
+        }
         tv.subscribe("onAutoSaveNeeded", function () {
-          tv.save(function (state) {
-            bridge.fire("saveState", state);
-          });
+          console.log("[bridge] onAutoSaveNeeded fired");
+          captureAndPersist();
         });
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);

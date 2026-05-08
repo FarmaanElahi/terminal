@@ -73,3 +73,26 @@ export function addSymbolsToList(
   updateList(target.id, { symbols: [...target.symbols, ...added] });
   return { added: added.length, skipped: symbols.length - added.length };
 }
+
+export interface RemoveResult {
+  /** How many symbols were actually removed (i.e. were in the list). */
+  removed: number;
+}
+
+/**
+ * Remove `symbols` from `target.symbols`. No cross-list cleanup — `add`
+ * is the only direction that needs to enforce the color-list single-tag
+ * invariant.
+ */
+export function removeSymbolsFromList(
+  target: List,
+  symbols: ReadonlyArray<string>,
+  updateList: (id: string, patch: Partial<Omit<List, "id">>) => void,
+): RemoveResult {
+  if (symbols.length === 0) return { removed: 0 };
+  const drop = new Set(symbols);
+  const next = target.symbols.filter((s) => !drop.has(s));
+  const removed = target.symbols.length - next.length;
+  if (removed > 0) updateList(target.id, { symbols: next });
+  return { removed };
+}

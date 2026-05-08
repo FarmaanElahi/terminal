@@ -8,12 +8,14 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
 } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { removeSymbolsFromList } from "../../../lib/list-actions.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { useActiveListStore } from "../../../stores/active-list-store.js";
 import { useCommandPaletteStore } from "../../../stores/command-palette-store.js";
@@ -158,6 +160,17 @@ export function ScreenerWidget({
   // out via channelBus, and forwards to tradingview.com via the SW.
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
 
+  // Multi-selection — local to this widget, not synced via channel.
+  // The channel still carries one "primary" symbol for chart linking
+  // (`selectedSymbol` above); `selectedSymbols` is the batch set used
+  // by Cmd+A / Cmd+click / Shift+click for bulk list edits.
+  const [selectedSymbols, setSelectedSymbols] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  // Anchor for Shift+click range selection — symbol of the most recent
+  // plain or Cmd+click. A ref so updating it doesn't re-render rows.
+  const anchorSymbolRef = useRef<string | null>(null);
+
   // Publish "this screener owns the active list" to the global store so
   // the command palette (Cmd+K) can scope its add/remove operations to
   // this list. Last-write-wins across multiple screener instances —
@@ -169,10 +182,19 @@ export function ScreenerWidget({
     };
   }, [instanceId, listId]);
 
+  // List switch invalidates the multi-selection — old symbols may not
+  // even be in the new universe, and the user's intent was scoped to
+  // the previous list.
+  useEffect(() => {
+    setSelectedSymbols(new Set());
+    anchorSymbolRef.current = null;
+  }, [listId]);
+
   // Keyboard nav: when a row is selected and the screener has focus,
   // ArrowUp/Down move the selection one row at a time, Home/End jump to
   // the ends, PageUp/Down move 10 rows. We implement this at the widget
   // level (rather than per-row) so a single global handler is enough.
+  // Keyboard nav collapses any multi-selection to the new single row.
   const handleSelectByOffset = useCallback(
     (offset: number) => {
       if (displayRows.length === 0) return;
@@ -181,7 +203,10 @@ export function ScreenerWidget({
         : displayRows.findIndex((r) => r.symbol === selectedSymbol);
       const startIdx = currentIdx === -1 ? 0 : currentIdx;
       const next = clamp(startIdx + offset, 0, displayRows.length - 1);
-      setSelectedSymbol(displayRows[next]!.symbol);
+      const sym = displayRows[next]!.symbol;
+      setSelectedSymbol(sym);
+      setSelectedSymbols(new Set([sym]));
+      anchorSymbolRef.current = sym;
     },
     [displayRows, selectedSymbol, setSelectedSymbol],
   );
@@ -190,9 +215,91 @@ export function ScreenerWidget({
     (idx: number) => {
       if (displayRows.length === 0) return;
       const clamped = clamp(idx, 0, displayRows.length - 1);
-      setSelectedSymbol(displayRows[clamped]!.symbol);
+      const sym = displayRows[clamped]!.symbol;
+      setSelectedSymbol(sym);
+      setSelectedSymbols(new Set([sym]));
+      anchorSymbolRef.current = sym;
     },
     [displayRows, setSelectedSymbol],
+  );
+
+  // ─── Multi-select click handlers ───────────────────────────────
+  // Plain click — replace selection with just this symbol.
+  const handleSelectReplace = useCallback(
+    (symbol: string) => {
+      setSelectedSymbol(symbol);
+      setSelectedSymbols(new Set([symbol]));
+      anchorSymbolRef.current = symbol;
+    },
+    [setSelectedSymbol],
+  );
+
+  // Cmd/Ctrl+click — toggle this symbol in the multi-selection. If
+  // we just *added* the symbol, promote it to the channel primary so
+  // the chart follows; if we just *removed* it, leave the channel as-is
+  // (de-select shouldn't make the chart jump elsewhere). Anchor moves
+  // to this symbol either way — successive Shift+clicks pivot from
+  // the most-recent Cmd-click.
+  const handleSelectToggle = useCallback(
+    (symbol: string) => {
+      const wasPresent = selectedSymbols.has(symbol);
+      const next = new Set(selectedSymbols);
+      if (wasPresent) {
+        next.delete(symbol);
+      } else {
+        next.add(symbol);
+      }
+      setSelectedSymbols(next);
+      if (!wasPresent) setSelectedSymbol(symbol);
+      anchorSymbolRef.current = symbol;
+    },
+    [selectedSymbols, setSelectedSymbol],
+  );
+
+  // Shift+click — extend selection to a contiguous range from the
+  // anchor (last plain/Cmd-click) through this symbol, inclusive. If
+  // there is no anchor, behave as a plain click.
+  const handleSelectRange = useCallback(
+    (symbol: string) => {
+      const anchor = anchorSymbolRef.current;
+      if (anchor === null) {
+        setSelectedSymbol(symbol);
+        setSelectedSymbols(new Set([symbol]));
+        anchorSymbolRef.current = symbol;
+        return;
+      }
+      const anchorIdx = displayRows.findIndex((r) => r.symbol === anchor);
+      const targetIdx = displayRows.findIndex((r) => r.symbol === symbol);
+      if (anchorIdx === -1 || targetIdx === -1) {
+        setSelectedSymbol(symbol);
+        setSelectedSymbols(new Set([symbol]));
+        anchorSymbolRef.current = symbol;
+        return;
+      }
+      const lo = Math.min(anchorIdx, targetIdx);
+      const hi = Math.max(anchorIdx, targetIdx);
+      const next = new Set<string>();
+      for (let i = lo; i <= hi; i++) next.add(displayRows[i]!.symbol);
+      setSelectedSymbols(next);
+      setSelectedSymbol(symbol);
+      // Anchor stays put — successive Shift+clicks pivot around the
+      // original anchor (Excel-style), which is what users expect.
+    },
+    [displayRows, setSelectedSymbol],
+  );
+
+  // Right-click on a row: if the row isn't already in the multi-set,
+  // collapse selection to just that row before the menu opens. Mirrors
+  // Excel's behavior — right-click never *extends* selection silently.
+  const handleRowContextMenu = useCallback(
+    (symbol: string) => {
+      if (!selectedSymbols.has(symbol) || selectedSymbols.size <= 1) {
+        setSelectedSymbol(symbol);
+        setSelectedSymbols(new Set([symbol]));
+        anchorSymbolRef.current = symbol;
+      }
+    },
+    [selectedSymbols, setSelectedSymbol],
   );
 
   // Color lists drive the per-row ribbon. There are exactly five — seeded
@@ -238,6 +345,23 @@ export function ScreenerWidget({
   const [alertDraftSymbol, setAlertDraftSymbol] = useState<string | null>(
     null,
   );
+  // Stable callback so the `Row` memo isn't invalidated every tick.
+  // Inline `(s) => setAlertDraftSymbol(s)` would allocate a fresh function
+  // on every widget render — re-rendering every visible row even when
+  // their data is unchanged.
+  const handleCreateAlert = useCallback(
+    (symbol: string) => setAlertDraftSymbol(symbol),
+    [],
+  );
+
+  // Filter `columns` for visibility once, memoized — without this, the
+  // `columns.filter(...)` literal at the JSX site would mint a new array
+  // on every render and bust `Row`'s shallow-equal memo through the
+  // `columns` prop.
+  const visibleColumns = useMemo(
+    () => columns.filter((c) => c.visible !== false),
+    [columns],
+  );
 
   // ─── Settings handlers ───────────────────────────────────────────
   const updateColumns = useCallback(
@@ -279,6 +403,13 @@ export function ScreenerWidget({
     };
   }, []);
 
+  // Increments on every user sort click — the table watches this to
+  // scroll back to the top (clicking a header should reveal the new
+  // top-ranked row). We can't use `sort` for that signal because it
+  // also nulls itself on the indicator-fade timer, which doesn't
+  // reorder rows and shouldn't snap the scroll.
+  const [sortVersion, setSortVersion] = useState(0);
+
   const handleSortClick = useCallback(
     (columnId: string) => {
       const next = nextSort(sort, columnId);
@@ -298,6 +429,7 @@ export function ScreenerWidget({
         const sorted = sortRows(data.rows, next);
         setFrozenSortKey(sorted.map((r) => r.symbol));
       }
+      setSortVersion((v) => v + 1);
       // Manual mode: the indicator fades after a moment; the frozen
       // order stays. Auto mode: indicator stays as long as a sort is
       // active.
@@ -447,12 +579,54 @@ export function ScreenerWidget({
   // the user can arrow-navigate the screener after clicking on it.
   // Stop propagation on Up/Down so the layout's pane navigation doesn't
   // also consume them.
+  const updateList = usePrefsStore((s) => s.updateList);
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       // Ignore key events from inside form controls (filter inputs, etc).
       const tag = (e.target as HTMLElement).tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (data.status !== "ready") return;
+
+      // Cmd/Ctrl+A — select every visible row.
+      if ((e.metaKey || e.ctrlKey) && (e.key === "a" || e.key === "A")) {
+        e.preventDefault();
+        if (displayRows.length === 0) return;
+        const all = new Set(displayRows.map((r) => r.symbol));
+        setSelectedSymbols(all);
+        // Keep the channel primary if it's still in the universe;
+        // otherwise pick the first row.
+        if (
+          selectedSymbol === undefined ||
+          !all.has(selectedSymbol)
+        ) {
+          setSelectedSymbol(displayRows[0]!.symbol);
+          anchorSymbolRef.current = displayRows[0]!.symbol;
+        }
+        return;
+      }
+
+      // Delete / Backspace — remove the multi-selection from the
+      // current list. Only meaningful for `simple` and `color` lists;
+      // system/combo lists are derived universes and silently no-op.
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedSymbols.size === 0) return;
+        if (
+          selectedList === null ||
+          (selectedList.type !== "simple" && selectedList.type !== "color")
+        ) {
+          return;
+        }
+        e.preventDefault();
+        removeSymbolsFromList(
+          selectedList,
+          [...selectedSymbols],
+          updateList,
+        );
+        setSelectedSymbols(new Set());
+        anchorSymbolRef.current = null;
+        return;
+      }
+
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
@@ -482,7 +656,17 @@ export function ScreenerWidget({
           return;
       }
     },
-    [data.status, displayRows.length, handleSelectByOffset, handleSelectAbsolute],
+    [
+      data.status,
+      displayRows,
+      handleSelectByOffset,
+      handleSelectAbsolute,
+      selectedList,
+      selectedSymbol,
+      selectedSymbols,
+      setSelectedSymbol,
+      updateList,
+    ],
   );
 
   return (
@@ -724,8 +908,9 @@ export function ScreenerWidget({
         ) : (
           <ScreenerTable
             rows={displayRows}
-            columns={columns.filter((c) => c.visible !== false)}
+            columns={visibleColumns}
             sort={sort}
+            sortVersion={sortVersion}
             onSortClick={handleSortClick}
             onEditColumn={() => setEditColumnsOpen(true)}
             onRemoveColumn={(id) =>
@@ -734,12 +919,16 @@ export function ScreenerWidget({
             colorLists={colorLists}
             colorMembership={colorMembership}
             selectedSymbol={selectedSymbol}
-            onSelectSymbol={setSelectedSymbol}
+            selectedSymbols={selectedSymbols}
+            onSelectReplace={handleSelectReplace}
+            onSelectToggle={handleSelectToggle}
+            onSelectRange={handleSelectRange}
+            onRowContextMenu={handleRowContextMenu}
             targetLists={targetLists}
             onResizeColumn={handleResizeColumn}
             onReorderColumns={handleReorderColumns}
             onVisibleSymbolsChange={data.setVisibleSymbols}
-            onCreateAlert={(s) => setAlertDraftSymbol(s)}
+            onCreateAlert={handleCreateAlert}
           />
         )}
       </div>
@@ -748,14 +937,15 @@ export function ScreenerWidget({
           currently rendered vs the underlying universe. With a filter
           active the user gets an immediate sense of how aggressive the
           filter is; without one it's a simple universe size readout.
-          The counter sits in a thin shrink-0 row so it stays visible
+          Right side shows snapshot freshness + a manual refresh button.
+          The bar sits in a thin shrink-0 row so it stays visible
           regardless of how the table scrolls. */}
       {data.status === "ready" ? (
         <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card/50 px-3 py-1 text-[10px] text-muted-foreground">
           {hasActiveFilters && !filtersBypassed ? (
             <span className="font-tabular tabular-nums">
               <span className="text-foreground">
-                {displayRows.length.toLocaleString()}
+                {data.filteredCount.toLocaleString()}
               </span>{" "}
               of{" "}
               <span className="text-foreground">
@@ -771,6 +961,26 @@ export function ScreenerWidget({
               symbol{data.totalCount === 1 ? "" : "s"}
             </span>
           )}
+          <span aria-hidden className="opacity-50">
+            ·
+          </span>
+          <SnapshotFreshness
+            lastSnapshotAt={data.lastSnapshotAt}
+            intervalMs={data.snapshotIntervalMs}
+            refreshing={data.refreshing}
+          />
+          <button
+            type="button"
+            onClick={data.refreshNow}
+            disabled={data.refreshing}
+            title="Refresh now"
+            aria-label="Refresh snapshot now"
+            className="rounded p-0.5 text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${data.refreshing ? "animate-spin" : ""}`}
+            />
+          </button>
         </div>
       ) : null}
 
@@ -857,4 +1067,47 @@ function clamp(n: number, lo: number, hi: number): number {
   if (n < lo) return lo;
   if (n > hi) return hi;
   return n;
+}
+
+// ─── Snapshot freshness indicator ───────────────────────────────────
+//
+// Shows "refreshed Ns ago · next in Ms" — gives the user a way to tell
+// whether they're looking at fresh /scan data or a stale frame. Ticks
+// once per second via a self-owned interval; stops cleanly on unmount.
+
+function SnapshotFreshness({
+  lastSnapshotAt,
+  intervalMs,
+  refreshing,
+}: {
+  lastSnapshotAt: number | null;
+  intervalMs: number;
+  refreshing: boolean;
+}): React.ReactElement {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  if (refreshing) {
+    return (
+      <span className="font-tabular tabular-nums">refreshing…</span>
+    );
+  }
+  if (lastSnapshotAt === null) {
+    return <span className="font-tabular tabular-nums">—</span>;
+  }
+  const elapsedMs = Math.max(0, now - lastSnapshotAt);
+  const remainingMs = Math.max(0, intervalMs - elapsedMs);
+  const elapsedSec = Math.floor(elapsedMs / 1000);
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  return (
+    <span
+      className="font-tabular tabular-nums"
+      title={`Last refreshed at ${new Date(lastSnapshotAt).toLocaleTimeString()} — next at ${new Date(lastSnapshotAt + intervalMs).toLocaleTimeString()}`}
+    >
+      refreshed {elapsedSec}s ago · next in {remainingSec}s
+    </span>
+  );
 }

@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { List } from "@terminal/shared";
-import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Pencil, Trash2 } from "lucide-react";
 import type React from "react";
 import {
   memo,
@@ -15,7 +15,6 @@ import { useDrag, useDrop } from "react-dnd";
 
 import {
   ContextMenu,
-  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuLabel,
@@ -27,7 +26,10 @@ import {
 } from "../../ui/context-menu.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
-import { addSymbolsToList } from "../../../lib/list-actions.js";
+import {
+  addSymbolsToList,
+  removeSymbolsFromList,
+} from "../../../lib/list-actions.js";
 import { ColorRibbon } from "./color-ribbon.js";
 import {
   columnLabel,
@@ -42,6 +44,10 @@ interface ScreenerTableProps {
   rows: ScreenerRow[];
   columns: ScreenerColumn[];
   sort: SortState | null;
+  /** Bumped by the widget on each user sort click; lets the table
+   *  scroll back to the top without confusing it with the
+   *  indicator-clearing timer that also nulls `sort`. */
+  sortVersion: number;
   onSortClick: (columnId: string) => void;
   onEditColumn: (column: ScreenerColumn) => void;
   onRemoveColumn: (columnId: string) => void;
@@ -57,10 +63,23 @@ interface ScreenerTableProps {
   colorLists: ReadonlyArray<List>;
   /** Pre-computed `symbol → owning color list` map (built once per render). */
   colorMembership: ReadonlyMap<string, List>;
-  /** Symbol of the currently-selected row (highlighted + scrolled into view). */
+  /** Symbol of the channel-primary row (highlighted + scrolled into view). */
   selectedSymbol: string | undefined;
-  /** Click handler for the body of a row. */
-  onSelectSymbol: (symbol: string) => void;
+  /** Set of all symbols in the multi-selection. Always contains
+   *  `selectedSymbol` when both are non-empty. Empty when nothing is
+   *  selected (e.g. after a list switch). */
+  selectedSymbols: ReadonlySet<string>;
+  /** Plain row click — replace selection with just this symbol. */
+  onSelectReplace: (symbol: string) => void;
+  /** Cmd/Ctrl+click — toggle this symbol in the multi-selection. */
+  onSelectToggle: (symbol: string) => void;
+  /** Shift+click — extend selection to a contiguous range from the
+   *  anchor (last plain/Cmd-click) through this symbol. */
+  onSelectRange: (symbol: string) => void;
+  /** Right-click on a row — gives the widget a chance to collapse
+   *  the multi-selection to just this symbol before the menu opens
+   *  (Excel-style: right-click never silently extends selection). */
+  onRowContextMenu: (symbol: string) => void;
   /**
    * User-curated lists that accept direct symbol membership edits — i.e.
    * **simple** and **color** lists. Drives the row's right-click "Add to
@@ -143,13 +162,18 @@ export function ScreenerTable({
   rows,
   columns,
   sort,
+  sortVersion,
   onSortClick,
   onEditColumn,
   onRemoveColumn,
   colorLists,
   colorMembership,
   selectedSymbol,
-  onSelectSymbol,
+  selectedSymbols,
+  onSelectReplace,
+  onSelectToggle,
+  onSelectRange,
+  onRowContextMenu,
   targetLists,
   onResizeColumn,
   onReorderColumns,
@@ -241,6 +265,10 @@ export function ScreenerTable({
   // Track whether the user is mid-scroll so we don't fight their input.
   // Anchor restore is skipped for ~150ms after any scroll event.
   const lastUserScrollAtRef = useRef<number>(0);
+  // One-shot suppression for the next anchor restore — set when the
+  // user explicitly reorders the table (sort click) so the layoutEffect
+  // below snaps to the top instead of restoring the previous anchor.
+  const suppressAnchorOnceRef = useRef(false);
 
   const captureScrollAnchor = useCallback(() => {
     const el = scrollRef.current;
@@ -358,8 +386,14 @@ export function ScreenerTable({
   useLayoutEffect(() => {
     const anchor = scrollAnchorRef.current;
     scrollAnchorRef.current = null;
-    if (anchor === null) return;
     const el = scrollRef.current;
+    // A pending sort click overrides the anchor — snap to the top.
+    if (suppressAnchorOnceRef.current) {
+      suppressAnchorOnceRef.current = false;
+      if (el !== null) el.scrollTop = 0;
+      return;
+    }
+    if (anchor === null) return;
     if (el === null) return;
     // Don't fight an active user scroll. 150ms ≫ a single wheel tick but
     // ≪ the 600ms throttle, so a mid-scroll snapshot never re-anchors.
@@ -406,6 +440,27 @@ export function ScreenerTable({
     // `rows` change would scroll on every quote tick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSymbol]);
+
+  // Sort change → snap to the top. Without this, the user clicks a
+  // header expecting the new top-ranked row to be visible but stays
+  // wherever they were scrolled, which is disorienting (the row that
+  // was at the top is now somewhere arbitrary in the middle). The
+  // widget bumps `sortVersion` on every user sort click — including
+  // cycling back to "no sort" — but not on the indicator timeout, so
+  // we only snap when the row order actually changed.
+  //
+  // We have to coordinate with the scroll-anchor layoutEffect below:
+  // it captures the current top symbol on every `stableSymbols` rotation
+  // and re-applies its offset, which would otherwise undo our
+  // scroll-to-top a tick later. The flag tells it to skip the next
+  // restore and write 0 instead.
+  useEffect(() => {
+    if (sortVersion === 0) return;
+    suppressAnchorOnceRef.current = true;
+    const el = scrollRef.current;
+    if (el !== null) el.scrollTop = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortVersion]);
 
   // (Previously this useLayoutEffect tried to "anchor" the scroll across
   // `rows` reference changes by re-scrolling to keep the same top
@@ -527,8 +582,13 @@ export function ScreenerTable({
                 rowHeight={ROW_HEIGHT}
                 colorLists={colorLists}
                 colorMembership={colorMembership}
-                isSelected={row.symbol === selectedSymbol}
-                onSelect={onSelectSymbol}
+                isSelected={selectedSymbols.has(row.symbol)}
+                isPrimary={row.symbol === selectedSymbol}
+                selectedSymbols={selectedSymbols}
+                onSelectReplace={onSelectReplace}
+                onSelectToggle={onSelectToggle}
+                onSelectRange={onSelectRange}
+                onRowContextMenu={onRowContextMenu}
                 targetLists={targetLists}
                 onCreateAlert={onCreateAlert}
                 onMenuOpenChange={handleMenuOpenChange}
@@ -732,7 +792,12 @@ const Row = memo(function Row({
   colorLists,
   colorMembership,
   isSelected,
-  onSelect,
+  isPrimary,
+  selectedSymbols,
+  onSelectReplace,
+  onSelectToggle,
+  onSelectRange,
+  onRowContextMenu,
   targetLists,
   onCreateAlert,
   onMenuOpenChange,
@@ -742,8 +807,18 @@ const Row = memo(function Row({
   rowHeight: number;
   colorLists: ReadonlyArray<List>;
   colorMembership: ReadonlyMap<string, List>;
+  /** Row is in the multi-selection set. */
   isSelected: boolean;
-  onSelect: (symbol: string) => void;
+  /** Row is the channel-primary symbol (the one driving chart link).
+   *  Always true when `isSelected && selectedSymbols.size === 1`. */
+  isPrimary: boolean;
+  /** Full multi-selection — passed through to the right-click menu so
+   *  it can render tri-state checks against every selected symbol. */
+  selectedSymbols: ReadonlySet<string>;
+  onSelectReplace: (symbol: string) => void;
+  onSelectToggle: (symbol: string) => void;
+  onSelectRange: (symbol: string) => void;
+  onRowContextMenu: (symbol: string) => void;
   targetLists: ReadonlyArray<List>;
   onCreateAlert?: (symbol: string) => void;
   /**
@@ -754,14 +829,55 @@ const Row = memo(function Row({
    */
   onMenuOpenChange?: (open: boolean) => void;
 }): React.ReactElement {
+  // Branch on modifier keys to dispatch to the right selection callback.
+  const handleClick = (e: React.MouseEvent<HTMLTableRowElement>): void => {
+    if (e.shiftKey) {
+      onSelectRange(row.symbol);
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) {
+      onSelectToggle(row.symbol);
+      return;
+    }
+    onSelectReplace(row.symbol);
+  };
+
+  // Suppress the browser's native text-selection on modifier-clicks.
+  // Has to be done on mousedown — by the time `click` fires, the
+  // selection range has already been laid down.
+  const handleMouseDown = (
+    e: React.MouseEvent<HTMLTableRowElement>,
+  ): void => {
+    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+    }
+  };
+
+  // The right-click menu can target either a single symbol (this row,
+  // when this row isn't in the multi-set) or the whole multi-set (when
+  // it is). The widget collapses selection in `onRowContextMenu` first
+  // — by the time the menu paints, `selectedSymbols` reflects the
+  // intended target.
+  const menuSymbols: ReadonlyArray<string> = isSelected && selectedSymbols.size > 1
+    ? [...selectedSymbols]
+    : [row.symbol];
+
   return (
-    <ContextMenu onOpenChange={onMenuOpenChange}>
+    <ContextMenu
+      onOpenChange={(open) => {
+        if (open) onRowContextMenu(row.symbol);
+        onMenuOpenChange?.(open);
+      }}
+    >
       <ContextMenuTrigger asChild>
         <tr
-          onClick={() => onSelect(row.symbol)}
+          onMouseDown={handleMouseDown}
+          onClick={handleClick}
           className={`cursor-pointer border-b border-border/40 ${
             isSelected
-              ? "bg-primary/15 hover:bg-primary/20"
+              ? isPrimary
+                ? "bg-primary/15 hover:bg-primary/20"
+                : "bg-primary/10 hover:bg-primary/15"
               : "hover:bg-muted/30"
           }`}
           style={{ height: rowHeight }}
@@ -798,7 +914,7 @@ const Row = memo(function Row({
         </tr>
       </ContextMenuTrigger>
       <RowContextMenuContent
-        symbol={row.symbol}
+        symbols={menuSymbols}
         targetLists={targetLists}
         onCreateAlert={onCreateAlert}
       />
@@ -807,42 +923,64 @@ const Row = memo(function Row({
 });
 
 /**
- * Right-click menu for a screener row. Today it only carries the
- * "Add to Watchlist" submenu; future entries (Open in TV, Copy ticker,
- * Set alert…) slot in here without touching the Row layout.
+ * Right-click menu for a screener row, batch-aware.
  *
- * Both simple and color lists appear here. Toggling a color-list entry
- * goes through the shared `addSymbolsToList` helper so the single-tag
- * invariant matches the leading ribbon. Combo and system lists are
- * derived universes and don't appear.
+ * `symbols` is the full target set for this menu — either a single
+ * symbol (right-click on a row outside the multi-selection) or the
+ * whole multi-selection (right-click on a row that's part of it).
+ *
+ * The "Add to Watchlist" submenu shows tri-state checks per list:
+ *   - all selected symbols in list  → CheckIcon
+ *   - some in list                  → small filled dot (indeterminate)
+ *   - none in list                  → blank
+ * Toggling "all" → removes every selected symbol from the list.
+ * Toggling "partial" or "none" → adds every selected symbol to the list
+ * (existing members are deduped by `addSymbolsToList`, so partial → all).
+ *
+ * Per-symbol items (Buy/Sell on Kite, Add alert…, Copy ticker, Copy
+ * full symbol) are only rendered when there's exactly one symbol — they
+ * are ambiguous over a multi-selection.
  */
 function RowContextMenuContent({
-  symbol,
+  symbols,
   targetLists,
   onCreateAlert,
 }: {
-  symbol: string;
+  symbols: ReadonlyArray<string>;
   targetLists: ReadonlyArray<List>;
   onCreateAlert?: (symbol: string) => void;
 }): React.ReactElement {
   const updateList = usePrefsStore((s) => s.updateList);
   const allLists = usePrefsStore((s) => s.lists);
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
+
+  const isMulti = symbols.length > 1;
+  const single = !isMulti ? symbols[0]! : null;
   // Kite trades NSE / BSE; expose Buy / Sell only on those rows.
-  const tradable = symbol.startsWith("NSE:") || symbol.startsWith("BSE:");
+  const tradable =
+    single !== null &&
+    (single.startsWith("NSE:") || single.startsWith("BSE:"));
+
+  // Tri-state membership against a single target list.
+  type Tri = "all" | "partial" | "none";
+  const memberState = (list: List): Tri => {
+    const set = new Set(list.symbols ?? []);
+    let hits = 0;
+    for (const s of symbols) if (set.has(s)) hits++;
+    if (hits === 0) return "none";
+    if (hits === symbols.length) return "all";
+    return "partial";
+  };
 
   const toggleMembership = (list: List): void => {
-    const has = (list.symbols ?? []).includes(symbol);
-    if (has) {
-      // Remove — straightforward, no cross-list cleanup needed.
-      updateList(list.id, {
-        symbols: list.symbols.filter((s) => s !== symbol),
-      });
+    const state = memberState(list);
+    if (state === "all") {
+      removeSymbolsFromList(list, symbols, updateList);
       return;
     }
-    // Add — `addSymbolsToList` handles the color-list single-tag rule
-    // (auto-removes the symbol from any other color list).
-    addSymbolsToList(list, [symbol], allLists, updateList);
+    // none or partial → fill in. addSymbolsToList dedups and handles
+    // the color-list single-tag rule.
+    addSymbolsToList(list, symbols, allLists, updateList);
   };
 
   // Sort: simple first, then color — name-first reading order.
@@ -852,42 +990,52 @@ function RowContextMenuContent({
   ];
 
   // Strip the EXCHANGE: prefix for the "Copy ticker" affordance — most
-  // paste targets prefer the bare ticker. The full symbol stays available
-  // via the screener kebab's "Copy filtered symbols".
+  // paste targets prefer the bare ticker. Only used in single mode.
   const tickerOnly = ((): string => {
-    const i = symbol.indexOf(":");
-    return i === -1 ? symbol : symbol.slice(i + 1);
+    if (single === null) return "";
+    const i = single.indexOf(":");
+    return i === -1 ? single : single.slice(i + 1);
   })();
 
   return (
     <ContextMenuContent className="min-w-[200px]">
       <ContextMenuLabel className="font-mono text-[10px] text-muted-foreground">
-        {symbol}
+        {isMulti ? `${symbols.length} symbols selected` : symbols[0]}
       </ContextMenuLabel>
       <ContextMenuSeparator />
       <ContextMenuSub>
         <ContextMenuSubTrigger>Add to Watchlist</ContextMenuSubTrigger>
-        <ContextMenuSubContent className="min-w-[200px]">
+        <ContextMenuSubContent className="min-w-[220px]">
           {ordered.length === 0 ? (
             <ContextMenuItem disabled>
               No watchlists — create one from the toolbar
             </ContextMenuItem>
           ) : (
             ordered.map((l) => {
-              const checked = (l.symbols ?? []).includes(symbol);
+              const state = memberState(l);
               return (
-                <ContextMenuCheckboxItem
+                <ContextMenuItem
                   key={l.id}
-                  checked={checked}
-                  // Radix passes the next-checked value, but we already
-                  // have it; simpler to just toggle off the current state.
-                  onCheckedChange={() => toggleMembership(l)}
-                  // Keep the menu open so the user can flip multiple lists
-                  // in one go without re-right-clicking.
-                  onSelect={(e) => e.preventDefault()}
+                  // Manually rendered leading slot keeps three glyphs
+                  // (check / dot / blank) at a stable 14px width — same
+                  // visual rhythm as ContextMenuCheckboxItem.
+                  className="relative pl-8"
+                  onSelect={(e) => {
+                    // Keep the menu open so the user can flip several
+                    // lists in one go without re-right-clicking.
+                    e.preventDefault();
+                    toggleMembership(l);
+                  }}
                 >
-                  {/* Color lists show their hex as a small dot before the
-                      name; simple lists just render plain. */}
+                  <span className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center">
+                    {state === "all" ? (
+                      <Check className="size-3.5" />
+                    ) : state === "partial" ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-foreground" />
+                    ) : null}
+                  </span>
+                  {/* Color lists show their hex as a small dot before
+                      the name; simple lists just render plain. */}
                   {l.type === "color" &&
                   typeof l.color === "string" &&
                   l.color.length > 0 ? (
@@ -900,19 +1048,19 @@ function RowContextMenuContent({
                   <span className="ml-2 font-tabular text-[10px] text-muted-foreground">
                     {l.symbols.length}
                   </span>
-                </ContextMenuCheckboxItem>
+                </ContextMenuItem>
               );
             })
           )}
         </ContextMenuSubContent>
       </ContextMenuSub>
-      {tradable ? (
+      {!isMulti && tradable ? (
         <>
           <ContextMenuSeparator />
           <ContextMenuItem
             onSelect={() =>
               showOrderDialog({
-                symbol,
+                symbol: single!,
                 transactionType: "BUY",
               })
             }
@@ -923,7 +1071,7 @@ function RowContextMenuContent({
           <ContextMenuItem
             onSelect={() =>
               showOrderDialog({
-                symbol,
+                symbol: single!,
                 transactionType: "SELL",
               })
             }
@@ -934,25 +1082,29 @@ function RowContextMenuContent({
           <ContextMenuSeparator />
         </>
       ) : null}
-      {onCreateAlert !== undefined ? (
-        <ContextMenuItem onSelect={() => onCreateAlert(symbol)}>
+      {!isMulti && onCreateAlert !== undefined ? (
+        <ContextMenuItem onSelect={() => onCreateAlert(single!)}>
           Add alert…
         </ContextMenuItem>
       ) : null}
-      <ContextMenuItem
-        onSelect={() => {
-          void navigator.clipboard?.writeText(tickerOnly);
-        }}
-      >
-        Copy ticker
-      </ContextMenuItem>
-      <ContextMenuItem
-        onSelect={() => {
-          void navigator.clipboard?.writeText(symbol);
-        }}
-      >
-        Copy full symbol
-      </ContextMenuItem>
+      {!isMulti ? (
+        <>
+          <ContextMenuItem
+            onSelect={() => {
+              void navigator.clipboard?.writeText(tickerOnly);
+            }}
+          >
+            Copy ticker
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              void navigator.clipboard?.writeText(single!);
+            }}
+          >
+            Copy full symbol
+          </ContextMenuItem>
+        </>
+      ) : null}
     </ContextMenuContent>
   );
 }

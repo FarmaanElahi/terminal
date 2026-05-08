@@ -2,7 +2,15 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { List } from "@terminal/shared";
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from "lucide-react";
 import type React from "react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useDrag, useDrop } from "react-dnd";
 
 import {
@@ -17,6 +25,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "../../ui/context-menu.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { addSymbolsToList } from "../../../lib/list-actions.js";
 import { ColorRibbon } from "./color-ribbon.js";
@@ -178,8 +187,208 @@ export function ScreenerTable({
   );
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Stable-view layer:
+  //
+  // The `rows` prop arrives already filter+sorted. With auto-sort on, every
+  // quote tick can reshuffle the array; with an active filter on a column
+  // like chg %, near-threshold rows oscillate in/out of the result on
+  // every tick. Both paths previously caused (a) the open right-click
+  // ContextMenu to unmount when its row left the rendered window — making
+  // "Add alert" impossible — and (b) visible flicker as rows popped in
+  // and out of the filtered list.
+  //
+  // `stableSymbols` decouples *display order/membership* from the live
+  // `rows` reference. The order updates at most every `STABLE_REFRESH_MS`
+  // and pauses entirely while a row context menu is open. Cell values
+  // stay live because we look up each symbol's `ScreenerRow` from the
+  // current `rows` prop on every render — only the array shape is held
+  // stable. Mirrors the snapshot-by-symbol pattern used for manual sort
+  // in screener-widget's `frozenSortKey`.
+  const STABLE_REFRESH_MS = 600;
+  const [openMenuCount, setOpenMenuCount] = useState(0);
+  const handleMenuOpenChange = useCallback((open: boolean) => {
+    setOpenMenuCount((n) => Math.max(0, n + (open ? 1 : -1)));
+  }, []);
+  const [stableSymbols, setStableSymbols] = useState<string[]>(() =>
+    rows.map((r) => r.symbol),
+  );
+  // Mirror of `stableSymbols` for sync reads inside `captureScrollAnchor`
+  // (timer callback can't read state directly without making the
+  // callback re-render-bound).
+  const stableSymbolsRef = useRef(stableSymbols);
+  stableSymbolsRef.current = stableSymbols;
+
+  const lastApplyRef = useRef<number>(0);
+  // Refs read at timeout-fire time so the trailing apply uses the latest
+  // values without re-scheduling on every render.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const openMenuCountRef = useRef(openMenuCount);
+  openMenuCountRef.current = openMenuCount;
+  const pendingApplyRef = useRef<number | null>(null);
+
+  // Scroll-anchor state: when `stableSymbols` rotates (new sort/filter
+  // applied), the row at any given pixel offset can become a different
+  // symbol — making the user's viewport visually jump. We capture the
+  // top-of-viewport symbol + its current pixel offset *before* the
+  // setStableSymbols call, then re-apply the offset after the new layout
+  // settles. Stored in a ref (not state) because we never want this to
+  // trigger a render — it's read once by the post-commit useLayoutEffect.
+  const scrollAnchorRef = useRef<{
+    symbol: string;
+    offsetWithinRow: number;
+  } | null>(null);
+  // Track whether the user is mid-scroll so we don't fight their input.
+  // Anchor restore is skipped for ~150ms after any scroll event.
+  const lastUserScrollAtRef = useRef<number>(0);
+
+  const captureScrollAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    const liveStable = stableSymbolsRef.current;
+    if (liveStable.length === 0) return;
+    const scrollTop = el.scrollTop;
+    // Index of the row currently at the top of the viewport.
+    const idx = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT));
+    const anchorSymbol = liveStable[Math.min(idx, liveStable.length - 1)];
+    if (anchorSymbol === undefined) return;
+    const offsetWithinRow = scrollTop - idx * ROW_HEIGHT;
+    scrollAnchorRef.current = { symbol: anchorSymbol, offsetWithinRow };
+  }, []);
+
+  const applyStableSymbols = useCallback(() => {
+    const liveRows = rowsRef.current;
+    captureScrollAnchor();
+    setStableSymbols((prev) => {
+      const next = liveRows.map((r) => r.symbol);
+      if (prev.length === next.length) {
+        let same = true;
+        for (let i = 0; i < next.length; i++) {
+          if (prev[i] !== next[i]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) {
+          // Order didn't change — no anchor restore needed; clear it so
+          // we don't replay a stale offset on the next genuine change.
+          scrollAnchorRef.current = null;
+          return prev;
+        }
+      }
+      return next;
+    });
+    lastApplyRef.current = performance.now();
+  }, [captureScrollAnchor]);
+
+  // Force-apply on structural changes (column edit/add/remove, sort
+  // change). The user expects these to take effect immediately, not
+  // wait out the throttle window. Keyed on a stable string sentinel
+  // because the parent rebuilds `columns` via `.filter(...)` on every
+  // render (new array identity every tick); only the column id-set or
+  // sort change should force a re-snapshot.
+  const columnsKey = useMemo(
+    () => columns.map((c) => c.id).join("|"),
+    [columns],
+  );
+  useEffect(() => {
+    if (pendingApplyRef.current !== null) {
+      window.clearTimeout(pendingApplyRef.current);
+      pendingApplyRef.current = null;
+    }
+    applyStableSymbols();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnsKey, sort]);
+
+  // Throttled apply for tick-driven row changes. Frozen while any row
+  // context menu is open. The pending timeout is held in a ref so
+  // re-renders don't keep cancelling and re-scheduling it (which would
+  // mean a never-firing timeout when `rows` changes faster than the
+  // throttle window — the case during heavy quote ticks).
+  useEffect(() => {
+    if (openMenuCount > 0) {
+      if (pendingApplyRef.current !== null) {
+        window.clearTimeout(pendingApplyRef.current);
+        pendingApplyRef.current = null;
+      }
+      return;
+    }
+    if (pendingApplyRef.current !== null) return;
+    const elapsed = performance.now() - lastApplyRef.current;
+    const wait = Math.max(0, STABLE_REFRESH_MS - elapsed);
+    pendingApplyRef.current = window.setTimeout(() => {
+      pendingApplyRef.current = null;
+      if (openMenuCountRef.current > 0) return;
+      applyStableSymbols();
+    }, wait);
+  }, [rows, openMenuCount, applyStableSymbols]);
+
+  useEffect(
+    () => () => {
+      if (pendingApplyRef.current !== null) {
+        window.clearTimeout(pendingApplyRef.current);
+        pendingApplyRef.current = null;
+      }
+    },
+    [],
+  );
+
+  // Track user-initiated scrolls so anchor restoration can bail out when
+  // the user is actively scrolling — otherwise we'd snap their viewport
+  // back. Native `scroll` events fire at every pixel of mouse-wheel /
+  // trackpad input, which is plenty.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    const onScroll = (): void => {
+      lastUserScrollAtRef.current = performance.now();
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // Anchor-restore: after `stableSymbols` flips, the symbol that was at
+  // the top of the viewport may now sit at a different index → its pixel
+  // offset shifts → user sees the table "jump." Re-apply the captured
+  // offset so the anchor symbol stays put.
+  //
+  // useLayoutEffect (not useEffect) so the scrollTop write happens
+  // before paint — otherwise the user briefly sees the jumped frame.
+  // Only runs on `stableSymbols` reference changes, not every render.
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    scrollAnchorRef.current = null;
+    if (anchor === null) return;
+    const el = scrollRef.current;
+    if (el === null) return;
+    // Don't fight an active user scroll. 150ms ≫ a single wheel tick but
+    // ≪ the 600ms throttle, so a mid-scroll snapshot never re-anchors.
+    if (performance.now() - lastUserScrollAtRef.current < 150) return;
+    const newIdx = stableSymbols.indexOf(anchor.symbol);
+    if (newIdx === -1) return;
+    el.scrollTop = newIdx * ROW_HEIGHT + anchor.offsetWithinRow;
+  }, [stableSymbols]);
+
+  const liveBySymbol = useMemo(() => {
+    const m = new Map<string, ScreenerRow>();
+    for (const r of rows) m.set(r.symbol, r);
+    return m;
+  }, [rows]);
+
+  // Display rows = stable symbol order, live row data per symbol. Symbols
+  // that genuinely vanished from `rows` (e.g. list switch hasn't yet
+  // refreshed `stableSymbols`) are skipped.
+  const displayRows = useMemo<ScreenerRow[]>(() => {
+    const out: ScreenerRow[] = [];
+    for (const sym of stableSymbols) {
+      const r = liveBySymbol.get(sym);
+      if (r !== undefined) out.push(r);
+    }
+    return out;
+  }, [stableSymbols, liveBySymbol]);
+
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: displayRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: OVERSCAN,
@@ -190,7 +399,7 @@ export function ScreenerTable({
   // virtualizer offers `scrollToIndex` for exactly this.
   useEffect(() => {
     if (selectedSymbol === undefined) return;
-    const idx = rows.findIndex((r) => r.symbol === selectedSymbol);
+    const idx = displayRows.findIndex((r) => r.symbol === selectedSymbol);
     if (idx === -1) return;
     virtualizer.scrollToIndex(idx, { align: "auto", behavior: "auto" });
     // We deliberately depend only on `selectedSymbol` — re-running on every
@@ -218,11 +427,11 @@ export function ScreenerTable({
   const visibleKey = useMemo(() => {
     const out: string[] = [];
     for (const v of virtualItems) {
-      const r = rows[v.index];
+      const r = displayRows[v.index];
       if (r !== undefined) out.push(r.symbol);
     }
     return out.join(",");
-  }, [virtualItems, rows]);
+  }, [virtualItems, displayRows]);
   useEffect(() => {
     if (onVisibleSymbolsChange === undefined) return;
     const handle = window.setTimeout(() => {
@@ -308,7 +517,7 @@ export function ScreenerTable({
             </tr>
           ) : null}
           {virtualItems.map((vi) => {
-            const row = rows[vi.index];
+            const row = displayRows[vi.index];
             if (row === undefined) return null;
             return (
               <Row
@@ -322,6 +531,7 @@ export function ScreenerTable({
                 onSelect={onSelectSymbol}
                 targetLists={targetLists}
                 onCreateAlert={onCreateAlert}
+                onMenuOpenChange={handleMenuOpenChange}
               />
             );
           })}
@@ -525,6 +735,7 @@ const Row = memo(function Row({
   onSelect,
   targetLists,
   onCreateAlert,
+  onMenuOpenChange,
 }: {
   row: ScreenerRow;
   columns: ScreenerColumn[];
@@ -535,9 +746,16 @@ const Row = memo(function Row({
   onSelect: (symbol: string) => void;
   targetLists: ReadonlyArray<List>;
   onCreateAlert?: (symbol: string) => void;
+  /**
+   * Notifies the table when this row's right-click menu opens or closes.
+   * The table uses this to freeze its stable-view layer so the row the
+   * user is interacting with can't be reordered or filtered out from
+   * underneath them.
+   */
+  onMenuOpenChange?: (open: boolean) => void;
 }): React.ReactElement {
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={onMenuOpenChange}>
       <ContextMenuTrigger asChild>
         <tr
           onClick={() => onSelect(row.symbol)}
@@ -609,6 +827,9 @@ function RowContextMenuContent({
 }): React.ReactElement {
   const updateList = usePrefsStore((s) => s.updateList);
   const allLists = usePrefsStore((s) => s.lists);
+  const showOrderDialog = useKiteOrderDialog((s) => s.show);
+  // Kite trades NSE / BSE; expose Buy / Sell only on those rows.
+  const tradable = symbol.startsWith("NSE:") || symbol.startsWith("BSE:");
 
   const toggleMembership = (list: List): void => {
     const has = (list.symbols ?? []).includes(symbol);
@@ -685,6 +906,34 @@ function RowContextMenuContent({
           )}
         </ContextMenuSubContent>
       </ContextMenuSub>
+      {tradable ? (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() =>
+              showOrderDialog({
+                symbol,
+                transactionType: "BUY",
+              })
+            }
+            className="text-success focus:text-success"
+          >
+            Buy on Kite…
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() =>
+              showOrderDialog({
+                symbol,
+                transactionType: "SELL",
+              })
+            }
+            className="text-destructive focus:text-destructive"
+          >
+            Sell on Kite…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       {onCreateAlert !== undefined ? (
         <ContextMenuItem onSelect={() => onCreateAlert(symbol)}>
           Add alert…

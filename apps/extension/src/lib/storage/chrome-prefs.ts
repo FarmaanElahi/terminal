@@ -16,7 +16,21 @@
 
 import type { Preferences } from "@terminal/shared";
 
-const KEY = "terminal:prefs";
+export const PREFS_STORAGE_KEY = "terminal:prefs";
+const KEY = PREFS_STORAGE_KEY;
+
+/**
+ * The last JSON string this realm wrote to chrome.storage. The cross-instance
+ * sync listener compares incoming `chrome.storage.onChanged` payloads against
+ * this value to skip its own echo. Module-scoped so each context (sidepanel,
+ * tab, SW) gets its own — when the SW writes prefs, the UI realms see a value
+ * that doesn't match their lastWritten and apply the update.
+ */
+let lastWrittenJson: string | null = null;
+
+export function getLastWrittenPrefsJson(): string | null {
+  return lastWrittenJson;
+}
 
 export async function readChromePrefs(): Promise<Preferences | null> {
   if (typeof chrome === "undefined" || chrome.storage === undefined) {
@@ -42,7 +56,9 @@ export async function writeChromePrefs(prefs: Preferences): Promise<void> {
     // chrome.storage entry as a single value (faster get/set, no
     // per-key quota math) and matches the on-disk JSON shape so the
     // two stores stay structurally identical.
-    await chrome.storage.local.set({ [KEY]: JSON.stringify(prefs) });
+    const json = JSON.stringify(prefs);
+    lastWrittenJson = json;
+    await chrome.storage.local.set({ [KEY]: json });
   } catch (err) {
     console.warn("[terminal:chrome-prefs] write failed:", err);
   }

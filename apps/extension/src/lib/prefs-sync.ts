@@ -18,6 +18,17 @@ import type { Preferences } from "@terminal/shared";
 import { serializeWorkspace, useLayoutStore } from "../stores/layout-store.js";
 import { serializePrefs, usePrefsStore } from "../stores/prefs-store.js";
 import type { WorkspaceState } from "../types/layout.js";
+import {
+  getLastWrittenPrefsJson,
+  PREFS_STORAGE_KEY,
+} from "./storage/chrome-prefs.js";
+
+/**
+ * Set while a remote prefs payload is being applied to the local stores.
+ * Read by `subscribeStoresToPrefs.push()` so the resulting Zustand mutations
+ * don't loop back through the saver and cause a write echo.
+ */
+let isApplyingRemote = false;
 
 function isWorkspaceState(v: unknown): v is WorkspaceState {
   if (typeof v !== "object" || v === null) return false;
@@ -59,6 +70,9 @@ export function subscribeStoresToPrefs(saver: PrefsSaver): () => void {
   let lastSerialized: string | null = null;
 
   const push = (): void => {
+    // Mutations triggered by `applyRemotePrefs` shouldn't re-enter the
+    // saver — that would write the just-received value straight back out.
+    if (isApplyingRemote) return;
     const layoutSnapshot = serializeWorkspace(useLayoutStore.getState());
     const prefsSnapshot = serializePrefs(
       usePrefsStore.getState(),
@@ -77,4 +91,58 @@ export function subscribeStoresToPrefs(saver: PrefsSaver): () => void {
     unsubLayout();
     unsubPrefs();
   };
+}
+
+/**
+ * Live cross-instance sync.
+ *
+ * Two windows can render the Terminal UI at the same time (sidepanel + a
+ * full-tab popout, or two tabs). Each writes prefs into the same
+ * `chrome.storage.local` slot. Listening to `chrome.storage.onChanged`
+ * lets us mirror remote writes into this realm's Zustand stores so users
+ * don't have to reload to see the other window's edits.
+ *
+ * Echo guard: `chrome-prefs.ts` records the JSON it just wrote. When the
+ * onChanged event for our own write fires, we see `newValue ===
+ * lastWritten` and skip. Remote writes (different JSON) flow through
+ * `applyRemotePrefs`, which sets `isApplyingRemote` so the resulting
+ * store mutations don't trigger another save in this realm.
+ */
+export function subscribeToRemotePrefs(): () => void {
+  if (typeof chrome === "undefined" || chrome.storage === undefined) {
+    return () => {};
+  }
+
+  const handler = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    area: chrome.storage.AreaName,
+  ): void => {
+    if (area !== "local") return;
+    const change = changes[PREFS_STORAGE_KEY];
+    if (change === undefined) return;
+    const newValue = change.newValue;
+    if (typeof newValue !== "string" || newValue.length === 0) return;
+    if (newValue === getLastWrittenPrefsJson()) return; // own echo
+
+    let parsed: Preferences;
+    try {
+      parsed = JSON.parse(newValue) as Preferences;
+    } catch (err) {
+      console.warn("[terminal:prefs-sync] remote payload parse failed:", err);
+      return;
+    }
+    applyRemotePrefs(parsed);
+  };
+
+  chrome.storage.onChanged.addListener(handler);
+  return () => chrome.storage.onChanged.removeListener(handler);
+}
+
+function applyRemotePrefs(prefs: Preferences): void {
+  isApplyingRemote = true;
+  try {
+    hydrateStores(prefs);
+  } finally {
+    isApplyingRemote = false;
+  }
 }

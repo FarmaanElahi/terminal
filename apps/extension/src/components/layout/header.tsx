@@ -1,9 +1,16 @@
-import { Database, KeyRound, RefreshCw, Settings } from "lucide-react";
+import {
+  Database,
+  ExternalLink,
+  KeyRound,
+  RefreshCw,
+  Settings,
+} from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { getBusClient } from "../../lib/bus-client.js";
 import type { WsStatus } from "../../lib/protocol.js";
+import { isFullTab } from "../../lib/runtime-context.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
 import { KiteAccountsDialog } from "../KiteAccountsDialog.js";
 import { SettingsSheet } from "../SettingsSheet.js";
@@ -20,7 +27,14 @@ export function AppHeader(): React.ReactElement {
   const [syncOpen, setSyncOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [kiteOpen, setKiteOpen] = useState(false);
+  const inFullTab = isFullTab();
   useEffect(() => bus.onStatus(setStatus), [bus]);
+
+  const openInFullTab = (): void => {
+    chrome.tabs.create({
+      url: chrome.runtime.getURL("src/tab/index.html"),
+    });
+  };
 
   return (
     <>
@@ -37,6 +51,16 @@ export function AppHeader(): React.ReactElement {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {inFullTab ? null : (
+            <button
+              type="button"
+              onClick={openInFullTab}
+              className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              title="Open Terminal in a full browser tab"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setSyncOpen(true)}

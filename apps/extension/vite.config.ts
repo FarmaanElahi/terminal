@@ -34,5 +34,16 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: true,
+    rollupOptions: {
+      // CRXJS auto-registers HTML files referenced from manifest entries
+      // (sidepanel, popup, options) as Vite inputs, but the full-tab page
+      // is exposed only through `web_accessible_resources` and isn't
+      // discovered automatically. Wire it in explicitly so its <script
+      // type="module" src="./main.tsx"> goes through the bundler instead
+      // of being copied verbatim.
+      input: {
+        tab: path.resolve(__dirname, "src/tab/index.html"),
+      },
+    },
   },
 });

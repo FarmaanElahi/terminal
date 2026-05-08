@@ -12,7 +12,11 @@ import { WidgetPortalProvider } from "../components/dashboard/widget-portal.js";
 import { AppHeader } from "../components/layout/header.js";
 import { KiteOrderDialog } from "../components/widgets/kite/kite-order-dialog.js";
 import { getBusClient } from "../lib/bus-client.js";
-import { hydrateStores, subscribeStoresToPrefs } from "../lib/prefs-sync.js";
+import {
+  hydrateStores,
+  subscribeStoresToPrefs,
+  subscribeToRemotePrefs,
+} from "../lib/prefs-sync.js";
 import { registerAllWidgets } from "../lib/register-widgets.js";
 import { hydrateKiteStore } from "../stores/kite-store.js";
 import {
@@ -82,9 +86,17 @@ function Workspace(): React.ReactElement {
   }, []);
 
   // Wire both stores → prefs.json saver once initial hydration is done.
+  // Also subscribe to remote prefs so edits made in another window
+  // (sidepanel + full-tab popout running side by side) live-mirror into
+  // this realm's stores.
   useEffect(() => {
     if (!prefsLoaded) return;
-    return subscribeStoresToPrefs({ save: saver.save });
+    const unsubSaver = subscribeStoresToPrefs({ save: saver.save });
+    const unsubRemote = subscribeToRemotePrefs();
+    return () => {
+      unsubSaver();
+      unsubRemote();
+    };
   }, [prefsLoaded, saver]);
 
   // Inbound TradingView bridge: when the user changes the symbol on

@@ -29,7 +29,10 @@
 import type { Preferences, ScanQuery } from "@terminal/shared";
 
 import { httpOriginFromWs, type Bar } from "../lib/protocol.js";
-import { writeCandles } from "../lib/storage/candle-cache.js";
+import {
+  readCandleFreshness,
+  writeCandles,
+} from "../lib/storage/candle-cache.js";
 import { listKeys, STORE_SYMBOLS } from "../lib/storage/idb.js";
 import {
   cacheKeyForScanQuery,
@@ -51,6 +54,16 @@ const REFRESH_COUNT = 5_000;
 const REFRESH_CONCURRENCY = 8;
 /** TV scanner page size — matches the manual `bars-sync.SCAN_PAGE_SIZE`. */
 const SCAN_PAGE_SIZE = 5_000;
+/**
+ * Skip a per-symbol HTTP fetch when the IDB cache for that symbol was
+ * written within this window. Anchored on the alarm cadence (hourly,
+ * gated by `eodRefreshHourLocal`) and on typical manual-sync cadence.
+ *
+ * 6 h covers the common "I synced manually at noon, the 4 pm alarm
+ * fires" case — the alarm finds every symbol fresh and stays silent.
+ * It still reaches every symbol the next day when bars are stale.
+ */
+const REFRESH_FRESHNESS_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Mirror of `bars-sync.SYNC_PRESETS`. Duplicated here (rather than
@@ -173,7 +186,7 @@ async function onAlarmFired(getWsUrl: () => string): Promise<void> {
   const stats = await persistBarsHttp(origin, symbols);
   const elapsedMs = Math.round(performance.now() - start);
   console.log(
-    `[terminal:eod] refresh done — symbols=${symbols.length} ok=${stats.ok} failed=${stats.failed} elapsed=${elapsedMs}ms`,
+    `[terminal:eod] refresh done — symbols=${symbols.length} ok=${stats.ok} skipped=${stats.skipped} failed=${stats.failed} elapsed=${elapsedMs}ms`,
   );
 }
 
@@ -268,16 +281,28 @@ async function scanHttp(
 async function persistBarsHttp(
   origin: string,
   symbols: string[],
-): Promise<{ ok: number; failed: number }> {
+): Promise<{ ok: number; failed: number; skipped: number }> {
   let next = 0;
   let ok = 0;
   let failed = 0;
+  let skipped = 0;
   const worker = async (): Promise<void> => {
     for (;;) {
       const i = next++;
       if (i >= symbols.length) return;
       const symbol = symbols[i]!;
       try {
+        // Skip symbols with bars written recently — manual sync from a
+        // sidepanel/tab earlier in the day already filled them, and
+        // re-fetching wastes proxy round-trips and TV upstream credit.
+        const updatedAt = await readCandleFreshness(symbol, "1D");
+        if (
+          updatedAt !== null &&
+          Date.now() - updatedAt < REFRESH_FRESHNESS_MS
+        ) {
+          skipped++;
+          continue;
+        }
         const bars = await fetchBars(origin, symbol, "1D", REFRESH_COUNT);
         if (bars.length > 0) {
           await writeCandles(
@@ -304,7 +329,7 @@ async function persistBarsHttp(
   };
   const pool = Math.min(REFRESH_CONCURRENCY, symbols.length);
   await Promise.all(Array.from({ length: pool }, () => worker()));
-  return { ok, failed };
+  return { ok, failed, skipped };
 }
 
 async function fetchBars(

@@ -31,6 +31,7 @@ import { OhlcvStore, type Candle } from "@terminal/shared";
 import { getBusClient } from "../../../lib/bus-client.js";
 import type { Bar } from "../../../lib/protocol.js";
 import {
+  readCandleFreshness,
   readCandles,
   readManyCandles,
   writeCandles,
@@ -367,6 +368,22 @@ export interface CancelToken {
 const DEFAULT_CONCURRENCY = 8;
 
 /**
+ * Per-symbol freshness window for `persistBars`. If `updatedAt` was
+ * written within this many ms, skip the network fetch and count the
+ * symbol as already-done.
+ *
+ * Why short? Two cases this covers:
+ *   - User clicks "Start sync" twice in a row by accident.
+ *   - Sidepanel and full-tab popout both run sync at the same time —
+ *     the workers race, but as soon as one realm writes a symbol the
+ *     other realm's per-symbol check sees fresh and skips.
+ *
+ * 30 s is short enough that a deliberate re-sync several minutes later
+ * still does real work, long enough to swallow concurrent realm runs.
+ */
+const PERSIST_FRESHNESS_MS = 30_000;
+
+/**
  * Bulk-persist daily candles for many symbols to FSA without keeping them
  * in memory. Used by the global "Sync market data" action — for thousands
  * of symbols, pinning every ring buffer in RAM is unworkable.
@@ -401,32 +418,48 @@ export async function persistBars(
       const symbol = symbols[i]!;
       let success = false;
       try {
-        const result = await getBusClient().getBars(symbol, timeframe, count);
-        const candles = barsToCandles(result.bars);
-        try {
-          getBusClient().closeChart(result.chartId);
-        } catch {
-          // best-effort
-        }
-        if (candles.length > 0) {
-          await writeCandles(symbol, timeframe, candles);
-
-          // If a screener is actively displaying this (symbol, tf), refresh
-          // the in-memory store too so the live view reflects the new data.
-          const k = makeKey(symbol, timeframe);
-          const entry = entries.get(k);
-          if (entry !== undefined) {
-            store.loadHistory(symbol, timeframe, candles);
-            entry.state = "loaded";
-            entry.error = undefined;
-            // 1D refresh → re-aggregate any derived TFs of this symbol.
-            if (timeframe === "1D") {
-              forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
-            }
-            notify();
+        // Skip the network fetch if another worker / realm just wrote
+        // fresh bars for this (symbol, timeframe). Re-checked per
+        // symbol — the freshness window is short, so the worker pool
+        // still does real work; it only short-circuits genuinely
+        // duplicated effort.
+        const updatedAt = await readCandleFreshness(symbol, timeframe);
+        const isFresh =
+          updatedAt !== null && Date.now() - updatedAt < PERSIST_FRESHNESS_MS;
+        if (isFresh) {
+          success = true;
+        } else {
+          const result = await getBusClient().getBars(
+            symbol,
+            timeframe,
+            count,
+          );
+          const candles = barsToCandles(result.bars);
+          try {
+            getBusClient().closeChart(result.chartId);
+          } catch {
+            // best-effort
           }
+          if (candles.length > 0) {
+            await writeCandles(symbol, timeframe, candles);
+
+            // If a screener is actively displaying this (symbol, tf), refresh
+            // the in-memory store too so the live view reflects the new data.
+            const k = makeKey(symbol, timeframe);
+            const entry = entries.get(k);
+            if (entry !== undefined) {
+              store.loadHistory(symbol, timeframe, candles);
+              entry.state = "loaded";
+              entry.error = undefined;
+              // 1D refresh → re-aggregate any derived TFs of this symbol.
+              if (timeframe === "1D") {
+                forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+              }
+              notify();
+            }
+          }
+          success = true;
         }
-        success = true;
       } catch (err) {
         console.warn(
           `[terminal:bars-cache] persistBars(${symbol}, ${timeframe}) failed:`,

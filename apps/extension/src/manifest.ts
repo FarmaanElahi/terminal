@@ -63,4 +63,13 @@ export default defineManifest({
       world: "MAIN",
     },
   ],
+  // The same React app also renders as a full browser tab. Marking the HTML
+  // as web-accessible lets us open it via chrome.tabs.create + getURL, and
+  // tells CRXJS to bundle it as a Vite entry point.
+  web_accessible_resources: [
+    {
+      resources: ["src/tab/index.html"],
+      matches: ["<all_urls>"],
+    },
+  ],
 });

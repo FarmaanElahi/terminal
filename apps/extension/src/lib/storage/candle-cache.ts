@@ -170,6 +170,65 @@ export async function readManyCandles(
 }
 
 /**
+ * Peek-only freshness probe. Returns the `updatedAt` (ms epoch) for a
+ * `(symbol, timeframe)` cache entry, or `null` on miss / wrong schema /
+ * IDB error. Avoids copying the column buffers — used by sync paths to
+ * skip re-fetching symbols whose cached bars are still fresh.
+ *
+ * Both the UI's manual sync and the SW's chrome.alarms EOD refresh
+ * funnel writes through `writeCandles`, which stamps `updatedAt`. Reading
+ * just that field is the cheapest dedup check we can do across realms
+ * (sidepanel + full-tab + SW all share the same IDB).
+ */
+export async function readCandleFreshness(
+  symbol: string,
+  timeframe: string,
+): Promise<number | null> {
+  try {
+    const rec = await getOne<unknown>(
+      STORE_CANDLES,
+      makeKey(symbol, timeframe),
+    );
+    if (!isCurrentRecord(rec)) return null;
+    return typeof rec.updatedAt === "number" ? rec.updatedAt : null;
+  } catch (err) {
+    console.warn("[terminal:candle-cache] freshness read failed:", err);
+    return null;
+  }
+}
+
+/**
+ * Batched freshness probe — single IDB transaction, one get per key. The
+ * EOD refresh and the manual sync both walk thousands of symbols; doing
+ * one transaction beats N round-trips by orders of magnitude on cold
+ * start.
+ */
+export async function readManyCandleFreshness(
+  keys: ReadonlyArray<{ symbol: string; timeframe: string }>,
+): Promise<Map<string, number>> {
+  if (keys.length === 0) return new Map();
+  const db = await openDB();
+  return new Promise<Map<string, number>>((resolve, reject) => {
+    const out = new Map<string, number>();
+    const tx = db.transaction(STORE_CANDLES, "readonly");
+    const store = tx.objectStore(STORE_CANDLES);
+    for (const { symbol, timeframe } of keys) {
+      const k = makeKey(symbol, timeframe);
+      const req = store.get(k);
+      req.onsuccess = () => {
+        const rec = req.result as unknown;
+        if (isCurrentRecord(rec) && typeof rec.updatedAt === "number") {
+          out.set(k, rec.updatedAt);
+        }
+      };
+    }
+    tx.oncomplete = () => resolve(out);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+/**
  * Best-effort cache write. Errors swallowed — the in-memory ring
  * buffer still has the bars for this session; next sync picks back up.
  */

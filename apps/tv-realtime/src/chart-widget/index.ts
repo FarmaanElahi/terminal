@@ -31,8 +31,15 @@ import customIndicatorsJs from "./custom-indicators.txt";
 
 const WIDGET_JS = customIndicatorsJs + "\n" + bridgeJs;
 
+// We host the Trading Terminal flavour, not the plain Charting Library:
+// same `new TradingView.widget(...)` constructor + everything CL has,
+// plus multi-pane layouts, watchlist / details / news / DOM widgets,
+// and broker hooks for inline order placement (`broker_factory` /
+// `broker_config`). The two distributions live at sibling CDNs that
+// share the `/charting_library/<file>` URL shape; the runtime / library
+// chunk hashes differ, but everything else proxies the same way.
 const UPSTREAM_BASE =
-  "https://charting-library.tradingview-widget.com/charting_library/";
+  "https://trading-terminal.tradingview-widget.com/charting_library/";
 
 const HTML = `<!doctype html>
 <html lang="en">
@@ -123,13 +130,23 @@ export async function handleChartingLibProxy(
   if (rest === "" || rest.includes("..")) {
     return new Response("invalid path", { status: 400 });
   }
+  // Hashed chunk filenames (`<id>.<20+ hex>.<ext>`) are content-
+  // immutable and safe to cache forever. The unhashed entry file
+  // (`charting_library.standalone.js`) is the bootstrap that points at
+  // those hashes, so a short TTL there is what lets a CDN swap (or
+  // upstream re-build) propagate to clients within minutes instead of
+  // a day.
+  const isHashed = /\.[0-9a-f]{16,}\./.test(rest);
+  const edgeTtl = isHashed ? 86400 : 60;
+
   const upstreamUrl = UPSTREAM_BASE + rest;
   let upstream: Response;
   try {
     upstream = await fetch(upstreamUrl, {
-      // The CDN responds with the same body whether we send CORS bits
-      // or not; keep the request minimal.
-      cf: { cacheTtl: 86400, cacheEverything: true } as RequestInitCfProperties,
+      cf: {
+        cacheTtl: edgeTtl,
+        cacheEverything: true,
+      } as RequestInitCfProperties,
     });
   } catch (err) {
     return new Response(
@@ -143,7 +160,10 @@ export async function handleChartingLibProxy(
     const v = upstream.headers.get(k);
     if (v !== null) headers.set(k, v);
   }
-  headers.set("Cache-Control", "public, max-age=86400, immutable");
+  headers.set(
+    "Cache-Control",
+    isHashed ? "public, max-age=86400, immutable" : "public, max-age=60",
+  );
   for (const [k, v] of Object.entries(cors)) headers.set(k, v);
   return new Response(upstream.body, { status: upstream.status, headers });
 }

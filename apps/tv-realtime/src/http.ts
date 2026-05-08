@@ -503,7 +503,7 @@ DELETE /chart/ch_1</code></pre>
 <p class="sub">Companion JS bundles for <code>/widget</code>. <code>/widget.js</code> hosts the datafeed bridge, widget mount, and symbol/interval echo. <code>/widget-indicators.js</code> registers the in-house custom indicators on <code>window.__terminalCustomIndicators</code> for the chart's <code>custom_indicators_getter</code>.</p>
 
 <h3><span class="pill get">GET</span> /cl/&lt;path&gt;</h3>
-<p class="sub">Reverse-proxy to <code>https://charting-library.tradingview-widget.com/charting_library/&lt;path&gt;</code>. The upstream CDN does not send CORS headers; we add <code>Access-Control-Allow-Origin: *</code> and a 24h cache so the chart's dynamic <code>import()</code> chunks resolve cleanly. Used by <code>/widget</code> as <code>library_path: "/cl/"</code>.</p>
+<p class="sub">Reverse-proxy to <code>https://trading-terminal.tradingview-widget.com/charting_library/&lt;path&gt;</code> (the TradingView <em>Trading Terminal</em> distribution — same widget API as the Charting Library plus multi-pane layouts, watchlist / details / news / DOM widgets, and broker hooks). The upstream CDN does not send CORS headers; we add <code>Access-Control-Allow-Origin: *</code>. Hashed chunk filenames (<code>&lt;id&gt;.&lt;20+ hex&gt;.&lt;ext&gt;</code>) are cached 24h immutable; the unhashed bootstrap entry (<code>charting_library.standalone.js</code>) caches 60s so re-deploys / CDN swaps propagate in minutes.</p>
 
 <h3><span class="pill get">GET</span> /health</h3>
 <pre><code>{ "upstream": "ready", "clients": 2, "subs": 3,
@@ -600,6 +600,7 @@ DELETE /chart/ch_1</code></pre>
 
 <h2 id="changelog">Changelog</h2>
 <ul class="changelog">
+  <li><span class="ver">2026-05-09</span>Switched <code>/cl/&lt;path&gt;</code> upstream from the TradingView Charting Library CDN to the Trading Terminal CDN — same widget API, plus multi-pane layouts, watchlist / details / news / DOM widgets, and <code>broker_factory</code> hooks for inline trading. Cache TTL on the unhashed bootstrap shortened to 60s (chunks remain 24h immutable) so future upstream changes propagate quickly.</li>
   <li><span class="ver">2026-05-08</span>Added the chart-widget host: <code>GET /widget</code> serves the iframe HTML, <code>GET /widget.js</code> + <code>/widget-indicators.js</code> serve the postMessage bridge and in-house custom indicators, and <code>GET /cl/&lt;path&gt;</code> reverse-proxies the TradingView Charting Library CDN with CORS. Hosts the chart at a real same-origin so the extension can iframe it instead of running TradingView inside an MV3 sandbox page (which forbids <code>allow-same-origin</code>).</li>
   <li><span class="ver">2026-05-08</span>Added <code>isin</code> to <code>POST /scan</code> default columns. Lets clients map TradingView symbols to Upstox V3 instrument keys (<code>NSE_EQ|&lt;ISIN&gt;</code>) without an extra round-trip.</li>
   <li><span class="ver">2026-04-28</span>WS chart sessions now push <code>bar_update</code> messages in real time as the current forming bar changes (<code>du</code> frames from TradingView upstream).</li>

@@ -358,23 +358,6 @@ export class BusClient {
     });
   }
 
-  /** Trigger `chrome.identity.launchWebAuthFlow`; resolves on success. */
-  startKiteOauth(
-    accountId: string,
-  ): Promise<{ userId?: string; loginTime?: string }> {
-    const reqId = this.nextReqId("k");
-    return new Promise((resolve, reject) => {
-      this.pendingKiteRest.set(reqId, {
-        resolve: (data) =>
-          resolve(
-            (data ?? {}) as { userId?: string; loginTime?: string },
-          ),
-        reject,
-      });
-      this.send({ t: "kite-oauth", reqId, accountId });
-    });
-  }
-
   /** Probe `/user/profile` to confirm token validity. */
   verifyKiteToken(accountId: string): Promise<void> {
     const reqId = this.nextReqId("k");

@@ -226,8 +226,6 @@ export type ClientMsg =
       /** Op-specific payload (form fields for orders, query for margins, …). */
       payload?: unknown;
     }
-  /** Trigger `chrome.identity.launchWebAuthFlow` for an account. */
-  | { t: "kite-oauth"; reqId: string; accountId: string }
   /** Probe `/user/profile` to confirm the access token still works. */
   | { t: "kite-verify"; reqId: string; accountId: string }
   /**

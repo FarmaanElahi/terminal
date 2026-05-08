@@ -9,6 +9,7 @@ import {
   removeAccount,
   updateAccount,
 } from "../lib/kite-credentials.js";
+import { runKiteOauth } from "../lib/kite-oauth.js";
 import { hydrateKiteStore, useKiteStore } from "../stores/kite-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
 
@@ -170,7 +171,8 @@ function AccountRow({
     setError(null);
     setBusy("login");
     try {
-      await getBusClient().startKiteOauth(id);
+      const r = await runKiteOauth({ accountId: id });
+      if (!r.ok) throw new Error(r.error);
     } catch (err) {
       setError(err instanceof Error ? err.message : "login failed");
     } finally {
@@ -373,7 +375,8 @@ function AddAccountForm(): React.ReactElement {
       setApiSecret("");
       if (alsoLogin) {
         try {
-          await getBusClient().startKiteOauth(acct.id);
+          const r = await runKiteOauth({ accountId: acct.id });
+          if (!r.ok) throw new Error(r.error);
         } catch (err) {
           setError(err instanceof Error ? err.message : "login failed");
         }

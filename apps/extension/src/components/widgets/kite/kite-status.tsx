@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { getBusClient } from "../../../lib/bus-client.js";
 import { isTokenStale } from "../../../lib/kite-credentials.js";
+import { runKiteOauth } from "../../../lib/kite-oauth.js";
 import type { WsStatus } from "../../../lib/protocol.js";
 import { useKiteStore } from "../../../stores/kite-store.js";
 
@@ -48,7 +49,8 @@ export function KiteStatusBanner({ accountId }: Props): React.ReactElement | nul
     setError(null);
     setLoggingIn(true);
     try {
-      await getBusClient().startKiteOauth(accountId);
+      const r = await runKiteOauth({ accountId });
+      if (!r.ok) throw new Error(r.error);
     } catch (err) {
       setError(err instanceof Error ? err.message : "login failed");
     } finally {

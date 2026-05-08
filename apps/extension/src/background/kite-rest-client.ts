@@ -16,7 +16,7 @@ const KITE_API_VERSION = "3";
 
 import type { KiteRestOp } from "../lib/protocol.js";
 import { getAccount, type KiteAccount } from "../lib/kite-credentials.js";
-import { fetchWithRetry } from "./retry.js";
+import { fetchWithRetry } from "../lib/retry.js";
 
 interface OpDef {
   method: "GET" | "POST" | "PUT" | "DELETE";

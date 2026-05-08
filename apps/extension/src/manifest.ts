@@ -47,6 +47,7 @@ export default defineManifest({
     "https://tv-realtime.devfarmaan.workers.dev/*",
     "http://localhost:8787/*",
     "https://api.kite.trade/*",
+    "https://kite.zerodha.com/*",
     "*://*.tradingview.com/*",
   ],
   content_scripts: [

@@ -25,7 +25,6 @@ import {
 import type { BarStreamHub } from "./bar-stream-hub.js";
 import type { ChartHub, ChartResult } from "./chart-hub.js";
 import type { KiteHub } from "./kite-hub.js";
-import { runKiteOauth } from "./kite-oauth.js";
 import type { QuoteHub } from "./quote-hub.js";
 import type { WsClient } from "./ws-client.js";
 
@@ -190,9 +189,6 @@ export class Bus {
       case "kite-rest":
         void this.handleKiteRest(client, msg.reqId, msg.accountId, msg.op, msg.payload);
         return;
-      case "kite-oauth":
-        void this.handleKiteOauth(client, msg.reqId, msg.accountId);
-        return;
       case "kite-verify":
         void this.handleKiteVerify(client, msg.reqId, msg.accountId);
         return;
@@ -219,30 +215,6 @@ export class Bus {
         ok: false,
         status: r.status,
         error: r.error ?? `HTTP ${r.status}`,
-      });
-    }
-  }
-
-  private async handleKiteOauth(
-    client: Client,
-    reqId: string,
-    accountId: string,
-  ): Promise<void> {
-    const r = await runKiteOauth({ accountId });
-    if (r.ok) {
-      client.post({
-        t: "kite-rest-result",
-        reqId,
-        ok: true,
-        data: { userId: r.userId, loginTime: r.loginTime },
-      });
-    } else {
-      client.post({
-        t: "kite-rest-result",
-        reqId,
-        ok: false,
-        status: 0,
-        error: r.error,
       });
     }
   }

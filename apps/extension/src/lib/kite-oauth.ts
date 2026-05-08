@@ -1,11 +1,12 @@
 /**
- * SW-side OAuth — fully direct to Kite, no worker hop.
+ * Sidepanel-side OAuth — runs entirely in the panel page, not the
+ * service worker. We tried calling `chrome.identity.launchWebAuthFlow`
+ * from the SW first; under MV3 the SW can be killed mid-flow and the
+ * call returns "Authorization page could not be loaded." The sidepanel
+ * is a regular extension page that stays alive while the panel is
+ * open, so launchWebAuthFlow behaves reliably from there.
  *
- * Chrome extension `host_permissions` lets us hit `kite.trade` /
- * `api.kite.trade` directly without CORS preflight. Combined with
- * `chrome.identity.launchWebAuthFlow`, the entire OAuth round-trip
- * stays inside the extension:
- *
+ * Flow:
  *   1. Build the Kite login URL with the account's `api_key`. Kite must
  *      have the redirect URL registered as
  *      `https://<extension-id>.chromiumapp.org/` (use
@@ -13,16 +14,16 @@
  *   2. `launchWebAuthFlow` opens a popup, the user authenticates, Kite
  *      302s back to chromiumapp.org with `?request_token=…`.
  *   3. Chrome resolves the launchWebAuthFlow promise with that URL.
- *   4. The SW computes the SHA-256 checksum locally (api_key +
- *      request_token + api_secret), POSTs to
- *      `https://api.kite.trade/session/token`, and persists the resulting
- *      access_token on the account record.
+ *   4. We compute the SHA-256 checksum locally
+ *      (api_key + request_token + api_secret), POST to
+ *      `https://api.kite.trade/session/token`, and persist the
+ *      resulting access_token on the account record.
  *
  * The api_secret never leaves `chrome.storage.local` except on that
  * single direct POST to Kite — which is what Kite requires anyway.
  */
 
-import { getAccount, updateAccount } from "../lib/kite-credentials.js";
+import { getAccount, updateAccount } from "./kite-credentials.js";
 import { fetchWithRetry } from "./retry.js";
 
 export interface KiteOauthOk {

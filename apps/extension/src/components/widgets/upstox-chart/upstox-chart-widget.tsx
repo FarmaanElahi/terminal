@@ -221,14 +221,23 @@ export function UpstoxChartWidget({
       if (key === null) {
         return { bars: [], noData: true };
       }
-      const bars = await bus.fetchUpstoxBars({
+      const result = await bus.fetchUpstoxBars({
         instrumentKey: key,
         resolution: args.resolution,
         fromSec: args.fromSec,
         toSec: args.toSec,
       });
+      // `noData` is what TV uses to stop scrolling back. Set it when:
+      //   1. Upstox returned nothing for the whole range (range is
+      //      entirely before the symbol's listing); or
+      //   2. The SW flagged `endOfData` — the oldest historical chunk
+      //      we asked for came back empty, so we're at the start of
+      //      the symbol's data even though more recent chunks had bars.
+      // Without (2) the chart keeps requesting older windows for
+      // symbols that just don't go back further (NSE/BSE daily data
+      // typically starts ~Jan 2000).
       return {
-        bars: bars.map((b) => ({
+        bars: result.bars.map((b) => ({
           ts: b.ts,
           open: b.open,
           high: b.high,
@@ -236,7 +245,7 @@ export function UpstoxChartWidget({
           close: b.close,
           volume: b.volume,
         })),
-        noData: bars.length === 0,
+        noData: result.bars.length === 0 || result.endOfData,
       };
     });
 

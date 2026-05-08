@@ -224,13 +224,18 @@ export class Bus {
     toSec: number | undefined,
   ): Promise<void> {
     try {
-      const bars = await this.deps.upstoxBarsHub.fetchBars({
+      const result = await this.deps.upstoxBarsHub.fetchBars({
         instrumentKey,
         resolution,
         fromSec,
         toSec,
       });
-      client.post({ t: "upstox-bars-result", reqId, bars });
+      client.post({
+        t: "upstox-bars-result",
+        reqId,
+        bars: result.bars,
+        endOfData: result.endOfData,
+      });
     } catch (err) {
       client.post({
         t: "upstox-bars-result",

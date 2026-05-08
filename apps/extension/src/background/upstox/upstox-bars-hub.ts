@@ -15,7 +15,7 @@
 import {
   fetchBars,
   type FetchBarsArgs,
-  type UpstoxBar,
+  type FetchBarsResult,
 } from "./upstox-rest.js";
 import { UpstoxFeed } from "./upstox-feed.js";
 import type { UpstoxOhlc } from "./feed-decoder.js";
@@ -143,7 +143,7 @@ export class UpstoxBarsHub {
   }
 
   /** Stateless candle fetch — passes through to the REST module. */
-  fetchBars(args: FetchBarsArgs): Promise<UpstoxBar[]> {
+  fetchBars(args: FetchBarsArgs): Promise<FetchBarsResult> {
     return fetchBars(args);
   }
 }

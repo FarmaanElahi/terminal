@@ -73,8 +73,14 @@ interface PendingKiteRest {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
 }
+export interface FetchUpstoxBarsResult {
+  bars: UpstoxBar[];
+  /** SW says no data exists before `bars[0]` for this resolution. */
+  endOfData: boolean;
+}
+
 interface PendingUpstoxBars {
-  resolve: (bars: UpstoxBar[]) => void;
+  resolve: (result: FetchUpstoxBarsResult) => void;
   reject: (err: Error) => void;
 }
 
@@ -437,7 +443,7 @@ export class BusClient {
     resolution: string;
     fromSec?: number;
     toSec?: number;
-  }): Promise<UpstoxBar[]> {
+  }): Promise<FetchUpstoxBarsResult> {
     const reqId = this.nextReqId("u");
     return new Promise((resolve, reject) => {
       this.pendingUpstoxBars.set(reqId, { resolve, reject });
@@ -700,8 +706,14 @@ export class BusClient {
         const p = this.pendingUpstoxBars.get(msg.reqId);
         if (p === undefined) return;
         this.pendingUpstoxBars.delete(msg.reqId);
-        if (msg.error !== undefined) p.reject(new Error(msg.error));
-        else p.resolve(msg.bars ?? []);
+        if (msg.error !== undefined) {
+          p.reject(new Error(msg.error));
+        } else {
+          p.resolve({
+            bars: msg.bars ?? [],
+            endOfData: msg.endOfData === true,
+          });
+        }
         return;
       }
       case "upstox-bar-tick": {

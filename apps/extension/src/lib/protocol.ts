@@ -358,6 +358,13 @@ export type ServerMsg =
       t: "upstox-bars-result";
       reqId: string;
       bars?: UpstoxBar[];
+      /**
+       * `true` when the SW determined that no data exists before the
+       * earliest bar in `bars` for this resolution — the chart should
+       * stop scrolling back. See `upstox-rest.ts:fetchBarsUncached`
+       * for the heuristic (oldest historical chunk came back empty).
+       */
+      endOfData?: boolean;
       error?: string;
     }
   /** Streaming bar tick from the Upstox WS. `interval` is the Upstox

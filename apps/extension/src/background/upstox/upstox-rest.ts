@@ -37,13 +37,30 @@ export interface UpstoxBar {
   oi: number;
 }
 
-interface CacheEntry {
+/**
+ * Result of a candle fetch.
+ *
+ *  - `endOfData: true` means we tried fetching the oldest part of the
+ *    requested range and Upstox returned nothing — the symbol simply
+ *    doesn't have data that far back. Surfaced to the chart so it can
+ *    set TradingView's `noData=true` and stop scrolling-back further.
+ *
+ * For intraday and weekly/monthly the rule is the same: if the
+ * earliest historical chunk we asked for came back empty, we've hit
+ * the symbol's listing date.
+ */
+export interface FetchBarsResult {
   bars: UpstoxBar[];
+  endOfData: boolean;
+}
+
+interface CacheEntry {
+  result: FetchBarsResult;
   expiresAt: number;
 }
 
 const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<UpstoxBar[]>>();
+const inflight = new Map<string, Promise<FetchBarsResult>>();
 
 export interface FetchBarsArgs {
   /** e.g. `NSE_EQ|INE002A01018` */
@@ -57,7 +74,7 @@ export interface FetchBarsArgs {
   toSec?: number;
 }
 
-export async function fetchBars(args: FetchBarsArgs): Promise<UpstoxBar[]> {
+export async function fetchBars(args: FetchBarsArgs): Promise<FetchBarsResult> {
   const cacheKey = JSON.stringify([
     args.instrumentKey,
     args.resolution,
@@ -68,17 +85,17 @@ export async function fetchBars(args: FetchBarsArgs): Promise<UpstoxBar[]> {
 
   const hit = cache.get(cacheKey);
   if (hit !== undefined) {
-    if (hit.expiresAt > now) return hit.bars;
+    if (hit.expiresAt > now) return hit.result;
     cache.delete(cacheKey);
   }
   const pending = inflight.get(cacheKey);
   if (pending !== undefined) return pending;
 
-  const p = (async (): Promise<UpstoxBar[]> => {
+  const p = (async (): Promise<FetchBarsResult> => {
     try {
-      const bars = await fetchBarsUncached(args);
-      cache.set(cacheKey, { bars, expiresAt: Date.now() + CACHE_TTL_MS });
-      return bars;
+      const result = await fetchBarsUncached(args);
+      cache.set(cacheKey, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+      return result;
     } finally {
       inflight.delete(cacheKey);
     }
@@ -87,13 +104,13 @@ export async function fetchBars(args: FetchBarsArgs): Promise<UpstoxBar[]> {
   return p;
 }
 
-async function fetchBarsUncached(args: FetchBarsArgs): Promise<UpstoxBar[]> {
+async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> {
   const res = tvResolutionToUpstox(args.resolution);
   if (res === null) {
     console.warn(
       `[upstox-rest] cannot map resolution ${JSON.stringify(args.resolution)} to Upstox`,
     );
-    return [];
+    return { bars: [], endOfData: true };
   }
   const { unit, num } = res;
   const encodedKey = encodeURIComponent(args.instrumentKey);
@@ -117,6 +134,10 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<UpstoxBar[]> {
   const needIntraday =
     isIntradayUnit(unit) && effectiveTo.getTime() >= today.getTime();
 
+  // `makeChunks` walks from most-recent → oldest, so the LAST entry in
+  // `chunks` is the oldest range we asked for. If that chunk returns
+  // empty, the symbol simply has no data that far back — flag it so
+  // the chart can stop the user scrolling back forever.
   const histPromise = Promise.all(
     chunks.map((c) =>
       fetchCandlesPath(
@@ -145,8 +166,19 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<UpstoxBar[]> {
     for (const bar of chunk) merged.set(bar.ts, bar);
   }
   for (const bar of intra) merged.set(bar.ts, bar);
+  const bars = Array.from(merged.values()).sort((a, b) => a.ts - b.ts);
 
-  return Array.from(merged.values()).sort((a, b) => a.ts - b.ts);
+  // End-of-data signal:
+  //   - any historical chunk was attempted AND the OLDEST one came
+  //     back empty → we've reached the symbol's start; or
+  //   - no chunks were attempted at all (we asked Upstox nothing).
+  // Either way, telling TV `noData=true` here saves it the next
+  // scrollback round-trip that would also return empty.
+  const oldest = histChunks[histChunks.length - 1];
+  const endOfData =
+    histChunks.length === 0 || (oldest !== undefined && oldest.length === 0);
+
+  return { bars, endOfData };
 }
 
 function makeChunks(

@@ -54,11 +54,9 @@ import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import {
-  accountKind,
   isTokenStale,
   type UpstoxAccount,
 } from "../../../lib/upstox-credentials.js";
-import { runUpstoxOauth } from "../../../lib/upstox-oauth.js";
 import type {
   IframeMethods,
   IframeStreams,
@@ -378,15 +376,6 @@ export function UpstoxChartWidget({
     setReloadNonce((n) => n + 1);
   }, []);
 
-  const loginAsAccount = useCallback(async (accountId: string) => {
-    const r = await runUpstoxOauth({ accountId });
-    if (!r.ok) {
-      console.warn("[upstox-chart] login failed:", r.error);
-      return;
-    }
-    onSettingsChangeRef.current({ realtimeAccountId: accountId });
-  }, []);
-
   return (
     <div className="relative flex h-full w-full flex-col">
       <ChartHeader
@@ -396,7 +385,6 @@ export function UpstoxChartWidget({
         onPickAccount={(id) =>
           onSettingsChangeRef.current({ realtimeAccountId: id })
         }
-        onLogin={loginAsAccount}
         onReload={reload}
       />
       <div className="relative flex-1 min-h-0">
@@ -427,14 +415,12 @@ function ChartHeader({
   selectedAccountId,
   realtimeReady,
   onPickAccount,
-  onLogin,
   onReload,
 }: {
   accounts: UpstoxAccount[];
   selectedAccountId: string | null;
   realtimeReady: boolean;
   onPickAccount: (id: string | null) => void;
-  onLogin: (id: string) => Promise<void>;
   onReload: () => void;
 }): React.ReactElement {
   const selected = accounts.find((a) => a.id === selectedAccountId);
@@ -471,18 +457,6 @@ function ChartHeader({
       )}
 
       <StatusPill status={status} />
-
-      {selected !== undefined &&
-      status !== "live" &&
-      accountKind(selected) === "oauth" ? (
-        <button
-          type="button"
-          onClick={() => void onLogin(selected.id)}
-          className="rounded-sm bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground hover:opacity-90"
-        >
-          {status === "stale" ? "Re-login" : "Login"}
-        </button>
-      ) : null}
 
       <button
         type="button"

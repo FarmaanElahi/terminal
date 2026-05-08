@@ -124,11 +124,22 @@ function SearchCombobox({
   const [open, setOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const reqIdRef = useRef(0);
+  /**
+   * Suppress the next debounced-search cycle. Set to true the moment the
+   * user picks a result (we update `query` to the selected symbol for
+   * display, but we don't want that programmatic change to re-fire a
+   * search and re-open the dropdown).
+   */
+  const skipNextSearchRef = useRef(false);
 
   const selected = tradingsymbol !== "";
 
   // Debounced search.
   useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
     if (query.trim().length < 1) {
       setResults([]);
       setError(null);
@@ -139,10 +150,19 @@ function SearchCombobox({
       setLoading(true);
       setError(null);
       getBusClient()
-        .search(query.trim(), 12)
+        .search(query.trim(), 24)
         .then((hits) => {
           if (seq !== reqIdRef.current) return;
-          setResults(hits);
+          // Kite trades NSE/BSE equities and F&O on those exchanges; the
+          // order dialog is wired to the regular variety, so restrict
+          // search results to spot equities on NSE / BSE. Hits coming
+          // back from TV are in `EXCHANGE:TRADINGSYMBOL` form (or have
+          // a separate `exchange` field — the parser normalises).
+          const filtered = hits.filter((h) => {
+            const sym = typeof h.symbol === "string" ? h.symbol : "";
+            return sym.startsWith("NSE:") || sym.startsWith("BSE:");
+          });
+          setResults(filtered);
           setLoading(false);
           setOpen(true);
         })
@@ -157,6 +177,13 @@ function SearchCombobox({
 
   const pick = (hit: SymbolHit): void => {
     if (typeof hit.symbol !== "string") return;
+    // Skip the search cycle that would otherwise fire when we update
+    // `query` below — we just resolved a selection, the dropdown
+    // should stay closed.
+    skipNextSearchRef.current = true;
+    setOpen(false);
+    setResults([]);
+    if (inputRef.current !== null) inputRef.current.blur();
     const idx = hit.symbol.indexOf(":");
     if (idx > 0) {
       const ex = hit.symbol.slice(0, idx);
@@ -170,7 +197,6 @@ function SearchCombobox({
       onPick({ exchange, tradingsymbol: hit.symbol });
       setQuery(`${exchange}:${hit.symbol}`);
     }
-    setOpen(false);
   };
 
   const clear = (): void => {

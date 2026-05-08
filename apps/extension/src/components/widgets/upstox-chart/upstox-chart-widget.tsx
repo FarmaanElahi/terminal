@@ -32,7 +32,7 @@
  *   - `setTheme`      → fired on layout-store theme changes.
  */
 
-import { CandlestickChart, RefreshCw } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import type React from "react";
 import {
   useCallback,
@@ -123,7 +123,6 @@ export function UpstoxChartWidget({
 
   const [widgetUrl, setWidgetUrl] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
-  const [reloadNonce, setReloadNonce] = useState(0);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeRef = useRef<ChartBridge | null>(null);
@@ -137,11 +136,17 @@ export function UpstoxChartWidget({
   const bus = useMemo(() => getBusClient(), []);
 
   // ── Realtime account selection ─────────────────────────────────────
+  // Auto-fall through to the first available account when the chart
+  // has nothing pinned. Means: as soon as the user adds an analytics
+  // token to the Upstox dialog, every chart picks it up — no per-chart
+  // setup. Per-chart pinning still wins when the user has explicitly
+  // chosen one (multi-account workflows).
   const realtimeAccount: UpstoxAccount | undefined = useMemo(() => {
-    if (s.realtimeAccountId === null || s.realtimeAccountId === undefined) {
-      return undefined;
+    if (s.realtimeAccountId !== null && s.realtimeAccountId !== undefined) {
+      const pinned = upstoxAccounts.find((a) => a.id === s.realtimeAccountId);
+      if (pinned !== undefined) return pinned;
     }
-    return upstoxAccounts.find((a) => a.id === s.realtimeAccountId);
+    return upstoxAccounts[0];
   }, [s.realtimeAccountId, upstoxAccounts]);
 
   const realtimeReady =
@@ -173,7 +178,7 @@ export function UpstoxChartWidget({
     return () => {
       cancelled = true;
     };
-  }, [reloadNonce]);
+  }, []);
 
   const onIframeLoad = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -368,29 +373,24 @@ export function UpstoxChartWidget({
     };
   }, []);
 
-  const reload = useCallback(() => {
-    if (bridgeRef.current !== null) {
-      bridgeRef.current.dispose();
-      bridgeRef.current = null;
-    }
-    setReloadNonce((n) => n + 1);
-  }, []);
+  // Show the stale-token banner only when the user has an analytics
+  // token registered AND it has expired. The "no token at all" case
+  // is intentionally silent — the chart still works for history /
+  // intraday via the public REST endpoints, and a banner there would
+  // be noise for users who don't want realtime.
+  const showStaleBanner =
+    realtimeAccount !== undefined &&
+    realtimeAccount.accessToken !== undefined &&
+    realtimeAccount.accessToken !== "" &&
+    !realtimeReady;
 
   return (
     <div className="relative flex h-full w-full flex-col">
-      <ChartHeader
-        accounts={upstoxAccounts}
-        selectedAccountId={s.realtimeAccountId ?? null}
-        realtimeReady={realtimeReady}
-        onPickAccount={(id) =>
-          onSettingsChangeRef.current({ realtimeAccountId: id })
-        }
-        onReload={reload}
-      />
+      {showStaleBanner ? <StaleTokenBanner label={realtimeAccount.label} /> : null}
       <div className="relative flex-1 min-h-0">
         {widgetUrl !== null ? (
           <iframe
-            key={`${reloadNonce}|${widgetUrl}`}
+            key={widgetUrl}
             ref={iframeRef}
             src={widgetUrl}
             title="Upstox chart"
@@ -410,89 +410,16 @@ export function UpstoxChartWidget({
   );
 }
 
-function ChartHeader({
-  accounts,
-  selectedAccountId,
-  realtimeReady,
-  onPickAccount,
-  onReload,
-}: {
-  accounts: UpstoxAccount[];
-  selectedAccountId: string | null;
-  realtimeReady: boolean;
-  onPickAccount: (id: string | null) => void;
-  onReload: () => void;
-}): React.ReactElement {
-  const selected = accounts.find((a) => a.id === selectedAccountId);
-  const status: "off" | "stale" | "live" = !realtimeReady
-    ? selected !== undefined && selected.accessToken !== undefined
-      ? "stale"
-      : "off"
-    : "live";
+function StaleTokenBanner({ label }: { label: string }): React.ReactElement {
   return (
-    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-card px-1.5 text-[11px]">
-      <CandlestickChart className="h-3 w-3 text-muted-foreground" />
-      <span className="text-muted-foreground">Chart</span>
-      <span className="ml-auto" />
-
-      {accounts.length > 0 ? (
-        <select
-          className="h-5 rounded-sm border border-border bg-input px-1 text-[11px]"
-          value={selectedAccountId ?? ""}
-          onChange={(e) =>
-            onPickAccount(e.target.value === "" ? null : e.target.value)
-          }
-        >
-          <option value="">No realtime</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.label}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <span className="text-[10px] text-muted-foreground">
-          Add an Upstox account to enable realtime
-        </span>
-      )}
-
-      <StatusPill status={status} />
-
-      <button
-        type="button"
-        onClick={onReload}
-        title="Reload chart"
-        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-      >
-        <RefreshCw className="h-3 w-3" />
-      </button>
+    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-warning/30 bg-warning/10 px-2 text-[11px] text-warning">
+      <AlertTriangle className="h-3 w-3" />
+      <span>
+        Upstox analytics token for <strong>{label}</strong> has expired —
+        replace it in <em>Upstox accounts</em> to resume realtime ticks.
+        Historical and intraday candles still work.
+      </span>
     </div>
-  );
-}
-
-function StatusPill({
-  status,
-}: {
-  status: "off" | "stale" | "live";
-}): React.ReactElement {
-  if (status === "live") {
-    return (
-      <span className="rounded-sm bg-success/15 px-1 py-0.5 text-[10px] font-medium text-success">
-        Live
-      </span>
-    );
-  }
-  if (status === "stale") {
-    return (
-      <span className="rounded-sm bg-warning/15 px-1 py-0.5 text-[10px] font-medium text-warning">
-        Token expired
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-sm bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
-      No token
-    </span>
   );
 }
 

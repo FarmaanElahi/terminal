@@ -112,6 +112,15 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [product, setProduct] = useState<Product>("MIS");
   const [orderType, setOrderType] = useState<OrderType>("MARKET");
   const [quantity, setQuantity] = useState<number>(1);
+  /**
+   * User-supplied amount that overrides the qty-derived amount.
+   * `null` ⇒ amount displays as `quantity × refPrice` (computed
+   * live). Typing in the Amount field sets a numeric override and
+   * pushes a derived qty (`floor(amount / refPrice)`) back through
+   * `setQuantity`. Typing in Qty clears the override so the
+   * displayed amount tracks qty again.
+   */
+  const [amountOverride, setAmountOverride] = useState<number | null>(null);
   const [price, setPrice] = useState<number>(0);
   const [triggerPrice, setTriggerPrice] = useState<number>(0);
   const [validity, setValidity] = useState<"DAY" | "IOC">("DAY");
@@ -135,6 +144,37 @@ export function KiteOrderDialog(): React.ReactElement | null {
   // create a trigger if last_price isn't a sane current value) and
   // shown next to the regular-order LIMIT field for context.
   const liveLtp = useLiveLtp(exchange, tradingsymbol);
+
+  // ── Amount ↔ Quantity bidirectional sync ──
+  // Reference price: LIMIT / SL orders use the user-entered price;
+  // everything else (MARKET / SL-M, or LIMIT before the user has
+  // typed a price) falls back to the live LTP.
+  const refPrice =
+    (orderType === "LIMIT" || orderType === "SL") && price > 0
+      ? price
+      : liveLtp ?? 0;
+  /**
+   * The amount to render in the Amount input. When the user has
+   * typed an override, show that verbatim; otherwise show the
+   * live qty × refPrice. Rounded to 2dp for display.
+   */
+  const displayedAmount =
+    amountOverride !== null
+      ? amountOverride
+      : refPrice > 0
+        ? Math.round(quantity * refPrice * 100) / 100
+        : 0;
+  const setQuantityFromUI = (q: number): void => {
+    setQuantity(q);
+    setAmountOverride(null);
+  };
+  const setAmountFromUI = (a: number): void => {
+    setAmountOverride(a);
+    if (refPrice > 0 && a > 0) {
+      const q = Math.max(1, Math.floor(a / refPrice));
+      setQuantity(q);
+    }
+  };
 
   // ── Margin hooks ──
   const { data: accountMargins, loading: marginsLoading } = useKiteMargins(
@@ -212,6 +252,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
         : (lc.orderType ?? "MARKET"),
     );
     setQuantity(p.quantity ?? 1);
+    setAmountOverride(null);
     setValidity(lc.validity ?? "DAY");
 
     const lp = p.lastPrice ?? 0;
@@ -585,7 +626,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
       onClick={close}
     >
       <div
-        className="flex w-[520px] max-h-[90vh] flex-col gap-3 overflow-y-auto rounded-sm border border-border bg-card p-4 shadow-2xl"
+        className="flex w-[600px] max-h-[92vh] flex-col gap-2 overflow-y-auto rounded-sm border border-border bg-card p-3 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── Header ───────────────────────────────────────── */}
@@ -634,7 +675,10 @@ export function KiteOrderDialog(): React.ReactElement | null {
             setTransactionType={setTransactionType}
             lockTransactionType={prefill.lockTransactionType === true}
             quantity={quantity}
-            setQuantity={setQuantity}
+            setQuantity={setQuantityFromUI}
+            amount={displayedAmount}
+            setAmount={setAmountFromUI}
+            refPrice={refPrice}
             variety={variety}
             setVariety={setVariety}
             product={product}
@@ -749,6 +793,9 @@ interface FormViewProps {
   lockTransactionType: boolean;
   quantity: number;
   setQuantity: (n: number) => void;
+  amount: number;
+  setAmount: (n: number) => void;
+  refPrice: number;
   variety: Variety;
   setVariety: (v: Variety) => void;
   product: Product;
@@ -805,6 +852,9 @@ function FormView(props: FormViewProps): React.ReactElement {
     lockTransactionType,
     quantity,
     setQuantity,
+    amount,
+    setAmount,
+    refPrice,
     variety,
     setVariety,
     product,
@@ -845,7 +895,7 @@ function FormView(props: FormViewProps): React.ReactElement {
 
   return (
     <>
-      {/* ── Mode toggle ── */}
+      {/* ── Mode toggle + account row ── */}
       <div className="flex items-center gap-2">
         <SegBtn active={mode === "regular"} onClick={() => setMode("regular")}>
           Regular
@@ -853,72 +903,59 @@ function FormView(props: FormViewProps): React.ReactElement {
         <SegBtn active={mode === "gtt"} onClick={() => setMode("gtt")}>
           GTT
         </SegBtn>
-      </div>
-
-      {/* ── Section: Account ── */}
-      <Section title="Account">
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 text-[10px] text-muted-foreground">
           <AccountPicker
             accountId={accountId}
             onChange={(id) => setAccountId(id)}
           />
-          <span className="ml-auto text-[10px] text-muted-foreground">
-            {marginsLoading ? (
-              "Margins loading…"
-            ) : accountMargins !== null ? (
-              <>
-                Available{" "}
-                <span className="font-tabular text-foreground">
-                  ₹{formatPrice(accountMargins.available)}
-                </span>
-              </>
-            ) : (
-              "Margins —"
-            )}
+          <span className="font-tabular">
+            {marginsLoading
+              ? "Margins…"
+              : accountMargins !== null
+                ? `Avail ₹${formatPrice(accountMargins.available)}`
+                : "Avail —"}
           </span>
         </div>
-      </Section>
+      </div>
 
-      {/* ── Section: Symbol ── */}
-      <Section title="Symbol">
-        <KiteSymbolSearch
-          exchange={exchange}
-          tradingsymbol={tradingsymbol}
-          onChange={onSymbol}
-          manual={symbolManualMode}
-          onModeChange={({ manual }) => setSymbolManualMode(manual)}
-          inputClass={TEXT_INPUT_CLASS}
-        />
-      </Section>
+      {/* ── Symbol picker ── */}
+      <KiteSymbolSearch
+        exchange={exchange}
+        tradingsymbol={tradingsymbol}
+        onChange={onSymbol}
+        manual={symbolManualMode}
+        onModeChange={({ manual }) => setSymbolManualMode(manual)}
+        inputClass={TEXT_INPUT_CLASS}
+      />
 
-      {/* ── Section: Side & Quantity ── */}
-      <Section title="Side & quantity">
-        <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-border">
-          <button
-            type="button"
-            onClick={() => !lockTransactionType && setTransactionType("BUY")}
-            disabled={lockTransactionType && transactionType !== "BUY"}
-            className={`py-1 text-xs font-semibold transition-colors ${
-              transactionType === "BUY"
-                ? "bg-success text-success-foreground"
-                : "bg-muted/30 text-muted-foreground hover:text-foreground"
-            } ${lockTransactionType ? "cursor-default" : ""}`}
-          >
-            BUY
-          </button>
-          <button
-            type="button"
-            onClick={() => !lockTransactionType && setTransactionType("SELL")}
-            disabled={lockTransactionType && transactionType !== "SELL"}
-            className={`py-1 text-xs font-semibold transition-colors ${
-              transactionType === "SELL"
-                ? "bg-destructive text-destructive-foreground"
-                : "bg-muted/30 text-muted-foreground hover:text-foreground"
-            } ${lockTransactionType ? "cursor-default" : ""}`}
-          >
-            SELL
-          </button>
-        </div>
+      {/* ── Side toggle + Qty + Amount ── */}
+      <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-border">
+        <button
+          type="button"
+          onClick={() => !lockTransactionType && setTransactionType("BUY")}
+          disabled={lockTransactionType && transactionType !== "BUY"}
+          className={`py-1 text-xs font-semibold transition-colors ${
+            transactionType === "BUY"
+              ? "bg-success text-success-foreground"
+              : "bg-muted/30 text-muted-foreground hover:text-foreground"
+          } ${lockTransactionType ? "cursor-default" : ""}`}
+        >
+          BUY
+        </button>
+        <button
+          type="button"
+          onClick={() => !lockTransactionType && setTransactionType("SELL")}
+          disabled={lockTransactionType && transactionType !== "SELL"}
+          className={`py-1 text-xs font-semibold transition-colors ${
+            transactionType === "SELL"
+              ? "bg-destructive text-destructive-foreground"
+              : "bg-muted/30 text-muted-foreground hover:text-foreground"
+          } ${lockTransactionType ? "cursor-default" : ""}`}
+        >
+          SELL
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
         <Field label="Quantity">
           <input
             type="number"
@@ -929,10 +966,31 @@ function FormView(props: FormViewProps): React.ReactElement {
             className={NUMBER_INPUT_CLASS}
           />
         </Field>
-      </Section>
+        <Field
+          label={
+            refPrice > 0
+              ? `Amount (₹) @ ${refPrice.toFixed(2)}`
+              : "Amount (₹)"
+          }
+        >
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={amount === 0 && refPrice <= 0 ? "" : amount}
+            disabled={refPrice <= 0}
+            placeholder={refPrice <= 0 ? "needs price/LTP" : "auto"}
+            onChange={(e) => setAmount(Number(e.target.value))}
+            className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
+          />
+        </Field>
+      </div>
 
-      {/* ── Section: Order details ── */}
-      <Section title={mode === "regular" ? "Order details" : "GTT details"}>
+      {/* ── Order details ── */}
+      <div className="rounded-sm border border-border bg-input/40 p-2">
+        <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+          {mode === "regular" ? "Order details" : "GTT details"}
+        </div>
         {mode === "regular" ? (
           <RegularDetails
             variety={variety}
@@ -968,17 +1026,15 @@ function FormView(props: FormViewProps): React.ReactElement {
             setLeg2Price={setGttLeg2Price}
           />
         )}
-      </Section>
+      </div>
 
-      {/* ── Section: Margin (regular only) ── */}
+      {/* ── Pre-trade check (regular only) ── */}
       {mode === "regular" ? (
-        <Section title="Margin">
-          <MarginBlock
-            margin={margin}
-            override={override}
-            onOverrideChange={onOverrideChange}
-          />
-        </Section>
+        <MarginBlock
+          margin={margin}
+          override={override}
+          onOverrideChange={onOverrideChange}
+        />
       ) : null}
 
       {errorMsg !== null ? (

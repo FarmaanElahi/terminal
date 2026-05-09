@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T20 (drop study_templates feature)");
+  console.log("[bridge] build 2026-05-09T21 (drop redundant tv.load — fix indicators)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -410,39 +410,21 @@
       widgetReady = true;
       hideStatus();
 
-      // Explicit restore — when `save_load_adapter` is configured TT
-      // appears to skip `saved_data` and expect state to flow through
-      // the adapter only. We pass `saved_data` for CL parity but ALSO
-      // call `widget.load(state)` here as a belt-and-suspenders so
-      // drawings + studies actually re-render on every reopen.
+      // CL natively restores from `saved_data` passed in the widget
+      // config; no explicit `tv.load()` needed. (We previously called
+      // `tv.load(state)` here as a workaround for TT's
+      // `save_load_adapter` quirk, but that workaround actively
+      // BROKE indicator restoration on CL — the second load call
+      // resets the widget after init and seems to drop the studies
+      // applied from saved_data. Trust saved_data on CL.)
       if (args.savedState !== null && args.savedState !== undefined) {
-        var stateShape = "unknown";
         try {
-          stateShape =
-            "type=" + typeof args.savedState +
-            ", size=" + JSON.stringify(args.savedState).length +
-            ", keys=" + (typeof args.savedState === "object"
-              ? Object.keys(args.savedState).slice(0, 5).join(",")
-              : "(string)");
-        } catch (_e) {}
-        console.log("[bridge] tv.load attempting (" + stateShape + ")");
-        try {
-          var loadResult = tv.load(args.savedState);
-          if (
-            loadResult !== null &&
-            loadResult !== undefined &&
-            typeof loadResult.then === "function"
-          ) {
-            console.log("[bridge] tv.load returned Promise — awaiting");
-            loadResult.then(
-              function () { console.log("[bridge] tv.load resolved"); },
-              function (err) { console.warn("[bridge] tv.load rejected:", err); }
-            );
-          } else {
-            console.log("[bridge] tv.load returned (sync, no promise)");
-          }
-        } catch (err) {
-          console.warn("[bridge] tv.load threw:", err);
+          var size = JSON.stringify(args.savedState).length;
+          console.log(
+            "[bridge] saved_data restored on init (size=" + size + ")",
+          );
+        } catch (_e) {
+          console.log("[bridge] saved_data restored on init");
         }
       } else {
         console.log("[bridge] no savedState provided — fresh chart");

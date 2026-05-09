@@ -141,6 +141,44 @@
 
     var currentAccountId = null;
 
+    // ── Depth / quote streams (Phase B) ──────────────────────────
+    // Per-symbol multiplexed depth subscription. The bridge stream
+    // proxies the SW's `mode: "full"` Upstox feed; the cache holds
+    // the latest snapshot so `quotesSnapshot()` (called by the order
+    // ticket) can resolve immediately after the first frame.
+    var depthCache = new Map();   // symbol -> { ask, bid, lp, cp, depth }
+    var depthSubs = new Map();    // symbol -> { stream, listeners:Set }
+    var domListeners = new Map(); // symbol -> listener (for unsubscribeDOM)
+
+    function ensureDepthStream(symbol) {
+      var existing = depthSubs.get(symbol);
+      if (existing !== undefined) return existing;
+      var listeners = new Set();
+      var stream = bridge.openStream("depth", { symbol: symbol });
+      stream.onMessage(function (event) {
+        var top = event.depth && event.depth[0]
+          ? event.depth[0]
+          : { askP: 0, bidP: 0, askQ: 0, bidQ: 0 };
+        depthCache.set(symbol, {
+          lp: event.ltp || 0,
+          cp: event.cp || 0,
+          ask: top.askP,
+          askSize: top.askQ,
+          bid: top.bidP,
+          bidSize: top.bidQ,
+          depth: event.depth || [],
+        });
+        listeners.forEach(function (cb) {
+          try { cb(event); } catch (err) {
+            console.warn("[kite-broker] depth listener threw:", err);
+          }
+        });
+      });
+      var entry = { stream: stream, listeners: listeners };
+      depthSubs.set(symbol, entry);
+      return entry;
+    }
+
     var balance = host.factory.createWatchedValue(0);
     var equity = host.factory.createWatchedValue(0);
 
@@ -360,6 +398,115 @@
             var n = parseFloat(s);
             return isNaN(n) ? 0 : n;
           },
+        });
+      },
+
+      // TT order-ticket asks for `spreadFormatter` separately. Same
+      // formatting as `formatter` but used to render the bid-ask
+      // spread; reuse our INR formatter.
+      spreadFormatter: function (symbol) {
+        return Promise.resolve({
+          format: function (n) {
+            if (typeof n !== "number" || !isFinite(n)) return "";
+            return n.toFixed(2);
+          },
+          parse: function (s) {
+            var v = parseFloat(s);
+            return isNaN(v) ? 0 : v;
+          },
+        });
+      },
+
+      // ── DOM subscription (Phase B) ────────────────────────────
+      // TT's DOM widget calls these. Sub kicks the bridge stream;
+      // each frame is reshaped into TT's `{snapshot, asks, bids}`
+      // and pushed through `host.domUpdate(symbol, data)`. Asks /
+      // bids arrays are top-down (best at index 0).
+      subscribeDOM: function (symbol) {
+        var sub = ensureDepthStream(symbol);
+        var listener = function (event) {
+          var asks = [];
+          var bids = [];
+          var levels = event.depth || [];
+          for (var i = 0; i < levels.length; i++) {
+            var lvl = levels[i];
+            if (lvl.bidP > 0) bids.push({ price: lvl.bidP, volume: lvl.bidQ });
+            if (lvl.askP > 0) asks.push({ price: lvl.askP, volume: lvl.askQ });
+          }
+          try {
+            host.domUpdate(symbol, { snapshot: true, asks: asks, bids: bids });
+          } catch (err) {
+            console.warn("[kite-broker] domUpdate threw:", err);
+          }
+        };
+        sub.listeners.add(listener);
+        // Replay the cached snapshot if we have one.
+        var cached = depthCache.get(symbol);
+        if (cached !== undefined) listener({ depth: cached.depth });
+        domListeners.set(symbol, listener);
+      },
+
+      unsubscribeDOM: function (symbol) {
+        var sub = depthSubs.get(symbol);
+        if (sub === undefined) return;
+        var listener = domListeners.get(symbol);
+        if (listener !== undefined) {
+          sub.listeners.delete(listener);
+          domListeners.delete(symbol);
+        }
+        // Don't cancel the stream — quotesSnapshot may still need
+        // it. Streams cancel on iframe unload.
+      },
+
+      // ── Quote snapshot for order ticket (Phase B) ─────────────
+      // TT calls this when the user opens the Buy/Sell modal. It
+      // expects `{ ask, bid }` (and optionally `lp`, `prev_close_price`,
+      // etc.) for the symbol. Resolves with cached values if any
+      // depth frame has landed; otherwise waits up to 5s for the
+      // first frame and resolves with whatever we have.
+      quotesSnapshot: function (symbol) {
+        ensureDepthStream(symbol);
+        var cached = depthCache.get(symbol);
+        if (cached !== undefined && (cached.ask > 0 || cached.bid > 0)) {
+          return Promise.resolve({
+            ask: cached.ask,
+            bid: cached.bid,
+            lp: cached.lp,
+            spread: cached.ask > 0 && cached.bid > 0
+              ? cached.ask - cached.bid
+              : 0,
+            prev_close_price: cached.cp,
+          });
+        }
+        return new Promise(function (resolve) {
+          var sub = depthSubs.get(symbol);
+          if (sub === undefined) {
+            resolve({ ask: 0, bid: 0, lp: 0, spread: 0, prev_close_price: 0 });
+            return;
+          }
+          var done = false;
+          var first = function (_event) {
+            if (done) return;
+            done = true;
+            sub.listeners.delete(first);
+            var c = depthCache.get(symbol) || {};
+            resolve({
+              ask: c.ask || 0,
+              bid: c.bid || 0,
+              lp: c.lp || 0,
+              spread: c.ask && c.bid ? c.ask - c.bid : 0,
+              prev_close_price: c.cp || 0,
+            });
+          };
+          sub.listeners.add(first);
+          setTimeout(function () {
+            if (done) return;
+            done = true;
+            sub.listeners.delete(first);
+            resolve({
+              ask: 0, bid: 0, lp: 0, spread: 0, prev_close_price: 0,
+            });
+          }, 5000);
         });
       },
 

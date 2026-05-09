@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T17 (historyColumns + individualPositionColumns)");
+  console.log("[bridge] build 2026-05-09T18 (Phase B: DOM + quotesSnapshot)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -397,7 +397,9 @@
           supportModifyOrder: true,
           supportCancelOrder: true,
           showQuantityInsteadOfAmount: true,
-          supportLevel2Data: false,
+          // Phase B: broker exposes subscribeDOM / unsubscribeDOM
+          // backed by the Upstox depth feed.
+          supportLevel2Data: true,
         },
       },
       // Drop the localStorage feature flags — when `save_load_adapter`
@@ -436,6 +438,12 @@
         "trading_account_manager",
         "chart_trading",
         "trading_notifications",
+        // Phase B: DOM widget reads from broker.subscribeDOM /
+        // broker.unsubscribeDOM, which we wire to the Upstox depth
+        // stream. The order-ticket modal uses broker.quotesSnapshot
+        // (also depth-backed) — so enabling DOM also unblocks the
+        // Trade button's previous "quotesSnapshot not received" hang.
+        "show_dom_widget",
       ],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",

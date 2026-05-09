@@ -223,15 +223,36 @@
     }
 
     // Boot: read the chart's active Kite account, prime caches,
-    // start polling + order-update stream.
-    bridge.call("kiteCurrentAccount").then(function (id) {
-      console.log("[kite-broker] init currentAccount=" + id);
-      currentAccountId = id;
-      if (currentAccountId !== null) {
-        refreshAll();
-        startOrderStream(currentAccountId);
-        pingConnectionStatus(currentAccountId);
-      }
+    // start polling + order-update stream. The chart widget's
+    // resolver can take a tick to settle (kite-store hydration), so
+    // we re-poll for a non-null account on a short interval and
+    // bring the broker online whenever it appears.
+    var bootAttempts = 0;
+    function tryBoot() {
+      bootAttempts++;
+      bridge.call("kiteCurrentAccount").then(function (id) {
+        if (id !== null && currentAccountId === null) {
+          console.log("[kite-broker] init currentAccount=" + id);
+          currentAccountId = id;
+          refreshAll();
+          startOrderStream(id);
+          pingConnectionStatus(id);
+          return;
+        }
+        if (id === null && bootAttempts < 15) {
+          // Try again — kite-store may still be hydrating.
+          setTimeout(tryBoot, 1000);
+        } else if (id === null) {
+          console.warn(
+            "[kite-broker] no Kite account after 15s — broker bar will" +
+            " stay empty until the user logs in.",
+          );
+        }
+      });
+    }
+    tryBoot();
+    bridge.call("kiteAccountsMetainfo").then(function (accs) {
+      console.log("[kite-broker] accountsMetainfo →", accs);
     });
 
     // Periodic polling — covers position P&L mark-to-market and any

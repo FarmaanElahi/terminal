@@ -526,39 +526,44 @@
         };
       },
 
-      // Right-click on the chart at a price level → "Buy / Sell at price".
+      // Right-click on the chart at a price level → "Buy / Sell at
+      // price". Self-contained — earlier we awaited
+      // `host.defaultContextMenuActions(context)` to extend its
+      // result, but that Promise hangs on the TT bundle we're on
+      // (same root cause as the `formatter not received` issue).
+      // Returning our two actions directly is sufficient for the
+      // Phase A trade-from-chart UX.
       chartContextMenuActions: function (context) {
+        console.log("[kite-broker] chartContextMenuActions", context);
         var price = context && (context.value || context.last);
         var hasPrice = typeof price === "number" && isFinite(price) && price > 0;
         var sym = (context && context.symbol) || "";
-        return host.defaultContextMenuActions(context).then(function (defaults) {
-          var actions = (defaults || []).slice();
-          if (hasPrice && sym !== "" && currentAccountId !== null) {
-            actions.push({
-              text: "Buy " + sym + " at " + price,
-              action: function () {
-                bridge.call("kitePlaceOrder", {
-                  accountId: currentAccountId,
-                  symbol: sym,
-                  transactionType: "BUY",
-                  limitPrice: price,
-                });
-              },
-            });
-            actions.push({
-              text: "Sell " + sym + " at " + price,
-              action: function () {
-                bridge.call("kitePlaceOrder", {
-                  accountId: currentAccountId,
-                  symbol: sym,
-                  transactionType: "SELL",
-                  limitPrice: price,
-                });
-              },
-            });
-          }
-          return actions;
-        });
+        var actions = [];
+        if (hasPrice && sym !== "" && currentAccountId !== null) {
+          actions.push({
+            text: "Buy " + sym + " @ " + price.toFixed(2),
+            action: function () {
+              bridge.call("kitePlaceOrder", {
+                accountId: currentAccountId,
+                symbol: sym,
+                transactionType: "BUY",
+                limitPrice: price,
+              });
+            },
+          });
+          actions.push({
+            text: "Sell " + sym + " @ " + price.toFixed(2),
+            action: function () {
+              bridge.call("kitePlaceOrder", {
+                accountId: currentAccountId,
+                symbol: sym,
+                transactionType: "SELL",
+                limitPrice: price,
+              });
+            },
+          });
+        }
+        return Promise.resolve(actions);
       },
     };
 

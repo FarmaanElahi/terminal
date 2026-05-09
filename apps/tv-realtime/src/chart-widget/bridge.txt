@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T12 (refresh tracing + formatter)");
+  console.log("[bridge] build 2026-05-09T13 (right-click trade + drop chart_trading)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -415,13 +415,20 @@
       // buy/sell/order-line affordances that consume the broker
       // contract. `trading_notifications` enables TT's toast
       // notifications when orders fill / reject.
+      // `chart_trading` lights up TT's native order-ticket modal which
+      // depends on `quotesSnapshot` / `spreadFormatter` — both of which
+      // hang on this TT bundle. We don't need the modal in Phase A
+      // because right-click → "Buy/Sell at price" calls our
+      // `chartContextMenuActions` actions, which open
+      // `kite-order-dialog.tsx`. Drop `chart_trading` so the Trade
+      // button doesn't render at all (silent failures are worse than
+      // a missing button).
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
         "study_templates",
         "saveload_separate_drawings_storage",
         "trading_account_manager",
-        "chart_trading",
         "trading_notifications",
       ],
       loading_screen: {

@@ -50,7 +50,12 @@ import {
 import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import { getBusClient } from "../../../lib/bus-client.js";
 import { DEFAULT_WS_URL, httpOriginFromWs } from "../../../lib/protocol.js";
-import { readSymbolCache } from "../../../lib/symbols-cache.js";
+import {
+  metaFromScanRow,
+  readSymbolCache,
+  STATIC_FIELD_ORDER,
+  type SymbolMeta,
+} from "../../../lib/symbols-cache.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
@@ -219,65 +224,77 @@ export function UpstoxChartWidget({
       return metaToResolved(symbol, meta);
     });
 
-    // Symbol picker / spotlight search. CL hands us the user's
-    // typed query plus an optional exchange filter ("" = all). We
-    // filter the local IDB symbols cache (NSE + BSE only — Upstox
-    // can't serve anything else) by ticker + description, and
-    // return up to 30 hits. Cache is populated by the screener
-    // sync, so users who haven't run a sync yet get an empty list
-    // until they do.
+    // Symbol picker / spotlight search. Strategy:
+    //   1. Filter the local IDB symbols cache (`india_NSE` +
+    //      `india_BSE`) — instant when a sync has run.
+    //   2. If the cache yields zero hits (empty cache, fresh
+    //      install, or query that doesn't match a synced symbol),
+    //      fall back to a live `bus.scan` against the proxy
+    //      scanner (same path `ensureSymbolMeta` uses for single
+    //      symbols).
+    // Hits are NSE / BSE only — Upstox can't serve anything else.
     bridge.handle("searchSymbols", async (args) => {
       const q = (args.query ?? "").toLowerCase().trim();
       if (q === "") return [];
       const wantedExchange = (args.exchange ?? "").toUpperCase();
+
+      // ── Cache pass ──────────────────────────────────────────
       const sources = await Promise.all([
         readSymbolCache("india_NSE"),
         readSymbolCache("india_BSE"),
       ]);
-      const all = [
+      const cached = [
         ...(sources[0]?.symbols ?? []),
         ...(sources[1]?.symbols ?? []),
       ];
       const out: SearchHit[] = [];
-      for (const m of all) {
-        const colon = m.s.indexOf(":");
-        if (colon < 0) continue;
-        const exchange = m.s.slice(0, colon);
-        if (exchange !== "NSE" && exchange !== "BSE") continue;
-        if (
-          wantedExchange !== "" &&
-          wantedExchange !== "NSE" &&
-          wantedExchange !== "BSE" &&
-          wantedExchange !== exchange
-        ) {
-          continue;
+      for (const m of cached) {
+        const hit = symbolMetaToHit(m, q, wantedExchange);
+        if (hit !== null) {
+          out.push(hit);
+          if (out.length >= 30) break;
         }
-        if (
-          (wantedExchange === "NSE" || wantedExchange === "BSE") &&
-          wantedExchange !== exchange
-        ) {
-          continue;
-        }
-        const ticker = m.s.slice(colon + 1);
-        const description = m.d ?? m.n ?? ticker;
-        const haystack = `${ticker} ${description}`.toLowerCase();
-        if (!haystack.includes(q)) continue;
-        out.push({
-          symbol: ticker,
-          full_name: m.s,
-          description,
-          exchange,
-          ticker: m.s,
-          type: m.t ?? "stock",
-          logo_urls:
-            typeof m.logo === "string" && m.logo.length > 0
-              ? [`https://s3-symbol-logo.tradingview.com/${m.logo}.svg`]
-              : undefined,
-        });
-        if (out.length >= 30) break;
       }
-      // Prioritise prefix matches on the ticker — TV's UX expects
-      // typing "REL" to surface RELIANCE first.
+
+      // ── Live scan fallback ──────────────────────────────────
+      // When the cache is empty / sparse (user hasn't run a sync
+      // for the matching exchange yet), hit the scanner directly.
+      // The scanner's `name = match` filter does a server-side
+      // prefix match; we don't get description-based matches
+      // from this path, but it covers the common "type the
+      // ticker" case.
+      if (out.length === 0) {
+        const exchanges =
+          wantedExchange === "NSE" || wantedExchange === "BSE"
+            ? [wantedExchange]
+            : ["NSE", "BSE"];
+        try {
+          const scanRes = await bus.scan({
+            markets: ["india"],
+            exchanges,
+            columns: [...STATIC_FIELD_ORDER],
+            filter: [{ left: "name", operation: "match", right: q }],
+            range: [0, 30],
+          });
+          for (const row of scanRes.data) {
+            const meta = metaFromScanRow(row);
+            if (meta === null) continue;
+            const hit = symbolMetaToHit(meta, q, wantedExchange);
+            if (hit !== null) {
+              out.push(hit);
+              if (out.length >= 30) break;
+            }
+          }
+          console.log(
+            `[upstox-chart] searchSymbols scan-fallback q="${q}" → ${out.length}`,
+          );
+        } catch (err) {
+          console.warn("[upstox-chart] searchSymbols scan failed:", err);
+        }
+      }
+
+      // Prefix-match ranking — typing "REL" should surface
+      // RELIANCE before things that merely contain "rel".
       out.sort((a, b) => {
         const ap = a.symbol.toLowerCase().startsWith(q) ? 0 : 1;
         const bp = b.symbol.toLowerCase().startsWith(q) ? 0 : 1;
@@ -541,6 +558,46 @@ export function UpstoxChartWidget({
       </div>
     </div>
   );
+}
+
+/**
+ * Project a `SymbolMeta` into the TV `SearchHit` shape, applying:
+ *   - exchange filter (`""` = NSE+BSE both; otherwise must match)
+ *   - NSE/BSE-only restriction (Upstox can't serve anything else)
+ *   - case-insensitive substring match on ticker + description
+ * Returns null when any check fails.
+ */
+function symbolMetaToHit(
+  m: SymbolMeta,
+  query: string,
+  wantedExchange: string,
+): SearchHit | null {
+  const colon = m.s.indexOf(":");
+  if (colon < 0) return null;
+  const exchange = m.s.slice(0, colon);
+  if (exchange !== "NSE" && exchange !== "BSE") return null;
+  if (
+    (wantedExchange === "NSE" || wantedExchange === "BSE") &&
+    wantedExchange !== exchange
+  ) {
+    return null;
+  }
+  const ticker = m.s.slice(colon + 1);
+  const description = m.d ?? m.n ?? ticker;
+  const haystack = `${ticker} ${description}`.toLowerCase();
+  if (!haystack.includes(query)) return null;
+  return {
+    symbol: ticker,
+    full_name: m.s,
+    description,
+    exchange,
+    ticker: m.s,
+    type: m.t ?? "stock",
+    logo_urls:
+      typeof m.logo === "string" && m.logo.length > 0
+        ? [`https://s3-symbol-logo.tradingview.com/${m.logo}.svg`]
+        : undefined,
+  };
 }
 
 function StaleTokenBanner({ label }: { label: string }): React.ReactElement {

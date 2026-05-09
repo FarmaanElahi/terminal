@@ -7,32 +7,36 @@
  * chart-protocol.ts. The parent's handlers route to `bus.callKiteRest`
  * / `bus.subscribeKiteOrders` for the actual REST + order-poll work.
  *
- * No state lives here other than:
- *   - the live `IBrokerConnectionAdapterHost` reference (so we can
- *     push `host.orderUpdate(...)` whenever the parent's stream
- *     pushes a new order snapshot)
- *   - the active accountId snapshot (mirror of the parent's setting)
+ * Reference impl (canonical TT broker contract):
+ *   terminal-web/components/chart/terminal/broker_terminal.ts
+ *
+ * Critical contract details TT requires (all of these caused silent
+ * "broker bar empty" bugs in earlier iterations):
+ *   - Every `AccountManagerColumn` MUST have a `dataFields` array.
+ *     TT reads the row's value at `row[dataFields[0]]`. No data
+ *     fields → empty cells → empty bar.
+ *   - `summary` items wrap their value in an `IWatchedValue` from
+ *     `host.factory.createWatchedValue(initial)`. Plain `{ value: 0 }`
+ *     is silently dropped.
+ *   - Each `AccountManagerTable` MUST expose `changeDelegate`
+ *     (`host.factory.createDelegate()`). TT subscribes to it for
+ *     incremental updates.
+ *   - `Position` rows use `ticker` not `symbol`. Order rows use
+ *     `symbol`. Numeric enums for status/side/type.
+ *   - `formatter()` must return `host.defaultFormatter(symbol, align)`
+ *     unless we have something better.
  *
  * Exposes one global: `window.makeKiteBroker(bridge, host) → broker`.
  * `bridge.txt` calls it from the widget's `broker_factory` slot.
  */
 
 (function () {
-  // TT's status enum (mirrors `BrokerCommon.ConnectionStatus`).
-  // 1 = Connected, 2 = Connecting, 3 = ErrorNoConnection.
+  // TT enums (mirror `BrokerCommon.OrderStatus` etc.).
   var STATUS_CONNECTED = 1;
   var STATUS_CONNECTING = 2;
   var STATUS_DISCONNECTED = 3;
 
-  function statusToTV(s) {
-    if (s === "connected") return STATUS_CONNECTED;
-    if (s === "connecting") return STATUS_CONNECTING;
-    return STATUS_DISCONNECTED;
-  }
-
-  // TT's order-status enum (mirrors `Order.status`).
-  // Canceled=1, Filled=2, Inactive=3, Placing=4, Rejected=5, Working=6.
-  var TV_ORDER_STATUS = {
+  var ORDER_STATUS = {
     canceled: 1,
     filled: 2,
     inactive: 3,
@@ -40,74 +44,79 @@
     rejected: 5,
     working: 6,
   };
-
-  // TT's order-type enum.
-  // Limit=1, Market=2, Stop=3, StopLimit=4.
-  var TV_ORDER_TYPE = {
+  var ORDER_TYPE = {
     limit: 1,
     market: 2,
     stop: 3,
     stoplimit: 4,
   };
 
-  // ── Helpers ─────────────────────────────────────────────────────
+  function statusToTV(s) {
+    if (s === "connected") return STATUS_CONNECTED;
+    if (s === "connecting") return STATUS_CONNECTING;
+    return STATUS_DISCONNECTED;
+  }
 
-  /** Map our wire-shape order (kite-tv-transform) into TT's runtime
-   *  shape. Differences: status / type are numeric enums, not strings. */
-  function tvOrderForBroker(o) {
+  // ── Row shapers (cross the bridge in our DTO shape; we adapt to
+  // ──  TT's runtime shape here) ───────────────────────────────────
+
+  function shapeOrder(o) {
     return {
       id: o.id,
       symbol: o.symbol,
-      side: o.side, // already ±1
+      side: o.side,
       qty: o.qty,
-      status: TV_ORDER_STATUS[o.status] || TV_ORDER_STATUS.inactive,
-      type: TV_ORDER_TYPE[o.type] || TV_ORDER_TYPE.market,
+      status: ORDER_STATUS[o.status] || ORDER_STATUS.inactive,
+      type: ORDER_TYPE[o.type] || ORDER_TYPE.market,
       filledQty: o.filledQty,
       avgPrice: o.avgPrice,
       limitPrice: o.limitPrice,
       stopPrice: o.stopPrice,
-      // TT also reads `updateTime` for sorting in the orders panel.
-      updateTime: o.updateTime,
-      // Carry through the original message + variety as custom data
-      // — TT ignores unknown fields, so this is safe.
-      message: o.message,
       product: o.product,
       variety: o.variety,
+      updateTime: o.updateTime,
+      message: o.message,
     };
   }
 
-  function tvPositionForBroker(p) {
+  function shapePosition(p) {
     return {
       id: p.id,
-      symbol: p.symbol,
+      ticker: p.symbol,
+      exchange: p.symbol.split(":")[0] || "",
       side: p.side,
-      qty: p.qty,
+      product: p.product,
       avgPrice: p.avgPrice,
-      last: p.lastPrice,
+      qty: p.qty,
+      ltp: p.lastPrice,
       pl: p.pnl,
-      // TT uses these labels for the position panel's columns.
-      unrealizedPl: p.unrealisedPnl,
-      realizedPl: p.realisedPnl,
+      realisedPnl: p.realisedPnl,
+      unrealisedPnl: p.unrealisedPnl,
     };
   }
 
-  function tvHoldingForBroker(h) {
+  function shapeHolding(h) {
     return {
-      symbol: h.symbol,
+      id: h.symbol,
+      ticker: h.symbol,
       qty: h.qty,
       avgPrice: h.avgPrice,
-      last: h.lastPrice,
-      pl: h.pnl,
+      ltp: h.lastPrice,
+      invested: h.avgPrice * h.qty,
+      currValue: h.lastPrice * h.qty,
+      pnl: h.pnl,
+      overallPnlPct:
+        h.avgPrice > 0
+          ? ((h.lastPrice - h.avgPrice) / h.avgPrice) * 100
+          : 0,
     };
   }
 
-  function tvExecutionForBroker(e) {
+  function shapeExecution(e) {
     return {
-      id: e.id,
       symbol: e.symbol,
-      side: e.side,
       qty: e.qty,
-      price: e.price,
+      side: e.side,
       time: e.time,
     };
   }
@@ -115,34 +124,95 @@
   // ── Broker factory ──────────────────────────────────────────────
 
   function makeKiteBroker(bridge, host) {
-    var currentAccountId = null;
-    var orderUpdatesStream = null;
+    console.log("[kite-broker] factory invoked");
 
-    // Cache the latest `currentAccount` we know about. TT calls
-    // `currentAccount()` synchronously in some paths, so we need a
-    // ready answer; we refresh it from the parent on init below.
-    bridge.call("kiteCurrentAccount").then(function (id) {
-      currentAccountId = id;
-      if (currentAccountId !== null) {
-        startOrderStream(currentAccountId);
-        pingConnectionStatus(currentAccountId);
-      }
-    });
+    var currentAccountId = null;
+
+    // Watched values for the broker bar's summary fields.
+    var balance = host.factory.createWatchedValue(0);
+    var equity = host.factory.createWatchedValue(0);
+
+    // Delegates: TT subscribes to these for live row updates. Each
+    // refresh fires the rows so the panel rerenders without us
+    // needing to store rows on `host` directly.
+    var ordersDelegate = host.factory.createDelegate();
+    var positionsDelegate = host.factory.createDelegate();
+    var holdingsDelegate = host.factory.createDelegate();
+
+    // Caches — `getData()` returns the latest snapshot; the delegate
+    // fires when the snapshot changes so TT re-renders.
+    var ordersCache = [];
+    var positionsCache = [];
+    var holdingsCache = [];
+    var executionsCache = [];
+
+    var pollTimer = null;
+    var orderStream = null;
+
+    function refreshOrders() {
+      if (currentAccountId === null) return Promise.resolve();
+      return bridge.call("kiteListOrders", currentAccountId).then(function (rows) {
+        ordersCache = rows.map(shapeOrder);
+        ordersCache.forEach(function (r) { ordersDelegate.fire(r); });
+      }, function (err) {
+        console.warn("[kite-broker] orders failed:", err);
+      });
+    }
+    function refreshPositions() {
+      if (currentAccountId === null) return Promise.resolve();
+      return bridge.call("kiteListPositions", currentAccountId).then(function (rows) {
+        positionsCache = rows.map(shapePosition);
+        positionsCache.forEach(function (r) { positionsDelegate.fire(r); });
+      }, function (err) {
+        console.warn("[kite-broker] positions failed:", err);
+      });
+    }
+    function refreshHoldings() {
+      if (currentAccountId === null) return Promise.resolve();
+      return bridge.call("kiteListHoldings", currentAccountId).then(function (rows) {
+        holdingsCache = rows.map(shapeHolding);
+        holdingsCache.forEach(function (r) { holdingsDelegate.fire(r); });
+      }, function (err) {
+        console.warn("[kite-broker] holdings failed:", err);
+      });
+    }
+    function refreshExecutions() {
+      if (currentAccountId === null) return Promise.resolve();
+      return bridge.call("kiteListExecutions", currentAccountId).then(function (rows) {
+        executionsCache = rows.map(shapeExecution);
+      }, function (err) {
+        console.warn("[kite-broker] executions failed:", err);
+      });
+    }
+    function refreshEquity() {
+      if (currentAccountId === null) return Promise.resolve();
+      return bridge.call("kiteGetEquity", currentAccountId).then(function (v) {
+        balance.setValue(typeof v === "number" ? v : 0);
+        equity.setValue(typeof v === "number" ? v : 0);
+      }, function (err) {
+        console.warn("[kite-broker] equity failed:", err);
+      });
+    }
+    function refreshAll() {
+      refreshOrders();
+      refreshPositions();
+      refreshHoldings();
+      refreshExecutions();
+      refreshEquity();
+    }
 
     function startOrderStream(accountId) {
-      if (orderUpdatesStream !== null) {
-        try { orderUpdatesStream.cancel(); } catch (_e) {}
-        orderUpdatesStream = null;
+      if (orderStream !== null) {
+        try { orderStream.cancel(); } catch (_e) {}
+        orderStream = null;
       }
-      orderUpdatesStream = bridge.openStream("kiteOrderUpdates", {
-        accountId: accountId,
-      });
-      orderUpdatesStream.onMessage(function (event) {
-        try {
-          host.orderUpdate(tvOrderForBroker(event.order));
-        } catch (err) {
-          console.warn("[kite-broker] orderUpdate failed:", err);
-        }
+      orderStream = bridge.openStream("kiteOrderUpdates", { accountId: accountId });
+      orderStream.onMessage(function (_event) {
+        // Each push from the SW order poller means at least one
+        // order changed. Refresh both the order list and the
+        // position list (orders that fill mutate positions too).
+        refreshOrders();
+        refreshPositions();
       });
     }
 
@@ -152,31 +222,72 @@
       });
     }
 
+    // Boot: read the chart's active Kite account, prime caches,
+    // start polling + order-update stream.
+    bridge.call("kiteCurrentAccount").then(function (id) {
+      console.log("[kite-broker] init currentAccount=" + id);
+      currentAccountId = id;
+      if (currentAccountId !== null) {
+        refreshAll();
+        startOrderStream(currentAccountId);
+        pingConnectionStatus(currentAccountId);
+      }
+    });
+
+    // Periodic polling — covers position P&L mark-to-market and any
+    // out-of-band order edits (Kite mobile app etc.). 10s matches
+    // the existing positions / holdings widgets.
+    pollTimer = setInterval(function () {
+      if (currentAccountId !== null) {
+        refreshPositions();
+        refreshHoldings();
+        refreshEquity();
+      }
+    }, 10000);
+
     var broker = {
-      // ── Account manager schema ────────────────────────────────
+      // ── Account manager UI schema ────────────────────────────
+      // Called ONCE on broker mount. Columns bind via `dataFields`
+      // to the field names the row shapers above produce.
       accountManagerInfo: function () {
         return {
           accountTitle: "Kite",
           summary: [
-            // Available balance — populated via `host.equityUpdate(...)`
-            // when TT calls `subscribeEquity`.
-            { text: "Available", id: "balance", wValue: { value: 0 } },
+            {
+              text: "Balance",
+              wValue: balance,
+              isDefault: true,
+              formatter: "fixedInCurrency",
+            },
+            {
+              text: "Equity",
+              wValue: equity,
+              isDefault: true,
+              formatter: "fixedInCurrency",
+            },
           ],
           orderColumns: [
-            { label: "Symbol", formatter: "symbol", id: "symbol" },
-            { label: "Side", formatter: "side", id: "side" },
-            { label: "Qty", id: "qty" },
-            { label: "Filled", id: "filledQty" },
-            { label: "Avg fill", id: "avgPrice", formatter: "fixed" },
-            { label: "Status", formatter: "status", id: "status" },
+            { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["symbol"] },
+            { label: "Side", id: "side", formatter: "side", dataFields: ["side"] },
+            { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
+            { label: "Filled", id: "filledQty", dataFields: ["filledQty"], formatter: "formatQuantity" },
+            { label: "Type", id: "type", formatter: "type", dataFields: ["type"] },
+            { label: "Status", id: "status", formatter: "status", dataFields: ["status"] },
+            { label: "Limit", id: "limitPrice", dataFields: ["limitPrice"], formatter: "formatPrice" },
+            { label: "Stop", id: "stopPrice", dataFields: ["stopPrice"], formatter: "formatPrice" },
+            { label: "Avg fill", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
+            { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
           ],
           positionColumns: [
-            { label: "Symbol", formatter: "symbol", id: "symbol" },
-            { label: "Side", formatter: "side", id: "side" },
-            { label: "Qty", id: "qty" },
-            { label: "Avg", id: "avgPrice", formatter: "fixed" },
-            { label: "Last", id: "last", formatter: "fixed" },
-            { label: "P&L", id: "pl", formatter: "fixed" },
+            { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["ticker"] },
+            { label: "Side", id: "side", formatter: "side", dataFields: ["side"] },
+            { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
+            { label: "Avg", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
+            { label: "LTP", id: "ltp", dataFields: ["ltp"], formatter: "formatPrice" },
+            { label: "P&L", id: "pl", dataFields: ["pl"], formatter: "profit" },
+            { label: "Realised", id: "realisedPnl", dataFields: ["realisedPnl"], formatter: "fixedInCurrency" },
+            { label: "Unrealised", id: "unrealisedPnl", dataFields: ["unrealisedPnl"], formatter: "fixedInCurrency" },
+            { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
           ],
           pages: [
             {
@@ -186,21 +297,20 @@
                 {
                   id: "holdings_table",
                   columns: [
-                    { label: "Symbol", formatter: "symbol", id: "symbol" },
-                    { label: "Qty", id: "qty" },
-                    { label: "Avg", id: "avgPrice", formatter: "fixed" },
-                    { label: "Last", id: "last", formatter: "fixed" },
-                    { label: "P&L", id: "pl", formatter: "fixed" },
+                    { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["ticker"] },
+                    { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
+                    { label: "Avg", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
+                    { label: "LTP", id: "ltp", dataFields: ["ltp"], formatter: "formatPrice" },
+                    { label: "Invested", id: "invested", dataFields: ["invested"], formatter: "fixedInCurrency" },
+                    { label: "Current", id: "currValue", dataFields: ["currValue"], formatter: "fixedInCurrency" },
+                    { label: "P&L", id: "pnl", dataFields: ["pnl"], formatter: "profit" },
+                    { label: "Overall %", id: "overallPnlPct", dataFields: ["overallPnlPct"], formatter: "profit" },
                   ],
+                  changeDelegate: holdingsDelegate,
                   getData: function () {
-                    if (currentAccountId === null) return Promise.resolve([]);
-                    return bridge
-                      .call("kiteListHoldings", currentAccountId)
-                      .then(function (rows) {
-                        return rows.map(tvHoldingForBroker);
-                      });
+                    refreshHoldings();
+                    return Promise.resolve(holdingsCache);
                   },
-                  initialSorting: { property: "symbol", asc: true },
                 },
               ],
             },
@@ -221,52 +331,45 @@
       },
 
       currentAccount: function () {
-        return currentAccountId;
+        return currentAccountId === null ? "" : currentAccountId;
       },
 
+      // Setting the active account at runtime — TT calls this when
+      // the user picks a different one from the broker bar dropdown.
       setCurrentAccount: function (accountId) {
+        console.log("[kite-broker] setCurrentAccount", accountId);
         currentAccountId = accountId;
         bridge.call("kiteSetCurrentAccount", accountId).then(function () {
+          refreshAll();
           startOrderStream(accountId);
           pingConnectionStatus(accountId);
         });
       },
 
       connectionStatus: function () {
-        // Sync return — TT polls this. We update it asynchronously via
-        // `host.connectionStatusUpdate(...)` from `pingConnectionStatus`.
+        // Sync — refreshed asynchronously via host.connectionStatusUpdate.
         return STATUS_CONNECTED;
       },
 
-      // ── Read-side polled by TT ────────────────────────────────
       orders: function () {
-        if (currentAccountId === null) return Promise.resolve([]);
-        return bridge
-          .call("kiteListOrders", currentAccountId)
-          .then(function (rows) { return rows.map(tvOrderForBroker); });
+        // Refresh on demand and return the cache; the next call sees
+        // the freshly-fetched rows.
+        refreshOrders();
+        return Promise.resolve(ordersCache);
       },
       ordersHistory: function () {
-        if (currentAccountId === null) return Promise.resolve([]);
-        // Same source as orders() — Kite's /orders endpoint already
-        // returns the day's full history (including terminal states).
-        return bridge
-          .call("kiteListOrders", currentAccountId)
-          .then(function (rows) { return rows.map(tvOrderForBroker); });
+        return Promise.resolve(ordersCache);
       },
       positions: function () {
-        if (currentAccountId === null) return Promise.resolve([]);
-        return bridge
-          .call("kiteListPositions", currentAccountId)
-          .then(function (rows) { return rows.map(tvPositionForBroker); });
+        refreshPositions();
+        return Promise.resolve(positionsCache);
       },
       executions: function (_symbol) {
-        if (currentAccountId === null) return Promise.resolve([]);
-        return bridge
-          .call("kiteListExecutions", currentAccountId)
-          .then(function (rows) { return rows.map(tvExecutionForBroker); });
+        refreshExecutions();
+        return Promise.resolve(executionsCache);
       },
 
-      // ── Write-side: every call delegates to `kite-order-dialog` ──
+      // ── Write side ──────────────────────────────────────────
       placeOrder: function (preOrder) {
         if (currentAccountId === null) return Promise.resolve({});
         var sym = preOrder.symbol || "";
@@ -283,7 +386,6 @@
           })
           .then(function () { return {}; });
       },
-
       modifyOrder: function (order) {
         if (currentAccountId === null) return Promise.resolve();
         var side = order.side === -1 ? "SELL" : "BUY";
@@ -303,41 +405,32 @@
           currentPrice: price,
         });
       },
-
       cancelOrder: function (orderId) {
         if (currentAccountId === null) return Promise.resolve();
-        return broker.orders().then(function (orders) {
-          var o = null;
-          for (var i = 0; i < orders.length; i++) {
-            if (orders[i].id === orderId) { o = orders[i]; break; }
-          }
-          if (o === null) return;
-          return bridge.call("kiteCancelOrder", {
-            accountId: currentAccountId,
-            orderId: orderId,
-            variety: o.variety || "regular",
-            symbol: o.symbol,
-            transactionType: o.side === -1 ? "SELL" : "BUY",
-            quantity: o.qty,
-          });
+        var match = null;
+        for (var i = 0; i < ordersCache.length; i++) {
+          if (ordersCache[i].id === orderId) { match = ordersCache[i]; break; }
+        }
+        if (match === null) return Promise.resolve();
+        return bridge.call("kiteCancelOrder", {
+          accountId: currentAccountId,
+          orderId: orderId,
+          variety: match.variety || "regular",
+          symbol: match.symbol,
+          transactionType: match.side === -1 ? "SELL" : "BUY",
+          quantity: match.qty,
         });
       },
-
       cancelOrders: function (_symbol, _side, orderIds) {
         var p = Promise.resolve();
         for (var i = 0; i < orderIds.length; i++) {
-          (function (id) {
-            p = p.then(function () { return broker.cancelOrder(id); });
-          })(orderIds[i]);
+          (function (id) { p = p.then(function () { return broker.cancelOrder(id); }); })(orderIds[i]);
         }
         return p;
       },
 
-      // ── Misc ──────────────────────────────────────────────────
+      // ── Misc ────────────────────────────────────────────────
       isTradable: function (symbol) {
-        // Cheap synchronous check based on the symbol prefix — TT only
-        // needs a Promise<boolean>. NSE / BSE equities are tradable;
-        // indices and non-Indian symbols are not.
         var ok =
           typeof symbol === "string" &&
           (symbol.indexOf("NSE:") === 0 || symbol.indexOf("BSE:") === 0) &&
@@ -347,8 +440,6 @@
       },
 
       symbolInfo: function (_symbol) {
-        // Minimal info; lot-size / step lookup would require a Kite
-        // /instruments fetch — defer to Phase A.5.
         return Promise.resolve({
           qty: { min: 1, max: 1e9, step: 1, default: 1, uiStep: 1 },
           pipSize: 0.05,
@@ -360,58 +451,53 @@
         });
       },
 
-      chartContextMenuActions: function (context) {
-        // Right-click on a price level on the chart — offer Buy/Sell
-        // at that price. Each action pops `kite-order-dialog.tsx`
-        // prefilled with the level so the user just sets quantity.
-        var price = context && context.clickPrice;
-        var hasPrice = typeof price === "number" && isFinite(price);
-        var sym = (context && context.symbol) || "";
-        var actions = [];
-        if (hasPrice && sym !== "" && currentAccountId !== null) {
-          actions.push({
-            text: "Buy " + sym + " at " + price,
-            action: function () {
-              bridge.call("kitePlaceOrder", {
-                accountId: currentAccountId,
-                symbol: sym,
-                transactionType: "BUY",
-                limitPrice: price,
-              });
-            },
-          });
-          actions.push({
-            text: "Sell " + sym + " at " + price,
-            action: function () {
-              bridge.call("kitePlaceOrder", {
-                accountId: currentAccountId,
-                symbol: sym,
-                transactionType: "SELL",
-                limitPrice: price,
-              });
-            },
-          });
-        }
-        return Promise.resolve(actions);
+      formatter: function (symbol, alignToMinMove) {
+        return host.defaultFormatter(symbol, alignToMinMove);
       },
 
-      // Optional subscribers — TT pulls these on broker bar mount.
-      subscribeEquity: function () {
-        if (currentAccountId === null) return;
-        bridge.call("kiteGetEquity", currentAccountId).then(function (v) {
-          try { host.equityUpdate(v); } catch (_e) {}
+      // Right-click on the chart at a price level → "Buy / Sell at price".
+      chartContextMenuActions: function (context) {
+        var price = context && (context.value || context.last);
+        var hasPrice = typeof price === "number" && isFinite(price) && price > 0;
+        var sym = (context && context.symbol) || "";
+        return host.defaultContextMenuActions(context).then(function (defaults) {
+          var actions = (defaults || []).slice();
+          if (hasPrice && sym !== "" && currentAccountId !== null) {
+            actions.push({
+              text: "Buy " + sym + " at " + price,
+              action: function () {
+                bridge.call("kitePlaceOrder", {
+                  accountId: currentAccountId,
+                  symbol: sym,
+                  transactionType: "BUY",
+                  limitPrice: price,
+                });
+              },
+            });
+            actions.push({
+              text: "Sell " + sym + " at " + price,
+              action: function () {
+                bridge.call("kitePlaceOrder", {
+                  accountId: currentAccountId,
+                  symbol: sym,
+                  transactionType: "SELL",
+                  limitPrice: price,
+                });
+              },
+            });
+          }
+          return actions;
         });
       },
-      unsubscribeEquity: function () { /* one-shot above */ },
-
-      // No realtime DOM in Phase A — return false so TT skips DOM widget.
-      subscribeDOM: function () { return false; },
-      unsubscribeDOM: function () {},
     };
+
+    // Expose for debugging in the iframe console.
+    window.__kiteBroker = broker;
 
     return broker;
   }
 
   // Expose for bridge.txt to consume from `broker_factory`.
   window.makeKiteBroker = makeKiteBroker;
+  console.log("[kite-broker] makeKiteBroker registered on window");
 })();

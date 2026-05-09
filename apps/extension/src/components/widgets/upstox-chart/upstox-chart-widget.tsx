@@ -298,14 +298,20 @@ export function UpstoxChartWidget({
     // straight to `kite-order-dialog.tsx`, which the user can review
     // / submit.
     bridge.handleFire("openKiteTrade", (args) => {
+      // Round defensively — the iframe rounds at the source too, but
+      // an older cached bridge.txt might still ship a raw chart-coord
+      // float (6+ decimals). Kite tick size on NSE/BSE equities is
+      // 0.05 so 2dp is the right precision for the LIMIT input.
+      const rounded =
+        typeof args.price === "number" && isFinite(args.price) && args.price > 0
+          ? Math.round(args.price * 100) / 100
+          : null;
       console.log(
-        `[upstox-chart] openKiteTrade symbol=${args.symbol} price=${args.price ?? "—"}`,
+        `[upstox-chart] openKiteTrade symbol=${args.symbol} price=${rounded ?? "—"}`,
       );
       showKiteOrderDialog({
         symbol: args.symbol,
-        ...(typeof args.price === "number" && args.price > 0
-          ? { lastPrice: args.price }
-          : {}),
+        ...(rounded !== null ? { lastPrice: rounded } : {}),
       });
     });
 

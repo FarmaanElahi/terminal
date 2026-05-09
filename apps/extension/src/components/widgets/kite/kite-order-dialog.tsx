@@ -53,6 +53,23 @@ interface MarginInfo {
   available?: number;
   required?: number;
   shortfall?: number;
+  /** Per-leg charges breakdown from `/margins/orders`. All values
+   *  are INR. `gst` is the sum of CGST + SGST + IGST when Kite
+   *  returns them split. */
+  charges?: ChargesBreakdown;
+}
+
+export interface ChargesBreakdown {
+  brokerage: number;
+  /** STT for equities, CTT for commodities — Kite returns the type
+   *  as `transaction_tax_type` so we don't need to differentiate. */
+  transactionTax: number;
+  exchangeTurnoverCharge: number;
+  sebiTurnoverCharge: number;
+  stampDuty: number;
+  gst: number;
+  /** Round-up of the above. Kite computes this server-side. */
+  total: number;
 }
 
 interface SubmittedOrder {
@@ -319,6 +336,20 @@ export function KiteOrderDialog(): React.ReactElement | null {
           total?: number;
           margins?: { total?: number };
           required?: number;
+          charges?: {
+            brokerage?: number;
+            transaction_tax?: number;
+            exchange_turnover_charge?: number;
+            sebi_turnover_charge?: number;
+            stamp_duty?: number;
+            gst?: {
+              igst?: number;
+              cgst?: number;
+              sgst?: number;
+              total?: number;
+            };
+            total?: number;
+          };
         }>;
         const first = Array.isArray(res) ? res[0] : null;
         if (first === null || first === undefined) {
@@ -336,9 +367,24 @@ export function KiteOrderDialog(): React.ReactElement | null {
           first.total ?? first.required ?? first.margins?.total ?? 0;
         const available = accountMargins?.available ?? 0;
         const shortfall = Math.max(0, required - available);
+        const c = first.charges;
+        const charges: ChargesBreakdown | undefined =
+          c !== undefined && c !== null
+            ? {
+                brokerage: c.brokerage ?? 0,
+                transactionTax: c.transaction_tax ?? 0,
+                exchangeTurnoverCharge: c.exchange_turnover_charge ?? 0,
+                sebiTurnoverCharge: c.sebi_turnover_charge ?? 0,
+                stampDuty: c.stamp_duty ?? 0,
+                gst:
+                  c.gst?.total ??
+                  (c.gst?.cgst ?? 0) + (c.gst?.sgst ?? 0) + (c.gst?.igst ?? 0),
+                total: c.total ?? 0,
+              }
+            : undefined;
         setMarginCheck({
           loading: false,
-          info: { required, available, shortfall },
+          info: { required, available, shortfall, charges },
           error: null,
         });
       } catch (err) {
@@ -1090,6 +1136,12 @@ function ConfirmView({
                         : "text-success"
                     }
                   />
+                  {margin.charges !== undefined ? (
+                    <SummaryRow
+                      label="Total charges"
+                      value={`₹${formatPrice(margin.charges.total)}`}
+                    />
+                  ) : null}
                 </>
               ) : null}
             </>
@@ -1653,47 +1705,114 @@ function MarginBlock({
   override: boolean;
   onOverrideChange: (v: boolean) => void;
 }): React.ReactElement {
+  const info = margin.info;
+  const shortfall = info?.shortfall ?? 0;
+  // Fixed min-height so the dialog doesn't jiggle as the margin
+  // check transitions through loading → loaded / error states. The
+  // values fit in ~140px (3-cell row + 6-row charges grid + override
+  // checkbox); pin that height regardless of state.
   return (
-    <div>
+    <div className="min-h-[148px]">
       <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
         <span>Pre-trade check</span>
-        {margin.loading ? <span>Loading…</span> : null}
+        <span className={margin.loading ? "" : "invisible"}>Loading…</span>
       </div>
-      {margin.error !== null ? (
-        <div className="mt-1 text-[11px] text-destructive">{margin.error}</div>
-      ) : null}
-      {margin.info !== null ? (
-        <div className="mt-1 grid grid-cols-3 gap-2 text-xs font-tabular">
-          <MarginCell
-            label="Required"
-            value={`₹${formatPrice(margin.info.required ?? 0)}`}
-          />
-          <MarginCell
-            label="Available"
-            value={`₹${formatPrice(margin.info.available ?? 0)}`}
-          />
-          <MarginCell
-            label="Shortfall"
-            value={`₹${formatPrice(margin.info.shortfall ?? 0)}`}
-            valueClass={
-              (margin.info.shortfall ?? 0) > 0
+      <div className="mt-1 grid grid-cols-3 gap-2 text-xs font-tabular">
+        <MarginCell
+          label="Required"
+          value={info ? `₹${formatPrice(info.required ?? 0)}` : "—"}
+        />
+        <MarginCell
+          label="Available"
+          value={info ? `₹${formatPrice(info.available ?? 0)}` : "—"}
+        />
+        <MarginCell
+          label="Shortfall"
+          value={info ? `₹${formatPrice(shortfall)}` : "—"}
+          valueClass={
+            info === null
+              ? "text-muted-foreground"
+              : shortfall > 0
                 ? "text-destructive"
                 : "text-success"
-            }
-          />
-          {(margin.info.shortfall ?? 0) > 0 ? (
-            <label className="col-span-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <input
-                type="checkbox"
-                className="accent-destructive"
-                checked={override}
-                onChange={(e) => onOverrideChange(e.target.checked)}
-              />
-              Override and place anyway
-            </label>
-          ) : null}
+          }
+        />
+      </div>
+
+      {/* Charges breakdown — reserved row height so the panel doesn't
+          shift between empty/loading and loaded states. */}
+      <div className="mt-2 rounded-sm border border-border bg-input/40 p-2 text-[10px]">
+        <div className="mb-1 flex items-baseline justify-between uppercase tracking-wide text-muted-foreground">
+          <span>Estimated charges</span>
+          <span className="font-tabular text-[11px] text-foreground">
+            {info?.charges
+              ? `₹${formatPrice(info.charges.total)}`
+              : "—"}
+          </span>
         </div>
-      ) : null}
+        <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 font-tabular text-[10px]">
+          <ChargeRow
+            label="Brokerage"
+            value={info?.charges?.brokerage}
+          />
+          <ChargeRow
+            label="STT/CTT"
+            value={info?.charges?.transactionTax}
+          />
+          <ChargeRow
+            label="GST"
+            value={info?.charges?.gst}
+          />
+          <ChargeRow
+            label="Exch. txn"
+            value={info?.charges?.exchangeTurnoverCharge}
+          />
+          <ChargeRow
+            label="SEBI"
+            value={info?.charges?.sebiTurnoverCharge}
+          />
+          <ChargeRow
+            label="Stamp"
+            value={info?.charges?.stampDuty}
+          />
+        </div>
+      </div>
+
+      {/* Reserve a fixed line for either the override checkbox (when
+          a shortfall is present) or the error message (when the API
+          call failed). Either way, the row height is constant. */}
+      <div className="mt-1 min-h-[18px] text-[11px]">
+        {margin.error !== null ? (
+          <span className="text-destructive">{margin.error}</span>
+        ) : info !== null && shortfall > 0 ? (
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-destructive"
+              checked={override}
+              onChange={(e) => onOverrideChange(e.target.checked)}
+            />
+            Override and place anyway
+          </label>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ChargeRow({
+  label,
+  value,
+}: {
+  label: string;
+  value?: number;
+}): React.ReactElement {
+  return (
+    <div className="flex items-baseline justify-between gap-1">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-foreground">
+        {typeof value === "number" ? `₹${value.toFixed(2)}` : "—"}
+      </span>
     </div>
   );
 }

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T21 (drop redundant tv.load — fix indicators)");
+  console.log("[bridge] build 2026-05-09T22 (5s saveState poll)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -539,11 +539,12 @@
         } catch (err) {
           console.warn("[bridge] onAutoSaveNeeded subscribe failed:", err);
         }
-        // Belt-and-suspenders: also poll every 10 s. Cheap insurance
-        // against auto-save events not firing on this TV build.
+        // Belt-and-suspenders: also poll every 5 s. Cheap insurance
+        // against auto-save events not firing on this TV build, and
+        // matches the `auto_save_delay: 5` configured on the widget.
         var pollHandle = setInterval(function () {
           captureAndPersist("poll");
-        }, 10_000);
+        }, 5_000);
         // Manual trigger surface for debugging — run window.__debugSave()
         // in the iframe console to force a save round-trip.
         window.__debugSave = function () {

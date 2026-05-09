@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T06 (load_last_chart + sorted layouts)");
+  console.log("[bridge] build 2026-05-09T08 (getBars timing)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -276,9 +276,18 @@
         );
       },
       getBars: function (symbolInfo, resolution, periodParams, onResult, onError) {
+        var sym = symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name;
+        var t0 = performance.now();
+        console.log(
+          "[t-getBars] iframe send " + sym +
+          " res=" + resolution +
+          " from=" + periodParams.from +
+          " to=" + periodParams.to +
+          " firstReq=" + (periodParams.firstDataRequest === true),
+        );
         bridge
           .call("getBars", {
-            symbol: symbolInfo.ticker || symbolInfo.full_name || symbolInfo.name,
+            symbol: sym,
             resolution: resolution,
             fromSec: periodParams.from,
             toSec: periodParams.to,
@@ -286,6 +295,12 @@
           })
           .then(
             function (result) {
+              var dur = performance.now() - t0;
+              console.log(
+                "[t-getBars] iframe recv " + sym +
+                " bars=" + result.bars.length +
+                " dur=" + dur.toFixed(0) + "ms",
+              );
               const bars = result.bars.map(function (b) {
                 return {
                   time: b.ts,
@@ -536,6 +551,17 @@
     function trace(method) {
       console.log("[adapter] " + method + " called");
     }
+    function lineToolsKey(layoutId, chartId) {
+      return {
+        layoutId:
+          layoutId === null || layoutId === undefined ? "" : String(layoutId),
+        chartId:
+          chartId === null || chartId === undefined ? "" : String(chartId),
+      };
+    }
+    function loadLineToolsAndGroupsImpl(layoutId, chartId) {
+      return bridge.call("chartGetLineTools", lineToolsKey(layoutId, chartId));
+    }
     return {
       getAllCharts: function () {
         trace("getAllCharts");
@@ -646,41 +672,35 @@
       },
 
       // ── Line tools & groups (drawings persistence) ──────────────
-      // TT calls these whenever individual drawings change. The
-      // signatures vary by TT version, so we accept a flexible
-      // (layoutId, chartId, state) shape and pack a stable key on the
-      // parent side. `null` from get* tells TT "no saved drawings".
-      getAllLineToolsAndGroups: function (layoutId, chartId) {
-        var key =
-          (layoutId === null || layoutId === undefined ? "" : String(layoutId)) +
-          "|" +
-          (chartId === null || chartId === undefined ? "" : String(chartId));
-        console.log("[adapter] getAllLineToolsAndGroups", key);
-        return bridge.call("chartGetLineTools", {
-          layoutId:
-            layoutId === null || layoutId === undefined ? "" : String(layoutId),
-          chartId:
-            chartId === null || chartId === undefined ? "" : String(chartId),
-        });
+      // With `saveload_separate_drawings_storage` enabled, TT requires
+      // the modern names: `loadLineToolsAndGroups` +
+      // `saveLineToolsAndGroups`. We also expose
+      // `getAllLineToolsAndGroups` as a fallback for older TT builds.
+      // All names proxy to the same parent-side key.
+      //
+      // Signatures (TT v25+):
+      //   loadLineToolsAndGroups(layoutId, chartId, requestType, requestContext) → Promise<state | null>
+      //   saveLineToolsAndGroups(state, layoutId, chartId, requestContext) → Promise<void>
+      loadLineToolsAndGroups: function (layoutId, chartId, requestType, requestContext) {
+        console.log("[adapter] loadLineToolsAndGroups", layoutId, chartId, requestType);
+        return loadLineToolsAndGroupsImpl(layoutId, chartId);
       },
-      saveLineToolsAndGroups: function (state, layoutId, chartId) {
-        console.log("[adapter] saveLineToolsAndGroups", layoutId, chartId);
-        return bridge.call("chartSaveLineTools", {
-          layoutId:
-            layoutId === null || layoutId === undefined ? "" : String(layoutId),
-          chartId:
-            chartId === null || chartId === undefined ? "" : String(chartId),
-          state: state,
-        });
+      saveLineToolsAndGroups: function (state, layoutId, chartId, requestContext) {
+        var size = 0;
+        try { size = JSON.stringify(state || "").length; } catch (_e) {}
+        console.log("[adapter] saveLineToolsAndGroups", layoutId, chartId, "size=" + size);
+        return bridge.call("chartSaveLineTools", Object.assign(
+          lineToolsKey(layoutId, chartId),
+          { state: state },
+        ));
+      },
+      getAllLineToolsAndGroups: function (layoutId, chartId) {
+        console.log("[adapter] getAllLineToolsAndGroups", layoutId, chartId);
+        return loadLineToolsAndGroupsImpl(layoutId, chartId);
       },
       removeLineToolsAndGroups: function (layoutId, chartId) {
         console.log("[adapter] removeLineToolsAndGroups", layoutId, chartId);
-        return bridge.call("chartRemoveLineTools", {
-          layoutId:
-            layoutId === null || layoutId === undefined ? "" : String(layoutId),
-          chartId:
-            chartId === null || chartId === undefined ? "" : String(chartId),
-        });
+        return bridge.call("chartRemoveLineTools", lineToolsKey(layoutId, chartId));
       },
     };
   }

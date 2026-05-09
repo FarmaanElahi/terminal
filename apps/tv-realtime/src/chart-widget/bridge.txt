@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T08 (getBars timing)");
+  console.log("[bridge] build 2026-05-09T09 (kite broker_factory)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -376,6 +376,30 @@
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
           : undefined,
+      // Kite broker — Phase A. `makeKiteBroker` is registered on
+      // `window` by broker.txt, which is concatenated into /widget.js
+      // ahead of bridge.txt. The broker proxies every TT call across
+      // the bridge to the parent, which routes to bus.callKiteRest.
+      broker_factory:
+        typeof window.makeKiteBroker === "function"
+          ? function (host) { return window.makeKiteBroker(bridge, host); }
+          : undefined,
+      broker_config: {
+        configFlags: {
+          supportPositionNetting: true,
+          supportPositionBrackets: false,
+          supportPlaceOrderPreview: false,
+          supportOrderBrackets: false,
+          supportMarketOrders: true,
+          supportLimitOrders: true,
+          supportStopOrders: true,
+          supportStopLimitOrders: true,
+          supportModifyOrder: true,
+          supportCancelOrder: true,
+          showQuantityInsteadOfAmount: true,
+          supportLevel2Data: false,
+        },
+      },
       // Drop the localStorage feature flags — when `save_load_adapter`
       // is also set, those tell TT to fork persistence to the
       // browser's localStorage in parallel, which (a) hides the user's
@@ -384,13 +408,21 @@
       //
       // `saveload_separate_drawings_storage` switches drawings onto
       // the modern adapter path (`saveLineToolsAndGroups`) so they
-      // persist independently of explicit Save dialogs — the user
-      // makes a drawing, we capture it, reload restores it.
+      // persist independently of explicit Save dialogs.
+      //
+      // `trading_account_manager` + `chart_trading` light up TT's
+      // broker bar at the bottom of the chart and the inline
+      // buy/sell/order-line affordances that consume the broker
+      // contract. `trading_notifications` enables TT's toast
+      // notifications when orders fill / reject.
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
         "study_templates",
         "saveload_separate_drawings_storage",
+        "trading_account_manager",
+        "chart_trading",
+        "trading_notifications",
       ],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",

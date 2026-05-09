@@ -27,9 +27,15 @@
  */
 
 import bridgeJs from "./bridge.txt";
+import brokerJs from "./broker.txt";
 import customIndicatorsJs from "./custom-indicators.txt";
 
-const WIDGET_JS = customIndicatorsJs + "\n" + bridgeJs;
+// Order matters: broker.txt registers `window.makeKiteBroker`, which
+// bridge.txt then uses inside its `broker_factory`. The custom
+// indicators file is order-independent (it only registers via
+// `window.__terminalCustomIndicators`).
+const WIDGET_JS =
+  customIndicatorsJs + "\n" + brokerJs + "\n" + bridgeJs;
 
 // We host the Trading Terminal flavour, not the plain Charting Library:
 // same `new TradingView.widget(...)` constructor + everything CL has,

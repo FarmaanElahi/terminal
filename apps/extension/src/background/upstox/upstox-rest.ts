@@ -10,8 +10,10 @@
  *     and runs them in parallel, deduping/merging timestamps in the result.
  *   - Adds intraday candles on top when the requested window includes today
  *     and the unit supports intraday.
- *   - 60-second TTL cache + in-flight dedup so two simultaneous opens of
- *     the same chart share one HTTP fan-out.
+ *
+ * No SW-side cache. TV's datafeed keeps its own bar ring buffer and
+ * doesn't re-request ranges it already has, so a second cache here
+ * would just be dead weight.
  */
 
 import {
@@ -22,7 +24,6 @@ import {
 } from "./resolution.js";
 
 const BASE_URL = "https://api.upstox.com/v3";
-const CACHE_TTL_MS = 60_000;
 const MAX_RETRIES = 5;
 const RETRY_BACKOFF_MS = 500;
 
@@ -54,14 +55,6 @@ export interface FetchBarsResult {
   endOfData: boolean;
 }
 
-interface CacheEntry {
-  result: FetchBarsResult;
-  expiresAt: number;
-}
-
-const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<FetchBarsResult>>();
-
 export interface FetchBarsArgs {
   /** e.g. `NSE_EQ|INE002A01018` */
   instrumentKey: string;
@@ -74,34 +67,50 @@ export interface FetchBarsArgs {
   toSec?: number;
 }
 
-export async function fetchBars(args: FetchBarsArgs): Promise<FetchBarsResult> {
-  const cacheKey = JSON.stringify([
+/**
+ * In-flight dedup. Two chart widgets on the same symbol/range fire
+ * `getBars` simultaneously; without dedup we'd burn 2× the upstream
+ * request budget and hit Upstox's per-token rate limits faster
+ * (observed: all 5 retries 429 → 15s timeout). NOT a cache — keys are
+ * dropped as soon as the underlying Promise settles.
+ */
+const inflight = new Map<string, Promise<FetchBarsResult>>();
+
+function fetchBarsKey(args: FetchBarsArgs): string {
+  return [
     args.instrumentKey,
     args.resolution,
-    args.fromSec ?? null,
-    args.toSec ?? null,
-  ]);
-  const now = Date.now();
+    args.fromSec ?? "",
+    args.toSec ?? "",
+  ].join("|");
+}
 
-  const hit = cache.get(cacheKey);
-  if (hit !== undefined) {
-    if (hit.expiresAt > now) return hit.result;
-    cache.delete(cacheKey);
+export async function fetchBars(args: FetchBarsArgs): Promise<FetchBarsResult> {
+  const key = fetchBarsKey(args);
+  const pending = inflight.get(key);
+  if (pending !== undefined) {
+    console.log(
+      `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} (dedup hit)`,
+    );
+    return pending;
   }
-  const pending = inflight.get(cacheKey);
-  if (pending !== undefined) return pending;
-
-  const p = (async (): Promise<FetchBarsResult> => {
+  const t0 = Date.now();
+  const promise = (async () => {
     try {
       const result = await fetchBarsUncached(args);
-      cache.set(cacheKey, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+      const dur = Date.now() - t0;
+      console.log(
+        `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} ` +
+          `bars=${result.bars.length} endOfData=${result.endOfData} ` +
+          `total=${dur}ms`,
+      );
       return result;
     } finally {
-      inflight.delete(cacheKey);
+      inflight.delete(key);
     }
   })();
-  inflight.set(cacheKey, p);
-  return p;
+  inflight.set(key, promise);
+  return promise;
 }
 
 async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> {
@@ -122,7 +131,14 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
   );
 
   const chunkDays = upstoxChunkDays(unit);
-  const minWindowDays = unit === "minutes" || unit === "hours" ? chunkDays : 1825;
+  // A single chunk of `chunkDays` covers an inclusive range of
+  // `chunkDays - 1` days back from `currentTo` (chunk = [to-N+1, to]).
+  // Using `chunkDays` here off-by-ones an extra single-day chunk into
+  // the request — observed in practice as a 70 ms round-trip that
+  // returns 1 row already covered by the next chunk. Subtract one to
+  // align minFrom with `makeChunks`' actual chunk span.
+  const minWindowDays =
+    (unit === "minutes" || unit === "hours" ? chunkDays : 1825) - 1;
   let fromDate =
     args.fromSec !== undefined ? new Date(args.fromSec * 1000) : null;
   const minFrom = addDays(effectiveTo, -minWindowDays);
@@ -201,14 +217,23 @@ function makeChunks(
 async function fetchCandlesPath(path: string): Promise<UpstoxBar[]> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    const t0 = performance.now();
     try {
       const resp = await fetch(BASE_URL + path, {
         headers: { Accept: "application/json" },
       });
       if (resp.status === 429) {
+        // Set lastErr so the `giving up` log message is informative
+        // (otherwise it logs `: undefined` and the user can't tell
+        // rate-limiting from a network blip).
+        lastErr = new Error(`HTTP 429 rate-limited (attempt ${attempt + 1})`);
+        console.warn(
+          `[upstox-rest] HTTP 429 on ${path} (attempt ${attempt + 1}/${MAX_RETRIES}) — backing off`,
+        );
         await sleep(RETRY_BACKOFF_MS * 2 ** attempt);
         continue;
       }
+      const tHeaders = performance.now();
       if (!resp.ok) {
         const body = await resp.text().catch(() => "");
         console.warn(
@@ -220,13 +245,23 @@ async function fetchCandlesPath(path: string): Promise<UpstoxBar[]> {
         status?: string;
         data?: { candles?: unknown };
       };
+      const tBody = performance.now();
       if (data.status !== "success") {
         console.warn(`[upstox-rest] non-success for ${path}:`, data);
         return [];
       }
       const raw = data.data?.candles;
       if (!Array.isArray(raw)) return [];
-      return parseCandles(raw);
+      const out = parseCandles(raw);
+      const tParsed = performance.now();
+      console.log(
+        `[t-getBars] chunk ${path} rows=${out.length} ` +
+          `headers=${(tHeaders - t0).toFixed(0)}ms ` +
+          `body=${(tBody - tHeaders).toFixed(0)}ms ` +
+          `parse=${(tParsed - tBody).toFixed(0)}ms ` +
+          `total=${(tParsed - t0).toFixed(0)}ms`,
+      );
+      return out;
     } catch (err) {
       lastErr = err;
       await sleep(RETRY_BACKOFF_MS * 2 ** attempt);

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T19 (CL revert + right-click trade)");
+  console.log("[bridge] build 2026-05-09T20 (drop study_templates feature)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -378,8 +378,14 @@
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
-        "study_templates",
       ],
+      // `study_templates` is intentionally OFF: when enabled without a
+      // `charts_storage_url` / `save_load_adapter`, CL falls back to
+      // its built-in HTTP API at
+      //   {library_path}/{client}/{user}/study_templates
+      // which goes through our /cl/ proxy and 403s, spamming the
+      // console with `Study templates list response was not OK`.
+      //
       // No localStorage forking — we don't enable the
       // `use_localstorage_for_settings` family. CL writes to its
       // adapter (we don't pass one) so it falls back to in-memory

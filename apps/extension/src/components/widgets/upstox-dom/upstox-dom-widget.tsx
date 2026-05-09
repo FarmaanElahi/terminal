@@ -1,0 +1,352 @@
+/**
+ * Upstox depth-of-market widget — top-down 5-level (or 30-level)
+ * bid/ask ladder for the channel-active symbol.
+ *
+ * Pipeline:
+ *   1. Channel hook gives us the active symbol (`NSE:RELIANCE` etc.).
+ *   2. `ensureSymbolMeta` resolves the symbol → ISIN-keyed Upstox
+ *      instrument key.
+ *   3. `bus.subscribeUpstoxDepth(key, cb)` subscribes to the singleton
+ *      WS feed-decoder's depth/LTPC stream. The SW hub ref-counts the
+ *      upstream subscription so multiple DOM widgets on the same
+ *      symbol share one WS sub.
+ *
+ * Realtime depth requires a valid Upstox analytics token (the WS
+ * authorize call needs `Authorization: Bearer …`). When no token is
+ * configured the widget shows a "Login to Upstox" placeholder rather
+ * than silently empty rows.
+ */
+
+import { AlertTriangle, BarChart3, KeyRound } from "lucide-react";
+import type React from "react";
+import { useEffect, useMemo, useState } from "react";
+
+import { getBusClient } from "../../../lib/bus-client.js";
+import type { UpstoxDepthSnapshot } from "../../../lib/bus-client.js";
+import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
+import {
+  isTokenStale,
+  type UpstoxAccount,
+} from "../../../lib/upstox-credentials.js";
+import { useUpstoxStore } from "../../../stores/upstox-store.js";
+import { useWidgetChannel } from "../../../lib/widget-channel.js";
+import type { WidgetProps } from "../../../types/layout.js";
+import { ensureSymbolMeta } from "../upstox-chart/symbol-resolution.js";
+
+interface DomSettings {
+  /** Falls back to channel-selected symbol. */
+  symbol?: string | null;
+}
+
+export function UpstoxDomWidget({
+  instanceId,
+  settings,
+}: WidgetProps): React.ReactElement {
+  const s = (settings ?? {}) as DomSettings;
+  const { selectedSymbol } = useWidgetChannel(instanceId);
+  const symbol = selectedSymbol ?? s.symbol ?? null;
+
+  const upstoxAccounts = useUpstoxStore((st) => st.accounts);
+  const account: UpstoxAccount | undefined = upstoxAccounts[0];
+  const accountReady =
+    account !== undefined &&
+    account.accessToken !== undefined &&
+    account.accessToken !== "" &&
+    !isTokenStale(account);
+
+  const bus = useMemo(() => getBusClient(), []);
+
+  // Hand the SW the access token whenever it changes / first lands.
+  // The SW WS feed only spins up on demand, so this is cheap when
+  // nothing is subscribed.
+  useEffect(() => {
+    if (accountReady && account?.accessToken !== undefined) {
+      bus.setUpstoxToken(account.accessToken);
+    }
+  }, [bus, accountReady, account?.accessToken]);
+
+  const [snapshot, setSnapshot] = useState<UpstoxDepthSnapshot | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
+
+  useEffect(() => {
+    setSnapshot(null);
+    setUnsupported(false);
+    if (symbol === null || symbol === "" || !accountReady) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    void (async () => {
+      const meta = await ensureSymbolMeta(symbol);
+      if (cancelled) return;
+      if (meta === null) {
+        setUnsupported(true);
+        return;
+      }
+      const key = toUpstoxInstrumentKey({
+        symbol,
+        type: meta.t ?? null,
+        ticker: meta.n ?? null,
+        isin: meta.isin ?? null,
+      });
+      if (cancelled) return;
+      if (key === null) {
+        setUnsupported(true);
+        return;
+      }
+      cleanup = bus.subscribeUpstoxDepth(key, (snap) => {
+        setSnapshot(snap);
+      });
+    })();
+    return () => {
+      cancelled = true;
+      if (cleanup !== null) cleanup();
+    };
+  }, [bus, symbol, accountReady]);
+
+  // Compute totals from the depth ladder. Used for the bar visualisation
+  // — each row's bar width is `qty / max(qty across both sides)`.
+  const { bids, asks, maxQty, totalBidQty, totalAskQty } = useMemo(() => {
+    const depth = snapshot?.depth ?? [];
+    const bs = depth
+      .filter((l) => l.bidP > 0)
+      .sort((a, b) => b.bidP - a.bidP);
+    const as = depth
+      .filter((l) => l.askP > 0)
+      .sort((a, b) => a.askP - b.askP);
+    let mx = 0;
+    let tb = 0;
+    let ta = 0;
+    for (const l of bs) {
+      if (l.bidQ > mx) mx = l.bidQ;
+      tb += l.bidQ;
+    }
+    for (const l of as) {
+      if (l.askQ > mx) mx = l.askQ;
+      ta += l.askQ;
+    }
+    return { bids: bs, asks: as, maxQty: mx, totalBidQty: tb, totalAskQty: ta };
+  }, [snapshot]);
+
+  // ── Empty / loading / error states ─────────────────────────────────
+  if (symbol === null || symbol === "") {
+    return (
+      <Empty
+        title="No symbol"
+        body="Pick an NSE / BSE symbol from the screener (or set one on this widget) to see depth."
+      />
+    );
+  }
+  if (account === undefined) {
+    return (
+      <Empty
+        icon={<KeyRound className="h-4 w-4 text-warning" />}
+        title="Upstox login required"
+        body="Add an Upstox analytics token in Settings → Upstox accounts to receive realtime depth. Bars and intraday work without a login; depth needs the WS feed."
+      />
+    );
+  }
+  if (!accountReady) {
+    return (
+      <Empty
+        icon={<AlertTriangle className="h-4 w-4 text-warning" />}
+        title="Upstox token expired"
+        body={`The analytics token for "${account.label}" has expired. Replace it in Settings → Upstox accounts.`}
+      />
+    );
+  }
+  if (unsupported) {
+    return (
+      <Empty
+        title={`${symbol} not supported`}
+        body="Upstox keys instruments by ISIN and only covers NSE / BSE equities. Indices, futures, and non-Indian symbols cannot be quoted here."
+      />
+    );
+  }
+  if (snapshot === null) {
+    return (
+      <Empty
+        title={`Loading depth for ${symbol}…`}
+        body="Waiting for the first frame from the Upstox feed. If this takes more than a few seconds, your token may have expired or the symbol's market may be closed."
+      />
+    );
+  }
+
+  const ltp = snapshot.ltp ?? 0;
+  const cp = snapshot.cp ?? 0;
+  const ch = ltp > 0 && cp > 0 ? ltp - cp : 0;
+  const chp = cp > 0 ? (ch / cp) * 100 : 0;
+  const bestBid = bids[0]?.bidP ?? 0;
+  const bestAsk = asks[0]?.askP ?? 0;
+  const spread = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
+
+  return (
+    <div className="flex h-full w-full flex-col text-xs">
+      {/* ── Header: symbol + LTP + change ── */}
+      <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-border px-2 py-1">
+        <span className="font-mono text-[11px] font-semibold">{symbol}</span>
+        <div className="flex items-baseline gap-2 font-tabular">
+          <span className="text-sm font-semibold">{fmt(ltp)}</span>
+          <span
+            className={
+              ch > 0
+                ? "text-success"
+                : ch < 0
+                  ? "text-destructive"
+                  : "text-muted-foreground"
+            }
+          >
+            {ch > 0 ? "+" : ""}
+            {fmt(ch)} ({chp >= 0 ? "+" : ""}
+            {chp.toFixed(2)}%)
+          </span>
+        </div>
+      </div>
+
+      {/* ── Best bid / ask + spread ── */}
+      <div className="grid shrink-0 grid-cols-3 border-b border-border text-center text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1">
+          <div>Best Bid</div>
+          <div className="font-tabular text-[11px] text-success">
+            {fmt(bestBid)}
+          </div>
+        </div>
+        <div className="border-r border-border py-1">
+          <div>Spread</div>
+          <div className="font-tabular text-[11px] text-foreground">
+            {fmt(spread)}
+          </div>
+        </div>
+        <div className="py-1">
+          <div>Best Ask</div>
+          <div className="font-tabular text-[11px] text-destructive">
+            {fmt(bestAsk)}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Ladder: bids on left, asks on right ── */}
+      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-y-auto">
+        <Side
+          rows={bids.map((l) => ({ price: l.bidP, qty: l.bidQ }))}
+          maxQty={maxQty}
+          side="bid"
+        />
+        <Side
+          rows={asks.map((l) => ({ price: l.askP, qty: l.askQ }))}
+          maxQty={maxQty}
+          side="ask"
+        />
+      </div>
+
+      {/* ── Footer: totals ── */}
+      <div className="grid shrink-0 grid-cols-2 border-t border-border text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1 text-center">
+          Total bid{" "}
+          <span className="font-tabular text-success">
+            {fmtInt(totalBidQty)}
+          </span>
+        </div>
+        <div className="py-1 text-center">
+          Total ask{" "}
+          <span className="font-tabular text-destructive">
+            {fmtInt(totalAskQty)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SideProps {
+  rows: { price: number; qty: number }[];
+  maxQty: number;
+  side: "bid" | "ask";
+}
+
+function Side({ rows, maxQty, side }: SideProps): React.ReactElement {
+  const isBid = side === "bid";
+  return (
+    <div
+      className={`flex flex-col font-tabular ${isBid ? "border-r border-border" : ""}`}
+    >
+      <div
+        className={`flex shrink-0 items-center px-2 py-1 text-[10px] uppercase tracking-wide ${
+          isBid ? "justify-start text-success" : "justify-end text-destructive"
+        }`}
+      >
+        {isBid ? "Bid" : "Ask"}
+      </div>
+      {rows.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-2 text-[10px] text-muted-foreground">
+          —
+        </div>
+      ) : (
+        rows.map((r, i) => {
+          const pct = maxQty > 0 ? (r.qty / maxQty) * 100 : 0;
+          return (
+            <div
+              key={`${side}-${i}-${r.price}`}
+              className="relative flex items-center justify-between px-2 py-0.5 text-[11px]"
+            >
+              {/* Volume bar — fades from edge inward. */}
+              <div
+                className={`pointer-events-none absolute inset-y-0 ${
+                  isBid
+                    ? "left-0 bg-success/15"
+                    : "right-0 bg-destructive/15"
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+              {isBid ? (
+                <>
+                  <span className="relative z-10">{fmtInt(r.qty)}</span>
+                  <span className="relative z-10 text-success">
+                    {fmt(r.price)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="relative z-10 text-destructive">
+                    {fmt(r.price)}
+                  </span>
+                  <span className="relative z-10">{fmtInt(r.qty)}</span>
+                </>
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+function Empty({
+  icon,
+  title,
+  body,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  body: string;
+}): React.ReactElement {
+  return (
+    <div className="flex h-full w-full items-center justify-center p-4 text-center">
+      <div className="max-w-sm">
+        <div className="mb-1 flex items-center justify-center gap-1.5 text-sm font-semibold">
+          {icon ?? <BarChart3 className="h-4 w-4 text-muted-foreground" />}
+          {title}
+        </div>
+        <p className="text-[11px] text-muted-foreground">{body}</p>
+      </div>
+    </div>
+  );
+}
+
+function fmt(n: number): string {
+  if (!isFinite(n)) return "—";
+  return n.toFixed(2);
+}
+
+function fmtInt(n: number): string {
+  if (!isFinite(n)) return "—";
+  return Math.round(n).toLocaleString("en-IN");
+}

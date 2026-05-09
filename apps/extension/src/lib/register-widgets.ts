@@ -18,6 +18,7 @@ import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-wid
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { UpstoxChartWidget } from "../components/widgets/upstox-chart/upstox-chart-widget.js";
+import { UpstoxDomWidget } from "../components/widgets/upstox-dom/upstox-dom-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -61,6 +62,19 @@ export function registerAllWidgets(): void {
       realtimeAccountId: null,
       chartState: null,
     },
+  });
+
+  // Upstox depth-of-market — top-down bid/ask ladder driven by the
+  // same `mode: "full"` WS feed that the chart uses for realtime
+  // ticks. Channel-linked: follows the active symbol from the
+  // screener / chart / Kite widgets on the same channel. Requires
+  // a logged-in Upstox account (token).
+  registerWidget({
+    type: "upstox_dom",
+    title: "DOM",
+    icon: "BarChart3",
+    component: UpstoxDomWidget,
+    defaultSettings: { symbol: null },
   });
 
   registerWidget({

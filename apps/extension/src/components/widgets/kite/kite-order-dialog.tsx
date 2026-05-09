@@ -1978,12 +1978,53 @@ function useLiveLtp(
     }
     const symbol = `${exchange}:${tradingsymbol}`;
     setLtp(null);
+    let cancelled = false;
+
+    // Fallback path: one-shot scan for `close`. The TV-realtime
+    // quote subscription is the primary source — if a tick lands
+    // first, it overrides this. But the subscription can take a
+    // beat (or sit empty when the market is closed), and the
+    // dialog's amount/qty math needs *some* price to start with.
+    // Scanner returns the previous close instantly so the user
+    // can compute amounts immediately on open.
+    void getBusClient()
+      .scan({
+        markets: ["india"],
+        exchanges: [exchange],
+        columns: ["close"],
+        filter: [
+          { left: "name", operation: "match", right: tradingsymbol },
+        ],
+        range: [0, 1],
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const row = res.data.find((r) => r.s === symbol);
+        const close = row?.d?.[0];
+        if (typeof close === "number" && close > 0) {
+          // Only seed if a live tick hasn't already arrived.
+          setLtp((prev) => prev ?? close);
+        }
+      })
+      .catch(() => {
+        /* network / proxy errors fall through to the live path */
+      });
+
+    // Primary path: live quote stream. `lp` is the live price;
+    // `regular_close` is the previous close (used as a tighter
+    // fallback than the scanner snapshot).
     const unsub = getBusClient().subscribe([symbol], (_sym, data) => {
       if (typeof data.lp === "number" && data.lp > 0) {
         setLtp(data.lp);
+        return;
+      }
+      if (typeof data.regular_close === "number" && data.regular_close > 0) {
+        const close = data.regular_close;
+        setLtp((prev) => prev ?? close);
       }
     });
     return () => {
+      cancelled = true;
       unsub();
     };
   }, [exchange, tradingsymbol]);

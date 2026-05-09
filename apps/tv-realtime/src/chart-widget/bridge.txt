@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T25 (chart symbol search NSE/BSE)");
+  console.log("[bridge] build 2026-05-09T26 (TV-aggregated intraday + W/M)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -283,8 +283,22 @@
               pricescale: info.pricescale,
               minmov: 1,
               has_intraday: true,
+              // 1-minute is our only native intraday granularity. The
+              // Upstox WS feed only delivers `I1` (1-min) and `1d`
+              // streams, so we can't natively serve a live 5m / 15m /
+              // 1h candle. Telling TV `intraday_multipliers: ["1"]`
+              // makes it ALWAYS request 1m bars (history + realtime)
+              // and build every other intraday resolution internally
+              // by aggregating those 1m bars on the client. No extra
+              // datafeed work — TV's bar-aggregator handles it.
+              intraday_multipliers: ["1"],
               has_daily: true,
-              has_weekly_and_monthly: true,
+              // Same idea for weekly / monthly: Upstox doesn't push
+              // a live W/M stream, so we tell TV "no native W/M, build
+              // them from the 1D stream we serve". TV aggregates D →
+              // W → M internally; getBars / subscribeBars only ever
+              // see resolution "1D" for these timeframes.
+              has_weekly_and_monthly: false,
               supported_resolutions: SUPPORTED_RESOLUTIONS,
               data_status: "streaming",
               logo_urls: info.logoUrls,

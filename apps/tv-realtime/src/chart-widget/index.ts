@@ -27,32 +27,30 @@
  */
 
 import bridgeJs from "./bridge.txt";
-import brokerJs from "./broker.txt";
 import customIndicatorsJs from "./custom-indicators.txt";
 
-// Order matters: broker.txt registers `window.makeKiteBroker`, which
-// bridge.txt then uses inside its `broker_factory`. The custom
-// indicators file is order-independent (it only registers via
-// `window.__terminalCustomIndicators`).
-const WIDGET_JS =
-  customIndicatorsJs + "\n" + brokerJs + "\n" + bridgeJs;
+// `custom-indicators.txt` registers indicators via
+// `window.__terminalCustomIndicators`; bridge.txt reads that on init.
+// Order is independent — but we keep indicators first so the global
+// is set before bridge wires up the widget.
+const WIDGET_JS = customIndicatorsJs + "\n" + bridgeJs;
 
-// We host the Trading Terminal flavour, not the plain Charting Library:
-// same `new TradingView.widget(...)` constructor + everything CL has,
-// plus multi-pane layouts, watchlist / details / news / DOM widgets,
-// and broker hooks for inline order placement (`broker_factory` /
-// `broker_config`). The two distributions live at sibling CDNs that
-// share the `/charting_library/<file>` URL shape; the runtime / library
-// chunk hashes differ, but everything else proxies the same way.
+// We host the plain Charting Library — same `new TradingView.widget(...)`
+// constructor that Trading Terminal uses, just without the broker bar /
+// account manager / DOM widget surface area. The Kite trade flow is a
+// single right-click context-menu entry that pops the existing
+// `kite-order-dialog.tsx` in the parent (no broker_factory). Switched
+// back from Trading Terminal at the user's request because the chart
+// is for charting; trading lives in the dialog.
 const UPSTREAM_BASE =
-  "https://trading-terminal.tradingview-widget.com/charting_library/";
+  "https://charting-library.tradingview-widget.com/charting_library/";
 
 // Cache-busting tag baked into the `<script src>` URL of the widget
 // HTML. Bump this whenever `UPSTREAM_BASE` changes — different `v`
 // means a different URL, which forces every browser (even one that
 // cached the previous bootstrap as `immutable`) to fetch the new
 // entry on next page load.
-const LIBRARY_VERSION = "tt-1";
+const LIBRARY_VERSION = "cl-1";
 
 const HTML = `<!doctype html>
 <html lang="en">

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T18 (Phase B: DOM + quotesSnapshot)");
+  console.log("[bridge] build 2026-05-09T19 (CL revert + right-click trade)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -361,89 +361,33 @@
       autosize: true,
       theme: args.theme,
       timezone: "exchange",
-      // Auto-load the most recently modified layout via our adapter
-      // on init. `getAllCharts` sorts newest-first on the parent side,
-      // so TT picks the layout the user most recently saved/edited.
-      // First-time UX: with no layouts yet, TT just opens fresh.
-      load_last_chart: true,
+      // Single per-instance state. The parent persists `saved_data`
+      // on every `saveState` event we fire from `onAutoSaveNeeded`
+      // / the polling fallback. No named layouts; the chart's
+      // canvas, drawings, indicators and pane geometry round-trip
+      // through that one blob on widget settings.
       saved_data:
         args.savedState !== null && args.savedState !== undefined
           ? args.savedState
           : undefined,
       auto_save_delay: 5,
-      save_load_adapter: makeSaveLoadAdapter(),
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
           : undefined,
-      // Kite broker — Phase A. `makeKiteBroker` is registered on
-      // `window` by broker.txt, which is concatenated into /widget.js
-      // ahead of bridge.txt. The broker proxies every TT call across
-      // the bridge to the parent, which routes to bus.callKiteRest.
-      broker_factory:
-        typeof window.makeKiteBroker === "function"
-          ? function (host) { return window.makeKiteBroker(bridge, host); }
-          : undefined,
-      broker_config: {
-        configFlags: {
-          supportPositionNetting: true,
-          supportPositionBrackets: false,
-          supportPlaceOrderPreview: false,
-          supportOrderBrackets: false,
-          supportMarketOrders: true,
-          supportLimitOrders: true,
-          supportStopOrders: true,
-          supportStopLimitOrders: true,
-          supportModifyOrder: true,
-          supportCancelOrder: true,
-          showQuantityInsteadOfAmount: true,
-          // Phase B: broker exposes subscribeDOM / unsubscribeDOM
-          // backed by the Upstox depth feed.
-          supportLevel2Data: true,
-        },
-      },
-      // Drop the localStorage feature flags — when `save_load_adapter`
-      // is also set, those tell TT to fork persistence to the
-      // browser's localStorage in parallel, which (a) hides the user's
-      // edits from our adapter and (b) fragments their layouts across
-      // two stores. Adapter is the single source of truth.
-      //
-      // `saveload_separate_drawings_storage` switches drawings onto
-      // the modern adapter path (`saveLineToolsAndGroups`) so they
-      // persist independently of explicit Save dialogs.
-      //
-      // `trading_account_manager` + `chart_trading` light up TT's
-      // broker bar at the bottom of the chart and the inline
-      // buy/sell/order-line affordances that consume the broker
-      // contract. `trading_notifications` enables TT's toast
-      // notifications when orders fill / reject.
-      // `chart_trading` is what makes TT auto-inject "Trade / Buy /
-      // Sell" actions into the chart's right-click context menu when
-      // a broker is configured. Without it, we get no auto trade
-      // affordances on the chart at all. The same flag also enables
-      // TT's native order-ticket modal — which currently hangs on
-      // `quotesSnapshot` / `spreadFormatter` waiting for live
-      // quotes — but that's a fixable issue (see Phase B / quote
-      // wiring) and far less important than getting the auto
-      // context menu working.
-      //
-      // `trading_account_manager` is the bottom panel (orders /
-      // positions / holdings tabs).
-      // `trading_notifications` enables order-fill toasts.
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
         "study_templates",
-        "saveload_separate_drawings_storage",
-        "trading_account_manager",
-        "chart_trading",
-        "trading_notifications",
-        // Phase B: DOM widget reads from broker.subscribeDOM /
-        // broker.unsubscribeDOM, which we wire to the Upstox depth
-        // stream. The order-ticket modal uses broker.quotesSnapshot
-        // (also depth-backed) — so enabling DOM also unblocks the
-        // Trade button's previous "quotesSnapshot not received" hang.
-        "show_dom_widget",
+      ],
+      // No localStorage forking — we don't enable the
+      // `use_localstorage_for_settings` family. CL writes to its
+      // adapter (we don't pass one) so it falls back to in-memory
+      // state. `saveState` events drive persistence into the
+      // widget's settings via the parent.
+      disabled_features: [
+        // No save/load dialog (we don't have a multi-layout adapter).
+        "header_saveload",
       ],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",
@@ -518,6 +462,39 @@
         tv.activeChart().onIntervalChanged().subscribe(null, function (interval) {
           bridge.fire("intervalChanged", interval);
         });
+        // Right-click on the chart → "Trade NSE:RELIANCE" entry. Fires
+        // `openKiteTrade` over the bridge so the parent can pop the
+        // existing `kite-order-dialog.tsx` prefilled with the symbol +
+        // the price the user clicked. Returning a `position: "top"`
+        // entry keeps it above CL's default actions.
+        try {
+          tv.onContextMenu(function (unixtime, price) {
+            var sym = currentSymbol || "";
+            if (sym === "") return [];
+            return [
+              {
+                position: "top",
+                text: "Trade " + sym +
+                  (typeof price === "number" && isFinite(price) && price > 0
+                    ? " @ " + price.toFixed(2)
+                    : ""),
+                click: function () {
+                  bridge.fire("openKiteTrade", {
+                    symbol: sym,
+                    price:
+                      typeof price === "number" && isFinite(price) && price > 0
+                        ? price
+                        : null,
+                  });
+                },
+              },
+              "-",
+            ];
+          });
+          console.log("[bridge] context-menu Trade entry registered");
+        } catch (err) {
+          console.warn("[bridge] onContextMenu register failed:", err);
+        }
         // Per-instance state persistence — TV fires `onAutoSaveNeeded`
         // whenever drawings / studies / pane layout change. We dump
         // the full state to JSON and fire it across so the parent
@@ -593,170 +570,6 @@
     });
   }
 
-  // ── save_load_adapter (named layouts + templates) ───────────────
-  // TV calls each method when the user opens its Save/Load dialog or
-  // the indicator/drawing template menus. We proxy straight to the
-  // parent over the bridge, which persists into prefs. The parent
-  // serialises layout content as a string — TV is happy with that on
-  // both save and load.
-
-  function makeSaveLoadAdapter() {
-    function trace(method) {
-      console.log("[adapter] " + method + " called");
-    }
-    function lineToolsKey(layoutId, chartId) {
-      return {
-        layoutId:
-          layoutId === null || layoutId === undefined ? "" : String(layoutId),
-        chartId:
-          chartId === null || chartId === undefined ? "" : String(chartId),
-      };
-    }
-    function loadLineToolsAndGroupsImpl(layoutId, chartId) {
-      return bridge.call("chartGetLineTools", lineToolsKey(layoutId, chartId));
-    }
-    return {
-      getAllCharts: function () {
-        trace("getAllCharts");
-        return bridge.call("chartGetAllLayouts");
-      },
-      saveChart: function (chartData) {
-        var contentStr =
-          typeof chartData.content === "string"
-            ? chartData.content
-            : JSON.stringify(chartData.content);
-        console.log(
-          "[adapter] saveChart",
-          "id=" + chartData.id,
-          "name=" + chartData.name,
-          "symbol=" + chartData.symbol,
-          "resolution=" + chartData.resolution,
-          "contentSize=" + contentStr.length,
-        );
-        return bridge.call("chartSaveLayout", {
-          id: chartData.id,
-          name: chartData.name,
-          symbol: chartData.symbol,
-          resolution: chartData.resolution,
-          content: contentStr,
-        });
-      },
-      removeChart: function (id) {
-        console.log("[adapter] removeChart", id);
-        return bridge.call("chartRemoveLayout", id);
-      },
-      getChartContent: function (id) {
-        console.log("[adapter] getChartContent", id);
-        return bridge.call("chartLoadLayout", id);
-      },
-
-      getAllStudyTemplates: function () {
-        trace("getAllStudyTemplates");
-        return bridge.call("chartGetAllStudyTemplates");
-      },
-      saveStudyTemplate: function (templateData) {
-        console.log("[adapter] saveStudyTemplate", templateData.name);
-        return bridge.call("chartSaveStudyTemplate", {
-          name: templateData.name,
-          content:
-            typeof templateData.content === "string"
-              ? templateData.content
-              : JSON.stringify(templateData.content),
-        });
-      },
-      removeStudyTemplate: function (templateData) {
-        console.log("[adapter] removeStudyTemplate", templateData.name);
-        return bridge.call("chartRemoveStudyTemplate", templateData.name);
-      },
-      getStudyTemplateContent: function (templateData) {
-        console.log("[adapter] getStudyTemplateContent", templateData.name);
-        return bridge.call("chartLoadStudyTemplate", templateData.name);
-      },
-
-      getDrawingTemplates: function (toolName) {
-        console.log("[adapter] getDrawingTemplates", toolName);
-        return bridge.call("chartGetDrawingTemplates", toolName);
-      },
-      loadDrawingTemplate: function (toolName, name) {
-        console.log("[adapter] loadDrawingTemplate", toolName, name);
-        return bridge.call("chartLoadDrawingTemplate", {
-          toolName: toolName,
-          name: name,
-        });
-      },
-      saveDrawingTemplate: function (toolName, name, content) {
-        console.log("[adapter] saveDrawingTemplate", toolName, name);
-        return bridge.call("chartSaveDrawingTemplate", {
-          toolName: toolName,
-          name: name,
-          content:
-            typeof content === "string" ? content : JSON.stringify(content),
-        });
-      },
-      removeDrawingTemplate: function (toolName, name) {
-        console.log("[adapter] removeDrawingTemplate", toolName, name);
-        return bridge.call("chartRemoveDrawingTemplate", {
-          toolName: toolName,
-          name: name,
-        });
-      },
-
-      // ── Chart templates (TT Theme dropdown) ─────────────────────
-      getAllChartTemplates: function () {
-        console.log("[adapter] getAllChartTemplates");
-        return bridge.call("chartGetAllChartTemplates");
-      },
-      saveChartTemplate: function (newName, theme) {
-        var contentStr =
-          typeof theme === "string" ? theme : JSON.stringify(theme);
-        console.log("[adapter] saveChartTemplate", newName);
-        return bridge.call("chartSaveChartTemplate", {
-          name: newName,
-          content: contentStr,
-        });
-      },
-      removeChartTemplate: function (templateName) {
-        console.log("[adapter] removeChartTemplate", templateName);
-        return bridge.call("chartRemoveChartTemplate", templateName);
-      },
-      getChartTemplateContent: function (templateName) {
-        console.log("[adapter] getChartTemplateContent", templateName);
-        return bridge.call("chartLoadChartTemplate", templateName);
-      },
-
-      // ── Line tools & groups (drawings persistence) ──────────────
-      // With `saveload_separate_drawings_storage` enabled, TT requires
-      // the modern names: `loadLineToolsAndGroups` +
-      // `saveLineToolsAndGroups`. We also expose
-      // `getAllLineToolsAndGroups` as a fallback for older TT builds.
-      // All names proxy to the same parent-side key.
-      //
-      // Signatures (TT v25+):
-      //   loadLineToolsAndGroups(layoutId, chartId, requestType, requestContext) → Promise<state | null>
-      //   saveLineToolsAndGroups(state, layoutId, chartId, requestContext) → Promise<void>
-      loadLineToolsAndGroups: function (layoutId, chartId, requestType, requestContext) {
-        console.log("[adapter] loadLineToolsAndGroups", layoutId, chartId, requestType);
-        return loadLineToolsAndGroupsImpl(layoutId, chartId);
-      },
-      saveLineToolsAndGroups: function (state, layoutId, chartId, requestContext) {
-        var size = 0;
-        try { size = JSON.stringify(state || "").length; } catch (_e) {}
-        console.log("[adapter] saveLineToolsAndGroups", layoutId, chartId, "size=" + size);
-        return bridge.call("chartSaveLineTools", Object.assign(
-          lineToolsKey(layoutId, chartId),
-          { state: state },
-        ));
-      },
-      getAllLineToolsAndGroups: function (layoutId, chartId) {
-        console.log("[adapter] getAllLineToolsAndGroups", layoutId, chartId);
-        return loadLineToolsAndGroupsImpl(layoutId, chartId);
-      },
-      removeLineToolsAndGroups: function (layoutId, chartId) {
-        console.log("[adapter] removeLineToolsAndGroups", layoutId, chartId);
-        return bridge.call("chartRemoveLineTools", lineToolsKey(layoutId, chartId));
-      },
-    };
-  }
 
   bridge.fire("ready");
 })();

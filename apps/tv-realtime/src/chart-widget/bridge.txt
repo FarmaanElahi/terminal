@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T24 (round trade price to 2dp)");
+  console.log("[bridge] build 2026-05-09T25 (chart symbol search NSE/BSE)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -243,7 +243,25 @@
           });
         }, 0);
       },
-      searchSymbols: function (_q, _e, _t, onResult) { onResult([]); },
+      // Symbol picker — proxy CL's search to the parent, which filters
+      // the local NSE + BSE symbols cache. Empty arg means "no filter".
+      searchSymbols: function (q, e, t, onResult) {
+        bridge
+          .call("searchSymbols", {
+            query: q || "",
+            exchange: e || "",
+            type: t || "",
+          })
+          .then(
+            function (hits) {
+              onResult(Array.isArray(hits) ? hits : []);
+            },
+            function (err) {
+              console.warn("[bridge] searchSymbols failed:", err);
+              onResult([]);
+            },
+          );
+      },
       resolveSymbol: function (symbolName, onResolve, onError) {
         bridge.call("resolveSymbol", symbolName).then(
           function (info) {

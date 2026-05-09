@@ -80,6 +80,13 @@ export interface ParentMethods {
   // RPC — iframe awaits a response
   resolveSymbol(symbol: string): Promise<ResolvedSymbolOrNull>;
   getBars(args: GetBarsArgs): Promise<BarsResult>;
+  /** Symbol picker search — filters the local NSE + BSE symbols
+   *  cache by ticker/description. Returns at most ~30 hits. */
+  searchSymbols(args: {
+    query: string;
+    exchange: string;
+    type: string;
+  }): Promise<SearchHit[]>;
   // Fire-and-forget — iframe notifies, no response
   symbolChanged(symbol: string): void;
   intervalChanged(interval: string): void;
@@ -91,6 +98,25 @@ export interface ParentMethods {
   // the "Trade NSE:XYZ" entry CL injects via `tv.onContextMenu`.
   // Parent opens the existing `kite-order-dialog.tsx` prefilled.
   openKiteTrade(args: { symbol: string; price: number | null }): void;
+}
+
+/** TV `searchSymbols` result row. */
+export interface SearchHit {
+  /** Short ticker — e.g. "RELIANCE". TV displays this as the row's
+   *  primary label. */
+  symbol: string;
+  /** "EXCHANGE:TICKER" — what tv.activeChart().setSymbol receives. */
+  full_name: string;
+  /** Long company name / index description. */
+  description: string;
+  /** "NSE" / "BSE". */
+  exchange: string;
+  /** Same as `full_name` — TV sometimes uses one over the other. */
+  ticker: string;
+  /** "stock" / "index" / "fund" / etc. */
+  type: string;
+  /** TradingView logo slug, optional — used for the row icon. */
+  logo_urls?: string[];
 }
 
 /**

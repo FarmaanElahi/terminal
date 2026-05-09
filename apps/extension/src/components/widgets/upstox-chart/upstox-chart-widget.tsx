@@ -50,6 +50,7 @@ import {
 import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import { getBusClient } from "../../../lib/bus-client.js";
 import { DEFAULT_WS_URL, httpOriginFromWs } from "../../../lib/protocol.js";
+import { readSymbolCache } from "../../../lib/symbols-cache.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
@@ -64,6 +65,7 @@ import type {
   ParentMethods,
   ParentStreams,
   ResolvedSymbolOrNull,
+  SearchHit,
 } from "./chart-protocol.js";
 import { MessageBridge } from "./message-bridge.js";
 import { feedIntervalToUpstox, tvResolutionToUpstox } from "./tv-resolution.js";
@@ -215,6 +217,77 @@ export function UpstoxChartWidget({
       }
       setUnsupported(false);
       return metaToResolved(symbol, meta);
+    });
+
+    // Symbol picker / spotlight search. CL hands us the user's
+    // typed query plus an optional exchange filter ("" = all). We
+    // filter the local IDB symbols cache (NSE + BSE only — Upstox
+    // can't serve anything else) by ticker + description, and
+    // return up to 30 hits. Cache is populated by the screener
+    // sync, so users who haven't run a sync yet get an empty list
+    // until they do.
+    bridge.handle("searchSymbols", async (args) => {
+      const q = (args.query ?? "").toLowerCase().trim();
+      if (q === "") return [];
+      const wantedExchange = (args.exchange ?? "").toUpperCase();
+      const sources = await Promise.all([
+        readSymbolCache("india_NSE"),
+        readSymbolCache("india_BSE"),
+      ]);
+      const all = [
+        ...(sources[0]?.symbols ?? []),
+        ...(sources[1]?.symbols ?? []),
+      ];
+      const out: SearchHit[] = [];
+      for (const m of all) {
+        const colon = m.s.indexOf(":");
+        if (colon < 0) continue;
+        const exchange = m.s.slice(0, colon);
+        if (exchange !== "NSE" && exchange !== "BSE") continue;
+        if (
+          wantedExchange !== "" &&
+          wantedExchange !== "NSE" &&
+          wantedExchange !== "BSE" &&
+          wantedExchange !== exchange
+        ) {
+          continue;
+        }
+        if (
+          (wantedExchange === "NSE" || wantedExchange === "BSE") &&
+          wantedExchange !== exchange
+        ) {
+          continue;
+        }
+        const ticker = m.s.slice(colon + 1);
+        const description = m.d ?? m.n ?? ticker;
+        const haystack = `${ticker} ${description}`.toLowerCase();
+        if (!haystack.includes(q)) continue;
+        out.push({
+          symbol: ticker,
+          full_name: m.s,
+          description,
+          exchange,
+          ticker: m.s,
+          type: m.t ?? "stock",
+          logo_urls:
+            typeof m.logo === "string" && m.logo.length > 0
+              ? [`https://s3-symbol-logo.tradingview.com/${m.logo}.svg`]
+              : undefined,
+        });
+        if (out.length >= 30) break;
+      }
+      // Prioritise prefix matches on the ticker — TV's UX expects
+      // typing "REL" to surface RELIANCE first.
+      out.sort((a, b) => {
+        const ap = a.symbol.toLowerCase().startsWith(q) ? 0 : 1;
+        const bp = b.symbol.toLowerCase().startsWith(q) ? 0 : 1;
+        if (ap !== bp) return ap - bp;
+        return a.symbol.localeCompare(b.symbol);
+      });
+      console.log(
+        `[upstox-chart] searchSymbols q="${q}" exchange="${wantedExchange}" → ${out.length}`,
+      );
+      return out;
     });
 
     bridge.handle("getBars", async (args) => {

@@ -100,6 +100,40 @@
     };
   }
 
+  // ── Column definitions (hoisted: orders + history reuse the same
+  //    set; positions + individualPositions reuse another set). The
+  //    formatter strings below are TT built-ins — using anything else
+  //    (e.g. "side", "status", "type") makes TT render the cell
+  //    blank. The hoist + reuse keeps the schemas identical so we
+  //    can't accidentally drift between the Orders and Order History
+  //    tables.
+  // ────────────────────────────────────────────────────────────────
+
+  var ORDER_COLS = [
+    { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["symbol"] },
+    { label: "Side", id: "side", dataFields: ["side"], formatter: "side" },
+    { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
+    { label: "Filled", id: "filledQty", dataFields: ["filledQty"], formatter: "formatQuantity" },
+    { label: "Limit", id: "limitPrice", dataFields: ["limitPrice"], formatter: "formatPrice" },
+    { label: "Stop", id: "stopPrice", dataFields: ["stopPrice"], formatter: "formatPrice" },
+    { label: "Avg fill", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
+    { label: "Status", id: "status", dataFields: ["status"], formatter: "status" },
+    { label: "Type", id: "type", dataFields: ["type"], formatter: "type" },
+    { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
+  ];
+
+  var POSITION_COLS = [
+    { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["ticker"] },
+    { label: "Side", id: "side", dataFields: ["side"], formatter: "side" },
+    { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
+    { label: "Avg", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
+    { label: "LTP", id: "ltp", dataFields: ["ltp"], formatter: "formatPrice" },
+    { label: "P&L", id: "pl", dataFields: ["pl"], formatter: "profit" },
+    { label: "Realised", id: "realisedPnl", dataFields: ["realisedPnl"], formatter: "fixedInCurrency" },
+    { label: "Unrealised", id: "unrealisedPnl", dataFields: ["unrealisedPnl"], formatter: "fixedInCurrency" },
+    { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
+  ];
+
   // ── Broker factory ──────────────────────────────────────────────
 
   function makeKiteBroker(bridge, host) {
@@ -219,29 +253,15 @@
               formatter: "fixedInCurrency",
             },
           ],
-          orderColumns: [
-            { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["symbol"] },
-            { label: "Side", id: "side", dataFields: ["side"], formatter: "side" },
-            { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
-            { label: "Filled", id: "filledQty", dataFields: ["filledQty"], formatter: "formatQuantity" },
-            { label: "Limit", id: "limitPrice", dataFields: ["limitPrice"], formatter: "formatPrice" },
-            { label: "Stop", id: "stopPrice", dataFields: ["stopPrice"], formatter: "formatPrice" },
-            { label: "Avg fill", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
-            { label: "Status", id: "status", dataFields: ["status"], formatter: "status" },
-            { label: "Type", id: "type", dataFields: ["type"], formatter: "type" },
-            { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
-          ],
-          positionColumns: [
-            { label: "Symbol", id: "symbol", formatter: "symbol", dataFields: ["ticker"] },
-            { label: "Side", id: "side", dataFields: ["side"], formatter: "side" },
-            { label: "Qty", id: "qty", dataFields: ["qty"], formatter: "formatQuantity" },
-            { label: "Avg", id: "avgPrice", dataFields: ["avgPrice"], formatter: "formatPrice" },
-            { label: "LTP", id: "ltp", dataFields: ["ltp"], formatter: "formatPrice" },
-            { label: "P&L", id: "pl", dataFields: ["pl"], formatter: "profit" },
-            { label: "Realised", id: "realisedPnl", dataFields: ["realisedPnl"], formatter: "fixedInCurrency" },
-            { label: "Unrealised", id: "unrealisedPnl", dataFields: ["unrealisedPnl"], formatter: "fixedInCurrency" },
-            { label: "Product", id: "product", dataFields: ["product"], formatter: "fixed" },
-          ],
+          orderColumns: ORDER_COLS,
+          historyColumns: ORDER_COLS,
+          // TT prefers `individualPositionColumns` over `positionColumns`
+          // when defined (verified in trading-account-manager bundle:
+          //   ensureDefined(t.individualPositionColumns || t.positionColumns)
+          // ). Reuse the same columns so individual / netted views
+          // look identical in Phase A.
+          individualPositionColumns: POSITION_COLS,
+          positionColumns: POSITION_COLS,
           pages: [
             {
               id: "holdings",

@@ -296,6 +296,17 @@
         return refreshPositions();
       },
 
+      // TT only initialises `_individualPositionsCache` when this
+      // method exists — without it the getter
+      // `individualPositionPartialUpdate` returns null and the
+      // entire account-manager construction throws inside
+      // `_getPages` (verified by reading the trading bundle source).
+      // For Kite we don't differentiate netted vs. individual
+      // positions in Phase A — return the same rows.
+      individualPositions: function () {
+        return refreshPositions();
+      },
+
       executions: function () {
         return refreshExecutions();
       },

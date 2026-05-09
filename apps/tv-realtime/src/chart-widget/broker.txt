@@ -151,7 +151,9 @@
 
     function refreshOrders() {
       if (currentAccountId === null) return Promise.resolve();
+      console.log("[kite-broker] → kiteListOrders");
       return bridge.call("kiteListOrders", currentAccountId).then(function (rows) {
+        console.log("[kite-broker] ← kiteListOrders rows=" + rows.length);
         ordersCache = rows.map(shapeOrder);
         ordersCache.forEach(function (r) { ordersDelegate.fire(r); });
       }, function (err) {
@@ -160,7 +162,9 @@
     }
     function refreshPositions() {
       if (currentAccountId === null) return Promise.resolve();
+      console.log("[kite-broker] → kiteListPositions");
       return bridge.call("kiteListPositions", currentAccountId).then(function (rows) {
+        console.log("[kite-broker] ← kiteListPositions rows=" + rows.length);
         positionsCache = rows.map(shapePosition);
         positionsCache.forEach(function (r) { positionsDelegate.fire(r); });
       }, function (err) {
@@ -169,7 +173,9 @@
     }
     function refreshHoldings() {
       if (currentAccountId === null) return Promise.resolve();
+      console.log("[kite-broker] → kiteListHoldings");
       return bridge.call("kiteListHoldings", currentAccountId).then(function (rows) {
+        console.log("[kite-broker] ← kiteListHoldings rows=" + rows.length);
         holdingsCache = rows.map(shapeHolding);
         holdingsCache.forEach(function (r) { holdingsDelegate.fire(r); });
       }, function (err) {
@@ -178,7 +184,9 @@
     }
     function refreshExecutions() {
       if (currentAccountId === null) return Promise.resolve();
+      console.log("[kite-broker] → kiteListExecutions");
       return bridge.call("kiteListExecutions", currentAccountId).then(function (rows) {
+        console.log("[kite-broker] ← kiteListExecutions rows=" + rows.length);
         executionsCache = rows.map(shapeExecution);
       }, function (err) {
         console.warn("[kite-broker] executions failed:", err);
@@ -186,7 +194,9 @@
     }
     function refreshEquity() {
       if (currentAccountId === null) return Promise.resolve();
+      console.log("[kite-broker] → kiteGetEquity");
       return bridge.call("kiteGetEquity", currentAccountId).then(function (v) {
+        console.log("[kite-broker] ← kiteGetEquity v=" + v);
         balance.setValue(typeof v === "number" ? v : 0);
         equity.setValue(typeof v === "number" ? v : 0);
       }, function (err) {
@@ -194,6 +204,7 @@
       });
     }
     function refreshAll() {
+      console.log("[kite-broker] refreshAll");
       refreshOrders();
       refreshPositions();
       refreshHoldings();
@@ -473,7 +484,46 @@
       },
 
       formatter: function (symbol, alignToMinMove) {
-        return host.defaultFormatter(symbol, alignToMinMove);
+        // Self-contained INR price formatter. Falls back to
+        // host.defaultFormatter if available — but on TT bundles
+        // that haven't fully wired the host's defaultFormatter, that
+        // Promise hangs and the order ticket times out with
+        // "PromiseWithDefault: formatter not received". So always
+        // return a working formatter directly.
+        var minTick = 0.05;
+        return Promise.resolve({
+          format: function (price) {
+            if (typeof price !== "number" || !isFinite(price)) return "";
+            if (alignToMinMove) {
+              var ticks = Math.round(price / minTick);
+              return (ticks * minTick).toFixed(2);
+            }
+            return price.toFixed(2);
+          },
+          // TT also probes for `parse(string)` on some code paths.
+          parse: function (s) {
+            var n = parseFloat(s);
+            return isNaN(n) ? 0 : n;
+          },
+        });
+      },
+
+      // Quote source for the order-ticket. Without this, TT logs
+      // "PromiseWithDefault: quotesSnapshot not received" and the
+      // Buy/Sell modal opens with stale prices. We don't have a Kite
+      // quote stream wired, but the Upstox tick stream is on the
+      // sidepanel side. For Phase A keep this as a no-op shim that
+      // resolves immediately so TT moves past the "waiting for
+      // quotes" state — the order ticket then uses the LIMIT price
+      // the user types.
+      quotesProvider: function () {
+        return {
+          subscribeQuotes: function (_symbols, _fastSymbols, onTick) {
+            // Push nothing; TT falls back to its own quote source.
+            return function () {};
+          },
+          unsubscribeQuotes: function () {},
+        };
       },
 
       // Right-click on the chart at a price level → "Buy / Sell at price".

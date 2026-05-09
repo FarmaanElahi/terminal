@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T11 (broker boot retry + diag)");
+  console.log("[bridge] build 2026-05-09T12 (refresh tracing + formatter)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 

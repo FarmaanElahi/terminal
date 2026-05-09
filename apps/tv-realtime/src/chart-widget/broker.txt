@@ -112,6 +112,18 @@
 
     var holdingsDelegate = host.factory.createDelegate();
 
+    // Newer TT bundles read these delegates as properties on the
+    // broker during account-manager construction. If any is null TT
+    // throws "Value is null" inside `_getPages` and the broker bar
+    // body never renders. We don't push to them in Phase A — they
+    // exist so TT can subscribe without crashing.
+    var individualPositionPartialUpdate = host.factory.createDelegate();
+    var pipValuePartialUpdate = host.factory.createDelegate();
+    var domainOptionsDelegate = host.factory.createDelegate();
+    var orderPartialUpdate = host.factory.createDelegate();
+    var positionPartialUpdate = host.factory.createDelegate();
+    var executionPartialUpdate = host.factory.createDelegate();
+
     var holdingsCache = [];
 
     function refreshOrders() {
@@ -376,6 +388,18 @@
           });
         });
       },
+
+      // Delegates TT reads as PROPERTIES (getters) during account-
+      // manager construction. They MUST be defined or TT throws
+      // "Value is null" inside `_getPages` and the broker bar fails
+      // to render. We don't fire to them in Phase A — they're stubs
+      // so TT's subscribers don't blow up.
+      individualPositionPartialUpdate: individualPositionPartialUpdate,
+      pipValuePartialUpdate: pipValuePartialUpdate,
+      domainOptionsDelegate: domainOptionsDelegate,
+      orderPartialUpdate: orderPartialUpdate,
+      positionPartialUpdate: positionPartialUpdate,
+      executionPartialUpdate: executionPartialUpdate,
     };
 
     window.__kiteBroker = broker;

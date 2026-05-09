@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T14 (re-enable chart_trading + minimal broker)");
+  console.log("[bridge] build 2026-05-09T15 (broker partial-update delegates)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 

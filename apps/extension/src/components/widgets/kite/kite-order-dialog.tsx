@@ -317,7 +317,6 @@ export function KiteOrderDialog(): React.ReactElement | null {
           [leg],
         )) as Array<{
           total?: number;
-          available?: { live_balance?: number };
           margins?: { total?: number };
           required?: number;
         }>;
@@ -326,9 +325,16 @@ export function KiteOrderDialog(): React.ReactElement | null {
           setMarginCheck({ loading: false, info: null, error: "no margin response" });
           return;
         }
+        // Kite's `/margins/orders` returns the REQUIRED margin per
+        // leg (in `total`). It does NOT return available balance —
+        // earlier code read `first.available?.live_balance` and got
+        // 0, leading to a phantom "Shortfall ₹X" even when the
+        // account had cash. Available balance comes from
+        // `/user/margins`, fetched via `useKiteMargins(accountId)`
+        // and stored on `accountMargins` above.
         const required =
           first.total ?? first.required ?? first.margins?.total ?? 0;
-        const available = first.available?.live_balance ?? 0;
+        const available = accountMargins?.available ?? 0;
         const shortfall = Math.max(0, required - available);
         setMarginCheck({
           loading: false,
@@ -357,6 +363,9 @@ export function KiteOrderDialog(): React.ReactElement | null {
     quantity,
     price,
     triggerPrice,
+    // Re-run the margin check when the user's available balance
+    // updates so the Shortfall recomputes against the latest cash.
+    accountMargins?.available,
   ]);
 
   if (!open) return null;

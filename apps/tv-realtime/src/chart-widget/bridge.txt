@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T22 (5s saveState poll)");
+  console.log("[bridge] build 2026-05-09T23 (saveState init-grace + shrink guard)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -493,8 +493,38 @@
         // `widget.save()` and don't invoke the callback at all.
         // Handle both: register the callback AND fall through to the
         // Promise path so this works on either bundle version.
+
+        // Two guards against overwriting a good saved state with an
+        // in-progress empty one:
+        //
+        // 1. Skip-after-init: CL takes a moment after `onChartReady`
+        //    to finish wiring saved_data drawings/studies. A poll
+        //    that fires in those first few seconds would capture
+        //    the half-restored state and clobber the user's drawings
+        //    on next reload.
+        //
+        // 2. Shrink guard: if the state we're about to persist is
+        //    significantly smaller than the largest state we've
+        //    seen this session, refuse the save — it almost always
+        //    means a transient render dropped something. The user
+        //    actively removing an indicator typically only shaves
+        //    ~5 KB; a transient that drops *all* studies + drawings
+        //    is far bigger.
+        var savedStateBaselineSize = 0;
+        try {
+          savedStateBaselineSize = JSON.stringify(args.savedState || "").length;
+        } catch (_e) {}
+        var maxSavedSize = savedStateBaselineSize;
+        var captureUnlockAt = Date.now() + 5000;
+
         function captureAndPersist(reason) {
           try {
+            if (Date.now() < captureUnlockAt) {
+              console.log(
+                "[bridge] capture (" + reason + ") — skipped (init grace period)",
+              );
+              return;
+            }
             console.log("[bridge] capture (" + reason + ")");
             var pushed = false;
             var push = function (state) {
@@ -502,6 +532,25 @@
               pushed = true;
               var size = 0;
               try { size = JSON.stringify(state || "").length; } catch (_e) {}
+              // Shrink guard: if the new state is < 60% of the
+              // largest we've seen, treat it as a transient dropout
+              // and skip. 60% gives plenty of headroom for a real
+              // "removed an indicator" save while catching obvious
+              // empties (full state typically halves or worse when
+              // CL re-renders mid-update).
+              if (
+                maxSavedSize > 0 &&
+                size > 0 &&
+                size < maxSavedSize * 0.6
+              ) {
+                console.warn(
+                  "[bridge] saveState SKIPPED (" + reason +
+                  ", size=" + size + " < 60%% of " + maxSavedSize + ")" +
+                  " — looks like a transient empty state",
+                );
+                return;
+              }
+              if (size > maxSavedSize) maxSavedSize = size;
               console.log(
                 "[bridge] saveState fire (" + reason + ", size=" + size + ")",
               );

@@ -50,8 +50,8 @@ import {
 import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import { getBusClient } from "../../../lib/bus-client.js";
 import { DEFAULT_WS_URL, httpOriginFromWs } from "../../../lib/protocol.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
-import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useUpstoxStore } from "../../../stores/upstox-store.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import {
@@ -72,7 +72,11 @@ interface ChartSettings {
   symbol?: string | null;
   interval?: string;
   realtimeAccountId?: string | null;
-  /** Persisted TV chart state (drawings + indicators). */
+  /** Persisted TV chart state (drawings + indicators) — single blob
+   *  per widget instance. CL serialises this on every
+   *  `onAutoSaveNeeded` and we rehydrate via `saved_data` on next
+   *  mount. No multi-layout adapter; this is the only persisted
+   *  chart state. */
   chartState?: object | null;
 }
 
@@ -114,6 +118,7 @@ export function UpstoxChartWidget({
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
   const theme = useLayoutStore((st) => st.theme);
   const upstoxAccounts = useUpstoxStore((st) => st.accounts);
+  const showKiteOrderDialog = useKiteOrderDialog((st) => st.show);
 
   const initialSymbol = useMemo(
     () => selectedSymbol ?? s.symbol ?? "NSE:RELIANCE",
@@ -213,6 +218,11 @@ export function UpstoxChartWidget({
     });
 
     bridge.handle("getBars", async (args) => {
+      const t0 = performance.now();
+      console.log(
+        `[t-getBars] parent enter ${args.symbol} res=${args.resolution} ` +
+          `from=${args.fromSec} to=${args.toSec} firstReq=${args.firstRequest}`,
+      );
       const meta = await ensureSymbolMeta(args.symbol);
       const key =
         meta !== null
@@ -223,6 +233,7 @@ export function UpstoxChartWidget({
               isin: meta.isin ?? null,
             })
           : null;
+      const tMeta = performance.now();
       if (key === null) {
         return { bars: [], noData: true };
       }
@@ -232,6 +243,13 @@ export function UpstoxChartWidget({
         fromSec: args.fromSec,
         toSec: args.toSec,
       });
+      const tBus = performance.now();
+      console.log(
+        `[t-getBars] parent done ${args.symbol} bars=${result.bars.length} ` +
+          `meta=${(tMeta - t0).toFixed(0)}ms ` +
+          `bus=${(tBus - tMeta).toFixed(0)}ms ` +
+          `total=${(tBus - t0).toFixed(0)}ms`,
+      );
       // `noData` is what TV uses to stop scrolling back. Set it when:
       //   1. Upstox returned nothing for the whole range (range is
       //      entirely before the symbol's listing); or
@@ -274,151 +292,23 @@ export function UpstoxChartWidget({
       onSettingsChangeRef.current({ chartState: state });
     });
 
-    // ── TradingView save/load adapter handlers ────────────────────
-    // The iframe's save_load_adapter proxies these into prefs storage
-    // via the bridge. All persistence flows through the prefs-store
-    // → prefs-sync → chrome.storage.local pipeline.
-    bridge.handle("chartGetAllLayouts", async () => {
-      const layouts = usePrefsStore.getState().chartStorage.layouts;
-      // Sort newest-first so `load_last_chart: true` picks the most
-      // recently saved/edited layout when TT walks the array.
-      const meta = layouts
-        .slice()
-        .sort((a, b) => b.modified - a.modified)
-        .map((l) => ({
-          id: l.id,
-          name: l.name,
-          symbol: l.symbol,
-          resolution: l.resolution,
-          modified_iso: new Date(l.modified).toISOString(),
-        }));
-      console.log(`[upstox-chart] chartGetAllLayouts → ${meta.length} layout(s)`);
-      return meta;
-    });
-    bridge.handle("chartSaveLayout", async (args) => {
-      const id = usePrefsStore.getState().chartStorageSaveLayout(args);
-      const total = usePrefsStore.getState().chartStorage.layouts.length;
+    // ── Right-click trade ────────────────────────────────────────
+    // CL fires `openKiteTrade` from `tv.onContextMenu` when the user
+    // picks the "Trade ..." entry. We hand the symbol + clicked price
+    // straight to `kite-order-dialog.tsx`, which the user can review
+    // / submit.
+    bridge.handleFire("openKiteTrade", (args) => {
       console.log(
-        `[upstox-chart] chartSaveLayout name="${args.name}" → id=${id} (total layouts=${total})`,
+        `[upstox-chart] openKiteTrade symbol=${args.symbol} price=${args.price ?? "—"}`,
       );
-      return id;
-    });
-    bridge.handle("chartRemoveLayout", async (id) => {
-      console.log(`[upstox-chart] chartRemoveLayout ${id}`);
-      usePrefsStore.getState().chartStorageRemoveLayout(id);
-    });
-    bridge.handle("chartLoadLayout", async (id) => {
-      const layout = usePrefsStore
-        .getState()
-        .chartStorage.layouts.find((l) => l.id === id);
-      if (layout === undefined) throw new Error(`unknown layout: ${id}`);
-      console.log(
-        `[upstox-chart] chartLoadLayout ${id} → contentSize=${layout.content.length}`,
-      );
-      return layout.content;
+      showKiteOrderDialog({
+        symbol: args.symbol,
+        ...(typeof args.price === "number" && args.price > 0
+          ? { lastPrice: args.price }
+          : {}),
+      });
     });
 
-    bridge.handle("chartGetAllStudyTemplates", async () => {
-      return usePrefsStore
-        .getState()
-        .chartStorage.studyTemplates.map((t) => ({ name: t.name }));
-    });
-    bridge.handle("chartSaveStudyTemplate", async (template) => {
-      usePrefsStore.getState().chartStorageSaveStudyTemplate(template);
-    });
-    bridge.handle("chartRemoveStudyTemplate", async (name) => {
-      usePrefsStore.getState().chartStorageRemoveStudyTemplate(name);
-    });
-    bridge.handle("chartLoadStudyTemplate", async (name) => {
-      const template = usePrefsStore
-        .getState()
-        .chartStorage.studyTemplates.find((t) => t.name === name);
-      if (template === undefined) {
-        throw new Error(`unknown study template: ${name}`);
-      }
-      return template.content;
-    });
-
-    bridge.handle("chartGetDrawingTemplates", async (toolName) => {
-      return usePrefsStore
-        .getState()
-        .chartStorage.drawingTemplates.filter((t) => t.toolName === toolName)
-        .map((t) => t.name);
-    });
-    bridge.handle("chartSaveDrawingTemplate", async (template) => {
-      usePrefsStore.getState().chartStorageSaveDrawingTemplate(template);
-    });
-    bridge.handle("chartRemoveDrawingTemplate", async ({ toolName, name }) => {
-      usePrefsStore
-        .getState()
-        .chartStorageRemoveDrawingTemplate(toolName, name);
-    });
-    bridge.handle("chartLoadDrawingTemplate", async ({ toolName, name }) => {
-      const template = usePrefsStore
-        .getState()
-        .chartStorage.drawingTemplates.find(
-          (t) => t.toolName === toolName && t.name === name,
-        );
-      if (template === undefined) {
-        throw new Error(`unknown drawing template: ${toolName}/${name}`);
-      }
-      return template.content;
-    });
-
-    // ── Chart templates (Theme dropdown presets) ──────────────────
-    bridge.handle("chartGetAllChartTemplates", async () => {
-      const templates =
-        usePrefsStore.getState().chartStorage.chartTemplates ?? [];
-      console.log(
-        `[upstox-chart] chartGetAllChartTemplates → ${templates.length}`,
-      );
-      return templates.map((t) => t.name);
-    });
-    bridge.handle("chartSaveChartTemplate", async (template) => {
-      console.log(`[upstox-chart] chartSaveChartTemplate "${template.name}"`);
-      usePrefsStore.getState().chartStorageSaveChartTemplate(template);
-    });
-    bridge.handle("chartRemoveChartTemplate", async (name) => {
-      console.log(`[upstox-chart] chartRemoveChartTemplate "${name}"`);
-      usePrefsStore.getState().chartStorageRemoveChartTemplate(name);
-    });
-    bridge.handle("chartLoadChartTemplate", async (name) => {
-      const template = (
-        usePrefsStore.getState().chartStorage.chartTemplates ?? []
-      ).find((t) => t.name === name);
-      if (template === undefined) {
-        throw new Error(`unknown chart template: ${name}`);
-      }
-      try {
-        return JSON.parse(template.content) as unknown;
-      } catch {
-        return template.content as unknown;
-      }
-    });
-
-    // ── Line tools & groups (drawing persistence) ─────────────────
-    bridge.handle("chartGetLineTools", async ({ layoutId, chartId }) => {
-      const key = `${layoutId}|${chartId}`;
-      const entry = (
-        usePrefsStore.getState().chartStorage.lineToolsAndGroups ?? []
-      ).find((e) => e.key === key);
-      console.log(
-        `[upstox-chart] chartGetLineTools key=${key} → ${
-          entry !== undefined ? "hit" : "miss"
-        }`,
-      );
-      return entry?.state ?? null;
-    });
-    bridge.handle("chartSaveLineTools", async ({ layoutId, chartId, state }) => {
-      const key = `${layoutId}|${chartId}`;
-      console.log(`[upstox-chart] chartSaveLineTools key=${key}`);
-      usePrefsStore.getState().chartStorageSaveLineTools({ key, state });
-    });
-    bridge.handle("chartRemoveLineTools", async ({ layoutId, chartId }) => {
-      const key = `${layoutId}|${chartId}`;
-      console.log(`[upstox-chart] chartRemoveLineTools key=${key}`);
-      usePrefsStore.getState().chartStorageRemoveLineTools(key);
-    });
     const fireInit = (): void => {
       let savedSize = 0;
       try {

@@ -183,6 +183,22 @@ async function boot(): Promise<void> {
         volume: ohlc.vol,
       });
     },
+    onQuote: (clientId, snap) => {
+      bus.sendTo(clientId, {
+        t: "upstox-depth-tick",
+        instrumentKey: snap.instrumentKey,
+        depth: snap.depth.map((q) => ({
+          bidQ: q.bidQ,
+          bidP: q.bidP,
+          askQ: q.askQ,
+          askP: q.askP,
+        })),
+        ltp: snap.ltpc?.ltp,
+        ltt: snap.ltpc?.ltt,
+        ltq: snap.ltpc?.ltq,
+        cp: snap.ltpc?.cp,
+      });
+    },
     onStatus: (status) => {
       bus.broadcast({ t: "upstox-feed-status", status });
     },

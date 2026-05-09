@@ -273,6 +273,13 @@ export type ClientMsg =
   | { t: "upstox-sub-bars"; instrumentKeys: string[] }
   | { t: "upstox-unsub-bars"; instrumentKeys: string[] }
   /**
+   * Phase B: sub/unsub the depth + LTPC stream. Shares the upstream
+   * `mode: "full"` connection with bar ticks; ref-counted independently
+   * so widgets can opt into depth without also paying for bar ticks.
+   */
+  | { t: "upstox-sub-depth"; instrumentKeys: string[] }
+  | { t: "upstox-unsub-depth"; instrumentKeys: string[] }
+  /**
    * Hand the SW the access token to use for the realtime WS. Passing
    * `null` (or empty string) tears down the feed.
    */
@@ -380,6 +387,29 @@ export type ServerMsg =
       low: number;
       close: number;
       volume: number;
+    }
+  /**
+   * Phase B: depth book + last-traded price snapshot for an instrument.
+   * The same `mode: "full"` upstream subscription that drives bar
+   * ticks also delivers depth — we just decode and fan it out as a
+   * separate event so subscribers can opt in independently. `depth`
+   * is 5 levels by default (or 30 with `full_d30`); `ltp` / `cp`
+   * give the snapshot quote TT's order ticket needs.
+   */
+  | {
+      t: "upstox-depth-tick";
+      instrumentKey: string;
+      depth: Array<{
+        bidQ: number;
+        bidP: number;
+        askQ: number;
+        askP: number;
+      }>;
+      ltp?: number;
+      ltt?: number;
+      ltq?: number;
+      /** Previous-day close — `cp` in the Upstox proto. */
+      cp?: number;
     }
   /** Connection state of the singleton Upstox feed. */
   | { t: "upstox-feed-status"; status: WsStatus };

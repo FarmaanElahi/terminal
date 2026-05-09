@@ -209,6 +209,15 @@ export class Bus {
       case "upstox-unsub-bars":
         this.deps.upstoxBarsHub.unsubscribe(client.id, msg.instrumentKeys);
         return;
+      case "upstox-sub-depth":
+        this.deps.upstoxBarsHub.subscribeDepth(client.id, msg.instrumentKeys);
+        return;
+      case "upstox-unsub-depth":
+        this.deps.upstoxBarsHub.unsubscribeDepth(
+          client.id,
+          msg.instrumentKeys,
+        );
+        return;
       case "upstox-set-token":
         this.deps.setUpstoxToken(msg.token);
         return;
@@ -223,6 +232,8 @@ export class Bus {
     fromSec: number | undefined,
     toSec: number | undefined,
   ): Promise<void> {
+    const t0 = performance.now();
+    console.log(`[t-getBars] SW enter ${instrumentKey} res=${resolution}`);
     try {
       const result = await this.deps.upstoxBarsHub.fetchBars({
         instrumentKey,
@@ -230,6 +241,11 @@ export class Bus {
         fromSec,
         toSec,
       });
+      const dur = performance.now() - t0;
+      console.log(
+        `[t-getBars] SW reply ${instrumentKey} bars=${result.bars.length} ` +
+          `dur=${dur.toFixed(0)}ms`,
+      );
       client.post({
         t: "upstox-bars-result",
         reqId,

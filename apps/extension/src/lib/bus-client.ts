@@ -51,6 +51,21 @@ type UpstoxTickHandler = (
     volume: number;
   },
 ) => void;
+/** Phase B: depth + LTPC snapshot. `depth` is empty until the first
+ *  frame from the upstream feed lands. */
+export interface UpstoxDepthSnapshot {
+  instrumentKey: string;
+  depth: Array<{ bidQ: number; bidP: number; askQ: number; askP: number }>;
+  /** Last-traded price (most recent print). */
+  ltp?: number;
+  /** Last-traded timestamp (epoch ms). */
+  ltt?: number;
+  /** Last-traded quantity. */
+  ltq?: number;
+  /** Previous-day close. */
+  cp?: number;
+}
+type UpstoxDepthHandler = (snapshot: UpstoxDepthSnapshot) => void;
 type UpstoxFeedStatusHandler = (status: WsStatus) => void;
 
 interface PendingBars {
@@ -131,6 +146,15 @@ export class BusClient {
     string,
     Set<UpstoxTickHandler>
   >();
+  /** instrumentKey → set of depth/quote handlers (Phase B). */
+  private readonly upstoxDepthHandlers = new Map<
+    string,
+    Set<UpstoxDepthHandler>
+  >();
+  /** Last-known depth/quote per instrument — replayed to new
+   *  subscribers so they get an immediate snapshot rather than waiting
+   *  for the next frame. */
+  private readonly upstoxDepthCache = new Map<string, UpstoxDepthSnapshot>();
   private readonly upstoxFeedStatusHandlers = new Set<UpstoxFeedStatusHandler>();
   private upstoxFeedStatus: WsStatus = "disconnected";
 
@@ -445,8 +469,22 @@ export class BusClient {
     toSec?: number;
   }): Promise<FetchUpstoxBarsResult> {
     const reqId = this.nextReqId("u");
-    return new Promise((resolve, reject) => {
-      this.pendingUpstoxBars.set(reqId, { resolve, reject });
+    const t0 = performance.now();
+    console.log(
+      `[t-getBars] bus-client send ${args.instrumentKey} res=${args.resolution} reqId=${reqId}`,
+    );
+    return new Promise<FetchUpstoxBarsResult>((resolve, reject) => {
+      this.pendingUpstoxBars.set(reqId, {
+        resolve: (r) => {
+          const dur = performance.now() - t0;
+          console.log(
+            `[t-getBars] bus-client recv ${args.instrumentKey} bars=${r.bars.length} ` +
+              `dur=${dur.toFixed(0)}ms`,
+          );
+          resolve(r);
+        },
+        reject,
+      });
       this.send({
         t: "upstox-bars",
         reqId,
@@ -490,6 +528,50 @@ export class BusClient {
         this.upstoxTickHandlers.delete(instrumentKey);
         this.send({
           t: "upstox-unsub-bars",
+          instrumentKeys: [instrumentKey],
+        });
+      }
+    };
+  }
+
+  /**
+   * Phase B: subscribe to depth + LTPC for `instrumentKey`. Shares
+   * the upstream `mode: "full"` subscription with bar ticks (the SW
+   * hub only opens one upstream connection per instrument). Replays
+   * the last-known snapshot to the handler synchronously if cached,
+   * so the order ticket / DOM widget gets a price immediately.
+   */
+  subscribeUpstoxDepth(
+    instrumentKey: string,
+    handler: UpstoxDepthHandler,
+  ): () => void {
+    let set = this.upstoxDepthHandlers.get(instrumentKey);
+    const fresh = set === undefined;
+    if (set === undefined) {
+      set = new Set();
+      this.upstoxDepthHandlers.set(instrumentKey, set);
+    }
+    set.add(handler);
+    if (fresh) {
+      this.send({ t: "upstox-sub-depth", instrumentKeys: [instrumentKey] });
+    }
+    const cached = this.upstoxDepthCache.get(instrumentKey);
+    if (cached !== undefined) {
+      try {
+        handler(cached);
+      } catch (err) {
+        console.warn("[bus-client] upstoxDepth replay threw:", err);
+      }
+    }
+    return () => {
+      const s = this.upstoxDepthHandlers.get(instrumentKey);
+      if (s === undefined) return;
+      s.delete(handler);
+      if (s.size === 0) {
+        this.upstoxDepthHandlers.delete(instrumentKey);
+        this.upstoxDepthCache.delete(instrumentKey);
+        this.send({
+          t: "upstox-unsub-depth",
           instrumentKeys: [instrumentKey],
         });
       }
@@ -734,6 +816,31 @@ export class BusClient {
           } catch (err) {
             console.error(
               "[terminal:bus-client] upstox tick handler threw:",
+              err,
+            );
+          }
+        }
+        return;
+      }
+      case "upstox-depth-tick": {
+        const snap: UpstoxDepthSnapshot = {
+          instrumentKey: msg.instrumentKey,
+          depth: msg.depth,
+          ltp: msg.ltp,
+          ltt: msg.ltt,
+          ltq: msg.ltq,
+          cp: msg.cp,
+        };
+        // Cache so newly-attaching subscribers get an immediate snapshot.
+        this.upstoxDepthCache.set(msg.instrumentKey, snap);
+        const set = this.upstoxDepthHandlers.get(msg.instrumentKey);
+        if (set === undefined) return;
+        for (const h of set) {
+          try {
+            h(snap);
+          } catch (err) {
+            console.error(
+              "[terminal:bus-client] upstox depth handler threw:",
               err,
             );
           }

@@ -173,5 +173,10 @@ function normalize(parsed: unknown): Preferences {
       : [],
     settings: { ...DEFAULT_SETTINGS, ...settings },
     layout: p.layout as Preferences["layout"],
+    // chartStorage is opaque-ish (5 sub-arrays of TV save/load adapter
+    // payloads). Pass it through verbatim — initialize() in prefs-store
+    // applies defensive `?? []` per slice so a malformed entry just
+    // shows up as an empty list, not a crash.
+    chartStorage: p.chartStorage as Preferences["chartStorage"],
   };
 }

@@ -10,15 +10,21 @@ import {
   updateAccount,
 } from "../lib/kite-credentials.js";
 import { runKiteOauth } from "../lib/kite-oauth.js";
+import { useKiteAccountsDialog } from "../stores/kite-accounts-dialog-store.js";
 import { hydrateKiteStore, useKiteStore } from "../stores/kite-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
 
-interface Props {
-  open: boolean;
-  onClose: () => void;
-}
-
-export function KiteAccountsDialog({ open, onClose }: Props): React.ReactElement | null {
+/**
+ * Singleton accounts dialog — reads its open state from the imperative
+ * `useKiteAccountsDialog` store. Mount once at the app root; open from
+ * any widget via `useKiteAccountsDialog().show()`. Replaces the older
+ * prop-driven API so the dialog can be popped from the chart widget's
+ * "Login / Switch account" banner without lifting state through the
+ * widget tree.
+ */
+export function KiteAccountsDialog(): React.ReactElement | null {
+  const open = useKiteAccountsDialog((s) => s.open);
+  const onClose = useKiteAccountsDialog((s) => s.hide);
   const accounts = useKiteStore((s) => s.accounts);
   const settings = usePrefsStore((s) => s.settings);
   const updateSettings = usePrefsStore((s) => s.updateSettings);

@@ -12,8 +12,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getBusClient } from "../../lib/bus-client.js";
 import type { WsStatus } from "../../lib/protocol.js";
 import { isFullTab } from "../../lib/runtime-context.js";
+import { useKiteAccountsDialog } from "../../stores/kite-accounts-dialog-store.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
-import { KiteAccountsDialog } from "../KiteAccountsDialog.js";
 import { SettingsSheet } from "../SettingsSheet.js";
 import { SyncDialog } from "../SyncDialog.js";
 import { UpstoxAccountsDialog } from "../UpstoxAccountsDialog.js";
@@ -28,7 +28,7 @@ export function AppHeader(): React.ReactElement {
   const [status, setStatus] = useState<WsStatus>(bus.getStatus());
   const [syncOpen, setSyncOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [kiteOpen, setKiteOpen] = useState(false);
+  const showKiteAccounts = useKiteAccountsDialog((s) => s.show);
   const [upstoxOpen, setUpstoxOpen] = useState(false);
   const inFullTab = isFullTab();
   useEffect(() => bus.onStatus(setStatus), [bus]);
@@ -74,7 +74,7 @@ export function AppHeader(): React.ReactElement {
           </button>
           <button
             type="button"
-            onClick={() => setKiteOpen(true)}
+            onClick={() => showKiteAccounts()}
             className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             title="Kite accounts — add credentials, log in, manage tokens"
           >
@@ -100,7 +100,6 @@ export function AppHeader(): React.ReactElement {
       </header>
 
       <SyncDialog open={syncOpen} onClose={() => setSyncOpen(false)} />
-      <KiteAccountsDialog open={kiteOpen} onClose={() => setKiteOpen(false)} />
       <UpstoxAccountsDialog
         open={upstoxOpen}
         onClose={() => setUpstoxOpen(false)}

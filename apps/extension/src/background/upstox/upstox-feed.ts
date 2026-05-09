@@ -13,7 +13,7 @@
  * No bus-coupling here — the hub is responsible for fan-out and ref-counting.
  */
 
-import { decodeFeedResponse, type UpstoxOhlc } from "./feed-decoder.js";
+import { decodeFeedResponse, type FeedUpdate } from "./feed-decoder.js";
 
 const AUTHORIZE_URL = "https://api.upstox.com/v3/feed/market-data-feed/authorize";
 const INITIAL_RECONNECT_MS = 1000;
@@ -21,8 +21,15 @@ const MAX_RECONNECT_MS = 60_000;
 const RECONNECT_BACKOFF = 2;
 
 export interface UpstoxFeedDeps {
-  /** Fired for every OHLC update. */
-  onUpdate: (instrumentKey: string, ohlc: UpstoxOhlc) => void;
+  /**
+   * Fired once per FeedUpdate the upstream delivers. Each update may
+   * carry zero or more OHLC ticks (one per resolution Upstox is
+   * computing), an optional LTPC snapshot, and a depth book (5 or 30
+   * levels per the subscribed mode). Consumers route each slot
+   * independently — bar-tick subscribers want `update.ohlc`, depth /
+   * quote subscribers want `update.depth` + `update.ltpc`.
+   */
+  onUpdate: (update: FeedUpdate) => void;
   /** Fired when the connection state changes (UI badge). */
   onStatus?: (status: "connecting" | "connected" | "disconnected") => void;
 }
@@ -158,9 +165,7 @@ export class UpstoxFeed {
     }
     for (const u of updates) {
       if (!this.subscribed.has(u.instrumentKey)) continue;
-      for (const ohlc of u.ohlc) {
-        this.deps.onUpdate(u.instrumentKey, ohlc);
-      }
+      this.deps.onUpdate(u);
     }
   }
 

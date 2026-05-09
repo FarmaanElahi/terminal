@@ -86,76 +86,11 @@ export interface ParentMethods {
   saveState(state: object): void;
   ready(): void;
 
-  // ── TradingView save/load adapter (named layouts + templates) ───
-  // Implementation lives in the parent so everything persists into
-  // `Preferences.chartStorage` alongside the rest of the app's prefs.
-  // The iframe exposes a save_load_adapter that proxies straight to
-  // these.
-  chartGetAllLayouts(): Promise<ChartLayoutMeta[]>;
-  chartSaveLayout(args: SaveLayoutArgs): Promise<string>;
-  chartRemoveLayout(id: string): Promise<void>;
-  chartLoadLayout(id: string): Promise<string>;
-
-  chartGetAllStudyTemplates(): Promise<{ name: string }[]>;
-  chartSaveStudyTemplate(template: { name: string; content: string }): Promise<void>;
-  chartRemoveStudyTemplate(name: string): Promise<void>;
-  chartLoadStudyTemplate(name: string): Promise<string>;
-
-  chartGetDrawingTemplates(toolName: string): Promise<string[]>;
-  chartSaveDrawingTemplate(args: SaveDrawingTemplateArgs): Promise<void>;
-  chartRemoveDrawingTemplate(args: DrawingTemplateRef): Promise<void>;
-  chartLoadDrawingTemplate(args: DrawingTemplateRef): Promise<string>;
-
-  // Chart templates (theme presets — TT's Theme dropdown).
-  chartGetAllChartTemplates(): Promise<string[]>;
-  chartSaveChartTemplate(args: { name: string; content: string }): Promise<void>;
-  chartRemoveChartTemplate(name: string): Promise<void>;
-  chartLoadChartTemplate(name: string): Promise<unknown>;
-
-  // Line tools & groups (drawings persistence).
-  chartGetLineTools(args: LineToolsKey): Promise<unknown | null>;
-  chartSaveLineTools(args: LineToolsKey & { state: unknown }): Promise<void>;
-  chartRemoveLineTools(args: LineToolsKey): Promise<void>;
-}
-
-// ── Save/load adapter argument shapes ───────────────────────────
-
-/** TV's `ChartMetaInfo` — what `getAllCharts` returns. */
-export interface ChartLayoutMeta {
-  id: string;
-  name: string;
-  symbol: string;
-  resolution: string;
-  /** ISO-8601 modified timestamp; TV displays this in the Save/Load dialog. */
-  modified_iso: string;
-}
-
-export interface SaveLayoutArgs {
-  /** Set when TV is overwriting an existing layout; absent on first save. */
-  id?: string;
-  name: string;
-  symbol: string;
-  resolution: string;
-  /** Opaque TV state JSON — pass back verbatim on `chartLoadLayout`. */
-  content: string;
-}
-
-export interface SaveDrawingTemplateArgs {
-  toolName: string;
-  name: string;
-  content: string;
-}
-
-export interface DrawingTemplateRef {
-  toolName: string;
-  name: string;
-}
-
-export interface LineToolsKey {
-  /** Empty string when the chart isn't bound to a saved layout. */
-  layoutId: string;
-  /** Per-pane chart id within the layout. */
-  chartId: string;
+  // ── Right-click trade ────────────────────────────────────────
+  // Iframe-side fire (no response). Triggered when the user picks
+  // the "Trade NSE:XYZ" entry CL injects via `tv.onContextMenu`.
+  // Parent opens the existing `kite-order-dialog.tsx` prefilled.
+  openKiteTrade(args: { symbol: string; price: number | null }): void;
 }
 
 /**
@@ -201,3 +136,8 @@ export type Envelope =
   | { k: "stream-open"; id: string; m: string; a: unknown }
   | { k: "stream-event"; id: string; v: unknown }
   | { k: "stream-close"; id: string };
+
+// (Phase A/B Kite broker DTOs removed — chart now uses a single
+// right-click trade fire-event; the dialog prefill shape is local
+// to upstox-chart-widget.tsx.)
+

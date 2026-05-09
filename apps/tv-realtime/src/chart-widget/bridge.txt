@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T23 (saveState init-grace + shrink guard)");
+  console.log("[bridge] build 2026-05-09T24 (round trade price to 2dp)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -459,20 +459,24 @@
           tv.onContextMenu(function (unixtime, price) {
             var sym = currentSymbol || "";
             if (sym === "") return [];
+            // Round the clicked price to 2 decimals — Kite tick size
+            // for NSE / BSE equities is 0.05, but TV gives us a
+            // continuous chart-coord value (often 6+ decimals). The
+            // dialog also wants a clean 2dp value to put in the LIMIT
+            // input.
+            var hasPrice =
+              typeof price === "number" && isFinite(price) && price > 0;
+            var rounded = hasPrice ? Math.round(price * 100) / 100 : null;
             return [
               {
                 position: "top",
-                text: "Trade " + sym +
-                  (typeof price === "number" && isFinite(price) && price > 0
-                    ? " @ " + price.toFixed(2)
-                    : ""),
+                text:
+                  "Trade " + sym +
+                  (rounded !== null ? " @ " + rounded.toFixed(2) : ""),
                 click: function () {
                   bridge.fire("openKiteTrade", {
                     symbol: sym,
-                    price:
-                      typeof price === "number" && isFinite(price) && price > 0
-                        ? price
-                        : null,
+                    price: rounded,
                   });
                 },
               },

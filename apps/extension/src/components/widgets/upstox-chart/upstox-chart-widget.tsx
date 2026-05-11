@@ -432,28 +432,20 @@ export function UpstoxChartWidget({
           if (updated !== null) pushCurrent(updated);
         });
 
-        // ── Subscribe to LTPC depth ticks (LTP / LTT) ───────────
-        // Phase-B depth wire already carries `ltp` + `ltt` for free
-        // on the same upstream `mode: "full"` connection. Folding
-        // each LTP into the base builder makes the in-progress bar
-        // tick-by-tick live without waiting for the next I1 frame.
-        const cleanupDepth = bus.subscribeUpstoxDepth(key, (snap) => {
-          if (entry.cancelled) return;
-          if (typeof snap.ltp !== "number" || typeof snap.ltt !== "number") {
-            return;
-          }
-          const updated = baseBuilder.onLtp(snap.ltt, snap.ltp);
-          if (updated !== null) pushCurrent(updated);
-        });
+        // (No separate depth/LTPC subscription needed for the
+        // chart's live bar — the SW hub `upstox-bars-hub.ts` already
+        // synthesises a 1m bar from every LTPC tick and broadcasts
+        // it on the `I1` tick channel, so `cleanupTicks` above
+        // delivers per-LTP updates with no duplicate plumbing here.
+        // Drops two pieces of redundant work that previously emitted
+        // the same bar twice per WS frame.)
 
         if (entry.cancelled || version !== entry.startVersion) {
           cleanupTicks();
-          cleanupDepth();
           return;
         }
         entry.cleanupBus = () => {
           cleanupTicks();
-          cleanupDepth();
         };
       })();
     };

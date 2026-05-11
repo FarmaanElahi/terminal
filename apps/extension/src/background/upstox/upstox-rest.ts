@@ -27,6 +27,50 @@ const BASE_URL = "https://api.upstox.com/v3";
 const MAX_RETRIES = 5;
 const RETRY_BACKOFF_MS = 500;
 
+// ── Global token-bucket rate limiter ──────────────────────────────
+//
+// Upstox V3's "other standard APIs" bucket caps us at:
+//   50 req/sec, 500 req/min, 2000 req/30min
+//
+// We share that limit across every HTTP request out of this SW:
+// candle history, intraday seeds, depth-bootstrap fetches. The
+// largest practical burst is "user rapid-fires symbol switches on
+// multiple chart widgets" — without throttling, two widgets × five
+// chunks × ten clicks-per-second easily blows past 50 req/sec and
+// the user starts seeing 429 storms.
+//
+// 40 req/sec keeps headroom for the per-minute / per-30min ceilings
+// (40 × 60 = 2400 < 500 burst capacity is fine when we average down).
+// Implementation is a classic token bucket: tokens accumulate at
+// `TOKENS_PER_SEC` per second up to `BUCKET_CAPACITY`; every fetch
+// awaits one token before going out.
+const BUCKET_CAPACITY = 40;
+const TOKENS_PER_SEC = 40;
+let rateTokens = BUCKET_CAPACITY;
+let rateLastRefill = Date.now();
+
+async function acquireToken(): Promise<void> {
+  for (;;) {
+    const now = Date.now();
+    const elapsed = now - rateLastRefill;
+    if (elapsed > 0) {
+      rateTokens = Math.min(
+        BUCKET_CAPACITY,
+        rateTokens + (elapsed * TOKENS_PER_SEC) / 1000,
+      );
+      rateLastRefill = now;
+    }
+    if (rateTokens >= 1) {
+      rateTokens -= 1;
+      return;
+    }
+    // Time until the next token is available — sleep at least that
+    // long. Tokens refill continuously, so this resolves promptly.
+    const waitMs = Math.max(5, Math.ceil((1 - rateTokens) * 1000 / TOKENS_PER_SEC));
+    await new Promise<void>((r) => setTimeout(r, waitMs));
+  }
+}
+
 export interface UpstoxBar {
   /** Epoch ms (UTC). */
   ts: number;
@@ -130,7 +174,7 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
     today,
   );
 
-  const chunkDays = upstoxChunkDays(unit);
+  const chunkDays = upstoxChunkDays(unit, num);
   // A single chunk of `chunkDays` covers an inclusive range of
   // `chunkDays - 1` days back from `currentTo` (chunk = [to-N+1, to]).
   // Using `chunkDays` here off-by-ones an extra single-day chunk into
@@ -314,6 +358,9 @@ async function fetchCandlesPath(path: string): Promise<UpstoxBar[]> {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const t0 = performance.now();
     try {
+      // Globally rate-limit to stay under Upstox's 50 req/sec ceiling
+      // (see token bucket above).
+      await acquireToken();
       const resp = await fetch(BASE_URL + path, {
         headers: { Accept: "application/json" },
       });

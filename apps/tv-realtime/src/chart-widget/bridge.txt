@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T27 (native intraday multipliers)");
+  console.log("[bridge] build 2026-05-09T28 (LiveBucketBuilder for all resolutions)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -302,12 +302,13 @@
               // so TV's live bar updates correctly.
               intraday_multipliers: ["1", "3", "5", "15", "30", "45", "60", "240"],
               has_daily: true,
-              // Same idea for weekly / monthly: Upstox doesn't push
-              // a live W/M stream, so we tell TV "no native W/M, build
-              // them from the 1D stream we serve". TV aggregates D →
-              // W → M internally; getBars / subscribeBars only ever
-              // see resolution "1D" for these timeframes.
-              has_weekly_and_monthly: false,
+              // Weekly / monthly are also served natively. History
+              // hits Upstox's `/historical-candle/.../weeks/1` and
+              // `.../months/N`; realtime is built parent-side by
+              // `LiveBucketBuilder` folding the 1d WS tick into the
+              // active week / month bucket seeded from daily history
+              // since the bucket's start. TV doesn't aggregate.
+              has_weekly_and_monthly: true,
               supported_resolutions: SUPPORTED_RESOLUTIONS,
               data_status: "streaming",
               logo_urls: info.logoUrls,

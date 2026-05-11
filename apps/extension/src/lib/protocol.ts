@@ -280,6 +280,22 @@ export type ClientMsg =
   | { t: "upstox-sub-depth"; instrumentKeys: string[] }
   | { t: "upstox-unsub-depth"; instrumentKeys: string[] }
   /**
+   * Seed-bar fetch — pull the base bars
+   * (`today-minutes` = today's 1m intraday,
+   *  `today-daily`   = today's in-progress 1d,
+   *  `daily-bucket`  = daily bars from `bucketStartMs` through today)
+   * used to prime `LiveBucketBuilder` on `subscribeBars` open. Public
+   * Upstox endpoints, no token needed.
+   */
+  | {
+      t: "upstox-seed";
+      reqId: string;
+      instrumentKey: string;
+      kind: "today-minutes" | "today-daily" | "daily-bucket";
+      /** Required for `kind: "daily-bucket"`; ignored otherwise. */
+      bucketStartMs?: number;
+    }
+  /**
    * Hand the SW the access token to use for the realtime WS. Passing
    * `null` (or empty string) tears down the feed.
    */
@@ -372,6 +388,12 @@ export type ServerMsg =
        * for the heuristic (oldest historical chunk came back empty).
        */
       endOfData?: boolean;
+      error?: string;
+    }
+  | {
+      t: "upstox-seed-result";
+      reqId: string;
+      bars?: UpstoxBar[];
       error?: string;
     }
   /** Streaming bar tick from the Upstox WS. `interval` is the Upstox

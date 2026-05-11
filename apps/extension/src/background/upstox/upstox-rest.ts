@@ -197,6 +197,101 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
   return { bars, endOfData };
 }
 
+// ── Seed-fetch helpers for LiveBucketBuilder ─────────────────────────
+//
+// These wrap Upstox's intraday + historical endpoints to produce the
+// "base bars" (1m for sub-day resolutions, 1d for week/month) that
+// `LiveBucketBuilder` needs to seed the in-progress bucket on
+// `subscribeBars` open. Light per-(instrument, kind) dedup keeps
+// channel-symbol-flap from causing 429s.
+
+const seedInflight = new Map<string, Promise<UpstoxBar[]>>();
+
+function seedDedup(
+  key: string,
+  fetcher: () => Promise<UpstoxBar[]>,
+): Promise<UpstoxBar[]> {
+  const pending = seedInflight.get(key);
+  if (pending !== undefined) return pending;
+  const promise = fetcher().finally(() => {
+    seedInflight.delete(key);
+  });
+  seedInflight.set(key, promise);
+  return promise;
+}
+
+/**
+ * Today's 1-minute bars from the intraday endpoint. Used to seed
+ * any sub-day-resolution chart's in-progress bucket. May return an
+ * empty array pre-market / on holidays.
+ */
+export function fetchTodayMinuteBars(
+  instrumentKey: string,
+): Promise<UpstoxBar[]> {
+  const encoded = encodeURIComponent(instrumentKey);
+  const path = `/historical-candle/intraday/${encoded}/minutes/1`;
+  return seedDedup(`${instrumentKey}|min1`, () =>
+    fetchCandlesPath(path).catch((err) => {
+      console.warn("[upstox-rest] fetchTodayMinuteBars failed:", err);
+      return [] as UpstoxBar[];
+    }),
+  );
+}
+
+/**
+ * Today's in-progress daily bar (or null if pre-market). Used to seed
+ * weekly / monthly buckets.
+ */
+export async function fetchTodayDailyBar(
+  instrumentKey: string,
+): Promise<UpstoxBar | null> {
+  const encoded = encodeURIComponent(instrumentKey);
+  const path = `/historical-candle/intraday/${encoded}/days/1`;
+  const bars = await seedDedup(`${instrumentKey}|day1`, () =>
+    fetchCandlesPath(path).catch((err) => {
+      console.warn("[upstox-rest] fetchTodayDailyBar failed:", err);
+      return [] as UpstoxBar[];
+    }),
+  );
+  return bars[0] ?? null;
+}
+
+/**
+ * Daily bars from the bucket start (inclusive) through today. Yes-
+ * yesterday range pulls from the historical endpoint; today (live,
+ * in-progress) is appended from `fetchTodayDailyBar`. Used to seed
+ * `LiveBucketBuilder` for weekly and N-month resolutions.
+ */
+export async function fetchDailyBarsForBucket(
+  instrumentKey: string,
+  bucketStartMs: number,
+): Promise<UpstoxBar[]> {
+  const encoded = encodeURIComponent(instrumentKey);
+  const today = startOfUtcDay(new Date());
+  const yesterday = addDays(today, -1);
+  const bucketStart = new Date(bucketStartMs);
+  const dedupKey = `${instrumentKey}|dailyBucket|${bucketStartMs}`;
+  return seedDedup(dedupKey, async () => {
+    const out: UpstoxBar[] = [];
+    if (yesterday.getTime() >= bucketStart.getTime()) {
+      const path =
+        `/historical-candle/${encoded}/days/1/` +
+        `${isoDate(yesterday)}/${isoDate(bucketStart)}`;
+      try {
+        const past = await fetchCandlesPath(path);
+        for (const b of past) out.push(b);
+      } catch (err) {
+        console.warn("[upstox-rest] fetchDailyBarsForBucket past failed:", err);
+      }
+    }
+    const todayBar = await fetchTodayDailyBar(instrumentKey).catch(
+      () => null,
+    );
+    if (todayBar !== null) out.push(todayBar);
+    return out;
+  });
+}
+
 function makeChunks(
   fromDate: Date,
   toDate: Date,

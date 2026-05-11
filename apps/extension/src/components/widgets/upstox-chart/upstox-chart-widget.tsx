@@ -70,10 +70,19 @@ import type {
   ParentMethods,
   ParentStreams,
   ResolvedSymbolOrNull,
+  SandboxBar,
   SearchHit,
+  SubscribeBarsArgs,
 } from "./chart-protocol.js";
 import { MessageBridge } from "./message-bridge.js";
 import { feedIntervalToUpstox, tvResolutionToUpstox } from "./tv-resolution.js";
+import {
+  bucketStrategyForResolution,
+  minuteBucketStart,
+  monthBucketStart,
+  weekBucketStart,
+} from "../../../background/upstox/bucket-boundaries.js";
+import { LiveBucketBuilder } from "../../../background/upstox/live-bucket-builder.js";
 
 interface ChartSettings {
   symbol?: string | null;
@@ -115,6 +124,32 @@ type ChartBridge = MessageBridge<
   ParentStreams,
   IframeStreams
 >;
+
+/**
+ * Bookkeeping for one open `bars` stream from the iframe. Lives in a
+ * Set inside the parent component so we can (re)attach the Upstox bus
+ * subscription when the realtime token's readiness changes — without
+ * tearing down TV's stream.
+ */
+interface BarsStreamEntry {
+  args: SubscribeBarsArgs;
+  emit: (bar: SandboxBar) => void;
+  /** Cleanup returned by `bus.subscribeUpstoxTicks`, or null when the
+   *  subscription isn't currently open (no token / not yet started). */
+  cleanupBus: (() => void) | null;
+  /** Monotonic counter bumped whenever the entry's subscription is
+   *  (re)started or cancelled. The async `ensureSymbolMeta` resolve in
+   *  the opener checks this against its captured version and aborts
+   *  cleanly if the world moved on. */
+  startVersion: number;
+  cancelled: boolean;
+}
+
+// (The previous inline aggregator has been replaced by
+// `LiveBucketBuilder` + bucket-boundary helpers. See:
+//   apps/extension/src/background/upstox/live-bucket-builder.ts
+//   apps/extension/src/background/upstox/bucket-boundaries.ts
+// The bus client surfaces seed fetches via `fetchUpstoxSeed`.)
 
 export function UpstoxChartWidget({
   instanceId,
@@ -179,6 +214,209 @@ export function UpstoxChartWidget({
    *  current value at the moment the iframe asks. */
   const realtimeReadyRef = useRef(realtimeReady);
   realtimeReadyRef.current = realtimeReady;
+
+  // ── Bars-stream registry ───────────────────────────────────────────
+  // TradingView opens one `bars` stream per (symbol, resolution) and
+  // keeps it open for the chart's lifetime. The iframe usually opens
+  // this stream during chart init — which races with the parent's
+  // Upstox token load. If realtime isn't ready at the time the stream
+  // is opened, we still register the entry here so we can attach the
+  // Upstox subscription as soon as the token becomes available (and
+  // detach it if the token later goes stale).
+  const barsStreamsRef = useRef<Set<BarsStreamEntry>>(new Set());
+  const openBarsStreamRef = useRef<(entry: BarsStreamEntry) => void>(() => {});
+
+  useEffect(() => {
+    openBarsStreamRef.current = (entry) => {
+      if (entry.cancelled || entry.cleanupBus !== null) return;
+      const version = ++entry.startVersion;
+      const wantedRes = tvResolutionToUpstox(entry.args.resolution);
+      const strategy = bucketStrategyForResolution(wantedRes);
+      void (async () => {
+        const meta = await ensureSymbolMeta(entry.args.symbol);
+        if (
+          entry.cancelled ||
+          version !== entry.startVersion ||
+          meta === null
+        ) {
+          return;
+        }
+        const key = toUpstoxInstrumentKey({
+          symbol: entry.args.symbol,
+          type: meta.t ?? null,
+          ticker: meta.n ?? null,
+          isin: meta.isin ?? null,
+        });
+        if (entry.cancelled || version !== entry.startVersion || key === null) {
+          return;
+        }
+
+        // ── Decide bucket boundary + seed source per strategy ──
+        // For passthrough kinds we don't seed or aggregate; the WS
+        // tick that matches the chart resolution is emitted as-is.
+        let builder: LiveBucketBuilder | null = null;
+        let seedKind:
+          | { kind: "today-minutes" }
+          | { kind: "today-daily" }
+          | { kind: "daily-bucket"; bucketStartMs: number }
+          | null = null;
+        const nowMs = Date.now();
+        if (strategy.kind === "minute-bucket") {
+          const bucketMs = strategy.bucketSizeMs ?? 60_000;
+          builder = new LiveBucketBuilder({
+            bucketStartFor: (ts) => minuteBucketStart(ts, bucketMs),
+          });
+          seedKind = { kind: "today-minutes" };
+        } else if (strategy.kind === "day-bucket") {
+          if (strategy.weekly === true) {
+            builder = new LiveBucketBuilder({
+              bucketStartFor: (ts) => weekBucketStart(ts),
+            });
+            seedKind = {
+              kind: "daily-bucket",
+              bucketStartMs: weekBucketStart(nowMs),
+            };
+          } else {
+            const monthCount = strategy.monthCount ?? 1;
+            builder = new LiveBucketBuilder({
+              bucketStartFor: (ts) => monthBucketStart(ts, monthCount),
+            });
+            seedKind = {
+              kind: "daily-bucket",
+              bucketStartMs: monthBucketStart(nowMs, monthCount),
+            };
+          }
+        }
+
+        console.log(
+          `[upstox-chart] bars stream OPEN sym=${entry.args.symbol} ` +
+            `res=${entry.args.resolution} wantedRes=${
+              wantedRes === null ? "null" : `${wantedRes.unit}/${wantedRes.num}`
+            } strategy=${strategy.kind} key=${key}`,
+        );
+
+        // ── Seed the builder from the right Upstox endpoint ──
+        if (builder !== null && seedKind !== null) {
+          try {
+            const seedBars = await bus.fetchUpstoxSeed({
+              instrumentKey: key,
+              kind: seedKind.kind,
+              ...("bucketStartMs" in seedKind
+                ? { bucketStartMs: seedKind.bucketStartMs }
+                : {}),
+            });
+            if (entry.cancelled || version !== entry.startVersion) return;
+            builder.seed(
+              seedBars.map((b) => ({
+                ts: b.ts,
+                open: b.open,
+                high: b.high,
+                low: b.low,
+                close: b.close,
+                volume: b.volume,
+              })),
+            );
+            const initial = builder.currentEmit();
+            console.log(
+              `[upstox-chart] bars seed ${seedKind.kind} bars=${seedBars.length} ` +
+                `bucketTs=${initial?.ts ?? "—"}`,
+            );
+            if (initial !== null) {
+              entry.emit({
+                ts: initial.ts,
+                open: initial.open,
+                high: initial.high,
+                low: initial.low,
+                close: initial.close,
+                volume: initial.volume,
+              });
+            }
+          } catch (err) {
+            console.warn("[upstox-chart] seed fetch failed:", err);
+          }
+        }
+
+        // ── Subscribe to the live WS feed and fold each tick ──
+        const cleanup = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
+          if (entry.cancelled) return;
+          const incoming = feedIntervalToUpstox(tick.interval);
+          if (incoming === null) return;
+          // Passthrough strategies emit the matching WS interval
+          // straight to TV.
+          if (strategy.kind === "passthrough-1m") {
+            if (incoming.unit !== "minutes" || incoming.num !== "1") return;
+            entry.emit({
+              ts: tick.ts,
+              open: tick.open,
+              high: tick.high,
+              low: tick.low,
+              close: tick.close,
+              volume: tick.volume,
+            });
+            return;
+          }
+          if (strategy.kind === "passthrough-1d") {
+            if (incoming.unit !== "days" || incoming.num !== "1") return;
+            entry.emit({
+              ts: tick.ts,
+              open: tick.open,
+              high: tick.high,
+              low: tick.low,
+              close: tick.close,
+              volume: tick.volume,
+            });
+            return;
+          }
+          if (builder === null) return;
+          // minute-bucket: only I1 (1-minute) ticks feed the builder.
+          // day-bucket: only `1d` ticks (today's in-progress day).
+          if (strategy.kind === "minute-bucket") {
+            if (incoming.unit !== "minutes" || incoming.num !== "1") return;
+          } else if (strategy.kind === "day-bucket") {
+            if (incoming.unit !== "days" || incoming.num !== "1") return;
+          }
+          const result = builder.addTick({
+            ts: tick.ts,
+            open: tick.open,
+            high: tick.high,
+            low: tick.low,
+            close: tick.close,
+            volume: tick.volume,
+          });
+          if (result.closed !== undefined) entry.emit(result.closed);
+          if (result.emit !== undefined) entry.emit(result.emit);
+        });
+        if (entry.cancelled || version !== entry.startVersion) {
+          // Realtime flipped off (or the stream was cancelled) while
+          // we were resolving the instrument — drop the subscription
+          // we just opened to keep `cleanupBus` in sync.
+          cleanup();
+          return;
+        }
+        entry.cleanupBus = cleanup;
+      })();
+    };
+  }, [bus]);
+
+  // Fan-out when the token becomes ready / goes away. Each entry tracks
+  // its own subscription state, so it's safe to walk the whole set here.
+  useEffect(() => {
+    const entries = barsStreamsRef.current;
+    if (realtimeReady) {
+      for (const entry of entries) openBarsStreamRef.current(entry);
+    } else {
+      // Token cleared — close subscriptions but keep entries around so
+      // we can reopen them if a token shows up later. Bumping the
+      // version cancels any in-flight start.
+      for (const entry of entries) {
+        ++entry.startVersion;
+        if (entry.cleanupBus !== null) {
+          entry.cleanupBus();
+          entry.cleanupBus = null;
+        }
+      }
+    }
+  }, [realtimeReady]);
 
   // ── Bridge wiring ──────────────────────────────────────────────────
 
@@ -435,52 +673,28 @@ export function UpstoxChartWidget({
     bridge.handleFire("ready", fireInit);
 
     bridge.handleStream("bars", (args, emit) => {
-      if (!realtimeReadyRef.current) {
-        // Realtime is off — return a no-op cancel; the iframe will
-        // still see history via getBars but no live ticks.
-        return () => {};
+      // Register the stream in the shared set so the realtimeReady
+      // effect can attach the Upstox subscription whenever the token
+      // is ready — including async after the iframe opens the stream
+      // (the common case on cold mount, before setUpstoxToken lands).
+      const entry: BarsStreamEntry = {
+        args,
+        emit,
+        cleanupBus: null,
+        startVersion: 0,
+        cancelled: false,
+      };
+      barsStreamsRef.current.add(entry);
+      if (realtimeReadyRef.current) {
+        openBarsStreamRef.current(entry);
       }
-      const wantedRes = tvResolutionToUpstox(args.resolution);
-      // Resolve the instrument key asynchronously, then open the
-      // Upstox tick subscription. We hold the cleanup in a closure
-      // so the bridge can cancel either before or after resolution.
-      let cleanupBus: (() => void) | null = null;
-      let cancelled = false;
-      void (async () => {
-        const meta = await ensureSymbolMeta(args.symbol);
-        if (cancelled || meta === null) return;
-        const key = toUpstoxInstrumentKey({
-          symbol: args.symbol,
-          type: meta.t ?? null,
-          ticker: meta.n ?? null,
-          isin: meta.isin ?? null,
-        });
-        if (cancelled || key === null) return;
-        cleanupBus = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
-          const incoming = feedIntervalToUpstox(tick.interval);
-          if (
-            wantedRes === null ||
-            incoming === null ||
-            incoming.unit !== wantedRes.unit ||
-            incoming.num !== wantedRes.num
-          ) {
-            return;
-          }
-          emit({
-            ts: tick.ts,
-            open: tick.open,
-            high: tick.high,
-            low: tick.low,
-            close: tick.close,
-            volume: tick.volume,
-          });
-        });
-      })();
       return () => {
-        cancelled = true;
-        if (cleanupBus !== null) {
-          cleanupBus();
-          cleanupBus = null;
+        entry.cancelled = true;
+        ++entry.startVersion;
+        barsStreamsRef.current.delete(entry);
+        if (entry.cleanupBus !== null) {
+          entry.cleanupBus();
+          entry.cleanupBus = null;
         }
       };
     });

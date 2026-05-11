@@ -99,6 +99,11 @@ interface PendingUpstoxBars {
   reject: (err: Error) => void;
 }
 
+interface PendingUpstoxSeed {
+  resolve: (bars: UpstoxBar[]) => void;
+  reject: (err: Error) => void;
+}
+
 interface KiteOrderStreamSub {
   handlers: Set<KiteOrderHandler>;
 }
@@ -141,6 +146,7 @@ export class BusClient {
 
   // Upstox.
   private readonly pendingUpstoxBars = new Map<string, PendingUpstoxBars>();
+  private readonly pendingUpstoxSeed = new Map<string, PendingUpstoxSeed>();
   /** instrumentKey → set of tick handlers. */
   private readonly upstoxTickHandlers = new Map<
     string,
@@ -497,6 +503,34 @@ export class BusClient {
   }
 
   /**
+   * Pull "base" bars (1m or 1d) from Upstox to seed `LiveBucketBuilder`
+   * on `subscribeBars` open. `kind` picks which endpoint the SW hits:
+   *   - `today-minutes` → today's 1m intraday bars
+   *   - `today-daily`   → today's in-progress 1d bar (returned as a
+   *     single-element array)
+   *   - `daily-bucket`  → daily bars from `bucketStartMs` through today
+   */
+  fetchUpstoxSeed(args: {
+    instrumentKey: string;
+    kind: "today-minutes" | "today-daily" | "daily-bucket";
+    bucketStartMs?: number;
+  }): Promise<UpstoxBar[]> {
+    const reqId = this.nextReqId("us");
+    return new Promise<UpstoxBar[]>((resolve, reject) => {
+      this.pendingUpstoxSeed.set(reqId, { resolve, reject });
+      this.send({
+        t: "upstox-seed",
+        reqId,
+        instrumentKey: args.instrumentKey,
+        kind: args.kind,
+        ...(args.bucketStartMs !== undefined
+          ? { bucketStartMs: args.bucketStartMs }
+          : {}),
+      });
+    });
+  }
+
+  /**
    * Subscribe to live ticks for `instrumentKey` from the singleton
    * Upstox WebSocket. The SW ref-counts the upstream subscription, so
    * many callers on the same key share one WS sub.
@@ -798,6 +832,17 @@ export class BusClient {
         }
         return;
       }
+      case "upstox-seed-result": {
+        const p = this.pendingUpstoxSeed.get(msg.reqId);
+        if (p === undefined) return;
+        this.pendingUpstoxSeed.delete(msg.reqId);
+        if (msg.error !== undefined) {
+          p.reject(new Error(msg.error));
+        } else {
+          p.resolve(msg.bars ?? []);
+        }
+        return;
+      }
       case "upstox-bar-tick": {
         const set = this.upstoxTickHandlers.get(msg.instrumentKey);
         if (set === undefined) return;
@@ -877,6 +922,8 @@ export class BusClient {
     this.pendingKiteRest.clear();
     for (const p of this.pendingUpstoxBars.values()) p.reject(err);
     this.pendingUpstoxBars.clear();
+    for (const p of this.pendingUpstoxSeed.values()) p.reject(err);
+    this.pendingUpstoxSeed.clear();
 
     // Bar streams: drop any pending initial-fetch reqId; keep handlers so
     // callers can re-subscribe when the SW reconnects.

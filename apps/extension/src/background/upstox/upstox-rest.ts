@@ -354,7 +354,28 @@ function makeChunks(
   return chunks;
 }
 
+/**
+ * Chunk-URL-level in-flight dedup. Strictly NOT a result cache —
+ * entries drop as soon as the underlying Promise settles. Catches
+ * concurrent callers (e.g. two chart widgets at the same symbol +
+ * resolution + range, or `fetchBars` racing with `fetchTodayMinuteBars`
+ * for the same date) without changing observed semantics.
+ */
+const chunkInflight = new Map<string, Promise<UpstoxBar[]>>();
+
 async function fetchCandlesPath(path: string): Promise<UpstoxBar[]> {
+  const pending = chunkInflight.get(path);
+  if (pending !== undefined) {
+    return pending;
+  }
+  const promise = fetchCandlesPathUncached(path).finally(() => {
+    chunkInflight.delete(path);
+  });
+  chunkInflight.set(path, promise);
+  return promise;
+}
+
+async function fetchCandlesPathUncached(path: string): Promise<UpstoxBar[]> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const t0 = performance.now();

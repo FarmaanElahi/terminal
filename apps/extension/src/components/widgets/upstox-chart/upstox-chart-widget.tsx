@@ -78,11 +78,16 @@ import { MessageBridge } from "./message-bridge.js";
 import { feedIntervalToUpstox, tvResolutionToUpstox } from "./tv-resolution.js";
 import {
   bucketStrategyForResolution,
+  istDayStart,
   minuteBucketStart,
   monthBucketStart,
   weekBucketStart,
 } from "../../../background/upstox/bucket-boundaries.js";
-import { LiveBucketBuilder } from "../../../background/upstox/live-bucket-builder.js";
+import {
+  LiveBaseBarBuilder,
+  LiveBucketBuilder,
+  type BaseBar,
+} from "../../../background/upstox/live-bucket-builder.js";
 
 interface ChartSettings {
   symbol?: string | null;
@@ -251,25 +256,48 @@ export function UpstoxChartWidget({
           return;
         }
 
-        // ── Decide bucket boundary + seed source per strategy ──
-        // For passthrough kinds we don't seed or aggregate; the WS
-        // tick that matches the chart resolution is emitted as-is.
-        let builder: LiveBucketBuilder | null = null;
+        // ── Decide builders + seed sources from the strategy ──
+        //
+        // Every strategy has a `LiveBaseBarBuilder` for the active
+        // base bar (1m for sub-day, 1d for daily+). Aggregated
+        // strategies (`minute-bucket` / `day-bucket`) additionally
+        // have a `LiveBucketBuilder` that buckets the base bar into
+        // the chart's resolution. Passthrough strategies emit the
+        // live base bar directly.
+        //
+        // The base builder fuses two WS signals:
+        //   • I1 / 1d frames (authoritative open + volume; merged
+        //     high/low/close)
+        //   • LTPC ticks (close + high/low fine-grained between
+        //     frames — keeps the in-progress bar truly live)
+        const nowMs = Date.now();
+        const baseKind: "1m" | "1d" =
+          strategy.kind === "passthrough-1m" ||
+          strategy.kind === "minute-bucket"
+            ? "1m"
+            : "1d";
+        const baseBuilder = new LiveBaseBarBuilder({
+          bucketStartFor:
+            baseKind === "1m"
+              ? (ts) => minuteBucketStart(ts, 60_000)
+              : (ts) => istDayStart(ts),
+        });
+
+        let bucketBuilder: LiveBucketBuilder | null = null;
         let seedKind:
           | { kind: "today-minutes" }
           | { kind: "today-daily" }
           | { kind: "daily-bucket"; bucketStartMs: number }
           | null = null;
-        const nowMs = Date.now();
         if (strategy.kind === "minute-bucket") {
           const bucketMs = strategy.bucketSizeMs ?? 60_000;
-          builder = new LiveBucketBuilder({
+          bucketBuilder = new LiveBucketBuilder({
             bucketStartFor: (ts) => minuteBucketStart(ts, bucketMs),
           });
           seedKind = { kind: "today-minutes" };
         } else if (strategy.kind === "day-bucket") {
           if (strategy.weekly === true) {
-            builder = new LiveBucketBuilder({
+            bucketBuilder = new LiveBucketBuilder({
               bucketStartFor: (ts) => weekBucketStart(ts),
             });
             seedKind = {
@@ -278,7 +306,7 @@ export function UpstoxChartWidget({
             };
           } else {
             const monthCount = strategy.monthCount ?? 1;
-            builder = new LiveBucketBuilder({
+            bucketBuilder = new LiveBucketBuilder({
               bucketStartFor: (ts) => monthBucketStart(ts, monthCount),
             });
             seedKind = {
@@ -286,17 +314,42 @@ export function UpstoxChartWidget({
               bucketStartMs: monthBucketStart(nowMs, monthCount),
             };
           }
+        } else if (strategy.kind === "passthrough-1m") {
+          // Even for 1m charts we want an in-progress seed so the
+          // chart's last bar reflects today's current minute on open.
+          seedKind = { kind: "today-minutes" };
+        } else if (strategy.kind === "passthrough-1d") {
+          seedKind = { kind: "today-daily" };
         }
 
         console.log(
           `[upstox-chart] bars stream OPEN sym=${entry.args.symbol} ` +
             `res=${entry.args.resolution} wantedRes=${
               wantedRes === null ? "null" : `${wantedRes.unit}/${wantedRes.num}`
-            } strategy=${strategy.kind} key=${key}`,
+            } strategy=${strategy.kind} baseKind=${baseKind} key=${key}`,
         );
 
-        // ── Seed the builder from the right Upstox endpoint ──
-        if (builder !== null && seedKind !== null) {
+        // Helper — push the latest aggregated bar to TV.
+        const pushCurrent = (base: BaseBar): void => {
+          if (bucketBuilder === null) {
+            entry.emit({
+              ts: base.ts,
+              open: base.open,
+              high: base.high,
+              low: base.low,
+              close: base.close,
+              volume: base.volume,
+            });
+            return;
+          }
+          const result = bucketBuilder.addTick(base);
+          if (result.closed !== undefined) entry.emit(result.closed);
+          if (result.emit !== undefined) entry.emit(result.emit);
+        };
+
+        // ── Seed: both the base-bar builder AND (optionally) the
+        //         bucket builder, from the matching Upstox endpoint.
+        if (seedKind !== null) {
           try {
             const seedBars = await bus.fetchUpstoxSeed({
               instrumentKey: key,
@@ -306,76 +359,69 @@ export function UpstoxChartWidget({
                 : {}),
             });
             if (entry.cancelled || version !== entry.startVersion) return;
-            builder.seed(
-              seedBars.map((b) => ({
-                ts: b.ts,
-                open: b.open,
-                high: b.high,
-                low: b.low,
-                close: b.close,
-                volume: b.volume,
-              })),
-            );
-            const initial = builder.currentEmit();
-            console.log(
-              `[upstox-chart] bars seed ${seedKind.kind} bars=${seedBars.length} ` +
-                `bucketTs=${initial?.ts ?? "—"}`,
-            );
-            if (initial !== null) {
-              entry.emit({
-                ts: initial.ts,
-                open: initial.open,
-                high: initial.high,
-                low: initial.low,
-                close: initial.close,
-                volume: initial.volume,
+
+            // Bucket-builder seed (only present for aggregated
+            // strategies). LiveBucketBuilder.seed() picks out the
+            // most recent bucket's bars internally.
+            if (bucketBuilder !== null) {
+              bucketBuilder.seed(
+                seedBars.map((b) => ({
+                  ts: b.ts,
+                  open: b.open,
+                  high: b.high,
+                  low: b.low,
+                  close: b.close,
+                  volume: b.volume,
+                })),
+              );
+            }
+
+            // Base-bar builder seed: the LAST bar from the seed
+            // response is the in-progress 1m / 1d bar. For
+            // passthrough this is the chart's last bar; for
+            // aggregated it's the current minute that we'll fold
+            // into the bucket as LTPs / I1 frames update it.
+            const lastBase = seedBars[seedBars.length - 1];
+            if (lastBase !== undefined) {
+              baseBuilder.onAuthoritativeBar({
+                ts: lastBase.ts,
+                open: lastBase.open,
+                high: lastBase.high,
+                low: lastBase.low,
+                close: lastBase.close,
+                volume: lastBase.volume,
               });
             }
+
+            console.log(
+              `[upstox-chart] bars seed kind=${seedKind.kind} ` +
+                `bars=${seedBars.length} ` +
+                `baseTs=${baseBuilder.current()?.ts ?? "—"} ` +
+                `bucketTs=${bucketBuilder?.currentEmit()?.ts ?? "—"}`,
+            );
+
+            // Emit the seeded in-progress bar immediately so TV's
+            // last bar reflects today's data on stream open.
+            const cur = baseBuilder.current();
+            if (cur !== null) pushCurrent(cur);
           } catch (err) {
             console.warn("[upstox-chart] seed fetch failed:", err);
           }
         }
 
-        // ── Subscribe to the live WS feed and fold each tick ──
-        const cleanup = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
+        // ── Subscribe to I1 / 1d WS frames ──────────────────────
+        const cleanupTicks = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
           if (entry.cancelled) return;
           const incoming = feedIntervalToUpstox(tick.interval);
           if (incoming === null) return;
-          // Passthrough strategies emit the matching WS interval
-          // straight to TV.
-          if (strategy.kind === "passthrough-1m") {
+          // Filter to the base bar's interval. For 1m base, only
+          // I1; for 1d base, only `1d`.
+          if (baseKind === "1m") {
             if (incoming.unit !== "minutes" || incoming.num !== "1") return;
-            entry.emit({
-              ts: tick.ts,
-              open: tick.open,
-              high: tick.high,
-              low: tick.low,
-              close: tick.close,
-              volume: tick.volume,
-            });
-            return;
-          }
-          if (strategy.kind === "passthrough-1d") {
-            if (incoming.unit !== "days" || incoming.num !== "1") return;
-            entry.emit({
-              ts: tick.ts,
-              open: tick.open,
-              high: tick.high,
-              low: tick.low,
-              close: tick.close,
-              volume: tick.volume,
-            });
-            return;
-          }
-          if (builder === null) return;
-          // minute-bucket: only I1 (1-minute) ticks feed the builder.
-          // day-bucket: only `1d` ticks (today's in-progress day).
-          if (strategy.kind === "minute-bucket") {
-            if (incoming.unit !== "minutes" || incoming.num !== "1") return;
-          } else if (strategy.kind === "day-bucket") {
+          } else {
             if (incoming.unit !== "days" || incoming.num !== "1") return;
           }
-          const result = builder.addTick({
+          const updated = baseBuilder.onAuthoritativeBar({
             ts: tick.ts,
             open: tick.open,
             high: tick.high,
@@ -383,17 +429,32 @@ export function UpstoxChartWidget({
             close: tick.close,
             volume: tick.volume,
           });
-          if (result.closed !== undefined) entry.emit(result.closed);
-          if (result.emit !== undefined) entry.emit(result.emit);
+          if (updated !== null) pushCurrent(updated);
         });
+
+        // ── Subscribe to LTPC depth ticks (LTP / LTT) ───────────
+        // Phase-B depth wire already carries `ltp` + `ltt` for free
+        // on the same upstream `mode: "full"` connection. Folding
+        // each LTP into the base builder makes the in-progress bar
+        // tick-by-tick live without waiting for the next I1 frame.
+        const cleanupDepth = bus.subscribeUpstoxDepth(key, (snap) => {
+          if (entry.cancelled) return;
+          if (typeof snap.ltp !== "number" || typeof snap.ltt !== "number") {
+            return;
+          }
+          const updated = baseBuilder.onLtp(snap.ltt, snap.ltp);
+          if (updated !== null) pushCurrent(updated);
+        });
+
         if (entry.cancelled || version !== entry.startVersion) {
-          // Realtime flipped off (or the stream was cancelled) while
-          // we were resolving the instrument — drop the subscription
-          // we just opened to keep `cleanupBus` in sync.
-          cleanup();
+          cleanupTicks();
+          cleanupDepth();
           return;
         }
-        entry.cleanupBus = cleanup;
+        entry.cleanupBus = () => {
+          cleanupTicks();
+          cleanupDepth();
+        };
       })();
     };
   }, [bus]);

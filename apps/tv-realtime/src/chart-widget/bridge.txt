@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T28 (LiveBucketBuilder for all resolutions)");
+  console.log("[bridge] build 2026-05-09T29 (LTP-driven live base bar)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 

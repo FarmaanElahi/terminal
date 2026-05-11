@@ -125,3 +125,10 @@ export function nextMonthBucketStart(
 export function minuteBucketStart(tsMs: number, bucketSizeMs: number): number {
   return Math.floor(tsMs / bucketSizeMs) * bucketSizeMs;
 }
+
+/** UTC ms for 00:00 IST of the day containing `tsMs`. Matches the
+ *  `ts` Upstox returns on `days/1` historical bars. */
+export function istDayStart(tsMs: number): number {
+  const c = istComponents(tsMs);
+  return Date.UTC(c.year, c.month, c.date) - IST_OFFSET_MS;
+}

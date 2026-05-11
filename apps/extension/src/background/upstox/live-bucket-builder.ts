@@ -163,3 +163,119 @@ export class LiveBucketBuilder {
     return this.currentBucketStart;
   }
 }
+
+// ── Live base-bar builder ─────────────────────────────────────────
+//
+// The base bar that feeds the LiveBucketBuilder is itself live in
+// Upstox's wire protocol:
+//
+//   • `I1` (1-minute) frames are server-computed candles that arrive
+//     batched / throttled — they can lag the underlying trades by
+//     hundreds of ms.
+//   • `1d` frames are today's full-day candle, similarly server-
+//     computed.
+//   • `LTPC` ticks (part of the `mode: "full"` payload) carry the
+//     last-traded price and timestamp on every print — they're the
+//     tightest realtime signal we have.
+//
+// `LiveBaseBarBuilder` fuses both sources for the active base bar
+// (1m or 1d):
+//
+//   - `onAuthoritativeBar(bar)` — I1 / 1d frame arrives. Take its
+//     open + volume as authoritative; merge high/low with whatever
+//     we'd accumulated from LTPs in this bucket (so a transient
+//     high/low from a fast trade between frames isn't lost when
+//     the I1 frame catches up); take its close as the most recent
+//     close since LTPs and I1 should be in sync at frame time.
+//   - `onLtp(ltt, ltp)` — a trade printed at `ltt` with price
+//     `ltp`. If the trade falls in the active bucket, update
+//     close + extend high/low. If newer (next bucket), open a new
+//     base bar synthesised from the LTP (open = ltp; high = ltp;
+//     low = ltp; volume = 0 — Upstox's volume is cumulative per
+//     bucket, which we'll get from the next I1 frame).
+//
+// The chart-side stream emits `current()` after every state
+// change, so TV updates the in-progress bar tick-by-tick.
+
+export interface LiveBaseBarBuilderOptions {
+  /** Floor a timestamp to the base-bar bucket start (1m or 1d). */
+  bucketStartFor: (ts: number) => number;
+  /** Optional initial bar (e.g. from `fetchTodayMinuteBars`'s last
+   *  entry or `fetchTodayDailyBar`). */
+  initial?: BaseBar;
+}
+
+export class LiveBaseBarBuilder {
+  private active: BaseBar | null = null;
+  private readonly bucketStartFor: (ts: number) => number;
+
+  constructor(opts: LiveBaseBarBuilderOptions) {
+    this.bucketStartFor = opts.bucketStartFor;
+    if (opts.initial !== undefined) {
+      this.active = { ...opts.initial };
+    }
+  }
+
+  /**
+   * Authoritative frame (I1 1-minute OHLC, or `1d` today's day).
+   * Merges with any LTP-derived state in the same bucket so a
+   * lagging frame doesn't roll back high / low to a stale max.
+   */
+  onAuthoritativeBar(bar: BaseBar): BaseBar | null {
+    if (this.active !== null && this.active.ts === bar.ts) {
+      this.active = {
+        ts: bar.ts,
+        open: bar.open,
+        high: Math.max(this.active.high, bar.high),
+        low: Math.min(this.active.low, bar.low),
+        close: bar.close,
+        volume: Math.max(this.active.volume, bar.volume),
+      };
+    } else if (this.active === null || bar.ts > this.active.ts) {
+      this.active = { ...bar };
+    } else {
+      // bar.ts < active.ts — stale frame for a closed bucket.
+      return null;
+    }
+    return this.active;
+  }
+
+  /**
+   * Last-traded price tick. `ltt` is the trade timestamp (epoch ms);
+   * `ltp` is the price. Updates the active bucket's close + extends
+   * high / low, OR opens a new bucket if the trade is past the
+   * current one.
+   */
+  onLtp(ltt: number, ltp: number): BaseBar | null {
+    if (!Number.isFinite(ltp) || ltp <= 0) return null;
+    if (!Number.isFinite(ltt) || ltt <= 0) return null;
+    const bucket = this.bucketStartFor(ltt);
+    if (this.active !== null && this.active.ts === bucket) {
+      this.active = {
+        ts: this.active.ts,
+        open: this.active.open,
+        high: Math.max(this.active.high, ltp),
+        low: Math.min(this.active.low, ltp),
+        close: ltp,
+        volume: this.active.volume,
+      };
+      return this.active;
+    }
+    if (this.active === null || bucket > this.active.ts) {
+      this.active = {
+        ts: bucket,
+        open: ltp,
+        high: ltp,
+        low: ltp,
+        close: ltp,
+        volume: 0,
+      };
+      return this.active;
+    }
+    return null;
+  }
+
+  current(): BaseBar | null {
+    return this.active;
+  }
+}

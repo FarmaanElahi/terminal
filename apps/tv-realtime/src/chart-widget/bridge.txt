@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T26 (TV-aggregated intraday + W/M)");
+  console.log("[bridge] build 2026-05-09T27 (native intraday multipliers)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -283,15 +283,24 @@
               pricescale: info.pricescale,
               minmov: 1,
               has_intraday: true,
-              // 1-minute is our only native intraday granularity. The
-              // Upstox WS feed only delivers `I1` (1-min) and `1d`
-              // streams, so we can't natively serve a live 5m / 15m /
-              // 1h candle. Telling TV `intraday_multipliers: ["1"]`
-              // makes it ALWAYS request 1m bars (history + realtime)
-              // and build every other intraday resolution internally
-              // by aggregating those 1m bars on the client. No extra
-              // datafeed work — TV's bar-aggregator handles it.
-              intraday_multipliers: ["1"],
+              // Native intraday multipliers we serve directly. TV
+              // will call `getBars` and `subscribeBars` at these
+              // resolutions verbatim. Resolutions NOT in this list
+              // (e.g. 2m / 10m / 20m / 120m / 180m) are built by
+              // TV's bar-aggregator from the largest applicable
+              // multiplier ≤ requested.
+              //
+              // History is native — Upstox's
+              // `/historical-candle/.../minutes/{N}` (or hours/1
+              // / hours/4) serves each of these directly.
+              //
+              // Realtime: Upstox's WS only pushes `I1` (1-min)
+              // and `1d` streams, so the parent's `bars` stream
+              // server in upstox-chart-widget.tsx aggregates 1m
+              // ticks into N-minute buckets for any multiplier
+              // other than "1" and emits the in-progress bucket
+              // so TV's live bar updates correctly.
+              intraday_multipliers: ["1", "3", "5", "15", "30", "45", "60", "240"],
               has_daily: true,
               // Same idea for weekly / monthly: Upstox doesn't push
               // a live W/M stream, so we tell TV "no native W/M, build

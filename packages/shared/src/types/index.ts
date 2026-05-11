@@ -299,20 +299,10 @@ export interface Settings {
   /**
    * How often (ms) the screener re-applies sort order on live updates.
    * Currently unused — kept in the schema for back-compat with prefs
-   * blobs written by older builds. The current sort model is governed
-   * by `screenerAutoSort` instead.
+   * blobs written by older builds. Live re-sort is governed per-widget
+   * via the `Live sort` toggle in the screener's status bar.
    */
   screenerSortRefreshMs: number;
-  /**
-   * When `true`, the screener re-applies the active sort on every quote
-   * tick — rows continuously reshuffle as data changes (the classic
-   * "auto-sort" behaviour). When `false` (default), sorting is a
-   * one-shot: clicking a header sorts the currently-visible rows once,
-   * the captured order stays frozen against subsequent ticks, and the
-   * sort indicator clears after a short delay so the user can see at a
-   * glance that the table isn't "live-sorting" anymore.
-   */
-  screenerAutoSort: boolean;
   /**
    * Auto-refresh the IDB candle cache after market close. The SW
    * checks once an hour; when local time is past

@@ -58,6 +58,20 @@ interface ScreenerSettings {
   sort?: SortState | null;
   /** Whether per-column filters are bypassed (FilterX toggle on). */
   filtersBypassed?: boolean;
+  /**
+   * Per-widget toggle for live re-sort. `undefined` (default) → `false`,
+   * matching the historical default of "click sorts once, the captured
+   * order stays frozen against subsequent ticks". When `true`, the
+   * active sort re-applies on every quote tick.
+   */
+  liveSort?: boolean;
+  /**
+   * Per-widget toggle for live filter membership. `undefined` (default) →
+   * `false`: the symbols currently passing the filter are snapshotted and
+   * subsequent ticks update cell values without reshuffling membership.
+   * When `true`, filter predicates re-run on every quote tick.
+   */
+  liveFilter?: boolean;
 }
 
 /**
@@ -117,12 +131,18 @@ export function ScreenerWidget({
     [columns],
   );
 
-  const data = useScreenerData(listId, columns, sort, filtersBypassed);
-
   // Sort/freeze model — see the long comment near `handleSortClick`.
   // Declared up here so keyboard nav handlers can use the post-sort
   // `displayRows` and "next/prev" matches the user's visible order.
-  const screenerAutoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
+  //
+  // `liveSort` and `liveFilter` are per-widget toggles (status-bar
+  // badges). Both default to off — the table stays stable across ticks
+  // until the user opts in to live updates from the status bar.
+  const liveSort = typed.liveSort ?? false;
+  const liveFilter = typed.liveFilter ?? false;
+
+  const data = useScreenerData(listId, columns, sort, filtersBypassed, liveFilter);
+
   const [frozenSortKey, setFrozenSortKey] = useState<string[] | null>(null);
   // List switch invalidates the frozen order — old symbols aren't even
   // in the new universe.
@@ -131,7 +151,7 @@ export function ScreenerWidget({
   }, [listId]);
 
   const displayRows = useMemo<ScreenerRow[]>(() => {
-    if (screenerAutoSort && sort !== null) {
+    if (liveSort && sort !== null) {
       return sortRows(data.rows, sort);
     }
     if (frozenSortKey !== null) {
@@ -152,7 +172,7 @@ export function ScreenerWidget({
       return out;
     }
     return data.rows;
-  }, [data.rows, sort, frozenSortKey, screenerAutoSort]);
+  }, [data.rows, sort, frozenSortKey, liveSort]);
 
   // Selected symbol — owned by this widget's channel (or the global
   // context if the pane has no channel color). Click + keyboard nav
@@ -433,14 +453,14 @@ export function ScreenerWidget({
       // Manual mode: the indicator fades after a moment; the frozen
       // order stays. Auto mode: indicator stays as long as a sort is
       // active.
-      if (!screenerAutoSort && next !== null) {
+      if (!liveSort && next !== null) {
         sortClearTimerRef.current = window.setTimeout(() => {
           onSettingsChange({ sort: null });
           sortClearTimerRef.current = null;
         }, SORT_INDICATOR_DURATION_MS);
       }
     },
-    [sort, data.rows, onSettingsChange, screenerAutoSort],
+    [sort, data.rows, onSettingsChange, liveSort],
   );
 
 
@@ -980,6 +1000,49 @@ export function ScreenerWidget({
             <RefreshCw
               className={`h-3 w-3 ${data.refreshing ? "animate-spin" : ""}`}
             />
+          </button>
+          {/* Realtime freeze toggles. Two independent badges — filter
+              membership and sort order can be frozen separately. Click
+              flips per-widget state; the badge colour reflects whether
+              the screener is currently re-evaluating that pipeline on
+              every tick (success = live) or holding the captured result
+              (muted = frozen). */}
+          <span aria-hidden className="ml-auto opacity-50">
+            ·
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              onSettingsChange({ liveFilter: !liveFilter })
+            }
+            title={
+              liveFilter
+                ? "Filter re-runs on every tick — click to freeze membership"
+                : "Filter membership frozen — click to make it live"
+            }
+            className={`rounded px-1 py-0.5 font-tabular tabular-nums hover:bg-muted/60 ${
+              liveFilter ? "text-success" : "text-muted-foreground"
+            }`}
+          >
+            Live filter:{" "}
+            <span className="font-semibold">
+              {liveFilter ? "on" : "off"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSettingsChange({ liveSort: !liveSort })}
+            title={
+              liveSort
+                ? "Sort re-runs on every tick — click to freeze order"
+                : "Sort order frozen — click to live-sort"
+            }
+            className={`rounded px-1 py-0.5 font-tabular tabular-nums hover:bg-muted/60 ${
+              liveSort ? "text-success" : "text-muted-foreground"
+            }`}
+          >
+            Live sort:{" "}
+            <span className="font-semibold">{liveSort ? "on" : "off"}</span>
           </button>
         </div>
       ) : null}

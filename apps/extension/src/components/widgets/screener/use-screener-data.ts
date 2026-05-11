@@ -474,6 +474,14 @@ export function useScreenerData(
   sort: SortState | null = null,
   /** When true, all per-column `filter` states are ignored (FilterX toggle). */
   bypassFilters = false,
+  /**
+   * When `false`, filter membership is frozen: the symbols passing the
+   * filter at the moment of the transition (or the next time the filter
+   * columns change while frozen) are snapshotted, and subsequent ticks
+   * keep that membership instead of re-running the predicates. Cell
+   * values still update live. Default `true` (historical behaviour).
+   */
+  liveFilter = true,
 ): ScreenerData {
   const list = useResolvedList(listId);
   const bus = useMemo(() => getBusClient(), []);
@@ -909,28 +917,15 @@ export function useScreenerData(
     building: false,
   });
 
-  /**
-   * Last filter+sort application — reused across ticks so the table doesn't
-   * reorder on every quote update. Sort runs *only* on explicit user
-   * action (column-header click, filter toggle, column edit, list
-   * switch). Live data updates re-filter the rows but keep the captured
-   * order — the user stays oriented to whatever symbol they were looking
-   * at, instead of watching the table reshuffle on every tick.
-   *
-   * The user can opt back into "auto-sort on every tick" via Settings →
-   * Screener → Auto-sort, which makes the previous live-sorting behaviour
-   * available for users who actually want rank changes to surface
-   * continuously (the rest of the time, manual is far less disorienting).
-   */
-  const autoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
-  const lastApplyRef = useRef<{
-    baseRows: BaseRow[];
-    compiled: CompiledColumns;
-    sort: SortState | null;
-    bypassFilters: boolean;
-    order: string[];
-    at: number;
-  } | null>(null);
+  // Live-filter freeze: when `liveFilter` is false we snapshot the set of
+  // symbols passing the filter at the moment of the transition and reuse
+  // that membership on subsequent ticks. Re-snapshot when the user edits
+  // their filter columns (compiled identity changes) or the universe
+  // changes (sig flip on list switch). Cleared when liveFilter flips back
+  // to true so the next tick recomputes membership normally.
+  const frozenFilterSymbolsRef = useRef<Set<string> | null>(null);
+  const frozenFilterCompiledRef = useRef<CompiledColumns | null>(null);
+  const frozenFilterSigRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (baseRows.length === 0) {
@@ -1011,9 +1006,44 @@ export function useScreenerData(
       // appear (at the end), and rows that no longer match disappear,
       // every tick.
       const allBuilt = built as ScreenerRow[];
-      const filtered = bypassFilters
-        ? allBuilt
-        : filterRows(allBuilt, compiled.columns);
+      let filtered: ScreenerRow[];
+      if (bypassFilters) {
+        // FilterX toggle wins over live/frozen filter — show every row.
+        // Drop the frozen membership too: the next un-bypass should
+        // re-snapshot against the user's then-current filter, not stale
+        // membership from before they hit FilterX.
+        filtered = allBuilt;
+        frozenFilterSymbolsRef.current = null;
+        frozenFilterCompiledRef.current = null;
+        frozenFilterSigRef.current = null;
+      } else if (liveFilter) {
+        // Live: re-run the predicates on every tick. Drop any frozen
+        // snapshot so a subsequent freeze captures fresh membership.
+        filtered = filterRows(allBuilt, compiled.columns);
+        frozenFilterSymbolsRef.current = null;
+        frozenFilterCompiledRef.current = null;
+        frozenFilterSigRef.current = null;
+      } else {
+        // Frozen. Re-snapshot when:
+        //   - we have no captured set yet (just transitioned to frozen);
+        //   - the user edited filter columns (compiled identity changed);
+        //   - the universe identity changed (list switch).
+        const needsSnapshot =
+          frozenFilterSymbolsRef.current === null ||
+          frozenFilterCompiledRef.current !== compiled ||
+          frozenFilterSigRef.current !== baseRowsSig;
+        if (needsSnapshot) {
+          filtered = filterRows(allBuilt, compiled.columns);
+          frozenFilterSymbolsRef.current = new Set(
+            filtered.map((r) => r.symbol),
+          );
+          frozenFilterCompiledRef.current = compiled;
+          frozenFilterSigRef.current = baseRowsSig;
+        } else {
+          const set = frozenFilterSymbolsRef.current!;
+          filtered = allBuilt.filter((r) => set.has(r.symbol));
+        }
+      }
 
       // useScreenerData no longer owns sort ordering. The screener-widget
       // now manages its own `frozenSortKey` (a list of symbols in
@@ -1060,7 +1090,7 @@ export function useScreenerData(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseRows, compiled, sort, bypassFilters, barsCacheVersion, autoSort]);
+  }, [baseRows, compiled, sort, bypassFilters, barsCacheVersion, liveFilter]);
 
   // If the symbol-set signature matches, `computed.rows` is valid for the
   // *current* universe — even when `computed.forBaseRows !== baseRows`

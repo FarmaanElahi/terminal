@@ -74,6 +74,11 @@ export interface FeedUpdate {
   /** Depth book (5 or 30 levels per `RequestMode`). Empty when the
    *  feed mode is `ltpc` only. */
   depth: UpstoxDepthLevel[];
+  /** Cumulative traded volume for the day, from `MarketFullFeed.vtt`.
+   *  Undefined for indices (`IndexFullFeed` has no vtt field). Used
+   *  by the live 1m candle synthesizer to compute per-minute volume
+   *  deltas without inspecting raw trade quantities. */
+  vtt?: number;
 }
 
 /**
@@ -111,6 +116,7 @@ interface FeedPayload {
   ohlc: UpstoxOhlc[];
   ltpc?: UpstoxLtpc;
   depth: UpstoxDepthLevel[];
+  vtt?: number;
 }
 
 function emptyPayload(): FeedPayload {
@@ -137,6 +143,7 @@ function decodeFeedsEntry(bytes: Uint8Array): FeedUpdate | null {
     ohlc: payload.ohlc,
     ltpc: payload.ltpc,
     depth: payload.depth,
+    vtt: payload.vtt,
   };
 }
 
@@ -192,6 +199,11 @@ function decodeMarketFullFeed(bytes: Uint8Array): FeedPayload {
         break;
       case 4:
         if (wireType === 2) out.ohlc = decodeMarketOhlc(r.bytesField());
+        else r.skip(wireType);
+        break;
+      case 6:
+        // vtt — cumulative volume traded today (int64 varint).
+        if (wireType === 0) out.vtt = r.varintNumber();
         else r.skip(wireType);
         break;
       default:

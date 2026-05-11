@@ -68,6 +68,23 @@ export interface UpstoxDepthSnapshot {
 type UpstoxDepthHandler = (snapshot: UpstoxDepthSnapshot) => void;
 type UpstoxFeedStatusHandler = (status: WsStatus) => void;
 
+/** Wire shape of a live 1m / 1d bar surfaced to chart consumers. */
+export interface UpstoxLiveBar {
+  ts: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export type UpstoxLiveEvent =
+  | { kind: "snapshot"; minuteBars: UpstoxLiveBar[]; dailyBar: UpstoxLiveBar | null }
+  | { kind: "minute"; bar: UpstoxLiveBar }
+  | { kind: "daily"; bar: UpstoxLiveBar };
+
+type UpstoxLiveHandler = (event: UpstoxLiveEvent) => void;
+
 interface PendingBars {
   resolve: (r: { chartId: string; bars: Bar[] }) => void;
   reject: (err: Error) => void;
@@ -156,6 +173,11 @@ export class BusClient {
   private readonly upstoxDepthHandlers = new Map<
     string,
     Set<UpstoxDepthHandler>
+  >();
+  /** instrumentKey → set of live-series handlers (today's 1m + 1d). */
+  private readonly upstoxLiveHandlers = new Map<
+    string,
+    Set<UpstoxLiveHandler>
   >();
   /** Last-known depth/quote per instrument — replayed to new
    *  subscribers so they get an immediate snapshot rather than waiting
@@ -612,6 +634,50 @@ export class BusClient {
     };
   }
 
+  /**
+   * Subscribe to the live-series channel for `instrumentKey`. The SW
+   * hub maintains today's 1m bars + today's 1d bar per instrument
+   * and pushes:
+   *   1. a `snapshot` event immediately (may be empty until seed
+   *      lands or first WS frame arrives);
+   *   2. `minute` events on every minute-bar state change;
+   *   3. `daily` events on every today's-daily change.
+   *
+   * Shares the upstream WS subscription with bar-tick / depth
+   * subscribers via the hub's ref-counting. Live state is dropped
+   * by the hub on last unsubscribe — no idle bandwidth.
+   */
+  subscribeUpstoxLiveSeries(
+    instrumentKey: string,
+    handler: UpstoxLiveHandler,
+  ): () => void {
+    let set = this.upstoxLiveHandlers.get(instrumentKey);
+    const fresh = set === undefined;
+    if (set === undefined) {
+      set = new Set();
+      this.upstoxLiveHandlers.set(instrumentKey, set);
+    }
+    set.add(handler);
+    if (fresh) {
+      this.send({
+        t: "upstox-sub-live-series",
+        instrumentKeys: [instrumentKey],
+      });
+    }
+    return () => {
+      const s = this.upstoxLiveHandlers.get(instrumentKey);
+      if (s === undefined) return;
+      s.delete(handler);
+      if (s.size === 0) {
+        this.upstoxLiveHandlers.delete(instrumentKey);
+        this.send({
+          t: "upstox-unsub-live-series",
+          instrumentKeys: [instrumentKey],
+        });
+      }
+    };
+  }
+
   /** Hand the SW the access token to use for the realtime feed. */
   setUpstoxToken(token: string | null): void {
     this.send({ t: "upstox-set-token", token });
@@ -888,6 +954,49 @@ export class BusClient {
               "[terminal:bus-client] upstox depth handler threw:",
               err,
             );
+          }
+        }
+        return;
+      }
+      case "upstox-live-snapshot": {
+        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
+        if (set === undefined) return;
+        const ev: UpstoxLiveEvent = {
+          kind: "snapshot",
+          minuteBars: msg.minuteBars,
+          dailyBar: msg.dailyBar,
+        };
+        for (const h of set) {
+          try {
+            h(ev);
+          } catch (err) {
+            console.error("[bus-client] upstox live snapshot handler threw:", err);
+          }
+        }
+        return;
+      }
+      case "upstox-live-minute": {
+        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
+        if (set === undefined) return;
+        const ev: UpstoxLiveEvent = { kind: "minute", bar: msg.bar };
+        for (const h of set) {
+          try {
+            h(ev);
+          } catch (err) {
+            console.error("[bus-client] upstox live minute handler threw:", err);
+          }
+        }
+        return;
+      }
+      case "upstox-live-daily": {
+        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
+        if (set === undefined) return;
+        const ev: UpstoxLiveEvent = { kind: "daily", bar: msg.bar };
+        for (const h of set) {
+          try {
+            h(ev);
+          } catch (err) {
+            console.error("[bus-client] upstox live daily handler threw:", err);
           }
         }
         return;

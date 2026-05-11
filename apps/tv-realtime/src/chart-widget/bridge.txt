@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-09T29 (LTP-driven live base bar)");
+  console.log("[bridge] build 2026-05-11T42 (always prefetch chunkDays history; clip only future)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -333,6 +333,11 @@
             resolution: resolution,
             fromSec: periodParams.from,
             toSec: periodParams.to,
+            countBack:
+              typeof periodParams.countBack === "number" &&
+              periodParams.countBack > 0
+                ? periodParams.countBack
+                : undefined,
             firstRequest: periodParams.firstDataRequest === true,
           })
           .then(

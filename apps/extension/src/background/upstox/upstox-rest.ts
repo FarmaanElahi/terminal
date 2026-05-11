@@ -22,6 +22,21 @@ import {
   upstoxChunkDays,
   type UpstoxUnit,
 } from "./resolution.js";
+import { toTvDailyTs } from "./bucket-boundaries.js";
+
+/** Is this unit "daily or above" — i.e. one whose timestamps need
+ *  to be re-anchored to 12:00 UTC of the IST trading day before
+ *  being handed to TradingView? */
+function isDailyOrAbove(unit: UpstoxUnit): boolean {
+  return unit === "days" || unit === "weeks" || unit === "months";
+}
+
+/** Apply `toTvDailyTs` to every bar's `ts`. Returns a new array so
+ *  the caller can pass the result on without mutating shared
+ *  references. */
+function normalizeBarsForTv(bars: UpstoxBar[]): UpstoxBar[] {
+  return bars.map((b) => ({ ...b, ts: toTvDailyTs(b.ts) }));
+}
 
 const BASE_URL = "https://api.upstox.com/v3";
 const MAX_RETRIES = 5;
@@ -112,13 +127,37 @@ export interface FetchBarsArgs {
 }
 
 /**
- * In-flight dedup. Two chart widgets on the same symbol/range fire
- * `getBars` simultaneously; without dedup we'd burn 2× the upstream
- * request budget and hit Upstox's per-token rate limits faster
- * (observed: all 5 retries 429 → 15s timeout). NOT a cache — keys are
- * dropped as soon as the underlying Promise settles.
+ * In-flight + brief-settled dedup. Two cases we have to absorb:
+ *
+ *   1. **Concurrent** identical `getBars` calls (two chart widgets,
+ *      same symbol+range firing in lockstep) — strict in-flight
+ *      dedup handles this: while the upstream promise is open, every
+ *      additional caller awaits the same instance.
+ *
+ *   2. **Rapid-sequential** identical `getBars` calls — observed
+ *      from the TradingView library itself. TV re-fires `getBars`
+ *      for the same `(symbol, resolution, fromSec, toSec)` triple
+ *      multiple times within a few seconds during initial chart
+ *      construction (window resize, drawing-layer settle, etc.).
+ *      Without holding the settled result for a short cooldown,
+ *      each repeat re-hits Upstox, producing the duplicate-chunk
+ *      storms users see in the network log.
+ *
+ * The cooldown is intentionally short: bars for past ranges are
+ * immutable, so a 4s window is safe; bars for ranges that include
+ * today get refreshed naturally by the live-series subscription
+ * (the chart's in-progress bar is owned by `UpstoxBarsHub`, not by
+ * this cache). The cache is NEVER consulted by the hub's seed
+ * fetches — they go through their own `seedDedup` to keep the
+ * canonical live state authoritative.
  */
-const inflight = new Map<string, Promise<FetchBarsResult>>();
+const FETCH_BARS_SETTLED_TTL_MS = 4000;
+interface FetchBarsEntry {
+  promise: Promise<FetchBarsResult>;
+  /** `null` while in flight; set to settle time once resolved. */
+  settledAt: number | null;
+}
+const inflight = new Map<string, FetchBarsEntry>();
 
 function fetchBarsKey(args: FetchBarsArgs): string {
   return [
@@ -131,30 +170,47 @@ function fetchBarsKey(args: FetchBarsArgs): string {
 
 export async function fetchBars(args: FetchBarsArgs): Promise<FetchBarsResult> {
   const key = fetchBarsKey(args);
-  const pending = inflight.get(key);
-  if (pending !== undefined) {
-    console.log(
-      `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} (dedup hit)`,
-    );
-    return pending;
+  const existing = inflight.get(key);
+  if (existing !== undefined) {
+    const fresh =
+      existing.settledAt === null ||
+      Date.now() - existing.settledAt < FETCH_BARS_SETTLED_TTL_MS;
+    if (fresh) {
+      console.log(
+        `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} (dedup hit, ${existing.settledAt === null ? "in-flight" : "settled"})`,
+      );
+      return existing.promise;
+    }
+    // Stale — drop and refetch below.
+    inflight.delete(key);
   }
   const t0 = Date.now();
-  const promise = (async () => {
-    try {
-      const result = await fetchBarsUncached(args);
-      const dur = Date.now() - t0;
-      console.log(
-        `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} ` +
-          `bars=${result.bars.length} endOfData=${result.endOfData} ` +
-          `total=${dur}ms`,
-      );
-      return result;
-    } finally {
-      inflight.delete(key);
-    }
-  })();
-  inflight.set(key, promise);
-  return promise;
+  const entry: FetchBarsEntry = {
+    promise: (async () => {
+      try {
+        const result = await fetchBarsUncached(args);
+        const dur = Date.now() - t0;
+        console.log(
+          `[upstox-rest] fetchBars ${args.instrumentKey} res=${args.resolution} ` +
+            `bars=${result.bars.length} endOfData=${result.endOfData} ` +
+            `total=${dur}ms`,
+        );
+        return result;
+      } finally {
+        const cur = inflight.get(key);
+        if (cur !== undefined) {
+          cur.settledAt = Date.now();
+          setTimeout(() => {
+            const stale = inflight.get(key);
+            if (stale === cur) inflight.delete(key);
+          }, FETCH_BARS_SETTLED_TTL_MS);
+        }
+      }
+    })(),
+    settledAt: null,
+  };
+  inflight.set(key, entry);
+  return entry.promise;
 }
 
 async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> {
@@ -190,15 +246,55 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
   if (fromDate === null) {
     fromDate = addDays(effectiveTo, -(chunkDays - 1));
   }
+  // Always fetch at least one full `chunkDays` of history. TV's
+  // UDF library accepts older-than-requested bars (it merges them
+  // into its data store for future scrollback), so over-fetching
+  // is a net win: a single `getBars` call returns enough context
+  // that the user can typically scroll back without firing
+  // another network round-trip. For resolutions where chunkDays
+  // is large (daily=3650, weekly/monthly=9000) this often means
+  // the entire symbol history arrives in one response.
+  const minFromDate = addDays(effectiveTo, -(chunkDays - 1));
+  if (fromDate.getTime() > minFromDate.getTime()) {
+    fromDate = minFromDate;
+  }
 
   const chunks = makeChunks(fromDate, effectiveTo, chunkDays);
-  const needIntraday =
-    isIntradayUnit(unit) && effectiveTo.getTime() >= today.getTime();
 
-  // `makeChunks` walks from most-recent → oldest, so the LAST entry in
-  // `chunks` is the oldest range we asked for. If that chunk returns
-  // empty, the symbol simply has no data that far back — flag it so
-  // the chart can stop the user scrolling back forever.
+  console.log(
+    `[upstox-rest] fetchBarsUncached ${args.instrumentKey} res=${args.resolution} ` +
+      `unit=${unit}/${num} ` +
+      `tvFrom=${args.fromSec === undefined ? "—" : new Date(args.fromSec * 1000).toISOString()} ` +
+      `tvTo=${args.toSec === undefined ? "—" : new Date(args.toSec * 1000).toISOString()} ` +
+      `swFrom=${fromDate.toISOString()} swTo=${effectiveTo.toISOString()} ` +
+      `chunks=${chunks.length} chunkDays=${chunkDays}`,
+  );
+
+  // Whether TV's range includes today (in IST/UTC), which is what
+  // the intraday endpoint covers. We can't rely on `effectiveTo`
+  // here — that's clamped to today's UTC midnight which is
+  // always-in-the-past for IST-hours requests.
+  const wantsIntraday =
+    isIntradayUnit(unit) &&
+    (args.toSec === undefined ||
+      new Date(args.toSec * 1000).getTime() >= today.getTime());
+
+  // TV's `subscribeBars` rejects bars older than its last bar, so
+  // today's already-closed buckets MUST come via `getBars`. We hit
+  // `/historical-candle/intraday/{unit}/{num}` at the chart's
+  // requested resolution — Upstox returns today's bars natively
+  // bucketed (no client-side bucketing). Strict in-flight dedup at
+  // the chunk URL level still prevents concurrent identical fetches
+  // from doubling up; sequential scrollbacks ask for OLDER ranges
+  // so they typically don't include today and don't re-fetch
+  // intraday. The hub's live-series state owns only the
+  // in-progress bar from this point on.
+  //
+  // `makeChunks` walks from most-recent → oldest, so the LAST
+  // entry in `chunks` is the oldest range we asked for. If that
+  // chunk returns empty, the symbol simply has no data that far
+  // back — flag it so the chart can stop the user scrolling back
+  // forever.
   const histPromise = Promise.all(
     chunks.map((c) =>
       fetchCandlesPath(
@@ -209,35 +305,86 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
       }),
     ),
   );
-
-  const intraPromise = needIntraday
+  const intraPromise = wantsIntraday
     ? fetchCandlesPath(
         `/historical-candle/intraday/${encodedKey}/${unit}/${num}`,
       ).catch((err) => {
         console.warn("[upstox-rest] intraday fetch failed:", err);
         return [] as UpstoxBar[];
       })
-    : Promise.resolve<UpstoxBar[]>([]);
+    : Promise.resolve([] as UpstoxBar[]);
+  const [histChunks, intraBars] = await Promise.all([histPromise, intraPromise]);
 
-  const [histChunks, intra] = await Promise.all([histPromise, intraPromise]);
+  // TV identifies daily / weekly / monthly bars by the UTC date of
+  // their `time` field. Upstox's daily-and-above timestamps are
+  // anchored to "00:00 IST" which `Date.parse` resolves to "18:30
+  // UTC of the previous calendar day" — TV would plot every daily
+  // bar one day earlier than its actual trading day, looking like
+  // gaps / shifted candles. Re-anchor to 12:00 UTC of the IST
+  // trading-day before merging so the keys in `merged` collapse
+  // intraday + history correctly. Intraday (minutes / hours) is
+  // untouched — TV expects UTC ms verbatim there.
+  const needsTvNormalize = isDailyOrAbove(unit);
+  const histBars = needsTvNormalize
+    ? histChunks.map((c) => normalizeBarsForTv(c))
+    : histChunks;
+  const normIntraBars = needsTvNormalize
+    ? normalizeBarsForTv(intraBars)
+    : intraBars;
 
-  // Deduplicate by timestamp; intraday wins over historical for the same ts.
   const merged = new Map<number, UpstoxBar>();
-  for (const chunk of histChunks) {
+  for (const chunk of histBars) {
     for (const bar of chunk) merged.set(bar.ts, bar);
   }
-  for (const bar of intra) merged.set(bar.ts, bar);
+  // Intraday wins over history when they overlap on the same `ts`
+  // (intraday is the fresher source for today's closed buckets).
+  for (const bar of normIntraBars) merged.set(bar.ts, bar);
   const bars = Array.from(merged.values()).sort((a, b) => a.ts - b.ts);
 
-  // End-of-data signal:
-  //   - any historical chunk was attempted AND the OLDEST one came
-  //     back empty → we've reached the symbol's start; or
-  //   - no chunks were attempted at all (we asked Upstox nothing).
-  // Either way, telling TV `noData=true` here saves it the next
-  // scrollback round-trip that would also return empty.
+  // End-of-data signal — only flip to `true` when we're confident
+  // there's nothing older to fetch. A spurious `endOfData=true`
+  // makes TV stop scrolling back for the chart's lifetime, even if
+  // the empty response was caused by something benign:
+  //
+  //   • Today's intraday returned bars → symbol is active, history
+  //     exists somewhere. Never claim end-of-data.
+  //   • The oldest chunk we asked for was NARROW (e.g. TV's
+  //     scrollback fires `from=Feb 19, to=Feb 20` — one day,
+  //     happens to be a weekend → 0 bars). A narrow empty chunk
+  //     tells us nothing about whether older data exists. Only
+  //     trust the signal when the empty chunk's date range was
+  //     wide enough that a real trading symbol couldn't plausibly
+  //     have skipped every day (>= 14 calendar days catches the
+  //     longest typical NSE holiday clusters with a margin).
+  //
+  // Without this guard, scrollback through any weekend or extended
+  // market holiday silently terminates the chart's history fetch.
   const oldest = histChunks[histChunks.length - 1];
+  const oldestRequest = chunks[chunks.length - 1];
+  const oldestSpanDays =
+    oldestRequest !== undefined
+      ? (oldestRequest.to.getTime() - oldestRequest.from.getTime()) /
+        86_400_000
+      : 0;
+  const MIN_END_OF_DATA_SPAN_DAYS = 14;
+  const histEnd =
+    chunks.length > 0 &&
+    oldest !== undefined &&
+    oldest.length === 0 &&
+    oldestSpanDays >= MIN_END_OF_DATA_SPAN_DAYS;
   const endOfData =
-    histChunks.length === 0 || (oldest !== undefined && oldest.length === 0);
+    intraBars.length > 0
+      ? false
+      : chunks.length === 0
+        ? true
+        : histEnd;
+
+  console.log(
+    `[upstox-rest] fetchBarsUncached done ${args.instrumentKey} res=${args.resolution} ` +
+      `histBars=${histChunks.reduce((s, c) => s + c.length, 0)} ` +
+      `intraBars=${intraBars.length} merged=${bars.length} ` +
+      `endOfData=${endOfData}`,
+  );
 
   return { bars, endOfData };
 }
@@ -298,7 +445,13 @@ export async function fetchTodayDailyBar(
       return [] as UpstoxBar[];
     }),
   );
-  return bars[0] ?? null;
+  const bar = bars[0];
+  if (bar === undefined) return null;
+  // Normalize to 12:00 UTC of the IST trading day — see commentary
+  // in `fetchBarsUncached` and `toTvDailyTs`. Live-series subscribers
+  // / `LiveBucketBuilder` consumers all expect this normalized
+  // anchor so their bucket keys match `getBars` output exactly.
+  return { ...bar, ts: toTvDailyTs(bar.ts) };
 }
 
 /**
@@ -324,11 +477,13 @@ export async function fetchDailyBarsForBucket(
         `${isoDate(yesterday)}/${isoDate(bucketStart)}`;
       try {
         const past = await fetchCandlesPath(path);
-        for (const b of past) out.push(b);
+        // Normalize past daily bars to TV's expected 12:00 UTC anchor.
+        for (const b of past) out.push({ ...b, ts: toTvDailyTs(b.ts) });
       } catch (err) {
         console.warn("[upstox-rest] fetchDailyBarsForBucket past failed:", err);
       }
     }
+    // `fetchTodayDailyBar` already returns a normalized bar.
     const todayBar = await fetchTodayDailyBar(instrumentKey).catch(
       () => null,
     );
@@ -355,24 +510,44 @@ function makeChunks(
 }
 
 /**
- * Chunk-URL-level in-flight dedup. Strictly NOT a result cache —
- * entries drop as soon as the underlying Promise settles. Catches
- * concurrent callers (e.g. two chart widgets at the same symbol +
- * resolution + range, or `fetchBars` racing with `fetchTodayMinuteBars`
- * for the same date) without changing observed semantics.
+ * In-flight + brief-settled dedup at the chunk URL level. Same
+ * rationale as `fetchBars` above: TV refires identical `getBars`
+ * within a few seconds (window resize / drawing-layer settle /
+ * scroll-back re-issue), and each refire hits this layer with the
+ * exact same `path`. A 4s settled window absorbs the repeats so
+ * we don't hammer Upstox.
  */
-const chunkInflight = new Map<string, Promise<UpstoxBar[]>>();
+const CHUNK_SETTLED_TTL_MS = 4000;
+interface ChunkEntry {
+  promise: Promise<UpstoxBar[]>;
+  settledAt: number | null;
+}
+const chunkInflight = new Map<string, ChunkEntry>();
 
 async function fetchCandlesPath(path: string): Promise<UpstoxBar[]> {
-  const pending = chunkInflight.get(path);
-  if (pending !== undefined) {
-    return pending;
-  }
-  const promise = fetchCandlesPathUncached(path).finally(() => {
+  const existing = chunkInflight.get(path);
+  if (existing !== undefined) {
+    const fresh =
+      existing.settledAt === null ||
+      Date.now() - existing.settledAt < CHUNK_SETTLED_TTL_MS;
+    if (fresh) return existing.promise;
     chunkInflight.delete(path);
-  });
-  chunkInflight.set(path, promise);
-  return promise;
+  }
+  const entry: ChunkEntry = {
+    promise: fetchCandlesPathUncached(path).finally(() => {
+      const cur = chunkInflight.get(path);
+      if (cur !== undefined) {
+        cur.settledAt = Date.now();
+        setTimeout(() => {
+          const stale = chunkInflight.get(path);
+          if (stale === cur) chunkInflight.delete(path);
+        }, CHUNK_SETTLED_TTL_MS);
+      }
+    }),
+    settledAt: null,
+  };
+  chunkInflight.set(path, entry);
+  return entry.promise;
 }
 
 async function fetchCandlesPathUncached(path: string): Promise<UpstoxBar[]> {

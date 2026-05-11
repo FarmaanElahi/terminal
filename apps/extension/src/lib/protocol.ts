@@ -280,6 +280,14 @@ export type ClientMsg =
   | { t: "upstox-sub-depth"; instrumentKeys: string[] }
   | { t: "upstox-unsub-depth"; instrumentKeys: string[] }
   /**
+   * Live 1m series + today's 1d bar for an instrument. The SW hub
+   * maintains state per instrument (seeded once from intraday
+   * REST, kept up-to-date by the WS feed) and broadcasts deltas
+   * to subscribers. State is dropped on last unsubscribe.
+   */
+  | { t: "upstox-sub-live-series"; instrumentKeys: string[] }
+  | { t: "upstox-unsub-live-series"; instrumentKeys: string[] }
+  /**
    * Seed-bar fetch — pull the base bars
    * (`today-minutes` = today's 1m intraday,
    *  `today-daily`   = today's in-progress 1d,
@@ -395,6 +403,57 @@ export type ServerMsg =
       reqId: string;
       bars?: UpstoxBar[];
       error?: string;
+    }
+  /**
+   * Live-series wire shape — `LiveBarFrame` from the SW hub. Same
+   * fields as `UpstoxBar` minus `oi`; kept inline so the protocol
+   * doesn't import from the SW-only `upstox-bars-hub.ts`.
+   */
+  | {
+      t: "upstox-live-snapshot";
+      instrumentKey: string;
+      minuteBars: Array<{
+        ts: number;
+        open: number;
+        high: number;
+        low: number;
+        close: number;
+        volume: number;
+      }>;
+      dailyBar:
+        | {
+            ts: number;
+            open: number;
+            high: number;
+            low: number;
+            close: number;
+            volume: number;
+          }
+        | null;
+    }
+  | {
+      t: "upstox-live-minute";
+      instrumentKey: string;
+      bar: {
+        ts: number;
+        open: number;
+        high: number;
+        low: number;
+        close: number;
+        volume: number;
+      };
+    }
+  | {
+      t: "upstox-live-daily";
+      instrumentKey: string;
+      bar: {
+        ts: number;
+        open: number;
+        high: number;
+        low: number;
+        close: number;
+        volume: number;
+      };
     }
   /** Streaming bar tick from the Upstox WS. `interval` is the Upstox
    *  feed-side string ("I1", "1d", …) — consumers map it back to their

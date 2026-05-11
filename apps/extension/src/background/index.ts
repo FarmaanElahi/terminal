@@ -199,6 +199,59 @@ async function boot(): Promise<void> {
         cp: snap.ltpc?.cp,
       });
     },
+    onLiveSnapshot: (clientId, snap) => {
+      bus.sendTo(clientId, {
+        t: "upstox-live-snapshot",
+        instrumentKey: snap.instrumentKey,
+        minuteBars: snap.minuteBars.map((b) => ({
+          ts: b.ts,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+          volume: b.volume,
+        })),
+        dailyBar:
+          snap.dailyBar === null
+            ? null
+            : {
+                ts: snap.dailyBar.ts,
+                open: snap.dailyBar.open,
+                high: snap.dailyBar.high,
+                low: snap.dailyBar.low,
+                close: snap.dailyBar.close,
+                volume: snap.dailyBar.volume,
+              },
+      });
+    },
+    onLiveMinute: (clientId, instrumentKey, bar) => {
+      bus.sendTo(clientId, {
+        t: "upstox-live-minute",
+        instrumentKey,
+        bar: {
+          ts: bar.ts,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+        },
+      });
+    },
+    onLiveDaily: (clientId, instrumentKey, bar) => {
+      bus.sendTo(clientId, {
+        t: "upstox-live-daily",
+        instrumentKey,
+        bar: {
+          ts: bar.ts,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+        },
+      });
+    },
     onStatus: (status) => {
       bus.broadcast({ t: "upstox-feed-status", status });
     },

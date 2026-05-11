@@ -24,9 +24,13 @@
 
 import {
   fetchBars,
+  fetchTodayDailyBar,
+  fetchTodayMinuteBars,
   type FetchBarsArgs,
   type FetchBarsResult,
+  type UpstoxBar,
 } from "./upstox-rest.js";
+import { toTvDailyTs } from "./bucket-boundaries.js";
 import { UpstoxFeed, type UpstoxFeedMode } from "./upstox-feed.js";
 import type {
   UpstoxDepthLevel,
@@ -41,6 +45,28 @@ export interface UpstoxQuoteSnapshot {
   instrumentKey: string;
   depth: UpstoxDepthLevel[];
   ltpc?: UpstoxLtpc;
+}
+
+/**
+ * One bar of the live 1m / 1d series the hub maintains per active
+ * instrument. Wire shape — the chart-widget rebuilds whatever
+ * higher resolution it wants from these.
+ */
+export interface LiveBarFrame {
+  /** Epoch ms — bucket start (1-minute or trading-day boundary). */
+  ts: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** Volume for this bucket. Always integer; may be 0 pre-print. */
+  volume: number;
+}
+
+export interface UpstoxLiveSnapshot {
+  instrumentKey: string;
+  minuteBars: LiveBarFrame[];
+  dailyBar: LiveBarFrame | null;
 }
 
 export interface UpstoxBarsHubDeps {
@@ -61,6 +87,27 @@ export interface UpstoxBarsHubDeps {
   onQuote: (
     clientId: ClientId,
     snapshot: UpstoxQuoteSnapshot,
+  ) => void;
+  /** Fired once per `subscribeLiveSeries` call to deliver the
+   *  current full state of today's 1m series + today's 1d bar to
+   *  the new subscriber. */
+  onLiveSnapshot: (
+    clientId: ClientId,
+    snapshot: UpstoxLiveSnapshot,
+  ) => void;
+  /** Fired on every minute-bar change (LTPC tick → synthesised
+   *  in-progress 1m, or I1 → authoritative 1m close). The bar's
+   *  `ts` identifies which minute it replaces in the snapshot. */
+  onLiveMinute: (
+    clientId: ClientId,
+    instrumentKey: string,
+    bar: LiveBarFrame,
+  ) => void;
+  /** Fired on every today's-daily-bar update. */
+  onLiveDaily: (
+    clientId: ClientId,
+    instrumentKey: string,
+    bar: LiveBarFrame,
   ) => void;
   /** Connection-state changes for the UI badge. */
   onStatus?: (status: "connecting" | "connected" | "disconnected") => void;
@@ -110,6 +157,18 @@ function minuteStart(epochMs: number): number {
   return Math.floor(epochMs / MINUTE_MS) * MINUTE_MS;
 }
 
+/** REST `UpstoxBar` → wire-shape `LiveBarFrame`. Drops `oi`. */
+function upstoxBarToLiveFrame(b: UpstoxBar): LiveBarFrame {
+  return {
+    ts: b.ts,
+    open: b.open,
+    high: b.high,
+    low: b.low,
+    close: b.close,
+    volume: b.volume,
+  };
+}
+
 export class UpstoxBarsHub {
   // Bar-tick subscribers (one set per instrument key).
   private readonly subs = new Map<string, Set<ClientId>>();
@@ -120,6 +179,21 @@ export class UpstoxBarsHub {
   private readonly quoteSubs = new Map<string, Set<ClientId>>();
   private readonly quoteByClient = new Map<ClientId, Set<string>>();
   private readonly lastQuote = new Map<string, UpstoxQuoteSnapshot>();
+
+  // Live-series subscribers — chart widget reads today's 1m series
+  // and today's 1d bar from here. Snapshot pushed on subscribe;
+  // deltas on every WS-driven state change.
+  private readonly liveSubs = new Map<string, Set<ClientId>>();
+  private readonly liveByClient = new Map<ClientId, Set<string>>();
+  /** Per-instrument today's 1m series — keyed by minute bucket ts. */
+  private readonly todayMinuteBars = new Map<string, Map<number, LiveBarFrame>>();
+  /** Per-instrument today's 1d bar (single bucket, live). */
+  private readonly todayDailyBar = new Map<string, LiveBarFrame>();
+  /** Seed-fetch in-flight guard. While a seed is in flight we
+   *  don't fire a duplicate; once it lands subsequent subscribers
+   *  read from `todayMinuteBars` / `todayDailyBar` directly via
+   *  snapshot. */
+  private readonly liveSeedInflight = new Map<string, Promise<void>>();
 
   /**
    * The mode currently in effect upstream per instrument key. Absent
@@ -247,6 +321,132 @@ export class UpstoxBarsHub {
                 this.deps.onQuote(clientId, snap);
               } catch (err) {
                 console.warn("[upstox-bars-hub] quote handler threw:", err);
+              }
+            }
+          }
+        }
+
+        // ── Live-series fan-out (today's 1m + 1d) ─────────────
+        // Built from the same WS frame: I1 / 1d in `update.ohlc`
+        // are authoritative bucket-close events; LTPC updates the
+        // in-progress 1m + today's daily.
+        if (this.liveSubs.has(key) && this.liveSubs.get(key)!.size > 0) {
+          let minuteMap = this.todayMinuteBars.get(key);
+          if (minuteMap === undefined) {
+            minuteMap = new Map();
+            this.todayMinuteBars.set(key, minuteMap);
+          }
+          const liveClients = this.liveSubs.get(key)!;
+
+          // (1) I1 / 1d OHLC entries — authoritative finalisation.
+          if (update.ohlc.length > 0) {
+            for (const ohlc of update.ohlc) {
+              if (ohlc.interval === "I1") {
+                const frame: LiveBarFrame = {
+                  ts: ohlc.ts,
+                  open: ohlc.open,
+                  high: ohlc.high,
+                  low: ohlc.low,
+                  close: ohlc.close,
+                  volume: ohlc.vol,
+                };
+                minuteMap.set(frame.ts, frame);
+                for (const clientId of liveClients) {
+                  try {
+                    this.deps.onLiveMinute(clientId, key, frame);
+                  } catch (err) {
+                    console.warn("[upstox-bars-hub] onLiveMinute threw:", err);
+                  }
+                }
+              } else if (ohlc.interval === "1d") {
+                // Re-anchor to 12:00 UTC of the IST trading day so
+                // TV identifies this bar with the same date the
+                // historical / intraday endpoints produce.
+                const frame: LiveBarFrame = {
+                  ts: toTvDailyTs(ohlc.ts),
+                  open: ohlc.open,
+                  high: ohlc.high,
+                  low: ohlc.low,
+                  close: ohlc.close,
+                  volume: ohlc.vol,
+                };
+                this.todayDailyBar.set(key, frame);
+                for (const clientId of liveClients) {
+                  try {
+                    this.deps.onLiveDaily(clientId, key, frame);
+                  } catch (err) {
+                    console.warn("[upstox-bars-hub] onLiveDaily threw:", err);
+                  }
+                }
+              }
+            }
+          }
+
+          // (2) LTPC tick — update the in-progress 1m bar AND
+          //     today's daily's close/high/low.
+          if (update.ltpc !== undefined && update.ltpc.ltp > 0) {
+            const ltp = update.ltpc.ltp;
+            const ltt = update.ltpc.ltt > 0 ? update.ltpc.ltt : Date.now();
+            const bucketTs = minuteStart(ltt);
+            const existing = minuteMap.get(bucketTs);
+            const liveMinute: LiveBarFrame =
+              existing === undefined
+                ? {
+                    ts: bucketTs,
+                    open: ltp,
+                    high: ltp,
+                    low: ltp,
+                    close: ltp,
+                    volume: 0,
+                  }
+                : {
+                    ts: bucketTs,
+                    open: existing.open,
+                    high: Math.max(existing.high, ltp),
+                    low: existing.low > 0 ? Math.min(existing.low, ltp) : ltp,
+                    close: ltp,
+                    volume: existing.volume,
+                  };
+            minuteMap.set(bucketTs, liveMinute);
+            for (const clientId of liveClients) {
+              try {
+                this.deps.onLiveMinute(clientId, key, liveMinute);
+              } catch (err) {
+                console.warn("[upstox-bars-hub] onLiveMinute threw:", err);
+              }
+            }
+            const existingDaily = this.todayDailyBar.get(key);
+            const liveDaily: LiveBarFrame =
+              existingDaily === undefined
+                ? {
+                    // 12:00 UTC of the IST trading day containing
+                    // this trade — matches `getBars` / intraday
+                    // normalisation so the chart's running daily
+                    // bar overlays the right historical slot.
+                    ts: toTvDailyTs(ltt),
+                    open: ltp,
+                    high: ltp,
+                    low: ltp,
+                    close: ltp,
+                    volume: 0,
+                  }
+                : {
+                    ts: existingDaily.ts,
+                    open: existingDaily.open,
+                    high: Math.max(existingDaily.high, ltp),
+                    low:
+                      existingDaily.low > 0
+                        ? Math.min(existingDaily.low, ltp)
+                        : ltp,
+                    close: ltp,
+                    volume: existingDaily.volume,
+                  };
+            this.todayDailyBar.set(key, liveDaily);
+            for (const clientId of liveClients) {
+              try {
+                this.deps.onLiveDaily(clientId, key, liveDaily);
+              } catch (err) {
+                console.warn("[upstox-bars-hub] onLiveDaily threw:", err);
               }
             }
           }
@@ -427,13 +627,15 @@ export class UpstoxBarsHub {
   private isFirstUpstreamSub(key: string): boolean {
     return (
       (this.subs.get(key)?.size ?? 0) === 0 &&
-      (this.quoteSubs.get(key)?.size ?? 0) === 0
+      (this.quoteSubs.get(key)?.size ?? 0) === 0 &&
+      (this.liveSubs.get(key)?.size ?? 0) === 0
     );
   }
   private isLastUpstreamSub(key: string): boolean {
     return (
       (this.subs.get(key)?.size ?? 0) === 0 &&
-      (this.quoteSubs.get(key)?.size ?? 0) === 0
+      (this.quoteSubs.get(key)?.size ?? 0) === 0 &&
+      (this.liveSubs.get(key)?.size ?? 0) === 0
     );
   }
 
@@ -469,9 +671,9 @@ export class UpstoxBarsHub {
       // Bar-tick subscribers are happy with 5-level depth; don't
       // downgrade a key that depth has already upgraded to full_d30.
       for (const key of fresh) {
-        if (!this.currentMode.has(key)) this.currentMode.set(key, "full");
+        if (!this.currentMode.has(key)) this.currentMode.set(key, "full_d30");
       }
-      this.feed.subscribe(fresh, "full");
+      this.feed.subscribe(fresh, "full_d30");
       // Seed the forming 1m bar so a mid-minute subscribe shows the
       // correct open/high/low from the start of the minute, not just
       // from the moment we opened the WS sub.
@@ -591,6 +793,188 @@ export class UpstoxBarsHub {
     if (clientSet.size === 0) this.quoteByClient.delete(clientId);
   }
 
+  /**
+   * Subscribe to today's live 1m series + today's 1d bar for one or
+   * more instruments. The hub pushes:
+   *   - one `onLiveSnapshot` per instrument right after subscribe
+   *     (may have empty arrays if no data is in yet),
+   *   - `onLiveMinute(bar)` on every minute-state change (LTPC
+   *     synthesis or I1 finalisation),
+   *   - `onLiveDaily(bar)` on every today's-daily change.
+   *
+   * Shares the upstream WS subscription with bar-tick and depth
+   * subscribers. On first subscriber for an instrument, kicks off
+   * `fetchTodayMinuteBars` + `fetchTodayDailyBar` once to seed the
+   * state. State is cleared and the upstream unsubscribe fires when
+   * the last subscriber for that instrument leaves.
+   */
+  subscribeLiveSeries(
+    clientId: ClientId,
+    instrumentKeys: readonly string[],
+  ): void {
+    let clientSet = this.liveByClient.get(clientId);
+    if (clientSet === undefined) {
+      clientSet = new Set();
+      this.liveByClient.set(clientId, clientSet);
+    }
+    const fresh: string[] = [];
+    for (const key of instrumentKeys) {
+      if (clientSet.has(key)) continue;
+      clientSet.add(key);
+      const wasFirstUpstream = this.isFirstUpstreamSub(key);
+      let symSubs = this.liveSubs.get(key);
+      if (symSubs === undefined) {
+        symSubs = new Set();
+        this.liveSubs.set(key, symSubs);
+      }
+      symSubs.add(clientId);
+      if (wasFirstUpstream) fresh.push(key);
+
+      // Push the current state immediately. If we haven't seeded
+      // yet, the snapshot will have empty arrays — the seed kick-
+      // off below populates them and broadcasts an updated
+      // snapshot once it lands.
+      this.emitLiveSnapshot(clientId, key);
+
+      // Seed once per live-state lifetime. If a seed is already
+      // in flight for this key from an earlier subscriber, this
+      // call returns the same promise and we don't double-fire.
+      void this.ensureLiveSeed(key);
+    }
+    if (fresh.length > 0) {
+      // Treat live subscribers like bar-tick subscribers for mode
+      // — both need the OHLC stream. DOM-driven d30 upgrade still
+      // happens via `subscribeDepth` if applicable.
+      this.openUpstreamForKeys(fresh);
+    }
+  }
+
+  unsubscribeLiveSeries(
+    clientId: ClientId,
+    instrumentKeys: readonly string[],
+  ): void {
+    const clientSet = this.liveByClient.get(clientId);
+    if (clientSet === undefined) return;
+    const drop: string[] = [];
+    for (const key of instrumentKeys) {
+      if (!clientSet.delete(key)) continue;
+      const symSubs = this.liveSubs.get(key);
+      if (symSubs === undefined) continue;
+      symSubs.delete(clientId);
+      if (symSubs.size === 0) {
+        this.liveSubs.delete(key);
+        // Last live subscriber gone — clear live state for this
+        // instrument so a future re-subscribe starts fresh.
+        this.todayMinuteBars.delete(key);
+        this.todayDailyBar.delete(key);
+        this.liveSeedInflight.delete(key);
+      }
+      if (this.isLastUpstreamSub(key)) drop.push(key);
+    }
+    if (drop.length > 0) {
+      this.feed.unsubscribe(drop);
+      for (const key of drop) {
+        this.currentMode.delete(key);
+        this.formingBars.delete(key);
+        this.seededFormingKeys.delete(key);
+      }
+    }
+    if (clientSet.size === 0) this.liveByClient.delete(clientId);
+  }
+
+  /**
+   * Helper for `subscribeLiveSeries` — push the current state of
+   * an instrument to one client. Used on subscribe and after the
+   * seed lands.
+   */
+  private emitLiveSnapshot(clientId: ClientId, key: string): void {
+    const minuteMap = this.todayMinuteBars.get(key);
+    const minuteBars =
+      minuteMap === undefined
+        ? []
+        : Array.from(minuteMap.values()).sort((a, b) => a.ts - b.ts);
+    const dailyBar = this.todayDailyBar.get(key) ?? null;
+    try {
+      this.deps.onLiveSnapshot(clientId, {
+        instrumentKey: key,
+        minuteBars,
+        dailyBar,
+      });
+    } catch (err) {
+      console.warn("[upstox-bars-hub] onLiveSnapshot threw:", err);
+    }
+  }
+
+  /**
+   * Open the upstream WS subscription for a list of fresh keys.
+   * Extracted so both `subscribe` (bar-tick) and
+   * `subscribeLiveSeries` reach the same code path without
+   * duplicating mode-pick logic.
+   */
+  private openUpstreamForKeys(fresh: readonly string[]): void {
+    for (const key of fresh) {
+      if (!this.currentMode.has(key)) this.currentMode.set(key, "full_d30");
+    }
+    this.feed.subscribe(fresh, "full_d30");
+    for (const key of fresh) {
+      if (!this.seededFormingKeys.has(key)) {
+        this.seededFormingKeys.add(key);
+        void this.seedFormingBarFromRest(key);
+      }
+    }
+  }
+
+  /**
+   * Kick off (or attach to) the one-shot seed for a key's live
+   * 1m series + today's 1d bar. Fires `onLiveSnapshot` to every
+   * current subscriber once the seed lands so they see populated
+   * state without polling.
+   */
+  private async ensureLiveSeed(key: string): Promise<void> {
+    const pending = this.liveSeedInflight.get(key);
+    if (pending !== undefined) return pending;
+    // Already seeded — todayMinuteBars present means we don't need
+    // to re-fetch.
+    if (this.todayMinuteBars.has(key) && this.todayDailyBar.has(key)) {
+      return;
+    }
+    const promise = (async () => {
+      try {
+        const [minuteBars, dailyBar] = await Promise.all([
+          fetchTodayMinuteBars(key),
+          fetchTodayDailyBar(key),
+        ]);
+        // Subscribers may have dropped during the fetch.
+        if ((this.liveSubs.get(key)?.size ?? 0) === 0) return;
+        const minuteMap = this.todayMinuteBars.get(key) ?? new Map<number, LiveBarFrame>();
+        for (const b of minuteBars) {
+          // Don't overwrite a bar we've already updated via LTPC
+          // synthesis — the LTPC-derived bar carries finer-grained
+          // intra-minute state than the cached intraday response.
+          if (!minuteMap.has(b.ts)) {
+            minuteMap.set(b.ts, upstoxBarToLiveFrame(b));
+          }
+        }
+        this.todayMinuteBars.set(key, minuteMap);
+        if (dailyBar !== null && !this.todayDailyBar.has(key)) {
+          this.todayDailyBar.set(key, upstoxBarToLiveFrame(dailyBar));
+        }
+        const clients = this.liveSubs.get(key);
+        if (clients !== undefined) {
+          for (const clientId of clients) {
+            this.emitLiveSnapshot(clientId, key);
+          }
+        }
+      } catch (err) {
+        console.warn("[upstox-bars-hub] live seed failed:", err);
+      } finally {
+        this.liveSeedInflight.delete(key);
+      }
+    })();
+    this.liveSeedInflight.set(key, promise);
+    return promise;
+  }
+
   dropClient(clientId: ClientId): void {
     const drop: string[] = [];
     // Bar-tick set
@@ -615,10 +999,27 @@ export class UpstoxBarsHub {
       }
       this.quoteByClient.delete(clientId);
     }
+    // Live-series set
+    const liveSymbols = this.liveByClient.get(clientId);
+    if (liveSymbols !== undefined) {
+      for (const key of liveSymbols) {
+        const symSubs = this.liveSubs.get(key);
+        if (symSubs === undefined) continue;
+        symSubs.delete(clientId);
+        if (symSubs.size === 0) {
+          this.liveSubs.delete(key);
+          this.todayMinuteBars.delete(key);
+          this.todayDailyBar.delete(key);
+          this.liveSeedInflight.delete(key);
+        }
+      }
+      this.liveByClient.delete(clientId);
+    }
     // Now compute keys with no subscribers in either set.
     const allKeys = new Set<string>();
     if (symbols) for (const k of symbols) allKeys.add(k);
     if (quoteSymbols) for (const k of quoteSymbols) allKeys.add(k);
+    if (liveSymbols) for (const k of liveSymbols) allKeys.add(k);
     for (const key of allKeys) {
       if (this.isLastUpstreamSub(key)) {
         drop.push(key);

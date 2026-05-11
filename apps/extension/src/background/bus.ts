@@ -232,6 +232,18 @@ export class Bus {
           msg.instrumentKeys,
         );
         return;
+      case "upstox-sub-live-series":
+        this.deps.upstoxBarsHub.subscribeLiveSeries(
+          client.id,
+          msg.instrumentKeys,
+        );
+        return;
+      case "upstox-unsub-live-series":
+        this.deps.upstoxBarsHub.unsubscribeLiveSeries(
+          client.id,
+          msg.instrumentKeys,
+        );
+        return;
       case "upstox-set-token":
         this.deps.setUpstoxToken(msg.token);
         return;

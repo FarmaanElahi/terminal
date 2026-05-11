@@ -56,6 +56,12 @@ export interface GetBarsArgs {
   resolution: string;
   fromSec: number;
   toSec: number;
+  /** TV's preferred bar count before `toSec`. The library uses this
+   *  (rather than `fromSec`) as the authoritative signal for how
+   *  many bars it expects — honour it so narrow scrollback queries
+   *  across weekends / holidays still return prior trading-day bars
+   *  even when no bar exists within `[fromSec, toSec]`. */
+  countBack?: number;
   firstRequest: boolean;
 }
 

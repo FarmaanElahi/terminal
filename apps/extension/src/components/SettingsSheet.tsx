@@ -222,19 +222,7 @@ export function SettingsSheet({
   );
 }
 
-/**
- * Screener-specific knobs.
- *
- * **Auto-sort** controls whether the active sort re-applies on every
- * quote tick (rows continuously reshuffle as data changes — the
- * "live-sorted" feel) or runs as a one-shot per click (default — the
- * user clicks a header, the rows sort once, the indicator clears, and
- * subsequent ticks leave the order alone). Manual is the default
- * because the live-sort behaviour made it impossible to keep track of
- * where any given symbol went between ticks.
- */
 function ScreenerSection(): React.ReactElement {
-  const autoSort = usePrefsStore((s) => s.settings.screenerAutoSort);
   const eodEnabled = usePrefsStore((s) => s.settings.enableEodRefresh);
   const eodHour = usePrefsStore((s) => s.settings.eodRefreshHourLocal);
   const snapshotRefreshSeconds = usePrefsStore(
@@ -244,20 +232,9 @@ function ScreenerSection(): React.ReactElement {
   return (
     <Section
       title="Screener"
-      description="Auto-sort re-runs your sort on every tick — rows reshuffle as data changes. Off (default) means a header click sorts once, the captured order stays, and the sort indicator fades."
+      description="Live filter and live sort are now per-widget — toggle them from the status bar at the bottom of each screener."
     >
-      <label className="flex items-center gap-2 text-[11px] text-foreground">
-        <input
-          type="checkbox"
-          checked={autoSort}
-          onChange={(e) =>
-            updateSettings({ screenerAutoSort: e.target.checked })
-          }
-          className="h-3.5 w-3.5 accent-primary"
-        />
-        Auto-sort on data updates
-      </label>
-      <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">
+      <div className="flex flex-col gap-1.5">
         <label className="flex items-center gap-2 text-[11px] text-foreground">
           Snapshot refresh
           <input

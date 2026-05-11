@@ -132,3 +132,33 @@ export function istDayStart(tsMs: number): number {
   const c = istComponents(tsMs);
   return Date.UTC(c.year, c.month, c.date) - IST_OFFSET_MS;
 }
+
+/**
+ * TradingView's chart library identifies daily / weekly / monthly bars
+ * by the **UTC date** of their `time` value (not by their chart-timezone
+ * date). Upstox's daily/weekly/monthly responses anchor the timestamp
+ * to "00:00 IST of the trading day", which `Date.parse` converts to
+ * "18:30 UTC of the PREVIOUS calendar day" — TV then plots the bar on
+ * the wrong day, looking like a gap or off-by-one shift.
+ *
+ * `toTvDailyTs` re-anchors any IST-derived timestamp to **12:00 UTC of
+ * the IST calendar date** of that timestamp. Noon UTC is the
+ * conventional "safe centre of the day" used across TV's reference
+ * implementations: it survives DST shifts and timezone re-targeting
+ * (any chart timezone identifies the same calendar date for noon UTC).
+ *
+ *   Input:  any UTC-ms timestamp that represents an instant on
+ *           a specific IST trading day (Upstox's daily ts,
+ *           `weekBucketStart` output, `monthBucketStart` output,
+ *           an LTT timestamp during market hours, etc.).
+ *   Output: UTC ms for 12:00:00 UTC of the matching IST calendar
+ *           date (year/month/day in IST).
+ *
+ * Intraday bars (minutes / hours) are NOT touched — TV expects them
+ * in UTC ms verbatim, and our existing pipeline produces those
+ * correctly via `Date.parse` on Upstox's ISO-with-offset strings.
+ */
+export function toTvDailyTs(istAnchoredUtcMs: number): number {
+  const c = istComponents(istAnchoredUtcMs);
+  return Date.UTC(c.year, c.month, c.date, 12, 0, 0);
+}

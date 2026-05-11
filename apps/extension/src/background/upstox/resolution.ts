@@ -58,19 +58,53 @@ export function isIntradayUnit(unit: UpstoxUnit): boolean {
 }
 
 /**
- * Maximum date range per `/historical-candle` request, per Upstox V3's
- * documented per-resolution caps. Sized so a typical chart's first
- * paint fits in ONE request (no chunking).
+ * Maximum date range per `/historical-candle` request.
  *
- *   minutes/1   — 30 days  (Upstox caps 1-min at 1 month / request)
- *   minutes/N   — 180 days (≥2-min: 6 months / request)
- *   hours/N     — 365 days (1 year)
- *   days+       — 3650 days (10 years)
+ * Verified empirically: Upstox V3's per-resolution cap is actually
+ * a **calendar-month** rule, not a fixed-day rule. Going over
+ * triggers HTTP 400 / `UDAPI1148 "Invalid date range"`.
+ *
+ *   minutes/1 … minutes/15   — 1 calendar month
+ *   minutes/30 / 45 + hours  — 3 calendar months
+ *   days/1                   — ~10 years
+ *   weeks/1, months/1        — ~25 years (effectively unlimited)
+ *
+ * "1 calendar month" means `to_date <= from_date + 1 month` using
+ * same-day arithmetic — so the actual day-span varies by which
+ * months are crossed (Feb 28 days → 28-day span; Mar 31 days →
+ * 31-day span). We pick the **worst-case (shortest)** day count so
+ * the chunkDays value is safe regardless of which months the
+ * requested range happens to cross:
+ *
+ *   minutes/1 … 15           — 28 days  (Feb's worst-case 1-month span)
+ *   minutes/30 / 45 + hours  — 89 days  (Feb-Mar-Apr = 28+31+30)
+ *   days/1                   — 3650 days  (cap is ~3654; leave margin)
+ *   weeks/1, months/1        — 9000 days  (cap is ~9500; leave margin)
+ *
+ * `makeChunks` walks the requested window in chunks of this width,
+ * so scrollback past one chunk fires another request rather than a
+ * single oversize request that would HTTP-400 out.
+ *
+ * Future improvement: switch to true calendar-month arithmetic
+ * (`Date.setMonth(±N)`) so chunks crossing wider months can be
+ * longer (up to 31 / 92 days). The fixed-day approach below trades
+ * ~1–10 % more requests for far simpler chunking logic.
  */
 export function upstoxChunkDays(unit: UpstoxUnit, num?: string): number {
-  if (unit === "minutes") return num === "1" ? 30 : 180;
-  if (unit === "hours") return 365;
-  return 3650;
+  if (unit === "minutes") {
+    const n = Number(num);
+    if (Number.isFinite(n) && n >= 30) return 89; // 30m / 45m → 3 cal months
+    return 28; // 1m / 2m / 3m / 5m / 10m / 15m → 1 cal month (Feb-safe)
+  }
+  if (unit === "hours") {
+    return 89; // 1h–5h → 3 cal months (Feb-safe)
+  }
+  if (unit === "days") {
+    return 3650; // ~10 years (cap is 3654)
+  }
+  // weeks / months — cap is ~9500 days, well beyond any symbol's
+  // listing history. Use 9000 conservatively.
+  return 9000;
 }
 
 /**

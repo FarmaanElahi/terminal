@@ -75,19 +75,17 @@ import type {
   SubscribeBarsArgs,
 } from "./chart-protocol.js";
 import { MessageBridge } from "./message-bridge.js";
-import { feedIntervalToUpstox, tvResolutionToUpstox } from "./tv-resolution.js";
+import { tvResolutionToUpstox, type UpstoxRes } from "./tv-resolution.js";
 import {
-  bucketStrategyForResolution,
-  istDayStart,
   minuteBucketStart,
   monthBucketStart,
+  toTvDailyTs,
   weekBucketStart,
 } from "../../../background/upstox/bucket-boundaries.js";
 import {
-  LiveBaseBarBuilder,
   LiveBucketBuilder,
-  type BaseBar,
 } from "../../../background/upstox/live-bucket-builder.js";
+import type { UpstoxLiveBar } from "../../../lib/bus-client.js";
 
 interface ChartSettings {
   symbol?: string | null;
@@ -139,8 +137,8 @@ type ChartBridge = MessageBridge<
 interface BarsStreamEntry {
   args: SubscribeBarsArgs;
   emit: (bar: SandboxBar) => void;
-  /** Cleanup returned by `bus.subscribeUpstoxTicks`, or null when the
-   *  subscription isn't currently open (no token / not yet started). */
+  /** Cleanup returned by `bus.subscribeUpstoxLiveSeries`, or null when
+   *  the subscription isn't currently open (no token / not yet started). */
   cleanupBus: (() => void) | null;
   /** Monotonic counter bumped whenever the entry's subscription is
    *  (re)started or cancelled. The async `ensureSymbolMeta` resolve in
@@ -148,13 +146,81 @@ interface BarsStreamEntry {
    *  cleanly if the world moved on. */
   startVersion: number;
   cancelled: boolean;
+  /** For `live-1d-bucket` routings: prior days in the active bucket,
+   *  fetched once via `fetchUpstoxSeed` and reused across realtime-
+   *  toggle re-attaches so we don't re-hit Upstox for the same range. */
+  priorDailies: UpstoxLiveBar[] | null;
+  /** Set once `fetchUpstoxSeed` for the daily bucket has been kicked
+   *  off — guards against re-fetching when realtimeReady toggles. */
+  seedFetched: boolean;
 }
 
-// (The previous inline aggregator has been replaced by
-// `LiveBucketBuilder` + bucket-boundary helpers. See:
-//   apps/extension/src/background/upstox/live-bucket-builder.ts
-//   apps/extension/src/background/upstox/bucket-boundaries.ts
-// The bus client surfaces seed fetches via `fetchUpstoxSeed`.)
+// ── Dynamic routing ────────────────────────────────────────────────
+//
+// `routeFor(res)` decodes whatever resolution string TV passes (any
+// `Nm` / `Nh` / `D` / `Nd` / `Nw` / `NM` value the chart picker
+// emits) into one of four runtime strategies. No hardcoded list of
+// resolutions — adding a new picker entry requires no code change
+// here.
+type Routing =
+  | { kind: "live-1m-passthrough" }
+  | { kind: "live-1m-bucket"; bucketStartFor: (ts: number) => number }
+  | { kind: "live-1d-passthrough" }
+  | {
+      kind: "live-1d-bucket";
+      bucketStartFor: (ts: number) => number;
+      /** Bucket-start at `Date.now()` — passed to the SW seed fetch. */
+      currentBucketStartMs: number;
+    }
+  | { kind: "unsupported" };
+
+function routeFor(res: UpstoxRes | null): Routing {
+  if (res === null) return { kind: "unsupported" };
+  if (res.unit === "minutes") {
+    if (res.num === "1") return { kind: "live-1m-passthrough" };
+    const n = Number(res.num);
+    if (Number.isFinite(n) && n > 0) {
+      const sizeMs = n * 60_000;
+      return {
+        kind: "live-1m-bucket",
+        bucketStartFor: (ts) => minuteBucketStart(ts, sizeMs),
+      };
+    }
+  }
+  if (res.unit === "hours") {
+    const n = Number(res.num);
+    if (Number.isFinite(n) && n > 0) {
+      const sizeMs = n * 60 * 60_000;
+      return {
+        kind: "live-1m-bucket",
+        bucketStartFor: (ts) => minuteBucketStart(ts, sizeMs),
+      };
+    }
+  }
+  if (res.unit === "days" && res.num === "1") {
+    return { kind: "live-1d-passthrough" };
+  }
+  if (res.unit === "weeks") {
+    const now = Date.now();
+    return {
+      kind: "live-1d-bucket",
+      bucketStartFor: (ts) => weekBucketStart(ts),
+      currentBucketStartMs: weekBucketStart(now),
+    };
+  }
+  if (res.unit === "months") {
+    const n = Number(res.num);
+    if (Number.isFinite(n) && n > 0) {
+      const now = Date.now();
+      return {
+        kind: "live-1d-bucket",
+        bucketStartFor: (ts) => monthBucketStart(ts, n),
+        currentBucketStartMs: monthBucketStart(now, n),
+      };
+    }
+  }
+  return { kind: "unsupported" };
+}
 
 export function UpstoxChartWidget({
   instanceId,
@@ -236,7 +302,13 @@ export function UpstoxChartWidget({
       if (entry.cancelled || entry.cleanupBus !== null) return;
       const version = ++entry.startVersion;
       const wantedRes = tvResolutionToUpstox(entry.args.resolution);
-      const strategy = bucketStrategyForResolution(wantedRes);
+      const routing = routeFor(wantedRes);
+      if (routing.kind === "unsupported") {
+        console.warn(
+          `[upstox-chart] unsupported resolution ${entry.args.resolution}`,
+        );
+        return;
+      }
       void (async () => {
         const meta = await ensureSymbolMeta(entry.args.symbol);
         if (
@@ -256,196 +328,185 @@ export function UpstoxChartWidget({
           return;
         }
 
-        // ── Decide builders + seed sources from the strategy ──
-        //
-        // Every strategy has a `LiveBaseBarBuilder` for the active
-        // base bar (1m for sub-day, 1d for daily+). Aggregated
-        // strategies (`minute-bucket` / `day-bucket`) additionally
-        // have a `LiveBucketBuilder` that buckets the base bar into
-        // the chart's resolution. Passthrough strategies emit the
-        // live base bar directly.
-        //
-        // The base builder fuses two WS signals:
-        //   • I1 / 1d frames (authoritative open + volume; merged
-        //     high/low/close)
-        //   • LTPC ticks (close + high/low fine-grained between
-        //     frames — keeps the in-progress bar truly live)
-        const nowMs = Date.now();
-        const baseKind: "1m" | "1d" =
-          strategy.kind === "passthrough-1m" ||
-          strategy.kind === "minute-bucket"
-            ? "1m"
-            : "1d";
-        const baseBuilder = new LiveBaseBarBuilder({
-          bucketStartFor:
-            baseKind === "1m"
-              ? (ts) => minuteBucketStart(ts, 60_000)
-              : (ts) => istDayStart(ts),
-        });
-
-        let bucketBuilder: LiveBucketBuilder | null = null;
-        let seedKind:
-          | { kind: "today-minutes" }
-          | { kind: "today-daily" }
-          | { kind: "daily-bucket"; bucketStartMs: number }
-          | null = null;
-        if (strategy.kind === "minute-bucket") {
-          const bucketMs = strategy.bucketSizeMs ?? 60_000;
-          bucketBuilder = new LiveBucketBuilder({
-            bucketStartFor: (ts) => minuteBucketStart(ts, bucketMs),
-          });
-          seedKind = { kind: "today-minutes" };
-        } else if (strategy.kind === "day-bucket") {
-          if (strategy.weekly === true) {
-            bucketBuilder = new LiveBucketBuilder({
-              bucketStartFor: (ts) => weekBucketStart(ts),
-            });
-            seedKind = {
-              kind: "daily-bucket",
-              bucketStartMs: weekBucketStart(nowMs),
-            };
-          } else {
-            const monthCount = strategy.monthCount ?? 1;
-            bucketBuilder = new LiveBucketBuilder({
-              bucketStartFor: (ts) => monthBucketStart(ts, monthCount),
-            });
-            seedKind = {
-              kind: "daily-bucket",
-              bucketStartMs: monthBucketStart(nowMs, monthCount),
-            };
-          }
-        } else if (strategy.kind === "passthrough-1m") {
-          // Even for 1m charts we want an in-progress seed so the
-          // chart's last bar reflects today's current minute on open.
-          seedKind = { kind: "today-minutes" };
-        } else if (strategy.kind === "passthrough-1d") {
-          seedKind = { kind: "today-daily" };
-        }
-
         console.log(
           `[upstox-chart] bars stream OPEN sym=${entry.args.symbol} ` +
             `res=${entry.args.resolution} wantedRes=${
               wantedRes === null ? "null" : `${wantedRes.unit}/${wantedRes.num}`
-            } strategy=${strategy.kind} baseKind=${baseKind} key=${key}`,
+            } routing=${routing.kind} key=${key}`,
         );
 
-        // Helper — push the latest aggregated bar to TV.
-        const pushCurrent = (base: BaseBar): void => {
-          if (bucketBuilder === null) {
-            entry.emit({
-              ts: base.ts,
-              open: base.open,
-              high: base.high,
-              low: base.low,
-              close: base.close,
-              volume: base.volume,
-            });
-            return;
-          }
-          const result = bucketBuilder.addTick(base);
-          if (result.closed !== undefined) entry.emit(result.closed);
-          if (result.emit !== undefined) entry.emit(result.emit);
-        };
-
-        // ── Seed: both the base-bar builder AND (optionally) the
-        //         bucket builder, from the matching Upstox endpoint.
-        if (seedKind !== null) {
+        // ── live-1d-bucket: prefetch prior-days in the active
+        //                    bucket ONCE per stream lifetime ──
+        //
+        // We seed `entry.priorDailies` here so that on every
+        // `daily-tick` we can re-fold (priorDailies + liveDaily) into
+        // the active week / N-month bar. The fetch is skipped if a
+        // previous `openBarsStreamRef.current` invocation for this
+        // entry already populated it (realtimeReady toggle).
+        if (
+          routing.kind === "live-1d-bucket" &&
+          !entry.seedFetched &&
+          entry.priorDailies === null
+        ) {
+          entry.seedFetched = true;
           try {
-            const seedBars = await bus.fetchUpstoxSeed({
+            const priorBars = await bus.fetchUpstoxSeed({
               instrumentKey: key,
-              kind: seedKind.kind,
-              ...("bucketStartMs" in seedKind
-                ? { bucketStartMs: seedKind.bucketStartMs }
-                : {}),
+              kind: "daily-bucket",
+              bucketStartMs: routing.currentBucketStartMs,
             });
             if (entry.cancelled || version !== entry.startVersion) return;
-
-            // Bucket-builder seed (only present for aggregated
-            // strategies). LiveBucketBuilder.seed() picks out the
-            // most recent bucket's bars internally.
-            if (bucketBuilder !== null) {
-              bucketBuilder.seed(
-                seedBars.map((b) => ({
-                  ts: b.ts,
-                  open: b.open,
-                  high: b.high,
-                  low: b.low,
-                  close: b.close,
-                  volume: b.volume,
-                })),
-              );
-            }
-
-            // Base-bar builder seed: the LAST bar from the seed
-            // response is the in-progress 1m / 1d bar. For
-            // passthrough this is the chart's last bar; for
-            // aggregated it's the current minute that we'll fold
-            // into the bucket as LTPs / I1 frames update it.
-            const lastBase = seedBars[seedBars.length - 1];
-            if (lastBase !== undefined) {
-              baseBuilder.onAuthoritativeBar({
-                ts: lastBase.ts,
-                open: lastBase.open,
-                high: lastBase.high,
-                low: lastBase.low,
-                close: lastBase.close,
-                volume: lastBase.volume,
-              });
-            }
-
+            entry.priorDailies = priorBars.map((b) => ({
+              ts: b.ts,
+              open: b.open,
+              high: b.high,
+              low: b.low,
+              close: b.close,
+              volume: b.volume,
+            }));
             console.log(
-              `[upstox-chart] bars seed kind=${seedKind.kind} ` +
-                `bars=${seedBars.length} ` +
-                `baseTs=${baseBuilder.current()?.ts ?? "—"} ` +
-                `bucketTs=${bucketBuilder?.currentEmit()?.ts ?? "—"}`,
+              `[upstox-chart] day-bucket prior fetch bars=${entry.priorDailies.length} ` +
+                `bucketStart=${routing.currentBucketStartMs}`,
             );
-
-            // Emit the seeded in-progress bar immediately so TV's
-            // last bar reflects today's data on stream open.
-            const cur = baseBuilder.current();
-            if (cur !== null) pushCurrent(cur);
           } catch (err) {
-            console.warn("[upstox-chart] seed fetch failed:", err);
+            console.warn("[upstox-chart] day-bucket seed failed:", err);
           }
         }
 
-        // ── Subscribe to I1 / 1d WS frames ──────────────────────
-        const cleanupTicks = bus.subscribeUpstoxTicks(key, (_ik, tick) => {
-          if (entry.cancelled) return;
-          const incoming = feedIntervalToUpstox(tick.interval);
-          if (incoming === null) return;
-          // Filter to the base bar's interval. For 1m base, only
-          // I1; for 1d base, only `1d`.
-          if (baseKind === "1m") {
-            if (incoming.unit !== "minutes" || incoming.num !== "1") return;
-          } else {
-            if (incoming.unit !== "days" || incoming.num !== "1") return;
+        // ── Build the optional minute-bucket aggregator. For
+        //     `live-1m-bucket` we keep a `LiveBucketBuilder` that
+        //     folds today's 1m bars + each subsequent minute tick
+        //     into the chart's bucket. We replace the builder on
+        //     every snapshot so the walk of today's bars is
+        //     authoritative — minute events that arrived BEFORE
+        //     the snapshot may have advanced state to a later
+        //     bucket, which would cause `addTick` to silently
+        //     reject "older" bars when we replay the snapshot. For
+        //     the other routings the emission is direct (no
+        //     aggregator). ──
+        let minuteBucketBuilder: LiveBucketBuilder | null =
+          routing.kind === "live-1m-bucket"
+            ? new LiveBucketBuilder({
+                bucketStartFor: routing.bucketStartFor,
+              })
+            : null;
+
+        // Emit the active week / N-month bar built from prior days
+        // + current live daily. Folds at the routing's boundary —
+        // priorDailies are guaranteed to fall in the active bucket
+        // (the SW seed honoured `bucketStartMs`).
+        const emitDayBucket = (liveDaily: UpstoxLiveBar | null): void => {
+          if (routing.kind !== "live-1d-bucket") return;
+          const all: UpstoxLiveBar[] = entry.priorDailies !== null
+            ? [...entry.priorDailies]
+            : [];
+          if (liveDaily !== null) all.push(liveDaily);
+          if (all.length === 0) return;
+          // Fold into a single bar at the bucket boundary. All bars
+          // are expected to share `bucketStartFor(ts)` === routing
+          // bucket; if a stale one slips through we keep the most
+          // recent bucket's open/high/low/close per the routing.
+          //
+          // Re-anchor `ts` to 12:00 UTC of the bucket's IST start
+          // date — same convention as daily bars from `getBars` so
+          // TV identifies the week / month consistently regardless
+          // of the chart's display timezone.
+          const bucketTs = toTvDailyTs(routing.bucketStartFor(all[0]!.ts));
+          let open = all[0]!.open;
+          let high = all[0]!.high;
+          let low = all[0]!.low;
+          let close = all[all.length - 1]!.close;
+          let volume = 0;
+          for (const b of all) {
+            if (b.high > high) high = b.high;
+            if (b.low < low) low = b.low;
+            volume += b.volume;
+            close = b.close;
           }
-          const updated = baseBuilder.onAuthoritativeBar({
-            ts: tick.ts,
-            open: tick.open,
-            high: tick.high,
-            low: tick.low,
-            close: tick.close,
-            volume: tick.volume,
-          });
-          if (updated !== null) pushCurrent(updated);
+          entry.emit({ ts: bucketTs, open, high, low, close, volume });
+        };
+
+        // ── Subscribe to the SW's live-series channel ──────────
+        //
+        // The live-series channel owns ONLY the in-progress bar
+        // (and updates to it). Today's already-completed bars are
+        // delivered via `getBars` (which now hits Upstox's
+        // intraday endpoint when the range includes today). TV's
+        // `subscribeBars` will reject bars older than its current
+        // last bar, so we never try to back-fill history here.
+        //
+        // On every snapshot we re-seed the bucket builder so the
+        // most-recent bucket reflects all of today's 1m bars in
+        // the hub's state, then emit just the active bucket /
+        // latest minute / today's daily.
+        const cleanupLive = bus.subscribeUpstoxLiveSeries(key, (event) => {
+          if (entry.cancelled) return;
+          if (event.kind === "snapshot") {
+            if (routing.kind === "live-1m-passthrough") {
+              const last = event.minuteBars[event.minuteBars.length - 1];
+              if (last !== undefined) entry.emit(last);
+              return;
+            }
+            if (routing.kind === "live-1m-bucket") {
+              if (event.minuteBars.length === 0) return;
+              // Reset the builder so we re-seed cleanly even if
+              // earlier minute events advanced its state past the
+              // bars in this snapshot (the builder would otherwise
+              // silently drop them as "older").
+              minuteBucketBuilder = new LiveBucketBuilder({
+                bucketStartFor: routing.bucketStartFor,
+              });
+              minuteBucketBuilder.seed(event.minuteBars);
+              const cur = minuteBucketBuilder.currentEmit();
+              if (cur !== null) entry.emit(cur);
+              return;
+            }
+            if (routing.kind === "live-1d-passthrough") {
+              if (event.dailyBar !== null) entry.emit(event.dailyBar);
+              return;
+            }
+            if (routing.kind === "live-1d-bucket") {
+              emitDayBucket(event.dailyBar);
+              return;
+            }
+            return;
+          }
+          if (event.kind === "minute") {
+            if (routing.kind === "live-1m-passthrough") {
+              entry.emit(event.bar);
+              return;
+            }
+            if (routing.kind === "live-1m-bucket") {
+              const r = minuteBucketBuilder!.addTick(event.bar);
+              if (r.closed !== undefined) entry.emit(r.closed);
+              if (r.emit !== undefined) entry.emit(r.emit);
+              return;
+            }
+            // Daily routings ignore minute ticks — the SW's LTPC
+            // synthesis already updates today's daily bar and emits
+            // `daily` events.
+            return;
+          }
+          if (event.kind === "daily") {
+            if (routing.kind === "live-1d-passthrough") {
+              entry.emit(event.bar);
+              return;
+            }
+            if (routing.kind === "live-1d-bucket") {
+              emitDayBucket(event.bar);
+              return;
+            }
+            // Minute routings ignore daily events.
+            return;
+          }
         });
 
-        // (No separate depth/LTPC subscription needed for the
-        // chart's live bar — the SW hub `upstox-bars-hub.ts` already
-        // synthesises a 1m bar from every LTPC tick and broadcasts
-        // it on the `I1` tick channel, so `cleanupTicks` above
-        // delivers per-LTP updates with no duplicate plumbing here.
-        // Drops two pieces of redundant work that previously emitted
-        // the same bar twice per WS frame.)
-
         if (entry.cancelled || version !== entry.startVersion) {
-          cleanupTicks();
+          cleanupLive();
           return;
         }
         entry.cleanupBus = () => {
-          cleanupTicks();
+          cleanupLive();
         };
       })();
     };
@@ -625,23 +686,42 @@ export function UpstoxChartWidget({
         toSec: args.toSec,
       });
       const tBus = performance.now();
+      // ── TV UDF contract: returning OLDER bars than requested is
+      // fine — the library merges them into its bar cache for
+      // future scrollback. Returning bars NEWER than `to` is not:
+      // TV's incremental-update logic treats future bars as
+      // out-of-range. So we clip only the upper bound (drop bars
+      // with `ts > to`) and pass every older bar through. This
+      // matches TV's expectation of "more than requested is OK,
+      // less than requested only if end of data".
+      //
+      // The SW always pre-fetches `chunkDays` of history per call,
+      // so a single `getBars` typically returns enough older bars
+      // that scrolling back stays inside the chart's bar cache and
+      // never fires another network request until the user passes
+      // the SW's pre-fetched window.
+      const toMs =
+        args.toSec !== undefined && Number.isFinite(args.toSec)
+          ? args.toSec * 1000
+          : Infinity;
+      const bars = result.bars.filter((b) => b.ts <= toMs);
       console.log(
         `[t-getBars] parent done ${args.symbol} bars=${result.bars.length} ` +
+          `dropped-future=${result.bars.length - bars.length} ` +
           `meta=${(tMeta - t0).toFixed(0)}ms ` +
           `bus=${(tBus - tMeta).toFixed(0)}ms ` +
           `total=${(tBus - t0).toFixed(0)}ms`,
       );
-      // `noData` is what TV uses to stop scrolling back. Set it when:
-      //   1. Upstox returned nothing for the whole range (range is
-      //      entirely before the symbol's listing); or
-      //   2. The SW flagged `endOfData` — the oldest historical chunk
-      //      we asked for came back empty, so we're at the start of
-      //      the symbol's data even though more recent chunks had bars.
-      // Without (2) the chart keeps requesting older windows for
-      // symbols that just don't go back further (NSE/BSE daily data
-      // typically starts ~Jan 2000).
+      // `noData` is what TV uses to stop scrolling back. Set true
+      // only when we've genuinely run out of historical data —
+      // i.e. zero bars in the response AND the SW flagged that
+      // the oldest chunk it asked for came back empty (signal of
+      // past listing date). The pre-fetch guarantees that on any
+      // working symbol the response is non-empty for any
+      // reasonable `to`, so a zero-bar response is a strong
+      // "end of data" signal.
       return {
-        bars: result.bars.map((b) => ({
+        bars: bars.map((b) => ({
           ts: b.ts,
           open: b.open,
           high: b.high,
@@ -649,7 +729,7 @@ export function UpstoxChartWidget({
           close: b.close,
           volume: b.volume,
         })),
-        noData: result.bars.length === 0 || result.endOfData,
+        noData: bars.length === 0 || result.endOfData,
       };
     });
 
@@ -736,6 +816,8 @@ export function UpstoxChartWidget({
         cleanupBus: null,
         startVersion: 0,
         cancelled: false,
+        priorDailies: null,
+        seedFetched: false,
       };
       barsStreamsRef.current.add(entry);
       if (realtimeReadyRef.current) {

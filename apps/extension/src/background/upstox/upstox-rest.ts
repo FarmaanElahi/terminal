@@ -175,19 +175,20 @@ async function fetchBarsUncached(args: FetchBarsArgs): Promise<FetchBarsResult> 
   );
 
   const chunkDays = upstoxChunkDays(unit, num);
-  // A single chunk of `chunkDays` covers an inclusive range of
-  // `chunkDays - 1` days back from `currentTo` (chunk = [to-N+1, to]).
-  // Using `chunkDays` here off-by-ones an extra single-day chunk into
-  // the request — observed in practice as a 70 ms round-trip that
-  // returns 1 row already covered by the next chunk. Subtract one to
-  // align minFrom with `makeChunks`' actual chunk span.
-  const minWindowDays =
-    (unit === "minutes" || unit === "hours" ? chunkDays : 1825) - 1;
+  // Honor TV's requested range as-is. Earlier code extended the
+  // request back to a per-resolution "min window" to pre-load
+  // scrollback data, but that over-fetched 50–90 % more than the
+  // chart actually needed on first paint and hammered Upstox's
+  // 50 req/sec quota. With chunkDays sized to match Upstox's
+  // per-resolution max range, TV's typical first-paint window fits
+  // in ONE request anyway; scrollback then triggers a single
+  // additional request only if/when the user actually scrolls
+  // beyond the first window. Default-fallback (when TV gives no
+  // `fromSec`) is one chunk back from `effectiveTo`.
   let fromDate =
     args.fromSec !== undefined ? new Date(args.fromSec * 1000) : null;
-  const minFrom = addDays(effectiveTo, -minWindowDays);
-  if (fromDate === null || fromDate.getTime() > minFrom.getTime()) {
-    fromDate = minFrom;
+  if (fromDate === null) {
+    fromDate = addDays(effectiveTo, -(chunkDays - 1));
   }
 
   const chunks = makeChunks(fromDate, effectiveTo, chunkDays);

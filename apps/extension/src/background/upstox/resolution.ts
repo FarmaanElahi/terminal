@@ -59,22 +59,18 @@ export function isIntradayUnit(unit: UpstoxUnit): boolean {
 
 /**
  * Maximum date range per `/historical-candle` request, per Upstox V3's
- * documented limits. Larger chunks = fewer HTTP requests per chart
- * load → less rate-limit pressure (Upstox: 50 req/sec, 500 req/min,
- * 2000 req/30min for "other standard APIs" including historical
- * candle).
+ * documented per-resolution caps. Sized so a typical chart's first
+ * paint fits in ONE request (no chunking).
  *
- *   minutes/1   — 30 days  (Upstox caps 1-min queries at ~1 month)
- *   minutes/N   — 90 days  (multi-min has wider caps; conservative)
- *   hours/N     — 365 days (Upstox supports up to 1 year)
- *   days+       — 1825 days (5 years — practical maximum for our
- *                 chart's first paint range)
+ *   minutes/1   — 30 days  (Upstox caps 1-min at 1 month / request)
+ *   minutes/N   — 180 days (≥2-min: 6 months / request)
+ *   hours/N     — 365 days (1 year)
+ *   days+       — 3650 days (10 years)
  */
 export function upstoxChunkDays(unit: UpstoxUnit, num?: string): number {
-  if (unit === "minutes") return num === "1" ? 30 : 90;
+  if (unit === "minutes") return num === "1" ? 30 : 180;
   if (unit === "hours") return 365;
-  if (unit === "days") return 1825;
-  return 1825;
+  return 3650;
 }
 
 /**

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T47 (alerts: robust removeDrawing + diagnostic logs)");
+  console.log("[bridge] build 2026-05-12T48 (alerts: re-create missing line on reload)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -379,31 +379,84 @@
   // drawing events fire the right notifications.
   bridge.handleFire("applyAlertOverlays", function (args) {
     if (!widget || !widgetReady) return;
-    const alerts = (args && Array.isArray(args.alerts)) ? args.alerts : [];
-    const seen = new Set();
-    for (const o of alerts) {
-      if (!o || typeof o.drawingId !== "string" || o.drawingId === "") continue;
-      seen.add(o.drawingId);
-      try {
-        const shape = widget.activeChart().getShapeById(o.drawingId);
-        if (!shape) continue;
-        // Set the line color to mirror the alert's status.
-        // `linecolor` covers hline + trendline; rectangles use
-        // `bordercolor`. Set both — TV silently ignores the
-        // irrelevant one.
+    var alerts = (args && Array.isArray(args.alerts)) ? args.alerts : [];
+    var seen = new Set();
+    var chart;
+    try { chart = widget.activeChart(); }
+    catch (e) { console.warn("[bridge] applyAlertOverlays: activeChart() threw:", e); return; }
+    for (var i = 0; i < alerts.length; i++) {
+      var o = alerts[i];
+      if (!o || typeof o.alertId !== "string") continue;
+      var drawingId = typeof o.drawingId === "string" ? o.drawingId : "";
+      var shape = null;
+      if (drawingId !== "") {
+        try { shape = chart.getShapeById(drawingId); }
+        catch (e) { shape = null; }
+      }
+      // Re-create the dashed line if the parent says it should
+      // exist (recreateHline given) but no shape resolves at
+      // `drawingId`. This is the path that fires after a chart
+      // reload: alerts in prefs point at drawingIds whose shapes
+      // weren't saved into `chartState` (we mark the line as
+      // `disableSave: true`), so the iframe rebuilds them and
+      // round-trips the new id back via `notifyAlertLineCreated`.
+      if (shape === null && o.recreateHline && typeof o.recreateHline.price === "number") {
+        try {
+          var price = o.recreateHline.price;
+          var color = typeof o.color === "string" && o.color !== "" ? o.color : "#22c55e";
+          var label = typeof o.label === "string" ? o.label : ("Alert @ " + price.toFixed(2));
+          var nowSec = Math.floor(Date.now() / 1000);
+          var newId = chart.createShape(
+            { time: nowSec, price: price },
+            {
+              shape: "horizontal_line",
+              lock: true,
+              disableSelection: true,
+              disableSave: true,
+              disableUndo: true,
+              overrides: {
+                linecolor: color,
+                linewidth: 1,
+                linestyle: 2,
+                showLabel: true,
+                text: label,
+                textcolor: color,
+                horzLabelsAlign: "right",
+                vertLabelsAlign: "top",
+              },
+            }
+          );
+          if (typeof newId === "string" && newId !== "") {
+            drawingId = newId;
+            try { shape = chart.getShapeById(newId); }
+            catch (e) { shape = null; }
+            trackedDrawings.set(newId, { type: "hline", lastPropsKey: "" });
+            bridge.fire("notifyAlertLineCreated", {
+              alertId: o.alertId,
+              drawingId: newId,
+            });
+            console.log(
+              "[bridge] applyAlertOverlays re-created hline alert=" +
+              o.alertId + " drawing=" + newId + " price=" + price.toFixed(2),
+            );
+          }
+        } catch (err) {
+          console.warn("[bridge] applyAlertOverlays re-create failed:", err);
+        }
+      }
+      if (drawingId !== "") seen.add(drawingId);
+      if (shape !== null && shape !== undefined) {
         try { shape.setProperties({ linecolor: o.color, bordercolor: o.color }); }
         catch (e) { /* ignore */ }
-        if (!trackedDrawings.has(o.drawingId)) {
-          trackedDrawings.set(o.drawingId, { type: null, lastPropsKey: "" });
+        if (!trackedDrawings.has(drawingId)) {
+          trackedDrawings.set(drawingId, { type: null, lastPropsKey: "" });
         }
-      } catch (err) {
-        console.warn("[bridge] applyAlertOverlays setProperties failed:", err);
       }
     }
     // Drop tracking entries for drawings no longer in the overlay
     // set (the alert was deleted but the shape persists). The shape
     // itself isn't removed here — that's `removeDrawing`'s job.
-    for (const id of Array.from(trackedDrawings.keys())) {
+    for (var id of Array.from(trackedDrawings.keys())) {
       if (!seen.has(id)) trackedDrawings.delete(id);
     }
   });
@@ -494,12 +547,15 @@
         {
           shape: "horizontal_line",
           // Pure visual marker — no drag, no selection (so the
-          // drawing-edit toolbar never appears), no undo entry. The
-          // user manages the alert from the alerts widget; deletion
-          // there fans out via `removeDrawing` to clear this shape.
+          // drawing-edit toolbar never appears), no undo entry, and
+          // critically `disableSave: true` so the line never ends up
+          // in `chartState`. On chart reload we re-create the line
+          // from prefs via `applyAlertOverlays`, which keeps the
+          // alert→shape link in sync without depending on TV's
+          // save/load fidelity for our own shapes.
           lock: true,
           disableSelection: true,
-          disableSave: false,
+          disableSave: true,
           disableUndo: true,
           overrides: {
             linecolor: color,

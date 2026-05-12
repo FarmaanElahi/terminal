@@ -1179,6 +1179,7 @@ const PRICE_LINE_RE = /^\s*C\s*([><]=?)\s*([\d.]+)\s*$/;
 function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
   const color = ALERT_STATUS_COLORS[alert.status] ?? "#22c55e";
   let label = "Alert";
+  let recreateHline: { price: number } | undefined;
   if (alert.kind === "drawing" && alert.condition !== undefined) {
     const c = alert.condition;
     if (c.shape === "hline") {
@@ -1197,14 +1198,20 @@ function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
     const m = PRICE_LINE_RE.exec(alert.formula);
     if (m !== null) {
       const op = m[1] === ">" || m[1] === ">=" ? "↑" : "↓";
-      label = `Alert ${op} ${Number(m[2]).toFixed(2)}`;
+      const price = Number(m[2]);
+      label = `Alert ${op} ${price.toFixed(2)}`;
+      if (Number.isFinite(price)) {
+        recreateHline = { price };
+      }
     }
   }
   return {
+    alertId: alert.id,
     drawingId: alert.drawingId ?? "",
     color,
     label,
     status: alert.status,
+    ...(recreateHline !== undefined ? { recreateHline } : {}),
   };
 }
 

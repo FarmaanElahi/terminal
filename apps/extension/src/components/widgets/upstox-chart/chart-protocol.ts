@@ -225,6 +225,14 @@ export interface IframeMethods {
  * computes deltas vs. the last applied state.
  */
 export interface AlertOverlayInfo {
+  /** Stable alert id — included so the iframe can fire
+   *  `notifyAlertLineCreated` with the correct alert when it has to
+   *  re-create a missing shape on reload. */
+  alertId: string;
+  /** TV shape id from the alert record. May be stale (e.g. on chart
+   *  reload, the auto-drawn lines aren't saved into `chartState`),
+   *  in which case the iframe re-creates the shape when
+   *  `recreateHline` is set. */
   drawingId: string;
   /** Used for the shape's stroke color. Status-driven by the parent:
    *  active → green, paused → muted, triggered → amber, expired →
@@ -234,6 +242,13 @@ export interface AlertOverlayInfo {
    *  e.g. "↑ 1500.00" for an hline crossing-above alert. */
   label: string;
   status: "active" | "paused" | "triggered" | "expired";
+  /** Auto-drawn line spec for chart-originated formula alerts. When
+   *  the iframe finds no shape at `drawingId`, this tells it how to
+   *  re-create one and fire `notifyAlertLineCreated` back so the
+   *  parent updates the alert with the new id. Drawing alerts —
+   *  whose shapes are user-drawn and live in `chartState` — leave
+   *  this undefined. */
+  recreateHline?: { price: number };
 }
 
 /**

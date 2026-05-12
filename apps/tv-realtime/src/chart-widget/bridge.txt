@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T45 (alerts: fix shape detection + dashed line for formula)");
+  console.log("[bridge] build 2026-05-12T46 (alerts: dashed line is read-only visual)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -446,9 +446,14 @@
         { time: nowSec, price: price },
         {
           shape: "horizontal_line",
+          // Pure visual marker — no drag, no selection (so the
+          // drawing-edit toolbar never appears), no undo entry. The
+          // user manages the alert from the alerts widget; deletion
+          // there fans out via `removeDrawing` to clear this shape.
           lock: true,
-          disableSelection: false,
+          disableSelection: true,
           disableSave: false,
+          disableUndo: true,
           overrides: {
             linecolor: color,
             linewidth: 1,

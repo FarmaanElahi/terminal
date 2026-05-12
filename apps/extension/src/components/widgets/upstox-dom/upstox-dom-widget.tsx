@@ -102,9 +102,28 @@ export function UpstoxDomWidget({
     };
   }, [bus, symbol, accountReady]);
 
-  // Compute totals from the depth ladder. Used for the bar visualisation
-  // — each row's bar width is `qty / max(qty across both sides)`.
-  const { bids, asks, maxQty, totalBidQty, totalAskQty } = useMemo(() => {
+  // Compute totals from the depth ladder. Used for the bar
+  // visualisation — each row's bar width is `qty / max(qty across
+  // both sides)`.
+  //
+  // Upstox's `full_d30` mode ships up to 30 levels per side. We
+  // render the full price ladder in a scrollable section AND pin
+  // the **top 3 by quantity** in a sticky header above it — those
+  // are the heaviest levels in the book, the ones worth keeping
+  // an eye on regardless of where they sit on the price axis.
+  // Pinned rows are sorted by quantity descending (heaviest first)
+  // to read at a glance; scrollable rows keep the natural price
+  // order (bids descending, asks ascending).
+  const TOP_N = 3;
+  const {
+    bids,
+    asks,
+    pinnedBids,
+    pinnedAsks,
+    maxQty,
+    totalBidQty,
+    totalAskQty,
+  } = useMemo(() => {
     const depth = snapshot?.depth ?? [];
     const bs = depth
       .filter((l) => l.bidP > 0)
@@ -123,7 +142,21 @@ export function UpstoxDomWidget({
       if (l.askQ > mx) mx = l.askQ;
       ta += l.askQ;
     }
-    return { bids: bs, asks: as, maxQty: mx, totalBidQty: tb, totalAskQty: ta };
+    const pb = [...bs]
+      .sort((a, b) => b.bidQ - a.bidQ)
+      .slice(0, TOP_N);
+    const pa = [...as]
+      .sort((a, b) => b.askQ - a.askQ)
+      .slice(0, TOP_N);
+    return {
+      bids: bs,
+      asks: as,
+      pinnedBids: pb,
+      pinnedAsks: pa,
+      maxQty: mx,
+      totalBidQty: tb,
+      totalAskQty: ta,
+    };
   }, [snapshot]);
 
   // ── Empty / loading / error states ─────────────────────────────────
@@ -223,14 +256,18 @@ export function UpstoxDomWidget({
         </div>
       </div>
 
-      {/* ── Ladder: bids on left, asks on right ── */}
-      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-y-auto">
+      {/* ── Ladder: bids on left, asks on right. Each side has its
+           top-N-by-qty levels pinned above an independently
+           scrollable full price ladder. ── */}
+      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-hidden">
         <Side
+          pinned={pinnedBids.map((l) => ({ price: l.bidP, qty: l.bidQ }))}
           rows={bids.map((l) => ({ price: l.bidP, qty: l.bidQ }))}
           maxQty={maxQty}
           side="bid"
         />
         <Side
+          pinned={pinnedAsks.map((l) => ({ price: l.askP, qty: l.askQ }))}
           rows={asks.map((l) => ({ price: l.askP, qty: l.askQ }))}
           maxQty={maxQty}
           side="ask"
@@ -257,16 +294,30 @@ export function UpstoxDomWidget({
 }
 
 interface SideProps {
+  /** Rows to render in the non-scrolling pinned section above the
+   *  ladder — typically the top-N-by-quantity levels. Their order
+   *  is preserved (the parent chooses how to sort them). */
+  pinned: { price: number; qty: number }[];
+  /** Full price ladder, sorted in natural display order (bids
+   *  descending, asks ascending). Rendered in the scrollable
+   *  section. Pinned rows MAY appear here again — the pinned
+   *  section is a "heaviest levels" summary, the scrollable
+   *  section is the complete book in price order. */
   rows: { price: number; qty: number }[];
   maxQty: number;
   side: "bid" | "ask";
 }
 
-function Side({ rows, maxQty, side }: SideProps): React.ReactElement {
+function Side({
+  pinned,
+  rows,
+  maxQty,
+  side,
+}: SideProps): React.ReactElement {
   const isBid = side === "bid";
   return (
     <div
-      className={`flex flex-col font-tabular ${isBid ? "border-r border-border" : ""}`}
+      className={`flex min-h-0 flex-col font-tabular ${isBid ? "border-r border-border" : ""}`}
     >
       <div
         className={`flex shrink-0 items-center px-2 py-1 text-[10px] uppercase tracking-wide ${
@@ -280,40 +331,69 @@ function Side({ rows, maxQty, side }: SideProps): React.ReactElement {
           —
         </div>
       ) : (
-        rows.map((r, i) => {
-          const pct = maxQty > 0 ? (r.qty / maxQty) * 100 : 0;
-          return (
-            <div
-              key={`${side}-${i}-${r.price}`}
-              className="relative flex items-center justify-between px-2 py-0.5 text-[11px]"
-            >
-              {/* Volume bar — fades from edge inward. */}
-              <div
-                className={`pointer-events-none absolute inset-y-0 ${
-                  isBid
-                    ? "left-0 bg-success/15"
-                    : "right-0 bg-destructive/15"
-                }`}
-                style={{ width: `${pct}%` }}
-              />
-              {isBid ? (
-                <>
-                  <span className="relative z-10">{fmtInt(r.qty)}</span>
-                  <span className="relative z-10 text-success">
-                    {fmt(r.price)}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="relative z-10 text-destructive">
-                    {fmt(r.price)}
-                  </span>
-                  <span className="relative z-10">{fmtInt(r.qty)}</span>
-                </>
-              )}
+        <>
+          {/* Pinned section: top-N levels by quantity. Stays above
+              the price ladder so the heaviest levels are always
+              one glance away. Subtle background + bottom border
+              demarcate it from the scrollable rest. */}
+          {pinned.length > 0 ? (
+            <div className="shrink-0 border-b border-border/70 bg-muted/30">
+              {pinned.map((r, i) => (
+                <Row
+                  key={`${side}-pin-${i}-${r.price}`}
+                  row={r}
+                  maxQty={maxQty}
+                  isBid={isBid}
+                />
+              ))}
             </div>
-          );
-        })
+          ) : null}
+          {/* Scrollable price ladder: full book in display order. */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {rows.map((r, i) => (
+              <Row
+                key={`${side}-${i}-${r.price}`}
+                row={r}
+                maxQty={maxQty}
+                isBid={isBid}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Row({
+  row,
+  maxQty,
+  isBid,
+}: {
+  row: { price: number; qty: number };
+  maxQty: number;
+  isBid: boolean;
+}): React.ReactElement {
+  const pct = maxQty > 0 ? (row.qty / maxQty) * 100 : 0;
+  return (
+    <div className="relative flex items-center justify-between px-2 py-0.5 text-[11px]">
+      {/* Volume bar — fades from edge inward. */}
+      <div
+        className={`pointer-events-none absolute inset-y-0 ${
+          isBid ? "left-0 bg-success/15" : "right-0 bg-destructive/15"
+        }`}
+        style={{ width: `${pct}%` }}
+      />
+      {isBid ? (
+        <>
+          <span className="relative z-10">{fmtInt(row.qty)}</span>
+          <span className="relative z-10 text-success">{fmt(row.price)}</span>
+        </>
+      ) : (
+        <>
+          <span className="relative z-10 text-destructive">{fmt(row.price)}</span>
+          <span className="relative z-10">{fmtInt(row.qty)}</span>
+        </>
       )}
     </div>
   );

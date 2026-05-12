@@ -981,34 +981,35 @@ export function UpstoxChartWidget({
   // (React error #185), so we project once into a memoised view tied
   // to the upstream array identity.
   const allAlerts = usePrefsStore((s) => s.alerts);
-  /** Alerts owned by THIS chart that have a `drawingId` — i.e. either
-   *  a drawing alert linked to a user-drawn shape, or a formula alert
-   *  whose auto-drawn line we created. The overlay-fanout effect
-   *  tracks all of these for visual styling + cleanup on delete. */
+  /**
+   * Alerts owned by THIS chart that should have a chart visual.
+   * Includes both:
+   *  - Drawing alerts whose `drawingId` points at a user-drawn TV
+   *    shape (we just style them).
+   *  - Formula alerts with a parseable `C OP price` formula —
+   *    whether or not the alert already has a `drawingId`. The
+   *    iframe's `applyAlertOverlays` handler creates the dashed
+   *    line on the fly when `getShapeById(drawingId)` resolves to
+   *    nothing, which covers both first-creation and reload.
+   */
   const linkedAlerts = useMemo(
     () =>
-      allAlerts.filter(
-        (a) =>
-          a.drawingId !== undefined &&
-          a.chartInstanceId === instanceId,
-      ),
+      allAlerts.filter((a) => {
+        if (a.chartInstanceId !== instanceId) return false;
+        if (a.kind === "drawing") return a.drawingId !== undefined;
+        const formula = a.formula;
+        return formula !== undefined && PRICE_LINE_RE.test(formula);
+      }),
     [allAlerts, instanceId],
   );
-  /** Formula alerts owned by this chart that DON'T yet have a
-   *  drawingId — these are the ones the auto-line effect needs to
-   *  ask the iframe to draw. */
-  const pendingLineAlerts = useMemo(
-    () =>
-      allAlerts.filter(
-        (a) =>
-          (a.kind ?? "formula") === "formula" &&
-          a.drawingId === undefined &&
-          a.chartInstanceId === instanceId &&
-          a.formula !== undefined &&
-          PRICE_LINE_RE.test(a.formula),
-      ),
-    [allAlerts, instanceId],
-  );
+  /**
+   * Tracks the set of TV shape ids we've previously told the iframe
+   * about, so the next effect run can fire `removeDrawing` for any
+   * id that fell out of the set (the alert was deleted). Empty
+   * strings — placeholders for alerts whose round-trip back-fill
+   * hasn't landed yet — are excluded so they don't leak into the
+   * diff and cause spurious `removeDrawing("")` calls.
+   */
   const previousDrawingIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const bridge = bridgeRef.current;
@@ -1018,7 +1019,10 @@ export function UpstoxChartWidget({
     );
     bridge.fire("applyAlertOverlays", { alerts: overlays });
 
-    const current = new Set(overlays.map((o) => o.drawingId));
+    const current = new Set<string>();
+    for (const o of overlays) {
+      if (o.drawingId !== "") current.add(o.drawingId);
+    }
     for (const prev of previousDrawingIdsRef.current) {
       if (!current.has(prev)) {
         console.log(
@@ -1033,46 +1037,6 @@ export function UpstoxChartWidget({
     // bails out without seeding `previousDrawingIdsRef`, and a later
     // delete diffs against an empty baseline → no `removeDrawing`.
   }, [linkedAlerts, bridgeTick]);
-
-  // ── Auto-line for chart-originated formula alerts ─────────────────
-  //
-  // For every formula alert owned by this chart that doesn't yet have
-  // a drawingId, ask the iframe to draw a dashed horizontal_line at
-  // the alert's price. The iframe fires `notifyAlertLineCreated` back,
-  // and the handler installed above stamps the drawingId onto the
-  // alert. We track in-flight alertIds in a ref so the effect doesn't
-  // re-fire while the back-fire is in transit (otherwise the same
-  // alert would get N lines).
-  const inFlightLineRequestsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const bridge = bridgeRef.current;
-    if (bridge === null) return;
-    void bridgeTick; // ensure we re-run when the bridge becomes ready
-    for (const a of pendingLineAlerts) {
-      if (inFlightLineRequestsRef.current.has(a.id)) continue;
-      const m = PRICE_LINE_RE.exec(a.formula ?? "");
-      if (m === null) continue;
-      const op = m[1] === ">" || m[1] === ">=" ? ">=" : "<=";
-      const price = Number(m[2]);
-      if (!Number.isFinite(price)) continue;
-      const color = op === ">=" ? "#22c55e" : "#ef4444";
-      const label = `Alert ${op === ">=" ? "↑" : "↓"} ${price.toFixed(2)}`;
-      inFlightLineRequestsRef.current.add(a.id);
-      bridge.fire("createAlertLine", {
-        alertId: a.id,
-        price,
-        op,
-        color,
-        label,
-      });
-    }
-    // Drop in-flight entries for alerts that now have a drawingId
-    // (the round-trip completed) or no longer exist.
-    const stillPending = new Set(pendingLineAlerts.map((a) => a.id));
-    for (const id of [...inFlightLineRequestsRef.current]) {
-      if (!stillPending.has(id)) inFlightLineRequestsRef.current.delete(id);
-    }
-  }, [pendingLineAlerts, bridgeTick]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {

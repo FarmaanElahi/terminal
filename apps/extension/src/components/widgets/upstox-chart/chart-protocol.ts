@@ -150,6 +150,15 @@ export interface ParentMethods {
   /** A linked drawing was removed from the chart. The parent
    *  deletes any alerts bound to this `drawingId`. */
   notifyDrawingRemoved(args: { drawingId: string }): void;
+
+  /** Round-trip fire from `createAlertLine`: the iframe finished
+   *  drawing the locked dashed horizontal line for a formula alert
+   *  and is reporting back its TV `drawingId` so the parent can
+   *  stamp it onto the alert record. From that point on the alert
+   *  acts like any other drawing-linked alert (right-click → Remove
+   *  the line deletes the alert; deleting the alert from the
+   *  widget removes the line). */
+  notifyAlertLineCreated(args: { alertId: string; drawingId: string }): void;
 }
 
 /** TV `searchSymbols` result row. */
@@ -193,6 +202,19 @@ export interface IframeMethods {
    *  an alert from the alerts widget — we fan the deletion back
    *  out to the linked shape). Safe to call with an unknown id. */
   removeDrawing(args: { drawingId: string }): void;
+
+  /** Draw a locked dashed horizontal_line at `price` to visualise a
+   *  formula alert created from the chart's right-click menu. The
+   *  iframe creates the TV shape and fires `notifyAlertLineCreated`
+   *  back so the parent can store the resulting `drawingId` on the
+   *  alert record. */
+  createAlertLine(args: {
+    alertId: string;
+    price: number;
+    op: ">=" | "<=";
+    color: string;
+    label: string;
+  }): void;
 }
 
 /**

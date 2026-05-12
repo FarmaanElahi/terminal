@@ -796,6 +796,9 @@ export function UpstoxChartWidget({
           symbol: args.symbol,
           timeframe: args.timeframe,
           formula: `C ${opText} ${rounded.toFixed(2)}`,
+          // Stamp the owning chart so the new alert auto-draws a
+          // dashed line via the auto-line effect below.
+          chartInstanceId: instanceId,
         },
       });
     });
@@ -848,6 +851,19 @@ export function UpstoxChartWidget({
         .filter((a) => a.drawingId === args.drawingId)
         .map((a) => a.id);
       for (const id of ids) store.deleteAlert(id);
+    });
+
+    // Iframe finished drawing the auto-line for a chart-originated
+    // formula alert and is reporting back the resulting TV
+    // `drawingId`. Stamp it onto the alert so subsequent
+    // delete-from-widget → `removeDrawing` and right-click-Remove →
+    // `notifyDrawingRemoved` both wire up correctly.
+    bridge.handleFire("notifyAlertLineCreated", (args) => {
+      const store = usePrefsStore.getState();
+      const a = store.alerts.find((x) => x.id === args.alertId);
+      if (a === undefined) return;
+      if (a.drawingId !== undefined) return;
+      store.updateAlert(args.alertId, { drawingId: args.drawingId });
     });
 
     const fireInit = (): void => {
@@ -954,13 +970,31 @@ export function UpstoxChartWidget({
   // (React error #185), so we project once into a memoised view tied
   // to the upstream array identity.
   const allAlerts = usePrefsStore((s) => s.alerts);
+  /** Alerts owned by THIS chart that have a `drawingId` — i.e. either
+   *  a drawing alert linked to a user-drawn shape, or a formula alert
+   *  whose auto-drawn line we created. The overlay-fanout effect
+   *  tracks all of these for visual styling + cleanup on delete. */
   const linkedAlerts = useMemo(
     () =>
       allAlerts.filter(
         (a) =>
-          a.kind === "drawing" &&
           a.drawingId !== undefined &&
           a.chartInstanceId === instanceId,
+      ),
+    [allAlerts, instanceId],
+  );
+  /** Formula alerts owned by this chart that DON'T yet have a
+   *  drawingId — these are the ones the auto-line effect needs to
+   *  ask the iframe to draw. */
+  const pendingLineAlerts = useMemo(
+    () =>
+      allAlerts.filter(
+        (a) =>
+          (a.kind ?? "formula") === "formula" &&
+          a.drawingId === undefined &&
+          a.chartInstanceId === instanceId &&
+          a.formula !== undefined &&
+          PRICE_LINE_RE.test(a.formula),
       ),
     [allAlerts, instanceId],
   );
@@ -981,6 +1015,45 @@ export function UpstoxChartWidget({
     }
     previousDrawingIdsRef.current = current;
   }, [linkedAlerts]);
+
+  // ── Auto-line for chart-originated formula alerts ─────────────────
+  //
+  // For every formula alert owned by this chart that doesn't yet have
+  // a drawingId, ask the iframe to draw a dashed horizontal_line at
+  // the alert's price. The iframe fires `notifyAlertLineCreated` back,
+  // and the handler installed above stamps the drawingId onto the
+  // alert. We track in-flight alertIds in a ref so the effect doesn't
+  // re-fire while the back-fire is in transit (otherwise the same
+  // alert would get N lines).
+  const inFlightLineRequestsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const bridge = bridgeRef.current;
+    if (bridge === null) return;
+    for (const a of pendingLineAlerts) {
+      if (inFlightLineRequestsRef.current.has(a.id)) continue;
+      const m = PRICE_LINE_RE.exec(a.formula ?? "");
+      if (m === null) continue;
+      const op = m[1] === ">" || m[1] === ">=" ? ">=" : "<=";
+      const price = Number(m[2]);
+      if (!Number.isFinite(price)) continue;
+      const color = op === ">=" ? "#22c55e" : "#ef4444";
+      const label = `Alert ${op === ">=" ? "↑" : "↓"} ${price.toFixed(2)}`;
+      inFlightLineRequestsRef.current.add(a.id);
+      bridge.fire("createAlertLine", {
+        alertId: a.id,
+        price,
+        op,
+        color,
+        label,
+      });
+    }
+    // Drop in-flight entries for alerts that now have a drawingId
+    // (the round-trip completed) or no longer exist.
+    const stillPending = new Set(pendingLineAlerts.map((a) => a.id));
+    for (const id of [...inFlightLineRequestsRef.current]) {
+      if (!stillPending.has(id)) inFlightLineRequestsRef.current.delete(id);
+    }
+  }, [pendingLineAlerts]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {
@@ -1076,6 +1149,13 @@ const ALERT_STATUS_COLORS: Record<Alert["status"], string> = {
   expired: "#ef4444",
 };
 
+/**
+ * Pattern for formula alerts that should auto-draw a horizontal line.
+ * Anything matching `C OP NUMBER` (with `OP` one of `>`, `>=`, `<`,
+ * `<=`) qualifies; everything else is left without a visual.
+ */
+const PRICE_LINE_RE = /^\s*C\s*([><]=?)\s*([\d.]+)\s*$/;
+
 /** Project an Alert into the iframe-side overlay descriptor. */
 function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
   const color = ALERT_STATUS_COLORS[alert.status] ?? "#22c55e";
@@ -1093,6 +1173,12 @@ function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
           : c.trigger === "exits"
             ? "← box"
             : "↔ box";
+    }
+  } else if (alert.formula !== undefined) {
+    const m = PRICE_LINE_RE.exec(alert.formula);
+    if (m !== null) {
+      const op = m[1] === ">" || m[1] === ">=" ? "↑" : "↓";
+      label = `Alert ${op} ${Number(m[2]).toFixed(2)}`;
     }
   }
   return {

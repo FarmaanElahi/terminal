@@ -20,6 +20,16 @@ export interface FormulaPrefill {
   symbol?: string;
   formula?: string;
   timeframe?: string;
+  /**
+   * Widget instance id of the chart that initiated this dialog (via
+   * its right-click → "Alert above/below" entry). When set, the
+   * created formula alert carries the same `chartInstanceId`, which
+   * the chart widget watches for to auto-draw a dashed horizontal
+   * line at the alert's price. Alerts created from the alerts widget
+   * / screener / mini-chart paths leave this undefined and don't get
+   * a visual line.
+   */
+  chartInstanceId?: string;
 }
 
 export interface DrawingPrefill {

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T44 (alerts: context menu + drawing-event sync)");
+  console.log("[bridge] build 2026-05-12T45 (alerts: fix shape detection + dashed line for formula)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -173,14 +173,21 @@
   function classifyShapeName(name) {
     if (typeof name !== "string") return null;
     var n = name.toLowerCase();
-    if (n === "horizontal_line" || n === "horizontalline" || n === "horizline") {
+    if (
+      n === "horizontal_line" ||
+      n === "horizontalline" ||
+      n === "horizline" ||
+      n === "horizontal_ray" ||
+      n === "horizontalray"
+    ) {
       return "hline";
     }
     if (
       n === "trend_line" ||
       n === "trendline" ||
       n === "ray" ||
-      n === "extended"
+      n === "extended" ||
+      n === "trend_line_ray"
     ) {
       return "trendline";
     }
@@ -251,31 +258,60 @@
   }
 
   /**
+   * Last drawing the user touched (any drawing_event) + when. Used as a
+   * fallback for the right-click "Add alert" menu when
+   * `chart.selection().allSources()` returns empty — TV doesn't always
+   * auto-select on right-click. Capped at a few seconds so unrelated
+   * later right-clicks don't surface a stale entry.
+   */
+  var lastTouchedDrawingId = null;
+  var lastTouchedDrawingAt = 0;
+
+  function rememberTouchedDrawing(id) {
+    if (typeof id !== "string" || id === "") return;
+    lastTouchedDrawingId = id;
+    lastTouchedDrawingAt = Date.now();
+  }
+
+  /**
    * If the currently-selected entity is exactly one supported drawing,
    * return its id + classified kind + geometry. Returns null otherwise.
+   *
+   * `ISelectionApi.allSources()` returns `EntityId[]` — plain strings —
+   * not source objects. Treat the entries as ids directly.
    */
   function readSelectedShapeForAlert(tvWidget) {
     if (!tvWidget || typeof tvWidget.activeChart !== "function") return null;
     var chart;
     try { chart = tvWidget.activeChart(); }
     catch (e) { return null; }
-    var selection;
-    try { selection = chart.selection(); }
-    catch (e) { return null; }
-    if (!selection || typeof selection.allSources !== "function") return null;
-    var sources;
-    try { sources = selection.allSources() || []; }
-    catch (e) { return null; }
-    if (sources.length !== 1) return null;
-    var src = sources[0];
     var id = null;
+
+    // Strategy 1: selection() — works when TV auto-selects on right-click.
     try {
-      // Different CL builds expose the id under slightly different
-      // method names. Try the common ones in order.
-      if (typeof src.id === "function") id = src.id();
-      else if (typeof src.entityId === "function") id = src.entityId();
-      else if (typeof src._line === "object" && src._line && src._line.id) id = src._line.id;
-    } catch (e) { /* ignore */ }
+      var selection = chart.selection();
+      if (selection && typeof selection.allSources === "function") {
+        var sources = selection.allSources() || [];
+        if (sources.length === 1 && typeof sources[0] === "string") {
+          id = sources[0];
+        }
+      }
+    } catch (e) { /* fall through */ }
+
+    // Strategy 2: most recently-interacted drawing within the last
+    // few seconds. Lets the user click a drawing once to select it
+    // (or move/edit it) and then right-click anywhere to add an
+    // alert, even if TV's selection() returned empty.
+    if (id === null) {
+      var FRESH_MS = 3000;
+      if (
+        lastTouchedDrawingId !== null &&
+        Date.now() - lastTouchedDrawingAt < FRESH_MS
+      ) {
+        id = lastTouchedDrawingId;
+      }
+    }
+
     if (typeof id !== "string" || id === "") return null;
     var geometry = readShapeGeometry(tvWidget, id);
     if (geometry === null) return null;
@@ -380,6 +416,66 @@
       trackedDrawings.delete(args.drawingId);
     } catch (err) {
       console.warn("[bridge] removeDrawing failed:", err);
+    }
+  });
+
+  // ── Auto-drawn alert line (formula alerts from chart right-click)
+  //
+  // Parent fires this once per formula alert that came from a chart
+  // right-click. We draw a locked, dashed horizontal_line at the
+  // alert's price and fire `notifyAlertLineCreated` back so the
+  // parent can stamp the resulting `drawingId` onto the alert. From
+  // then on the existing `drawing_event` → `notifyDrawingRemoved`
+  // path takes care of deletion (right-click → Remove on the line
+  // deletes the alert).
+  bridge.handleFire("createAlertLine", function (args) {
+    if (!widget || !widgetReady) return;
+    if (!args || typeof args.alertId !== "string") return;
+    var price = typeof args.price === "number" ? args.price : NaN;
+    if (!isFinite(price)) return;
+    var color = typeof args.color === "string" && args.color !== "" ? args.color : "#22c55e";
+    var label = typeof args.label === "string" ? args.label : ("Alert @ " + price.toFixed(2));
+    try {
+      var chart = widget.activeChart();
+      // Anchor the shape at "now" (in chart time-coords). TV pins
+      // horizontal_line shapes by price alone so the time anchor is
+      // cosmetic, but pass a real bar timestamp so the shape lands
+      // inside the visible range on first render.
+      var nowSec = Math.floor(Date.now() / 1000);
+      var id = chart.createShape(
+        { time: nowSec, price: price },
+        {
+          shape: "horizontal_line",
+          lock: true,
+          disableSelection: false,
+          disableSave: false,
+          overrides: {
+            linecolor: color,
+            linewidth: 1,
+            linestyle: 2,
+            showLabel: true,
+            text: label,
+            textcolor: color,
+            horzLabelsAlign: "right",
+            vertLabelsAlign: "top",
+          },
+        }
+      );
+      if (typeof id === "string" && id !== "") {
+        trackedDrawings.set(id, { type: "hline", lastPropsKey: "" });
+        bridge.fire("notifyAlertLineCreated", {
+          alertId: args.alertId,
+          drawingId: id,
+        });
+        console.log(
+          "[bridge] createAlertLine ok alert=" + args.alertId +
+          " drawing=" + id + " price=" + price.toFixed(2),
+        );
+      } else {
+        console.warn("[bridge] createAlertLine: createShape returned no id");
+      }
+    } catch (err) {
+      console.warn("[bridge] createAlertLine failed:", err);
     }
   });
   bridge.handleFire("setSymbol", function (symbol) {
@@ -775,6 +871,11 @@
         try {
           tv.subscribe("drawing_event", function (id, eventType) {
             if (typeof id !== "string" || id === "") return;
+            // Anything the user did to a drawing means it's the most
+            // recently interacted-with shape — keep it as a fallback
+            // for the right-click "Add alert" menu when
+            // `selection()` is empty.
+            rememberTouchedDrawing(id);
             if (eventType === "remove") {
               if (trackedDrawings.has(id)) {
                 bridge.fire("notifyDrawingRemoved", { drawingId: id });

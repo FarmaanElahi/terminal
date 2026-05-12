@@ -42,6 +42,7 @@ const FormulaEditor = lazy(() => import("../../FormulaEditor.js"));
 import {
   useAlertsDialogStore,
   type DrawingPrefill,
+  type FormulaPrefill,
 } from "../../../stores/alerts-dialog-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { Button } from "../../ui/button.js";
@@ -72,6 +73,12 @@ interface CreateAlertDialogProps {
   defaultFormula?: string;
   /** Pre-fill the timeframe. */
   defaultTimeframe?: string;
+  /** Full formula-mode prefill from the alerts-dialog store. Carries
+   *  the optional `chartInstanceId` that opts the created alert into
+   *  the chart's auto-drawn line. The individual `defaultSymbol` /
+   *  `defaultFormula` / `defaultTimeframe` props are kept for callers
+   *  that don't go through the store (screener, mini-chart). */
+  formulaPrefill?: FormulaPrefill | null;
   /** When present, the dialog opens in drawing mode bound to this TV shape. */
   drawingPrefill?: DrawingPrefill | null;
   onClose: () => void;
@@ -141,6 +148,7 @@ export function CreateAlertDialog({
   defaultSymbol,
   defaultFormula,
   defaultTimeframe,
+  formulaPrefill,
   drawingPrefill,
   onClose,
 }: CreateAlertDialogProps): React.ReactElement {
@@ -290,6 +298,11 @@ export function CreateAlertDialog({
           status: "active",
         });
       } else {
+        // `chartInstanceId` is set when the dialog was opened from a
+        // chart right-click. Stamp it onto the alert so the owning
+        // chart auto-draws a dashed horizontal line at the alert's
+        // price. Other entry points leave it undefined → no line.
+        const chartInstanceId = formulaPrefill?.chartInstanceId;
         createAlert({
           name: finalName,
           symbol: symbol.toUpperCase(),
@@ -301,6 +314,7 @@ export function CreateAlertDialog({
           channels,
           kind: "formula",
           status: "active",
+          ...(chartInstanceId !== undefined ? { chartInstanceId } : {}),
         });
       }
     }
@@ -633,6 +647,7 @@ export function CreateAlertDialogRoot(): React.ReactElement {
       defaultSymbol={state.prefill.symbol}
       defaultFormula={state.prefill.formula}
       defaultTimeframe={state.prefill.timeframe}
+      formulaPrefill={state.prefill}
     />
   );
 }

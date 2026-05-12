@@ -249,6 +249,15 @@ export function UpstoxChartWidget({
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeRef = useRef<ChartBridge | null>(null);
+  /** Bumped each time a new bridge is wired up via `onIframeLoad`.
+   *  Effects that depend on `bridgeRef.current` (the overlay-fanout
+   *  and auto-line effects) include this in their deps so they
+   *  re-run the moment the bridge becomes available — otherwise
+   *  the very first run happens before the iframe loads, bails out
+   *  on `bridge === null`, and never seeds `previousDrawingIdsRef`.
+   *  Subsequent prefs changes would then diff against an empty
+   *  baseline and skip `removeDrawing` for pre-existing alerts. */
+  const [bridgeTick, setBridgeTick] = useState(0);
   const currentSymbolRef = useRef<string>(initialSymbol);
 
   const onSettingsChangeRef = useRef(onSettingsChange);
@@ -559,6 +568,8 @@ export function UpstoxChartWidget({
 
     const bridge: ChartBridge = new MessageBridge(win);
     bridgeRef.current = bridge;
+    // Signal effects that depend on the bridge being available.
+    setBridgeTick((n) => n + 1);
 
     bridge.handle("resolveSymbol", async (symbol) => {
       const meta = await ensureSymbolMeta(symbol);
@@ -1014,7 +1025,11 @@ export function UpstoxChartWidget({
       }
     }
     previousDrawingIdsRef.current = current;
-  }, [linkedAlerts]);
+    // `bridgeTick` is included so the effect re-runs the instant the
+    // bridge becomes available — otherwise the first run (bridge null)
+    // bails out without seeding `previousDrawingIdsRef`, and a later
+    // delete diffs against an empty baseline → no `removeDrawing`.
+  }, [linkedAlerts, bridgeTick]);
 
   // ── Auto-line for chart-originated formula alerts ─────────────────
   //
@@ -1029,6 +1044,7 @@ export function UpstoxChartWidget({
   useEffect(() => {
     const bridge = bridgeRef.current;
     if (bridge === null) return;
+    void bridgeTick; // ensure we re-run when the bridge becomes ready
     for (const a of pendingLineAlerts) {
       if (inFlightLineRequestsRef.current.has(a.id)) continue;
       const m = PRICE_LINE_RE.exec(a.formula ?? "");
@@ -1053,7 +1069,7 @@ export function UpstoxChartWidget({
     for (const id of [...inFlightLineRequestsRef.current]) {
       if (!stillPending.has(id)) inFlightLineRequestsRef.current.delete(id);
     }
-  }, [pendingLineAlerts]);
+  }, [pendingLineAlerts, bridgeTick]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {

@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T46 (alerts: dashed line is read-only visual)");
+  console.log("[bridge] build 2026-05-12T47 (alerts: robust removeDrawing + diagnostic logs)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -409,14 +409,61 @@
   });
 
   bridge.handleFire("removeDrawing", function (args) {
-    if (!widget || !widgetReady) return;
-    if (!args || typeof args.drawingId !== "string") return;
-    try {
-      widget.activeChart().removeEntity(args.drawingId);
-      trackedDrawings.delete(args.drawingId);
-    } catch (err) {
-      console.warn("[bridge] removeDrawing failed:", err);
+    if (!args || typeof args.drawingId !== "string" || args.drawingId === "") {
+      console.warn("[bridge] removeDrawing: invalid args", args);
+      return;
     }
+    if (!widget || !widgetReady) {
+      console.warn(
+        "[bridge] removeDrawing: widget not ready, drawingId=" +
+        args.drawingId,
+      );
+      return;
+    }
+    var drawingId = args.drawingId;
+    var chart;
+    try { chart = widget.activeChart(); }
+    catch (e) {
+      console.warn("[bridge] removeDrawing: activeChart() threw:", e);
+      return;
+    }
+    // First attempt: plain removeEntity.
+    var existedBefore = false;
+    try {
+      existedBefore = chart.getShapeById(drawingId) !== null && chart.getShapeById(drawingId) !== undefined;
+    } catch (e) { /* ignore */ }
+    try {
+      chart.removeEntity(drawingId);
+    } catch (err) {
+      console.warn("[bridge] removeDrawing: removeEntity threw:", err);
+    }
+    // Verify the shape actually went away. If not, try unlocking it
+    // first then remove again — some CL builds refuse to remove a
+    // locked shape via the public API.
+    var stillThere = false;
+    try {
+      stillThere = chart.getShapeById(drawingId) !== null && chart.getShapeById(drawingId) !== undefined;
+    } catch (e) { /* ignore */ }
+    if (stillThere) {
+      console.warn(
+        "[bridge] removeDrawing: shape " + drawingId +
+        " survived first removeEntity — unlocking and retrying",
+      );
+      try {
+        var shape = chart.getShapeById(drawingId);
+        if (shape && typeof shape.setProperties === "function") {
+          shape.setProperties({ locked: false, frozen: false });
+        }
+      } catch (e) { /* ignore */ }
+      try { chart.removeEntity(drawingId); }
+      catch (e) { console.warn("[bridge] removeDrawing retry threw:", e); }
+    }
+    trackedDrawings.delete(drawingId);
+    console.log(
+      "[bridge] removeDrawing drawingId=" + drawingId +
+      " existedBefore=" + existedBefore +
+      " stillThereAfterFirst=" + stillThere,
+    );
   });
 
   // ── Auto-drawn alert line (formula alerts from chart right-click)

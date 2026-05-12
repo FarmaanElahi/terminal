@@ -1021,6 +1021,9 @@ export function UpstoxChartWidget({
     const current = new Set(overlays.map((o) => o.drawingId));
     for (const prev of previousDrawingIdsRef.current) {
       if (!current.has(prev)) {
+        console.log(
+          `[upstox-chart] removeDrawing drawingId=${prev} (alert deleted)`,
+        );
         bridge.fire("removeDrawing", { drawingId: prev });
       }
     }

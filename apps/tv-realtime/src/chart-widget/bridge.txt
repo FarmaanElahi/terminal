@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T43 (live 1m volume from vtt; daily volume = vtt)");
+  console.log("[bridge] build 2026-05-12T44 (alerts: context menu + drawing-event sync)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -164,6 +164,124 @@
     };
   }
 
+  // ── Alert-drawing helpers ───────────────────────────────────────
+  //
+  // Map TradingView's many shape-name aliases onto the three subtypes
+  // our alert schema supports (`hline`, `trendline`, `rectangle`).
+  // Returning `null` from these helpers means "not a supported alert
+  // drawing"; the caller should skip injecting any alert UI for it.
+  function classifyShapeName(name) {
+    if (typeof name !== "string") return null;
+    var n = name.toLowerCase();
+    if (n === "horizontal_line" || n === "horizontalline" || n === "horizline") {
+      return "hline";
+    }
+    if (
+      n === "trend_line" ||
+      n === "trendline" ||
+      n === "ray" ||
+      n === "extended"
+    ) {
+      return "trendline";
+    }
+    if (n === "rectangle") return "rectangle";
+    return null;
+  }
+
+  function readShapeGeometry(tvWidget, drawingId) {
+    if (!tvWidget || typeof tvWidget.activeChart !== "function") return null;
+    var chart;
+    try { chart = tvWidget.activeChart(); }
+    catch (e) { return null; }
+    var shape;
+    try { shape = chart.getShapeById(drawingId); }
+    catch (e) { return null; }
+    if (!shape) return null;
+
+    var name = null;
+    try {
+      var allShapes = chart.getAllShapes() || [];
+      for (var i = 0; i < allShapes.length; i++) {
+        if (allShapes[i] && allShapes[i].id === drawingId) {
+          name = allShapes[i].name;
+          break;
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    var kind = classifyShapeName(name);
+    if (kind === null) return null;
+
+    var points = [];
+    try { points = shape.getPoints() || []; }
+    catch (e) { /* ignore */ }
+
+    if (kind === "hline") {
+      if (points.length === 0) return null;
+      return {
+        shape: "hline",
+        trigger: "crosses_above",
+        price: Math.round(points[0].price * 100) / 100,
+      };
+    }
+    if (kind === "trendline") {
+      if (points.length < 2) return null;
+      return {
+        shape: "trendline",
+        trigger: "crosses_above",
+        points: [
+          { time: points[0].time, price: points[0].price },
+          { time: points[1].time, price: points[1].price },
+        ],
+      };
+    }
+    // Rectangle — TV gives two corners. Normalise into top/bottom +
+    // left/right so the runner doesn't have to.
+    if (points.length < 2) return null;
+    var p0 = points[0];
+    var p1 = points[1];
+    return {
+      shape: "rectangle",
+      trigger: "enters",
+      left: Math.min(p0.time, p1.time),
+      right: Math.max(p0.time, p1.time),
+      top: Math.max(p0.price, p1.price),
+      bottom: Math.min(p0.price, p1.price),
+    };
+  }
+
+  /**
+   * If the currently-selected entity is exactly one supported drawing,
+   * return its id + classified kind + geometry. Returns null otherwise.
+   */
+  function readSelectedShapeForAlert(tvWidget) {
+    if (!tvWidget || typeof tvWidget.activeChart !== "function") return null;
+    var chart;
+    try { chart = tvWidget.activeChart(); }
+    catch (e) { return null; }
+    var selection;
+    try { selection = chart.selection(); }
+    catch (e) { return null; }
+    if (!selection || typeof selection.allSources !== "function") return null;
+    var sources;
+    try { sources = selection.allSources() || []; }
+    catch (e) { return null; }
+    if (sources.length !== 1) return null;
+    var src = sources[0];
+    var id = null;
+    try {
+      // Different CL builds expose the id under slightly different
+      // method names. Try the common ones in order.
+      if (typeof src.id === "function") id = src.id();
+      else if (typeof src.entityId === "function") id = src.entityId();
+      else if (typeof src._line === "object" && src._line && src._line.id) id = src._line.id;
+    } catch (e) { /* ignore */ }
+    if (typeof id !== "string" || id === "") return null;
+    var geometry = readShapeGeometry(tvWidget, id);
+    if (geometry === null) return null;
+    return { id: id, kind: geometry.shape, geometry: geometry };
+  }
+
   // ── Chart wiring ────────────────────────────────────────────────
 
   const SUPPORTED_RESOLUTIONS = [
@@ -191,7 +309,13 @@
   let widget = null;
   let widgetReady = false;
   let currentSymbol = "";
+  let currentResolution = "1D";
+  let chartInstanceId = "";
   let pendingSetSymbol = null;
+  /** Drawing ids the parent has asked us to track. Used to throttle
+   *  noisy `drawing_event` traffic to only the shapes that actually
+   *  carry an alert. */
+  const trackedDrawings = new Map(); // id → { type, lastPropsKey }
   /** TV's `(symbolInfo, resolution, onTick, listenerGuid)` →
    *  bridge stream handle. Lets us cancel cleanly when TV unsubscribes. */
   const tvSubscriptions = new Map();
@@ -206,7 +330,57 @@
   bridge.handleFire("init", function (args) {
     if (mounted) return;
     mounted = true;
+    currentResolution = args.initialResolution || "1D";
+    chartInstanceId = args.chartInstanceId || "";
     mountWidget(args);
+  });
+
+  // ── Alert overlays ────────────────────────────────────────────
+  //
+  // Parent pushes the full desired-state for alert-linked drawings.
+  // We walk the list, set per-shape `linecolor` + name suffix, and
+  // (re)register the drawing id in `trackedDrawings` so subsequent
+  // drawing events fire the right notifications.
+  bridge.handleFire("applyAlertOverlays", function (args) {
+    if (!widget || !widgetReady) return;
+    const alerts = (args && Array.isArray(args.alerts)) ? args.alerts : [];
+    const seen = new Set();
+    for (const o of alerts) {
+      if (!o || typeof o.drawingId !== "string" || o.drawingId === "") continue;
+      seen.add(o.drawingId);
+      try {
+        const shape = widget.activeChart().getShapeById(o.drawingId);
+        if (!shape) continue;
+        // Set the line color to mirror the alert's status.
+        // `linecolor` covers hline + trendline; rectangles use
+        // `bordercolor`. Set both — TV silently ignores the
+        // irrelevant one.
+        try { shape.setProperties({ linecolor: o.color, bordercolor: o.color }); }
+        catch (e) { /* ignore */ }
+        if (!trackedDrawings.has(o.drawingId)) {
+          trackedDrawings.set(o.drawingId, { type: null, lastPropsKey: "" });
+        }
+      } catch (err) {
+        console.warn("[bridge] applyAlertOverlays setProperties failed:", err);
+      }
+    }
+    // Drop tracking entries for drawings no longer in the overlay
+    // set (the alert was deleted but the shape persists). The shape
+    // itself isn't removed here — that's `removeDrawing`'s job.
+    for (const id of Array.from(trackedDrawings.keys())) {
+      if (!seen.has(id)) trackedDrawings.delete(id);
+    }
+  });
+
+  bridge.handleFire("removeDrawing", function (args) {
+    if (!widget || !widgetReady) return;
+    if (!args || typeof args.drawingId !== "string") return;
+    try {
+      widget.activeChart().removeEntity(args.drawingId);
+      trackedDrawings.delete(args.drawingId);
+    } catch (err) {
+      console.warn("[bridge] removeDrawing failed:", err);
+    }
   });
   bridge.handleFire("setSymbol", function (symbol) {
     if (widget !== null && widgetReady && symbol !== currentSymbol) {
@@ -514,7 +688,7 @@
             var hasPrice =
               typeof price === "number" && isFinite(price) && price > 0;
             var rounded = hasPrice ? Math.round(price * 100) / 100 : null;
-            return [
+            var items = [
               {
                 position: "top",
                 text:
@@ -527,12 +701,109 @@
                   });
                 },
               },
-              "-",
             ];
+
+            // ── Add-alert-on-drawing entry ────────────────────
+            // When the user right-clicks on a TV drawing, that
+            // drawing is auto-selected. We inspect the current
+            // selection — if it's a single supported shape, offer
+            // "Add alert on this drawing" pre-filled with the
+            // shape's geometry.
+            try {
+              var selectedShape = readSelectedShapeForAlert(tv);
+              if (selectedShape !== null) {
+                items.push({
+                  position: "top",
+                  text: "Add alert on this " + selectedShape.kind,
+                  click: function () {
+                    bridge.fire("requestCreateDrawingAlert", {
+                      symbol: sym,
+                      timeframe: currentResolution,
+                      drawingId: selectedShape.id,
+                      drawingType: selectedShape.kind,
+                      geometry: selectedShape.geometry,
+                      chartInstanceId: chartInstanceId,
+                    });
+                  },
+                });
+              }
+            } catch (err) {
+              console.warn("[bridge] selected-shape detection failed:", err);
+            }
+            if (rounded !== null) {
+              items.push({
+                position: "top",
+                text: "Alert above @ " + rounded.toFixed(2),
+                click: function () {
+                  bridge.fire("requestCreateFormulaAlert", {
+                    symbol: sym,
+                    price: rounded,
+                    op: ">=",
+                    timeframe: currentResolution,
+                  });
+                },
+              });
+              items.push({
+                position: "top",
+                text: "Alert below @ " + rounded.toFixed(2),
+                click: function () {
+                  bridge.fire("requestCreateFormulaAlert", {
+                    symbol: sym,
+                    price: rounded,
+                    op: "<=",
+                    timeframe: currentResolution,
+                  });
+                },
+              });
+            }
+            items.push("-");
+            return items;
           });
-          console.log("[bridge] context-menu Trade entry registered");
+          console.log("[bridge] context-menu Trade + Alert entries registered");
         } catch (err) {
           console.warn("[bridge] onContextMenu register failed:", err);
+        }
+
+        // ── Drawing-event subscription ─────────────────────────
+        //
+        // TV fires `drawing_event` with (id, eventType). We care
+        // about three: `remove` (drop linked alerts), `move` /
+        // `points_changed` / `properties_changed` (sync geometry
+        // to the alert). We only notify the parent for ids in
+        // `trackedDrawings` so non-alert drawings don't generate
+        // wire traffic.
+        try {
+          tv.subscribe("drawing_event", function (id, eventType) {
+            if (typeof id !== "string" || id === "") return;
+            if (eventType === "remove") {
+              if (trackedDrawings.has(id)) {
+                bridge.fire("notifyDrawingRemoved", { drawingId: id });
+                trackedDrawings.delete(id);
+              }
+              return;
+            }
+            if (
+              eventType === "move" ||
+              eventType === "points_changed" ||
+              eventType === "properties_changed"
+            ) {
+              if (!trackedDrawings.has(id)) return;
+              try {
+                var geometry = readShapeGeometry(tv, id);
+                if (geometry !== null) {
+                  bridge.fire("notifyDrawingMoved", {
+                    drawingId: id,
+                    geometry: geometry,
+                  });
+                }
+              } catch (err) {
+                console.warn("[bridge] drawing_event geometry read failed:", err);
+              }
+            }
+          });
+          console.log("[bridge] drawing_event subscribed");
+        } catch (err) {
+          console.warn("[bridge] drawing_event subscribe failed:", err);
         }
         // Per-instance state persistence — TV fires `onAutoSaveNeeded`
         // whenever drawings / studies / pane layout change. We dump

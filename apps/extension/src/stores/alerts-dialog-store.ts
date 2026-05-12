@@ -1,0 +1,78 @@
+/**
+ * Global state for the Create / Edit Alert dialog.
+ *
+ * Several surfaces want to pop the same dialog — the alerts widget's "+"
+ * button, the chart's right-click "Alert above @ X" entry, the
+ * "Add alert on this drawing" entry from the chart's items_processor.
+ * Routing through one store keeps a single `<CreateAlertDialog />`
+ * mounted at app root and lets every caller pre-fill the fields they
+ * have (symbol, formula, drawing geometry, …).
+ */
+
+import type {
+  Alert,
+  DrawingCondition,
+  DrawingShape,
+} from "@terminal/shared";
+import { create } from "zustand";
+
+export interface FormulaPrefill {
+  symbol?: string;
+  formula?: string;
+  timeframe?: string;
+}
+
+export interface DrawingPrefill {
+  symbol: string;
+  timeframe: string;
+  drawingId: string;
+  drawingType: DrawingShape;
+  geometry: DrawingCondition;
+  chartInstanceId: string;
+}
+
+export type DialogState =
+  | { open: false }
+  | {
+      open: true;
+      mode: "formula";
+      prefill: FormulaPrefill;
+      editAlert?: Alert | null;
+    }
+  | {
+      open: true;
+      mode: "drawing";
+      prefill: DrawingPrefill;
+      editAlert?: Alert | null;
+    };
+
+interface AlertsDialogActions {
+  showFormula: (args: { prefill?: FormulaPrefill; editAlert?: Alert | null }) => void;
+  showDrawing: (args: { prefill: DrawingPrefill; editAlert?: Alert | null }) => void;
+  close: () => void;
+}
+
+export type AlertsDialogStore = { state: DialogState } & AlertsDialogActions;
+
+export const useAlertsDialogStore = create<AlertsDialogStore>((set) => ({
+  state: { open: false },
+  showFormula: ({ prefill, editAlert }) =>
+    set({
+      state: {
+        open: true,
+        mode: "formula",
+        prefill: prefill ?? {},
+        editAlert: editAlert ?? null,
+      },
+    }),
+  showDrawing: ({ prefill, editAlert }) =>
+    set({
+      state: {
+        open: true,
+        mode: "drawing",
+        prefill,
+        editAlert: editAlert ?? null,
+      },
+    }),
+  close: () => set({ state: { open: false } }),
+}));

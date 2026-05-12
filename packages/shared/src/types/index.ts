@@ -167,14 +167,86 @@ export type AlertFrequency = "once" | "once_per_minute" | "once_per_bar" | "end_
  */
 export type AlertSound = "none" | "beep" | "buzzer" | "digital" | "chime";
 
+/**
+ * Drawing-alert kinds. Each maps to a native TradingView shape the user
+ * drew on the chart; the alert's geometry rides alongside in `condition`
+ * and stays in sync with the shape via the chart bridge's
+ * `notifyDrawingMoved` event.
+ */
+export type DrawingShape = "hline" | "trendline" | "rectangle";
+
+export type DrawingTrigger =
+  | "crosses_above"
+  | "crosses_below"
+  | "enters"
+  | "exits"
+  | "enters_or_exits";
+
+export interface DrawingPoint {
+  /** Unix seconds (TV bar timestamp space). */
+  time: number;
+  price: number;
+}
+
+/**
+ * Geometry + trigger for a drawing alert. Discriminated by `shape`.
+ *
+ * Coordinates are stored in the chart's natural coord space — `price`
+ * is the y-axis value, `time` is unix seconds. The runner compares the
+ * last bar's close + timestamp directly against these.
+ */
+export type DrawingCondition =
+  | {
+      shape: "hline";
+      trigger: "crosses_above" | "crosses_below";
+      price: number;
+    }
+  | {
+      shape: "trendline";
+      trigger: "crosses_above" | "crosses_below";
+      points: [DrawingPoint, DrawingPoint];
+    }
+  | {
+      shape: "rectangle";
+      trigger: "enters" | "exits" | "enters_or_exits";
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    };
+
 export interface Alert {
   readonly id: string;
   name: string;
   symbol: string;
-  /** Trigger formula in the screener DSL (e.g. `C > 1500`, `RSI(C,14) > 80`). */
-  formula: string;
+  /**
+   * Trigger formula in the screener DSL (e.g. `C > 1500`, `RSI(C,14) > 80`).
+   * Required for formula alerts; optional for drawing alerts (which use
+   * `condition` instead).
+   */
+  formula?: string;
   /** Timeframe to evaluate against. Default `1D`. */
   timeframe?: string;
+  /**
+   * Polymorphic discriminator. Absent (legacy alerts) and `"formula"`
+   * both mean "evaluate `formula` against bars"; `"drawing"` evaluates
+   * `condition` against the last bar's close + timestamp.
+   */
+  kind?: "formula" | "drawing";
+  /** Drawing-mode trigger. Required when `kind === "drawing"`. */
+  condition?: DrawingCondition;
+  /**
+   * TV shape id this alert is bound to (drawing alerts only). Used to
+   * keep the alert geometry in sync with the on-chart drawing, and to
+   * remove the shape from the chart when the alert is deleted.
+   */
+  drawingId?: string;
+  /**
+   * Widget instance id of the chart that owns the linked drawing. Lets
+   * the chart filter alerts to its own drawings + propagate visual
+   * styling (color, label) back to TV.
+   */
+  chartInstanceId?: string;
   /** Optional formula guards — alert fires only when ALL guards are truthy. */
   guardConditions?: string[];
   /** How often to re-arm after firing. Default `once`. */

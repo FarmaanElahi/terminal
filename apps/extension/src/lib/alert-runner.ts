@@ -36,10 +36,13 @@
 
 import {
   computeLookback,
+  drawingConditionSummary,
+  evaluateDrawingTruthy,
   evaluateLast,
   parse,
   shouldFire,
   type Alert,
+  type DrawingCondition,
   type Node,
   type OhlcvView,
 } from "@terminal/shared";
@@ -52,14 +55,21 @@ import { useAlertLogsStore } from "../stores/alert-logs-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
 
 interface CompiledAlert {
+  kind: "formula" | "drawing";
+  /** Formula source (formula alerts only). */
   formula: string;
   /** Joined-string fingerprint of guard formulas — used for change detect. */
   guardsKey: string;
-  /** Symbol|timeframe|formula|guards — full identity for re-subscription. */
+  /** Symbol|timeframe|kind|formula-or-condition|guards — full identity
+   *  for re-subscription. */
   compileKey: string;
   ast: Node | null;
   lookback: number;
   guards: Array<{ ast: Node | null; lookback: number }>;
+  /** Drawing condition snapshot (drawing alerts only). The runner reads
+   *  `condition.trigger` to decide between rising-edge (`enters` / `exits`
+   *  / `crosses_*`) and any-transition (`enters_or_exits`). */
+  condition: DrawingCondition | null;
   /** Last bars snapshot — driven by `bus.subscribeBars` callbacks. */
   bars: Bar[];
   /** Cached previous evaluation result for rising-edge detection. */
@@ -69,6 +79,9 @@ interface CompiledAlert {
   /** Compile error message — disables evaluation. */
   error: string | null;
 }
+
+const GUARDS_SEP = "";
+const KEY_SEP = "";
 
 export function useAlertRunner(): void {
   // Stable fingerprint of the active alert *set*. Used to gate
@@ -111,19 +124,27 @@ export function useAlertRunner(): void {
       }
     }
 
-    // Add or refresh alerts whose formula / guards changed.
+    // Add or refresh alerts whose formula / guards / condition changed.
     // Note: symbol or timeframe changes also need a re-subscribe; we
     // bundle them into the compile key so any drift triggers a clean
     // dispose + re-create.
     for (const [id, alert] of live) {
       const guards = alert.guardConditions ?? [];
-      const guardsKey = guards.join("\u0001");
-      const compileKey = `${alert.symbol}\u0002${alert.timeframe ?? "1D"}\u0002${alert.formula}\u0002${guardsKey}`;
+      const guardsKey = guards.join(GUARDS_SEP);
+      const kind: "formula" | "drawing" =
+        alert.kind === "drawing" ? "drawing" : "formula";
+      const triggerKey =
+        kind === "drawing"
+          ? JSON.stringify(alert.condition ?? null)
+          : alert.formula ?? "";
+      const compileKey =
+        `${alert.symbol}${KEY_SEP}${alert.timeframe ?? "1D"}${KEY_SEP}${kind}` +
+        `${KEY_SEP}${triggerKey}${KEY_SEP}${guardsKey}`;
 
       const existing = compiled.get(id);
       if (
         existing !== undefined &&
-        existing.formula === alert.formula &&
+        existing.kind === kind &&
         existing.guardsKey === guardsKey &&
         existing.compileKey === compileKey
       ) {
@@ -138,24 +159,42 @@ export function useAlertRunner(): void {
       }
 
       const c: CompiledAlert = {
-        formula: alert.formula,
+        kind,
+        formula: alert.formula ?? "",
         guardsKey,
         compileKey,
         ast: null,
         lookback: 0,
         guards: [],
+        condition: kind === "drawing" ? alert.condition ?? null : null,
         bars: [],
         prev: null,
         disposers: [],
         error: null,
       };
 
-      try {
-        const ast = parse(alert.formula);
-        c.ast = ast;
-        c.lookback = computeLookback(ast);
-      } catch (err) {
-        c.error = err instanceof Error ? err.message : String(err);
+      if (kind === "formula") {
+        if (alert.formula === undefined || alert.formula.trim() === "") {
+          c.error = "formula alert is missing its formula";
+        } else {
+          try {
+            const ast = parse(alert.formula);
+            c.ast = ast;
+            c.lookback = computeLookback(ast);
+          } catch (err) {
+            c.error = err instanceof Error ? err.message : String(err);
+          }
+        }
+      } else {
+        // Drawing alert: no formula parsing. Two-bar lookback is
+        // enough — we only need the latest close + bar timestamp for
+        // the truthy check; `shouldFire` handles edge detection on top
+        // of that.
+        if (c.condition === null) {
+          c.error = "drawing alert is missing its condition";
+        } else {
+          c.lookback = 2;
+        }
       }
 
       for (const g of guards) {
@@ -225,7 +264,7 @@ function evaluateAndDispatch(
   alertSnapshot: Alert,
   c: CompiledAlert,
 ): void {
-  if (c.ast === null || c.error !== null) return;
+  if (c.error !== null) return;
   const bars = c.bars;
   if (bars.length < c.lookback) return;
 
@@ -235,49 +274,76 @@ function evaluateAndDispatch(
   const alert = usePrefsStore.getState().alerts.find((a) => a.id === id);
   if (alert === undefined || alert.status !== "active") return;
 
-  const view = barsToView(bars);
-
   let truthy: boolean;
-  try {
-    const r = evaluateLast(c.ast, view);
-    truthy =
-      typeof r === "boolean"
-        ? r
-        : typeof r === "number" && Number.isFinite(r)
-          ? r > 0
-          : false;
-  } catch {
-    return;
-  }
+  const lastBar = bars[bars.length - 1]!;
+  const lastClose = lastBar[4];
+  const lastTsSec = lastBar[0];
 
-  if (truthy && c.guards.length > 0) {
-    for (const g of c.guards) {
-      if (g.ast === null || bars.length < g.lookback) {
-        truthy = false;
-        break;
-      }
-      try {
-        const gr = evaluateLast(g.ast, view);
-        const gTruthy =
-          typeof gr === "boolean"
-            ? gr
-            : typeof gr === "number" && Number.isFinite(gr)
-              ? gr > 0
-              : false;
-        if (!gTruthy) {
+  if (c.kind === "drawing") {
+    if (c.condition === null) return;
+    truthy = evaluateDrawingTruthy(c.condition, lastClose, lastTsSec);
+  } else {
+    if (c.ast === null) return;
+    const view = barsToView(bars);
+    try {
+      const r = evaluateLast(c.ast, view);
+      truthy =
+        typeof r === "boolean"
+          ? r
+          : typeof r === "number" && Number.isFinite(r)
+            ? r > 0
+            : false;
+    } catch {
+      return;
+    }
+
+    if (truthy && c.guards.length > 0) {
+      for (const g of c.guards) {
+        if (g.ast === null || bars.length < g.lookback) {
           truthy = false;
           break;
         }
-      } catch {
-        truthy = false;
-        break;
+        try {
+          const gr = evaluateLast(g.ast, view);
+          const gTruthy =
+            typeof gr === "boolean"
+              ? gr
+              : typeof gr === "number" && Number.isFinite(gr)
+                ? gr > 0
+                : false;
+          if (!gTruthy) {
+            truthy = false;
+            break;
+          }
+        } catch {
+          truthy = false;
+          break;
+        }
       }
     }
   }
 
   const nowMs = Date.now();
-  if (shouldFire(alert, c.prev, truthy, nowMs)) {
-    const lastClose = bars[bars.length - 1]![4];
+  // Rectangle `enters_or_exits` fires on ANY transition of the
+  // "inside" boolean — we still want cooldown / status guards, just
+  // not the rising-edge gate. Synthesise a rising edge for `shouldFire`
+  // by feeding (false, true) on each transition.
+  const isAnyTransition =
+    c.kind === "drawing" &&
+    c.condition !== null &&
+    c.condition.shape === "rectangle" &&
+    c.condition.trigger === "enters_or_exits";
+
+  let fire = false;
+  if (isAnyTransition) {
+    if (c.prev !== null && c.prev !== truthy) {
+      fire = shouldFire(alert, false, true, nowMs);
+    }
+  } else {
+    fire = shouldFire(alert, c.prev, truthy, nowMs);
+  }
+
+  if (fire) {
     dispatchFire(alert, lastClose);
   }
   c.prev = truthy;
@@ -310,7 +376,11 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
 
 function buildMessage(alert: Alert, value: number | undefined): string {
   const v = typeof value === "number" ? ` (${value.toFixed(2)})` : "";
-  return `${alert.symbol} · ${alert.formula}${v}`;
+  const trigger =
+    alert.kind === "drawing" && alert.condition !== undefined
+      ? drawingConditionSummary(alert.condition)
+      : alert.formula ?? "";
+  return `${alert.symbol} · ${trigger}${v}`;
 }
 
 async function fireChromeNotification(

@@ -10,6 +10,7 @@ import { CommandPalette } from "../components/CommandPalette.js";
 import { LayoutEngine } from "../components/dashboard/layout-engine.js";
 import { WidgetPortalProvider } from "../components/dashboard/widget-portal.js";
 import { AppHeader } from "../components/layout/header.js";
+import { CreateAlertDialogRoot } from "../components/widgets/alerts/create-alert-dialog.js";
 import { KiteAccountsDialog } from "../components/KiteAccountsDialog.js";
 import { KiteOrderDialog } from "../components/widgets/kite/kite-order-dialog.js";
 import { getBusClient } from "../lib/bus-client.js";
@@ -160,6 +161,7 @@ function Workspace(): React.ReactElement {
         <CommandPalette />
         <KiteOrderDialog />
         <KiteAccountsDialog />
+        <CreateAlertDialogRoot />
       </div>
     </DndProvider>
   );

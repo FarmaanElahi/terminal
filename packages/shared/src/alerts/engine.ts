@@ -9,7 +9,11 @@
  * just answers "should this alert fire right now?".
  */
 
-import type { Alert, AlertFrequency } from "../types/index.js";
+import type {
+  Alert,
+  AlertFrequency,
+  DrawingCondition,
+} from "../types/index.js";
 
 /**
  * Edge-triggered: fire when the formula transitions from falsy → truthy.
@@ -92,4 +96,78 @@ export function shouldFire(
   if (!isRisingEdge(prevTruthy, currentTruthy)) return false;
   if (!isCooldownExpired(alert, nowMs)) return false;
   return true;
+}
+
+/**
+ * Pure truthy-evaluator for a drawing alert's geometry against the
+ * latest bar. Returns the boolean the runner feeds into rising-edge
+ * detection (`shouldFire`) — i.e. *not* edge-triggered itself.
+ *
+ *   - **hline / `crosses_above`** → close ≥ price.
+ *   - **hline / `crosses_below`** → close ≤ price.
+ *   - **trendline** → interpolate the line's y at `lastBarTsSec` and
+ *     compare like hline. Degenerate (same-time) points fall back to
+ *     the second point's price.
+ *   - **rectangle / `enters`** → truthy when (time ∈ [left,right] ∧
+ *     close ∈ [bottom,top]); rising-edge = just-entered.
+ *   - **rectangle / `exits`** → truthy when NOT-inside; rising-edge =
+ *     just-exited.
+ *   - **rectangle / `enters_or_exits`** → the runner handles this
+ *     specially by tracking the previous "inside" boolean and firing
+ *     on any transition. This helper returns `inside` for that case;
+ *     callers must not feed it into `shouldFire` directly.
+ */
+export function evaluateDrawingTruthy(
+  condition: DrawingCondition,
+  lastClose: number,
+  lastBarTsSec: number,
+): boolean {
+  if (!Number.isFinite(lastClose) || !Number.isFinite(lastBarTsSec)) {
+    return false;
+  }
+  if (condition.shape === "hline") {
+    return condition.trigger === "crosses_above"
+      ? lastClose >= condition.price
+      : lastClose <= condition.price;
+  }
+  if (condition.shape === "trendline") {
+    const [p1, p2] = condition.points;
+    const dt = p2.time - p1.time;
+    const lineY =
+      dt === 0
+        ? p2.price
+        : p1.price + ((p2.price - p1.price) * (lastBarTsSec - p1.time)) / dt;
+    return condition.trigger === "crosses_above"
+      ? lastClose >= lineY
+      : lastClose <= lineY;
+  }
+  // Rectangle.
+  const inside =
+    lastBarTsSec >= condition.left &&
+    lastBarTsSec <= condition.right &&
+    lastClose >= condition.bottom &&
+    lastClose <= condition.top;
+  if (condition.trigger === "enters") return inside;
+  if (condition.trigger === "exits") return !inside;
+  // enters_or_exits — caller tracks transitions; return inside as the
+  // shared state variable.
+  return inside;
+}
+
+/**
+ * Reference value the runner reports on a drawing-alert fire — what the
+ * "value at fire time" should be in logs / notifications. For hline /
+ * trendline this is the threshold price; for rectangles it's the close
+ * that triggered. Used by the runner's `buildMessage` for human-readable
+ * log entries.
+ */
+export function drawingConditionSummary(condition: DrawingCondition): string {
+  if (condition.shape === "hline") {
+    return `hline ${condition.trigger} ${condition.price.toFixed(2)}`;
+  }
+  if (condition.shape === "trendline") {
+    const [p1, p2] = condition.points;
+    return `trendline ${condition.trigger} (${p1.price.toFixed(2)}→${p2.price.toFixed(2)})`;
+  }
+  return `rectangle ${condition.trigger} [${condition.bottom.toFixed(2)}–${condition.top.toFixed(2)}]`;
 }

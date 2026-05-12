@@ -539,6 +539,9 @@ function extractPriceLineMarkers(
   const out: PriceLineMarker[] = [];
   for (const a of alerts) {
     if (a.status !== "active") continue;
+    // Drawing alerts have no `formula`; their on-chart visual is the
+    // TV drawing itself, not a synthesised mini-chart price line.
+    if (a.formula === undefined || a.formula === "") continue;
     const m = PRICE_LINE_RE.exec(a.formula);
     if (m === null) continue;
     const op = m[1]!;

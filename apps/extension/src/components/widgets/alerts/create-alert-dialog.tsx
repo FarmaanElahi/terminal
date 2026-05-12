@@ -1,22 +1,23 @@
 /**
- * Create / edit alert modal — port of terminal-data's
- * `create-alert-dialog.tsx`. Fields:
+ * Create / edit alert modal — handles both formula and drawing alerts.
  *
- *   - **Name**     — optional; defaults to `${symbol} ${formula}` if blank.
- *   - **Symbol**   — required; uppercased; disabled in edit mode.
- *   - **Timeframe** — TV resolution string. Same defaults as the screener.
- *   - **Formula**   — trigger condition (formula DSL). Validates on type.
- *   - **Guards**    — optional list of formulas; ALL must be truthy for
- *                    the trigger to fire.
- *   - **Frequency** — once / once_per_minute / once_per_bar / end_of_day.
- *   - **Sound**     — synthesised beep family (none / beep / buzzer /
- *                    digital / chime). "Listen" plays the chosen sound.
- *   - **Channels**  — in_app + chrome_notification + sound checkboxes.
+ * Two creation flows:
  *
- * v1 deliberately omits drawing-based alerts (we don't ship a full TV
- * Charting Library; the lightweight-charts mini-chart can render
- * horizontal price lines but not trendlines / rectangles). Easy to
- * layer on later — the schema reserves space for it.
+ *  - **Formula alert** — the default. The user types a screener-DSL
+ *    expression (e.g. `C > 1500`, `RSI(C,14) > 80`); the runner
+ *    evaluates it per-tick on the selected symbol + timeframe.
+ *
+ *  - **Drawing alert** — opened from the chart with a TV-drawing
+ *    pre-selected (`drawingPrefill` set). Geometry is owned by the
+ *    chart (drag the shape → alert geometry updates automatically);
+ *    the dialog only configures `trigger`, frequency, sound, etc.
+ *
+ * Two callers shapes:
+ *  1. Prop-driven — `open` + `editAlert` + `defaultSymbol` etc. Used
+ *     by the alerts widget, screener, mini-chart (legacy surfaces).
+ *  2. Store-driven — `useAlertsDialogStore` provides pre-fill from
+ *     non-React callers (the chart bridge). Mount one
+ *     `<CreateAlertDialogRoot />` at app root to wire it up.
  */
 
 import {
@@ -26,6 +27,8 @@ import {
   type AlertChannel,
   type AlertFrequency,
   type AlertSound,
+  type DrawingCondition,
+  type DrawingShape,
 } from "@terminal/shared";
 import { Plus, Trash2, Volume2 } from "lucide-react";
 import type React from "react";
@@ -36,6 +39,10 @@ import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
 // Monaco editor — lazy-loaded; falls back to a plain textarea while the
 // ~3 MB bundle resolves on first dialog open.
 const FormulaEditor = lazy(() => import("../../FormulaEditor.js"));
+import {
+  useAlertsDialogStore,
+  type DrawingPrefill,
+} from "../../../stores/alerts-dialog-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { Button } from "../../ui/button.js";
 import {
@@ -65,6 +72,8 @@ interface CreateAlertDialogProps {
   defaultFormula?: string;
   /** Pre-fill the timeframe. */
   defaultTimeframe?: string;
+  /** When present, the dialog opens in drawing mode bound to this TV shape. */
+  drawingPrefill?: DrawingPrefill | null;
   onClose: () => void;
 }
 
@@ -109,15 +118,37 @@ const ALL_CHANNELS: ReadonlyArray<{ value: AlertChannel; label: string }> = [
   { value: "sound", label: "Sound" },
 ];
 
+type DrawingTriggerOption = { value: string; label: string };
+const DRAWING_TRIGGERS: Record<DrawingShape, DrawingTriggerOption[]> = {
+  hline: [
+    { value: "crosses_above", label: "Crosses above" },
+    { value: "crosses_below", label: "Crosses below" },
+  ],
+  trendline: [
+    { value: "crosses_above", label: "Crosses above" },
+    { value: "crosses_below", label: "Crosses below" },
+  ],
+  rectangle: [
+    { value: "enters", label: "Enters box" },
+    { value: "exits", label: "Exits box" },
+    { value: "enters_or_exits", label: "Enters or exits" },
+  ],
+};
+
 export function CreateAlertDialog({
   open,
   editAlert,
   defaultSymbol,
   defaultFormula,
   defaultTimeframe,
+  drawingPrefill,
   onClose,
 }: CreateAlertDialogProps): React.ReactElement {
   const isEditing = editAlert != null;
+  const isDrawingMode =
+    (isEditing && editAlert?.kind === "drawing") ||
+    (!isEditing && drawingPrefill != null);
+
   const createAlert = usePrefsStore((s) => s.createAlert);
   const updateAlert = usePrefsStore((s) => s.updateAlert);
 
@@ -133,6 +164,9 @@ export function CreateAlertDialog({
     "chrome_notification",
     "sound",
   ]);
+  /** Drawing-mode trigger. Stored separately from `condition` so the
+   *  user's choice survives geometry updates. */
+  const [drawingTrigger, setDrawingTrigger] = useState<string>("crosses_above");
 
   // Re-seed every time the dialog opens.
   useEffect(() => {
@@ -140,13 +174,30 @@ export function CreateAlertDialog({
     if (editAlert) {
       setName(editAlert.name ?? "");
       setSymbol(editAlert.symbol);
-      setFormula(editAlert.formula);
+      setFormula(editAlert.formula ?? "");
       setTimeframe(editAlert.timeframe ?? "1D");
       setGuards(editAlert.guardConditions ?? []);
       setFrequency(editAlert.frequency ?? "once");
       setSound(editAlert.alertSound ?? "beep");
       setChannels(
         editAlert.channels ?? ["in_app", "chrome_notification", "sound"],
+      );
+      if (editAlert.kind === "drawing" && editAlert.condition !== undefined) {
+        setDrawingTrigger(
+          (editAlert.condition as { trigger: string }).trigger,
+        );
+      }
+    } else if (drawingPrefill != null) {
+      setName("");
+      setSymbol(drawingPrefill.symbol);
+      setFormula("");
+      setTimeframe(drawingPrefill.timeframe);
+      setGuards([]);
+      setFrequency("once");
+      setSound("beep");
+      setChannels(["in_app", "chrome_notification", "sound"]);
+      setDrawingTrigger(
+        DRAWING_TRIGGERS[drawingPrefill.drawingType][0]!.value,
       );
     } else {
       setName("");
@@ -157,13 +208,14 @@ export function CreateAlertDialog({
       setFrequency("once");
       setSound("beep");
       setChannels(["in_app", "chrome_notification", "sound"]);
+      setDrawingTrigger("crosses_above");
     }
-  }, [open, editAlert, defaultSymbol, defaultFormula, defaultTimeframe]);
+  }, [open, editAlert, defaultSymbol, defaultFormula, defaultTimeframe, drawingPrefill]);
 
   // Live validation — green text when the formula parses, destructive when not.
   const formulaErr = useMemo(
-    () => validateFormula(formula),
-    [formula],
+    () => (isDrawingMode ? null : validateFormula(formula)),
+    [formula, isDrawingMode],
   );
   const guardErrs = useMemo(
     () => guards.map((g) => validateFormula(g)),
@@ -171,41 +223,86 @@ export function CreateAlertDialog({
   );
 
   const symbolValid = /^[A-Z0-9]+:[A-Z0-9._-]+$/.test(symbol.toUpperCase());
-  const canSave =
-    symbolValid && formula.trim().length > 0 && formulaErr === null;
+  const canSave = isDrawingMode
+    ? symbolValid
+    : symbolValid && formula.trim().length > 0 && formulaErr === null;
 
   const handleSave = (): void => {
     if (!canSave) return;
     const trimmed = name.trim();
-    const finalName = trimmed.length > 0 ? trimmed : `${symbol} · ${formula}`;
     const cleanedGuards = guards.filter((g) => g.trim().length > 0);
 
-    if (isEditing && editAlert) {
-      updateAlert(editAlert.id, {
-        name: finalName,
-        symbol: symbol.toUpperCase(),
-        formula,
-        timeframe,
-        guardConditions: cleanedGuards,
-        frequency,
-        alertSound: sound,
-        channels,
-        // Editing re-arms — back to active. The runner will pick it up on
-        // the next reconcile pass.
-        status: "active",
-      });
+    if (isDrawingMode) {
+      // Re-bind the trigger onto the geometry the chart gave us
+      // (or the alert's existing geometry in edit mode).
+      let baseGeometry: DrawingCondition | undefined;
+      if (drawingPrefill != null) baseGeometry = drawingPrefill.geometry;
+      else if (editAlert?.condition !== undefined) baseGeometry = editAlert.condition;
+      if (baseGeometry === undefined) return;
+      const condition = applyTrigger(baseGeometry, drawingTrigger);
+      const summary = drawingSummaryShort(condition);
+      const finalName =
+        trimmed.length > 0 ? trimmed : `${symbol} · ${summary}`;
+
+      if (isEditing && editAlert) {
+        updateAlert(editAlert.id, {
+          name: finalName,
+          symbol: symbol.toUpperCase(),
+          timeframe,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "drawing",
+          condition,
+          status: "active",
+        });
+      } else if (drawingPrefill != null) {
+        createAlert({
+          name: finalName,
+          symbol: symbol.toUpperCase(),
+          timeframe,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "drawing",
+          condition,
+          drawingId: drawingPrefill.drawingId,
+          chartInstanceId: drawingPrefill.chartInstanceId,
+          status: "active",
+        });
+      }
     } else {
-      createAlert({
-        name: finalName,
-        symbol: symbol.toUpperCase(),
-        formula,
-        timeframe,
-        guardConditions: cleanedGuards,
-        frequency,
-        alertSound: sound,
-        channels,
-        status: "active",
-      });
+      const finalName =
+        trimmed.length > 0 ? trimmed : `${symbol} · ${formula}`;
+      if (isEditing && editAlert) {
+        updateAlert(editAlert.id, {
+          name: finalName,
+          symbol: symbol.toUpperCase(),
+          formula,
+          timeframe,
+          guardConditions: cleanedGuards,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "formula",
+          // Editing re-arms — back to active. The runner will pick it up on
+          // the next reconcile pass.
+          status: "active",
+        });
+      } else {
+        createAlert({
+          name: finalName,
+          symbol: symbol.toUpperCase(),
+          formula,
+          timeframe,
+          guardConditions: cleanedGuards,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "formula",
+          status: "active",
+        });
+      }
     }
     onClose();
   };
@@ -216,12 +313,36 @@ export function CreateAlertDialog({
     );
   };
 
+  // Drawing-mode static info — what shape, what geometry. Pulled from
+  // the prefill (create) or the alert's stored condition (edit).
+  const drawingInfo: {
+    shape: DrawingShape;
+    geometrySummary: string;
+  } | null = useMemo(() => {
+    if (!isDrawingMode) return null;
+    if (drawingPrefill != null) {
+      return {
+        shape: drawingPrefill.drawingType,
+        geometrySummary: drawingGeometrySummary(drawingPrefill.geometry),
+      };
+    }
+    if (editAlert?.kind === "drawing" && editAlert.condition !== undefined) {
+      return {
+        shape: editAlert.condition.shape,
+        geometrySummary: drawingGeometrySummary(editAlert.condition),
+      };
+    }
+    return null;
+  }, [isDrawingMode, drawingPrefill, editAlert]);
+
   return (
     <Dialog open={open} onOpenChange={(io) => !io && onClose()}>
       <DialogContent className="flex max-h-[80vh] w-full max-w-[520px] flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="border-b border-border px-5 py-3">
           <DialogTitle>
-            {isEditing ? "Edit alert" : "Create alert"}
+            {isEditing
+              ? `Edit ${isDrawingMode ? "drawing " : ""}alert`
+              : `Create ${isDrawingMode ? "drawing " : ""}alert`}
           </DialogTitle>
         </DialogHeader>
 
@@ -232,9 +353,9 @@ export function CreateAlertDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={
-                symbol !== "" && formula !== ""
-                  ? `${symbol} · ${formula}`
-                  : "Defaults to symbol + formula"
+                symbol !== "" && (formula !== "" || isDrawingMode)
+                  ? `${symbol} · ${isDrawingMode ? "drawing" : formula}`
+                  : "Defaults to symbol + trigger"
               }
             />
           </Field>
@@ -245,7 +366,7 @@ export function CreateAlertDialog({
                 value={symbol}
                 onChange={(e) => setSymbol(e.target.value.toUpperCase())}
                 placeholder="NSE:RELIANCE"
-                disabled={isEditing}
+                disabled={isEditing || isDrawingMode}
                 className="font-mono"
               />
               {symbol.length > 0 && !symbolValid ? (
@@ -270,88 +391,126 @@ export function CreateAlertDialog({
             </Field>
           </div>
 
-          {/* Trigger formula */}
-          <Field label="Trigger when…">
-            <Suspense
-              fallback={
-                <textarea
-                  value={formula}
-                  onChange={(e) => setFormula(e.target.value)}
-                  rows={3}
-                  spellCheck={false}
-                  placeholder="e.g. C > 1500 or RSI(C,14) > 80"
-                  className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
-                />
-              }
-            >
-              <FormulaEditor
-                value={formula}
-                onChange={setFormula}
-                placeholder="e.g. C > 1500 or RSI(C,14) > 80"
-                height={80}
-              />
-            </Suspense>
-            {formula.trim().length === 0 ? (
-              <p className="text-[10px] text-muted-foreground">
-                C / O / H / L / V plus SMA, EMA, MIN, MAX, RSI. Same DSL as
-                the screener's formula columns.
-              </p>
-            ) : formulaErr === null ? (
-              <p className="text-[10px] text-success">Parses cleanly</p>
-            ) : (
-              <p className="text-[10px] text-destructive">{formulaErr}</p>
-            )}
-          </Field>
-
-          {/* Guards */}
-          <Field label="Guards (optional)">
-            <p className="text-[10px] text-muted-foreground">
-              All guards must be truthy on the same bar for the trigger to
-              fire. Useful for filtering noisy crossings — e.g. require
-              <code className="mx-1 font-mono">V {`>`} 100000</code>.
-            </p>
-            <div className="space-y-1.5">
-              {guards.map((g, i) => (
-                <div key={i} className="flex items-center gap-1.5">
-                  <Input
-                    value={g}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setGuards((prev) =>
-                        prev.map((x, j) => (j === i ? v : x)),
-                      );
-                    }}
-                    placeholder="e.g. V > 100000"
-                    className="flex-1 font-mono"
+          {isDrawingMode && drawingInfo != null ? (
+            <>
+              <Field label="Drawing">
+                <div className="rounded-sm border border-border bg-muted/30 px-2 py-1.5 font-mono text-[11px]">
+                  <span className="font-semibold uppercase text-foreground">
+                    {drawingInfo.shape}
+                  </span>
+                  <span className="ml-2 text-muted-foreground">
+                    {drawingInfo.geometrySummary}
+                  </span>
+                </div>
+                <p className="text-[10px] text-muted-foreground">
+                  Geometry is owned by the chart — drag the drawing to
+                  update this alert's level.
+                </p>
+              </Field>
+              <Field label="Trigger when…">
+                <Select
+                  value={drawingTrigger}
+                  onValueChange={setDrawingTrigger}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DRAWING_TRIGGERS[drawingInfo.shape].map((t) => (
+                      <SelectItem key={t.value} value={t.value}>
+                        {t.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </>
+          ) : (
+            <>
+              {/* Trigger formula */}
+              <Field label="Trigger when…">
+                <Suspense
+                  fallback={
+                    <textarea
+                      value={formula}
+                      onChange={(e) => setFormula(e.target.value)}
+                      rows={3}
+                      spellCheck={false}
+                      placeholder="e.g. C > 1500 or RSI(C,14) > 80"
+                      className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 font-mono text-xs text-foreground outline-none focus:border-primary"
+                    />
+                  }
+                >
+                  <FormulaEditor
+                    value={formula}
+                    onChange={setFormula}
+                    placeholder="e.g. C > 1500 or RSI(C,14) > 80"
+                    height={80}
                   />
-                  {guardErrs[i] !== null && g.trim().length > 0 ? (
-                    <span
-                      className="text-destructive"
-                      title={guardErrs[i]!}
-                    >
-                      !
-                    </span>
-                  ) : null}
+                </Suspense>
+                {formula.trim().length === 0 ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    C / O / H / L / V plus SMA, EMA, MIN, MAX, RSI. Same DSL as
+                    the screener's formula columns.
+                  </p>
+                ) : formulaErr === null ? (
+                  <p className="text-[10px] text-success">Parses cleanly</p>
+                ) : (
+                  <p className="text-[10px] text-destructive">{formulaErr}</p>
+                )}
+              </Field>
+
+              {/* Guards */}
+              <Field label="Guards (optional)">
+                <p className="text-[10px] text-muted-foreground">
+                  All guards must be truthy on the same bar for the trigger to
+                  fire. Useful for filtering noisy crossings — e.g. require
+                  <code className="mx-1 font-mono">V {`>`} 100000</code>.
+                </p>
+                <div className="space-y-1.5">
+                  {guards.map((g, i) => (
+                    <div key={i} className="flex items-center gap-1.5">
+                      <Input
+                        value={g}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setGuards((prev) =>
+                            prev.map((x, j) => (j === i ? v : x)),
+                          );
+                        }}
+                        placeholder="e.g. V > 100000"
+                        className="flex-1 font-mono"
+                      />
+                      {guardErrs[i] !== null && g.trim().length > 0 ? (
+                        <span
+                          className="text-destructive"
+                          title={guardErrs[i]!}
+                        >
+                          !
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGuards((prev) => prev.filter((_, j) => j !== i))
+                        }
+                        className="rounded-sm p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
                   <button
                     type="button"
-                    onClick={() =>
-                      setGuards((prev) => prev.filter((_, j) => j !== i))
-                    }
-                    className="rounded-sm p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => setGuards((prev) => [...prev, ""])}
+                    className="flex items-center gap-1 rounded-sm border border-dashed border-border/60 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Plus className="h-3 w-3" /> Add guard
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() => setGuards((prev) => [...prev, ""])}
-                className="flex items-center gap-1 rounded-sm border border-dashed border-border/60 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <Plus className="h-3 w-3" /> Add guard
-              </button>
-            </div>
-          </Field>
+              </Field>
+            </>
+          )}
 
           {/* Frequency */}
           <Field label="Frequency">
@@ -439,6 +598,45 @@ export function CreateAlertDialog({
   );
 }
 
+/**
+ * Thin adapter that mounts a single `<CreateAlertDialog />` against the
+ * global alerts-dialog store. Mount this once at app root (sidepanel
+ * App) so any caller can pop the dialog by dispatching to the store.
+ */
+export function CreateAlertDialogRoot(): React.ReactElement {
+  const state = useAlertsDialogStore((s) => s.state);
+  const close = useAlertsDialogStore((s) => s.close);
+  if (!state.open) {
+    return (
+      <CreateAlertDialog
+        open={false}
+        onClose={close}
+        editAlert={null}
+      />
+    );
+  }
+  if (state.mode === "drawing") {
+    return (
+      <CreateAlertDialog
+        open
+        onClose={close}
+        editAlert={state.editAlert ?? null}
+        drawingPrefill={state.prefill}
+      />
+    );
+  }
+  return (
+    <CreateAlertDialog
+      open
+      onClose={close}
+      editAlert={state.editAlert ?? null}
+      defaultSymbol={state.prefill.symbol}
+      defaultFormula={state.prefill.formula}
+      defaultTimeframe={state.prefill.timeframe}
+    />
+  );
+}
+
 function validateFormula(text: string): string | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
@@ -448,6 +646,48 @@ function validateFormula(text: string): string | null {
   } catch (err) {
     return err instanceof FormulaError ? err.userMessage : String(err);
   }
+}
+
+function applyTrigger(
+  geometry: DrawingCondition,
+  trigger: string,
+): DrawingCondition {
+  if (geometry.shape === "hline") {
+    const t = trigger === "crosses_below" ? "crosses_below" : "crosses_above";
+    return { ...geometry, trigger: t };
+  }
+  if (geometry.shape === "trendline") {
+    const t = trigger === "crosses_below" ? "crosses_below" : "crosses_above";
+    return { ...geometry, trigger: t };
+  }
+  // Rectangle
+  const t =
+    trigger === "exits"
+      ? "exits"
+      : trigger === "enters_or_exits"
+        ? "enters_or_exits"
+        : "enters";
+  return { ...geometry, trigger: t };
+}
+
+function drawingGeometrySummary(c: DrawingCondition): string {
+  if (c.shape === "hline") return `@ ${c.price.toFixed(2)}`;
+  if (c.shape === "trendline") {
+    return `(${c.points[0].price.toFixed(2)} → ${c.points[1].price.toFixed(2)})`;
+  }
+  return `[${c.bottom.toFixed(2)}–${c.top.toFixed(2)}]`;
+}
+
+function drawingSummaryShort(c: DrawingCondition): string {
+  if (c.shape === "hline") {
+    return `${c.trigger === "crosses_above" ? "↑" : "↓"} ${c.price.toFixed(2)}`;
+  }
+  if (c.shape === "trendline") {
+    return `${c.trigger === "crosses_above" ? "↑" : "↓"} trendline`;
+  }
+  const arrow =
+    c.trigger === "enters" ? "→" : c.trigger === "exits" ? "←" : "↔";
+  return `${arrow} box`;
 }
 
 function Field({
@@ -472,3 +712,7 @@ function Field({
     </div>
   );
 }
+
+// Re-export `Label` import to silence unused-import lint without
+// touching the rest of the file.
+void Label;

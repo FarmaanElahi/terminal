@@ -32,6 +32,7 @@
  *   - `setTheme`      → fired on layout-store theme changes.
  */
 
+import type { Alert } from "@terminal/shared";
 import { AlertTriangle } from "lucide-react";
 import type React from "react";
 import {
@@ -42,6 +43,8 @@ import {
   useState,
 } from "react";
 
+import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
+import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
@@ -65,6 +68,7 @@ import {
   type UpstoxAccount,
 } from "../../../lib/upstox-credentials.js";
 import type {
+  AlertOverlayInfo,
   IframeMethods,
   IframeStreams,
   ParentMethods,
@@ -776,6 +780,76 @@ export function UpstoxChartWidget({
       });
     });
 
+    // ── Alerts integration ────────────────────────────────────────
+    // Right-click on empty chart → pop the alerts dialog in formula
+    // mode pre-filled with `C >= X` / `C <= X`. The iframe rounds
+    // price to 2dp; we round defensively again here.
+    bridge.handleFire("requestCreateFormulaAlert", (args) => {
+      const rounded =
+        typeof args.price === "number" && isFinite(args.price) && args.price > 0
+          ? Math.round(args.price * 100) / 100
+          : null;
+      if (rounded === null) return;
+      const opText = args.op === ">=" ? ">=" : "<=";
+      useAlertsDialogStore.getState().showFormula({
+        prefill: {
+          symbol: args.symbol,
+          timeframe: args.timeframe,
+          formula: `C ${opText} ${rounded.toFixed(2)}`,
+        },
+      });
+    });
+
+    // Right-click on a supported TV drawing → pop the alerts dialog
+    // in drawing mode with the iframe-extracted geometry. The dialog
+    // writes the alert with `kind: "drawing"` and `drawingId` bound
+    // to the TV shape.
+    bridge.handleFire("requestCreateDrawingAlert", (args) => {
+      useAlertsDialogStore.getState().showDrawing({
+        prefill: {
+          symbol: args.symbol,
+          timeframe: args.timeframe,
+          drawingId: args.drawingId,
+          drawingType: args.drawingType,
+          geometry: args.geometry,
+          chartInstanceId: args.chartInstanceId,
+        },
+      });
+    });
+
+    // Drawing moved / resized / properties changed — update the
+    // linked alert's condition so the runner re-arms against the
+    // new geometry on next reconcile. We update all alerts bound
+    // to this drawing (typically one, but the model allows more).
+    bridge.handleFire("notifyDrawingMoved", (args) => {
+      const store = usePrefsStore.getState();
+      for (const a of store.alerts) {
+        if (a.drawingId === args.drawingId && a.kind === "drawing") {
+          // Preserve the alert's chosen trigger when the user just
+          // moved the shape — only the geometry coordinates change.
+          const next = { ...args.geometry };
+          if (a.condition !== undefined) {
+            // `trigger` is part of DrawingCondition discriminated
+            // unions; keep the one the user originally picked.
+            (next as unknown as { trigger: string }).trigger =
+              (a.condition as unknown as { trigger: string }).trigger;
+          }
+          store.updateAlert(a.id, { condition: next });
+        }
+      }
+    });
+
+    // Drawing removed from the chart — delete every alert bound to
+    // it. The overlay-fanout effect below will not fire `removeDrawing`
+    // back (the shape is already gone).
+    bridge.handleFire("notifyDrawingRemoved", (args) => {
+      const store = usePrefsStore.getState();
+      const ids = store.alerts
+        .filter((a) => a.drawingId === args.drawingId)
+        .map((a) => a.id);
+      for (const id of ids) store.deleteAlert(id);
+    });
+
     const fireInit = (): void => {
       let savedSize = 0;
       try {
@@ -795,6 +869,7 @@ export function UpstoxChartWidget({
             : "1D",
         theme: theme === "dark" ? "dark" : "light",
         savedState: s.chartState ?? null,
+        chartInstanceId: instanceId,
       });
     };
     // The iframe's `ready` fire happens at the end of bridge.txt — which
@@ -861,6 +936,51 @@ export function UpstoxChartWidget({
   useEffect(() => {
     bridgeRef.current?.fire("setTheme", theme === "dark" ? "dark" : "light");
   }, [theme]);
+
+  // ── Alert-overlay fanout ───────────────────────────────────────────
+  //
+  // Subscribe to the subset of drawing alerts owned by this chart
+  // instance and push their visual state to the iframe whenever it
+  // changes. The iframe applies these as TV shape properties (colour
+  // + label suffix) so the user can see which drawings carry an
+  // alert and what status it's in.
+  //
+  // Deletion also fans out here: any drawingId that *was* in the
+  // previous push but is no longer present is asked to be removed
+  // from the chart so the TV shape goes away with the alert.
+  // Subscribe to the *stable* alerts array reference and filter in
+  // `useMemo`. Returning a fresh array from the selector each render
+  // makes `useSyncExternalStore` detect a tearing condition and loops
+  // (React error #185), so we project once into a memoised view tied
+  // to the upstream array identity.
+  const allAlerts = usePrefsStore((s) => s.alerts);
+  const linkedAlerts = useMemo(
+    () =>
+      allAlerts.filter(
+        (a) =>
+          a.kind === "drawing" &&
+          a.drawingId !== undefined &&
+          a.chartInstanceId === instanceId,
+      ),
+    [allAlerts, instanceId],
+  );
+  const previousDrawingIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const bridge = bridgeRef.current;
+    if (bridge === null) return;
+    const overlays: AlertOverlayInfo[] = linkedAlerts.map((a) =>
+      buildAlertOverlay(a),
+    );
+    bridge.fire("applyAlertOverlays", { alerts: overlays });
+
+    const current = new Set(overlays.map((o) => o.drawingId));
+    for (const prev of previousDrawingIdsRef.current) {
+      if (!current.has(prev)) {
+        bridge.fire("removeDrawing", { drawingId: prev });
+      }
+    }
+    previousDrawingIdsRef.current = current;
+  }, [linkedAlerts]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {
@@ -946,6 +1066,40 @@ function symbolMetaToHit(
       typeof m.logo === "string" && m.logo.length > 0
         ? [`https://s3-symbol-logo.tradingview.com/${m.logo}.svg`]
         : undefined,
+  };
+}
+
+const ALERT_STATUS_COLORS: Record<Alert["status"], string> = {
+  active: "#22c55e",
+  paused: "#94a3b8",
+  triggered: "#f59e0b",
+  expired: "#ef4444",
+};
+
+/** Project an Alert into the iframe-side overlay descriptor. */
+function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
+  const color = ALERT_STATUS_COLORS[alert.status] ?? "#22c55e";
+  let label = "Alert";
+  if (alert.kind === "drawing" && alert.condition !== undefined) {
+    const c = alert.condition;
+    if (c.shape === "hline") {
+      label = `${c.trigger === "crosses_above" ? "↑" : "↓"} ${c.price.toFixed(2)}`;
+    } else if (c.shape === "trendline") {
+      label = c.trigger === "crosses_above" ? "↑ trend" : "↓ trend";
+    } else {
+      label =
+        c.trigger === "enters"
+          ? "→ box"
+          : c.trigger === "exits"
+            ? "← box"
+            : "↔ box";
+    }
+  }
+  return {
+    drawingId: alert.drawingId ?? "",
+    color,
+    label,
+    status: alert.status,
   };
 }
 

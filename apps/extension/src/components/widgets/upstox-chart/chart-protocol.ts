@@ -1,3 +1,5 @@
+import type { DrawingCondition, DrawingShape } from "@terminal/shared";
+
 /**
  * Typed contract between the chart iframe (hosted by the tv-realtime
  * worker at /widget) and the sidepanel React widget that embeds it.
@@ -49,6 +51,10 @@ export interface InitArgs {
   initialResolution: string;
   theme: "dark" | "light";
   savedState: object | null;
+  /** Widget instance id — the iframe stamps this into outbound
+   *  `requestCreateDrawingAlert` events so the parent can scope alerts
+   *  to the owning chart on restore + multi-chart layouts. */
+  chartInstanceId: string;
 }
 
 export interface GetBarsArgs {
@@ -104,6 +110,46 @@ export interface ParentMethods {
   // the "Trade NSE:XYZ" entry CL injects via `tv.onContextMenu`.
   // Parent opens the existing `kite-order-dialog.tsx` prefilled.
   openKiteTrade(args: { symbol: string; price: number | null }): void;
+
+  // ── Alerts integration (iframe → parent) ────────────────────
+  // The chart's right-click menu and drawing-events plumbing fire
+  // these to drive the alerts subsystem. All are fire-and-forget;
+  // the parent routes them into the prefs store + the global
+  // alerts-dialog store.
+
+  /** Right-click on empty chart → "Alert above/below @ price". The
+   *  parent pops the alerts dialog pre-filled in formula mode
+   *  (`C >= price` for `>=`, `C <= price` for `<=`). */
+  requestCreateFormulaAlert(args: {
+    symbol: string;
+    price: number;
+    op: ">=" | "<=";
+    timeframe: string;
+  }): void;
+
+  /** Right-click on a supported TV drawing → "Add alert on this
+   *  drawing". The parent pops the alerts dialog in drawing mode
+   *  pre-filled with the geometry the iframe extracted. */
+  requestCreateDrawingAlert(args: {
+    symbol: string;
+    timeframe: string;
+    drawingId: string;
+    drawingType: DrawingShape;
+    geometry: DrawingCondition;
+    chartInstanceId: string;
+  }): void;
+
+  /** A linked drawing was moved / resized / its properties changed.
+   *  The parent updates the alert's `condition` in prefs so the
+   *  runner re-arms against the new geometry on the next reconcile. */
+  notifyDrawingMoved(args: {
+    drawingId: string;
+    geometry: DrawingCondition;
+  }): void;
+
+  /** A linked drawing was removed from the chart. The parent
+   *  deletes any alerts bound to this `drawingId`. */
+  notifyDrawingRemoved(args: { drawingId: string }): void;
 }
 
 /** TV `searchSymbols` result row. */
@@ -133,6 +179,39 @@ export interface IframeMethods {
   init(args: InitArgs): void;
   setSymbol(symbol: string): void;
   setTheme(theme: "dark" | "light"): void;
+
+  // ── Alerts integration (parent → iframe) ─────────────────────
+
+  /** Push the latest desired-state for alert-linked drawings. The
+   *  iframe walks the list and sets per-shape properties (colour,
+   *  label) so the user can see which drawings have an alert and
+   *  what state it's in. The parent re-sends the full list any
+   *  time the prefs store's drawing-alerts subset changes. */
+  applyAlertOverlays(args: { alerts: AlertOverlayInfo[] }): void;
+
+  /** Remove a drawing from the chart (used when the user deletes
+   *  an alert from the alerts widget — we fan the deletion back
+   *  out to the linked shape). Safe to call with an unknown id. */
+  removeDrawing(args: { drawingId: string }): void;
+}
+
+/**
+ * One row of the alert-overlay state the parent pushes to the
+ * iframe. The iframe applies these as TV shape properties so the
+ * user can see which drawings carry an alert and what status it's
+ * in. The full set is replayed on every change — the iframe
+ * computes deltas vs. the last applied state.
+ */
+export interface AlertOverlayInfo {
+  drawingId: string;
+  /** Used for the shape's stroke color. Status-driven by the parent:
+   *  active → green, paused → muted, triggered → amber, expired →
+   *  destructive. */
+  color: string;
+  /** Short human-readable summary appended to the shape's label —
+   *  e.g. "↑ 1500.00" for an hline crossing-above alert. */
+  label: string;
+  status: "active" | "paused" | "triggered" | "expired";
 }
 
 /**

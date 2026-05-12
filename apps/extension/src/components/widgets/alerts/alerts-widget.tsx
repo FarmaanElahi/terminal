@@ -15,28 +15,34 @@
  * prefs store + alert-logs store.
  */
 
-import type { Alert, AlertStatus } from "@terminal/shared";
+import {
+  drawingConditionSummary,
+  type Alert,
+  type AlertStatus,
+} from "@terminal/shared";
 import {
   Bell,
   CheckCheck,
   Clock,
   Edit2,
   History,
+  Minus,
   Pause,
   Play,
   Plus,
+  Square,
   Trash2,
+  TrendingUp,
   Zap,
 } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
 
 import { useAlertLogsStore } from "../../../stores/alert-logs-store.js";
+import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import { Button } from "../../ui/button.js";
-
-import { CreateAlertDialog } from "./create-alert-dialog.js";
 
 type Tab = "alerts" | "logs";
 
@@ -64,8 +70,7 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
   const clearLogs = useAlertLogsStore((s) => s.clear);
 
   const [tab, setTab] = useState<Tab>("alerts");
-  const [editAlert, setEditAlert] = useState<Alert | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
+  const showFormulaDialog = useAlertsDialogStore((s) => s.showFormula);
 
   const sortedAlerts = useMemo(() => {
     return [...alerts].sort((a, b) => {
@@ -138,8 +143,7 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
             size="sm"
             variant="ghost"
             onClick={() => {
-              setEditAlert(null);
-              setCreateOpen(true);
+              showFormulaDialog({});
             }}
             title="Create alert"
           >
@@ -190,8 +194,7 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
                   alert={a}
                   onToggle={() => handleToggle(a)}
                   onEdit={() => {
-                    setEditAlert(a);
-                    setCreateOpen(true);
+                    showFormulaDialog({ editAlert: a });
                   }}
                   onDelete={() => handleDelete(a)}
                 />
@@ -246,14 +249,9 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
         )}
       </div>
 
-      <CreateAlertDialog
-        open={createOpen}
-        editAlert={editAlert}
-        onClose={() => {
-          setCreateOpen(false);
-          setEditAlert(null);
-        }}
-      />
+      {/* The dialog itself is mounted once at app root via
+          <CreateAlertDialogRoot /> — every "+" / "Edit" routes through
+          the alerts-dialog store. */}
     </div>
   );
 }
@@ -317,9 +315,12 @@ function AlertRow({
         }`}
       />
 
-      {/* Name + symbol + formula */}
+      {/* Name + symbol + trigger summary */}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center gap-1.5">
+          {alert.kind === "drawing" ? (
+            <DrawingShapeIcon shape={alert.condition?.shape ?? "hline"} />
+          ) : null}
           <span className="truncate font-medium text-foreground">
             {alert.name}
           </span>
@@ -332,7 +333,11 @@ function AlertRow({
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
           <span className="font-mono">{alert.symbol}</span>
           <span className="opacity-60">·</span>
-          <span className="truncate font-mono">{alert.formula}</span>
+          <span className="truncate font-mono">
+            {alert.kind === "drawing" && alert.condition !== undefined
+              ? drawingConditionSummary(alert.condition)
+              : alert.formula ?? ""}
+          </span>
         </div>
       </div>
 
@@ -380,6 +385,17 @@ function AlertRow({
       </div>
     </li>
   );
+}
+
+function DrawingShapeIcon({
+  shape,
+}: {
+  shape: "hline" | "trendline" | "rectangle";
+}): React.ReactElement {
+  if (shape === "hline") return <Minus className="h-3 w-3 text-muted-foreground" />;
+  if (shape === "trendline")
+    return <TrendingUp className="h-3 w-3 text-muted-foreground" />;
+  return <Square className="h-3 w-3 text-muted-foreground" />;
 }
 
 function Empty({

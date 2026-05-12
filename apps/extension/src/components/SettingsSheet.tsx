@@ -10,20 +10,28 @@
 
 import {
   AlertTriangle,
+  Check,
   Download,
+  Eye,
+  EyeOff,
   RefreshCw,
+  Send,
   Trash2,
   Upload,
 } from "lucide-react";
 import type React from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { clearStore, STORE_CANDLES, STORE_SYMBOLS } from "../lib/storage/idb.js";
 import {
   exportPreferencesAsFile,
   importPreferencesFromFile,
 } from "../lib/storage/prefs.js";
+import { sendTestAlertMessage } from "../lib/telegram.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
+import {
+  useTelegramConfigStore,
+} from "../stores/telegram-config-store.js";
 
 import {
   Dialog,
@@ -156,6 +164,9 @@ export function SettingsSheet({
 
           {/* ─── Screener ──────────────────────────────────────────── */}
           <ScreenerSection />
+
+          {/* ─── Telegram ──────────────────────────────────────────── */}
+          <TelegramSection />
 
           {/* ─── Cached data ────────────────────────────────────── */}
           <Section
@@ -296,6 +307,172 @@ function ScreenerSection(): React.ReactElement {
             className="h-7 w-16 rounded-sm border border-border/60 bg-background/40 px-2 text-[11px] tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
           />
         </label>
+      </div>
+    </Section>
+  );
+}
+
+function TelegramSection(): React.ReactElement {
+  const config = useTelegramConfigStore((s) => s.config);
+  const setConfig = useTelegramConfigStore((s) => s.setConfig);
+
+  // Draft state for the inputs — only committed when the user clicks
+  // Save. Keeps the persisted store decoupled from keystrokes (the
+  // store is what the alert-runner reads on every fire).
+  const [tokenDraft, setTokenDraft] = useState(config?.botToken ?? "");
+  const [chatDraft, setChatDraft] = useState(config?.chatId ?? "");
+  const [showToken, setShowToken] = useState(false);
+  const [busy, setBusy] = useState<"save" | "clear" | "test" | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(
+    null,
+  );
+
+  // Re-seed draft inputs whenever the persisted config changes (e.g.
+  // another window edited it, or initial hydration completed).
+  useEffect(() => {
+    setTokenDraft(config?.botToken ?? "");
+    setChatDraft(config?.chatId ?? "");
+  }, [config]);
+
+  const tokenLooksValid = /^[0-9]{6,}:[A-Za-z0-9_-]{30,}$/.test(
+    tokenDraft.trim(),
+  );
+  const chatLooksValid = chatDraft.trim().length > 0;
+  const canSave = tokenLooksValid && chatLooksValid;
+  const canTest = canSave;
+  const persistedConfigured = config !== null;
+
+  const handleSave = async (): Promise<void> => {
+    if (!canSave) return;
+    setBusy("save");
+    setStatus(null);
+    try {
+      await setConfig({
+        botToken: tokenDraft.trim(),
+        chatId: chatDraft.trim(),
+      });
+      setStatus({ ok: true, message: "Saved." });
+    } catch (err) {
+      setStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleClear = async (): Promise<void> => {
+    setBusy("clear");
+    setStatus(null);
+    try {
+      await setConfig(null);
+      setTokenDraft("");
+      setChatDraft("");
+      setStatus({ ok: true, message: "Telegram disabled." });
+    } catch (err) {
+      setStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleTest = async (): Promise<void> => {
+    if (!canTest) return;
+    setBusy("test");
+    setStatus(null);
+    const res = await sendTestAlertMessage({
+      botToken: tokenDraft.trim(),
+      chatId: chatDraft.trim(),
+    });
+    setBusy(null);
+    setStatus({
+      ok: res.ok,
+      message: res.ok ? "Sent — check your Telegram." : res.error,
+    });
+  };
+
+  return (
+    <Section
+      title="Telegram"
+      description="Optional. When configured, alerts also deliver to a Telegram chat via a bot you control. Bot tokens come from @BotFather; the chat id is the numeric id of the chat / group / channel you want to receive alerts in (negative for groups / channels)."
+    >
+      <div className="space-y-2">
+        <label className="flex flex-col gap-1 text-[11px] text-foreground">
+          <span className="text-muted-foreground">Bot token</span>
+          <div className="flex items-center gap-1">
+            <input
+              type={showToken ? "text" : "password"}
+              value={tokenDraft}
+              onChange={(e) => setTokenDraft(e.target.value)}
+              placeholder="123456789:ABCDEF..."
+              className="h-7 flex-1 rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-[11px] focus:border-primary focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => setShowToken((v) => !v)}
+              title={showToken ? "Hide token" : "Show token"}
+              className="flex h-7 w-7 items-center justify-center rounded-sm border border-border/60 bg-background/40 text-muted-foreground hover:text-foreground"
+            >
+              {showToken ? (
+                <EyeOff className="h-3 w-3" />
+              ) : (
+                <Eye className="h-3 w-3" />
+              )}
+            </button>
+          </div>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] text-foreground">
+          <span className="text-muted-foreground">Chat id</span>
+          <input
+            type="text"
+            value={chatDraft}
+            onChange={(e) => setChatDraft(e.target.value)}
+            placeholder="e.g. -1001234567890 or 987654321"
+            className="h-7 rounded-sm border border-border/60 bg-background/40 px-2 font-mono text-[11px] focus:border-primary focus:outline-none"
+          />
+        </label>
+        <div className="flex items-center gap-2 pt-1">
+          <ActionButton
+            icon={<Check className="h-3 w-3" />}
+            label="Save"
+            disabled={!canSave || busy !== null}
+            loading={busy === "save"}
+            onClick={() => void handleSave()}
+          />
+          <ActionButton
+            icon={<Send className="h-3 w-3" />}
+            label="Send test alert"
+            disabled={!canTest || busy !== null}
+            loading={busy === "test"}
+            onClick={() => void handleTest()}
+          />
+          {persistedConfigured ? (
+            <ActionButton
+              icon={<Trash2 className="h-3 w-3" />}
+              label="Clear"
+              disabled={busy !== null}
+              loading={busy === "clear"}
+              onClick={() => void handleClear()}
+              tone="destructive"
+            />
+          ) : null}
+        </div>
+        {status !== null ? (
+          <div
+            className={`flex items-center gap-1.5 rounded-sm border px-2 py-1 text-[10px] ${
+              status.ok
+                ? "border-success/30 bg-success/10 text-success"
+                : "border-destructive/30 bg-destructive/10 text-destructive"
+            }`}
+          >
+            {status.ok ? null : <AlertTriangle className="h-3 w-3 shrink-0" />}
+            <span className="truncate">{status.message}</span>
+          </div>
+        ) : null}
       </div>
     </Section>
   );

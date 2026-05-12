@@ -19,14 +19,31 @@ import type {
  * Edge-triggered: fire when the formula transitions from falsy → truthy.
  * Sustained truthy stretches don't re-fire (until the frequency-specific
  * cooldown re-arms the alert).
+ *
+ * First evaluation (`prev === null`) is treated as "starting in the
+ * falsy state" — i.e. fire if `current` is truthy. This is what makes
+ * alerts work in three common scenarios that an strictly-falsy-prev
+ * interpretation would silently drop:
+ *
+ *   - Alert created while its condition is already met (user creates
+ *     `C >= 1500` while price is 1502).
+ *   - Sidepanel closed and re-opened — the runner re-mounts and the
+ *     per-alert `prev` cache resets.
+ *   - Worker / bus reconnect re-issues `onInitial` and the runner
+ *     wipes `prev` to avoid acting on stale state.
+ *
+ * Per-frequency cooldowns (`isCooldownExpired`) prevent this from
+ * becoming a fire-spam: a `once_per_minute` alert that fired 30 s
+ * ago won't re-fire on a sidepanel re-open; an alert with
+ * `triggerCount > 0` and frequency `"once"` is already
+ * `status: "triggered"` and excluded by the runner's active-set
+ * filter before it ever reaches this check.
  */
 export function isRisingEdge(
   prev: boolean | null,
   current: boolean,
 ): boolean {
-  // Treat first evaluation (`prev === null`) as "no edge". An alert that
-  // was already truthy at boot shouldn't fire spuriously.
-  if (prev === null) return false;
+  if (prev === null) return current;
   return !prev && current;
 }
 

@@ -42,6 +42,7 @@ import {
   parse,
   shouldFire,
   type Alert,
+  type AlertChannel,
   type DrawingCondition,
   type Node,
   type OhlcvView,
@@ -51,8 +52,13 @@ import { useEffect, useRef } from "react";
 import { playBeep } from "./audio.js";
 import { getBusClient } from "./bus-client.js";
 import type { Bar } from "./protocol.js";
+import { readSymbolCache } from "./symbols-cache.js";
+import { buildAlertHtml, sendTelegramMessage } from "./telegram.js";
 import { useAlertLogsStore } from "../stores/alert-logs-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
+import {
+  isTelegramConfigured,
+} from "../stores/telegram-config-store.js";
 
 interface CompiledAlert {
   kind: "formula" | "drawing";
@@ -354,6 +360,12 @@ function evaluateAndDispatch(
 }
 
 function dispatchFire(alert: Alert, value: number | undefined): void {
+  console.log(
+    `[alert-runner] FIRE alert=${alert.id} sym=${alert.symbol} ` +
+      `kind=${alert.kind ?? "formula"} value=${
+        typeof value === "number" ? value.toFixed(2) : "—"
+      }`,
+  );
   usePrefsStore.getState().recordAlertFired(alert.id);
 
   useAlertLogsStore.getState().push({
@@ -363,7 +375,13 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
     message: buildMessage(alert, value),
   });
 
-  const channels = alert.channels ?? ["in_app", "chrome_notification", "sound"];
+  // Default channel set for legacy alerts (no `channels` field). When
+  // Telegram is system-configured it's included by default — the user
+  // can still uncheck it on a per-alert basis via the dialog.
+  const defaultChannels: AlertChannel[] = isTelegramConfigured()
+    ? ["in_app", "chrome_notification", "sound", "telegram"]
+    : ["in_app", "chrome_notification", "sound"];
+  const channels = alert.channels ?? defaultChannels;
 
   if (channels.includes("sound")) {
     playBeep(alert.alertSound ?? "beep");
@@ -371,6 +389,83 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
 
   if (channels.includes("chrome_notification")) {
     void fireChromeNotification(alert, value);
+  }
+
+  if (shouldDeliverTelegram(alert, channels)) {
+    void fireTelegram(alert, value);
+  }
+}
+
+/**
+ * Telegram delivery decision that also covers pre-Telegram alerts —
+ * the ones the user created before the option existed, whose
+ * `channels` array is the exact 3-entry pre-Telegram default
+ * (`in_app + chrome_notification + sound`). For those we treat the
+ * stored value as "no explicit decision about Telegram" and include
+ * it when the system is configured. Any other custom channel mix
+ * (e.g. the user explicitly unchecked Telegram, leaving 3 entries
+ * that don't all match the legacy default, or any other length) is
+ * respected verbatim.
+ */
+function shouldDeliverTelegram(
+  alert: Alert,
+  resolvedChannels: ReadonlyArray<AlertChannel>,
+): boolean {
+  if (!isTelegramConfigured()) return false;
+  if (resolvedChannels.includes("telegram")) return true;
+  const ch = alert.channels;
+  if (ch === undefined) return true; // unreachable: default would have it
+  if (ch.length !== 3) return false;
+  const ok =
+    ch.includes("in_app") &&
+    ch.includes("chrome_notification") &&
+    ch.includes("sound");
+  return ok;
+}
+
+async function fireTelegram(
+  alert: Alert,
+  value: number | undefined,
+): Promise<void> {
+  try {
+    const displayName = await resolveDisplayName(alert.symbol);
+    const triggerSummary =
+      alert.kind === "drawing" && alert.condition !== undefined
+        ? drawingConditionSummary(alert.condition)
+        : alert.formula ?? "";
+    const html = buildAlertHtml({ alert, value, displayName, triggerSummary });
+    const res = await sendTelegramMessage(html);
+    if (!res.ok) {
+      console.warn("[alert-runner] telegram send failed:", res.error);
+      useAlertLogsStore.getState().push({
+        alertId: alert.id,
+        symbol: alert.symbol,
+        message: `Telegram delivery failed: ${res.error}`,
+      });
+    }
+  } catch (err) {
+    console.warn("[alert-runner] telegram delivery threw:", err);
+  }
+}
+
+/** Best-effort display-name lookup for the Telegram message header.
+ *  Reads from the local symbols cache — returns null when the symbol
+ *  isn't in the cache (NSE / BSE sync hasn't run, foreign instrument,
+ *  etc.) so the caller can fall back to the raw ticker. */
+async function resolveDisplayName(symbol: string): Promise<string | null> {
+  const colon = symbol.indexOf(":");
+  if (colon < 0) return null;
+  const market = symbol.slice(0, colon);
+  // Symbols cache keys are `india_NSE` / `india_BSE`.
+  const key = `india_${market}`;
+  try {
+    const cache = await readSymbolCache(key);
+    if (cache === null) return null;
+    const hit = cache.symbols.find((m) => m.s === symbol);
+    if (hit === undefined) return null;
+    return hit.d ?? hit.n ?? null;
+  } catch {
+    return null;
   }
 }
 

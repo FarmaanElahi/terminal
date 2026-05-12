@@ -51,6 +51,7 @@ export default defineManifest({
     "https://api.upstox.com/*",
     "wss://api.upstox.com/*",
     "*://*.tradingview.com/*",
+    "https://api.telegram.org/*",
   ],
   content_scripts: [
     {

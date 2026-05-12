@@ -21,6 +21,7 @@ import {
 } from "../lib/prefs-sync.js";
 import { registerAllWidgets } from "../lib/register-widgets.js";
 import { hydrateKiteStore } from "../stores/kite-store.js";
+import { startTelegramConfigSync } from "../stores/telegram-config-store.js";
 import { hydrateUpstoxStore } from "../stores/upstox-store.js";
 import {
   createDebouncedSaver,
@@ -83,9 +84,14 @@ function Workspace(): React.ReactElement {
       setPrefsLoaded(true);
     };
     void boot();
+    // Telegram bot config lives outside prefs.json (so the token
+    // doesn't leak into Export/Import). Hydrate + subscribe to
+    // cross-window changes once at boot.
+    const stopTelegramSync = startTelegramConfigSync();
 
     return () => {
       cancelled = true;
+      stopTelegramSync();
     };
   }, []);
 

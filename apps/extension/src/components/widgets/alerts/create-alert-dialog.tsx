@@ -35,6 +35,7 @@ import type React from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
+import { SymbolSearchPanel } from "../../SymbolSearchPanel.js";
 
 // Monaco editor — lazy-loaded; falls back to a plain textarea while the
 // ~3 MB bundle resolves on first dialog open.
@@ -123,6 +124,7 @@ const ALL_CHANNELS: ReadonlyArray<{ value: AlertChannel; label: string }> = [
   { value: "in_app", label: "In-app toast" },
   { value: "chrome_notification", label: "Chrome notification" },
   { value: "sound", label: "Sound" },
+  { value: "telegram", label: "Telegram" },
 ];
 
 type DrawingTriggerOption = { value: string; label: string };
@@ -156,6 +158,19 @@ export function CreateAlertDialog({
   const isDrawingMode =
     (isEditing && editAlert?.kind === "drawing") ||
     (!isEditing && drawingPrefill != null);
+  /**
+   * Whether the symbol was supplied by the caller (chart right-click,
+   * mini-chart, screener, drawing-alert geometry) or by editing an
+   * existing alert. In all those cases the dialog locks the field —
+   * the symbol is part of the context, not something the user picks.
+   * When opened standalone from the alerts widget's "+" button the
+   * symbol search panel is shown instead, mirroring the screener's
+   * symbol-picker UX.
+   */
+  const symbolPreProvided =
+    isEditing ||
+    isDrawingMode ||
+    (defaultSymbol !== undefined && defaultSymbol !== "");
 
   const createAlert = usePrefsStore((s) => s.createAlert);
   const updateAlert = usePrefsStore((s) => s.updateAlert);
@@ -167,10 +182,8 @@ export function CreateAlertDialog({
   const [guards, setGuards] = useState<string[]>([]);
   const [frequency, setFrequency] = useState<AlertFrequency>("once");
   const [sound, setSound] = useState<AlertSound>("beep");
-  const [channels, setChannels] = useState<AlertChannel[]>([
-    "in_app",
-    "chrome_notification",
-    "sound",
+  const [channels, setChannels] = useState<AlertChannel[]>(() => [
+    ...DEFAULT_CHANNELS,
   ]);
   /** Drawing-mode trigger. Stored separately from `condition` so the
    *  user's choice survives geometry updates. */
@@ -188,7 +201,7 @@ export function CreateAlertDialog({
       setFrequency(editAlert.frequency ?? "once");
       setSound(editAlert.alertSound ?? "beep");
       setChannels(
-        editAlert.channels ?? ["in_app", "chrome_notification", "sound"],
+        editAlert.channels ?? [...DEFAULT_CHANNELS],
       );
       if (editAlert.kind === "drawing" && editAlert.condition !== undefined) {
         setDrawingTrigger(
@@ -203,7 +216,7 @@ export function CreateAlertDialog({
       setGuards([]);
       setFrequency("once");
       setSound("beep");
-      setChannels(["in_app", "chrome_notification", "sound"]);
+      setChannels([...DEFAULT_CHANNELS]);
       setDrawingTrigger(
         DRAWING_TRIGGERS[drawingPrefill.drawingType][0]!.value,
       );
@@ -215,7 +228,7 @@ export function CreateAlertDialog({
       setGuards([]);
       setFrequency("once");
       setSound("beep");
-      setChannels(["in_app", "chrome_notification", "sound"]);
+      setChannels([...DEFAULT_CHANNELS]);
       setDrawingTrigger("crosses_above");
     }
   }, [open, editAlert, defaultSymbol, defaultFormula, defaultTimeframe, drawingPrefill]);
@@ -376,13 +389,43 @@ export function CreateAlertDialog({
 
           <div className="grid grid-cols-[1fr_100px] gap-3">
             <Field label="Symbol">
-              <Input
-                value={symbol}
-                onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-                placeholder="NSE:RELIANCE"
-                disabled={isEditing || isDrawingMode}
-                className="font-mono"
-              />
+              {symbolPreProvided ? (
+                // Symbol came from a parent context (chart right-click,
+                // editing an existing alert, drawing-alert geometry):
+                // lock it so the user can't accidentally change it.
+                <Input
+                  value={symbol}
+                  disabled
+                  className="font-mono"
+                />
+              ) : symbol === "" ? (
+                // Empty — the user opened the dialog from the alerts
+                // widget's "+" button with no context. Surface the
+                // same search-pick panel the screener / list editor
+                // uses.
+                <SymbolSearchPanel
+                  currentSymbols={[]}
+                  onPick={(picked) => setSymbol(picked.toUpperCase())}
+                  placeholder="Search symbol…"
+                />
+              ) : (
+                // User picked one from the search; show it with a
+                // "Change" affordance that re-opens the search.
+                <div className="flex items-center gap-1">
+                  <Input
+                    value={symbol}
+                    disabled
+                    className="flex-1 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSymbol("")}
+                    className="rounded-sm border border-border/60 bg-background/40 px-2 py-1 text-[10px] text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
               {symbol.length > 0 && !symbolValid ? (
                 <p className="text-[10px] text-destructive">
                   Format must be EXCHANGE:TICKER.
@@ -651,6 +694,21 @@ export function CreateAlertDialogRoot(): React.ReactElement {
     />
   );
 }
+
+/**
+ * Default channel set seeded into the dialog when creating a new
+ * alert. Telegram is included unconditionally — the per-alert
+ * checkbox lets the user opt out, and the alert-runner separately
+ * gates on `isTelegramConfigured()` so an alert that wants Telegram
+ * delivery silently no-ops on that channel when the bot isn't set
+ * up in Settings.
+ */
+const DEFAULT_CHANNELS: ReadonlyArray<AlertChannel> = [
+  "in_app",
+  "chrome_notification",
+  "sound",
+  "telegram",
+];
 
 function validateFormula(text: string): string | null {
   const trimmed = text.trim();

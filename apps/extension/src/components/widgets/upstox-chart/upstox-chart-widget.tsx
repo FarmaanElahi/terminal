@@ -68,7 +68,7 @@ import {
   type UpstoxAccount,
 } from "../../../lib/upstox-credentials.js";
 import type {
-  AlertOverlayInfo,
+  AlertLine,
   IframeMethods,
   IframeStreams,
   ParentMethods,
@@ -259,6 +259,10 @@ export function UpstoxChartWidget({
    *  baseline and skip `removeDrawing` for pre-existing alerts. */
   const [bridgeTick, setBridgeTick] = useState(0);
   const currentSymbolRef = useRef<string>(initialSymbol);
+  /** Reactive mirror of `currentSymbolRef` — drives the alert-line
+   *  effect (which can't depend on a ref). Updated whenever the
+   *  iframe or the widget channel changes the chart's symbol. */
+  const [chartSymbol, setChartSymbol] = useState<string>(initialSymbol);
 
   const onSettingsChangeRef = useRef(onSettingsChange);
   onSettingsChangeRef.current = onSettingsChange;
@@ -751,6 +755,7 @@ export function UpstoxChartWidget({
     bridge.handleFire("symbolChanged", (symbol) => {
       if (symbol === currentSymbolRef.current) return;
       currentSymbolRef.current = symbol;
+      setChartSymbol(symbol);
       onSettingsChangeRef.current({ symbol });
       setSelectedSymbolRef.current(symbol);
     });
@@ -864,18 +869,6 @@ export function UpstoxChartWidget({
       for (const id of ids) store.deleteAlert(id);
     });
 
-    // Iframe finished drawing the auto-line for a chart-originated
-    // formula alert and is reporting back the resulting TV
-    // `drawingId`. Stamp it onto the alert so subsequent
-    // delete-from-widget → `removeDrawing` and right-click-Remove →
-    // `notifyDrawingRemoved` both wire up correctly.
-    bridge.handleFire("notifyAlertLineCreated", (args) => {
-      const store = usePrefsStore.getState();
-      const a = store.alerts.find((x) => x.id === args.alertId);
-      if (a === undefined) return;
-      if (a.drawingId !== undefined) return;
-      store.updateAlert(args.alertId, { drawingId: args.drawingId });
-    });
 
     const fireInit = (): void => {
       let savedSize = 0;
@@ -954,6 +947,7 @@ export function UpstoxChartWidget({
       return;
     }
     currentSymbolRef.current = selectedSymbol;
+    setChartSymbol(selectedSymbol);
     setUnsupported(false);
     bridgeRef.current?.fire("setSymbol", selectedSymbol);
     onSettingsChangeRef.current({ symbol: selectedSymbol });
@@ -964,79 +958,35 @@ export function UpstoxChartWidget({
     bridgeRef.current?.fire("setTheme", theme === "dark" ? "dark" : "light");
   }, [theme]);
 
-  // ── Alert-overlay fanout ───────────────────────────────────────────
+  // ── Alert-line fanout ──────────────────────────────────────────────
   //
-  // Subscribe to the subset of drawing alerts owned by this chart
-  // instance and push their visual state to the iframe whenever it
-  // changes. The iframe applies these as TV shape properties (colour
-  // + label suffix) so the user can see which drawings carry an
-  // alert and what status it's in.
-  //
-  // Deletion also fans out here: any drawingId that *was* in the
-  // previous push but is no longer present is asked to be removed
-  // from the chart so the TV shape goes away with the alert.
-  // Subscribe to the *stable* alerts array reference and filter in
-  // `useMemo`. Returning a fresh array from the selector each render
-  // makes `useSyncExternalStore` detect a tearing condition and loops
-  // (React error #185), so we project once into a memoised view tied
-  // to the upstream array identity.
+  // Compute the full set of dashed alert lines that should be on the
+  // chart right now for the current symbol and push it wholesale to
+  // the iframe on every relevant change (alerts changed, symbol
+  // changed, bridge became available). Mirrors terminal-data's
+  // chart-widget redraw model — the iframe owns the
+  // `Map<alertId, entityId>` and handles `createShape`'s Promise
+  // resolution.
   const allAlerts = usePrefsStore((s) => s.alerts);
-  /**
-   * Alerts owned by THIS chart that should have a chart visual.
-   * Includes both:
-   *  - Drawing alerts whose `drawingId` points at a user-drawn TV
-   *    shape (we just style them).
-   *  - Formula alerts with a parseable `C OP price` formula —
-   *    whether or not the alert already has a `drawingId`. The
-   *    iframe's `applyAlertOverlays` handler creates the dashed
-   *    line on the fly when `getShapeById(drawingId)` resolves to
-   *    nothing, which covers both first-creation and reload.
-   */
-  const linkedAlerts = useMemo(
-    () =>
-      allAlerts.filter((a) => {
-        if (a.chartInstanceId !== instanceId) return false;
-        if (a.kind === "drawing") return a.drawingId !== undefined;
-        const formula = a.formula;
-        return formula !== undefined && PRICE_LINE_RE.test(formula);
-      }),
-    [allAlerts, instanceId],
-  );
-  /**
-   * Tracks the set of TV shape ids we've previously told the iframe
-   * about, so the next effect run can fire `removeDrawing` for any
-   * id that fell out of the set (the alert was deleted). Empty
-   * strings — placeholders for alerts whose round-trip back-fill
-   * hasn't landed yet — are excluded so they don't leak into the
-   * diff and cause spurious `removeDrawing("")` calls.
-   */
-  const previousDrawingIdsRef = useRef<Set<string>>(new Set());
+  const alertLines: AlertLine[] = useMemo(() => {
+    const symUpper = chartSymbol.toUpperCase();
+    const out: AlertLine[] = [];
+    for (const a of allAlerts) {
+      if (a.status !== "active") continue;
+      if (a.symbol.toUpperCase() !== symUpper) continue;
+      const spec = extractAlertLineSpec(a);
+      if (spec === null) continue;
+      out.push({ alertId: a.id, ...spec });
+    }
+    return out;
+  }, [allAlerts, chartSymbol]);
+
   useEffect(() => {
     const bridge = bridgeRef.current;
     if (bridge === null) return;
-    const overlays: AlertOverlayInfo[] = linkedAlerts.map((a) =>
-      buildAlertOverlay(a),
-    );
-    bridge.fire("applyAlertOverlays", { alerts: overlays });
-
-    const current = new Set<string>();
-    for (const o of overlays) {
-      if (o.drawingId !== "") current.add(o.drawingId);
-    }
-    for (const prev of previousDrawingIdsRef.current) {
-      if (!current.has(prev)) {
-        console.log(
-          `[upstox-chart] removeDrawing drawingId=${prev} (alert deleted)`,
-        );
-        bridge.fire("removeDrawing", { drawingId: prev });
-      }
-    }
-    previousDrawingIdsRef.current = current;
-    // `bridgeTick` is included so the effect re-runs the instant the
-    // bridge becomes available — otherwise the first run (bridge null)
-    // bails out without seeding `previousDrawingIdsRef`, and a later
-    // delete diffs against an empty baseline → no `removeDrawing`.
-  }, [linkedAlerts, bridgeTick]);
+    void bridgeTick;
+    bridge.fire("setAlertLines", { lines: alertLines });
+  }, [alertLines, bridgeTick]);
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {
@@ -1125,13 +1075,6 @@ function symbolMetaToHit(
   };
 }
 
-const ALERT_STATUS_COLORS: Record<Alert["status"], string> = {
-  active: "#22c55e",
-  paused: "#94a3b8",
-  triggered: "#f59e0b",
-  expired: "#ef4444",
-};
-
 /**
  * Pattern for formula alerts that should auto-draw a horizontal line.
  * Anything matching `C OP NUMBER` (with `OP` one of `>`, `>=`, `<`,
@@ -1139,44 +1082,40 @@ const ALERT_STATUS_COLORS: Record<Alert["status"], string> = {
  */
 const PRICE_LINE_RE = /^\s*C\s*([><]=?)\s*([\d.]+)\s*$/;
 
-/** Project an Alert into the iframe-side overlay descriptor. */
-function buildAlertOverlay(alert: Alert): AlertOverlayInfo {
-  const color = ALERT_STATUS_COLORS[alert.status] ?? "#22c55e";
-  let label = "Alert";
-  let recreateHline: { price: number } | undefined;
+/**
+ * For each alert, decide whether it gets a dashed line on the chart
+ * and (if so) where + what colour. Mirrors the terminal-data
+ * `extractPrice` + colour logic:
+ *
+ *  - Formula alerts with a parseable `C OP price` get a green line
+ *    for `>` / `>=`, red for `<` / `<=`.
+ *  - Drawing alerts with `shape: "hline"` get a green line for
+ *    `crosses_above`, red for `crosses_below`.
+ *  - Trendline / rectangle drawing alerts use the user's drawing
+ *    directly — return null so we don't double-draw.
+ */
+function extractAlertLineSpec(
+  alert: Alert,
+): { price: number; color: string; label: string } | null {
+  let price: number | null = null;
+  let isBelow = false;
   if (alert.kind === "drawing" && alert.condition !== undefined) {
-    const c = alert.condition;
-    if (c.shape === "hline") {
-      label = `${c.trigger === "crosses_above" ? "↑" : "↓"} ${c.price.toFixed(2)}`;
-    } else if (c.shape === "trendline") {
-      label = c.trigger === "crosses_above" ? "↑ trend" : "↓ trend";
-    } else {
-      label =
-        c.trigger === "enters"
-          ? "→ box"
-          : c.trigger === "exits"
-            ? "← box"
-            : "↔ box";
-    }
+    if (alert.condition.shape !== "hline") return null;
+    price = alert.condition.price;
+    isBelow = alert.condition.trigger === "crosses_below";
   } else if (alert.formula !== undefined) {
     const m = PRICE_LINE_RE.exec(alert.formula);
-    if (m !== null) {
-      const op = m[1] === ">" || m[1] === ">=" ? "↑" : "↓";
-      const price = Number(m[2]);
-      label = `Alert ${op} ${price.toFixed(2)}`;
-      if (Number.isFinite(price)) {
-        recreateHline = { price };
-      }
-    }
+    if (m === null) return null;
+    price = Number(m[2]);
+    isBelow = m[1] === "<" || m[1] === "<=";
   }
-  return {
-    alertId: alert.id,
-    drawingId: alert.drawingId ?? "",
-    color,
-    label,
-    status: alert.status,
-    ...(recreateHline !== undefined ? { recreateHline } : {}),
-  };
+  if (price === null || !Number.isFinite(price)) return null;
+  const color = isBelow ? "#ef4444" : "#22c55e";
+  const label =
+    alert.name !== undefined && alert.name !== ""
+      ? alert.name
+      : `Alert @ ${price.toFixed(2)}`;
+  return { price, color, label };
 }
 
 function StaleTokenBanner({ label }: { label: string }): React.ReactElement {

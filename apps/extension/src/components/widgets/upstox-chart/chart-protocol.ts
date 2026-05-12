@@ -151,14 +151,6 @@ export interface ParentMethods {
    *  deletes any alerts bound to this `drawingId`. */
   notifyDrawingRemoved(args: { drawingId: string }): void;
 
-  /** Round-trip fire from `createAlertLine`: the iframe finished
-   *  drawing the locked dashed horizontal line for a formula alert
-   *  and is reporting back its TV `drawingId` so the parent can
-   *  stamp it onto the alert record. From that point on the alert
-   *  acts like any other drawing-linked alert (right-click → Remove
-   *  the line deletes the alert; deleting the alert from the
-   *  widget removes the line). */
-  notifyAlertLineCreated(args: { alertId: string; drawingId: string }): void;
 }
 
 /** TV `searchSymbols` result row. */
@@ -191,64 +183,36 @@ export interface IframeMethods {
 
   // ── Alerts integration (parent → iframe) ─────────────────────
 
-  /** Push the latest desired-state for alert-linked drawings. The
-   *  iframe walks the list and sets per-shape properties (colour,
-   *  label) so the user can see which drawings have an alert and
-   *  what state it's in. The parent re-sends the full list any
-   *  time the prefs store's drawing-alerts subset changes. */
-  applyAlertOverlays(args: { alerts: AlertOverlayInfo[] }): void;
-
-  /** Remove a drawing from the chart (used when the user deletes
-   *  an alert from the alerts widget — we fan the deletion back
-   *  out to the linked shape). Safe to call with an unknown id. */
-  removeDrawing(args: { drawingId: string }): void;
-
-  /** Draw a locked dashed horizontal_line at `price` to visualise a
-   *  formula alert created from the chart's right-click menu. The
-   *  iframe creates the TV shape and fires `notifyAlertLineCreated`
-   *  back so the parent can store the resulting `drawingId` on the
-   *  alert record. */
-  createAlertLine(args: {
-    alertId: string;
-    price: number;
-    op: ">=" | "<=";
-    color: string;
-    label: string;
+  /**
+   * Wholesale-replace the set of auto-drawn dashed alert lines on
+   * the chart. The iframe wholesale-removes all previously drawn
+   * lines on each call, then creates fresh ones from `lines`.
+   * Identical pattern to the working terminal-data chart-widget —
+   * no drawingId round-trip back to prefs; the iframe keeps its
+   * own `Map<alertId, entityId>` and `createShape`'s Promise
+   * resolves into that map.
+   */
+  setAlertLines(args: {
+    lines: Array<{
+      alertId: string;
+      price: number;
+      color: string;
+      label: string;
+    }>;
   }): void;
 }
 
 /**
- * One row of the alert-overlay state the parent pushes to the
- * iframe. The iframe applies these as TV shape properties so the
- * user can see which drawings carry an alert and what status it's
- * in. The full set is replayed on every change — the iframe
- * computes deltas vs. the last applied state.
+ * Visual descriptor for a single auto-drawn alert line. The parent
+ * builds an array of these and pushes via `setAlertLines`; the
+ * iframe owns the lifecycle keyed by `alertId`.
  */
-export interface AlertOverlayInfo {
-  /** Stable alert id — included so the iframe can fire
-   *  `notifyAlertLineCreated` with the correct alert when it has to
-   *  re-create a missing shape on reload. */
+export interface AlertLine {
   alertId: string;
-  /** TV shape id from the alert record. May be stale (e.g. on chart
-   *  reload, the auto-drawn lines aren't saved into `chartState`),
-   *  in which case the iframe re-creates the shape when
-   *  `recreateHline` is set. */
-  drawingId: string;
-  /** Used for the shape's stroke color. Status-driven by the parent:
-   *  active → green, paused → muted, triggered → amber, expired →
-   *  destructive. */
+  price: number;
+  /** Stroke + label color. Status / direction-driven. */
   color: string;
-  /** Short human-readable summary appended to the shape's label —
-   *  e.g. "↑ 1500.00" for an hline crossing-above alert. */
   label: string;
-  status: "active" | "paused" | "triggered" | "expired";
-  /** Auto-drawn line spec for chart-originated formula alerts. When
-   *  the iframe finds no shape at `drawingId`, this tells it how to
-   *  re-create one and fire `notifyAlertLineCreated` back so the
-   *  parent updates the alert with the new id. Drawing alerts —
-   *  whose shapes are user-drawn and live in `chartState` — leave
-   *  this undefined. */
-  recreateHline?: { price: number };
 }
 
 /**

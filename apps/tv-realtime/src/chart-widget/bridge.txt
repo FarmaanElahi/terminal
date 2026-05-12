@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T48 (alerts: re-create missing line on reload)");
+  console.log("[bridge] build 2026-05-12T49 (alerts: wholesale-redraw setAlertLines, Promise-aware createShape)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -371,12 +371,126 @@
     mountWidget(args);
   });
 
-  // ── Alert overlays ────────────────────────────────────────────
+  // ── Auto-drawn alert lines ────────────────────────────────────
   //
-  // Parent pushes the full desired-state for alert-linked drawings.
-  // We walk the list, set per-shape `linecolor` + name suffix, and
-  // (re)register the drawing id in `trackedDrawings` so subsequent
-  // drawing events fire the right notifications.
+  // The parent pushes the full desired-state of dashed
+  // chart-managed alert lines on every alerts/symbol change. We
+  // wholesale-clear and re-create — keyed by alertId in a local
+  // map. CL's `createShape` returns a Promise; we resolve into
+  // the map asynchronously. This mirrors the terminal-data
+  // chart-widget redraw pattern, which is what worked in the old
+  // codebase.
+  var alertLineEntities = new Map(); // alertId → entityId
+
+  bridge.handleFire("setAlertLines", function (args) {
+    if (!widget || !widgetReady) {
+      console.log("[bridge] setAlertLines: widget not ready yet");
+      return;
+    }
+    if (!args || !Array.isArray(args.lines)) return;
+    var chart;
+    try { chart = widget.activeChart(); }
+    catch (e) {
+      console.warn("[bridge] setAlertLines: activeChart() threw:", e);
+      return;
+    }
+    // Remove every previously-drawn line. Cheap for the small N
+    // of alerts on a chart; simpler + bug-free than a diff.
+    alertLineEntities.forEach(function (entityId) {
+      try { chart.removeEntity(entityId); }
+      catch (e) { /* already removed */ }
+    });
+    alertLineEntities.clear();
+
+    // Create fresh lines.
+    var requested = args.lines.length;
+    var resolved = 0;
+    for (var i = 0; i < args.lines.length; i++) {
+      (function (line) {
+        if (!line || typeof line.alertId !== "string") return;
+        if (typeof line.price !== "number" || !isFinite(line.price)) return;
+        var color = typeof line.color === "string" && line.color !== ""
+          ? line.color : "#22c55e";
+        var label = typeof line.label === "string"
+          ? line.label
+          : ("Alert @ " + line.price.toFixed(2));
+        var nowSec = Math.floor(Date.now() / 1000);
+        var result;
+        try {
+          result = chart.createShape(
+            { time: nowSec, price: line.price },
+            {
+              shape: "horizontal_line",
+              lock: true,
+              disableSelection: true,
+              disableSave: true,
+              disableUndo: true,
+              text: label,
+              overrides: {
+                linecolor: color,
+                linewidth: 1,
+                linestyle: 2,
+                showLabel: true,
+                textcolor: color,
+                horzLabelsAlign: "right",
+                showPrice: true,
+              },
+            }
+          );
+        } catch (err) {
+          console.warn("[bridge] setAlertLines createShape threw:", err);
+          return;
+        }
+        function store(entityId) {
+          resolved++;
+          if (typeof entityId !== "string" || entityId === "") {
+            console.warn(
+              "[bridge] setAlertLines: createShape returned non-id for alert=" +
+              line.alertId,
+              entityId,
+            );
+            return;
+          }
+          alertLineEntities.set(line.alertId, entityId);
+          if (resolved === requested) {
+            console.log(
+              "[bridge] setAlertLines: " + alertLineEntities.size +
+              "/" + requested + " lines drawn",
+            );
+          }
+        }
+        // CL's `createShape` returns a Promise that resolves with
+        // the EntityId. Some older builds return the id
+        // synchronously; handle both shapes.
+        if (result && typeof result.then === "function") {
+          result.then(store).catch(function (err) {
+            resolved++;
+            console.warn(
+              "[bridge] setAlertLines: createShape promise rejected:",
+              err,
+            );
+          });
+        } else if (typeof result === "string" && result !== "") {
+          store(result);
+        } else {
+          resolved++;
+          console.warn(
+            "[bridge] setAlertLines: createShape returned unexpected value:",
+            result,
+          );
+        }
+      })(args.lines[i]);
+    }
+    if (requested === 0) {
+      console.log("[bridge] setAlertLines: cleared all lines");
+    }
+  });
+
+  // ── (Legacy) Alert overlays for user-drawn drawing alerts ────
+  //
+  // Pre-`setAlertLines` parent versions still fire this for drawing
+  // alerts. Kept as a no-op for backwards compat — drop after a
+  // few worker deploys.
   bridge.handleFire("applyAlertOverlays", function (args) {
     if (!widget || !widgetReady) return;
     var alerts = (args && Array.isArray(args.alerts)) ? args.alerts : [];

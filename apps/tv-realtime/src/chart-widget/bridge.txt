@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-11T42 (always prefetch chunkDays history; clip only future)");
+  console.log("[bridge] build 2026-05-12T43 (live 1m volume from vtt; daily volume = vtt)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 

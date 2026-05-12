@@ -389,6 +389,18 @@ export class UpstoxBarsHub {
             const ltt = update.ltpc.ltt > 0 ? update.ltpc.ltt : Date.now();
             const bucketTs = minuteStart(ltt);
             const existing = minuteMap.get(bucketTs);
+            // Re-use the volume that `advanceFormingBar` (run a few
+            // lines above for the same LTPC tick) already computed
+            // from `vtt - vttAtMinuteOpen`. This is the canonical
+            // in-progress minute volume — without it the live-series
+            // 1m bar would stay at volume=0 (for a fresh bucket) or
+            // frozen at the I1-frame's stale value (for a bucket
+            // that's been finalised) for the entire forming window.
+            const forming = this.formingBars.get(key);
+            const formingVol =
+              forming !== undefined && forming.ts === bucketTs
+                ? forming.vol
+                : undefined;
             const liveMinute: LiveBarFrame =
               existing === undefined
                 ? {
@@ -397,7 +409,7 @@ export class UpstoxBarsHub {
                     high: ltp,
                     low: ltp,
                     close: ltp,
-                    volume: 0,
+                    volume: formingVol ?? 0,
                   }
                 : {
                     ts: bucketTs,
@@ -405,7 +417,11 @@ export class UpstoxBarsHub {
                     high: Math.max(existing.high, ltp),
                     low: existing.low > 0 ? Math.min(existing.low, ltp) : ltp,
                     close: ltp,
-                    volume: existing.volume,
+                    // Prefer the freshly-computed forming volume;
+                    // fall back to the existing entry only when no
+                    // forming bar matches this bucket (rare — e.g.
+                    // first tick after I1 finalisation cleared it).
+                    volume: formingVol ?? existing.volume,
                   };
             minuteMap.set(bucketTs, liveMinute);
             for (const clientId of liveClients) {
@@ -416,6 +432,12 @@ export class UpstoxBarsHub {
               }
             }
             const existingDaily = this.todayDailyBar.get(key);
+            // `vtt` is "volume traded today" — cumulative from the
+            // session open. That IS today's daily volume; no
+            // accumulator needed. When `vtt` is missing (e.g. some
+            // index feeds) we keep whatever the previous frame /
+            // daily seed had so the bar doesn't lurch backward.
+            const dailyVol = update.vtt ?? existingDaily?.volume ?? 0;
             const liveDaily: LiveBarFrame =
               existingDaily === undefined
                 ? {
@@ -428,7 +450,7 @@ export class UpstoxBarsHub {
                     high: ltp,
                     low: ltp,
                     close: ltp,
-                    volume: 0,
+                    volume: dailyVol,
                   }
                 : {
                     ts: existingDaily.ts,
@@ -439,7 +461,7 @@ export class UpstoxBarsHub {
                         ? Math.min(existingDaily.low, ltp)
                         : ltp,
                     close: ltp,
-                    volume: existingDaily.volume,
+                    volume: dailyVol,
                   };
             this.todayDailyBar.set(key, liveDaily);
             for (const clientId of liveClients) {

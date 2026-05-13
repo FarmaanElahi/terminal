@@ -200,6 +200,20 @@ export interface IframeMethods {
       label: string;
     }>;
   }): void;
+
+  /**
+   * Switch to `(symbol, resolution)` if not already current, await
+   * the chart's `onDataLoaded` event, then call
+   * `widget.takeClientScreenshot()` and return the canvas as a
+   * PNG Blob. Resolves to `null` on timeout / failure. Used by the
+   * Telegram alert path to embed a chart image in the message;
+   * the dedicated screenshot iframe in the parent never has a
+   * chart visible to the user.
+   */
+  takeAlertScreenshot(args: {
+    symbol: string;
+    resolution: string;
+  }): Promise<Blob | null>;
 }
 
 /**

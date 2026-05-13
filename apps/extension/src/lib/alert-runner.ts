@@ -52,7 +52,12 @@ import { playBeep } from "./audio.js";
 import { getBusClient } from "./bus-client.js";
 import type { Bar } from "./protocol.js";
 import { readSymbolCache } from "./symbols-cache.js";
-import { buildAlertHtml, sendTelegramMessage } from "./telegram.js";
+import { captureAlertScreenshot } from "./screenshot-iframe.js";
+import {
+  buildAlertHtml,
+  sendTelegramMessage,
+  sendTelegramPhoto,
+} from "./telegram.js";
 import { toast } from "sonner";
 
 import {
@@ -447,7 +452,24 @@ async function fireTelegram(
   try {
     const displayName = await resolveDisplayName(alert.symbol);
     const html = buildAlertHtml({ alert, value, displayName });
-    const res = await sendTelegramMessage(html);
+
+    // Try to capture a chart screenshot first. A dedicated hidden
+    // iframe handles the case where the user has no chart widget
+    // mounted for this symbol. If anything goes wrong (timeout,
+    // iframe error, CL refused), we fall through to the text-only
+    // path so the user still gets the alert.
+    const photo = await captureAlertScreenshot(
+      alert.symbol,
+      alert.timeframe ?? "1D",
+    ).catch((err) => {
+      console.warn("[alert-runner] screenshot capture threw:", err);
+      return null;
+    });
+
+    const res = photo !== null
+      ? await sendTelegramPhoto(photo, html)
+      : await sendTelegramMessage(html);
+
     if (!res.ok) {
       console.warn("[alert-runner] telegram send failed:", res.error);
       useAlertLogsStore.getState().push({
@@ -455,6 +477,17 @@ async function fireTelegram(
         symbol: alert.symbol,
         message: `Telegram delivery failed: ${res.error}`,
       });
+      // If sendPhoto failed (e.g. file too large), give the text
+      // path one more shot so the user still gets the alert.
+      if (photo !== null) {
+        const fallback = await sendTelegramMessage(html);
+        if (!fallback.ok) {
+          console.warn(
+            "[alert-runner] telegram text fallback also failed:",
+            fallback.error,
+          );
+        }
+      }
     }
   } catch (err) {
     console.warn("[alert-runner] telegram delivery threw:", err);

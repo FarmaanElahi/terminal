@@ -23,7 +23,7 @@
   // change so we can verify in the iframe console which build the
   // user is actually running. Helps disambiguate cache hangover
   // vs. real bugs.
-  console.log("[bridge] build 2026-05-12T49 (alerts: wholesale-redraw setAlertLines, Promise-aware createShape)");
+  console.log("[bridge] build 2026-05-13T01 (alerts: takeAlertScreenshot RPC)");
 
   // ── Typed-ish RPC bridge (JS twin of MessageBridge) ─────────────
 
@@ -709,6 +709,115 @@
       pendingSetSymbol = symbol;
     }
   });
+  // ── Alert screenshots ────────────────────────────────────────
+  //
+  // Parent RPC: switch to (symbol, resolution) if not already
+  // current, wait for `onDataLoaded`, then call
+  // `widget.takeClientScreenshot()` and return the canvas as a
+  // PNG Blob. Resolves to `null` on timeout / failure. The parent
+  // builds a hidden iframe just for this so screenshots work even
+  // when the user has no chart widget mounted for the alert's
+  // symbol.
+  bridge.handle("takeAlertScreenshot", async function (args) {
+    if (!args || typeof args.symbol !== "string") return null;
+    var targetSymbol = args.symbol;
+    var targetResolution =
+      typeof args.resolution === "string" && args.resolution !== ""
+        ? args.resolution
+        : "1D";
+
+    // Wait for the widget to finish mounting if the RPC raced
+    // ahead of `onChartReady`.
+    var t0 = Date.now();
+    while (!widget || !widgetReady) {
+      if (Date.now() - t0 > 15000) {
+        console.warn("[bridge] takeAlertScreenshot: widget never became ready");
+        return null;
+      }
+      await new Promise(function (r) { setTimeout(r, 100); });
+    }
+
+    var chart;
+    try { chart = widget.activeChart(); }
+    catch (err) {
+      console.warn("[bridge] takeAlertScreenshot: activeChart() threw:", err);
+      return null;
+    }
+
+    var needsSymbolSwap = targetSymbol !== currentSymbol;
+    var needsResolutionSwap = targetResolution !== currentResolution;
+    if (needsSymbolSwap || needsResolutionSwap) {
+      // Subscribe to onDataLoaded *first* so we never miss the
+      // event between calling setSymbol / setResolution and
+      // subscribing.
+      var dataLoaded = new Promise(function (resolve) {
+        var resolved = false;
+        var timeoutId = setTimeout(function () {
+          if (resolved) return;
+          resolved = true;
+          console.warn("[bridge] takeAlertScreenshot: onDataLoaded timed out");
+          resolve();
+        }, 12000);
+        try {
+          chart.onDataLoaded().subscribe(
+            null,
+            function () {
+              if (resolved) return;
+              resolved = true;
+              clearTimeout(timeoutId);
+              // Brief settle delay so the candles / studies have a
+              // tick to paint before we snapshot.
+              setTimeout(resolve, 400);
+            },
+            true,
+          );
+        } catch (err) {
+          console.warn("[bridge] onDataLoaded subscribe threw:", err);
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeoutId);
+            resolve();
+          }
+        }
+      });
+
+      try {
+        if (needsResolutionSwap && typeof chart.setResolution === "function") {
+          chart.setResolution(targetResolution);
+          currentResolution = targetResolution;
+        }
+        if (needsSymbolSwap) {
+          chart.setSymbol(targetSymbol);
+          currentSymbol = targetSymbol;
+        }
+      } catch (err) {
+        console.warn("[bridge] takeAlertScreenshot: setSymbol/setResolution threw:", err);
+        return null;
+      }
+      await dataLoaded;
+    }
+
+    // Capture.
+    try {
+      var canvas = await widget.takeClientScreenshot();
+      if (!canvas || typeof canvas.toBlob !== "function") {
+        console.warn("[bridge] takeAlertScreenshot: invalid canvas return");
+        return null;
+      }
+      return await new Promise(function (resolve) {
+        canvas.toBlob(function (blob) {
+          if (blob === null) {
+            console.warn("[bridge] takeAlertScreenshot: toBlob returned null");
+          }
+          resolve(blob);
+        }, "image/png");
+      });
+    } catch (err) {
+      console.warn("[bridge] takeClientScreenshot threw:", err);
+      return null;
+    }
+  });
+
   bridge.handleFire("setTheme", function (theme) {
     if (widget !== null && widgetReady) {
       try { widget.changeTheme(theme); }

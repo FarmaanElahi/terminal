@@ -61,6 +61,48 @@ export function buildAlertHtml(args: {
 }
 
 /**
+ * Send a chart-screenshot photo with an HTML caption. Uses
+ * Telegram's `sendPhoto` multipart endpoint. Captions are limited to
+ * 1024 characters by Telegram — we don't hit that with our standard
+ * 3-line body but truncate defensively just in case.
+ */
+export async function sendTelegramPhoto(
+  photo: Blob,
+  htmlCaption: string,
+  override?: TelegramConfig,
+): Promise<TelegramSendResult> {
+  const cfg = override ?? getTelegramConfig();
+  if (cfg === null) {
+    return { ok: false, error: "Telegram not configured" };
+  }
+  const url = `https://api.telegram.org/bot${cfg.botToken}/sendPhoto`;
+  const form = new FormData();
+  form.append("chat_id", cfg.chatId);
+  form.append("photo", photo, "alert.png");
+  form.append("caption", htmlCaption.slice(0, 1024));
+  form.append("parse_mode", "HTML");
+  try {
+    const res = await fetch(url, { method: "POST", body: form });
+    const body: { ok?: boolean; description?: string } = await res
+      .json()
+      .catch(() => ({}));
+    if (!res.ok || body.ok !== true) {
+      const reason =
+        typeof body.description === "string" && body.description !== ""
+          ? body.description
+          : `HTTP ${res.status}`;
+      console.warn("[telegram] sendPhoto failed:", reason);
+      return { ok: false, error: reason };
+    }
+    return { ok: true, error: "" };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn("[telegram] sendPhoto threw:", reason);
+    return { ok: false, error: reason };
+  }
+}
+
+/**
  * Send an HTML-formatted message to the configured Telegram chat.
  * Resolves to `{ok: false, error}` rather than throwing so the
  * alert-runner can log + continue.

@@ -482,33 +482,54 @@ async function fireChromeNotification(
   alert: Alert,
   value: number | undefined,
 ): Promise<void> {
-  // Skip when the sidepanel is the user's focus — the in-app toast
-  // already covers the foreground case and a desktop notification on
-  // top would be noisy.
-  if (
-    typeof document !== "undefined" &&
-    document.visibilityState === "visible"
-  ) {
-    return;
-  }
   if (typeof chrome === "undefined" || chrome.notifications === undefined) {
+    console.warn(
+      "[alert-runner] chrome.notifications unavailable — check the " +
+        '"notifications" permission in the manifest.',
+    );
     return;
   }
   try {
-    chrome.notifications.create(`alert-${alert.id}-${Date.now()}`, {
-      type: "basic",
-      iconUrl: chrome.runtime.getURL("manifest.json").replace(
-        /manifest\.json$/,
-        "src/sidepanel/index.html",
-      ),
-      title: alert.name !== "" ? alert.name : `Alert: ${alert.symbol}`,
-      message: buildMessage(alert, value),
-      priority: 1,
-    });
+    chrome.notifications.create(
+      `alert-${alert.id}-${Date.now()}`,
+      {
+        type: "basic",
+        // Required by the API. A 1×1 transparent PNG keeps the icon
+        // slot empty rather than showing Chrome's "broken image"
+        // fallback — we don't ship a branded icon asset yet.
+        iconUrl: TRANSPARENT_PNG_DATA_URL,
+        title:
+          alert.name !== undefined && alert.name !== ""
+            ? alert.name
+            : `Alert: ${alert.symbol}`,
+        message: buildMessage(alert, value),
+        priority: 1,
+      },
+      (notifId) => {
+        const err = chrome.runtime.lastError;
+        if (err !== undefined) {
+          console.warn(
+            "[alert-runner] chrome.notifications.create failed:",
+            err.message,
+          );
+          return;
+        }
+        if (typeof notifId !== "string" || notifId === "") {
+          console.warn(
+            "[alert-runner] chrome.notifications.create returned no id",
+          );
+        }
+      },
+    );
   } catch (err) {
-    console.warn("[alert-runner] chrome.notifications failed:", err);
+    console.warn("[alert-runner] chrome.notifications threw:", err);
   }
 }
+
+/** 1×1 transparent PNG, base64. Pure layout filler for the Chrome
+ *  notification `iconUrl` slot — until we ship a real icon asset. */
+const TRANSPARENT_PNG_DATA_URL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 // ─── Helpers ────────────────────────────────────────────────────────
 

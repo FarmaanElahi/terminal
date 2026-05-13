@@ -12,6 +12,7 @@
 
 import type { Alert } from "@terminal/shared";
 
+import { formatAlertBody } from "./alert-formatting.js";
 import {
   getTelegramConfig,
   type TelegramConfig,
@@ -36,12 +37,8 @@ export function buildAlertHtml(args: {
   /** Human-readable display name (e.g. "Reliance Industries Ltd").
    *  Falls back to the ticker. */
   displayName?: string | null;
-  /** Pre-built trigger summary — typically `alert.formula` for
-   *  formula alerts or `drawingConditionSummary(condition)` for
-   *  drawing alerts. */
-  triggerSummary: string;
 }): string {
-  const { alert, value, displayName, triggerSummary } = args;
+  const { alert, value, displayName } = args;
   const ticker = alert.symbol;
   const display =
     displayName !== undefined && displayName !== null && displayName !== ""
@@ -49,20 +46,16 @@ export function buildAlertHtml(args: {
       : ticker;
   const headerTicker = ticker.includes(":") ? ticker.split(":")[1]! : ticker;
   const showSubtitle = display !== headerTicker && display !== ticker;
-  const nameLine = alert.name !== undefined && alert.name !== ""
-    ? alert.name
-    : "Alert";
-  const valueLine =
-    typeof value === "number" && Number.isFinite(value)
-      ? value.toFixed(2)
-      : "—";
+  const body = formatAlertBody(alert, value);
+  const customName =
+    alert.name !== undefined && alert.name !== "" ? alert.name : null;
   const lines: string[] = [];
   lines.push(
     `🔔 <b>${escapeHtml(headerTicker)}</b>` +
       (showSubtitle ? ` <i>(${escapeHtml(display)})</i>` : ""),
   );
-  lines.push(`${escapeHtml(nameLine)}: <code>${escapeHtml(triggerSummary)}</code>`);
-  lines.push(`Current: <b>${escapeHtml(valueLine)}</b>`);
+  if (customName !== null) lines.push(`<b>${escapeHtml(customName)}</b>`);
+  lines.push(escapeHtml(body));
   lines.push(`<i>${escapeHtml(formatIst(new Date()))}</i>`);
   return lines.join("\n");
 }

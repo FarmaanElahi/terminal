@@ -36,7 +36,6 @@
 
 import {
   computeLookback,
-  drawingConditionSummary,
   evaluateDrawingTruthy,
   evaluateLast,
   parse,
@@ -56,6 +55,10 @@ import { readSymbolCache } from "./symbols-cache.js";
 import { buildAlertHtml, sendTelegramMessage } from "./telegram.js";
 import { toast } from "sonner";
 
+import {
+  formatAlertBody,
+  formatAlertTitle,
+} from "./alert-formatting.js";
 import { useAlertLogsStore } from "../stores/alert-logs-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
 import {
@@ -399,12 +402,8 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
 }
 
 function fireInAppToast(alert: Alert, value: number | undefined): void {
-  const title =
-    alert.name !== undefined && alert.name !== ""
-      ? alert.name
-      : `Alert: ${alert.symbol}`;
-  toast(title, {
-    description: buildMessage(alert, value),
+  toast(formatAlertTitle(alert), {
+    description: formatAlertBody(alert, value),
     duration: 8000,
   });
 }
@@ -447,11 +446,7 @@ async function fireTelegram(
 ): Promise<void> {
   try {
     const displayName = await resolveDisplayName(alert.symbol);
-    const triggerSummary =
-      alert.kind === "drawing" && alert.condition !== undefined
-        ? drawingConditionSummary(alert.condition)
-        : alert.formula ?? "";
-    const html = buildAlertHtml({ alert, value, displayName, triggerSummary });
+    const html = buildAlertHtml({ alert, value, displayName });
     const res = await sendTelegramMessage(html);
     if (!res.ok) {
       console.warn("[alert-runner] telegram send failed:", res.error);
@@ -488,12 +483,10 @@ async function resolveDisplayName(symbol: string): Promise<string | null> {
 }
 
 function buildMessage(alert: Alert, value: number | undefined): string {
-  const v = typeof value === "number" ? ` (${value.toFixed(2)})` : "";
-  const trigger =
-    alert.kind === "drawing" && alert.condition !== undefined
-      ? drawingConditionSummary(alert.condition)
-      : alert.formula ?? "";
-  return `${alert.symbol} · ${trigger}${v}`;
+  // Used for the alerts-widget Logs tab + Telegram fallback. Human
+  // form lives in `formatAlertBody`; we just prepend the symbol so a
+  // Logs-tab row makes sense without the toast title context.
+  return `${alert.symbol} · ${formatAlertBody(alert, value)}`;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────

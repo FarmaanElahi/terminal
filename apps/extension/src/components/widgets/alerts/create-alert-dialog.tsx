@@ -34,6 +34,7 @@ import { Plus, Trash2, Volume2 } from "lucide-react";
 import type React from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
+import { defaultAlertName } from "../../../lib/alert-formatting.js";
 import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
 import { SymbolSearchPanel } from "../../SymbolSearchPanel.js";
 
@@ -262,7 +263,9 @@ export function CreateAlertDialog({
       const condition = applyTrigger(baseGeometry, drawingTrigger);
       const summary = drawingSummaryShort(condition);
       const finalName =
-        trimmed.length > 0 ? trimmed : `${symbol} · ${summary}`;
+        trimmed.length > 0
+          ? trimmed
+          : defaultAlertName({ symbol, drawingSummary: summary });
 
       if (isEditing && editAlert) {
         updateAlert(editAlert.id, {
@@ -293,7 +296,9 @@ export function CreateAlertDialog({
       }
     } else {
       const finalName =
-        trimmed.length > 0 ? trimmed : `${symbol} · ${formula}`;
+        trimmed.length > 0
+          ? trimmed
+          : defaultAlertName({ symbol, formula });
       if (isEditing && editAlert) {
         updateAlert(editAlert.id, {
           name: finalName,

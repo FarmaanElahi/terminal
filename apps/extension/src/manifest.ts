@@ -35,7 +35,6 @@ export default defineManifest({
   permissions: [
     "sidePanel",
     "storage",
-    "notifications",
     "scripting",
     "tabs",
     "alarms",

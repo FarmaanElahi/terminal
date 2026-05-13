@@ -265,11 +265,7 @@ export interface Alert {
   alertSound?: AlertSound;
 }
 
-export type AlertChannel =
-  | "in_app"
-  | "chrome_notification"
-  | "sound"
-  | "telegram";
+export type AlertChannel = "in_app" | "sound" | "telegram";
 
 export interface AlertLog {
   readonly id: string;

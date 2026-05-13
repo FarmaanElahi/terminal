@@ -122,7 +122,6 @@ const FREQUENCY_OPTIONS: ReadonlyArray<{
 
 const ALL_CHANNELS: ReadonlyArray<{ value: AlertChannel; label: string }> = [
   { value: "in_app", label: "In-app toast" },
-  { value: "chrome_notification", label: "Chrome notification" },
   { value: "sound", label: "Sound" },
   { value: "telegram", label: "Telegram" },
 ];
@@ -705,7 +704,6 @@ export function CreateAlertDialogRoot(): React.ReactElement {
  */
 const DEFAULT_CHANNELS: ReadonlyArray<AlertChannel> = [
   "in_app",
-  "chrome_notification",
   "sound",
   "telegram",
 ];

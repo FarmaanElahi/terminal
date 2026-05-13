@@ -13,6 +13,7 @@ import { AppHeader } from "../components/layout/header.js";
 import { CreateAlertDialogRoot } from "../components/widgets/alerts/create-alert-dialog.js";
 import { KiteAccountsDialog } from "../components/KiteAccountsDialog.js";
 import { KiteOrderDialog } from "../components/widgets/kite/kite-order-dialog.js";
+import { Toaster } from "../components/ui/sonner.js";
 import { getBusClient } from "../lib/bus-client.js";
 import {
   hydrateStores,
@@ -168,6 +169,7 @@ function Workspace(): React.ReactElement {
         <KiteOrderDialog />
         <KiteAccountsDialog />
         <CreateAlertDialogRoot />
+        <Toaster />
       </div>
     </DndProvider>
   );

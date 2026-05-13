@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS: Settings = {
   wsUrl: DEFAULT_WS_URL,
   theme: "dark",
   alertsEnabled: true,
-  alertDefaultChannels: ["in_app", "chrome_notification", "sound"],
+  alertDefaultChannels: ["in_app", "sound"],
   screenerSortRefreshMs: 5_000,
   enableEodRefresh: true,
   eodRefreshHourLocal: 16,

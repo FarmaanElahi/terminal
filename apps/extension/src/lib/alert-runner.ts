@@ -54,6 +54,8 @@ import { getBusClient } from "./bus-client.js";
 import type { Bar } from "./protocol.js";
 import { readSymbolCache } from "./symbols-cache.js";
 import { buildAlertHtml, sendTelegramMessage } from "./telegram.js";
+import { toast } from "sonner";
+
 import { useAlertLogsStore } from "../stores/alert-logs-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
 import {
@@ -379,21 +381,32 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
   // Telegram is system-configured it's included by default — the user
   // can still uncheck it on a per-alert basis via the dialog.
   const defaultChannels: AlertChannel[] = isTelegramConfigured()
-    ? ["in_app", "chrome_notification", "sound", "telegram"]
-    : ["in_app", "chrome_notification", "sound"];
+    ? ["in_app", "sound", "telegram"]
+    : ["in_app", "sound"];
   const channels = alert.channels ?? defaultChannels;
+
+  if (channels.includes("in_app")) {
+    fireInAppToast(alert, value);
+  }
 
   if (channels.includes("sound")) {
     playBeep(alert.alertSound ?? "beep");
   }
 
-  if (channels.includes("chrome_notification")) {
-    void fireChromeNotification(alert, value);
-  }
-
   if (shouldDeliverTelegram(alert, channels)) {
     void fireTelegram(alert, value);
   }
+}
+
+function fireInAppToast(alert: Alert, value: number | undefined): void {
+  const title =
+    alert.name !== undefined && alert.name !== ""
+      ? alert.name
+      : `Alert: ${alert.symbol}`;
+  toast(title, {
+    description: buildMessage(alert, value),
+    duration: 8000,
+  });
 }
 
 /**
@@ -416,10 +429,15 @@ function shouldDeliverTelegram(
   const ch = alert.channels;
   if (ch === undefined) return true; // unreachable: default would have it
   if (ch.length !== 3) return false;
+  // Legacy 3-entry default left over from the pre-Telegram era.
+  // Detected by string includes so the `"chrome_notification"`
+  // entry (now removed from the AlertChannel union) doesn't trip
+  // the type checker.
+  const chs = ch as ReadonlyArray<string>;
   const ok =
-    ch.includes("in_app") &&
-    ch.includes("chrome_notification") &&
-    ch.includes("sound");
+    chs.includes("in_app") &&
+    chs.includes("chrome_notification") &&
+    chs.includes("sound");
   return ok;
 }
 
@@ -477,59 +495,6 @@ function buildMessage(alert: Alert, value: number | undefined): string {
       : alert.formula ?? "";
   return `${alert.symbol} · ${trigger}${v}`;
 }
-
-async function fireChromeNotification(
-  alert: Alert,
-  value: number | undefined,
-): Promise<void> {
-  if (typeof chrome === "undefined" || chrome.notifications === undefined) {
-    console.warn(
-      "[alert-runner] chrome.notifications unavailable — check the " +
-        '"notifications" permission in the manifest.',
-    );
-    return;
-  }
-  try {
-    chrome.notifications.create(
-      `alert-${alert.id}-${Date.now()}`,
-      {
-        type: "basic",
-        // Required by the API. A 1×1 transparent PNG keeps the icon
-        // slot empty rather than showing Chrome's "broken image"
-        // fallback — we don't ship a branded icon asset yet.
-        iconUrl: TRANSPARENT_PNG_DATA_URL,
-        title:
-          alert.name !== undefined && alert.name !== ""
-            ? alert.name
-            : `Alert: ${alert.symbol}`,
-        message: buildMessage(alert, value),
-        priority: 1,
-      },
-      (notifId) => {
-        const err = chrome.runtime.lastError;
-        if (err !== undefined) {
-          console.warn(
-            "[alert-runner] chrome.notifications.create failed:",
-            err.message,
-          );
-          return;
-        }
-        if (typeof notifId !== "string" || notifId === "") {
-          console.warn(
-            "[alert-runner] chrome.notifications.create returned no id",
-          );
-        }
-      },
-    );
-  } catch (err) {
-    console.warn("[alert-runner] chrome.notifications threw:", err);
-  }
-}
-
-/** 1×1 transparent PNG, base64. Pure layout filler for the Chrome
- *  notification `iconUrl` slot — until we ship a real icon asset. */
-const TRANSPARENT_PNG_DATA_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 // ─── Helpers ────────────────────────────────────────────────────────
 

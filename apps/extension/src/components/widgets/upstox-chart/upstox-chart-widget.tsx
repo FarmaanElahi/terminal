@@ -95,12 +95,6 @@ interface ChartSettings {
   symbol?: string | null;
   interval?: string;
   realtimeAccountId?: string | null;
-  /** Persisted TV chart state (drawings + indicators) — single blob
-   *  per widget instance. CL serialises this on every
-   *  `onAutoSaveNeeded` and we rehydrate via `saved_data` on next
-   *  mount. No multi-layout adapter; this is the only persisted
-   *  chart state. */
-  chartState?: object | null;
 }
 
 const WS_URL_STORAGE_KEY = "terminal:ws-url";
@@ -268,6 +262,7 @@ export function UpstoxChartWidget({
   onSettingsChangeRef.current = onSettingsChange;
   const setSelectedSymbolRef = useRef(setSelectedSymbol);
   setSelectedSymbolRef.current = setSelectedSymbol;
+
 
   const bus = useMemo(() => getBusClient(), []);
 
@@ -770,7 +765,7 @@ export function UpstoxChartWidget({
         /* ignore */
       }
       console.log(`[upstox-chart] saveState received (size=${size})`);
-      onSettingsChangeRef.current({ chartState: state });
+      usePrefsStore.getState().setCurrentChartLayout(state);
     });
 
     // ── Right-click trade ────────────────────────────────────────
@@ -871,9 +866,12 @@ export function UpstoxChartWidget({
 
 
     const fireInit = (): void => {
+      // Read the latest shared chart state at fire time so we always
+      // pick up autosaves from sibling chart tabs without subscribing.
+      const shared = usePrefsStore.getState().currentChartLayout;
       let savedSize = 0;
       try {
-        savedSize = JSON.stringify(s.chartState ?? "").length;
+        savedSize = JSON.stringify(shared ?? "").length;
       } catch {
         /* ignore */
       }
@@ -888,7 +886,7 @@ export function UpstoxChartWidget({
             ? s.interval
             : "1D",
         theme: theme === "dark" ? "dark" : "light",
-        savedState: s.chartState ?? null,
+        savedState: shared ?? null,
         chartInstanceId: instanceId,
       });
     };
@@ -935,7 +933,7 @@ export function UpstoxChartWidget({
     // the iframe finished, so this `init` reaches the iframe even
     // though we missed its initial `ready` ping.
     fireInit();
-  }, [bus, s.chartState, s.interval, theme]);
+  }, [bus, s.interval, theme]);
 
   // ── Channel symbol sync ────────────────────────────────────────────
   useEffect(() => {

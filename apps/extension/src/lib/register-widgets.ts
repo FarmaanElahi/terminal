@@ -60,7 +60,6 @@ export function registerAllWidgets(): void {
       symbol: null,
       interval: "1D",
       realtimeAccountId: null,
-      chartState: null,
     },
   });
 

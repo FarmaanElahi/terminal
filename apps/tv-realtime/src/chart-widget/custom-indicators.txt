@@ -10,14 +10,14 @@
   const IDX = {
     GREAT_EXPANSION: 0,
     DECENT_EXPANSION: 1,
-    EMA_BOUNCE: 2,
+    DEMAND_CANDLE: 2,
     RMV_CONTRACTION: 3,
     POOR_CONTRACTION: 4,
   };
 
   const DEF_COLOR_GREAT_EXPANSION = "#0000FF";
   const DEF_COLOR_DECENT_EXPANSION = "#2196F3";
-  const DEF_COLOR_EMA_BOUNCE = "#4D9650";
+  const DEF_COLOR_DEMAND_CANDLE = "#4D9650";
   const DEF_COLOR_RMV_CONTRACTION = "#787B86";
   const DEF_COLOR_POOR_CONTRACTION = "#550E0E";
   const DEF_RMV_COLOR = "#F59E0B";
@@ -62,7 +62,61 @@
     return ((combinedAvg - lowestCombined) / denom) * 100;
   }
 
+  // Maps the (unit, value) pair from the MA inputs to a TradingView
+  // resolution string. "Current" returns null so the caller knows to
+  // skip new_sym and stay on the chart's resolution.
+  function buildResolution(unit, value) {
+    if (!unit) return null;
+    const u = String(unit);
+    if (u === "Current") return null;
+    const n = Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
+    switch (u) {
+      case "Minute":
+        return String(n);
+      case "Hour":
+        return String(n * 60);
+      case "Day":
+        return n === 1 ? "D" : n + "D";
+      case "Week":
+        return n === 1 ? "W" : n + "W";
+      case "Month":
+        return n === 1 ? "M" : n + "M";
+      default:
+        return null;
+    }
+  }
+
   function buildCandleClassifier(PineJS) {
+    const TF_OPTIONS = ["Current", "Minute", "Hour", "Day", "Week", "Month"];
+    const TYPE_OPTIONS = ["EMA", "SMA"];
+    const MA_DEFAULTS = [
+      { length: 10, color: "#F59E0B" },
+      { length: 20, color: "#10B981" },
+      { length: 50, color: "#EF4444" },
+      { length: 200, color: "#2196F3" },
+    ];
+    const DEF_COLOR_EMA_CROSS = "#000000";
+
+    const maInputs = [];
+    const maInputDefaults = {};
+    for (let i = 0; i < 4; i++) {
+      const n = i + 1;
+      const d = MA_DEFAULTS[i];
+      const group = "MA " + n;
+      maInputs.push(
+        { id: "ma" + n + "_enabled", name: "MA " + n, defval: true, type: "bool", group: group },
+        { id: "ma" + n + "_length", name: "Length", defval: d.length, type: "integer", min: 1, max: 5000, group: group },
+        { id: "ma" + n + "_type", name: "Type", defval: "EMA", type: "text", options: TYPE_OPTIONS, group: group },
+        { id: "ma" + n + "_tf_unit", name: "Timeframe", defval: "Current", type: "text", options: TF_OPTIONS, group: group },
+        { id: "ma" + n + "_tf_value", name: "Timeframe Value", defval: 1, type: "integer", min: 1, max: 1000, group: group },
+      );
+      maInputDefaults["ma" + n + "_enabled"] = true;
+      maInputDefaults["ma" + n + "_length"] = d.length;
+      maInputDefaults["ma" + n + "_type"] = "EMA";
+      maInputDefaults["ma" + n + "_tf_unit"] = "Current";
+      maInputDefaults["ma" + n + "_tf_value"] = 1;
+    }
+
     return {
       name: "Smart Candle Classifier",
       metainfo: {
@@ -76,20 +130,25 @@
         format: { type: "inherit" },
         plots: [
           { id: "plot_bar", type: "bar_colorer", palette: "barPalette" },
+          { id: "plot_ma1", type: "line" },
+          { id: "plot_ma2", type: "line" },
+          { id: "plot_ma3", type: "line" },
+          { id: "plot_ma4", type: "line" },
+          { id: "plot_ema_cross", type: "shapes" },
         ],
         palettes: {
           barPalette: {
             colors: [
               { name: "Great Expansion" },
               { name: "Decent Expansion" },
-              { name: "EMA Bounce" },
+              { name: "Demand Candle" },
               { name: "RMV Contraction" },
               { name: "Poor Contraction" },
             ],
             valToIndex: {
               [IDX.GREAT_EXPANSION]: IDX.GREAT_EXPANSION,
               [IDX.DECENT_EXPANSION]: IDX.DECENT_EXPANSION,
-              [IDX.EMA_BOUNCE]: IDX.EMA_BOUNCE,
+              [IDX.DEMAND_CANDLE]: IDX.DEMAND_CANDLE,
               [IDX.RMV_CONTRACTION]: IDX.RMV_CONTRACTION,
               [IDX.POOR_CONTRACTION]: IDX.POOR_CONTRACTION,
             },
@@ -101,20 +160,54 @@
               colors: [
                 { color: DEF_COLOR_GREAT_EXPANSION, width: 1, style: 0 },
                 { color: DEF_COLOR_DECENT_EXPANSION, width: 1, style: 0 },
-                { color: DEF_COLOR_EMA_BOUNCE, width: 1, style: 0 },
+                { color: DEF_COLOR_DEMAND_CANDLE, width: 1, style: 0 },
                 { color: DEF_COLOR_RMV_CONTRACTION, width: 1, style: 0 },
                 { color: DEF_COLOR_POOR_CONTRACTION, width: 1, style: 0 },
               ],
             },
           },
-          inputs: {
-            price_action_color_contraction_enable: true,
-            rmv_loopback: 14,
-            rmv_min: 0,
-            rmv_enable_indices: false,
-            enable_expansion: true,
-            enable_contraction: true,
-            enable_ema_bounce: true,
+          styles: {
+            plot_ma1: { color: MA_DEFAULTS[0].color, linewidth: 2, plottype: 0, visible: true, trackPrice: false, transparency: 0 },
+            plot_ma2: { color: MA_DEFAULTS[1].color, linewidth: 2, plottype: 0, visible: true, trackPrice: false, transparency: 0 },
+            plot_ma3: { color: MA_DEFAULTS[2].color, linewidth: 2, plottype: 0, visible: true, trackPrice: false, transparency: 0 },
+            plot_ma4: { color: MA_DEFAULTS[3].color, linewidth: 2, plottype: 0, visible: true, trackPrice: false, transparency: 0 },
+            plot_ema_cross: {
+              color: DEF_COLOR_EMA_CROSS,
+              textColor: DEF_COLOR_EMA_CROSS,
+              plottype: "shape_circle",
+              location: "Absolute",
+              visible: true,
+              size: "tiny",
+            },
+          },
+          inputs: Object.assign(
+            {
+              price_action_color_contraction_enable: true,
+              rmv_loopback: 14,
+              rmv_min: 0,
+              rmv_enable_indices: false,
+              enable_expansion: true,
+              enable_contraction: true,
+              enable_ema_bounce: true,
+            },
+            maInputDefaults,
+            {
+              ema_cross_enabled: true,
+              ema_cross_length1: 10,
+              ema_cross_length2: 20,
+            },
+          ),
+        },
+        styles: {
+          plot_ma1: { title: "MA 1", histogramBase: 0 },
+          plot_ma2: { title: "MA 2", histogramBase: 0 },
+          plot_ma3: { title: "MA 3", histogramBase: 0 },
+          plot_ma4: { title: "MA 4", histogramBase: 0 },
+          plot_ema_cross: {
+            title: "EMA Cross",
+            text: "",
+            location: "Absolute",
+            plottype: "shape_circle",
           },
         },
         inputs: [
@@ -124,10 +217,33 @@
           { id: "rmv_enable_indices", name: "Contraction enabled for indices", defval: false, type: "bool", group: "Price Volume Action Coloring" },
           { id: "enable_expansion", name: "Expansion", defval: true, type: "bool", group: "Price Volume Action Coloring" },
           { id: "enable_contraction", name: "Contraction", defval: true, type: "bool", group: "Price Volume Action Coloring" },
-          { id: "enable_ema_bounce", name: "MA Bounce", defval: true, type: "bool", group: "Price Volume Action Coloring" },
+          { id: "enable_ema_bounce", name: "Demand Candle", defval: true, type: "bool", group: "Price Volume Action Coloring" },
+          ...maInputs,
+          { id: "ema_cross_enabled", name: "EMA Cross", defval: true, type: "bool", group: "EMA Cross" },
+          { id: "ema_cross_length1", name: "Short Length", defval: 10, type: "integer", min: 1, max: 5000, group: "EMA Cross" },
+          { id: "ema_cross_length2", name: "Long Length", defval: 20, type: "integer", min: 1, max: 5000, group: "EMA Cross" },
         ],
       },
       constructor: function () {
+        this.init = function (ctx, inputCallback) {
+          this._context = ctx;
+          const slots = [0, 0, 0, 0];
+          const distinct = {};
+          let nextSlot = 1;
+          for (let i = 0; i < 4; i++) {
+            const base = 7 + i * 5;
+            const tfUnit = inputCallback(base + 3);
+            const tfValue = inputCallback(base + 4);
+            const res = buildResolution(tfUnit, tfValue);
+            if (!res) continue;
+            if (distinct[res] === undefined) {
+              distinct[res] = nextSlot++;
+              this._context.new_sym(0, res);
+            }
+            slots[i] = distinct[res];
+          }
+          this._slots = slots;
+        };
         this.main = function (ctx, inputs) {
           this._context = ctx;
           this._input = inputs;
@@ -224,7 +340,7 @@
           } else if (enableExpansion && isDecentExpansion) {
             barColor = IDX.DECENT_EXPANSION;
           } else if (enableEmaBounce && (bounce10 || bounce20 || bounce50) && aboveAvgVol) {
-            barColor = IDX.EMA_BOUNCE;
+            barColor = IDX.DEMAND_CANDLE;
           } else if (
             contractionAllowedForSymbol &&
             tightnessEnabled &&
@@ -236,7 +352,80 @@
             barColor = IDX.POOR_CONTRACTION;
           }
 
-          return [barColor];
+          // EMA cross (chart timeframe, independent of MA inputs).
+          const crossEnabled = this._input(27);
+          const crossLen1 = Math.max(1, Math.floor(this._input(28)));
+          const crossLen2 = Math.max(1, Math.floor(this._input(29)));
+          const crossEma1 = PineJS.Std.ema(closeS, crossLen1, this._context);
+          const crossEma2 = PineJS.Std.ema(closeS, crossLen2, this._context);
+          const crossEma1S = this._context.new_var(crossEma1);
+          const crossEma2S = this._context.new_var(crossEma2);
+          const crossEma1Prev = crossEma1S.get(1);
+          const crossEma2Prev = crossEma2S.get(1);
+          const goldenCross =
+            Number.isFinite(crossEma1) && Number.isFinite(crossEma2) &&
+            Number.isFinite(crossEma1Prev) && Number.isFinite(crossEma2Prev) &&
+            crossEma1Prev <= crossEma2Prev && crossEma1 > crossEma2;
+          const deathCross =
+            Number.isFinite(crossEma1) && Number.isFinite(crossEma2) &&
+            Number.isFinite(crossEma1Prev) && Number.isFinite(crossEma2Prev) &&
+            crossEma1Prev >= crossEma2Prev && crossEma1 < crossEma2;
+          const emaCrossValue =
+            crossEnabled && (goldenCross || deathCross) ? crossEma1 : NaN;
+
+          // Moving averages — fixed call sites for stable PineJS series state.
+          const slots = this._slots || [0, 0, 0, 0];
+
+          this._context.select_sym(slots[0]);
+          const ma1Close = PineJS.Std.close(this._context);
+          const ma1CloseS = this._context.new_var(ma1Close);
+          const ma1Len = Math.max(1, Math.floor(this._input(8)));
+          const ma1Ema = PineJS.Std.ema(ma1CloseS, ma1Len, this._context);
+          const ma1Sma = PineJS.Std.sma(ma1CloseS, ma1Len, this._context);
+          const ma1Val = !this._input(7)
+            ? NaN
+            : this._input(9) === "SMA"
+              ? ma1Sma
+              : ma1Ema;
+
+          this._context.select_sym(slots[1]);
+          const ma2Close = PineJS.Std.close(this._context);
+          const ma2CloseS = this._context.new_var(ma2Close);
+          const ma2Len = Math.max(1, Math.floor(this._input(13)));
+          const ma2Ema = PineJS.Std.ema(ma2CloseS, ma2Len, this._context);
+          const ma2Sma = PineJS.Std.sma(ma2CloseS, ma2Len, this._context);
+          const ma2Val = !this._input(12)
+            ? NaN
+            : this._input(14) === "SMA"
+              ? ma2Sma
+              : ma2Ema;
+
+          this._context.select_sym(slots[2]);
+          const ma3Close = PineJS.Std.close(this._context);
+          const ma3CloseS = this._context.new_var(ma3Close);
+          const ma3Len = Math.max(1, Math.floor(this._input(18)));
+          const ma3Ema = PineJS.Std.ema(ma3CloseS, ma3Len, this._context);
+          const ma3Sma = PineJS.Std.sma(ma3CloseS, ma3Len, this._context);
+          const ma3Val = !this._input(17)
+            ? NaN
+            : this._input(19) === "SMA"
+              ? ma3Sma
+              : ma3Ema;
+
+          this._context.select_sym(slots[3]);
+          const ma4Close = PineJS.Std.close(this._context);
+          const ma4CloseS = this._context.new_var(ma4Close);
+          const ma4Len = Math.max(1, Math.floor(this._input(23)));
+          const ma4Ema = PineJS.Std.ema(ma4CloseS, ma4Len, this._context);
+          const ma4Sma = PineJS.Std.sma(ma4CloseS, ma4Len, this._context);
+          const ma4Val = !this._input(22)
+            ? NaN
+            : this._input(24) === "SMA"
+              ? ma4Sma
+              : ma4Ema;
+
+          this._context.select_sym(0);
+          return [barColor, ma1Val, ma2Val, ma3Val, ma4Val, emaCrossValue];
         };
       },
     };

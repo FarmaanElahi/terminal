@@ -864,6 +864,142 @@ export function UpstoxChartWidget({
       for (const id of ids) store.deleteAlert(id);
     });
 
+    // ── TV save_load_adapter handlers ────────────────────────────
+    // The iframe builds an IExternalSaveLoadAdapter that proxies each
+    // method through one of these RPCs. Each handler reads/writes
+    // prefs.chartStorage so named layouts persist across sessions and
+    // show up in TV's Save/Load dialog (header_saveload).
+
+    bridge.handle("getAllCharts", async () => {
+      const layouts = usePrefsStore.getState().chartStorage.layouts;
+      return layouts.map((l) => ({
+        id: l.id,
+        name: l.name,
+        symbol: l.symbol,
+        resolution: l.resolution,
+        timestamp: Math.floor(l.modified / 1000),
+      }));
+    });
+
+    bridge.handle("getChartContent", async ({ chartId }) => {
+      const layouts = usePrefsStore.getState().chartStorage.layouts;
+      const layout = layouts.find((l) => String(l.id) === String(chartId));
+      return layout?.content ?? "";
+    });
+
+    bridge.handle("saveChart", async ({ chartData }) => {
+      const store = usePrefsStore.getState();
+      const saved = store.chartStorageSaveLayout({
+        id: chartData.id !== undefined ? String(chartData.id) : undefined,
+        name: chartData.name,
+        symbol: chartData.symbol,
+        resolution: chartData.resolution,
+        content: chartData.content,
+      });
+      return saved;
+    });
+
+    bridge.handle("removeChart", async ({ id }) => {
+      usePrefsStore.getState().chartStorageRemoveLayout(String(id));
+    });
+
+    bridge.handle("getAllStudyTemplates", async () => {
+      return usePrefsStore
+        .getState()
+        .chartStorage.studyTemplates.map((t) => ({ name: t.name }));
+    });
+
+    bridge.handle("getStudyTemplateContent", async ({ name }) => {
+      const t = usePrefsStore
+        .getState()
+        .chartStorage.studyTemplates.find((t) => t.name === name);
+      return t?.content ?? "";
+    });
+
+    bridge.handle("saveStudyTemplate", async ({ name, content }) => {
+      usePrefsStore.getState().chartStorageSaveStudyTemplate({ name, content });
+    });
+
+    bridge.handle("removeStudyTemplate", async ({ name }) => {
+      usePrefsStore.getState().chartStorageRemoveStudyTemplate(name);
+    });
+
+    bridge.handle("getAllChartTemplates", async () => {
+      return (
+        usePrefsStore.getState().chartStorage.chartTemplates ?? []
+      ).map((t) => t.name);
+    });
+
+    bridge.handle("getChartTemplateContent", async ({ name }) => {
+      const t = (
+        usePrefsStore.getState().chartStorage.chartTemplates ?? []
+      ).find((t) => t.name === name);
+      return t?.content ?? "";
+    });
+
+    bridge.handle("saveChartTemplate", async ({ name, content }) => {
+      usePrefsStore.getState().chartStorageSaveChartTemplate({ name, content });
+    });
+
+    bridge.handle("removeChartTemplate", async ({ name }) => {
+      usePrefsStore.getState().chartStorageRemoveChartTemplate(name);
+    });
+
+    bridge.handle("getDrawingTemplates", async ({ toolName }) => {
+      return usePrefsStore
+        .getState()
+        .chartStorage.drawingTemplates.filter((t) => t.toolName === toolName)
+        .map((t) => t.name);
+    });
+
+    bridge.handle("loadDrawingTemplate", async ({ toolName, templateName }) => {
+      const t = usePrefsStore
+        .getState()
+        .chartStorage.drawingTemplates.find(
+          (t) => t.toolName === toolName && t.name === templateName,
+        );
+      return t?.content ?? "";
+    });
+
+    bridge.handle(
+      "saveDrawingTemplate",
+      async ({ toolName, templateName, content }) => {
+        usePrefsStore.getState().chartStorageSaveDrawingTemplate({
+          toolName,
+          name: templateName,
+          content,
+        });
+      },
+    );
+
+    bridge.handle(
+      "removeDrawingTemplate",
+      async ({ toolName, templateName }) => {
+        usePrefsStore
+          .getState()
+          .chartStorageRemoveDrawingTemplate(toolName, templateName);
+      },
+    );
+
+    bridge.handle(
+      "loadLineToolsAndGroups",
+      async ({ layoutId, chartId }) => {
+        const key = `${layoutId ?? ""}|${String(chartId)}`;
+        const entry = (
+          usePrefsStore.getState().chartStorage.lineToolsAndGroups ?? []
+        ).find((e) => e.key === key);
+        return entry?.state ?? {};
+      },
+    );
+
+    bridge.handle(
+      "saveLineToolsAndGroups",
+      async ({ layoutId, chartId, state }) => {
+        const key = `${layoutId ?? ""}|${String(chartId)}`;
+        usePrefsStore.getState().chartStorageSaveLineTools({ key, state });
+      },
+    );
+
 
     const fireInit = (): void => {
       // Read the latest shared chart state at fire time so we always

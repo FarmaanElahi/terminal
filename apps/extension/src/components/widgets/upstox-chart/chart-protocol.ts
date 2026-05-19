@@ -81,6 +81,30 @@ export interface SubscribeBarsArgs {
   resolution: string;
 }
 
+// ── TV save_load_adapter DTOs ──────────────────────────────────────
+//
+// Mirror the shapes TradingView's IExternalSaveLoadAdapter passes to /
+// from each method, restated locally so the bridge doesn't pull the
+// CL types. Field names match TV's contract verbatim.
+
+export interface ChartMetaInfo {
+  id: string | number;
+  name: string;
+  symbol: string;
+  resolution: string;
+  /** Epoch seconds (TV convention) of the most recent save. */
+  timestamp: number;
+}
+
+export interface ChartData extends ChartMetaInfo {
+  /** Opaque JSON from `widget.save()` — round-tripped on load. */
+  content: string;
+}
+
+export interface StudyTemplateMetaInfo {
+  name: string;
+}
+
 // ── Method surfaces ────────────────────────────────────────────────
 
 /**
@@ -151,6 +175,52 @@ export interface ParentMethods {
    *  deletes any alerts bound to this `drawingId`. */
   notifyDrawingRemoved(args: { drawingId: string }): void;
 
+  // ── TV save_load_adapter (parent backs prefs.chartStorage) ────────
+  // All methods round-trip opaque content strings — TV serializes
+  // whatever it wants, we hand it back verbatim. The iframe builds a
+  // thin adapter object that proxies each method through one of these
+  // RPCs; the parent dispatches to the prefs-store chartStorage*
+  // mutations.
+
+  getAllCharts(): Promise<ChartMetaInfo[]>;
+  saveChart(args: { chartData: ChartData }): Promise<string | number>;
+  removeChart(args: { id: string | number }): Promise<void>;
+  getChartContent(args: { chartId: string | number }): Promise<string>;
+
+  getAllStudyTemplates(): Promise<StudyTemplateMetaInfo[]>;
+  saveStudyTemplate(args: { name: string; content: string }): Promise<void>;
+  removeStudyTemplate(args: { name: string }): Promise<void>;
+  getStudyTemplateContent(args: { name: string }): Promise<string>;
+
+  getAllChartTemplates(): Promise<string[]>;
+  saveChartTemplate(args: { name: string; content: string }): Promise<void>;
+  removeChartTemplate(args: { name: string }): Promise<void>;
+  getChartTemplateContent(args: { name: string }): Promise<string>;
+
+  getDrawingTemplates(args: { toolName: string }): Promise<string[]>;
+  saveDrawingTemplate(args: {
+    toolName: string;
+    templateName: string;
+    content: string;
+  }): Promise<void>;
+  removeDrawingTemplate(args: {
+    toolName: string;
+    templateName: string;
+  }): Promise<void>;
+  loadDrawingTemplate(args: {
+    toolName: string;
+    templateName: string;
+  }): Promise<string>;
+
+  loadLineToolsAndGroups(args: {
+    layoutId: string | null;
+    chartId: string | number;
+  }): Promise<unknown>;
+  saveLineToolsAndGroups(args: {
+    layoutId: string | null;
+    chartId: string | number;
+    state: unknown;
+  }): Promise<void>;
 }
 
 /** TV `searchSymbols` result row. */

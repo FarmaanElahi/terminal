@@ -999,6 +999,99 @@
     currentSymbol = args.initialSymbol;
     showStatus("Loading chart…");
 
+    // ── TV save_load_adapter ──────────────────────────────────────
+    // Wires the chart's Save / Load dialog to prefs.chartStorage via
+    // RPCs to the parent. Each method round-trips an opaque content
+    // string (or template payload) we don't introspect.
+    const saveLoadAdapter = {
+      getAllCharts: function () {
+        return bridge.call("getAllCharts");
+      },
+      getChartContent: function (chartId) {
+        return bridge.call("getChartContent", { chartId: chartId });
+      },
+      saveChart: function (chartData) {
+        return bridge.call("saveChart", { chartData: chartData });
+      },
+      removeChart: function (id) {
+        return bridge.call("removeChart", { id: id });
+      },
+      getAllStudyTemplates: function () {
+        return bridge.call("getAllStudyTemplates");
+      },
+      getStudyTemplateContent: function (info) {
+        return bridge.call("getStudyTemplateContent", { name: info.name });
+      },
+      saveStudyTemplate: function (info) {
+        return bridge.call("saveStudyTemplate", {
+          name: info.name,
+          content: info.content,
+        });
+      },
+      removeStudyTemplate: function (info) {
+        return bridge.call("removeStudyTemplate", { name: info.name });
+      },
+      getAllChartTemplates: function () {
+        return bridge.call("getAllChartTemplates");
+      },
+      // TV gives us an opaque theme object; we JSON-serialize on the
+      // way in and parse it on the way out so the prefs slice stays
+      // a flat string store.
+      saveChartTemplate: function (newName, theme) {
+        var content;
+        try { content = JSON.stringify(theme); } catch (_e) { content = ""; }
+        return bridge.call("saveChartTemplate", { name: newName, content: content });
+      },
+      removeChartTemplate: function (name) {
+        return bridge.call("removeChartTemplate", { name: name });
+      },
+      getChartTemplateContent: function (name) {
+        return bridge.call("getChartTemplateContent", { name: name })
+          .then(function (json) {
+            try { return { content: JSON.parse(json) }; }
+            catch (_e) { return { content: null }; }
+          });
+      },
+      getDrawingTemplates: function (toolName) {
+        return bridge.call("getDrawingTemplates", { toolName: toolName });
+      },
+      loadDrawingTemplate: function (toolName, templateName) {
+        return bridge.call("loadDrawingTemplate", {
+          toolName: toolName,
+          templateName: templateName,
+        });
+      },
+      saveDrawingTemplate: function (toolName, templateName, content) {
+        return bridge.call("saveDrawingTemplate", {
+          toolName: toolName,
+          templateName: templateName,
+          content: content,
+        });
+      },
+      removeDrawingTemplate: function (toolName, templateName) {
+        return bridge.call("removeDrawingTemplate", {
+          toolName: toolName,
+          templateName: templateName,
+        });
+      },
+      // TV's signature is (layoutId, chartId, requestType, requestContext).
+      // We ignore requestType / requestContext and round-trip the full
+      // state — TV merges it with whatever it already has in memory.
+      loadLineToolsAndGroups: function (layoutId, chartId) {
+        return bridge.call("loadLineToolsAndGroups", {
+          layoutId: layoutId,
+          chartId: chartId,
+        });
+      },
+      saveLineToolsAndGroups: function (layoutId, chartId, state) {
+        return bridge.call("saveLineToolsAndGroups", {
+          layoutId: layoutId,
+          chartId: chartId,
+          state: state,
+        });
+      },
+    };
+
     const tv = new TradingView.widget({
       symbol: args.initialSymbol,
       interval: args.initialResolution,
@@ -1009,16 +1102,19 @@
       autosize: true,
       theme: args.theme,
       timezone: "exchange",
-      // Single per-instance state. The parent persists `saved_data`
-      // on every `saveState` event we fire from `onAutoSaveNeeded`
-      // / the polling fallback. No named layouts; the chart's
-      // canvas, drawings, indicators and pane geometry round-trip
-      // through that one blob on widget settings.
+      // Auto-restore: `saved_data` rehydrates indicators/drawings/
+      // pane geometry on init from the shared prefs.currentChartLayout.
+      // Named layouts are separate (managed by save_load_adapter
+      // below + TV's Save/Load dialog).
       saved_data:
         args.savedState !== null && args.savedState !== undefined
           ? args.savedState
           : undefined,
       auto_save_delay: 5,
+      save_load_adapter: saveLoadAdapter,
+      charts_storage_api_version: "1.1",
+      client_id: "terminal",
+      user_id: "user",
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
@@ -1026,23 +1122,11 @@
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
+        // Surface the layout-name input + save/load buttons in the
+        // header. Without these the adapter is wired but invisible.
+        "study_templates",
       ],
-      // `study_templates` is intentionally OFF: when enabled without a
-      // `charts_storage_url` / `save_load_adapter`, CL falls back to
-      // its built-in HTTP API at
-      //   {library_path}/{client}/{user}/study_templates
-      // which goes through our /cl/ proxy and 403s, spamming the
-      // console with `Study templates list response was not OK`.
-      //
-      // No localStorage forking — we don't enable the
-      // `use_localstorage_for_settings` family. CL writes to its
-      // adapter (we don't pass one) so it falls back to in-memory
-      // state. `saveState` events drive persistence into the
-      // widget's settings via the parent.
-      disabled_features: [
-        // No save/load dialog (we don't have a multi-layout adapter).
-        "header_saveload",
-      ],
+      disabled_features: [],
       loading_screen: {
         backgroundColor: args.theme === "dark" ? "#09090b" : "#fafafa",
         foregroundColor: "#6366f1",

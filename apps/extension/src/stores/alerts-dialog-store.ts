@@ -21,6 +21,15 @@ export interface FormulaPrefill {
   formula?: string;
   timeframe?: string;
   /**
+   * Initial target for the dialog's Symbol/List toggle. Defaults to
+   * `"symbol"` when omitted. The screener's "Create alert on this
+   * list…" entry passes `"list"` together with `listId` to land the
+   * user directly on the watchlist-alert form.
+   */
+  target?: "symbol" | "list";
+  /** Pre-selected list id for `target === "list"`. */
+  listId?: string;
+  /**
    * Widget instance id of the chart that initiated this dialog (via
    * its right-click → "Alert above/below" entry). When set, the
    * created formula alert carries the same `chartInstanceId`, which

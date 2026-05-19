@@ -172,8 +172,17 @@ interface PrefsActions {
    * Bump `triggerCount` + `lastTriggeredAt` after a fire. Returns the
    * post-update Alert so the SW alert-runner can persist it without a
    * second store read.
+   *
+   * `scope` controls the `once`→`triggered` auto-archive: a `"symbol"`
+   * scope (the default) flips a once-frequency alert to `triggered` so
+   * it stops re-arming. A `"list"` scope skips that flip — list alerts
+   * track per-symbol fired state in the runner and stay `active` so
+   * other members keep evaluating.
    */
-  recordAlertFired: (id: string) => Alert | null;
+  recordAlertFired: (
+    id: string,
+    opts?: { scope?: "symbol" | "list" },
+  ) => Alert | null;
 
   // Settings
   updateSettings: (patch: Partial<Settings>) => void;
@@ -347,8 +356,9 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
     set((state) => ({ alerts: state.alerts.filter((a) => a.id !== id) }));
   },
 
-  recordAlertFired: (id) => {
+  recordAlertFired: (id, opts) => {
     const now = new Date().toISOString();
+    const scope = opts?.scope ?? "symbol";
     let updated: Alert | null = null;
     set((state) => ({
       alerts: state.alerts.map((a) => {
@@ -358,9 +368,14 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
           lastTriggeredAt: now,
           triggerCount: (a.triggerCount ?? 0) + 1,
           updatedAt: now,
-          // Auto-transition to "triggered" for the once-frequency case;
-          // other frequencies stay "active" so the runner can re-arm.
-          status: a.frequency === "once" ? "triggered" : a.status,
+          // Auto-transition to "triggered" for the once-frequency case
+          // on symbol alerts. List alerts (scope="list") track per-symbol
+          // fired state in the runner and stay active so other members
+          // keep evaluating.
+          status:
+            scope === "symbol" && a.frequency === "once"
+              ? "triggered"
+              : a.status,
         };
         updated = next;
         return next;

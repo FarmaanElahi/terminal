@@ -218,7 +218,29 @@ export type DrawingCondition =
 export interface Alert {
   readonly id: string;
   name: string;
-  symbol: string;
+  /**
+   * Symbol the alert evaluates against. Required for `target === "symbol"`
+   * (the default) and for drawing alerts. Undefined for `target === "list"`
+   * alerts — the runner expands them to one evaluation per list member.
+   */
+  symbol?: string;
+  /**
+   * Discriminator for the alert's target scope.
+   *
+   *   - `"symbol"` (default when absent) — legacy single-symbol alert. The
+   *     runner subscribes to bars for `symbol` and evaluates `formula`
+   *     against them.
+   *   - `"list"` — formula alert attached to a watchlist. The runner
+   *     resolves `listId` into its current member symbols and runs one
+   *     per-symbol evaluation. Adding / removing a symbol from the list
+   *     re-subscribes the alert reactively. Allowed list types: simple,
+   *     color, combo (system lists are excluded in v1).
+   *
+   * Always paired with `kind: "formula"` — drawing alerts stay symbol-scoped.
+   */
+  target?: "symbol" | "list";
+  /** Watchlist id (required when `target === "list"`). */
+  listId?: string;
   /**
    * Trigger formula in the screener DSL (e.g. `C > 1500`, `RSI(C,14) > 80`).
    * Required for formula alerts; optional for drawing alerts (which use

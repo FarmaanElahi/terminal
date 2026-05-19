@@ -133,6 +133,12 @@ interface BarStreamSub {
   cachedInitial: Bar[] | null;
   /** Pending request id for the initial fetch. Cleared after response. */
   pendingReqId: string | null;
+  /** Symbol + resolution + bar count remembered so we can re-issue
+   *  `sub-bars` after the SW Port reconnects (MV3 reaps the SW after
+   *  ~30 s idle; the new instance has no record of our streams). */
+  symbol: string;
+  resolution: string;
+  count: number;
 }
 
 export class BusClient {
@@ -203,6 +209,46 @@ export class BusClient {
       // is the keepalive. Reopening triggers the status snapshot on connect.
       setTimeout(() => this.connect(), 200);
     });
+
+    // Re-arm streaming subscriptions. The Map populated for an existing
+    // BusClient instance survives the Port disconnect (we deliberately
+    // keep handlers in `failAllPending` for this purpose), but the SW
+    // we just reconnected to is a brand-new instance with no record of
+    // anything we were subscribed to. Without this re-emit, bars and
+    // quotes go dead after the first MV3 SW reap — the user sees alerts
+    // stuck `active` forever even when the formula keeps tripping.
+    this.rearmStreamingSubs();
+  }
+
+  /**
+   * Re-emit every persistent streaming subscription (bars + quotes)
+   * upstream. Idempotent — safe to call on first connect even though
+   * the maps will be empty. The SW ref-counts identical subs on its
+   * side, so a duplicate emit during a hot path is harmless.
+   */
+  private rearmStreamingSubs(): void {
+    // Bar streams — re-issue `sub-bars` with a fresh reqId so the
+    // initial-bars reply lands back in `cachedInitial` / onInitial.
+    for (const [key, sub] of this.barStreams) {
+      const reqId = this.nextReqId("sb");
+      sub.pendingReqId = reqId;
+      this.barReqIdToKey.set(reqId, key);
+      this.send({
+        t: "sub-bars",
+        reqId,
+        symbol: sub.symbol,
+        resolution: sub.resolution,
+        count: sub.count,
+      });
+    }
+    // Quotes — `subscribe()` only sends `sub` for newly-added symbols,
+    // so without this re-emit a reconnect leaves the SW with no record
+    // of any active quote handler.
+    const quoteKeys: string[] = [];
+    for (const key of this.quoteHandlers.keys()) quoteKeys.push(key);
+    if (quoteKeys.length > 0) {
+      this.send({ t: "sub", symbols: quoteKeys });
+    }
   }
 
   disconnect(): void {
@@ -323,12 +369,22 @@ export class BusClient {
         updateHandlers: new Set(),
         cachedInitial: null,
         pendingReqId: null,
+        symbol,
+        resolution,
+        count,
       };
       this.barStreams.set(key, sub);
       const reqId = this.nextReqId("sb");
       sub.pendingReqId = reqId;
       this.barReqIdToKey.set(reqId, key);
       this.send({ t: "sub-bars", reqId, symbol, resolution, count });
+    } else if (count > sub.count) {
+      // A later joiner asked for a deeper history than the current
+      // upstream subscription delivers. Remember the new max so a
+      // reconnect re-arms with enough headroom; we don't bother
+      // re-issuing right now because the SW is already streaming the
+      // same (symbol, resolution) — TV ref-counts on its side too.
+      sub.count = count;
     }
 
     sub.initialHandlers.add(handlers.onInitial);

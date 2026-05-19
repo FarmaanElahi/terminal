@@ -35,8 +35,10 @@ import type React from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { defaultAlertName } from "../../../lib/alert-formatting.js";
+import { resolveAlertListMembers } from "../../../lib/alert-list-membership.js";
 import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
 import { SymbolSearchPanel } from "../../SymbolSearchPanel.js";
+import { ListSelectionDialog } from "../screener/list-selection-dialog.js";
 
 // Monaco editor — lazy-loaded; falls back to a plain textarea while the
 // ~3 MB bundle resolves on first dialog open.
@@ -174,6 +176,7 @@ export function CreateAlertDialog({
 
   const createAlert = usePrefsStore((s) => s.createAlert);
   const updateAlert = usePrefsStore((s) => s.updateAlert);
+  const allLists = usePrefsStore((s) => s.lists);
 
   const [name, setName] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -188,13 +191,22 @@ export function CreateAlertDialog({
   /** Drawing-mode trigger. Stored separately from `condition` so the
    *  user's choice survives geometry updates. */
   const [drawingTrigger, setDrawingTrigger] = useState<string>("crosses_above");
+  /**
+   * Alert target. `"symbol"` = single-symbol alert (existing behavior).
+   * `"list"` = watchlist alert; the runner expands to one evaluation
+   * per list member. Locked after creation (toggle hidden in edit
+   * mode) and forced to `"symbol"` for drawing alerts.
+   */
+  const [targetMode, setTargetMode] = useState<"symbol" | "list">("symbol");
+  const [listId, setListId] = useState<string | null>(null);
+  const [listPickerOpen, setListPickerOpen] = useState(false);
 
   // Re-seed every time the dialog opens.
   useEffect(() => {
     if (!open) return;
     if (editAlert) {
       setName(editAlert.name ?? "");
-      setSymbol(editAlert.symbol);
+      setSymbol(editAlert.symbol ?? "");
       setFormula(editAlert.formula ?? "");
       setTimeframe(editAlert.timeframe ?? "1D");
       setGuards(editAlert.guardConditions ?? []);
@@ -203,6 +215,8 @@ export function CreateAlertDialog({
       setChannels(
         editAlert.channels ?? [...DEFAULT_CHANNELS],
       );
+      setTargetMode(editAlert.target === "list" ? "list" : "symbol");
+      setListId(editAlert.listId ?? null);
       if (editAlert.kind === "drawing" && editAlert.condition !== undefined) {
         setDrawingTrigger(
           (editAlert.condition as { trigger: string }).trigger,
@@ -217,10 +231,13 @@ export function CreateAlertDialog({
       setFrequency("once");
       setSound("beep");
       setChannels([...DEFAULT_CHANNELS]);
+      setTargetMode("symbol");
+      setListId(null);
       setDrawingTrigger(
         DRAWING_TRIGGERS[drawingPrefill.drawingType][0]!.value,
       );
     } else {
+      const prefillTarget = formulaPrefill?.target ?? "symbol";
       setName("");
       setSymbol(defaultSymbol ?? "");
       setFormula(defaultFormula ?? "");
@@ -229,9 +246,11 @@ export function CreateAlertDialog({
       setFrequency("once");
       setSound("beep");
       setChannels([...DEFAULT_CHANNELS]);
+      setTargetMode(prefillTarget);
+      setListId(prefillTarget === "list" ? formulaPrefill?.listId ?? null : null);
       setDrawingTrigger("crosses_above");
     }
-  }, [open, editAlert, defaultSymbol, defaultFormula, defaultTimeframe, drawingPrefill]);
+  }, [open, editAlert, defaultSymbol, defaultFormula, defaultTimeframe, drawingPrefill, formulaPrefill]);
 
   // Live validation — green text when the formula parses, destructive when not.
   const formulaErr = useMemo(
@@ -244,9 +263,31 @@ export function CreateAlertDialog({
   );
 
   const symbolValid = /^[A-Z0-9]+:[A-Z0-9._-]+$/.test(symbol.toUpperCase());
+
+  // List-mode resolved members — drives the "N symbols" hint and gates
+  // saving (we won't let the user create an alert pointing at an empty
+  // list or an unresolved one).
+  const listInfo = useMemo(() => {
+    if (targetMode !== "list" || listId === null) return null;
+    const list = allLists.find((l) => l.id === listId);
+    if (list === undefined) return { list: null, members: [] as string[] };
+    return {
+      list,
+      members: resolveAlertListMembers(listId, allLists),
+    };
+  }, [targetMode, listId, allLists]);
+
+  const listTargetValid =
+    targetMode === "list" &&
+    listInfo !== null &&
+    listInfo.list !== null &&
+    listInfo.members.length > 0;
+
   const canSave = isDrawingMode
     ? symbolValid
-    : symbolValid && formula.trim().length > 0 && formulaErr === null;
+    : targetMode === "list"
+      ? listTargetValid && formula.trim().length > 0 && formulaErr === null
+      : symbolValid && formula.trim().length > 0 && formulaErr === null;
 
   const handleSave = (): void => {
     if (!canSave) return;
@@ -294,6 +335,45 @@ export function CreateAlertDialog({
           status: "active",
         });
       }
+    } else if (targetMode === "list") {
+      // Watchlist alert — fans out to one evaluation per resolved
+      // member symbol. `symbol` is intentionally undefined; the
+      // runner resolves `listId` against the current prefs.lists on
+      // every membership change.
+      if (listInfo === null || listInfo.list === null) return;
+      const listName = listInfo.list.name;
+      const finalName =
+        trimmed.length > 0 ? trimmed : defaultAlertName({ listName, formula });
+      if (isEditing && editAlert) {
+        updateAlert(editAlert.id, {
+          name: finalName,
+          target: "list",
+          listId: listInfo.list.id,
+          symbol: undefined,
+          formula,
+          timeframe,
+          guardConditions: cleanedGuards,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "formula",
+          status: "active",
+        });
+      } else {
+        createAlert({
+          name: finalName,
+          target: "list",
+          listId: listInfo.list.id,
+          formula,
+          timeframe,
+          guardConditions: cleanedGuards,
+          frequency,
+          alertSound: sound,
+          channels,
+          kind: "formula",
+          status: "active",
+        });
+      }
     } else {
       const finalName =
         trimmed.length > 0
@@ -302,6 +382,8 @@ export function CreateAlertDialog({
       if (isEditing && editAlert) {
         updateAlert(editAlert.id, {
           name: finalName,
+          target: "symbol",
+          listId: undefined,
           symbol: symbol.toUpperCase(),
           formula,
           timeframe,
@@ -322,6 +404,7 @@ export function CreateAlertDialog({
         const chartInstanceId = formulaPrefill?.chartInstanceId;
         createAlert({
           name: finalName,
+          target: "symbol",
           symbol: symbol.toUpperCase(),
           formula,
           timeframe,
@@ -378,22 +461,80 @@ export function CreateAlertDialog({
         </DialogHeader>
 
         <div className="scrollbar-thin flex-1 space-y-4 overflow-y-auto p-5">
+          {/* Target toggle — Symbol vs List. Hidden in drawing mode
+              (list-target alerts are formula-only) and locked in edit
+              mode (changing target after creation isn't supported). */}
+          {!isDrawingMode && !isEditing ? (
+            <Field label="Attach to">
+              <div className="inline-flex rounded-sm border border-border bg-muted/30 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTargetMode("symbol")}
+                  className={`rounded-sm px-3 py-1 transition-colors ${
+                    targetMode === "symbol"
+                      ? "bg-primary/15 text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Symbol
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetMode("list")}
+                  className={`rounded-sm px-3 py-1 transition-colors ${
+                    targetMode === "list"
+                      ? "bg-primary/15 text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  List
+                </button>
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                {targetMode === "list"
+                  ? "Runs the formula against every symbol in the chosen list. Adding or removing a symbol re-arms the alert automatically."
+                  : "Runs the formula against a single symbol (default)."}
+              </p>
+            </Field>
+          ) : null}
+
           {/* Name */}
           <Field label="Name (optional)">
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={
-                symbol !== "" && (formula !== "" || isDrawingMode)
+                targetMode === "list" && listInfo?.list != null
+                  ? `${listInfo.list.name} · ${formula || "trigger"}`
+                  : symbol !== "" && (formula !== "" || isDrawingMode)
                   ? `${symbol} · ${isDrawingMode ? "drawing" : formula}`
-                  : "Defaults to symbol + trigger"
+                  : "Defaults to target + trigger"
               }
             />
           </Field>
 
           <div className="grid grid-cols-[1fr_100px] gap-3">
-            <Field label="Symbol">
-              {symbolPreProvided ? (
+            <Field label={targetMode === "list" ? "List" : "Symbol"}>
+              {targetMode === "list" ? (
+                <div className="flex items-center gap-1">
+                  <Input
+                    value={
+                      listInfo?.list?.name ??
+                      (listId !== null ? "(list deleted)" : "")
+                    }
+                    disabled
+                    placeholder="Pick a list…"
+                    className="flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setListPickerOpen(true)}
+                    className="rounded-sm border border-border/60 bg-background/40 px-2 py-1 text-[10px] text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                  >
+                    {listId === null ? "Pick" : "Change"}
+                  </button>
+                </div>
+              ) : symbolPreProvided ? (
                 // Symbol came from a parent context (chart right-click,
                 // editing an existing alert, drawing-alert geometry):
                 // lock it so the user can't accidentally change it.
@@ -430,7 +571,27 @@ export function CreateAlertDialog({
                   </button>
                 </div>
               )}
-              {symbol.length > 0 && !symbolValid ? (
+              {targetMode === "list" ? (
+                listInfo === null ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    Pick a Simple, Color, or Combo list to alert on.
+                  </p>
+                ) : listInfo.list === null ? (
+                  <p className="text-[10px] text-destructive">
+                    Selected list no longer exists.
+                  </p>
+                ) : listInfo.members.length === 0 ? (
+                  <p className="text-[10px] text-destructive">
+                    List is empty — add symbols before creating the alert.
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    {listInfo.members.length} symbol
+                    {listInfo.members.length === 1 ? "" : "s"} — alert
+                    re-arms automatically when members change.
+                  </p>
+                )
+              ) : symbol.length > 0 && !symbolValid ? (
                 <p className="text-[10px] text-destructive">
                   Format must be EXCHANGE:TICKER.
                 </p>
@@ -654,6 +815,15 @@ export function CreateAlertDialog({
             {isEditing ? "Save changes" : "Create alert"}
           </Button>
         </DialogFooter>
+
+        {/* Nested list picker — opens on demand from the List field. */}
+        <ListSelectionDialog
+          open={listPickerOpen}
+          onOpenChange={setListPickerOpen}
+          selectedId={listId}
+          onSelect={(id) => setListId(id)}
+          allowedTypes={["simple", "color", "combo"]}
+        />
       </DialogContent>
     </Dialog>
   );

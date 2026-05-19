@@ -50,6 +50,7 @@ import { useEffect, useRef } from "react";
 
 import { playBeep } from "./audio.js";
 import { getBusClient } from "./bus-client.js";
+import { resolveAlertListMembers } from "./alert-list-membership.js";
 import type { Bar } from "./protocol.js";
 import { readSymbolCache } from "./symbols-cache.js";
 import { captureAlertScreenshot } from "./screenshot-iframe.js";
@@ -71,6 +72,16 @@ import {
 } from "../stores/telegram-config-store.js";
 
 interface CompiledAlert {
+  /** Owning alert id — multiple compiled entries can share this when the
+   *  alert targets a list (one entry per resolved member symbol). */
+  alertId: string;
+  /** The symbol this entry is bound to. For list alerts, one of the
+   *  members of `alert.listId`. For symbol alerts, equals `alert.symbol`. */
+  symbol: string;
+  /** Alert target scope — affects firing semantics (per-symbol fired
+   *  bookkeeping for list alerts, normal `recordAlertFired` flow for
+   *  symbol alerts). */
+  target: "symbol" | "list";
   kind: "formula" | "drawing";
   /** Formula source (formula alerts only). */
   formula: string;
@@ -90,28 +101,51 @@ interface CompiledAlert {
   bars: Bar[];
   /** Cached previous evaluation result for rising-edge detection. */
   prev: boolean | null;
+  /** For list alerts with `frequency === "once"`: true after this symbol
+   *  has fired, suppresses further fires until the runner is torn down
+   *  (alert deleted / paused / list membership change). */
+  firedOnce: boolean;
+  /** For list alerts: ms timestamp of this symbol's last fire — drives
+   *  per-symbol cooldown for `once_per_minute` / `once_per_bar` /
+   *  `end_of_day` frequencies. Unused for symbol-target alerts (those
+   *  read `alert.lastTriggeredAt` via `shouldFire`). */
+  lastFiredMs: number | null;
   /** Disposers for this alert's bars subscription. */
   disposers: Array<() => void>;
   /** Compile error message — disables evaluation. */
   error: string | null;
 }
 
+/** Compose the per-(alert, symbol) key used to index `compiledRef`. */
+function compiledKey(alertId: string, symbol: string): string {
+  return `${alertId}::${symbol}`;
+}
+
 const GUARDS_SEP = "";
 const KEY_SEP = "";
 
 export function useAlertRunner(): void {
-  // Stable fingerprint of the active alert *set*. Used to gate
-  // subscriptions and reconcile compiles. The runner is a complete
-  // no-op when the user has no active alerts — no bars subscriptions,
-  // no compiled state.
-  const activeAlertIds = usePrefsStore((s) => {
-    const ids: string[] = [];
+  // Fingerprint covering both the active alert set AND the membership
+  // of any list those alerts target. Adding a symbol to a watched list
+  // bumps the fingerprint → effect re-runs → new symbols pick up bar
+  // subscriptions. The runner is a complete no-op when the user has
+  // no active alerts — no bars subscriptions, no compiled state.
+  const fingerprint = usePrefsStore((s) => {
+    const parts: string[] = [];
+    const allLists = s.lists;
     for (const a of s.alerts) {
-      if (a.status === "active") ids.push(a.id);
+      if (a.status !== "active") continue;
+      const target = a.target ?? "symbol";
+      if (target === "list" && a.listId !== undefined) {
+        const members = resolveAlertListMembers(a.listId, allLists);
+        parts.push(`${a.id}|L|${a.listId}|${members.join(",")}`);
+      } else {
+        parts.push(`${a.id}|S|${a.symbol ?? ""}`);
+      }
     }
-    return ids.join("|");
+    return parts.join("");
   });
-  const hasActive = activeAlertIds.length > 0;
+  const hasActive = fingerprint.length > 0;
   const compiledRef = useRef<Map<string, CompiledAlert>>(new Map());
 
   useEffect(() => {
@@ -126,25 +160,41 @@ export function useAlertRunner(): void {
       return;
     }
 
-    const alerts = usePrefsStore.getState().alerts;
-    const live = new Map<string, Alert>();
-    for (const a of alerts) {
-      if (a.status === "active") live.set(a.id, a);
-    }
+    const state = usePrefsStore.getState();
+    const alerts = state.alerts;
+    const allLists = state.lists;
 
-    // Drop alerts that disappeared / went inactive.
-    for (const [id, c] of compiled) {
-      if (!live.has(id)) {
-        for (const dispose of c.disposers) dispose();
-        compiled.delete(id);
+    // ── 1. Build the desired (alertId, symbol) → Alert map. ─────────
+    const desired = new Map<string, { alert: Alert; symbol: string }>();
+    for (const a of alerts) {
+      if (a.status !== "active") continue;
+      const target = a.target ?? "symbol";
+      if (target === "list") {
+        if (a.listId === undefined) continue;
+        const members = resolveAlertListMembers(a.listId, allLists);
+        for (const sym of members) {
+          desired.set(compiledKey(a.id, sym), { alert: a, symbol: sym });
+        }
+      } else {
+        if (a.symbol === undefined || a.symbol === "") continue;
+        desired.set(compiledKey(a.id, a.symbol), {
+          alert: a,
+          symbol: a.symbol,
+        });
       }
     }
 
-    // Add or refresh alerts whose formula / guards / condition changed.
-    // Note: symbol or timeframe changes also need a re-subscribe; we
-    // bundle them into the compile key so any drift triggers a clean
-    // dispose + re-create.
-    for (const [id, alert] of live) {
+    // ── 2. Drop entries that are no longer desired. ─────────────────
+    for (const [key, c] of compiled) {
+      if (!desired.has(key)) {
+        for (const dispose of c.disposers) dispose();
+        compiled.delete(key);
+      }
+    }
+
+    // ── 3. Add or refresh entries whose compile key changed. ────────
+    for (const [key, entry] of desired) {
+      const { alert, symbol } = entry;
       const guards = alert.guardConditions ?? [];
       const guardsKey = guards.join(GUARDS_SEP);
       const kind: "formula" | "drawing" =
@@ -154,10 +204,10 @@ export function useAlertRunner(): void {
           ? JSON.stringify(alert.condition ?? null)
           : alert.formula ?? "";
       const compileKey =
-        `${alert.symbol}${KEY_SEP}${alert.timeframe ?? "1D"}${KEY_SEP}${kind}` +
+        `${symbol}${KEY_SEP}${alert.timeframe ?? "1D"}${KEY_SEP}${kind}` +
         `${KEY_SEP}${triggerKey}${KEY_SEP}${guardsKey}`;
 
-      const existing = compiled.get(id);
+      const existing = compiled.get(key);
       if (
         existing !== undefined &&
         existing.kind === kind &&
@@ -175,6 +225,9 @@ export function useAlertRunner(): void {
       }
 
       const c: CompiledAlert = {
+        alertId: alert.id,
+        symbol,
+        target: alert.target ?? "symbol",
         kind,
         formula: alert.formula ?? "",
         guardsKey,
@@ -185,6 +238,8 @@ export function useAlertRunner(): void {
         condition: kind === "drawing" ? alert.condition ?? null : null,
         bars: [],
         prev: null,
+        firedOnce: false,
+        lastFiredMs: null,
         disposers: [],
         error: null,
       };
@@ -232,6 +287,7 @@ export function useAlertRunner(): void {
         ...c.guards.map((g) => g.lookback),
       );
       const tf = alert.timeframe ?? "1D";
+      const alertIdLocal = alert.id;
 
       // Direct bar subscription — TV via the SW Port. `onInitial` seeds
       // the bars buffer; `onUpdate` merges incoming bar(s) and triggers
@@ -239,30 +295,30 @@ export function useAlertRunner(): void {
       // (symbol, resolution) pairs, so multiple alerts on the same key
       // share one upstream chart session with the screener and mini-chart.
       const dispose = getBusClient().subscribeBars(
-        alert.symbol,
+        symbol,
         tf,
         reqCount,
         {
           onInitial: (initial) => {
             c.bars = initial.slice();
             c.prev = null; // first eval after bars arrive doesn't fire
-            void evaluateAndDispatch(id, alert, c);
+            void evaluateAndDispatch(alertIdLocal, c);
           },
           onUpdate: (updates) => {
             c.bars = mergeBars(c.bars, updates);
-            void evaluateAndDispatch(id, alert, c);
+            void evaluateAndDispatch(alertIdLocal, c);
           },
         },
       );
       c.disposers.push(dispose);
 
-      compiled.set(id, c);
+      compiled.set(key, c);
     }
-    // We deliberately depend on the stable id fingerprint, not the
+    // We deliberately depend on the stable fingerprint, not the
     // alerts array reference. Re-running on every `lastTriggeredAt`
     // bump would dispose + re-subscribe bars on every fire.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeAlertIds, hasActive]);
+  }, [fingerprint, hasActive]);
 }
 
 // ─── Per-alert evaluation ───────────────────────────────────────────
@@ -277,7 +333,6 @@ export function useAlertRunner(): void {
  */
 function evaluateAndDispatch(
   id: string,
-  alertSnapshot: Alert,
   c: CompiledAlert,
 ): void {
   if (c.error !== null) return;
@@ -289,6 +344,18 @@ function evaluateAndDispatch(
   // first onUpdate.
   const alert = usePrefsStore.getState().alerts.find((a) => a.id === id);
   if (alert === undefined || alert.status !== "active") return;
+
+  // List alerts with `once` frequency: per-symbol fired guard. Each
+  // member fires once; the alert stays active so other members can
+  // still trip. Tracked in-memory on the compiled entry (not
+  // persisted — a reload re-arms every member).
+  if (
+    c.target === "list" &&
+    (alert.frequency ?? "once") === "once" &&
+    c.firedOnce
+  ) {
+    return;
+  }
 
   let truthy: boolean;
   const lastBar = bars[bars.length - 1]!;
@@ -350,39 +417,72 @@ function evaluateAndDispatch(
     c.condition.shape === "rectangle" &&
     c.condition.trigger === "enters_or_exits";
 
+  // For list alerts the cooldown is per-symbol, not per-alert. Pass a
+  // synthetic alert view to `shouldFire` whose `lastTriggeredAt` and
+  // `triggerCount` reflect THIS symbol's history instead of the
+  // alert's global counters (which would include fires from other
+  // members of the list).
+  //
+  // Without this, `frequency: "once"` list alerts would only ever fire
+  // for the first member to trip: `isCooldownExpired` reads
+  // `triggerCount > 0` as "already fired", and any per-symbol fire
+  // bumps the alert-global count via `recordAlertFired`. By the time
+  // symbol #2 evaluates, `triggerCount === 1` and the gate blocks it.
+  //
+  // The per-symbol fired flag for `once` is `c.firedOnce`, already
+  // short-circuited at the top of this function — so when we reach
+  // here for a list alert, this symbol has not fired yet.
+  const cooldownAlert =
+    c.target === "list"
+      ? {
+          ...alert,
+          lastTriggeredAt:
+            c.lastFiredMs !== null
+              ? new Date(c.lastFiredMs).toISOString()
+              : undefined,
+          triggerCount: c.firedOnce ? 1 : 0,
+        }
+      : alert;
+
   let fire = false;
   if (isAnyTransition) {
     if (c.prev !== null && c.prev !== truthy) {
-      fire = shouldFire(alert, false, true, nowMs);
+      fire = shouldFire(cooldownAlert, false, true, nowMs);
     }
   } else {
-    fire = shouldFire(alert, c.prev, truthy, nowMs);
+    fire = shouldFire(cooldownAlert, c.prev, truthy, nowMs);
   }
 
   if (fire) {
-    dispatchFire(alert, lastClose);
+    dispatchFire(alert, c.symbol, lastClose);
+    c.lastFiredMs = nowMs;
+    if (c.target === "list" && (alert.frequency ?? "once") === "once") {
+      c.firedOnce = true;
+    }
   }
   c.prev = truthy;
-  // alertSnapshot is reserved for a future "fire under this snapshot's
-  // settings" semantic — currently unused but kept on the call signature
-  // so consumers don't have to rewrap.
-  void alertSnapshot;
 }
 
-function dispatchFire(alert: Alert, value: number | undefined): void {
+function dispatchFire(
+  alert: Alert,
+  firingSymbol: string,
+  value: number | undefined,
+): void {
   console.log(
-    `[alert-runner] FIRE alert=${alert.id} sym=${alert.symbol} ` +
+    `[alert-runner] FIRE alert=${alert.id} sym=${firingSymbol} ` +
       `kind=${alert.kind ?? "formula"} value=${
         typeof value === "number" ? value.toFixed(2) : "—"
       }`,
   );
-  usePrefsStore.getState().recordAlertFired(alert.id);
+  const scope: "symbol" | "list" =
+    (alert.target ?? "symbol") === "list" ? "list" : "symbol";
+  usePrefsStore.getState().recordAlertFired(alert.id, { scope });
 
   useAlertLogsStore.getState().push({
     alertId: alert.id,
-    symbol: alert.symbol,
+    symbol: firingSymbol,
     value,
-    message: buildMessage(alert, value),
+    message: buildMessage(alert, firingSymbol, value),
   });
 
   // Default channel set for legacy alerts (no `channels` field). When
@@ -394,7 +494,7 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
   const channels = alert.channels ?? defaultChannels;
 
   if (channels.includes("in_app")) {
-    fireInAppToast(alert, value);
+    fireInAppToast(alert, firingSymbol, value);
   }
 
   if (channels.includes("sound")) {
@@ -402,12 +502,16 @@ function dispatchFire(alert: Alert, value: number | undefined): void {
   }
 
   if (shouldDeliverTelegram(alert, channels)) {
-    void fireTelegram(alert, value);
+    void fireTelegram(alert, firingSymbol, value);
   }
 }
 
-function fireInAppToast(alert: Alert, value: number | undefined): void {
-  toast(formatAlertTitle(alert), {
+function fireInAppToast(
+  alert: Alert,
+  firingSymbol: string,
+  value: number | undefined,
+): void {
+  toast(formatAlertTitle(alert, firingSymbol), {
     description: formatAlertBody(alert, value),
     duration: 8000,
   });
@@ -447,11 +551,17 @@ function shouldDeliverTelegram(
 
 async function fireTelegram(
   alert: Alert,
+  firingSymbol: string,
   value: number | undefined,
 ): Promise<void> {
   try {
-    const displayName = await resolveDisplayName(alert.symbol);
-    const html = buildAlertHtml({ alert, value, displayName });
+    const displayName = await resolveDisplayName(firingSymbol);
+    const html = buildAlertHtml({
+      alert,
+      value,
+      displayName,
+      firingSymbol,
+    });
 
     // Try to capture a chart screenshot first. A dedicated hidden
     // iframe handles the case where the user has no chart widget
@@ -459,7 +569,7 @@ async function fireTelegram(
     // iframe error, CL refused), we fall through to the text-only
     // path so the user still gets the alert.
     const photo = await captureAlertScreenshot(
-      alert.symbol,
+      firingSymbol,
       alert.timeframe ?? "1D",
     ).catch((err) => {
       console.warn("[alert-runner] screenshot capture threw:", err);
@@ -474,7 +584,7 @@ async function fireTelegram(
       console.warn("[alert-runner] telegram send failed:", res.error);
       useAlertLogsStore.getState().push({
         alertId: alert.id,
-        symbol: alert.symbol,
+        symbol: firingSymbol,
         message: `Telegram delivery failed: ${res.error}`,
       });
       // If sendPhoto failed (e.g. file too large), give the text
@@ -515,11 +625,15 @@ async function resolveDisplayName(symbol: string): Promise<string | null> {
   }
 }
 
-function buildMessage(alert: Alert, value: number | undefined): string {
+function buildMessage(
+  alert: Alert,
+  firingSymbol: string,
+  value: number | undefined,
+): string {
   // Used for the alerts-widget Logs tab + Telegram fallback. Human
   // form lives in `formatAlertBody`; we just prepend the symbol so a
   // Logs-tab row makes sense without the toast title context.
-  return `${alert.symbol} · ${formatAlertBody(alert, value)}`;
+  return `${firingSymbol} · ${formatAlertBody(alert, value)}`;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────

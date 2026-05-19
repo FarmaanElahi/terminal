@@ -21,16 +21,21 @@ export const PRICE_LINE_RE = /^\s*C\s*([><]=?)\s*([\d.]+)\s*$/;
  * produces a `C OP X` formula — we collapse that to
  * `NSE:RELIANCE ↑ 1500.00` instead of repeating the formula
  * verbatim.
+ *
+ * For list-target alerts the caller passes `listName` instead of a
+ * symbol: the default becomes `<list> ↑ X` or `<list> · <formula>`.
  */
 export function defaultAlertName(args: {
-  symbol: string;
+  symbol?: string;
+  listName?: string;
   formula?: string;
   /** Drawing-alert summary, if any (e.g. `"↑ 1500.00"`). */
   drawingSummary?: string;
 }): string {
-  const { symbol, formula, drawingSummary } = args;
+  const { symbol, listName, formula, drawingSummary } = args;
+  const head = listName ?? symbol ?? "";
   if (drawingSummary !== undefined && drawingSummary !== "") {
-    return `${symbol} ${drawingSummary}`;
+    return `${head} ${drawingSummary}`;
   }
   if (formula !== undefined && formula !== "") {
     const m = PRICE_LINE_RE.exec(formula);
@@ -39,12 +44,12 @@ export function defaultAlertName(args: {
       const price = Number(m[2]);
       if (Number.isFinite(price)) {
         const arrow = op === ">" || op === ">=" ? "↑" : "↓";
-        return `${symbol} ${arrow} ${price.toFixed(2)}`;
+        return `${head} ${arrow} ${price.toFixed(2)}`;
       }
     }
-    return `${symbol} · ${formula}`;
+    return `${head} · ${formula}`;
   }
-  return symbol;
+  return head;
 }
 
 /**
@@ -115,9 +120,13 @@ export function formatAlertBody(
 
 /**
  * Toast / log / telegram title for an alert fire. Uses the user's
- * chosen name when present, otherwise falls back to the symbol.
+ * chosen name when present, otherwise falls back to the firing symbol
+ * (or `alert.symbol` for legacy symbol-target alerts).
  */
-export function formatAlertTitle(alert: Alert): string {
+export function formatAlertTitle(
+  alert: Alert,
+  firingSymbol?: string,
+): string {
   if (alert.name !== undefined && alert.name !== "") return alert.name;
-  return alert.symbol;
+  return firingSymbol ?? alert.symbol ?? "Alert";
 }

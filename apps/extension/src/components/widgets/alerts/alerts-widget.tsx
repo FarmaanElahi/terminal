@@ -19,6 +19,7 @@ import {
   drawingConditionSummary,
   type Alert,
   type AlertStatus,
+  type List,
 } from "@terminal/shared";
 import {
   Bell,
@@ -26,6 +27,7 @@ import {
   Clock,
   Edit2,
   History,
+  ListIcon,
   Minus,
   Pause,
   Play,
@@ -35,8 +37,12 @@ import {
   TrendingUp,
   Zap,
 } from "lucide-react";
+
+import { resolveAlertListMembers } from "../../../lib/alert-list-membership.js";
+import { getBusClient } from "../../../lib/bus-client.js";
+import type { WsStatus } from "../../../lib/protocol.js";
 import type React from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useAlertLogsStore } from "../../../stores/alert-logs-store.js";
 import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
@@ -59,6 +65,10 @@ const FREQUENCY_LABEL: Record<string, string> = {
   once_per_bar: "1/bar",
   end_of_day: "EOD",
 };
+
+/** Stable empty reference for non-list-alert rows so their selector
+ *  is identity-stable across renders. */
+const EMPTY_LISTS: List[] = [];
 
 export function AlertsWidget(_props: WidgetProps): React.ReactElement {
   const alerts = usePrefsStore((s) => s.alerts);
@@ -135,6 +145,8 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
             </span>
           ) : null}
         </TabButton>
+
+        <EvaluatorStatusPill />
 
         <div className="flex-1" />
 
@@ -258,6 +270,57 @@ export function AlertsWidget(_props: WidgetProps): React.ReactElement {
 
 // ─── Sub-components ────────────────────────────────────────────────────
 
+/**
+ * Liveness pill for the alert evaluator. The runner itself is just a
+ * React effect — it's "alive" iff the alerts widget is mounted, which
+ * by virtue of you seeing this pill, it is. What actually starves
+ * alerts is the data feed underneath: if the bus client's WebSocket
+ * to the proxy is down, no bar updates arrive → no evaluations → no
+ * fires. So the pill mirrors the bus WS status:
+ *
+ *   - connected    → "Live" (green) — bars are flowing, formulas
+ *                    will fire on the next rising edge.
+ *   - connecting   → "Reconnecting" (amber) — typically the SW idled
+ *                    and the Port is re-handshaking; subscriptions
+ *                    are re-armed automatically.
+ *   - disconnected → "Offline" (red) — feed is unreachable; nothing
+ *                    will fire until it comes back.
+ */
+function EvaluatorStatusPill(): React.ReactElement {
+  const bus = useMemo(() => getBusClient(), []);
+  const [status, setStatus] = useState<WsStatus>(bus.getStatus());
+  useEffect(() => bus.onStatus(setStatus), [bus]);
+
+  const dotColor =
+    status === "connected"
+      ? "bg-success"
+      : status === "connecting"
+        ? "bg-warning"
+        : "bg-destructive";
+  const label =
+    status === "connected"
+      ? "Live"
+      : status === "connecting"
+        ? "Reconnecting"
+        : "Offline";
+  const title =
+    status === "connected"
+      ? "Alert evaluator is receiving live bar updates."
+      : status === "connecting"
+        ? "Data feed is reconnecting — alerts will resume firing once bars flow again."
+        : "Data feed is offline — no alerts will fire until the feed reconnects.";
+
+  return (
+    <span
+      className="ml-1 flex items-center gap-1 rounded-sm border border-border/60 bg-muted/20 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+      title={title}
+    >
+      <span className={`inline-block h-1.5 w-1.5 rounded-full ${dotColor}`} />
+      <span>{label}</span>
+    </span>
+  );
+}
+
 function TabButton({
   active,
   onClick,
@@ -296,6 +359,17 @@ function AlertRow({
   onEdit: () => void;
   onDelete: () => void;
 }): React.ReactElement {
+  // Only list-target rows need to look at lists. We keep the selector
+  // lean so a typical symbol-alert row doesn't re-render on unrelated
+  // list edits.
+  const isListAlert = alert.target === "list";
+  const lists = usePrefsStore((s) => (isListAlert ? s.lists : EMPTY_LISTS));
+  const listInfo = useMemo(() => {
+    if (!isListAlert || alert.listId === undefined) return null;
+    const list = lists.find((l) => l.id === alert.listId) ?? null;
+    const members = resolveAlertListMembers(alert.listId, lists);
+    return { list, members };
+  }, [isListAlert, alert.listId, lists]);
   const statusClass =
     alert.status === "active"
       ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
@@ -331,7 +405,19 @@ function AlertRow({
           </span>
         </div>
         <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-          <span className="font-mono">{alert.symbol}</span>
+          {isListAlert ? (
+            <span className="flex items-center gap-1 font-mono">
+              <ListIcon className="h-2.5 w-2.5" />
+              {listInfo?.list?.name ?? "(deleted list)"}
+              {listInfo !== null ? (
+                <span className="rounded-sm bg-muted/40 px-1 font-tabular">
+                  {listInfo.members.length}
+                </span>
+              ) : null}
+            </span>
+          ) : (
+            <span className="font-mono">{alert.symbol ?? ""}</span>
+          )}
           <span className="opacity-60">·</span>
           <span className="truncate font-mono">
             {alert.kind === "drawing" && alert.condition !== undefined

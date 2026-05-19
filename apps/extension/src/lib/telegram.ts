@@ -37,9 +37,12 @@ export function buildAlertHtml(args: {
   /** Human-readable display name (e.g. "Reliance Industries Ltd").
    *  Falls back to the ticker. */
   displayName?: string | null;
+  /** Firing symbol — required for list-target alerts (whose
+   *  `alert.symbol` is undefined). Falls back to `alert.symbol`. */
+  firingSymbol?: string;
 }): string {
-  const { alert, value, displayName } = args;
-  const ticker = alert.symbol;
+  const { alert, value, displayName, firingSymbol } = args;
+  const ticker = firingSymbol ?? alert.symbol ?? "";
   const display =
     displayName !== undefined && displayName !== null && displayName !== ""
       ? displayName

@@ -1,4 +1,5 @@
 import {
+  Bell,
   ChevronDown,
   Columns3,
   Copy,
@@ -18,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { removeSymbolsFromList } from "../../../lib/list-actions.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { useActiveListStore } from "../../../stores/active-list-store.js";
+import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
 import { useCommandPaletteStore } from "../../../stores/command-palette-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
@@ -838,6 +840,33 @@ export function ScreenerWidget({
             <DropdownMenuItem onSelect={() => setListDialogOpen(true)}>
               <ListIcon className="h-3 w-3" />
               Browse all lists…
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={
+                listId === null ||
+                selectedList === null ||
+                selectedList.type === "system"
+              }
+              onSelect={() => {
+                if (
+                  listId === null ||
+                  selectedList === null ||
+                  selectedList.type === "system"
+                ) {
+                  return;
+                }
+                useAlertsDialogStore.getState().showFormula({
+                  prefill: { target: "list", listId },
+                });
+              }}
+            >
+              <Bell className="h-3 w-3" />
+              Create alert on this list…
+              {selectedList !== null && selectedList.type === "system" ? (
+                <span className="ml-auto rounded-sm bg-muted/40 px-1 text-[9px] uppercase text-muted-foreground">
+                  N/A
+                </span>
+              ) : null}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setEditColumnsOpen(true)}>

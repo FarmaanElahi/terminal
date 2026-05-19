@@ -1,4 +1,4 @@
-import type { List } from "@terminal/shared";
+import type { List, ListType } from "@terminal/shared";
 import { Check, Copy, ListIcon, Search, Star } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
@@ -25,6 +25,14 @@ interface ListSelectionDialogProps {
   onOpenChange: (open: boolean) => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
+  /**
+   * Restrict the picker to lists of these types. When omitted, all
+   * list types are shown (current screener behavior). The watchlist-
+   * alert dialog passes `["simple", "color", "combo"]` to hide
+   * system / index / market tabs since list alerts are unsupported
+   * for those in v1.
+   */
+  allowedTypes?: ReadonlyArray<ListType>;
 }
 
 /**
@@ -48,6 +56,7 @@ export function ListSelectionDialog({
   onOpenChange,
   selectedId,
   onSelect,
+  allowedTypes,
 }: ListSelectionDialogProps): React.ReactElement {
   const userLists = usePrefsStore((s) => s.lists);
   const builtIns = useMemo(() => getBuiltInLists(), []);
@@ -56,8 +65,16 @@ export function ListSelectionDialog({
     [userLists, builtIns],
   );
 
+  // Tab visibility derived from `allowedTypes`. The four "system-ish"
+  // categories (index + market + exchange) all share the same `system`
+  // list type, so a single check covers both Index and Market tabs.
+  const showSimple = allowedTypes?.includes("simple") ?? true;
+  const showCombo = allowedTypes?.includes("combo") ?? true;
+  const showSystem = allowedTypes?.includes("system") ?? true;
+  const showColor = allowedTypes?.includes("color") ?? true;
+
   const [search, setSearch] = useState("");
-  const [activeTab, setActiveTab] = useState("simple");
+  const [activeTab, setActiveTab] = useState(showSimple ? "simple" : "combo");
 
   const categories = useMemo(() => {
     return {
@@ -107,11 +124,11 @@ export function ListSelectionDialog({
         >
           <div className="shrink-0 border-b border-border bg-muted/20 px-5 py-2">
             <TabsList className="w-full justify-start gap-1 bg-transparent p-0">
-              <TabsTrigger value="simple">Simple</TabsTrigger>
-              <TabsTrigger value="combo">Combo</TabsTrigger>
-              <TabsTrigger value="index">Index</TabsTrigger>
-              <TabsTrigger value="market">Market</TabsTrigger>
-              <TabsTrigger value="color">Color</TabsTrigger>
+              {showSimple ? <TabsTrigger value="simple">Simple</TabsTrigger> : null}
+              {showCombo ? <TabsTrigger value="combo">Combo</TabsTrigger> : null}
+              {showSystem ? <TabsTrigger value="index">Index</TabsTrigger> : null}
+              {showSystem ? <TabsTrigger value="market">Market</TabsTrigger> : null}
+              {showColor ? <TabsTrigger value="color">Color</TabsTrigger> : null}
             </TabsList>
           </div>
 
@@ -128,7 +145,14 @@ export function ListSelectionDialog({
           </div>
 
           <div className="min-h-0 flex-1 overflow-hidden">
-            {(["simple", "combo", "index", "market", "color"] as const).map(
+            {(
+              [
+                ...(showSimple ? (["simple"] as const) : []),
+                ...(showCombo ? (["combo"] as const) : []),
+                ...(showSystem ? (["index", "market"] as const) : []),
+                ...(showColor ? (["color"] as const) : []),
+              ] as ReadonlyArray<"simple" | "combo" | "index" | "market" | "color">
+            ).map(
               (key) => (
                 <TabsContent
                   key={key}

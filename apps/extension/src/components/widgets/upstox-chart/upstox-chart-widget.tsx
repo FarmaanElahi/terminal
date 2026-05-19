@@ -973,6 +973,9 @@ export function UpstoxChartWidget({
     const out: AlertLine[] = [];
     for (const a of allAlerts) {
       if (a.status !== "active") continue;
+      // List-target alerts have no chart shape — they fan out to N
+      // symbols and aren't bound to one chart instance.
+      if (a.symbol === undefined) continue;
       if (a.symbol.toUpperCase() !== symUpper) continue;
       const spec = extractAlertLineSpec(a);
       if (spec === null) continue;

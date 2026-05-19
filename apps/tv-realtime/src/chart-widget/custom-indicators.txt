@@ -10,19 +10,16 @@
   const IDX = {
     GREAT_EXPANSION: 0,
     DECENT_EXPANSION: 1,
-    HIGH_DAILY_CHANGE: 2,
-    EMA_BOUNCE: 3,
-    RMV_CONTRACTION: 4,
-    POOR_CONTRACTION: 5,
+    EMA_BOUNCE: 2,
+    RMV_CONTRACTION: 3,
+    POOR_CONTRACTION: 4,
   };
 
   const DEF_COLOR_GREAT_EXPANSION = "#0000FF";
   const DEF_COLOR_DECENT_EXPANSION = "#2196F3";
-  const DEF_COLOR_HIGH_DAILY_CHANGE = "#9333EA";
   const DEF_COLOR_EMA_BOUNCE = "#4D9650";
   const DEF_COLOR_RMV_CONTRACTION = "#787B86";
   const DEF_COLOR_POOR_CONTRACTION = "#550E0E";
-  const DEF_COLOR_EMA_CROSS = "#FFFFFF";
   const DEF_RMV_COLOR = "#F59E0B";
 
   function computeRmvScore(PineJS, context, highS, lowS, closeS, loopback) {
@@ -79,14 +76,12 @@
         format: { type: "inherit" },
         plots: [
           { id: "plot_bar", type: "bar_colorer", palette: "barPalette" },
-          { id: "plot_ema_cross", type: "shapes" },
         ],
         palettes: {
           barPalette: {
             colors: [
               { name: "Great Expansion" },
               { name: "Decent Expansion" },
-              { name: "High Daily Change" },
               { name: "EMA Bounce" },
               { name: "RMV Contraction" },
               { name: "Poor Contraction" },
@@ -94,7 +89,6 @@
             valToIndex: {
               [IDX.GREAT_EXPANSION]: IDX.GREAT_EXPANSION,
               [IDX.DECENT_EXPANSION]: IDX.DECENT_EXPANSION,
-              [IDX.HIGH_DAILY_CHANGE]: IDX.HIGH_DAILY_CHANGE,
               [IDX.EMA_BOUNCE]: IDX.EMA_BOUNCE,
               [IDX.RMV_CONTRACTION]: IDX.RMV_CONTRACTION,
               [IDX.POOR_CONTRACTION]: IDX.POOR_CONTRACTION,
@@ -107,21 +101,10 @@
               colors: [
                 { color: DEF_COLOR_GREAT_EXPANSION, width: 1, style: 0 },
                 { color: DEF_COLOR_DECENT_EXPANSION, width: 1, style: 0 },
-                { color: DEF_COLOR_HIGH_DAILY_CHANGE, width: 1, style: 0 },
                 { color: DEF_COLOR_EMA_BOUNCE, width: 1, style: 0 },
                 { color: DEF_COLOR_RMV_CONTRACTION, width: 1, style: 0 },
                 { color: DEF_COLOR_POOR_CONTRACTION, width: 1, style: 0 },
               ],
-            },
-          },
-          styles: {
-            plot_ema_cross: {
-              color: DEF_COLOR_EMA_CROSS,
-              textColor: DEF_COLOR_EMA_CROSS,
-              plottype: "shape_circle",
-              location: "Absolute",
-              visible: true,
-              size: "tiny",
             },
           },
           inputs: {
@@ -132,17 +115,6 @@
             enable_expansion: true,
             enable_contraction: true,
             enable_ema_bounce: true,
-            enable_ema_cross_over: true,
-            enable_high_daily_change: true,
-            high_daily_change_threshold: 4.0,
-          },
-        },
-        styles: {
-          plot_ema_cross: {
-            title: "EMA Cross",
-            text: "",
-            location: "Absolute",
-            plottype: "shape_circle",
           },
         },
         inputs: [
@@ -153,9 +125,6 @@
           { id: "enable_expansion", name: "Expansion", defval: true, type: "bool", group: "Price Volume Action Coloring" },
           { id: "enable_contraction", name: "Contraction", defval: true, type: "bool", group: "Price Volume Action Coloring" },
           { id: "enable_ema_bounce", name: "MA Bounce", defval: true, type: "bool", group: "Price Volume Action Coloring" },
-          { id: "enable_ema_cross_over", name: "MA Cross Over", defval: true, type: "bool", group: "Price Volume Action Coloring" },
-          { id: "enable_high_daily_change", name: "High Daily Change", defval: true, type: "bool", group: "Price Volume Action Coloring" },
-          { id: "high_daily_change_threshold", name: "High Daily Change Threshold (%)", defval: 4.0, type: "float", min: 0.0, max: 100.0, step: 0.1, group: "Price Volume Action Coloring" },
         ],
       },
       constructor: function () {
@@ -169,9 +138,6 @@
           const enableExpansion = this._input(4);
           const enableContraction = this._input(5);
           const enableEmaBounce = this._input(6);
-          const enableEmaCrossOver = this._input(7);
-          const enableHighDailyChange = this._input(8);
-          const highDailyChangeThreshold = this._input(9);
 
           const close = PineJS.Std.close(this._context);
           const open = PineJS.Std.open(this._context);
@@ -202,13 +168,30 @@
           const avgVol = PineJS.Std.sma(volS, 20, this._context);
           const aboveAvgVol = Number.isFinite(avgVol) && vol > avgVol;
 
+          const period = String(this._context?.symbol?.period ?? "").toUpperCase();
+          const isDailyTimeframe = period === "D" || period === "1D";
+
+          const hlRange = high - low;
+          const closingRng =
+            Number.isFinite(hlRange) && hlRange !== 0
+              ? ((close - low) / hlRange) * 100
+              : NaN;
+          const goodQualityOpen =
+            Number.isFinite(low) && low !== 0
+              ? (open / low - 1) * 100 > -5
+              : false;
+
           const isDecentExpansion =
             Number.isFinite(chg) &&
-            Number.isFinite(atrPct) &&
-            chg > atrPct &&
-            aboveAvgVol;
+            ((Number.isFinite(atrPct) && chg > atrPct) ||
+              (isDailyTimeframe && chg > 3));
           const isGreatExpansion =
-            isDecentExpansion && Number.isFinite(avgVol) && vol > avgVol * 1.5;
+            (((Number.isFinite(atrPct) && Number.isFinite(chg) && chg > atrPct * 1.2) ||
+              (isDailyTimeframe && Number.isFinite(chg) && chg > 3)) &&
+              Number.isFinite(closingRng) &&
+              closingRng > 66 &&
+              goodQualityOpen) ||
+            (isDailyTimeframe && Number.isFinite(chg) && chg > 9.5);
           const isPoorContraction =
             Number.isFinite(chg) &&
             Number.isFinite(atrPct) &&
@@ -235,21 +218,11 @@
           const symbolType = String(this._context?.symbol?.info?.type ?? "").toLowerCase();
           const contractionAllowedForSymbol = symbolType === "index" ? rmvEnableIndices : true;
 
-          const period = String(this._context?.symbol?.period ?? "").toUpperCase();
-          const isDailyTimeframe = period === "D" || period === "1D";
-          const isHighDailyChange =
-            enableHighDailyChange &&
-            isDailyTimeframe &&
-            Number.isFinite(chg) &&
-            chg > highDailyChangeThreshold;
-
           let barColor = NaN;
           if (enableExpansion && isGreatExpansion) {
             barColor = IDX.GREAT_EXPANSION;
           } else if (enableExpansion && isDecentExpansion) {
             barColor = IDX.DECENT_EXPANSION;
-          } else if (isHighDailyChange) {
-            barColor = IDX.HIGH_DAILY_CHANGE;
           } else if (enableEmaBounce && (bounce10 || bounce20 || bounce50) && aboveAvgVol) {
             barColor = IDX.EMA_BOUNCE;
           } else if (
@@ -263,18 +236,7 @@
             barColor = IDX.POOR_CONTRACTION;
           }
 
-          const emaCross1 =
-            Number.isFinite(ema10) && Number.isFinite(ema20) &&
-            Number.isFinite(ema10Prev) && Number.isFinite(ema20Prev) &&
-            ema10 > ema20 && ema10Prev <= ema20Prev;
-          const emaCross2 =
-            Number.isFinite(ema10) && Number.isFinite(ema50) &&
-            Number.isFinite(ema10Prev) && Number.isFinite(ema50Prev) &&
-            ema10 > ema50 && ema10Prev <= ema50Prev;
-          const emaCrossValue =
-            enableEmaCrossOver && (emaCross1 || emaCross2) ? ema10 : NaN;
-
-          return [barColor, emaCrossValue];
+          return [barColor];
         };
       },
     };

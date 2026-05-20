@@ -1010,9 +1010,20 @@
 
     // Set when TV calls our adapter's getChartContent — i.e. when
     // `load_last_chart: true` (or an explicit Load) restores a named
-    // layout. Used by onChartReady to skip the savedState fallback
-    // so we don't clobber what TV just loaded.
+    // layout. Logged on chart ready; we don't fall back to anything
+    // else (the adapter is the only source of truth now).
     var loadedFromAdapter = false;
+
+    // Auto-save state. `currentChartId` is the id of the named layout
+    // TV currently has loaded (set by getChartContent on load and by
+    // saveChart on save). `currentChartName` is the same layout's
+    // display name — required when calling adapter.saveChart since
+    // chartStorageSaveLayout expects a name. `chartIdToName` caches
+    // names from getAllCharts so we can recover the name on
+    // getChartContent without an extra round-trip.
+    var currentChartId = null;
+    var currentChartName = null;
+    var chartIdToName = {};
 
     function callP(method, args) {
       console.log("[bridge:saveload] →", method, args);
@@ -1029,16 +1040,48 @@
     }
     const saveLoadAdapter = {
       getAllCharts: function () {
-        return callP("getAllCharts");
+        return callP("getAllCharts").then(function (charts) {
+          // Cache id → name so getChartContent can recover the name
+          // for auto-save without an extra RPC.
+          chartIdToName = {};
+          if (Array.isArray(charts)) {
+            for (var i = 0; i < charts.length; i++) {
+              if (charts[i] && charts[i].id !== undefined) {
+                chartIdToName[String(charts[i].id)] = charts[i].name;
+              }
+            }
+          }
+          return charts;
+        });
       },
       getChartContent: function (chartId) {
         loadedFromAdapter = true;
+        currentChartId = chartId;
+        if (chartIdToName[String(chartId)] !== undefined) {
+          currentChartName = chartIdToName[String(chartId)];
+        }
         return callP("getChartContent", { chartId: chartId });
       },
       saveChart: function (chartData) {
-        return callP("saveChart", { chartData: chartData });
+        return callP("saveChart", { chartData: chartData }).then(function (id) {
+          // Track the just-saved layout so subsequent auto-saves
+          // update it in place instead of creating a new "Default".
+          if (id !== undefined && id !== null) {
+            currentChartId = id;
+            chartIdToName[String(id)] = chartData.name;
+          }
+          if (chartData && chartData.name) {
+            currentChartName = chartData.name;
+          }
+          return id;
+        });
       },
       removeChart: function (id) {
+        if (String(id) === String(currentChartId)) {
+          currentChartId = null;
+          currentChartName = null;
+        }
+        delete chartIdToName[String(id)];
         return callP("removeChart", { id: id });
       },
       getAllStudyTemplates: function () {
@@ -1164,28 +1207,18 @@
       widgetReady = true;
       hideStatus();
 
-      // Auto-restore strategy:
-      //   1. If TV already restored a named layout (load_last_chart
-      //      → getChartContent was hit), do nothing — its content is
-      //      live in the chart.
-      //   2. Else if we have an auto-saved blob (currentChartLayout),
-      //      restore that via tv.load — runs after onChartReady so
-      //      custom indicators are registered.
-      //   3. Else open with a fresh chart.
+      // Auto-restore is entirely TradingView's job via the
+      // `load_last_chart: true` widget option — it calls our adapter
+      // (getAllCharts → getChartContent) BEFORE this callback fires.
+      // If the adapter had no layouts, the chart opens blank; the
+      // first onAutoSaveNeeded will create a "Default" layout that
+      // load_last_chart picks up next session.
       if (loadedFromAdapter) {
-        console.log("[bridge] auto-loaded a named layout via adapter");
-      } else if (args.savedState !== null && args.savedState !== undefined) {
-        try {
-          var size = JSON.stringify(args.savedState).length;
-          console.log(
-            "[bridge] no named layouts — restoring savedState via tv.load (size=" + size + ")",
-          );
-          tv.load(args.savedState);
-        } catch (err) {
-          console.warn("[bridge] tv.load failed:", err);
-        }
+        console.log("[bridge] auto-loaded a named layout via load_last_chart");
       } else {
-        console.log("[bridge] no named layouts and no savedState — fresh chart");
+        console.log(
+          "[bridge] no saved layouts — fresh chart (auto-save will create 'Default')",
+        );
       }
 
       if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {
@@ -1347,78 +1380,86 @@
         } catch (err) {
           console.warn("[bridge] drawing_event subscribe failed:", err);
         }
-        // Per-instance state persistence — TV fires `onAutoSaveNeeded`
-        // whenever drawings / studies / pane layout change. We dump
-        // the full state to JSON and fire it across so the parent
-        // stores it on the widget instance settings.
+        // Auto-save into the named-layouts adapter. TV fires
+        // `onAutoSaveNeeded` whenever drawings / studies / pane
+        // layout change; we capture the chart state via tv.save()
+        // and feed it to adapter.saveChart, updating the currently-
+        // loaded layout in place. If no layout is loaded yet
+        // (currentChartId === null) the first auto-save creates a
+        // "Default" layout that TV's load_last_chart will pick up
+        // on the next session.
         //
-        // `widget.save(callback)` is the legacy CL API. Newer TV
-        // builds (Trading Terminal) return a Promise from
-        // `widget.save()` and don't invoke the callback at all.
-        // Handle both: register the callback AND fall through to the
-        // Promise path so this works on either bundle version.
-
-        // Two guards against overwriting a good saved state with an
-        // in-progress empty one:
+        // Skip-after-init: CL takes a moment after `onChartReady`
+        // to finish wiring custom indicators / studies. A capture
+        // that fires in those first few seconds may snapshot a
+        // half-restored state and clobber it back into the adapter.
         //
-        // 1. Skip-after-init: CL takes a moment after `onChartReady`
-        //    to finish wiring saved_data drawings/studies. A poll
-        //    that fires in those first few seconds would capture
-        //    the half-restored state and clobber the user's drawings
-        //    on next reload.
-        //
-        // 2. Shrink guard: if the state we're about to persist is
-        //    significantly smaller than the largest state we've
-        //    seen this session, refuse the save — it almost always
-        //    means a transient render dropped something. The user
-        //    actively removing an indicator typically only shaves
-        //    ~5 KB; a transient that drops *all* studies + drawings
-        //    is far bigger.
-        var savedStateBaselineSize = 0;
-        try {
-          savedStateBaselineSize = JSON.stringify(args.savedState || "").length;
-        } catch (_e) {}
-        var maxSavedSize = savedStateBaselineSize;
+        // Shrink guard: if the new state is < 60% of the largest
+        // we've seen this session, refuse the save — it almost
+        // always means a transient render dropped something.
+        var maxSavedSize = 0;
         var captureUnlockAt = Date.now() + 5000;
 
         function captureAndPersist(reason) {
           try {
             if (Date.now() < captureUnlockAt) {
               console.log(
-                "[bridge] capture (" + reason + ") — skipped (init grace period)",
+                "[bridge] auto-save (" + reason + ") — skipped (init grace period)",
               );
               return;
             }
-            console.log("[bridge] capture (" + reason + ")");
             var pushed = false;
             var push = function (state) {
               if (pushed) return;
               pushed = true;
-              var size = 0;
-              try { size = JSON.stringify(state || "").length; } catch (_e) {}
-              // Shrink guard: if the new state is < 60% of the
-              // largest we've seen, treat it as a transient dropout
-              // and skip. 60% gives plenty of headroom for a real
-              // "removed an indicator" save while catching obvious
-              // empties (full state typically halves or worse when
-              // CL re-renders mid-update).
+              var content;
+              try { content = JSON.stringify(state); } catch (_e) { return; }
+              var size = content.length;
               if (
                 maxSavedSize > 0 &&
                 size > 0 &&
                 size < maxSavedSize * 0.6
               ) {
                 console.warn(
-                  "[bridge] saveState SKIPPED (" + reason +
-                  ", size=" + size + " < 60%% of " + maxSavedSize + ")" +
-                  " — looks like a transient empty state",
+                  "[bridge] auto-save SKIPPED (" + reason +
+                  ", size=" + size + " < 60% of " + maxSavedSize +
+                  ") — looks like a transient empty state",
                 );
                 return;
               }
               if (size > maxSavedSize) maxSavedSize = size;
+
+              // Resolve symbol/resolution from the chart so the
+              // saved layout's metadata matches what's actually
+              // displayed (currentSymbol / currentResolution are
+              // mirrored by the symbolChanged / intervalChanged
+              // subscribers above but may lag the chart by a tick).
+              var sym = currentSymbol || "";
+              var res = currentResolution || "";
+              try {
+                sym = tv.activeChart().symbol() || sym;
+                res = tv.activeChart().resolution() || res;
+              } catch (_e) {}
+
+              var chartData = {
+                id: currentChartId,
+                name: currentChartName || "Default",
+                symbol: sym,
+                resolution: res,
+                content: content,
+              };
               console.log(
-                "[bridge] saveState fire (" + reason + ", size=" + size + ")",
+                "[bridge] auto-save → saveChart (" + reason +
+                ", id=" + chartData.id +
+                ", name=" + chartData.name +
+                ", size=" + size + ")",
               );
-              bridge.fire("saveState", state);
+              saveLoadAdapter.saveChart(chartData).then(
+                function () {},
+                function (err) {
+                  console.warn("[bridge] auto-save saveChart rejected:", err);
+                },
+              );
             };
             var maybePromise;
             try {
@@ -1432,7 +1473,6 @@
               maybePromise !== undefined &&
               typeof maybePromise.then === "function"
             ) {
-              console.log("[bridge] tv.save returned a Promise — awaiting");
               maybePromise.then(push, function (err) {
                 console.warn("[bridge] tv.save promise rejected:", err);
               });
@@ -1441,8 +1481,7 @@
             console.warn("[bridge] captureAndPersist threw:", err);
           }
         }
-        // Subscribe to the auto-save event. TV docs say it fires every
-        // `auto_save_delay` seconds when state changes.
+
         try {
           tv.subscribe("onAutoSaveNeeded", function () {
             console.log("[bridge] onAutoSaveNeeded fired");
@@ -1452,20 +1491,11 @@
         } catch (err) {
           console.warn("[bridge] onAutoSaveNeeded subscribe failed:", err);
         }
-        // Belt-and-suspenders: also poll every 5 s. Cheap insurance
-        // against auto-save events not firing on this TV build, and
-        // matches the `auto_save_delay: 5` configured on the widget.
-        var pollHandle = setInterval(function () {
-          captureAndPersist("poll");
-        }, 5_000);
-        // Manual trigger surface for debugging — run window.__debugSave()
-        // in the iframe console to force a save round-trip.
+        // Manual trigger for debugging — `window.__debugSave()` from
+        // the iframe console forces a save round-trip.
         window.__debugSave = function () {
           captureAndPersist("debug");
         };
-        // (We don't clear pollHandle on widget remove; the iframe
-        // disposes wholesale on reload.)
-        void pollHandle;
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);
       }

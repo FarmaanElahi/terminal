@@ -757,16 +757,6 @@ export function UpstoxChartWidget({
     bridge.handleFire("intervalChanged", (interval) => {
       onSettingsChangeRef.current({ interval });
     });
-    bridge.handleFire("saveState", (state) => {
-      let size = 0;
-      try {
-        size = JSON.stringify(state ?? "").length;
-      } catch {
-        /* ignore */
-      }
-      console.log(`[upstox-chart] saveState received (size=${size})`);
-      usePrefsStore.getState().setCurrentChartLayout(state);
-    });
 
     // ── Right-click trade ────────────────────────────────────────
     // CL fires `openKiteTrade` from `tv.onContextMenu` when the user
@@ -889,8 +879,15 @@ export function UpstoxChartWidget({
 
     bridge.handle("saveChart", async ({ chartData }) => {
       const store = usePrefsStore.getState();
+      // chartData.id can be null when the iframe's first auto-save
+      // hasn't been assigned an id yet — only forward defined+non-null
+      // ids so chartStorageSaveLayout generates a fresh one.
+      const id =
+        chartData.id !== undefined && chartData.id !== null
+          ? String(chartData.id)
+          : undefined;
       const saved = store.chartStorageSaveLayout({
-        id: chartData.id !== undefined ? String(chartData.id) : undefined,
+        ...(id !== undefined ? { id } : {}),
         name: chartData.name,
         symbol: chartData.symbol,
         resolution: chartData.resolution,
@@ -1002,18 +999,9 @@ export function UpstoxChartWidget({
 
 
     const fireInit = (): void => {
-      // Read the latest shared chart state at fire time so we always
-      // pick up autosaves from sibling chart tabs without subscribing.
-      const shared = usePrefsStore.getState().currentChartLayout;
-      let savedSize = 0;
-      try {
-        savedSize = JSON.stringify(shared ?? "").length;
-      } catch {
-        /* ignore */
-      }
       console.log(
-        `[upstox-chart] firing init (chartState size=${savedSize}, ` +
-          `interval=${s.interval ?? "1D"}, symbol=${currentSymbolRef.current})`,
+        `[upstox-chart] firing init (interval=${s.interval ?? "1D"}, ` +
+          `symbol=${currentSymbolRef.current})`,
       );
       bridge.fire("init", {
         initialSymbol: currentSymbolRef.current,
@@ -1022,7 +1010,9 @@ export function UpstoxChartWidget({
             ? s.interval
             : "1D",
         theme: theme === "dark" ? "dark" : "light",
-        savedState: shared ?? null,
+        // Auto-restore is owned by TradingView's load_last_chart +
+        // our save_load_adapter — no per-instance state is passed in.
+        savedState: null,
         chartInstanceId: instanceId,
       });
     };

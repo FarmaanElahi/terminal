@@ -313,21 +313,11 @@ export interface Preferences {
   /**
    * TradingView Charting Library save/load adapter contents — named
    * chart layouts, study templates, and drawing templates the user has
-   * saved. The "current" chart state (auto-saved indicators + drawings
-   * + pane layout, shared across every chart tab) lives separately on
-   * `currentChartLayout`; this slice is the cross-instance "library"
-   * of named saves the chart's Save / Load dialog manages.
+   * saved. The chart widget is wired to read/write this slice via TV's
+   * IExternalSaveLoadAdapter; `load_last_chart: true` auto-loads the
+   * most recently modified layout on init.
    */
   chartStorage?: ChartStorage;
-  /**
-   * Single shared TradingView chart state — opaque blob from
-   * `widget.save()` containing indicators, drawings, and pane layout.
-   * All chart tabs read this on init (`saved_data`) and write to it on
-   * `onAutoSaveNeeded`, so adding an indicator on one chart shows up
-   * on every chart tab on next mount. Tabs themselves no longer store
-   * chart state — they only carry symbol/interval/account.
-   */
-  currentChartLayout?: object | null;
 }
 
 // ---------- Chart Storage (TradingView save/load adapter) ----------

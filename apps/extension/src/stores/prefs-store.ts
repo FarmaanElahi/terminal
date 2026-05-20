@@ -135,10 +135,6 @@ interface PrefsState {
   alerts: Alert[];
   settings: Settings;
   chartStorage: ChartStorage;
-  /** Shared TV chart state (indicators + drawings + pane layout) used
-   *  by every chart tab as both `saved_data` on init and the autosave
-   *  target. See `Preferences.currentChartLayout`. */
-  currentChartLayout: object | null;
 }
 
 const EMPTY_CHART_STORAGE: ChartStorage = {
@@ -210,9 +206,6 @@ interface PrefsActions {
   chartStorageRemoveChartTemplate: (name: string) => void;
   chartStorageSaveLineTools: (entry: ChartStorageLineToolsEntry) => void;
   chartStorageRemoveLineTools: (key: string) => void;
-
-  /** Replace the shared chart state blob (called on TV autosave). */
-  setCurrentChartLayout: (state: object | null) => void;
 }
 
 export type PrefsStore = PrefsState & PrefsActions;
@@ -227,7 +220,6 @@ const INITIAL_STATE: PrefsState = {
   alerts: [],
   settings: { ...DEFAULT_SETTINGS },
   chartStorage: { ...EMPTY_CHART_STORAGE },
-  currentChartLayout: null,
 };
 
 function uid(): string {
@@ -257,7 +249,6 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
         chartTemplates: prefs.chartStorage?.chartTemplates ?? [],
         lineToolsAndGroups: prefs.chartStorage?.lineToolsAndGroups ?? [],
       },
-      currentChartLayout: prefs.currentChartLayout ?? null,
     });
   },
 
@@ -520,10 +511,6 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
       };
     });
   },
-  setCurrentChartLayout: (state) => {
-    set({ currentChartLayout: state });
-  },
-
   chartStorageRemoveLineTools: (key) => {
     set((state) => ({
       chartStorage: {
@@ -551,6 +538,5 @@ export function serializePrefs(
     layout,
     settings: store.settings,
     chartStorage: store.chartStorage,
-    currentChartLayout: store.currentChartLayout,
   };
 }

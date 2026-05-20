@@ -262,6 +262,15 @@
               demand_ema1_length: 10,
               demand_ema2_length: 20,
               demand_ema3_length: 50,
+              atr_length: 14,
+              avg_vol_length: 20,
+              cb_atr_mult: 1.0,
+              cb_daily_chg_threshold: 3,
+              high_cb_atr_mult: 1.0,
+              high_cb_closing_rng_threshold: 66,
+              high_cb_daily_chg_threshold: 9.5,
+              good_quality_open_threshold: -5,
+              poor_contraction_atr_mult: 1.1,
             },
           ),
         },
@@ -291,6 +300,15 @@
           { id: "demand_ema1_length", name: "Demand Candle EMA 1 Length", defval: 10, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
           { id: "demand_ema2_length", name: "Demand Candle EMA 2 Length", defval: 20, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
           { id: "demand_ema3_length", name: "Demand Candle EMA 3 Length", defval: 50, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
+          { id: "atr_length", name: "ATR Length", defval: 14, type: "integer", min: 1, max: 500, group: "Candle Coloring" },
+          { id: "avg_vol_length", name: "Avg Volume Length", defval: 20, type: "integer", min: 1, max: 500, group: "Candle Coloring" },
+          { id: "cb_atr_mult", name: "CB ATR Multiplier", defval: 1.0, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
+          { id: "cb_daily_chg_threshold", name: "CB Daily Change %", defval: 3, type: "float", min: 0.0, max: 100.0, step: 0.1, group: "Candle Coloring" },
+          { id: "high_cb_atr_mult", name: "High CB ATR Multiplier", defval: 1.0, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
+          { id: "high_cb_closing_rng_threshold", name: "High CB Closing Range %", defval: 66, type: "float", min: 0.0, max: 100.0, step: 1.0, group: "Candle Coloring" },
+          { id: "high_cb_daily_chg_threshold", name: "High CB Daily Big Move %", defval: 9.5, type: "float", min: 0.0, max: 100.0, step: 0.1, group: "Candle Coloring" },
+          { id: "good_quality_open_threshold", name: "Good Open Threshold %", defval: -5, type: "float", min: -100.0, max: 0.0, step: 0.1, group: "Candle Coloring" },
+          { id: "poor_contraction_atr_mult", name: "Poor Contraction ATR Mult", defval: 1.1, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
         ],
       },
       constructor: function () {
@@ -318,7 +336,7 @@
           this._context = ctx;
           this._input = inputs;
 
-          // Candle coloring inputs (103-113).
+          // Candle coloring inputs (103-122).
           const tightnessEnabled = this._input(103);
           const rmvLoopback = this._input(104);
           const rmvMin = this._input(105);
@@ -330,6 +348,15 @@
           const demandLen1 = Math.max(1, Math.floor(this._input(111)));
           const demandLen2 = Math.max(1, Math.floor(this._input(112)));
           const demandLen3 = Math.max(1, Math.floor(this._input(113)));
+          const atrLength = Math.max(1, Math.floor(this._input(114)));
+          const avgVolLength = Math.max(1, Math.floor(this._input(115)));
+          const cbAtrMult = this._input(116);
+          const cbDailyChgThreshold = this._input(117);
+          const highCbAtrMult = this._input(118);
+          const highCbClosingRngThreshold = this._input(119);
+          const highCbDailyChgThreshold = this._input(120);
+          const goodQualityOpenThreshold = this._input(121);
+          const poorContractionAtrMult = this._input(122);
 
           const close = PineJS.Std.close(this._context);
           const open = PineJS.Std.open(this._context);
@@ -355,10 +382,10 @@
           const demandEma2S = this._context.new_var(demandEma2);
           const demandEma3S = this._context.new_var(demandEma3);
 
-          const atr14 = PineJS.Std.atr(14, this._context);
+          const atr = PineJS.Std.atr(atrLength, this._context);
           const atrPct =
-            Number.isFinite(atr14) && close !== 0 ? (atr14 / close) * 100 : NaN;
-          const avgVol = PineJS.Std.sma(volS, 20, this._context);
+            Number.isFinite(atr) && close !== 0 ? (atr / close) * 100 : NaN;
+          const avgVol = PineJS.Std.sma(volS, avgVolLength, this._context);
           const aboveAvgVol = Number.isFinite(avgVol) && vol > avgVol;
 
           const period = String(this._context?.symbol?.period ?? "").toUpperCase();
@@ -371,27 +398,29 @@
               : NaN;
           const goodQualityOpen =
             Number.isFinite(low) && low !== 0
-              ? (open / low - 1) * 100 > -5
+              ? (open / low - 1) * 100 > goodQualityOpenThreshold
               : false;
 
           const isCB =
             Number.isFinite(chg) &&
-            ((Number.isFinite(atrPct) && chg > atrPct) ||
-              (isDailyTimeframe && chg > 3)) &&
+            ((Number.isFinite(atrPct) && chg > atrPct * cbAtrMult) ||
+              (isDailyTimeframe && chg > cbDailyChgThreshold)) &&
             goodQualityOpen;
           const isHighCB =
             (Number.isFinite(atrPct) &&
               Number.isFinite(chg) &&
-              chg > atrPct &&
+              chg > atrPct * highCbAtrMult &&
               Number.isFinite(closingRng) &&
-              closingRng > 66 &&
+              closingRng > highCbClosingRngThreshold &&
               goodQualityOpen) ||
-            (isDailyTimeframe && Number.isFinite(chg) && chg > 9.5);
+            (isDailyTimeframe &&
+              Number.isFinite(chg) &&
+              chg > highCbDailyChgThreshold);
           const isPoorContraction =
             Number.isFinite(chg) &&
             Number.isFinite(atrPct) &&
             chg < 0 &&
-            Math.abs(chg) > atrPct * 1.1 &&
+            Math.abs(chg) > atrPct * poorContractionAtrMult &&
             aboveAvgVol;
 
           const lowPrev = lowS.get(1);

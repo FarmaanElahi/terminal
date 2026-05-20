@@ -872,9 +872,26 @@ export function UpstoxChartWidget({
     });
 
     bridge.handle("getChartContent", async ({ chartId }) => {
-      const layouts = usePrefsStore.getState().chartStorage.layouts;
-      const layout = layouts.find((l) => String(l.id) === String(chartId));
-      return layout?.content ?? "";
+      const store = usePrefsStore.getState();
+      const layout = store.chartStorage.layouts.find(
+        (l) => String(l.id) === String(chartId),
+      );
+      const content = layout?.content;
+      if (typeof content !== "string" || content === "") return "";
+      // Repair: discard any layout whose content contains the
+      // literal substring "undefined" — TV's loadChart calls
+      // JSON.parse on nested fields and any one matching that
+      // substring would throw. (We block these on save now, but
+      // legacy blobs from before the guard land here.)
+      if (content.includes('"undefined"')) {
+        console.warn(
+          `[upstox-chart] getChartContent: layout ${chartId} is corrupt ` +
+            `(contains "undefined" string) — removing`,
+        );
+        store.chartStorageRemoveLayout(String(chartId));
+        return "";
+      }
+      return content;
     });
 
     bridge.handle("saveChart", async ({ chartData }) => {

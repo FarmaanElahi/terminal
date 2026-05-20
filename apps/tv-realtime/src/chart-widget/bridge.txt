@@ -1427,6 +1427,19 @@
                 );
                 return;
               }
+              // Corruption guard: TV occasionally serializes an
+              // unfinished study as the literal string "undefined"
+              // inside the blob. That blob then throws on the next
+              // loadChart's JSON.parse (we've seen this when
+              // auto-save fires during a custom-indicator load).
+              if (content.indexOf('"undefined"') >= 0) {
+                console.warn(
+                  "[bridge] auto-save SKIPPED (" + reason +
+                  ') — content contains "undefined" string ' +
+                  "(TV serialization race)",
+                );
+                return;
+              }
               if (size > maxSavedSize) maxSavedSize = size;
 
               // Resolve symbol/resolution from the chart so the

@@ -1431,24 +1431,10 @@
                 );
                 return;
               }
-              // Corruption guard: TV occasionally serializes an
-              // unfinished study as the literal string "undefined"
-              // inside the blob — at the top level or escaped
-              // inside a nested JSON-in-string. Either form throws
-              // on the next loadChart's JSON.parse.
-              if (
-                content.indexOf('"undefined"') >= 0 ||
-                content.indexOf('\\"undefined\\"') >= 0
-              ) {
-                console.warn(
-                  "[bridge] auto-save SKIPPED (" + reason +
-                  ') — content contains "undefined" string ' +
-                  "(TV serialization race)",
-                );
-                return;
-              }
               // Outer JSON must round-trip cleanly. If TV produced
-              // structurally broken content, refuse to persist it.
+              // structurally broken content, refuse to persist it —
+              // the parent's repair pass only handles bad VALUES,
+              // not bad SYNTAX.
               try {
                 JSON.parse(content);
               } catch (err) {
@@ -1459,6 +1445,9 @@
                 );
                 return;
               }
+              // Any `"undefined"` strings buried in the blob are
+              // repaired on the parent side (saveChart handler /
+              // boot scan) — we don't block the save here.
               if (size > maxSavedSize) maxSavedSize = size;
 
               // Resolve symbol/resolution from the chart so the

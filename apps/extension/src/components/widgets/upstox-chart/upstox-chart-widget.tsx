@@ -44,7 +44,7 @@ import {
 } from "react";
 
 import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
-import { isChartContentCorrupt, usePrefsStore } from "../../../stores/prefs-store.js";
+import { repairChartContent, usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
@@ -878,18 +878,32 @@ export function UpstoxChartWidget({
       );
       const content = layout?.content;
       if (typeof content !== "string" || content === "") return "";
-      // Belt-and-suspenders — the boot-time scan in prefs-store
-      // initialize() prunes corrupt layouts, but a save during the
-      // current session may still hit this path. Use the shared
-      // corruption detector so all checks agree.
-      if (isChartContentCorrupt(content)) {
+      // Repair on read: replace any `"undefined"` string in the
+      // chart blob with null so TV's loadChart doesn't crash on
+      // JSON.parse. Persist the repaired version back so we don't
+      // re-walk the same blob every load.
+      const repaired = repairChartContent(content);
+      if (repaired === null) {
         console.warn(
-          `[upstox-chart] getChartContent: layout ${chartId} is corrupt — removing`,
+          `[upstox-chart] getChartContent: layout ${chartId} unrepairable — removing`,
         );
         store.chartStorageRemoveLayout(String(chartId));
         return "";
       }
-      return content;
+      if (layout !== undefined && repaired !== content) {
+        console.log(
+          `[upstox-chart] getChartContent: layout ${chartId} repaired ` +
+            `(${content.length}B → ${repaired.length}B)`,
+        );
+        store.chartStorageSaveLayout({
+          id: String(layout.id),
+          name: layout.name,
+          symbol: layout.symbol,
+          resolution: layout.resolution,
+          content: repaired,
+        });
+      }
+      return repaired;
     });
 
     bridge.handle("saveChart", async ({ chartData }) => {
@@ -901,12 +915,28 @@ export function UpstoxChartWidget({
         chartData.id !== undefined && chartData.id !== null
           ? String(chartData.id)
           : undefined;
+      // Repair on write — if TV's serialization included a stray
+      // `"undefined"` string somewhere in the blob, scrub it now
+      // (replace with null) instead of refusing the save. Better
+      // to keep the user's drawings/indicators with one broken
+      // input than lose the whole layout.
+      let content = chartData.content;
+      if (typeof content === "string" && content !== "") {
+        const repaired = repairChartContent(content);
+        if (repaired !== null && repaired !== content) {
+          console.log(
+            `[upstox-chart] saveChart: incoming content repaired ` +
+              `(${content.length}B → ${repaired.length}B)`,
+          );
+          content = repaired;
+        }
+      }
       const saved = store.chartStorageSaveLayout({
         ...(id !== undefined ? { id } : {}),
         name: chartData.name,
         symbol: chartData.symbol,
         resolution: chartData.resolution,
-        content: chartData.content,
+        content,
       });
       return saved;
     });

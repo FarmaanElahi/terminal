@@ -1007,6 +1007,13 @@
     // Every method is wrapped in try/catch + console.log so we can
     // see in the iframe DevTools console which method TV invokes and
     // whether the parent-side handler succeeded.
+
+    // Set when TV calls our adapter's getChartContent — i.e. when
+    // `load_last_chart: true` (or an explicit Load) restores a named
+    // layout. Used by onChartReady to skip the savedState fallback
+    // so we don't clobber what TV just loaded.
+    var loadedFromAdapter = false;
+
     function callP(method, args) {
       console.log("[bridge:saveload] →", method, args);
       return bridge.call(method, args).then(
@@ -1025,6 +1032,7 @@
         return callP("getAllCharts");
       },
       getChartContent: function (chartId) {
+        loadedFromAdapter = true;
         return callP("getChartContent", { chartId: chartId });
       },
       saveChart: function (chartData) {
@@ -1122,12 +1130,16 @@
       // Auto-restore: we DELIBERATELY do not pass `saved_data` here.
       // saved_data is applied before `custom_indicators_getter`
       // resolves, so TV silently drops custom indicators from the
-      // saved blob. Instead we wait for `onChartReady` (below) and
-      // then call `tv.load(args.savedState)` once everything —
-      // including custom indicators — is registered.
+      // saved blob.
+      //
+      // Instead we let TV load the most recent named layout from
+      // the save_load_adapter on init (`load_last_chart`). If no
+      // named layout exists yet, `onChartReady` below falls back to
+      // `tv.load(args.savedState)` using the shared auto-save blob.
       auto_save_delay: 5,
       save_load_adapter: saveLoadAdapter,
       charts_storage_api_version: "1.1",
+      load_last_chart: true,
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
@@ -1152,23 +1164,28 @@
       widgetReady = true;
       hideStatus();
 
-      // Auto-restore the shared chart state. Done HERE (not via
-      // `saved_data`) so custom indicators registered by
-      // `custom_indicators_getter` are already available when we
-      // restore — saved_data is applied too early and silently drops
-      // custom-indicator state from the blob.
-      if (args.savedState !== null && args.savedState !== undefined) {
+      // Auto-restore strategy:
+      //   1. If TV already restored a named layout (load_last_chart
+      //      → getChartContent was hit), do nothing — its content is
+      //      live in the chart.
+      //   2. Else if we have an auto-saved blob (currentChartLayout),
+      //      restore that via tv.load — runs after onChartReady so
+      //      custom indicators are registered.
+      //   3. Else open with a fresh chart.
+      if (loadedFromAdapter) {
+        console.log("[bridge] auto-loaded a named layout via adapter");
+      } else if (args.savedState !== null && args.savedState !== undefined) {
         try {
           var size = JSON.stringify(args.savedState).length;
           console.log(
-            "[bridge] restoring savedState via tv.load (size=" + size + ")",
+            "[bridge] no named layouts — restoring savedState via tv.load (size=" + size + ")",
           );
           tv.load(args.savedState);
         } catch (err) {
           console.warn("[bridge] tv.load failed:", err);
         }
       } else {
-        console.log("[bridge] no savedState provided — fresh chart");
+        console.log("[bridge] no named layouts and no savedState — fresh chart");
       }
 
       if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {

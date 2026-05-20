@@ -377,10 +377,12 @@
           const isCB =
             Number.isFinite(chg) &&
             ((Number.isFinite(atrPct) && chg > atrPct) ||
-              (isDailyTimeframe && chg > 3));
+              (isDailyTimeframe && chg > 3)) &&
+            goodQualityOpen;
           const isHighCB =
-            (((Number.isFinite(atrPct) && Number.isFinite(chg) && chg > atrPct * 1.2) ||
-              (isDailyTimeframe && Number.isFinite(chg) && chg > 3)) &&
+            (Number.isFinite(atrPct) &&
+              Number.isFinite(chg) &&
+              chg > atrPct &&
               Number.isFinite(closingRng) &&
               closingRng > 66 &&
               goodQualityOpen) ||

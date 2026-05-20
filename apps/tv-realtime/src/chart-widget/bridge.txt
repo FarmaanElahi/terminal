@@ -1003,36 +1003,53 @@
     // Wires the chart's Save / Load dialog to prefs.chartStorage via
     // RPCs to the parent. Each method round-trips an opaque content
     // string (or template payload) we don't introspect.
+    //
+    // Every method is wrapped in try/catch + console.log so we can
+    // see in the iframe DevTools console which method TV invokes and
+    // whether the parent-side handler succeeded.
+    function callP(method, args) {
+      console.log("[bridge:saveload] →", method, args);
+      return bridge.call(method, args).then(
+        function (v) {
+          console.log("[bridge:saveload] ← " + method + " ok", v);
+          return v;
+        },
+        function (err) {
+          console.warn("[bridge:saveload] ← " + method + " ERR", err);
+          throw err;
+        },
+      );
+    }
     const saveLoadAdapter = {
       getAllCharts: function () {
-        return bridge.call("getAllCharts");
+        return callP("getAllCharts");
       },
       getChartContent: function (chartId) {
-        return bridge.call("getChartContent", { chartId: chartId });
+        return callP("getChartContent", { chartId: chartId });
       },
       saveChart: function (chartData) {
-        return bridge.call("saveChart", { chartData: chartData });
+        return callP("saveChart", { chartData: chartData });
       },
       removeChart: function (id) {
-        return bridge.call("removeChart", { id: id });
+        return callP("removeChart", { id: id });
       },
       getAllStudyTemplates: function () {
-        return bridge.call("getAllStudyTemplates");
+        return callP("getAllStudyTemplates");
       },
       getStudyTemplateContent: function (info) {
-        return bridge.call("getStudyTemplateContent", { name: info.name });
+        return callP("getStudyTemplateContent", { name: info.name });
       },
       saveStudyTemplate: function (info) {
-        return bridge.call("saveStudyTemplate", {
+        return callP("saveStudyTemplate", {
           name: info.name,
           content: info.content,
         });
       },
       removeStudyTemplate: function (info) {
-        return bridge.call("removeStudyTemplate", { name: info.name });
+        return callP("removeStudyTemplate", { name: info.name });
       },
       getAllChartTemplates: function () {
-        return bridge.call("getAllChartTemplates");
+        return callP("getAllChartTemplates");
       },
       // TV gives us an opaque theme object; we JSON-serialize on the
       // way in and parse it on the way out so the prefs slice stays
@@ -1040,36 +1057,36 @@
       saveChartTemplate: function (newName, theme) {
         var content;
         try { content = JSON.stringify(theme); } catch (_e) { content = ""; }
-        return bridge.call("saveChartTemplate", { name: newName, content: content });
+        return callP("saveChartTemplate", { name: newName, content: content });
       },
       removeChartTemplate: function (name) {
-        return bridge.call("removeChartTemplate", { name: name });
+        return callP("removeChartTemplate", { name: name });
       },
       getChartTemplateContent: function (name) {
-        return bridge.call("getChartTemplateContent", { name: name })
+        return callP("getChartTemplateContent", { name: name })
           .then(function (json) {
             try { return { content: JSON.parse(json) }; }
             catch (_e) { return { content: null }; }
           });
       },
       getDrawingTemplates: function (toolName) {
-        return bridge.call("getDrawingTemplates", { toolName: toolName });
+        return callP("getDrawingTemplates", { toolName: toolName });
       },
       loadDrawingTemplate: function (toolName, templateName) {
-        return bridge.call("loadDrawingTemplate", {
+        return callP("loadDrawingTemplate", {
           toolName: toolName,
           templateName: templateName,
         });
       },
       saveDrawingTemplate: function (toolName, templateName, content) {
-        return bridge.call("saveDrawingTemplate", {
+        return callP("saveDrawingTemplate", {
           toolName: toolName,
           templateName: templateName,
           content: content,
         });
       },
       removeDrawingTemplate: function (toolName, templateName) {
-        return bridge.call("removeDrawingTemplate", {
+        return callP("removeDrawingTemplate", {
           toolName: toolName,
           templateName: templateName,
         });
@@ -1078,13 +1095,13 @@
       // We ignore requestType / requestContext and round-trip the full
       // state — TV merges it with whatever it already has in memory.
       loadLineToolsAndGroups: function (layoutId, chartId) {
-        return bridge.call("loadLineToolsAndGroups", {
+        return callP("loadLineToolsAndGroups", {
           layoutId: layoutId,
           chartId: chartId,
         });
       },
       saveLineToolsAndGroups: function (layoutId, chartId, state) {
-        return bridge.call("saveLineToolsAndGroups", {
+        return callP("saveLineToolsAndGroups", {
           layoutId: layoutId,
           chartId: chartId,
           state: state,
@@ -1102,19 +1119,15 @@
       autosize: true,
       theme: args.theme,
       timezone: "exchange",
-      // Auto-restore: `saved_data` rehydrates indicators/drawings/
-      // pane geometry on init from the shared prefs.currentChartLayout.
-      // Named layouts are separate (managed by save_load_adapter
-      // below + TV's Save/Load dialog).
-      saved_data:
-        args.savedState !== null && args.savedState !== undefined
-          ? args.savedState
-          : undefined,
+      // Auto-restore: we DELIBERATELY do not pass `saved_data` here.
+      // saved_data is applied before `custom_indicators_getter`
+      // resolves, so TV silently drops custom indicators from the
+      // saved blob. Instead we wait for `onChartReady` (below) and
+      // then call `tv.load(args.savedState)` once everything —
+      // including custom indicators — is registered.
       auto_save_delay: 5,
       save_load_adapter: saveLoadAdapter,
       charts_storage_api_version: "1.1",
-      client_id: "terminal",
-      user_id: "user",
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
           ? window.__terminalCustomIndicators
@@ -1122,9 +1135,6 @@
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
-        // Surface the layout-name input + save/load buttons in the
-        // header. Without these the adapter is wired but invisible.
-        "study_templates",
       ],
       disabled_features: [],
       loading_screen: {
@@ -1142,21 +1152,20 @@
       widgetReady = true;
       hideStatus();
 
-      // CL natively restores from `saved_data` passed in the widget
-      // config; no explicit `tv.load()` needed. (We previously called
-      // `tv.load(state)` here as a workaround for TT's
-      // `save_load_adapter` quirk, but that workaround actively
-      // BROKE indicator restoration on CL — the second load call
-      // resets the widget after init and seems to drop the studies
-      // applied from saved_data. Trust saved_data on CL.)
+      // Auto-restore the shared chart state. Done HERE (not via
+      // `saved_data`) so custom indicators registered by
+      // `custom_indicators_getter` are already available when we
+      // restore — saved_data is applied too early and silently drops
+      // custom-indicator state from the blob.
       if (args.savedState !== null && args.savedState !== undefined) {
         try {
           var size = JSON.stringify(args.savedState).length;
           console.log(
-            "[bridge] saved_data restored on init (size=" + size + ")",
+            "[bridge] restoring savedState via tv.load (size=" + size + ")",
           );
-        } catch (_e) {
-          console.log("[bridge] saved_data restored on init");
+          tv.load(args.savedState);
+        } catch (err) {
+          console.warn("[bridge] tv.load failed:", err);
         }
       } else {
         console.log("[bridge] no savedState provided — fresh chart");

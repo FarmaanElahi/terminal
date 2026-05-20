@@ -44,7 +44,7 @@ import {
 } from "react";
 
 import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
-import { usePrefsStore } from "../../../stores/prefs-store.js";
+import { isChartContentCorrupt, usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
@@ -878,15 +878,13 @@ export function UpstoxChartWidget({
       );
       const content = layout?.content;
       if (typeof content !== "string" || content === "") return "";
-      // Repair: discard any layout whose content contains the
-      // literal substring "undefined" — TV's loadChart calls
-      // JSON.parse on nested fields and any one matching that
-      // substring would throw. (We block these on save now, but
-      // legacy blobs from before the guard land here.)
-      if (content.includes('"undefined"')) {
+      // Belt-and-suspenders — the boot-time scan in prefs-store
+      // initialize() prunes corrupt layouts, but a save during the
+      // current session may still hit this path. Use the shared
+      // corruption detector so all checks agree.
+      if (isChartContentCorrupt(content)) {
         console.warn(
-          `[upstox-chart] getChartContent: layout ${chartId} is corrupt ` +
-            `(contains "undefined" string) — removing`,
+          `[upstox-chart] getChartContent: layout ${chartId} is corrupt — removing`,
         );
         store.chartStorageRemoveLayout(String(chartId));
         return "";

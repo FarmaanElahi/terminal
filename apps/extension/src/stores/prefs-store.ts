@@ -226,6 +226,34 @@ function uid(): string {
   return uuidv4().slice(0, 8);
 }
 
+/**
+ * Detect TradingView chart-content blobs that will throw on the next
+ * `loadChart`. The bug is a race in TV's serializer that drops a
+ * field while a study is mid-load — on reload TV calls
+ * `JSON.parse(missingField)` (i.e. JSON.parse(undefined)) and crashes
+ * with `SyntaxError: "undefined" is not valid JSON`.
+ *
+ * Heuristics (any one is enough to discard the blob):
+ *   - Outer JSON doesn't parse — content is structurally broken.
+ *   - Substring `"undefined"` appears (a nested field's string value
+ *     is literally "undefined" — TV later JSON.parses that and
+ *     crashes).
+ *   - Substring `\"undefined\"` appears (same bug but one level
+ *     deeper in TV's nested-JSON-in-strings encoding).
+ */
+export function isChartContentCorrupt(content: unknown): boolean {
+  if (typeof content !== "string") return true;
+  if (content === "" || content === "undefined") return true;
+  if (content.includes('"undefined"')) return true;
+  if (content.includes('\\"undefined\\"')) return true;
+  try {
+    JSON.parse(content);
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 export const usePrefsStore = create<PrefsStore>((set) => ({
   ...INITIAL_STATE,
 
@@ -235,6 +263,14 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
     // undefined). `??` falls back to an empty array per slice so every
     // consumer can rely on `.filter()` / `.map()` without optional
     // chaining noise.
+    const rawLayouts = prefs.chartStorage?.layouts ?? [];
+    const goodLayouts = rawLayouts.filter((l) => {
+      if (!isChartContentCorrupt(l.content)) return true;
+      console.warn(
+        `[prefs] dropping corrupt chart layout on load: id=${l.id} name=${l.name}`,
+      );
+      return false;
+    });
     set({
       lists: withSeededColorLists(prefs.lists ?? []),
       columnSets: prefs.columnSets ?? [],
@@ -243,7 +279,7 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
       alerts: prefs.alerts ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(prefs.settings ?? {}) },
       chartStorage: {
-        layouts: prefs.chartStorage?.layouts ?? [],
+        layouts: goodLayouts,
         studyTemplates: prefs.chartStorage?.studyTemplates ?? [],
         drawingTemplates: prefs.chartStorage?.drawingTemplates ?? [],
         chartTemplates: prefs.chartStorage?.chartTemplates ?? [],

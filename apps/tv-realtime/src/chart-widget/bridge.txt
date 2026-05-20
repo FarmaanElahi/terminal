@@ -1398,7 +1398,11 @@
         // we've seen this session, refuse the save — it almost
         // always means a transient render dropped something.
         var maxSavedSize = 0;
-        var captureUnlockAt = Date.now() + 5000;
+        // Extended grace period — custom indicators / studies are
+        // still spinning up for several seconds after onChartReady;
+        // saving inside that window risks capturing a half-formed
+        // state TV later can't reload.
+        var captureUnlockAt = Date.now() + 12_000;
 
         function captureAndPersist(reason) {
           try {
@@ -1429,14 +1433,29 @@
               }
               // Corruption guard: TV occasionally serializes an
               // unfinished study as the literal string "undefined"
-              // inside the blob. That blob then throws on the next
-              // loadChart's JSON.parse (we've seen this when
-              // auto-save fires during a custom-indicator load).
-              if (content.indexOf('"undefined"') >= 0) {
+              // inside the blob — at the top level or escaped
+              // inside a nested JSON-in-string. Either form throws
+              // on the next loadChart's JSON.parse.
+              if (
+                content.indexOf('"undefined"') >= 0 ||
+                content.indexOf('\\"undefined\\"') >= 0
+              ) {
                 console.warn(
                   "[bridge] auto-save SKIPPED (" + reason +
                   ') — content contains "undefined" string ' +
                   "(TV serialization race)",
+                );
+                return;
+              }
+              // Outer JSON must round-trip cleanly. If TV produced
+              // structurally broken content, refuse to persist it.
+              try {
+                JSON.parse(content);
+              } catch (err) {
+                console.warn(
+                  "[bridge] auto-save SKIPPED (" + reason +
+                  ") — content fails JSON.parse:",
+                  err,
                 );
                 return;
               }

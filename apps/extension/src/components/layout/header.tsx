@@ -10,6 +10,7 @@ import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { getBusClient } from "../../lib/bus-client.js";
+import { useEodStatus, type EodStatus } from "../../lib/eod-status-store.js";
 import type { WsStatus } from "../../lib/protocol.js";
 import { isFullTab } from "../../lib/runtime-context.js";
 import { useKiteAccountsDialog } from "../../stores/kite-accounts-dialog-store.js";
@@ -31,6 +32,7 @@ export function AppHeader(): React.ReactElement {
   const showKiteAccounts = useKiteAccountsDialog((s) => s.show);
   const [upstoxOpen, setUpstoxOpen] = useState(false);
   const inFullTab = isFullTab();
+  const eodStatus = useEodStatus();
   useEffect(() => bus.onStatus(setStatus), [bus]);
 
   const openInFullTab = (): void => {
@@ -67,10 +69,11 @@ export function AppHeader(): React.ReactElement {
           <button
             type="button"
             onClick={() => setSyncOpen(true)}
-            className="rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            title="Sync market data — download daily candles for all selected markets"
+            className="relative rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            title={syncButtonTitle(eodStatus)}
           >
             <Database className="h-3.5 w-3.5" />
+            <EodStatusDot status={eodStatus} />
           </button>
           <button
             type="button"
@@ -181,4 +184,64 @@ function WsStatusPill({ status }: { status: WsStatus }): React.ReactElement {
       ) : null}
     </button>
   );
+}
+
+/**
+ * Tiny corner dot on the Sync button surfacing the scheduled
+ * (alarm-driven) refresh state. Stays absent on a clean idle so the
+ * default header isn't noisy; appears only when there's something to
+ * say.
+ */
+function EodStatusDot({
+  status,
+}: {
+  status: EodStatus | undefined;
+}): React.ReactElement | null {
+  if (status === undefined) return null;
+  if (status.state === "idle") {
+    if (status.lastError === undefined) return null;
+    return (
+      <span
+        aria-hidden
+        className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-destructive ring-1 ring-topbar"
+      />
+    );
+  }
+  // discovering / fetching → pulsing primary dot
+  return (
+    <span
+      aria-hidden
+      className="absolute right-0.5 top-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-primary ring-1 ring-topbar"
+    />
+  );
+}
+
+function syncButtonTitle(status: EodStatus | undefined): string {
+  const base = "Sync market data — download daily candles for all selected markets";
+  if (status === undefined || status.state === "idle") {
+    if (status?.lastError !== undefined) {
+      return `${base}\nAuto-refresh: error — ${status.lastError}`;
+    }
+    if (status !== undefined && status.lastRunAt !== undefined) {
+      const ago = relativeAgo(status.lastRunAt);
+      const ok = status.lastOk ?? 0;
+      const failed = status.lastFailed ?? 0;
+      return `${base}\nAuto-refresh: ${ago} (${ok} ok / ${failed} failed)`;
+    }
+    return base;
+  }
+  if (status.state === "discovering") {
+    return `${base}\nAuto-refresh: discovering symbols…`;
+  }
+  return `${base}\nAuto-refresh: ${status.done}/${status.total}`;
+}
+
+function relativeAgo(ts: number): string {
+  const deltaSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (deltaSec < 60) return `${deltaSec}s ago`;
+  const min = Math.round(deltaSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 48) return `${hr}h ago`;
+  return `${Math.round(hr / 24)}d ago`;
 }

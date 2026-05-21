@@ -299,7 +299,13 @@ async function boot(): Promise<void> {
   // derive the proxy's HTTP origin from the current WS URL — keeps the
   // refresh aimed at whichever proxy the user has configured (prod /
   // localhost / staging) without an extra setting.
-  setupEodRefresh(() => ws.getUrl());
+  setupEodRefresh({
+    getWsUrl: () => ws.getUrl(),
+    fetchBarsViaWs: (symbol, resolution, count) =>
+      chartHub.createChartInternal(symbol, resolution, count),
+    closeChartViaWs: (chartId) => chartHub.closeChartInternal(chartId),
+    getWsStatus: () => currentStatus,
+  });
 }
 
 function dispatchProxy(
@@ -319,19 +325,22 @@ function dispatchProxy(
     case "unsubscribed":
       return;
     case "chart_created":
-      // Bar-stream subscriptions claim charts that match a pending
-      // `(symbol, resolution)`; otherwise it's a one-shot from chartHub.
-      if (
-        barStreamHub.handleChartCreated(
-          msg.chart_id,
-          msg.symbol,
-          msg.resolution,
-          msg.bars,
-        )
-      ) {
+      // Route by `req_id` first — that's unambiguous. Falling back to
+      // `BarStreamHub`'s `(symbol, resolution)` match SECOND is critical:
+      // if a watchlist widget is already streaming bars for the same
+      // pair the user is syncing, claiming by (symbol, resolution)
+      // first would hijack the chart-hub reply and leave the sync
+      // request hanging until its timeout. Symptom: "this watchlisted
+      // symbol fails every time I sync".
+      if (chartHub.handleChartCreated(msg.req_id, msg.chart_id, msg.bars)) {
         return;
       }
-      chartHub.handleChartCreated(msg.req_id, msg.chart_id, msg.bars);
+      barStreamHub.handleChartCreated(
+        msg.chart_id,
+        msg.symbol,
+        msg.resolution,
+        msg.bars,
+      );
       return;
     case "more_bars":
       chartHub.handleMoreBars(msg.req_id, msg.chart_id, msg.bars);

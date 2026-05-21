@@ -39,6 +39,7 @@ const DEFAULT_SETTINGS: Settings = {
   screenerSortRefreshMs: 5_000,
   enableEodRefresh: true,
   eodRefreshHourLocal: 16,
+  eodRefreshMarkets: ["india-nse", "india-bse", "america-nasdaq", "america-nyse"],
   screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],
   kiteNotifyOnOrderUpdate: true,

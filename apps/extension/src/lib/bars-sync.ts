@@ -88,6 +88,14 @@ export const SYNC_PRESETS: ReadonlyArray<
 const SCAN_PAGE_SIZE = 5_000;
 
 /**
+ * Per-page `/scan` timeout. Without this a silently-dropped scan request
+ * leaves the discovery loop stuck on "Discovering symbols…" forever.
+ * Generous compared to typical p99 (~3 s) so legitimate slow pages aren't
+ * thrown away.
+ */
+const SCAN_TIMEOUT_MS = 60_000;
+
+/**
  * Failed downloads in the initial fetch pass are retried up to this many times
  * on just the failed subset. Most failures are transient (TV rate-limits, proxy
  * WS hiccups), so a couple of retry passes recovers the long tail without much
@@ -306,10 +314,13 @@ async function discoverSymbols(
     let pagedFully = true;
 
     while (offset < total && !cancel.cancelled) {
-      const response = await getBusClient().scan({
-        ...scopeQuery,
-        range: [offset, offset + SCAN_PAGE_SIZE],
-      });
+      const response = await getBusClient().scan(
+        {
+          ...scopeQuery,
+          range: [offset, offset + SCAN_PAGE_SIZE],
+        },
+        { timeoutMs: SCAN_TIMEOUT_MS },
+      );
 
       total = response.totalCount;
       for (const entry of response.data) {

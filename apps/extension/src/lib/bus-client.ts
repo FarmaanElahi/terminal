@@ -299,10 +299,31 @@ export class BusClient {
     symbol: string,
     resolution: string,
     count: number,
+    opts?: { timeoutMs?: number },
   ): Promise<{ chartId: string; bars: Bar[] }> {
     const reqId = this.nextReqId("b");
     return new Promise((resolve, reject) => {
-      this.pendingBars.set(reqId, { resolve, reject });
+      // TV occasionally swallows `/bars` requests during chart-create races
+      // and rate-limit windows. Without a timeout the pending entry sits
+      // forever, blocking the calling worker — the manual sync hangs
+      // partway through "Fetching X/Y" with no error. Callers that need
+      // to bound the wait (sync paths) pass `timeoutMs`; widget streams
+      // skip it and keep the original "resolve when TV gets around to it"
+      // behavior.
+      const timer = scheduleTimeout(opts?.timeoutMs, () => {
+        this.pendingBars.delete(reqId);
+        reject(new Error(`bars timeout after ${opts!.timeoutMs}ms`));
+      });
+      this.pendingBars.set(reqId, {
+        resolve: (r) => {
+          cancelTimeout(timer);
+          resolve(r);
+        },
+        reject: (err) => {
+          cancelTimeout(timer);
+          reject(err);
+        },
+      });
       this.send({ t: "bars", reqId, symbol, resolution, count });
     });
   }
@@ -334,10 +355,26 @@ export class BusClient {
    * raw scanner shape so callers can interpret `data[i].d` against their
    * `columns` request order.
    */
-  scan(query: ScanQuery): Promise<ScanResponse> {
+  scan(
+    query: ScanQuery,
+    opts?: { timeoutMs?: number },
+  ): Promise<ScanResponse> {
     const reqId = this.nextReqId("z");
     return new Promise((resolve, reject) => {
-      this.pendingScan.set(reqId, { resolve, reject });
+      const timer = scheduleTimeout(opts?.timeoutMs, () => {
+        this.pendingScan.delete(reqId);
+        reject(new Error(`scan timeout after ${opts!.timeoutMs}ms`));
+      });
+      this.pendingScan.set(reqId, {
+        resolve: (r) => {
+          cancelTimeout(timer);
+          resolve(r);
+        },
+        reject: (err) => {
+          cancelTimeout(timer);
+          reject(err);
+        },
+      });
       this.send({ t: "scan", reqId, query });
     });
   }
@@ -1098,6 +1135,20 @@ export class BusClient {
       sub.cachedInitial = null;
     }
   }
+}
+
+type TimeoutHandle = ReturnType<typeof setTimeout> | null;
+
+function scheduleTimeout(
+  ms: number | undefined,
+  onFire: () => void,
+): TimeoutHandle {
+  if (ms === undefined || ms <= 0) return null;
+  return setTimeout(onFire, ms);
+}
+
+function cancelTimeout(handle: TimeoutHandle): void {
+  if (handle !== null) clearTimeout(handle);
 }
 
 /** Lazy-initialised singleton — sidepanel never needs more than one. */

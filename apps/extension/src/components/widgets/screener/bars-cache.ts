@@ -384,6 +384,16 @@ const DEFAULT_CONCURRENCY = 8;
 const PERSIST_FRESHNESS_MS = 30_000;
 
 /**
+ * Per-symbol /bars timeout during a sync. TV occasionally swallows bar
+ * requests under rate-limit pressure; without a timeout the pending entry
+ * sits forever, the worker slot stays pinned, and eventually all N workers
+ * are stuck — sync hangs partway through "Fetching X/Y". Treating a slow
+ * symbol as failed lets the worker move on; the retry pass in `syncAllBars`
+ * sweeps stragglers up.
+ */
+const PERSIST_BARS_TIMEOUT_MS = 30_000;
+
+/**
  * Bulk-persist daily candles for many symbols to FSA without keeping them
  * in memory. Used by the global "Sync market data" action — for thousands
  * of symbols, pinning every ring buffer in RAM is unworkable.
@@ -433,6 +443,7 @@ export async function persistBars(
             symbol,
             timeframe,
             count,
+            { timeoutMs: PERSIST_BARS_TIMEOUT_MS },
           );
           const candles = barsToCandles(result.bars);
           try {

@@ -187,8 +187,8 @@ export function SyncDialog({
         ) : (
           <div className="text-[11px] text-muted-foreground">
             This is a heavy operation — NSE alone is ~3,000 symbols and may
-            take 30+ minutes. You can keep using the screener; sync runs in
-            the background.
+            take 30+ minutes. Keep this dialog open while it runs — closing
+            it cancels the sync.
           </div>
         )}
 

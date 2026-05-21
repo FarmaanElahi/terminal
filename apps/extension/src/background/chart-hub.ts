@@ -41,10 +41,62 @@ export class ChartHub {
   /** chartId → owning clientId. */
   private readonly chartOwner = new Map<string, ClientId>();
 
+  /**
+   * Pending bars requests originated inside the SW itself (e.g. the EOD
+   * background refresh) rather than by a connected client. These resolve
+   * a Promise directly instead of routing through `bus.sendTo` — there
+   * is no port to write back to.
+   */
+  private readonly pendingInternal = new Map<
+    string,
+    {
+      resolve: (r: { chartId: string; bars: Bar[] }) => void;
+      reject: (err: Error) => void;
+    }
+  >();
+
+  private internalReqSeq = 1;
+
   constructor(
     private readonly send: ProxySender,
     private readonly onResult: ChartResultHandler,
   ) {}
+
+  /**
+   * SW-internal `create_chart` round-trip. Same upstream protocol as
+   * `createChart`, but the result lands on a Promise instead of being
+   * fanned out to a client port. Use this for background jobs (EOD
+   * refresh) that need bars but aren't acting on behalf of a sidepanel.
+   *
+   * The returned `chartId` is the upstream session id — the caller is
+   * expected to invoke `closeChartInternal` when done so the proxy
+   * releases the upstream TV chart. Timeouts are the caller's
+   * responsibility (the Promise sits unresolved if TV drops the reply);
+   * wrap in `Promise.race` with a `setTimeout` when you need bounded
+   * waits.
+   */
+  createChartInternal(
+    symbol: string,
+    resolution: string,
+    count: number,
+  ): Promise<{ chartId: string; bars: Bar[] }> {
+    const reqId = `eod-${this.internalReqSeq++}`;
+    return new Promise((resolve, reject) => {
+      this.pendingInternal.set(reqId, { resolve, reject });
+      this.send({
+        type: "create_chart",
+        req_id: reqId,
+        symbol,
+        resolution,
+        initial_count: count,
+      });
+    });
+  }
+
+  /** Close an upstream chart opened by `createChartInternal`. */
+  closeChartInternal(chartId: string): void {
+    this.send({ type: "close_chart", chart_id: chartId });
+  }
 
   createChart(
     clientId: ClientId,
@@ -100,9 +152,23 @@ export class ChartHub {
     }
   }
 
-  handleChartCreated(reqId: string, chartId: string, bars: Bar[]): void {
+  /**
+   * Returns true if the reqId matched one of our pending requests
+   * (internal or client-routed) and we consumed the message. Lets the
+   * SW dispatcher try chartHub first by req_id — unambiguous — before
+   * falling back to `BarStreamHub`'s `(symbol, resolution)` match,
+   * which would otherwise hijack chart-create replies for symbols the
+   * watchlist happens to be streaming.
+   */
+  handleChartCreated(reqId: string, chartId: string, bars: Bar[]): boolean {
+    const internal = this.pendingInternal.get(reqId);
+    if (internal !== undefined) {
+      this.pendingInternal.delete(reqId);
+      internal.resolve({ chartId, bars });
+      return true;
+    }
     const p = this.pending.get(reqId);
-    if (p === undefined) return;
+    if (p === undefined) return false;
     this.pending.delete(reqId);
     this.chartOwner.set(chartId, p.clientId);
     let set = this.byClient.get(p.clientId);
@@ -112,6 +178,7 @@ export class ChartHub {
     }
     set.add(chartId);
     this.onResult(p.clientId, reqId, { chartId, bars });
+    return true;
   }
 
   handleMoreBars(reqId: string, _chartId: string, bars: Bar[]): void {
@@ -121,11 +188,19 @@ export class ChartHub {
     this.onResult(p.clientId, reqId, { bars });
   }
 
-  handleError(reqId: string | undefined, message: string): void {
-    if (reqId === undefined) return;
+  /** Returns true if we routed the error to one of our pending requests. */
+  handleError(reqId: string | undefined, message: string): boolean {
+    if (reqId === undefined) return false;
+    const internal = this.pendingInternal.get(reqId);
+    if (internal !== undefined) {
+      this.pendingInternal.delete(reqId);
+      internal.reject(new Error(message));
+      return true;
+    }
     const p = this.pending.get(reqId);
-    if (p === undefined) return;
+    if (p === undefined) return false;
     this.pending.delete(reqId);
     this.onResult(p.clientId, reqId, { error: message });
+    return true;
   }
 }

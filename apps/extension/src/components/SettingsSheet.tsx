@@ -22,6 +22,8 @@ import {
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 
+import { SYNC_PRESETS } from "../lib/bars-sync.js";
+import { useEodStatus, type EodStatus } from "../lib/eod-status-store.js";
 import { clearStore, STORE_CANDLES, STORE_SYMBOLS } from "../lib/storage/idb.js";
 import {
   exportPreferencesAsFile,
@@ -233,13 +235,29 @@ export function SettingsSheet({
   );
 }
 
+const DEFAULT_EOD_MARKET_IDS = SYNC_PRESETS.map((p) => p.id);
+
 function ScreenerSection(): React.ReactElement {
   const eodEnabled = usePrefsStore((s) => s.settings.enableEodRefresh);
   const eodHour = usePrefsStore((s) => s.settings.eodRefreshHourLocal);
+  const eodMarketsSetting = usePrefsStore(
+    (s) => s.settings.eodRefreshMarkets,
+  );
+  const eodMarkets = eodMarketsSetting ?? DEFAULT_EOD_MARKET_IDS;
   const snapshotRefreshSeconds = usePrefsStore(
     (s) => s.settings.screenerSnapshotRefreshSeconds,
   );
   const updateSettings = usePrefsStore((s) => s.updateSettings);
+
+  const toggleMarket = (id: string): void => {
+    const set = new Set(eodMarkets);
+    if (set.has(id)) set.delete(id);
+    else set.add(id);
+    // Preserve preset order so the persisted array stays canonical
+    // rather than being insertion-ordered after a few toggles.
+    const next = SYNC_PRESETS.filter((p) => set.has(p.id)).map((p) => p.id);
+    updateSettings({ eodRefreshMarkets: next });
+  };
   return (
     <Section
       title="Screener"
@@ -307,9 +325,103 @@ function ScreenerSection(): React.ReactElement {
             className="h-7 w-16 rounded-sm border border-border/60 bg-background/40 px-2 text-[11px] tabular-nums focus:border-primary focus:outline-none disabled:opacity-50"
           />
         </label>
+        <div className="flex flex-col gap-1 rounded-sm border border-border/40 bg-background/30 p-2">
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+            Markets to auto-refresh
+          </div>
+          {SYNC_PRESETS.map((preset) => (
+            <label
+              key={preset.id}
+              className="flex cursor-pointer items-center gap-2 text-[11px] text-foreground"
+            >
+              <input
+                type="checkbox"
+                checked={eodMarkets.includes(preset.id)}
+                onChange={() => toggleMarket(preset.id)}
+                disabled={!eodEnabled}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              {preset.label}
+            </label>
+          ))}
+          <p className="text-[10px] leading-snug text-muted-foreground">
+            Separate from the manual <em>Sync market data</em> dialog —
+            this is what the hourly background job covers.
+          </p>
+        </div>
+        <EodStatusBlock />
       </div>
     </Section>
   );
+}
+
+function EodStatusBlock(): React.ReactElement {
+  const status = useEodStatus();
+  const [busy, setBusy] = useState(false);
+  const isRunning =
+    status !== undefined &&
+    (status.state === "discovering" || status.state === "fetching");
+
+  const handleRunNow = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await chrome.runtime.sendMessage({ type: "eod-trigger" });
+    } catch (err) {
+      console.warn("[terminal:settings] eod-trigger failed:", err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-1 flex items-center justify-between gap-2 rounded-sm border border-border/40 bg-background/30 px-2 py-1.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+          Auto-refresh status
+        </div>
+        <div className="truncate text-[11px] text-foreground">
+          {summarizeEodStatus(status)}
+        </div>
+        {status?.state === "idle" && status.lastError !== undefined ? (
+          <div className="truncate text-[10px] text-destructive">
+            {status.lastError}
+          </div>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        onClick={() => void handleRunNow()}
+        disabled={busy || isRunning}
+        className="shrink-0 rounded-sm bg-secondary px-2 py-1 text-[10px] font-medium text-secondary-foreground hover:opacity-90 disabled:opacity-40"
+      >
+        {isRunning ? "Running…" : "Run now"}
+      </button>
+    </div>
+  );
+}
+
+function summarizeEodStatus(status: EodStatus | undefined): string {
+  if (status === undefined) return "Loading…";
+  if (status.state === "discovering") return "Discovering symbols…";
+  if (status.state === "fetching") {
+    return `Refreshing ${status.done}/${status.total}`;
+  }
+  if (status.lastRunAt === undefined) return "Never run yet";
+  const ago = relativeAgo(status.lastRunAt);
+  const ok = status.lastOk ?? 0;
+  const failed = status.lastFailed ?? 0;
+  const skipped = status.lastSkipped ?? 0;
+  return `Last run: ${ago} · ${ok} ok / ${failed} failed${skipped > 0 ? ` / ${skipped} skipped` : ""}`;
+}
+
+function relativeAgo(ts: number): string {
+  const deltaSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (deltaSec < 60) return `${deltaSec}s ago`;
+  const min = Math.round(deltaSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 48) return `${hr}h ago`;
+  return `${Math.round(hr / 24)}d ago`;
 }
 
 function TelegramSection(): React.ReactElement {

@@ -413,6 +413,15 @@ export interface Settings {
    */
   eodRefreshHourLocal: number;
   /**
+   * Which market presets the EOD background refresh should cover.
+   * Preset IDs ("india-nse" / "india-bse" / "america-nasdaq" /
+   * "america-nyse") mirror `bars-sync.SYNC_PRESETS`. Independent of the
+   * manual sync dialog's selection — the user may want to manually sync
+   * one market on demand but auto-refresh a different set on schedule.
+   * Default: all four markets.
+   */
+  eodRefreshMarkets?: string[];
+  /**
    * How often the screener polls `/scan` to refresh today's 1D OHLCV bar
    * for formula evaluation, in seconds. Lower values = fresher formulas
    * but more requests against the proxy. Default 10.

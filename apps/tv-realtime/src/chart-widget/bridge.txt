@@ -999,211 +999,6 @@
     currentSymbol = args.initialSymbol;
     showStatus("Loading chart…");
 
-    // ── TV save_load_adapter ──────────────────────────────────────
-    // Wires the chart's Save / Load dialog to prefs.chartStorage via
-    // RPCs to the parent. Each method round-trips an opaque content
-    // string (or template payload) we don't introspect.
-    //
-    // Every method is wrapped in try/catch + console.log so we can
-    // see in the iframe DevTools console which method TV invokes and
-    // whether the parent-side handler succeeded.
-
-    // ── localStorage-backed save/load adapter ─────────────────────
-    //
-    // Mirror of TradingView's reference LocalStorageSaveLoadAdapter
-    // example (see charting-library docs). Each surface lives under
-    // one localStorage key and serializes the whole slice on write
-    // — fine for the handful of layouts a single user keeps.
-    //
-    // The iframe origin is the worker domain
-    // (tv-realtime.devfarmaan.workers.dev), so localStorage is
-    // scoped to that origin. Data persists across extension reloads
-    // since the iframe origin is stable per WS-URL.
-
-    var loadedFromAdapter = false;
-    var currentChartId = null;
-    var currentChartName = null;
-
-    var LS_CHARTS = "tv_terminal_charts";
-    var LS_STUDY_TEMPLATES = "tv_terminal_study_templates";
-    var LS_CHART_TEMPLATES = "tv_terminal_chart_templates";
-    var LS_DRAWING_TEMPLATES = "tv_terminal_drawing_templates";
-    var LS_LINE_TOOLS_PREFIX = "tv_terminal_line_tools_";
-
-    function lsRead(key, fallback) {
-      try {
-        var raw = window.localStorage.getItem(key);
-        if (raw === null || raw === undefined || raw === "") return fallback;
-        return JSON.parse(raw);
-      } catch (_e) {
-        return fallback;
-      }
-    }
-    function lsWrite(key, value) {
-      try {
-        window.localStorage.setItem(key, JSON.stringify(value));
-      } catch (err) {
-        console.warn("[bridge:saveload] localStorage write failed:", err);
-      }
-    }
-    function lsRandomId() {
-      return "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-    }
-
-    const saveLoadAdapter = {
-      getAllCharts: function () {
-        var charts = lsRead(LS_CHARTS, []);
-        return Promise.resolve(charts.map(function (c) {
-          return {
-            id: c.id,
-            name: c.name,
-            symbol: c.symbol,
-            resolution: c.resolution,
-            timestamp: c.timestamp,
-          };
-        }));
-      },
-      getChartContent: function (chartId) {
-        loadedFromAdapter = true;
-        currentChartId = chartId;
-        var charts = lsRead(LS_CHARTS, []);
-        var match = null;
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) === String(chartId)) { match = charts[i]; break; }
-        }
-        if (match) currentChartName = match.name;
-        return Promise.resolve(match ? match.content : "");
-      },
-      saveChart: function (chartData) {
-        var charts = lsRead(LS_CHARTS, []);
-        var id = chartData.id;
-        if (id === undefined || id === null || id === "") id = lsRandomId();
-        var entry = {
-          id: String(id),
-          name: chartData.name,
-          symbol: chartData.symbol,
-          resolution: chartData.resolution,
-          content: chartData.content,
-          timestamp: Math.floor(Date.now() / 1000),
-        };
-        var idx = -1;
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) === String(id)) { idx = i; break; }
-        }
-        if (idx === -1) charts.push(entry);
-        else charts[idx] = entry;
-        lsWrite(LS_CHARTS, charts);
-        currentChartId = entry.id;
-        currentChartName = entry.name;
-        return Promise.resolve(entry.id);
-      },
-      removeChart: function (id) {
-        var charts = lsRead(LS_CHARTS, []);
-        var next = [];
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) !== String(id)) next.push(charts[i]);
-        }
-        lsWrite(LS_CHARTS, next);
-        if (String(id) === String(currentChartId)) {
-          currentChartId = null;
-          currentChartName = null;
-        }
-        return Promise.resolve();
-      },
-      getAllStudyTemplates: function () {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        return Promise.resolve(templates.map(function (t) { return { name: t.name }; }));
-      },
-      getStudyTemplateContent: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name === info.name) return Promise.resolve(templates[i].content);
-        }
-        return Promise.resolve("");
-      },
-      saveStudyTemplate: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        var found = false;
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name === info.name) {
-            templates[i] = { name: info.name, content: info.content };
-            found = true;
-            break;
-          }
-        }
-        if (!found) templates.push({ name: info.name, content: info.content });
-        lsWrite(LS_STUDY_TEMPLATES, templates);
-        return Promise.resolve();
-      },
-      removeStudyTemplate: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        var next = [];
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name !== info.name) next.push(templates[i]);
-        }
-        lsWrite(LS_STUDY_TEMPLATES, next);
-        return Promise.resolve();
-      },
-      getAllChartTemplates: function () {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        return Promise.resolve(Object.keys(templates));
-      },
-      saveChartTemplate: function (newName, theme) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        templates[newName] = theme;
-        lsWrite(LS_CHART_TEMPLATES, templates);
-        return Promise.resolve();
-      },
-      removeChartTemplate: function (name) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        delete templates[name];
-        lsWrite(LS_CHART_TEMPLATES, templates);
-        return Promise.resolve();
-      },
-      getChartTemplateContent: function (name) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        return Promise.resolve({
-          content: templates[name] !== undefined ? templates[name] : null,
-        });
-      },
-      getDrawingTemplates: function (toolName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        var bucket = all[toolName] || {};
-        return Promise.resolve(Object.keys(bucket));
-      },
-      loadDrawingTemplate: function (toolName, templateName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        var bucket = all[toolName] || {};
-        return Promise.resolve(bucket[templateName] !== undefined ? bucket[templateName] : "");
-      },
-      saveDrawingTemplate: function (toolName, templateName, content) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        if (!all[toolName]) all[toolName] = {};
-        all[toolName][templateName] = content;
-        lsWrite(LS_DRAWING_TEMPLATES, all);
-        return Promise.resolve();
-      },
-      removeDrawingTemplate: function (toolName, templateName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        if (all[toolName]) delete all[toolName][templateName];
-        lsWrite(LS_DRAWING_TEMPLATES, all);
-        return Promise.resolve();
-      },
-      // TV signature: (layoutId, chartId, requestType, requestContext).
-      // We ignore the request hints and just round-trip the state
-      // blob — keyed by (layoutId, chartId).
-      loadLineToolsAndGroups: function (layoutId, chartId) {
-        var key = LS_LINE_TOOLS_PREFIX + (layoutId || "") + "__" + String(chartId);
-        var raw = lsRead(key, null);
-        return Promise.resolve(raw !== null ? raw : {});
-      },
-      saveLineToolsAndGroups: function (layoutId, chartId, state) {
-        var key = LS_LINE_TOOLS_PREFIX + (layoutId || "") + "__" + String(chartId);
-        lsWrite(key, state);
-        return Promise.resolve();
-      },
-    };
-
     const tv = new TradingView.widget({
       symbol: args.initialSymbol,
       interval: args.initialResolution,
@@ -1214,18 +1009,14 @@
       autosize: true,
       theme: args.theme,
       timezone: "exchange",
-      // Auto-restore: we DELIBERATELY do not pass `saved_data` here.
-      // saved_data is applied before `custom_indicators_getter`
-      // resolves, so TV silently drops custom indicators from the
-      // saved blob.
-      //
-      // Instead we let TV load the most recent named layout from
-      // the save_load_adapter on init (`load_last_chart`). If no
-      // named layout exists yet, `onChartReady` below falls back to
-      // `tv.load(args.savedState)` using the shared auto-save blob.
+      // Persistence is owned end-to-end by TradingView's built-in
+      // localStorage save/load adapter. We just give it a stable
+      // (client_id, user_id) pair so its internal storage keys are
+      // deterministic across reloads, then let `load_last_chart`
+      // restore the most-recently-saved layout on init.
       auto_save_delay: 5,
-      save_load_adapter: saveLoadAdapter,
-      charts_storage_api_version: "1.1",
+      client_id: "terminal",
+      user_id: "local",
       load_last_chart: true,
       custom_indicators_getter:
         typeof window.__terminalCustomIndicators === "function"
@@ -1250,20 +1041,9 @@
     tv.onChartReady(function () {
       widgetReady = true;
       hideStatus();
-
-      // Auto-restore is entirely TradingView's job via the
-      // `load_last_chart: true` widget option — it calls our adapter
-      // (getAllCharts → getChartContent) BEFORE this callback fires.
-      // If the adapter had no layouts, the chart opens blank; the
-      // first onAutoSaveNeeded will create a "Default" layout that
-      // load_last_chart picks up next session.
-      if (loadedFromAdapter) {
-        console.log("[bridge] auto-loaded a named layout via load_last_chart");
-      } else {
-        console.log(
-          "[bridge] no saved layouts — fresh chart (auto-save will create 'Default')",
-        );
-      }
+      // Auto-restore is owned by TradingView's built-in storage —
+      // load_last_chart pulls the most-recently-saved layout before
+      // this callback fires.
 
       if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {
         try {
@@ -1424,143 +1204,9 @@
         } catch (err) {
           console.warn("[bridge] drawing_event subscribe failed:", err);
         }
-        // Auto-save into the named-layouts adapter. TV fires
-        // `onAutoSaveNeeded` whenever drawings / studies / pane
-        // layout change; we capture the chart state via tv.save()
-        // and feed it to adapter.saveChart, updating the currently-
-        // loaded layout in place. If no layout is loaded yet
-        // (currentChartId === null) the first auto-save creates a
-        // "Default" layout that TV's load_last_chart will pick up
-        // on the next session.
-        //
-        // Skip-after-init: CL takes a moment after `onChartReady`
-        // to finish wiring custom indicators / studies. A capture
-        // that fires in those first few seconds may snapshot a
-        // half-restored state and clobber it back into the adapter.
-        //
-        // Shrink guard: if the new state is < 60% of the largest
-        // we've seen this session, refuse the save — it almost
-        // always means a transient render dropped something.
-        var maxSavedSize = 0;
-        // Extended grace period — custom indicators / studies are
-        // still spinning up for several seconds after onChartReady;
-        // saving inside that window risks capturing a half-formed
-        // state TV later can't reload.
-        var captureUnlockAt = Date.now() + 12_000;
-
-        function captureAndPersist(reason) {
-          try {
-            if (Date.now() < captureUnlockAt) {
-              console.log(
-                "[bridge] auto-save (" + reason + ") — skipped (init grace period)",
-              );
-              return;
-            }
-            var pushed = false;
-            var push = function (state) {
-              if (pushed) return;
-              pushed = true;
-              var content;
-              try { content = JSON.stringify(state); } catch (_e) { return; }
-              var size = content.length;
-              if (
-                maxSavedSize > 0 &&
-                size > 0 &&
-                size < maxSavedSize * 0.6
-              ) {
-                console.warn(
-                  "[bridge] auto-save SKIPPED (" + reason +
-                  ", size=" + size + " < 60% of " + maxSavedSize +
-                  ") — looks like a transient empty state",
-                );
-                return;
-              }
-              // Outer JSON must round-trip cleanly. If TV produced
-              // structurally broken content, refuse to persist it —
-              // the parent's repair pass only handles bad VALUES,
-              // not bad SYNTAX.
-              try {
-                JSON.parse(content);
-              } catch (err) {
-                console.warn(
-                  "[bridge] auto-save SKIPPED (" + reason +
-                  ") — content fails JSON.parse:",
-                  err,
-                );
-                return;
-              }
-              // Any `"undefined"` strings buried in the blob are
-              // repaired on the parent side (saveChart handler /
-              // boot scan) — we don't block the save here.
-              if (size > maxSavedSize) maxSavedSize = size;
-
-              // Resolve symbol/resolution from the chart so the
-              // saved layout's metadata matches what's actually
-              // displayed (currentSymbol / currentResolution are
-              // mirrored by the symbolChanged / intervalChanged
-              // subscribers above but may lag the chart by a tick).
-              var sym = currentSymbol || "";
-              var res = currentResolution || "";
-              try {
-                sym = tv.activeChart().symbol() || sym;
-                res = tv.activeChart().resolution() || res;
-              } catch (_e) {}
-
-              var chartData = {
-                id: currentChartId,
-                name: currentChartName || "Default",
-                symbol: sym,
-                resolution: res,
-                content: content,
-              };
-              console.log(
-                "[bridge] auto-save → saveChart (" + reason +
-                ", id=" + chartData.id +
-                ", name=" + chartData.name +
-                ", size=" + size + ")",
-              );
-              saveLoadAdapter.saveChart(chartData).then(
-                function () {},
-                function (err) {
-                  console.warn("[bridge] auto-save saveChart rejected:", err);
-                },
-              );
-            };
-            var maybePromise;
-            try {
-              maybePromise = tv.save(push);
-            } catch (err) {
-              console.warn("[bridge] tv.save threw:", err);
-              return;
-            }
-            if (
-              maybePromise !== null &&
-              maybePromise !== undefined &&
-              typeof maybePromise.then === "function"
-            ) {
-              maybePromise.then(push, function (err) {
-                console.warn("[bridge] tv.save promise rejected:", err);
-              });
-            }
-          } catch (err) {
-            console.warn("[bridge] captureAndPersist threw:", err);
-          }
-        }
-
-        try {
-          tv.subscribe("onAutoSaveNeeded", function () {
-            console.log("[bridge] onAutoSaveNeeded fired");
-            captureAndPersist("autosave");
-          });
-          console.log("[bridge] subscribed to onAutoSaveNeeded");
-        } catch (err) {
-          console.warn("[bridge] onAutoSaveNeeded subscribe failed:", err);
-        }
-        // Manual trigger for debugging — `window.__debugSave()` from
-        // the iframe console forces a save round-trip.
-        window.__debugSave = function () {
-          captureAndPersist("debug");
-        };
+        // Auto-save is handled by TradingView's built-in localStorage
+        // adapter (activated by client_id + user_id above) — no
+        // captureAndPersist plumbing needed on our side.
       } catch (err) {
         console.warn("[bridge] subscribe to TV events failed:", err);
       }

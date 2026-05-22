@@ -227,69 +227,6 @@ function uid(): string {
   return uuidv4().slice(0, 8);
 }
 
-/**
- * Repair a TradingView chart-content blob in place by neutralizing
- * the values that would throw on the next `loadChart`. The bug is a
- * race in TV's serializer that emits the literal string `"undefined"`
- * (or buries it inside a double-encoded JSON-in-string) when a study
- * is mid-load — on reload TV calls `JSON.parse(thatField)` and
- * crashes with `SyntaxError: "undefined" is not valid JSON`.
- *
- * Strategy: parse, walk the tree, replace any string equal to
- * `"undefined"` with `null`. Strings that look like JSON sub-
- * documents (start with `{` / `[`) are recursively parsed, repaired,
- * and re-stringified so deeply nested cases are caught too.
- *
- * Returns the repaired JSON-string, or `null` if the outer content
- * itself can't be parsed at all (no salvage possible).
- */
-export function repairChartContent(content: unknown): string | null {
-  if (typeof content !== "string" || content === "") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    return null;
-  }
-  const repaired = scrubUndefinedStrings(parsed);
-  try {
-    return JSON.stringify(repaired);
-  } catch {
-    return null;
-  }
-}
-
-function scrubUndefinedStrings(node: unknown): unknown {
-  if (typeof node === "string") {
-    if (node === "undefined") return null;
-    const trimmed = node.trim();
-    if (
-      trimmed.length > 0 &&
-      (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[")
-    ) {
-      try {
-        const inner = JSON.parse(node);
-        const innerRepaired = scrubUndefinedStrings(inner);
-        return JSON.stringify(innerRepaired);
-      } catch {
-        return node;
-      }
-    }
-    return node;
-  }
-  if (Array.isArray(node)) {
-    return node.map((v) => scrubUndefinedStrings(v));
-  }
-  if (typeof node === "object" && node !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      out[k] = scrubUndefinedStrings(v);
-    }
-    return out;
-  }
-  return node;
-}
-
 export const usePrefsStore = create<PrefsStore>((set) => ({
   ...INITIAL_STATE,
 
@@ -299,26 +236,6 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
     // undefined). `??` falls back to an empty array per slice so every
     // consumer can rely on `.filter()` / `.map()` without optional
     // chaining noise.
-    const rawLayouts = prefs.chartStorage?.layouts ?? [];
-    const goodLayouts: ChartStorageLayout[] = [];
-    for (const l of rawLayouts) {
-      const repaired = repairChartContent(l.content);
-      if (repaired === null) {
-        console.warn(
-          `[prefs] dropping unrepairable chart layout on load: id=${l.id} name=${l.name}`,
-        );
-        continue;
-      }
-      if (repaired !== l.content) {
-        console.log(
-          `[prefs] repaired chart layout on load: id=${l.id} name=${l.name} ` +
-            `(was ${l.content.length}B, now ${repaired.length}B)`,
-        );
-        goodLayouts.push({ ...l, content: repaired });
-      } else {
-        goodLayouts.push(l);
-      }
-    }
     set({
       lists: withSeededColorLists(prefs.lists ?? []),
       columnSets: prefs.columnSets ?? [],
@@ -327,7 +244,7 @@ export const usePrefsStore = create<PrefsStore>((set) => ({
       alerts: prefs.alerts ?? [],
       settings: { ...DEFAULT_SETTINGS, ...(prefs.settings ?? {}) },
       chartStorage: {
-        layouts: goodLayouts,
+        layouts: prefs.chartStorage?.layouts ?? [],
         studyTemplates: prefs.chartStorage?.studyTemplates ?? [],
         drawingTemplates: prefs.chartStorage?.drawingTemplates ?? [],
         chartTemplates: prefs.chartStorage?.chartTemplates ?? [],

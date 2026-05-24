@@ -515,6 +515,22 @@
           // MA 1 (base 0)
           this._context.select_sym(slots[0]);
           const ma1Close = PineJS.Std.close(this._context);
+          // Diagnostic: log the first ~30 main() calls so we can
+          // see whether select_sym(slots[0]) actually time-aligns
+          // the side sym's close to each main bar, or just returns
+          // the live latest value (which would produce the "flat
+          // line from last value" symptom the user is reporting).
+          if (this._mtfDebugCount === undefined) this._mtfDebugCount = 0;
+          if (this._mtfDebugCount < 30 && slots[0] !== 0) {
+            this._mtfDebugCount++;
+            let barTime = NaN;
+            try { barTime = PineJS.Std.time(this._context); } catch (_e) {}
+            console.log(
+              "[mtf-debug] MA1 slot=" + slots[0] +
+              " barTime=" + (Number.isFinite(barTime) ? new Date(barTime).toISOString() : "?") +
+              " sideClose=" + ma1Close,
+            );
+          }
           const ma1CloseS = this._context.new_var(ma1Close);
           const ma1Len = Math.max(1, Math.floor(this._input(1)));
           const ma1Ema = PineJS.Std.ema(ma1CloseS, ma1Len, this._context);

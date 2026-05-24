@@ -1025,6 +1025,12 @@
     var _chartTemplates = (snapshot && snapshot.chartTemplates) || [];
     var _drawings = (snapshot && snapshot.drawings) || {};
     var _isDirty = false;
+    // Currently-loaded layout — set by getChartContent on load and by
+    // saveChart on save, cleared when removeChart drops it. Used by
+    // the onAutoSaveNeeded handler so autosaves update the active
+    // layout in place instead of minting a new "Default" each time.
+    var _currentChartId = null;
+    var _currentChartName = null;
 
     setInterval(function () {
       if (!_isDirty) return;
@@ -1065,6 +1071,10 @@
         for (var i = 0; i < _charts.length; ++i) {
           if (_charts[i].id === id) {
             _charts.splice(i, 1);
+            if (_currentChartId === id) {
+              _currentChartId = null;
+              _currentChartName = null;
+            }
             _isDirty = true;
             return Promise.resolve();
           }
@@ -1093,13 +1103,19 @@
           timestamp: Math.round(Date.now() / 1000),
         };
         _charts.push(saved);
+        _currentChartId = saved.id;
+        _currentChartName = saved.name;
         _isDirty = true;
         return Promise.resolve(saved.id);
       },
 
       getChartContent: function (id) {
         for (var i = 0; i < _charts.length; ++i) {
-          if (_charts[i].id === id) return Promise.resolve(_charts[i].content);
+          if (_charts[i].id === id) {
+            _currentChartId = _charts[i].id;
+            _currentChartName = _charts[i].name;
+            return Promise.resolve(_charts[i].content);
+          }
         }
         return Promise.reject(new Error("The chart does not exist"));
       },
@@ -1311,19 +1327,9 @@
       widgetReady = true;
       hideStatus();
 
-      // Auto-restore is entirely TradingView's job via the
-      // `load_last_chart: true` widget option — it calls our adapter
-      // (getAllCharts → getChartContent) BEFORE this callback fires.
-      // If the adapter had no layouts, the chart opens blank; the
-      // first onAutoSaveNeeded will create a "Default" layout that
-      // load_last_chart picks up next session.
-      if (loadedFromAdapter) {
-        console.log("[bridge] auto-loaded a named layout via load_last_chart");
-      } else {
-        console.log(
-          "[bridge] no saved layouts — fresh chart (auto-save will create 'Default')",
-        );
-      }
+      // Auto-restore is owned entirely by TradingView's load_last_chart
+      // option — it calls our adapter (getAllCharts → getChartContent)
+      // BEFORE this callback fires. Nothing to do here.
 
       if (pendingSetSymbol !== null && pendingSetSymbol !== currentSymbol) {
         try {
@@ -1484,14 +1490,13 @@
         } catch (err) {
           console.warn("[bridge] drawing_event subscribe failed:", err);
         }
-        // Auto-save into the named-layouts adapter. TV fires
-        // `onAutoSaveNeeded` whenever drawings / studies / pane
-        // layout change; we capture the chart state via tv.save()
-        // and feed it to adapter.saveChart, updating the currently-
-        // loaded layout in place. If no layout is loaded yet
-        // (currentChartId === null) the first auto-save creates a
-        // "Default" layout that TV's load_last_chart will pick up
-        // on the next session.
+        // Auto-save into the active named layout via the adapter.
+        // TV fires `onAutoSaveNeeded` whenever drawings / studies /
+        // pane layout change; we capture state via tv.save() and
+        // call adapter.saveChart with `_currentChartId` so the
+        // loaded layout updates in place. If nothing is loaded yet
+        // the first auto-save mints a "Default" layout that
+        // load_last_chart picks up next session.
         //
         // Skip-after-init: CL takes a moment after `onChartReady`
         // to finish wiring custom indicators / studies. A capture
@@ -1567,8 +1572,8 @@
               } catch (_e) {}
 
               var chartData = {
-                id: currentChartId,
-                name: currentChartName || "Default",
+                id: _currentChartId,
+                name: _currentChartName || "Default",
                 symbol: sym,
                 resolution: res,
                 content: content,

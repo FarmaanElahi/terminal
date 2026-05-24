@@ -124,21 +124,22 @@ function withSeededColorLists(persisted: List[]): List[] {
 }
 
 /**
- * Repair a TradingView chart-content blob in place by neutralizing
- * the values that would throw on the next `loadChart`. TV occasionally
- * embeds the literal string `"undefined"` (or buries it in a double-
- * encoded JSON-in-string) when a study is mid-load — on reload TV
- * calls JSON.parse on that field and crashes with
+ * Repair a TradingView chart-content blob by stripping the values
+ * that would throw on the next `loadChart`. TV occasionally embeds
+ * the literal string `"undefined"` inside a study's serialized state
+ * — usually a race where `widget.save()` runs mid-load. On the next
+ * session TV calls `JSON.parse(thatField)` and crashes with
  * `SyntaxError: "undefined" is not valid JSON`.
  *
- * Strategy: parse, walk the tree, replace any string equal to
- * `"undefined"` with `null`. Strings that look like JSON sub-
- * documents (start with `{` / `[`) are recursively parsed, repaired,
- * and re-stringified so deeply nested cases are caught too.
+ * The fix is done at the (de)serialization layer, not by string
+ * surgery: parse the content, then re-stringify with a replacer
+ * that maps `undefined` / `"undefined"` to `null`. The replacer
+ * also handles TV's double-encoded JSON-in-string fields by
+ * detecting strings that begin with `{` or `[`, recursively re-
+ * stringifying through itself, and inlining the result.
  *
- * Returns the repaired JSON-string, or the original input if it
- * couldn't be parsed (no salvage possible — likely structurally
- * broken; let the caller decide).
+ * Returns the repaired JSON string, or the original input if the
+ * outer JSON can't be parsed (no salvage possible).
  */
 export function repairChartContent(content: string): string {
   if (typeof content !== "string" || content === "") return content;
@@ -148,40 +149,34 @@ export function repairChartContent(content: string): string {
   } catch {
     return content;
   }
-  const repaired = scrubUndefinedStrings(parsed);
   try {
-    return JSON.stringify(repaired);
+    return JSON.stringify(parsed, undefinedScrubber);
   } catch {
     return content;
   }
 }
 
-function scrubUndefinedStrings(node: unknown): unknown {
-  if (typeof node === "string") {
-    if (node === "undefined") return null;
-    const trimmed = node.trim();
+function undefinedScrubber(_key: string, value: unknown): unknown {
+  if (value === undefined) return null;
+  if (value === "undefined") return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
     if (
       trimmed.length > 0 &&
       (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[")
     ) {
       try {
-        const inner = JSON.parse(node);
-        return JSON.stringify(scrubUndefinedStrings(inner));
+        // Nested JSON-in-string (TV double-encodes some sub-docs) —
+        // round-trip it through the same replacer so the scrub runs
+        // at every depth.
+        const inner = JSON.parse(value);
+        return JSON.stringify(inner, undefinedScrubber);
       } catch {
-        return node;
+        return value;
       }
     }
-    return node;
   }
-  if (Array.isArray(node)) return node.map((v) => scrubUndefinedStrings(v));
-  if (typeof node === "object" && node !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-      out[k] = scrubUndefinedStrings(v);
-    }
-    return out;
-  }
-  return node;
+  return value;
 }
 
 /**

@@ -319,33 +319,14 @@
         ],
       },
       constructor: function () {
-        this.init = function (ctx, inputCallback) {
-          this._context = ctx;
-          // Documented pattern: the first arg to new_sym is the
-          // ticker string. PineJS.Std.ticker(ctx) returns the
-          // chart's main ticker — same value we'd hand-roll from
-          // ctx.symbol.* but works across CL build variants.
-          let mainTicker = "";
-          try { mainTicker = PineJS.Std.ticker(this._context) || ""; }
-          catch (_e) { /* fall through */ }
-          const N = 10;
-          const slots = new Array(N).fill(0);
-          const distinct = {};
-          let nextSlot = 1;
-          for (let i = 0; i < N; i++) {
-            const base = i * 10;
-            const tfUnit = inputCallback(base + 3);
-            const tfValue = inputCallback(base + 4);
-            const res = buildResolution(tfUnit, tfValue);
-            if (!res) continue;
-            if (distinct[res] === undefined) {
-              distinct[res] = nextSlot++;
-              this._context.new_sym(mainTicker, res);
-            }
-            slots[i] = distinct[res];
-          }
-          this._slots = slots;
-        };
+        // No `init` — the MTF MAs DON'T fetch higher-timeframe data
+        // via new_sym/select_sym. Instead each MA is computed on the
+        // chart's native series with an EQUIVALENT length scaled by
+        // the ratio (selectedTfMinutes / chartTfMinutes). This is
+        // the "smooth on current timeframe" technique from the
+        // Pine reference — e.g. 20 EMA on 1H ≈ 80 EMA on 15m
+        // (4 chart bars per HTF bar). Avoids the staircase that
+        // multi-symbol fetches produce on lower-TF charts.
         this.main = function (ctx, inputs) {
           this._context = ctx;
           this._input = inputs;
@@ -495,10 +476,43 @@
             this._context?.symbol?.period,
           );
 
-          // Pick the MA's output value: NaN if disabled or outside its
-          // visibility range; otherwise the EMA or SMA per the type input.
+          // Resolve the MA's selected TF in minutes. "Current" maps
+          // to the chart's own TF so the ratio reduces to 1.
+          const _maTfMinutes = (base) => {
+            const tfUnit = this._input(base + 3);
+            if (tfUnit === "Current") return chartMinutes;
+            return tfToMinutes(tfUnit, this._input(base + 4));
+          };
+          // Equivalent length = userLen * (maTf / chartTf), rounded.
+          // 20 EMA on 1H = 80 EMA on 15m (4x bars per HTF bar).
+          const _equivLen = (base) => {
+            const userLen = Math.max(1, Math.floor(this._input(base + 1)));
+            const maTfM = _maTfMinutes(base);
+            if (
+              !Number.isFinite(maTfM) ||
+              !Number.isFinite(chartMinutes) ||
+              chartMinutes <= 0
+            ) {
+              return userLen;
+            }
+            const ratio = maTfM / chartMinutes;
+            return Math.max(1, Math.round(userLen * ratio));
+          };
+          // Pick the MA's output value: NaN if disabled, if the
+          // selected MA TF is LOWER than the chart TF (can't compute
+          // a lower-TF MA on a higher chart), or if the chart TF is
+          // outside the user's [min..max] visibility range.
           const _pickMa = (base, ema, sma) => {
             if (!this._input(base + 0)) return NaN;
+            const maTfM = _maTfMinutes(base);
+            if (
+              Number.isFinite(chartMinutes) &&
+              Number.isFinite(maTfM) &&
+              chartMinutes > maTfM
+            ) {
+              // Higher-into-lower only — can't render e.g. 5m MA on a 1H chart.
+              return NaN;
+            }
             if (this._input(base + 5) === "Specific" && Number.isFinite(chartMinutes)) {
               const minM = tfToMinutes(this._input(base + 6), this._input(base + 7));
               const maxM = tfToMinutes(this._input(base + 8), this._input(base + 9));
@@ -509,116 +523,70 @@
             return this._input(base + 2) === "SMA" ? sma : ema;
           };
 
-          // Moving averages — fixed call sites for stable PineJS series state.
-          const slots = this._slots || [0,0,0,0,0,0,0,0,0,0];
+          // Each MA: compute on the chart's existing closeS with an
+          // equivalent length. No new_sym/select_sym — the smoothing
+          // *approximates* the HTF MA on the chart's native series
+          // without the staircase a multi-symbol fetch produces.
 
           // MA 1 (base 0)
-          this._context.select_sym(slots[0]);
-          const ma1Close = PineJS.Std.close(this._context);
-          // Diagnostic: log the first ~30 main() calls so we can
-          // see whether select_sym(slots[0]) actually time-aligns
-          // the side sym's close to each main bar, or just returns
-          // the live latest value (which would produce the "flat
-          // line from last value" symptom the user is reporting).
-          if (this._mtfDebugCount === undefined) this._mtfDebugCount = 0;
-          if (this._mtfDebugCount < 30 && slots[0] !== 0) {
-            this._mtfDebugCount++;
-            let barTime = NaN;
-            try { barTime = PineJS.Std.time(this._context); } catch (_e) {}
-            console.log(
-              "[mtf-debug] MA1 slot=" + slots[0] +
-              " barTime=" + (Number.isFinite(barTime) ? new Date(barTime).toISOString() : "?") +
-              " sideClose=" + ma1Close,
-            );
-          }
-          const ma1CloseS = this._context.new_var(ma1Close);
-          const ma1Len = Math.max(1, Math.floor(this._input(1)));
-          const ma1Ema = PineJS.Std.ema(ma1CloseS, ma1Len, this._context);
-          const ma1Sma = PineJS.Std.sma(ma1CloseS, ma1Len, this._context);
+          const ma1Len = _equivLen(0);
+          const ma1Ema = PineJS.Std.ema(closeS, ma1Len, this._context);
+          const ma1Sma = PineJS.Std.sma(closeS, ma1Len, this._context);
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
 
           // MA 2 (base 10)
-          this._context.select_sym(slots[1]);
-          const ma2Close = PineJS.Std.close(this._context);
-          const ma2CloseS = this._context.new_var(ma2Close);
-          const ma2Len = Math.max(1, Math.floor(this._input(11)));
-          const ma2Ema = PineJS.Std.ema(ma2CloseS, ma2Len, this._context);
-          const ma2Sma = PineJS.Std.sma(ma2CloseS, ma2Len, this._context);
+          const ma2Len = _equivLen(10);
+          const ma2Ema = PineJS.Std.ema(closeS, ma2Len, this._context);
+          const ma2Sma = PineJS.Std.sma(closeS, ma2Len, this._context);
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
 
           // MA 3 (base 20)
-          this._context.select_sym(slots[2]);
-          const ma3Close = PineJS.Std.close(this._context);
-          const ma3CloseS = this._context.new_var(ma3Close);
-          const ma3Len = Math.max(1, Math.floor(this._input(21)));
-          const ma3Ema = PineJS.Std.ema(ma3CloseS, ma3Len, this._context);
-          const ma3Sma = PineJS.Std.sma(ma3CloseS, ma3Len, this._context);
+          const ma3Len = _equivLen(20);
+          const ma3Ema = PineJS.Std.ema(closeS, ma3Len, this._context);
+          const ma3Sma = PineJS.Std.sma(closeS, ma3Len, this._context);
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
 
           // MA 4 (base 30)
-          this._context.select_sym(slots[3]);
-          const ma4Close = PineJS.Std.close(this._context);
-          const ma4CloseS = this._context.new_var(ma4Close);
-          const ma4Len = Math.max(1, Math.floor(this._input(31)));
-          const ma4Ema = PineJS.Std.ema(ma4CloseS, ma4Len, this._context);
-          const ma4Sma = PineJS.Std.sma(ma4CloseS, ma4Len, this._context);
+          const ma4Len = _equivLen(30);
+          const ma4Ema = PineJS.Std.ema(closeS, ma4Len, this._context);
+          const ma4Sma = PineJS.Std.sma(closeS, ma4Len, this._context);
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
 
           // MA 5 (base 40)
-          this._context.select_sym(slots[4]);
-          const ma5Close = PineJS.Std.close(this._context);
-          const ma5CloseS = this._context.new_var(ma5Close);
-          const ma5Len = Math.max(1, Math.floor(this._input(41)));
-          const ma5Ema = PineJS.Std.ema(ma5CloseS, ma5Len, this._context);
-          const ma5Sma = PineJS.Std.sma(ma5CloseS, ma5Len, this._context);
+          const ma5Len = _equivLen(40);
+          const ma5Ema = PineJS.Std.ema(closeS, ma5Len, this._context);
+          const ma5Sma = PineJS.Std.sma(closeS, ma5Len, this._context);
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
 
           // MA 6 (base 50)
-          this._context.select_sym(slots[5]);
-          const ma6Close = PineJS.Std.close(this._context);
-          const ma6CloseS = this._context.new_var(ma6Close);
-          const ma6Len = Math.max(1, Math.floor(this._input(51)));
-          const ma6Ema = PineJS.Std.ema(ma6CloseS, ma6Len, this._context);
-          const ma6Sma = PineJS.Std.sma(ma6CloseS, ma6Len, this._context);
+          const ma6Len = _equivLen(50);
+          const ma6Ema = PineJS.Std.ema(closeS, ma6Len, this._context);
+          const ma6Sma = PineJS.Std.sma(closeS, ma6Len, this._context);
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
 
           // MA 7 (base 60)
-          this._context.select_sym(slots[6]);
-          const ma7Close = PineJS.Std.close(this._context);
-          const ma7CloseS = this._context.new_var(ma7Close);
-          const ma7Len = Math.max(1, Math.floor(this._input(61)));
-          const ma7Ema = PineJS.Std.ema(ma7CloseS, ma7Len, this._context);
-          const ma7Sma = PineJS.Std.sma(ma7CloseS, ma7Len, this._context);
+          const ma7Len = _equivLen(60);
+          const ma7Ema = PineJS.Std.ema(closeS, ma7Len, this._context);
+          const ma7Sma = PineJS.Std.sma(closeS, ma7Len, this._context);
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
 
           // MA 8 (base 70)
-          this._context.select_sym(slots[7]);
-          const ma8Close = PineJS.Std.close(this._context);
-          const ma8CloseS = this._context.new_var(ma8Close);
-          const ma8Len = Math.max(1, Math.floor(this._input(71)));
-          const ma8Ema = PineJS.Std.ema(ma8CloseS, ma8Len, this._context);
-          const ma8Sma = PineJS.Std.sma(ma8CloseS, ma8Len, this._context);
+          const ma8Len = _equivLen(70);
+          const ma8Ema = PineJS.Std.ema(closeS, ma8Len, this._context);
+          const ma8Sma = PineJS.Std.sma(closeS, ma8Len, this._context);
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
 
           // MA 9 (base 80)
-          this._context.select_sym(slots[8]);
-          const ma9Close = PineJS.Std.close(this._context);
-          const ma9CloseS = this._context.new_var(ma9Close);
-          const ma9Len = Math.max(1, Math.floor(this._input(81)));
-          const ma9Ema = PineJS.Std.ema(ma9CloseS, ma9Len, this._context);
-          const ma9Sma = PineJS.Std.sma(ma9CloseS, ma9Len, this._context);
+          const ma9Len = _equivLen(80);
+          const ma9Ema = PineJS.Std.ema(closeS, ma9Len, this._context);
+          const ma9Sma = PineJS.Std.sma(closeS, ma9Len, this._context);
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
 
           // MA 10 (base 90)
-          this._context.select_sym(slots[9]);
-          const ma10Close = PineJS.Std.close(this._context);
-          const ma10CloseS = this._context.new_var(ma10Close);
-          const ma10Len = Math.max(1, Math.floor(this._input(91)));
-          const ma10Ema = PineJS.Std.ema(ma10CloseS, ma10Len, this._context);
-          const ma10Sma = PineJS.Std.sma(ma10CloseS, ma10Len, this._context);
+          const ma10Len = _equivLen(90);
+          const ma10Ema = PineJS.Std.ema(closeS, ma10Len, this._context);
+          const ma10Sma = PineJS.Std.sma(closeS, ma10Len, this._context);
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
-
-          this._context.select_sym(0);
           return [
             barColor,
             ma1Val, ma2Val, ma3Val, ma4Val, ma5Val,

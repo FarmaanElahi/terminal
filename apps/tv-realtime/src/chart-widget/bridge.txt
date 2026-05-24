@@ -991,7 +991,7 @@
     };
   }
 
-  function mountWidget(args) {
+  async function mountWidget(args) {
     if (typeof TradingView === "undefined") {
       showStatus("TradingView Charting Library failed to load — check the /cl/ proxy.");
       return;
@@ -999,208 +999,268 @@
     currentSymbol = args.initialSymbol;
     showStatus("Loading chart…");
 
-    // ── TV save_load_adapter ──────────────────────────────────────
-    // Wires the chart's Save / Load dialog to prefs.chartStorage via
-    // RPCs to the parent. Each method round-trips an opaque content
-    // string (or template payload) we don't introspect.
+    // ── TV save_load_adapter (prefs-backed) ───────────────────────
     //
-    // Every method is wrapped in try/catch + console.log so we can
-    // see in the iframe DevTools console which method TV invokes and
-    // whether the parent-side handler succeeded.
-
-    // ── localStorage-backed save/load adapter ─────────────────────
+    // 1:1 port of TradingView's reference LocalStorageSaveLoadAdapter,
+    // except the persistence target is our chrome.storage.local-backed
+    // prefs (the extension's `prefs.chartStorage`). The adapter holds
+    // the whole snapshot in memory; every method mutates the in-memory
+    // copy and sets a dirty flag; a 1-second interval flushes the
+    // dirty snapshot back to the parent via `chartStorageSave`.
     //
-    // Mirror of TradingView's reference LocalStorageSaveLoadAdapter
-    // example (see charting-library docs). Each surface lives under
-    // one localStorage key and serializes the whole slice on write
-    // — fine for the handful of layouts a single user keeps.
-    //
-    // The iframe origin is the worker domain
-    // (tv-realtime.devfarmaan.workers.dev), so localStorage is
-    // scoped to that origin. Data persists across extension reloads
-    // since the iframe origin is stable per WS-URL.
+    // The initial snapshot is fetched once via `chartStorageLoad`
+    // BEFORE constructing the TV widget so the adapter is ready when
+    // `load_last_chart` calls `getAllCharts` immediately.
 
-    var loadedFromAdapter = false;
-    var currentChartId = null;
-    var currentChartName = null;
+    var snapshot;
+    try {
+      snapshot = await bridge.call("chartStorageLoad");
+    } catch (err) {
+      console.warn("[bridge:saveload] chartStorageLoad failed; starting empty:", err);
+      snapshot = null;
+    }
+    var _charts = (snapshot && snapshot.charts) || [];
+    var _studyTemplates = (snapshot && snapshot.studyTemplates) || [];
+    var _drawingTemplates = (snapshot && snapshot.drawingTemplates) || [];
+    var _chartTemplates = (snapshot && snapshot.chartTemplates) || [];
+    var _drawings = (snapshot && snapshot.drawings) || {};
+    var _isDirty = false;
 
-    var LS_CHARTS = "tv_terminal_charts";
-    var LS_STUDY_TEMPLATES = "tv_terminal_study_templates";
-    var LS_CHART_TEMPLATES = "tv_terminal_chart_templates";
-    var LS_DRAWING_TEMPLATES = "tv_terminal_drawing_templates";
-    var LS_LINE_TOOLS_PREFIX = "tv_terminal_line_tools_";
+    setInterval(function () {
+      if (!_isDirty) return;
+      _isDirty = false;
+      bridge.call("chartStorageSave", {
+        snapshot: {
+          charts: _charts,
+          studyTemplates: _studyTemplates,
+          drawingTemplates: _drawingTemplates,
+          chartTemplates: _chartTemplates,
+          drawings: _drawings,
+        },
+      }).catch(function (err) {
+        console.warn("[bridge:saveload] chartStorageSave failed:", err);
+        // Re-mark dirty so the next tick retries.
+        _isDirty = true;
+      });
+    }, 1000);
 
-    function lsRead(key, fallback) {
-      try {
-        var raw = window.localStorage.getItem(key);
-        if (raw === null || raw === undefined || raw === "") return fallback;
-        return JSON.parse(raw);
-      } catch (_e) {
-        return fallback;
+    function _generateUniqueChartId() {
+      var existing = _charts.map(function (c) { return c.id; });
+      while (true) {
+        var uid = Math.random().toString(16).slice(2);
+        if (existing.indexOf(uid) === -1) return uid;
       }
     }
-    function lsWrite(key, value) {
-      try {
-        window.localStorage.setItem(key, JSON.stringify(value));
-      } catch (err) {
-        console.warn("[bridge:saveload] localStorage write failed:", err);
-      }
-    }
-    function lsRandomId() {
-      return "c" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+    function _drawingKey(layoutId, chartId) {
+      return String(layoutId) + "/" + String(chartId);
     }
 
     const saveLoadAdapter = {
       getAllCharts: function () {
-        var charts = lsRead(LS_CHARTS, []);
-        return Promise.resolve(charts.map(function (c) {
-          return {
-            id: c.id,
-            name: c.name,
-            symbol: c.symbol,
-            resolution: c.resolution,
-            timestamp: c.timestamp,
-          };
-        }));
+        return Promise.resolve(_charts);
       },
-      getChartContent: function (chartId) {
-        loadedFromAdapter = true;
-        currentChartId = chartId;
-        var charts = lsRead(LS_CHARTS, []);
-        var match = null;
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) === String(chartId)) { match = charts[i]; break; }
+
+      removeChart: function (id) {
+        for (var i = 0; i < _charts.length; ++i) {
+          if (_charts[i].id === id) {
+            _charts.splice(i, 1);
+            _isDirty = true;
+            return Promise.resolve();
+          }
         }
-        if (match) currentChartName = match.name;
-        return Promise.resolve(match ? match.content : "");
+        return Promise.reject(new Error("The chart does not exist"));
       },
+
       saveChart: function (chartData) {
-        var charts = lsRead(LS_CHARTS, []);
-        var id = chartData.id;
-        if (id === undefined || id === null || id === "") id = lsRandomId();
-        var entry = {
-          id: String(id),
+        if (!chartData.id) {
+          chartData.id = _generateUniqueChartId();
+        } else {
+          // Replace-in-place semantics from TV's reference.
+          for (var i = 0; i < _charts.length; ++i) {
+            if (_charts[i].id === chartData.id) {
+              _charts.splice(i, 1);
+              break;
+            }
+          }
+        }
+        var saved = {
+          id: chartData.id,
           name: chartData.name,
           symbol: chartData.symbol,
           resolution: chartData.resolution,
           content: chartData.content,
-          timestamp: Math.floor(Date.now() / 1000),
+          timestamp: Math.round(Date.now() / 1000),
         };
-        var idx = -1;
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) === String(id)) { idx = i; break; }
-        }
-        if (idx === -1) charts.push(entry);
-        else charts[idx] = entry;
-        lsWrite(LS_CHARTS, charts);
-        currentChartId = entry.id;
-        currentChartName = entry.name;
-        return Promise.resolve(entry.id);
+        _charts.push(saved);
+        _isDirty = true;
+        return Promise.resolve(saved.id);
       },
-      removeChart: function (id) {
-        var charts = lsRead(LS_CHARTS, []);
-        var next = [];
-        for (var i = 0; i < charts.length; i++) {
-          if (String(charts[i].id) !== String(id)) next.push(charts[i]);
+
+      getChartContent: function (id) {
+        for (var i = 0; i < _charts.length; ++i) {
+          if (_charts[i].id === id) return Promise.resolve(_charts[i].content);
         }
-        lsWrite(LS_CHARTS, next);
-        if (String(id) === String(currentChartId)) {
-          currentChartId = null;
-          currentChartName = null;
+        return Promise.reject(new Error("The chart does not exist"));
+      },
+
+      removeStudyTemplate: function (info) {
+        for (var i = 0; i < _studyTemplates.length; ++i) {
+          if (_studyTemplates[i].name === info.name) {
+            _studyTemplates.splice(i, 1);
+            _isDirty = true;
+            return Promise.resolve();
+          }
         }
-        return Promise.resolve();
+        return Promise.reject(new Error("The study template does not exist"));
       },
-      getAllStudyTemplates: function () {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        return Promise.resolve(templates.map(function (t) { return { name: t.name }; }));
-      },
+
       getStudyTemplateContent: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name === info.name) return Promise.resolve(templates[i].content);
+        for (var i = 0; i < _studyTemplates.length; ++i) {
+          if (_studyTemplates[i].name === info.name) {
+            return Promise.resolve(_studyTemplates[i].content);
+          }
         }
-        return Promise.resolve("");
+        return Promise.reject(new Error("The study template does not exist"));
       },
+
       saveStudyTemplate: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        var found = false;
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name === info.name) {
-            templates[i] = { name: info.name, content: info.content };
-            found = true;
+        for (var i = 0; i < _studyTemplates.length; ++i) {
+          if (_studyTemplates[i].name === info.name) {
+            _studyTemplates.splice(i, 1);
             break;
           }
         }
-        if (!found) templates.push({ name: info.name, content: info.content });
-        lsWrite(LS_STUDY_TEMPLATES, templates);
+        _studyTemplates.push(info);
+        _isDirty = true;
         return Promise.resolve();
       },
-      removeStudyTemplate: function (info) {
-        var templates = lsRead(LS_STUDY_TEMPLATES, []);
-        var next = [];
-        for (var i = 0; i < templates.length; i++) {
-          if (templates[i].name !== info.name) next.push(templates[i]);
+
+      getAllStudyTemplates: function () {
+        return Promise.resolve(_studyTemplates);
+      },
+
+      removeDrawingTemplate: function (toolName, templateName) {
+        for (var i = 0; i < _drawingTemplates.length; ++i) {
+          if (
+            _drawingTemplates[i].name === templateName &&
+            _drawingTemplates[i].toolName === toolName
+          ) {
+            _drawingTemplates.splice(i, 1);
+            _isDirty = true;
+            return Promise.resolve();
+          }
         }
-        lsWrite(LS_STUDY_TEMPLATES, next);
+        return Promise.reject(new Error("The drawing template does not exist"));
+      },
+
+      loadDrawingTemplate: function (toolName, templateName) {
+        for (var i = 0; i < _drawingTemplates.length; ++i) {
+          if (
+            _drawingTemplates[i].name === templateName &&
+            _drawingTemplates[i].toolName === toolName
+          ) {
+            return Promise.resolve(_drawingTemplates[i].content);
+          }
+        }
+        return Promise.reject(new Error("The drawing template does not exist"));
+      },
+
+      saveDrawingTemplate: function (toolName, templateName, content) {
+        for (var i = 0; i < _drawingTemplates.length; ++i) {
+          if (
+            _drawingTemplates[i].name === templateName &&
+            _drawingTemplates[i].toolName === toolName
+          ) {
+            _drawingTemplates.splice(i, 1);
+            break;
+          }
+        }
+        _drawingTemplates.push({
+          name: templateName,
+          content: content,
+          toolName: toolName,
+        });
+        _isDirty = true;
         return Promise.resolve();
       },
+
+      getDrawingTemplates: function () {
+        return Promise.resolve(
+          _drawingTemplates.map(function (t) { return t.name; }),
+        );
+      },
+
       getAllChartTemplates: function () {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        return Promise.resolve(Object.keys(templates));
+        return Promise.resolve(_chartTemplates.map(function (t) { return t.name; }));
       },
-      saveChartTemplate: function (newName, theme) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        templates[newName] = theme;
-        lsWrite(LS_CHART_TEMPLATES, templates);
+
+      saveChartTemplate: function (templateName, content) {
+        var theme = null;
+        for (var i = 0; i < _chartTemplates.length; ++i) {
+          if (_chartTemplates[i].name === templateName) {
+            theme = _chartTemplates[i];
+            break;
+          }
+        }
+        if (theme) theme.content = content;
+        else _chartTemplates.push({ name: templateName, content: content });
+        _isDirty = true;
         return Promise.resolve();
       },
-      removeChartTemplate: function (name) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
-        delete templates[name];
-        lsWrite(LS_CHART_TEMPLATES, templates);
+
+      removeChartTemplate: function (templateName) {
+        _chartTemplates = _chartTemplates.filter(function (t) {
+          return t.name !== templateName;
+        });
+        _isDirty = true;
         return Promise.resolve();
       },
-      getChartTemplateContent: function (name) {
-        var templates = lsRead(LS_CHART_TEMPLATES, {});
+
+      getChartTemplateContent: function (templateName) {
+        var content = null;
+        for (var i = 0; i < _chartTemplates.length; ++i) {
+          if (_chartTemplates[i].name === templateName) {
+            content = _chartTemplates[i].content;
+            break;
+          }
+        }
+        // structuredClone matches the reference; the chart mutates
+        // the returned object and we don't want it to clobber ours.
         return Promise.resolve({
-          content: templates[name] !== undefined ? templates[name] : null,
+          content:
+            typeof structuredClone === "function" && content !== null
+              ? structuredClone(content)
+              : content,
         });
       },
-      getDrawingTemplates: function (toolName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        var bucket = all[toolName] || {};
-        return Promise.resolve(Object.keys(bucket));
-      },
-      loadDrawingTemplate: function (toolName, templateName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        var bucket = all[toolName] || {};
-        return Promise.resolve(bucket[templateName] !== undefined ? bucket[templateName] : "");
-      },
-      saveDrawingTemplate: function (toolName, templateName, content) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        if (!all[toolName]) all[toolName] = {};
-        all[toolName][templateName] = content;
-        lsWrite(LS_DRAWING_TEMPLATES, all);
-        return Promise.resolve();
-      },
-      removeDrawingTemplate: function (toolName, templateName) {
-        var all = lsRead(LS_DRAWING_TEMPLATES, {});
-        if (all[toolName]) delete all[toolName][templateName];
-        lsWrite(LS_DRAWING_TEMPLATES, all);
-        return Promise.resolve();
-      },
-      // TV signature: (layoutId, chartId, requestType, requestContext).
-      // We ignore the request hints and just round-trip the state
-      // blob — keyed by (layoutId, chartId).
-      loadLineToolsAndGroups: function (layoutId, chartId) {
-        var key = LS_LINE_TOOLS_PREFIX + (layoutId || "") + "__" + String(chartId);
-        var raw = lsRead(key, null);
-        return Promise.resolve(raw !== null ? raw : {});
-      },
+
+      // Only invoked when `saveload_separate_drawings_storage` is on.
       saveLineToolsAndGroups: function (layoutId, chartId, state) {
-        var key = LS_LINE_TOOLS_PREFIX + (layoutId || "") + "__" + String(chartId);
-        lsWrite(key, state);
+        var drawings = state && state.sources;
+        if (!drawings) return Promise.resolve();
+        var key = _drawingKey(layoutId, chartId);
+        if (!_drawings[key]) _drawings[key] = {};
+        // `drawings` is a Map per TV's types; iterate as such.
+        drawings.forEach(function (sourceState, sourceKey) {
+          if (sourceState === null) delete _drawings[key][sourceKey];
+          else _drawings[key][sourceKey] = sourceState;
+        });
+        _isDirty = true;
         return Promise.resolve();
+      },
+
+      loadLineToolsAndGroups: function (layoutId, chartId) {
+        if (!layoutId) return Promise.resolve(null);
+        var raw = _drawings[_drawingKey(layoutId, chartId)];
+        if (!raw) return Promise.resolve(null);
+        var sources = new Map();
+        for (var k in raw) {
+          if (Object.prototype.hasOwnProperty.call(raw, k)) {
+            sources.set(k, raw[k]);
+          }
+        }
+        return Promise.resolve({ sources: sources });
       },
     };
 

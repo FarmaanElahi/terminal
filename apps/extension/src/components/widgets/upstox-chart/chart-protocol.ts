@@ -1,4 +1,8 @@
-import type { DrawingCondition, DrawingShape } from "@terminal/shared";
+import type {
+  ChartStorage,
+  DrawingCondition,
+  DrawingShape,
+} from "@terminal/shared";
 
 /**
  * Typed contract between the chart iframe (hosted by the tv-realtime
@@ -150,6 +154,21 @@ export interface ParentMethods {
   /** A linked drawing was removed from the chart. The parent
    *  deletes any alerts bound to this `drawingId`. */
   notifyDrawingRemoved(args: { drawingId: string }): void;
+
+  // ── Chart storage (TV save_load_adapter backing) ───────────────
+  //
+  // The iframe builds an in-memory IExternalSaveLoadAdapter that
+  // mirrors TV's reference LocalStorageSaveLoadAdapter, except its
+  // persistence target is our chrome.storage.local-backed prefs.
+  // The iframe loads the whole snapshot once on init and flushes the
+  // whole thing back ≤ 1×/s when dirty — same single-blob model the
+  // reference uses against localStorage, just routed through these
+  // two RPCs.
+
+  /** One-shot fetch of the persisted snapshot at iframe init. */
+  chartStorageLoad(): Promise<ChartStorage>;
+  /** Wholesale write of the in-memory snapshot back to prefs. */
+  chartStorageSave(args: { snapshot: ChartStorage }): Promise<void>;
 }
 
 /** TV `searchSymbols` result row. */

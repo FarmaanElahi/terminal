@@ -321,67 +321,60 @@ export interface Preferences {
 }
 
 // ---------- Chart Storage (TradingView save/load adapter) ----------
+//
+// Shape mirrors TradingView's reference `LocalStorageSaveLoadAdapter`
+// (see charting-library docs). The iframe holds an in-memory copy of
+// this whole object, loads it once on init via the chart bridge, and
+// flushes the whole thing back ≤ 1×/s when dirty. The parent stores
+// the snapshot wholesale on `Preferences.chartStorage` so it lives
+// inside our chrome.storage.local-backed prefs.json.
 
-export interface ChartStorage {
-  layouts: ChartStorageLayout[];
-  studyTemplates: ChartStorageStudyTemplate[];
-  drawingTemplates: ChartStorageDrawingTemplate[];
-  /**
-   * Color/style theme presets the user saved via the chart's Theme
-   * dropdown. Optional in the schema for back-compat with older blobs.
-   */
-  chartTemplates?: ChartStorageChartTemplate[];
-  /**
-   * Line-tools-and-groups blobs — the modern TT path for drawing
-   * persistence (independent of named chart layouts). The chart calls
-   * `saveLineToolsAndGroups` whenever drawings change; we round-trip
-   * the opaque state through here and hand it back on
-   * `getAllLineToolsAndGroups`.
-   *
-   * Keyed by `(layoutId, chartId)` joined with `|`. `layoutId` is `""`
-   * for unsaved layouts; the chart sends what it has. Storing per-key
-   * lets the same workspace span multiple charts each with their own
-   * drawings.
-   */
-  lineToolsAndGroups?: ChartStorageLineToolsEntry[];
-}
-
-export interface ChartStorageLayout {
-  /** Stable id assigned on first save. TV sends it back on subsequent
-   *  `saveChart` calls so we update in place. */
+/** One saved chart layout entry (TV's `ChartData` + a few extras). */
+export interface ChartStorageChart {
+  /** Stable id assigned on first save. */
   id: string;
   name: string;
   symbol: string;
   resolution: string;
-  /** Opaque JSON string from `widget.save()` — passed back verbatim. */
+  /** Opaque JSON string from `widget.save()` — round-tripped verbatim. */
   content: string;
-  /** Epoch ms of the most recent save. */
-  modified: number;
+  /** Epoch seconds of the most recent save (matches TV's convention). */
+  timestamp: number;
 }
 
+/** Study template entry — opaque content. */
 export interface ChartStorageStudyTemplate {
   name: string;
   content: string;
 }
 
+/** Drawing template entry — keyed by `(toolName, name)`. */
 export interface ChartStorageDrawingTemplate {
+  name: string;
   toolName: string;
-  name: string;
   content: string;
 }
 
+/** Chart template (theme preset) entry — opaque object from TV. */
 export interface ChartStorageChartTemplate {
-  /** Theme preset name as shown in TT's Theme dropdown. */
   name: string;
-  /** Opaque JSON string from `saveChartTemplate(name, theme)`. */
-  content: string;
+  /** TV passes this as `ChartTemplateContent` (opaque to us). */
+  content: unknown;
 }
 
-export interface ChartStorageLineToolsEntry {
-  /** `<layoutId>|<chartId>` — empty layoutId for unsaved layouts. */
-  key: string;
-  /** Opaque state object TT passes through saveLineToolsAndGroups. */
-  state: unknown;
+/**
+ * Drawings store — outer key is `${layoutId}/${chartId}`, inner is
+ * `(sourceKey → LineToolState)`. Only populated when TV's
+ * `saveload_separate_drawings_storage` featureset is enabled.
+ */
+export type ChartStorageDrawings = Record<string, Record<string, unknown>>;
+
+export interface ChartStorage {
+  charts: ChartStorageChart[];
+  studyTemplates: ChartStorageStudyTemplate[];
+  drawingTemplates: ChartStorageDrawingTemplate[];
+  chartTemplates: ChartStorageChartTemplate[];
+  drawings: ChartStorageDrawings;
 }
 
 export interface Settings {

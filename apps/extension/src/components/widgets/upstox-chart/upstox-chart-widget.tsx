@@ -854,6 +854,18 @@ export function UpstoxChartWidget({
       for (const id of ids) store.deleteAlert(id);
     });
 
+    // ── Chart storage (TV save_load_adapter backing) ──────────────
+    // The iframe's adapter loads the snapshot once on init and
+    // flushes the whole thing back ≤ 1×/s when dirty. We just round-
+    // trip it through the prefs store; serializePrefs picks it up on
+    // the next chrome.storage.local write.
+    bridge.handle("chartStorageLoad", async () => {
+      return usePrefsStore.getState().chartStorage;
+    });
+    bridge.handle("chartStorageSave", async ({ snapshot }) => {
+      usePrefsStore.getState().setChartStorage(snapshot);
+    });
+
     // Chart layout / template persistence is owned end-to-end by the
     // iframe's localStorage-backed save_load_adapter (see bridge.txt).
     // No parent-side RPC handlers are needed; TV's Save/Load dialog

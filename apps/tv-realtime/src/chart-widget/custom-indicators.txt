@@ -624,10 +624,12 @@
           let ma1Ema = ma1EmaStd, ma1Sma = ma1SmaStd;
           if (Number.isFinite(ma1TfM) && Number.isFinite(chartMinutes) && ma1TfM > chartMinutes) {
             const st = this._htfState[0];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma1TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -636,8 +638,8 @@
               }
               st.lastClose = close;
             }
-            ma1Ema = emaArrayLive(st.closes, close, ma1Len);
-            ma1Sma = smaArrayLive(st.closes, close, ma1Len);
+            ma1Ema = bucketChanged ? emaArray(st.closes, ma1Len) : NaN;
+            ma1Sma = bucketChanged ? smaArray(st.closes, ma1Len) : NaN;
           }
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
 
@@ -649,10 +651,12 @@
           let ma2Ema = ma2EmaStd, ma2Sma = ma2SmaStd;
           if (Number.isFinite(ma2TfM) && Number.isFinite(chartMinutes) && ma2TfM > chartMinutes) {
             const st = this._htfState[1];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma2TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -661,8 +665,8 @@
               }
               st.lastClose = close;
             }
-            ma2Ema = emaArrayLive(st.closes, close, ma2Len);
-            ma2Sma = smaArrayLive(st.closes, close, ma2Len);
+            ma2Ema = bucketChanged ? emaArray(st.closes, ma2Len) : NaN;
+            ma2Sma = bucketChanged ? smaArray(st.closes, ma2Len) : NaN;
           }
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
 
@@ -674,10 +678,12 @@
           let ma3Ema = ma3EmaStd, ma3Sma = ma3SmaStd;
           if (Number.isFinite(ma3TfM) && Number.isFinite(chartMinutes) && ma3TfM > chartMinutes) {
             const st = this._htfState[2];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma3TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -686,8 +692,8 @@
               }
               st.lastClose = close;
             }
-            ma3Ema = emaArrayLive(st.closes, close, ma3Len);
-            ma3Sma = smaArrayLive(st.closes, close, ma3Len);
+            ma3Ema = bucketChanged ? emaArray(st.closes, ma3Len) : NaN;
+            ma3Sma = bucketChanged ? smaArray(st.closes, ma3Len) : NaN;
           }
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
 
@@ -699,10 +705,12 @@
           let ma4Ema = ma4EmaStd, ma4Sma = ma4SmaStd;
           if (Number.isFinite(ma4TfM) && Number.isFinite(chartMinutes) && ma4TfM > chartMinutes) {
             const st = this._htfState[3];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma4TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -711,8 +719,8 @@
               }
               st.lastClose = close;
             }
-            ma4Ema = emaArrayLive(st.closes, close, ma4Len);
-            ma4Sma = smaArrayLive(st.closes, close, ma4Len);
+            ma4Ema = bucketChanged ? emaArray(st.closes, ma4Len) : NaN;
+            ma4Sma = bucketChanged ? smaArray(st.closes, ma4Len) : NaN;
           }
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
 
@@ -724,10 +732,12 @@
           let ma5Ema = ma5EmaStd, ma5Sma = ma5SmaStd;
           if (Number.isFinite(ma5TfM) && Number.isFinite(chartMinutes) && ma5TfM > chartMinutes) {
             const st = this._htfState[4];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma5TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -736,8 +746,8 @@
               }
               st.lastClose = close;
             }
-            ma5Ema = emaArrayLive(st.closes, close, ma5Len);
-            ma5Sma = smaArrayLive(st.closes, close, ma5Len);
+            ma5Ema = bucketChanged ? emaArray(st.closes, ma5Len) : NaN;
+            ma5Sma = bucketChanged ? smaArray(st.closes, ma5Len) : NaN;
           }
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
 
@@ -749,10 +759,12 @@
           let ma6Ema = ma6EmaStd, ma6Sma = ma6SmaStd;
           if (Number.isFinite(ma6TfM) && Number.isFinite(chartMinutes) && ma6TfM > chartMinutes) {
             const st = this._htfState[5];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma6TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -761,8 +773,8 @@
               }
               st.lastClose = close;
             }
-            ma6Ema = emaArrayLive(st.closes, close, ma6Len);
-            ma6Sma = smaArrayLive(st.closes, close, ma6Len);
+            ma6Ema = bucketChanged ? emaArray(st.closes, ma6Len) : NaN;
+            ma6Sma = bucketChanged ? smaArray(st.closes, ma6Len) : NaN;
           }
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
 
@@ -774,10 +786,12 @@
           let ma7Ema = ma7EmaStd, ma7Sma = ma7SmaStd;
           if (Number.isFinite(ma7TfM) && Number.isFinite(chartMinutes) && ma7TfM > chartMinutes) {
             const st = this._htfState[6];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma7TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -786,8 +800,8 @@
               }
               st.lastClose = close;
             }
-            ma7Ema = emaArrayLive(st.closes, close, ma7Len);
-            ma7Sma = smaArrayLive(st.closes, close, ma7Len);
+            ma7Ema = bucketChanged ? emaArray(st.closes, ma7Len) : NaN;
+            ma7Sma = bucketChanged ? smaArray(st.closes, ma7Len) : NaN;
           }
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
 
@@ -799,10 +813,12 @@
           let ma8Ema = ma8EmaStd, ma8Sma = ma8SmaStd;
           if (Number.isFinite(ma8TfM) && Number.isFinite(chartMinutes) && ma8TfM > chartMinutes) {
             const st = this._htfState[7];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma8TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -811,8 +827,8 @@
               }
               st.lastClose = close;
             }
-            ma8Ema = emaArrayLive(st.closes, close, ma8Len);
-            ma8Sma = smaArrayLive(st.closes, close, ma8Len);
+            ma8Ema = bucketChanged ? emaArray(st.closes, ma8Len) : NaN;
+            ma8Sma = bucketChanged ? smaArray(st.closes, ma8Len) : NaN;
           }
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
 
@@ -824,10 +840,12 @@
           let ma9Ema = ma9EmaStd, ma9Sma = ma9SmaStd;
           if (Number.isFinite(ma9TfM) && Number.isFinite(chartMinutes) && ma9TfM > chartMinutes) {
             const st = this._htfState[8];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma9TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -836,8 +854,8 @@
               }
               st.lastClose = close;
             }
-            ma9Ema = emaArrayLive(st.closes, close, ma9Len);
-            ma9Sma = smaArrayLive(st.closes, close, ma9Len);
+            ma9Ema = bucketChanged ? emaArray(st.closes, ma9Len) : NaN;
+            ma9Sma = bucketChanged ? smaArray(st.closes, ma9Len) : NaN;
           }
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
 
@@ -849,10 +867,12 @@
           let ma10Ema = ma10EmaStd, ma10Sma = ma10SmaStd;
           if (Number.isFinite(ma10TfM) && Number.isFinite(chartMinutes) && ma10TfM > chartMinutes) {
             const st = this._htfState[9];
+            let bucketChanged = false;
             const bk = htfBucketKey(barTimeMs, ma10TfM);
             if (bk !== null) {
               if (st.bucket === null) st.bucket = bk;
               else if (bk !== st.bucket) {
+                bucketChanged = true;
                 if (Number.isFinite(st.lastClose)) {
                   st.closes.push(st.lastClose);
                   if (st.closes.length > 2000) st.closes.shift();
@@ -861,8 +881,8 @@
               }
               st.lastClose = close;
             }
-            ma10Ema = emaArrayLive(st.closes, close, ma10Len);
-            ma10Sma = smaArrayLive(st.closes, close, ma10Len);
+            ma10Ema = bucketChanged ? emaArray(st.closes, ma10Len) : NaN;
+            ma10Sma = bucketChanged ? smaArray(st.closes, ma10Len) : NaN;
           }
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
           return [

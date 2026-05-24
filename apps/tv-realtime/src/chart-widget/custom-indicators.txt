@@ -196,6 +196,11 @@
         is_price_study: true,
         linkedToSeries: true,
         isCustomIndicator: true,
+        // Required when the study uses `new_sym` / `select_sym` for
+        // multi-symbol or multi-timeframe data. Per the CL docs:
+        //   https://www.tradingview.com/charting-library-docs/latest/
+        //     custom_studies/Studies-Extending-The-Time-Scale
+        canExtendTimeScale: true,
         format: { type: "inherit" },
         plots: [
           { id: "plot_bar", type: "bar_colorer", palette: "barPalette" },
@@ -314,18 +319,13 @@
       constructor: function () {
         this.init = function (ctx, inputCallback) {
           this._context = ctx;
-          // Resolve the chart's main ticker — `new_sym(0, res)`
-          // worked in older CL builds, but newer ones throw
-          // `Cannot use 'in' operator to search for 'inputs' in 0`
-          // because they do `"inputs" in <arg>` internally. The
-          // first argument must be a ticker string, not 0.
-          const sym = ctx && ctx.symbol;
-          const mainTicker =
-            (sym &&
-              (sym.ticker ||
-                (sym.info && (sym.info.ticker || sym.info.name)) ||
-                sym.tickerid)) ||
-            "";
+          // Documented pattern: the first arg to new_sym is the
+          // ticker string. PineJS.Std.ticker(ctx) returns the
+          // chart's main ticker — same value we'd hand-roll from
+          // ctx.symbol.* but works across CL build variants.
+          let mainTicker = "";
+          try { mainTicker = PineJS.Std.ticker(this._context) || ""; }
+          catch (_e) { /* fall through */ }
           const N = 10;
           const slots = new Array(N).fill(0);
           const distinct = {};

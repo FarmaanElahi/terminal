@@ -1353,11 +1353,13 @@
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
-        // Required to honour `canExtendTimeScale: true` on a custom
-        // study's metainfo — without this featureset CL ignores the
-        // flag and silently skips side-symbol data, so
-        // PineJS.Std.close after select_sym(N) returns NaN.
-        "studies_extend_time_scale",
+        // studies_extend_time_scale is intentionally NOT enabled.
+        // It pairs with `canExtendTimeScale: true` on a study's
+        // metainfo to extend the chart's time scale to fit side-
+        // sym bars (one plot point per side-sym bar at the side
+        // sym's timestamps). The MTF MAs want the inverse — a
+        // step value at every main-bar time — which plain
+        // new_sym + select_sym already does.
       ],
       disabled_features: [],
       loading_screen: {

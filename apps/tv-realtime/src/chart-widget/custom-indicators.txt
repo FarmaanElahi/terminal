@@ -196,11 +196,13 @@
         is_price_study: true,
         linkedToSeries: true,
         isCustomIndicator: true,
-        // Required when the study uses `new_sym` / `select_sym` for
-        // multi-symbol or multi-timeframe data. Per the CL docs:
-        //   https://www.tradingview.com/charting-library-docs/latest/
-        //     custom_studies/Studies-Extending-The-Time-Scale
-        canExtendTimeScale: true,
+        // canExtendTimeScale is intentionally NOT set. That flag is
+        // for "extend the chart's time scale to show side-sym bars
+        // beyond the main range" (one point per side-sym bar at the
+        // side-sym timestamps). For an MTF MA we want the opposite:
+        // sample the side sym's value at each main-bar time and
+        // plot a step line — which is what plain `new_sym` +
+        // `select_sym` does without the flag.
         format: { type: "inherit" },
         plots: [
           { id: "plot_bar", type: "bar_colorer", palette: "barPalette" },

@@ -1353,6 +1353,11 @@
       enabled_features: [
         "show_symbol_logos",
         "show_exchange_logos",
+        // Required to honour `canExtendTimeScale: true` on a custom
+        // study's metainfo — without this featureset CL ignores the
+        // flag and silently skips side-symbol data, so
+        // PineJS.Std.close after select_sym(N) returns NaN.
+        "studies_extend_time_scale",
       ],
       disabled_features: [],
       loading_screen: {

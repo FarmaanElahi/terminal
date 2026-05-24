@@ -123,6 +123,80 @@ function withSeededColorLists(persisted: List[]): List[] {
   return [...seeded, ...others];
 }
 
+/**
+ * Repair a TradingView chart-content blob in place by neutralizing
+ * the values that would throw on the next `loadChart`. TV occasionally
+ * embeds the literal string `"undefined"` (or buries it in a double-
+ * encoded JSON-in-string) when a study is mid-load — on reload TV
+ * calls JSON.parse on that field and crashes with
+ * `SyntaxError: "undefined" is not valid JSON`.
+ *
+ * Strategy: parse, walk the tree, replace any string equal to
+ * `"undefined"` with `null`. Strings that look like JSON sub-
+ * documents (start with `{` / `[`) are recursively parsed, repaired,
+ * and re-stringified so deeply nested cases are caught too.
+ *
+ * Returns the repaired JSON-string, or the original input if it
+ * couldn't be parsed (no salvage possible — likely structurally
+ * broken; let the caller decide).
+ */
+export function repairChartContent(content: string): string {
+  if (typeof content !== "string" || content === "") return content;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return content;
+  }
+  const repaired = scrubUndefinedStrings(parsed);
+  try {
+    return JSON.stringify(repaired);
+  } catch {
+    return content;
+  }
+}
+
+function scrubUndefinedStrings(node: unknown): unknown {
+  if (typeof node === "string") {
+    if (node === "undefined") return null;
+    const trimmed = node.trim();
+    if (
+      trimmed.length > 0 &&
+      (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[")
+    ) {
+      try {
+        const inner = JSON.parse(node);
+        return JSON.stringify(scrubUndefinedStrings(inner));
+      } catch {
+        return node;
+      }
+    }
+    return node;
+  }
+  if (Array.isArray(node)) return node.map((v) => scrubUndefinedStrings(v));
+  if (typeof node === "object" && node !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      out[k] = scrubUndefinedStrings(v);
+    }
+    return out;
+  }
+  return node;
+}
+
+/**
+ * Walk a ChartStorage snapshot and run every chart's `.content`
+ * string through `repairChartContent`. Used at both the load and
+ * save boundaries with the iframe so the in-memory adapter never
+ * sees blobs that TV's loadChart would throw on.
+ */
+export function repairChartStorage(cs: ChartStorage): ChartStorage {
+  return {
+    ...cs,
+    charts: cs.charts.map((c) => ({ ...c, content: repairChartContent(c.content) })),
+  };
+}
+
 interface PrefsState {
   lists: List[];
   columnSets: ColumnSet[];

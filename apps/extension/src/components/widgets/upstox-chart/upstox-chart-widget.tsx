@@ -44,7 +44,7 @@ import {
 } from "react";
 
 import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
-import { usePrefsStore } from "../../../stores/prefs-store.js";
+import { repairChartStorage, usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
@@ -859,11 +859,16 @@ export function UpstoxChartWidget({
     // flushes the whole thing back ≤ 1×/s when dirty. We just round-
     // trip it through the prefs store; serializePrefs picks it up on
     // the next chrome.storage.local write.
+    //
+    // Both directions go through `repairChartStorage` which scrubs
+    // any TV-bug `"undefined"` strings out of each chart's content
+    // (replaces them with null). Without this, the next loadChart's
+    // JSON.parse throws — see prefs-store.ts for the walker.
     bridge.handle("chartStorageLoad", async () => {
-      return usePrefsStore.getState().chartStorage;
+      return repairChartStorage(usePrefsStore.getState().chartStorage);
     });
     bridge.handle("chartStorageSave", async ({ snapshot }) => {
-      usePrefsStore.getState().setChartStorage(snapshot);
+      usePrefsStore.getState().setChartStorage(repairChartStorage(snapshot));
     });
 
     // Chart layout / template persistence is owned end-to-end by the

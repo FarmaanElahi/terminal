@@ -213,31 +213,39 @@
     }
   }
 
-  // Returns true if the current chart bar is the LAST trading bar
-  // within its HTF bucket — used to time the MTF MA emit so the
-  // sample point lands on, e.g., Friday's daily bar for a weekly HTF
-  // (instead of the next-Monday bucket-transition bar). Uses the
-  // exchange-local day-of-week via PineJS.Std.dayofweek (1=Sun..7=Sat).
+  // Returns true if the current chart bar is Friday in the
+  // exchange-local timezone (the last trading day of a normal week).
+  // Used to time weekly-HTF MA emit on the daily chart.
   //
-  // - Weekly HTF (multiples of 10080 min) -> Friday (6).
-  // - Daily HTF on intraday chart            -> last intraday bar of
-  //   the session (best-effort via day rollover comparison).
-  // - Other HTF combos                       -> falls back to false so
-  //   the caller can keep its bucket-transition behavior.
+  // Pine convention: dayofweek values 1=Sun,2=Mon,...,6=Fri,7=Sat.
+  // We try two call signatures (Charting Library exposes both in
+  // different versions) then fall back to UTC.
+  function isFridayBar(PineJS, ctx, barTimeMs) {
+    // Form 1: context-only — exchange-local, most common in CL PineJS.
+    try {
+      const v = PineJS.Std.dayofweek(ctx);
+      if (v >= 1 && v <= 7) return v === 6;
+    } catch (_e) {}
+    // Form 2: (time, context) — explicit time argument.
+    try {
+      const v = PineJS.Std.dayofweek(barTimeMs, ctx);
+      if (v >= 1 && v <= 7) return v === 6;
+    } catch (_e) {}
+    // UTC fallback: works for UTC-midnight aligned bar times
+    // (NYSE/NASDAQ). Will be wrong for exchanges like NSE where
+    // daily barTime is ~18:30 UTC of the PREVIOUS calendar day.
+    try {
+      return new Date(barTimeMs).getUTCDay() === 5; // 5=Fri in JS
+    } catch (_e) {}
+    return false;
+  }
+
+  // Returns true when the weekly-HTF MA should be emitted on this bar.
+  // Fires only on Friday bars for weekly HTF; false for all other HTF
+  // granularities (those still use bucket-transition emit).
   function isLastBarInHtfBucket(PineJS, ctx, barTimeMs, maTfMin) {
     if (!Number.isFinite(maTfMin) || maTfMin <= 0) return false;
-    if (maTfMin % 10080 === 0) {
-      let dow = NaN;
-      try { dow = PineJS.Std.dayofweek(barTimeMs, ctx); } catch (_e) {}
-      if (Number.isFinite(dow)) return dow === 6;
-      // Fallback to UTC day-of-week if Std.dayofweek isn't available
-      // (Date#getUTCDay: 0=Sun..6=Sat, so Friday=5).
-      try {
-        return new Date(barTimeMs).getUTCDay() === 5;
-      } catch (_e) {
-        return false;
-      }
-    }
+    if (maTfMin % 10080 === 0) return isFridayBar(PineJS, ctx, barTimeMs);
     return false;
   }
 

@@ -579,26 +579,6 @@
           let barTimeMs = NaN;
           try { barTimeMs = PineJS.Std.time(this._context); } catch (_e) {}
 
-          // Live-blend the closed HTF EMA with the current chart bar's
-          // close so the line moves smoothly between HTF bar closes
-          // instead of stepping. Equivalent to one EMA recursion step:
-          //
-          //   liveEma = alpha * currentClose + (1 - alpha) * closedEma
-          //
-          // At the moment the HTF bar actually closes (e.g. Friday's
-          // last daily bar), `currentClose` IS that bar's close, so
-          // the formula collapses to the true HTF EMA value the native
-          // HTF chart would show. In-between, it's an exact replay of
-          // the in-progress HTF EMA — what TV's live weekly chart
-          // would display at this very tick.
-          const _liveBlendEma = (closedEma, len, currentPrice) => {
-            if (!Number.isFinite(closedEma) || !Number.isFinite(currentPrice)) {
-              return closedEma;
-            }
-            const alpha = 2 / (len + 1);
-            return alpha * currentPrice + (1 - alpha) * closedEma;
-          };
-
           // Single per-MA block, repeated 10 times below. For HTF
           // MAs we manually bucket the chart's daily closes into HTF
           // buckets and compute EMA / SMA on the array of sealed
@@ -632,7 +612,7 @@
               }
               st.lastClose = close;
             }
-            ma1Ema = _liveBlendEma(emaArray(st.closes, ma1Len), ma1Len, close);
+            ma1Ema = emaArray(st.closes, ma1Len);
             ma1Sma = smaArray(st.closes, ma1Len);
           }
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
@@ -657,7 +637,7 @@
               }
               st.lastClose = close;
             }
-            ma2Ema = _liveBlendEma(emaArray(st.closes, ma2Len), ma2Len, close);
+            ma2Ema = emaArray(st.closes, ma2Len);
             ma2Sma = smaArray(st.closes, ma2Len);
           }
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
@@ -682,7 +662,7 @@
               }
               st.lastClose = close;
             }
-            ma3Ema = _liveBlendEma(emaArray(st.closes, ma3Len), ma3Len, close);
+            ma3Ema = emaArray(st.closes, ma3Len);
             ma3Sma = smaArray(st.closes, ma3Len);
           }
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
@@ -707,7 +687,7 @@
               }
               st.lastClose = close;
             }
-            ma4Ema = _liveBlendEma(emaArray(st.closes, ma4Len), ma4Len, close);
+            ma4Ema = emaArray(st.closes, ma4Len);
             ma4Sma = smaArray(st.closes, ma4Len);
           }
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
@@ -732,7 +712,7 @@
               }
               st.lastClose = close;
             }
-            ma5Ema = _liveBlendEma(emaArray(st.closes, ma5Len), ma5Len, close);
+            ma5Ema = emaArray(st.closes, ma5Len);
             ma5Sma = smaArray(st.closes, ma5Len);
           }
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
@@ -757,7 +737,7 @@
               }
               st.lastClose = close;
             }
-            ma6Ema = _liveBlendEma(emaArray(st.closes, ma6Len), ma6Len, close);
+            ma6Ema = emaArray(st.closes, ma6Len);
             ma6Sma = smaArray(st.closes, ma6Len);
           }
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
@@ -782,7 +762,7 @@
               }
               st.lastClose = close;
             }
-            ma7Ema = _liveBlendEma(emaArray(st.closes, ma7Len), ma7Len, close);
+            ma7Ema = emaArray(st.closes, ma7Len);
             ma7Sma = smaArray(st.closes, ma7Len);
           }
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
@@ -807,7 +787,7 @@
               }
               st.lastClose = close;
             }
-            ma8Ema = _liveBlendEma(emaArray(st.closes, ma8Len), ma8Len, close);
+            ma8Ema = emaArray(st.closes, ma8Len);
             ma8Sma = smaArray(st.closes, ma8Len);
           }
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
@@ -832,7 +812,7 @@
               }
               st.lastClose = close;
             }
-            ma9Ema = _liveBlendEma(emaArray(st.closes, ma9Len), ma9Len, close);
+            ma9Ema = emaArray(st.closes, ma9Len);
             ma9Sma = smaArray(st.closes, ma9Len);
           }
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
@@ -857,7 +837,7 @@
               }
               st.lastClose = close;
             }
-            ma10Ema = _liveBlendEma(emaArray(st.closes, ma10Len), ma10Len, close);
+            ma10Ema = emaArray(st.closes, ma10Len);
             ma10Sma = smaArray(st.closes, ma10Len);
           }
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);

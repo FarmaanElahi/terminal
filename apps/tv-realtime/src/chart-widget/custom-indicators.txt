@@ -597,7 +597,13 @@
           if (!this._htfState) {
             this._htfState = [];
             for (let i = 0; i < 10; i++) {
-              this._htfState.push({ bucket: null, lastClose: NaN, closes: [] });
+              this._htfState.push({
+                bucket: null,
+                lastClose: NaN,
+                closes: [],
+                pendingEma: NaN,
+                pendingSma: NaN,
+              });
             }
           }
           let barTimeMs = NaN;
@@ -607,9 +613,14 @@
           // MAs we manually bucket the chart's daily closes into HTF
           // buckets and compute EMA / SMA on the array of sealed
           // bucket-closes — same math TV would run on a native HTF
-          // chart, with the result forward-filled across each chart
-          // bar within the active bucket. For current-TF MAs we use
-          // the native PineJS.Std functions directly.
+          // chart. We emit the sealed HTF MA value ONE bar AFTER the
+          // bucket transition (i.e. on the daily bar that follows the
+          // bucket's last day), and NaN on every other bar. For a
+          // weekly HTF that puts the dot on the Monday-after-Friday
+          // session bar in chart-local terms (= the user's "Friday"
+          // close-of-week visual placement instead of Thursday). For
+          // current-TF MAs we use the native PineJS.Std functions
+          // directly.
           //
           // PineJS.Std.ema / Std.sma are positional, so they're ALWAYS
           // called the same number of times in the same order — even
@@ -638,8 +649,10 @@
               }
               st.lastClose = close;
             }
-            ma1Ema = bucketChanged ? emaArray(st.closes, ma1Len) : NaN;
-            ma1Sma = bucketChanged ? smaArray(st.closes, ma1Len) : NaN;
+            ma1Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma1Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma1Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma1Len) : NaN;
           }
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
 
@@ -665,8 +678,10 @@
               }
               st.lastClose = close;
             }
-            ma2Ema = bucketChanged ? emaArray(st.closes, ma2Len) : NaN;
-            ma2Sma = bucketChanged ? smaArray(st.closes, ma2Len) : NaN;
+            ma2Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma2Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma2Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma2Len) : NaN;
           }
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
 
@@ -692,8 +707,10 @@
               }
               st.lastClose = close;
             }
-            ma3Ema = bucketChanged ? emaArray(st.closes, ma3Len) : NaN;
-            ma3Sma = bucketChanged ? smaArray(st.closes, ma3Len) : NaN;
+            ma3Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma3Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma3Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma3Len) : NaN;
           }
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
 
@@ -719,8 +736,10 @@
               }
               st.lastClose = close;
             }
-            ma4Ema = bucketChanged ? emaArray(st.closes, ma4Len) : NaN;
-            ma4Sma = bucketChanged ? smaArray(st.closes, ma4Len) : NaN;
+            ma4Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma4Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma4Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma4Len) : NaN;
           }
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
 
@@ -746,8 +765,10 @@
               }
               st.lastClose = close;
             }
-            ma5Ema = bucketChanged ? emaArray(st.closes, ma5Len) : NaN;
-            ma5Sma = bucketChanged ? smaArray(st.closes, ma5Len) : NaN;
+            ma5Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma5Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma5Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma5Len) : NaN;
           }
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
 
@@ -773,8 +794,10 @@
               }
               st.lastClose = close;
             }
-            ma6Ema = bucketChanged ? emaArray(st.closes, ma6Len) : NaN;
-            ma6Sma = bucketChanged ? smaArray(st.closes, ma6Len) : NaN;
+            ma6Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma6Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma6Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma6Len) : NaN;
           }
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
 
@@ -800,8 +823,10 @@
               }
               st.lastClose = close;
             }
-            ma7Ema = bucketChanged ? emaArray(st.closes, ma7Len) : NaN;
-            ma7Sma = bucketChanged ? smaArray(st.closes, ma7Len) : NaN;
+            ma7Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma7Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma7Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma7Len) : NaN;
           }
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
 
@@ -827,8 +852,10 @@
               }
               st.lastClose = close;
             }
-            ma8Ema = bucketChanged ? emaArray(st.closes, ma8Len) : NaN;
-            ma8Sma = bucketChanged ? smaArray(st.closes, ma8Len) : NaN;
+            ma8Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma8Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma8Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma8Len) : NaN;
           }
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
 
@@ -854,8 +881,10 @@
               }
               st.lastClose = close;
             }
-            ma9Ema = bucketChanged ? emaArray(st.closes, ma9Len) : NaN;
-            ma9Sma = bucketChanged ? smaArray(st.closes, ma9Len) : NaN;
+            ma9Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma9Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma9Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma9Len) : NaN;
           }
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
 
@@ -881,8 +910,10 @@
               }
               st.lastClose = close;
             }
-            ma10Ema = bucketChanged ? emaArray(st.closes, ma10Len) : NaN;
-            ma10Sma = bucketChanged ? smaArray(st.closes, ma10Len) : NaN;
+            ma10Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
+            ma10Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
+            st.pendingEma = bucketChanged ? emaArray(st.closes, ma10Len) : NaN;
+            st.pendingSma = bucketChanged ? smaArray(st.closes, ma10Len) : NaN;
           }
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
           return [

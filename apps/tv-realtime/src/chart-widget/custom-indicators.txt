@@ -314,6 +314,18 @@
       constructor: function () {
         this.init = function (ctx, inputCallback) {
           this._context = ctx;
+          // Resolve the chart's main ticker — `new_sym(0, res)`
+          // worked in older CL builds, but newer ones throw
+          // `Cannot use 'in' operator to search for 'inputs' in 0`
+          // because they do `"inputs" in <arg>` internally. The
+          // first argument must be a ticker string, not 0.
+          const sym = ctx && ctx.symbol;
+          const mainTicker =
+            (sym &&
+              (sym.ticker ||
+                (sym.info && (sym.info.ticker || sym.info.name)) ||
+                sym.tickerid)) ||
+            "";
           const N = 10;
           const slots = new Array(N).fill(0);
           const distinct = {};
@@ -326,7 +338,7 @@
             if (!res) continue;
             if (distinct[res] === undefined) {
               distinct[res] = nextSlot++;
-              this._context.new_sym(0, res);
+              this._context.new_sym(mainTicker, res);
             }
             slots[i] = distinct[res];
           }

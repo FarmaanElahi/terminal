@@ -147,7 +147,9 @@ export function repairChartContent(content: string): string {
   try {
     parsed = JSON.parse(content);
   } catch {
-    return content;
+    // Outer content itself is unparseable (e.g. literal "undefined")
+    // — no salvage; return empty so the caller can drop / blank.
+    return "";
   }
   try {
     return JSON.stringify(parsed, undefinedScrubber);
@@ -158,9 +160,9 @@ export function repairChartContent(content: string): string {
 
 function undefinedScrubber(_key: string, value: unknown): unknown {
   if (value === undefined) return null;
-  if (value === "undefined") return null;
   if (typeof value === "string") {
     const trimmed = value.trim();
+    if (trimmed.toLowerCase() === "undefined") return null;
     if (
       trimmed.length > 0 &&
       (trimmed.charAt(0) === "{" || trimmed.charAt(0) === "[")
@@ -172,7 +174,10 @@ function undefinedScrubber(_key: string, value: unknown): unknown {
         const inner = JSON.parse(value);
         return JSON.stringify(inner, undefinedScrubber);
       } catch {
-        return value;
+        // Looked like JSON but didn't parse — likely contains a bare
+        // `undefined` token. Null it out so a later JSON.parse on
+        // this field doesn't crash.
+        return null;
       }
     }
   }

@@ -1075,13 +1075,21 @@
     // and recursively round-tripped through the same replacer.
     function _undefScrub(_key, value) {
       if (value === undefined) return null;
-      if (value === "undefined") return null;
       if (typeof value === "string") {
         var t = value.trim();
+        // Catch any case-variant of "undefined" — TV occasionally
+        // emits it with surrounding whitespace too.
+        if (t.toLowerCase() === "undefined") return null;
+        // Nested JSON-in-string (TV double-encodes some sub-docs).
         if (t.length > 0 && (t.charAt(0) === "{" || t.charAt(0) === "[")) {
           try {
             return JSON.stringify(JSON.parse(value), _undefScrub);
-          } catch (_e) { /* not JSON */ }
+          } catch (_e) {
+            // Looked like JSON but won't parse — almost certainly
+            // contains a bare `undefined` token. Null it out so TV's
+            // later JSON.parse(thisField) doesn't crash.
+            return null;
+          }
         }
       }
       return value;
@@ -1090,7 +1098,16 @@
       if (typeof content !== "string" || content === "") return content;
       var parsed;
       try { parsed = JSON.parse(content); }
-      catch (_e) { return content; }
+      catch (_e) {
+        // Outer content itself is unparseable (e.g. the literal 9-char
+        // string "undefined"). No salvage — return empty so TV opens
+        // a fresh chart instead of crashing.
+        console.warn(
+          "[bridge:saveload] _repairContent: outer JSON.parse failed " +
+            "(len=" + content.length + ", head=\"" + content.slice(0, 32) + "\")",
+        );
+        return "";
+      }
       try { return JSON.stringify(parsed, _undefScrub); }
       catch (_e) { return content; }
     }
@@ -1127,16 +1144,25 @@
             }
           }
         }
+        // Scrub at the source — any in-session loadChart pulls
+        // from `_charts`, so dirty content stored here would
+        // throw on the next Load-dialog pick before the 1s
+        // chartStorageSave flush ever runs.
+        var rawContent = chartData.content || "";
+        var cleanContent = _repairContent(rawContent);
+        if (cleanContent !== rawContent) {
+          console.warn(
+            "[bridge:saveload] saveChart scrubbed undefined out of " +
+              "content (" + rawContent.length + "B → " +
+              cleanContent.length + "B)",
+          );
+        }
         var saved = {
           id: chartData.id,
           name: chartData.name,
           symbol: chartData.symbol,
           resolution: chartData.resolution,
-          // Scrub at the source — any in-session loadChart pulls
-          // from `_charts`, so dirty content stored here would
-          // throw on the next Load-dialog pick before the 1s
-          // chartStorageSave flush ever runs.
-          content: _repairContent(chartData.content),
+          content: cleanContent,
           timestamp: Math.round(Date.now() / 1000),
         };
         _charts.push(saved);
@@ -1151,7 +1177,24 @@
           if (_charts[i].id === id) {
             _currentChartId = _charts[i].id;
             _currentChartName = _charts[i].name;
-            return Promise.resolve(_charts[i].content);
+            // Defensive re-scrub on read. If saveChart's scrub
+            // failed or the cache picked up a dirty blob through
+            // any other path, this catches it before TV.loadChart's
+            // JSON.parse can crash. The cleaned version is also
+            // written back into _charts + flagged dirty so the
+            // next flush persists the fix.
+            var raw = _charts[i].content;
+            var clean = _repairContent(raw);
+            if (clean !== raw) {
+              console.warn(
+                "[bridge:saveload] getChartContent re-scrubbed " +
+                  "cached content for id=" + id +
+                  " (" + raw.length + "B → " + clean.length + "B)",
+              );
+              _charts[i].content = clean;
+              _isDirty = true;
+            }
+            return Promise.resolve(clean);
           }
         }
         return Promise.reject(new Error("The chart does not exist"));

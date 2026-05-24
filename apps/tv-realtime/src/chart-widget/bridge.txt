@@ -1062,6 +1062,39 @@
       return String(layoutId) + "/" + String(chartId);
     }
 
+    // ── Repair on save ───────────────────────────────────────────
+    // TV occasionally serializes a study mid-load and leaves the
+    // literal string "undefined" inside the blob. On the next
+    // loadChart, TV calls JSON.parse on that nested field and
+    // crashes with `SyntaxError: "undefined" is not valid JSON`.
+    //
+    // Done at serialization time via JSON.stringify's replacer:
+    // any `undefined` value (JS) or `"undefined"` string becomes
+    // null. Strings whose trim starts with `{` / `[` are parsed
+    // as nested JSON-in-string (TV double-encodes some fields)
+    // and recursively round-tripped through the same replacer.
+    function _undefScrub(_key, value) {
+      if (value === undefined) return null;
+      if (value === "undefined") return null;
+      if (typeof value === "string") {
+        var t = value.trim();
+        if (t.length > 0 && (t.charAt(0) === "{" || t.charAt(0) === "[")) {
+          try {
+            return JSON.stringify(JSON.parse(value), _undefScrub);
+          } catch (_e) { /* not JSON */ }
+        }
+      }
+      return value;
+    }
+    function _repairContent(content) {
+      if (typeof content !== "string" || content === "") return content;
+      var parsed;
+      try { parsed = JSON.parse(content); }
+      catch (_e) { return content; }
+      try { return JSON.stringify(parsed, _undefScrub); }
+      catch (_e) { return content; }
+    }
+
     const saveLoadAdapter = {
       getAllCharts: function () {
         return Promise.resolve(_charts);
@@ -1099,7 +1132,11 @@
           name: chartData.name,
           symbol: chartData.symbol,
           resolution: chartData.resolution,
-          content: chartData.content,
+          // Scrub at the source — any in-session loadChart pulls
+          // from `_charts`, so dirty content stored here would
+          // throw on the next Load-dialog pick before the 1s
+          // chartStorageSave flush ever runs.
+          content: _repairContent(chartData.content),
           timestamp: Math.round(Date.now() / 1000),
         };
         _charts.push(saved);

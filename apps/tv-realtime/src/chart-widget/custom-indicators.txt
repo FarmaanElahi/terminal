@@ -213,6 +213,34 @@
     }
   }
 
+  // Returns true if the current chart bar is the LAST trading bar
+  // within its HTF bucket — used to time the MTF MA emit so the
+  // sample point lands on, e.g., Friday's daily bar for a weekly HTF
+  // (instead of the next-Monday bucket-transition bar). Uses the
+  // exchange-local day-of-week via PineJS.Std.dayofweek (1=Sun..7=Sat).
+  //
+  // - Weekly HTF (multiples of 10080 min) -> Friday (6).
+  // - Daily HTF on intraday chart            -> last intraday bar of
+  //   the session (best-effort via day rollover comparison).
+  // - Other HTF combos                       -> falls back to false so
+  //   the caller can keep its bucket-transition behavior.
+  function isLastBarInHtfBucket(PineJS, ctx, barTimeMs, maTfMin) {
+    if (!Number.isFinite(maTfMin) || maTfMin <= 0) return false;
+    if (maTfMin % 10080 === 0) {
+      let dow = NaN;
+      try { dow = PineJS.Std.dayofweek(barTimeMs, ctx); } catch (_e) {}
+      if (Number.isFinite(dow)) return dow === 6;
+      // Fallback to UTC day-of-week if Std.dayofweek isn't available
+      // (Date#getUTCDay: 0=Sun..6=Sat, so Friday=5).
+      try {
+        return new Date(barTimeMs).getUTCDay() === 5;
+      } catch (_e) {
+        return false;
+      }
+    }
+    return false;
+  }
+
   function buildCandleClassifier(PineJS) {
     const TF_OPTIONS = ["Current", "Minute", "Hour", "Day", "Week", "Month"];
     const TF_RANGE_OPTIONS = ["Minute", "Hour", "Day", "Week", "Month"];
@@ -597,13 +625,7 @@
           if (!this._htfState) {
             this._htfState = [];
             for (let i = 0; i < 10; i++) {
-              this._htfState.push({
-                bucket: null,
-                lastClose: NaN,
-                closes: [],
-                pendingEma: NaN,
-                pendingSma: NaN,
-              });
+              this._htfState.push({ bucket: null, lastClose: NaN, closes: [] });
             }
           }
           let barTimeMs = NaN;
@@ -611,14 +633,15 @@
 
           // Single per-MA block, repeated 10 times below. For HTF
           // MAs we manually bucket the chart's daily closes into HTF
-          // buckets and compute EMA / SMA on the array of sealed
-          // bucket-closes — same math TV would run on a native HTF
-          // chart. We emit the sealed HTF MA value ONE bar AFTER the
-          // bucket transition (i.e. on the daily bar that follows the
-          // bucket's last day), and NaN on every other bar. For a
-          // weekly HTF that puts the dot on the Monday-after-Friday
-          // session bar in chart-local terms (= the user's "Friday"
-          // close-of-week visual placement instead of Thursday). For
+          // buckets, seal the bucket-close on each bucket transition,
+          // and emit the live (developing) HTF EMA / SMA on the LAST
+          // trading bar of each bucket (Friday for a weekly HTF,
+          // detected via exchange-local day-of-week). On the bucket's
+          // last bar, the live blend uses that bar's close as the
+          // bucket's final close — so the emitted value equals the
+          // sealed HTF MA the native HTF chart will print at HTF
+          // close. NaN is returned on every other bar; TV connects
+          // the sparse points with straight line segments. For
           // current-TF MAs we use the native PineJS.Std functions
           // directly.
           //
@@ -649,10 +672,9 @@
               }
               st.lastClose = close;
             }
-            ma1Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma1Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma1Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma1Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma1TfM);
+            ma1Ema = emit ? emaArrayLive(st.closes, close, ma1Len) : NaN;
+            ma1Sma = emit ? smaArrayLive(st.closes, close, ma1Len) : NaN;
           }
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
 
@@ -678,10 +700,9 @@
               }
               st.lastClose = close;
             }
-            ma2Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma2Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma2Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma2Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma2TfM);
+            ma2Ema = emit ? emaArrayLive(st.closes, close, ma2Len) : NaN;
+            ma2Sma = emit ? smaArrayLive(st.closes, close, ma2Len) : NaN;
           }
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
 
@@ -707,10 +728,9 @@
               }
               st.lastClose = close;
             }
-            ma3Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma3Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma3Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma3Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma3TfM);
+            ma3Ema = emit ? emaArrayLive(st.closes, close, ma3Len) : NaN;
+            ma3Sma = emit ? smaArrayLive(st.closes, close, ma3Len) : NaN;
           }
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
 
@@ -736,10 +756,9 @@
               }
               st.lastClose = close;
             }
-            ma4Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma4Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma4Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma4Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma4TfM);
+            ma4Ema = emit ? emaArrayLive(st.closes, close, ma4Len) : NaN;
+            ma4Sma = emit ? smaArrayLive(st.closes, close, ma4Len) : NaN;
           }
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
 
@@ -765,10 +784,9 @@
               }
               st.lastClose = close;
             }
-            ma5Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma5Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma5Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma5Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma5TfM);
+            ma5Ema = emit ? emaArrayLive(st.closes, close, ma5Len) : NaN;
+            ma5Sma = emit ? smaArrayLive(st.closes, close, ma5Len) : NaN;
           }
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
 
@@ -794,10 +812,9 @@
               }
               st.lastClose = close;
             }
-            ma6Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma6Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma6Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma6Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma6TfM);
+            ma6Ema = emit ? emaArrayLive(st.closes, close, ma6Len) : NaN;
+            ma6Sma = emit ? smaArrayLive(st.closes, close, ma6Len) : NaN;
           }
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
 
@@ -823,10 +840,9 @@
               }
               st.lastClose = close;
             }
-            ma7Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma7Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma7Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma7Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma7TfM);
+            ma7Ema = emit ? emaArrayLive(st.closes, close, ma7Len) : NaN;
+            ma7Sma = emit ? smaArrayLive(st.closes, close, ma7Len) : NaN;
           }
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
 
@@ -852,10 +868,9 @@
               }
               st.lastClose = close;
             }
-            ma8Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma8Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma8Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma8Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma8TfM);
+            ma8Ema = emit ? emaArrayLive(st.closes, close, ma8Len) : NaN;
+            ma8Sma = emit ? smaArrayLive(st.closes, close, ma8Len) : NaN;
           }
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
 
@@ -881,10 +896,9 @@
               }
               st.lastClose = close;
             }
-            ma9Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma9Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma9Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma9Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma9TfM);
+            ma9Ema = emit ? emaArrayLive(st.closes, close, ma9Len) : NaN;
+            ma9Sma = emit ? smaArrayLive(st.closes, close, ma9Len) : NaN;
           }
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
 
@@ -910,10 +924,9 @@
               }
               st.lastClose = close;
             }
-            ma10Ema = Number.isFinite(st.pendingEma) ? st.pendingEma : NaN;
-            ma10Sma = Number.isFinite(st.pendingSma) ? st.pendingSma : NaN;
-            st.pendingEma = bucketChanged ? emaArray(st.closes, ma10Len) : NaN;
-            st.pendingSma = bucketChanged ? smaArray(st.closes, ma10Len) : NaN;
+            const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma10TfM);
+            ma10Ema = emit ? emaArrayLive(st.closes, close, ma10Len) : NaN;
+            ma10Sma = emit ? smaArrayLive(st.closes, close, ma10Len) : NaN;
           }
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
           return [

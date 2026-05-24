@@ -1062,56 +1062,6 @@
       return String(layoutId) + "/" + String(chartId);
     }
 
-    // ── Repair on save ───────────────────────────────────────────
-    // TV occasionally serializes a study mid-load and leaves the
-    // literal string "undefined" inside the blob. On the next
-    // loadChart, TV calls JSON.parse on that nested field and
-    // crashes with `SyntaxError: "undefined" is not valid JSON`.
-    //
-    // Done at serialization time via JSON.stringify's replacer:
-    // any `undefined` value (JS) or `"undefined"` string becomes
-    // null. Strings whose trim starts with `{` / `[` are parsed
-    // as nested JSON-in-string (TV double-encodes some fields)
-    // and recursively round-tripped through the same replacer.
-    function _undefScrub(_key, value) {
-      if (value === undefined) return null;
-      if (typeof value === "string") {
-        var t = value.trim();
-        // Catch any case-variant of "undefined" — TV occasionally
-        // emits it with surrounding whitespace too.
-        if (t.toLowerCase() === "undefined") return null;
-        // Nested JSON-in-string (TV double-encodes some sub-docs).
-        if (t.length > 0 && (t.charAt(0) === "{" || t.charAt(0) === "[")) {
-          try {
-            return JSON.stringify(JSON.parse(value), _undefScrub);
-          } catch (_e) {
-            // Looked like JSON but won't parse — almost certainly
-            // contains a bare `undefined` token. Null it out so TV's
-            // later JSON.parse(thisField) doesn't crash.
-            return null;
-          }
-        }
-      }
-      return value;
-    }
-    function _repairContent(content) {
-      if (typeof content !== "string" || content === "") return content;
-      var parsed;
-      try { parsed = JSON.parse(content); }
-      catch (_e) {
-        // Outer content itself is unparseable (e.g. the literal 9-char
-        // string "undefined"). No salvage — return empty so TV opens
-        // a fresh chart instead of crashing.
-        console.warn(
-          "[bridge:saveload] _repairContent: outer JSON.parse failed " +
-            "(len=" + content.length + ", head=\"" + content.slice(0, 32) + "\")",
-        );
-        return "";
-      }
-      try { return JSON.stringify(parsed, _undefScrub); }
-      catch (_e) { return content; }
-    }
-
     const saveLoadAdapter = {
       getAllCharts: function () {
         return Promise.resolve(_charts);
@@ -1144,25 +1094,27 @@
             }
           }
         }
-        // Scrub at the source — any in-session loadChart pulls
-        // from `_charts`, so dirty content stored here would
-        // throw on the next Load-dialog pick before the 1s
-        // chartStorageSave flush ever runs.
-        var rawContent = chartData.content || "";
-        var cleanContent = _repairContent(rawContent);
-        if (cleanContent !== rawContent) {
+        // Parse the content string into an object before storing.
+        // Doing it this way (vs. holding the raw string) implicitly
+        // rejects any structurally broken blobs TV sometimes emits
+        // — JSON.parse throws and we reject the save instead of
+        // poisoning _charts.
+        var parsedContent;
+        try { parsedContent = JSON.parse(chartData.content); }
+        catch (err) {
           console.warn(
-            "[bridge:saveload] saveChart scrubbed undefined out of " +
-              "content (" + rawContent.length + "B → " +
-              cleanContent.length + "B)",
+            "[bridge:saveload] saveChart rejected — content is not " +
+              "valid JSON:",
+            err,
           );
+          return Promise.reject(new Error("Chart content is not valid JSON"));
         }
         var saved = {
           id: chartData.id,
           name: chartData.name,
           symbol: chartData.symbol,
           resolution: chartData.resolution,
-          content: cleanContent,
+          content: parsedContent,
           timestamp: Math.round(Date.now() / 1000),
         };
         _charts.push(saved);
@@ -1177,24 +1129,14 @@
           if (_charts[i].id === id) {
             _currentChartId = _charts[i].id;
             _currentChartName = _charts[i].name;
-            // Defensive re-scrub on read. If saveChart's scrub
-            // failed or the cache picked up a dirty blob through
-            // any other path, this catches it before TV.loadChart's
-            // JSON.parse can crash. The cleaned version is also
-            // written back into _charts + flagged dirty so the
-            // next flush persists the fix.
-            var raw = _charts[i].content;
-            var clean = _repairContent(raw);
-            if (clean !== raw) {
-              console.warn(
-                "[bridge:saveload] getChartContent re-scrubbed " +
-                  "cached content for id=" + id +
-                  " (" + raw.length + "B → " + clean.length + "B)",
-              );
-              _charts[i].content = clean;
-              _isDirty = true;
-            }
-            return Promise.resolve(clean);
+            // Round-trip back to the JSON string TV expects. The
+            // stringify is the inverse of the parse in saveChart;
+            // any field that couldn't be represented in JSON
+            // (undefined values etc.) is naturally dropped here.
+            var content;
+            try { content = JSON.stringify(_charts[i].content); }
+            catch (_e) { content = ""; }
+            return Promise.resolve(content || "");
           }
         }
         return Promise.reject(new Error("The chart does not exist"));
@@ -1214,20 +1156,41 @@
       getStudyTemplateContent: function (info) {
         for (var i = 0; i < _studyTemplates.length; ++i) {
           if (_studyTemplates[i].name === info.name) {
-            return Promise.resolve(_studyTemplates[i].content);
+            // Mirror saveStudyTemplate: stored as object, return as
+            // JSON string (TV expects a string here).
+            var content;
+            try { content = JSON.stringify(_studyTemplates[i].content); }
+            catch (_e) { content = ""; }
+            return Promise.resolve(content || "");
           }
         }
         return Promise.reject(new Error("The study template does not exist"));
       },
 
       saveStudyTemplate: function (info) {
+        // Same parse-on-save pattern as saveChart — rejects bad JSON
+        // before it poisons the cache.
+        var parsedContent = null;
+        if (info.content) {
+          try { parsedContent = JSON.parse(info.content); }
+          catch (err) {
+            console.warn(
+              "[bridge:saveload] saveStudyTemplate rejected — content " +
+                "is not valid JSON:",
+              err,
+            );
+            return Promise.reject(
+              new Error("Study template content is not valid JSON"),
+            );
+          }
+        }
         for (var i = 0; i < _studyTemplates.length; ++i) {
           if (_studyTemplates[i].name === info.name) {
             _studyTemplates.splice(i, 1);
             break;
           }
         }
-        _studyTemplates.push(info);
+        _studyTemplates.push({ name: info.name, content: parsedContent });
         _isDirty = true;
         return Promise.resolve();
       },

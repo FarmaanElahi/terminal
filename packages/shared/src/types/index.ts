@@ -336,16 +336,26 @@ export interface ChartStorageChart {
   name: string;
   symbol: string;
   resolution: string;
-  /** Opaque JSON string from `widget.save()` — round-tripped verbatim. */
-  content: string;
+  /**
+   * Chart state as a parsed object (not a JSON string). TV hands us a
+   * stringified blob via `chartData.content`; the iframe adapter
+   * parses it before storage so:
+   *   1. Structurally broken content (bare `undefined` tokens etc.)
+   *      throws on save and never gets persisted.
+   *   2. The whole prefs blob isn't double-encoded.
+   * On read the adapter `JSON.stringify`s it back into the string
+   * TV expects.
+   */
+  content: unknown;
   /** Epoch seconds of the most recent save (matches TV's convention). */
   timestamp: number;
 }
 
-/** Study template entry — opaque content. */
+/** Study template entry — content stored as a parsed object, same
+ *  rationale as ChartStorageChart.content. */
 export interface ChartStorageStudyTemplate {
   name: string;
-  content: string;
+  content: unknown;
 }
 
 /** Drawing template entry — keyed by `(toolName, name)`. */

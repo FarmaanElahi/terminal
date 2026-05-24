@@ -44,7 +44,7 @@ import {
 } from "react";
 
 import { useAlertsDialogStore } from "../../../stores/alerts-dialog-store.js";
-import { repairChartStorage, usePrefsStore } from "../../../stores/prefs-store.js";
+import { usePrefsStore } from "../../../stores/prefs-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
@@ -856,19 +856,16 @@ export function UpstoxChartWidget({
 
     // ── Chart storage (TV save_load_adapter backing) ──────────────
     // The iframe's adapter loads the snapshot once on init and
-    // flushes the whole thing back ≤ 1×/s when dirty. We just round-
-    // trip it through the prefs store; serializePrefs picks it up on
-    // the next chrome.storage.local write.
-    //
-    // Both directions go through `repairChartStorage` which scrubs
-    // any TV-bug `"undefined"` strings out of each chart's content
-    // (replaces them with null). Without this, the next loadChart's
-    // JSON.parse throws — see prefs-store.ts for the walker.
+    // flushes the whole thing back ≤ 1×/s when dirty. Chart and
+    // study-template `content` fields are parsed objects (not JSON
+    // strings) — the iframe-side adapter does JSON.parse on save
+    // and JSON.stringify on read, which also implicitly rejects
+    // any structurally broken blobs TV occasionally produces.
     bridge.handle("chartStorageLoad", async () => {
-      return repairChartStorage(usePrefsStore.getState().chartStorage);
+      return usePrefsStore.getState().chartStorage;
     });
     bridge.handle("chartStorageSave", async ({ snapshot }) => {
-      usePrefsStore.getState().setChartStorage(repairChartStorage(snapshot));
+      usePrefsStore.getState().setChartStorage(snapshot);
     });
 
     // Chart layout / template persistence is owned end-to-end by the

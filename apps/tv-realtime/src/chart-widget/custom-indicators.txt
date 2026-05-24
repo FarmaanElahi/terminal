@@ -105,6 +105,65 @@
     }
   }
 
+  // Map a bar's epoch-ms timestamp + an HTF (in minutes) to a stable
+  // bucket key. Used by the manual HTF aggregation to detect when the
+  // chart has crossed an HTF bar boundary (e.g. a new week started).
+  //
+  // Boundaries are aligned to recognisable calendar units so the
+  // resulting EMA matches what TV would compute on a native HTF
+  // chart for the same market:
+  //
+  //   - Multiples of 1440 minutes (daily)   : 24h blocks from UTC midnight.
+  //   - Multiples of 10080 minutes (weekly) : 7-day blocks anchored to
+  //     Monday 00:00 UTC (the +3d offset shifts the Thursday-aligned
+  //     Unix epoch back to a Monday start).
+  //   - Multiples of 43200 minutes (monthly): calendar-month blocks
+  //     via Date.getUTCFullYear / getUTCMonth.
+  //   - Anything else: plain N-minute blocks from epoch.
+  function htfBucketKey(barTimeMs, maTfMin) {
+    if (
+      !Number.isFinite(barTimeMs) ||
+      !Number.isFinite(maTfMin) ||
+      maTfMin <= 0
+    ) {
+      return null;
+    }
+    if (maTfMin % 1440 === 0) {
+      const days = maTfMin / 1440;
+      return Math.floor(barTimeMs / (days * 86_400_000));
+    }
+    if (maTfMin % 10080 === 0) {
+      const weeks = maTfMin / 10080;
+      return Math.floor((barTimeMs + 3 * 86_400_000) / (weeks * 7 * 86_400_000));
+    }
+    if (maTfMin % 43200 === 0) {
+      const months = maTfMin / 43200;
+      const d = new Date(barTimeMs);
+      return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / months);
+    }
+    return Math.floor(barTimeMs / (maTfMin * 60_000));
+  }
+
+  // SMA / EMA over a plain array of (sealed) HTF closes. Returns NaN
+  // until at least `length` closes have accumulated.
+  function smaArray(values, length) {
+    if (!values || values.length < length) return NaN;
+    let sum = 0;
+    for (let i = values.length - length; i < values.length; i++) sum += values[i];
+    return sum / length;
+  }
+  function emaArray(values, length) {
+    if (!values || values.length < length) return NaN;
+    const k = 2 / (length + 1);
+    let sum = 0;
+    for (let i = 0; i < length; i++) sum += values[i];
+    let ema = sum / length;
+    for (let i = length; i < values.length; i++) {
+      ema = values[i] * k + ema * (1 - k);
+    }
+    return ema;
+  }
+
   // TradingView period string -> minutes. Pure digits = minutes, otherwise
   // <num><unit> where unit ∈ {S,H,D,W,M}. Returns NaN if unparseable.
   function chartPeriodToMinutes(period) {
@@ -477,26 +536,11 @@
           );
 
           // Resolve the MA's selected TF in minutes. "Current" maps
-          // to the chart's own TF so the ratio reduces to 1.
+          // to the chart's own TF.
           const _maTfMinutes = (base) => {
             const tfUnit = this._input(base + 3);
             if (tfUnit === "Current") return chartMinutes;
             return tfToMinutes(tfUnit, this._input(base + 4));
-          };
-          // Equivalent length = userLen * (maTf / chartTf), rounded.
-          // 20 EMA on 1H = 80 EMA on 15m (4x bars per HTF bar).
-          const _equivLen = (base) => {
-            const userLen = Math.max(1, Math.floor(this._input(base + 1)));
-            const maTfM = _maTfMinutes(base);
-            if (
-              !Number.isFinite(maTfM) ||
-              !Number.isFinite(chartMinutes) ||
-              chartMinutes <= 0
-            ) {
-              return userLen;
-            }
-            const ratio = maTfM / chartMinutes;
-            return Math.max(1, Math.round(userLen * ratio));
           };
           // Pick the MA's output value: NaN if disabled, if the
           // selected MA TF is LOWER than the chart TF (can't compute
@@ -510,7 +554,6 @@
               Number.isFinite(maTfM) &&
               chartMinutes > maTfM
             ) {
-              // Higher-into-lower only — can't render e.g. 5m MA on a 1H chart.
               return NaN;
             }
             if (this._input(base + 5) === "Specific" && Number.isFinite(chartMinutes)) {
@@ -523,69 +566,280 @@
             return this._input(base + 2) === "SMA" ? sma : ema;
           };
 
-          // Each MA: compute on the chart's existing closeS with an
-          // equivalent length. No new_sym/select_sym — the smoothing
-          // *approximates* the HTF MA on the chart's native series
-          // without the staircase a multi-symbol fetch produces.
+          // HTF aggregation state — one slot per MA, populated lazily.
+          // Tracks the current HTF bucket, the most recent close
+          // observed within it, and the running array of sealed HTF
+          // closes that the SMA/EMA are computed over.
+          if (!this._htfState) {
+            this._htfState = [];
+            for (let i = 0; i < 10; i++) {
+              this._htfState.push({ bucket: null, lastClose: NaN, closes: [] });
+            }
+          }
+          let barTimeMs = NaN;
+          try { barTimeMs = PineJS.Std.time(this._context); } catch (_e) {}
+
+          // Single per-MA block, repeated 10 times below. For HTF
+          // MAs we manually bucket the chart's daily closes into HTF
+          // buckets and compute EMA / SMA on the array of sealed
+          // bucket-closes — same math TV would run on a native HTF
+          // chart, with the result forward-filled across each chart
+          // bar within the active bucket. For current-TF MAs we use
+          // the native PineJS.Std functions directly.
+          //
+          // PineJS.Std.ema / Std.sma are positional, so they're ALWAYS
+          // called the same number of times in the same order — even
+          // when their result is ignored for the HTF branch — to keep
+          // the engine's per-call-site state stable.
 
           // MA 1 (base 0)
-          const ma1Len = _equivLen(0);
-          const ma1Ema = PineJS.Std.ema(closeS, ma1Len, this._context);
-          const ma1Sma = PineJS.Std.sma(closeS, ma1Len, this._context);
+          const ma1Len = Math.max(1, Math.floor(this._input(1)));
+          const ma1EmaStd = PineJS.Std.ema(closeS, ma1Len, this._context);
+          const ma1SmaStd = PineJS.Std.sma(closeS, ma1Len, this._context);
+          const ma1TfM = _maTfMinutes(0);
+          let ma1Ema = ma1EmaStd, ma1Sma = ma1SmaStd;
+          if (Number.isFinite(ma1TfM) && Number.isFinite(chartMinutes) && ma1TfM > chartMinutes) {
+            const st = this._htfState[0];
+            const bk = htfBucketKey(barTimeMs, ma1TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma1Ema = emaArray(st.closes, ma1Len);
+            ma1Sma = smaArray(st.closes, ma1Len);
+          }
           const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
 
           // MA 2 (base 10)
-          const ma2Len = _equivLen(10);
-          const ma2Ema = PineJS.Std.ema(closeS, ma2Len, this._context);
-          const ma2Sma = PineJS.Std.sma(closeS, ma2Len, this._context);
+          const ma2Len = Math.max(1, Math.floor(this._input(11)));
+          const ma2EmaStd = PineJS.Std.ema(closeS, ma2Len, this._context);
+          const ma2SmaStd = PineJS.Std.sma(closeS, ma2Len, this._context);
+          const ma2TfM = _maTfMinutes(10);
+          let ma2Ema = ma2EmaStd, ma2Sma = ma2SmaStd;
+          if (Number.isFinite(ma2TfM) && Number.isFinite(chartMinutes) && ma2TfM > chartMinutes) {
+            const st = this._htfState[1];
+            const bk = htfBucketKey(barTimeMs, ma2TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma2Ema = emaArray(st.closes, ma2Len);
+            ma2Sma = smaArray(st.closes, ma2Len);
+          }
           const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
 
           // MA 3 (base 20)
-          const ma3Len = _equivLen(20);
-          const ma3Ema = PineJS.Std.ema(closeS, ma3Len, this._context);
-          const ma3Sma = PineJS.Std.sma(closeS, ma3Len, this._context);
+          const ma3Len = Math.max(1, Math.floor(this._input(21)));
+          const ma3EmaStd = PineJS.Std.ema(closeS, ma3Len, this._context);
+          const ma3SmaStd = PineJS.Std.sma(closeS, ma3Len, this._context);
+          const ma3TfM = _maTfMinutes(20);
+          let ma3Ema = ma3EmaStd, ma3Sma = ma3SmaStd;
+          if (Number.isFinite(ma3TfM) && Number.isFinite(chartMinutes) && ma3TfM > chartMinutes) {
+            const st = this._htfState[2];
+            const bk = htfBucketKey(barTimeMs, ma3TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma3Ema = emaArray(st.closes, ma3Len);
+            ma3Sma = smaArray(st.closes, ma3Len);
+          }
           const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
 
           // MA 4 (base 30)
-          const ma4Len = _equivLen(30);
-          const ma4Ema = PineJS.Std.ema(closeS, ma4Len, this._context);
-          const ma4Sma = PineJS.Std.sma(closeS, ma4Len, this._context);
+          const ma4Len = Math.max(1, Math.floor(this._input(31)));
+          const ma4EmaStd = PineJS.Std.ema(closeS, ma4Len, this._context);
+          const ma4SmaStd = PineJS.Std.sma(closeS, ma4Len, this._context);
+          const ma4TfM = _maTfMinutes(30);
+          let ma4Ema = ma4EmaStd, ma4Sma = ma4SmaStd;
+          if (Number.isFinite(ma4TfM) && Number.isFinite(chartMinutes) && ma4TfM > chartMinutes) {
+            const st = this._htfState[3];
+            const bk = htfBucketKey(barTimeMs, ma4TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma4Ema = emaArray(st.closes, ma4Len);
+            ma4Sma = smaArray(st.closes, ma4Len);
+          }
           const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
 
           // MA 5 (base 40)
-          const ma5Len = _equivLen(40);
-          const ma5Ema = PineJS.Std.ema(closeS, ma5Len, this._context);
-          const ma5Sma = PineJS.Std.sma(closeS, ma5Len, this._context);
+          const ma5Len = Math.max(1, Math.floor(this._input(41)));
+          const ma5EmaStd = PineJS.Std.ema(closeS, ma5Len, this._context);
+          const ma5SmaStd = PineJS.Std.sma(closeS, ma5Len, this._context);
+          const ma5TfM = _maTfMinutes(40);
+          let ma5Ema = ma5EmaStd, ma5Sma = ma5SmaStd;
+          if (Number.isFinite(ma5TfM) && Number.isFinite(chartMinutes) && ma5TfM > chartMinutes) {
+            const st = this._htfState[4];
+            const bk = htfBucketKey(barTimeMs, ma5TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma5Ema = emaArray(st.closes, ma5Len);
+            ma5Sma = smaArray(st.closes, ma5Len);
+          }
           const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
 
           // MA 6 (base 50)
-          const ma6Len = _equivLen(50);
-          const ma6Ema = PineJS.Std.ema(closeS, ma6Len, this._context);
-          const ma6Sma = PineJS.Std.sma(closeS, ma6Len, this._context);
+          const ma6Len = Math.max(1, Math.floor(this._input(51)));
+          const ma6EmaStd = PineJS.Std.ema(closeS, ma6Len, this._context);
+          const ma6SmaStd = PineJS.Std.sma(closeS, ma6Len, this._context);
+          const ma6TfM = _maTfMinutes(50);
+          let ma6Ema = ma6EmaStd, ma6Sma = ma6SmaStd;
+          if (Number.isFinite(ma6TfM) && Number.isFinite(chartMinutes) && ma6TfM > chartMinutes) {
+            const st = this._htfState[5];
+            const bk = htfBucketKey(barTimeMs, ma6TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma6Ema = emaArray(st.closes, ma6Len);
+            ma6Sma = smaArray(st.closes, ma6Len);
+          }
           const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
 
           // MA 7 (base 60)
-          const ma7Len = _equivLen(60);
-          const ma7Ema = PineJS.Std.ema(closeS, ma7Len, this._context);
-          const ma7Sma = PineJS.Std.sma(closeS, ma7Len, this._context);
+          const ma7Len = Math.max(1, Math.floor(this._input(61)));
+          const ma7EmaStd = PineJS.Std.ema(closeS, ma7Len, this._context);
+          const ma7SmaStd = PineJS.Std.sma(closeS, ma7Len, this._context);
+          const ma7TfM = _maTfMinutes(60);
+          let ma7Ema = ma7EmaStd, ma7Sma = ma7SmaStd;
+          if (Number.isFinite(ma7TfM) && Number.isFinite(chartMinutes) && ma7TfM > chartMinutes) {
+            const st = this._htfState[6];
+            const bk = htfBucketKey(barTimeMs, ma7TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma7Ema = emaArray(st.closes, ma7Len);
+            ma7Sma = smaArray(st.closes, ma7Len);
+          }
           const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
 
           // MA 8 (base 70)
-          const ma8Len = _equivLen(70);
-          const ma8Ema = PineJS.Std.ema(closeS, ma8Len, this._context);
-          const ma8Sma = PineJS.Std.sma(closeS, ma8Len, this._context);
+          const ma8Len = Math.max(1, Math.floor(this._input(71)));
+          const ma8EmaStd = PineJS.Std.ema(closeS, ma8Len, this._context);
+          const ma8SmaStd = PineJS.Std.sma(closeS, ma8Len, this._context);
+          const ma8TfM = _maTfMinutes(70);
+          let ma8Ema = ma8EmaStd, ma8Sma = ma8SmaStd;
+          if (Number.isFinite(ma8TfM) && Number.isFinite(chartMinutes) && ma8TfM > chartMinutes) {
+            const st = this._htfState[7];
+            const bk = htfBucketKey(barTimeMs, ma8TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma8Ema = emaArray(st.closes, ma8Len);
+            ma8Sma = smaArray(st.closes, ma8Len);
+          }
           const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
 
           // MA 9 (base 80)
-          const ma9Len = _equivLen(80);
-          const ma9Ema = PineJS.Std.ema(closeS, ma9Len, this._context);
-          const ma9Sma = PineJS.Std.sma(closeS, ma9Len, this._context);
+          const ma9Len = Math.max(1, Math.floor(this._input(81)));
+          const ma9EmaStd = PineJS.Std.ema(closeS, ma9Len, this._context);
+          const ma9SmaStd = PineJS.Std.sma(closeS, ma9Len, this._context);
+          const ma9TfM = _maTfMinutes(80);
+          let ma9Ema = ma9EmaStd, ma9Sma = ma9SmaStd;
+          if (Number.isFinite(ma9TfM) && Number.isFinite(chartMinutes) && ma9TfM > chartMinutes) {
+            const st = this._htfState[8];
+            const bk = htfBucketKey(barTimeMs, ma9TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma9Ema = emaArray(st.closes, ma9Len);
+            ma9Sma = smaArray(st.closes, ma9Len);
+          }
           const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
 
           // MA 10 (base 90)
-          const ma10Len = _equivLen(90);
-          const ma10Ema = PineJS.Std.ema(closeS, ma10Len, this._context);
-          const ma10Sma = PineJS.Std.sma(closeS, ma10Len, this._context);
+          const ma10Len = Math.max(1, Math.floor(this._input(91)));
+          const ma10EmaStd = PineJS.Std.ema(closeS, ma10Len, this._context);
+          const ma10SmaStd = PineJS.Std.sma(closeS, ma10Len, this._context);
+          const ma10TfM = _maTfMinutes(90);
+          let ma10Ema = ma10EmaStd, ma10Sma = ma10SmaStd;
+          if (Number.isFinite(ma10TfM) && Number.isFinite(chartMinutes) && ma10TfM > chartMinutes) {
+            const st = this._htfState[9];
+            const bk = htfBucketKey(barTimeMs, ma10TfM);
+            if (bk !== null) {
+              if (st.bucket === null) st.bucket = bk;
+              else if (bk !== st.bucket) {
+                if (Number.isFinite(st.lastClose)) {
+                  st.closes.push(st.lastClose);
+                  if (st.closes.length > 2000) st.closes.shift();
+                }
+                st.bucket = bk;
+              }
+              st.lastClose = close;
+            }
+            ma10Ema = emaArray(st.closes, ma10Len);
+            ma10Sma = smaArray(st.closes, ma10Len);
+          }
           const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
           return [
             barColor,

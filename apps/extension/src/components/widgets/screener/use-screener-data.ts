@@ -66,11 +66,12 @@ import {
   subscribeSnapshot,
   type SnapshotSpec,
 } from "./scan-scheduler.js";
-import type {
-  BuiltinField,
-  ColumnValue,
-  ScreenerColumn,
-  SortState,
+import {
+  FLAGGED_SORT_ID,
+  type BuiltinField,
+  type ColumnValue,
+  type ScreenerColumn,
+  type SortState,
 } from "./types.js";
 
 /**
@@ -1290,9 +1291,24 @@ function compiledScanFieldsKey(compiled: CompiledColumns): string {
  * numerically; strings sort lexicographically; nulls sort last regardless of
  * direction (so unfilled cells don't outrank real data).
  */
-export function sortRows(rows: ScreenerRow[], sort: SortState): ScreenerRow[] {
+export function sortRows(
+  rows: ScreenerRow[],
+  sort: SortState,
+  flaggedSymbols?: ReadonlySet<string>,
+): ScreenerRow[] {
   const dir = sort.direction === "asc" ? 1 : -1;
   const out = [...rows];
+  // Synthetic "flagged" sort: asc = flagged-first (membership=true outranks
+  // false), desc = unflagged-first. Inverts the natural boolean ordering so
+  // one click on the menu's "Sort: flagged first" reads as it sounds.
+  if (sort.columnId === FLAGGED_SORT_ID) {
+    out.sort((a, b) => {
+      const fa = flaggedSymbols?.has(a.symbol) ?? false;
+      const fb = flaggedSymbols?.has(b.symbol) ?? false;
+      return ((fb ? 1 : 0) - (fa ? 1 : 0)) * dir;
+    });
+    return out;
+  }
   out.sort((a, b) => {
     const av = a.values[sort.columnId] ?? null;
     const bv = b.values[sort.columnId] ?? null;

@@ -43,10 +43,12 @@ import { SaveColumnSetDialog } from "./save-column-set-dialog.js";
 import { ScreenerTable } from "./screener-table.js";
 import {
   DEFAULT_COLUMNS,
+  FLAGGED_SORT_ID,
   nextSort,
   resolveColumns,
   resolveSort,
   type ScreenerColumn,
+  type SortDirection,
   type SortState,
 } from "./types.js";
 import { sortRows, useScreenerData, type ScreenerRow } from "./use-screener-data.js";
@@ -152,9 +154,24 @@ export function ScreenerWidget({
     setFrozenSortKey(null);
   }, [listId]);
 
+  // Flat set of every symbol currently tagged into any colour list.
+  // Used by `sortRows` for the synthetic FLAGGED_SORT_ID branch.
+  // Declared up here (rather than next to the other colour-derived
+  // memos below) because `displayRows` references it — without this
+  // ordering, the closure hits a TDZ on first render.
+  const flaggedSymbols = useMemo(() => {
+    const out = new Set<string>();
+    for (const l of userLists) {
+      if (l.type === "color") {
+        for (const s of l.symbols) out.add(s);
+      }
+    }
+    return out;
+  }, [userLists]);
+
   const displayRows = useMemo<ScreenerRow[]>(() => {
     if (liveSort && sort !== null) {
-      return sortRows(data.rows, sort);
+      return sortRows(data.rows, sort, flaggedSymbols);
     }
     if (frozenSortKey !== null) {
       const bySymbol = new Map<string, ScreenerRow>();
@@ -174,7 +191,7 @@ export function ScreenerWidget({
       return out;
     }
     return data.rows;
-  }, [data.rows, sort, frozenSortKey, liveSort]);
+  }, [data.rows, sort, frozenSortKey, liveSort, flaggedSymbols]);
 
   // Selected symbol — owned by this widget's channel (or the global
   // context if the pane has no channel color). Click + keyboard nav
@@ -432,23 +449,24 @@ export function ScreenerWidget({
   // reorder rows and shouldn't snap the scroll.
   const [sortVersion, setSortVersion] = useState(0);
 
-  const handleSortClick = useCallback(
-    (columnId: string) => {
-      const next = nextSort(sort, columnId);
+  // Shared snapshot + freeze + indicator-timer logic. Both the column-
+  // header click cycle and the ribbon header's right-click menu route
+  // through this so they can't drift in behaviour.
+  const applySort = useCallback(
+    (next: SortState | null) => {
       onSettingsChange({ sort: next });
       if (sortClearTimerRef.current !== null) {
         window.clearTimeout(sortClearTimerRef.current);
         sortClearTimerRef.current = null;
       }
       if (next === null) {
-        // Cycled back to "no sort" — drop the frozen order, fall back
-        // to natural row order.
+        // Drop the frozen order, fall back to natural row order.
         setFrozenSortKey(null);
       } else {
-        // Snapshot the *currently visible* rows in the new sort order.
+        // Snapshot the currently visible rows in the new sort order.
         // We sort `data.rows` (post-filter) so the frozen list reflects
         // exactly what the user is looking at.
-        const sorted = sortRows(data.rows, next);
+        const sorted = sortRows(data.rows, next, flaggedSymbols);
         setFrozenSortKey(sorted.map((r) => r.symbol));
       }
       setSortVersion((v) => v + 1);
@@ -462,7 +480,29 @@ export function ScreenerWidget({
         }, SORT_INDICATOR_DURATION_MS);
       }
     },
-    [sort, data.rows, onSettingsChange, liveSort],
+    [data.rows, flaggedSymbols, onSettingsChange, liveSort],
+  );
+
+  const handleSortClick = useCallback(
+    (columnId: string) => {
+      applySort(nextSort(sort, columnId));
+    },
+    [sort, applySort],
+  );
+
+  // Ribbon-header right-click menu. The picker chooses a direction
+  // explicitly (asc = flagged-first, desc = unflagged-first) rather
+  // than going through the three-click cycle — the menu items name the
+  // outcome they produce.
+  const handleSortFlagged = useCallback(
+    (direction: SortDirection | null) => {
+      applySort(
+        direction === null
+          ? null
+          : { columnId: FLAGGED_SORT_ID, direction },
+      );
+    },
+    [applySort],
   );
 
 
@@ -961,6 +1001,7 @@ export function ScreenerWidget({
             sort={sort}
             sortVersion={sortVersion}
             onSortClick={handleSortClick}
+            onSortFlagged={handleSortFlagged}
             onEditColumn={() => setEditColumnsOpen(true)}
             onRemoveColumn={(id) =>
               updateColumns(columns.filter((c) => c.id !== id))

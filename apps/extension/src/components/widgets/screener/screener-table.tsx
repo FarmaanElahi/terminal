@@ -33,9 +33,11 @@ import {
 import { ColorRibbon } from "./color-ribbon.js";
 import {
   columnLabel,
+  FLAGGED_SORT_ID,
   type ColumnFormat,
   type ColumnValue,
   type ScreenerColumn,
+  type SortDirection,
   type SortState,
 } from "./types.js";
 import type { ScreenerRow } from "./use-screener-data.js";
@@ -49,6 +51,12 @@ interface ScreenerTableProps {
    *  indicator-clearing timer that also nulls `sort`. */
   sortVersion: number;
   onSortClick: (columnId: string) => void;
+  /**
+   * Right-click menu on the leading ribbon column. `"asc"` = flagged-first,
+   * `"desc"` = unflagged-first, `null` = clear sort. The widget owns the
+   * snapshot/freeze + indicator-fade behaviour.
+   */
+  onSortFlagged: (direction: SortDirection | null) => void;
   onEditColumn: (column: ScreenerColumn) => void;
   onRemoveColumn: (columnId: string) => void;
   /** Persist a new pixel width for a column. Called on resize-drag end. */
@@ -164,6 +172,7 @@ export function ScreenerTable({
   sort,
   sortVersion,
   onSortClick,
+  onSortFlagged,
   onEditColumn,
   onRemoveColumn,
   colorLists,
@@ -533,10 +542,17 @@ export function ScreenerTable({
         </colgroup>
         <thead className="sticky top-0 z-10 bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
           <tr className="border-b border-border">
-            {/* Leading ribbon column — fixed-width, no header label. */}
-            <th
-              className="px-0 py-1.5"
-              title="Color tag — click flag to tag a row, right-click to pick"
+            {/* Leading ribbon column — fixed-width, no header label.
+                Right-click opens the flagged-sort menu (flagged-first /
+                unflagged-first / clear). Indicator arrow shows the
+                active flagged-sort direction. */}
+            <FlaggedSortHeader
+              direction={
+                sort !== null && sort.columnId === FLAGGED_SORT_ID
+                  ? sort.direction
+                  : null
+              }
+              onSortFlagged={onSortFlagged}
             />
             {columns.map((col) => (
               <ColumnHeader
@@ -605,6 +621,51 @@ export function ScreenerTable({
     </div>
   );
 }
+
+// ─── Ribbon-column header (right-click → flagged sort) ────────────
+
+const FlaggedSortHeader = memo(function FlaggedSortHeader({
+  direction,
+  onSortFlagged,
+}: {
+  direction: SortDirection | null;
+  onSortFlagged: (direction: SortDirection | null) => void;
+}): React.ReactElement {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <th
+          className="px-0 py-1.5 text-center align-middle"
+          title="Color tag — click flag to tag a row. Right-click header to sort by flagged."
+        >
+          {direction === "asc" ? (
+            <ArrowUp className="mx-auto h-2.5 w-2.5 text-primary" />
+          ) : direction === "desc" ? (
+            <ArrowDown className="mx-auto h-2.5 w-2.5 text-primary" />
+          ) : null}
+        </th>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-[180px]">
+        <ContextMenuLabel>Sort by flag</ContextMenuLabel>
+        <ContextMenuItem onClick={() => onSortFlagged("asc")}>
+          <ArrowUp className="h-3 w-3" /> Flagged first
+          {direction === "asc" ? <Check className="ml-auto h-3 w-3" /> : null}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={() => onSortFlagged("desc")}>
+          <ArrowDown className="h-3 w-3" /> Unflagged first
+          {direction === "desc" ? <Check className="ml-auto h-3 w-3" /> : null}
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={direction === null}
+          onClick={() => onSortFlagged(null)}
+        >
+          Clear sort
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+});
 
 // ─── Column header (right-click → edit/remove) ─────────────────────
 

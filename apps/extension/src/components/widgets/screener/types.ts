@@ -415,6 +415,14 @@ export interface SortState {
 }
 
 /**
+ * Synthetic column id for sorting by flagged-vs-unflagged. Not a real column
+ * in `columns[]` — only ever appears in `SortState.columnId`. The double-
+ * underscore prefix keeps it from colliding with user-generated formula ids.
+ * `asc` means flagged-first (matches the menu item one click away).
+ */
+export const FLAGGED_SORT_ID = "__flagged";
+
+/**
  * Cycle through {asc → desc → none → asc → …} as the user clicks the same
  * column header. Returns null to mean "no sort".
  */

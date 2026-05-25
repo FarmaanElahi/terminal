@@ -307,7 +307,15 @@ export type ClientMsg =
    * Hand the SW the access token to use for the realtime WS. Passing
    * `null` (or empty string) tears down the feed.
    */
-  | { t: "upstox-set-token"; token: string | null };
+  | { t: "upstox-set-token"; token: string | null }
+  /**
+   * One-shot fetch of the day-fixed quote details (upper / lower
+   * circuit limits + previous close) from Upstox's V2
+   * `/market-quote/quotes`. Reuses the same access token that
+   * `upstox-set-token` plumbs in. Result is heavily cached SW-side
+   * since circuit limits don't change intraday.
+   */
+  | { t: "fetch-upstox-quote-details"; reqId: string; instrumentKey: string };
 
 // ---------------------------------------------------------------------------
 // SW → Client
@@ -493,7 +501,21 @@ export type ServerMsg =
       cp?: number;
     }
   /** Connection state of the singleton Upstox feed. */
-  | { t: "upstox-feed-status"; status: WsStatus };
+  | { t: "upstox-feed-status"; status: WsStatus }
+  /**
+   * Reply to `fetch-upstox-quote-details`. Fields are absent when the
+   * SW could not resolve them (no token configured, upstream auth
+   * failed, instrument key unsupported). The widget renders "—" in
+   * those cases — see [upstox-dom-widget.tsx] for the empty-state
+   * handling. */
+  | {
+      t: "upstox-quote-details-result";
+      reqId: string;
+      ucl?: number;
+      lcl?: number;
+      prevClose?: number;
+      error?: string;
+    };
 
 export const PORT_NAME = "terminal";
 

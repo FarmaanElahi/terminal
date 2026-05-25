@@ -22,7 +22,10 @@ import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { getBusClient } from "../../../lib/bus-client.js";
-import type { UpstoxDepthSnapshot } from "../../../lib/bus-client.js";
+import type {
+  UpstoxDepthSnapshot,
+  UpstoxQuoteDetails,
+} from "../../../lib/bus-client.js";
 import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import {
   isTokenStale,
@@ -66,10 +69,12 @@ export function UpstoxDomWidget({
   }, [bus, accountReady, account?.accessToken]);
 
   const [snapshot, setSnapshot] = useState<UpstoxDepthSnapshot | null>(null);
+  const [details, setDetails] = useState<UpstoxQuoteDetails | null>(null);
   const [unsupported, setUnsupported] = useState(false);
 
   useEffect(() => {
     setSnapshot(null);
+    setDetails(null);
     setUnsupported(false);
     if (symbol === null || symbol === "" || !accountReady) return;
     let cancelled = false;
@@ -95,6 +100,20 @@ export function UpstoxDomWidget({
       cleanup = bus.subscribeUpstoxDepth(key, (snap) => {
         setSnapshot(snap);
       });
+      // Fire-and-forget: circuit limits are day-fixed, the SW caches
+      // for an hour, so re-selecting the same symbol is a no-op
+      // network-wise. Failures fall back to "—" in the UI.
+      bus.fetchUpstoxQuoteDetails(key).then(
+        (d) => {
+          if (!cancelled) setDetails(d);
+        },
+        (err) => {
+          console.warn(
+            "[upstox-dom] fetchUpstoxQuoteDetails failed:",
+            err instanceof Error ? err.message : err,
+          );
+        },
+      );
     })();
     return () => {
       cancelled = true;
@@ -210,6 +229,16 @@ export function UpstoxDomWidget({
   const bestBid = bids[0]?.bidP ?? 0;
   const bestAsk = asks[0]?.askP ?? 0;
   const spread = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
+  // UC / LC headroom as a % of previous close. Prefer the WS `cp`
+  // (always fresh), fall back to the REST-fetched prevClose when the
+  // first depth frame hasn't landed yet.
+  const prevClose = cp > 0 ? cp : (details?.prevClose ?? 0);
+  const ucl = details?.ucl ?? 0;
+  const lcl = details?.lcl ?? 0;
+  const uclPct =
+    ucl > 0 && prevClose > 0 ? ((ucl - prevClose) / prevClose) * 100 : null;
+  const lclPct =
+    lcl > 0 && prevClose > 0 ? ((lcl - prevClose) / prevClose) * 100 : null;
 
   return (
     <div className="flex h-full w-full flex-col text-xs">
@@ -252,6 +281,22 @@ export function UpstoxDomWidget({
           <div>Best Ask</div>
           <div className="font-tabular text-[11px] text-destructive">
             {fmt(bestAsk)}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Upper / Lower circuit headroom (% of prev close) ── */}
+      <div className="grid shrink-0 grid-cols-2 border-b border-border text-center text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1">
+          <div>Upper Circuit</div>
+          <div className="font-tabular text-[11px] text-success">
+            {uclPct !== null ? `+${uclPct.toFixed(2)}%` : "—"}
+          </div>
+        </div>
+        <div className="py-1">
+          <div>Lower Circuit</div>
+          <div className="font-tabular text-[11px] text-destructive">
+            {lclPct !== null ? `${lclPct.toFixed(2)}%` : "—"}
           </div>
         </div>
       </div>

@@ -121,6 +121,21 @@ interface PendingUpstoxSeed {
   reject: (err: Error) => void;
 }
 
+/** Day-fixed quote details (circuit limits + previous close) returned
+ *  by `fetchUpstoxQuoteDetails`. Any field may be absent when the SW
+ *  could not resolve it (no token, auth failed, key unsupported); the
+ *  widget renders "—" for missing values. */
+export interface UpstoxQuoteDetails {
+  ucl?: number;
+  lcl?: number;
+  prevClose?: number;
+}
+
+interface PendingUpstoxQuoteDetails {
+  resolve: (r: UpstoxQuoteDetails) => void;
+  reject: (err: Error) => void;
+}
+
 interface KiteOrderStreamSub {
   handlers: Set<KiteOrderHandler>;
 }
@@ -170,6 +185,10 @@ export class BusClient {
   // Upstox.
   private readonly pendingUpstoxBars = new Map<string, PendingUpstoxBars>();
   private readonly pendingUpstoxSeed = new Map<string, PendingUpstoxSeed>();
+  private readonly pendingUpstoxQuoteDetails = new Map<
+    string,
+    PendingUpstoxQuoteDetails
+  >();
   /** instrumentKey → set of tick handlers. */
   private readonly upstoxTickHandlers = new Map<
     string,
@@ -776,6 +795,24 @@ export class BusClient {
     this.send({ t: "upstox-set-token", token });
   }
 
+  /**
+   * One-shot fetch of day-fixed quote details (UC, LC, previous close)
+   * for an Upstox instrument key. The SW caches the result for an hour,
+   * so rapid re-selects of the same symbol don't round-trip again.
+   * Resolves with an empty object when the SW couldn't satisfy the
+   * request (no token, auth failed, unsupported key) — callers should
+   * treat absent fields as "no data" and render a placeholder.
+   */
+  fetchUpstoxQuoteDetails(
+    instrumentKey: string,
+  ): Promise<UpstoxQuoteDetails> {
+    const reqId = this.nextReqId("uq");
+    return new Promise<UpstoxQuoteDetails>((resolve, reject) => {
+      this.pendingUpstoxQuoteDetails.set(reqId, { resolve, reject });
+      this.send({ t: "fetch-upstox-quote-details", reqId, instrumentKey });
+    });
+  }
+
   onUpstoxFeedStatus(handler: UpstoxFeedStatusHandler): () => void {
     this.upstoxFeedStatusHandlers.add(handler);
     // Snapshot current status synchronously.
@@ -1002,6 +1039,21 @@ export class BusClient {
         }
         return;
       }
+      case "upstox-quote-details-result": {
+        const p = this.pendingUpstoxQuoteDetails.get(msg.reqId);
+        if (p === undefined) return;
+        this.pendingUpstoxQuoteDetails.delete(msg.reqId);
+        if (msg.error !== undefined) {
+          p.reject(new Error(msg.error));
+        } else {
+          p.resolve({
+            ucl: msg.ucl,
+            lcl: msg.lcl,
+            prevClose: msg.prevClose,
+          });
+        }
+        return;
+      }
       case "upstox-bar-tick": {
         const set = this.upstoxTickHandlers.get(msg.instrumentKey);
         if (set === undefined) return;
@@ -1126,6 +1178,8 @@ export class BusClient {
     this.pendingUpstoxBars.clear();
     for (const p of this.pendingUpstoxSeed.values()) p.reject(err);
     this.pendingUpstoxSeed.clear();
+    for (const p of this.pendingUpstoxQuoteDetails.values()) p.reject(err);
+    this.pendingUpstoxQuoteDetails.clear();
 
     // Bar streams: drop any pending initial-fetch reqId; keep handlers so
     // callers can re-subscribe when the SW reconnects.

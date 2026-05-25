@@ -31,6 +31,7 @@ import {
   fetchDailyBarsForBucket,
   fetchTodayDailyBar,
   fetchTodayMinuteBars,
+  fetchUpstoxMarketQuote,
 } from "./upstox/upstox-rest.js";
 import type { WsClient } from "./ws-client.js";
 
@@ -61,6 +62,10 @@ export interface BusDeps {
 export class Bus {
   private readonly clients = new Map<string, Client>();
   private nextClientSeq = 1;
+  /** Mirror of the Upstox access token plumbed in via `upstox-set-token`.
+   *  Kept here so REST handlers that need Bearer auth (e.g. the full-quote
+   *  fetch) don't have to reach into `UpstoxBarsHub`. */
+  private upstoxToken: string | null = null;
 
   constructor(private readonly deps: BusDeps) {
     chrome.runtime.onConnect.addListener(this.onConnect.bind(this));
@@ -245,8 +250,52 @@ export class Bus {
         );
         return;
       case "upstox-set-token":
+        this.upstoxToken = msg.token;
         this.deps.setUpstoxToken(msg.token);
         return;
+      case "fetch-upstox-quote-details":
+        void this.handleUpstoxQuoteDetails(
+          client,
+          msg.reqId,
+          msg.instrumentKey,
+        );
+        return;
+    }
+  }
+
+  private async handleUpstoxQuoteDetails(
+    client: Client,
+    reqId: string,
+    instrumentKey: string,
+  ): Promise<void> {
+    const token = this.upstoxToken;
+    if (token === null || token === "") {
+      client.post({
+        t: "upstox-quote-details-result",
+        reqId,
+        error: "no-upstox-token",
+      });
+      return;
+    }
+    try {
+      const details = await fetchUpstoxMarketQuote(instrumentKey, token);
+      if (details === null) {
+        client.post({ t: "upstox-quote-details-result", reqId });
+        return;
+      }
+      client.post({
+        t: "upstox-quote-details-result",
+        reqId,
+        ucl: details.ucl,
+        lcl: details.lcl,
+        prevClose: details.prevClose,
+      });
+    } catch (err) {
+      client.post({
+        t: "upstox-quote-details-result",
+        reqId,
+        error: err instanceof Error ? err.message : "quote fetch failed",
+      });
     }
   }
 

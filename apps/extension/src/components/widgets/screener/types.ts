@@ -103,13 +103,19 @@ export interface BuiltinColumn extends BaseColumn {
   readonly field: BuiltinField;
 }
 
+export type TrueWhen = "now" | "x_bar_ago" | "within_last";
+
 export interface FormulaColumn extends BaseColumn {
   readonly kind: "formula";
   /** Expression in the formula language (e.g. "C/MINC20"). */
   formula: string;
   /** TV resolution string — "1D", "1W", "60", etc. */
   timeframe: string;
-  /** Evaluate N bars in the past (0 = current/last bar). Default 0. */
+  /** When to evaluate relative to the latest bar. Default "now". */
+  trueWhen?: "now" | "x_bar_ago";
+  /** N for x_bar_ago. Ignored when trueWhen is "now". Default 1. */
+  trueWhenParam?: number;
+  /** @deprecated Use trueWhen / trueWhenParam. */
   barAgo?: number;
 }
 
@@ -124,6 +130,11 @@ export interface ConditionColumn extends BaseColumn {
   /** Expression — same grammar as formula columns. */
   formula: string;
   timeframe: string;
+  /** When to evaluate relative to the latest bar. Default "now". */
+  trueWhen?: TrueWhen;
+  /** N for x_bar_ago or within_last. Ignored when trueWhen is "now". Default 1. */
+  trueWhenParam?: number;
+  /** @deprecated Use trueWhen / trueWhenParam. */
   barAgo?: number;
 }
 
@@ -156,9 +167,14 @@ const BUILTIN_DEFAULT_LABELS: Record<BuiltinField, string> = {
 /** Sensible per-column "source" line for the column-list UI. */
 export function columnSource(col: ScreenerColumn): string {
   if (col.kind === "formula" || col.kind === "condition") {
-    const ago = col.barAgo ? ` · ${col.barAgo} ago` : "";
     const tag = col.kind === "condition" ? "if " : "";
-    return `${tag}${col.formula}  ·  ${col.timeframe}${ago}`;
+    const tw = col.trueWhen;
+    const n = col.trueWhenParam ?? 1;
+    const whenStr =
+      tw === "x_bar_ago" ? ` · ${n} bar${n === 1 ? "" : "s"} ago`
+      : tw === "within_last" ? ` · in last ${n} bar${n === 1 ? "" : "s"}`
+      : "";
+    return `${tag}${col.formula}  ·  ${col.timeframe}${whenStr}`;
   }
   if (col.kind === "scan") return `scan: ${col.field}`;
   return `builtin: ${col.field}`;
@@ -480,14 +496,20 @@ export function resolveColumns(raw: unknown): ScreenerColumn[] {
         typeof c.label === "string" && c.label.length > 0
           ? c.label
           : "Untitled formula";
-      const barAgo = typeof c.barAgo === "number" ? c.barAgo : undefined;
+      const trueWhen =
+        c.trueWhen === "now" || c.trueWhen === "x_bar_ago"
+          ? (c.trueWhen as "now" | "x_bar_ago")
+          : undefined;
+      const trueWhenParam =
+        typeof c.trueWhenParam === "number" ? c.trueWhenParam : undefined;
       out.push({
         id,
         kind: "formula",
         label,
         formula: c.formula,
         timeframe: c.timeframe,
-        barAgo,
+        trueWhen,
+        trueWhenParam,
         visible,
         filter,
         format,
@@ -502,14 +524,22 @@ export function resolveColumns(raw: unknown): ScreenerColumn[] {
         typeof c.label === "string" && c.label.length > 0
           ? c.label
           : "Untitled condition";
-      const barAgo = typeof c.barAgo === "number" ? c.barAgo : undefined;
+      const trueWhen =
+        c.trueWhen === "now" ||
+        c.trueWhen === "x_bar_ago" ||
+        c.trueWhen === "within_last"
+          ? (c.trueWhen as TrueWhen)
+          : undefined;
+      const trueWhenParam =
+        typeof c.trueWhenParam === "number" ? c.trueWhenParam : undefined;
       out.push({
         id,
         kind: "condition",
         label,
         formula: c.formula,
         timeframe: c.timeframe,
-        barAgo,
+        trueWhen,
+        trueWhenParam,
         visible,
         filter,
         format,

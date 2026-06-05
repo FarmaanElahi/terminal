@@ -24,6 +24,7 @@
 import type { List } from "@terminal/shared";
 import {
   computeLookback,
+  evaluate,
   evaluateLast,
   FormulaError,
   parse,
@@ -1209,12 +1210,45 @@ function buildRow(
     const barsState = getBarsState(row.symbol, col.timeframe);
     cellStates[col.id] = barsState;
     const view = getView(row.symbol, col.timeframe);
-    if (view === null || view.length < comp.lookback) {
+    const trueWhen = col.trueWhen ?? "now";
+    const trueWhenParam = col.trueWhenParam ?? 1;
+    const extraBars = trueWhen !== "now" ? trueWhenParam : 0;
+    if (view === null || view.length < comp.lookback + extraBars) {
       values[col.id] = null;
       continue;
     }
     try {
-      const r = evaluateLast(comp.ast, view);
+      let r: number | boolean | null;
+      if (trueWhen === "x_bar_ago") {
+        const res = evaluate(comp.ast, view);
+        const i = res.values.length - 1 - trueWhenParam;
+        if (i < 0) {
+          r = null;
+        } else if (res.dtype === "bool") {
+          r = res.values[i] === 1;
+        } else {
+          const v = res.values[i]!;
+          r = Number.isFinite(v) ? v : null;
+        }
+      } else if (trueWhen === "within_last" && col.kind === "condition") {
+        // True if the condition held in ANY bar within the last N bars.
+        const res = evaluate(comp.ast, view);
+        const start = Math.max(0, res.values.length - trueWhenParam);
+        let found = false;
+        if (res.dtype === "bool") {
+          for (let i = start; i < res.values.length; i++) {
+            if (res.values[i] === 1) { found = true; break; }
+          }
+        } else {
+          for (let i = start; i < res.values.length; i++) {
+            const v = res.values[i]!;
+            if (Number.isFinite(v) && v > 0) { found = true; break; }
+          }
+        }
+        r = found;
+      } else {
+        r = evaluateLast(comp.ast, view);
+      }
       if (col.kind === "condition") {
         // Condition columns expose booleans directly. Truthiness rule:
         //   - boolean   → as-is

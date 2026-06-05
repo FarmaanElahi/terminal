@@ -569,17 +569,39 @@ function FormulaSourceFields({
             </Select>
           </div>
           <div className="space-y-2">
-            <Label>Bar ago</Label>
-            <Input
-              type="number"
-              min={0}
-              value={column.barAgo ?? 0}
-              onChange={(e) =>
-                update<FormulaColumn>({
-                  barAgo: parseInt(e.target.value, 10) || 0,
-                })
-              }
-            />
+            <Label>Evaluated when</Label>
+            <div className="flex gap-2">
+              <Select
+                value={column.trueWhen ?? "now"}
+                onValueChange={(v) =>
+                  update<FormulaColumn>({
+                    trueWhen: v as "now" | "x_bar_ago",
+                    trueWhenParam: 1,
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="now">Now</SelectItem>
+                  <SelectItem value="x_bar_ago">X bars ago</SelectItem>
+                </SelectContent>
+              </Select>
+              {(column.trueWhen ?? "now") !== "now" && (
+                <Input
+                  type="number"
+                  min={1}
+                  className="w-16"
+                  value={column.trueWhenParam ?? 1}
+                  onChange={(e) =>
+                    update<FormulaColumn>({
+                      trueWhenParam: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                />
+              )}
+            </div>
           </div>
         </div>
       </Section>
@@ -659,17 +681,40 @@ function ConditionSourceFields({
             </Select>
           </div>
           <div className="space-y-2">
-            <Label>Bar ago</Label>
-            <Input
-              type="number"
-              min={0}
-              value={column.barAgo ?? 0}
-              onChange={(e) =>
-                update<ConditionColumn>({
-                  barAgo: parseInt(e.target.value, 10) || 0,
-                })
-              }
-            />
+            <Label>Evaluated when</Label>
+            <div className="flex gap-2">
+              <Select
+                value={column.trueWhen ?? "now"}
+                onValueChange={(v) =>
+                  update<ConditionColumn>({
+                    trueWhen: v as "now" | "x_bar_ago" | "within_last",
+                    trueWhenParam: 1,
+                  })
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="now">Now</SelectItem>
+                  <SelectItem value="x_bar_ago">X bars ago</SelectItem>
+                  <SelectItem value="within_last">In last X bars</SelectItem>
+                </SelectContent>
+              </Select>
+              {(column.trueWhen ?? "now") !== "now" && (
+                <Input
+                  type="number"
+                  min={1}
+                  className="w-16"
+                  value={column.trueWhenParam ?? 1}
+                  onChange={(e) =>
+                    update<ConditionColumn>({
+                      trueWhenParam: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                />
+              )}
+            </div>
           </div>
         </div>
       </Section>

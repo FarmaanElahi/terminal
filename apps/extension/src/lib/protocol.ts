@@ -17,21 +17,6 @@
 /** `[timestamp_seconds, open, high, low, close, volume]` */
 export type Bar = [number, number, number, number, number, number];
 
-/**
- * Upstox V3 candle bar surfaced over the bus. Timestamps are epoch ms
- * (UTC); volume / oi are integers from Upstox. Wire shape kept flat so
- * the chart-side datafeed can `.map()` directly into TV's bar object.
- */
-export interface UpstoxBar {
-  ts: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-  oi: number;
-}
-
 export interface QuoteData {
   lp?: number;
   lp_time?: number;
@@ -250,62 +235,17 @@ export type ClientMsg =
    * fallback the UI can trigger.
    */
   | { t: "kite-refresh-accounts" }
-  // ── Upstox ──────────────────────────────────────────────────────────────
+  // ── Upstox (DOM/depth widget only) ───────────────────────────────────────
   /**
-   * One-shot historical / intraday candle fetch from Upstox V3 (public, no
-   * auth required). The SW uses an internal 60s cache + in-flight dedup so
-   * many simultaneous opens of the same chart share one HTTP fan-out.
-   */
-  | {
-      t: "upstox-bars";
-      reqId: string;
-      instrumentKey: string;
-      resolution: string;
-      fromSec?: number;
-      toSec?: number;
-    }
-  /**
-   * Subscribe / unsubscribe for live ticks via the singleton Upstox
-   * WebSocket feed. Requires `upstox-set-token` to have been called with
-   * a valid access token; otherwise the feed stays closed and no ticks
-   * are delivered (the chart's history still loads via REST).
-   */
-  | { t: "upstox-sub-bars"; instrumentKeys: string[] }
-  | { t: "upstox-unsub-bars"; instrumentKeys: string[] }
-  /**
-   * Phase B: sub/unsub the depth + LTPC stream. Shares the upstream
-   * `mode: "full"` connection with bar ticks; ref-counted independently
-   * so widgets can opt into depth without also paying for bar ticks.
+   * Sub/unsub the depth + LTPC stream for the DOM widget. NSE_EQ /
+   * BSE_EQ keys get 30-level depth (`full_d30`); others get `full`
+   * (5 levels). Ref-counted per instrument.
    */
   | { t: "upstox-sub-depth"; instrumentKeys: string[] }
   | { t: "upstox-unsub-depth"; instrumentKeys: string[] }
   /**
-   * Live 1m series + today's 1d bar for an instrument. The SW hub
-   * maintains state per instrument (seeded once from intraday
-   * REST, kept up-to-date by the WS feed) and broadcasts deltas
-   * to subscribers. State is dropped on last unsubscribe.
-   */
-  | { t: "upstox-sub-live-series"; instrumentKeys: string[] }
-  | { t: "upstox-unsub-live-series"; instrumentKeys: string[] }
-  /**
-   * Seed-bar fetch — pull the base bars
-   * (`today-minutes` = today's 1m intraday,
-   *  `today-daily`   = today's in-progress 1d,
-   *  `daily-bucket`  = daily bars from `bucketStartMs` through today)
-   * used to prime `LiveBucketBuilder` on `subscribeBars` open. Public
-   * Upstox endpoints, no token needed.
-   */
-  | {
-      t: "upstox-seed";
-      reqId: string;
-      instrumentKey: string;
-      kind: "today-minutes" | "today-daily" | "daily-bucket";
-      /** Required for `kind: "daily-bucket"`; ignored otherwise. */
-      bucketStartMs?: number;
-    }
-  /**
-   * Hand the SW the access token to use for the realtime WS. Passing
-   * `null` (or empty string) tears down the feed.
+   * Hand the SW the access token to use for the realtime depth WS.
+   * Passing `null` (or empty string) tears down the feed.
    */
   | { t: "upstox-set-token"; token: string | null }
   /**
@@ -392,98 +332,11 @@ export type ServerMsg =
       accountId: string;
       status: WsStatus;
     }
-  // ── Upstox ──────────────────────────────────────────────────────────────
-  | {
-      t: "upstox-bars-result";
-      reqId: string;
-      bars?: UpstoxBar[];
-      /**
-       * `true` when the SW determined that no data exists before the
-       * earliest bar in `bars` for this resolution — the chart should
-       * stop scrolling back. See `upstox-rest.ts:fetchBarsUncached`
-       * for the heuristic (oldest historical chunk came back empty).
-       */
-      endOfData?: boolean;
-      error?: string;
-    }
-  | {
-      t: "upstox-seed-result";
-      reqId: string;
-      bars?: UpstoxBar[];
-      error?: string;
-    }
+  // ── Upstox (DOM/depth widget only) ───────────────────────────────────────
   /**
-   * Live-series wire shape — `LiveBarFrame` from the SW hub. Same
-   * fields as `UpstoxBar` minus `oi`; kept inline so the protocol
-   * doesn't import from the SW-only `upstox-bars-hub.ts`.
-   */
-  | {
-      t: "upstox-live-snapshot";
-      instrumentKey: string;
-      minuteBars: Array<{
-        ts: number;
-        open: number;
-        high: number;
-        low: number;
-        close: number;
-        volume: number;
-      }>;
-      dailyBar:
-        | {
-            ts: number;
-            open: number;
-            high: number;
-            low: number;
-            close: number;
-            volume: number;
-          }
-        | null;
-    }
-  | {
-      t: "upstox-live-minute";
-      instrumentKey: string;
-      bar: {
-        ts: number;
-        open: number;
-        high: number;
-        low: number;
-        close: number;
-        volume: number;
-      };
-    }
-  | {
-      t: "upstox-live-daily";
-      instrumentKey: string;
-      bar: {
-        ts: number;
-        open: number;
-        high: number;
-        low: number;
-        close: number;
-        volume: number;
-      };
-    }
-  /** Streaming bar tick from the Upstox WS. `interval` is the Upstox
-   *  feed-side string ("I1", "1d", …) — consumers map it back to their
-   *  own resolution if needed. */
-  | {
-      t: "upstox-bar-tick";
-      instrumentKey: string;
-      interval: string;
-      ts: number;
-      open: number;
-      high: number;
-      low: number;
-      close: number;
-      volume: number;
-    }
-  /**
-   * Phase B: depth book + last-traded price snapshot for an instrument.
-   * The same `mode: "full"` upstream subscription that drives bar
-   * ticks also delivers depth — we just decode and fan it out as a
-   * separate event so subscribers can opt in independently. `depth`
-   * is 5 levels by default (or 30 with `full_d30`); `ltp` / `cp`
-   * give the snapshot quote TT's order ticket needs.
+   * Depth book + last-traded price snapshot for an instrument. `depth`
+   * is 5 levels by default (or 30 with `full_d30`); `ltp` / `cp` give
+   * the snapshot quote the DOM widget needs.
    */
   | {
       t: "upstox-depth-tick";

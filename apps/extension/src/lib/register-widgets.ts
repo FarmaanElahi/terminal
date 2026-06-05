@@ -48,9 +48,9 @@ export function registerAllWidgets(): void {
     defaultSettings: { timeframe: "1D", lookback: 500 },
   });
 
-  // Upstox-backed full chart — TradingView Charting Library inside a
-  // sandboxed iframe; bars from Upstox V3 (public history+intraday, WS
-  // realtime once the user logs in).
+  // Full chart — TradingView Charting Library inside a sandboxed
+  // iframe; bars stream from TradingView via the tv-realtime worker
+  // (initial + scrollback + realtime forming bar). No Upstox / token.
   registerWidget({
     type: "upstox_chart",
     title: "Chart",
@@ -59,7 +59,6 @@ export function registerAllWidgets(): void {
     defaultSettings: {
       symbol: null,
       interval: "1D",
-      realtimeAccountId: null,
     },
   });
 

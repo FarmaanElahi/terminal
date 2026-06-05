@@ -27,7 +27,6 @@ import {
   type ScanResponse,
   type ServerMsg,
   type SymbolHit,
-  type UpstoxBar,
   type WsStatus,
 } from "./protocol.js";
 
@@ -39,20 +38,8 @@ type TvSymbolHandler = (symbol: string) => void;
 type KiteOrderHandler = (accountId: string, order: KiteOrder) => void;
 type KiteStreamStatusHandler = (accountId: string, status: WsStatus) => void;
 type KiteAuthRequiredHandler = (accountId: string) => void;
-type UpstoxTickHandler = (
-  instrumentKey: string,
-  tick: {
-    interval: string;
-    ts: number;
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume: number;
-  },
-) => void;
-/** Phase B: depth + LTPC snapshot. `depth` is empty until the first
- *  frame from the upstream feed lands. */
+/** Depth + LTPC snapshot. `depth` is empty until the first frame from
+ *  the upstream feed lands. */
 export interface UpstoxDepthSnapshot {
   instrumentKey: string;
   depth: Array<{ bidQ: number; bidP: number; askQ: number; askP: number }>;
@@ -67,23 +54,6 @@ export interface UpstoxDepthSnapshot {
 }
 type UpstoxDepthHandler = (snapshot: UpstoxDepthSnapshot) => void;
 type UpstoxFeedStatusHandler = (status: WsStatus) => void;
-
-/** Wire shape of a live 1m / 1d bar surfaced to chart consumers. */
-export interface UpstoxLiveBar {
-  ts: number;
-  open: number;
-  high: number;
-  low: number;
-  close: number;
-  volume: number;
-}
-
-export type UpstoxLiveEvent =
-  | { kind: "snapshot"; minuteBars: UpstoxLiveBar[]; dailyBar: UpstoxLiveBar | null }
-  | { kind: "minute"; bar: UpstoxLiveBar }
-  | { kind: "daily"; bar: UpstoxLiveBar };
-
-type UpstoxLiveHandler = (event: UpstoxLiveEvent) => void;
 
 interface PendingBars {
   resolve: (r: { chartId: string; bars: Bar[] }) => void;
@@ -105,22 +75,6 @@ interface PendingKiteRest {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
 }
-export interface FetchUpstoxBarsResult {
-  bars: UpstoxBar[];
-  /** SW says no data exists before `bars[0]` for this resolution. */
-  endOfData: boolean;
-}
-
-interface PendingUpstoxBars {
-  resolve: (result: FetchUpstoxBarsResult) => void;
-  reject: (err: Error) => void;
-}
-
-interface PendingUpstoxSeed {
-  resolve: (bars: UpstoxBar[]) => void;
-  reject: (err: Error) => void;
-}
-
 /** Day-fixed quote details (circuit limits + previous close) returned
  *  by `fetchUpstoxQuoteDetails`. Any field may be absent when the SW
  *  could not resolve it (no token, auth failed, key unsupported); the
@@ -182,27 +136,15 @@ export class BusClient {
   private readonly kiteAuthRequiredHandlers = new Set<KiteAuthRequiredHandler>();
   private readonly pendingKiteRest = new Map<string, PendingKiteRest>();
 
-  // Upstox.
-  private readonly pendingUpstoxBars = new Map<string, PendingUpstoxBars>();
-  private readonly pendingUpstoxSeed = new Map<string, PendingUpstoxSeed>();
+  // Upstox (DOM/depth widget only).
   private readonly pendingUpstoxQuoteDetails = new Map<
     string,
     PendingUpstoxQuoteDetails
   >();
-  /** instrumentKey → set of tick handlers. */
-  private readonly upstoxTickHandlers = new Map<
-    string,
-    Set<UpstoxTickHandler>
-  >();
-  /** instrumentKey → set of depth/quote handlers (Phase B). */
+  /** instrumentKey → set of depth/quote handlers. */
   private readonly upstoxDepthHandlers = new Map<
     string,
     Set<UpstoxDepthHandler>
-  >();
-  /** instrumentKey → set of live-series handlers (today's 1m + 1d). */
-  private readonly upstoxLiveHandlers = new Map<
-    string,
-    Set<UpstoxLiveHandler>
   >();
   /** Last-known depth/quote per instrument — replayed to new
    *  subscribers so they get an immediate snapshot rather than waiting
@@ -599,115 +541,14 @@ export class BusClient {
     };
   }
 
-  // ── Upstox ──────────────────────────────────────────────────────────────
-
-  /** One-shot REST candle fetch (history + intraday). */
-  fetchUpstoxBars(args: {
-    instrumentKey: string;
-    resolution: string;
-    fromSec?: number;
-    toSec?: number;
-  }): Promise<FetchUpstoxBarsResult> {
-    const reqId = this.nextReqId("u");
-    const t0 = performance.now();
-    console.log(
-      `[t-getBars] bus-client send ${args.instrumentKey} res=${args.resolution} reqId=${reqId}`,
-    );
-    return new Promise<FetchUpstoxBarsResult>((resolve, reject) => {
-      this.pendingUpstoxBars.set(reqId, {
-        resolve: (r) => {
-          const dur = performance.now() - t0;
-          console.log(
-            `[t-getBars] bus-client recv ${args.instrumentKey} bars=${r.bars.length} ` +
-              `dur=${dur.toFixed(0)}ms`,
-          );
-          resolve(r);
-        },
-        reject,
-      });
-      this.send({
-        t: "upstox-bars",
-        reqId,
-        instrumentKey: args.instrumentKey,
-        resolution: args.resolution,
-        ...(args.fromSec !== undefined ? { fromSec: args.fromSec } : {}),
-        ...(args.toSec !== undefined ? { toSec: args.toSec } : {}),
-      });
-    });
-  }
+  // ── Upstox (DOM/depth widget only) ───────────────────────────────────────
 
   /**
-   * Pull "base" bars (1m or 1d) from Upstox to seed `LiveBucketBuilder`
-   * on `subscribeBars` open. `kind` picks which endpoint the SW hits:
-   *   - `today-minutes` → today's 1m intraday bars
-   *   - `today-daily`   → today's in-progress 1d bar (returned as a
-   *     single-element array)
-   *   - `daily-bucket`  → daily bars from `bucketStartMs` through today
-   */
-  fetchUpstoxSeed(args: {
-    instrumentKey: string;
-    kind: "today-minutes" | "today-daily" | "daily-bucket";
-    bucketStartMs?: number;
-  }): Promise<UpstoxBar[]> {
-    const reqId = this.nextReqId("us");
-    return new Promise<UpstoxBar[]>((resolve, reject) => {
-      this.pendingUpstoxSeed.set(reqId, { resolve, reject });
-      this.send({
-        t: "upstox-seed",
-        reqId,
-        instrumentKey: args.instrumentKey,
-        kind: args.kind,
-        ...(args.bucketStartMs !== undefined
-          ? { bucketStartMs: args.bucketStartMs }
-          : {}),
-      });
-    });
-  }
-
-  /**
-   * Subscribe to live ticks for `instrumentKey` from the singleton
-   * Upstox WebSocket. The SW ref-counts the upstream subscription, so
-   * many callers on the same key share one WS sub.
-   *
-   * Realtime ticks only flow if `setUpstoxToken` has been called with a
-   * valid access token. Without a token the feed stays closed; the
-   * subscribe call still returns a cleanup function — useful for
-   * idempotent mount/unmount paths.
-   */
-  subscribeUpstoxTicks(
-    instrumentKey: string,
-    handler: UpstoxTickHandler,
-  ): () => void {
-    let set = this.upstoxTickHandlers.get(instrumentKey);
-    const fresh = set === undefined;
-    if (set === undefined) {
-      set = new Set();
-      this.upstoxTickHandlers.set(instrumentKey, set);
-    }
-    set.add(handler);
-    if (fresh) {
-      this.send({ t: "upstox-sub-bars", instrumentKeys: [instrumentKey] });
-    }
-    return () => {
-      const s = this.upstoxTickHandlers.get(instrumentKey);
-      if (s === undefined) return;
-      s.delete(handler);
-      if (s.size === 0) {
-        this.upstoxTickHandlers.delete(instrumentKey);
-        this.send({
-          t: "upstox-unsub-bars",
-          instrumentKeys: [instrumentKey],
-        });
-      }
-    };
-  }
-
-  /**
-   * Phase B: subscribe to depth + LTPC for `instrumentKey`. Shares
-   * the upstream `mode: "full"` subscription with bar ticks (the SW
-   * hub only opens one upstream connection per instrument). Replays
-   * the last-known snapshot to the handler synchronously if cached,
-   * so the order ticket / DOM widget gets a price immediately.
+   * Subscribe to depth + LTPC for `instrumentKey` from the singleton
+   * Upstox WebSocket. The SW hub ref-counts the upstream subscription.
+   * Replays the last-known snapshot to the handler synchronously if
+   * cached, so the DOM widget gets a price immediately. Depth only
+   * flows once `setUpstoxToken` has been called with a valid token.
    */
   subscribeUpstoxDepth(
     instrumentKey: string,
@@ -746,51 +587,7 @@ export class BusClient {
     };
   }
 
-  /**
-   * Subscribe to the live-series channel for `instrumentKey`. The SW
-   * hub maintains today's 1m bars + today's 1d bar per instrument
-   * and pushes:
-   *   1. a `snapshot` event immediately (may be empty until seed
-   *      lands or first WS frame arrives);
-   *   2. `minute` events on every minute-bar state change;
-   *   3. `daily` events on every today's-daily change.
-   *
-   * Shares the upstream WS subscription with bar-tick / depth
-   * subscribers via the hub's ref-counting. Live state is dropped
-   * by the hub on last unsubscribe — no idle bandwidth.
-   */
-  subscribeUpstoxLiveSeries(
-    instrumentKey: string,
-    handler: UpstoxLiveHandler,
-  ): () => void {
-    let set = this.upstoxLiveHandlers.get(instrumentKey);
-    const fresh = set === undefined;
-    if (set === undefined) {
-      set = new Set();
-      this.upstoxLiveHandlers.set(instrumentKey, set);
-    }
-    set.add(handler);
-    if (fresh) {
-      this.send({
-        t: "upstox-sub-live-series",
-        instrumentKeys: [instrumentKey],
-      });
-    }
-    return () => {
-      const s = this.upstoxLiveHandlers.get(instrumentKey);
-      if (s === undefined) return;
-      s.delete(handler);
-      if (s.size === 0) {
-        this.upstoxLiveHandlers.delete(instrumentKey);
-        this.send({
-          t: "upstox-unsub-live-series",
-          instrumentKeys: [instrumentKey],
-        });
-      }
-    };
-  }
-
-  /** Hand the SW the access token to use for the realtime feed. */
+  /** Hand the SW the access token to use for the realtime depth feed. */
   setUpstoxToken(token: string | null): void {
     this.send({ t: "upstox-set-token", token });
   }
@@ -1014,31 +811,6 @@ export class BusClient {
         }
         return;
       }
-      case "upstox-bars-result": {
-        const p = this.pendingUpstoxBars.get(msg.reqId);
-        if (p === undefined) return;
-        this.pendingUpstoxBars.delete(msg.reqId);
-        if (msg.error !== undefined) {
-          p.reject(new Error(msg.error));
-        } else {
-          p.resolve({
-            bars: msg.bars ?? [],
-            endOfData: msg.endOfData === true,
-          });
-        }
-        return;
-      }
-      case "upstox-seed-result": {
-        const p = this.pendingUpstoxSeed.get(msg.reqId);
-        if (p === undefined) return;
-        this.pendingUpstoxSeed.delete(msg.reqId);
-        if (msg.error !== undefined) {
-          p.reject(new Error(msg.error));
-        } else {
-          p.resolve(msg.bars ?? []);
-        }
-        return;
-      }
       case "upstox-quote-details-result": {
         const p = this.pendingUpstoxQuoteDetails.get(msg.reqId);
         if (p === undefined) return;
@@ -1051,30 +823,6 @@ export class BusClient {
             lcl: msg.lcl,
             prevClose: msg.prevClose,
           });
-        }
-        return;
-      }
-      case "upstox-bar-tick": {
-        const set = this.upstoxTickHandlers.get(msg.instrumentKey);
-        if (set === undefined) return;
-        const tick = {
-          interval: msg.interval,
-          ts: msg.ts,
-          open: msg.open,
-          high: msg.high,
-          low: msg.low,
-          close: msg.close,
-          volume: msg.volume,
-        };
-        for (const h of set) {
-          try {
-            h(msg.instrumentKey, tick);
-          } catch (err) {
-            console.error(
-              "[terminal:bus-client] upstox tick handler threw:",
-              err,
-            );
-          }
         }
         return;
       }
@@ -1099,49 +847,6 @@ export class BusClient {
               "[terminal:bus-client] upstox depth handler threw:",
               err,
             );
-          }
-        }
-        return;
-      }
-      case "upstox-live-snapshot": {
-        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
-        if (set === undefined) return;
-        const ev: UpstoxLiveEvent = {
-          kind: "snapshot",
-          minuteBars: msg.minuteBars,
-          dailyBar: msg.dailyBar,
-        };
-        for (const h of set) {
-          try {
-            h(ev);
-          } catch (err) {
-            console.error("[bus-client] upstox live snapshot handler threw:", err);
-          }
-        }
-        return;
-      }
-      case "upstox-live-minute": {
-        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
-        if (set === undefined) return;
-        const ev: UpstoxLiveEvent = { kind: "minute", bar: msg.bar };
-        for (const h of set) {
-          try {
-            h(ev);
-          } catch (err) {
-            console.error("[bus-client] upstox live minute handler threw:", err);
-          }
-        }
-        return;
-      }
-      case "upstox-live-daily": {
-        const set = this.upstoxLiveHandlers.get(msg.instrumentKey);
-        if (set === undefined) return;
-        const ev: UpstoxLiveEvent = { kind: "daily", bar: msg.bar };
-        for (const h of set) {
-          try {
-            h(ev);
-          } catch (err) {
-            console.error("[bus-client] upstox live daily handler threw:", err);
           }
         }
         return;
@@ -1174,10 +879,6 @@ export class BusClient {
     this.pendingScan.clear();
     for (const p of this.pendingKiteRest.values()) p.reject(err);
     this.pendingKiteRest.clear();
-    for (const p of this.pendingUpstoxBars.values()) p.reject(err);
-    this.pendingUpstoxBars.clear();
-    for (const p of this.pendingUpstoxSeed.values()) p.reject(err);
-    this.pendingUpstoxSeed.clear();
     for (const p of this.pendingUpstoxQuoteDetails.values()) p.reject(err);
     this.pendingUpstoxQuoteDetails.clear();
 

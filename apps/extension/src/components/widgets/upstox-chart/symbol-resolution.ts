@@ -9,8 +9,9 @@
  *   3. One-shot /scan filtered to this exact symbol — handles symbols the
  *      user has not synced yet (e.g. just typed into the screener).
  *
- * Returns `null` only when /scan also has nothing — caller renders the
- * "not supported" overlay.
+ * Returns `null` only when /scan also has nothing — the caller falls
+ * back to `minimalResolved` so the chart still loads (TradingView
+ * serves the bars regardless of whether the scanner has a row).
  */
 
 import { getBusClient } from "../../../lib/bus-client.js";
@@ -105,5 +106,29 @@ export function metaToResolved(
       typeof meta.logo === "string" && meta.logo.length > 0
         ? [`https://s3-symbol-logo.tradingview.com/${meta.logo}.svg`]
         : undefined,
+  };
+}
+
+/**
+ * Build a minimal `ResolvedSymbol` purely from the `EXCHANGE:TICKER`
+ * string, with no scanner metadata. Used as the fallback when
+ * `ensureSymbolMeta` returns null: TradingView serves the bars
+ * regardless of whether our scanner has a row for the symbol, so the
+ * chart should still load rather than show an "unsupported" overlay.
+ * The cosmetic fields (name/description/logo) degrade to the ticker;
+ * `pricescale` keeps the NSE/BSE 2-dp default.
+ */
+export function minimalResolved(symbol: string): ResolvedSymbol {
+  const colon = symbol.indexOf(":");
+  const exchange = colon === -1 ? "" : symbol.slice(0, colon);
+  const ticker = colon === -1 ? symbol : symbol.slice(colon + 1);
+  return {
+    symbol,
+    ticker,
+    name: ticker,
+    description: ticker,
+    type: "stock",
+    exchange,
+    pricescale: 100,
   };
 }

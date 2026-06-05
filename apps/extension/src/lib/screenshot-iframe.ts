@@ -17,11 +17,11 @@
  *  - Realtime-free. The parent answers TV CL's `bars` stream with a
  *    no-op (returns a cancel function that never emits) because a
  *    static snapshot doesn't need live ticks. Historical bars come
- *    over the SW bus via `fetchUpstoxBars` like the main chart.
+ *    over the SW bus via `bus.getBars` / `bus.loadMoreBars`
+ *    (TradingView) like the main chart.
  *  - Symbol-cache fallback. `resolveSymbol` reuses the same
- *    `ensureSymbolMeta` helper the chart widget uses, so the
- *    screenshot iframe inherits the local NSE / BSE cache + scanner
- *    fallback for symbols missing from the cache.
+ *    `ensureSymbolMeta` helper the chart widget uses, falling back to
+ *    `minimalResolved` so any symbol TradingView serves resolves.
  */
 
 import type {
@@ -29,23 +29,52 @@ import type {
   IframeStreams,
   ParentMethods,
   ParentStreams,
-  ResolvedSymbolOrNull,
+  SandboxBar,
 } from "../components/widgets/upstox-chart/chart-protocol.js";
 import { MessageBridge } from "../components/widgets/upstox-chart/message-bridge.js";
 import {
   ensureSymbolMeta,
   metaToResolved,
+  minimalResolved,
 } from "../components/widgets/upstox-chart/symbol-resolution.js";
 
 import { getBusClient } from "./bus-client.js";
-import { DEFAULT_WS_URL, httpOriginFromWs } from "./protocol.js";
-import { toUpstoxInstrumentKey } from "./upstox-instrument-key.js";
+import { type Bar, DEFAULT_WS_URL, httpOriginFromWs } from "./protocol.js";
 
 const WS_URL_STORAGE_KEY = "terminal:ws-url";
 const IFRAME_WIDTH = 1200;
 const IFRAME_HEIGHT = 675;
 const CAPTURE_TIMEOUT_MS = 15_000;
 const MOUNT_TIMEOUT_MS = 15_000;
+const DEFAULT_BAR_COUNT = 300;
+
+/**
+ * Open chart sessions keyed by `"symbol|resolution"`, so a scrollback
+ * `getBars` paginates the right session. Captures are serialised
+ * (`captureChain`), so a single shared map is safe. Sessions are closed
+ * after each capture completes (`closeCapturedCharts`) — the screenshot
+ * iframe is long-lived, so leaving them open would leak SW chart hubs.
+ */
+const chartIds = new Map<string, string>();
+
+/** Convert a TradingView `Bar` (seconds) into a `SandboxBar` (ms). */
+function barToSandbox(b: Bar): SandboxBar {
+  return {
+    ts: b[0] * 1000,
+    open: b[1],
+    high: b[2],
+    low: b[3],
+    close: b[4],
+    volume: b[5],
+  };
+}
+
+/** Close + forget every open chart session. Called after a capture. */
+function closeCapturedCharts(): void {
+  const bus = getBusClient();
+  for (const chartId of chartIds.values()) bus.closeChart(chartId);
+  chartIds.clear();
+}
 
 type Bridge = MessageBridge<
   ParentMethods,
@@ -111,15 +140,7 @@ async function createInstance(seed: {
   // ── Parent → iframe RPC + stream handlers ─────────────────────
   bridge.handle("resolveSymbol", async (symbol) => {
     const meta = await ensureSymbolMeta(symbol);
-    if (meta === null) return null as ResolvedSymbolOrNull;
-    const key = toUpstoxInstrumentKey({
-      symbol,
-      type: meta.t ?? null,
-      ticker: meta.n ?? null,
-      isin: meta.isin ?? null,
-    });
-    if (key === null) return null as ResolvedSymbolOrNull;
-    return metaToResolved(symbol, meta);
+    return meta !== null ? metaToResolved(symbol, meta) : minimalResolved(symbol);
   });
 
   bridge.handle("searchSymbols", async () => {
@@ -128,39 +149,38 @@ async function createInstance(seed: {
   });
 
   bridge.handle("getBars", async (args) => {
-    const meta = await ensureSymbolMeta(args.symbol);
-    const key =
-      meta !== null
-        ? toUpstoxInstrumentKey({
-            symbol: args.symbol,
-            type: meta.t ?? null,
-            ticker: meta.n ?? null,
-            isin: meta.isin ?? null,
-          })
-        : null;
-    if (key === null) return { bars: [], noData: true };
-    const result = await bus.fetchUpstoxBars({
-      instrumentKey: key,
-      resolution: args.resolution,
-      fromSec: args.fromSec,
-      toSec: args.toSec,
-    });
-    const toMs =
-      args.toSec !== undefined && Number.isFinite(args.toSec)
-        ? args.toSec * 1000
-        : Infinity;
-    const bars = result.bars.filter((b) => b.ts <= toMs);
-    return {
-      bars: bars.map((b) => ({
-        ts: b.ts,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-        volume: b.volume,
-      })),
-      noData: bars.length === 0 || result.endOfData,
-    };
+    // Same TradingView chart-session mapping as the main chart widget:
+    // firstRequest opens a session (remember its chartId), scrollback
+    // paginates it. The screenshot only needs a screenful of recent
+    // bars, but TV may still scroll back while computing the snapshot.
+    const cacheKey = `${args.symbol}|${args.resolution}`;
+    const count =
+      args.countBack !== undefined && args.countBack > 0
+        ? args.countBack
+        : DEFAULT_BAR_COUNT;
+    try {
+      if (args.firstRequest) {
+        const stale = chartIds.get(cacheKey);
+        if (stale !== undefined) {
+          bus.closeChart(stale);
+          chartIds.delete(cacheKey);
+        }
+        const { chartId, bars } = await bus.getBars(
+          args.symbol,
+          args.resolution,
+          count,
+        );
+        chartIds.set(cacheKey, chartId);
+        return { bars: bars.map(barToSandbox), noData: bars.length === 0 };
+      }
+      const chartId = chartIds.get(cacheKey);
+      if (chartId === undefined) return { bars: [], noData: true };
+      const older = await bus.loadMoreBars(chartId, count);
+      return { bars: older.map(barToSandbox), noData: older.length === 0 };
+    } catch (err) {
+      console.warn(`[screenshot-iframe] getBars failed for ${cacheKey}:`, err);
+      return { bars: [], noData: true };
+    }
   });
 
   // No-op for symbol / interval / saveState / context-menu / drawing
@@ -260,6 +280,9 @@ export async function captureAlertScreenshot(
     console.warn("[screenshot-iframe] captureAlertScreenshot failed:", err);
     return null;
   } finally {
+    // Close the chart sessions this capture opened so they don't leak
+    // in the SW hub (the screenshot iframe itself stays mounted).
+    closeCapturedCharts();
     release();
   }
 }

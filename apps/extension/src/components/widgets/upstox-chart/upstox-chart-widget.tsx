@@ -1,5 +1,10 @@
 /**
- * Upstox-backed chart widget.
+ * TradingView-backed chart widget.
+ *
+ * (The `upstox-` folder/component name is historical — the chart's bar
+ * data now comes entirely from TradingView via the `tv-realtime`
+ * worker. Upstox is no longer involved here; it survives only in the
+ * separate DOM/depth widget.)
  *
  * Hosts the proprietary TradingView Charting Library inside an iframe
  * served by the `tv-realtime` worker (`GET /widget`). The chart can't
@@ -18,22 +23,29 @@
  * the same bridge as one new entry per side, no envelope changes.
  *
  * Responsibilities at the parent (extension) level:
- *   - `resolveSymbol` → symbols-cache + Upstox instrument-key check.
- *     `null` for symbols Upstox can't serve (overlay shown).
- *   - `getBars`       → `fetchUpstoxBars` over the SW bus (V3 history
- *                       + intraday).
- *   - `bars` stream   → `subscribeUpstoxTicks` over the SW bus, filtered
- *                       by matching resolution. Only opens when realtime
- *                       is enabled (account selected, token fresh).
+ *   - `resolveSymbol` → symbols-cache for cosmetic metadata, falling
+ *                       back to `minimalResolved` so any symbol TV
+ *                       serves charts (no "unsupported" overlay).
+ *   - `getBars`       → `bus.getBars` (initial) / `bus.loadMoreBars`
+ *                       (scrollback) over the SW bus → TradingView. A
+ *                       per-(symbol,resolution) `chartId` is tracked so
+ *                       scrollback references the right chart session.
+ *   - `bars` stream   → `bus.subscribeBars` over the SW bus — TradingView
+ *                       streams the forming bar at the exact requested
+ *                       resolution, so no client-side aggregation or
+ *                       realtime token is needed.
  *   - `symbolChanged` / `intervalChanged` → persisted to widget settings
  *                       and published on the channel bus.
  *   - `setSymbol`     → fired into the iframe whenever another widget
  *                       on the same channel publishes a new symbol.
  *   - `setTheme`      → fired on layout-store theme changes.
+ *
+ * Note on bar timestamp units: the TradingView client path returns
+ * `Bar` tuples in SECONDS, but the iframe's datafeed expects bar
+ * `time` in MILLISECONDS — `barToSandbox` does the `*1000` conversion.
  */
 
 import type { Alert } from "@terminal/shared";
-import { AlertTriangle } from "lucide-react";
 import type React from "react";
 import {
   useCallback,
@@ -49,10 +61,14 @@ import type { WidgetProps } from "../../../types/layout.js";
 import {
   ensureSymbolMeta,
   metaToResolved,
+  minimalResolved,
 } from "./symbol-resolution.js";
-import { toUpstoxInstrumentKey } from "../../../lib/upstox-instrument-key.js";
 import { getBusClient } from "../../../lib/bus-client.js";
-import { DEFAULT_WS_URL, httpOriginFromWs } from "../../../lib/protocol.js";
+import {
+  type Bar,
+  DEFAULT_WS_URL,
+  httpOriginFromWs,
+} from "../../../lib/protocol.js";
 import {
   metaFromScanRow,
   readSymbolCache,
@@ -61,40 +77,39 @@ import {
 } from "../../../lib/symbols-cache.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
-import { useUpstoxStore } from "../../../stores/upstox-store.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
-import {
-  isTokenStale,
-  type UpstoxAccount,
-} from "../../../lib/upstox-credentials.js";
 import type {
   AlertLine,
   IframeMethods,
   IframeStreams,
   ParentMethods,
   ParentStreams,
-  ResolvedSymbolOrNull,
   SandboxBar,
   SearchHit,
-  SubscribeBarsArgs,
 } from "./chart-protocol.js";
 import { MessageBridge } from "./message-bridge.js";
-import { tvResolutionToUpstox, type UpstoxRes } from "./tv-resolution.js";
-import {
-  minuteBucketStart,
-  monthBucketStart,
-  toTvDailyTs,
-  weekBucketStart,
-} from "../../../background/upstox/bucket-boundaries.js";
-import {
-  LiveBucketBuilder,
-} from "../../../background/upstox/live-bucket-builder.js";
-import type { UpstoxLiveBar } from "../../../lib/bus-client.js";
 
 interface ChartSettings {
   symbol?: string | null;
   interval?: string;
-  realtimeAccountId?: string | null;
+}
+
+/** Default bar count when TV doesn't pass a `countBack` hint. */
+const DEFAULT_BAR_COUNT = 300;
+
+/**
+ * Convert a TradingView client-path `Bar` tuple (timestamp in SECONDS)
+ * into the iframe's `SandboxBar` (timestamp in MILLISECONDS).
+ */
+function barToSandbox(b: Bar): SandboxBar {
+  return {
+    ts: b[0] * 1000,
+    open: b[1],
+    high: b[2],
+    low: b[3],
+    close: b[4],
+    volume: b[5],
+  };
 }
 
 const WS_URL_STORAGE_KEY = "terminal:ws-url";
@@ -126,100 +141,6 @@ type ChartBridge = MessageBridge<
   IframeStreams
 >;
 
-/**
- * Bookkeeping for one open `bars` stream from the iframe. Lives in a
- * Set inside the parent component so we can (re)attach the Upstox bus
- * subscription when the realtime token's readiness changes — without
- * tearing down TV's stream.
- */
-interface BarsStreamEntry {
-  args: SubscribeBarsArgs;
-  emit: (bar: SandboxBar) => void;
-  /** Cleanup returned by `bus.subscribeUpstoxLiveSeries`, or null when
-   *  the subscription isn't currently open (no token / not yet started). */
-  cleanupBus: (() => void) | null;
-  /** Monotonic counter bumped whenever the entry's subscription is
-   *  (re)started or cancelled. The async `ensureSymbolMeta` resolve in
-   *  the opener checks this against its captured version and aborts
-   *  cleanly if the world moved on. */
-  startVersion: number;
-  cancelled: boolean;
-  /** For `live-1d-bucket` routings: prior days in the active bucket,
-   *  fetched once via `fetchUpstoxSeed` and reused across realtime-
-   *  toggle re-attaches so we don't re-hit Upstox for the same range. */
-  priorDailies: UpstoxLiveBar[] | null;
-  /** Set once `fetchUpstoxSeed` for the daily bucket has been kicked
-   *  off — guards against re-fetching when realtimeReady toggles. */
-  seedFetched: boolean;
-}
-
-// ── Dynamic routing ────────────────────────────────────────────────
-//
-// `routeFor(res)` decodes whatever resolution string TV passes (any
-// `Nm` / `Nh` / `D` / `Nd` / `Nw` / `NM` value the chart picker
-// emits) into one of four runtime strategies. No hardcoded list of
-// resolutions — adding a new picker entry requires no code change
-// here.
-type Routing =
-  | { kind: "live-1m-passthrough" }
-  | { kind: "live-1m-bucket"; bucketStartFor: (ts: number) => number }
-  | { kind: "live-1d-passthrough" }
-  | {
-      kind: "live-1d-bucket";
-      bucketStartFor: (ts: number) => number;
-      /** Bucket-start at `Date.now()` — passed to the SW seed fetch. */
-      currentBucketStartMs: number;
-    }
-  | { kind: "unsupported" };
-
-function routeFor(res: UpstoxRes | null): Routing {
-  if (res === null) return { kind: "unsupported" };
-  if (res.unit === "minutes") {
-    if (res.num === "1") return { kind: "live-1m-passthrough" };
-    const n = Number(res.num);
-    if (Number.isFinite(n) && n > 0) {
-      const sizeMs = n * 60_000;
-      return {
-        kind: "live-1m-bucket",
-        bucketStartFor: (ts) => minuteBucketStart(ts, sizeMs),
-      };
-    }
-  }
-  if (res.unit === "hours") {
-    const n = Number(res.num);
-    if (Number.isFinite(n) && n > 0) {
-      const sizeMs = n * 60 * 60_000;
-      return {
-        kind: "live-1m-bucket",
-        bucketStartFor: (ts) => minuteBucketStart(ts, sizeMs),
-      };
-    }
-  }
-  if (res.unit === "days" && res.num === "1") {
-    return { kind: "live-1d-passthrough" };
-  }
-  if (res.unit === "weeks") {
-    const now = Date.now();
-    return {
-      kind: "live-1d-bucket",
-      bucketStartFor: (ts) => weekBucketStart(ts),
-      currentBucketStartMs: weekBucketStart(now),
-    };
-  }
-  if (res.unit === "months") {
-    const n = Number(res.num);
-    if (Number.isFinite(n) && n > 0) {
-      const now = Date.now();
-      return {
-        kind: "live-1d-bucket",
-        bucketStartFor: (ts) => monthBucketStart(ts, n),
-        currentBucketStartMs: monthBucketStart(now, n),
-      };
-    }
-  }
-  return { kind: "unsupported" };
-}
-
 export function UpstoxChartWidget({
   instanceId,
   settings,
@@ -228,7 +149,6 @@ export function UpstoxChartWidget({
   const s = (settings ?? {}) as ChartSettings;
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
   const theme = useLayoutStore((st) => st.theme);
-  const upstoxAccounts = useUpstoxStore((st) => st.accounts);
   const showKiteOrderDialog = useKiteOrderDialog((st) => st.show);
 
   const initialSymbol = useMemo(
@@ -239,7 +159,6 @@ export function UpstoxChartWidget({
   );
 
   const [widgetUrl, setWidgetUrl] = useState<string | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeRef = useRef<ChartBridge | null>(null);
@@ -266,283 +185,14 @@ export function UpstoxChartWidget({
 
   const bus = useMemo(() => getBusClient(), []);
 
-  // ── Realtime account selection ─────────────────────────────────────
-  // Auto-fall through to the first available account when the chart
-  // has nothing pinned. Means: as soon as the user adds an analytics
-  // token to the Upstox dialog, every chart picks it up — no per-chart
-  // setup. Per-chart pinning still wins when the user has explicitly
-  // chosen one (multi-account workflows).
-  const realtimeAccount: UpstoxAccount | undefined = useMemo(() => {
-    if (s.realtimeAccountId !== null && s.realtimeAccountId !== undefined) {
-      const pinned = upstoxAccounts.find((a) => a.id === s.realtimeAccountId);
-      if (pinned !== undefined) return pinned;
-    }
-    return upstoxAccounts[0];
-  }, [s.realtimeAccountId, upstoxAccounts]);
-
-  const realtimeReady =
-    realtimeAccount !== undefined &&
-    realtimeAccount.accessToken !== undefined &&
-    realtimeAccount.accessToken !== "" &&
-    !isTokenStale(realtimeAccount);
-
-  useEffect(() => {
-    if (realtimeReady && realtimeAccount?.accessToken !== undefined) {
-      bus.setUpstoxToken(realtimeAccount.accessToken);
-    }
-  }, [bus, realtimeReady, realtimeAccount?.accessToken]);
-
-  /** Live `realtimeReady` snapshot for the bars-stream server below — it
-   *  decides whether to open an upstream tick subscription based on the
-   *  current value at the moment the iframe asks. */
-  const realtimeReadyRef = useRef(realtimeReady);
-  realtimeReadyRef.current = realtimeReady;
-
-  // ── Bars-stream registry ───────────────────────────────────────────
-  // TradingView opens one `bars` stream per (symbol, resolution) and
-  // keeps it open for the chart's lifetime. The iframe usually opens
-  // this stream during chart init — which races with the parent's
-  // Upstox token load. If realtime isn't ready at the time the stream
-  // is opened, we still register the entry here so we can attach the
-  // Upstox subscription as soon as the token becomes available (and
-  // detach it if the token later goes stale).
-  const barsStreamsRef = useRef<Set<BarsStreamEntry>>(new Set());
-  const openBarsStreamRef = useRef<(entry: BarsStreamEntry) => void>(() => {});
-
-  useEffect(() => {
-    openBarsStreamRef.current = (entry) => {
-      if (entry.cancelled || entry.cleanupBus !== null) return;
-      const version = ++entry.startVersion;
-      const wantedRes = tvResolutionToUpstox(entry.args.resolution);
-      const routing = routeFor(wantedRes);
-      if (routing.kind === "unsupported") {
-        console.warn(
-          `[upstox-chart] unsupported resolution ${entry.args.resolution}`,
-        );
-        return;
-      }
-      void (async () => {
-        const meta = await ensureSymbolMeta(entry.args.symbol);
-        if (
-          entry.cancelled ||
-          version !== entry.startVersion ||
-          meta === null
-        ) {
-          return;
-        }
-        const key = toUpstoxInstrumentKey({
-          symbol: entry.args.symbol,
-          type: meta.t ?? null,
-          ticker: meta.n ?? null,
-          isin: meta.isin ?? null,
-        });
-        if (entry.cancelled || version !== entry.startVersion || key === null) {
-          return;
-        }
-
-        console.log(
-          `[upstox-chart] bars stream OPEN sym=${entry.args.symbol} ` +
-            `res=${entry.args.resolution} wantedRes=${
-              wantedRes === null ? "null" : `${wantedRes.unit}/${wantedRes.num}`
-            } routing=${routing.kind} key=${key}`,
-        );
-
-        // ── live-1d-bucket: prefetch prior-days in the active
-        //                    bucket ONCE per stream lifetime ──
-        //
-        // We seed `entry.priorDailies` here so that on every
-        // `daily-tick` we can re-fold (priorDailies + liveDaily) into
-        // the active week / N-month bar. The fetch is skipped if a
-        // previous `openBarsStreamRef.current` invocation for this
-        // entry already populated it (realtimeReady toggle).
-        if (
-          routing.kind === "live-1d-bucket" &&
-          !entry.seedFetched &&
-          entry.priorDailies === null
-        ) {
-          entry.seedFetched = true;
-          try {
-            const priorBars = await bus.fetchUpstoxSeed({
-              instrumentKey: key,
-              kind: "daily-bucket",
-              bucketStartMs: routing.currentBucketStartMs,
-            });
-            if (entry.cancelled || version !== entry.startVersion) return;
-            entry.priorDailies = priorBars.map((b) => ({
-              ts: b.ts,
-              open: b.open,
-              high: b.high,
-              low: b.low,
-              close: b.close,
-              volume: b.volume,
-            }));
-            console.log(
-              `[upstox-chart] day-bucket prior fetch bars=${entry.priorDailies.length} ` +
-                `bucketStart=${routing.currentBucketStartMs}`,
-            );
-          } catch (err) {
-            console.warn("[upstox-chart] day-bucket seed failed:", err);
-          }
-        }
-
-        // ── Build the optional minute-bucket aggregator. For
-        //     `live-1m-bucket` we keep a `LiveBucketBuilder` that
-        //     folds today's 1m bars + each subsequent minute tick
-        //     into the chart's bucket. We replace the builder on
-        //     every snapshot so the walk of today's bars is
-        //     authoritative — minute events that arrived BEFORE
-        //     the snapshot may have advanced state to a later
-        //     bucket, which would cause `addTick` to silently
-        //     reject "older" bars when we replay the snapshot. For
-        //     the other routings the emission is direct (no
-        //     aggregator). ──
-        let minuteBucketBuilder: LiveBucketBuilder | null =
-          routing.kind === "live-1m-bucket"
-            ? new LiveBucketBuilder({
-                bucketStartFor: routing.bucketStartFor,
-              })
-            : null;
-
-        // Emit the active week / N-month bar built from prior days
-        // + current live daily. Folds at the routing's boundary —
-        // priorDailies are guaranteed to fall in the active bucket
-        // (the SW seed honoured `bucketStartMs`).
-        const emitDayBucket = (liveDaily: UpstoxLiveBar | null): void => {
-          if (routing.kind !== "live-1d-bucket") return;
-          const all: UpstoxLiveBar[] = entry.priorDailies !== null
-            ? [...entry.priorDailies]
-            : [];
-          if (liveDaily !== null) all.push(liveDaily);
-          if (all.length === 0) return;
-          // Fold into a single bar at the bucket boundary. All bars
-          // are expected to share `bucketStartFor(ts)` === routing
-          // bucket; if a stale one slips through we keep the most
-          // recent bucket's open/high/low/close per the routing.
-          //
-          // Re-anchor `ts` to 12:00 UTC of the bucket's IST start
-          // date — same convention as daily bars from `getBars` so
-          // TV identifies the week / month consistently regardless
-          // of the chart's display timezone.
-          const bucketTs = toTvDailyTs(routing.bucketStartFor(all[0]!.ts));
-          let open = all[0]!.open;
-          let high = all[0]!.high;
-          let low = all[0]!.low;
-          let close = all[all.length - 1]!.close;
-          let volume = 0;
-          for (const b of all) {
-            if (b.high > high) high = b.high;
-            if (b.low < low) low = b.low;
-            volume += b.volume;
-            close = b.close;
-          }
-          entry.emit({ ts: bucketTs, open, high, low, close, volume });
-        };
-
-        // ── Subscribe to the SW's live-series channel ──────────
-        //
-        // The live-series channel owns ONLY the in-progress bar
-        // (and updates to it). Today's already-completed bars are
-        // delivered via `getBars` (which now hits Upstox's
-        // intraday endpoint when the range includes today). TV's
-        // `subscribeBars` will reject bars older than its current
-        // last bar, so we never try to back-fill history here.
-        //
-        // On every snapshot we re-seed the bucket builder so the
-        // most-recent bucket reflects all of today's 1m bars in
-        // the hub's state, then emit just the active bucket /
-        // latest minute / today's daily.
-        const cleanupLive = bus.subscribeUpstoxLiveSeries(key, (event) => {
-          if (entry.cancelled) return;
-          if (event.kind === "snapshot") {
-            if (routing.kind === "live-1m-passthrough") {
-              const last = event.minuteBars[event.minuteBars.length - 1];
-              if (last !== undefined) entry.emit(last);
-              return;
-            }
-            if (routing.kind === "live-1m-bucket") {
-              if (event.minuteBars.length === 0) return;
-              // Reset the builder so we re-seed cleanly even if
-              // earlier minute events advanced its state past the
-              // bars in this snapshot (the builder would otherwise
-              // silently drop them as "older").
-              minuteBucketBuilder = new LiveBucketBuilder({
-                bucketStartFor: routing.bucketStartFor,
-              });
-              minuteBucketBuilder.seed(event.minuteBars);
-              const cur = minuteBucketBuilder.currentEmit();
-              if (cur !== null) entry.emit(cur);
-              return;
-            }
-            if (routing.kind === "live-1d-passthrough") {
-              if (event.dailyBar !== null) entry.emit(event.dailyBar);
-              return;
-            }
-            if (routing.kind === "live-1d-bucket") {
-              emitDayBucket(event.dailyBar);
-              return;
-            }
-            return;
-          }
-          if (event.kind === "minute") {
-            if (routing.kind === "live-1m-passthrough") {
-              entry.emit(event.bar);
-              return;
-            }
-            if (routing.kind === "live-1m-bucket") {
-              const r = minuteBucketBuilder!.addTick(event.bar);
-              if (r.closed !== undefined) entry.emit(r.closed);
-              if (r.emit !== undefined) entry.emit(r.emit);
-              return;
-            }
-            // Daily routings ignore minute ticks — the SW's LTPC
-            // synthesis already updates today's daily bar and emits
-            // `daily` events.
-            return;
-          }
-          if (event.kind === "daily") {
-            if (routing.kind === "live-1d-passthrough") {
-              entry.emit(event.bar);
-              return;
-            }
-            if (routing.kind === "live-1d-bucket") {
-              emitDayBucket(event.bar);
-              return;
-            }
-            // Minute routings ignore daily events.
-            return;
-          }
-        });
-
-        if (entry.cancelled || version !== entry.startVersion) {
-          cleanupLive();
-          return;
-        }
-        entry.cleanupBus = () => {
-          cleanupLive();
-        };
-      })();
-    };
-  }, [bus]);
-
-  // Fan-out when the token becomes ready / goes away. Each entry tracks
-  // its own subscription state, so it's safe to walk the whole set here.
-  useEffect(() => {
-    const entries = barsStreamsRef.current;
-    if (realtimeReady) {
-      for (const entry of entries) openBarsStreamRef.current(entry);
-    } else {
-      // Token cleared — close subscriptions but keep entries around so
-      // we can reopen them if a token shows up later. Bumping the
-      // version cancels any in-flight start.
-      for (const entry of entries) {
-        ++entry.startVersion;
-        if (entry.cleanupBus !== null) {
-          entry.cleanupBus();
-          entry.cleanupBus = null;
-        }
-      }
-    }
-  }, [realtimeReady]);
+  // ── Chart-session tracking ─────────────────────────────────────────
+  // TradingView bars come from the SW bus's chart-session path: a
+  // `bus.getBars` opens a session and returns its `chartId` plus the
+  // most-recent bars; `bus.loadMoreBars(chartId, …)` paginates older
+  // bars for scrollback. We remember the `chartId` per
+  // `"symbol|resolution"` so a scrollback `getBars` (firstRequest =
+  // false) references the right session, and close them all on unmount.
+  const chartIdsRef = useRef<Map<string, string>>(new Map());
 
   // ── Bridge wiring ──────────────────────────────────────────────────
 
@@ -571,23 +221,12 @@ export function UpstoxChartWidget({
     setBridgeTick((n) => n + 1);
 
     bridge.handle("resolveSymbol", async (symbol) => {
+      // TradingView serves the bars regardless of whether our scanner
+      // has a row for the symbol, so always resolve: use the scanner
+      // metadata when available (nicer name / logo), otherwise fall
+      // back to a minimal descriptor built from the symbol string.
       const meta = await ensureSymbolMeta(symbol);
-      if (meta === null) {
-        setUnsupported(true);
-        return null as ResolvedSymbolOrNull;
-      }
-      const key = toUpstoxInstrumentKey({
-        symbol,
-        type: meta.t ?? null,
-        ticker: meta.n ?? null,
-        isin: meta.isin ?? null,
-      });
-      if (key === null) {
-        setUnsupported(true);
-        return null as ResolvedSymbolOrNull;
-      }
-      setUnsupported(false);
-      return metaToResolved(symbol, meta);
+      return meta !== null ? metaToResolved(symbol, meta) : minimalResolved(symbol);
     });
 
     // Symbol picker / spotlight search. Strategy:
@@ -674,77 +313,49 @@ export function UpstoxChartWidget({
     });
 
     bridge.handle("getBars", async (args) => {
-      const t0 = performance.now();
-      console.log(
-        `[t-getBars] parent enter ${args.symbol} res=${args.resolution} ` +
-          `from=${args.fromSec} to=${args.toSec} firstReq=${args.firstRequest}`,
-      );
-      const meta = await ensureSymbolMeta(args.symbol);
-      const key =
-        meta !== null
-          ? toUpstoxInstrumentKey({
-              symbol: args.symbol,
-              type: meta.t ?? null,
-              ticker: meta.n ?? null,
-              isin: meta.isin ?? null,
-            })
-          : null;
-      const tMeta = performance.now();
-      if (key === null) {
+      // TradingView's datafeed calls this for both the first chart
+      // load and every scrollback. We map it onto the SW bus's
+      // chart-session model:
+      //   - firstRequest → open a fresh session via `bus.getBars`,
+      //     remember its `chartId` keyed by `"symbol|resolution"`.
+      //   - scrollback   → `bus.loadMoreBars(chartId, …)` against the
+      //     remembered session to fetch older bars.
+      // `noData: true` tells TV to stop scrolling back; we return it
+      // when the session yields zero bars (listing date reached) or
+      // on any error so the loading spinner never hangs.
+      const key = `${args.symbol}|${args.resolution}`;
+      const count =
+        args.countBack !== undefined && args.countBack > 0
+          ? args.countBack
+          : DEFAULT_BAR_COUNT;
+      try {
+        if (args.firstRequest) {
+          // Drop any stale session for this key before reopening.
+          const stale = chartIdsRef.current.get(key);
+          if (stale !== undefined) {
+            bus.closeChart(stale);
+            chartIdsRef.current.delete(key);
+          }
+          const { chartId, bars } = await bus.getBars(
+            args.symbol,
+            args.resolution,
+            count,
+          );
+          chartIdsRef.current.set(key, chartId);
+          return { bars: bars.map(barToSandbox), noData: bars.length === 0 };
+        }
+        const chartId = chartIdsRef.current.get(key);
+        if (chartId === undefined) {
+          // No live session to paginate (e.g. after a reconnect) —
+          // tell TV there's nothing more rather than hanging.
+          return { bars: [], noData: true };
+        }
+        const older = await bus.loadMoreBars(chartId, count);
+        return { bars: older.map(barToSandbox), noData: older.length === 0 };
+      } catch (err) {
+        console.warn(`[upstox-chart] getBars failed for ${key}:`, err);
         return { bars: [], noData: true };
       }
-      const result = await bus.fetchUpstoxBars({
-        instrumentKey: key,
-        resolution: args.resolution,
-        fromSec: args.fromSec,
-        toSec: args.toSec,
-      });
-      const tBus = performance.now();
-      // ── TV UDF contract: returning OLDER bars than requested is
-      // fine — the library merges them into its bar cache for
-      // future scrollback. Returning bars NEWER than `to` is not:
-      // TV's incremental-update logic treats future bars as
-      // out-of-range. So we clip only the upper bound (drop bars
-      // with `ts > to`) and pass every older bar through. This
-      // matches TV's expectation of "more than requested is OK,
-      // less than requested only if end of data".
-      //
-      // The SW always pre-fetches `chunkDays` of history per call,
-      // so a single `getBars` typically returns enough older bars
-      // that scrolling back stays inside the chart's bar cache and
-      // never fires another network request until the user passes
-      // the SW's pre-fetched window.
-      const toMs =
-        args.toSec !== undefined && Number.isFinite(args.toSec)
-          ? args.toSec * 1000
-          : Infinity;
-      const bars = result.bars.filter((b) => b.ts <= toMs);
-      console.log(
-        `[t-getBars] parent done ${args.symbol} bars=${result.bars.length} ` +
-          `dropped-future=${result.bars.length - bars.length} ` +
-          `meta=${(tMeta - t0).toFixed(0)}ms ` +
-          `bus=${(tBus - tMeta).toFixed(0)}ms ` +
-          `total=${(tBus - t0).toFixed(0)}ms`,
-      );
-      // `noData` is what TV uses to stop scrolling back. Set true
-      // only when we've genuinely run out of historical data —
-      // i.e. zero bars in the response AND the SW flagged that
-      // the oldest chunk it asked for came back empty (signal of
-      // past listing date). The pre-fetch guarantees that on any
-      // working symbol the response is non-empty for any
-      // reasonable `to`, so a zero-bar response is a strong
-      // "end of data" signal.
-      return {
-        bars: bars.map((b) => ({
-          ts: b.ts,
-          open: b.open,
-          high: b.high,
-          low: b.low,
-          close: b.close,
-          volume: b.volume,
-        })),
-        noData: bars.length === 0 || result.endOfData,
-      };
     });
 
     bridge.handleFire("symbolChanged", (symbol) => {
@@ -900,32 +511,18 @@ export function UpstoxChartWidget({
     bridge.handleFire("ready", fireInit);
 
     bridge.handleStream("bars", (args, emit) => {
-      // Register the stream in the shared set so the realtimeReady
-      // effect can attach the Upstox subscription whenever the token
-      // is ready — including async after the iframe opens the stream
-      // (the common case on cold mount, before setUpstoxToken lands).
-      const entry: BarsStreamEntry = {
-        args,
-        emit,
-        cleanupBus: null,
-        startVersion: 0,
-        cancelled: false,
-        priorDailies: null,
-        seedFetched: false,
-      };
-      barsStreamsRef.current.add(entry);
-      if (realtimeReadyRef.current) {
-        openBarsStreamRef.current(entry);
-      }
-      return () => {
-        entry.cancelled = true;
-        ++entry.startVersion;
-        barsStreamsRef.current.delete(entry);
-        if (entry.cleanupBus !== null) {
-          entry.cleanupBus();
-          entry.cleanupBus = null;
-        }
-      };
+      // TradingView streams the forming bar at the EXACT requested
+      // resolution (1/5/15/30/60/1D/1W/1M), so we just forward
+      // `subscribeBars` updates — no client-side aggregation, no
+      // realtime token. `onInitial` is ignored: the iframe already
+      // seeded history via `getBars`, and TV de-dupes by time anyway.
+      const unsub = bus.subscribeBars(args.symbol, args.resolution, DEFAULT_BAR_COUNT, {
+        onInitial: () => {},
+        onUpdate: (bars) => {
+          for (const b of bars) emit(barToSandbox(b));
+        },
+      });
+      return unsub;
     });
 
     // All handlers registered — kick off the chart. The iframe is
@@ -947,7 +544,6 @@ export function UpstoxChartWidget({
     }
     currentSymbolRef.current = selectedSymbol;
     setChartSymbol(selectedSymbol);
-    setUnsupported(false);
     bridgeRef.current?.fire("setSymbol", selectedSymbol);
     onSettingsChangeRef.current({ symbol: selectedSymbol });
   }, [selectedSymbol]);
@@ -992,35 +588,30 @@ export function UpstoxChartWidget({
 
   // ── Cleanup on unmount ─────────────────────────────────────────────
   useEffect(() => {
+    // Capture the ref so the cleanup closure reads the live Map.
+    const chartIds = chartIdsRef.current;
+    const busClient = bus;
     return () => {
       if (bridgeRef.current !== null) {
         bridgeRef.current.dispose();
         bridgeRef.current = null;
       }
+      // Close every chart session this widget opened so the SW hub
+      // doesn't leak upstream TradingView charts.
+      for (const chartId of chartIds.values()) busClient.closeChart(chartId);
+      chartIds.clear();
     };
-  }, []);
-
-  // Show the stale-token banner only when the user has an analytics
-  // token registered AND it has expired. The "no token at all" case
-  // is intentionally silent — the chart still works for history /
-  // intraday via the public REST endpoints, and a banner there would
-  // be noise for users who don't want realtime.
-  const showStaleBanner =
-    realtimeAccount !== undefined &&
-    realtimeAccount.accessToken !== undefined &&
-    realtimeAccount.accessToken !== "" &&
-    !realtimeReady;
+  }, [bus]);
 
   return (
     <div className="relative flex h-full w-full flex-col">
-      {showStaleBanner ? <StaleTokenBanner label={realtimeAccount.label} /> : null}
       <div className="relative flex-1 min-h-0">
         {widgetUrl !== null ? (
           <iframe
             key={widgetUrl}
             ref={iframeRef}
             src={widgetUrl}
-            title="Upstox chart"
+            title="Chart"
             onLoad={onIframeLoad}
             className="h-full w-full border-0"
           />
@@ -1029,9 +620,6 @@ export function UpstoxChartWidget({
             Loading chart…
           </div>
         )}
-        {unsupported ? (
-          <UnsupportedOverlay symbol={currentSymbolRef.current} />
-        ) : null}
       </div>
     </div>
   );
@@ -1118,38 +706,4 @@ function extractAlertLineSpec(
       ? alert.name
       : `Alert @ ${price.toFixed(2)}`;
   return { price, color, label };
-}
-
-function StaleTokenBanner({ label }: { label: string }): React.ReactElement {
-  return (
-    <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-warning/30 bg-warning/10 px-2 text-[11px] text-warning">
-      <AlertTriangle className="h-3 w-3" />
-      <span>
-        Upstox analytics token for <strong>{label}</strong> has expired —
-        replace it in <em>Upstox accounts</em> to resume realtime ticks.
-        Historical and intraday candles still work.
-      </span>
-    </div>
-  );
-}
-
-function UnsupportedOverlay({
-  symbol,
-}: {
-  symbol: string;
-}): React.ReactElement {
-  return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/95 p-4 text-center">
-      <div className="max-w-sm">
-        <h3 className="text-sm font-semibold text-foreground">
-          {symbol} is not supported by Upstox
-        </h3>
-        <p className="mt-1 text-[11px] text-muted-foreground">
-          Upstox keys instruments by ISIN and only covers NSE / BSE. Indices,
-          futures, and non-Indian symbols cannot be charted here. Pick an
-          NSE / BSE equity from the screener to draw a chart.
-        </p>
-      </div>
-    </div>
-  );
 }

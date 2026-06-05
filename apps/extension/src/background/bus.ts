@@ -27,12 +27,7 @@ import type { ChartHub, ChartResult } from "./chart-hub.js";
 import type { KiteHub } from "./kite-hub.js";
 import type { QuoteHub } from "./quote-hub.js";
 import type { UpstoxBarsHub } from "./upstox/upstox-bars-hub.js";
-import {
-  fetchDailyBarsForBucket,
-  fetchTodayDailyBar,
-  fetchTodayMinuteBars,
-  fetchUpstoxMarketQuote,
-} from "./upstox/upstox-rest.js";
+import { fetchUpstoxMarketQuote } from "./upstox/upstox-rest.js";
 import type { WsClient } from "./ws-client.js";
 
 interface Client {
@@ -210,41 +205,11 @@ export class Bus {
       case "kite-refresh-accounts":
         // No-op at the SW level — the hub watches chrome.storage.onChanged.
         return;
-      case "upstox-bars":
-        void this.handleUpstoxBars(client, msg.reqId, msg.instrumentKey, msg.resolution, msg.fromSec, msg.toSec);
-        return;
-      case "upstox-seed":
-        void this.handleUpstoxSeed(
-          client,
-          msg.reqId,
-          msg.instrumentKey,
-          msg.kind,
-          msg.bucketStartMs,
-        );
-        return;
-      case "upstox-sub-bars":
-        this.deps.upstoxBarsHub.subscribe(client.id, msg.instrumentKeys);
-        return;
-      case "upstox-unsub-bars":
-        this.deps.upstoxBarsHub.unsubscribe(client.id, msg.instrumentKeys);
-        return;
       case "upstox-sub-depth":
         this.deps.upstoxBarsHub.subscribeDepth(client.id, msg.instrumentKeys);
         return;
       case "upstox-unsub-depth":
         this.deps.upstoxBarsHub.unsubscribeDepth(
-          client.id,
-          msg.instrumentKeys,
-        );
-        return;
-      case "upstox-sub-live-series":
-        this.deps.upstoxBarsHub.subscribeLiveSeries(
-          client.id,
-          msg.instrumentKeys,
-        );
-        return;
-      case "upstox-unsub-live-series":
-        this.deps.upstoxBarsHub.unsubscribeLiveSeries(
           client.id,
           msg.instrumentKeys,
         );
@@ -295,78 +260,6 @@ export class Bus {
         t: "upstox-quote-details-result",
         reqId,
         error: err instanceof Error ? err.message : "quote fetch failed",
-      });
-    }
-  }
-
-  private async handleUpstoxBars(
-    client: Client,
-    reqId: string,
-    instrumentKey: string,
-    resolution: string,
-    fromSec: number | undefined,
-    toSec: number | undefined,
-  ): Promise<void> {
-    const t0 = performance.now();
-    console.log(`[t-getBars] SW enter ${instrumentKey} res=${resolution}`);
-    try {
-      const result = await this.deps.upstoxBarsHub.fetchBars({
-        instrumentKey,
-        resolution,
-        fromSec,
-        toSec,
-      });
-      const dur = performance.now() - t0;
-      console.log(
-        `[t-getBars] SW reply ${instrumentKey} bars=${result.bars.length} ` +
-          `dur=${dur.toFixed(0)}ms`,
-      );
-      client.post({
-        t: "upstox-bars-result",
-        reqId,
-        bars: result.bars,
-        endOfData: result.endOfData,
-      });
-    } catch (err) {
-      client.post({
-        t: "upstox-bars-result",
-        reqId,
-        error: err instanceof Error ? err.message : "fetch failed",
-      });
-    }
-  }
-
-  private async handleUpstoxSeed(
-    client: Client,
-    reqId: string,
-    instrumentKey: string,
-    kind: "today-minutes" | "today-daily" | "daily-bucket",
-    bucketStartMs: number | undefined,
-  ): Promise<void> {
-    try {
-      let bars: import("../lib/protocol.js").UpstoxBar[];
-      switch (kind) {
-        case "today-minutes":
-          bars = await fetchTodayMinuteBars(instrumentKey);
-          break;
-        case "today-daily": {
-          const todayBar = await fetchTodayDailyBar(instrumentKey);
-          bars = todayBar !== null ? [todayBar] : [];
-          break;
-        }
-        case "daily-bucket":
-          if (bucketStartMs === undefined) {
-            throw new Error("daily-bucket seed requires bucketStartMs");
-          }
-          bars = await fetchDailyBarsForBucket(instrumentKey, bucketStartMs);
-          break;
-      }
-      client.post({ t: "upstox-seed-result", reqId, bars });
-    } catch (err) {
-      client.post({
-        t: "upstox-seed-result",
-        reqId,
-        error: err instanceof Error ? err.message : "seed fetch failed",
       });
     }
   }

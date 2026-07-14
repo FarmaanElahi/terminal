@@ -12,7 +12,7 @@
 
 import type { Alert } from "@terminal/shared";
 
-import { formatAlertBody } from "./alert-formatting.js";
+import { formatAlertBodyOrTemplate, formatIst } from "./alert-formatting.js";
 import {
   getTelegramConfig,
   type TelegramConfig,
@@ -49,7 +49,15 @@ export function buildAlertHtml(args: {
       : ticker;
   const headerTicker = ticker.includes(":") ? ticker.split(":")[1]! : ticker;
   const showSubtitle = display !== headerTicker && display !== ticker;
-  const body = formatAlertBody(alert, value);
+  // Custom message (if set) replaces only the body line; the card
+  // header + timestamp footer below stay for context.
+  const body = formatAlertBodyOrTemplate(alert, {
+    symbol: ticker,
+    value,
+    displayName,
+    timeframe: alert.timeframe,
+    alert,
+  });
   const customName =
     alert.name !== undefined && alert.name !== "" ? alert.name : null;
   const lines: string[] = [];
@@ -177,26 +185,4 @@ export function escapeHtml(s: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-/** Format a Date as `20 May 2026, 10:42 IST`. Stable across locales
- *  (uses `en-IN` for the day-month-year ordering). */
-function formatIst(d: Date): string {
-  const opts: Intl.DateTimeFormatOptions = {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  };
-  try {
-    const parts = new Intl.DateTimeFormat("en-IN", opts).formatToParts(d);
-    const get = (t: string): string =>
-      parts.find((p) => p.type === t)?.value ?? "";
-    return `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} IST`;
-  } catch {
-    return d.toISOString();
-  }
 }

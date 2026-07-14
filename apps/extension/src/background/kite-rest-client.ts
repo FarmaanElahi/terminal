@@ -112,6 +112,10 @@ const OPS: Record<KiteRestOp, OpDef> = {
     method: "GET",
     build: (p) => ({ path: "/quote/ltp", query: instrumentsQuery(p) }),
   },
+  "alerts.place": {
+    method: "POST",
+    build: (p) => ({ path: "/alerts", body: toForm(asObject(p)) }),
+  },
 };
 
 export interface KiteRestResult {
@@ -268,6 +272,7 @@ const WRITE_OPS = new Set<KiteRestOp>([
   "gtt.place",
   "gtt.modify",
   "gtt.cancel",
+  "alerts.place",
 ]);
 
 function isWriteOp(op: KiteRestOp): boolean {

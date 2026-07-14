@@ -34,9 +34,18 @@ import { Plus, Trash2, Volume2 } from "lucide-react";
 import type React from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
-import { defaultAlertName } from "../../../lib/alert-formatting.js";
+import {
+  defaultAlertName,
+  PRICE_LINE_RE,
+} from "../../../lib/alert-formatting.js";
 import { resolveAlertListMembers } from "../../../lib/alert-list-membership.js";
 import { ALERT_SOUND_OPTIONS, playBeep } from "../../../lib/audio.js";
+import { getBusClient } from "../../../lib/bus-client.js";
+import {
+  hydrateKiteStore,
+  useKiteStore,
+} from "../../../stores/kite-store.js";
+import { toast } from "sonner";
 import { SymbolSearchPanel } from "../../SymbolSearchPanel.js";
 import { ListSelectionDialog } from "../screener/list-selection-dialog.js";
 
@@ -177,8 +186,14 @@ export function CreateAlertDialog({
   const createAlert = usePrefsStore((s) => s.createAlert);
   const updateAlert = usePrefsStore((s) => s.updateAlert);
   const allLists = usePrefsStore((s) => s.lists);
+  const kiteAccounts = useKiteStore((s) => s.accounts);
+  const kiteDefaultAccountId = usePrefsStore(
+    (s) => s.settings.kiteDefaultAccountId,
+  );
 
   const [name, setName] = useState("");
+  const [messageTemplate, setMessageTemplate] = useState("");
+  const [createKiteAlert, setCreateKiteAlert] = useState(false);
   const [symbol, setSymbol] = useState("");
   const [formula, setFormula] = useState("");
   const [timeframe, setTimeframe] = useState<string>("1D");
@@ -204,8 +219,10 @@ export function CreateAlertDialog({
   // Re-seed every time the dialog opens.
   useEffect(() => {
     if (!open) return;
+    setCreateKiteAlert(false);
     if (editAlert) {
       setName(editAlert.name ?? "");
+      setMessageTemplate(editAlert.messageTemplate ?? "");
       setSymbol(editAlert.symbol ?? "");
       setFormula(editAlert.formula ?? "");
       setTimeframe(editAlert.timeframe ?? "1D");
@@ -224,6 +241,7 @@ export function CreateAlertDialog({
       }
     } else if (drawingPrefill != null) {
       setName("");
+      setMessageTemplate("");
       setSymbol(drawingPrefill.symbol);
       setFormula("");
       setTimeframe(drawingPrefill.timeframe);
@@ -239,6 +257,7 @@ export function CreateAlertDialog({
     } else {
       const prefillTarget = formulaPrefill?.target ?? "symbol";
       setName("");
+      setMessageTemplate("");
       setSymbol(defaultSymbol ?? "");
       setFormula(defaultFormula ?? "");
       setTimeframe(defaultTimeframe ?? "1D");
@@ -283,6 +302,80 @@ export function CreateAlertDialog({
     listInfo.list !== null &&
     listInfo.members.length > 0;
 
+  // Make sure the Kite account list is loaded so the optional Kite-alert
+  // section can gate on a valid token.
+  useEffect(() => {
+    if (open) void hydrateKiteStore();
+  }, [open]);
+
+  // The default Kite account with a live token, if any. Prefer the
+  // user's configured default, else the first logged-in account.
+  const validKiteAccount = useMemo(() => {
+    const valid = kiteAccounts.filter(
+      (a) =>
+        typeof a.accessToken === "string" &&
+        a.accessToken !== "" &&
+        a.expired !== true,
+    );
+    if (valid.length === 0) return null;
+    return valid.find((a) => a.id === kiteDefaultAccountId) ?? valid[0]!;
+  }, [kiteAccounts, kiteDefaultAccountId]);
+
+  // Native-Kite-alert section. Shown for a NEW symbol-target alert on an
+  // NSE/BSE instrument, as long as the user actually uses Kite (has at
+  // least one account configured). The checkbox is only *enabled* when a
+  // live token exists and the formula is a simple `C OP price` cross —
+  // otherwise it renders disabled with a `reason` so the option is still
+  // discoverable. `spec` is non-null exactly when enabled.
+  const kiteSection = useMemo<{
+    spec: KiteAlertSpec | null;
+    reason: string | null;
+  } | null>(() => {
+    if (isEditing || isDrawingMode || targetMode !== "symbol") return null;
+    if (kiteAccounts.length === 0) return null;
+    const sym = symbol.toUpperCase();
+    const colon = sym.indexOf(":");
+    if (colon < 0) return null;
+    const exchange = sym.slice(0, colon);
+    const tradingsymbol = sym.slice(colon + 1);
+    if (exchange !== "NSE" && exchange !== "BSE") return null;
+
+    if (validKiteAccount === null) {
+      return {
+        spec: null,
+        reason: "Log in to a Kite account (in Settings) to enable this.",
+      };
+    }
+    const m = PRICE_LINE_RE.exec(formula);
+    const price = m !== null ? Number(m[2]) : NaN;
+    if (m === null || !Number.isFinite(price)) {
+      return {
+        spec: null,
+        reason: "Only for a simple price formula, e.g. C > 1500 or C < 1500.",
+      };
+    }
+    return {
+      spec: {
+        accountId: validKiteAccount.id,
+        accountLabel: validKiteAccount.label,
+        exchange,
+        tradingsymbol,
+        operator: m[1]!,
+        price,
+      },
+      reason: null,
+    };
+  }, [
+    isEditing,
+    isDrawingMode,
+    targetMode,
+    kiteAccounts,
+    symbol,
+    formula,
+    validKiteAccount,
+  ]);
+  const kiteSpec = kiteSection?.spec ?? null;
+
   const canSave = isDrawingMode
     ? symbolValid
     : targetMode === "list"
@@ -292,6 +385,7 @@ export function CreateAlertDialog({
   const handleSave = (): void => {
     if (!canSave) return;
     const trimmed = name.trim();
+    const messageTpl = messageTemplate.trim() || undefined;
     const cleanedGuards = guards.filter((g) => g.trim().length > 0);
 
     if (isDrawingMode) {
@@ -316,6 +410,7 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "drawing",
           condition,
           status: "active",
@@ -328,6 +423,7 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "drawing",
           condition,
           drawingId: drawingPrefill.drawingId,
@@ -356,6 +452,7 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "formula",
           status: "active",
         });
@@ -370,6 +467,7 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "formula",
           status: "active",
         });
@@ -391,6 +489,7 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "formula",
           // Editing re-arms — back to active. The runner will pick it up on
           // the next reconcile pass.
@@ -412,11 +511,21 @@ export function CreateAlertDialog({
           frequency,
           alertSound: sound,
           channels,
+          messageTemplate: messageTpl,
           kind: "formula",
           status: "active",
           ...(chartInstanceId !== undefined ? { chartInstanceId } : {}),
         });
       }
+    }
+    // Optional fire-and-forget native Kite price alert (NSE/BSE, simple
+    // cross, live token). Doesn't block or gate the local alert above.
+    if (kiteSpec !== null && createKiteAlert) {
+      const finalName =
+        trimmed.length > 0
+          ? trimmed
+          : defaultAlertName({ symbol, formula });
+      void placeKiteAlert(kiteSpec, finalName);
     }
     onClose();
   };
@@ -511,6 +620,27 @@ export function CreateAlertDialog({
                   : "Defaults to target + trigger"
               }
             />
+          </Field>
+
+          <Field label="Message (optional)">
+            <textarea
+              value={messageTemplate}
+              onChange={(e) => setMessageTemplate(e.target.value)}
+              rows={2}
+              spellCheck={false}
+              placeholder={
+                targetMode === "list"
+                  ? "e.g. {symbol} hit {price} — time to act!"
+                  : "e.g. {name} crossed {price} on {timeframe}"
+              }
+              className="w-full resize-none rounded-sm border border-border bg-input px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
+            />
+            <p className="mt-1 text-[10px] leading-tight text-muted-foreground">
+              Shown on the toast & Telegram. Placeholders:{" "}
+              <code>{"{symbol}"}</code> <code>{"{ticker}"}</code>{" "}
+              <code>{"{name}"}</code> <code>{"{price}"}</code>{" "}
+              <code>{"{timeframe}"}</code> <code>{"{formula}"}</code>
+            </p>
           </Field>
 
           <div className="grid grid-cols-[1fr_100px] gap-3">
@@ -805,6 +935,41 @@ export function CreateAlertDialog({
               ))}
             </div>
           </Field>
+
+          {/* Optional native Zerodha Kite price alert — for NSE/BSE symbols.
+              Enabled only with a live token + simple `C OP price` formula;
+              otherwise shown disabled with a reason. */}
+          {kiteSection !== null && (
+            <Field label="Zerodha Kite">
+              <label
+                className={`flex items-start gap-2 text-xs ${
+                  kiteSection.spec === null
+                    ? "cursor-not-allowed text-muted-foreground"
+                    : "cursor-pointer text-foreground"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={kiteSection.spec === null}
+                  checked={createKiteAlert && kiteSection.spec !== null}
+                  onChange={() => setCreateKiteAlert((v) => !v)}
+                  className="mt-0.5 h-3.5 w-3.5 accent-primary disabled:opacity-40"
+                />
+                <span>
+                  Also create a native Kite price alert
+                  <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">
+                    {kiteSection.spec !== null
+                      ? `${kiteSection.spec.tradingsymbol} LTP ${kiteDirectionLabel(
+                          kiteSection.spec.operator,
+                        )} ${kiteSection.spec.price.toFixed(2)} · ${
+                          kiteSection.spec.accountLabel
+                        }`
+                      : kiteSection.reason}
+                  </span>
+                </span>
+              </label>
+            </Field>
+          )}
         </div>
 
         <DialogFooter className="gap-2 border-t border-border bg-muted/20 px-5 py-3">
@@ -882,6 +1047,53 @@ const DEFAULT_CHANNELS: ReadonlyArray<AlertChannel> = [
   "sound",
   "telegram",
 ];
+
+/**
+ * What we'll create in Zerodha when the user opts into a native Kite
+ * price alert. Derived entirely from the local alert's symbol + simple
+ * `C OP price` formula — no separate inputs (see plan).
+ */
+interface KiteAlertSpec {
+  accountId: string;
+  accountLabel: string;
+  exchange: string; // NSE | BSE
+  tradingsymbol: string; // RELIANCE
+  operator: string; // > >= < <=
+  price: number;
+}
+
+/** Human direction for the Kite section summary line. */
+function kiteDirectionLabel(op: string): string {
+  return op === ">" || op === ">=" ? "crosses above" : "crosses below";
+}
+
+/**
+ * Fire-and-forget creation of a native Kite price alert. Surfaces
+ * success / failure via a toast; never blocks the local alert.
+ */
+async function placeKiteAlert(spec: KiteAlertSpec, name: string): Promise<void> {
+  try {
+    await getBusClient().callKiteRest(spec.accountId, "alerts.place", {
+      name: name.slice(0, 100),
+      type: "simple",
+      lhs_exchange: spec.exchange,
+      lhs_tradingsymbol: spec.tradingsymbol,
+      lhs_attribute: "LastTradedPrice",
+      operator: spec.operator,
+      rhs_type: "constant",
+      rhs_constant: spec.price,
+    });
+    toast.success(
+      `Kite alert created — ${spec.tradingsymbol} LTP ${kiteDirectionLabel(
+        spec.operator,
+      )} ${spec.price.toFixed(2)}`,
+    );
+  } catch (err) {
+    toast.error(
+      `Kite alert failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
 
 function validateFormula(text: string): string | null {
   const trimmed = text.trim();

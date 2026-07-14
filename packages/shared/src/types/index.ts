@@ -285,6 +285,13 @@ export interface Alert {
   channels?: AlertChannel[];
   /** Sound to play on fire. `none` = silent. */
   alertSound?: AlertSound;
+  /**
+   * Optional user-authored notification text shown on the toast, the
+   * Logs tab, and the Telegram body. Supports `{placeholder}` tokens
+   * (e.g. `{symbol}`, `{price}`, `{name}`, `{timeframe}`) substituted at
+   * fire time. When blank, the auto-generated technical body is used.
+   */
+  messageTemplate?: string;
 }
 
 export type AlertChannel = "in_app" | "sound" | "telegram";

@@ -115,7 +115,8 @@ export type KiteRestOp =
   | "profile.get"
   | "margins.get"
   | "quote.ohlc"
-  | "quote.ltp";
+  | "quote.ltp"
+  | "alerts.place";
 
 /** TradingView search hit (proxy passes TV response through). */
 export interface SymbolHit {

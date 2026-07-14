@@ -130,3 +130,119 @@ export function formatAlertTitle(
   if (alert.name !== undefined && alert.name !== "") return alert.name;
   return firingSymbol ?? alert.symbol ?? "Alert";
 }
+
+/**
+ * Context available to a user-authored `messageTemplate` when an alert
+ * fires. `displayName` is only resolved on the Telegram path (toast /
+ * log fall back to the ticker for `{name}`).
+ */
+export interface AlertMessageContext {
+  /** Firing symbol, e.g. `NSE:RELIANCE`. For list alerts this is the
+   *  specific member that fired. */
+  symbol: string;
+  /** Last close that satisfied the trigger. */
+  value: number | undefined;
+  /** Human-readable name (e.g. "Reliance Industries Ltd"), if known. */
+  displayName?: string | null;
+  /** Evaluated timeframe; falls back to `alert.timeframe`. */
+  timeframe?: string;
+  /** The firing alert — supplies `{alert}`, `{formula}`, `{condition}`. */
+  alert: Alert;
+}
+
+/**
+ * The placeholders a user can put in a `messageTemplate`. Kept as a
+ * single list so the dialog hint and the renderer can't drift.
+ */
+export const ALERT_PLACEHOLDERS = [
+  "symbol",
+  "ticker",
+  "exchange",
+  "name",
+  "price",
+  "ltp",
+  "value",
+  "alert",
+  "timeframe",
+  "formula",
+  "condition",
+  "time",
+] as const;
+
+/**
+ * Substitute `{placeholder}` tokens in a user-authored template.
+ * Case-insensitive; unknown tokens are left verbatim so a typo is
+ * visible rather than silently dropped.
+ */
+export function renderAlertMessage(
+  template: string,
+  ctx: AlertMessageContext,
+): string {
+  const { symbol, value, displayName, timeframe, alert } = ctx;
+  const colon = symbol.indexOf(":");
+  const ticker = colon >= 0 ? symbol.slice(colon + 1) : symbol;
+  const exchange = colon >= 0 ? symbol.slice(0, colon) : "";
+  const priceStr =
+    typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "";
+  const name =
+    displayName !== undefined && displayName !== null && displayName !== ""
+      ? displayName
+      : ticker;
+  const vars: Record<string, string> = {
+    symbol,
+    ticker,
+    exchange,
+    name,
+    price: priceStr,
+    ltp: priceStr,
+    value: priceStr,
+    alert: alert.name ?? "",
+    timeframe: timeframe ?? alert.timeframe ?? "",
+    formula: alert.formula ?? "",
+    condition: formatAlertBody(alert, value),
+    time: formatIst(new Date()),
+  };
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => {
+    const v = vars[key.toLowerCase()];
+    return v !== undefined ? v : whole;
+  });
+}
+
+/**
+ * Single switch point for the alert body across toast / log / Telegram:
+ * render the user's `messageTemplate` when set, else the auto body.
+ */
+export function formatAlertBodyOrTemplate(
+  alert: Alert,
+  ctx: AlertMessageContext,
+): string {
+  if (
+    typeof alert.messageTemplate === "string" &&
+    alert.messageTemplate.trim() !== ""
+  ) {
+    return renderAlertMessage(alert.messageTemplate, ctx);
+  }
+  return formatAlertBody(alert, ctx.value);
+}
+
+/** Format a Date as `20 May 2026, 10:42 IST`. Stable across locales
+ *  (uses `en-IN` for the day-month-year ordering). */
+export function formatIst(d: Date): string {
+  const opts: Intl.DateTimeFormatOptions = {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  };
+  try {
+    const parts = new Intl.DateTimeFormat("en-IN", opts).formatToParts(d);
+    const get = (t: string): string =>
+      parts.find((p) => p.type === t)?.value ?? "";
+    return `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")} IST`;
+  } catch {
+    return d.toISOString();
+  }
+}

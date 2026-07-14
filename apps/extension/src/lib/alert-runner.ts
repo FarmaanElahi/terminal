@@ -62,7 +62,7 @@ import {
 import { toast } from "sonner";
 
 import {
-  formatAlertBody,
+  formatAlertBodyOrTemplate,
   formatAlertTitle,
 } from "./alert-formatting.js";
 import { useAlertLogsStore } from "../stores/alert-logs-store.js";
@@ -512,7 +512,12 @@ function fireInAppToast(
   value: number | undefined,
 ): void {
   toast(formatAlertTitle(alert, firingSymbol), {
-    description: formatAlertBody(alert, value),
+    description: formatAlertBodyOrTemplate(alert, {
+      symbol: firingSymbol,
+      value,
+      timeframe: alert.timeframe,
+      alert,
+    }),
     duration: 8000,
   });
 }
@@ -631,9 +636,15 @@ function buildMessage(
   value: number | undefined,
 ): string {
   // Used for the alerts-widget Logs tab + Telegram fallback. Human
-  // form lives in `formatAlertBody`; we just prepend the symbol so a
-  // Logs-tab row makes sense without the toast title context.
-  return `${firingSymbol} · ${formatAlertBody(alert, value)}`;
+  // form lives in `formatAlertBodyOrTemplate` (custom message when set,
+  // else the auto body); we just prepend the symbol so a Logs-tab row
+  // makes sense without the toast title context.
+  return `${firingSymbol} · ${formatAlertBodyOrTemplate(alert, {
+    symbol: firingSymbol,
+    value,
+    timeframe: alert.timeframe,
+    alert,
+  })}`;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────

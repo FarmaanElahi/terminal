@@ -36,4 +36,56 @@ export interface SymbolChangedEvent {
   destination: "side-panel" | "background";
 }
 
-export type TvBridgeEvent = ChangeSymbolEvent | SymbolChangedEvent;
+/**
+ * Isolated → MAIN world: render (or clear) the earnings note in the
+ * top-right of TV's chart.
+ *
+ * An empty `text` means "clear" — sent when the symbol has no filed date,
+ * when the user turns the setting off, or when the lookup fails. The MAIN
+ * script always removes the previous note first, so this is a wholesale
+ * replace and never accumulates shapes.
+ */
+export interface SetEarningsNoteEvent {
+  type: "setEarningsNote";
+  payload: { text: string };
+  destination: "page";
+}
+
+/**
+ * MAIN world → isolated content script: the chart's current symbol.
+ *
+ * Deliberately a separate event from `SymbolChangedEvent` with a
+ * destination the isolated bridge does **not** forward. It fires on page
+ * load as well as on every change, which `symbolChanged` must not do —
+ * that one drives the sidepanel's selected symbol, and republishing it at
+ * load would make every TradingView tab hijack the sidepanel on open.
+ */
+export interface SymbolSnapshotEvent {
+  type: "symbolSnapshot";
+  payload: { symbol: string };
+  destination: "content";
+}
+
+export type TvBridgeEvent =
+  | ChangeSymbolEvent
+  | SymbolChangedEvent
+  | SetEarningsNoteEvent
+  | SymbolSnapshotEvent;
+
+/**
+ * Isolated content script → SW: what has this symbol filed?
+ *
+ * Sent over `chrome.runtime.sendMessage` rather than the sidepanel's Port
+ * bus — content scripts have no Port, and this is a single request/response
+ * with no streaming.
+ */
+export interface EarningsForSymbolRequest {
+  type: "earnings-for-symbol";
+  symbol: string;
+}
+
+/** SW → isolated content script. `date` is `null` when nothing is filed. */
+export interface EarningsForSymbolResponse {
+  date: string | null;
+  error?: string;
+}

@@ -1,8 +1,9 @@
 /**
- * Tiny IndexedDB wrapper — single-database, two object stores, single
+ * Tiny IndexedDB wrapper — single-database, three object stores, single
  * version. Replaces the FSA layer for the data that the extension needs
- * to read/write itself: candle history (bulk OHLCV) and symbol-universe
- * metadata (sector, market cap, indexes, …).
+ * to read/write itself: candle history (bulk OHLCV), symbol-universe
+ * metadata (sector, market cap, indexes, …), and the NSE earnings
+ * calendar.
  *
  * Why IDB?
  *
@@ -19,13 +20,16 @@
  * Schema:
  *
  *   ```
- *   db: "terminal", version: 1
+ *   db: "terminal", version: 2
  *
  *   ├── candles   — keyPath "key" (`${symbol}|${timeframe}`)
  *   │     value   { key, bars: Bar[], updatedAt: number }
  *   │
- *   └── symbols   — keyPath "key" (`${market}_${exchange}` etc.)
- *         value   { key, refreshedAt: string, symbols: SymbolMeta[] }
+ *   ├── symbols   — keyPath "key" (`${market}_${exchange}` etc.)
+ *   │     value   { key, refreshedAt: string, symbols: SymbolMeta[] }
+ *   │
+ *   └── earnings  — keyPath "key" (`nse:v1`)
+ *         value   { key, version, fetchedAt, fetchedDay, events }
  *   ```
  *
  * Versioning: bump `DB_VERSION` and add an upgrade branch to
@@ -35,10 +39,12 @@
  */
 
 const DB_NAME = "terminal";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORE_CANDLES = "candles";
 export const STORE_SYMBOLS = "symbols";
+/** v2 — NSE earnings calendar, one record holding the whole cached window. */
+export const STORE_EARNINGS = "earnings";
 
 let openPromise: Promise<IDBDatabase> | null = null;
 
@@ -58,6 +64,9 @@ export function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_SYMBOLS)) {
         db.createObjectStore(STORE_SYMBOLS, { keyPath: "key" });
+      }
+      if (!db.objectStoreNames.contains(STORE_EARNINGS)) {
+        db.createObjectStore(STORE_EARNINGS, { keyPath: "key" });
       }
     };
     req.onsuccess = () => resolve(req.result);

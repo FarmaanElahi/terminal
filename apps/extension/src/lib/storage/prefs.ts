@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS: Settings = {
   alertDefaultChannels: ["in_app", "sound"],
   screenerSortRefreshMs: 5_000,
   enableEodRefresh: true,
+  tvEarningsOverlay: true,
   eodRefreshHourLocal: 16,
   screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],

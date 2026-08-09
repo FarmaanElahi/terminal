@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: Settings = {
   alertDefaultChannels: ["in_app", "sound"],
   screenerSortRefreshMs: 5_000,
   enableEodRefresh: true,
+  tvEarningsOverlay: true,
   eodRefreshHourLocal: 16,
   eodRefreshMarkets: ["india-nse", "india-bse", "america-nasdaq", "america-nyse"],
   screenerSnapshotRefreshSeconds: 10,

@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   LayoutGrid,
   LineChart,
   Link as LinkIcon,
@@ -22,6 +23,7 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   watchlist: List,
   alerts: Users,
   broker: LinkIcon,
+  earnings_calendar: CalendarClock,
 };
 
 function getWidgetIcon(type: string): React.ElementType {

@@ -19,6 +19,7 @@ import { listAccounts } from "../lib/kite-credentials.js";
 import { BarStreamHub } from "./bar-stream-hub.js";
 import { Bus } from "./bus.js";
 import { ChartHub } from "./chart-hub.js";
+import { setupEarningsCalendar } from "./earnings-calendar.js";
 import { setupEodRefresh } from "./eod-refresh.js";
 import { KiteHub } from "./kite-hub.js";
 import { KiteRestClient } from "./kite-rest-client.js";
@@ -240,6 +241,10 @@ async function boot(): Promise<void> {
     closeChartViaWs: (chartId) => chartHub.closeChartInternal(chartId),
     getWsStatus: () => currentStatus,
   });
+
+  // NSE earnings calendar — fetched straight from nseindia.com, not via the
+  // proxy, so it needs no WS wiring. Own alarm, own IDB store.
+  setupEarningsCalendar();
 }
 
 function dispatchProxy(

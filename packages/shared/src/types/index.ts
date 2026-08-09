@@ -417,6 +417,13 @@ export interface Settings {
    */
   enableEodRefresh: boolean;
   /**
+   * Draw the current symbol's filed NSE earnings date as anchored text in
+   * the top-right of the chart on tradingview.com. Read by the isolated
+   * content script, which stops pushing text (and clears any already on
+   * screen) the moment this goes false. Default enabled.
+   */
+  tvEarningsOverlay?: boolean;
+  /**
    * Local hour-of-day after which the EOD refresh is allowed to run
    * (24 h, browser-local time). Default 16 — about 30 min after NSE
    * close in IST and well before US session for IST-based users.

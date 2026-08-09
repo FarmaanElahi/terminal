@@ -20,6 +20,7 @@ import {
   PORT_NAME,
   type Bar,
   type ClientMsg,
+  type EarningsEvent,
   type KiteOrder,
   type KiteRestOp,
   type QuoteData,
@@ -71,6 +72,17 @@ interface PendingScan {
   resolve: (response: ScanResponse) => void;
   reject: (err: Error) => void;
 }
+interface PendingEarnings {
+  resolve: (result: EarningsCalendar) => void;
+  reject: (err: Error) => void;
+}
+
+/** Cached NSE calendar plus the age of the copy that served it. */
+export interface EarningsCalendar {
+  events: EarningsEvent[];
+  /** Epoch ms the SW last fetched from NSE. */
+  fetchedAt: number;
+}
 interface PendingKiteRest {
   resolve: (data: unknown) => void;
   reject: (err: Error) => void;
@@ -121,6 +133,7 @@ export class BusClient {
   private readonly pendingMore = new Map<string, PendingMore>();
   private readonly pendingSearch = new Map<string, PendingSearch>();
   private readonly pendingScan = new Map<string, PendingScan>();
+  private readonly pendingEarnings = new Map<string, PendingEarnings>();
 
   /** Active streaming bar subscriptions, keyed by `symbol|resolution`. */
   private readonly barStreams = new Map<string, BarStreamSub>();
@@ -337,6 +350,43 @@ export class BusClient {
         },
       });
       this.send({ t: "scan", reqId, query });
+    });
+  }
+
+  // --- earnings calendar ---
+
+  /**
+   * Filed NSE board-meeting dates, forward-only and nearest-first. Served
+   * from the SW's IDB cache; the SW refetches at most once per IST day, so
+   * calling this on every widget mount costs nothing.
+   *
+   * `force` bypasses the daily gate for an explicit user refresh.
+   */
+  getEarningsCalendar(opts?: {
+    force?: boolean;
+    timeoutMs?: number;
+  }): Promise<EarningsCalendar> {
+    const reqId = this.nextReqId("e");
+    return new Promise((resolve, reject) => {
+      const timer = scheduleTimeout(opts?.timeoutMs, () => {
+        this.pendingEarnings.delete(reqId);
+        reject(new Error(`earnings calendar timeout after ${opts!.timeoutMs}ms`));
+      });
+      this.pendingEarnings.set(reqId, {
+        resolve: (r) => {
+          cancelTimeout(timer);
+          resolve(r);
+        },
+        reject: (err) => {
+          cancelTimeout(timer);
+          reject(err);
+        },
+      });
+      this.send({
+        t: "earnings-calendar",
+        reqId,
+        ...(opts?.force === true ? { force: true } : {}),
+      });
     });
   }
 
@@ -740,6 +790,19 @@ export class BusClient {
         }
         return;
       }
+      case "earnings-calendar-result": {
+        const p = this.pendingEarnings.get(msg.reqId);
+        if (p === undefined) return;
+        this.pendingEarnings.delete(msg.reqId);
+        if (msg.error !== undefined) {
+          p.reject(new Error(msg.error));
+        } else if (msg.events !== undefined) {
+          p.resolve({ events: msg.events, fetchedAt: msg.fetchedAt ?? Date.now() });
+        } else {
+          p.reject(new Error("earnings-calendar-result missing events"));
+        }
+        return;
+      }
       case "ws-status": {
         this.wsStatus = msg.status;
         for (const h of this.statusHandlers) {
@@ -877,6 +940,8 @@ export class BusClient {
     this.pendingSearch.clear();
     for (const p of this.pendingScan.values()) p.reject(err);
     this.pendingScan.clear();
+    for (const p of this.pendingEarnings.values()) p.reject(err);
+    this.pendingEarnings.clear();
     for (const p of this.pendingKiteRest.values()) p.reject(err);
     this.pendingKiteRest.clear();
     for (const p of this.pendingUpstoxQuoteDetails.values()) p.reject(err);

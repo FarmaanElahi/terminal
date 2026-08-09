@@ -19,7 +19,15 @@
  * but cannot use `chrome.runtime` directly.
  */
 
-import type { TvBridgeEvent } from "./types.js";
+import type { Preferences } from "@terminal/shared";
+
+import { formatDayLabel, istToday, relativeDayLabel } from "../../lib/ist-date.js";
+
+import type {
+  EarningsForSymbolResponse,
+  SetEarningsNoteEvent,
+  TvBridgeEvent,
+} from "./types.js";
 
 // Idempotency guard. The manifest auto-injects this script on page load,
 // but the SW *also* programmatically injects it (via
@@ -32,6 +40,18 @@ declare global {
     __terminalTvIsolatedLoaded?: boolean;
   }
 }
+
+// ── Earnings-note state ───────────────────────────────────────────────
+//
+// Declared above the guard block below, which calls `setupEarningsNote()`
+// synchronously — `let` bindings are in their temporal dead zone until
+// evaluated, so declaring these further down would throw on load.
+
+/** Last symbol the MAIN world was told about, so a settings flip can redraw it. */
+let lastSymbol: string | null = null;
+/** Mirrors `Settings.tvEarningsOverlay`, kept live via storage.onChanged. */
+let overlayEnabled = true;
+
 if (!window.__terminalTvIsolatedLoaded) {
   window.__terminalTvIsolatedLoaded = true;
 
@@ -55,6 +75,14 @@ if (!window.__terminalTvIsolatedLoaded) {
     ) {
       return;
     }
+    // Consumed here, never forwarded — it exists only to drive the
+    // earnings note and must not disturb the sidepanel's symbol.
+    if (ev.data.destination === "content") {
+      if (ev.data.type === "symbolSnapshot") {
+        void refreshEarningsNote(ev.data.payload.symbol);
+      }
+      return;
+    }
     if (
       ev.data.destination === "side-panel" ||
       ev.data.destination === "background"
@@ -62,4 +90,109 @@ if (!window.__terminalTvIsolatedLoaded) {
       void chrome.runtime.sendMessage(ev.data);
     }
   });
+
+  setupEarningsNote();
+}
+
+// ── Earnings note ─────────────────────────────────────────────────────
+//
+// Looks up the current symbol's NSE-filed results date in the SW and hands
+// the finished string to the MAIN world, which owns the actual TradingView
+// drawing call. All the string building happens here so the MAIN script
+// stays a thin renderer.
+
+function setupEarningsNote(): void {
+  void readOverlaySetting().then((enabled) => {
+    overlayEnabled = enabled;
+    if (enabled && lastSymbol !== null) void refreshEarningsNote(lastSymbol);
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || changes["terminal:prefs"] === undefined) return;
+    void readOverlaySetting().then((enabled) => {
+      if (enabled === overlayEnabled) return;
+      overlayEnabled = enabled;
+      // Turning off clears immediately; turning on redraws for whatever
+      // symbol the chart is currently showing.
+      if (!enabled) postNote("");
+      else if (lastSymbol !== null) void refreshEarningsNote(lastSymbol);
+    });
+  });
+}
+
+async function readOverlaySetting(): Promise<boolean> {
+  try {
+    const raw = await chrome.storage.local.get("terminal:prefs");
+    const blob = raw["terminal:prefs"];
+    if (typeof blob !== "string") return true;
+    const prefs = JSON.parse(blob) as Preferences;
+    return prefs.settings.tvEarningsOverlay ?? true;
+  } catch {
+    // Default on — a malformed prefs blob shouldn't silently disable a
+    // feature the user opted into.
+    return true;
+  }
+}
+
+/**
+ * Ask the SW for `symbol`'s filed date and push the resulting note.
+ *
+ * Retries because the first call after the service worker has been reaped
+ * can reject before its listeners are attached, and because the SW may be
+ * mid-restart. Without a retry a cold worker means no note at all until the
+ * user happens to change symbol.
+ */
+async function refreshEarningsNote(symbol: string): Promise<void> {
+  lastSymbol = symbol;
+  if (!overlayEnabled) return;
+
+  for (let attempt = 0; attempt < LOOKUP_ATTEMPTS; attempt++) {
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: "earnings-for-symbol",
+        symbol,
+      })) as EarningsForSymbolResponse | undefined;
+      // The symbol raced ahead while we awaited — drop this stale reply.
+      if (lastSymbol !== symbol) return;
+      if (res === undefined) throw new Error("no response from service worker");
+      postNote(res.date === null ? "" : buildNoteText(res.date));
+      return;
+    } catch (err) {
+      if (lastSymbol !== symbol) return;
+      if (attempt === LOOKUP_ATTEMPTS - 1) {
+        console.warn("[terminal:tv-isolated] earnings lookup failed:", err);
+        // Clear rather than leave the previous symbol's date on screen.
+        postNote("");
+        return;
+      }
+      await sleep(LOOKUP_RETRY_MS * (attempt + 1));
+    }
+  }
+}
+
+const LOOKUP_ATTEMPTS = 3;
+const LOOKUP_RETRY_MS = 400;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** `"Earnings: Wed 12 Aug (in 3 days)"` — also "(today)" / "(tomorrow)". */
+function buildNoteText(date: string): string {
+  const day = formatDayLabel(date);
+  const relative = relativeDayLabel(date, istToday());
+  // Lowercased so the parenthetical reads the same whether it came back as
+  // "Today", "Tomorrow", or "in 3 days".
+  return relative === null
+    ? `Earnings: ${day}`
+    : `Earnings: ${day} (${relative.toLowerCase()})`;
+}
+
+function postNote(text: string): void {
+  const ev: SetEarningsNoteEvent = {
+    type: "setEarningsNote",
+    payload: { text },
+    destination: "page",
+  };
+  window.postMessage(ev, "*");
 }

@@ -51,6 +51,10 @@ export default defineManifest({
     "wss://api.upstox.com/*",
     "*://*.tradingview.com/*",
     "https://api.telegram.org/*",
+    // NSE's public event-calendar API — filed board-meeting dates for the
+    // earnings widget. Fetched by the SW; the host permission is what lets
+    // it read the response cross-origin.
+    "https://www.nseindia.com/*",
   ],
   content_scripts: [
     {

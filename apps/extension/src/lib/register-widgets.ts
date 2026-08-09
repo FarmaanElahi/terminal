@@ -11,6 +11,7 @@
  */
 
 import { AlertsWidget } from "../components/widgets/alerts/alerts-widget.js";
+import { EarningsWidget } from "../components/widgets/earnings/earnings-widget.js";
 import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
 import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-widget.js";
@@ -80,6 +81,18 @@ export function registerAllWidgets(): void {
     title: "Alerts",
     icon: "Bell",
     component: AlertsWidget,
+    defaultSettings: {},
+  });
+
+  // Earnings calendar — results dates companies have filed with NSE, grouped
+  // by day and sourced straight from nseindia.com by the SW (not the proxy).
+  // Channel-linked: clicking a row publishes the symbol, and the banner
+  // tracks whatever the channel currently has selected.
+  registerWidget({
+    type: "earnings_calendar",
+    title: "Earnings Calendar",
+    icon: "CalendarClock",
+    component: EarningsWidget,
     defaultSettings: {},
   });
 

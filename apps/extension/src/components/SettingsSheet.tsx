@@ -239,6 +239,9 @@ const DEFAULT_EOD_MARKET_IDS = SYNC_PRESETS.map((p) => p.id);
 
 function ScreenerSection(): React.ReactElement {
   const eodEnabled = usePrefsStore((s) => s.settings.enableEodRefresh);
+  const tvEarningsOverlay = usePrefsStore(
+    (s) => s.settings.tvEarningsOverlay ?? true,
+  );
   const eodHour = usePrefsStore((s) => s.settings.eodRefreshHourLocal);
   const eodMarketsSetting = usePrefsStore(
     (s) => s.settings.eodRefreshMarkets,
@@ -288,6 +291,25 @@ function ScreenerSection(): React.ReactElement {
           How often the screener polls <code>/scan</code> to refresh
           today&apos;s OHLCV bar for formula columns. Lower = fresher
           formulas, more requests. Range 5–300 s.
+        </p>
+      </div>
+      <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">
+        <label className="flex items-center gap-2 text-[11px] text-foreground">
+          <input
+            type="checkbox"
+            checked={tvEarningsOverlay}
+            onChange={(e) =>
+              updateSettings({ tvEarningsOverlay: e.target.checked })
+            }
+            className="h-3.5 w-3.5 accent-primary"
+          />
+          Show earnings date on TradingView charts
+        </label>
+        <p className="text-[10px] leading-snug text-muted-foreground">
+          Writes the current symbol&apos;s NSE-filed results date in the
+          top-right of the chart on tradingview.com. Only dates companies
+          have actually filed with the exchange — nothing appears for a
+          symbol with no upcoming filing.
         </p>
       </div>
       <div className="mt-3 flex flex-col gap-1.5 border-t border-border/40 pt-3">

@@ -172,6 +172,30 @@ export interface ScanResponse {
   data: Array<{ s: string; d: Array<unknown> }>;
 }
 
+/**
+ * One filed NSE board-meeting notice that includes results — i.e. a date a
+ * company told the exchange it will report on. Never an estimate.
+ *
+ * Sourced and cached by `background/earnings-calendar.ts`; consumed by the
+ * earnings widget and the chart's earnings markers.
+ */
+export interface EarningsEvent {
+  /** Channel-linkable form, `NSE:RELIANCE`. */
+  symbol: string;
+  /** Bare NSE ticker, `RELIANCE`. */
+  ticker: string;
+  company: string;
+  /** IST calendar date, `YYYY-MM-DD`. No intraday component is published. */
+  date: string;
+  /**
+   * Other purposes filed for the same meeting, e.g. `["Dividend"]` when the
+   * board is considering results *and* a dividend. Empty for plain results.
+   */
+  extras: string[];
+  /** The verbatim `bm_desc` NSE published, shown as a row tooltip. */
+  note: string;
+}
+
 // ---------------------------------------------------------------------------
 // Client → SW
 // ---------------------------------------------------------------------------
@@ -190,6 +214,12 @@ export type ClientMsg =
   | { t: "close-chart"; chartId: string }
   | { t: "search"; reqId: string; query: string; limit?: number }
   | { t: "scan"; reqId: string; query: ScanQuery }
+  /**
+   * Read the cached NSE earnings calendar. The SW owns the fetch and the
+   * daily refresh; this only reads what it holds. `force` bypasses the
+   * once-per-IST-day gate for an explicit user refresh.
+   */
+  | { t: "earnings-calendar"; reqId: string; force?: boolean }
   /**
    * Subscribe to a streaming bar feed for `(symbol, resolution)`. Initial
    * bars are delivered via `bars-result` (matched by `reqId`); subsequent
@@ -281,6 +311,14 @@ export type ServerMsg =
       t: "scan-result";
       reqId: string;
       response?: ScanResponse;
+      error?: string;
+    }
+  | {
+      t: "earnings-calendar-result";
+      reqId: string;
+      events?: EarningsEvent[];
+      /** Epoch ms the cached copy was fetched — drives "last refreshed". */
+      fetchedAt?: number;
       error?: string;
     }
   /**

@@ -23,6 +23,7 @@ import {
   type WsStatus,
 } from "../lib/protocol.js";
 import type { BarStreamHub } from "./bar-stream-hub.js";
+import { readCalendar } from "./earnings-calendar.js";
 import type { ChartHub, ChartResult } from "./chart-hub.js";
 import type { KiteHub } from "./kite-hub.js";
 import type { QuoteHub } from "./quote-hub.js";
@@ -160,6 +161,9 @@ export class Bus {
         return;
       case "scan":
         void this.handleScan(client, msg.reqId, msg.query);
+        return;
+      case "earnings-calendar":
+        void this.handleEarningsCalendar(client, msg.reqId, msg.force);
         return;
       case "sub-bars":
         this.deps.barStreamHub.subscribe(
@@ -419,6 +423,29 @@ export class Bus {
         t: "scan-result",
         reqId,
         error: err instanceof Error ? err.message : "scan failed",
+      });
+    }
+  }
+
+  /**
+   * Serve the cached NSE earnings calendar. Unlike `scan` / `search` this
+   * never touches the proxy — `readCalendar` owns the nseindia.com fetch and
+   * the once-per-IST-day gate, so repeated opens are answered from IDB.
+   */
+  private async handleEarningsCalendar(
+    client: Client,
+    reqId: string,
+    force: boolean | undefined,
+  ): Promise<void> {
+    try {
+      const { events, fetchedAt } = await readCalendar({ force: force === true });
+      client.post({ t: "earnings-calendar-result", reqId, events, fetchedAt });
+    } catch (err) {
+      client.post({
+        t: "earnings-calendar-result",
+        reqId,
+        error:
+          err instanceof Error ? err.message : "earnings calendar fetch failed",
       });
     }
   }

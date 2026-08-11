@@ -43,13 +43,13 @@ import { SaveColumnSetDialog } from "./save-column-set-dialog.js";
 import { ScreenerTable } from "./screener-table.js";
 import {
   DEFAULT_COLUMNS,
-  FLAGGED_SORT_ID,
+  isSortActive,
   nextSort,
   resolveColumns,
   resolveSort,
   type ScreenerColumn,
+  type ScreenerSort,
   type SortDirection,
-  type SortState,
 } from "./types.js";
 import { sortRows, useScreenerData, type ScreenerRow } from "./use-screener-data.js";
 
@@ -59,7 +59,9 @@ interface ScreenerSettings {
   columns?: ScreenerColumn[];
   /** Currently-active saved column set. */
   columnSetId?: string | null;
-  sort?: SortState | null;
+  /** Persisted as `ScreenerSort`; older blobs use the single-slot shape
+   *  and are migrated by `resolveSort`. */
+  sort?: unknown;
   /** Whether per-column filters are bypassed (FilterX toggle on). */
   filtersBypassed?: boolean;
   /**
@@ -155,7 +157,7 @@ export function ScreenerWidget({
   }, [listId]);
 
   // Flat set of every symbol currently tagged into any colour list.
-  // Used by `sortRows` for the synthetic FLAGGED_SORT_ID branch.
+  // Used by `sortRows` for the flagged partition tier.
   // Declared up here (rather than next to the other colour-derived
   // memos below) because `displayRows` references it — without this
   // ordering, the closure hits a TDZ on first render.
@@ -169,8 +171,53 @@ export function ScreenerWidget({
     return out;
   }, [userLists]);
 
+  // Restore a persisted sort's *ordering*, not just its indicator.
+  //
+  // `sort` round-trips through prefs, but `frozenSortKey` — the symbol
+  // order that actually positions the rows — is component state and
+  // deliberately isn't persisted (it's thousands of symbols per widget).
+  // Without this, a reload or a list switch brought back the header arrow
+  // over an unsorted table. Applying the sort once here makes restore
+  // behave exactly as if the user had just clicked the header.
+  //
+  // Waiting for settled data matters here. `status` flips to "ready" as
+  // soon as the *scan* lands, which is well before formula cells are
+  // evaluated, and `building` only covers a cold column rebuild. A cell
+  // still loading sorts as null — i.e. last — so freezing too early would
+  // bury every not-yet-loaded row at the bottom permanently. So we also
+  // wait until the sort column itself has no pending cells. The flagged
+  // tier needs no such wait: membership comes from the user's colour
+  // lists, not from row data.
+  useEffect(() => {
+    if (liveSort) return; // live mode re-sorts every tick; nothing to freeze
+    if (frozenSortKey !== null) return;
+    if (!isSortActive(sort)) return;
+    if (data.status !== "ready" || data.building || data.rows.length === 0) {
+      return;
+    }
+    const col = sort.column;
+    if (col !== null) {
+      const pending = data.rows.some((r) => {
+        const st = r.cellStates[col.columnId];
+        return st === "idle" || st === "loading";
+      });
+      if (pending) return;
+    }
+    setFrozenSortKey(
+      sortRows(data.rows, sort, flaggedSymbols).map((r) => r.symbol),
+    );
+  }, [
+    liveSort,
+    frozenSortKey,
+    sort,
+    data.status,
+    data.building,
+    data.rows,
+    flaggedSymbols,
+  ]);
+
   const displayRows = useMemo<ScreenerRow[]>(() => {
-    if (liveSort && sort !== null) {
+    if (liveSort && isSortActive(sort)) {
       return sortRows(data.rows, sort, flaggedSymbols);
     }
     if (frozenSortKey !== null) {
@@ -192,6 +239,20 @@ export function ScreenerWidget({
     }
     return data.rows;
   }, [data.rows, sort, frozenSortKey, liveSort, flaggedSymbols]);
+
+  // Index of the first row on the far side of the flagged/unflagged split,
+  // or -1 when there is no partition to show. The table draws a rule above
+  // this row so the two independently-sorted runs are visible as such —
+  // computed as an index rather than injected as a synthetic row because
+  // the table is virtualized and extra items would confuse the measurer.
+  const partitionIndex = useMemo(() => {
+    if (sort.flagged === null || displayRows.length === 0) return -1;
+    const first = flaggedSymbols.has(displayRows[0]!.symbol);
+    for (let i = 1; i < displayRows.length; i++) {
+      if (flaggedSymbols.has(displayRows[i]!.symbol) !== first) return i;
+    }
+    return -1;
+  }, [displayRows, flaggedSymbols, sort.flagged]);
 
   // Selected symbol — owned by this widget's channel (or the global
   // context if the pane has no channel color). Click + keyboard nav
@@ -453,13 +514,13 @@ export function ScreenerWidget({
   // header click cycle and the ribbon header's right-click menu route
   // through this so they can't drift in behaviour.
   const applySort = useCallback(
-    (next: SortState | null) => {
+    (next: ScreenerSort, opts: { fadeIndicator: boolean }) => {
       onSettingsChange({ sort: next });
       if (sortClearTimerRef.current !== null) {
         window.clearTimeout(sortClearTimerRef.current);
         sortClearTimerRef.current = null;
       }
-      if (next === null) {
+      if (!isSortActive(next)) {
         // Drop the frozen order, fall back to natural row order.
         setFrozenSortKey(null);
       } else {
@@ -470,12 +531,13 @@ export function ScreenerWidget({
         setFrozenSortKey(sorted.map((r) => r.symbol));
       }
       setSortVersion((v) => v + 1);
-      // Manual mode: the indicator fades after a moment; the frozen
+      // Manual mode: the column indicator fades after a moment; the frozen
       // order stays. Auto mode: indicator stays as long as a sort is
-      // active.
-      if (!liveSort && next !== null) {
+      // active. The flagged tier never fades — it's a mode, not a one-shot
+      // reorder — so only the column tier is cleared here.
+      if (opts.fadeIndicator && !liveSort && next.column !== null) {
         sortClearTimerRef.current = window.setTimeout(() => {
-          onSettingsChange({ sort: null });
+          onSettingsChange({ sort: { ...next, column: null } });
           sortClearTimerRef.current = null;
         }, SORT_INDICATOR_DURATION_MS);
       }
@@ -483,9 +545,14 @@ export function ScreenerWidget({
     [data.rows, flaggedSymbols, onSettingsChange, liveSort],
   );
 
+  // Column header click — cycles asc → desc → off on the column tier and
+  // leaves the flagged partition untouched.
   const handleSortClick = useCallback(
     (columnId: string) => {
-      applySort(nextSort(sort, columnId));
+      applySort(
+        { ...sort, column: nextSort(sort.column, columnId) },
+        { fadeIndicator: true },
+      );
     },
     [sort, applySort],
   );
@@ -494,15 +561,27 @@ export function ScreenerWidget({
   // explicitly (asc = flagged-first, desc = unflagged-first) rather
   // than going through the three-click cycle — the menu items name the
   // outcome they produce.
+  // Sets the partition tier only, keeping whatever column sort is active
+  // so it becomes the ordering *within* each partition. Never fades — the
+  // partition is a persistent mode.
   const handleSortFlagged = useCallback(
     (direction: SortDirection | null) => {
+      applySort({ ...sort, flagged: direction }, { fadeIndicator: false });
+    },
+    [sort, applySort],
+  );
+
+  /** Status-bar chip: clear one tier without disturbing the other. */
+  const handleClearSortTier = useCallback(
+    (tier: "flagged" | "column") => {
       applySort(
-        direction === null
-          ? null
-          : { columnId: FLAGGED_SORT_ID, direction },
+        tier === "flagged"
+          ? { ...sort, flagged: null }
+          : { ...sort, column: null },
+        { fadeIndicator: false },
       );
     },
-    [applySort],
+    [sort, applySort],
   );
 
 
@@ -999,6 +1078,7 @@ export function ScreenerWidget({
             rows={displayRows}
             columns={visibleColumns}
             sort={sort}
+            partitionIndex={partitionIndex}
             sortVersion={sortVersion}
             onSortClick={handleSortClick}
             onSortFlagged={handleSortFlagged}
@@ -1114,6 +1194,12 @@ export function ScreenerWidget({
             Live sort:{" "}
             <span className="font-semibold">{liveSort ? "on" : "off"}</span>
           </button>
+          <SortChip
+            sort={sort}
+            columns={columns}
+            flaggedCount={partitionIndex}
+            onClearTier={handleClearSortTier}
+          />
         </div>
       ) : null}
 
@@ -1241,6 +1327,89 @@ function SnapshotFreshness({
       title={`Last refreshed at ${new Date(lastSnapshotAt).toLocaleTimeString()} — next at ${new Date(lastSnapshotAt + intervalMs).toLocaleTimeString()}`}
     >
       refreshed {elapsedSec}s ago · next in {remainingSec}s
+    </span>
+  );
+}
+
+/**
+ * Status-bar summary of the active sort, one segment per tier:
+ *
+ *   Unflagged first (297) › Mkt Cap ↓
+ *
+ * Two jobs. It names the layered state in words, which the header arrows
+ * alone can't — an arrow on the ribbon column and an arrow on a data column
+ * don't say "one is grouping the other". And it gives each tier a click
+ * target to clear it: the flagged tier is otherwise reachable only by
+ * right-clicking a narrow, unlabelled ribbon column, which is close to
+ * undiscoverable.
+ *
+ * Renders nothing when no sort is active, so it costs no space by default.
+ */
+function SortChip({
+  sort,
+  columns,
+  flaggedCount,
+  onClearTier,
+}: {
+  sort: ScreenerSort;
+  columns: ScreenerColumn[];
+  /**
+   * Row index where the partition flips, which for flagged-first is also
+   * the number of flagged rows. `-1` when there is no split (all rows on
+   * one side, or no partition active).
+   */
+  flaggedCount: number;
+  onClearTier: (tier: "flagged" | "column") => void;
+}): React.ReactElement | null {
+  if (!isSortActive(sort)) return null;
+
+  const columnLabel =
+    sort.column === null
+      ? null
+      : (columns.find((c) => c.id === sort.column?.columnId)?.label ??
+        sort.column.columnId);
+
+  return (
+    <span className="flex items-center gap-1">
+      {sort.flagged !== null ? (
+        <button
+          type="button"
+          onClick={() => onClearTier("flagged")}
+          title="Grouping flagged and unflagged rows — click to clear"
+          className="rounded px-1 py-0.5 text-primary hover:bg-muted/60"
+        >
+          {sort.flagged === "asc" ? "Flagged first" : "Unflagged first"}
+          {flaggedCount > 0 ? (
+            <span className="ml-1 font-tabular tabular-nums opacity-70">
+              ({flaggedCount})
+            </span>
+          ) : null}
+          <span className="ml-1 opacity-60">×</span>
+        </button>
+      ) : null}
+      {sort.flagged !== null && sort.column !== null ? (
+        <span aria-hidden className="opacity-50">
+          ›
+        </span>
+      ) : null}
+      {sort.column !== null ? (
+        <button
+          type="button"
+          onClick={() => onClearTier("column")}
+          title={
+            sort.flagged !== null
+              ? "Ordering within each group — click to clear"
+              : "Sort column — click to clear"
+          }
+          className="rounded px-1 py-0.5 hover:bg-muted/60"
+        >
+          {columnLabel}
+          <span className="ml-0.5">
+            {sort.column.direction === "asc" ? "↑" : "↓"}
+          </span>
+          <span className="ml-1 opacity-60">×</span>
+        </button>
+      ) : null}
     </span>
   );
 }

@@ -68,11 +68,10 @@ import {
   type SnapshotSpec,
 } from "./scan-scheduler.js";
 import {
-  FLAGGED_SORT_ID,
   type BuiltinField,
   type ColumnValue,
   type ScreenerColumn,
-  type SortState,
+  type ScreenerSort,
 } from "./types.js";
 
 /**
@@ -473,7 +472,7 @@ interface BaseRow {
 export function useScreenerData(
   listId: string | null,
   columns: ScreenerColumn[],
-  sort: SortState | null = null,
+  sort: ScreenerSort | null = null,
   /** When true, all per-column `filter` states are ignored (FilterX toggle). */
   bypassFilters = false,
   /**
@@ -945,8 +944,14 @@ export function useScreenerData(
     const apply = (built: ScreenerRow[]): ScreenerRow[] => {
       const filtered = bypassFilters
         ? built
-        : filterRows(built, compiled.columns);
-      return sort !== null ? sortRows(filtered, sort) : filtered;
+        : filterRows(built, compiled.columns).rows;
+      // Column tier only. Flag membership lives in the widget (it comes
+      // from the user's colour lists, not from row data), so the widget's
+      // `displayRows` is the authoritative ordering and re-sorts with both
+      // tiers. Sorting the partition here without membership would just be
+      // work that gets thrown away.
+      if (sort === null || sort.column === null) return filtered;
+      return sortRows(filtered, { flagged: null, column: sort.column });
     };
 
     // Build order: visible viewport first, then everything else. The
@@ -1021,7 +1026,7 @@ export function useScreenerData(
       } else if (liveFilter) {
         // Live: re-run the predicates on every tick. Drop any frozen
         // snapshot so a subsequent freeze captures fresh membership.
-        filtered = filterRows(allBuilt, compiled.columns);
+        filtered = filterRows(allBuilt, compiled.columns).rows;
         frozenFilterSymbolsRef.current = null;
         frozenFilterCompiledRef.current = null;
         frozenFilterSigRef.current = null;
@@ -1029,18 +1034,32 @@ export function useScreenerData(
         // Frozen. Re-snapshot when:
         //   - we have no captured set yet (just transitioned to frozen);
         //   - the user edited filter columns (compiled identity changed);
-        //   - the universe identity changed (list switch).
+        //   - the universe identity changed (list switch);
+        //   - the last snapshot was taken while cells were still loading.
+        //
+        // That last case is the important one. `filterRows` deliberately
+        // keeps rows whose filter cells are still `idle`/`loading`, so a
+        // snapshot taken right after a list opens captures very nearly the
+        // whole universe — and because neither `compiled` nor `baseRowsSig`
+        // changes afterwards, that permissive membership used to stick
+        // forever. The filter looked broken until the user toggled a filter
+        // off and on, which changed `compiled` and forced a re-snapshot
+        // against loaded data. Marking the snapshot provisional while any
+        // cell is pending makes it converge on its own as bars arrive.
         const needsSnapshot =
           frozenFilterSymbolsRef.current === null ||
           frozenFilterCompiledRef.current !== compiled ||
           frozenFilterSigRef.current !== baseRowsSig;
         if (needsSnapshot) {
-          filtered = filterRows(allBuilt, compiled.columns);
+          const res = filterRows(allBuilt, compiled.columns);
+          filtered = res.rows;
           frozenFilterSymbolsRef.current = new Set(
             filtered.map((r) => r.symbol),
           );
           frozenFilterCompiledRef.current = compiled;
-          frozenFilterSigRef.current = baseRowsSig;
+          // Leaving the signature null keeps `needsSnapshot` true, so the
+          // next build re-filters instead of freezing incomplete data.
+          frozenFilterSigRef.current = res.sawPending ? null : baseRowsSig;
         } else {
           const set = frozenFilterSymbolsRef.current!;
           filtered = allBuilt.filter((r) => set.has(r.symbol));
@@ -1327,37 +1346,55 @@ function compiledScanFieldsKey(compiled: CompiledColumns): string {
  */
 export function sortRows(
   rows: ScreenerRow[],
-  sort: SortState,
+  sort: ScreenerSort,
   flaggedSymbols?: ReadonlySet<string>,
 ): ScreenerRow[] {
-  const dir = sort.direction === "asc" ? 1 : -1;
+  if (sort.flagged === null && sort.column === null) return rows;
+
+  // Flagged tier: asc = flagged-first (membership=true outranks false),
+  // desc = unflagged-first. Inverts the natural boolean ordering so the
+  // menu item "Sort: flagged first" reads as it sounds.
+  const fdir = sort.flagged === "asc" ? 1 : -1;
+  const col = sort.column;
+  const cdir = col !== null && col.direction === "asc" ? 1 : -1;
+
   const out = [...rows];
-  // Synthetic "flagged" sort: asc = flagged-first (membership=true outranks
-  // false), desc = unflagged-first. Inverts the natural boolean ordering so
-  // one click on the menu's "Sort: flagged first" reads as it sounds.
-  if (sort.columnId === FLAGGED_SORT_ID) {
-    out.sort((a, b) => {
+  out.sort((a, b) => {
+    // Partition first; only fall through to the column tier within a
+    // partition. This is what lets "unflagged first, then by market cap"
+    // mean both things at once.
+    if (sort.flagged !== null) {
       const fa = flaggedSymbols?.has(a.symbol) ?? false;
       const fb = flaggedSymbols?.has(b.symbol) ?? false;
-      return ((fb ? 1 : 0) - (fa ? 1 : 0)) * dir;
-    });
-    return out;
-  }
-  out.sort((a, b) => {
-    const av = a.values[sort.columnId] ?? null;
-    const bv = b.values[sort.columnId] ?? null;
-    if (av === null && bv === null) return 0;
-    if (av === null) return 1;
-    if (bv === null) return -1;
-    if (typeof av === "number" && typeof bv === "number") {
-      return (av - bv) * dir;
+      const d = ((fb ? 1 : 0) - (fa ? 1 : 0)) * fdir;
+      if (d !== 0) return d;
     }
-    if (typeof av === "boolean" && typeof bv === "boolean") {
-      return ((av ? 1 : 0) - (bv ? 1 : 0)) * dir;
-    }
-    return String(av).localeCompare(String(bv)) * dir;
+    if (col === null) return 0;
+    return compareCellValues(a.values[col.columnId], b.values[col.columnId], cdir);
   });
   return out;
+}
+
+/**
+ * Compare two cell values. Numerics sort numerically, strings
+ * lexicographically, and nulls sort last regardless of direction so unfilled
+ * cells never outrank real data.
+ */
+function compareCellValues(
+  rawA: ScreenerRow["values"][string] | undefined,
+  rawB: ScreenerRow["values"][string] | undefined,
+  dir: number,
+): number {
+  const av = rawA ?? null;
+  const bv = rawB ?? null;
+  if (av === null && bv === null) return 0;
+  if (av === null) return 1;
+  if (bv === null) return -1;
+  if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+  if (typeof av === "boolean" && typeof bv === "boolean") {
+    return ((av ? 1 : 0) - (bv ? 1 : 0)) * dir;
+  }
+  return String(av).localeCompare(String(bv)) * dir;
 }
 
 /**
@@ -1385,10 +1422,14 @@ export function sortRows(
 function filterRows(
   rows: ScreenerRow[],
   cols: ScreenerColumn[],
-): ScreenerRow[] {
+): { rows: ScreenerRow[]; sawPending: boolean } {
   const active = cols.filter((c) => (c.filter?.state ?? "off") !== "off");
-  if (active.length === 0) return rows;
-  return rows.filter((row) => {
+  if (active.length === 0) return { rows, sawPending: false };
+  // Tracks whether any row survived *only* because a filter-relevant cell
+  // hadn't loaded yet. Callers that cache membership must not treat such a
+  // result as final — see the frozen-filter branch.
+  let sawPending = false;
+  const out = rows.filter((row) => {
     for (const col of active) {
       const f = col.filter;
       if (f === undefined || f.state === "off") continue;
@@ -1400,7 +1441,10 @@ function filterRows(
         if (typeof v !== "boolean") {
           // Pending bars → keep; evaluated-to-null → drop.
           const state = row.cellStates[col.id];
-          if (state === "idle" || state === "loading") continue;
+          if (state === "idle" || state === "loading") {
+            sawPending = true;
+            continue;
+          }
           return false;
         }
         if (f.state === "active" && !v) return false;
@@ -1416,7 +1460,10 @@ function filterRows(
       if (typeof v !== "number") {
         // Same pending-vs-failed distinction as above.
         const state = row.cellStates[col.id];
-        if (state === "idle" || state === "loading") continue;
+        if (state === "idle" || state === "loading") {
+          sawPending = true;
+          continue;
+        }
         return false;
       }
       const matches = op === "gt" ? v > threshold : v < threshold;
@@ -1425,4 +1472,5 @@ function filterRows(
     }
     return true;
   });
+  return { rows: out, sawPending };
 }

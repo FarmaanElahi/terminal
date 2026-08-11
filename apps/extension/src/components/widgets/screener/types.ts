@@ -431,12 +431,46 @@ export interface SortState {
 }
 
 /**
- * Synthetic column id for sorting by flagged-vs-unflagged. Not a real column
- * in `columns[]` — only ever appears in `SortState.columnId`. The double-
- * underscore prefix keeps it from colliding with user-generated formula ids.
- * `asc` means flagged-first (matches the menu item one click away).
+ * Legacy synthetic column id for flagged-vs-unflagged sorting.
+ *
+ * Retained **only** so `resolveSort` can migrate prefs blobs written before
+ * the sort became two-tier. Flagged ordering now lives in its own
+ * `ScreenerSort.flagged` slot; nothing should write this id any more.
  */
 export const FLAGGED_SORT_ID = "__flagged";
+
+/**
+ * Two-tier sort: a flagged/unflagged partition, then an ordering within
+ * each partition.
+ *
+ * These were previously one slot, with `FLAGGED_SORT_ID` masquerading as a
+ * column id — which made the two mutually exclusive, so choosing a column
+ * silently dropped the flag grouping. Splitting them lets "unflagged first,
+ * then by market cap" express what it says.
+ *
+ * The tiers are independent by design: clicking a column header never
+ * clears the partition, and the ribbon menu never clears the column sort.
+ * Each control keeps the mental model it already had.
+ */
+export interface ScreenerSort {
+  /**
+   * Partition tier. `asc` = flagged first, `desc` = unflagged first (the
+   * inversion matches the menu wording). `null` = no partitioning.
+   *
+   * Unlike `column`, this is *sticky* — it is a mode, not a one-shot
+   * reorder, so it survives the manual-mode indicator fade.
+   */
+  flagged: SortDirection | null;
+  /** Ordering within each partition — or the sole ordering when `flagged` is null. */
+  column: SortState | null;
+}
+
+/** No sort of either tier. */
+export const EMPTY_SORT: ScreenerSort = { flagged: null, column: null };
+
+export function isSortActive(sort: ScreenerSort): boolean {
+  return sort.flagged !== null || sort.column !== null;
+}
 
 /**
  * Cycle through {asc → desc → none → asc → …} as the user clicks the same
@@ -578,10 +612,38 @@ function normalizeFilter(raw: unknown): ColumnFilter | undefined {
   return { state, op, params };
 }
 
-export function resolveSort(raw: unknown): SortState | null {
+/** One tier's `{ columnId, direction }`, or null when absent/malformed. */
+function resolveColumnSort(raw: unknown): SortState | null {
   if (typeof raw !== "object" || raw === null) return null;
   const s = raw as Partial<SortState>;
   if (typeof s.columnId !== "string") return null;
   if (s.direction !== "asc" && s.direction !== "desc") return null;
   return { columnId: s.columnId, direction: s.direction };
+}
+
+/**
+ * Resolve the persisted `settings.sort` blob to a `ScreenerSort`.
+ *
+ * Migrates the pre-two-tier shape in place, additively — same convention as
+ * `resolveColumns` above. A stored `{ columnId: "__flagged" }` becomes a
+ * partition, any other single sort becomes the column tier, so existing
+ * saved layouts keep the ordering they had.
+ */
+export function resolveSort(raw: unknown): ScreenerSort {
+  if (typeof raw !== "object" || raw === null) return { ...EMPTY_SORT };
+
+  const o = raw as Record<string, unknown>;
+  if ("flagged" in o || "column" in o) {
+    return {
+      flagged: o.flagged === "asc" || o.flagged === "desc" ? o.flagged : null,
+      column: resolveColumnSort(o.column),
+    };
+  }
+
+  // Legacy single-slot shape.
+  const legacy = resolveColumnSort(raw);
+  if (legacy === null) return { ...EMPTY_SORT };
+  return legacy.columnId === FLAGGED_SORT_ID
+    ? { flagged: legacy.direction, column: null }
+    : { flagged: null, column: legacy };
 }

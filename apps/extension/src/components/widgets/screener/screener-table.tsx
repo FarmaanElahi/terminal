@@ -34,19 +34,24 @@ import { SymbolLogo } from "../symbol-logo.js";
 import { ColorRibbon } from "./color-ribbon.js";
 import {
   columnLabel,
-  FLAGGED_SORT_ID,
   type ColumnFormat,
   type ColumnValue,
   type ScreenerColumn,
+  type ScreenerSort,
   type SortDirection,
-  type SortState,
 } from "./types.js";
 import type { ScreenerRow } from "./use-screener-data.js";
 
 interface ScreenerTableProps {
   rows: ScreenerRow[];
   columns: ScreenerColumn[];
-  sort: SortState | null;
+  sort: ScreenerSort;
+  /**
+   * Index of the first row on the far side of the flagged/unflagged split,
+   * or -1 when no partition is active. That row gets a rule above it so the
+   * two independently-sorted runs are visible as two runs.
+   */
+  partitionIndex: number;
   /** Bumped by the widget on each user sort click; lets the table
    *  scroll back to the top without confusing it with the
    *  indicator-clearing timer that also nulls `sort`. */
@@ -171,6 +176,7 @@ export function ScreenerTable({
   rows,
   columns,
   sort,
+  partitionIndex,
   sortVersion,
   onSortClick,
   onSortFlagged,
@@ -548,11 +554,7 @@ export function ScreenerTable({
                 unflagged-first / clear). Indicator arrow shows the
                 active flagged-sort direction. */}
             <FlaggedSortHeader
-              direction={
-                sort !== null && sort.columnId === FLAGGED_SORT_ID
-                  ? sort.direction
-                  : null
-              }
+              direction={sort.flagged}
               onSortFlagged={onSortFlagged}
             />
             {columns.map((col) => (
@@ -560,8 +562,8 @@ export function ScreenerTable({
                 key={col.id}
                 column={col}
                 sortDirection={
-                  sort !== null && sort.columnId === col.id
-                    ? sort.direction
+                  sort.column !== null && sort.column.columnId === col.id
+                    ? sort.column.direction
                     : null
                 }
                 onSortClick={onSortClick}
@@ -596,6 +598,7 @@ export function ScreenerTable({
                 key={row.symbol}
                 row={row}
                 columns={columns}
+                isPartitionStart={vi.index === partitionIndex}
                 rowHeight={ROW_HEIGHT}
                 colorLists={colorLists}
                 colorMembership={colorMembership}
@@ -850,6 +853,7 @@ const ColumnHeader = memo(function ColumnHeader({
 const Row = memo(function Row({
   row,
   columns,
+  isPartitionStart,
   rowHeight,
   colorLists,
   colorMembership,
@@ -866,6 +870,12 @@ const Row = memo(function Row({
 }: {
   row: ScreenerRow;
   columns: ScreenerColumn[];
+  /**
+   * First row after the flagged/unflagged split. Draws a rule above itself
+   * so the partition is visible without a separate header row (which the
+   * virtualizer would have to measure).
+   */
+  isPartitionStart: boolean;
   rowHeight: number;
   colorLists: ReadonlyArray<List>;
   colorMembership: ReadonlyMap<string, List>;
@@ -936,6 +946,8 @@ const Row = memo(function Row({
           onMouseDown={handleMouseDown}
           onClick={handleClick}
           className={`cursor-pointer border-b border-border/40 ${
+            isPartitionStart ? "border-t-2 border-t-primary/50" : ""
+          } ${
             isSelected
               ? isPrimary
                 ? "bg-primary/15 hover:bg-primary/20"

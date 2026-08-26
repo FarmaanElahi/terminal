@@ -28,6 +28,7 @@ import {
   evaluateLast,
   FormulaError,
   parse,
+  tailSlice,
   type Node,
 } from "@terminal/shared";
 import {
@@ -1215,8 +1216,15 @@ function buildRow(
       continue;
     }
     if (col.kind === "scan") {
-      const v = row.static[col.field];
-      values[col.id] = v ?? null;
+      const raw = row.static[col.field];
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        values[col.id] = raw;
+      } else if (typeof raw === "string" && raw !== "") {
+        const n = Number(raw);
+        values[col.id] = Number.isFinite(n) ? n : raw;
+      } else {
+        values[col.id] = raw ?? null;
+      }
       continue;
     }
     // formula | condition — same evaluator, different coercion at the end.
@@ -1232,14 +1240,48 @@ function buildRow(
     const trueWhen = col.trueWhen ?? "now";
     const trueWhenParam = col.trueWhenParam ?? 1;
     const extraBars = trueWhen !== "now" ? trueWhenParam : 0;
-    if (view === null || view.length < comp.lookback + extraBars) {
+
+    // Use loaded bar view if available. If no bars loaded in store yet,
+    // synthesize a 1-bar fallback view from quote / static data so single-bar
+    // and constant expressions (e.g. "1 == 1", "C > 0", "C > 100") evaluate immediately.
+    let effectiveView = view;
+    if (effectiveView === null || effectiveView.length === 0) {
+      const close =
+        typeof row.quote.lp === "number" && Number.isFinite(row.quote.lp)
+          ? row.quote.lp
+          : typeof row.static.close === "number" && Number.isFinite(row.static.close)
+            ? row.static.close
+            : typeof row.static.close === "string" && Number.isFinite(Number(row.static.close))
+              ? Number(row.static.close)
+              : null;
+      if (close !== null) {
+        const vol =
+          typeof row.quote.volume === "number" && Number.isFinite(row.quote.volume)
+            ? row.quote.volume
+            : typeof row.static.volume === "number" && Number.isFinite(row.static.volume)
+              ? row.static.volume
+              : typeof row.static.volume === "string" && Number.isFinite(Number(row.static.volume))
+                ? Number(row.static.volume)
+                : 0;
+        effectiveView = {
+          length: 1,
+          open: new Float64Array([close]),
+          high: new Float64Array([close]),
+          low: new Float64Array([close]),
+          close: new Float64Array([close]),
+          volume: new Float64Array([vol]),
+        };
+      }
+    }
+
+    if (effectiveView === null || effectiveView.length === 0 || effectiveView.length <= extraBars) {
       values[col.id] = null;
       continue;
     }
     try {
       let r: number | boolean | null;
       if (trueWhen === "x_bar_ago") {
-        const res = evaluate(comp.ast, view);
+        const res = evaluate(comp.ast, effectiveView);
         const i = res.values.length - 1 - trueWhenParam;
         if (i < 0) {
           r = null;
@@ -1251,22 +1293,29 @@ function buildRow(
         }
       } else if (trueWhen === "within_last" && col.kind === "condition") {
         // True if the condition held in ANY bar within the last N bars.
-        const res = evaluate(comp.ast, view);
+        const res = evaluate(comp.ast, effectiveView);
         const start = Math.max(0, res.values.length - trueWhenParam);
         let found = false;
         if (res.dtype === "bool") {
           for (let i = start; i < res.values.length; i++) {
-            if (res.values[i] === 1) { found = true; break; }
+            if (res.values[i] === 1) {
+              found = true;
+              break;
+            }
           }
         } else {
           for (let i = start; i < res.values.length; i++) {
             const v = res.values[i]!;
-            if (Number.isFinite(v) && v > 0) { found = true; break; }
+            if (Number.isFinite(v) && v > 0) {
+              found = true;
+              break;
+            }
           }
         }
         r = found;
       } else {
-        r = evaluateLast(comp.ast, view);
+        const slice = tailSlice(effectiveView, comp.lookback + extraBars);
+        r = evaluateLast(comp.ast, slice);
       }
       if (col.kind === "condition") {
         // Condition columns expose booleans directly. Truthiness rule:
@@ -1316,7 +1365,10 @@ function numberOr(
 ): ColumnValue {
   if (typeof primary === "number" && Number.isFinite(primary)) return primary;
   if (typeof fallback === "number" && Number.isFinite(fallback)) return fallback;
-  if (typeof fallback === "string" && fallback !== "") return fallback;
+  if (typeof fallback === "string" && fallback !== "") {
+    const n = Number(fallback);
+    return Number.isFinite(n) ? n : fallback;
+  }
   return null;
 }
 

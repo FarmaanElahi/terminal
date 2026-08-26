@@ -106,6 +106,46 @@ describe("screener engine", () => {
     // Condition fails → no tickers match.
     expect(r.tickers).toEqual([]);
   });
+
+  test("IPO stocks with fewer bars than indicator warmup still evaluate and filter correctly", () => {
+    const store = new OhlcvStore(1000);
+    // RAMBHAJO-like IPO stock with 41 bars (EMA20 warmup lookback is 61, RSI14 is 42, fallback 500)
+    const rambhajoCloses = new Array(41).fill(200);
+    rambhajoCloses[40] = 255.69;
+    store.loadHistory("NSE:RAMBHAJO", "1D", fillCandles(rambhajoCloses));
+
+    // Stock with only 1 day of trading (day 1 of IPO)
+    store.loadHistory("NSE:NEWIPO", "1D", fillCandles([300]));
+
+    // 1) Constant filter (1 == 1) should match all stocks including IPOs
+    const constScan: ScanRequest = {
+      conditions: [{ formula: "1 == 1" }],
+      columns: [{ id: "c", type: "value", formula: "C" }],
+    };
+    const r1 = runScan(constScan, ["NSE:RAMBHAJO", "NSE:NEWIPO"], (s, tf) =>
+      store.getView(s, tf),
+    );
+    expect(r1.tickers).toEqual(["NSE:RAMBHAJO", "NSE:NEWIPO"]);
+    expect(r1.values[0]![0]).toBeCloseTo(255.69);
+    expect(r1.values[1]![0]).toBe(300);
+
+    // 2) EMA(C, 20) on 41-bar IPO stock (lookback is 61, but stock only has 41 bars)
+    const emaScan: ScanRequest = {
+      conditions: [{ formula: "EMA(C, 20) > 200" }],
+      columns: [{ id: "ema", type: "value", formula: "EMA(C, 20)" }],
+    };
+    const r2 = runScan(emaScan, ["NSE:RAMBHAJO"], (s, tf) => store.getView(s, tf));
+    expect(r2.tickers).toEqual(["NSE:RAMBHAJO"]);
+    expect(r2.values[0]![0]).toBeGreaterThan(200);
+
+    // 3) SMA(C, 20) on 41-bar IPO stock (41 bars >= 20)
+    const smaScan: ScanRequest = {
+      conditions: [{ formula: "C > SMAC20" }],
+      columns: [{ id: "c", type: "value", formula: "C" }],
+    };
+    const r3 = runScan(smaScan, ["NSE:RAMBHAJO"], (s, tf) => store.getView(s, tf));
+    expect(r3.tickers).toEqual(["NSE:RAMBHAJO"]);
+  });
 });
 
 describe("OhlcvStore", () => {

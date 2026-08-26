@@ -231,7 +231,7 @@ function coerceBool(v: number | boolean | null): boolean {
   return !Number.isNaN(v) && v !== 0;
 }
 
-function tailSlice(view: OhlcvView, lookback: number): OhlcvView {
+export function tailSlice(view: OhlcvView, lookback: number): OhlcvView {
   const n = Math.min(lookback, view.length);
   if (n === view.length) return view;
   const start = view.length - n;

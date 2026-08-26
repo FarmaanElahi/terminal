@@ -252,7 +252,11 @@ export function isColumnVisible(col: ScreenerColumn): boolean {
 export function isNumericColumnDef(col: ScreenerColumn): boolean {
   if (col.kind === "formula") return true;
   if (col.kind === "condition") return false;
-  if (col.kind === "scan") return col.format?.decimals !== undefined;
+  if (col.kind === "scan") {
+    if (col.format?.decimals !== undefined) return true;
+    const cat = SCAN_COLUMN_CATALOG.find((f) => f.field === col.field);
+    return cat !== undefined ? cat.kind === "number" || cat.kind === "percent" : true;
+  }
   return (
     col.field === "last" ||
     col.field === "chg_pct" ||

@@ -1,4 +1,4 @@
-export { runScan } from "./engine.js";
+export { runScan, tailSlice } from "./engine.js";
 export type {
   ScanCondition,
   ScanColumn,

@@ -583,19 +583,21 @@ async function loadBars(
     try {
       // 1) Try IDB cache first (only daily timeframe supported in v1).
       const cached = timeframe === "1D" ? await readCandles(symbol, timeframe) : null;
-      if (cached !== null && cached.t.length >= lookback) {
+      if (cached !== null && cached.t.length > 0) {
         store.loadHistoryColumns(symbol, timeframe, cached);
-        const e = entries.get(k);
-        if (e !== undefined) {
-          e.state = "loaded";
-          e.error = undefined;
+        if (cached.t.length >= lookback) {
+          const e = entries.get(k);
+          if (e !== undefined) {
+            e.state = "loaded";
+            e.error = undefined;
+          }
+          if (timeframe === "1D") {
+            forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
+          }
+          bumpSymbol(symbol);
+          notify();
+          return;
         }
-        if (timeframe === "1D") {
-          forEachDerived(symbol, (tf) => fullAggregate(symbol, tf));
-        }
-        bumpSymbol(symbol);
-        notify();
-        return;
       }
 
       // 2) Network fetch — minimum lookback or MIN_INITIAL_BARS.
@@ -694,7 +696,21 @@ export function applyScanSnapshot(symbol: string, snap: ScanSnapshot): void {
   }
 
   const view = store.getView(symbol, "1D");
-  if (view === null || view.length === 0) return;
+  if (view === null || view.length === 0) {
+    store.loadHistory(symbol, "1D", [
+      {
+        t: snap.t,
+        o: snap.o,
+        h: snap.h,
+        l: snap.l,
+        c: snap.c,
+        v: snap.v,
+      },
+    ]);
+    bumpSymbol(symbol);
+    notify();
+    return;
+  }
 
   const i = view.length - 1;
   const lastTs = view.timestamp?.[i] ?? 0;

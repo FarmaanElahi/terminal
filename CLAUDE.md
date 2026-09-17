@@ -1,98 +1,82 @@
 # CLAUDE.md
 
-Guidance for Claude Code working in this repository.
+Guidance for Claude Code and AI agents working in this repository.
+
+> [!IMPORTANT]
+> **Active Work Happens in `./v2` (Branch `v2`)**
+> - All active feature work, data backend overhauls, and bug fixes must occur inside the `./v2` Git worktree (on branch `v2`).
+> - The root repository (`apps/`, `packages/`) is frozen as the working baseline to prevent regressions.
+> - See [AGENTS.md](AGENTS.md) for full agent directives.
 
 ## What this is
 
-`terminal` is a pnpm monorepo containing both halves of a TradingView-backed market terminal:
+`terminal` is a pnpm monorepo containing both halves of a market terminal:
 
 - A Chrome MV3 sidepanel extension (the user-facing trading workspace).
-- A Cloudflare Worker + Durable Object that proxies TradingView's WebSocket and serves quotes, bars, screener scans, and an MCP endpoint to the extension.
+- A Cloudflare Worker + Durable Object that proxies market data and serves quotes, bars, screener scans, and an MCP endpoint to the extension.
 
-Both halves are versioned and developed together so the wire protocol between them stays in sync.
+## V2 Architectural Focus & Directives
+
+1. **UI & Design Language**: Kept as-is. Do not rewrite or restructure existing UI views or design systems.
+2. **Data System Overhaul**: Transition away from hacky TradingView WebSocket streaming for candles and quotes. Build a dedicated, reliable data backend.
+3. **TradingView Role**: TradingView is strictly limited to seeding initial/reference data (symbol universe, screener lists). No live candle or quote streams from TradingView.
+4. **Side-by-Side Extension Support**:
+   - V1 Manifest: `"Terminal"` (loaded from `apps/extension/dist`)
+   - V2 Manifest: `"Terminal Next"` (loaded from `v2/apps/extension/dist`)
+   - Both extensions can run simultaneously in Chrome for live comparison.
+5. **Git Worktree Workflow**:
+   - Worktree path: `./v2` on branch `v2`.
+   - Pushes go to GitHub: `git -C v2 push -u origin v2`.
+   - When v2 is finalized, it merges into main: `git merge v2`.
 
 ## Workspace map
 
 | Path | Package | Role |
 |---|---|---|
-| [apps/extension](apps/extension) | `@terminal/extension` | Chrome MV3 sidepanel — Vite + CRXJS + React 19 + Tailwind 4 + shadcn/ui. Background service worker holds the single WebSocket to the proxy and fans out updates to UI panes. |
-| [apps/tv-realtime](apps/tv-realtime) | `@terminal/tv-realtime` | Cloudflare Worker, deployed as worker name **`tv-realtime`**. One Durable Object multiplexes many extension clients onto a single upstream TradingView socket. Also exposes HTTP (`/bars`, `/chart`, `/quote`, `/quotes`, `/scan`, `/health`) and MCP (`POST /mcp`). See [apps/tv-realtime/CLAUDE.md](apps/tv-realtime/CLAUDE.md) for in-app conventions. |
-| [packages/shared](packages/shared) | `@terminal/shared` | Pure TypeScript core — formula engine, OHLCV ring buffer, screener logic, domain types. No DOM, no Chrome APIs. Consumed by the extension. |
-
-`pnpm-workspace.yaml` globs `apps/*` and `packages/*`. Root `tsconfig.base.json` is the shared TS baseline; each workspace extends or overrides it as needed.
-
-## Architecture
-
-```
-Extension (Chrome SW)  ── WebSocket ──►  tv-realtime Worker  ── WebSocket ──►  TradingView
-        ▲                                       │
-        │                                       └── Durable Object (TradingViewProxyDO)
-        │                                              fans one upstream WS out to many clients
-        │                                              with ref-counted subscriptions
-        │
-        └── @terminal/shared (formula engine, OHLCV buffer, screener) used UI-side
-```
-
-Production WS URL: `wss://tv-realtime.devfarmaan.workers.dev/ws` (hardcoded as `DEFAULT_WS_URL` in [apps/extension/src/lib/protocol.ts:95](apps/extension/src/lib/protocol.ts:95); user can override via `chrome.storage.local["terminal:ws-url"]` from the extension's Settings dialog, used for pointing at a local `wrangler dev` instance on `ws://localhost:8787/ws`).
-
-Manifest host permissions in [apps/extension/src/manifest.ts](apps/extension/src/manifest.ts) cover both prod (`*.devfarmaan.workers.dev`) and local dev (`localhost:8787`).
-
-The wire protocol is defined twice today — in [apps/tv-realtime/src/protocol.ts](apps/tv-realtime/src/protocol.ts) (server-side truth) and in [apps/extension/src/lib/protocol.ts](apps/extension/src/lib/protocol.ts) + [apps/extension/src/background/ws-client.ts](apps/extension/src/background/ws-client.ts) (client-side mirror). Keep them aligned. Extracting to a shared `packages/protocol` is a known follow-up, not done yet.
+| [apps/extension](apps/extension) | `@terminal/extension` | Chrome MV3 sidepanel — Vite + CRXJS + React 19 + Tailwind 4 + shadcn/ui. |
+| [apps/tv-realtime](apps/tv-realtime) | `@terminal/tv-realtime` | Cloudflare Worker (`tv-realtime`). Durable Object multiplexes market data, HTTP & MCP endpoints. |
+| [packages/shared](packages/shared) | `@terminal/shared` | Pure TypeScript core — formula engine, OHLCV ring buffer, screener logic, domain types. |
 
 ## Common commands
 
-Run from the repo root:
+### V2 Worktree Commands (Active Development)
+
+Run from repo root targeting the `v2` worktree:
 
 ```bash
-pnpm install                # install workspace deps
-pnpm -r build               # build everything (extension Vite build, worker dry-run, shared tsc)
-pnpm -r --parallel dev      # run all dev servers in parallel
-pnpm -r typecheck           # tsc across all workspaces
-pnpm -r test                # vitest across all workspaces
-pnpm -r lint                # lint where defined
+pnpm -C v2 install              # install deps in v2
+pnpm -C v2 build                # build v2 extension & worker
+pnpm -C v2 dev                  # run dev servers in v2 (Vite on :5183/:5184)
+pnpm -C v2 test                 # vitest in v2
+pnpm -C v2 typecheck            # tsc in v2
+
+# Git commands for v2
+git -C v2 status
+git -C v2 add .
+git -C v2 commit -m "feat: ..."
+git -C v2 push origin v2
 ```
 
-Per-workspace shortcuts:
+### Root Baseline Commands (V1 Reference)
 
 ```bash
-pnpm --filter @terminal/extension dev          # Vite dev server (extension HMR on :5173/:5174)
-pnpm --filter @terminal/extension build        # bundle into apps/extension/dist (load unpacked in Chrome)
-pnpm --filter @terminal/tv-realtime dev        # wrangler dev → http://localhost:8787
-pnpm --filter @terminal/tv-realtime deploy     # wrangler deploy (requires Cloudflare auth)
-pnpm --filter @terminal/tv-realtime test       # vitest (Cloudflare workers pool)
+pnpm install                    # install root workspace deps
+pnpm -r build                   # build root extension & worker
+pnpm -r --parallel dev          # run dev servers (Vite on :5173/:5174)
+pnpm -r typecheck               # tsc across root
+pnpm -r test                    # vitest across root
 ```
 
-## Local end-to-end loop
+## Side-by-Side Local End-to-End Loop
 
-1. `pnpm --filter @terminal/tv-realtime dev` — starts wrangler dev on :8787.
-2. `pnpm --filter @terminal/extension dev` — starts the Vite/CRXJS build with HMR.
-3. Load `apps/extension/dist/` in Chrome via `chrome://extensions` → Load unpacked.
-4. In the extension's Settings, set the WS URL to `ws://localhost:8787/ws`.
-5. Quotes, bars, and screener scans now flow through the locally-running Worker.
+1. **Current (V1)**: Load unpacked from `apps/extension/dist/` in Chrome → appears as **"Terminal"**.
+2. **V2**: Build with `pnpm -C v2 build` and load unpacked from `v2/apps/extension/dist/` in Chrome → appears as **"Terminal Next"**.
+3. Both extensions can run in parallel in Chrome side by side.
 
 ## Conventions
 
-- **Package manager:** pnpm 9.10.0 (declared in root `package.json`). Do not use npm/yarn at the root.
+- **Package manager:** pnpm 9.10.0.
 - **Node:** >= 20.
-- **TypeScript:** strict, ES2022, bundler module resolution. Each workspace's `tsconfig.json` extends `tsconfig.base.json` (the worker overrides `lib`/`types`/`jsx` because Workers needs `@cloudflare/workers-types` and no DOM).
-- **No new runtime deps in the worker** without a clear reason — the Worker bundle stays small.
-- **No emojis** in source/docs unless the user asks.
-- **Worker name:** the Cloudflare Worker name is `tv-realtime` and must stay that way — the extension's hardcoded production URL depends on it.
-
-## Adding a new capability that crosses the boundary
-
-When you change the protocol between the extension and the worker:
-
-1. Update [apps/tv-realtime/src/protocol.ts](apps/tv-realtime/src/protocol.ts) (server side).
-2. Mirror the change in [apps/extension/src/lib/protocol.ts](apps/extension/src/lib/protocol.ts) and [apps/extension/src/background/ws-client.ts](apps/extension/src/background/ws-client.ts).
-3. Update the worker's homepage live doc — the `indexHtml()` in [apps/tv-realtime/src/http.ts](apps/tv-realtime/src/http.ts) — and append a dated changelog entry. (See [apps/tv-realtime/CLAUDE.md](apps/tv-realtime/CLAUDE.md) for the rule.)
-4. If the new capability is a stateless, read-only HTTP endpoint, ask the user whether to also expose it as an MCP tool in [apps/tv-realtime/src/mcp.ts](apps/tv-realtime/src/mcp.ts).
-
-## Deployment
-
-The user is wiring up the Cloudflare deploy pipeline against `apps/tv-realtime/` as a separate task. The extension is loaded unpacked from `apps/extension/dist/` for now (no published Web Store flow yet).
-
-## Known follow-ups (not blocking, flagged for later)
-
-- Extract the duplicated wire-protocol types into a new `packages/protocol` consumed by both the extension and the worker. Today the types are kept in sync by hand across [apps/tv-realtime/src/protocol.ts](apps/tv-realtime/src/protocol.ts) and [apps/extension/src/lib/protocol.ts](apps/extension/src/lib/protocol.ts) / [apps/extension/src/background/ws-client.ts](apps/extension/src/background/ws-client.ts).
-- The worker's `tsconfig.json` currently sets `verbatimModuleSyntax: false` to avoid mass-rewriting imports during the monorepo move. Flipping it on (matching the base) is a small cleanup.
+- **TypeScript:** strict, ES2022, bundler module resolution.
+- **No emojis** in source/docs unless requested.
+- **Worker name:** `tv-realtime`.

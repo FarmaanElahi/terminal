@@ -124,21 +124,7 @@ export class WsDatafeed {
     symbolType: string,
     onResultReadyCallback: (symbols: any[]) => void,
   ): void {
-    const all = symbolCache.getAllSymbols();
-    const query = (userInput || "").toUpperCase().trim();
-    const exchFilter = (exchange || "").toUpperCase().trim();
-    const typeFilter = (symbolType || "").toLowerCase().trim();
-
-    const matches = all.filter((item) => {
-      if (exchFilter && item.exch.toUpperCase() !== exchFilter) return false;
-      if (typeFilter && item.type.toLowerCase() !== typeFilter) return false;
-      if (!query) return true;
-      return (
-        item.s.toUpperCase().includes(query) ||
-        item.n.toUpperCase().includes(query) ||
-        item.d.toUpperCase().includes(query)
-      );
-    });
+    const matches = symbolCache.searchSymbols(userInput, exchange, symbolType, 50);
 
     const results = matches.map((item) => ({
       symbol: item.n,

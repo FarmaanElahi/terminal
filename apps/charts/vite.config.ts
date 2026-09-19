@@ -47,6 +47,34 @@ function symbolsPlugin(): Plugin {
             return;
           }
         }
+
+        if (rawUrl.startsWith("/logo/")) {
+          let logoSlug = rawUrl.slice("/logo/".length).split("?")[0] || "";
+          if (!logoSlug.endsWith(".svg")) {
+            logoSlug += ".svg";
+          }
+          const upstreamUrl = `https://s3-symbol-logo.tradingview.com/${logoSlug}`;
+          fetch(upstreamUrl)
+            .then(async (upstream) => {
+              if (upstream.ok) {
+                res.statusCode = 200;
+                res.setHeader("Content-Type", "image/svg+xml");
+                res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+                res.setHeader("Access-Control-Allow-Origin", "*");
+                const svgText = await upstream.text();
+                res.end(svgText);
+              } else {
+                res.statusCode = 404;
+                res.end("Logo not found");
+              }
+            })
+            .catch((err) => {
+              res.statusCode = 502;
+              res.end(String(err));
+            });
+          return;
+        }
+
         next();
       });
     },

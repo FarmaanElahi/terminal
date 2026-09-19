@@ -92,16 +92,16 @@ export default defineConfig({
         rewrite: (path) => path.replace(/^\/cl/, ""),
       },
       "/ws": {
-        target: process.env.MARKET_DATA_BACKEND || "https://terminal-market-data.devfarmaan.workers.dev",
+        target: process.env.MARKET_DATA_BACKEND || "http://localhost:8787",
         ws: true,
         changeOrigin: true,
       },
       "/logo": {
-        target: process.env.MARKET_DATA_BACKEND || "https://terminal-market-data.devfarmaan.workers.dev",
+        target: process.env.MARKET_DATA_BACKEND || "http://localhost:8787",
         changeOrigin: true,
       },
       "/upstox": {
-        target: process.env.MARKET_DATA_BACKEND || "https://terminal-market-data.devfarmaan.workers.dev",
+        target: process.env.MARKET_DATA_BACKEND || "http://localhost:8787",
         changeOrigin: true,
       },
     },

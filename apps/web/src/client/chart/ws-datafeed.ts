@@ -108,48 +108,23 @@ export class WsDatafeed {
     }, 0);
   }
 
-  async searchSymbols(
+  searchSymbols(
     userInput: string,
     exchange: string,
     symbolType: string,
     onResultReadyCallback: (symbols: any[]) => void,
-  ): Promise<void> {
+  ): void {
     const localMatches = symbolCache.searchSymbols(userInput, exchange, symbolType, 50);
-    if (localMatches.length > 0) {
-      const results = localMatches.map((item) => ({
-        symbol: item.n,
-        full_name: item.s,
-        description: item.d,
-        exchange: item.exch,
-        ticker: item.s,
-        type: item.type,
-        logo_urls: item.logoid ? [`/proxy/tv/logo/${item.logoid}.svg`] : undefined,
-      }));
-      onResultReadyCallback(results);
-      return;
-    }
-
-    try {
-      const resp = await fetch(`/api/search?q=${encodeURIComponent(userInput)}`);
-      if (!resp.ok) {
-        onResultReadyCallback([]);
-        return;
-      }
-      const data = (await resp.json()) as any;
-      const list = Array.isArray(data) ? data : data?.symbols || [];
-      const results = list.map((item: any) => ({
-        symbol: item.symbol?.replace(/<[^>]*>/g, "") || item.symbol,
-        full_name: item.full_name || `${item.exchange}:${item.symbol}`,
-        description: item.description?.replace(/<[^>]*>/g, "") || item.description,
-        exchange: item.exchange,
-        ticker: item.full_name || `${item.exchange}:${item.symbol}`,
-        type: item.type,
-        logo_urls: item.logoid ? [`/proxy/tv/logo/${item.logoid}.svg`] : undefined,
-      }));
-      onResultReadyCallback(results);
-    } catch {
-      onResultReadyCallback([]);
-    }
+    const results = localMatches.map((item) => ({
+      symbol: item.n,
+      full_name: item.s,
+      description: item.d,
+      exchange: item.exch,
+      ticker: item.s,
+      type: item.type,
+      logo_urls: item.logoid ? [`/proxy/tv/logo/${item.logoid}.svg`] : undefined,
+    }));
+    onResultReadyCallback(results);
   }
 
   resolveSymbol(

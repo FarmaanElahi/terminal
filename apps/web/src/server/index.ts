@@ -8,7 +8,6 @@ import type { Env } from "./env";
 
 // Routes
 import symbolsRoute from "./routes/symbols";
-import searchRoute from "./routes/search";
 import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
 
@@ -34,7 +33,6 @@ app.get("/api/health", (c) => {
 
 // ─── API routes ────────────────────────────────────────────────────────────────
 app.route("/api/symbols", symbolsRoute);
-app.route("/api/search", searchRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);

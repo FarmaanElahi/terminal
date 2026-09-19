@@ -1,6 +1,7 @@
 /**
  * LocalStorage-backed Symbol Catalog Cache with ETag conditional loading.
  */
+import seedCatalog from "../../../server/symbols/symbols.json" with { type: "json" };
 
 export interface ExchangeMeta {
   name: string;
@@ -200,12 +201,17 @@ export class SymbolCache {
   private searchIndex: SymbolSearchIndex | null = null;
   private loadPromise: Promise<void> | null = null;
 
+  constructor() {
+    if (seedCatalog) {
+      this.applyCatalog(seedCatalog as SymbolsCatalog);
+    }
+  }
+
   /**
    * Load the symbol catalog on boot.
    * Performs an ETag-conditional fetch against /api/symbols.
    */
   async load(): Promise<void> {
-    if (this.catalog !== null) return;
     if (this.loadPromise !== null) return this.loadPromise;
 
     this.loadPromise = (async () => {

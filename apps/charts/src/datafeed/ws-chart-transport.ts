@@ -41,6 +41,12 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface ActiveSubscription {
+  symbol: string;
+  resolution: string;
+  onRealtimeBar: (bar: TransportBar) => void;
+}
+
 export class WsChartTransport {
   private static instance: WsChartTransport | null = null;
 
@@ -50,7 +56,10 @@ export class WsChartTransport {
   private messageQueue: string[] = [];
   private reqCounter = 0;
   private readonly pending = new Map<string, PendingRequest>();
-  private readonly subscriptions = new Map<string, (bar: TransportBar) => void>();
+  private readonly subscriptions = new Map<string, ActiveSubscription>();
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
   private lastMarketStatus: MarketStatusEvent | null = null;
   private readonly statusListeners = new Set<(status: MarketStatusEvent) => void>();
 
@@ -118,6 +127,20 @@ export class WsChartTransport {
         ws.onopen = () => {
           this.isConnecting = false;
           this.connectPromise = null;
+          this.reconnectAttempts = 0;
+
+          // Start periodic heartbeat ping (every 25s) to prevent Cloudflare 100s idle disconnect
+          this.startHeartbeat();
+
+          // Resubscribe any active chart subscriptions (e.g. after network reconnection)
+          for (const [chartId, sub] of this.subscriptions.entries()) {
+            this.send({
+              type: "chart:subscribe",
+              chartId,
+              symbol: sub.symbol,
+              resolution: sub.resolution,
+            });
+          }
 
           // Flush queued messages
           while (this.messageQueue.length > 0) {
@@ -147,6 +170,7 @@ export class WsChartTransport {
         };
 
         ws.onclose = () => {
+          this.stopHeartbeat();
           this.ws = null;
           this.isConnecting = false;
           this.connectPromise = null;
@@ -155,7 +179,7 @@ export class WsChartTransport {
           const disconnectStatus: MarketStatusEvent = {
             type: "market_status",
             status: "reconnecting",
-            message: "Market data server connection dropped, reconnecting...",
+            message: "Market data connection dropped, reconnecting...",
             timestamp: Date.now(),
           };
           this.lastMarketStatus = disconnectStatus;
@@ -171,6 +195,9 @@ export class WsChartTransport {
             req.reject(new Error("WebSocket closed while awaiting response"));
             this.pending.delete(reqId);
           }
+
+          // Automatically reconnect with exponential backoff
+          this.scheduleReconnect();
         };
       } catch (err) {
         this.isConnecting = false;
@@ -180,6 +207,34 @@ export class WsChartTransport {
     });
 
     return this.connectPromise;
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: "ping", timestamp: Date.now() }));
+      }
+    }, 25000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer || this.isConnecting) return;
+    this.reconnectAttempts++;
+    const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts - 1), 15000);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.ensureConnected().catch((err) => {
+        console.warn("[WsChartTransport] reconnect attempt failed:", err);
+      });
+    }, delay);
   }
 
   send(msg: unknown): void {
@@ -226,7 +281,7 @@ export class WsChartTransport {
     resolution: string,
     onRealtimeBar: (bar: TransportBar) => void,
   ): void {
-    this.subscriptions.set(chartId, onRealtimeBar);
+    this.subscriptions.set(chartId, { symbol, resolution, onRealtimeBar });
     this.send({
       type: "chart:subscribe",
       chartId,
@@ -255,6 +310,10 @@ export class WsChartTransport {
     if (!data || typeof data !== "object") return;
     const { type, chartId, reqId } = data;
 
+    if (type === "pong") {
+      return;
+    }
+
     if (type === "chart:bars_result" && reqId) {
       const req = this.pending.get(reqId);
       if (req) {
@@ -279,9 +338,9 @@ export class WsChartTransport {
     }
 
     if (type === "chart:realtime_bar" && chartId) {
-      const cb = this.subscriptions.get(chartId);
-      if (cb && data.bar) {
-        cb(data.bar);
+      const sub = this.subscriptions.get(chartId);
+      if (sub && data.bar) {
+        sub.onRealtimeBar(data.bar);
       }
       return;
     }

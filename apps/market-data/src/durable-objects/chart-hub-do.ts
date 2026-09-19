@@ -260,7 +260,15 @@ export class ChartHubDO implements DurableObject {
     const chartSessions = this.connections.get(ws);
     if (!chartSessions) return;
 
-    const { type, chartId } = msg;
+    const { type } = msg;
+
+    // Handle keepalive heartbeat ping
+    if (type === "ping") {
+      this.sendSafe(ws, { type: "pong", timestamp: Date.now() });
+      return;
+    }
+
+    const { chartId } = msg;
     if (!chartId || typeof chartId !== "string") return;
 
     switch (type) {

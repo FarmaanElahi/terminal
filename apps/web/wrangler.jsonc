@@ -39,5 +39,8 @@
       "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
       "secret_name": "upstock_read_token"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["30 2 * * *", "30 11 * * *"]
+  }
 }

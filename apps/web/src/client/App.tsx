@@ -6,12 +6,17 @@ import { WidgetPortalProvider } from "./components/dashboard/widget-portal.js";
 import { AppHeader } from "./components/layout/AppHeader.js";
 import { LayoutEngine } from "./components/dashboard/LayoutEngine.js";
 import { useLayoutStore } from "./stores/layout-store.js";
+import { useSymbolStore } from "./stores/symbol-store.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
 
 export function App(): React.ReactElement {
   const theme = useLayoutStore((s) => s.theme);
+
+  useEffect(() => {
+    void useSymbolStore.getState().fetchSymbols();
+  }, []);
 
   useEffect(() => {
     if (typeof document !== "undefined") {

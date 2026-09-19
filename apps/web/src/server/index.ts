@@ -1,10 +1,13 @@
 /**
  * apps/web — Hono server entry point.
- * Handles API routes, TradingView proxies, WebSocket feed, and falls through to ASSETS for the React SPA.
+ * Handles API routes, TradingView proxies, WebSocket feed, scheduled cron syncs,
+ * and falls through to ASSETS for the React SPA.
+ * Zero non-null assertions (!).
  */
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { Env } from "./env";
+import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 
 // Routes
 import symbolsRoute from "./routes/symbols";
@@ -49,4 +52,13 @@ app.all("*", async (c) => {
   return c.text("Not found", 404);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    _event: ScheduledEvent,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    ctx.waitUntil(syncSymbolsToR2(env));
+  },
+};

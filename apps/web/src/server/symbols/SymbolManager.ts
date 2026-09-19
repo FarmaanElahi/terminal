@@ -1,7 +1,8 @@
 /**
  * SymbolManager — loads and provides access to the symbol catalog.
- * Seeds immediately from bundled catalog, optionally hydrates from R2 bucket.
+ * Seeds immediately from bundled catalog, hydrates dynamically from R2 bucket.
  * Proper dependency injection, no global variables.
+ * Zero non-null assertions (!).
  */
 import type { BackendSymbolItem } from "../shared/market-data-provider";
 import seedData from "./symbols.json" with { type: "json" };
@@ -13,8 +14,8 @@ export class SymbolManager {
 
   constructor(bucket?: R2Bucket) {
     this.bucket = bucket;
-    // Populate immediately with bundled seed data
-    const list = Array.isArray(seedData) ? seedData : (seedData as any).symbols;
+    // Populate immediately with bundled seed data (if any)
+    const list = Array.isArray(seedData) ? seedData : (seedData as any)?.symbols;
     if (Array.isArray(list)) {
       for (const item of list as BackendSymbolItem[]) {
         if (item?.s) {
@@ -26,17 +27,22 @@ export class SymbolManager {
 
   /**
    * Hydrate symbols from R2 if bucket is available.
+   * Tries symbols-backend.json first (contains provider keys), then symbols.json.
    * Cached in memory for the lifetime of this instance.
    */
   async loadFromR2(): Promise<void> {
     if (this.r2Loaded || !this.bucket) return;
     try {
-      const obj = await this.bucket.get("symbols.json");
+      let obj = await this.bucket.get("symbols-backend.json");
+      if (!obj) {
+        obj = await this.bucket.get("symbols.json");
+      }
+
       if (obj) {
         const data = (await obj.json()) as
-          | { symbols: BackendSymbolItem[] }
+          | { symbols?: BackendSymbolItem[] }
           | BackendSymbolItem[];
-        const list = Array.isArray(data) ? data : data.symbols;
+        const list = Array.isArray(data) ? data : data?.symbols;
         if (Array.isArray(list)) {
           for (const item of list) {
             if (item?.s) {

@@ -1,10 +1,59 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { symbolCache } from "../symbol-cache.js";
+import { useSymbolStore } from "../../../stores/symbol-store.js";
+
+const testCatalog = {
+  exchanges: {
+    NSE: { name: "NSE India", timezone: "Asia/Kolkata", currency: "INR" },
+    BSE: { name: "BSE India", timezone: "Asia/Kolkata", currency: "INR" },
+  },
+  symbols: [
+    {
+      s: "NSE:NIFTY",
+      n: "NIFTY 50",
+      d: "Nifty 50 Index",
+      type: "index",
+      exch: "NSE",
+    },
+    {
+      s: "NSE:RELIANCE",
+      n: "RELIANCE",
+      d: "Reliance Industries Limited",
+      type: "stock",
+      exch: "NSE",
+    },
+    {
+      s: "NSE:BANKNIFTY",
+      n: "BANK NIFTY",
+      d: "Nifty Bank Index",
+      type: "index",
+      exch: "NSE",
+    },
+    {
+      s: "BSE:SENSEX",
+      n: "SENSEX",
+      d: "BSE SENSEX Index",
+      type: "index",
+      exch: "BSE",
+    },
+    {
+      s: "NSE:TCS",
+      n: "TCS",
+      d: "Tata Consultancy Services Limited",
+      type: "stock",
+      exch: "NSE",
+    },
+  ],
+};
 
 describe("SymbolCache & SymbolSearchIndex", () => {
-  it("initializes synchronously with seed symbols", () => {
+  beforeEach(() => {
+    useSymbolStore.getState().setCatalog(testCatalog);
+  });
+
+  it("provides loaded symbols and lookups", () => {
     const symbols = symbolCache.getAllSymbols();
-    expect(symbols.length).toBeGreaterThan(0);
+    expect(symbols.length).toBe(5);
 
     const nifty = symbolCache.getSymbol("NSE:NIFTY");
     expect(nifty).toBeDefined();

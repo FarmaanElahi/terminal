@@ -345,22 +345,37 @@ export class TradingViewClient {
 
       case "timescale_update": {
         const seriesData = msg.p[1]?.sds_1?.s;
-        if (Array.isArray(seriesData) && session.pending) {
-          for (const row of seriesData) {
-            const v = row?.v;
-            if (Array.isArray(v) && v.length >= 6) {
-              const time = Number(v[0]) * 1000;
-              if (!session.pending.seenTimes.has(time)) {
-                session.pending.seenTimes.add(time);
-                session.pending.buffer.push({
-                  time,
-                  open: Number(v[1]),
-                  high: Number(v[2]),
-                  low: Number(v[3]),
-                  close: Number(v[4]),
-                  volume: Number(v[5]) || 0,
-                });
+        if (Array.isArray(seriesData)) {
+          if (session.pending) {
+            for (const row of seriesData) {
+              const v = row?.v;
+              if (Array.isArray(v) && v.length >= 6) {
+                const time = Number(v[0]) * 1000;
+                if (!session.pending.seenTimes.has(time)) {
+                  session.pending.seenTimes.add(time);
+                  session.pending.buffer.push({
+                    time,
+                    open: Number(v[1]),
+                    high: Number(v[2]),
+                    low: Number(v[3]),
+                    close: Number(v[4]),
+                    volume: Number(v[5]) || 0,
+                  });
+                }
               }
+            }
+          } else if (session.isLiveSubscription && seriesData.length > 0) {
+            const lastRow = seriesData[seriesData.length - 1]?.v;
+            if (Array.isArray(lastRow) && lastRow.length >= 6) {
+              const bar: RawBar = {
+                time: Number(lastRow[0]) * 1000,
+                open: Number(lastRow[1]),
+                high: Number(lastRow[2]),
+                low: Number(lastRow[3]),
+                close: Number(lastRow[4]),
+                volume: Number(lastRow[5]) || 0,
+              };
+              this.onBarUpdate?.(session.symbol, session.resolution, bar);
             }
           }
         }

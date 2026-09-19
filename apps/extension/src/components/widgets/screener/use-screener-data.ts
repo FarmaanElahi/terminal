@@ -54,10 +54,12 @@ import {
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 
 import {
+  applyQuotesSnapshot,
   getState as getBarsState,
   getSymbolVersion,
   getView,
   prefetchBars,
+  refreshBars,
   subscribeBars,
   subscribeToCache,
   type BarsState,
@@ -529,6 +531,8 @@ export function useScreenerData(
   }, [list, userLists]);
 
   const [baseRows, setBaseRows] = useState<BaseRow[]>([]);
+  const baseRowsRef = useRef<BaseRow[]>(baseRows);
+  baseRowsRef.current = baseRows;
   const [status, setStatus] = useState<ScreenerStatus>("idle");
   const [error, setError] = useState<string | undefined>(undefined);
   const symbolsRef = useRef<string[]>([]);
@@ -644,6 +648,7 @@ export function useScreenerData(
       if (pending.size === 0) return;
       const snapshot = new Map(pending);
       pending.clear();
+      applyQuotesSnapshot(snapshot);
       startTransition(() => {
         setBaseRows((prev) => {
           let changed = false;
@@ -660,20 +665,49 @@ export function useScreenerData(
       });
     };
 
-    const unsubscribe = bus.subscribe(symbols, (symbol, data) => {
-      // Quotes drive the built-in Last / Chg % / Volume row columns. They
-      // no longer touch the bars cache — today's 1D bar is refreshed by
-      // the periodic /scan poll below (Step 4b) so formulas don't depend
-      // on the (rate-limited, lossy) per-symbol quote stream.
-      const prev = pending.get(symbol);
-      pending.set(symbol, prev !== undefined ? { ...prev, ...data } : data);
-      if (rafId === null) {
-        rafId =
-          typeof requestAnimationFrame !== "undefined"
-            ? requestAnimationFrame(flush)
-            : (setTimeout(flush, 16) as unknown as number);
+    const hints: Record<
+      string,
+      { isin?: string | null; type?: string | null; ticker?: string | null }
+    > = {};
+    const baseRows = baseRowsRef.current;
+    const rowBySym = new Map<string, BaseRow>();
+    for (const r of baseRows) {
+      rowBySym.set(r.symbol, r);
+    }
+    for (const sym of symbols) {
+      const row = rowBySym.get(sym);
+      if (row) {
+        const isin =
+          typeof row.static.isin === "string" && row.static.isin.length > 0
+            ? row.static.isin
+            : undefined;
+        const type =
+          typeof row.static.type === "string" && row.static.type.length > 0
+            ? row.static.type
+            : undefined;
+        const ticker = row.name || undefined;
+        if (isin || type || ticker) {
+          hints[sym] = { isin, type, ticker };
+        }
       }
-    });
+    }
+
+    const unsubscribe = bus.subscribe(
+      symbols,
+      (symbol, data) => {
+        // Quotes drive the built-in Last / Chg % / Volume row columns and feed
+        // directly into the bars cache for live 1D candle & formula updates.
+        const prev = pending.get(symbol);
+        pending.set(symbol, prev !== undefined ? { ...prev, ...data } : data);
+        if (rafId === null) {
+          rafId =
+            typeof requestAnimationFrame !== "undefined"
+              ? requestAnimationFrame(flush)
+              : (setTimeout(flush, 16) as unknown as number);
+        }
+      },
+      hints,
+    );
     return () => {
       unsubscribe();
       if (rafId !== null) {
@@ -1263,11 +1297,23 @@ function buildRow(
               : typeof row.static.volume === "string" && Number.isFinite(Number(row.static.volume))
                 ? Number(row.static.volume)
                 : 0;
+        const op =
+          typeof row.quote.open_price === "number" && row.quote.open_price > 0
+            ? row.quote.open_price
+            : close;
+        const hp =
+          typeof row.quote.high_price === "number" && row.quote.high_price > 0
+            ? Math.max(row.quote.high_price, close)
+            : close;
+        const lp =
+          typeof row.quote.low_price === "number" && row.quote.low_price > 0
+            ? Math.min(row.quote.low_price, close)
+            : close;
         effectiveView = {
           length: 1,
-          open: new Float64Array([close]),
-          high: new Float64Array([close]),
-          low: new Float64Array([close]),
+          open: new Float64Array([op]),
+          high: new Float64Array([hp]),
+          low: new Float64Array([lp]),
           close: new Float64Array([close]),
           volume: new Float64Array([vol]),
         };

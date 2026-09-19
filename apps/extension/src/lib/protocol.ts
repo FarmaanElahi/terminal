@@ -199,9 +199,15 @@ export interface EarningsEvent {
 // ---------------------------------------------------------------------------
 // Client → SW
 // ---------------------------------------------------------------------------
-
 export type ClientMsg =
-  | { t: "sub"; symbols: string[] }
+  | {
+      t: "sub";
+      symbols: string[];
+      hints?: Record<
+        string,
+        { isin?: string | null; type?: string | null; ticker?: string | null }
+      >;
+    }
   | { t: "unsub"; symbols: string[] }
   | {
       t: "bars";

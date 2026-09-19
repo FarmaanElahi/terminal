@@ -29,7 +29,7 @@
 import { OhlcvStore, type Candle } from "@terminal/shared";
 
 import { getBusClient } from "../../../lib/bus-client.js";
-import type { Bar } from "../../../lib/protocol.js";
+import type { Bar, QuoteData } from "../../../lib/protocol.js";
 import {
   readCandleFreshness,
   readCandles,
@@ -745,6 +745,147 @@ export function applyScanSnapshot(symbol: string, snap: ScanSnapshot): void {
 
   bumpSymbol(symbol);
   notify();
+}
+
+function isSameDay(t1: number, t2: number): boolean {
+  const d1 = new Date(t1 * 1000);
+  const d2 = new Date(t2 * 1000);
+  if (
+    d1.getUTCFullYear() === d2.getUTCFullYear() &&
+    d1.getUTCMonth() === d2.getUTCMonth() &&
+    d1.getUTCDate() === d2.getUTCDate()
+  ) {
+    return true;
+  }
+  const ist1 = Math.floor((t1 + 19800) / 86400);
+  const ist2 = Math.floor((t2 + 19800) / 86400);
+  return ist1 === ist2;
+}
+
+function applyQuoteSnapshotInternal(symbol: string, quote: QuoteData): boolean {
+  const lp = quote.lp;
+  if (typeof lp !== "number" || !Number.isFinite(lp)) {
+    return false;
+  }
+
+  const view = store.getView(symbol, "1D");
+  if (view === null || view.length === 0) {
+    const tickTs = quote.lp_time ?? Math.floor(Date.now() / 1000);
+    store.loadHistory(symbol, "1D", [
+      {
+        t: tickTs,
+        o: typeof quote.open_price === "number" && quote.open_price > 0 ? quote.open_price : lp,
+        h: typeof quote.high_price === "number" && quote.high_price > 0 ? Math.max(quote.high_price, lp) : lp,
+        l: typeof quote.low_price === "number" && quote.low_price > 0 ? Math.min(quote.low_price, lp) : lp,
+        c: lp,
+        v: typeof quote.volume === "number" && quote.volume >= 0 ? quote.volume : 0,
+      },
+    ]);
+    bumpSymbol(symbol);
+    return true;
+  }
+
+  const i = view.length - 1;
+  const lastTs = view.timestamp?.[i] ?? 0;
+  const curO = view.open[i]!;
+  const curH = view.high[i]!;
+  const curL = view.low[i]!;
+  const curC = view.close[i]!;
+  const curV = view.volume[i]!;
+
+  const tickTs = quote.lp_time ?? Math.floor(Date.now() / 1000);
+
+  // Stale quote tick from before the current daily bar
+  if (tickTs < lastTs && !isSameDay(lastTs, tickTs)) {
+    return false;
+  }
+
+  if (isSameDay(lastTs, tickTs)) {
+    const newO = typeof quote.open_price === "number" && quote.open_price > 0 ? quote.open_price : curO;
+    const newH = typeof quote.high_price === "number" && quote.high_price > 0
+      ? Math.max(quote.high_price, lp, curH)
+      : Math.max(curH, lp);
+    const newL = typeof quote.low_price === "number" && quote.low_price > 0
+      ? Math.min(quote.low_price, lp, curL)
+      : Math.min(curL, lp);
+    const newC = lp;
+    const newV = typeof quote.volume === "number" && quote.volume >= 0 ? quote.volume : curV;
+
+    if (
+      newO === curO &&
+      newH === curH &&
+      newL === curL &&
+      newC === curC &&
+      newV === curV
+    ) {
+      return false;
+    }
+
+    store.addRealtime(symbol, "1D", {
+      t: lastTs,
+      o: newO,
+      h: newH,
+      l: newL,
+      c: newC,
+      v: newV,
+    });
+  } else {
+    // Session rollover — append a new daily bar
+    const newO = typeof quote.open_price === "number" && quote.open_price > 0 ? quote.open_price : lp;
+    const newH = typeof quote.high_price === "number" && quote.high_price > 0 ? Math.max(quote.high_price, lp) : lp;
+    const newL = typeof quote.low_price === "number" && quote.low_price > 0 ? Math.min(quote.low_price, lp) : lp;
+    const newC = lp;
+    const newV = typeof quote.volume === "number" && quote.volume >= 0 ? quote.volume : 0;
+
+    store.addRealtime(symbol, "1D", {
+      t: tickTs,
+      o: newO,
+      h: newH,
+      l: newL,
+      c: newC,
+      v: newV,
+    });
+  }
+
+  forEachDerived(symbol, (tf) => recomputeTrailingDerived(symbol, tf));
+  bumpSymbol(symbol);
+  return true;
+}
+
+/**
+ * Ingest a single real-time quote snapshot into the 1D store and recompute
+ * trailing derived bars.
+ */
+export function applyQuoteSnapshot(symbol: string, quote: QuoteData): void {
+  if (applyQuoteSnapshotInternal(symbol, quote)) {
+    notify();
+  }
+}
+
+/**
+ * Ingest a batch of real-time quotes into the 1D store. Schedules a single
+ * coalesced notify for all updated symbols.
+ */
+export function applyQuotesSnapshot(
+  quotes: ReadonlyMap<string, QuoteData> | Record<string, QuoteData>,
+): void {
+  let anyChanged = false;
+  if (quotes instanceof Map) {
+    for (const [symbol, quote] of quotes) {
+      if (applyQuoteSnapshotInternal(symbol, quote)) {
+        anyChanged = true;
+      }
+    }
+  } else {
+    for (const [symbol, quote] of Object.entries(quotes)) {
+      if (quote && applyQuoteSnapshotInternal(symbol, quote)) {
+        anyChanged = true;
+      }
+    }
+  }
+  if (anyChanged) {
+    notify();
+  }
 }
 
 function barsToCandles(bars: Bar[]): Candle[] {

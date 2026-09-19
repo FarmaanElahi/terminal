@@ -233,7 +233,14 @@ export class BusClient {
   // --- quotes ---
 
   /** Subscribe to a batch of symbols. Returns an unsubscribe function. */
-  subscribe(symbols: readonly string[], handler: QuoteHandler): () => void {
+  subscribe(
+    symbols: readonly string[],
+    handler: QuoteHandler,
+    hints?: Record<
+      string,
+      { isin?: string | null; type?: string | null; ticker?: string | null }
+    >,
+  ): () => void {
     const added: string[] = [];
     for (const symbol of symbols) {
       let set = this.quoteHandlers.get(symbol);
@@ -245,7 +252,7 @@ export class BusClient {
       set.add(handler);
     }
     if (added.length > 0) {
-      this.send({ t: "sub", symbols: added });
+      this.send({ t: "sub", symbols: added, hints });
     }
     let disposed = false;
     return () => {

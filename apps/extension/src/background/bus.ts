@@ -131,7 +131,7 @@ export class Bus {
   private dispatch(client: Client, msg: ClientMsg): void {
     switch (msg.t) {
       case "sub":
-        this.deps.quoteHub.subscribe(client.id, msg.symbols);
+        this.deps.quoteHub.subscribe(client.id, msg.symbols, msg.hints);
         return;
       case "unsub":
         this.deps.quoteHub.unsubscribe(client.id, msg.symbols);

@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
+    "test": "vitest run",
     "mirror:tv": "node scripts/mirror-charting-library.mjs"
   },
   "dependencies": {

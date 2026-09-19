@@ -1,32 +1,23 @@
 /**
- * Ref-counted dispatcher between bus clients and `UpstoxFeed`, used
- * solely for the DOM/depth widget.
+ * Manages WebSocket-based depth / quote subscriptions for the Upstox DOM
+ * and chart widgets. Mirrors `ChartHub` and `QuoteHub` patterns.
  *
- *   - `instrumentKey → Set<clientId>` for depth + LTPC (`quoteSubs`).
- *   - `instrumentKey → lastQuote` for snapshot-on-subscribe.
- *   - `dropClient(id)` cleans up everything the client was watching.
+ * Responsibilities:
+ *   - Ref-counts client subscriptions per instrument key.
+ *   - Upgrades keys to `full_d30` when watching depth on NSE_EQ / BSE_EQ;
+ *     keeps indices / others on `full`.
+ *   - Fans out incoming ticks and depth books to all subscribed clients.
+ *   - Provides snapshot delivery on subscribe.
+ *   - Cleans up subscriptions when a client disconnects.
  *
- * (Chart bar data no longer flows through here — it comes from
- * TradingView via the tv-realtime worker. This hub used to also serve
- * chart bar ticks and a live 1m/1d series; those paths were removed
- * when the chart moved to TradingView. Only the Upstox depth ladder
- * remains.)
- *
- * For NSE_EQ / BSE_EQ keys we ask Upstox for 30-level depth
- * (`full_d30`); other segments stay on `full` (5 levels). Both modes
- * carry LTPC; the DOM widget uses depth + LTP. Once a key is upgraded
- * to `full_d30` it stays there until the upstream unsubscribe fires.
+ * Sits directly above `UpstoxFeed` and delegates all network I/O to it.
  */
 
+import type { FeedUpdate, UpstoxDepthLevel, UpstoxLtpc } from "./feed-decoder.js";
 import { UpstoxFeed, type UpstoxFeedMode } from "./upstox-feed.js";
-import type {
-  UpstoxDepthLevel,
-  UpstoxLtpc,
-} from "./feed-decoder.js";
 
 type ClientId = string;
 
-/** Snapshot of the latest depth + LTPC for one instrument. */
 export interface UpstoxQuoteSnapshot {
   instrumentKey: string;
   depth: UpstoxDepthLevel[];
@@ -35,8 +26,14 @@ export interface UpstoxQuoteSnapshot {
 
 export interface UpstoxBarsHubDeps {
   /**
-   * Fired whenever the depth book or LTPC for an instrument changes.
-   * Wire to `bus.sendTo(clientId, …)` for the matching depth /
+   * Quote / depth updates: dispatched per client per instrument key on each
+   * frame carrying LTPC or depth. Fan-out is 1-to-many when multiple ports
+   * watch the same instrument; callers serialize as `{ t: "upstox_depth" }`
+   * or `{ t: "upstox_quote" }` per their protocol.
+   *
+   * Note that `snapshot.depth` is 5 or 30 levels depending on the subscribed
+   * mode; the handler passes it straight through to the port. The caller
+   * should NOT mutate the arrays — they may be shared across more than one
    * quote subscriber.
    */
   onQuote: (
@@ -45,6 +42,8 @@ export interface UpstoxBarsHubDeps {
   ) => void;
   /** Connection-state changes for the UI badge. */
   onStatus?: (status: "connecting" | "connected" | "disconnected") => void;
+  /** Optional shared feed instance. */
+  feed?: UpstoxFeed;
 }
 
 /** Upstox only delivers 30-level depth for cash-segment equities. */
@@ -69,37 +68,63 @@ export class UpstoxBarsHub {
   private readonly currentMode = new Map<string, UpstoxFeedMode>();
 
   private readonly feed: UpstoxFeed;
+  private removeUpdateListener: (() => void) | null = null;
+  private removeStatusListener: (() => void) | null = null;
 
   constructor(private readonly deps: UpstoxBarsHubDeps) {
-    this.feed = new UpstoxFeed({
-      onUpdate: (update) => {
-        const key = update.instrumentKey;
+    if (deps.feed !== undefined) {
+      this.feed = deps.feed;
+    } else {
+      this.feed = new UpstoxFeed();
+    }
 
-        // ── Depth / quote fan-out ──
-        if (update.depth.length > 0 || update.ltpc !== undefined) {
-          // Merge: keep the latest non-empty depth and the latest
-          // LTPC. Some frames arrive with only one slot populated.
-          const prev = this.lastQuote.get(key);
-          const snap: UpstoxQuoteSnapshot = {
-            instrumentKey: key,
-            depth: update.depth.length > 0 ? update.depth : (prev?.depth ?? []),
-            ltpc: update.ltpc ?? prev?.ltpc,
-          };
-          this.lastQuote.set(key, snap);
-          const clients = this.quoteSubs.get(key);
-          if (clients !== undefined) {
-            for (const clientId of clients) {
-              try {
-                this.deps.onQuote(clientId, snap);
-              } catch (err) {
-                console.warn("[upstox-bars-hub] quote handler threw:", err);
-              }
-            }
+    this.removeUpdateListener = this.feed.addUpdateListener((update) => {
+      this.handleUpdate(update);
+    });
+
+    if (this.deps.onStatus !== undefined) {
+      this.removeStatusListener = this.feed.addStatusListener((status) => {
+        this.deps.onStatus?.(status);
+      });
+    }
+  }
+
+  dispose(): void {
+    if (this.removeUpdateListener !== null) {
+      this.removeUpdateListener();
+      this.removeUpdateListener = null;
+    }
+    if (this.removeStatusListener !== null) {
+      this.removeStatusListener();
+      this.removeStatusListener = null;
+    }
+  }
+
+  private handleUpdate(update: FeedUpdate): void {
+    const key = update.instrumentKey;
+
+    // ── Depth / quote fan-out ──
+    if (update.depth.length > 0 || update.ltpc !== undefined) {
+      // Merge: keep the latest non-empty depth and the latest
+      // LTPC. Some frames arrive with only one slot populated.
+      const prev = this.lastQuote.get(key);
+      const snap: UpstoxQuoteSnapshot = {
+        instrumentKey: key,
+        depth: update.depth.length > 0 ? update.depth : (prev?.depth ?? []),
+        ltpc: update.ltpc ?? prev?.ltpc,
+      };
+      this.lastQuote.set(key, snap);
+      const clients = this.quoteSubs.get(key);
+      if (clients !== undefined) {
+        for (const clientId of clients) {
+          try {
+            this.deps.onQuote(clientId, snap);
+          } catch (err) {
+            console.warn("[upstox-bars-hub] quote handler threw:", err);
           }
         }
-      },
-      onStatus: (s) => this.deps.onStatus?.(s),
-    });
+      }
+    }
   }
 
   /**
@@ -181,7 +206,7 @@ export class UpstoxBarsHub {
         else bucket.push(key);
       }
       for (const [mode, keys] of byMode) {
-        this.feed.subscribe(keys, mode);
+        this.feed.subscribe(keys, mode, "dom");
       }
     }
   }
@@ -204,7 +229,7 @@ export class UpstoxBarsHub {
         this.currentMode.delete(key);
       }
     }
-    if (drop.length > 0) this.feed.unsubscribe(drop);
+    if (drop.length > 0) this.feed.unsubscribe(drop, "dom");
     if (clientSet.size === 0) this.quoteByClient.delete(clientId);
   }
 
@@ -226,6 +251,6 @@ export class UpstoxBarsHub {
         }
       }
     }
-    if (drop.length > 0) this.feed.unsubscribe(drop);
+    if (drop.length > 0) this.feed.unsubscribe(drop, "dom");
   }
 }

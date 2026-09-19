@@ -16,6 +16,11 @@ import type { Preferences } from "@terminal/shared";
 
 import { DEFAULT_WS_URL, type WsStatus } from "../lib/protocol.js";
 import { listAccounts } from "../lib/kite-credentials.js";
+import {
+  listAccounts as listUpstoxAccounts,
+  isTokenStale as isUpstoxTokenStale,
+  UPSTOX_ACCOUNTS_STORAGE_KEY,
+} from "../lib/upstox-credentials.js";
 import { BarStreamHub } from "./bar-stream-hub.js";
 import { Bus } from "./bus.js";
 import { ChartHub } from "./chart-hub.js";
@@ -25,6 +30,8 @@ import { KiteHub } from "./kite-hub.js";
 import { KiteRestClient } from "./kite-rest-client.js";
 import { QuoteHub } from "./quote-hub.js";
 import { UpstoxBarsHub } from "./upstox/upstox-bars-hub.js";
+import { UpstoxFeed } from "./upstox/upstox-feed.js";
+import { UpstoxQuoteProvider } from "./upstox/upstox-quote-provider.js";
 import { WsClient, type ProxyClientMsg, type ProxyServerMsg } from "./ws-client.js";
 
 interface KiteSwSettings {
@@ -84,9 +91,26 @@ async function boot(): Promise<void> {
     ws.send(msg);
   };
 
-  const quoteHub = new QuoteHub(send, (clientId, symbol, data) => {
-    bus.sendTo(clientId, { t: "quote", symbol, data });
+  const upstoxFeed = new UpstoxFeed();
+
+  let quoteHub: QuoteHub;
+  const upstoxQuoteProvider = new UpstoxQuoteProvider({
+    feed: upstoxFeed,
+    onQuote: (symbol, data) => {
+      quoteHub.dispatchQuote(symbol, data);
+    },
   });
+
+  quoteHub = new QuoteHub(
+    send,
+    (clientId, symbol, data) => {
+      bus.sendTo(clientId, { t: "quote", symbol, data });
+    },
+    {
+      upstoxProvider: upstoxQuoteProvider,
+      upstoxActive: false,
+    },
+  );
 
   const chartHub = new ChartHub(send, (clientId, reqId, result) => {
     bus.sendTo(clientId, {
@@ -171,6 +195,7 @@ async function boot(): Promise<void> {
   );
 
   const upstoxBarsHub = new UpstoxBarsHub({
+    feed: upstoxFeed,
     onQuote: (clientId, snap) => {
       bus.sendTo(clientId, {
         t: "upstox-depth-tick",
@@ -204,10 +229,35 @@ async function boot(): Promise<void> {
       void persistWsUrl(url);
       ws.setUrl(url);
     },
-    setUpstoxToken: (token) => upstoxBarsHub.setToken(token),
+    setUpstoxToken: (token) => {
+      upstoxBarsHub.setToken(token);
+      quoteHub.setUpstoxActive(token !== null && token.length > 0);
+    },
   });
 
   ws.connect();
+
+  // ── Upstox token sync on boot + storage changes ──
+  const syncUpstoxToken = async (): Promise<void> => {
+    try {
+      const accounts = await listUpstoxAccounts();
+      const active = accounts.find((a) => !isUpstoxTokenStale(a));
+      const token = active?.accessToken ?? null;
+      upstoxBarsHub.setToken(token);
+      quoteHub.setUpstoxActive(token !== null && token.length > 0);
+    } catch (err) {
+      console.warn("[terminal:upstox] syncUpstoxToken failed:", err);
+    }
+  };
+
+  await syncUpstoxToken();
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes[UPSTOX_ACCOUNTS_STORAGE_KEY] !== undefined) {
+      void syncUpstoxToken();
+    }
+  });
 
   // ── Kite token-staleness probe on boot + daily alarm ──
   void (async () => {

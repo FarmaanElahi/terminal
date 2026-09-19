@@ -5,20 +5,18 @@
  * Lifecycle:
  *   1. setToken(token)              — caller hands us the user's access token.
  *   2. ensureStarted()              — opens the WS the first time it's needed.
- *   3. subscribe([keys], mode)      — JSON `sub` frame. `mode` defaults to
- *                                     `"full"` (5-level depth); pass
- *                                     `"full_d30"` to request 30-level depth
- *                                     for NSE_EQ / BSE_EQ keys. Both modes
- *                                     deliver LTPC + OHLC (1m / 1d / week /
- *                                     month / year) and differ only in depth.
+ *   3. subscribe([keys], mode, consumerId) — JSON `sub` frame. `mode` defaults to
+ *                                     `"full"` (5-level depth, up to 5,000 keys);
+ *                                     `"full_d30"` requests 30-level depth.
  *                                     Re-subscribing a key with a different
  *                                     mode sends a fresh `sub` frame; Upstox
  *                                     treats this as a mode update in place.
  *   4. <protobuf FeedResponse>      — decoded; bars dispatched via onUpdate.
- *   5. unsubscribe([keys])          — JSON `unsub` frame.
+ *   5. unsubscribe([keys], consumerId) — JSON `unsub` frame.
  *   6. clearToken()                 — closes the WS and forgets state.
  *
- * No bus-coupling here — the hub is responsible for fan-out and ref-counting.
+ * Multi-consumer support allows QuoteHub (quotes), DOM widget (depth), and
+ * chart streams to share a single WebSocket connection without colliding.
  */
 
 import { decodeFeedResponse, type FeedUpdate } from "./feed-decoder.js";
@@ -27,6 +25,7 @@ const AUTHORIZE_URL = "https://api.upstox.com/v3/feed/market-data-feed/authorize
 const INITIAL_RECONNECT_MS = 1000;
 const MAX_RECONNECT_MS = 60_000;
 const RECONNECT_BACKOFF = 2;
+const MAX_KEYS_PER_SUB_FRAME = 200;
 
 /**
  * Upstox V3 stream mode.
@@ -47,15 +46,10 @@ export type UpstoxFeedMode = "full" | "full_d30";
 
 export interface UpstoxFeedDeps {
   /**
-   * Fired once per FeedUpdate the upstream delivers. Each update may
-   * carry zero or more OHLC ticks (one per resolution Upstox is
-   * computing), an optional LTPC snapshot, and a depth book (5 or 30
-   * levels per the subscribed mode). Consumers route each slot
-   * independently — bar-tick subscribers want `update.ohlc`, depth /
-   * quote subscribers want `update.depth` + `update.ltpc`.
+   * Optional default update handler.
    */
-  onUpdate: (update: FeedUpdate) => void;
-  /** Fired when the connection state changes (UI badge). */
+  onUpdate?: (update: FeedUpdate) => void;
+  /** Optional default status handler. */
   onStatus?: (status: "connecting" | "connected" | "disconnected") => void;
 }
 
@@ -63,29 +57,53 @@ export class UpstoxFeed {
   private accessToken: string | null = null;
   private ws: WebSocket | null = null;
   /**
-   * Instrument keys we've asked the upstream to stream us, paired
-   * with the depth mode currently in effect for each. On reconnect we
-   * replay each (key, mode) batch so the upstream sees the same
-   * state.
+   * Instrument keys currently subscribed upstream paired with the effective
+   * mode currently in effect.
    */
   private readonly subscribed = new Map<string, UpstoxFeedMode>();
+  /**
+   * Per-instrument consumer registrations: key -> (consumerId -> requestedMode).
+   * Used to calculate effective mode (highest mode wins) and ensure a key is only
+   * unsubscribed upstream when all consumers have dropped it.
+   */
+  private readonly consumerSubs = new Map<string, Map<string, UpstoxFeedMode>>();
+
+  private readonly updateListeners = new Set<(update: FeedUpdate) => void>();
+  private readonly statusListeners = new Set<
+    (status: "connecting" | "connected" | "disconnected") => void
+  >();
+
   private reconnectMs = INITIAL_RECONNECT_MS;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private wantsConnection = false;
 
-  constructor(private readonly deps: UpstoxFeedDeps) {}
+  constructor(private readonly deps?: UpstoxFeedDeps) {
+    if (deps?.onUpdate) this.updateListeners.add(deps.onUpdate);
+    if (deps?.onStatus) this.statusListeners.add(deps.onStatus);
+  }
+
+  addUpdateListener(listener: (update: FeedUpdate) => void): () => void {
+    this.updateListeners.add(listener);
+    return () => {
+      this.updateListeners.delete(listener);
+    };
+  }
+
+  addStatusListener(
+    listener: (status: "connecting" | "connected" | "disconnected") => void,
+  ): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
 
   setToken(token: string): void {
     if (this.accessToken === token) return;
     this.accessToken = token;
     if (this.wantsConnection) {
-      // Already connected (or trying to) — refresh with the new token.
       this.reconnect();
     } else if (this.subscribed.size > 0) {
-      // Subscribers arrived while we were token-less (`ensureStarted`
-      // bailed because `accessToken === null`). Now that we have a
-      // token, open the socket; the `onopen` handler replays the
-      // accumulated subscriptions.
       this.ensureStarted();
     }
   }
@@ -94,6 +112,7 @@ export class UpstoxFeed {
     this.accessToken = null;
     this.wantsConnection = false;
     this.subscribed.clear();
+    this.consumerSubs.clear();
     this.closeSocket();
   }
 
@@ -104,49 +123,105 @@ export class UpstoxFeed {
     void this.openSocket();
   }
 
+  /**
+   * Subscribe instrument keys on behalf of a named consumer.
+   * Mode defaults to "full" (up to 5,000 instruments). The highest mode
+   * requested by any active consumer for a given key takes precedence upstream.
+   */
   subscribe(
     instrumentKeys: readonly string[],
-    // `full_d30` gives 30 bid/ask levels in the same frame as
-    // `full` did with 5 — the DOM widget gets a deeper book for
-    // free, and the chart-side decoder handles arbitrary depth
-    // array lengths.
-    mode: UpstoxFeedMode = "full_d30",
+    mode: UpstoxFeedMode = "full",
+    consumerId = "default",
   ): void {
-    // A key is "fresh" if either we've never asked for it, or it's
-    // currently subscribed at a different mode (mode upgrade /
-    // downgrade — Upstox treats a re-sub with a new mode as an
-    // in-place update).
-    const fresh = instrumentKeys.filter(
-      (k) => this.subscribed.get(k) !== mode,
-    );
-    if (fresh.length === 0) return;
-    for (const k of fresh) this.subscribed.set(k, mode);
-    if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
-      this.sendSubscription("sub", fresh, mode);
-    } else {
-      this.ensureStarted();
+    const toSubByMode = new Map<UpstoxFeedMode, string[]>();
+
+    for (const key of instrumentKeys) {
+      let consumers = this.consumerSubs.get(key);
+      if (consumers === undefined) {
+        consumers = new Map();
+        this.consumerSubs.set(key, consumers);
+      }
+      consumers.set(consumerId, mode);
+
+      // Resolve effective mode across all consumers for this key
+      let effectiveMode: UpstoxFeedMode = "full";
+      for (const m of consumers.values()) {
+        if (m === "full_d30") {
+          effectiveMode = "full_d30";
+          break;
+        }
+      }
+
+      const prevMode = this.subscribed.get(key);
+      if (prevMode !== effectiveMode) {
+        this.subscribed.set(key, effectiveMode);
+        const bucket = toSubByMode.get(effectiveMode);
+        if (bucket === undefined) toSubByMode.set(effectiveMode, [key]);
+        else bucket.push(key);
+      }
+    }
+
+    if (toSubByMode.size > 0) {
+      if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
+        for (const [m, keys] of toSubByMode) {
+          this.batchSendSubscription("sub", keys, m);
+        }
+      } else {
+        this.ensureStarted();
+      }
     }
   }
 
-  unsubscribe(instrumentKeys: readonly string[]): void {
-    const dropByMode = new Map<UpstoxFeedMode, string[]>();
-    for (const k of instrumentKeys) {
-      const m = this.subscribed.get(k);
-      if (m === undefined) continue;
-      this.subscribed.delete(k);
-      const bucket = dropByMode.get(m);
-      if (bucket === undefined) dropByMode.set(m, [k]);
-      else bucket.push(k);
-    }
-    if (dropByMode.size === 0) return;
-    if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
-      for (const [m, keys] of dropByMode) {
-        this.sendSubscription("unsub", keys, m);
+  /**
+   * Unsubscribe keys on behalf of a named consumer.
+   * If other consumers still watch the key, the key is preserved upstream (and
+   * downgraded to "full" if "full_d30" is no longer needed).
+   */
+  unsubscribe(
+    instrumentKeys: readonly string[],
+    consumerId = "default",
+  ): void {
+    const dropKeys: string[] = [];
+    const downgradeToFull: string[] = [];
+
+    for (const key of instrumentKeys) {
+      const consumers = this.consumerSubs.get(key);
+      if (consumers === undefined) continue;
+      consumers.delete(consumerId);
+
+      if (consumers.size === 0) {
+        this.consumerSubs.delete(key);
+        if (this.subscribed.has(key)) {
+          this.subscribed.delete(key);
+          dropKeys.push(key);
+        }
+      } else {
+        // Recalculate effective mode
+        let effectiveMode: UpstoxFeedMode = "full";
+        for (const m of consumers.values()) {
+          if (m === "full_d30") {
+            effectiveMode = "full_d30";
+            break;
+          }
+        }
+        const prevMode = this.subscribed.get(key);
+        if (prevMode === "full_d30" && effectiveMode === "full") {
+          this.subscribed.set(key, "full");
+          downgradeToFull.push(key);
+        }
       }
     }
+
+    if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
+      if (dropKeys.length > 0) {
+        this.batchSendSubscription("unsub", dropKeys, "full");
+      }
+      if (downgradeToFull.length > 0) {
+        this.batchSendSubscription("sub", downgradeToFull, "full");
+      }
+    }
+
     if (this.subscribed.size === 0) {
-      // No more subscribers — drop the connection so we don't burn the
-      // user's Upstox feed quota.
       this.wantsConnection = false;
       this.closeSocket();
     }
@@ -154,7 +229,7 @@ export class UpstoxFeed {
 
   private async openSocket(): Promise<void> {
     if (this.accessToken === null) return;
-    this.deps.onStatus?.("connecting");
+    this.notifyStatus("connecting");
     let url: string;
     try {
       url = await this.authorize(this.accessToken);
@@ -169,10 +244,8 @@ export class UpstoxFeed {
       this.ws = ws;
       ws.onopen = () => {
         this.reconnectMs = INITIAL_RECONNECT_MS;
-        this.deps.onStatus?.("connected");
+        this.notifyStatus("connected");
         if (this.subscribed.size > 0) {
-          // Replay subscriptions grouped by mode so each batch reaches
-          // the upstream with the right depth setting.
           const byMode = new Map<UpstoxFeedMode, string[]>();
           for (const [k, m] of this.subscribed) {
             const bucket = byMode.get(m);
@@ -180,7 +253,7 @@ export class UpstoxFeed {
             else bucket.push(k);
           }
           for (const [m, keys] of byMode) {
-            this.sendSubscription("sub", keys, m);
+            this.batchSendSubscription("sub", keys, m);
           }
         }
       };
@@ -190,12 +263,22 @@ export class UpstoxFeed {
       };
       ws.onclose = () => {
         this.ws = null;
-        this.deps.onStatus?.("disconnected");
+        this.notifyStatus("disconnected");
         if (this.wantsConnection) this.scheduleReconnect();
       };
     } catch (err) {
       console.warn("[upstox-feed] socket open failed:", err);
       this.scheduleReconnect();
+    }
+  }
+
+  private notifyStatus(status: "connecting" | "connected" | "disconnected"): void {
+    for (const listener of this.statusListeners) {
+      try {
+        listener(status);
+      } catch (err) {
+        console.warn("[upstox-feed] status listener threw:", err);
+      }
     }
   }
 
@@ -207,7 +290,13 @@ export class UpstoxFeed {
       },
     });
     if (!resp.ok) {
-      throw new Error(`authorize HTTP ${resp.status}`);
+      let detail = "";
+      try {
+        detail = await resp.text();
+      } catch {
+        // ignore
+      }
+      throw new Error(`authorize HTTP ${resp.status}${detail ? `: ${detail}` : ""}`);
     }
     const body = (await resp.json()) as {
       status?: string;
@@ -234,7 +323,24 @@ export class UpstoxFeed {
     }
     for (const u of updates) {
       if (!this.subscribed.has(u.instrumentKey)) continue;
-      this.deps.onUpdate(u);
+      for (const listener of this.updateListeners) {
+        try {
+          listener(u);
+        } catch (err) {
+          console.warn("[upstox-feed] update listener threw:", err);
+        }
+      }
+    }
+  }
+
+  private batchSendSubscription(
+    method: "sub" | "unsub",
+    instrumentKeys: readonly string[],
+    mode: UpstoxFeedMode,
+  ): void {
+    for (let i = 0; i < instrumentKeys.length; i += MAX_KEYS_PER_SUB_FRAME) {
+      const chunk = instrumentKeys.slice(i, i + MAX_KEYS_PER_SUB_FRAME);
+      this.sendSubscription(method, chunk, mode);
     }
   }
 

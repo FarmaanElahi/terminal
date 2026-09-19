@@ -92,8 +92,13 @@ export class ChartHubDO implements DurableObject {
       timestamp: Date.now(),
     };
 
+    const idleTimeoutEnv = Number(this.env?.UPSTOX_IDLE_TIMEOUT_MS);
+    const idleTimeoutMs =
+      !isNaN(idleTimeoutEnv) && idleTimeoutEnv >= 0 ? idleTimeoutEnv : 60000;
+
     this.upstoxClient = new UpstoxWsClient({
       token,
+      idleTimeoutMs,
       onStatusChange: (status) => this.handleMarketStatusChange(status),
       onTick: (tick) => this.handleUpstoxTick(tick),
     });

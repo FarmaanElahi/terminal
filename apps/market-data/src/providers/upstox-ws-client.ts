@@ -39,6 +39,7 @@ export interface UpstoxTick {
 
 export interface UpstoxWsClientOptions {
   token?: string | null;
+  idleTimeoutMs?: number;
   onStatusChange?: (status: MarketStatusEvent) => void;
   onTick?: (tick: UpstoxTick) => void;
 }
@@ -57,6 +58,8 @@ export class UpstoxWsClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private isExplicitlyClosed = false;
+  private readonly idleTimeoutMs: number;
+  private idleDisconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly subscribedKeys = new Set<string>();
   private readonly onStatusChange?: (status: MarketStatusEvent) => void;
@@ -64,6 +67,10 @@ export class UpstoxWsClient {
 
   constructor(opts?: UpstoxWsClientOptions) {
     this.token = opts?.token?.trim() || null;
+    this.idleTimeoutMs =
+      typeof opts?.idleTimeoutMs === "number" && opts.idleTimeoutMs >= 0
+        ? opts.idleTimeoutMs
+        : 60000;
     this.onStatusChange = opts?.onStatusChange;
     this.onTick = opts?.onTick;
   }
@@ -121,6 +128,7 @@ export class UpstoxWsClient {
    * Subscribes to one or more instrument keys (e.g. "NSE_INDEX|Nifty 50", "NSE_EQ|INE002A01018").
    */
   subscribe(keys: string[]): void {
+    this.cancelIdleDisconnect();
     const toAdd = keys.filter((k) => k && !this.subscribedKeys.has(k));
     if (toAdd.length === 0) return;
 
@@ -150,9 +158,32 @@ export class UpstoxWsClient {
       this.sendSubscription("unsub", toRemove);
     }
 
-    // If no active subscriptions remain, close upstream to preserve resources
+    // If no active subscriptions remain, do NOT immediately tear down the socket.
+    // Use an idle grace period (default 60s) so switching symbols or quick reloads
+    // reuse the existing authorized connection without flapping or re-auth latency.
     if (this.subscribedKeys.size === 0 && this.ws) {
+      this.scheduleIdleDisconnect();
+    }
+  }
+
+  private scheduleIdleDisconnect(): void {
+    if (this.idleDisconnectTimer) return;
+    if (this.idleTimeoutMs <= 0) {
       this.disconnect();
+      return;
+    }
+    this.idleDisconnectTimer = setTimeout(() => {
+      this.idleDisconnectTimer = null;
+      if (this.subscribedKeys.size === 0 && this.ws) {
+        this.disconnect();
+      }
+    }, this.idleTimeoutMs);
+  }
+
+  private cancelIdleDisconnect(): void {
+    if (this.idleDisconnectTimer) {
+      clearTimeout(this.idleDisconnectTimer);
+      this.idleDisconnectTimer = null;
     }
   }
 
@@ -351,6 +382,7 @@ export class UpstoxWsClient {
   }
 
   disconnect(): void {
+    this.cancelIdleDisconnect();
     this.isExplicitlyClosed = true;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);

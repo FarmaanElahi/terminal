@@ -95,10 +95,17 @@ export function ChartWidget({ symbol, resolution = "15" }: ChartWidgetProps) {
 
         widgetRef.current = widget;
 
-        widget.onChartReady(() => {
-          if (unmounted) return;
-          readyRef.current = true;
-        });
+        if (typeof widget.chartReady === "function") {
+          widget.chartReady().then(() => {
+            if (unmounted) return;
+            readyRef.current = true;
+          });
+        } else if (typeof widget.onChartReady === "function") {
+          widget.onChartReady(() => {
+            if (unmounted) return;
+            readyRef.current = true;
+          });
+        }
       } catch (err) {
         console.error("[ChartWidget] Failed to initialize TradingView chart:", err);
       }

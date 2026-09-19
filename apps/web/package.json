@@ -15,13 +15,13 @@
   "dependencies": {
     "@hono/vite-dev-server": "^0.18.0",
     "@terminal/shared": "workspace:*",
+    "clsx": "^2.1.1",
     "hono": "^4.7.11",
     "lucide-react": "^0.575.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "zustand": "^5.0.11",
-    "clsx": "^2.1.1",
-    "tailwind-merge": "^3.5.0"
+    "tailwind-merge": "^3.5.0",
+    "zustand": "^5.0.11"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241106.0",
@@ -29,11 +29,13 @@
     "@types/node": "^22.10.5",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
+    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^5.1.1",
     "tailwindcss": "^4.2.1",
     "typescript": "^5.9.3",
     "vite": "^7.3.1",
     "vitest": "^2.1.9",
-    "wrangler": "^4.88.0"
+    "wrangler": "^4.88.0",
+    "ws": "^8.21.3"
   }
 }

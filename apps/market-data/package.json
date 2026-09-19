@@ -13,8 +13,13 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250101.0",
+    "@types/protobufjs": "^6.0.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.9",
     "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "@terminal/shared": "workspace:*",
+    "protobufjs": "^8.8.0"
   }
 }

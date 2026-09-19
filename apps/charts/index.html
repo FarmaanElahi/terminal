@@ -113,6 +113,66 @@
         color: var(--text-muted);
         line-height: 1.4;
       }
+      .market-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-weight: 500;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.03);
+        user-select: none;
+        transition: all 0.2s ease;
+      }
+      .status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        display: inline-block;
+        transition: all 0.2s ease;
+      }
+      .market-status.connected {
+        border-color: rgba(34, 197, 94, 0.3);
+        background: rgba(34, 197, 94, 0.08);
+        color: #4ade80;
+      }
+      .market-status.connected .status-dot {
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e;
+      }
+      .market-status.connecting, .market-status.reconnecting {
+        border-color: rgba(234, 179, 8, 0.3);
+        background: rgba(234, 179, 8, 0.08);
+        color: #facc15;
+      }
+      .market-status.connecting .status-dot, .market-status.reconnecting .status-dot {
+        background: #eab308;
+        box-shadow: 0 0 8px #eab308;
+        animation: status-pulse 1.5s infinite;
+      }
+      .market-status.connection_error {
+        border-color: rgba(239, 68, 68, 0.3);
+        background: rgba(239, 68, 68, 0.08);
+        color: #f87171;
+        cursor: help;
+      }
+      .market-status.connection_error .status-dot {
+        background: #ef4444;
+        box-shadow: 0 0 8px #ef4444;
+      }
+      .market-status.idle, .market-status.disconnected {
+        border-color: var(--border);
+        color: var(--text-muted);
+      }
+      .market-status.idle .status-dot, .market-status.disconnected .status-dot {
+        background: var(--text-muted);
+      }
+      @keyframes status-pulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.4; transform: scale(0.85); }
+      }
       .spacer {
         flex: 1;
       }
@@ -150,13 +210,11 @@
 
       <div class="spacer"></div>
 
-      <input
-        id="token_input"
-        type="password"
-        placeholder="Upstox Token (Optional)"
-        style="width: 140px;"
-      />
-      <button id="apply_token_btn">Set Token</button>
+      <!-- Realtime Market Feed Status Badge -->
+      <div id="market_status_badge" class="market-status idle" title="Realtime Market Data Feed Status">
+        <span class="status-dot"></span>
+        <span id="market_status_label">Checking feed...</span>
+      </div>
 
       <button id="theme_toggle">Dark Mode</button>
     </header>

@@ -7,11 +7,41 @@ import { ChartBridge } from "../bridge/chart-bridge.js";
 const iframe = document.getElementById("chart_frame") as HTMLIFrameElement;
 const symbolSelect = document.getElementById("symbol_select") as HTMLSelectElement;
 const themeToggle = document.getElementById("theme_toggle") as HTMLButtonElement;
-const tokenInput = document.getElementById("token_input") as HTMLInputElement;
-const applyTokenBtn = document.getElementById("apply_token_btn") as HTMLButtonElement;
+const marketStatusBadge = document.getElementById("market_status_badge") as HTMLDivElement;
+const marketStatusLabel = document.getElementById("market_status_label") as HTMLSpanElement;
 const eventLog = document.getElementById("event_log") as HTMLDivElement;
 
 let currentTheme: "dark" | "light" = "dark";
+
+function updateMarketStatusUI(status: string, message?: string): void {
+  if (!marketStatusBadge || !marketStatusLabel) return;
+
+  marketStatusBadge.className = `market-status ${status}`;
+  const titleMsg = message ? `Status: ${status}\n${message}` : `Status: ${status}`;
+  marketStatusBadge.title = titleMsg;
+
+  switch (status) {
+    case "connected":
+      marketStatusLabel.textContent = "Live Feed";
+      break;
+    case "connecting":
+      marketStatusLabel.textContent = "Connecting...";
+      break;
+    case "reconnecting":
+      marketStatusLabel.textContent = "Reconnecting...";
+      break;
+    case "connection_error":
+      marketStatusLabel.textContent = "Feed Error";
+      break;
+    case "disconnected":
+      marketStatusLabel.textContent = "Disconnected";
+      break;
+    case "idle":
+    default:
+      marketStatusLabel.textContent = "Feed Idle";
+      break;
+  }
+}
 
 function logEvent(text: string): void {
   const time = new Date().toLocaleTimeString();
@@ -26,6 +56,17 @@ if (iframe && iframe.contentWindow) {
 
   bridge.on("ready", () => {
     logEvent("Chart reported READY");
+    void bridge.call("getMarketStatus").then((status: any) => {
+      if (status && status.status) {
+        updateMarketStatusUI(status.status, status.message);
+      }
+    });
+  });
+
+  bridge.on("marketStatus", (data: any) => {
+    if (!data || !data.status) return;
+    updateMarketStatusUI(data.status, data.message);
+    logEvent(`Market Feed: ${String(data.status).toUpperCase()}${data.message ? ` — ${data.message}` : ""}`);
   });
 
   bridge.on("symbolChanged", (sym: string) => {
@@ -98,10 +139,5 @@ if (iframe && iframe.contentWindow) {
       name: "RMV",
     });
   });
-
-  applyTokenBtn?.addEventListener("click", () => {
-    const token = tokenInput.value.trim() || null;
-    logEvent(`Host calling setUpstoxToken(${token ? "token set" : "cleared"})`);
-    void bridge.call("setUpstoxToken", token);
-  });
 }
+

@@ -1,8 +1,14 @@
+import { CandleBuilder, type BuiltCandle } from "@terminal/shared";
 import type {
   BackendSymbolItem,
   RawBar,
 } from "../providers/market-data-provider";
 import { ProviderRouter } from "../providers/provider-router";
+import {
+  UpstoxWsClient,
+  type MarketStatusEvent,
+  type UpstoxTick,
+} from "../providers/upstox-ws-client";
 import symbolsCatalog from "../symbols.json";
 
 interface InMemStore {
@@ -48,6 +54,17 @@ export class ChartHubDO implements DurableObject {
   private readonly inFlightFetches = new Map<string, Promise<void>>();
   private readonly connections = new Map<WebSocket, Map<string, ChartSession>>();
 
+  // Upstox realtime streaming & configurable batch broadcasting
+  private readonly upstoxClient: UpstoxWsClient;
+  private lastMarketStatus: MarketStatusEvent;
+  private readonly throttleMs: number;
+  private readonly candleBuilders = new Map<string, CandleBuilder>();
+  private readonly pendingBarBroadcasts = new Map<string, RawBar>();
+  private broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly instrumentKeyToSymbols = new Map<string, Set<string>>();
+  private readonly instrumentKeyRefCount = new Map<string, number>();
+  private readonly chartIdToInstrumentKey = new Map<string, string>();
+
   constructor(_state: DurableObjectState, private readonly env: any) {
     // Populate backend symbol catalog with bundled seed
     if (Array.isArray(symbolsCatalog.symbols)) {
@@ -57,6 +74,29 @@ export class ChartHubDO implements DurableObject {
     }
     // Asynchronously load compact symbol lookup from R2 if available
     void this.loadCompactSymbolsFromR2();
+
+    const token =
+      this.env?.upstock_read_token || this.env?.UPSTOX_READ_TOKEN || null;
+    const configuredThrottle = Number(this.env?.TICK_THROTTLE_MS);
+    this.throttleMs =
+      !isNaN(configuredThrottle) && configuredThrottle >= 0
+        ? configuredThrottle
+        : 250;
+
+    this.lastMarketStatus = {
+      type: "market_status",
+      status: token ? "idle" : "connection_error",
+      message: token
+        ? undefined
+        : "Missing Upstox read token in Cloudflare secret store (upstock_read_token)",
+      timestamp: Date.now(),
+    };
+
+    this.upstoxClient = new UpstoxWsClient({
+      token,
+      onStatusChange: (status) => this.handleMarketStatusChange(status),
+      onTick: (tick) => this.handleUpstoxTick(tick),
+    });
   }
 
   async loadCompactSymbolsFromR2(): Promise<number> {
@@ -86,14 +126,20 @@ export class ChartHubDO implements DurableObject {
     // Internal hook: reload symbols from R2
     if (url.pathname === "/internal/reload-symbols") {
       const count = await this.loadCompactSymbolsFromR2();
-      return new Response(JSON.stringify({ ok: true, count, total: this.symbolsMap.size }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ ok: true, count, total: this.symbolsMap.size }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        },
+      );
     }
 
     // WebSocket upgrade path
-    if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" || url.pathname === "/ws") {
+    if (
+      request.headers.get("Upgrade")?.toLowerCase() === "websocket" ||
+      url.pathname === "/ws"
+    ) {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 
@@ -109,8 +155,18 @@ export class ChartHubDO implements DurableObject {
     return new Response("ChartHubDO active", { status: 200 });
   }
 
+  private handleMarketStatusChange(status: MarketStatusEvent): void {
+    this.lastMarketStatus = status;
+    for (const ws of this.connections.keys()) {
+      this.sendSafe(ws, status);
+    }
+  }
+
   private handleWebSocket(ws: WebSocket): void {
     this.connections.set(ws, new Map());
+
+    // Immediately push current market connection status to newly connected client
+    this.sendSafe(ws, this.lastMarketStatus);
 
     ws.addEventListener("message", async (event) => {
       try {
@@ -124,6 +180,12 @@ export class ChartHubDO implements DurableObject {
     });
 
     const cleanup = () => {
+      const sessions = this.connections.get(ws);
+      if (sessions) {
+        for (const chartId of sessions.keys()) {
+          this.unsubscribeChart(chartId);
+        }
+      }
       this.connections.delete(ws);
     };
 
@@ -191,23 +253,196 @@ export class ChartHubDO implements DurableObject {
           symbol: msg.symbol,
           resolution: msg.resolution,
         };
+        const prevSymbol = session.symbol;
+        const prevResolution = session.resolution;
+
+        if (prevSymbol !== msg.symbol || prevResolution !== msg.resolution) {
+          this.unsubscribeChart(chartId);
+        }
+
         session.symbol = msg.symbol;
         session.resolution = msg.resolution;
         chartSessions.set(chartId, session);
+
+        this.subscribeChart(chartId, msg.symbol, msg.resolution);
         break;
       }
 
       case "chart:unsubscribe": {
-        const session = chartSessions.get(chartId);
-        if (session) {
-          // Prepared for streaming ticker unbinding
-        }
+        this.unsubscribeChart(chartId);
+        chartSessions.delete(chartId);
         break;
       }
 
       case "chart:close": {
+        this.unsubscribeChart(chartId);
         chartSessions.delete(chartId);
         break;
+      }
+    }
+  }
+
+  private subscribeChart(chartId: string, symbol: string, resolution: string): void {
+    const symbolItem = this.symbolsMap.get(symbol);
+    if (!symbolItem) return;
+
+    const provider = this.router.getProviderForSymbol(symbolItem);
+    if (!provider) return;
+
+    const instrumentKey = provider.resolveInstrumentKey(symbolItem);
+    if (!instrumentKey) return;
+
+    this.chartIdToInstrumentKey.set(chartId, instrumentKey);
+
+    let symbolsSet = this.instrumentKeyToSymbols.get(instrumentKey);
+    if (!symbolsSet) {
+      symbolsSet = new Set();
+      this.instrumentKeyToSymbols.set(instrumentKey, symbolsSet);
+    }
+    symbolsSet.add(symbol);
+
+    const prevCount = this.instrumentKeyRefCount.get(instrumentKey) || 0;
+    this.instrumentKeyRefCount.set(instrumentKey, prevCount + 1);
+
+    if (prevCount === 0) {
+      // First active chart subscriber for this instrument -> subscribe upstream
+      this.upstoxClient.subscribe([instrumentKey]);
+    }
+
+    // Ensure CandleBuilder is ready in RAM
+    this.getOrCreateCandleBuilder(symbol, resolution);
+  }
+
+  private unsubscribeChart(chartId: string): void {
+    const instrumentKey = this.chartIdToInstrumentKey.get(chartId);
+    if (!instrumentKey) return;
+
+    this.chartIdToInstrumentKey.delete(chartId);
+
+    const prevCount = this.instrumentKeyRefCount.get(instrumentKey) || 0;
+    const newCount = Math.max(0, prevCount - 1);
+    if (newCount === 0) {
+      this.instrumentKeyRefCount.delete(instrumentKey);
+      this.instrumentKeyToSymbols.delete(instrumentKey);
+      this.upstoxClient.unsubscribe([instrumentKey]);
+    } else {
+      this.instrumentKeyRefCount.set(instrumentKey, newCount);
+    }
+  }
+
+  private handleUpstoxTick(tick: UpstoxTick): void {
+    const symbols = this.instrumentKeyToSymbols.get(tick.instrumentKey);
+    if (!symbols || symbols.size === 0) return;
+
+    for (const symbol of symbols) {
+      // Collect all resolutions actively watched for this symbol
+      const activeResolutions = new Set<string>();
+      for (const sessions of this.connections.values()) {
+        for (const session of sessions.values()) {
+          if (session.symbol === symbol) {
+            activeResolutions.add(session.resolution);
+          }
+        }
+      }
+
+      for (const resolution of activeResolutions) {
+        const builder = this.getOrCreateCandleBuilder(symbol, resolution);
+        builder.addTick({
+          timestamp: tick.timestamp,
+          price: tick.price,
+          volume: tick.volume,
+        });
+      }
+    }
+  }
+
+  private getOrCreateCandleBuilder(symbol: string, resolution: string): CandleBuilder {
+    const seriesKey = `${symbol}:${resolution}`;
+    let builder = this.candleBuilders.get(seriesKey);
+    if (builder) return builder;
+
+    builder = new CandleBuilder({
+      resolution,
+      onBarUpdate: (bar) => this.onBarUpdate(seriesKey, bar),
+      onBarClose: (bar) => this.onBarClose(seriesKey, bar),
+    });
+
+    // Seed builder with latest bar from in-memory store if available
+    const store = this.symbolStores.get(seriesKey);
+    if (store && store.bars.size > 0) {
+      let latestBar: RawBar | null = null;
+      for (const bar of store.bars.values()) {
+        if (!latestBar || bar.time > latestBar.time) {
+          latestBar = bar;
+        }
+      }
+      if (latestBar) {
+        builder.seed([latestBar]);
+      }
+    }
+
+    this.candleBuilders.set(seriesKey, builder);
+    return builder;
+  }
+
+  private onBarUpdate(seriesKey: string, bar: BuiltCandle): void {
+    // 1. Update in-memory store in RAM (zero DO storage operations)
+    const store = this.symbolStores.get(seriesKey);
+    if (store) {
+      store.bars.set(bar.time, bar);
+    }
+
+    // 2. Queue for throttled batch broadcast
+    this.pendingBarBroadcasts.set(seriesKey, bar);
+
+    if (this.throttleMs <= 0) {
+      this.flushPendingBroadcasts();
+      return;
+    }
+
+    if (!this.broadcastTimer) {
+      this.broadcastTimer = setTimeout(() => {
+        this.broadcastTimer = null;
+        this.flushPendingBroadcasts();
+      }, this.throttleMs);
+    }
+  }
+
+  private onBarClose(seriesKey: string, closedBar: BuiltCandle): void {
+    // 1. Update in-memory store
+    const store = this.symbolStores.get(seriesKey);
+    if (store) {
+      store.bars.set(closedBar.time, closedBar);
+      this.trimSeriesToMaxCandles(store);
+    }
+
+    // 2. Bar close is immediate: dispatch without throttle
+    this.pendingBarBroadcasts.delete(seriesKey);
+    this.broadcastBarToSubscribers(seriesKey, closedBar);
+  }
+
+  private flushPendingBroadcasts(): void {
+    if (this.broadcastTimer) {
+      clearTimeout(this.broadcastTimer);
+      this.broadcastTimer = null;
+    }
+
+    for (const [seriesKey, bar] of this.pendingBarBroadcasts.entries()) {
+      this.broadcastBarToSubscribers(seriesKey, bar);
+    }
+    this.pendingBarBroadcasts.clear();
+  }
+
+  private broadcastBarToSubscribers(seriesKey: string, bar: RawBar): void {
+    for (const [ws, sessions] of this.connections.entries()) {
+      for (const [chartId, session] of sessions.entries()) {
+        if (`${session.symbol}:${session.resolution}` === seriesKey) {
+          this.sendSafe(ws, {
+            type: "chart:realtime_bar",
+            chartId,
+            bar,
+          });
+        }
       }
     }
   }
@@ -310,7 +545,11 @@ export class ChartHubDO implements DurableObject {
             }
 
             // On first data request for minute units, also ingest completed intraday candles
-            if (firstDataRequest && unit === "minutes" && provider.fetchIntradayCandles) {
+            if (
+              firstDataRequest &&
+              unit === "minutes" &&
+              provider.fetchIntradayCandles
+            ) {
               try {
                 const intradayCandles = await provider.fetchIntradayCandles(
                   instrumentKey,
@@ -333,6 +572,13 @@ export class ChartHubDO implements DurableObject {
 
       await fetchPromise;
       availableBars = getAvailableBars();
+
+      // Seed candle builder if active
+      const builder = this.candleBuilders.get(storeKey);
+      if (builder && availableBars.length > 0) {
+        const lastBar = availableBars[availableBars.length - 1];
+        if (lastBar) builder.seed([lastBar]);
+      }
     }
 
     if (availableBars.length === 0) {
@@ -357,7 +603,6 @@ export class ChartHubDO implements DurableObject {
         store.bars.delete(timeToDrop);
       }
     }
-    // Recompute earliestTime after trim
     const newEarliest = sortedTimes[dropCount];
     if (newEarliest !== undefined) {
       store.earliestTime = newEarliest;
@@ -373,10 +618,14 @@ export class ChartHubDO implements DurableObject {
   }
 
   private evictLruIfNeeded(): void {
-    while (this.symbolStores.size >= MAX_CACHED_SERIES && this.storeAccessOrder.length > 0) {
+    while (
+      this.symbolStores.size >= MAX_CACHED_SERIES &&
+      this.storeAccessOrder.length > 0
+    ) {
       const oldestKey = this.storeAccessOrder.shift();
       if (oldestKey) {
         this.symbolStores.delete(oldestKey);
+        this.candleBuilders.delete(oldestKey);
       }
     }
   }

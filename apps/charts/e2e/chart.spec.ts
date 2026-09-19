@@ -315,5 +315,28 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
 
     expect(studyCreated).toBe(true);
   });
+
+  test("10. Realtime market connection indicator badge renders in header and updates status", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const badge = page.locator("#market_status_badge");
+    await expect(badge).toBeVisible();
+
+    const label = page.locator("#market_status_label");
+    await expect(label).toBeVisible();
+
+    // Verify badge has an active status class (idle, connected, connecting, reconnecting, or connection_error)
+    await expect(badge).toHaveClass(/market-status/);
+
+    // Wait for chart ready
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Check that title tooltip contains status information
+    const title = await badge.getAttribute("title");
+    expect(title).toBeTruthy();
+  });
 });
 

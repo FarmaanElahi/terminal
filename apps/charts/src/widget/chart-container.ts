@@ -7,6 +7,7 @@
  */
 
 import { ChartBridge } from "../bridge/chart-bridge.js";
+import { WsChartTransport } from "../datafeed/ws-chart-transport.js";
 import { WsDatafeed } from "../datafeed/ws-datafeed.js";
 import { getCustomIndicators } from "../indicators/custom-indicators.js";
 import { localSaveLoadAdapter } from "../storage/local-save-load-adapter.js";
@@ -41,8 +42,13 @@ export class ChartContainer {
     this.datafeed = new WsDatafeed(this.chartId);
     this.currentSymbol = opts?.initialSymbol || "NSE:NIFTY";
     this.currentResolution = opts?.initialResolution || "15";
-
     this.registerBridgeHandlers();
+
+    // Forward realtime market feed connection status to the host bridge
+    WsChartTransport.getInstance().onMarketStatus((status) => {
+      this.bridge.emit("marketStatus", status);
+    });
+
     void this.init(opts);
   }
 
@@ -246,6 +252,10 @@ export class ChartContainer {
 
     this.bridge.registerRpc("setUpstoxToken", async (_token: string | null) => {
       // Backend handles broker auth opaquely
+    });
+
+    this.bridge.registerRpc("getMarketStatus", async () => {
+      return WsChartTransport.getInstance().getMarketStatus();
     });
   }
 

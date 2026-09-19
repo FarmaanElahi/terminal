@@ -53,6 +53,9 @@ export interface Env {
   ASSETS?: Fetcher;
   CHART_HUB: DurableObjectNamespace;
   SYMBOLS_BUCKET?: R2Bucket;
+  upstock_read_token?: string;
+  UPSTOX_READ_TOKEN?: string;
+  TICK_THROTTLE_MS?: string | number;
 }
 
 interface CachedSymbols {

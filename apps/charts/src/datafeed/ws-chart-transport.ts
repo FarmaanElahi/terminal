@@ -20,6 +20,21 @@ export interface BarsResponse {
   noData: boolean;
 }
 
+export type MarketConnectionStatus =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "connection_error"
+  | "disconnected";
+
+export interface MarketStatusEvent {
+  type: "market_status";
+  status: MarketConnectionStatus;
+  message?: string;
+  timestamp: number;
+}
+
 interface PendingRequest {
   resolve: (res: BarsResponse) => void;
   reject: (err: Error) => void;
@@ -36,12 +51,32 @@ export class WsChartTransport {
   private reqCounter = 0;
   private readonly pending = new Map<string, PendingRequest>();
   private readonly subscriptions = new Map<string, (bar: TransportBar) => void>();
+  private lastMarketStatus: MarketStatusEvent | null = null;
+  private readonly statusListeners = new Set<(status: MarketStatusEvent) => void>();
 
   static getInstance(): WsChartTransport {
     if (!WsChartTransport.instance) {
       WsChartTransport.instance = new WsChartTransport();
     }
     return WsChartTransport.instance;
+  }
+
+  onMarketStatus(callback: (status: MarketStatusEvent) => void): () => void {
+    this.statusListeners.add(callback);
+    if (this.lastMarketStatus) {
+      try {
+        callback(this.lastMarketStatus);
+      } catch (err) {
+        console.warn("[WsChartTransport] status callback error:", err);
+      }
+    }
+    return () => {
+      this.statusListeners.delete(callback);
+    };
+  }
+
+  getMarketStatus(): MarketStatusEvent | null {
+    return this.lastMarketStatus;
   }
 
   private getWsUrl(): string {
@@ -115,6 +150,20 @@ export class WsChartTransport {
           this.ws = null;
           this.isConnecting = false;
           this.connectPromise = null;
+
+          // Notify status listeners that socket disconnected
+          const disconnectStatus: MarketStatusEvent = {
+            type: "market_status",
+            status: "reconnecting",
+            message: "Market data server connection dropped, reconnecting...",
+            timestamp: Date.now(),
+          };
+          this.lastMarketStatus = disconnectStatus;
+          for (const listener of this.statusListeners) {
+            try {
+              listener(disconnectStatus);
+            } catch {}
+          }
 
           // Reject any pending requests that were waiting
           for (const [reqId, req] of this.pending) {
@@ -233,6 +282,24 @@ export class WsChartTransport {
       const cb = this.subscriptions.get(chartId);
       if (cb && data.bar) {
         cb(data.bar);
+      }
+      return;
+    }
+
+    if (type === "market_status" && data.status) {
+      const statusEvent: MarketStatusEvent = {
+        type: "market_status",
+        status: data.status,
+        message: data.message,
+        timestamp: data.timestamp || Date.now(),
+      };
+      this.lastMarketStatus = statusEvent;
+      for (const listener of this.statusListeners) {
+        try {
+          listener(statusEvent);
+        } catch (err) {
+          console.warn("[WsChartTransport] status listener error:", err);
+        }
       }
       return;
     }

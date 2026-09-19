@@ -322,7 +322,7 @@ export class LocalStorageSaveLoadAdapter {
       (x) => x.name === templateName
     )?.content;
     return {
-      content: structuredClone(content),
+      content: content ? structuredClone(content) : ({} as ChartTemplateContent),
     };
   }
 

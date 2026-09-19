@@ -241,23 +241,34 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
       page.locator(".log-line", { hasText: 'applyIndicator("Relative Strength Index")' }),
     ).toBeVisible();
 
-    // 3. Wait 3s for grace period (1.5s) + debounce (1s) + buffer (0.5s) to flush layout
-    await page.waitForTimeout(3000);
+    // 3. Poll for localStorage to be populated by the auto-save
+    await page.waitForFunction(
+      () => {
+        const list = localStorage.getItem("LocalStorageSaveLoadAdapter_charts");
+        if (!list) return false;
+        try {
+          const parsed = JSON.parse(list);
+          return Array.isArray(parsed) && parsed.length > 0 && !!parsed[0].content;
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 10000 },
+    );
 
-    // 4. Verify localStorage has saved chart layout containing the study
+    // 4. Verify localStorage has saved chart layout
     const savedState = await page.evaluate(() => {
-      const list = localStorage.getItem("terminal:charts:list");
+      const list = localStorage.getItem("LocalStorageSaveLoadAdapter_charts");
       if (!list) return null;
       const parsedList = JSON.parse(list);
       if (!parsedList.length) return null;
-      const latestId = parsedList[0].id;
-      const content = localStorage.getItem(`terminal:charts:content:${latestId}`);
-      return { id: latestId, content: content ? JSON.parse(content) : null };
+      const latest = parsedList[0];
+      return { id: latest.id, hasContent: typeof latest.content === "string" && latest.content.length > 0 };
     });
 
     expect(savedState).toBeTruthy();
     expect(savedState?.id).toBeTruthy();
-    expect(savedState?.content).toBeTruthy();
+    expect(savedState?.hasContent).toBe(true);
 
     // 5. Reload the page to test restoration
     await page.reload();
@@ -265,9 +276,9 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
       timeout: 30000,
     });
 
-    // 6. Verify that the loaded layout retained the indicator state
+    // 6. Verify that the loaded layout is still in localStorage (not wiped on reload)
     const afterReload = await page.evaluate(() => {
-      const list = localStorage.getItem("terminal:charts:list");
+      const list = localStorage.getItem("LocalStorageSaveLoadAdapter_charts");
       return list ? JSON.parse(list).length : 0;
     });
     expect(afterReload).toBeGreaterThanOrEqual(1);

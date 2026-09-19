@@ -13,19 +13,31 @@ const eventLog = document.getElementById("event_log") as HTMLDivElement;
 
 let currentTheme: "dark" | "light" = "dark";
 
-function updateMarketStatusUI(status: string, message?: string): void {
+function updateMarketStatusUI(status: string, message?: string, provider?: string): void {
   if (!marketStatusBadge || !marketStatusLabel) return;
 
   marketStatusBadge.className = `market-status ${status}`;
-  const titleMsg = message ? `Status: ${status}\n${message}` : `Status: ${status}`;
+  const providerLabel =
+    provider === "upstox"
+      ? "Upstox"
+      : provider === "tradingview"
+        ? "TradingView"
+        : "";
+  const titleMsg = message
+    ? `Status: ${status}${providerLabel ? ` (${providerLabel})` : ""}\n${message}`
+    : `Status: ${status}${providerLabel ? ` (${providerLabel})` : ""}`;
   marketStatusBadge.title = titleMsg;
 
   switch (status) {
     case "connected":
-      marketStatusLabel.textContent = "Live Feed";
+      marketStatusLabel.textContent = providerLabel
+        ? `${providerLabel} Live`
+        : "Live Feed";
       break;
     case "connecting":
-      marketStatusLabel.textContent = "Connecting...";
+      marketStatusLabel.textContent = providerLabel
+        ? `Connecting ${providerLabel}...`
+        : "Connecting...";
       break;
     case "reconnecting":
       marketStatusLabel.textContent = "Reconnecting...";
@@ -58,15 +70,16 @@ if (iframe && iframe.contentWindow) {
     logEvent("Chart reported READY");
     void bridge.call("getMarketStatus").then((status: any) => {
       if (status && status.status) {
-        updateMarketStatusUI(status.status, status.message);
+        updateMarketStatusUI(status.status, status.message, status.provider);
       }
     });
   });
 
   bridge.on("marketStatus", (data: any) => {
     if (!data || !data.status) return;
-    updateMarketStatusUI(data.status, data.message);
-    logEvent(`Market Feed: ${String(data.status).toUpperCase()}${data.message ? ` — ${data.message}` : ""}`);
+    updateMarketStatusUI(data.status, data.message, data.provider);
+    const provStr = data.provider ? ` (${data.provider})` : "";
+    logEvent(`Market Feed${provStr}: ${String(data.status).toUpperCase()}${data.message ? ` — ${data.message}` : ""}`);
   });
 
   bridge.on("symbolChanged", (sym: string) => {

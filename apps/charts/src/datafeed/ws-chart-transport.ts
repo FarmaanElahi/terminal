@@ -30,6 +30,7 @@ export type MarketConnectionStatus =
 
 export interface MarketStatusEvent {
   type: "market_status";
+  provider?: "upstox" | "tradingview" | string;
   status: MarketConnectionStatus;
   message?: string;
   timestamp: number;
@@ -348,6 +349,7 @@ export class WsChartTransport {
     if (type === "market_status" && data.status) {
       const statusEvent: MarketStatusEvent = {
         type: "market_status",
+        provider: data.provider,
         status: data.status,
         message: data.message,
         timestamp: data.timestamp || Date.now(),

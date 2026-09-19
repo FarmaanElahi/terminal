@@ -26,10 +26,19 @@ interface ChartSession {
   chartId: string;
   symbol: string;
   resolution: string;
+  providerId?: "upstox" | "tradingview";
 }
 
 const MAX_CACHED_SERIES = 200;
 const MAX_CANDLES_PER_SERIES = 10000;
+
+export function normalizeResolutionKey(resolution: string): string {
+  const clean = resolution.trim().toUpperCase();
+  if (clean === "D" || clean === "1D") return "1D";
+  if (clean === "W" || clean === "1W") return "1W";
+  if (clean === "M" || clean === "1M") return "1M";
+  return clean;
+}
 
 function parseResolution(resolution: string): {
   unit: string;
@@ -61,7 +70,8 @@ export class ChartHubDO implements DurableObject {
 
   // Upstox realtime streaming & configurable batch broadcasting
   private readonly upstoxClient: UpstoxWsClient;
-  private lastMarketStatus: MarketStatusEvent;
+  private lastUpstoxStatus: MarketStatusEvent;
+  private lastTvStatus: TvStatusEvent;
   private readonly throttleMs: number;
   private readonly candleBuilders = new Map<string, CandleBuilder>();
   private readonly pendingBarBroadcasts = new Map<string, RawBar>();
@@ -92,12 +102,20 @@ export class ChartHubDO implements DurableObject {
         ? configuredThrottle
         : 250;
 
-    this.lastMarketStatus = {
+    this.lastUpstoxStatus = {
       type: "market_status",
+      provider: "upstox",
       status: token ? "idle" : "connection_error",
       message: token
         ? undefined
         : "Missing Upstox read token in Cloudflare secret store (upstock_read_token)",
+      timestamp: Date.now(),
+    };
+
+    this.lastTvStatus = {
+      type: "market_status",
+      provider: "tradingview",
+      status: "idle",
       timestamp: Date.now(),
     };
 
@@ -130,11 +148,12 @@ export class ChartHubDO implements DurableObject {
     if (!token) return;
     this.upstoxClient.setToken(token);
     if (
-      this.lastMarketStatus.status === "connection_error" &&
-      this.lastMarketStatus.message?.includes("Missing Upstox read token")
+      this.lastUpstoxStatus.status === "connection_error" &&
+      this.lastUpstoxStatus.message?.includes("Missing Upstox read token")
     ) {
-      this.lastMarketStatus = {
+      this.lastUpstoxStatus = {
         type: "market_status",
+        provider: "upstox",
         status: "idle",
         timestamp: Date.now(),
       };
@@ -235,29 +254,57 @@ export class ChartHubDO implements DurableObject {
     return new Response("ChartHubDO active", { status: 200 });
   }
 
+  private resolveProviderIdForSymbol(symbol: string): "upstox" | "tradingview" {
+    let symbolItem = this.symbolsMap.get(symbol);
+    if (!symbolItem) {
+      const parts = symbol.split(":");
+      const exch = parts.length > 1 ? parts[0] : "TV";
+      const name = parts.length > 1 ? parts[1] : symbol;
+      symbolItem = { s: symbol, n: name, d: name, type: "stock", exch };
+    }
+    const provider = this.router.getProviderForSymbol(symbolItem);
+    return provider?.id === "upstox" ? "upstox" : "tradingview";
+  }
+
   private handleMarketStatusChange(status: MarketStatusEvent): void {
-    this.lastMarketStatus = status;
-    for (const ws of this.connections.keys()) {
-      this.sendSafe(ws, status);
+    this.lastUpstoxStatus = status;
+    for (const [ws, sessions] of this.connections.entries()) {
+      const hasUpstox = Array.from(sessions.values()).some(
+        (s) => s.providerId === "upstox",
+      );
+      if (hasUpstox || sessions.size === 0) {
+        this.sendSafe(ws, status);
+      }
     }
   }
 
   private handleTvStatusChange(status: TvStatusEvent): void {
-    for (const ws of this.connections.keys()) {
-      this.sendSafe(ws, status);
+    this.lastTvStatus = status;
+    for (const [ws, sessions] of this.connections.entries()) {
+      const hasTv = Array.from(sessions.values()).some(
+        (s) => s.providerId === "tradingview",
+      );
+      if (hasTv || sessions.size === 0) {
+        this.sendSafe(ws, status);
+      }
     }
   }
 
   private handleTvBarUpdate(symbol: string, resolution: string, bar: RawBar): void {
-    const seriesKey = `${symbol}:${resolution}`;
+    const seriesKey = `${symbol}:${normalizeResolutionKey(resolution)}`;
     this.onBarUpdate(seriesKey, bar);
   }
 
   private handleWebSocket(ws: WebSocket): void {
     this.connections.set(ws, new Map());
 
-    // Immediately push current market connection status to newly connected client
-    this.sendSafe(ws, this.lastMarketStatus);
+    // Initially push idle hub status to newly connected client
+    this.sendSafe(ws, {
+      type: "market_status",
+      status: "idle",
+      message: "Connected to Market Data Hub",
+      timestamp: Date.now(),
+    });
 
     ws.addEventListener("message", async (event) => {
       try {
@@ -305,6 +352,7 @@ export class ChartHubDO implements DurableObject {
           chartId,
           symbol: msg.symbol || "NSE:NIFTY",
           resolution: msg.resolution || "15",
+          providerId: this.resolveProviderIdForSymbol(msg.symbol || "NSE:NIFTY"),
         });
         break;
       }
@@ -347,7 +395,7 @@ export class ChartHubDO implements DurableObject {
       }
 
       case "chart:subscribe": {
-        const session = chartSessions.get(chartId) || {
+        const session: ChartSession = chartSessions.get(chartId) || {
           chartId,
           symbol: msg.symbol,
           resolution: msg.resolution,
@@ -359,11 +407,31 @@ export class ChartHubDO implements DurableObject {
           this.unsubscribeChart(chartId);
         }
 
+        const providerId = this.resolveProviderIdForSymbol(msg.symbol);
         session.symbol = msg.symbol;
         session.resolution = msg.resolution;
+        session.providerId = providerId;
         chartSessions.set(chartId, session);
 
         this.subscribeChart(chartId, msg.symbol, msg.resolution);
+
+        // Immediately notify client of active provider status for this chart
+        if (providerId === "tradingview") {
+          const tvReady = this.tvClient.isReady || this.lastTvStatus.status === "connected";
+          const statusEvent: TvStatusEvent = {
+            type: "market_status",
+            provider: "tradingview",
+            status: tvReady ? "connected" : "connecting",
+            message: tvReady
+              ? "TradingView live feed connected"
+              : "Connecting to TradingView live feed...",
+            timestamp: Date.now(),
+          };
+          this.lastTvStatus = statusEvent;
+          this.sendSafe(ws, statusEvent);
+        } else {
+          this.sendSafe(ws, this.lastUpstoxStatus);
+        }
         break;
       }
 
@@ -420,8 +488,9 @@ export class ChartHubDO implements DurableObject {
       }
     } else {
       // TradingView live subscription
-      const chartKey = `${symbol}:${resolution}`;
-      void this.tvClient.subscribeLive(chartKey, symbol, resolution);
+      const normRes = normalizeResolutionKey(resolution);
+      const chartKey = `${symbol}:${normRes}`;
+      void this.tvClient.subscribeLive(chartKey, symbol, normRes);
     }
 
     // Ensure CandleBuilder is ready in RAM
@@ -445,7 +514,7 @@ export class ChartHubDO implements DurableObject {
         for (const sessions of this.connections.values()) {
           const session = sessions.get(chartId);
           if (session) {
-            this.tvClient.unsubscribeLive(`${session.symbol}:${session.resolution}`);
+            this.tvClient.unsubscribeLive(`${session.symbol}:${normalizeResolutionKey(session.resolution)}`);
           }
         }
       }
@@ -481,12 +550,13 @@ export class ChartHubDO implements DurableObject {
   }
 
   private getOrCreateCandleBuilder(symbol: string, resolution: string): CandleBuilder {
-    const seriesKey = `${symbol}:${resolution}`;
+    const normRes = normalizeResolutionKey(resolution);
+    const seriesKey = `${symbol}:${normRes}`;
     let builder = this.candleBuilders.get(seriesKey);
     if (builder) return builder;
 
     builder = new CandleBuilder({
-      resolution,
+      resolution: normRes,
       onBarUpdate: (bar) => this.onBarUpdate(seriesKey, bar),
       onBarClose: (bar) => this.onBarClose(seriesKey, bar),
     });
@@ -558,9 +628,17 @@ export class ChartHubDO implements DurableObject {
   }
 
   private broadcastBarToSubscribers(seriesKey: string, bar: RawBar): void {
+    const colonIdx = seriesKey.lastIndexOf(":");
+    const seriesSymbol = colonIdx > 0 ? seriesKey.slice(0, colonIdx) : seriesKey;
+    const seriesRes = colonIdx > 0 ? seriesKey.slice(colonIdx + 1) : "";
+    const normSeriesRes = normalizeResolutionKey(seriesRes);
+
     for (const [ws, sessions] of this.connections.entries()) {
       for (const [chartId, session] of sessions.entries()) {
-        if (`${session.symbol}:${session.resolution}` === seriesKey) {
+        if (
+          session.symbol === seriesSymbol &&
+          normalizeResolutionKey(session.resolution) === normSeriesRes
+        ) {
           this.sendSafe(ws, {
             type: "chart:realtime_bar",
             chartId,
@@ -611,7 +689,8 @@ export class ChartHubDO implements DurableObject {
     const toMs = toSec * 1000;
     const maxAllowedTime = firstDataRequest ? toMs : toMs - 1;
 
-    const storeKey = `${symbol}:${resolution}`;
+    const normRes = normalizeResolutionKey(resolution);
+    const storeKey = `${symbol}:${normRes}`;
     let store = this.symbolStores.get(storeKey);
     if (!store) {
       this.evictLruIfNeeded();

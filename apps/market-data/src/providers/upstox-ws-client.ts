@@ -24,6 +24,7 @@ export type MarketConnectionStatus =
 
 export interface MarketStatusEvent {
   type: "market_status";
+  provider?: "upstox" | "tradingview";
   status: MarketConnectionStatus;
   message?: string;
   timestamp: number;
@@ -113,6 +114,7 @@ export class UpstoxWsClient {
     this.currentMessage = message;
     const event: MarketStatusEvent = {
       type: "market_status",
+      provider: "upstox",
       status,
       message: message || undefined,
       timestamp: Date.now(),
@@ -169,13 +171,13 @@ export class UpstoxWsClient {
   private scheduleIdleDisconnect(): void {
     if (this.idleDisconnectTimer) return;
     if (this.idleTimeoutMs <= 0) {
-      this.disconnect();
+      this.disconnect("idle");
       return;
     }
     this.idleDisconnectTimer = setTimeout(() => {
       this.idleDisconnectTimer = null;
       if (this.subscribedKeys.size === 0 && this.ws) {
-        this.disconnect();
+        this.disconnect("idle");
       }
     }, this.idleTimeoutMs);
   }
@@ -381,7 +383,7 @@ export class UpstoxWsClient {
     }, delay);
   }
 
-  disconnect(): void {
+  disconnect(reason: "idle" | "explicit" = "explicit"): void {
     this.cancelIdleDisconnect();
     this.isExplicitlyClosed = true;
     if (this.reconnectTimer) {
@@ -394,6 +396,10 @@ export class UpstoxWsClient {
       } catch {}
       this.ws = null;
     }
-    this.setStatus("disconnected", "Market feed disconnected");
+    if (reason === "idle") {
+      this.setStatus("idle", "Market feed idle (no active symbols)");
+    } else {
+      this.setStatus("disconnected", "Market feed disconnected");
+    }
   }
 }

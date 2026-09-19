@@ -88,8 +88,8 @@ describe("UpstoxWsClient", () => {
     expect(wsClosed).toBe(false);
 
     await new Promise((r) => setTimeout(r, 80));
-    // Timer expired: now it should have disconnected
+    // Timer expired: now it should have disconnected and become idle
     expect(wsClosed).toBe(true);
-    expect(client.status).toBe("disconnected");
+    expect(client.status).toBe("idle");
   });
 });

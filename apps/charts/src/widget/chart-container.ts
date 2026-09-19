@@ -91,6 +91,11 @@ export class ChartContainer {
       ],
       disabled_features: [
         "header_saveload_to_the_cloud",
+        "show_object_tree",
+        "right_toolbar",
+        "trading_account_manager",
+        "open_account_manager",
+        "bottom_widget",
       ],
       loading_screen: {
         backgroundColor: theme === "dark" ? "#09090b" : "#ffffff",

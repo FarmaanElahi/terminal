@@ -237,7 +237,14 @@ export function ChartWidget({
             "show_exchange_logos",
             "saveload_separate_drawings_storage",
           ],
-          disabled_features: ["header_saveload_to_the_cloud"],
+          disabled_features: [
+            "header_saveload_to_the_cloud",
+            "show_object_tree",
+            "right_toolbar",
+            "trading_account_manager",
+            "open_account_manager",
+            "bottom_widget",
+          ],
           loading_screen: {
             backgroundColor: theme === "dark" ? "#0a0a0a" : "#ffffff",
             foregroundColor: "#1d4ed8",

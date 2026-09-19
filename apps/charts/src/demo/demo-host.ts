@@ -85,6 +85,20 @@ if (iframe && iframe.contentWindow) {
     });
   });
 
+  document.getElementById("btn_add_smart_candle")?.addEventListener("click", () => {
+    logEvent('Host calling applyIndicator("Smart Candle Classifier")');
+    void bridge.call("applyIndicator", {
+      name: "Smart Candle Classifier",
+    });
+  });
+
+  document.getElementById("btn_add_rmv")?.addEventListener("click", () => {
+    logEvent('Host calling applyIndicator("RMV")');
+    void bridge.call("applyIndicator", {
+      name: "RMV",
+    });
+  });
+
   applyTokenBtn?.addEventListener("click", () => {
     const token = tokenInput.value.trim() || null;
     logEvent(`Host calling setUpstoxToken(${token ? "token set" : "cleared"})`);

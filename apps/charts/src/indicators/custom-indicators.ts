@@ -1,0 +1,922 @@
+/**
+ * TradingView Custom Indicators.
+ *
+ * Includes:
+ * 1. Smart Candle Classifier:
+ *    - Price action classification and candle coloring:
+ *      - High CB (Cyan / Deep Blue)
+ *      - CB (Blue)
+ *      - Demand Candle (Green EMA bounce on above-average volume)
+ *      - RMV Contraction (Gray tight range)
+ *      - Poor Contraction (Dark Red distribution)
+ *    - 10 multi-timeframe moving averages (EMA/SMA with HTF aggregation and calendar alignment)
+ *    - EMA Golden Cross signal markers
+ * 2. RMV (Range Multiverse Volatility) oscillator study
+ */
+
+export const IDX = {
+  HIGH_CB: 0,
+  CB: 1,
+  DEMAND_CANDLE: 2,
+  RMV_CONTRACTION: 3,
+  POOR_CONTRACTION: 4,
+} as const;
+
+export const DEF_COLOR_HIGH_CB = "#0000FF";
+export const DEF_COLOR_CB = "#2196F3";
+export const DEF_COLOR_DEMAND_CANDLE = "#4D9650";
+export const DEF_COLOR_RMV_CONTRACTION = "#787B86";
+export const DEF_COLOR_POOR_CONTRACTION = "#550E0E";
+export const DEF_COLOR_EMA_CROSS = "#000000";
+export const DEF_RMV_COLOR = "#F59E0B";
+
+export function computeRmvScore(
+  PineJS: any,
+  context: any,
+  highS: any,
+  lowS: any,
+  closeS: any,
+  loopback: number
+): number {
+  const high2 = PineJS.Std.highest(highS, 2, context);
+  const lowOfHigh2 = PineJS.Std.lowest(highS, 2, context);
+  const close2 = PineJS.Std.highest(closeS, 2, context);
+  const lowClose2 = PineJS.Std.lowest(closeS, 2, context);
+  const highOfLow2 = PineJS.Std.highest(lowS, 2, context);
+  const low2 = PineJS.Std.lowest(lowS, 2, context);
+
+  const invalid2p =
+    !Number.isFinite(lowClose2) ||
+    lowClose2 === 0 ||
+    !Number.isFinite(low2) ||
+    low2 === 0;
+  const term1_2p = invalid2p ? NaN : ((high2 - lowOfHigh2) / lowClose2) * 100;
+  const term2_2p = invalid2p ? NaN : ((close2 - lowClose2) / lowClose2) * 100;
+  const term3_2p = invalid2p ? NaN : ((highOfLow2 - low2) / low2) * 100;
+  const avg2p = (term1_2p + 1.5 * term2_2p + term3_2p) / 3;
+
+  const high3 = PineJS.Std.highest(highS, 3, context);
+  const lowOfHigh3 = PineJS.Std.lowest(highS, 3, context);
+  const close3 = PineJS.Std.highest(closeS, 3, context);
+  const lowClose3 = PineJS.Std.lowest(closeS, 3, context);
+
+  const invalid3p = !Number.isFinite(lowClose3) || lowClose3 === 0;
+  const term1_3p = invalid3p ? NaN : ((high3 - lowOfHigh3) / lowClose3) * 100;
+  const term2_3p = invalid3p
+    ? NaN
+    : 1.5 * ((close3 - lowClose3) / lowClose3) * 100;
+  const avg3p = (term1_3p + term2_3p) / 2;
+
+  const combinedAvg = (3 * avg2p + avg3p) / 4;
+  const combinedS = context.new_var(combinedAvg);
+  const highestCombined = PineJS.Std.highest(combinedS, loopback, context);
+  const lowestCombined = PineJS.Std.lowest(combinedS, loopback, context);
+
+  const denom = highestCombined - lowestCombined;
+  if (!Number.isFinite(denom) || denom === 0) return NaN;
+  return ((combinedAvg - lowestCombined) / denom) * 100;
+}
+
+export function buildResolution(unit: string, value: number): string | null {
+  if (!unit) return null;
+  const u = String(unit);
+  if (u === "Current") return null;
+  const n = Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
+  switch (u) {
+    case "Minute":
+      return String(n);
+    case "Hour":
+      return String(n * 60);
+    case "Day":
+      return n === 1 ? "D" : n + "D";
+    case "Week":
+      return n === 1 ? "W" : n + "W";
+    case "Month":
+      return n === 1 ? "M" : n + "M";
+    default:
+      return null;
+  }
+}
+
+export function tfToMinutes(unit: string, value: number): number {
+  const n = Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
+  switch (String(unit)) {
+    case "Minute":
+      return n;
+    case "Hour":
+      return n * 60;
+    case "Day":
+      return n * 60 * 24;
+    case "Week":
+      return n * 60 * 24 * 7;
+    case "Month":
+      return n * 60 * 24 * 30;
+    default:
+      return NaN;
+  }
+}
+
+export function htfBucketKey(barTimeMs: number, maTfMin: number): number | null {
+  if (
+    !Number.isFinite(barTimeMs) ||
+    !Number.isFinite(maTfMin) ||
+    maTfMin <= 0
+  ) {
+    return null;
+  }
+  if (maTfMin % 1440 === 0) {
+    const days = maTfMin / 1440;
+    return Math.floor(barTimeMs / (days * 86_400_000));
+  }
+  if (maTfMin % 10080 === 0) {
+    const weeks = maTfMin / 10080;
+    return Math.floor((barTimeMs + 3 * 86_400_000) / (weeks * 7 * 86_400_000));
+  }
+  if (maTfMin % 43200 === 0) {
+    const months = maTfMin / 43200;
+    const d = new Date(barTimeMs);
+    return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / months);
+  }
+  return Math.floor(barTimeMs / (maTfMin * 60_000));
+}
+
+export function smaArray(values: number[], length: number): number {
+  if (!values || values.length < length) return NaN;
+  let sum = 0;
+  for (let i = values.length - length; i < values.length; i++) sum += values[i];
+  return sum / length;
+}
+
+export function emaArray(values: number[], length: number): number {
+  if (!values || values.length < length) return NaN;
+  const k = 2 / (length + 1);
+  let sum = 0;
+  for (let i = 0; i < length; i++) sum += values[i];
+  let ema = sum / length;
+  for (let i = length; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+export function emaArrayLive(closes: number[], current: number, length: number): number {
+  if (!Number.isFinite(current)) return emaArray(closes, length);
+  const closed = emaArray(closes, length);
+  if (!Number.isFinite(closed)) return NaN;
+  const k = 2 / (length + 1);
+  return k * current + (1 - k) * closed;
+}
+
+export function smaArrayLive(closes: number[], current: number, length: number): number {
+  if (!Number.isFinite(current)) return smaArray(closes, length);
+  if (!closes || closes.length + 1 < length) return NaN;
+  let sum = current;
+  const start = closes.length - (length - 1);
+  for (let i = start; i < closes.length; i++) sum += closes[i];
+  return sum / length;
+}
+
+export function chartPeriodToMinutes(period: string | number): number {
+  const p = String(period || "").toUpperCase().trim();
+  if (!p) return NaN;
+  if (/^\d+$/.test(p)) return parseInt(p, 10);
+  const m = p.match(/^(\d+)?([SHDWM])$/);
+  if (!m) return NaN;
+  const num = m[1] ? parseInt(m[1], 10) : 1;
+  switch (m[2]) {
+    case "S":
+      return num / 60;
+    case "H":
+      return num * 60;
+    case "D":
+      return num * 60 * 24;
+    case "W":
+      return num * 60 * 24 * 7;
+    case "M":
+      return num * 60 * 24 * 30;
+    default:
+      return NaN;
+  }
+}
+
+export function isFridayBar(PineJS: any, ctx: any, barTimeMs: number): boolean {
+  try {
+    const v = PineJS.Std.dayofweek(ctx);
+    if (v >= 1 && v <= 7) return v === 6;
+  } catch {}
+  try {
+    const v = PineJS.Std.dayofweek(barTimeMs, ctx);
+    if (v >= 1 && v <= 7) return v === 6;
+  } catch {}
+  try {
+    return new Date(barTimeMs).getUTCDay() === 5;
+  } catch {}
+  return false;
+}
+
+export function isLastBarInHtfBucket(PineJS: any, ctx: any, barTimeMs: number, maTfMin: number): boolean {
+  if (!Number.isFinite(maTfMin) || maTfMin <= 0) return false;
+  if (maTfMin % 10080 === 0) return isFridayBar(PineJS, ctx, barTimeMs);
+  return false;
+}
+
+export function buildCandleClassifier(PineJS: any) {
+  const TF_OPTIONS = ["Current", "Minute", "Hour", "Day", "Week", "Month"];
+  const TF_RANGE_OPTIONS = ["Minute", "Hour", "Day", "Week", "Month"];
+  const TYPE_OPTIONS = ["EMA", "SMA"];
+  const VIS_OPTIONS = ["All", "Specific"];
+  const MA_DEFAULTS = [
+    { length: 10, color: "#F59E0B", defaultEnabled: true },
+    { length: 20, color: "#10B981", defaultEnabled: true },
+    { length: 50, color: "#EF4444", defaultEnabled: true },
+    { length: 200, color: "#2196F3", defaultEnabled: true },
+    { length: 5, color: "#FCD34D", defaultEnabled: false },
+    { length: 9, color: "#6EE7B7", defaultEnabled: false },
+    { length: 21, color: "#FCA5A5", defaultEnabled: false },
+    { length: 100, color: "#93C5FD", defaultEnabled: false },
+    { length: 150, color: "#C4B5FD", defaultEnabled: false },
+    { length: 300, color: "#F9A8D4", defaultEnabled: false },
+  ];
+
+  const maInputs: any[] = [];
+  const maInputDefaults: Record<string, any> = {};
+  const maPlots: any[] = [];
+  const maDefaultStyles: Record<string, any> = {};
+  const maStyles: Record<string, any> = {};
+
+  for (let i = 0; i < MA_DEFAULTS.length; i++) {
+    const n = i + 1;
+    const d = MA_DEFAULTS[i];
+    const group = "MA " + n;
+    const plotId = "plot_ma" + n;
+    maPlots.push({ id: plotId, type: "line" });
+    maDefaultStyles[plotId] = {
+      color: d.color,
+      linewidth: 2,
+      plottype: 0,
+      visible: true,
+      trackPrice: false,
+      transparency: 0,
+    };
+    maStyles[plotId] = { title: "MA " + n, histogramBase: 0 };
+    maInputs.push(
+      { id: "ma" + n + "_enabled", name: "MA " + n, defval: d.defaultEnabled, type: "bool", group },
+      { id: "ma" + n + "_length", name: "Length", defval: d.length, type: "integer", min: 1, max: 5000, group },
+      { id: "ma" + n + "_type", name: "Type", defval: "EMA", type: "text", options: TYPE_OPTIONS, group },
+      { id: "ma" + n + "_tf_unit", name: "Calc Timeframe", defval: "Current", type: "text", options: TF_OPTIONS, group },
+      { id: "ma" + n + "_tf_value", name: "Calc Timeframe Value", defval: 1, type: "integer", min: 1, max: 1000, group },
+      { id: "ma" + n + "_visibility", name: "Visibility", defval: "All", type: "text", options: VIS_OPTIONS, group },
+      { id: "ma" + n + "_min_tf_unit", name: "Min Visible TF", defval: "Minute", type: "text", options: TF_RANGE_OPTIONS, group },
+      { id: "ma" + n + "_min_tf_value", name: "Min Visible Value", defval: 1, type: "integer", min: 1, max: 1000, group },
+      { id: "ma" + n + "_max_tf_unit", name: "Max Visible TF", defval: "Month", type: "text", options: TF_RANGE_OPTIONS, group },
+      { id: "ma" + n + "_max_tf_value", name: "Max Visible Value", defval: 12, type: "integer", min: 1, max: 1000, group }
+    );
+    maInputDefaults["ma" + n + "_enabled"] = d.defaultEnabled;
+    maInputDefaults["ma" + n + "_length"] = d.length;
+    maInputDefaults["ma" + n + "_type"] = "EMA";
+    maInputDefaults["ma" + n + "_tf_unit"] = "Current";
+    maInputDefaults["ma" + n + "_tf_value"] = 1;
+    maInputDefaults["ma" + n + "_visibility"] = "All";
+    maInputDefaults["ma" + n + "_min_tf_unit"] = "Minute";
+    maInputDefaults["ma" + n + "_min_tf_value"] = 1;
+    maInputDefaults["ma" + n + "_max_tf_unit"] = "Month";
+    maInputDefaults["ma" + n + "_max_tf_value"] = 12;
+  }
+
+  return {
+    name: "Smart Candle Classifier",
+    metainfo: {
+      _metainfoVersion: 51,
+      id: "SmartCandleClassifier@tv-basicstudies-1",
+      description: "Smart Candle Classifier",
+      shortDescription: "Smart Candle",
+      is_price_study: true,
+      linkedToSeries: true,
+      isCustomIndicator: true,
+      format: { type: "inherit" },
+      plots: [
+        { id: "plot_bar", type: "bar_colorer", palette: "barPalette" },
+        ...maPlots,
+        { id: "plot_ema_cross", type: "shapes" },
+      ],
+      palettes: {
+        barPalette: {
+          colors: [
+            { name: "High CB" },
+            { name: "CB" },
+            { name: "Demand Candle" },
+            { name: "RMV Contraction" },
+            { name: "Poor Contraction" },
+          ],
+          valToIndex: {
+            [IDX.HIGH_CB]: IDX.HIGH_CB,
+            [IDX.CB]: IDX.CB,
+            [IDX.DEMAND_CANDLE]: IDX.DEMAND_CANDLE,
+            [IDX.RMV_CONTRACTION]: IDX.RMV_CONTRACTION,
+            [IDX.POOR_CONTRACTION]: IDX.POOR_CONTRACTION,
+          },
+        },
+      },
+      defaults: {
+        palettes: {
+          barPalette: {
+            colors: [
+              { color: DEF_COLOR_HIGH_CB, width: 1, style: 0 },
+              { color: DEF_COLOR_CB, width: 1, style: 0 },
+              { color: DEF_COLOR_DEMAND_CANDLE, width: 1, style: 0 },
+              { color: DEF_COLOR_RMV_CONTRACTION, width: 1, style: 0 },
+              { color: DEF_COLOR_POOR_CONTRACTION, width: 1, style: 0 },
+            ],
+          },
+        },
+        styles: Object.assign({}, maDefaultStyles, {
+          plot_ema_cross: {
+            color: DEF_COLOR_EMA_CROSS,
+            textColor: DEF_COLOR_EMA_CROSS,
+            plottype: "shape_circle",
+            location: "Absolute",
+            visible: true,
+            size: "tiny",
+          },
+        }),
+        inputs: Object.assign(
+          {},
+          maInputDefaults,
+          {
+            ema_cross_enabled: true,
+            ema_cross_length1: 10,
+            ema_cross_length2: 20,
+          },
+          {
+            price_action_color_contraction_enable: true,
+            rmv_loopback: 14,
+            rmv_min: 0,
+            rmv_enable_indices: false,
+            enable_high_cb: true,
+            enable_cb: true,
+            enable_contraction: true,
+            enable_ema_bounce: true,
+            demand_ema1_length: 10,
+            demand_ema2_length: 20,
+            demand_ema3_length: 50,
+            atr_length: 14,
+            avg_vol_length: 20,
+            cb_atr_mult: 1.0,
+            cb_daily_chg_threshold: 3,
+            high_cb_atr_mult: 1.0,
+            high_cb_closing_rng_threshold: 66,
+            high_cb_daily_chg_threshold: 9.5,
+            good_quality_open_threshold: -5,
+            poor_contraction_atr_mult: 1.1,
+          }
+        ),
+      },
+      styles: Object.assign({}, maStyles, {
+        plot_ema_cross: {
+          title: "EMA Cross",
+          text: "",
+          location: "Absolute",
+          plottype: "shape_circle",
+        },
+      }),
+      inputs: [
+        ...maInputs,
+        { id: "ema_cross_enabled", name: "EMA Cross", defval: true, type: "bool", group: "EMA Cross" },
+        { id: "ema_cross_length1", name: "Short Length", defval: 10, type: "integer", min: 1, max: 5000, group: "EMA Cross" },
+        { id: "ema_cross_length2", name: "Long Length", defval: 20, type: "integer", min: 1, max: 5000, group: "EMA Cross" },
+        { id: "price_action_color_contraction_enable", name: "Tightness", defval: true, type: "bool", group: "Candle Coloring" },
+        { id: "rmv_loopback", name: "Contraction Check Loopback", defval: 14, type: "integer", min: 2, max: 500, group: "Candle Coloring" },
+        { id: "rmv_min", name: "Contraction Check Threshold", defval: 0, type: "float", min: -100.0, max: 100.0, step: 0.1, group: "Candle Coloring" },
+        { id: "rmv_enable_indices", name: "Contraction enabled for indices", defval: false, type: "bool", group: "Candle Coloring" },
+        { id: "enable_high_cb", name: "High CB", defval: true, type: "bool", group: "Candle Coloring" },
+        { id: "enable_cb", name: "CB", defval: true, type: "bool", group: "Candle Coloring" },
+        { id: "enable_contraction", name: "Contraction", defval: true, type: "bool", group: "Candle Coloring" },
+        { id: "enable_ema_bounce", name: "Demand Candle", defval: true, type: "bool", group: "Candle Coloring" },
+        { id: "demand_ema1_length", name: "Demand Candle EMA 1 Length", defval: 10, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
+        { id: "demand_ema2_length", name: "Demand Candle EMA 2 Length", defval: 20, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
+        { id: "demand_ema3_length", name: "Demand Candle EMA 3 Length", defval: 50, type: "integer", min: 1, max: 5000, group: "Candle Coloring" },
+        { id: "atr_length", name: "ATR Length", defval: 14, type: "integer", min: 1, max: 500, group: "Candle Coloring" },
+        { id: "avg_vol_length", name: "Avg Volume Length", defval: 20, type: "integer", min: 1, max: 500, group: "Candle Coloring" },
+        { id: "cb_atr_mult", name: "CB ATR Multiplier", defval: 1.0, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
+        { id: "cb_daily_chg_threshold", name: "CB Daily Change %", defval: 3, type: "float", min: 0.0, max: 100.0, step: 0.1, group: "Candle Coloring" },
+        { id: "high_cb_atr_mult", name: "High CB ATR Multiplier", defval: 1.0, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
+        { id: "high_cb_closing_rng_threshold", name: "High CB Closing Range %", defval: 66, type: "float", min: 0.0, max: 100.0, step: 1.0, group: "Candle Coloring" },
+        { id: "high_cb_daily_chg_threshold", name: "High CB Daily Big Move %", defval: 9.5, type: "float", min: 0.0, max: 100.0, step: 0.1, group: "Candle Coloring" },
+        { id: "good_quality_open_threshold", name: "Good Open Threshold %", defval: -5, type: "float", min: -100.0, max: 0.0, step: 0.1, group: "Candle Coloring" },
+        { id: "poor_contraction_atr_mult", name: "Poor Contraction ATR Mult", defval: 1.1, type: "float", min: 0.1, max: 10.0, step: 0.1, group: "Candle Coloring" },
+      ],
+    },
+    constructor: function (this: any) {
+      this.main = function (this: any, ctx: any, inputs: any) {
+        this._context = ctx;
+        this._input = inputs;
+
+        // Candle coloring inputs (103-122).
+        const tightnessEnabled = this._input(103);
+        const rmvLoopback = this._input(104);
+        const rmvMin = this._input(105);
+        const rmvEnableIndices = this._input(106);
+        const enableHighCB = this._input(107);
+        const enableCB = this._input(108);
+        const enableContraction = this._input(109);
+        const enableEmaBounce = this._input(110);
+        const demandLen1 = Math.max(1, Math.floor(this._input(111)));
+        const demandLen2 = Math.max(1, Math.floor(this._input(112)));
+        const demandLen3 = Math.max(1, Math.floor(this._input(113)));
+        const atrLength = Math.max(1, Math.floor(this._input(114)));
+        const avgVolLength = Math.max(1, Math.floor(this._input(115)));
+        const cbAtrMult = this._input(116);
+        const cbDailyChgThreshold = this._input(117);
+        const highCbAtrMult = this._input(118);
+        const highCbClosingRngThreshold = this._input(119);
+        const highCbDailyChgThreshold = this._input(120);
+        const goodQualityOpenThreshold = this._input(121);
+        const poorContractionAtrMult = this._input(122);
+
+        const close = PineJS.Std.close(this._context);
+        const open = PineJS.Std.open(this._context);
+        const high = PineJS.Std.high(this._context);
+        const low = PineJS.Std.low(this._context);
+        const vol = PineJS.Std.volume(this._context);
+
+        const highS = this._context.new_var(high);
+        const lowS = this._context.new_var(low);
+        const closeS = this._context.new_var(close);
+        const volS = this._context.new_var(vol);
+        const prevClose = closeS.get(1);
+        const chg =
+          Number.isFinite(prevClose) && prevClose !== 0
+            ? ((close - prevClose) / prevClose) * 100
+            : NaN;
+
+        // Demand Candle EMAs
+        const demandEma1 = PineJS.Std.ema(closeS, demandLen1, this._context);
+        const demandEma2 = PineJS.Std.ema(closeS, demandLen2, this._context);
+        const demandEma3 = PineJS.Std.ema(closeS, demandLen3, this._context);
+        const demandEma1S = this._context.new_var(demandEma1);
+        const demandEma2S = this._context.new_var(demandEma2);
+        const demandEma3S = this._context.new_var(demandEma3);
+
+        const atr = PineJS.Std.atr(atrLength, this._context);
+        const atrPct =
+          Number.isFinite(atr) && close !== 0 ? (atr / close) * 100 : NaN;
+        const avgVol = PineJS.Std.sma(volS, avgVolLength, this._context);
+        const aboveAvgVol = Number.isFinite(avgVol) && vol > avgVol;
+
+        const period = String(this._context?.symbol?.period ?? "").toUpperCase();
+        const isDailyTimeframe = period === "D" || period === "1D";
+
+        const hlRange = high - low;
+        const closingRng =
+          Number.isFinite(hlRange) && hlRange !== 0
+            ? ((close - low) / hlRange) * 100
+            : NaN;
+        const goodQualityOpen =
+          Number.isFinite(low) && low !== 0
+            ? (open / low - 1) * 100 > goodQualityOpenThreshold
+            : false;
+
+        const isCB =
+          Number.isFinite(chg) &&
+          ((Number.isFinite(atrPct) && chg > atrPct * cbAtrMult) ||
+            (isDailyTimeframe && chg > cbDailyChgThreshold)) &&
+          goodQualityOpen;
+        const isHighCB =
+          (Number.isFinite(atrPct) &&
+            Number.isFinite(chg) &&
+            chg > atrPct * highCbAtrMult &&
+            Number.isFinite(closingRng) &&
+            closingRng > highCbClosingRngThreshold &&
+            goodQualityOpen) ||
+          (isDailyTimeframe &&
+            Number.isFinite(chg) &&
+            chg > highCbDailyChgThreshold);
+        const isPoorContraction =
+          Number.isFinite(chg) &&
+          Number.isFinite(atrPct) &&
+          chg < 0 &&
+          Math.abs(chg) > atrPct * poorContractionAtrMult &&
+          aboveAvgVol;
+
+        const lowPrev = lowS.get(1);
+        const demandEma1Prev = demandEma1S.get(1);
+        const demandEma2Prev = demandEma2S.get(1);
+        const demandEma3Prev = demandEma3S.get(1);
+        const bounce1 =
+          Number.isFinite(lowPrev) && Number.isFinite(demandEma1Prev) && Number.isFinite(demandEma1) &&
+          lowPrev < demandEma1Prev && low <= demandEma1 && close > demandEma1 && close > open;
+        const bounce2 =
+          Number.isFinite(lowPrev) && Number.isFinite(demandEma2Prev) && Number.isFinite(demandEma2) &&
+          lowPrev < demandEma2Prev && low <= demandEma2 && close > demandEma2 && close > open;
+        const bounce3 =
+          Number.isFinite(lowPrev) && Number.isFinite(demandEma3Prev) && Number.isFinite(demandEma3) &&
+          lowPrev < demandEma3Prev && low <= demandEma3 && close > demandEma3 && close > open;
+
+        const rmvEval = computeRmvScore(PineJS, this._context, highS, lowS, closeS, rmvLoopback);
+
+        const symbolType = String(this._context?.symbol?.info?.type ?? "").toLowerCase();
+        const contractionAllowedForSymbol = symbolType === "index" ? rmvEnableIndices : true;
+
+        let barColor = NaN;
+        if (enableHighCB && isHighCB) {
+          barColor = IDX.HIGH_CB;
+        } else if (enableCB && isCB) {
+          barColor = IDX.CB;
+        } else if (enableEmaBounce && (bounce1 || bounce2 || bounce3) && aboveAvgVol) {
+          barColor = IDX.DEMAND_CANDLE;
+        } else if (
+          contractionAllowedForSymbol &&
+          tightnessEnabled &&
+          Number.isFinite(rmvEval) &&
+          rmvEval <= rmvMin
+        ) {
+          barColor = IDX.RMV_CONTRACTION;
+        } else if (enableContraction && isPoorContraction) {
+          barColor = IDX.POOR_CONTRACTION;
+        }
+
+        // EMA cross (chart timeframe)
+        const crossEnabled = this._input(100);
+        const crossLen1 = Math.max(1, Math.floor(this._input(101)));
+        const crossLen2 = Math.max(1, Math.floor(this._input(102)));
+        const crossEma1 = PineJS.Std.ema(closeS, crossLen1, this._context);
+        const crossEma2 = PineJS.Std.ema(closeS, crossLen2, this._context);
+        const crossEma1S = this._context.new_var(crossEma1);
+        const crossEma2S = this._context.new_var(crossEma2);
+        const crossEma1Prev = crossEma1S.get(1);
+        const crossEma2Prev = crossEma2S.get(1);
+        const goldenCross =
+          Number.isFinite(crossEma1) && Number.isFinite(crossEma2) &&
+          Number.isFinite(crossEma1Prev) && Number.isFinite(crossEma2Prev) &&
+          crossEma1Prev <= crossEma2Prev && crossEma1 > crossEma2;
+        const emaCrossValue = crossEnabled && goldenCross ? crossEma1 : NaN;
+
+        const chartMinutes = chartPeriodToMinutes(this._context?.symbol?.period);
+
+        const _maTfMinutes = (base: number) => {
+          const tfUnit = this._input(base + 3);
+          if (tfUnit === "Current") return chartMinutes;
+          return tfToMinutes(tfUnit, this._input(base + 4));
+        };
+
+        const _pickMa = (base: number, ema: number, sma: number) => {
+          if (!this._input(base + 0)) return NaN;
+          const maTfM = _maTfMinutes(base);
+          if (
+            Number.isFinite(chartMinutes) &&
+            Number.isFinite(maTfM) &&
+            chartMinutes > maTfM
+          ) {
+            return NaN;
+          }
+          if (this._input(base + 5) === "Specific" && Number.isFinite(chartMinutes)) {
+            const minM = tfToMinutes(this._input(base + 6), this._input(base + 7));
+            const maxM = tfToMinutes(this._input(base + 8), this._input(base + 9));
+            if (Number.isFinite(minM) && Number.isFinite(maxM)) {
+              if (chartMinutes < minM || chartMinutes > maxM) return NaN;
+            }
+          }
+          return this._input(base + 2) === "SMA" ? sma : ema;
+        };
+
+        if (!this._htfState) {
+          this._htfState = [];
+          for (let i = 0; i < 10; i++) {
+            this._htfState.push({ bucket: null, lastClose: NaN, closes: [] });
+          }
+        }
+        let barTimeMs = NaN;
+        try {
+          barTimeMs = PineJS.Std.time(this._context);
+        } catch {}
+
+        // MA 1 (base 0)
+        const ma1Len = Math.max(1, Math.floor(this._input(1)));
+        const ma1EmaStd = PineJS.Std.ema(closeS, ma1Len, this._context);
+        const ma1SmaStd = PineJS.Std.sma(closeS, ma1Len, this._context);
+        const ma1TfM = _maTfMinutes(0);
+        let ma1Ema = ma1EmaStd, ma1Sma = ma1SmaStd;
+        if (Number.isFinite(ma1TfM) && Number.isFinite(chartMinutes) && ma1TfM > chartMinutes) {
+          const st = this._htfState[0];
+          const bk = htfBucketKey(barTimeMs, ma1TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma1TfM);
+          ma1Ema = emit ? emaArrayLive(st.closes, close, ma1Len) : NaN;
+          ma1Sma = emit ? smaArrayLive(st.closes, close, ma1Len) : NaN;
+        }
+        const ma1Val = _pickMa(0, ma1Ema, ma1Sma);
+
+        // MA 2 (base 10)
+        const ma2Len = Math.max(1, Math.floor(this._input(11)));
+        const ma2EmaStd = PineJS.Std.ema(closeS, ma2Len, this._context);
+        const ma2SmaStd = PineJS.Std.sma(closeS, ma2Len, this._context);
+        const ma2TfM = _maTfMinutes(10);
+        let ma2Ema = ma2EmaStd, ma2Sma = ma2SmaStd;
+        if (Number.isFinite(ma2TfM) && Number.isFinite(chartMinutes) && ma2TfM > chartMinutes) {
+          const st = this._htfState[1];
+          const bk = htfBucketKey(barTimeMs, ma2TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma2TfM);
+          ma2Ema = emit ? emaArrayLive(st.closes, close, ma2Len) : NaN;
+          ma2Sma = emit ? smaArrayLive(st.closes, close, ma2Len) : NaN;
+        }
+        const ma2Val = _pickMa(10, ma2Ema, ma2Sma);
+
+        // MA 3 (base 20)
+        const ma3Len = Math.max(1, Math.floor(this._input(21)));
+        const ma3EmaStd = PineJS.Std.ema(closeS, ma3Len, this._context);
+        const ma3SmaStd = PineJS.Std.sma(closeS, ma3Len, this._context);
+        const ma3TfM = _maTfMinutes(20);
+        let ma3Ema = ma3EmaStd, ma3Sma = ma3SmaStd;
+        if (Number.isFinite(ma3TfM) && Number.isFinite(chartMinutes) && ma3TfM > chartMinutes) {
+          const st = this._htfState[2];
+          const bk = htfBucketKey(barTimeMs, ma3TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma3TfM);
+          ma3Ema = emit ? emaArrayLive(st.closes, close, ma3Len) : NaN;
+          ma3Sma = emit ? smaArrayLive(st.closes, close, ma3Len) : NaN;
+        }
+        const ma3Val = _pickMa(20, ma3Ema, ma3Sma);
+
+        // MA 4 (base 30)
+        const ma4Len = Math.max(1, Math.floor(this._input(31)));
+        const ma4EmaStd = PineJS.Std.ema(closeS, ma4Len, this._context);
+        const ma4SmaStd = PineJS.Std.sma(closeS, ma4Len, this._context);
+        const ma4TfM = _maTfMinutes(30);
+        let ma4Ema = ma4EmaStd, ma4Sma = ma4SmaStd;
+        if (Number.isFinite(ma4TfM) && Number.isFinite(chartMinutes) && ma4TfM > chartMinutes) {
+          const st = this._htfState[3];
+          const bk = htfBucketKey(barTimeMs, ma4TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma4TfM);
+          ma4Ema = emit ? emaArrayLive(st.closes, close, ma4Len) : NaN;
+          ma4Sma = emit ? smaArrayLive(st.closes, close, ma4Len) : NaN;
+        }
+        const ma4Val = _pickMa(30, ma4Ema, ma4Sma);
+
+        // MA 5 (base 40)
+        const ma5Len = Math.max(1, Math.floor(this._input(41)));
+        const ma5EmaStd = PineJS.Std.ema(closeS, ma5Len, this._context);
+        const ma5SmaStd = PineJS.Std.sma(closeS, ma5Len, this._context);
+        const ma5TfM = _maTfMinutes(40);
+        let ma5Ema = ma5EmaStd, ma5Sma = ma5SmaStd;
+        if (Number.isFinite(ma5TfM) && Number.isFinite(chartMinutes) && ma5TfM > chartMinutes) {
+          const st = this._htfState[4];
+          const bk = htfBucketKey(barTimeMs, ma5TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma5TfM);
+          ma5Ema = emit ? emaArrayLive(st.closes, close, ma5Len) : NaN;
+          ma5Sma = emit ? smaArrayLive(st.closes, close, ma5Len) : NaN;
+        }
+        const ma5Val = _pickMa(40, ma5Ema, ma5Sma);
+
+        // MA 6 (base 50)
+        const ma6Len = Math.max(1, Math.floor(this._input(51)));
+        const ma6EmaStd = PineJS.Std.ema(closeS, ma6Len, this._context);
+        const ma6SmaStd = PineJS.Std.sma(closeS, ma6Len, this._context);
+        const ma6TfM = _maTfMinutes(50);
+        let ma6Ema = ma6EmaStd, ma6Sma = ma6SmaStd;
+        if (Number.isFinite(ma6TfM) && Number.isFinite(chartMinutes) && ma6TfM > chartMinutes) {
+          const st = this._htfState[5];
+          const bk = htfBucketKey(barTimeMs, ma6TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma6TfM);
+          ma6Ema = emit ? emaArrayLive(st.closes, close, ma6Len) : NaN;
+          ma6Sma = emit ? smaArrayLive(st.closes, close, ma6Len) : NaN;
+        }
+        const ma6Val = _pickMa(50, ma6Ema, ma6Sma);
+
+        // MA 7 (base 60)
+        const ma7Len = Math.max(1, Math.floor(this._input(61)));
+        const ma7EmaStd = PineJS.Std.ema(closeS, ma7Len, this._context);
+        const ma7SmaStd = PineJS.Std.sma(closeS, ma7Len, this._context);
+        const ma7TfM = _maTfMinutes(60);
+        let ma7Ema = ma7EmaStd, ma7Sma = ma7SmaStd;
+        if (Number.isFinite(ma7TfM) && Number.isFinite(chartMinutes) && ma7TfM > chartMinutes) {
+          const st = this._htfState[6];
+          const bk = htfBucketKey(barTimeMs, ma7TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma7TfM);
+          ma7Ema = emit ? emaArrayLive(st.closes, close, ma7Len) : NaN;
+          ma7Sma = emit ? smaArrayLive(st.closes, close, ma7Len) : NaN;
+        }
+        const ma7Val = _pickMa(60, ma7Ema, ma7Sma);
+
+        // MA 8 (base 70)
+        const ma8Len = Math.max(1, Math.floor(this._input(71)));
+        const ma8EmaStd = PineJS.Std.ema(closeS, ma8Len, this._context);
+        const ma8SmaStd = PineJS.Std.sma(closeS, ma8Len, this._context);
+        const ma8TfM = _maTfMinutes(70);
+        let ma8Ema = ma8EmaStd, ma8Sma = ma8SmaStd;
+        if (Number.isFinite(ma8TfM) && Number.isFinite(chartMinutes) && ma8TfM > chartMinutes) {
+          const st = this._htfState[7];
+          const bk = htfBucketKey(barTimeMs, ma8TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma8TfM);
+          ma8Ema = emit ? emaArrayLive(st.closes, close, ma8Len) : NaN;
+          ma8Sma = emit ? smaArrayLive(st.closes, close, ma8Len) : NaN;
+        }
+        const ma8Val = _pickMa(70, ma8Ema, ma8Sma);
+
+        // MA 9 (base 80)
+        const ma9Len = Math.max(1, Math.floor(this._input(81)));
+        const ma9EmaStd = PineJS.Std.ema(closeS, ma9Len, this._context);
+        const ma9SmaStd = PineJS.Std.sma(closeS, ma9Len, this._context);
+        const ma9TfM = _maTfMinutes(80);
+        let ma9Ema = ma9EmaStd, ma9Sma = ma9SmaStd;
+        if (Number.isFinite(ma9TfM) && Number.isFinite(chartMinutes) && ma9TfM > chartMinutes) {
+          const st = this._htfState[8];
+          const bk = htfBucketKey(barTimeMs, ma9TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma9TfM);
+          ma9Ema = emit ? emaArrayLive(st.closes, close, ma9Len) : NaN;
+          ma9Sma = emit ? smaArrayLive(st.closes, close, ma9Len) : NaN;
+        }
+        const ma9Val = _pickMa(80, ma9Ema, ma9Sma);
+
+        // MA 10 (base 90)
+        const ma10Len = Math.max(1, Math.floor(this._input(91)));
+        const ma10EmaStd = PineJS.Std.ema(closeS, ma10Len, this._context);
+        const ma10SmaStd = PineJS.Std.sma(closeS, ma10Len, this._context);
+        const ma10TfM = _maTfMinutes(90);
+        let ma10Ema = ma10EmaStd, ma10Sma = ma10SmaStd;
+        if (Number.isFinite(ma10TfM) && Number.isFinite(chartMinutes) && ma10TfM > chartMinutes) {
+          const st = this._htfState[9];
+          const bk = htfBucketKey(barTimeMs, ma10TfM);
+          if (bk !== null) {
+            if (st.bucket === null) st.bucket = bk;
+            else if (bk !== st.bucket) {
+              if (Number.isFinite(st.lastClose)) {
+                st.closes.push(st.lastClose);
+                if (st.closes.length > 2000) st.closes.shift();
+              }
+              st.bucket = bk;
+            }
+            st.lastClose = close;
+          }
+          const emit = isLastBarInHtfBucket(PineJS, this._context, barTimeMs, ma10TfM);
+          ma10Ema = emit ? emaArrayLive(st.closes, close, ma10Len) : NaN;
+          ma10Sma = emit ? smaArrayLive(st.closes, close, ma10Len) : NaN;
+        }
+        const ma10Val = _pickMa(90, ma10Ema, ma10Sma);
+
+        return [
+          barColor,
+          ma1Val,
+          ma2Val,
+          ma3Val,
+          ma4Val,
+          ma5Val,
+          ma6Val,
+          ma7Val,
+          ma8Val,
+          ma9Val,
+          ma10Val,
+          emaCrossValue,
+        ];
+      };
+    },
+  };
+}
+
+export function buildRMV(PineJS: any) {
+  return {
+    name: "RMV",
+    metainfo: {
+      _metainfoVersion: 51,
+      id: "RMV@tv-basicstudies-1",
+      description: "RMV",
+      shortDescription: "RMV",
+      is_price_study: false,
+      isCustomIndicator: true,
+      format: { type: "percent", precision: 2 },
+      plots: [{ id: "plot_0", type: "line" }],
+      defaults: {
+        styles: {
+          plot_0: {
+            linestyle: 0,
+            visible: true,
+            linewidth: 2,
+            plottype: 2,
+            trackPrice: false,
+            color: DEF_RMV_COLOR,
+          },
+        },
+        inputs: { loopback: 20 },
+      },
+      styles: { plot_0: { title: "RMV", histogramBase: 0 } },
+      inputs: [
+        { id: "loopback", name: "Loopback", defval: 20, type: "integer", min: 2, max: 500 },
+      ],
+    },
+    constructor: function (this: any) {
+      this.main = function (this: any, ctx: any, inputs: any) {
+        this._context = ctx;
+        this._input = inputs;
+        this._context.select_sym(0);
+        const loopback = this._input(0);
+        const high = PineJS.Std.high(this._context);
+        const low = PineJS.Std.low(this._context);
+        const close = PineJS.Std.close(this._context);
+        const highS = this._context.new_var(high);
+        const lowS = this._context.new_var(low);
+        const closeS = this._context.new_var(close);
+        return [computeRmvScore(PineJS, this._context, highS, lowS, closeS, loopback)];
+      };
+    },
+  };
+}
+
+export function getCustomIndicators(PineJS: any) {
+  return [buildCandleClassifier(PineJS), buildRMV(PineJS)];
+}

@@ -8,6 +8,7 @@
 
 import { ChartBridge } from "../bridge/chart-bridge.js";
 import { WsDatafeed } from "../datafeed/ws-datafeed.js";
+import { getCustomIndicators } from "../indicators/custom-indicators.js";
 import { localSaveLoadAdapter } from "../storage/local-save-load-adapter.js";
 import { symbolCache } from "../storage/symbol-cache.js";
 
@@ -24,7 +25,7 @@ export interface ChartInitOptions {
 
 export class ChartContainer {
   public readonly chartId: string;
-  private widget: any = null;
+  public widget: any = null;
   private bridge: ChartBridge;
   private datafeed: WsDatafeed;
   private ready = false;
@@ -72,6 +73,9 @@ export class ChartContainer {
       save_load_adapter: localSaveLoadAdapter,
       load_last_chart: true,
       auto_save_delay: 2,
+      custom_indicators_getter: (PineJS: any) => {
+        return Promise.resolve(getCustomIndicators(PineJS));
+      },
       enabled_features: [
         "study_templates",
         "show_symbol_logos",
@@ -208,9 +212,13 @@ export class ChartContainer {
     this.bridge.registerRpc("applyIndicator", async (args: { name: string; inputs?: Record<string, any> }) => {
       if (!this.widget || !this.ready) return;
       const inputs = Array.isArray(args.inputs) ? {} : (args.inputs ?? {});
-      const res = await this.widget.activeChart().createStudy(args.name, false, false, inputs);
-      this.triggerSave("applyIndicator");
-      return res;
+      try {
+        const res = await this.widget.activeChart().createStudy(args.name, false, false, inputs);
+        this.triggerSave("applyIndicator");
+        return res;
+      } catch (err) {
+        console.error("[ChartContainer] createStudy failed:", err);
+      }
     });
 
     this.bridge.registerRpc("getChartState", async () => {

@@ -57,6 +57,7 @@
         initialResolution: resolution,
         theme,
       });
+      window.__chartContainer = container;
 
       window.addEventListener("message", (e) => {
         if (e.data?.type === "terminal:chart:event" && e.data?.event === "ready") {

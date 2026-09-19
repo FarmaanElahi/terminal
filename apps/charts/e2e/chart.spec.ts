@@ -283,5 +283,37 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
     });
     expect(afterReload).toBeGreaterThanOrEqual(1);
   });
+
+  test("9. Smart Candle Classifier custom indicator applies cleanly via host bridge and renders on the chart", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Click "+ Smart Candle" button on host harness
+    const btnSmartCandle = page.locator("#btn_add_smart_candle");
+    await btnSmartCandle.click();
+    await expect(
+      page.locator(".log-line", { hasText: 'applyIndicator("Smart Candle Classifier")' }),
+    ).toBeVisible();
+
+    // Verify inside the chart iframe that the study exists on the active chart
+    const studyCreated = await page.frameLocator("#chart_frame").locator("#tv_chart_container").evaluate(async () => {
+      const container = (window as any).__chartContainer;
+      const widget = container?.widget;
+      if (!widget) return false;
+      const chart = widget.activeChart();
+      for (let i = 0; i < 30; i++) {
+        const studies = chart.getAllStudies();
+        if (studies.length > 0) return true;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      return false;
+    });
+
+    expect(studyCreated).toBe(true);
+  });
 });
 

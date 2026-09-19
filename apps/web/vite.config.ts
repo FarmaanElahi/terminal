@@ -11,13 +11,8 @@ export default defineConfig(({ command }) => {
       plugins: [
         devServer({
           entry: "src/server/index.ts",
-          // Don't proxy these paths to Hono; let Vite serve them
-          exclude: [
-            /^\/@.+$/,
-            /^\/src\/.+$/,
-            /^\/node_modules\/.+$/,
-            /\.(?:ts|tsx|js|jsx|css|html)$/,
-          ],
+          // Only forward /api, /proxy, and /feed to Hono; let Vite handle index.html, client code & assets
+          exclude: [/^(?!\/(api|proxy|feed)).*$/],
         }),
         react(),
         tailwindcss(),

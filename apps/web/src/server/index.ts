@@ -45,7 +45,10 @@ app.route("/feed", feedRoute);
 // ─── SPA fallthrough ──────────────────────────────────────────────────────────
 // Static assets + React client are served from ASSETS binding
 app.all("*", async (c) => {
-  return c.env.ASSETS.fetch(c.req.raw);
+  if (c.env?.ASSETS) {
+    return c.env.ASSETS.fetch(c.req.raw);
+  }
+  return c.text("Not found", 404);
 });
 
 export default app;

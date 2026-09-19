@@ -1,13 +1,9 @@
 /**
  * LayoutEngine — renders the dashboard pane grid.
- * For now: a single chart pane that embeds the TradingView chart iframe.
+ * Mounts native ChartWidget connected to /feed WebSocket.
  */
 import { useLayoutStore } from "../../stores/layout-store";
-
-const CHART_BASE_URL =
-  import.meta.env.DEV
-    ? "https://terminal-market-data.devfarmaan.workers.dev/chart.html"
-    : "/chart.html";
+import { ChartWidget } from "../chart/ChartWidget";
 
 export function LayoutEngine() {
   const panes = useLayoutStore((s) => s.panes);
@@ -24,17 +20,14 @@ export function LayoutEngine() {
     >
       {panes.map((pane) => {
         if (pane.type === "chart") {
-          const src = `${CHART_BASE_URL}?symbol=${encodeURIComponent(pane.symbol ?? "NSE:NIFTY")}&interval=${pane.resolution ?? "15"}`;
           return (
             <div
               key={pane.id}
               style={{ flex: 1, background: "var(--background)", overflow: "hidden" }}
             >
-              <iframe
-                src={src}
-                style={{ width: "100%", height: "100%", border: "none" }}
-                title={`Chart: ${pane.symbol}`}
-                allow="fullscreen"
+              <ChartWidget
+                symbol={pane.symbol ?? "NSE:NIFTY"}
+                resolution={pane.resolution ?? "15"}
               />
             </div>
           );

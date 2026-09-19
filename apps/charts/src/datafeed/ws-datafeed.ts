@@ -198,11 +198,6 @@ export class WsDatafeed {
    */
   private readonly pendingRequests = new Map<string, Promise<void>>();
 
-  /** Clear the local cache for a specific key. */
-  private clearLocalCache(key: string): void {
-    this.localBarCache.delete(key);
-  }
-
   async getBars(
     symbolInfo: LibrarySymbolInfo,
     resolution: string,
@@ -216,78 +211,113 @@ export class WsDatafeed {
       const cacheKey = `${symbolInfo.ticker}:${resolution}`;
       const maxAllowedTime = firstDataRequest ? to * 1000 : to * 1000 - 1;
 
-      // On fresh chart load: only clear if cache is empty or older than 15 seconds.
-      // This prevents multiple indicators / subseries that load at the same time
-      // from wiping out each other's fresh cache!
-      const existingEntry = this.localBarCache.get(cacheKey);
-      if (
-        firstDataRequest &&
-        existingEntry &&
-        Date.now() - existingEntry.fetchedAt > 15000
-      ) {
-        this.clearLocalCache(cacheKey);
+      let cacheEntry = this.localBarCache.get(cacheKey);
+      if (!cacheEntry) {
+        cacheEntry = {
+          bars: new Map(),
+          noMoreOlderData: false,
+          fetchedAt: 0,
+        };
+        this.localBarCache.set(cacheKey, cacheEntry);
       }
 
       // Pure helper: get available bars up to maxAllowedTime from local cache
       const getAvailable = (): DatafeedBar[] => {
-        const entry = this.localBarCache.get(cacheKey);
-        if (!entry || entry.bars.size === 0) return [];
-        return Array.from(entry.bars.values())
+        if (!cacheEntry || cacheEntry.bars.size === 0) return [];
+        return Array.from(cacheEntry.bars.values())
           .filter((b) => b.time <= maxAllowedTime)
           .sort((a, b) => a.time - b.time);
       };
 
-      // Fast path: cache hit → serve immediately from memory
-      const cachedBars = getAvailable();
-      if (cachedBars.length > 0) {
-        console.log(`[ws-datafeed:getBars] cache hit (${cachedBars.length} bars)`);
-        onHistoryCallback(cachedBars, { noData: false });
-        return;
+      // Helper: find the earliest bar timestamp currently in cache
+      const getEarliestTimeMs = (): number | null => {
+        if (!cacheEntry || cacheEntry.bars.size === 0) return null;
+        let earliest = Infinity;
+        for (const t of cacheEntry.bars.keys()) {
+          if (t < earliest) earliest = t;
+        }
+        return earliest === Infinity ? null : earliest;
+      };
+
+      // Fast path: if not firstDataRequest, check if we already have sufficient bars
+      if (!firstDataRequest) {
+        const cachedBars = getAvailable();
+        if (cachedBars.length >= countBack || (cacheEntry.noMoreOlderData && cachedBars.length > 0)) {
+          console.log(`[ws-datafeed:getBars] cache hit (${cachedBars.length} bars)`);
+          onHistoryCallback(cachedBars, { noData: false });
+          return;
+        }
+        if (cacheEntry.noMoreOlderData && cachedBars.length === 0) {
+          console.log(`[ws-datafeed:getBars] noMoreOlderData=true`);
+          onHistoryCallback([], { noData: true });
+          return;
+        }
       }
 
-      const existing = this.localBarCache.get(cacheKey);
-      if (existing?.noMoreOlderData) {
-        console.log(`[ws-datafeed:getBars] noMoreOlderData=true`);
-        onHistoryCallback([], { noData: true });
-        return;
-      }
-
-      // Cache miss: either fire a new request or piggyback on an existing one
+      // We need data. Use in-flight dedup per cacheKey
       let pending = this.pendingRequests.get(cacheKey);
       if (!pending) {
         pending = (async () => {
-          console.log(`[ws-datafeed:getBars] sending transport.getBars...`);
-          const resp = await this.transport.getBars(this.chartId, {
-            symbol: symbolInfo.ticker,
-            resolution,
-            toSec: to,
-            countBack,
-            firstDataRequest: Boolean(firstDataRequest),
-          });
-          console.log(`[ws-datafeed:getBars] received resp: ${resp.bars.length} bars, noData=${resp.noData}`);
+          let iteration = 0;
+          const maxIterations = 10; // Safety cap (100 years of daily data)
 
-          let cacheEntry = this.localBarCache.get(cacheKey);
-          if (!cacheEntry) {
-            cacheEntry = {
-              bars: new Map(),
-              noMoreOlderData: false,
-              fetchedAt: Date.now(),
-            };
-            this.localBarCache.set(cacheKey, cacheEntry);
-          } else {
-            cacheEntry.fetchedAt = Date.now();
-          }
+          while (!cacheEntry.noMoreOlderData && iteration < maxIterations) {
+            iteration++;
+            const available = getAvailable();
 
-          let newBarsCount = 0;
-          for (const bar of resp.bars) {
-            if (!cacheEntry.bars.has(bar.time)) {
-              newBarsCount++;
+            // On firstDataRequest, one fetch of the latest chunk is sufficient
+            if (firstDataRequest && available.length > 0) {
+              break;
             }
-            cacheEntry.bars.set(bar.time, bar);
-          }
 
-          if (resp.noData || resp.bars.length === 0 || newBarsCount === 0) {
-            cacheEntry.noMoreOlderData = true;
+            // On pagination: check if requested range is satisfied
+            if (!firstDataRequest && available.length > 0) {
+              const earliestTimeMs = getEarliestTimeMs();
+              const countSatisfied = available.length >= countBack;
+              const rangeSatisfied =
+                periodParams.from && earliestTimeMs !== null
+                  ? earliestTimeMs <= periodParams.from * 1000
+                  : false;
+
+              if (countSatisfied || rangeSatisfied) {
+                break;
+              }
+            }
+
+            // Target toSec: on firstDataRequest or empty cache, fetch up to requested `to`.
+            // When paginating older data, ALWAYS fetch backwards from the earliest candle
+            // currently in cache! This guarantees zero gaps between batches.
+            const earliestTimeMs = getEarliestTimeMs();
+            let fetchToSec: number;
+            if (firstDataRequest || earliestTimeMs === null) {
+              fetchToSec = to;
+            } else {
+              fetchToSec = Math.floor(earliestTimeMs / 1000);
+            }
+
+            console.log(`[ws-datafeed:getBars] fetching from transport, toSec=${fetchToSec}...`);
+            const resp = await this.transport.getBars(this.chartId, {
+              symbol: symbolInfo.ticker,
+              resolution,
+              toSec: fetchToSec,
+              countBack,
+              firstDataRequest: Boolean(firstDataRequest && earliestTimeMs === null),
+            });
+            console.log(`[ws-datafeed:getBars] received resp: ${resp.bars.length} bars, noData=${resp.noData}`);
+
+            cacheEntry.fetchedAt = Date.now();
+            let newBarsCount = 0;
+            for (const bar of resp.bars) {
+              if (!cacheEntry.bars.has(bar.time)) {
+                newBarsCount++;
+              }
+              cacheEntry.bars.set(bar.time, bar);
+            }
+
+            if (resp.noData || resp.bars.length === 0 || newBarsCount === 0) {
+              cacheEntry.noMoreOlderData = true;
+              break;
+            }
           }
         })().finally(() => {
           this.pendingRequests.delete(cacheKey);
@@ -338,6 +368,7 @@ export class WsDatafeed {
   }
 
   dispose(): void {
+    this.localBarCache.clear();
     this.transport.closeChart(this.chartId);
   }
 }

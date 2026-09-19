@@ -110,6 +110,10 @@ export class TradingViewClient {
 
   connect(): void {
     if (this.isStopped) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.currentStatus === "connecting" || this.currentStatus === "connected") return;
     this.setStatus("connecting", "Connecting to TradingView upstream...");
     void this.performConnect();
@@ -178,10 +182,12 @@ export class TradingViewClient {
 
       // Restore active sessions if any exist
       for (const session of this.sessions.values()) {
-        session.seenTimes.clear();
-        session.isSymbolResolved = false;
-        session.hasCompletedInitial = false;
-        this.sendSessionInit(session.csId, session.symbol, session.resolution, 300);
+        if (session.isLiveSubscription) {
+          session.seenTimes.clear();
+          session.isSymbolResolved = false;
+          session.hasCompletedInitial = false;
+          this.sendSessionInit(session.csId, session.symbol, session.resolution, 300);
+        }
       }
     } catch (err) {
       console.warn("[TradingViewClient] connect error:", err);
@@ -230,28 +236,43 @@ export class TradingViewClient {
 
   /**
    * Fetches historical bars for a given symbol and resolution.
-   * If firstDataRequest=true, resets the session so create_series is used (fetches latest candles).
+   * If firstDataRequest=true, cleanly closes any existing session and creates a fresh one.
    * If session already completed initial batch, fetches older bars via request_more_data.
    */
   async fetchBars(symbol: string, resolution: string, count = 300, firstDataRequest = false): Promise<RawBar[]> {
-    await this.waitUntilReady();
-
-    const session = this.getOrCreateSession(symbol, resolution);
-
-    // On firstDataRequest, reset the session so we re-fetch the latest candles via create_series
-    // rather than continuing from wherever a stale session left off with request_more_data.
-    if (firstDataRequest && session.hasCompletedInitial) {
-      session.hasCompletedInitial = false;
-      session.seenTimes.clear();
+    if (firstDataRequest) {
+      const seriesKey = `${symbol}:${resolution}`;
+      const existingCsId = this.seriesSessions.get(seriesKey);
+      if (existingCsId) {
+        const existingSession = this.sessions.get(existingCsId);
+        const wasLive = existingSession?.isLiveSubscription;
+        this.closeSession(existingCsId);
+        const newSession = this.getOrCreateSession(symbol, resolution);
+        if (wasLive) newSession.isLiveSubscription = true;
+      }
     }
 
-    return this.enqueue(session, async () => {
-      if (!session.hasCompletedInitial) {
-        return this.doInitialFetch(session, count);
-      } else {
-        return this.doRequestMore(session, count);
+    const doFetch = async () => {
+      await this.waitUntilReady();
+      const session = this.getOrCreateSession(symbol, resolution);
+      return this.enqueue(session, async () => {
+        if (!session.hasCompletedInitial) {
+          return this.doInitialFetch(session, count);
+        } else {
+          return this.doRequestMore(session, count);
+        }
+      });
+    };
+
+    try {
+      return await doFetch();
+    } catch (err: any) {
+      if (err?.message?.includes("disconnected") || err?.message?.includes("Timeout")) {
+        console.warn(`[TradingViewClient] Retrying fetchBars for ${symbol} after disconnect...`);
+        return await doFetch();
       }
-    });
+      throw err;
+    }
   }
 
   private doInitialFetch(session: ActiveTvSession, count: number): Promise<RawBar[]> {
@@ -522,11 +543,15 @@ export class TradingViewClient {
   private handleSocketClose(): void {
     if (this.isStopped) return;
     this.ws = null;
-    for (const session of this.sessions.values()) {
+    for (const [csId, session] of Array.from(this.sessions.entries())) {
       if (session.pending) {
         clearTimeout(session.pending.timer);
         session.pending.reject(new Error("TradingView upstream disconnected"));
         session.pending = undefined;
+      }
+      if (!session.isLiveSubscription) {
+        this.sessions.delete(csId);
+        this.seriesSessions.delete(`${session.symbol}:${session.resolution}`);
       }
     }
     this.setStatus("reconnecting", "TradingView upstream connection dropped, reconnecting...");

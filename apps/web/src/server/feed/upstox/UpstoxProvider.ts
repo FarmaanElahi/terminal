@@ -55,41 +55,63 @@ function parseResolution(resolution: string): {
 }
 
 function toDateString(toSec: number): string {
-  const d = new Date(toSec * 1000);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  // Indian market sessions are anchored in Asia/Kolkata
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(toSec * 1000),
+  );
 }
 
 export class UpstoxProvider implements MarketDataProvider {
   readonly id = "upstox";
 
-  resolveInstrumentKey(symbol: string, symbolItem?: BackendSymbolItem): string | null {
+  resolveInstrumentKey(symbol: string, symbolItem?: BackendSymbolItem): string {
     if (symbolItem) {
-      const exch = (symbolItem.exch || "NSE").toUpperCase();
+      if (!symbolItem.exch) {
+        throw new Error(
+          `Symbol "${symbolItem.s || symbol}" is missing required exchange property`,
+        );
+      }
+      const exch = symbolItem.exch.toUpperCase();
+
       if (symbolItem.type === "index") {
         const known = KNOWN_UPSTOX_INDICES[symbolItem.s];
         if (known) return known;
         if (symbolItem.providers?.upstox) return symbolItem.providers.upstox;
         return `${exch}_INDEX|${symbolItem.n}`;
       }
+
       if (symbolItem.isin) {
         return `${exch}_EQ|${symbolItem.isin}`;
       }
+
       if (symbolItem.providers?.upstox) {
         return symbolItem.providers.upstox;
       }
+
       return `${exch}_EQ|${symbolItem.n}`;
     }
 
-    // Fallback: heuristic resolution from "EXCHANGE:TICKER"
+    // Direct symbol resolution without catalog item
     const known = KNOWN_UPSTOX_INDICES[symbol];
     if (known) return known;
 
+    if (!symbol.includes(":")) {
+      throw new Error(
+        `Invalid symbol format: "${symbol}". Expected "EXCHANGE:TICKER" (e.g. "NSE:INFY")`,
+      );
+    }
+
     const parts = symbol.split(":");
-    const exch = parts.length > 1 ? parts[0]!.toUpperCase() : "NSE";
-    const ticker = parts.length > 1 ? parts[1]! : parts[0]!;
+    const rawExch = parts[0]?.trim();
+    const ticker = parts[1]?.trim();
+
+    if (!rawExch || !ticker) {
+      throw new Error(
+        `Invalid symbol format: "${symbol}". Both exchange and ticker must be non-empty`,
+      );
+    }
+
+    const exch = rawExch.toUpperCase();
     return `${exch}_EQ|${ticker}`;
   }
 
@@ -98,14 +120,13 @@ export class UpstoxProvider implements MarketDataProvider {
     symbolItem?: BackendSymbolItem,
   ): Promise<CompactBar[]> {
     const instrumentKey = this.resolveInstrumentKey(params.symbol, symbolItem);
-    if (!instrumentKey) {
-      return [];
-    }
 
     const { unit, interval, isDailyOrAbove } = parseResolution(params.tf);
     const toDate = toDateString(params.toSec);
+    const todayIst = toDateString(Date.now() / 1000);
+    const isRequestingToday = toDate >= todayIst;
 
-    // 1. Fetch historical chunk up to toDate
+    // 1. Fetch completed historical candles up to toDate
     const histUrl = `${UPSTOX_API_BASE}/historical-candle/${encodeURIComponent(
       instrumentKey,
     )}/${unit}/${interval}/${toDate}`;
@@ -123,8 +144,8 @@ export class UpstoxProvider implements MarketDataProvider {
       }
     }
 
-    // 2. If intraday minute resolution, also grab current intraday candles to complete the dataset
-    if (!isDailyOrAbove) {
+    // 2. If the requested range includes today, fetch intraday data for today's trading session
+    if (isRequestingToday) {
       const intradayUrl = `${UPSTOX_API_BASE}/historical-candle/intraday/${encodeURIComponent(
         instrumentKey,
       )}/${unit}/${interval}`;
@@ -136,7 +157,7 @@ export class UpstoxProvider implements MarketDataProvider {
       if (intraResp.ok) {
         const intraJson = (await intraResp.json()) as any;
         const intraCandles = intraJson?.data?.candles;
-        if (Array.isArray(intraCandles)) {
+        if (Array.isArray(intraCandles) && intraCandles.length > 0) {
           const intraBars = this.parseCandles(intraCandles, isDailyOrAbove);
           const barMap = new Map<number, CompactBar>();
           for (const b of bars) barMap.set(b[0], b);

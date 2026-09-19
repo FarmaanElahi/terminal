@@ -1,0 +1,227 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("Unified Trading Terminal Chart Widget", () => {
+  test("1. Market data /symbols endpoint serves opaque catalog without broker tokens", async ({
+    request,
+  }) => {
+    // Initial fetch
+    const res1 = await request.get("/symbols");
+    expect(res1.status()).toBe(200);
+
+    const body = await res1.json();
+    expect(body).toHaveProperty("exchanges");
+    expect(body.exchanges).toHaveProperty("NSE");
+    expect(body.exchanges.NSE.timezone).toBe("Asia/Kolkata");
+    expect(Array.isArray(body.symbols)).toBe(true);
+
+    const nifty = body.symbols.find((s: any) => s.s === "NSE:NIFTY");
+    expect(nifty).toBeDefined();
+    // Verify broker/provider keys are stripped from client catalog
+    expect(nifty.providers).toBeUndefined();
+    expect(nifty.logoid).toBe("indices/nifty-50");
+
+    const etag = res1.headers()["etag"];
+    expect(etag).toBeTruthy();
+
+    // Conditional fetch with If-None-Match
+    const res2 = await request.get("/symbols", {
+      headers: {
+        "If-None-Match": etag,
+      },
+    });
+    expect(res2.status()).toBe(304);
+  });
+
+  test("1.5. Logo proxy serves SVG with CORS and immutable cache", async ({
+    request,
+  }) => {
+    const res = await request.get("/logo/indices/nifty-50.svg");
+    expect(res.status()).toBe(200);
+    const contentType = res.headers()["content-type"];
+    expect(contentType).toContain("image/svg+xml");
+    const cacheControl = res.headers()["cache-control"];
+    expect(cacheControl).toContain("immutable");
+  });
+
+  test("2. Standalone chart.html boots and mounts TradingView widget", async ({
+    page,
+  }) => {
+    await page.goto("/chart.html?symbol=NSE:NIFTY&interval=15");
+
+    // Container exists
+    const container = page.locator("#tv_chart_container");
+    await expect(container).toBeVisible();
+
+    // TradingView injects an iframe into the container
+    const tvIframe = container.locator("iframe");
+    await expect(tvIframe).toBeVisible({ timeout: 25000 });
+
+    // Wait for chart loading overlay to hide
+    const loadingOverlay = page.locator("#chart_loading");
+    await expect(loadingOverlay).toHaveClass(/hidden/, { timeout: 30000 });
+
+    // Verify localStorage has populated symbol catalog
+    const cachedSymbols = await page.evaluate(() => {
+      return localStorage.getItem("terminal:chart:symbols");
+    });
+    expect(cachedSymbols).toBeTruthy();
+    const parsed = JSON.parse(cachedSymbols!);
+    expect(parsed.symbols.length).toBeGreaterThan(0);
+  });
+
+  test("3. Host harness communicates with chart container via ChartBridge", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const eventLog = page.locator("#event_log");
+    await expect(eventLog).toBeVisible();
+
+    // Wait for chart ready signal from bridge
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Test Resolution switch
+    const btn5m = page.locator(".res-btn[data-res='5']");
+    await btn5m.click();
+    await expect(
+      page.locator(".log-line", { hasText: 'Host calling setResolution("5")' }),
+    ).toBeVisible();
+
+    // Test Indicator injection
+    const btnRsi = page.locator("#btn_add_rsi");
+    await btnRsi.click();
+    await expect(
+      page.locator(".log-line", { hasText: 'applyIndicator("Relative Strength Index")' }),
+    ).toBeVisible();
+
+    // Test Symbol change
+    const symbolSelect = page.locator("#symbol_select");
+    await symbolSelect.selectOption("NSE:RELIANCE");
+    await expect(
+      page.locator(".log-line", { hasText: 'Host calling setSymbol("NSE:RELIANCE")' }),
+    ).toBeVisible();
+  });
+
+  test("4. WebSocket datafeed loads real historical candles into TradingView", async ({
+    page,
+  }) => {
+    await page.goto("/chart.html?symbol=NSE:RELIANCE&interval=15");
+
+    // Wait until chart is ready
+    await expect(page.locator("#chart_loading")).toHaveClass(/hidden/, { timeout: 30000 });
+
+    // Verify TradingView canvas rendered
+    const frame = page.frameLocator("#tv_chart_container iframe");
+    const chartCanvas = frame.locator(".chart-gui-wrapper, canvas").first();
+    await expect(chartCanvas).toBeVisible({ timeout: 10000 });
+  });
+
+  test("5. LocalSaveLoadAdapter saves and retrieves chart states in localStorage", async ({
+    page,
+  }) => {
+    await page.goto("/chart.html?symbol=NSE:NIFTY&interval=15");
+    await expect(page.locator("#chart_loading")).toHaveClass(/hidden/, { timeout: 30000 });
+
+    // Test saving and loading chart layout via adapter in page context
+    const result = await page.evaluate(async () => {
+      const modPath = "/src/storage/local-save-load-adapter.ts";
+      const mod = await import(/* @vite-ignore */ modPath);
+      const adapter = mod.localSaveLoadAdapter;
+      const chartId = await adapter.saveChart({
+        name: "Test Layout",
+        symbol: "NSE:NIFTY",
+        resolution: "15",
+        content: JSON.stringify({ version: 1, test: true }),
+      });
+      const loaded = await adapter.getChartContent(chartId);
+      const list = await adapter.getAllCharts();
+      return { chartId, loaded, count: list.length };
+    });
+
+    expect(result.chartId).toBeTruthy();
+    expect(JSON.parse(result.loaded)).toEqual({ version: 1, test: true });
+    expect(result.count).toBeGreaterThanOrEqual(1);
+  });
+
+  test("6. Panning / scrolling left loads older historical data smoothly without error loops", async ({
+    page,
+  }) => {
+    const errorLogs: string[] = [];
+    page.on("console", (msg) => {
+      if (
+        msg.type() === "error" ||
+        msg.text().includes("Incremental update failed") ||
+        msg.text().includes("time violation")
+      ) {
+        errorLogs.push(msg.text());
+      }
+    });
+
+    await page.goto("/chart.html?symbol=NSE:NIFTY&interval=15");
+    await expect(page.locator("#chart_loading")).toHaveClass(/hidden/, { timeout: 30000 });
+
+    const frame = page.frameLocator("#tv_chart_container iframe");
+    const chartCanvas = frame.locator(".chart-gui-wrapper, canvas").first();
+    await chartCanvas.waitFor({ state: "visible", timeout: 10000 });
+    await chartCanvas.click();
+
+    const box = await chartCanvas.boundingBox();
+    if (box) {
+      const startX = box.x + box.width * 0.3;
+      const endX = box.x + box.width * 0.8;
+      const centerY = box.y + box.height * 0.5;
+
+      for (let i = 0; i < 5; i++) {
+        await page.mouse.move(startX, centerY);
+        await page.mouse.down();
+        await page.mouse.move(endX, centerY, { steps: 5 });
+        await page.mouse.up();
+        await page.waitForTimeout(300);
+      }
+    }
+
+    expect(errorLogs).toEqual([]);
+  });
+
+  test("7. Multiplexed WebSocket transport supports concurrent chart requests", async ({
+    page,
+  }) => {
+    await page.goto("/chart.html?symbol=NSE:NIFTY&interval=15");
+    await expect(page.locator("#chart_loading")).toHaveClass(/hidden/, { timeout: 30000 });
+
+    // Test concurrent multiplexed requests via WsChartTransport
+    const result = await page.evaluate(async () => {
+      const modPath = "/src/datafeed/ws-chart-transport.ts";
+      const mod: any = await import(/* @vite-ignore */ modPath);
+      const transport = mod.WsChartTransport.getInstance();
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const [res1, res2] = await Promise.all([
+        transport.getBars("chart_alpha", {
+          symbol: "NSE:NIFTY",
+          resolution: "15",
+          toSec: nowSec,
+          countBack: 5,
+          firstDataRequest: true,
+        }),
+        transport.getBars("chart_beta", {
+          symbol: "NSE:RELIANCE",
+          resolution: "15",
+          toSec: nowSec,
+          countBack: 5,
+          firstDataRequest: true,
+        }),
+      ]);
+
+      return {
+        bars1Count: res1.bars.length,
+        bars2Count: res2.bars.length,
+      };
+    });
+
+    expect(result.bars1Count).toBeGreaterThan(0);
+    expect(result.bars2Count).toBeGreaterThan(0);
+  });
+});

@@ -38,6 +38,7 @@ describe("feedUpdateToQuoteData", () => {
       ltpc: {
         ltp: 2850.5,
         ltt: 1710000000000,
+        ltq: 1,
         cp: 2800.0,
       },
       vtt: 1500000,
@@ -89,7 +90,7 @@ describe("UpstoxQuoteProvider", () => {
     // Emit update and verify onQuote receives TV symbol
     feed.emit({
       instrumentKey: "NSE_INDEX|Nifty 50",
-      ltpc: { ltp: 22500, cp: 22400, ltt: 1710000000000 },
+      ltpc: { ltp: 22500, cp: 22400, ltt: 1710000000000, ltq: 1 },
       depth: [],
       ohlc: [],
     });

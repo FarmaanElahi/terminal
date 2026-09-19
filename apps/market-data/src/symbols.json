@@ -1,0 +1,351 @@
+{
+  "exchanges": {
+    "NSE": {
+      "name": "National Stock Exchange of India",
+      "timezone": "Asia/Kolkata",
+      "currency": "INR"
+    },
+    "BSE": {
+      "name": "Bombay Stock Exchange",
+      "timezone": "Asia/Kolkata",
+      "currency": "INR"
+    }
+  },
+  "symbols": [
+    {
+      "s": "NSE:NIFTY",
+      "n": "NIFTY 50",
+      "d": "Nifty 50 Index",
+      "type": "index",
+      "exch": "NSE",
+      "logoid": "indices/nifty-50",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_INDEX|Nifty 50"
+      }
+    },
+    {
+      "s": "NSE:BANKNIFTY",
+      "n": "BANK NIFTY",
+      "d": "Nifty Bank Index",
+      "type": "index",
+      "exch": "NSE",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_INDEX|Nifty Bank"
+      }
+    },
+    {
+      "s": "BSE:SENSEX",
+      "n": "SENSEX",
+      "d": "BSE SENSEX Index",
+      "type": "index",
+      "exch": "BSE",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "BSE_INDEX|SENSEX"
+      }
+    },
+    {
+      "s": "NSE:FINNIFTY",
+      "n": "FIN NIFTY",
+      "d": "Nifty Financial Services Index",
+      "type": "index",
+      "exch": "NSE",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_INDEX|Nifty Fin Service"
+      }
+    },
+    {
+      "s": "NSE:CNXIT",
+      "n": "NIFTY IT",
+      "d": "Nifty IT Index",
+      "type": "index",
+      "exch": "NSE",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_INDEX|Nifty IT"
+      }
+    },
+    {
+      "s": "NSE:RELIANCE",
+      "n": "RELIANCE",
+      "d": "Reliance Industries Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "reliance",
+      "isin": "INE002A01018",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE002A01018"
+      }
+    },
+    {
+      "s": "NSE:TCS",
+      "n": "TCS",
+      "d": "Tata Consultancy Services Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "isin": "INE467B01029",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE467B01029"
+      }
+    },
+    {
+      "s": "NSE:HDFCBANK",
+      "n": "HDFCBANK",
+      "d": "HDFC Bank Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "hdfc-bank",
+      "isin": "INE040A01034",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE040A01034"
+      }
+    },
+    {
+      "s": "NSE:INFY",
+      "n": "INFY",
+      "d": "Infosys Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "infosys",
+      "isin": "INE009A01021",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE009A01021"
+      }
+    },
+    {
+      "s": "NSE:ICICIBANK",
+      "n": "ICICIBANK",
+      "d": "ICICI Bank Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "icici-bank",
+      "isin": "INE090A01021",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE090A01021"
+      }
+    },
+    {
+      "s": "NSE:SBIN",
+      "n": "SBIN",
+      "d": "State Bank of India",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "state-bank-of-india",
+      "isin": "INE062A01020",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE062A01020"
+      }
+    },
+    {
+      "s": "NSE:BHARTIARTL",
+      "n": "BHARTIARTL",
+      "d": "Bharti Airtel Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "bharti-airtel",
+      "isin": "INE397D01024",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE397D01024"
+      }
+    },
+    {
+      "s": "NSE:ITC",
+      "n": "ITC",
+      "d": "ITC Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "itc",
+      "isin": "INE154A01025",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE154A01025"
+      }
+    },
+    {
+      "s": "NSE:KOTAKBANK",
+      "n": "KOTAKBANK",
+      "d": "Kotak Mahindra Bank Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "kotak-mahindra-bank",
+      "isin": "INE237A01028",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE237A01028"
+      }
+    },
+    {
+      "s": "NSE:LT",
+      "n": "LT",
+      "d": "Larsen & Toubro Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "larsen-and-toubro",
+      "isin": "INE018A01030",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE018A01030"
+      }
+    },
+    {
+      "s": "NSE:TATAMOTORS",
+      "n": "TATAMOTORS",
+      "d": "Tata Motors Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "tata-motors",
+      "isin": "INE155A01022",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE155A01022"
+      }
+    },
+    {
+      "s": "NSE:SUNPHARMA",
+      "n": "SUNPHARMA",
+      "d": "Sun Pharmaceutical Industries Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "sun-pharmaceutical-industries",
+      "isin": "INE044A01036",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE044A01036"
+      }
+    },
+    {
+      "s": "NSE:MARUTI",
+      "n": "MARUTI",
+      "d": "Maruti Suzuki India Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "maruti-suzuki",
+      "isin": "INE585B01010",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE585B01010"
+      }
+    },
+    {
+      "s": "NSE:AXISBANK",
+      "n": "AXISBANK",
+      "d": "Axis Bank Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "axis-bank",
+      "isin": "INE238A01034",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE238A01034"
+      }
+    },
+    {
+      "s": "NSE:TITAN",
+      "n": "TITAN",
+      "d": "Titan Company Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "titan",
+      "isin": "INE280A01028",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE280A01028"
+      }
+    },
+    {
+      "s": "NSE:BAJFINANCE",
+      "n": "BAJFINANCE",
+      "d": "Bajaj Finance Limited",
+      "type": "stock",
+      "exch": "NSE",
+      "logoid": "bajaj-finance",
+      "isin": "INE296A01024",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "NSE_EQ|INE296A01024"
+      }
+    },
+    {
+      "s": "BSE:RELIANCE",
+      "n": "RELIANCE",
+      "d": "Reliance Industries Limited",
+      "type": "stock",
+      "exch": "BSE",
+      "logoid": "reliance-industries",
+      "isin": "INE002A01018",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "BSE_EQ|INE002A01018"
+      }
+    },
+    {
+      "s": "BSE:TCS",
+      "n": "TCS",
+      "d": "Tata Consultancy Services Limited",
+      "type": "stock",
+      "exch": "BSE",
+      "logoid": "tata-consultancy-services",
+      "isin": "INE467B01029",
+      "session": "0915-1530",
+      "pricescale": 100,
+      "minmov": 5,
+      "providers": {
+        "upstox": "BSE_EQ|INE467B01029"
+      }
+    }
+  ]
+}

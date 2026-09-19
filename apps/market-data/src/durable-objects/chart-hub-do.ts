@@ -97,6 +97,55 @@ export class ChartHubDO implements DurableObject {
       onStatusChange: (status) => this.handleMarketStatusChange(status),
       onTick: (tick) => this.handleUpstoxTick(tick),
     });
+
+    // Asynchronously resolve token from secret store if not set synchronously
+    if (!token) {
+      void this.ensureTokenResolved();
+    }
+  }
+
+  applyToken(token: string | null): void {
+    if (!token) return;
+    this.upstoxClient.setToken(token);
+    if (
+      this.lastMarketStatus.status === "connection_error" &&
+      this.lastMarketStatus.message?.includes("Missing Upstox read token")
+    ) {
+      this.lastMarketStatus = {
+        type: "market_status",
+        status: "idle",
+        timestamp: Date.now(),
+      };
+    }
+  }
+
+  async ensureTokenResolved(): Promise<string | null> {
+    if (this.env?.UPSTOX_SECRET && typeof this.env.UPSTOX_SECRET.get === "function") {
+      try {
+        const val = await this.env.UPSTOX_SECRET.get();
+        if (typeof val === "string" && val.trim().length > 0) {
+          const t = val.trim();
+          this.applyToken(t);
+          return t;
+        }
+      } catch (err) {
+        console.warn("[ChartHubDO] UPSTOX_SECRET.get() error:", err);
+      }
+    }
+
+    if (typeof this.env?.upstock_read_token === "string" && this.env.upstock_read_token.trim().length > 0) {
+      const val = this.env.upstock_read_token.trim();
+      this.applyToken(val);
+      return val;
+    }
+
+    if (typeof this.env?.UPSTOX_READ_TOKEN === "string" && this.env.UPSTOX_READ_TOKEN.trim().length > 0) {
+      const val = this.env.UPSTOX_READ_TOKEN.trim();
+      this.applyToken(val);
+      return val;
+    }
+
+    return null;
   }
 
   async loadCompactSymbolsFromR2(): Promise<number> {
@@ -140,6 +189,15 @@ export class ChartHubDO implements DurableObject {
       request.headers.get("Upgrade")?.toLowerCase() === "websocket" ||
       url.pathname === "/ws"
     ) {
+      const incomingToken =
+        request.headers.get("x-upstox-token") ||
+        url.searchParams.get("upstox_token");
+      if (incomingToken) {
+        this.applyToken(incomingToken);
+      } else {
+        void this.ensureTokenResolved();
+      }
+
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 

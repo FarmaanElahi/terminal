@@ -49,13 +49,43 @@ function withCors(headers: HeadersInit = {}): Headers {
   return h;
 }
 
+export interface SecretStoreSecret {
+  get(): Promise<string>;
+}
+
 export interface Env {
   ASSETS?: Fetcher;
   CHART_HUB: DurableObjectNamespace;
   SYMBOLS_BUCKET?: R2Bucket;
+  UPSTOX_SECRET?: SecretStoreSecret;
   upstock_read_token?: string;
   UPSTOX_READ_TOKEN?: string;
   TICK_THROTTLE_MS?: string | number;
+}
+
+export async function resolveUpstoxToken(env: Env): Promise<string | null> {
+  if (!env) return null;
+
+  if (env.UPSTOX_SECRET && typeof env.UPSTOX_SECRET.get === "function") {
+    try {
+      const val = await env.UPSTOX_SECRET.get();
+      if (typeof val === "string" && val.trim().length > 0) {
+        return val.trim();
+      }
+    } catch (err) {
+      console.warn("[resolveUpstoxToken] UPSTOX_SECRET.get() error:", err);
+    }
+  }
+
+  if (typeof env.upstock_read_token === "string" && env.upstock_read_token.trim().length > 0) {
+    return env.upstock_read_token.trim();
+  }
+
+  if (typeof env.UPSTOX_READ_TOKEN === "string" && env.UPSTOX_READ_TOKEN.trim().length > 0) {
+    return env.UPSTOX_READ_TOKEN.trim();
+  }
+
+  return null;
 }
 
 interface CachedSymbols {
@@ -182,8 +212,23 @@ export default {
       url.pathname === "/ws" ||
       request.headers.get("Upgrade")?.toLowerCase() === "websocket"
     ) {
+      const token = await resolveUpstoxToken(env);
       const id = env.CHART_HUB.idFromName("global_hub");
       const stub = env.CHART_HUB.get(id);
+
+      if (token) {
+        const headers = new Headers(request.headers);
+        headers.set("x-upstox-token", token);
+        const wsUrl = new URL(request.url);
+        wsUrl.searchParams.set("upstox_token", token);
+        const reqWithToken = new Request(wsUrl.toString(), {
+          method: request.method,
+          headers,
+          body: request.body,
+        });
+        return stub.fetch(reqWithToken);
+      }
+
       return stub.fetch(request);
     }
 
@@ -296,10 +341,19 @@ export default {
       const targetUrl = "https://api.upstox.com/v3/" + rest + url.search;
 
       try {
+        const token = await resolveUpstoxToken(env);
+        const upstreamHeaders: Record<string, string> = {
+          Accept: "application/json",
+        };
+        const clientAuth = request.headers.get("Authorization");
+        if (clientAuth) {
+          upstreamHeaders["Authorization"] = clientAuth;
+        } else if (token) {
+          upstreamHeaders["Authorization"] = `Bearer ${token}`;
+        }
+
         const upstream = await fetch(targetUrl, {
-          headers: {
-            Accept: "application/json",
-          },
+          headers: upstreamHeaders,
         });
 
         const isHistorical =

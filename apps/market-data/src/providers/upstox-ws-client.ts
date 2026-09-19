@@ -85,6 +85,11 @@ export class UpstoxWsClient {
     if (this.token === trimmed) return;
     this.token = trimmed;
 
+    // Reset connection_error if a valid token is provided
+    if (this.token && this.currentStatus === "connection_error") {
+      this.setStatus("idle", "");
+    }
+
     // If already connected or connecting, reconnect with new token
     if (this.ws || this.currentStatus === "connecting" || this.currentStatus === "reconnecting") {
       this.disconnect();

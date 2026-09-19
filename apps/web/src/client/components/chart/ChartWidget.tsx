@@ -15,10 +15,15 @@ import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapte
 import { getCustomIndicators } from "../../chart/indicators/custom-indicators";
 import { ChartBridge } from "../../chart/bridge/chart-bridge";
 
-interface ChartWidgetProps {
-  symbol: string;
+import { useWidgetChannel } from "../../lib/widget-channel";
+
+export interface ChartWidgetProps {
+  instanceId?: string;
+  symbol?: string;
   resolution?: string;
   theme?: "dark" | "light";
+  settings?: Record<string, unknown>;
+  onSettingsChange?: (patch: Record<string, unknown>) => void;
 }
 
 declare global {
@@ -65,15 +70,32 @@ function loadTradingViewScript(): Promise<void> {
 }
 
 export function ChartWidget({
+  instanceId,
   symbol,
   resolution = "15",
   theme = "dark",
+  settings,
+  onSettingsChange,
 }: ChartWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetRef = useRef<any>(null);
   const readyRef = useRef(false);
   const bridgeRef = useRef<ChartBridge | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { channel: _channel, selectedSymbol, setSelectedSymbol } = useWidgetChannel(
+    instanceId ?? "",
+  );
+  const activeSymbol =
+    (instanceId && selectedSymbol ? selectedSymbol : undefined) ||
+    symbol ||
+    (typeof settings?.symbol === "string" ? settings.symbol : undefined) ||
+    "NSE:NIFTY";
+  const activeResolution =
+    (typeof settings?.interval === "string" ? settings.interval : undefined) ||
+    (typeof settings?.resolution === "string" ? settings.resolution : undefined) ||
+    resolution ||
+    "15";
 
   const triggerSave = (reason = "manual") => {
     if (!widgetRef.current || !readyRef.current) return;
@@ -111,6 +133,10 @@ export function ChartWidget({
       try {
         widgetRef.current.activeChart().setSymbol(newSymbol);
         triggerSave("bridgeSetSymbol");
+        if (instanceId) {
+          setSelectedSymbol(newSymbol);
+          onSettingsChange?.({ symbol: newSymbol });
+        }
       } catch (err) {
         console.warn("[ChartWidget] bridge setSymbol failed:", err);
       }
@@ -121,6 +147,9 @@ export function ChartWidget({
       try {
         widgetRef.current.activeChart().setResolution(newRes);
         triggerSave("bridgeSetResolution");
+        if (instanceId && onSettingsChange) {
+          onSettingsChange({ interval: newRes });
+        }
       } catch (err) {
         console.warn("[ChartWidget] bridge setResolution failed:", err);
       }
@@ -186,8 +215,8 @@ export function ChartWidget({
         const datafeed = new WsDatafeed();
 
         const widget = new window.TradingView.widget({
-          symbol,
-          interval: resolution,
+          symbol: activeSymbol,
+          interval: activeResolution,
           container: containerRef.current,
           datafeed,
           library_path: "/proxy/tv/cl/",
@@ -236,6 +265,10 @@ export function ChartWidget({
               if (sym) {
                 bridge.emit("symbolChanged", sym);
                 triggerSave("symbolChanged");
+                if (instanceId) {
+                  setSelectedSymbol(sym);
+                  onSettingsChange?.({ symbol: sym });
+                }
               }
             });
 
@@ -244,6 +277,9 @@ export function ChartWidget({
               if (interval) {
                 bridge.emit("intervalChanged", interval);
                 triggerSave("intervalChanged");
+                if (instanceId && onSettingsChange) {
+                  onSettingsChange({ interval });
+                }
               }
             });
 
@@ -287,19 +323,19 @@ export function ChartWidget({
     };
   }, []);
 
-  // Update symbol when it changes in state / props
+  // Update symbol when it changes in state / props / channel
   useEffect(() => {
-    if (readyRef.current && widgetRef.current) {
+    if (readyRef.current && widgetRef.current && activeSymbol) {
       try {
         const chart = widgetRef.current.activeChart?.();
-        if (chart && typeof chart.symbol === "function" && chart.symbol() !== symbol) {
-          chart.setSymbol(symbol);
+        if (chart && typeof chart.symbol === "function" && chart.symbol() !== activeSymbol) {
+          chart.setSymbol(activeSymbol);
         }
       } catch (err) {
         console.warn("[ChartWidget] Error setting symbol:", err);
       }
     }
-  }, [symbol]);
+  }, [activeSymbol]);
 
   return (
     <div

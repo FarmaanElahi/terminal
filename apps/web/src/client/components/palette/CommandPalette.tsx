@@ -17,8 +17,7 @@ interface TvSymbol {
 
 export function CommandPalette() {
   const { open, query, setOpen, setQuery } = useCommandPaletteStore();
-  const setActiveSymbol = useLayoutStore((s) => s.setActiveSymbol);
-  const updatePane = useLayoutStore((s) => s.updatePane);
+  const updateGlobalContext = useLayoutStore((s) => s.updateGlobalContext);
 
   const [results, setResults] = useState<TvSymbol[]>([]);
   const [loading, setLoading] = useState(false);
@@ -82,9 +81,7 @@ export function CommandPalette() {
 
   function selectSymbol(sym: TvSymbol) {
     const fullSymbol = sym.full_name || `${sym.exchange}:${sym.symbol}`;
-    setActiveSymbol(fullSymbol);
-    // Update the main pane symbol
-    updatePane("main", { symbol: fullSymbol });
+    updateGlobalContext({ symbol: fullSymbol });
     setOpen(false);
   }
 

@@ -71,7 +71,11 @@ export class UpstoxProvider implements MarketDataProvider {
     toDate: string,
     isDailyOrAbove: boolean,
     _countBack?: number,
+    _firstDataRequest?: boolean,
   ): Promise<RawBar[]> {
+    // When fromDate is omitted, Upstox automatically returns the maximum allowed record
+    // window leading up to toDate (e.g. 1 full decade for days, 1 month for minutes).
+    // Specifying an explicit fromDate that exceeds Upstox's limit causes UDAPI1148 "Invalid date range".
     const url = `${UPSTOX_API_BASE}/historical-candle/${encodeURIComponent(
       instrumentKey,
     )}/${unit}/${interval}/${toDate}`;

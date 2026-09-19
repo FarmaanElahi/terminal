@@ -41,7 +41,7 @@ describe("TradingViewClient", () => {
     return frames;
   }
 
-  function simulateIncomingTvMessage(client: any, msg: { m: string; p: any[] }) {
+  function simulateIncomingTvMessage(_client: any, msg: { m: string; p: any[] }) {
     const encoded = encode([msg]);
     // Call the message event listener attached to mockWs
     const listener = mockWs.addEventListener.mock.calls.find(

@@ -29,6 +29,7 @@ export class TradingViewProvider implements MarketDataProvider {
     _toDate: string,
     _isDailyOrAbove: boolean,
     countBack?: number,
+    firstDataRequest?: boolean,
   ): Promise<RawBar[]> {
     let resolution = "15";
     if (unit === "days") {
@@ -43,7 +44,7 @@ export class TradingViewProvider implements MarketDataProvider {
 
     try {
       const count = countBack && countBack > 0 ? countBack : 300;
-      return await this.client.fetchBars(instrumentKey, resolution, count);
+      return await this.client.fetchBars(instrumentKey, resolution, count, firstDataRequest);
     } catch (err) {
       console.warn(
         `[TradingViewProvider] fetchHistoricalCandles failed for ${instrumentKey}:`,

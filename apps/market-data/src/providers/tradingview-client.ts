@@ -230,13 +230,21 @@ export class TradingViewClient {
 
   /**
    * Fetches historical bars for a given symbol and resolution.
-   * If session is new, fetches initial count via create_series.
+   * If firstDataRequest=true, resets the session so create_series is used (fetches latest candles).
    * If session already completed initial batch, fetches older bars via request_more_data.
    */
-  async fetchBars(symbol: string, resolution: string, count = 300): Promise<RawBar[]> {
+  async fetchBars(symbol: string, resolution: string, count = 300, firstDataRequest = false): Promise<RawBar[]> {
     await this.waitUntilReady();
 
     const session = this.getOrCreateSession(symbol, resolution);
+
+    // On firstDataRequest, reset the session so we re-fetch the latest candles via create_series
+    // rather than continuing from wherever a stale session left off with request_more_data.
+    if (firstDataRequest && session.hasCompletedInitial) {
+      session.hasCompletedInitial = false;
+      session.seenTimes.clear();
+    }
+
     return this.enqueue(session, async () => {
       if (!session.hasCompletedInitial) {
         return this.doInitialFetch(session, count);

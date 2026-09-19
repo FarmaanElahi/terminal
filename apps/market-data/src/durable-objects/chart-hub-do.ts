@@ -16,21 +16,12 @@ import {
 import { TradingViewProvider } from "../providers/tradingview-provider";
 import symbolsCatalog from "../symbols.json";
 
-interface InMemStore {
-  bars: Map<number, RawBar>;
-  earliestTime: number;
-  noMoreOlderData: boolean;
-}
-
 interface ChartSession {
   chartId: string;
   symbol: string;
   resolution: string;
   providerId?: "upstox" | "tradingview";
 }
-
-const MAX_CACHED_SERIES = 200;
-const MAX_CANDLES_PER_SERIES = 10000;
 
 export function normalizeResolutionKey(resolution: string): string {
   const clean = resolution.trim().toUpperCase();
@@ -63,9 +54,6 @@ function parseResolution(resolution: string): {
 export class ChartHubDO implements DurableObject {
   private readonly router = new ProviderRouter();
   private readonly symbolsMap = new Map<string, BackendSymbolItem>();
-  private readonly symbolStores = new Map<string, InMemStore>();
-  private readonly storeAccessOrder: string[] = []; // LRU tracking
-  private readonly inFlightFetches = new Map<string, Promise<void>>();
   private readonly connections = new Map<WebSocket, Map<string, ChartSession>>();
 
   // Upstox realtime streaming & configurable batch broadcasting
@@ -368,6 +356,7 @@ export class ChartHubDO implements DurableObject {
           firstDataRequest = false,
         } = msg;
 
+        console.log(`[ChartHubDO] chart:get_bars received for ${symbol}, toSec=${toSec}`);
         try {
           const result = await this.getBars({
             symbol,
@@ -376,6 +365,7 @@ export class ChartHubDO implements DurableObject {
             countBack: Number(countBack),
             firstDataRequest: Boolean(firstDataRequest),
           });
+          console.log(`[ChartHubDO] getBars returned ${result.bars.length} bars, noData=${result.noData}`);
 
           this.sendSafe(ws, {
             type: "chart:bars_result",
@@ -560,32 +550,12 @@ export class ChartHubDO implements DurableObject {
       onBarClose: (bar) => this.onBarClose(seriesKey, bar),
     });
 
-    // Seed builder with latest bar from in-memory store if available
-    const store = this.symbolStores.get(seriesKey);
-    if (store && store.bars.size > 0) {
-      let latestBar: RawBar | null = null;
-      for (const bar of store.bars.values()) {
-        if (!latestBar || bar.time > latestBar.time) {
-          latestBar = bar;
-        }
-      }
-      if (latestBar) {
-        builder.seed([latestBar]);
-      }
-    }
-
     this.candleBuilders.set(seriesKey, builder);
     return builder;
   }
 
   private onBarUpdate(seriesKey: string, bar: BuiltCandle): void {
-    // 1. Update in-memory store in RAM (zero DO storage operations)
-    const store = this.symbolStores.get(seriesKey);
-    if (store) {
-      store.bars.set(bar.time, bar);
-    }
-
-    // 2. Queue for throttled batch broadcast
+    // Queue for throttled batch broadcast
     this.pendingBarBroadcasts.set(seriesKey, bar);
 
     if (this.throttleMs <= 0) {
@@ -602,14 +572,7 @@ export class ChartHubDO implements DurableObject {
   }
 
   private onBarClose(seriesKey: string, closedBar: BuiltCandle): void {
-    // 1. Update in-memory store
-    const store = this.symbolStores.get(seriesKey);
-    if (store) {
-      store.bars.set(closedBar.time, closedBar);
-      this.trimSeriesToMaxCandles(store);
-    }
-
-    // 2. Bar close is immediate: dispatch without throttle
+    // Bar close is immediate: dispatch without throttle
     this.pendingBarBroadcasts.delete(seriesKey);
     this.broadcastBarToSubscribers(seriesKey, closedBar);
   }
@@ -650,9 +613,9 @@ export class ChartHubDO implements DurableObject {
 
   /**
    * Evaluates bar request:
-   * 1. Checks in-memory store.
-   * 2. If needed, uses singleflight request coalescing to fetch maximum allowable batch from provider.
-   * 3. Slices requested `countBack` strictly up to `toSec` (< toSec on incremental, <= toSec on first load).
+   * Direct stateless fetch from provider.
+   * Fetches full window allowed by provider for targetToDateStr and returns all bars directly.
+   * Client-side datafeed handles all local caching, deduplication, and pagination slicing.
    */
   async getBars(params: {
     symbol: string;
@@ -686,195 +649,59 @@ export class ChartHubDO implements DurableObject {
 
     const { unit, interval, isDailyOrAbove } = parseResolution(resolution);
     const toMs = toSec * 1000;
-    const maxAllowedTime = firstDataRequest ? toMs : toMs - 1;
+    const targetToDateStr = new Date(toMs).toISOString().slice(0, 10);
 
-    const normRes = normalizeResolutionKey(resolution);
-    const storeKey = `${symbol}:${normRes}`;
-    let store = this.symbolStores.get(storeKey);
-    if (!store) {
-      this.evictLruIfNeeded();
-      store = {
-        bars: new Map(),
-        earliestTime: Infinity,
-        noMoreOlderData: false,
-      };
-      this.symbolStores.set(storeKey, store);
+    let rawCandles: RawBar[] = [];
+    try {
+      rawCandles = await provider.fetchHistoricalCandles(
+        instrumentKey,
+        unit,
+        interval,
+        targetToDateStr,
+        isDailyOrAbove,
+        countBack,
+        firstDataRequest,
+      );
+    } catch (err) {
+      console.warn(`[ChartHubDO] provider fetch error for ${symbol}:`, err);
     }
-    this.touchLru(storeKey);
 
-    const getAvailableBars = (): RawBar[] => {
-      const out: RawBar[] = [];
-      for (const bar of store!.bars.values()) {
-        if (bar.time <= maxAllowedTime) {
-          out.push(bar);
+    // On first data request for minute units, also ingest completed intraday candles
+    if (firstDataRequest && unit === "minutes" && provider.fetchIntradayCandles) {
+      try {
+        const intradayCandles = await provider.fetchIntradayCandles(
+          instrumentKey,
+          unit,
+          interval,
+          isDailyOrAbove,
+        );
+        if (intradayCandles.length > 0) {
+          const map = new Map<number, RawBar>();
+          for (const b of rawCandles) map.set(b.time, b);
+          for (const b of intradayCandles) map.set(b.time, b);
+          rawCandles = Array.from(map.values());
         }
-      }
-      return out.sort((a, b) => a.time - b.time);
-    };
-
-    let availableBars = getAvailableBars();
-
-    const needsNetworkFetch =
-      store.bars.size === 0 ||
-      (availableBars.length === 0 && !store.noMoreOlderData);
-
-    if (needsNetworkFetch) {
-      let targetToDateStr: string;
-      if (store.bars.size > 0 && store.earliestTime < Infinity) {
-        const prevDate = new Date(store.earliestTime - 86400 * 1000);
-        targetToDateStr = prevDate.toISOString().slice(0, 10);
-      } else {
-        targetToDateStr = new Date(toMs).toISOString().slice(0, 10);
-      }
-
-      const fetchKey = `${storeKey}:${targetToDateStr}`;
-      let fetchPromise = this.inFlightFetches.get(fetchKey);
-
-      if (!fetchPromise) {
-        fetchPromise = (async () => {
-          try {
-            let rawCandles: RawBar[] = [];
-            try {
-              rawCandles = await provider!.fetchHistoricalCandles(
-                instrumentKey!,
-                unit,
-                interval,
-                targetToDateStr,
-                isDailyOrAbove,
-                countBack,
-              );
-            } catch (err) {
-              console.warn(
-                `[ChartHubDO] primary provider fetch error for ${symbol}:`,
-                err,
-              );
-            }
-
-            // Fallback to TradingView if specialist provider returned 0 bars
-            if (rawCandles.length === 0 && provider !== this.tvProvider) {
-              try {
-                const tvKey = this.tvProvider.resolveInstrumentKey(symbolItem!);
-                if (tvKey) {
-                  rawCandles = await this.tvProvider.fetchHistoricalCandles(
-                    tvKey,
-                    unit,
-                    interval,
-                    targetToDateStr,
-                    isDailyOrAbove,
-                    countBack,
-                  );
-                }
-              } catch (tvErr) {
-                console.warn(
-                  `[ChartHubDO] TradingView fallback fetch error for ${symbol}:`,
-                  tvErr,
-                );
-              }
-            }
-
-            const prevEarliestTime = store!.earliestTime;
-            if (rawCandles.length > 0) {
-              for (const c of rawCandles) {
-                store!.bars.set(c.time, c);
-                if (c.time < store!.earliestTime) {
-                  store!.earliestTime = c.time;
-                }
-              }
-              this.trimSeriesToMaxCandles(store!);
-            } else {
-              store!.noMoreOlderData = true;
-            }
-
-            // If the provider returned bars but none were older than what we already had,
-            // mark noMoreOlderData = true so Charting Library does not loop requesting older data.
-            if (store!.earliestTime >= prevEarliestTime && store!.bars.size > 0) {
-              store!.noMoreOlderData = true;
-            }
-
-            // On first data request for minute units, also ingest completed intraday candles
-            if (
-              firstDataRequest &&
-              unit === "minutes" &&
-              provider.fetchIntradayCandles
-            ) {
-              try {
-                const intradayCandles = await provider.fetchIntradayCandles(
-                  instrumentKey,
-                  unit,
-                  interval,
-                  isDailyOrAbove,
-                );
-                for (const c of intradayCandles) {
-                  store!.bars.set(c.time, c);
-                }
-              } catch {}
-            }
-          } finally {
-            this.inFlightFetches.delete(fetchKey);
-          }
-        })();
-
-        this.inFlightFetches.set(fetchKey, fetchPromise);
-      }
-
-      await fetchPromise;
-      availableBars = getAvailableBars();
-
-      // Seed candle builder if active
-      const builder = this.candleBuilders.get(storeKey);
-      if (builder && availableBars.length > 0) {
-        const lastBar = availableBars[availableBars.length - 1];
-        if (lastBar) builder.seed([lastBar]);
-      }
+      } catch {}
     }
 
-    if (availableBars.length === 0) {
+    const maxAllowedTime = firstDataRequest ? toMs : toMs - 1;
+    const filteredCandles = rawCandles.filter((b) => b.time <= maxAllowedTime);
+    filteredCandles.sort((a, b) => a.time - b.time);
+
+    // Seed candle builder if active
+    const normRes = normalizeResolutionKey(resolution);
+    const seriesKey = `${symbol}:${normRes}`;
+    const builder = this.candleBuilders.get(seriesKey);
+    if (builder && filteredCandles.length > 0) {
+      const lastBar = filteredCandles[filteredCandles.length - 1];
+      if (lastBar) builder.seed([lastBar]);
+    }
+
+    if (filteredCandles.length === 0) {
       return { bars: [], noData: true };
     }
 
-    const returnBars =
-      countBack && availableBars.length > countBack
-        ? availableBars.slice(-countBack)
-        : availableBars;
-
-    return { bars: returnBars, noData: false };
-  }
-
-  private trimSeriesToMaxCandles(store: InMemStore): void {
-    if (store.bars.size <= MAX_CANDLES_PER_SERIES) return;
-    const sortedTimes = Array.from(store.bars.keys()).sort((a, b) => a - b);
-    const dropCount = store.bars.size - MAX_CANDLES_PER_SERIES;
-    for (let i = 0; i < dropCount; i++) {
-      const timeToDrop = sortedTimes[i];
-      if (timeToDrop !== undefined) {
-        store.bars.delete(timeToDrop);
-      }
-    }
-    const newEarliest = sortedTimes[dropCount];
-    if (newEarliest !== undefined) {
-      store.earliestTime = newEarliest;
-    }
-  }
-
-  private touchLru(key: string): void {
-    const idx = this.storeAccessOrder.indexOf(key);
-    if (idx !== -1) {
-      this.storeAccessOrder.splice(idx, 1);
-    }
-    this.storeAccessOrder.push(key);
-  }
-
-  private evictLruIfNeeded(): void {
-    while (
-      this.symbolStores.size >= MAX_CACHED_SERIES &&
-      this.storeAccessOrder.length > 0
-    ) {
-      const oldestKey = this.storeAccessOrder.shift();
-      if (oldestKey) {
-        this.symbolStores.delete(oldestKey);
-        this.candleBuilders.delete(oldestKey);
-      }
-    }
+    return { bars: filteredCandles, noData: false };
   }
 
   private sendSafe(ws: WebSocket, payload: unknown): void {

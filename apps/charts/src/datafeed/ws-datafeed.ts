@@ -176,6 +176,33 @@ export class WsDatafeed {
     setTimeout(() => onSymbolResolvedCallback(symbolInfo), 0);
   }
 
+  /**
+   * Per symbol+resolution local bar cache.
+   * Key: "SYMBOL:RESOLUTION" — stores ALL bars received from the server so
+   * subsequent library pagination calls and indicator requests are served from memory
+   * without any WebSocket round-trip to the server.
+   */
+  private readonly localBarCache = new Map<
+    string,
+    {
+      bars: Map<number, DatafeedBar>;
+      noMoreOlderData: boolean;
+      fetchedAt: number;
+    }
+  >();
+
+  /**
+   * In-flight dedup: if a request to the server is already pending for a given
+   * symbol+resolution, subsequent getBars calls wait for that shared promise
+   * instead of firing their own WebSocket message.
+   */
+  private readonly pendingRequests = new Map<string, Promise<void>>();
+
+  /** Clear the local cache for a specific key. */
+  private clearLocalCache(key: string): void {
+    this.localBarCache.delete(key);
+  }
+
   async getBars(
     symbolInfo: LibrarySymbolInfo,
     resolution: string,
@@ -184,16 +211,100 @@ export class WsDatafeed {
     onErrorCallback: ErrorCallback,
   ): Promise<void> {
     try {
-      const resp = await this.transport.getBars(this.chartId, {
-        symbol: symbolInfo.ticker,
-        resolution,
-        toSec: periodParams.to,
-        countBack: periodParams.countBack || 300,
-        firstDataRequest: Boolean(periodParams.firstDataRequest),
-      });
+      console.log(`[ws-datafeed:getBars] called for ${symbolInfo.ticker}:${resolution}`, periodParams);
+      const { to, countBack = 300, firstDataRequest } = periodParams;
+      const cacheKey = `${symbolInfo.ticker}:${resolution}`;
+      const maxAllowedTime = firstDataRequest ? to * 1000 : to * 1000 - 1;
 
-      const noData = resp.noData || resp.bars.length === 0;
-      onHistoryCallback(resp.bars, { noData });
+      // On fresh chart load: only clear if cache is empty or older than 15 seconds.
+      // This prevents multiple indicators / subseries that load at the same time
+      // from wiping out each other's fresh cache!
+      const existingEntry = this.localBarCache.get(cacheKey);
+      if (
+        firstDataRequest &&
+        existingEntry &&
+        Date.now() - existingEntry.fetchedAt > 15000
+      ) {
+        this.clearLocalCache(cacheKey);
+      }
+
+      // Pure helper: get available bars up to maxAllowedTime from local cache
+      const getAvailable = (): DatafeedBar[] => {
+        const entry = this.localBarCache.get(cacheKey);
+        if (!entry || entry.bars.size === 0) return [];
+        return Array.from(entry.bars.values())
+          .filter((b) => b.time <= maxAllowedTime)
+          .sort((a, b) => a.time - b.time);
+      };
+
+      // Fast path: cache hit → serve immediately from memory
+      const cachedBars = getAvailable();
+      if (cachedBars.length > 0) {
+        console.log(`[ws-datafeed:getBars] cache hit (${cachedBars.length} bars)`);
+        onHistoryCallback(cachedBars, { noData: false });
+        return;
+      }
+
+      const existing = this.localBarCache.get(cacheKey);
+      if (existing?.noMoreOlderData) {
+        console.log(`[ws-datafeed:getBars] noMoreOlderData=true`);
+        onHistoryCallback([], { noData: true });
+        return;
+      }
+
+      // Cache miss: either fire a new request or piggyback on an existing one
+      let pending = this.pendingRequests.get(cacheKey);
+      if (!pending) {
+        pending = (async () => {
+          console.log(`[ws-datafeed:getBars] sending transport.getBars...`);
+          const resp = await this.transport.getBars(this.chartId, {
+            symbol: symbolInfo.ticker,
+            resolution,
+            toSec: to,
+            countBack,
+            firstDataRequest: Boolean(firstDataRequest),
+          });
+          console.log(`[ws-datafeed:getBars] received resp: ${resp.bars.length} bars, noData=${resp.noData}`);
+
+          let cacheEntry = this.localBarCache.get(cacheKey);
+          if (!cacheEntry) {
+            cacheEntry = {
+              bars: new Map(),
+              noMoreOlderData: false,
+              fetchedAt: Date.now(),
+            };
+            this.localBarCache.set(cacheKey, cacheEntry);
+          } else {
+            cacheEntry.fetchedAt = Date.now();
+          }
+
+          let newBarsCount = 0;
+          for (const bar of resp.bars) {
+            if (!cacheEntry.bars.has(bar.time)) {
+              newBarsCount++;
+            }
+            cacheEntry.bars.set(bar.time, bar);
+          }
+
+          if (resp.noData || resp.bars.length === 0 || newBarsCount === 0) {
+            cacheEntry.noMoreOlderData = true;
+          }
+        })().finally(() => {
+          this.pendingRequests.delete(cacheKey);
+        });
+
+        this.pendingRequests.set(cacheKey, pending);
+      }
+
+      // Wait for the (shared) request to finish
+      await pending;
+
+      const freshBars = getAvailable();
+      if (freshBars.length > 0) {
+        onHistoryCallback(freshBars, { noData: false });
+      } else {
+        onHistoryCallback([], { noData: true });
+      }
     } catch (err) {
       console.error(`[WsDatafeed:${this.chartId}] getBars error:`, err);
       onErrorCallback(err instanceof Error ? err.message : String(err));
@@ -210,7 +321,15 @@ export class WsDatafeed {
       this.chartId,
       symbolInfo.ticker,
       resolution,
-      onRealtimeCallback,
+      (bar) => {
+        // Update localBarCache with developing/closed realtime bars
+        const cacheKey = `${symbolInfo.ticker}:${resolution}`;
+        const entry = this.localBarCache.get(cacheKey);
+        if (entry) {
+          entry.bars.set(bar.time, bar);
+        }
+        onRealtimeCallback(bar);
+      },
     );
   }
 

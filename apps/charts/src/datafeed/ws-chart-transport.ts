@@ -45,15 +45,25 @@ export class WsChartTransport {
   }
 
   private getWsUrl(): string {
-    if (typeof window === "undefined") {
-      return "wss://terminal-market-data.devfarmaan.workers.dev/ws";
+    const configuredUrl =
+      (typeof import.meta !== "undefined" &&
+        (import.meta.env?.VITE_WS_URL as string | undefined)) ||
+      "/ws";
+
+    if (configuredUrl.startsWith("ws://") || configuredUrl.startsWith("wss://")) {
+      return configuredUrl;
     }
-    const loc = window.location;
-    if (loc.protocol === "file:") {
-      return "wss://terminal-market-data.devfarmaan.workers.dev/ws";
+
+    if (typeof window !== "undefined" && window.location && window.location.host) {
+      const loc = window.location;
+      if (loc.protocol !== "file:") {
+        const proto = loc.protocol === "https:" ? "wss:" : "ws:";
+        const path = configuredUrl.startsWith("/") ? configuredUrl : `/${configuredUrl}`;
+        return `${proto}//${loc.host}${path}`;
+      }
     }
-    const proto = loc.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${loc.host}/ws`;
+
+    return "wss://terminal-market-data.devfarmaan.workers.dev/ws";
   }
 
   async ensureConnected(): Promise<void> {

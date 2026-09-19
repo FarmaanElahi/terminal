@@ -2,7 +2,7 @@ import type {
   BackendSymbolItem,
   MarketDataProvider,
 } from "./market-data-provider";
-import { UpstoxProvider } from "./upstox-provider";
+import { UpstoxProvider } from "./upstox/upstox-provider";
 
 export class ProviderRouter {
   private readonly specialistProviders: MarketDataProvider[] = [];

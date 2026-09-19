@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decode, encode, encodeHeartbeatEcho } from "./tv-framing";
 import { TradingViewProvider } from "./tradingview-provider";
-import { ProviderRouter } from "./provider-router";
+import { ProviderRouter } from "../provider-router";
 
 describe("TradingView Protocol Framing", () => {
   it("encodes single and array messages with ~m~ length prefix", () => {

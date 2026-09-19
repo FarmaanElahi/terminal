@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import protobuf from "protobufjs";
-import marketDataFeedJson from "../proto/MarketDataFeed.json";
+import marketDataFeedJson from "../../proto/MarketDataFeed.json";
 import { UpstoxWsClient } from "./upstox-ws-client";
 
 describe("UpstoxWsClient", () => {

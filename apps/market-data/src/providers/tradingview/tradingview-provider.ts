@@ -2,7 +2,7 @@ import type {
   BackendSymbolItem,
   MarketDataProvider,
   RawBar,
-} from "./market-data-provider";
+} from "../market-data-provider";
 import type { TradingViewClient } from "./tradingview-client";
 
 export class TradingViewProvider implements MarketDataProvider {

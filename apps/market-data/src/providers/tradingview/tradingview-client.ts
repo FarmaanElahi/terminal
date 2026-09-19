@@ -12,7 +12,7 @@
  */
 
 import { decode, encode, encodeHeartbeatEcho } from "./tv-framing";
-import type { RawBar } from "./market-data-provider";
+import type { RawBar } from "../market-data-provider";
 
 export type TvConnectionStatus =
   | "idle"

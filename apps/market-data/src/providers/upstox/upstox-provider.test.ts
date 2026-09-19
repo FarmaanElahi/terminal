@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ProviderRouter } from "./provider-router";
+import { ProviderRouter } from "../provider-router";
 import {
   normalizeUpstoxCandleTime,
   UpstoxProvider,

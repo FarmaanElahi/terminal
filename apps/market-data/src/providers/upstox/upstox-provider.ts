@@ -2,7 +2,7 @@ import type {
   BackendSymbolItem,
   MarketDataProvider,
   RawBar,
-} from "./market-data-provider";
+} from "../market-data-provider";
 
 const UPSTOX_API_BASE = "https://api.upstox.com/v3";
 

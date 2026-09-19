@@ -12,7 +12,7 @@
  */
 
 import protobuf from "protobufjs";
-import marketDataFeedJson from "../proto/MarketDataFeed.json";
+import marketDataFeedJson from "../../proto/MarketDataFeed.json";
 
 export type MarketConnectionStatus =
   | "idle"

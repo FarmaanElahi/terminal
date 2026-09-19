@@ -8,12 +8,12 @@ import {
   UpstoxWsClient,
   type MarketStatusEvent,
   type UpstoxTick,
-} from "../providers/upstox-ws-client";
+} from "../providers/upstox";
 import {
   TradingViewClient,
+  TradingViewProvider,
   type TvStatusEvent,
-} from "../providers/tradingview-client";
-import { TradingViewProvider } from "../providers/tradingview-provider";
+} from "../providers/tradingview";
 import symbolsCatalog from "../symbols.json";
 
 interface ChartSession {

@@ -4,14 +4,18 @@
 import { Hono } from "hono";
 import type { Env } from "../env";
 
+import seedData from "../symbols/symbols.json" with { type: "json" };
+
 const symbolsRoute = new Hono<{ Bindings: Env }>();
 
 symbolsRoute.get("/", async (c) => {
   const bucket = c.env.SYMBOLS_BUCKET;
-  const obj = await bucket.get("symbols.json");
+  let obj = bucket ? await bucket.get("symbols.json") : null;
 
   if (!obj) {
-    return c.json({ error: "Symbol catalog not found" }, 404);
+    return c.json(seedData, 200, {
+      "Cache-Control": "public, max-age=3600",
+    });
   }
 
   const etag = obj.etag ? `"${obj.etag}"` : null;

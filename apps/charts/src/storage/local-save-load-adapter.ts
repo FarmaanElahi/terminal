@@ -25,6 +25,22 @@ const STUDY_TEMPLATE_PREFIX = "terminal:templates:study:";
 const DRAWING_TEMPLATE_PREFIX = "terminal:templates:drawing:";
 
 export class LocalSaveLoadAdapter {
+  private activeChartId: string | null = null;
+  private activeChartName: string | null = null;
+
+  getActiveChartId(): string | null {
+    return this.activeChartId;
+  }
+
+  getActiveChartName(): string | null {
+    return this.activeChartName;
+  }
+
+  setActiveChart(id: string | null, name: string | null = null): void {
+    this.activeChartId = id;
+    this.activeChartName = name;
+  }
+
   // ── Charts Management ──
 
   async getAllCharts(): Promise<ChartMeta[]> {
@@ -32,7 +48,9 @@ export class LocalSaveLoadAdapter {
       const raw = localStorage.getItem(CHARTS_LIST_KEY);
       if (!raw) return [];
       const list = JSON.parse(raw) as ChartMeta[];
-      return Array.isArray(list) ? list : [];
+      if (!Array.isArray(list)) return [];
+      // Sort newest first
+      return list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     } catch {
       return [];
     }
@@ -44,33 +62,39 @@ export class LocalSaveLoadAdapter {
       const filtered = charts.filter((c) => c.id !== chartId);
       localStorage.setItem(CHARTS_LIST_KEY, JSON.stringify(filtered));
       localStorage.removeItem(CHART_CONTENT_PREFIX + chartId);
+      if (this.activeChartId === chartId) {
+        this.activeChartId = null;
+        this.activeChartName = null;
+      }
     } catch (err) {
       console.warn("[LocalSaveLoadAdapter] removeChart failed:", err);
     }
   }
 
   async saveChart(chartData: ChartData): Promise<string> {
-    const id = chartData.id || `chart_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const id = chartData.id || this.activeChartId || `chart_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const charts = await this.getAllCharts();
     const existingIndex = charts.findIndex((c) => c.id === id);
 
     const meta: ChartMeta = {
       id,
-      name: chartData.name,
+      name: chartData.name || "Default Layout",
       symbol: chartData.symbol,
       resolution: chartData.resolution,
       timestamp: Math.floor(Date.now() / 1000),
     };
 
     if (existingIndex >= 0) {
-      charts[existingIndex] = meta;
-    } else {
-      charts.push(meta);
+      charts.splice(existingIndex, 1);
     }
+    // Prepend newest
+    charts.unshift(meta);
 
     try {
       localStorage.setItem(CHARTS_LIST_KEY, JSON.stringify(charts));
       localStorage.setItem(CHART_CONTENT_PREFIX + id, chartData.content);
+      this.activeChartId = id;
+      this.activeChartName = meta.name;
     } catch (err) {
       console.error("[LocalSaveLoadAdapter] saveChart failed:", err);
       throw err;
@@ -83,6 +107,12 @@ export class LocalSaveLoadAdapter {
     const content = localStorage.getItem(CHART_CONTENT_PREFIX + chartId);
     if (!content) {
       throw new Error(`Chart not found: ${chartId}`);
+    }
+    this.activeChartId = chartId;
+    const charts = await this.getAllCharts();
+    const found = charts.find((c) => c.id === chartId);
+    if (found) {
+      this.activeChartName = found.name;
     }
     return content;
   }

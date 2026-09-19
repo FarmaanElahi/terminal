@@ -30,6 +30,8 @@ export class ChartContainer {
   private ready = false;
   private currentSymbol: string;
   private currentResolution: string;
+  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private captureUnlockAt = 0;
 
   constructor(opts?: ChartInitOptions) {
     this.chartId =
@@ -92,17 +94,30 @@ export class ChartContainer {
 
     const onWidgetReady = () => {
       this.ready = true;
+      // 1.5-second grace period so TradingView's initial mount doesn't overwrite a loaded layout
+      this.captureUnlockAt = Date.now() + 1500;
       document.getElementById("chart_loading")?.classList.add("hidden");
       this.bridge.emit("ready");
 
       try {
         const chart = this.widget.activeChart();
 
+        // If a specific initialSymbol was passed and differs from the loaded layout's symbol, update it
+        if (opts?.initialSymbol && typeof chart.symbol === "function" && chart.symbol() !== opts.initialSymbol) {
+          try {
+            chart.setSymbol(opts.initialSymbol);
+            this.currentSymbol = opts.initialSymbol;
+          } catch (err) {
+            console.warn("[ChartContainer] setSymbol on init failed:", err);
+          }
+        }
+
         chart.onSymbolChanged().subscribe(null, () => {
           const sym = chart.symbol();
           if (sym && sym !== this.currentSymbol) {
             this.currentSymbol = sym;
             this.bridge.emit("symbolChanged", sym);
+            this.scheduleAutoSave("symbolChanged");
           }
         });
 
@@ -110,7 +125,13 @@ export class ChartContainer {
           if (interval !== this.currentResolution) {
             this.currentResolution = interval;
             this.bridge.emit("intervalChanged", interval);
+            this.scheduleAutoSave("intervalChanged");
           }
+        });
+
+        // Auto-save on study, drawing, or layout changes
+        this.widget.subscribe("onAutoSaveNeeded", () => {
+          this.scheduleAutoSave("onAutoSaveNeeded");
         });
       } catch (err) {
         console.warn("[ChartContainer] subscribe chart events failed:", err);
@@ -127,6 +148,38 @@ export class ChartContainer {
     }
   }
 
+  private scheduleAutoSave(reason: string, delayMs = 1000): void {
+    if (!this.widget || !this.ready) return;
+    if (Date.now() < this.captureUnlockAt) {
+      return;
+    }
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+    }
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      try {
+        this.widget.save((state: any) => {
+          if (!state) return;
+          const chart = this.widget.activeChart?.();
+          const sym = (typeof chart?.symbol === "function" ? chart.symbol() : null) || this.currentSymbol;
+          const res = (typeof chart?.resolution === "function" ? chart.resolution() : null) || this.currentResolution;
+          const activeId = localSaveLoadAdapter.getActiveChartId() || "default";
+          const activeName = localSaveLoadAdapter.getActiveChartName() || "Default Layout";
+          void localSaveLoadAdapter.saveChart({
+            id: activeId,
+            name: activeName,
+            symbol: sym,
+            resolution: res,
+            content: JSON.stringify(state),
+          });
+        });
+      } catch (err) {
+        console.warn(`[ChartContainer] auto-save failed (${reason}):`, err);
+      }
+    }, delayMs);
+  }
+
   private registerBridgeHandlers(): void {
     this.bridge.registerRpc("setSymbol", async (symbol: string) => {
       if (!this.widget || !this.ready) {
@@ -135,6 +188,7 @@ export class ChartContainer {
       }
       this.widget.activeChart().setSymbol(symbol);
       this.currentSymbol = symbol;
+      this.scheduleAutoSave("bridgeSetSymbol");
     });
 
     this.bridge.registerRpc("setResolution", async (resolution: string) => {
@@ -144,6 +198,7 @@ export class ChartContainer {
       }
       this.widget.activeChart().setResolution(resolution);
       this.currentResolution = resolution;
+      this.scheduleAutoSave("bridgeSetResolution");
     });
 
     this.bridge.registerRpc("setTheme", async (theme: "dark" | "light") => {
@@ -153,7 +208,9 @@ export class ChartContainer {
 
     this.bridge.registerRpc("applyIndicator", async (args: { name: string; inputs?: any[] }) => {
       if (!this.widget || !this.ready) return;
-      return this.widget.activeChart().createStudy(args.name, false, false, args.inputs || []);
+      const res = await this.widget.activeChart().createStudy(args.name, false, false, args.inputs || []);
+      this.scheduleAutoSave("applyIndicator", 500);
+      return res;
     });
 
     this.bridge.registerRpc("getChartState", async () => {
@@ -192,6 +249,10 @@ export class ChartContainer {
   }
 
   dispose(): void {
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
     this.datafeed.dispose();
     if (this.widget) {
       try {

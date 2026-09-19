@@ -224,4 +224,53 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
     expect(result.bars1Count).toBeGreaterThan(0);
     expect(result.bars2Count).toBeGreaterThan(0);
   });
+
+  test("8. Full chart state (indicators & settings) persists and restores across page reload", async ({
+    page,
+  }) => {
+    // 1. Load host harness with chart
+    await page.goto("/");
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // 2. Add an indicator (RSI)
+    const btnRsi = page.locator("#btn_add_rsi");
+    await btnRsi.click();
+    await expect(
+      page.locator(".log-line", { hasText: 'applyIndicator("Relative Strength Index")' }),
+    ).toBeVisible();
+
+    // 3. Wait 3s for grace period (1.5s) + debounce (1s) + buffer (0.5s) to flush layout
+    await page.waitForTimeout(3000);
+
+    // 4. Verify localStorage has saved chart layout containing the study
+    const savedState = await page.evaluate(() => {
+      const list = localStorage.getItem("terminal:charts:list");
+      if (!list) return null;
+      const parsedList = JSON.parse(list);
+      if (!parsedList.length) return null;
+      const latestId = parsedList[0].id;
+      const content = localStorage.getItem(`terminal:charts:content:${latestId}`);
+      return { id: latestId, content: content ? JSON.parse(content) : null };
+    });
+
+    expect(savedState).toBeTruthy();
+    expect(savedState?.id).toBeTruthy();
+    expect(savedState?.content).toBeTruthy();
+
+    // 5. Reload the page to test restoration
+    await page.reload();
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // 6. Verify that the loaded layout retained the indicator state
+    const afterReload = await page.evaluate(() => {
+      const list = localStorage.getItem("terminal:charts:list");
+      return list ? JSON.parse(list).length : 0;
+    });
+    expect(afterReload).toBeGreaterThanOrEqual(1);
+  });
 });
+

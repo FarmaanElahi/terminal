@@ -6,6 +6,7 @@
  *   2. GET /cl/*: Reverse proxies to TradingView Charting Library CDN with CORS.
  */
 
+import { harvestAllSymbols } from "./scanner/tv-scanner";
 import symbolsCatalog from "./symbols.json";
 export { ChartHubDO } from "./durable-objects/chart-hub-do";
 
@@ -35,7 +36,7 @@ const SYMBOLS_ETAG = generateETag(CLIENT_SYMBOLS_JSON);
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
   "Access-Control-Allow-Headers": "*",
   "Access-Control-Max-Age": "86400",
 };
@@ -51,10 +52,88 @@ function withCors(headers: HeadersInit = {}): Headers {
 export interface Env {
   ASSETS?: Fetcher;
   CHART_HUB: DurableObjectNamespace;
+  SYMBOLS_BUCKET?: R2Bucket;
+}
+
+interface CachedSymbols {
+  json: string;
+  etag: string;
+  loadedAt: number;
+}
+
+let isolateSymbolsCache: CachedSymbols | null = null;
+
+export async function syncSymbolsToR2(
+  env: Env,
+): Promise<{ count: number; etag: string }> {
+  if (!env.SYMBOLS_BUCKET) {
+    throw new Error("SYMBOLS_BUCKET binding is missing");
+  }
+
+  const { backendCatalog, clientCatalog, compactLookup } =
+    await harvestAllSymbols();
+  const clientJson = JSON.stringify(clientCatalog);
+  const clientEtag = generateETag(clientJson);
+
+  // 1. Write client catalog
+  await env.SYMBOLS_BUCKET.put("symbols.json", clientJson, {
+    httpMetadata: {
+      contentType: "application/json",
+      cacheControl: "public, max-age=300",
+    },
+  });
+
+  // 2. Write backend catalog (with providers)
+  await env.SYMBOLS_BUCKET.put(
+    "symbols-backend.json",
+    JSON.stringify(backendCatalog),
+    {
+      httpMetadata: { contentType: "application/json" },
+    },
+  );
+
+  // 3. Write compact lookup for Durable Object fast O(1) in-memory routing
+  await env.SYMBOLS_BUCKET.put(
+    "symbols-compact.json",
+    JSON.stringify(compactLookup),
+    {
+      httpMetadata: { contentType: "application/json" },
+    },
+  );
+
+  // 4. Update worker isolate cache
+  isolateSymbolsCache = {
+    json: clientJson,
+    etag: clientEtag,
+    loadedAt: Date.now(),
+  };
+
+  // 5. Notify ChartHubDO to reload compact symbols
+  try {
+    const hubId = env.CHART_HUB.idFromName("global_hub");
+    const stub = env.CHART_HUB.get(hubId);
+    await stub.fetch(new Request("https://internal/internal/reload-symbols"));
+  } catch (err) {
+    console.warn("[syncSymbolsToR2] notify ChartHubDO failed:", err);
+  }
+
+  return { count: clientCatalog.symbols.length, etag: clientEtag };
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async scheduled(
+    _event: ScheduledEvent,
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    ctx.waitUntil(syncSymbolsToR2(env));
+  },
+
+  async fetch(
+    request: Request,
+    env: Env,
+    _ctx: ExecutionContext,
+  ): Promise<Response> {
     const url = new URL(request.url);
 
     // Universal preflight
@@ -62,12 +141,44 @@ export default {
       return new Response(null, { status: 204, headers: withCors() });
     }
 
+    // ── Route -1: /api/symbols/sync (Manual sync trigger) ──
+    if (
+      (url.pathname === "/api/symbols/sync" ||
+        url.pathname === "/symbols/sync") &&
+      (request.method === "POST" || request.method === "GET")
+    ) {
+      try {
+        const res = await syncSymbolsToR2(env);
+        return new Response(
+          JSON.stringify({ success: true, count: res.count, etag: res.etag }),
+          {
+            status: 200,
+            headers: withCors({ "Content-Type": "application/json" }),
+          },
+        );
+      } catch (err) {
+        return new Response(
+          JSON.stringify({ success: false, error: String(err) }),
+          {
+            status: 500,
+            headers: withCors({ "Content-Type": "application/json" }),
+          },
+        );
+      }
+    }
+
     if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method not allowed", { status: 405, headers: withCors() });
+      return new Response("Method not allowed", {
+        status: 405,
+        headers: withCors(),
+      });
     }
 
     // ── Route 0: /ws WebSocket to ChartHub Durable Object ──
-    if (url.pathname === "/ws" || request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+    if (
+      url.pathname === "/ws" ||
+      request.headers.get("Upgrade")?.toLowerCase() === "websocket"
+    ) {
       const id = env.CHART_HUB.idFromName("global_hub");
       const stub = env.CHART_HUB.get(id);
       return stub.fetch(request);
@@ -75,22 +186,49 @@ export default {
 
     // ── Route 1: /symbols (or /api/symbols) ──
     if (url.pathname === "/symbols" || url.pathname === "/api/symbols") {
+      // 1. Check isolate memory cache (refresh every 60s)
+      const now = Date.now();
+      if (!isolateSymbolsCache || now - isolateSymbolsCache.loadedAt > 60000) {
+        if (env.SYMBOLS_BUCKET) {
+          try {
+            const obj = await env.SYMBOLS_BUCKET.get("symbols.json");
+            if (obj) {
+              const text = await obj.text();
+              const etag = obj.httpEtag || generateETag(text);
+              isolateSymbolsCache = { json: text, etag, loadedAt: now };
+            }
+          } catch (err) {
+            console.warn(
+              "[symbols] failed to read symbols.json from R2:",
+              err,
+            );
+          }
+        }
+      }
+
+      const activeJson = isolateSymbolsCache
+        ? isolateSymbolsCache.json
+        : CLIENT_SYMBOLS_JSON;
+      const activeEtag = isolateSymbolsCache
+        ? isolateSymbolsCache.etag
+        : SYMBOLS_ETAG;
+
       const ifNoneMatch = request.headers.get("If-None-Match");
-      if (ifNoneMatch === SYMBOLS_ETAG) {
+      if (ifNoneMatch === activeEtag) {
         return new Response(null, {
           status: 304,
           headers: withCors({
-            ETag: SYMBOLS_ETAG,
+            ETag: activeEtag,
             "Cache-Control": "public, max-age=300",
           }),
         });
       }
 
-      return new Response(request.method === "HEAD" ? null : CLIENT_SYMBOLS_JSON, {
+      return new Response(request.method === "HEAD" ? null : activeJson, {
         status: 200,
         headers: withCors({
           "Content-Type": "application/json; charset=utf-8",
-          ETag: SYMBOLS_ETAG,
+          ETag: activeEtag,
           "Cache-Control": "public, max-age=300",
         }),
       });

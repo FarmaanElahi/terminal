@@ -48,17 +48,49 @@ export class ChartHubDO implements DurableObject {
   private readonly inFlightFetches = new Map<string, Promise<void>>();
   private readonly connections = new Map<WebSocket, Map<string, ChartSession>>();
 
-  constructor(_state: DurableObjectState, _env: unknown) {
-    // Populate backend symbol catalog
+  constructor(_state: DurableObjectState, private readonly env: any) {
+    // Populate backend symbol catalog with bundled seed
     if (Array.isArray(symbolsCatalog.symbols)) {
       for (const item of symbolsCatalog.symbols as BackendSymbolItem[]) {
         this.symbolsMap.set(item.s, item);
       }
     }
+    // Asynchronously load compact symbol lookup from R2 if available
+    void this.loadCompactSymbolsFromR2();
+  }
+
+  async loadCompactSymbolsFromR2(): Promise<number> {
+    if (!this.env?.SYMBOLS_BUCKET) return 0;
+    try {
+      const obj = await this.env.SYMBOLS_BUCKET.get("symbols-compact.json");
+      if (!obj) return 0;
+      const text = await obj.text();
+      const items = JSON.parse(text) as BackendSymbolItem[];
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          if (item?.s) {
+            this.symbolsMap.set(item.s, item);
+          }
+        }
+        return items.length;
+      }
+    } catch (err) {
+      console.warn("[ChartHubDO] failed to load compact symbols from R2:", err);
+    }
+    return 0;
   }
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    // Internal hook: reload symbols from R2
+    if (url.pathname === "/internal/reload-symbols") {
+      const count = await this.loadCompactSymbolsFromR2();
+      return new Response(JSON.stringify({ ok: true, count, total: this.symbolsMap.size }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
 
     // WebSocket upgrade path
     if (request.headers.get("Upgrade")?.toLowerCase() === "websocket" || url.pathname === "/ws") {

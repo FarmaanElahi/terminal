@@ -10,7 +10,7 @@
  */
 import { useEffect, useRef } from "react";
 import { WsDatafeed } from "../../chart/ws-datafeed";
-import { symbolCache } from "../../chart/storage/symbol-cache";
+import { useSymbolStore } from "../../stores/symbol-store";
 import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapter";
 import { getCustomIndicators } from "../../chart/indicators/custom-indicators";
 import { ChartBridge } from "../../chart/bridge/chart-bridge";
@@ -209,7 +209,7 @@ export function ChartWidget({
 
       try {
         // Preload symbol catalog and tradingview library in parallel
-        await Promise.all([symbolCache.load(), loadTradingViewScript()]);
+        await Promise.all([useSymbolStore.getState().fetchSymbols(), loadTradingViewScript()]);
         if (unmounted || !containerRef.current) return;
 
         const datafeed = new WsDatafeed();

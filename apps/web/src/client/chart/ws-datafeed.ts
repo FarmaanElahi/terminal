@@ -8,6 +8,7 @@
  *   ingests and manages all data natively.
  */
 import { WsChartTransport } from "./ws-chart-transport";
+import { useSymbolStore } from "../stores/symbol-store.js";
 
 export interface LibrarySymbolInfo {
   name: string;
@@ -114,7 +115,9 @@ export class WsDatafeed {
     symbolType: string,
     onResultReadyCallback: (symbols: any[]) => void,
   ): void {
-    const localMatches = symbolCache.searchSymbols(userInput, exchange, symbolType, 50);
+    const localMatches = useSymbolStore
+      .getState()
+      .search(userInput, exchange, symbolType, 50);
     const results = localMatches.map((item) => ({
       symbol: item.n,
       full_name: item.s,
@@ -132,9 +135,10 @@ export class WsDatafeed {
     onSymbolResolvedCallback: (symbolInfo: LibrarySymbolInfo) => void,
     _onResolveErrorCallback: (reason: string) => void,
   ): void {
-    const item = symbolCache.getSymbol(symbolName);
+    const store = useSymbolStore.getState();
+    const item = store.getSymbol(symbolName);
     if (item) {
-      const exchange = symbolCache.getExchange(item.exch);
+      const exchange = store.getExchange(item.exch);
       const timezone = exchange?.timezone || "Asia/Kolkata";
 
       const symbolInfo: LibrarySymbolInfo = {

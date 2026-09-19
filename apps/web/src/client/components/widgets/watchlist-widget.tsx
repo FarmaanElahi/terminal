@@ -1,37 +1,23 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import type { WidgetProps } from "../../types/layout.js";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
-import { symbolCache, type SymbolItem } from "../../chart/storage/symbol-cache.js";
+import { useSymbolStore } from "../../stores/symbol-store.js";
 import { Search } from "lucide-react";
 
 export function WatchlistWidget({ instanceId }: WidgetProps): React.ReactElement {
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
-  const [symbols, setSymbols] = useState<readonly SymbolItem[]>([]);
+  const symbols = useSymbolStore((s) => s.symbols);
+  const search = useSymbolStore((s) => s.search);
+  const isLoaded = useSymbolStore((s) => s.isLoaded);
   const [query, setQuery] = useState("");
-  const [loaded, setLoaded] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    symbolCache.load().then(() => {
-      if (active) {
-        setSymbols(symbolCache.getAllSymbols());
-        setLoaded(true);
-      }
-    }).catch((err) => {
-      console.warn("[WatchlistWidget] Failed to load symbol catalog:", err);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const filteredSymbols = useMemo(() => {
     const trimmed = query.trim();
     if (!trimmed) {
       return symbols.slice(0, 100);
     }
-    return symbolCache.searchSymbols(trimmed, undefined, undefined, 100);
-  }, [symbols, query]);
+    return search(trimmed, undefined, undefined, 100);
+  }, [symbols, query, search]);
 
   return (
     <div className="flex h-full w-full flex-col bg-background text-foreground text-xs select-none">
@@ -51,7 +37,7 @@ export function WatchlistWidget({ instanceId }: WidgetProps): React.ReactElement
 
       {/* Symbol List */}
       <div className="flex-1 overflow-y-auto">
-        {!loaded ? (
+        {!isLoaded ? (
           <div className="p-4 text-center text-muted-foreground">Loading symbols...</div>
         ) : filteredSymbols.length === 0 ? (
           <div className="p-4 text-center text-muted-foreground">No symbols found</div>

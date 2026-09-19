@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { symbolCache, SymbolCache } from "../symbol-cache.js";
+import { symbolCache } from "../symbol-cache.js";
 
 describe("SymbolCache & SymbolSearchIndex", () => {
   it("initializes synchronously with seed symbols", () => {
@@ -37,9 +37,8 @@ describe("SymbolCache & SymbolSearchIndex", () => {
     expect(sensex?.exch).toBe("BSE");
   });
 
-  it("instantiates fresh cache with instant search capability", () => {
-    const fresh = new SymbolCache();
-    const results = fresh.searchSymbols("TCS");
+  it("instantiates and searches symbols with instant response", () => {
+    const results = symbolCache.searchSymbols("TCS");
     expect(results.length).toBeGreaterThan(0);
     const tcs = results[0];
     expect(tcs?.n).toBe("TCS");

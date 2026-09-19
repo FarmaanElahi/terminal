@@ -18,6 +18,7 @@ import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-w
 import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
+import { UnifiedChartWidget } from "../components/widgets/unified-chart/unified-chart-widget.js";
 import { UpstoxChartWidget } from "../components/widgets/upstox-chart/upstox-chart-widget.js";
 import { UpstoxDomWidget } from "../components/widgets/upstox-dom/upstox-dom-widget.js";
 import { registerWidget } from "./widget-registry.js";
@@ -60,6 +61,19 @@ export function registerAllWidgets(): void {
     defaultSettings: {
       symbol: null,
       interval: "1D",
+    },
+  });
+
+  // Unified Standalone Chart — hosted by terminal-market-data with
+  // gapless pagination, multi-provider routing (Upstox + TV), and direct DO websockets.
+  registerWidget({
+    type: "unified_chart",
+    title: "Unified Chart",
+    icon: "CandlestickChart",
+    component: UnifiedChartWidget,
+    defaultSettings: {
+      symbol: null,
+      interval: "15",
     },
   });
 

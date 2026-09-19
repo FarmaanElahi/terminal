@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "terminal-web",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2024-10-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist/client",
+    "binding": "ASSETS"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FEED_DO",
+        "class_name": "FeedDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["FeedDO"]
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "SYMBOLS_BUCKET",
+      "bucket_name": "terminal-prod"
+    }
+  ],
+  "secrets_store_secrets": [
+    {
+      "binding": "UPSTOX_SECRET",
+      "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+      "secret_name": "upstock_read_token"
+    }
+  ]
+}

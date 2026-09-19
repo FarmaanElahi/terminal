@@ -1,12 +1,17 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "terminal-web",
-  "main": "src/server/index.ts",
-  "compatibility_date": "2024-10-22",
+  "main": "./src/server/index.ts",
+  "compatibility_date": "2025-10-08",
   "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "upload_source_maps": true,
   "assets": {
     "directory": "./dist/client",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
   },
   "durable_objects": {
     "bindings": [

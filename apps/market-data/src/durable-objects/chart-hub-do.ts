@@ -79,6 +79,7 @@ export class ChartHubDO implements DurableObject {
   private readonly instrumentKeyToSymbols = new Map<string, Set<string>>();
   private readonly instrumentKeyRefCount = new Map<string, number>();
   private readonly chartIdToInstrumentKey = new Map<string, string>();
+  private readonly chartIdToSeriesKey = new Map<string, string>();
 
   // Native TradingView universal fallback client & provider
   private readonly tvClient: TradingViewClient;
@@ -471,6 +472,9 @@ export class ChartHubDO implements DurableObject {
     if (!instrumentKey) return;
 
     this.chartIdToInstrumentKey.set(chartId, instrumentKey);
+    const normRes = normalizeResolutionKey(resolution);
+    const chartKey = `${symbol}:${normRes}`;
+    this.chartIdToSeriesKey.set(chartId, chartKey);
 
     let symbolsSet = this.instrumentKeyToSymbols.get(instrumentKey);
     if (!symbolsSet) {
@@ -488,8 +492,6 @@ export class ChartHubDO implements DurableObject {
       }
     } else {
       // TradingView live subscription
-      const normRes = normalizeResolutionKey(resolution);
-      const chartKey = `${symbol}:${normRes}`;
       void this.tvClient.subscribeLive(chartKey, symbol, normRes);
     }
 
@@ -502,6 +504,8 @@ export class ChartHubDO implements DurableObject {
     if (!instrumentKey) return;
 
     this.chartIdToInstrumentKey.delete(chartId);
+    const seriesKey = this.chartIdToSeriesKey.get(chartId);
+    this.chartIdToSeriesKey.delete(chartId);
 
     const prevCount = this.instrumentKeyRefCount.get(instrumentKey) || 0;
     const newCount = Math.max(0, prevCount - 1);
@@ -510,13 +514,8 @@ export class ChartHubDO implements DurableObject {
       this.instrumentKeyToSymbols.delete(instrumentKey);
       if (instrumentKey.startsWith("NSE_") || instrumentKey.startsWith("BSE_")) {
         this.upstoxClient.unsubscribe([instrumentKey]);
-      } else {
-        for (const sessions of this.connections.values()) {
-          const session = sessions.get(chartId);
-          if (session) {
-            this.tvClient.unsubscribeLive(`${session.symbol}:${normalizeResolutionKey(session.resolution)}`);
-          }
-        }
+      } else if (seriesKey) {
+        this.tvClient.unsubscribeLive(seriesKey);
       }
     } else {
       this.instrumentKeyRefCount.set(instrumentKey, newCount);
@@ -742,6 +741,7 @@ export class ChartHubDO implements DurableObject {
                 interval,
                 targetToDateStr,
                 isDailyOrAbove,
+                countBack,
               );
             } catch (err) {
               console.warn(
@@ -761,6 +761,7 @@ export class ChartHubDO implements DurableObject {
                     interval,
                     targetToDateStr,
                     isDailyOrAbove,
+                    countBack,
                   );
                 }
               } catch (tvErr) {
@@ -771,6 +772,7 @@ export class ChartHubDO implements DurableObject {
               }
             }
 
+            const prevEarliestTime = store!.earliestTime;
             if (rawCandles.length > 0) {
               for (const c of rawCandles) {
                 store!.bars.set(c.time, c);
@@ -780,6 +782,12 @@ export class ChartHubDO implements DurableObject {
               }
               this.trimSeriesToMaxCandles(store!);
             } else {
+              store!.noMoreOlderData = true;
+            }
+
+            // If the provider returned bars but none were older than what we already had,
+            // mark noMoreOlderData = true so Charting Library does not loop requesting older data.
+            if (store!.earliestTime >= prevEarliestTime && store!.bars.size > 0) {
               store!.noMoreOlderData = true;
             }
 
@@ -821,7 +829,7 @@ export class ChartHubDO implements DurableObject {
     }
 
     if (availableBars.length === 0) {
-      return { bars: [], noData: store.noMoreOlderData };
+      return { bars: [], noData: true };
     }
 
     const returnBars =

@@ -44,7 +44,6 @@ interface PendingBarsRequest {
   resolve: (bars: RawBar[]) => void;
   reject: (err: Error) => void;
   buffer: RawBar[];
-  seenTimes: Set<number>;
   waiting: "symbol_resolved" | "series_completed";
   count: number;
   timer: ReturnType<typeof setTimeout>;
@@ -54,6 +53,10 @@ interface ActiveTvSession {
   csId: string;
   symbol: string;
   resolution: string;
+  seenTimes: Set<number>;
+  hasCompletedInitial: boolean;
+  isSymbolResolved: boolean;
+  queue: Promise<unknown>;
   pending?: PendingBarsRequest;
   isLiveSubscription?: boolean;
 }
@@ -75,6 +78,7 @@ export class TradingViewClient {
   private readyWaiters: Array<() => void> = [];
 
   private readonly sessions = new Map<string, ActiveTvSession>(); // csId -> session
+  private readonly seriesSessions = new Map<string, string>(); // seriesKey (symbol:resolution) -> csId
   private readonly liveSubscriptions = new Map<string, string>(); // chartKey -> csId
   private nextCsId = 1;
 
@@ -172,11 +176,12 @@ export class TradingViewClient {
       this.readyWaiters = [];
       for (const fn of waiters) fn();
 
-      // Restore active live subscriptions if any exist
+      // Restore active sessions if any exist
       for (const session of this.sessions.values()) {
-        if (session.isLiveSubscription) {
-          this.sendSessionInit(session.csId, session.symbol, session.resolution, 300);
-        }
+        session.seenTimes.clear();
+        session.isSymbolResolved = false;
+        session.hasCompletedInitial = false;
+        this.sendSessionInit(session.csId, session.symbol, session.resolution, 300);
       }
     } catch (err) {
       console.warn("[TradingViewClient] connect error:", err);
@@ -185,47 +190,127 @@ export class TradingViewClient {
     }
   }
 
+  private getOrCreateSession(symbol: string, resolution: string): ActiveTvSession {
+    const seriesKey = `${symbol}:${resolution}`;
+    let csId = this.seriesSessions.get(seriesKey);
+    let session = csId ? this.sessions.get(csId) : undefined;
+    if (!session) {
+      csId = `cs_${this.nextCsId++}`;
+      session = {
+        csId,
+        symbol,
+        resolution,
+        seenTimes: new Set(),
+        hasCompletedInitial: false,
+        isSymbolResolved: false,
+        queue: Promise.resolve(),
+      };
+      this.sessions.set(csId, session);
+      this.seriesSessions.set(seriesKey, csId);
+    }
+    return session;
+  }
+
+  private enqueue<T>(session: ActiveTvSession, task: () => Promise<T>): Promise<T> {
+    if (!session.pending) {
+      const promise = task();
+      session.queue = promise.then(
+        () => {},
+        () => {},
+      );
+      return promise;
+    }
+    const run = session.queue.then(task, task);
+    session.queue = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  }
+
   /**
    * Fetches historical bars for a given symbol and resolution.
+   * If session is new, fetches initial count via create_series.
+   * If session already completed initial batch, fetches older bars via request_more_data.
    */
   async fetchBars(symbol: string, resolution: string, count = 300): Promise<RawBar[]> {
     await this.waitUntilReady();
 
-    const csId = `cs_f_${this.nextCsId++}`;
+    const session = this.getOrCreateSession(symbol, resolution);
+    return this.enqueue(session, async () => {
+      if (!session.hasCompletedInitial) {
+        return this.doInitialFetch(session, count);
+      } else {
+        return this.doRequestMore(session, count);
+      }
+    });
+  }
+
+  private doInitialFetch(session: ActiveTvSession, count: number): Promise<RawBar[]> {
     return new Promise<RawBar[]>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.closeSession(csId);
-        reject(new Error(`Timeout fetching TradingView bars for ${symbol}`));
+        if (session.pending) {
+          session.pending = undefined;
+          reject(new Error(`Timeout fetching initial TradingView bars for ${session.symbol}`));
+        }
       }, 10000);
 
-      const pending: PendingBarsRequest = {
+      session.pending = {
         resolve: (bars) => {
           clearTimeout(timer);
-          this.closeSession(csId);
+          session.hasCompletedInitial = true;
+          session.pending = undefined;
           resolve(bars);
         },
         reject: (err) => {
           clearTimeout(timer);
-          this.closeSession(csId);
+          session.pending = undefined;
           reject(err);
         },
         buffer: [],
-        seenTimes: new Set(),
-        waiting: "symbol_resolved",
+        waiting: session.isSymbolResolved ? "series_completed" : "symbol_resolved",
         count,
         timer,
       };
 
-      const session: ActiveTvSession = {
-        csId,
-        symbol,
-        resolution,
-        pending,
-        isLiveSubscription: false,
+      this.sendSessionInit(session.csId, session.symbol, session.resolution, count);
+    });
+  }
+
+  private doRequestMore(session: ActiveTvSession, count: number): Promise<RawBar[]> {
+    return new Promise<RawBar[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (session.pending) {
+          session.pending = undefined;
+          reject(new Error(`Timeout fetching more TradingView bars for ${session.symbol}`));
+        }
+      }, 10000);
+
+      session.pending = {
+        resolve: (bars) => {
+          clearTimeout(timer);
+          session.pending = undefined;
+          resolve(bars);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          session.pending = undefined;
+          reject(err);
+        },
+        buffer: [],
+        waiting: "series_completed",
+        count,
+        timer,
       };
 
-      this.sessions.set(csId, session);
-      this.sendSessionInit(csId, symbol, resolution, count);
+      this.rawSend(
+        encode([
+          {
+            m: "request_more_data",
+            p: [session.csId, "sds_1", count],
+          },
+        ]),
+      );
     });
   }
 
@@ -235,25 +320,13 @@ export class TradingViewClient {
   async subscribeLive(chartKey: string, symbol: string, resolution: string): Promise<string> {
     await this.waitUntilReady();
 
-    // If an existing subscription exists for this chartKey, reuse or close it
-    const existingCsId = this.liveSubscriptions.get(chartKey);
-    if (existingCsId) {
-      this.closeSession(existingCsId);
+    const session = this.getOrCreateSession(symbol, resolution);
+    if (!session.hasCompletedInitial && !session.pending) {
+      this.sendSessionInit(session.csId, session.symbol, session.resolution, 300);
     }
-
-    const csId = `cs_live_${this.nextCsId++}`;
-    const session: ActiveTvSession = {
-      csId,
-      symbol,
-      resolution,
-      isLiveSubscription: true,
-    };
-
-    this.sessions.set(csId, session);
-    this.liveSubscriptions.set(chartKey, csId);
-    this.sendSessionInit(csId, symbol, resolution, 100);
-
-    return csId;
+    session.isLiveSubscription = true;
+    this.liveSubscriptions.set(chartKey, session.csId);
+    return session.csId;
   }
 
   unsubscribeLive(chartKey: string): void {
@@ -261,7 +334,16 @@ export class TradingViewClient {
     if (!csId) return;
 
     this.liveSubscriptions.delete(chartKey);
-    this.closeSession(csId);
+    const session = this.sessions.get(csId);
+    if (session) {
+      const hasOtherLive = Array.from(this.liveSubscriptions.values()).some((id) => id === csId);
+      if (!hasOtherLive) {
+        session.isLiveSubscription = false;
+        if (!session.pending) {
+          this.closeSession(csId);
+        }
+      }
+    }
   }
 
   private sendSessionInit(csId: string, symbol: string, resolution: string, count: number): void {
@@ -286,8 +368,11 @@ export class TradingViewClient {
 
     if (session.pending?.timer) {
       clearTimeout(session.pending.timer);
+      session.pending.reject(new Error("Session closed"));
+      session.pending = undefined;
     }
     this.sessions.delete(csId);
+    this.seriesSessions.delete(`${session.symbol}:${session.resolution}`);
 
     if (this.isReady) {
       this.rawSend(encode([{ m: "chart_delete_session", p: [csId] }]));
@@ -351,8 +436,8 @@ export class TradingViewClient {
               const v = row?.v;
               if (Array.isArray(v) && v.length >= 6) {
                 const time = Number(v[0]) * 1000;
-                if (!session.pending.seenTimes.has(time)) {
-                  session.pending.seenTimes.add(time);
+                if (!session.seenTimes.has(time)) {
+                  session.seenTimes.add(time);
                   session.pending.buffer.push({
                     time,
                     open: Number(v[1]),
@@ -375,6 +460,7 @@ export class TradingViewClient {
                 close: Number(lastRow[4]),
                 volume: Number(lastRow[5]) || 0,
               };
+              session.seenTimes.add(bar.time);
               this.onBarUpdate?.(session.symbol, session.resolution, bar);
             }
           }
@@ -384,8 +470,11 @@ export class TradingViewClient {
 
       case "series_completed": {
         if (session.pending && session.pending.waiting === "series_completed") {
-          const sorted = session.pending.buffer.sort((a, b) => a.time - b.time);
-          session.pending.resolve(sorted);
+          const p = session.pending;
+          session.pending = undefined;
+          clearTimeout(p.timer);
+          const sorted = p.buffer.sort((a, b) => a.time - b.time);
+          p.resolve(sorted);
         }
         break;
       }
@@ -413,6 +502,7 @@ export class TradingViewClient {
               close: Number(lastRow[4]),
               volume: Number(lastRow[5]) || 0,
             };
+            session.seenTimes.add(bar.time);
             this.onBarUpdate?.(session.symbol, session.resolution, bar);
           }
         }
@@ -424,6 +514,13 @@ export class TradingViewClient {
   private handleSocketClose(): void {
     if (this.isStopped) return;
     this.ws = null;
+    for (const session of this.sessions.values()) {
+      if (session.pending) {
+        clearTimeout(session.pending.timer);
+        session.pending.reject(new Error("TradingView upstream disconnected"));
+        session.pending = undefined;
+      }
+    }
     this.setStatus("reconnecting", "TradingView upstream connection dropped, reconnecting...");
     this.scheduleReconnect();
   }
@@ -468,9 +565,11 @@ export class TradingViewClient {
       if (session.pending?.timer) {
         clearTimeout(session.pending.timer);
         session.pending.reject(new Error("TradingView client disconnected"));
+        session.pending = undefined;
       }
     }
     this.sessions.clear();
+    this.seriesSessions.clear();
     this.liveSubscriptions.clear();
     this.setStatus("disconnected", "TradingView client disconnected");
   }

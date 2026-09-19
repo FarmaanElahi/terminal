@@ -70,6 +70,7 @@ export class UpstoxProvider implements MarketDataProvider {
     interval: number,
     toDate: string,
     isDailyOrAbove: boolean,
+    _countBack?: number,
   ): Promise<RawBar[]> {
     const url = `${UPSTOX_API_BASE}/historical-candle/${encodeURIComponent(
       instrumentKey,

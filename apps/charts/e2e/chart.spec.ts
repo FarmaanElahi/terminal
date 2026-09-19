@@ -338,5 +338,107 @@ test.describe("Unified Trading Terminal Chart Widget", () => {
     const title = await badge.getAttribute("title");
     expect(title).toBeTruthy();
   });
+
+  test("11. Rapid cross-provider symbol switching between Upstox and TradingView with active indicators", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(page.locator(".log-line", { hasText: "Chart reported READY" })).toBeVisible({
+      timeout: 30000,
+    });
+
+    // Add Smart Candle Classifier indicator
+    const btnSmartCandle = page.locator("#btn_add_smart_candle");
+    await btnSmartCandle.click();
+    await expect(
+      page.locator(".log-line", { hasText: 'applyIndicator("Smart Candle Classifier")' }),
+    ).toBeVisible();
+
+    // 1. Switch to TradingView symbol: NASDAQ:AAPL
+    const t0 = Date.now();
+    await page.frameLocator("#chart_frame").locator("#tv_chart_container").evaluate(async () => {
+      const container = (window as any).__chartContainer;
+      await container?.widget?.activeChart()?.setSymbol("NASDAQ:AAPL");
+    });
+    await expect(page.locator(".log-line", { hasText: "Symbol changed to: NASDAQ:AAPL" })).toBeVisible({
+      timeout: 10000,
+    });
+    expect(Date.now() - t0).toBeLessThan(3000);
+
+    // 2. Switch to another TradingView symbol: NASDAQ:TSLA
+    const t1 = Date.now();
+    await page.frameLocator("#chart_frame").locator("#tv_chart_container").evaluate(async () => {
+      const container = (window as any).__chartContainer;
+      await container?.widget?.activeChart()?.setSymbol("NASDAQ:TSLA");
+    });
+    await expect(page.locator(".log-line", { hasText: "Symbol changed to: NASDAQ:TSLA" })).toBeVisible({
+      timeout: 10000,
+    });
+    expect(Date.now() - t1).toBeLessThan(3000);
+
+    // 3. Switch back to Upstox symbol: NSE:RELIANCE
+    const t2 = Date.now();
+    await page.frameLocator("#chart_frame").locator("#tv_chart_container").evaluate(async () => {
+      const container = (window as any).__chartContainer;
+      await container?.widget?.activeChart()?.setSymbol("NSE:RELIANCE");
+    });
+    await expect(page.locator(".log-line", { hasText: "Symbol changed to: NSE:RELIANCE" })).toBeVisible({
+      timeout: 10000,
+    });
+    expect(Date.now() - t2).toBeLessThan(3000);
+  });
+
+  test("12. TradingView symbol paginates older historical candles when scrolling back beyond initial batch", async ({
+    page,
+  }) => {
+    await page.goto("/chart.html?symbol=NASDAQ:AAPL&interval=1D");
+    await expect(page.locator("#chart_loading")).toHaveClass(/hidden/, { timeout: 30000 });
+
+    const paginationResult = await page.evaluate(async () => {
+      const modPath = "/src/datafeed/ws-chart-transport.ts";
+      const mod: any = await import(/* @vite-ignore */ modPath);
+      const transport = mod.WsChartTransport.getInstance();
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      // 1. Initial batch
+      const initial = await transport.getBars("chart_tv_page", {
+        symbol: "NASDAQ:AAPL",
+        resolution: "1D",
+        toSec: nowSec,
+        countBack: 100,
+        firstDataRequest: true,
+      });
+
+      if (!initial.bars.length) {
+        return { success: false, reason: "No initial bars returned" };
+      }
+
+      const earliestInitialTime = initial.bars[0].time;
+
+      // 2. Request older bars prior to the earliest bar (simulating scrolling back)
+      const older = await transport.getBars("chart_tv_page", {
+        symbol: "NASDAQ:AAPL",
+        resolution: "1D",
+        toSec: Math.floor(earliestInitialTime / 1000),
+        countBack: 100,
+        firstDataRequest: false,
+      });
+
+      // Verify older bars are strictly before earliestInitialTime
+      const allOlder = older.bars.length > 0 && older.bars.every((b: any) => b.time < earliestInitialTime);
+
+      return {
+        success: true,
+        initialCount: initial.bars.length,
+        olderCount: older.bars.length,
+        allOlder,
+      };
+    });
+
+    expect(paginationResult.success).toBe(true);
+    expect(paginationResult.initialCount).toBeGreaterThan(0);
+    expect(paginationResult.olderCount).toBeGreaterThan(0);
+    expect(paginationResult.allOlder).toBe(true);
+  });
 });
 

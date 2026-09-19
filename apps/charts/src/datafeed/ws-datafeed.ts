@@ -192,7 +192,8 @@ export class WsDatafeed {
         firstDataRequest: Boolean(periodParams.firstDataRequest),
       });
 
-      onHistoryCallback(resp.bars, { noData: resp.noData });
+      const noData = resp.noData || resp.bars.length === 0;
+      onHistoryCallback(resp.bars, { noData });
     } catch (err) {
       console.error(`[WsDatafeed:${this.chartId}] getBars error:`, err);
       onErrorCallback(err instanceof Error ? err.message : String(err));

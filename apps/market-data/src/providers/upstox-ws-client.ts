@@ -140,6 +140,9 @@ export class UpstoxWsClient {
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.sendSubscription("sub", toAdd);
+      if (this.currentStatus !== "connected") {
+        this.setStatus("connected", "Live market feed connected");
+      }
     } else if (!this.ws && this.currentStatus !== "connecting" && this.currentStatus !== "reconnecting") {
       this.connect();
     }

@@ -94,13 +94,15 @@ describe("TradingViewProvider & Fallback Routing", () => {
     expect(cryptoProvider?.id).toBe("tradingview");
   });
 
-  it("fetches historical candles translating units to TradingView resolutions", async () => {
+  it("fetches historical candles translating units and forwarding countBack", async () => {
     let requestedRes = "";
     let requestedSymbol = "";
+    let requestedCount = 0;
     const mockTvClient: any = {
-      fetchBars: async (sym: string, res: string) => {
+      fetchBars: async (sym: string, res: string, count: number) => {
         requestedSymbol = sym;
         requestedRes = res;
+        requestedCount = count;
         return [
           { time: 1730000000000, open: 100, high: 105, low: 99, close: 104, volume: 500 },
         ];
@@ -108,13 +110,15 @@ describe("TradingViewProvider & Fallback Routing", () => {
     };
     const tvProvider = new TradingViewProvider(mockTvClient);
 
-    const bars15m = await tvProvider.fetchHistoricalCandles("NASDAQ:AAPL", "minutes", 15, "2024-03-01", false);
+    const bars15m = await tvProvider.fetchHistoricalCandles("NASDAQ:AAPL", "minutes", 15, "2024-03-01", false, 600);
     expect(requestedSymbol).toBe("NASDAQ:AAPL");
     expect(requestedRes).toBe("15");
+    expect(requestedCount).toBe(600);
     expect(bars15m).toHaveLength(1);
 
     await tvProvider.fetchHistoricalCandles("BINANCE:BTCUSDT", "days", 1, "2024-03-01", true);
     expect(requestedSymbol).toBe("BINANCE:BTCUSDT");
     expect(requestedRes).toBe("1D");
+    expect(requestedCount).toBe(300); // defaults to 300 when omitted
   });
 });

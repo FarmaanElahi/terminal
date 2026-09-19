@@ -40,6 +40,7 @@ export interface MarketDataProvider {
     interval: number,
     toDate: string,
     isDailyOrAbove: boolean,
+    countBack?: number,
   ): Promise<RawBar[]>;
 
   /** Fetch current intraday completed candles for minute resolutions. */

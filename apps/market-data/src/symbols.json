@@ -9,6 +9,11 @@
       "name": "Bombay Stock Exchange",
       "timezone": "Asia/Kolkata",
       "currency": "INR"
+    },
+    "NASDAQ": {
+      "name": "NASDAQ",
+      "timezone": "America/New_York",
+      "currency": "USD"
     }
   },
   "symbols": [
@@ -346,6 +351,30 @@
       "providers": {
         "upstox": "BSE_EQ|INE467B01029"
       }
+    },
+    {
+      "s": "NASDAQ:AAPL",
+      "n": "AAPL",
+      "d": "Apple Inc.",
+      "type": "stock",
+      "exch": "NASDAQ",
+      "logoid": "apple",
+      "isin": "US0378331005",
+      "session": "0930-1600",
+      "pricescale": 100,
+      "minmov": 1
+    },
+    {
+      "s": "NASDAQ:TSLA",
+      "n": "TSLA",
+      "d": "Tesla, Inc.",
+      "type": "stock",
+      "exch": "NASDAQ",
+      "logoid": "tesla",
+      "isin": "US88160R1014",
+      "session": "0930-1600",
+      "pricescale": 100,
+      "minmov": 1
     }
   ]
 }

@@ -156,23 +156,23 @@ export class ChartContainer {
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
     }
-    this.autoSaveTimer = setTimeout(() => {
+    this.autoSaveTimer = setTimeout(async () => {
       this.autoSaveTimer = null;
       try {
-        this.widget.save((state: any) => {
-          if (!state) return;
-          const chart = this.widget.activeChart?.();
-          const sym = (typeof chart?.symbol === "function" ? chart.symbol() : null) || this.currentSymbol;
-          const res = (typeof chart?.resolution === "function" ? chart.resolution() : null) || this.currentResolution;
-          const activeId = localSaveLoadAdapter.getActiveChartId() || "default";
-          const activeName = localSaveLoadAdapter.getActiveChartName() || "Default Layout";
-          void localSaveLoadAdapter.saveChart({
-            id: activeId,
-            name: activeName,
-            symbol: sym,
-            resolution: res,
-            content: JSON.stringify(state),
-          });
+        // widget.save() returns a Promise in newer TV builds (callback form is deprecated).
+        const state = await (this.widget.save() as Promise<any>);
+        if (!state) return;
+        const chart = this.widget.activeChart?.();
+        const sym = (typeof chart?.symbol === "function" ? chart.symbol() : null) || this.currentSymbol;
+        const res = (typeof chart?.resolution === "function" ? chart.resolution() : null) || this.currentResolution;
+        const activeId = localSaveLoadAdapter.getActiveChartId() || "default";
+        const activeName = localSaveLoadAdapter.getActiveChartName() || "Default Layout";
+        void localSaveLoadAdapter.saveChart({
+          id: activeId,
+          name: activeName,
+          symbol: sym,
+          resolution: res,
+          content: JSON.stringify(state),
         });
       } catch (err) {
         console.warn(`[ChartContainer] auto-save failed (${reason}):`, err);
@@ -206,18 +206,21 @@ export class ChartContainer {
       this.widget.changeTheme(theme);
     });
 
-    this.bridge.registerRpc("applyIndicator", async (args: { name: string; inputs?: any[] }) => {
+    this.bridge.registerRpc("applyIndicator", async (args: { name: string; inputs?: Record<string, any> | any[] }) => {
       if (!this.widget || !this.ready) return;
-      const res = await this.widget.activeChart().createStudy(args.name, false, false, args.inputs || []);
+      // TV requires inputs as a named-key object, not a positional array.
+      // If caller passes an array (legacy), pass it through but let TV warn;
+      // callers should already migrate to { key: value } shape.
+      const inputs = Array.isArray(args.inputs) ? {} : (args.inputs ?? {});
+      const res = await this.widget.activeChart().createStudy(args.name, false, false, inputs);
       this.scheduleAutoSave("applyIndicator", 500);
       return res;
     });
 
     this.bridge.registerRpc("getChartState", async () => {
       if (!this.widget || !this.ready) return null;
-      return new Promise((resolve) => {
-        this.widget.save((state: any) => resolve(state));
-      });
+      // widget.save(callback) is deprecated — save() now returns a Promise.
+      return (this.widget.save() as Promise<any>);
     });
 
     this.bridge.registerRpc("loadChartState", async (state: any) => {

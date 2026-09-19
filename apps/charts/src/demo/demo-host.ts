@@ -78,10 +78,10 @@ if (iframe && iframe.contentWindow) {
   });
 
   document.getElementById("btn_add_ema")?.addEventListener("click", () => {
-    logEvent('Host calling applyIndicator("Moving Average Exponential", [20])');
+    logEvent('Host calling applyIndicator("Moving Average Exponential", { length: 20 })');
     void bridge.call("applyIndicator", {
       name: "Moving Average Exponential",
-      inputs: [20],
+      inputs: { length: 20 },
     });
   });
 

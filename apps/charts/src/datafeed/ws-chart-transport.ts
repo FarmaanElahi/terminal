@@ -56,14 +56,12 @@ export class WsChartTransport {
 
     if (typeof window !== "undefined" && window.location && window.location.host) {
       const loc = window.location;
-      if (loc.protocol !== "file:") {
-        const proto = loc.protocol === "https:" ? "wss:" : "ws:";
-        const path = configuredUrl.startsWith("/") ? configuredUrl : `/${configuredUrl}`;
-        return `${proto}//${loc.host}${path}`;
-      }
+      const proto = loc.protocol === "https:" ? "wss:" : "ws:";
+      const path = configuredUrl.startsWith("/") ? configuredUrl : `/${configuredUrl}`;
+      return `${proto}//${loc.host}${path}`;
     }
 
-    return "wss://terminal-market-data.devfarmaan.workers.dev/ws";
+    return configuredUrl;
   }
 
   async ensureConnected(): Promise<void> {

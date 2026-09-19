@@ -1,21 +1,35 @@
 /**
- * SymbolManager — loads and provides access to the symbol catalog from R2.
- * Properly injected with the R2 bucket binding; no global state.
+ * SymbolManager — loads and provides access to the symbol catalog.
+ * Seeds immediately from bundled catalog, optionally hydrates from R2 bucket.
+ * Proper dependency injection, no global variables.
  */
 import type { BackendSymbolItem } from "../shared/market-data-provider";
+import seedData from "./symbols.json" with { type: "json" };
 
 export class SymbolManager {
-  private symbolsMap = new Map<string, BackendSymbolItem>();
-  private loaded = false;
+  private readonly symbolsMap = new Map<string, BackendSymbolItem>();
+  private readonly bucket?: R2Bucket;
+  private r2Loaded = false;
 
-  constructor(private readonly bucket: R2Bucket) {}
+  constructor(bucket?: R2Bucket) {
+    this.bucket = bucket;
+    // Populate immediately with bundled seed data
+    const list = Array.isArray(seedData) ? seedData : (seedData as any).symbols;
+    if (Array.isArray(list)) {
+      for (const item of list as BackendSymbolItem[]) {
+        if (item?.s) {
+          this.symbolsMap.set(item.s, item);
+        }
+      }
+    }
+  }
 
   /**
-   * Lazily load symbols from R2 on first access.
-   * Symbols are cached in memory for the lifetime of the DO/worker instance.
+   * Hydrate symbols from R2 if bucket is available.
+   * Cached in memory for the lifetime of this instance.
    */
-  async load(): Promise<void> {
-    if (this.loaded) return;
+  async loadFromR2(): Promise<void> {
+    if (this.r2Loaded || !this.bucket) return;
     try {
       const obj = await this.bucket.get("symbols.json");
       if (obj) {
@@ -23,14 +37,18 @@ export class SymbolManager {
           | { symbols: BackendSymbolItem[] }
           | BackendSymbolItem[];
         const list = Array.isArray(data) ? data : data.symbols;
-        for (const item of list) {
-          this.symbolsMap.set(item.s, item);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item?.s) {
+              this.symbolsMap.set(item.s, item);
+            }
+          }
         }
       }
     } catch (err) {
-      console.error("[SymbolManager] Failed to load symbols from R2:", err);
+      console.warn("[SymbolManager] Failed to load symbols from R2:", err);
     }
-    this.loaded = true;
+    this.r2Loaded = true;
   }
 
   /** Look up a symbol by its TradingView key (e.g. "NSE:RELIANCE"). */

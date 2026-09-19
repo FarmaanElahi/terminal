@@ -1,12 +1,13 @@
 /**
- * UpstoxProvider — fetches historical candles from Upstox REST API v3.
- * Handles NSE/BSE equities and major indices.
- * Mirrors apps/market-data/src/providers/upstox/upstox-provider.ts
+ * UpstoxProvider — fetches historical & intraday candles from Upstox REST API v3.
+ * Returns compact bar tuples: [time, open, high, low, close, volume].
+ * Instrument key resolution is private to this provider.
  */
 import type {
   BackendSymbolItem,
+  CompactBar,
+  FetchBarsParams,
   MarketDataProvider,
-  RawBar,
 } from "../../shared/market-data-provider";
 
 const UPSTOX_API_BASE = "https://api.upstox.com/v3";
@@ -20,11 +21,6 @@ const KNOWN_UPSTOX_INDICES: Record<string, string> = {
   "BSE:BANKEX": "BSE_INDEX|BANKEX",
 };
 
-/**
- * Normalizes Upstox candle timestamp into UTC milliseconds.
- * - Daily/weekly/monthly bars are anchored to 00:00:00 UTC of that date (TradingView spec).
- * - Intraday minute bars parse the full ISO string (e.g. "2024-03-01T09:15:00+05:30") to UTC ms.
- */
 export function normalizeUpstoxCandleTime(
   rawTime: string,
   isDailyOrAbove: boolean,
@@ -38,115 +34,138 @@ export function normalizeUpstoxCandleTime(
   return Date.parse(rawTime);
 }
 
+function parseResolution(resolution: string): {
+  unit: string;
+  interval: number;
+  isDailyOrAbove: boolean;
+} {
+  const resUpper = resolution.toUpperCase().trim();
+  if (resUpper === "D" || resUpper === "1D") {
+    return { unit: "days", interval: 1, isDailyOrAbove: true };
+  }
+  if (resUpper === "W" || resUpper === "1W") {
+    return { unit: "weeks", interval: 1, isDailyOrAbove: true };
+  }
+  if (resUpper === "M" || resUpper === "1M") {
+    return { unit: "months", interval: 1, isDailyOrAbove: true };
+  }
+  let num = parseInt(resolution, 10);
+  if (isNaN(num) || num <= 0) num = 1;
+  return { unit: "minutes", interval: num, isDailyOrAbove: false };
+}
+
+function toDateString(toSec: number): string {
+  const d = new Date(toSec * 1000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export class UpstoxProvider implements MarketDataProvider {
   readonly id = "upstox";
 
-  supportsExchange(exchange: string): boolean {
-    const exch = (exchange || "").toUpperCase();
-    return exch === "NSE" || exch === "BSE";
+  resolveInstrumentKey(symbol: string, symbolItem?: BackendSymbolItem): string | null {
+    if (symbolItem) {
+      const exch = (symbolItem.exch || "NSE").toUpperCase();
+      if (symbolItem.type === "index") {
+        const known = KNOWN_UPSTOX_INDICES[symbolItem.s];
+        if (known) return known;
+        if (symbolItem.providers?.upstox) return symbolItem.providers.upstox;
+        return `${exch}_INDEX|${symbolItem.n}`;
+      }
+      if (symbolItem.isin) {
+        return `${exch}_EQ|${symbolItem.isin}`;
+      }
+      if (symbolItem.providers?.upstox) {
+        return symbolItem.providers.upstox;
+      }
+      return `${exch}_EQ|${symbolItem.n}`;
+    }
+
+    // Fallback: heuristic resolution from "EXCHANGE:TICKER"
+    const known = KNOWN_UPSTOX_INDICES[symbol];
+    if (known) return known;
+
+    const parts = symbol.split(":");
+    const exch = parts.length > 1 ? parts[0]!.toUpperCase() : "NSE";
+    const ticker = parts.length > 1 ? parts[1]! : parts[0]!;
+    return `${exch}_EQ|${ticker}`;
   }
 
-  resolveInstrumentKey(symbol: BackendSymbolItem): string | null {
-    const exch = symbol.exch.toUpperCase();
-
-    // 1. Indices
-    if (symbol.type === "index") {
-      const known = KNOWN_UPSTOX_INDICES[symbol.s];
-      if (known) return known;
-      if (symbol.providers?.upstox) return symbol.providers.upstox;
-      return `${exch}_INDEX|${symbol.n}`;
+  async fetchBars(
+    params: FetchBarsParams,
+    symbolItem?: BackendSymbolItem,
+  ): Promise<CompactBar[]> {
+    const instrumentKey = this.resolveInstrumentKey(params.symbol, symbolItem);
+    if (!instrumentKey) {
+      return [];
     }
 
-    // 2. Equities / Stocks
-    if (symbol.isin) {
-      return `${exch}_EQ|${symbol.isin}`;
-    }
+    const { unit, interval, isDailyOrAbove } = parseResolution(params.tf);
+    const toDate = toDateString(params.toSec);
 
-    if (symbol.providers?.upstox) {
-      return symbol.providers.upstox;
-    }
-
-    return `${exch}_EQ|${symbol.n}`;
-  }
-
-  async fetchHistoricalCandles(
-    instrumentKey: string,
-    unit: string,
-    interval: number,
-    toDate: string,
-    isDailyOrAbove: boolean,
-    _countBack?: number,
-    _firstDataRequest?: boolean,
-  ): Promise<RawBar[]> {
-    // When fromDate is omitted, Upstox returns the maximum allowed record
-    // window leading up to toDate (e.g. 1 full decade for days, 1 month for minutes).
-    const url = `${UPSTOX_API_BASE}/historical-candle/${encodeURIComponent(
+    // 1. Fetch historical chunk up to toDate
+    const histUrl = `${UPSTOX_API_BASE}/historical-candle/${encodeURIComponent(
       instrumentKey,
     )}/${unit}/${interval}/${toDate}`;
 
-    const resp = await fetch(url, {
+    const resp = await fetch(histUrl, {
       headers: { Accept: "application/json" },
     });
 
-    if (!resp.ok) {
-      return [];
+    let bars: CompactBar[] = [];
+    if (resp.ok) {
+      const json = (await resp.json()) as any;
+      const rawCandles = json?.data?.candles;
+      if (Array.isArray(rawCandles)) {
+        bars = this.parseCandles(rawCandles, isDailyOrAbove);
+      }
     }
 
-    const json = (await resp.json()) as any;
-    const rawCandles = json?.data?.candles;
-    if (!Array.isArray(rawCandles)) {
-      return [];
+    // 2. If intraday minute resolution, also grab current intraday candles to complete the dataset
+    if (!isDailyOrAbove) {
+      const intradayUrl = `${UPSTOX_API_BASE}/historical-candle/intraday/${encodeURIComponent(
+        instrumentKey,
+      )}/${unit}/${interval}`;
+
+      const intraResp = await fetch(intradayUrl, {
+        headers: { Accept: "application/json" },
+      });
+
+      if (intraResp.ok) {
+        const intraJson = (await intraResp.json()) as any;
+        const intraCandles = intraJson?.data?.candles;
+        if (Array.isArray(intraCandles)) {
+          const intraBars = this.parseCandles(intraCandles, isDailyOrAbove);
+          const barMap = new Map<number, CompactBar>();
+          for (const b of bars) barMap.set(b[0], b);
+          for (const b of intraBars) barMap.set(b[0], b);
+          bars = Array.from(barMap.values()).sort((a, b) => a[0] - b[0]);
+        }
+      }
     }
 
-    return this.parseCandleArray(rawCandles, isDailyOrAbove);
+    return bars;
   }
 
-  async fetchIntradayCandles(
-    instrumentKey: string,
-    unit: string,
-    interval: number,
-    isDailyOrAbove: boolean,
-  ): Promise<RawBar[]> {
-    const url = `${UPSTOX_API_BASE}/historical-candle/intraday/${encodeURIComponent(
-      instrumentKey,
-    )}/${unit}/${interval}`;
-
-    const resp = await fetch(url, {
-      headers: { Accept: "application/json" },
-    });
-
-    if (!resp.ok) {
-      return [];
-    }
-
-    const json = (await resp.json()) as any;
-    const rawCandles = json?.data?.candles;
-    if (!Array.isArray(rawCandles)) {
-      return [];
-    }
-
-    return this.parseCandleArray(rawCandles, isDailyOrAbove);
-  }
-
-  private parseCandleArray(
-    rawCandles: unknown[],
-    isDailyOrAbove: boolean,
-  ): RawBar[] {
-    const out: RawBar[] = [];
+  private parseCandles(rawCandles: unknown[], isDailyOrAbove: boolean): CompactBar[] {
+    const out: CompactBar[] = [];
     for (const c of rawCandles) {
       if (!Array.isArray(c) || c.length < 6) continue;
       const time = normalizeUpstoxCandleTime(String(c[0]), isDailyOrAbove);
       if (isNaN(time)) continue;
 
-      out.push({
+      out.push([
         time,
-        open: Number(c[1]),
-        high: Number(c[2]),
-        low: Number(c[3]),
-        close: Number(c[4]),
-        volume: Number(c[5]) || 0,
-      });
+        Number(c[1]),
+        Number(c[2]),
+        Number(c[3]),
+        Number(c[4]),
+        Number(c[5]) || 0,
+      ]);
     }
-    return out;
+    // Upstox returns newest-first; sort ascending by time
+    return out.sort((a, b) => a[0] - b[0]);
   }
 }

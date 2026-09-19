@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import type { Env } from "../env";
 
 const UPSTREAM_CL_BASE =
-  "https://charting-library.tradingview-widget.com/charting_library/";
+  "https://trading-terminal.tradingview-widget.com/charting_library/";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",

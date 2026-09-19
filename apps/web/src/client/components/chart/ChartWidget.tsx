@@ -27,6 +27,8 @@ declare global {
   }
 }
 
+const TV_SCRIPT_SRC = "/proxy/tv/cl/charting_library.standalone.js?v=tt-1";
+
 let scriptLoadingPromise: Promise<void> | null = null;
 function loadTradingViewScript(): Promise<void> {
   if (typeof window !== "undefined" && window.TradingView) {
@@ -37,9 +39,7 @@ function loadTradingViewScript(): Promise<void> {
   }
 
   scriptLoadingPromise = new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector(
-      'script[src="/proxy/tv/cl/charting_library.standalone.js"]',
-    );
+    const existing = document.querySelector(`script[src="${TV_SCRIPT_SRC}"]`);
     if (existing) {
       if (window.TradingView) {
         resolve();
@@ -53,11 +53,11 @@ function loadTradingViewScript(): Promise<void> {
     }
 
     const script = document.createElement("script");
-    script.src = "/proxy/tv/cl/charting_library.standalone.js";
+    script.src = TV_SCRIPT_SRC;
     script.async = true;
     script.onload = () => resolve();
     script.onerror = () =>
-      reject(new Error("Failed to load /proxy/tv/cl/charting_library.standalone.js"));
+      reject(new Error(`Failed to load ${TV_SCRIPT_SRC}`));
     document.head.appendChild(script);
   });
 

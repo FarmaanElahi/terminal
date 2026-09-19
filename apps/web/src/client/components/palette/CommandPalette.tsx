@@ -101,8 +101,11 @@ export function CommandPalette() {
       e.preventDefault();
       setSelectedIndex((i) => Math.max(i - 1, 0));
     }
-    if (e.key === "Enter" && results[selectedIndex]) {
-      selectSymbol(results[selectedIndex]!);
+    if (e.key === "Enter") {
+      const selected = results[selectedIndex];
+      if (selected) {
+        selectSymbol(selected);
+      }
     }
   }
 

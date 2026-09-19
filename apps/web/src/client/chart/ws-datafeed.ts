@@ -51,6 +51,8 @@ export type HistoryCallback = (
 
 export type ErrorCallback = (reason: string) => void;
 
+import { symbolCache } from "./storage/symbol-cache";
+
 const SUPPORTED_RESOLUTIONS = [
   "1",
   "2",
@@ -66,6 +68,20 @@ const SUPPORTED_RESOLUTIONS = [
   "1D",
   "1W",
   "1M",
+];
+
+const INTRADAY_MULTIPLIERS = [
+  "1",
+  "2",
+  "3",
+  "5",
+  "10",
+  "15",
+  "30",
+  "45",
+  "60",
+  "120",
+  "240",
 ];
 
 export class WsDatafeed {
@@ -94,10 +110,25 @@ export class WsDatafeed {
 
   async searchSymbols(
     userInput: string,
-    _exchange: string,
-    _symbolType: string,
+    exchange: string,
+    symbolType: string,
     onResultReadyCallback: (symbols: any[]) => void,
   ): Promise<void> {
+    const localMatches = symbolCache.searchSymbols(userInput, exchange, symbolType, 50);
+    if (localMatches.length > 0) {
+      const results = localMatches.map((item) => ({
+        symbol: item.n,
+        full_name: item.s,
+        description: item.d,
+        exchange: item.exch,
+        ticker: item.s,
+        type: item.type,
+        logo_urls: item.logoid ? [`/proxy/tv/logo/${item.logoid}.svg`] : undefined,
+      }));
+      onResultReadyCallback(results);
+      return;
+    }
+
     try {
       const resp = await fetch(`/api/search?q=${encodeURIComponent(userInput)}`);
       if (!resp.ok) {
@@ -126,9 +157,37 @@ export class WsDatafeed {
     onSymbolResolvedCallback: (symbolInfo: LibrarySymbolInfo) => void,
     _onResolveErrorCallback: (reason: string) => void,
   ): void {
+    const item = symbolCache.getSymbol(symbolName);
+    if (item) {
+      const exchange = symbolCache.getExchange(item.exch);
+      const timezone = exchange?.timezone || "Asia/Kolkata";
+
+      const symbolInfo: LibrarySymbolInfo = {
+        name: item.n,
+        ticker: item.s,
+        description: item.d,
+        type: item.type,
+        session: item.session || "0915-1530",
+        timezone,
+        exchange: item.exch,
+        minmov: item.minmov || 1,
+        pricescale: item.pricescale || 100,
+        has_intraday: true,
+        supported_resolutions: SUPPORTED_RESOLUTIONS,
+        intraday_multipliers: INTRADAY_MULTIPLIERS,
+        has_daily: true,
+        has_weekly_and_monthly: true,
+        format: "price",
+        logo_urls: item.logoid ? [`/proxy/tv/logo/${item.logoid}.svg`] : undefined,
+      };
+
+      setTimeout(() => onSymbolResolvedCallback(symbolInfo), 0);
+      return;
+    }
+
     const parts = symbolName.split(":");
-    const exch = parts.length > 1 ? parts[0]! : "NSE";
-    const name = parts.length > 1 ? parts[1]! : parts[0]!;
+    const exch = (parts.length > 1 ? parts[0] : "NSE") ?? "NSE";
+    const name = (parts.length > 1 ? parts[1] : parts[0]) ?? symbolName;
 
     const symbolInfo: LibrarySymbolInfo = {
       name,
@@ -142,6 +201,7 @@ export class WsDatafeed {
       pricescale: 100,
       has_intraday: true,
       supported_resolutions: SUPPORTED_RESOLUTIONS,
+      intraday_multipliers: INTRADAY_MULTIPLIERS,
       has_daily: true,
       has_weekly_and_monthly: true,
       format: "price",

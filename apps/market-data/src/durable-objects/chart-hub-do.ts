@@ -9,6 +9,11 @@ import {
   type MarketStatusEvent,
   type UpstoxTick,
 } from "../providers/upstox-ws-client";
+import {
+  TradingViewClient,
+  type TvStatusEvent,
+} from "../providers/tradingview-client";
+import { TradingViewProvider } from "../providers/tradingview-provider";
 import symbolsCatalog from "../symbols.json";
 
 interface InMemStore {
@@ -65,6 +70,10 @@ export class ChartHubDO implements DurableObject {
   private readonly instrumentKeyRefCount = new Map<string, number>();
   private readonly chartIdToInstrumentKey = new Map<string, string>();
 
+  // Native TradingView universal fallback client & provider
+  private readonly tvClient: TradingViewClient;
+  private readonly tvProvider: TradingViewProvider;
+
   constructor(_state: DurableObjectState, private readonly env: any) {
     // Populate backend symbol catalog with bundled seed
     if (Array.isArray(symbolsCatalog.symbols)) {
@@ -102,6 +111,14 @@ export class ChartHubDO implements DurableObject {
       onStatusChange: (status) => this.handleMarketStatusChange(status),
       onTick: (tick) => this.handleUpstoxTick(tick),
     });
+
+    this.tvClient = new TradingViewClient({
+      onBarUpdate: (symbol, resolution, bar) =>
+        this.handleTvBarUpdate(symbol, resolution, bar),
+      onStatusChange: (status) => this.handleTvStatusChange(status),
+    });
+    this.tvProvider = new TradingViewProvider(this.tvClient);
+    this.router.setFallbackProvider(this.tvProvider);
 
     // Asynchronously resolve token from secret store if not set synchronously
     if (!token) {
@@ -223,6 +240,17 @@ export class ChartHubDO implements DurableObject {
     for (const ws of this.connections.keys()) {
       this.sendSafe(ws, status);
     }
+  }
+
+  private handleTvStatusChange(status: TvStatusEvent): void {
+    for (const ws of this.connections.keys()) {
+      this.sendSafe(ws, status);
+    }
+  }
+
+  private handleTvBarUpdate(symbol: string, resolution: string, bar: RawBar): void {
+    const seriesKey = `${symbol}:${resolution}`;
+    this.onBarUpdate(seriesKey, bar);
   }
 
   private handleWebSocket(ws: WebSocket): void {
@@ -354,13 +382,24 @@ export class ChartHubDO implements DurableObject {
   }
 
   private subscribeChart(chartId: string, symbol: string, resolution: string): void {
-    const symbolItem = this.symbolsMap.get(symbol);
-    if (!symbolItem) return;
+    let symbolItem = this.symbolsMap.get(symbol);
+    if (!symbolItem) {
+      const parts = symbol.split(":");
+      const exch = parts.length > 1 ? parts[0] : "TV";
+      const name = parts.length > 1 ? parts[1] : symbol;
+      symbolItem = { s: symbol, n: name, d: name, type: "stock", exch };
+    }
 
-    const provider = this.router.getProviderForSymbol(symbolItem);
-    if (!provider) return;
+    let provider = this.router.getProviderForSymbol(symbolItem);
+    if (!provider) {
+      provider = this.tvProvider;
+    }
 
-    const instrumentKey = provider.resolveInstrumentKey(symbolItem);
+    let instrumentKey = provider.resolveInstrumentKey(symbolItem);
+    if (!instrumentKey) {
+      instrumentKey = this.tvProvider.resolveInstrumentKey(symbolItem);
+      provider = this.tvProvider;
+    }
     if (!instrumentKey) return;
 
     this.chartIdToInstrumentKey.set(chartId, instrumentKey);
@@ -375,9 +414,14 @@ export class ChartHubDO implements DurableObject {
     const prevCount = this.instrumentKeyRefCount.get(instrumentKey) || 0;
     this.instrumentKeyRefCount.set(instrumentKey, prevCount + 1);
 
-    if (prevCount === 0) {
-      // First active chart subscriber for this instrument -> subscribe upstream
-      this.upstoxClient.subscribe([instrumentKey]);
+    if (provider.id === "upstox") {
+      if (prevCount === 0) {
+        this.upstoxClient.subscribe([instrumentKey]);
+      }
+    } else {
+      // TradingView live subscription
+      const chartKey = `${symbol}:${resolution}`;
+      void this.tvClient.subscribeLive(chartKey, symbol, resolution);
     }
 
     // Ensure CandleBuilder is ready in RAM
@@ -395,7 +439,16 @@ export class ChartHubDO implements DurableObject {
     if (newCount === 0) {
       this.instrumentKeyRefCount.delete(instrumentKey);
       this.instrumentKeyToSymbols.delete(instrumentKey);
-      this.upstoxClient.unsubscribe([instrumentKey]);
+      if (instrumentKey.startsWith("NSE_") || instrumentKey.startsWith("BSE_")) {
+        this.upstoxClient.unsubscribe([instrumentKey]);
+      } else {
+        for (const sessions of this.connections.values()) {
+          const session = sessions.get(chartId);
+          if (session) {
+            this.tvClient.unsubscribeLive(`${session.symbol}:${session.resolution}`);
+          }
+        }
+      }
     } else {
       this.instrumentKeyRefCount.set(instrumentKey, newCount);
     }
@@ -532,17 +585,24 @@ export class ChartHubDO implements DurableObject {
     firstDataRequest: boolean;
   }): Promise<{ bars: RawBar[]; noData: boolean }> {
     const { symbol, resolution, toSec, countBack, firstDataRequest } = params;
-    const symbolItem = this.symbolsMap.get(symbol);
+    let symbolItem = this.symbolsMap.get(symbol);
     if (!symbolItem) {
-      return { bars: [], noData: true };
+      const parts = symbol.split(":");
+      const exch = parts.length > 1 ? parts[0] : "TV";
+      const name = parts.length > 1 ? parts[1] : symbol;
+      symbolItem = { s: symbol, n: name, d: name, type: "stock", exch };
     }
 
-    const provider = this.router.getProviderForSymbol(symbolItem);
+    let provider = this.router.getProviderForSymbol(symbolItem);
     if (!provider) {
-      return { bars: [], noData: true };
+      provider = this.tvProvider;
     }
 
-    const instrumentKey = provider.resolveInstrumentKey(symbolItem);
+    let instrumentKey = provider.resolveInstrumentKey(symbolItem);
+    if (!instrumentKey) {
+      instrumentKey = this.tvProvider.resolveInstrumentKey(symbolItem);
+      provider = this.tvProvider;
+    }
     if (!instrumentKey) {
       return { bars: [], noData: true };
     }
@@ -595,13 +655,42 @@ export class ChartHubDO implements DurableObject {
       if (!fetchPromise) {
         fetchPromise = (async () => {
           try {
-            const rawCandles = await provider.fetchHistoricalCandles(
-              instrumentKey,
-              unit,
-              interval,
-              targetToDateStr,
-              isDailyOrAbove,
-            );
+            let rawCandles: RawBar[] = [];
+            try {
+              rawCandles = await provider!.fetchHistoricalCandles(
+                instrumentKey!,
+                unit,
+                interval,
+                targetToDateStr,
+                isDailyOrAbove,
+              );
+            } catch (err) {
+              console.warn(
+                `[ChartHubDO] primary provider fetch error for ${symbol}:`,
+                err,
+              );
+            }
+
+            // Fallback to TradingView if specialist provider returned 0 bars
+            if (rawCandles.length === 0 && provider !== this.tvProvider) {
+              try {
+                const tvKey = this.tvProvider.resolveInstrumentKey(symbolItem!);
+                if (tvKey) {
+                  rawCandles = await this.tvProvider.fetchHistoricalCandles(
+                    tvKey,
+                    unit,
+                    interval,
+                    targetToDateStr,
+                    isDailyOrAbove,
+                  );
+                }
+              } catch (tvErr) {
+                console.warn(
+                  `[ChartHubDO] TradingView fallback fetch error for ${symbol}:`,
+                  tvErr,
+                );
+              }
+            }
 
             if (rawCandles.length > 0) {
               for (const c of rawCandles) {

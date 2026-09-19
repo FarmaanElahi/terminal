@@ -31,6 +31,16 @@ function uid(): string {
   return uuidv4().slice(0, 8);
 }
 
+export function getWidgetDefaultTitle(widgetType: string): string {
+  const def = getWidget(widgetType);
+  if (def?.title) return def.title;
+  if (widgetType === "chart" || widgetType === "upstox_chart" || widgetType === "unified_chart") {
+    return "Chart";
+  }
+  if (widgetType === "watchlist") return "Watchlist";
+  return widgetType.charAt(0).toUpperCase() + widgetType.slice(1).replace(/_/g, " ");
+}
+
 export function createPane(
   widgetType: string,
   settings?: Record<string, unknown>,
@@ -43,7 +53,7 @@ export function createPane(
       {
         id: uid(),
         widgetType,
-        title: def?.title ?? widgetType,
+        title: getWidgetDefaultTitle(widgetType),
         settings: settings ?? def?.defaultSettings ?? {},
         channelColor: null,
       },
@@ -205,6 +215,30 @@ export type LayoutStore = WorkspaceState & LayoutActions;
 
 // ─── Initial state & localStorage hydration ─────────────────────────
 
+function sanitizeNode(node: LayoutNode): LayoutNode {
+  if (node.type === "pane") {
+    return {
+      ...node,
+      tabs: node.tabs.map((tab) => {
+        if (
+          tab.widgetType === "chart" &&
+          (tab.title === "chart" ||
+            tab.title === "TradingView Chart" ||
+            tab.title === "tradingview_chart" ||
+            !tab.title)
+        ) {
+          return { ...tab, title: "Chart" };
+        }
+        return tab;
+      }),
+    };
+  }
+  return {
+    ...node,
+    children: node.children.map(sanitizeNode),
+  };
+}
+
 function getStoredState(): WorkspaceState {
   const fallback = createDefaultLayout();
   const defaultState: WorkspaceState = {
@@ -227,9 +261,13 @@ function getStoredState(): WorkspaceState {
     if (!parsed || !Array.isArray(parsed.layouts) || parsed.layouts.length === 0) {
       return defaultState;
     }
-    const firstLayout = parsed.layouts[0];
+    const sanitizedLayouts = parsed.layouts.map((layout) => ({
+      ...layout,
+      root: sanitizeNode(layout.root),
+    }));
+    const firstLayout = sanitizedLayouts[0];
     return {
-      layouts: parsed.layouts,
+      layouts: sanitizedLayouts,
       activeLayoutId: parsed.activeLayoutId || (firstLayout ? firstLayout.id : fallback.id),
       maximizedPaneId: null,
       channelContexts: parsed.channelContexts ?? { blue: {}, red: {}, green: {}, yellow: {} },
@@ -335,7 +373,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         const newTab: WidgetInstance = {
           id: uid(),
           widgetType,
-          title: def?.title ?? widgetType,
+          title: getWidgetDefaultTitle(widgetType),
           settings: def?.defaultSettings ?? {},
           channelColor: null,
         };

@@ -12,7 +12,7 @@ export function registerAllWidgets(): void {
   // Primary TradingView Chart widget
   registerWidget({
     type: "chart",
-    title: "TradingView Chart",
+    title: "Chart",
     icon: "CandlestickChart",
     component: ChartWidget,
     defaultSettings: {

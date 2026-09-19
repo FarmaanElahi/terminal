@@ -15,6 +15,7 @@ describe("Widget Registry", () => {
     const chartWidget = getWidget("chart");
     expect(chartWidget).toBeDefined();
     expect(chartWidget?.type).toBe("chart");
+    expect(chartWidget?.title).toBe("Chart");
 
     const watchlistWidget = getWidget("watchlist");
     expect(watchlistWidget).toBeDefined();
@@ -39,6 +40,7 @@ describe("Layout Store", () => {
       expect(activeLayout.root.tabs.length).toBe(1);
       const tab = activeLayout.root.tabs[0];
       expect(tab?.widgetType).toBe("chart");
+      expect(tab?.title).toBe("Chart");
     }
   });
 

@@ -5,7 +5,6 @@ import { registerAllWidgets } from "./lib/register-widgets.js";
 import { WidgetPortalProvider } from "./components/dashboard/widget-portal.js";
 import { AppHeader } from "./components/layout/AppHeader.js";
 import { LayoutEngine } from "./components/dashboard/LayoutEngine.js";
-import { CommandPalette } from "./components/palette/CommandPalette.js";
 import { useLayoutStore } from "./stores/layout-store.js";
 
 // Ensure all widgets are registered before render
@@ -29,7 +28,6 @@ export function App(): React.ReactElement {
           <div className="flex-1 min-h-0 relative">
             <LayoutEngine />
           </div>
-          <CommandPalette />
         </div>
       </WidgetPortalProvider>
     </DndProvider>

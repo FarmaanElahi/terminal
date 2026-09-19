@@ -127,11 +127,8 @@ export function AddWidgetDialog({
                     <Icon className="h-3.5 w-3.5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="mb-0.5 text-sm font-medium leading-none">
+                    <div className="text-sm font-medium leading-none">
                       {def.title}
-                    </div>
-                    <div className="font-mono text-xs text-muted-foreground group-hover:text-primary/70">
-                      {def.type}
                     </div>
                   </div>
                 </button>

@@ -8,10 +8,8 @@
 import { Hono } from "hono";
 import type { Env } from "../env";
 
-const UPSTREAM_CL_BASES = [
-  "https://trading-terminal.tradingview-widget.com/charting_library/",
-  "https://charting-library.tradingview-widget.com/charting_library/",
-];
+const UPSTREAM_CL_BASE =
+  "https://trading-terminal.tradingview-widget.com/charting_library/";
 
 const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -73,56 +71,34 @@ proxyRoute.get("/cl/*", async (c) => {
   const rest = idx !== -1 ? path.slice(idx + prefix.length) : "";
 
   const url = new URL(c.req.url);
-  const search = url.search;
+  const targetUrl = UPSTREAM_CL_BASE + rest + url.search;
 
-  let lastResponse: Response | null = null;
+  try {
+    const upstream = await fetch(targetUrl, {
+      headers: {
+        Accept: c.req.header("Accept") || "*/*",
+      },
+    });
 
-  for (const base of UPSTREAM_CL_BASES) {
-    const targetUrl = base + rest + search;
+    const isHashedBundle = rest.startsWith("bundles/");
+    const cacheControl = isHashedBundle
+      ? "public, max-age=604800, immutable"
+      : "public, max-age=300, must-revalidate";
 
-    try {
-      const upstream = await fetch(targetUrl, {
-        headers: {
-          Accept: c.req.header("Accept") || "*/*",
-        },
-      });
-
-      if (upstream.ok) {
-        const isHashedBundle = rest.startsWith("bundles/");
-        const cacheControl = isHashedBundle
-          ? "public, max-age=604800, immutable"
-          : "public, max-age=300, must-revalidate";
-
-        return new Response(upstream.body, {
-          status: 200,
-          headers: withCors({
-            "Content-Type":
-              upstream.headers.get("Content-Type") || "application/javascript",
-            "Cache-Control": cacheControl,
-          }),
-        });
-      }
-
-      lastResponse = upstream;
-    } catch {
-      // Continue to fallback upstream
-    }
-  }
-
-  if (lastResponse) {
-    return new Response(lastResponse.body, {
-      status: lastResponse.status,
+    return new Response(upstream.body, {
+      status: upstream.status,
       headers: withCors({
         "Content-Type":
-          lastResponse.headers.get("Content-Type") || "text/plain",
+          upstream.headers.get("Content-Type") || "application/javascript",
+        "Cache-Control": cacheControl,
       }),
     });
+  } catch (err) {
+    return new Response(`Proxy error: ${String(err)}`, {
+      status: 502,
+      headers: withCors({ "Content-Type": "text/plain" }),
+    });
   }
-
-  return new Response("Upstream charting library resource not found", {
-    status: 404,
-    headers: withCors({ "Content-Type": "text/plain" }),
-  });
 });
 
 export default proxyRoute;

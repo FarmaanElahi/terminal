@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -59,8 +60,38 @@ export interface ScreenerTableProps {
 }
 
 /**
+ * Throttle interval for the stable-symbols layer (ms).
+ *
+ * Filter membership and row ordering are held stable between candle-data
+ * updates (scan poll cadence, typically ≥10 s). The stableSymbols snapshot
+ * refreshes at most every STABLE_REFRESH_MS so that a burst of membership
+ * changes (e.g. several symbols added to the watchlist at once) doesn't
+ * cause multiple virtualizer remeasures and scroll jumps within a short
+ * window. Set conservatively at 500 ms — well below the scan cadence and
+ * imperceptible to the user as a lag on watchlist edits.
+ */
+const STABLE_REFRESH_MS = 500;
+
+/**
  * High-performance virtualized screener and watchlist table.
- * Decomposed into modular column header, row context menu, and cell renderers.
+ *
+ * Stable-view layer (stableSymbols):
+ *   The `rows` prop arrives pre-filtered and pre-sorted from the data hook.
+ *   Even though quote ticks no longer trigger filter re-runs (see use-screener-data),
+ *   list-membership changes (symbol add/remove) and candle-driven filter updates
+ *   (scan poll) still produce a new `rows` array, which would make the virtualizer
+ *   remeasure and jump the scroll position. `stableSymbols` decouples display
+ *   order/membership from the live `rows` reference:
+ *
+ *   - Membership updates are throttled to STABLE_REFRESH_MS so rapid bursts
+ *     (e.g. paste-adding multiple symbols) don't churn the virtualizer.
+ *   - Structural changes (sort click, column add/remove) force-apply immediately.
+ *   - Cell values stay live because each visible row is looked up from the
+ *     current `rows` prop via `liveBySymbol` on every render — only the symbol
+ *     order / membership array is held stable.
+ *   - A scroll-anchor is captured before each stableSymbols rotation and
+ *     restored via useLayoutEffect so the row at the top of the viewport stays
+ *     put (prevents the "table jumps" symptom on watchlist edits).
  */
 export function ScreenerTable({
   rows,
@@ -109,7 +140,174 @@ export function ScreenerTable({
   );
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const displayRows = rows;
+
+  // ── Stable-symbols layer ──────────────────────────────────────────────────
+
+  const [stableSymbols, setStableSymbols] = useState<string[]>(() =>
+    rows.map((r) => r.symbol),
+  );
+  // Mirror for sync reads inside scroll-anchor callback (which fires
+  // from a timer and cannot close over stale state).
+  const stableSymbolsRef = useRef(stableSymbols);
+  stableSymbolsRef.current = stableSymbols;
+
+  const lastApplyRef = useRef<number>(0);
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const pendingApplyRef = useRef<number | null>(null);
+
+  // Scroll-anchor: capture the symbol at the top of the viewport before a
+  // stableSymbols rotation, restore its pixel offset afterwards so the user
+  // doesn't see the table jump.
+  const scrollAnchorRef = useRef<{
+    symbol: string;
+    offsetWithinRow: number;
+  } | null>(null);
+  // Milliseconds since the last user-initiated scroll event. Anchor restore
+  // is skipped for 150 ms after a scroll so we don't fight the user's input.
+  const lastUserScrollAtRef = useRef<number>(0);
+  // One-shot flag: the next anchor restore should snap to scrollTop=0 instead
+  // (set when the user clicks a sort header so the new top-ranked row is shown).
+  const suppressAnchorOnceRef = useRef(false);
+
+  const captureScrollAnchor = useCallback(() => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    const liveStable = stableSymbolsRef.current;
+    if (liveStable.length === 0) return;
+    const idx = Math.max(0, Math.floor(el.scrollTop / ROW_HEIGHT));
+    const sym = liveStable[Math.min(idx, liveStable.length - 1)];
+    if (sym === undefined) return;
+    scrollAnchorRef.current = {
+      symbol: sym,
+      offsetWithinRow: el.scrollTop - idx * ROW_HEIGHT,
+    };
+  }, []);
+
+  const applyStableSymbols = useCallback(() => {
+    captureScrollAnchor();
+    setStableSymbols((prev) => {
+      const liveRows = rowsRef.current;
+      const next = liveRows.map((r) => r.symbol);
+      // Bail early when order + membership haven't changed to avoid a
+      // virtualizer remeasure and a spurious scroll-anchor restore.
+      if (prev.length === next.length) {
+        let same = true;
+        for (let i = 0; i < next.length; i++) {
+          if (prev[i] !== next[i]) {
+            same = false;
+            break;
+          }
+        }
+        if (same) {
+          scrollAnchorRef.current = null;
+          return prev;
+        }
+      }
+      return next;
+    });
+    lastApplyRef.current = performance.now();
+  }, [captureScrollAnchor]);
+
+  // Force-apply on structural changes: sort click and column add/remove/reorder.
+  // These must take effect immediately (the user explicitly requested a change),
+  // not wait out the throttle window.
+  // Keyed on a stable string so the parent rebuilding `columns` via `.filter`
+  // on every render (new array identity per tick) doesn't trigger a spurious apply.
+  const columnsKey = useMemo(
+    () => columns.map((c) => c.id).join("|"),
+    [columns],
+  );
+  useEffect(() => {
+    if (pendingApplyRef.current !== null) {
+      window.clearTimeout(pendingApplyRef.current);
+      pendingApplyRef.current = null;
+    }
+    applyStableSymbols();
+    // columnsKey / sort are the structural change signals; applyStableSymbols
+    // is stable (useCallback with no deps that change per tick).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnsKey, sort]);
+
+  // Throttled apply for candle-driven membership changes (scan poll, watchlist
+  // symbol add/remove). Schedules at most one apply per STABLE_REFRESH_MS so a
+  // burst of changes (e.g. paste-adding 20 symbols) collapses to one remeasure.
+  useEffect(() => {
+    if (pendingApplyRef.current !== null) return;
+    const elapsed = performance.now() - lastApplyRef.current;
+    const wait = Math.max(0, STABLE_REFRESH_MS - elapsed);
+    pendingApplyRef.current = window.setTimeout(() => {
+      pendingApplyRef.current = null;
+      applyStableSymbols();
+    }, wait);
+  }, [rows, applyStableSymbols]);
+
+  // Cleanup pending timeout on unmount.
+  useEffect(
+    () => () => {
+      if (pendingApplyRef.current !== null) {
+        window.clearTimeout(pendingApplyRef.current);
+        pendingApplyRef.current = null;
+      }
+    },
+    [],
+  );
+
+  // Track user-initiated scrolls so anchor restoration can bail out when
+  // the user is actively scrolling — we don't want to snap their viewport back.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el === null) return;
+    const onScroll = (): void => {
+      lastUserScrollAtRef.current = performance.now();
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+
+  // Anchor restore: after stableSymbols flips, the symbol at the top of the
+  // viewport may now live at a different index → its pixel offset shifts →
+  // user sees the table "jump". Re-apply the captured offset so the anchor
+  // symbol stays put.
+  // useLayoutEffect (not useEffect) so the scrollTop write happens before
+  // paint — otherwise the user briefly sees the jumped frame.
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    scrollAnchorRef.current = null;
+    const el = scrollRef.current;
+    if (suppressAnchorOnceRef.current) {
+      suppressAnchorOnceRef.current = false;
+      if (el !== null) el.scrollTop = 0;
+      return;
+    }
+    if (anchor === null || el === null) return;
+    // Don't fight an active user scroll (150 ms grace window).
+    if (performance.now() - lastUserScrollAtRef.current < 150) return;
+    const newIdx = stableSymbols.indexOf(anchor.symbol);
+    if (newIdx === -1) return;
+    el.scrollTop = newIdx * ROW_HEIGHT + anchor.offsetWithinRow;
+  }, [stableSymbols]);
+
+  // Build a symbol → live row map so displayRows can serve stable order with
+  // live data (values update every tick via quoteVersion in the data hook).
+  const liveBySymbol = useMemo(() => {
+    const m = new Map<string, ScreenerRow>();
+    for (const r of rows) m.set(r.symbol, r);
+    return m;
+  }, [rows]);
+
+  // Display rows = stable symbol order, live cell data. Symbols that have
+  // genuinely left `rows` (list switch mid-scroll) are skipped silently.
+  const displayRows = useMemo<ScreenerRow[]>(() => {
+    const out: ScreenerRow[] = [];
+    for (const sym of stableSymbols) {
+      const r = liveBySymbol.get(sym);
+      if (r !== undefined) out.push(r);
+    }
+    return out;
+  }, [stableSymbols, liveBySymbol]);
+
+  // ── Virtualizer ───────────────────────────────────────────────────────────
 
   const virtualizer = useVirtualizer({
     count: displayRows.length,
@@ -118,17 +316,21 @@ export function ScreenerTable({
     overscan: OVERSCAN,
   });
 
-  // Auto-scroll selected row into view
+  // Auto-scroll selected row into view on keyboard nav.
+  // Depends only on selectedSymbol so quote ticks don't trigger a scroll.
   useEffect(() => {
     if (selectedSymbol === undefined) return;
     const idx = displayRows.findIndex((r) => r.symbol === selectedSymbol);
     if (idx === -1) return;
     virtualizer.scrollToIndex(idx, { align: "auto", behavior: "auto" });
-  }, [selectedSymbol, virtualizer, displayRows]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedSymbol]);
 
-  // Snap to top on sort version change
+  // Sort click → snap to top and suppress the next anchor restore so the
+  // new top-ranked row is visible immediately.
   useEffect(() => {
     if (sortVersion === 0) return;
+    suppressAnchorOnceRef.current = true;
     const el = scrollRef.current;
     if (el !== null) el.scrollTop = 0;
   }, [sortVersion]);
@@ -136,7 +338,7 @@ export function ScreenerTable({
   const virtualItems = virtualizer.getVirtualItems();
   const totalSize = virtualizer.getTotalSize();
 
-  // Push visible symbols to hook for WebSocket quote subscriptions
+  // Push visible symbols to the data hook for WS quote subscription scoping.
   const visibleKey = useMemo(() => {
     const out: string[] = [];
     for (const v of virtualItems) {

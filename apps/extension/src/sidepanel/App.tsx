@@ -1,176 +1,239 @@
+import {
+  ExternalLink,
+  Layers,
+  RefreshCw,
+  Settings as SettingsIcon,
+} from "lucide-react";
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
-import { DndProvider } from "react-dnd";
-import { HTML5Backend } from "react-dnd-html5-backend";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Preferences } from "@terminal/shared";
-
-import { useAlertRunner } from "../lib/alert-runner.js";
-import { CommandPalette } from "../components/CommandPalette.js";
-import { LayoutEngine } from "../components/dashboard/layout-engine.js";
-import { WidgetPortalProvider } from "../components/dashboard/widget-portal.js";
-import { AppHeader } from "../components/layout/header.js";
-import { CreateAlertDialogRoot } from "../components/widgets/alerts/create-alert-dialog.js";
-import { KiteAccountsDialog } from "../components/KiteAccountsDialog.js";
-import { KiteOrderDialog } from "../components/widgets/kite/kite-order-dialog.js";
-import { Toaster } from "../components/ui/sonner.js";
-import { getBusClient } from "../lib/bus-client.js";
+import { SettingsDialog } from "../components/SettingsDialog.js";
 import {
-  hydrateStores,
-  subscribeStoresToPrefs,
-  subscribeToRemotePrefs,
-} from "../lib/prefs-sync.js";
-import { registerAllWidgets } from "../lib/register-widgets.js";
-import { hydrateKiteStore } from "../stores/kite-store.js";
-import { startTelegramConfigSync } from "../stores/telegram-config-store.js";
-import { hydrateUpstoxStore } from "../stores/upstox-store.js";
+  exportPreferencesAsFile,
+} from "../lib/backup-restore.js";
 import {
-  createDebouncedSaver,
-  defaultPreferences,
-  loadPreferences,
-} from "../lib/storage/prefs.js";
-import { useCommandPaletteStore } from "../stores/command-palette-store.js";
-import { useLayoutStore } from "../stores/layout-store.js";
+  DEFAULT_SETTINGS,
+  getActiveUrl,
+  loadExtensionSettings,
+  saveExtensionSettings,
+  type Environment,
+  type ExtensionSettings,
+} from "../lib/settings.js";
 
-// Register widgets once, synchronously, at module load time so the layout
-// engine has them ready before its first render.
-registerAllWidgets();
-
-/**
- * App root.
- *
- * Boot sequence (all chrome.storage.local-driven, no permission flow):
- *   1. Load `prefs.json` from chrome.storage.local — instant, always
- *      available.
- *   2. `hydrateStores(prefs)` — populate layout-store + prefs-store.
- *   3. `subscribeStoresToPrefs(saver)` — every store mutation
- *      debounce-saves back to chrome.storage.
- *   4. Render AppHeader + LayoutEngine.
- *
- * Cross-machine prefs sharing is handled by Settings → Export / Import,
- * not by a permanent FSA mount. Bulk artifacts (candles, symbols
- * universe) live in IndexedDB — readable from both sidepanel and SW so
- * background work can use them.
- */
 export function App(): React.ReactElement {
-  return <Workspace />;
-}
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [iframeKey, setIframeKey] = useState(0);
+  const [isReady, setIsReady] = useState(false);
 
-function Workspace(): React.ReactElement {
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
-  // Mount the alert runner once. It walks the prefs.alerts list, opens
-  // bars + quote subs for each active alert, evaluates on every cache
-  // notification, and dispatches notifications/sounds on rising-edge
-  // fires. Idempotent — safe to call before prefsLoaded; the runner is
-  // a no-op until the alerts array is non-empty.
-  useAlertRunner();
-  const saver = useMemo(() => createDebouncedSaver(500), []);
-
+  // Load persisted settings on mount
   useEffect(() => {
-    let cancelled = false;
-
-    const boot = async (): Promise<void> => {
-      let prefs: Preferences;
-      try {
-        prefs = await loadPreferences();
-      } catch (err) {
-        console.error("[terminal] failed to load prefs:", err);
-        prefs = defaultPreferences();
-      }
-      if (cancelled) return;
-
-      hydrateStores(prefs);
-      void hydrateKiteStore();
-      void hydrateUpstoxStore();
-      setPrefsLoaded(true);
-    };
-    void boot();
-    // Telegram bot config lives outside prefs.json (so the token
-    // doesn't leak into Export/Import). Hydrate + subscribe to
-    // cross-window changes once at boot.
-    const stopTelegramSync = startTelegramConfigSync();
-
-    return () => {
-      cancelled = true;
-      stopTelegramSync();
-    };
+    void loadExtensionSettings().then((s) => {
+      setSettings(s);
+      setIsReady(true);
+    });
   }, []);
 
-  // Wire both stores → prefs.json saver once initial hydration is done.
-  // Also subscribe to remote prefs so edits made in another window
-  // (sidepanel + full-tab popout running side by side) live-mirror into
-  // this realm's stores.
-  useEffect(() => {
-    if (!prefsLoaded) return;
-    const unsubSaver = subscribeStoresToPrefs({ save: saver.save });
-    const unsubRemote = subscribeToRemotePrefs();
-    return () => {
-      unsubSaver();
-      unsubRemote();
-    };
-  }, [prefsLoaded, saver]);
+  const activeUrl = useMemo(() => getActiveUrl(settings), [settings]);
 
-  // Inbound TradingView bridge: when the user changes the symbol on
-  // tradingview.com (clicked a different ticker in TV's own watchlist /
-  // search), the MAIN-world content script publishes via window.postMessage
-  // → ISOLATED script → SW → here. Update the global channel context so
-  // every widget in the active layout follows along.
-  useEffect(() => {
-    if (!prefsLoaded) return;
-    const bus = getBusClient();
-    return bus.onTvSymbolChanged((symbol) => {
-      // Strip exchange prefix if present so simple/color lists match against
-      // bare tickers; otherwise keep the symbol verbatim.
-      useLayoutStore.getState().updateGlobalContext({ symbol });
-    });
-  }, [prefsLoaded]);
+  // Derive host display string for header
+  const hostDisplay = useMemo(() => {
+    try {
+      const u = new URL(activeUrl);
+      return u.host;
+    } catch {
+      return activeUrl;
+    }
+  }, [activeUrl]);
 
-  // Cmd/Ctrl+K opens the command palette from anywhere in the sidepanel.
-  // Captured at the document level so it works even when focus is inside
-  // an input field (the palette intentionally pre-empts the host control).
-  // Mounted lazily — bind only after prefs hydrate so widgets that the
-  // palette can target (lists, layout) actually exist.
+  // Environment badge colors
+  const envBadgeColor = {
+    prod: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+    staging: "bg-purple-500/15 text-purple-400 border-purple-500/30",
+    local: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+    custom: "bg-amber-500/15 text-amber-400 border-amber-500/30",
+  }[settings.activeEnv];
+
+  // ─── Bridge: Iframe <-> TradingView Tabs ──────────────────────────
   useEffect(() => {
-    if (!prefsLoaded) return;
-    const handler = (e: KeyboardEvent): void => {
-      if ((e.metaKey || e.ctrlKey) && (e.key === "k" || e.key === "K")) {
-        e.preventDefault();
-        const { isOpen, setOpen } = useCommandPaletteStore.getState();
-        setOpen(!isOpen);
+    // 1. Inbound messages from the webapp iframe
+    const handleWindowMessage = (event: MessageEvent): void => {
+      if (!event.data || typeof event.data !== "object") return;
+      const data = event.data as {
+        type?: string;
+        source?: string;
+        payload?: any;
+      };
+
+      // Outgoing symbol selection: webapp -> extension -> TradingView
+      if (
+        data.type === "symbolChanged" ||
+        data.type === "changeSymbol" ||
+        data.type === "tv-change-symbol"
+      ) {
+        const payload = data.payload as { symbol?: string } | string | undefined;
+        const symbol =
+          (payload && typeof payload === "object" ? payload.symbol : undefined) ??
+          (typeof payload === "string" ? payload : undefined) ??
+          (data as any).symbol;
+
+        if (symbol && typeof symbol === "string") {
+          if (settings.syncTradingView) {
+            console.log("[extension2] symbol changed in iframe:", symbol);
+            void chrome.runtime.sendMessage({
+              type: "tv-change-symbol",
+              symbol,
+            });
+          }
+        }
+      }
+
+      // Export response: webapp responded with current Preferences snapshot
+      if (data.type === "preferencesResponse" && data.payload?.prefs) {
+        exportPreferencesAsFile(data.payload.prefs);
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [prefsLoaded]);
 
-  if (!prefsLoaded) {
+    window.addEventListener("message", handleWindowMessage);
+
+    return () => {
+      window.removeEventListener("message", handleWindowMessage);
+    };
+  }, [settings.syncTradingView]);
+
+  const handleReload = (): void => {
+    setIframeKey((k) => k + 1);
+  };
+
+  const handleOpenTab = (): void => {
+    if (typeof chrome !== "undefined" && chrome.runtime?.getURL && chrome.tabs?.create) {
+      chrome.tabs.create({ url: chrome.runtime.getURL("src/tab/index.html") });
+    } else {
+      window.open(activeUrl, "_blank");
+    }
+  };
+
+  const handleEnvChange = (env: Environment): void => {
+    const updated = { ...settings, activeEnv: env };
+    setSettings(updated);
+    void saveExtensionSettings({ activeEnv: env });
+  };
+
+  const handleRestoreBackup = (prefs: any): void => {
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        {
+          type: "restorePreferences",
+          payload: prefs,
+        },
+        "*",
+      );
+    }
+  };
+
+  const handleRequestExport = (): void => {
+    if (iframeRef.current?.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        {
+          type: "requestPreferences",
+        },
+        "*",
+      );
+    }
+  };
+
+  if (!isReady) {
     return (
-      <div className="flex h-dvh items-center justify-center bg-background text-sm text-muted-foreground">
-        Loading…
+      <div className="flex h-screen w-screen items-center justify-center bg-background text-xs text-muted-foreground">
+        Loading Terminal…
       </div>
     );
   }
 
   return (
-    // DndProvider sits at the very top so both the layout's tab/pane
-    // drag and any widget-internal drag (screener column reorder, etc.)
-    // share the same context. WidgetPortalProvider mounts widgets as
-    // tree-level siblings (portaled into the panes), so anything below
-    // DndProvider — including the portaled widgets — gets the context.
-    <DndProvider backend={HTML5Backend}>
-      <div className="flex h-dvh flex-col bg-background text-foreground">
-        <AppHeader />
-        <WidgetPortalProvider>
-          <div className="flex-1 overflow-hidden">
-            <LayoutEngine />
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
+      {/* ─── Header Toolbar ────────────────────────────────────── */}
+      <header className="flex h-8 shrink-0 items-center justify-between border-b border-border/70 bg-card/70 px-2 text-xs">
+        {/* Left: Brand & Env Switcher */}
+        <div className="flex items-center gap-2">
+          <span className="font-semibold text-[11px] tracking-wider text-foreground">
+            TERMINAL
+          </span>
+
+          <div className="flex items-center gap-1">
+            <select
+              value={settings.activeEnv}
+              onChange={(e) => handleEnvChange(e.target.value as Environment)}
+              className={`h-5 rounded-xs border px-1.5 text-[10px] font-medium transition-colors cursor-pointer capitalize focus:outline-none ${envBadgeColor}`}
+              title={`Target: ${activeUrl}`}
+            >
+              <option value="prod" className="bg-background text-foreground">Production</option>
+              <option value="staging" className="bg-background text-foreground">Staging</option>
+              <option value="local" className="bg-background text-foreground">Local Dev</option>
+              <option value="custom" className="bg-background text-foreground">Custom</option>
+            </select>
+
+            <span
+              className="max-w-[130px] truncate text-[10px] text-muted-foreground/80 font-mono"
+              title={activeUrl}
+            >
+              {hostDisplay}
+            </span>
           </div>
-        </WidgetPortalProvider>
-        <CommandPalette />
-        <KiteOrderDialog />
-        <KiteAccountsDialog />
-        <CreateAlertDialogRoot />
-        <Toaster />
-      </div>
-    </DndProvider>
+        </div>
+
+        {/* Right: Actions */}
+        <div className="flex items-center gap-1 text-muted-foreground">
+          <button
+            type="button"
+            onClick={handleReload}
+            title="Reload Workspace"
+            className="flex h-6 w-6 items-center justify-center rounded-sm hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenTab}
+            title="Open in Browser Tab"
+            className="flex h-6 w-6 items-center justify-center rounded-sm hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
+          >
+            <ExternalLink className="h-3 w-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings (Backup & Environments)"
+            className="flex h-6 w-6 items-center justify-center rounded-sm hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
+          >
+            <SettingsIcon className="h-3 w-3" />
+          </button>
+        </div>
+      </header>
+
+      {/* ─── Main Iframe ───────────────────────────────────────── */}
+      <main className="flex-1 relative overflow-hidden bg-background">
+        <iframe
+          ref={iframeRef}
+          key={iframeKey}
+          src={activeUrl}
+          className="h-full w-full border-0"
+          allow="clipboard-read; clipboard-write; microphone; camera"
+          title="Terminal Workspace"
+        />
+      </main>
+
+      {/* ─── Standard Settings Modal ───────────────────────────── */}
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSettingsChanged={(newSettings) => setSettings(newSettings)}
+        onRestoreBackup={handleRestoreBackup}
+        onRequestExport={handleRequestExport}
+      />
+    </div>
   );
 }

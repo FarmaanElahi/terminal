@@ -2,6 +2,31 @@
  * Screener data hook — resolves list ID and column set into live table rows.
  * Evaluates formulas locally via @terminal/shared and streams realtime quotes via WsChartTransport.
  * Zero non-null assertions (!).
+ *
+ * Data-flow architecture:
+ *
+ *   baseRows       — structural data only (symbol, name, static bag, quote: {}).
+ *                    Updated by: universe resolution (list switch, symbol add/remove).
+ *                    Never updated by quote ticks.
+ *
+ *   quoteMapRef    — live tick data (lp, chp, ch, volume) per symbol.
+ *                    Written by the WS quote handler. A ref, not state, so ticks
+ *                    do NOT cause builtRows / filteredResult to recompute.
+ *
+ *   quoteVersion   — cheap integer bumped on each tick to trigger a re-render
+ *                    for the display layer only.
+ *
+ *   builtRows      — formula + filter values computed from baseRows + bars-cache.
+ *                    Recomputes only on candle-data changes (list switch, scan poll,
+ *                    bars update). Never on ticks.
+ *
+ *   filteredResult — stable filtered membership. Recomputes only when builtRows
+ *                    or filter settings change. Never on ticks.
+ *
+ *   displayRows    — filteredResult rows with live quote values injected for
+ *                    display-only builtin columns (last / chg% / chg_abs / volume).
+ *                    Recomputes on quoteVersion changes — cheap (just a map over
+ *                    already-filtered rows; no formula or filter evaluation).
  */
 
 import type { List } from "@terminal/shared";
@@ -32,8 +57,8 @@ import {
   type SnapshotSpec,
 } from "./scan-scheduler.js";
 import {
-  compileColumns,
   buildRow,
+  compileColumns,
   filterRows,
   sortRows,
   type BaseRow,
@@ -41,6 +66,7 @@ import {
   type StaticBag,
 } from "./screener-engine.js";
 import type {
+  BuiltinField,
   ScreenerColumn,
   ScreenerSort,
 } from "./types.js";
@@ -81,6 +107,25 @@ const STATIC_FIELD_ORDER = [
   "volume",
 ] as const;
 
+/**
+ * Resolve the live-tick portion of a builtin field from a quote snapshot.
+ * Returns null for fields that don't map to a quote value (symbol, name).
+ * Used to inject display-only tick values without re-running filterRows.
+ */
+function resolveQuoteValue(field: BuiltinField, q: QuoteData): number | null {
+  switch (field) {
+    case "last":
+      return q.lp ?? null;
+    case "chg_pct":
+      return q.chp ?? null;
+    case "chg_abs":
+      return q.ch ?? null;
+    case "volume":
+      return q.volume ?? null;
+    default:
+      return null;
+  }
+}
 
 export function useScreenerData(
   listId: string | null,
@@ -95,14 +140,59 @@ export function useScreenerData(
   );
   const cadenceMs = Math.max(2_000, snapshotSeconds * 1_000);
 
+  // Always-fresh ref so the universe-resolution effect can read userLists
+  // for combo member traversal without making it a dep. This is crucial:
+  // userLists gets a new array reference on every list mutation (e.g. adding
+  // a symbol to any watchlist). If it were a dep of the universe effect, that
+  // effect would re-fire — wiping baseRows and re-fetching — on every mutation,
+  // even mutations to completely unrelated lists.
+  const userListsRef = useRef(userLists);
+  userListsRef.current = userLists;
+
   const resolvedList = useMemo<List | null>(() => {
     if (listId === null) return null;
-    if (isBuiltInListId(listId)) {
-      return getBuiltInList(listId) ?? null;
-    }
+    if (isBuiltInListId(listId)) return getBuiltInList(listId) ?? null;
     return userLists.find((l) => l.id === listId) ?? null;
   }, [listId, userLists]);
 
+  /**
+   * Stable string fingerprint of "what would change the resolved universe
+   * for the currently-active list". Re-computing only when:
+   *   - The list id or type changes (list switch).
+   *   - For simple/color lists: the symbol membership changes.
+   *   - For combo lists: any member list's symbol membership changes.
+   *   - For system lists: never (universe is defined by scanQuery, fixed by id).
+   *
+   * Mutations to *other* user lists (e.g. toggling a color tag on a list the
+   * screener is NOT showing) produce the same key → the universe effect does
+   * NOT re-fire → no blank-out / re-fetch.
+   */
+  const resolveKey = useMemo(() => {
+    if (resolvedList === null) return "null";
+    const parts: string[] = [resolvedList.id, resolvedList.type];
+    if (resolvedList.type === "simple" || resolvedList.type === "color") {
+      // Include the symbol array so an add/remove on THIS list re-triggers.
+      parts.push(resolvedList.symbols.join("|"));
+    } else if (resolvedList.type === "combo") {
+      parts.push((resolvedList.sourceListIds ?? []).join("|"));
+      // Include each member's symbol fingerprint so combo re-resolves when a
+      // source list changes, but stays stable for unrelated list mutations.
+      for (const memberId of resolvedList.sourceListIds ?? []) {
+        const member = isBuiltInListId(memberId)
+          ? getBuiltInList(memberId)
+          : userLists.find((l) => l.id === memberId);
+        if (!member) continue;
+        if (member.type === "simple" || member.type === "color") {
+          parts.push(`${memberId}#${member.symbols.join(",")}`);
+        }
+      }
+    }
+    // System lists: scanQuery is fixed by id; no extra fingerprint needed.
+    return parts.join("•");
+  }, [resolvedList, userLists]);
+
+  // Structural base rows — never include quote tick data.
+  // Updated only by universe resolution (list switch / symbol add/remove).
   const [baseRows, setBaseRows] = useState<BaseRow[]>([]);
   const [status, setStatus] = useState<ScreenerStatus>("idle");
   const [error, setError] = useState<string | undefined>(undefined);
@@ -112,7 +202,23 @@ export function useScreenerData(
 
   const compiled = useMemo(() => compileColumns(columns), [columns]);
 
-  // Universe resolution
+  // ── Quote state: ref-based, never triggers builtRows / filteredResult ──────
+  //
+  // WS quote ticks (lp, chp, ch, volume) are display-only values. They do NOT
+  // drive formula evaluation or filter predicates — those both read from the
+  // bars-cache (candle data, updated by the scan scheduler). Merging ticks
+  // into `baseRows` state would cause builtRows + filteredResult to recompute
+  // on every tick, unnecessarily reshuffling the filtered result set.
+  //
+  // Solution: ticks write to quoteMapRef (a plain Map in a ref, invisible to
+  // React's change tracking) and bump quoteVersion (a cheap integer counter).
+  // The display layer (displayRows below) reads from quoteMapRef once per
+  // version bump — it's a cheap O(n_filtered) pass with no formula or filter
+  // evaluation. builtRows and filteredResult are completely unaffected.
+  const quoteMapRef = useRef(new Map<string, QuoteData>());
+  const [quoteVersion, setQuoteVersion] = useState(0);
+
+  // ── Universe resolution ───────────────────────────────────────────────────
   useEffect(() => {
     if (resolvedList === null) {
       setBaseRows([]);
@@ -123,9 +229,15 @@ export function useScreenerData(
     let cancelled = false;
     setStatus("loading");
     setError(undefined);
+    // Clear stale quote ticks from the previous list so display cells don't
+    // briefly flash the old list's prices before new quotes arrive.
+    quoteMapRef.current = new Map();
 
     void (async () => {
       try {
+        // Read userLists from the ref — always fresh, not a dep.
+        const userLists = userListsRef.current;
+
         if (resolvedList.type === "system" && resolvedList.scanQuery) {
           const result = await coldLoadSystemScan(
             resolvedList.scanQuery,
@@ -135,7 +247,7 @@ export function useScreenerData(
 
           let symbols = result.symbols;
           if (resolvedList.indexFilter) {
-            // Index lists are subset of India NSE
+            // Index lists are a subset of a broader market scan.
             symbols = symbols.slice(0, 50);
           }
 
@@ -164,11 +276,11 @@ export function useScreenerData(
             return {
               symbol: sym,
               name: bare,
-              description: meta?.d || "",
+              description: meta?.d ?? "",
               quote: {},
               static: {
                 name: bare,
-                description: meta?.d || "",
+                description: meta?.d ?? "",
                 logoid: meta?.logoid ?? null,
               },
             };
@@ -177,24 +289,21 @@ export function useScreenerData(
           setStatus(rows.length === 0 ? "empty" : "ready");
         } else if (resolvedList.type === "combo") {
           const sourceIds = resolvedList.sourceListIds ?? [];
-          const symbolSets: Array<Set<string>> = [];
+          const seen = new Set<string>();
+          const combinedSymbols: string[] = [];
 
           for (const sId of sourceIds) {
             const member = isBuiltInListId(sId)
               ? getBuiltInList(sId)
               : userLists.find((l) => l.id === sId);
             if (member) {
-              symbolSets.push(new Set(member.symbols ?? []));
+              for (const sym of member.symbols ?? []) {
+                if (!seen.has(sym)) {
+                  seen.add(sym);
+                  combinedSymbols.push(sym);
+                }
+              }
             }
-          }
-
-          let combinedSymbols: string[] = [];
-          if (symbolSets.length > 0 && symbolSets[0]) {
-            const union = new Set<string>();
-            for (const s of symbolSets) {
-              for (const sym of s) union.add(sym);
-            }
-            combinedSymbols = Array.from(union);
           }
 
           const symbolStore = useSymbolStore.getState();
@@ -204,11 +313,11 @@ export function useScreenerData(
             return {
               symbol: sym,
               name: bare,
-              description: meta?.d || "",
+              description: meta?.d ?? "",
               quote: {},
               static: {
                 name: bare,
-                description: meta?.d || "",
+                description: meta?.d ?? "",
                 logoid: meta?.logoid ?? null,
               },
             };
@@ -226,9 +335,16 @@ export function useScreenerData(
     return () => {
       cancelled = true;
     };
-  }, [resolvedList, userLists]);
+    // resolveKey is the only dep — it's a stable string fingerprint of the
+    // current list's universe. Re-fires ONLY when THIS list's symbols actually
+    // change; mutations to unrelated lists leave it unchanged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolveKey]);
 
-  // Subscribe to WebSocket quotes for visible symbols
+  // ── Live quote subscription (visible symbols only) ────────────────────────
+  //
+  // Ticks write to quoteMapRef and bump quoteVersion.
+  // setBaseRows is intentionally NOT called here.
   useEffect(() => {
     if (status !== "ready" || visibleSymbols.length === 0) return;
 
@@ -236,28 +352,25 @@ export function useScreenerData(
     const dispose = transport.subscribeQuotes(
       visibleSymbols,
       (quoteUpdate: QuoteUpdateMsg) => {
-        setBaseRows((prev) => {
-          let touched = false;
-          const next = prev.map((r) => {
-            if (r.symbol === quoteUpdate.symbol) {
-              touched = true;
-              const q: QuoteData = {
-                lp: quoteUpdate.ltp,
-                ch: quoteUpdate.ch,
-                chp: quoteUpdate.chp,
-                volume: quoteUpdate.volume,
-                open_price: quoteUpdate.open,
-                high_price: quoteUpdate.high,
-                low_price: quoteUpdate.low,
-                lp_time: Math.floor(quoteUpdate.ts / 1000),
-              };
-              applyQuotesSnapshot(r.symbol, q);
-              return { ...r, quote: { ...r.quote, ...q } };
-            }
-            return r;
-          });
-          return touched ? next : prev;
-        });
+        const incoming: QuoteData = {
+          lp: quoteUpdate.ltp,
+          ch: quoteUpdate.ch,
+          chp: quoteUpdate.chp,
+          volume: quoteUpdate.volume,
+          open_price: quoteUpdate.open,
+          high_price: quoteUpdate.high,
+          low_price: quoteUpdate.low,
+          lp_time: Math.floor(quoteUpdate.ts / 1000),
+        };
+        const prev = quoteMapRef.current.get(quoteUpdate.symbol);
+        quoteMapRef.current.set(
+          quoteUpdate.symbol,
+          prev !== undefined ? { ...prev, ...incoming } : incoming,
+        );
+        // Also update the bars-cache so formula columns can read the live last price.
+        applyQuotesSnapshot(quoteUpdate.symbol, incoming);
+        // Bump version to trigger a cheap display re-render.
+        setQuoteVersion((v) => v + 1);
       },
     );
 
@@ -266,7 +379,7 @@ export function useScreenerData(
     };
   }, [status, visibleKey]);
 
-  // 10s Snapshot scheduler poll
+  // ── Scan-snapshot scheduler ───────────────────────────────────────────────
   const snapshotSpec = useMemo<SnapshotSpec | null>(() => {
     if (resolvedList === null || status !== "ready") return null;
     if (resolvedList.type === "system" && resolvedList.scanQuery) {
@@ -280,7 +393,9 @@ export function useScreenerData(
 
   const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(null);
   const [refreshingSnapshot, setRefreshingSnapshot] = useState(false);
-  const schedulerRef = useRef<ReturnType<typeof subscribeSnapshot> | null>(null);
+  const schedulerRef = useRef<ReturnType<typeof subscribeSnapshot> | null>(
+    null,
+  );
 
   useEffect(() => {
     if (snapshotSpec === null) return;
@@ -303,7 +418,7 @@ export function useScreenerData(
     schedulerRef.current?.refreshNow();
   }, []);
 
-  // Pre-fetch & subscribe historical bars for formula columns
+  // ── Historical bars for formula columns ───────────────────────────────────
   useEffect(() => {
     if (status !== "ready" || baseRows.length === 0) return;
     const formulaTfs = new Map<string, number>();
@@ -327,7 +442,9 @@ export function useScreenerData(
     void (async () => {
       try {
         await prefetchBars(symbols, [...formulaTfs.keys()]);
-      } catch {}
+      } catch {
+        // prefetchBars already logs; fall through to per-symbol path.
+      }
       if (cancelled) return;
       for (const sym of symbols) {
         for (const [tf, lookback] of formulaTfs) {
@@ -342,7 +459,8 @@ export function useScreenerData(
     };
   }, [status, baseRows, compiled]);
 
-  // Subscribe to cache change notification for re-evaluating formula rows
+  // Subscribe to bars-cache change notifications so formula columns re-evaluate
+  // when candle data arrives (scan poll, live bar updates).
   useSyncExternalStore(
     subscribeToCache,
     () => {
@@ -353,17 +471,59 @@ export function useScreenerData(
     () => 0,
   );
 
-  // Row build & filter
+  // ── Row build & filter (candle-driven — never triggered by quote ticks) ────
+  //
+  // builtRows recomputes only when baseRows changes (list/membership change)
+  // or compiled changes (column edit). Formula and filter evaluation are
+  // based on the bars-cache, not on quote tick data.
   const builtRows = useMemo(() => {
     return baseRows.map((r) => buildRow(r, compiled));
   }, [baseRows, compiled]);
 
+  // filteredResult holds the stable set of symbols that pass the active filters.
+  // With liveFilter=false (the default), this set only changes when builtRows
+  // changes — i.e. on candle data updates, not on every quote tick.
   const filteredResult = useMemo(() => {
     if (bypassFilters) {
       return { rows: builtRows, filteredCount: builtRows.length };
     }
     return filterRows(builtRows, compiled.columns);
-  }, [builtRows, compiled, bypassFilters]);
+  }, [builtRows, compiled.columns, bypassFilters]);
+
+  // ── Display layer: inject live quote values (cheap, runs on every tick) ────
+  //
+  // filteredResult gives us a stable, candle-driven set of rows. Here we
+  // overlay the live tick values (lp/chp/ch/volume) from quoteMapRef onto the
+  // pre-built `values` map for builtin display columns — without re-running any
+  // formula evaluation or filter predicates.
+  //
+  // This memo runs on every quoteVersion bump (i.e. every tick), but it is
+  // intentionally cheap: it only iterates over already-filtered rows and does a
+  // simple ref-map lookup + object spread. The virtualizer further narrows this
+  // to ~30 visible rows, so the real work per tick is tiny.
+  const displayRows = useMemo(() => {
+    const qMap = quoteMapRef.current;
+    // No ticks yet — return filteredResult as-is to avoid allocations.
+    if (qMap.size === 0) return filteredResult.rows;
+    return filteredResult.rows.map((row) => {
+      const q = qMap.get(row.symbol);
+      if (q === undefined) return row;
+      const nextValues: typeof row.values = { ...row.values };
+      let changed = false;
+      for (const col of compiled.columns) {
+        if (col.kind !== "builtin") continue;
+        const live = resolveQuoteValue(col.field, q);
+        if (live !== null) {
+          nextValues[col.id] = live;
+          changed = true;
+        }
+      }
+      return changed ? { ...row, values: nextValues } : row;
+    });
+    // quoteVersion is the tick signal — re-runs cheaply on each quote update.
+    // filteredResult and compiled.columns are the candle/structure signals.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredResult, quoteVersion, compiled.columns]);
 
   const setVisibleSymbols = useCallback(
     (symbols: ReadonlyArray<string>) => {
@@ -373,7 +533,7 @@ export function useScreenerData(
   );
 
   return {
-    rows: filteredResult.rows,
+    rows: displayRows,
     status,
     error,
     listName: resolvedList?.name ?? null,

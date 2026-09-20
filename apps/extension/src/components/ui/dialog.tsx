@@ -42,11 +42,6 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
-  // Radix logs `Missing 'Description' or 'aria-describedby={undefined}'` for
-  // every dialog that doesn't render a <DialogDescription>. Most of our
-  // dialogs don't need one (the title is enough context) — destructuring
-  // the prop with a default of `undefined` lets us silence the warning
-  // app-wide while still allowing callers to pass an explicit id.
   "aria-describedby": ariaDescribedBy,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
@@ -67,7 +62,7 @@ function DialogContent({
         {children}
         {showCloseButton ? (
           <DialogPrimitive.Close
-            className="absolute right-3 top-3 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus:outline-none disabled:pointer-events-none"
+            className="absolute right-3 top-3 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus:outline-none disabled:pointer-events-none cursor-pointer"
             aria-label="Close"
           >
             <X className="h-4 w-4" />
@@ -108,7 +103,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-sm font-semibold leading-none", className)}
+      className={cn("text-base font-semibold leading-none", className)}
       {...props}
     />
   );
@@ -121,27 +116,18 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-xs text-muted-foreground", className)}
+      className={cn("text-muted-foreground text-xs", className)}
       {...props}
     />
   );
 }
 
-function DialogClose({
-  ...props
-}: React.ComponentProps<typeof DialogPrimitive.Close>) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
-}
-
 export {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogOverlay,
-  DialogPortal,
   DialogTitle,
   DialogTrigger,
 };

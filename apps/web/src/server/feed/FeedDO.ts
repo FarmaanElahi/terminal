@@ -28,6 +28,8 @@ import type {
   UnsubBarsClientMsg,
   UnsubDomClientMsg,
   UnsubQuotesClientMsg,
+  FeedConnectionStatus,
+  FeedStatusServerMsg,
 } from "./feed-protocol";
 
 export type {
@@ -37,6 +39,8 @@ export type {
   DomUpdateMsg,
   DomDepthLevel,
   QuoteUpdateMsg,
+  FeedConnectionStatus,
+  FeedStatusServerMsg,
   SubBarsClientMsg,
   UnsubBarsClientMsg,
   SubDomClientMsg,
@@ -52,93 +56,8 @@ interface ClientState {
   domSubs: Set<string>; // "${symbol}"
   quoteSubs: Set<string>; // "${symbol}"
 }
-
-async function getUpstoxToken(env: Env): Promise<string | null> {
-  if (env.UPSTOX_SECRET && typeof env.UPSTOX_SECRET.get === "function") {
-    try {
-      const val = await env.UPSTOX_SECRET.get();
-      if (typeof val === "string" && val.trim().length > 0) return val.trim();
-    } catch (err) {
-      console.warn("[FeedDO] UPSTOX_SECRET.get() error:", err);
-    }
-  }
-
-  const rawEnv = env as unknown as Record<string, unknown>;
-  if (
-    typeof rawEnv.upstock_read_token === "string" &&
-    rawEnv.upstock_read_token.trim().length > 0
-  ) {
-    return rawEnv.upstock_read_token.trim();
-  }
-  if (
-    typeof rawEnv.UPSTOX_READ_TOKEN === "string" &&
-    rawEnv.UPSTOX_READ_TOKEN.trim().length > 0
-  ) {
-    return rawEnv.UPSTOX_READ_TOKEN.trim();
-  }
-
-  return null;
-}
-
-async function fetchQuoteSnapshot(
-  instrumentKey: string,
-  token: string,
-): Promise<{
-  bids: DomDepthLevel[];
-  asks: DomDepthLevel[];
-  ltp: number;
-  cp: number;
-  ucl?: number;
-  lcl?: number;
-  totalBidQty: number;
-  totalAskQty: number;
-} | null> {
-  try {
-    const url = `https://api.upstox.com/v2/market-quote/quotes?instrument_key=${encodeURIComponent(
-      instrumentKey,
-    )}`;
-    const resp = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-    });
-    if (!resp.ok) return null;
-    const body = (await resp.json().catch(() => null)) as {
-      status?: string;
-      data?: Record<string, any>;
-    } | null;
-    if (body?.status !== "success" || !body?.data) return null;
-
-    const firstKey = Object.keys(body.data)[0];
-    if (!firstKey) return null;
-    const row = body.data[firstKey];
-    if (!row) return null;
-
-    const buyDepth = Array.isArray(row.depth?.buy) ? row.depth.buy : [];
-    const sellDepth = Array.isArray(row.depth?.sell) ? row.depth.sell : [];
-
-    const bids: DomDepthLevel[] = buyDepth
-      .filter((b: any) => b && Number(b.price) > 0 && Number(b.quantity) > 0)
-      .map((b: any) => ({ price: Number(b.price), quantity: Number(b.quantity) }));
-
-    const asks: DomDepthLevel[] = sellDepth
-      .filter((a: any) => a && Number(a.price) > 0 && Number(a.quantity) > 0)
-      .map((a: any) => ({ price: Number(a.price), quantity: Number(a.quantity) }));
-
-    const ltp = Number(row.last_price) || 0;
-    const cp = Number(row.ohlc?.close) || 0;
-    const ucl = Number(row.upper_circuit_limit) || 0;
-    const lcl = Number(row.lower_circuit_limit) || 0;
-    const totalBidQty = Number(row.total_buy_quantity) || 0;
-    const totalAskQty = Number(row.total_sell_quantity) || 0;
-
-    return { bids, asks, ltp, cp, ucl, lcl, totalBidQty, totalAskQty };
-  } catch (err) {
-    console.warn(`[FeedDO] fetchQuoteSnapshot error for ${instrumentKey}:`, err);
-    return null;
-  }
-}
+import { getUpstoxToken } from "./upstox/token";
+import { fetchQuoteSnapshot } from "./upstox/quote-snapshot";
 
 export class FeedDO extends DurableObject {
   private readonly provider = new UpstoxProvider();
@@ -156,11 +75,10 @@ export class FeedDO extends DurableObject {
   // Live Candle Builders: "${symbol}:${tf}" -> CandleBuilder
   private readonly candleBuilders = new Map<string, CandleBuilder>();
 
-  // Cached latest DOM snapshots: symbol -> DomUpdateMsg
-  private readonly domCache = new Map<string, DomUpdateMsg>();
 
-  // Cached latest Quote snapshots: symbol -> QuoteUpdateMsg
-  private readonly quoteCache = new Map<string, QuoteUpdateMsg>();
+  private currentFeedStatus: FeedConnectionStatus = "connecting";
+  private currentFeedStatusMessage?: string;
+  private hasReceivedData = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -168,15 +86,47 @@ export class FeedDO extends DurableObject {
     void this.symbolManager.loadFromR2((this.env as Env)?.SYMBOLS_BUCKET);
   }
 
+  private broadcastFeedStatus(targetWs?: WebSocket): void {
+    const statusMsg: FeedStatusServerMsg = {
+      type: "feed_status",
+      status: this.currentFeedStatus,
+      message: this.currentFeedStatusMessage,
+      hasData: this.hasReceivedData,
+      ts: Date.now(),
+    };
+    const payload = JSON.stringify(statusMsg);
+    if (targetWs) {
+      try {
+        targetWs.send(payload);
+      } catch {}
+      return;
+    }
+    for (const client of this.clients.values()) {
+      try {
+        client.ws.send(payload);
+      } catch {}
+    }
+  }
+
   private ensureFeed(): UpstoxFeed {
     if (!this.upstoxFeed) {
       this.upstoxFeed = new UpstoxFeed({
         onUpdate: (update) => this.handleUpstoxUpdate(update),
+        onStatus: (status, message) => {
+          this.currentFeedStatus = status;
+          this.currentFeedStatusMessage = message;
+          this.broadcastFeedStatus();
+        },
       });
     }
     void getUpstoxToken(this.env as Env).then((token) => {
       if (token && this.upstoxFeed) {
         this.upstoxFeed.setToken(token);
+      } else if (!token) {
+        this.currentFeedStatus = "error";
+        this.currentFeedStatusMessage =
+          "No Upstox token configured in environment (UPSTOX_READ_TOKEN or UPSTOX_SECRET)";
+        this.broadcastFeedStatus();
       }
     });
     return this.upstoxFeed;
@@ -226,6 +176,9 @@ export class FeedDO extends DurableObject {
     });
 
     this.ensureFeed();
+    // Immediately emit connection status as soon as client connects
+    this.broadcastFeedStatus(server);
+
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -339,37 +292,31 @@ export class FeedDO extends DurableObject {
   }
 
   private handleUpstoxUpdate(update: FeedUpdate): void {
+    if (!this.hasReceivedData) {
+      this.hasReceivedData = true;
+      this.broadcastFeedStatus();
+    }
+
     const symbols = this.instrumentKeyToSymbols.get(update.instrumentKey);
     if (!symbols || symbols.size === 0) return;
 
     for (const symbol of symbols) {
-      // ── 1. DOM / Quote updates ──
-      if (update.depth.length > 0 || update.ltpc !== undefined) {
-        const prev = this.domCache.get(symbol);
-        const ltp = update.ltpc?.ltp ?? prev?.ltp;
-        const cp = update.ltpc?.cp ?? prev?.cp;
-
+      // ── 1. DOM updates ──
+      if (update.depth.length > 0) {
         const bids: DomDepthLevel[] = [];
         const asks: DomDepthLevel[] = [];
         let totalBidQty = 0;
         let totalAskQty = 0;
 
-        if (update.depth.length > 0) {
-          for (const l of update.depth) {
-            if (l.bidP > 0 && l.bidQ > 0) {
-              bids.push({ price: l.bidP, quantity: l.bidQ });
-              totalBidQty += l.bidQ;
-            }
-            if (l.askP > 0 && l.askQ > 0) {
-              asks.push({ price: l.askP, quantity: l.askQ });
-              totalAskQty += l.askQ;
-            }
+        for (const l of update.depth) {
+          if (l.bidP > 0 && l.bidQ > 0) {
+            bids.push({ price: l.bidP, quantity: l.bidQ });
+            totalBidQty += l.bidQ;
           }
-        } else if (prev) {
-          bids.push(...prev.bids);
-          asks.push(...prev.asks);
-          totalBidQty = prev.totalBidQty ?? 0;
-          totalAskQty = prev.totalAskQty ?? 0;
+          if (l.askP > 0 && l.askQ > 0) {
+            asks.push({ price: l.askP, quantity: l.askQ });
+            totalAskQty += l.askQ;
+          }
         }
 
         bids.sort((a, b) => b.price - a.price);
@@ -380,37 +327,38 @@ export class FeedDO extends DurableObject {
           symbol,
           bids,
           asks,
-          ltp,
-          cp,
+          ltp: update.ltpc?.ltp,
+          cp: update.ltpc?.cp,
           totalBidQty,
           totalAskQty,
           ts: update.ltpc?.ltt ?? Date.now(),
         };
-        this.domCache.set(symbol, domMsg);
         this.broadcastDomUpdate(symbol, domMsg);
       }
 
       // ── Realtime Quote dispatch ──
       const quoteLtp = update.ltpc?.ltp ?? update.ohlc[0]?.close;
       if (quoteLtp !== undefined && Number.isFinite(quoteLtp)) {
-        const prevQuote = this.quoteCache.get(symbol);
-        const effectiveCp = update.ltpc?.cp !== undefined ? update.ltpc.cp : prevQuote?.cp;
-        const ch = effectiveCp !== undefined ? Number((quoteLtp - effectiveCp).toFixed(2)) : undefined;
-        const chp =
-          effectiveCp !== undefined && effectiveCp > 0
-            ? Number((((quoteLtp - effectiveCp) / effectiveCp) * 100).toFixed(2))
+        const cp = update.ltpc?.cp;
+        const ch =
+          cp !== undefined && cp > 0
+            ? Number((quoteLtp - cp).toFixed(2))
             : undefined;
-        const volume = update.ltpc?.ltq ?? update.ohlc[0]?.vol ?? prevQuote?.volume;
+        const chp =
+          cp !== undefined && cp > 0
+            ? Number((((quoteLtp - cp) / cp) * 100).toFixed(2))
+            : undefined;
+        const volume = update.ltpc?.ltq ?? update.ohlc[0]?.vol;
         const ts = update.ltpc?.ltt ?? update.ohlc[0]?.ts ?? Date.now();
-        const open = update.ohlc[0]?.open ?? prevQuote?.open;
-        const high = update.ohlc[0]?.high ?? prevQuote?.high;
-        const low = update.ohlc[0]?.low ?? prevQuote?.low;
+        const open = update.ohlc[0]?.open;
+        const high = update.ohlc[0]?.high;
+        const low = update.ohlc[0]?.low;
 
         const quoteMsg: QuoteUpdateMsg = {
           type: "quote_update",
           symbol,
           ltp: quoteLtp,
-          cp: effectiveCp,
+          cp,
           ch,
           chp,
           volume,
@@ -419,7 +367,6 @@ export class FeedDO extends DurableObject {
           low,
           ts,
         };
-        this.quoteCache.set(symbol, quoteMsg);
         this.broadcastQuoteUpdate(symbol, quoteMsg);
       }
 
@@ -563,12 +510,11 @@ export class FeedDO extends DurableObject {
     }
   }
 
-  private async handleSubBars(
-    _ws: WebSocket,
-    msg: SubBarsClientMsg,
-    client: ClientState,
-  ): Promise<void> {
-    const { symbol, tf } = msg;
+  /**
+   * Resolves the broker instrument key for a symbol from R2 or the provider,
+   * caching bi-directional mappings between symbol and upstream key.
+   */
+  private async resolveAndMapInstrumentKey(symbol: string): Promise<string | null> {
     await this.symbolManager.loadFromR2((this.env as Env)?.SYMBOLS_BUCKET);
     const symbolItem = this.symbolManager.get(symbol);
 
@@ -579,7 +525,7 @@ export class FeedDO extends DurableObject {
         this.symbolToInstrumentKey.set(symbol, instrumentKey);
       } catch (err) {
         console.warn(`[FeedDO] resolveInstrumentKey failed for ${symbol}:`, err);
-        return;
+        return null;
       }
     }
 
@@ -589,6 +535,18 @@ export class FeedDO extends DurableObject {
       this.instrumentKeyToSymbols.set(instrumentKey, symSet);
     }
     symSet.add(symbol);
+
+    return instrumentKey;
+  }
+
+  private async handleSubBars(
+    _ws: WebSocket,
+    msg: SubBarsClientMsg,
+    client: ClientState,
+  ): Promise<void> {
+    const { symbol, tf } = msg;
+    const instrumentKey = await this.resolveAndMapInstrumentKey(symbol);
+    if (!instrumentKey) return;
 
     const subKey = `${symbol}:${tf}`;
     client.barSubs.add(subKey);
@@ -640,61 +598,35 @@ export class FeedDO extends DurableObject {
     client: ClientState,
   ): Promise<void> {
     const { symbol } = msg;
-    await this.symbolManager.loadFromR2((this.env as Env)?.SYMBOLS_BUCKET);
-    const symbolItem = this.symbolManager.get(symbol);
-
-    let instrumentKey = this.symbolToInstrumentKey.get(symbol);
-    if (!instrumentKey) {
-      try {
-        instrumentKey = await this.provider.resolveInstrumentKeyAsync(symbol, symbolItem);
-        this.symbolToInstrumentKey.set(symbol, instrumentKey);
-      } catch (err) {
-        console.warn(`[FeedDO] resolveInstrumentKey failed for ${symbol}:`, err);
-        return;
-      }
-    }
-
-    let symSet = this.instrumentKeyToSymbols.get(instrumentKey);
-    if (!symSet) {
-      symSet = new Set();
-      this.instrumentKeyToSymbols.set(instrumentKey, symSet);
-    }
-    symSet.add(symbol);
+    const instrumentKey = await this.resolveAndMapInstrumentKey(symbol);
+    if (!instrumentKey) return;
 
     client.domSubs.add(symbol);
 
-    // If we have a cached DOM snapshot, immediately deliver it to the client
-    const cached = this.domCache.get(symbol);
-    if (cached) {
-      try {
-        ws.send(JSON.stringify(cached));
-      } catch {}
-    } else {
-      const currentInstKey = instrumentKey;
-      void getUpstoxToken(this.env as Env).then(async (token) => {
-        if (!token || !currentInstKey) return;
-        const snap = await fetchQuoteSnapshot(currentInstKey, token);
-        if (snap) {
-          const domMsg: DomUpdateMsg = {
-            type: "dom_update",
-            symbol,
-            bids: snap.bids,
-            asks: snap.asks,
-            ltp: snap.ltp,
-            cp: snap.cp,
-            ucl: snap.ucl,
-            lcl: snap.lcl,
-            totalBidQty: snap.totalBidQty,
-            totalAskQty: snap.totalAskQty,
-            ts: Date.now(),
-          };
-          this.domCache.set(symbol, domMsg);
-          try {
-            ws.send(JSON.stringify(domMsg));
-          } catch {}
-        }
-      });
-    }
+    // Pull initial snapshot once via REST and push to this client
+    // (vital when market is closed or outside trading hours)
+    void getUpstoxToken(this.env as Env).then(async (token) => {
+      if (!token) return;
+      const snap = await fetchQuoteSnapshot(instrumentKey, token);
+      if (snap && client.domSubs.has(symbol)) {
+        const domMsg: DomUpdateMsg = {
+          type: "dom_update",
+          symbol,
+          bids: snap.bids,
+          asks: snap.asks,
+          ltp: snap.ltp,
+          cp: snap.cp,
+          ucl: snap.ucl,
+          lcl: snap.lcl,
+          totalBidQty: snap.totalBidQty,
+          totalAskQty: snap.totalAskQty,
+          ts: Date.now(),
+        };
+        try {
+          ws.send(JSON.stringify(domMsg));
+        } catch {}
+      }
+    });
 
     // Upgrade to full_d30 if cash equity, otherwise full
     const isEquity =
@@ -725,39 +657,46 @@ export class FeedDO extends DurableObject {
     msg: SubQuotesClientMsg,
     client: ClientState,
   ): Promise<void> {
-    await this.symbolManager.loadFromR2((this.env as Env)?.SYMBOLS_BUCKET);
     const keysToSub: string[] = [];
 
     for (const symbol of msg.symbols) {
       if (!symbol || typeof symbol !== "string") continue;
       client.quoteSubs.add(symbol);
 
-      // Send cached quote immediately if available
-      const cached = this.quoteCache.get(symbol);
-      if (cached) {
-        try {
-          ws.send(JSON.stringify(cached));
-        } catch {}
-      }
+      const instrumentKey = await this.resolveAndMapInstrumentKey(symbol);
+      if (instrumentKey) {
+        keysToSub.push(instrumentKey);
 
-      const symbolItem = this.symbolManager.get(symbol);
-      let instrumentKey = this.symbolToInstrumentKey.get(symbol);
-      if (!instrumentKey) {
-        try {
-          instrumentKey = await this.provider.resolveInstrumentKeyAsync(symbol, symbolItem);
-          this.symbolToInstrumentKey.set(symbol, instrumentKey);
-        } catch {
-          continue;
-        }
+        // Pull initial quote once via REST and push to this client (vital when market is closed)
+        void getUpstoxToken(this.env as Env).then(async (token) => {
+          if (!token) return;
+          const snap = await fetchQuoteSnapshot(instrumentKey, token);
+          if (snap && client.quoteSubs.has(symbol)) {
+            const ch =
+              snap.cp > 0 ? Number((snap.ltp - snap.cp).toFixed(2)) : undefined;
+            const chp =
+              snap.cp > 0
+                ? Number((((snap.ltp - snap.cp) / snap.cp) * 100).toFixed(2))
+                : undefined;
+            const quoteMsg: QuoteUpdateMsg = {
+              type: "quote_update",
+              symbol,
+              ltp: snap.ltp,
+              cp: snap.cp,
+              ch,
+              chp,
+              volume: snap.volume,
+              open: snap.open,
+              high: snap.high,
+              low: snap.low,
+              ts: Date.now(),
+            };
+            try {
+              ws.send(JSON.stringify(quoteMsg));
+            } catch {}
+          }
+        });
       }
-
-      let symSet = this.instrumentKeyToSymbols.get(instrumentKey);
-      if (!symSet) {
-        symSet = new Set();
-        this.instrumentKeyToSymbols.set(instrumentKey, symSet);
-      }
-      symSet.add(symbol);
-      keysToSub.push(instrumentKey);
     }
 
     if (keysToSub.length > 0) {
@@ -765,6 +704,7 @@ export class FeedDO extends DurableObject {
       feed.subscribe(keysToSub, "full", client.id);
     }
   }
+
 
   private handleUnsubQuotes(
     msg: UnsubQuotesClientMsg,

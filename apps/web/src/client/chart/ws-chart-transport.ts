@@ -5,9 +5,27 @@
  * Zero non-null assertions (!).
  */
 import type { CompactBar } from "../../server/shared/market-data-provider";
-import type { DomUpdateMsg, QuoteUpdateMsg } from "../../server/feed/feed-protocol";
+import type {
+  DomUpdateMsg,
+  QuoteUpdateMsg,
+  FeedConnectionStatus,
+  FeedStatusServerMsg,
+} from "../../server/feed/feed-protocol";
 
-export type { DomUpdateMsg, DomDepthLevel, QuoteUpdateMsg } from "../../server/feed/feed-protocol";
+export type {
+  DomUpdateMsg,
+  DomDepthLevel,
+  QuoteUpdateMsg,
+  FeedConnectionStatus,
+  FeedStatusServerMsg,
+} from "../../server/feed/feed-protocol";
+
+export interface FeedStatusState {
+  status: FeedConnectionStatus;
+  message?: string;
+  hasReceivedUpdate: boolean;
+  lastUpdateTs?: number;
+}
 
 export interface BarsResponse {
   bars: CompactBar[];
@@ -29,6 +47,13 @@ export class WsChartTransport {
   private reqCounter = 0;
   private readonly pending = new Map<string, PendingRequest>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // Connection and live data status state
+  private feedStatusState: FeedStatusState = {
+    status: "connecting",
+    hasReceivedUpdate: false,
+  };
+  private readonly feedStatusListeners = new Set<(state: FeedStatusState) => void>();
 
   // Active subscriptions: "${symbol}:${tf}" -> Set of callbacks
   private readonly barSubscribers = new Map<string, Set<(bar: CompactBar) => void>>();
@@ -97,6 +122,13 @@ export class WsChartTransport {
             } catch {}
           }
 
+          this.feedStatusState = {
+            ...this.feedStatusState,
+            status: "connecting",
+            message: "Connected to gateway, awaiting feed status...",
+          };
+          this.notifyFeedStatus();
+
           resolve();
         };
 
@@ -111,6 +143,13 @@ export class WsChartTransport {
 
         ws.onerror = (err) => {
           console.warn("[WsChartTransport] socket error:", err);
+          this.feedStatusState = {
+            ...this.feedStatusState,
+            status: "error",
+            message: "Gateway connection error",
+          };
+          this.notifyFeedStatus();
+
           if (this.isConnecting) {
             this.isConnecting = false;
             this.connectPromise = null;
@@ -122,6 +161,13 @@ export class WsChartTransport {
           this.ws = null;
           this.isConnecting = false;
           this.connectPromise = null;
+
+          this.feedStatusState = {
+            ...this.feedStatusState,
+            status: "disconnected",
+            message: "Disconnected from server — reconnecting...",
+          };
+          this.notifyFeedStatus();
 
           for (const [key, req] of this.pending) {
             clearTimeout(req.timer);
@@ -336,6 +382,18 @@ export class WsChartTransport {
   private handleMessage(data: any): void {
     if (!data || typeof data !== "object") return;
 
+    // ── 0. Feed Connection Status Message ──
+    if (data.type === "feed_status") {
+      this.feedStatusState = {
+        status: data.status,
+        message: data.message,
+        hasReceivedUpdate: Boolean(data.hasData || this.feedStatusState.hasReceivedUpdate),
+        lastUpdateTs: this.feedStatusState.lastUpdateTs,
+      };
+      this.notifyFeedStatus();
+      return;
+    }
+
     // ── 1. Historical Bars Response ──
     if (data.type === "bars") {
       let req: PendingRequest | undefined;
@@ -371,6 +429,7 @@ export class WsChartTransport {
 
     // ── 2. Realtime Bar Update ──
     if (data.type === "bar_update" && data.symbol && data.tf && Array.isArray(data.bar)) {
+      this.markDataReceived();
       const subKey = `${data.symbol}:${data.tf}`;
       const subs = this.barSubscribers.get(subKey);
       if (subs && subs.size > 0) {
@@ -387,6 +446,7 @@ export class WsChartTransport {
 
     // ── 3. Realtime DOM Update ──
     if (data.type === "dom_update" && data.symbol) {
+      this.markDataReceived();
       const subs = this.domSubscribers.get(data.symbol);
       if (subs && subs.size > 0) {
         for (const cb of subs) {
@@ -402,6 +462,7 @@ export class WsChartTransport {
 
     // ── 4. Realtime Quote Update ──
     if (data.type === "quote_update" && data.symbol) {
+      this.markDataReceived();
       const subs = this.quoteSubscribers.get(data.symbol);
       if (subs && subs.size > 0) {
         for (const cb of subs) {
@@ -413,6 +474,37 @@ export class WsChartTransport {
         }
       }
       return;
+    }
+  }
+
+  getFeedStatus(): FeedStatusState {
+    return { ...this.feedStatusState };
+  }
+
+  subscribeFeedStatus(cb: (state: FeedStatusState) => void): () => void {
+    this.feedStatusListeners.add(cb);
+    cb(this.getFeedStatus());
+    return () => {
+      this.feedStatusListeners.delete(cb);
+    };
+  }
+
+  private notifyFeedStatus(): void {
+    const current = this.getFeedStatus();
+    for (const cb of this.feedStatusListeners) {
+      try {
+        cb(current);
+      } catch (err) {
+        console.warn("[WsChartTransport] feed status listener error:", err);
+      }
+    }
+  }
+
+  private markDataReceived(): void {
+    this.feedStatusState.lastUpdateTs = Date.now();
+    if (!this.feedStatusState.hasReceivedUpdate) {
+      this.feedStatusState.hasReceivedUpdate = true;
+      this.notifyFeedStatus();
     }
   }
 }

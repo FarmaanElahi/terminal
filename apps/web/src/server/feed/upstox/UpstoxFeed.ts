@@ -13,16 +13,19 @@ const MAX_RECONNECT_MS = 30000;
 const RECONNECT_BACKOFF = 1.5;
 
 export type UpstoxFeedMode = "full" | "full_d30";
+export type UpstoxFeedStatus = "connecting" | "connected" | "disconnected" | "error";
 
 export interface UpstoxFeedDeps {
   onUpdate?: (update: FeedUpdate) => void;
-  onStatus?: (status: "connecting" | "connected" | "disconnected") => void;
+  onStatus?: (status: UpstoxFeedStatus, message?: string) => void;
 }
 
 export class UpstoxFeed {
   private accessToken: string | null = null;
   private ws: WebSocket | null = null;
   private isConnecting = false;
+  private currentStatus: UpstoxFeedStatus = "disconnected";
+  private currentStatusMessage?: string;
 
   /**
    * Instrument keys currently subscribed upstream paired with their active mode.
@@ -37,7 +40,7 @@ export class UpstoxFeed {
 
   private readonly updateListeners = new Set<(update: FeedUpdate) => void>();
   private readonly statusListeners = new Set<
-    (status: "connecting" | "connected" | "disconnected") => void
+    (status: UpstoxFeedStatus, message?: string) => void
   >();
 
   private reconnectMs = INITIAL_RECONNECT_MS;
@@ -49,6 +52,10 @@ export class UpstoxFeed {
     if (deps?.onStatus) this.statusListeners.add(deps.onStatus);
   }
 
+  getStatus(): { status: UpstoxFeedStatus; message?: string } {
+    return { status: this.currentStatus, message: this.currentStatusMessage };
+  }
+
   addUpdateListener(listener: (update: FeedUpdate) => void): () => void {
     this.updateListeners.add(listener);
     return () => {
@@ -57,7 +64,7 @@ export class UpstoxFeed {
   }
 
   addStatusListener(
-    listener: (status: "connecting" | "connected" | "disconnected") => void,
+    listener: (status: UpstoxFeedStatus, message?: string) => void,
   ): () => void {
     this.statusListeners.add(listener);
     return () => {
@@ -206,7 +213,9 @@ export class UpstoxFeed {
       url = await this.authorize(this.accessToken);
     } catch (err) {
       this.isConnecting = false;
-      console.warn("[UpstoxFeed] authorize failed:", err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[UpstoxFeed] authorize failed:", msg);
+      this.notifyStatus("error", msg);
       this.scheduleReconnect();
       return;
     }
@@ -241,19 +250,23 @@ export class UpstoxFeed {
 
       ws.onerror = (err) => {
         console.warn("[UpstoxFeed] socket error:", err);
+        this.notifyStatus("error", "Upstox WebSocket error");
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         this.isConnecting = false;
         this.ws = null;
-        this.notifyStatus("disconnected");
+        const reason = ev.reason ? `Closed: ${ev.reason}` : (ev.code ? `Code ${ev.code}` : "Disconnected");
+        this.notifyStatus(ev.code === 1000 ? "disconnected" : "error", reason);
         if (this.wantsConnection) {
           this.scheduleReconnect();
         }
       };
     } catch (err) {
       this.isConnecting = false;
-      console.warn("[UpstoxFeed] socket creation failed:", err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn("[UpstoxFeed] socket creation failed:", msg);
+      this.notifyStatus("error", msg);
       this.scheduleReconnect();
     }
   }
@@ -285,10 +298,12 @@ export class UpstoxFeed {
     }, this.reconnectMs);
   }
 
-  private notifyStatus(status: "connecting" | "connected" | "disconnected"): void {
+  private notifyStatus(status: UpstoxFeedStatus, message?: string): void {
+    this.currentStatus = status;
+    this.currentStatusMessage = message;
     for (const listener of this.statusListeners) {
       try {
-        listener(status);
+        listener(status, message);
       } catch (err) {
         console.warn("[UpstoxFeed] status listener threw:", err);
       }

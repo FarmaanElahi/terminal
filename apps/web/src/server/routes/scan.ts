@@ -4,8 +4,9 @@
  * and periodic 1D snapshot polls.
  * Zero non-null assertions (!).
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../env";
+import { CORS_HEADERS } from "../shared/cors";
 
 export interface ScanQueryParams {
   markets?: string[];
@@ -35,15 +36,11 @@ const DEFAULT_SCAN_COLUMNS = [
   "isin",
 ];
 
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "*",
-  "Access-Control-Max-Age": "86400",
-};
-
-export async function handleScanRequest(c: any): Promise<Response> {
+export async function handleScanRequest(
+  c: Context<{ Bindings: Env }>,
+): Promise<Response> {
   const body = (await c.req.json().catch(() => ({}))) as Partial<ScanQueryParams>;
+
 
   const isTickersQuery =
     Array.isArray(body.symbols?.tickers) && body.symbols.tickers.length > 0;

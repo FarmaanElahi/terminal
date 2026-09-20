@@ -7,22 +7,13 @@
  */
 import { Hono } from "hono";
 import type { Env } from "../env";
+import { withCors } from "../shared/cors";
 
 const UPSTREAM_CL_BASE =
   "https://trading-terminal.tradingview-widget.com/charting_library/";
 
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-  "Access-Control-Allow-Headers": "*",
-  "Access-Control-Max-Age": "86400",
-};
-
-function withCors(headers: Record<string, string> = {}): Record<string, string> {
-  return { ...CORS_HEADERS, ...headers };
-}
-
 const proxyRoute = new Hono<{ Bindings: Env }>();
+
 
 // ─── /proxy/tv/logo/* ──────────────────────────────────────────────────────────
 proxyRoute.get("/logo/*", async (c) => {

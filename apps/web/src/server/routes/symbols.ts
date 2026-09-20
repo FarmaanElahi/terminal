@@ -39,7 +39,7 @@ symbolsRoute.get("/", async (c) => {
 });
 
 // ── POST/GET /api/symbols/sync: Triggers symbol scanner and R2 upload ─────────
-symbolsRoute.post("/sync", async (c) => {
+const handleSync = async (c: import("hono").Context<{ Bindings: Env }>) => {
   try {
     const res = await syncSymbolsToR2(c.env);
     return c.json({ success: true, count: res.count, etag: res.etag }, 200);
@@ -50,19 +50,10 @@ symbolsRoute.post("/sync", async (c) => {
       500,
     );
   }
-});
+};
 
-symbolsRoute.get("/sync", async (c) => {
-  try {
-    const res = await syncSymbolsToR2(c.env);
-    return c.json({ success: true, count: res.count, etag: res.etag }, 200);
-  } catch (err) {
-    console.error("[symbols/sync] error:", err);
-    return c.json(
-      { success: false, error: err instanceof Error ? err.message : String(err) },
-      500,
-    );
-  }
-});
+symbolsRoute.post("/sync", handleSync);
+symbolsRoute.get("/sync", handleSync);
+
 
 export default symbolsRoute;

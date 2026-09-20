@@ -1,12 +1,14 @@
 import React, { useState } from "react";
 import { Database, Moon, RotateCcw, Sun } from "lucide-react";
 import { useLayoutStore } from "../../stores/layout-store.js";
+import { useFeedStatus } from "../../lib/use-feed-status.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
 import { SyncDialog } from "../widgets/screener/sync-dialog.js";
 
 export function AppHeader(): React.ReactElement {
   const [syncOpen, setSyncOpen] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const { dotColorClass, tooltip } = useFeedStatus();
   const theme = useLayoutStore((s) => s.theme);
   const setTheme = useLayoutStore((s) => s.setTheme);
   const resetLayout = useLayoutStore((s) => s.resetToDefaultLayout);
@@ -21,7 +23,7 @@ export function AppHeader(): React.ReactElement {
         {/* Left Section: Brand & Workspace Tabs */}
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-1.5 font-semibold tracking-tight text-foreground shrink-0">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="Data feed connected" />
+            <span className={`h-1.5 w-1.5 rounded-full ${dotColorClass}`} title={tooltip} />
             <span className="font-sans text-xs">Terminal</span>
           </div>
 

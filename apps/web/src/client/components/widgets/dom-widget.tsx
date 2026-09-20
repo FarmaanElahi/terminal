@@ -8,6 +8,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { BarChart3, Layers } from "lucide-react";
+import { EmptyState } from "../ui/empty-state";
 import { useWidgetChannel } from "../../lib/widget-channel";
 import type { WidgetProps } from "../../types/layout";
 import {
@@ -105,8 +106,8 @@ export function DomWidget({
   // ── Empty / loading states ──
   if (symbol === null || symbol === "") {
     return (
-      <Empty
-        icon={<Layers className="h-4 w-4 text-muted-foreground" />}
+      <EmptyState
+        icon={<Layers className="h-4 w-4" />}
         title="No symbol"
         body="Pick an NSE / BSE symbol from the watchlist (or set one on this widget) to see depth."
       />
@@ -115,8 +116,8 @@ export function DomWidget({
 
   if (snapshot === null) {
     return (
-      <Empty
-        icon={<BarChart3 className="h-4 w-4 text-muted-foreground animate-pulse" />}
+      <EmptyState
+        icon={<BarChart3 className="h-4 w-4 animate-pulse" />}
         title={`Loading depth for ${symbol}…`}
         body="Waiting for the first frame from the Upstox feed. If this takes more than a few seconds, the market may be closed."
       />
@@ -333,27 +334,6 @@ function Row({
   );
 }
 
-function Empty({
-  icon,
-  title,
-  body,
-}: {
-  icon?: React.ReactNode;
-  title: string;
-  body: string;
-}): React.ReactElement {
-  return (
-    <div className="flex h-full w-full items-center justify-center p-4 text-center">
-      <div className="max-w-sm">
-        <div className="mb-1 flex items-center justify-center gap-1.5 text-sm font-semibold">
-          {icon ?? <BarChart3 className="h-4 w-4 text-muted-foreground" />}
-          {title}
-        </div>
-        <p className="text-[11px] text-muted-foreground">{body}</p>
-      </div>
-    </div>
-  );
-}
 
 function fmt(n: number): string {
   if (!Number.isFinite(n)) return "—";

@@ -2,13 +2,12 @@
  * Tiling layout store — Zustand.
  *
  * Fully reactive docking layout state engine with localStorage persistence.
- * Avoids any non-null assertions (!).
+ * Leverages pure immutable tree algorithms from layout-tree.ts.
+ * Zero non-null assertions (!).
  */
 
-import { v4 as uuidv4 } from "uuid";
 import { create } from "zustand";
-
-import { getWidget } from "../lib/widget-registry";
+import { getWidget } from "../lib/widget-registry.js";
 import type {
   ChannelColor,
   ChannelContext,
@@ -21,129 +20,23 @@ import type {
   Theme,
   WidgetInstance,
   WorkspaceState,
-} from "../types/layout";
+} from "../types/layout.js";
+import {
+  createDefaultLayout,
+  createPane,
+  createSplitFromDrop,
+  findNode,
+  getWidgetDefaultTitle,
+  mutateNode,
+  recursiveGenerateIds,
+  removeNode,
+  sanitizeNode,
+  uid,
+} from "./layout-tree.js";
+
+export { createDefaultLayout, createPane, getWidgetDefaultTitle };
 
 const STORAGE_KEY = "@terminal/layout-state";
-
-// ─── Helpers ───────────────────────────────────────────────────────
-
-function uid(): string {
-  return uuidv4().slice(0, 8);
-}
-
-export function getWidgetDefaultTitle(widgetType: string): string {
-  const def = getWidget(widgetType);
-  if (def?.title) return def.title;
-  if (widgetType === "chart" || widgetType === "upstox_chart" || widgetType === "unified_chart") {
-    return "Chart";
-  }
-  if (widgetType === "watchlist") return "Watchlist";
-  return widgetType.charAt(0).toUpperCase() + widgetType.slice(1).replace(/_/g, " ");
-}
-
-export function createPane(
-  widgetType: string,
-  settings?: Record<string, unknown>,
-): PaneNode {
-  const def = getWidget(widgetType);
-  return {
-    type: "pane",
-    id: uid(),
-    tabs: [
-      {
-        id: uid(),
-        widgetType,
-        title: getWidgetDefaultTitle(widgetType),
-        settings: settings ?? def?.defaultSettings ?? {},
-        channelColor: null,
-      },
-    ],
-    activeTabIndex: 0,
-  };
-}
-
-export function createDefaultLayout(): LayoutTab {
-  return {
-    id: uid(),
-    name: "Layout 1",
-    root: createPane("chart", { symbol: "NSE:NIFTY", interval: "15" }),
-    floatingWindows: [],
-  };
-}
-
-function findNode(root: LayoutNode, id: string): LayoutNode | null {
-  if (root.id === id) return root;
-  if (root.type === "split") {
-    for (const child of root.children) {
-      const found = findNode(child, id);
-      if (found !== null) return found;
-    }
-  }
-  return null;
-}
-
-function recursiveGenerateIds(node: LayoutNode): LayoutNode {
-  if (node.type === "split") {
-    return {
-      ...node,
-      id: uid(),
-      children: node.children.map(recursiveGenerateIds),
-    };
-  }
-  return {
-    ...node,
-    id: uid(),
-    tabs: node.tabs.map((t) => ({ ...t, id: uid() })),
-  };
-}
-
-/**
- * Remove a node from the tree. Collapses a parent split that's left with
- * only one child. Returns null if the root itself was removed.
- */
-function removeNode(root: LayoutNode, targetId: string): LayoutNode | null {
-  if (root.id === targetId) return null;
-  if (root.type !== "split") return root;
-
-  const newChildren: LayoutNode[] = [];
-  const newSizes: number[] = [];
-
-  for (let i = 0; i < root.children.length; i++) {
-    const child = root.children[i];
-    const size = root.sizes[i];
-    if (!child || child.id === targetId) continue;
-    const updated = removeNode(child, targetId);
-    if (updated === null) continue;
-    newChildren.push(updated);
-    if (size !== undefined) {
-      newSizes.push(size);
-    }
-  }
-
-  if (newChildren.length === 0) return null;
-  const single = newChildren[0];
-  if (newChildren.length === 1 && single) return single;
-
-  const total = newSizes.reduce((a, b) => a + b, 0);
-  return {
-    ...root,
-    children: newChildren,
-    sizes: total > 0 ? newSizes.map((s) => s / total) : newSizes,
-  };
-}
-
-function mutateNode(
-  root: LayoutNode,
-  targetId: string,
-  fn: (node: LayoutNode) => LayoutNode,
-): LayoutNode {
-  if (root.id === targetId) return fn(root);
-  if (root.type !== "split") return root;
-  return {
-    ...root,
-    children: root.children.map((c) => mutateNode(c, targetId, fn)),
-  };
-}
 
 function mutateActiveLayout(
   state: WorkspaceState,
@@ -158,7 +51,7 @@ function mutateActiveLayout(
 
 // ─── Actions ───────────────────────────────────────────────────────
 
-interface LayoutActions {
+export interface LayoutActions {
   initializeLayout: (state: WorkspaceState) => void;
 
   splitPane: (
@@ -215,30 +108,6 @@ export type LayoutStore = WorkspaceState & LayoutActions;
 
 // ─── Initial state & localStorage hydration ─────────────────────────
 
-function sanitizeNode(node: LayoutNode): LayoutNode {
-  if (node.type === "pane") {
-    return {
-      ...node,
-      tabs: node.tabs.map((tab) => {
-        if (
-          tab.widgetType === "chart" &&
-          (tab.title === "chart" ||
-            tab.title === "TradingView Chart" ||
-            tab.title === "tradingview_chart" ||
-            !tab.title)
-        ) {
-          return { ...tab, title: "Chart" };
-        }
-        return tab;
-      }),
-    };
-  }
-  return {
-    ...node,
-    children: node.children.map(sanitizeNode),
-  };
-}
-
 function getStoredState(): WorkspaceState {
   const fallback = createDefaultLayout();
   const defaultState: WorkspaceState = {
@@ -280,10 +149,10 @@ function getStoredState(): WorkspaceState {
   }
 }
 
-let saveTimeout: any = null;
-function persistState(state: LayoutStore) {
+let saveTimeout: ReturnType<typeof setTimeout> | null = null;
+function persistState(state: LayoutStore): void {
   if (typeof window === "undefined" || !window.localStorage) return;
-  if (saveTimeout) clearTimeout(saveTimeout);
+  if (saveTimeout !== null) clearTimeout(saveTimeout);
   saveTimeout = setTimeout(() => {
     try {
       const serializable: WorkspaceState = {
@@ -440,8 +309,6 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
 
         if (isSamePane) {
           if (zone === "center") return {};
-          const direction: "horizontal" | "vertical" =
-            zone === "north" || zone === "south" ? "horizontal" : "vertical";
 
           if (fromPane.tabs.length === 1) {
             const clonedTab: WidgetInstance = {
@@ -455,18 +322,9 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
               tabs: [clonedTab],
               activeTabIndex: 0,
             };
-            const newRoot = mutateNode(layout.root, fromPaneId, (node) => {
-              const first = zone === "north" || zone === "west" ? clonedPane : node;
-              const second = zone === "north" || zone === "west" ? node : clonedPane;
-              const split: SplitNode = {
-                type: "split",
-                id: uid(),
-                direction,
-                children: [first, second],
-                sizes: [0.5, 0.5],
-              };
-              return split;
-            });
+            const newRoot = mutateNode(layout.root, fromPaneId, (node) =>
+              createSplitFromDrop(node, clonedPane, zone),
+            );
             return mutateActiveLayout(state, () => ({ root: newRoot }));
           }
 
@@ -484,16 +342,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
               tabs: remaining,
               activeTabIndex: Math.min(node.activeTabIndex, remaining.length - 1),
             };
-            const first = zone === "north" || zone === "west" ? movedPane : updatedSource;
-            const second = zone === "north" || zone === "west" ? updatedSource : movedPane;
-            const split: SplitNode = {
-              type: "split",
-              id: uid(),
-              direction,
-              children: [first, second],
-              sizes: [0.5, 0.5],
-            };
-            return split;
+            return createSplitFromDrop(updatedSource, movedPane, zone);
           });
           return mutateActiveLayout(state, () => ({ root: newRoot }));
         }
@@ -524,26 +373,15 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
             };
           });
         } else {
-          const direction: "horizontal" | "vertical" =
-            zone === "north" || zone === "south" ? "horizontal" : "vertical";
           const newPane: PaneNode = {
             type: "pane",
             id: uid(),
             tabs: [tab],
             activeTabIndex: 0,
           };
-          newRoot = mutateNode(newRoot, toPaneId, (node) => {
-            const first = zone === "north" || zone === "west" ? newPane : node;
-            const second = zone === "north" || zone === "west" ? node : newPane;
-            const split: SplitNode = {
-              type: "split",
-              id: uid(),
-              direction,
-              children: [first, second],
-              sizes: [0.5, 0.5],
-            };
-            return split;
-          });
+          newRoot = mutateNode(newRoot, toPaneId, (node) =>
+            createSplitFromDrop(node, newPane, zone),
+          );
         }
         return mutateActiveLayout(state, () => ({ root: newRoot }));
       });
@@ -695,20 +533,9 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
             };
           });
         } else {
-          const direction: "horizontal" | "vertical" =
-            zone === "north" || zone === "south" ? "horizontal" : "vertical";
-          newRoot = mutateNode(newRoot, targetPaneId, (node) => {
-            const first = zone === "north" || zone === "west" ? fw.pane : node;
-            const second = zone === "north" || zone === "west" ? node : fw.pane;
-            const split: SplitNode = {
-              type: "split",
-              id: uid(),
-              direction,
-              children: [first, second],
-              sizes: [0.5, 0.5],
-            };
-            return split;
-          });
+          newRoot = mutateNode(newRoot, targetPaneId, (node) =>
+            createSplitFromDrop(node, fw.pane, zone),
+          );
         }
         return mutateActiveLayout(state, () => ({
           root: newRoot,
@@ -749,22 +576,40 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
 
     // ─── Maximize ────────────────────────────────────────────────────
 
-    maximizePane: (paneId) => set({ maximizedPaneId: paneId }),
-    restorePane: () => set({ maximizedPaneId: null }),
+    maximizePane: (paneId) => {
+      syncSet({ maximizedPaneId: paneId });
+    },
 
-    // ─── Layout tabs ────────────────────────────────────────────────
+    restorePane: () => {
+      syncSet({ maximizedPaneId: null });
+    },
+
+    // ─── Layout management ───────────────────────────────────────────
 
     createLayout: () => {
-      const newLayout = createDefaultLayout();
-      syncSet((state) => ({
-        layouts: [...state.layouts, newLayout],
-        activeLayoutId: newLayout.id,
-      }));
+      syncSet((state) => {
+        const nextNum = state.layouts.length + 1;
+        const newLayout: LayoutTab = {
+          id: uid(),
+          name: `Layout ${nextNum}`,
+          root: createPane("chart"),
+          floatingWindows: [],
+        };
+        return {
+          layouts: [...state.layouts, newLayout],
+          activeLayoutId: newLayout.id,
+          maximizedPaneId: null,
+        };
+      });
     },
 
     renameLayout: (id, name) => {
+      const trimmed = name.trim();
+      if (trimmed.length === 0) return;
       syncSet((state) => ({
-        layouts: state.layouts.map((l) => (l.id === id ? { ...l, name } : l)),
+        layouts: state.layouts.map((l) =>
+          l.id === id ? { ...l, name: trimmed } : l,
+        ),
       }));
     },
 
@@ -772,36 +617,40 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
       syncSet((state) => {
         const source = state.layouts.find((l) => l.id === id);
         if (source === undefined) return {};
-        const duplicatedRoot = recursiveGenerateIds(
-          JSON.parse(JSON.stringify(source.root)) as LayoutNode,
-        );
-        const dup: LayoutTab = {
+        const cloned: LayoutTab = {
           id: uid(),
           name: `${source.name} (Copy)`,
-          root: duplicatedRoot,
+          root: recursiveGenerateIds(source.root),
           floatingWindows: source.floatingWindows.map((fw) => ({
             ...fw,
             id: uid(),
-            pane: recursiveGenerateIds(
-              JSON.parse(JSON.stringify(fw.pane)) as LayoutNode,
-            ) as PaneNode,
+            pane: recursiveGenerateIds(fw.pane) as PaneNode,
           })),
         };
-        return { layouts: [...state.layouts, dup], activeLayoutId: dup.id };
+        const idx = state.layouts.findIndex((l) => l.id === id);
+        const next = [...state.layouts];
+        next.splice(idx + 1, 0, cloned);
+        return {
+          layouts: next,
+          activeLayoutId: cloned.id,
+          maximizedPaneId: null,
+        };
       });
     },
 
     deleteLayout: (id) => {
       syncSet((state) => {
         if (state.layouts.length <= 1) return {};
-        const filtered = state.layouts.filter((l) => l.id !== id);
-        const first = filtered[0];
+        const next = state.layouts.filter((l) => l.id !== id);
+        const first = next[0];
+        const nextActive =
+          state.activeLayoutId === id
+            ? (first ? first.id : "")
+            : state.activeLayoutId;
         return {
-          layouts: filtered,
-          activeLayoutId:
-            state.activeLayoutId === id && first
-              ? first.id
-              : state.activeLayoutId,
+          layouts: next,
+          activeLayoutId: nextActive,
+          maximizedPaneId: null,
         };
       });
     },
@@ -810,18 +659,20 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
       syncSet({ activeLayoutId: id, maximizedPaneId: null });
     },
 
-    updateChannelContext: (color, context) => {
+    // ─── Channel Context ─────────────────────────────────────────────
+
+    updateChannelContext: (color, patch) => {
       syncSet((state) => ({
         channelContexts: {
           ...state.channelContexts,
-          [color]: { ...state.channelContexts[color], ...context },
+          [color]: { ...state.channelContexts[color], ...patch },
         },
       }));
     },
 
-    updateGlobalContext: (context) => {
+    updateGlobalContext: (patch) => {
       syncSet((state) => ({
-        globalContext: { ...state.globalContext, ...context },
+        globalContext: { ...state.globalContext, ...patch },
       }));
     },
 
@@ -834,21 +685,17 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
     },
 
     resetToDefaultLayout: () => {
-      const fresh = createDefaultLayout();
+      const fallback = createDefaultLayout();
       syncSet({
-        layouts: [fresh],
-        activeLayoutId: fresh.id,
+        layouts: [fallback],
+        activeLayoutId: fallback.id,
         maximizedPaneId: null,
       });
     },
 
     getActiveLayout: () => {
       const state = get();
-      return (
-        state.layouts.find((l) => l.id === state.activeLayoutId) ??
-        state.layouts[0] ??
-        null
-      );
+      return state.layouts.find((l) => l.id === state.activeLayoutId) ?? null;
     },
   };
 });

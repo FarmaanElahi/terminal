@@ -14,27 +14,30 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { removeSymbolsFromList } from "../../../lib/list-actions";
-import { useWidgetChannel } from "../../../lib/widget-channel";
-import { useActiveListStore } from "../../../stores/active-list-store";
-import { usePrefsStore } from "../../../stores/prefs-store";
-import type { WidgetProps } from "../../../types/layout";
+import { removeSymbolsFromList } from "../../../lib/list-actions.js";
+import { useWidgetChannel } from "../../../lib/widget-channel.js";
+import { useActiveListStore } from "../../../stores/active-list-store.js";
+import { usePrefsStore } from "../../../stores/prefs-store.js";
+import type { WidgetProps } from "../../../types/layout.js";
+import { EmptyState } from "../../ui/empty-state.js";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "../../ui/dropdown-menu";
+} from "../../ui/dropdown-menu.js";
 
-import { getBuiltInLists, isBuiltInListId } from "./built-in-lists";
-import { buildColorMembership, FlagGlyph } from "./color-ribbon";
-import { copySymbolsToClipboard } from "./copy-symbols";
-import { EditColumnsDialog } from "./edit-columns-dialog";
-import { ListEditor } from "./list-editor";
-import { ListSelectionDialog } from "./list-selection-dialog";
-import { SaveColumnSetDialog } from "./save-column-set-dialog";
-import { ScreenerTable } from "./screener-table";
+import { getBuiltInLists, isBuiltInListId } from "./built-in-lists.js";
+import { buildColorMembership, FlagGlyph } from "./color-ribbon.js";
+import { copySymbolsToClipboard } from "./copy-symbols.js";
+import { EditColumnsDialog } from "./edit-columns-dialog.js";
+import { ListEditor } from "./list-editor.js";
+import { ListSelectionDialog } from "./list-selection-dialog.js";
+import { SaveColumnSetDialog } from "./save-column-set-dialog.js";
+import { ScreenerTable } from "./screener-table.js";
+import { SnapshotFreshness } from "./snapshot-freshness.js";
+import { SortChip } from "./sort-chip.js";
 import {
   DEFAULT_COLUMNS,
   isSortActive,
@@ -44,12 +47,13 @@ import {
   type ScreenerColumn,
   type ScreenerSort,
   type SortDirection,
-} from "./types";
+} from "./types.js";
+import { useRowSelection } from "./use-row-selection.js";
 import {
   sortRows,
   useScreenerData,
   type ScreenerRow,
-} from "./use-screener-data";
+} from "./use-screener-data.js";
 
 interface ScreenerSettings {
   listId?: string | null;
@@ -61,9 +65,12 @@ interface ScreenerSettings {
   liveFilter?: boolean;
 }
 
+const SORT_INDICATOR_DURATION_MS = 1500;
+
 /**
- * Screener and Watchlist unified widget with 100% feature parity.
- * Zero non-null assertions (!).
+ * Unified Market Screener and Watchlist Widget.
+ * Composes virtualized table rendering, realtime Upstox quotes streaming,
+ * multi-tier sorting, formula engine evaluation, and preference storage.
  */
 export function ScreenerWidget({
   instanceId,
@@ -128,6 +135,7 @@ export function ScreenerWidget({
     return out;
   }, [userLists]);
 
+  // Maintain frozen sort snapshot unless liveSort is active
   useEffect(() => {
     if (liveSort) return;
     if (frozenSortKey !== null) return;
@@ -196,10 +204,24 @@ export function ScreenerWidget({
 
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
 
-  const [selectedSymbols, setSelectedSymbols] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const anchorSymbolRef = useRef<string | null>(null);
+  // Modular selection state
+  const {
+    selectedSymbols,
+    setSelectedSymbols,
+    anchorSymbolRef,
+    selectReplace,
+    selectToggle,
+    selectRange,
+    selectByOffset,
+    selectAbsolute,
+    selectAll,
+    clearSelection,
+    handleRowContextMenu,
+  } = useRowSelection({
+    displayRows,
+    selectedSymbol,
+    setSelectedSymbol,
+  });
 
   useEffect(() => {
     useActiveListStore.getState().setActive(instanceId, listId);
@@ -209,108 +231,8 @@ export function ScreenerWidget({
   }, [instanceId, listId]);
 
   useEffect(() => {
-    setSelectedSymbols(new Set());
-    anchorSymbolRef.current = null;
-  }, [listId]);
-
-  const handleSelectByOffset = useCallback(
-    (offset: number) => {
-      if (displayRows.length === 0) return;
-      const currentIdx =
-        selectedSymbol === undefined
-          ? -1
-          : displayRows.findIndex((r) => r.symbol === selectedSymbol);
-      const startIdx = currentIdx === -1 ? 0 : currentIdx;
-      const next = clamp(startIdx + offset, 0, displayRows.length - 1);
-      const targetRow = displayRows[next];
-      if (targetRow !== undefined) {
-        setSelectedSymbol(targetRow.symbol);
-        setSelectedSymbols(new Set([targetRow.symbol]));
-        anchorSymbolRef.current = targetRow.symbol;
-      }
-    },
-    [displayRows, selectedSymbol, setSelectedSymbol],
-  );
-
-  const handleSelectAbsolute = useCallback(
-    (idx: number) => {
-      if (displayRows.length === 0) return;
-      const clamped = clamp(idx, 0, displayRows.length - 1);
-      const targetRow = displayRows[clamped];
-      if (targetRow !== undefined) {
-        setSelectedSymbol(targetRow.symbol);
-        setSelectedSymbols(new Set([targetRow.symbol]));
-        anchorSymbolRef.current = targetRow.symbol;
-      }
-    },
-    [displayRows, setSelectedSymbol],
-  );
-
-  const handleSelectReplace = useCallback(
-    (symbol: string) => {
-      setSelectedSymbol(symbol);
-      setSelectedSymbols(new Set([symbol]));
-      anchorSymbolRef.current = symbol;
-    },
-    [setSelectedSymbol],
-  );
-
-  const handleSelectToggle = useCallback(
-    (symbol: string) => {
-      const wasPresent = selectedSymbols.has(symbol);
-      const next = new Set(selectedSymbols);
-      if (wasPresent) {
-        next.delete(symbol);
-      } else {
-        next.add(symbol);
-      }
-      setSelectedSymbols(next);
-      if (!wasPresent) setSelectedSymbol(symbol);
-      anchorSymbolRef.current = symbol;
-    },
-    [selectedSymbols, setSelectedSymbol],
-  );
-
-  const handleSelectRange = useCallback(
-    (symbol: string) => {
-      const anchor = anchorSymbolRef.current;
-      if (anchor === null) {
-        setSelectedSymbol(symbol);
-        setSelectedSymbols(new Set([symbol]));
-        anchorSymbolRef.current = symbol;
-        return;
-      }
-      const anchorIdx = displayRows.findIndex((r) => r.symbol === anchor);
-      const targetIdx = displayRows.findIndex((r) => r.symbol === symbol);
-      if (anchorIdx === -1 || targetIdx === -1) {
-        setSelectedSymbol(symbol);
-        setSelectedSymbols(new Set([symbol]));
-        anchorSymbolRef.current = symbol;
-        return;
-      }
-      const lo = Math.min(anchorIdx, targetIdx);
-      const hi = Math.max(anchorIdx, targetIdx);
-      const next = new Set<string>();
-      for (let i = lo; i <= hi; i++) {
-        const r = displayRows[i];
-        if (r !== undefined) next.add(r.symbol);
-      }
-      setSelectedSymbols(next);
-      setSelectedSymbol(symbol);
-    },
-    [displayRows, setSelectedSymbol],
-  );
-
-  const handleRowContextMenu = useCallback(
-    (symbol: string) => {
-      if (!selectedSymbols.has(symbol) || selectedSymbols.size <= 1) {
-        setSelectedSymbol(symbol);
-        setSelectedSymbols(new Set([symbol]));
-        anchorSymbolRef.current = symbol;
-      }
-    },
-    [selectedSymbols, setSelectedSymbol],
-  );
+    clearSelection();
+  }, [listId, clearSelection]);
 
   const colorLists = useMemo(
     () => userLists.filter((l) => l.type === "color"),
@@ -359,7 +281,6 @@ export function ScreenerWidget({
   );
 
   const sortClearTimerRef = useRef<number | null>(null);
-  const SORT_INDICATOR_DURATION_MS = 1500;
   useEffect(() => {
     return () => {
       if (sortClearTimerRef.current !== null) {
@@ -542,19 +463,7 @@ export function ScreenerWidget({
 
       if ((e.metaKey || e.ctrlKey) && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
-        if (displayRows.length === 0) return;
-        const all = new Set(displayRows.map((r) => r.symbol));
-        setSelectedSymbols(all);
-        if (
-          selectedSymbol === undefined ||
-          !all.has(selectedSymbol)
-        ) {
-          const firstRow = displayRows[0];
-          if (firstRow !== undefined) {
-            setSelectedSymbol(firstRow.symbol);
-            anchorSymbolRef.current = firstRow.symbol;
-          }
-        }
+        selectAll();
         return;
       }
 
@@ -572,35 +481,34 @@ export function ScreenerWidget({
           [...selectedSymbols],
           updateList,
         );
-        setSelectedSymbols(new Set());
-        anchorSymbolRef.current = null;
+        clearSelection();
         return;
       }
 
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
-          handleSelectByOffset(1);
+          selectByOffset(1);
           return;
         case "ArrowUp":
           e.preventDefault();
-          handleSelectByOffset(-1);
+          selectByOffset(-1);
           return;
         case "PageDown":
           e.preventDefault();
-          handleSelectByOffset(10);
+          selectByOffset(10);
           return;
         case "PageUp":
           e.preventDefault();
-          handleSelectByOffset(-10);
+          selectByOffset(-10);
           return;
         case "Home":
           e.preventDefault();
-          handleSelectAbsolute(0);
+          selectAbsolute(0);
           return;
         case "End":
           e.preventDefault();
-          handleSelectAbsolute(displayRows.length - 1);
+          selectAbsolute(displayRows.length - 1);
           return;
         default:
           return;
@@ -608,14 +516,14 @@ export function ScreenerWidget({
     },
     [
       data.status,
-      displayRows,
-      handleSelectByOffset,
-      handleSelectAbsolute,
-      selectedList,
-      selectedSymbol,
+      displayRows.length,
+      selectAll,
       selectedSymbols,
-      setSelectedSymbol,
+      selectedList,
       updateList,
+      clearSelection,
+      selectByOffset,
+      selectAbsolute,
     ],
   );
 
@@ -832,9 +740,9 @@ export function ScreenerWidget({
             colorMembership={colorMembership}
             selectedSymbol={selectedSymbol}
             selectedSymbols={selectedSymbols}
-            onSelectReplace={handleSelectReplace}
-            onSelectToggle={handleSelectToggle}
-            onSelectRange={handleSelectRange}
+            onSelectReplace={selectReplace}
+            onSelectToggle={selectToggle}
+            onSelectRange={selectRange}
             onRowContextMenu={handleRowContextMenu}
             targetLists={targetLists}
             onResizeColumn={handleResizeColumn}
@@ -964,137 +872,5 @@ export function ScreenerWidget({
         onConfirm={handleColumnSetDialogConfirm}
       />
     </div>
-  );
-}
-
-function EmptyState({
-  title,
-  body,
-  tone,
-}: {
-  title: string;
-  body: string;
-  tone?: "destructive";
-}): React.ReactElement {
-  return (
-    <div className="flex h-full items-center justify-center p-4 text-center">
-      <div>
-        <div
-          className={`text-xs font-medium ${
-            tone === "destructive" ? "text-destructive" : "text-foreground"
-          }`}
-        >
-          {title}
-        </div>
-        <div className="mt-1 max-w-[240px] text-[11px] text-muted-foreground">
-          {body}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  if (n < lo) return lo;
-  if (n > hi) return hi;
-  return n;
-}
-
-function SnapshotFreshness({
-  lastSnapshotAt,
-  intervalMs,
-  refreshing,
-}: {
-  lastSnapshotAt: number | null;
-  intervalMs: number;
-  refreshing: boolean;
-}): React.ReactElement {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  if (refreshing) {
-    return <span className="font-tabular tabular-nums">refreshing…</span>;
-  }
-  if (lastSnapshotAt === null) {
-    return <span className="font-tabular tabular-nums">—</span>;
-  }
-  const elapsedMs = Math.max(0, now - lastSnapshotAt);
-  const remainingMs = Math.max(0, intervalMs - elapsedMs);
-  const elapsedSec = Math.floor(elapsedMs / 1000);
-  const remainingSec = Math.ceil(remainingMs / 1000);
-  return (
-    <span
-      className="font-tabular tabular-nums"
-      title={`Last refreshed at ${new Date(lastSnapshotAt).toLocaleTimeString()} — next at ${new Date(lastSnapshotAt + intervalMs).toLocaleTimeString()}`}
-    >
-      refreshed {elapsedSec}s ago · next in {remainingSec}s
-    </span>
-  );
-}
-
-function SortChip({
-  sort,
-  columns,
-  flaggedCount,
-  onClearTier,
-}: {
-  sort: ScreenerSort;
-  columns: ScreenerColumn[];
-  flaggedCount: number;
-  onClearTier: (tier: "flagged" | "column") => void;
-}): React.ReactElement | null {
-  if (!isSortActive(sort)) return null;
-
-  const colLabel =
-    sort.column === null
-      ? null
-      : (columns.find((c) => c.id === sort.column?.columnId)?.label ??
-        sort.column.columnId);
-
-  return (
-    <span className="flex items-center gap-1">
-      {sort.flagged !== null ? (
-        <button
-          type="button"
-          onClick={() => onClearTier("flagged")}
-          title="Grouping flagged and unflagged rows — click to clear"
-          className="cursor-pointer rounded px-1 py-0.5 text-primary hover:bg-muted/60"
-        >
-          {sort.flagged === "asc" ? "Flagged first" : "Unflagged first"}
-          {flaggedCount > 0 ? (
-            <span className="ml-1 font-tabular tabular-nums opacity-70">
-              ({flaggedCount})
-            </span>
-          ) : null}
-          <span className="ml-1 opacity-60">×</span>
-        </button>
-      ) : null}
-      {sort.flagged !== null && sort.column !== null ? (
-        <span aria-hidden className="opacity-50">
-          ›
-        </span>
-      ) : null}
-      {sort.column !== null ? (
-        <button
-          type="button"
-          onClick={() => onClearTier("column")}
-          title={
-            sort.flagged !== null
-              ? "Ordering within each group — click to clear"
-              : "Sort column — click to clear"
-          }
-          className="cursor-pointer rounded px-1 py-0.5 hover:bg-muted/60"
-        >
-          {colLabel}
-          <span className="ml-0.5">
-            {sort.column.direction === "asc" ? "↑" : "↓"}
-          </span>
-          <span className="ml-1 opacity-60">×</span>
-        </button>
-      ) : null}
-    </span>
   );
 }

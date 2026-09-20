@@ -106,8 +106,23 @@ export type FeedClientMsg =
   | SubQuotesClientMsg
   | UnsubQuotesClientMsg;
 
+export type FeedConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "disconnected"
+  | "error";
+
+export interface FeedStatusServerMsg {
+  type: "feed_status";
+  status: FeedConnectionStatus;
+  message?: string;
+  hasData?: boolean;
+  ts: number;
+}
+
 export type FeedServerMsg =
   | BarsServerMsg
   | BarUpdateMsg
   | DomUpdateMsg
-  | QuoteUpdateMsg;
+  | QuoteUpdateMsg
+  | FeedStatusServerMsg;

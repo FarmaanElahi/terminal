@@ -1,21 +1,20 @@
 /**
  * ChartWidget — Native React TradingView Chart component in apps/web.
  *
- * Fully ported from apps/charts:
- * - LocalStorage save_load_adapter (chart layouts, templates, drawings)
+ * Fully integrated TradingView Charting Library with:
+ * - LocalStorage save_load_adapter (chart layouts, study templates, drawings)
  * - Custom indicators (Smart Candle Classifier, RMV)
  * - SymbolCache with ETag conditional hydration & logo support
- * - ChartBridge for typed RPC & events
+ * - ChartBridge for typed RPC & channel events
  * - Native WsDatafeed connecting to /feed WebSocket
  */
 import { useEffect, useRef } from "react";
-import { WsDatafeed } from "../../chart/ws-datafeed";
-import { useSymbolStore } from "../../stores/symbol-store";
-import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapter";
-import { getCustomIndicators } from "../../chart/indicators/custom-indicators";
-import { ChartBridge } from "../../chart/bridge/chart-bridge";
-
-import { useWidgetChannel } from "../../lib/widget-channel";
+import { ChartBridge } from "../../chart/bridge/chart-bridge.js";
+import { getCustomIndicators } from "../../chart/indicators/custom-indicators.js";
+import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapter.js";
+import { WsDatafeed } from "../../chart/ws-datafeed.js";
+import { useWidgetChannel } from "../../lib/widget-channel.js";
+import { useSymbolStore } from "../../stores/symbol-store.js";
 
 export interface ChartWidgetProps {
   instanceId?: string;
@@ -26,9 +25,39 @@ export interface ChartWidgetProps {
   onSettingsChange?: (patch: Record<string, unknown>) => void;
 }
 
+interface TradingViewChart {
+  symbol(): string;
+  setSymbol(symbol: string): void;
+  setResolution(resolution: string): void;
+  createStudy(
+    name: string,
+    forceOverlay?: boolean,
+    lock?: boolean,
+    inputs?: unknown[],
+  ): void;
+  onSymbolChanged(): { subscribe(target: unknown, callback: () => void): void };
+  onIntervalChanged(): {
+    subscribe(target: unknown, callback: (interval: string) => void): void;
+  };
+}
+
+interface TradingViewWidget {
+  activeChart(): TradingViewChart;
+  saveChartToServer(options?: { defaultChartName?: string }): Promise<unknown>;
+  load(state: unknown): void;
+  subscribe(event: string, callback: () => void): void;
+  remove(): void;
+  chartReady?: () => Promise<void>;
+  onChartReady?: (callback: () => void) => void;
+}
+
+interface TradingViewGlobal {
+  widget: new (options: Record<string, unknown>) => TradingViewWidget;
+}
+
 declare global {
   interface Window {
-    TradingView?: any;
+    TradingView?: TradingViewGlobal;
   }
 }
 
@@ -76,9 +105,9 @@ export function ChartWidget({
   theme = "dark",
   settings,
   onSettingsChange,
-}: ChartWidgetProps) {
+}: ChartWidgetProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
-  const widgetRef = useRef<any>(null);
+  const widgetRef = useRef<TradingViewWidget | null>(null);
   const readyRef = useRef(false);
   const bridgeRef = useRef<ChartBridge | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,24 +126,19 @@ export function ChartWidget({
     resolution ||
     "15";
 
-  const triggerSave = (reason = "manual") => {
+  const triggerSave = (reason = "manual"): void => {
     if (!widgetRef.current || !readyRef.current) return;
-    if (autoSaveTimerRef.current) {
+    if (autoSaveTimerRef.current !== null) {
       clearTimeout(autoSaveTimerRef.current);
     }
     autoSaveTimerRef.current = setTimeout(() => {
       autoSaveTimerRef.current = null;
       try {
-        if (typeof widgetRef.current?.saveChartToServer === "function") {
-          const res = widgetRef.current.saveChartToServer({
-            defaultChartName: "Default Layout",
+        void widgetRef.current
+          ?.saveChartToServer({ defaultChartName: "Default Layout" })
+          ?.catch((err: unknown) => {
+            console.warn(`[ChartWidget] saveChartToServer error (${reason}):`, err);
           });
-          if (res && typeof res.catch === "function") {
-            res.catch((err: any) => {
-              console.warn(`[ChartWidget] saveChartToServer error (${reason}):`, err);
-            });
-          }
-        }
       } catch (err) {
         console.warn(`[ChartWidget] triggerSave error (${reason}):`, err);
       }
@@ -155,62 +179,38 @@ export function ChartWidget({
       }
     });
 
-    bridge.registerRpc("setTheme", async (newTheme: "dark" | "light") => {
-      if (!widgetRef.current) return;
+    bridge.registerRpc("createStudy", async (name: string, inputs?: unknown[]) => {
+      if (!widgetRef.current || !readyRef.current) return;
       try {
-        widgetRef.current.changeTheme(newTheme);
+        widgetRef.current.activeChart().createStudy(name, false, false, inputs);
+        triggerSave("bridgeCreateStudy");
       } catch (err) {
-        console.warn("[ChartWidget] bridge setTheme failed:", err);
+        console.warn("[ChartWidget] bridge createStudy failed:", err);
       }
     });
 
-    bridge.registerRpc(
-      "applyIndicator",
-      async (args: { name: string; inputs?: Record<string, any> }) => {
-        if (!widgetRef.current || !readyRef.current) return;
-        const inputs = Array.isArray(args.inputs) ? {} : (args.inputs ?? {});
-        try {
-          const res = await widgetRef.current
-            .activeChart()
-            .createStudy(args.name, false, false, inputs);
-          triggerSave("applyIndicator");
-          return res;
-        } catch (err) {
-          console.error("[ChartWidget] createStudy failed:", err);
-        }
-      },
-    );
-
-    bridge.registerRpc("getChartState", async () => {
+    bridge.registerRpc("saveChartState", async () => {
       if (!widgetRef.current || !readyRef.current) return null;
-      return new Promise<any>((resolve) => {
-        if (typeof widgetRef.current.save === "function") {
-          try {
-            const result = widgetRef.current.save((state: any) => resolve(state));
-            if (result && typeof result.then === "function") {
-              result.then(resolve).catch(() => resolve(null));
-            }
-          } catch {
-            resolve(null);
-          }
-        } else {
-          resolve(null);
-        }
-      });
+      try {
+        return await widgetRef.current.saveChartToServer();
+      } catch (err) {
+        console.warn("[ChartWidget] bridge saveChartState failed:", err);
+        return null;
+      }
     });
 
-    bridge.registerRpc("loadChartState", async (state: any) => {
+    bridge.registerRpc("loadChartState", async (state: unknown) => {
       if (!widgetRef.current || !readyRef.current || !state) return;
       widgetRef.current.load(state);
     });
 
-    async function initChart() {
+    async function initChart(): Promise<void> {
       if (!containerRef.current) return;
 
       try {
         // Preload symbol catalog and tradingview library in parallel
         await Promise.all([useSymbolStore.getState().fetchSymbols(), loadTradingViewScript()]);
-        if (unmounted || !containerRef.current) return;
+        if (unmounted || !containerRef.current || !window.TradingView) return;
 
         const datafeed = new WsDatafeed();
 
@@ -227,7 +227,7 @@ export function ChartWidget({
           save_load_adapter: localSaveLoadAdapter,
           load_last_chart: true,
           auto_save_delay: 2,
-          custom_indicators_getter: (PineJS: any) => {
+          custom_indicators_getter: (PineJS: unknown) => {
             return Promise.resolve(getCustomIndicators(PineJS));
           },
           enabled_features: [
@@ -258,7 +258,7 @@ export function ChartWidget({
 
         widgetRef.current = widget;
 
-        const onReady = () => {
+        const onReady = (): void => {
           if (unmounted) return;
           readyRef.current = true;
           bridge.emit("ready");
@@ -280,12 +280,12 @@ export function ChartWidget({
             });
 
             // Notify bridge on interval change
-            chart.onIntervalChanged().subscribe(null, (interval: string) => {
-              if (interval) {
-                bridge.emit("intervalChanged", interval);
+            chart.onIntervalChanged().subscribe(null, (newInterval: string) => {
+              if (newInterval) {
+                bridge.emit("intervalChanged", newInterval);
                 triggerSave("intervalChanged");
                 if (instanceId && onSettingsChange) {
-                  onSettingsChange({ interval });
+                  onSettingsChange({ interval: newInterval });
                 }
               }
             });
@@ -300,7 +300,7 @@ export function ChartWidget({
         };
 
         if (typeof widget.chartReady === "function") {
-          widget.chartReady().then(onReady).catch((err: any) => {
+          widget.chartReady().then(onReady).catch((err: unknown) => {
             console.warn("[ChartWidget] chartReady rejected:", err);
             onReady();
           });
@@ -317,7 +317,7 @@ export function ChartWidget({
     return () => {
       unmounted = true;
       readyRef.current = false;
-      if (autoSaveTimerRef.current) {
+      if (autoSaveTimerRef.current !== null) {
         clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
@@ -334,7 +334,7 @@ export function ChartWidget({
   useEffect(() => {
     if (readyRef.current && widgetRef.current && activeSymbol) {
       try {
-        const chart = widgetRef.current.activeChart?.();
+        const chart = widgetRef.current.activeChart();
         if (chart && typeof chart.symbol === "function" && chart.symbol() !== activeSymbol) {
           chart.setSymbol(activeSymbol);
         }

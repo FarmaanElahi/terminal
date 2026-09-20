@@ -100,8 +100,8 @@ export function KiteHoldingsWidget(props: KiteHoldingsWidgetProps): React.ReactE
     <div className="flex h-full flex-col bg-card select-none">
       {/* Top Toolbar */}
       <div className="flex items-center gap-1.5 border-b border-border bg-topbar px-2 py-1 shrink-0 text-xs">
-        {props.mainTabsSlot}
         <AccountPicker accountId={accountId} onChange={setAccountId} />
+        {props.mainTabsSlot}
         <span className="ml-auto" />
         <RefreshIntervalPicker
           value={refreshSeconds}

@@ -26,7 +26,7 @@ export function KiteTradingWidget(props: WidgetProps): React.ReactElement {
   };
 
   const mainTabs = (
-    <div className="flex rounded border border-border bg-input p-0.5 shrink-0 mr-0.5">
+    <div className="flex rounded border border-border bg-input p-0.5 shrink-0 ml-1">
       <button
         type="button"
         onClick={() => handleTabChange("positions")}

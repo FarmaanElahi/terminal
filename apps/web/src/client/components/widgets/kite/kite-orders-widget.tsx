@@ -111,8 +111,8 @@ export function KiteOrdersWidget(props: KiteOrdersWidgetProps): React.ReactEleme
     <div className="flex h-full flex-col bg-card select-none">
       {/* Top Toolbar */}
       <div className="flex items-center gap-1.5 border-b border-border bg-topbar px-2 py-1 shrink-0 text-xs">
-        {props.mainTabsSlot}
         <AccountPicker accountId={accountId} onChange={setAccountId} />
+        {props.mainTabsSlot}
 
         <div className="flex rounded border border-border bg-input p-0.5 ml-1">
           <button

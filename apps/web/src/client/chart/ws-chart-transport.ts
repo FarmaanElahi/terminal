@@ -117,19 +117,30 @@ export class WsChartTransport {
   ): Promise<BarsResponse> {
     await this.connect();
 
-    // Key pending request by symbol + tf
-    const key = `${symbol}:${tf}`;
+    const reqId = ++this.reqCounter;
+    const reqKey = String(reqId);
+    const fallbackKey = `${symbol}:${tf}`;
 
     return new Promise<BarsResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending.delete(key);
-        reject(new Error(`Timeout awaiting bars for ${key}`));
+        this.pending.delete(reqKey);
+        this.pending.delete(fallbackKey);
+        reject(
+          new Error(
+            `Timeout awaiting bars for ${symbol}:${tf} (reqId=${reqId})`,
+          ),
+        );
       }, 10000);
 
-      this.pending.set(key, { resolve, reject, timer });
+      const pendingReq: PendingRequest = { resolve, reject, timer };
+      this.pending.set(reqKey, pendingReq);
+      if (!this.pending.has(fallbackKey)) {
+        this.pending.set(fallbackKey, pendingReq);
+      }
 
       const msg = {
         type: "get_bars",
+        reqId,
         symbol,
         tf,
         to: toSec,
@@ -140,7 +151,8 @@ export class WsChartTransport {
         this.ws?.send(JSON.stringify(msg));
       } catch (err) {
         clearTimeout(timer);
-        this.pending.delete(key);
+        this.pending.delete(reqKey);
+        this.pending.delete(fallbackKey);
         reject(err instanceof Error ? err : new Error(String(err)));
       }
     });
@@ -149,12 +161,30 @@ export class WsChartTransport {
   private handleMessage(data: any): void {
     if (!data || typeof data !== "object") return;
 
-    if (data.type === "bars" && data.symbol && data.tf) {
-      const key = `${data.symbol}:${data.tf}`;
-      const req = this.pending.get(key);
+    if (data.type === "bars") {
+      let req: PendingRequest | undefined;
+      let matchedKey: string | undefined;
+
+      if (data.reqId != null) {
+        const reqKey = String(data.reqId);
+        req = this.pending.get(reqKey);
+        if (req) matchedKey = reqKey;
+      }
+
+      if (!req && data.symbol && data.tf) {
+        const fallbackKey = `${data.symbol}:${data.tf}`;
+        req = this.pending.get(fallbackKey);
+        if (req) matchedKey = fallbackKey;
+      }
+
       if (req) {
         clearTimeout(req.timer);
-        this.pending.delete(key);
+        if (matchedKey) this.pending.delete(matchedKey);
+        if (data.reqId != null) this.pending.delete(String(data.reqId));
+        if (data.symbol && data.tf) {
+          this.pending.delete(`${data.symbol}:${data.tf}`);
+        }
+
         req.resolve({
           bars: Array.isArray(data.bars) ? data.bars : [],
           noData: Boolean(data.noData),

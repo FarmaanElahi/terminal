@@ -21,6 +21,7 @@ export interface GetBarsClientMsg {
   tf: string;
   to: number; // Unix seconds
   count?: number;
+  reqId?: number;
 }
 
 export interface BarsServerMsg {
@@ -29,6 +30,7 @@ export interface BarsServerMsg {
   tf: string;
   bars: CompactBar[];
   noData: boolean;
+  reqId?: number;
 }
 
 export class FeedDO extends DurableObject {
@@ -50,6 +52,7 @@ export class FeedDO extends DurableObject {
     to: number,
     count?: number,
   ): Promise<CompactBar[]> {
+    await this.symbolManager.loadFromR2();
     const symbolItem = this.symbolManager.get(symbol);
     return this.provider.fetchBars(
       {
@@ -122,6 +125,7 @@ export class FeedDO extends DurableObject {
 
       const resp: BarsServerMsg = {
         type: "bars",
+        reqId: msg.reqId,
         symbol,
         tf,
         bars,
@@ -133,6 +137,7 @@ export class FeedDO extends DurableObject {
       console.error("[FeedDO] Error fetching bars:", err);
       const resp: BarsServerMsg = {
         type: "bars",
+        reqId: msg.reqId,
         symbol,
         tf,
         bars: [],

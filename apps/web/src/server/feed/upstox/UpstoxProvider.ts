@@ -2,6 +2,7 @@
  * UpstoxProvider — fetches historical & intraday candles from Upstox REST API v3.
  * Returns compact bar tuples: [time, open, high, low, close, volume].
  * Instrument key resolution is private to this provider.
+ * Zero non-null assertions (!).
  */
 import type {
   BackendSymbolItem,
@@ -144,8 +145,8 @@ export class UpstoxProvider implements MarketDataProvider {
       }
     }
 
-    // 2. If the requested range includes today, fetch intraday data for today's trading session
-    if (isRequestingToday) {
+    // 2. Only fetch intraday endpoint for minute-based intraday resolutions, never for daily/weekly/monthly
+    if (isRequestingToday && !isDailyOrAbove) {
       const intradayUrl = `${UPSTOX_API_BASE}/historical-candle/intraday/${encodeURIComponent(
         instrumentKey,
       )}/${unit}/${interval}`;

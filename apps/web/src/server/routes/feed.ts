@@ -35,6 +35,7 @@ feedRoute.get(
           msg = JSON.parse(raw) as Partial<GetBarsClientMsg>;
 
           if (msg?.type === "get_bars" && msg.symbol && msg.tf && msg.to != null) {
+            await symbolManager.loadFromR2();
             const symbolItem = symbolManager.get(msg.symbol);
             const bars = await provider.fetchBars(
               {
@@ -48,6 +49,7 @@ feedRoute.get(
 
             const resp: BarsServerMsg = {
               type: "bars",
+              reqId: msg.reqId,
               symbol: msg.symbol,
               tf: msg.tf,
               bars,
@@ -61,6 +63,7 @@ feedRoute.get(
           try {
             const errorResp: BarsServerMsg = {
               type: "bars",
+              reqId: msg?.reqId,
               symbol: msg?.symbol ?? "",
               tf: msg?.tf ?? "",
               bars: [],

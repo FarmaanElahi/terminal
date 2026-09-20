@@ -41,6 +41,20 @@ export interface BarsServerMsg {
   noData: boolean;
 }
 
+export interface QuoteUpdateMsg {
+  type: "quote_update";
+  symbol: string;
+  ltp: number;
+  cp?: number;
+  ch?: number;
+  chp?: number;
+  volume?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  ts: number;
+}
+
 // Client -> Server messages
 export interface GetBarsClientMsg {
   type: "get_bars";
@@ -73,11 +87,27 @@ export interface UnsubDomClientMsg {
   symbol: string;
 }
 
+export interface SubQuotesClientMsg {
+  type: "sub_quotes";
+  symbols: string[];
+}
+
+export interface UnsubQuotesClientMsg {
+  type: "unsub_quotes";
+  symbols: string[];
+}
+
 export type FeedClientMsg =
   | GetBarsClientMsg
   | SubBarsClientMsg
   | UnsubBarsClientMsg
   | SubDomClientMsg
-  | UnsubDomClientMsg;
+  | UnsubDomClientMsg
+  | SubQuotesClientMsg
+  | UnsubQuotesClientMsg;
 
-export type FeedServerMsg = BarsServerMsg | BarUpdateMsg | DomUpdateMsg;
+export type FeedServerMsg =
+  | BarsServerMsg
+  | BarUpdateMsg
+  | DomUpdateMsg
+  | QuoteUpdateMsg;

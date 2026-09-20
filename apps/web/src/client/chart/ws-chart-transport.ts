@@ -5,9 +5,9 @@
  * Zero non-null assertions (!).
  */
 import type { CompactBar } from "../../server/shared/market-data-provider";
-import type { DomUpdateMsg } from "../../server/feed/feed-protocol";
+import type { DomUpdateMsg, QuoteUpdateMsg } from "../../server/feed/feed-protocol";
 
-export type { DomUpdateMsg, DomDepthLevel } from "../../server/feed/feed-protocol";
+export type { DomUpdateMsg, DomDepthLevel, QuoteUpdateMsg } from "../../server/feed/feed-protocol";
 
 export interface BarsResponse {
   bars: CompactBar[];
@@ -34,6 +34,8 @@ export class WsChartTransport {
   private readonly barSubscribers = new Map<string, Set<(bar: CompactBar) => void>>();
   // Active DOM subscriptions: symbol -> Set of callbacks
   private readonly domSubscribers = new Map<string, Set<(data: DomUpdateMsg) => void>>();
+  // Active Quote subscriptions: symbol -> Set of callbacks
+  private readonly quoteSubscribers = new Map<string, Set<(data: QuoteUpdateMsg) => void>>();
 
   static getInstance(): WsChartTransport {
     if (!WsChartTransport.instance) {
@@ -84,6 +86,14 @@ export class WsChartTransport {
           for (const sym of this.domSubscribers.keys()) {
             try {
               this.ws?.send(JSON.stringify({ type: "sub_dom", symbol: sym }));
+            } catch {}
+          }
+
+          // Re-subscribe all active Quote subscriptions on reconnect
+          if (this.quoteSubscribers.size > 0) {
+            const symbols = Array.from(this.quoteSubscribers.keys());
+            try {
+              this.ws?.send(JSON.stringify({ type: "sub_quotes", symbols }));
             } catch {}
           }
 
@@ -268,6 +278,61 @@ export class WsChartTransport {
     };
   }
 
+  /**
+   * Subscribe to realtime quote updates for a batch of symbols.
+   * Dispatches updates to the provided callback whenever new ticks arrive.
+   * Returns an unsubscription callback.
+   */
+  subscribeQuotes(
+    symbols: string[],
+    onQuote: (quote: QuoteUpdateMsg) => void,
+  ): () => void {
+    if (symbols.length === 0) return () => {};
+
+    const newlySubbed: string[] = [];
+    for (const sym of symbols) {
+      let set = this.quoteSubscribers.get(sym);
+      const isFirst = !set || set.size === 0;
+      if (!set) {
+        set = new Set();
+        this.quoteSubscribers.set(sym, set);
+      }
+      set.add(onQuote);
+      if (isFirst) newlySubbed.push(sym);
+    }
+
+    if (newlySubbed.length > 0) {
+      void this.connect().then(() => {
+        try {
+          this.ws?.send(
+            JSON.stringify({ type: "sub_quotes", symbols: newlySubbed }),
+          );
+        } catch {}
+      });
+    }
+
+    return () => {
+      const toUnsub: string[] = [];
+      for (const sym of symbols) {
+        const set = this.quoteSubscribers.get(sym);
+        if (!set) continue;
+        set.delete(onQuote);
+        if (set.size === 0) {
+          this.quoteSubscribers.delete(sym);
+          toUnsub.push(sym);
+        }
+      }
+
+      if (toUnsub.length > 0 && this.ws?.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(
+            JSON.stringify({ type: "unsub_quotes", symbols: toUnsub }),
+          );
+        } catch {}
+      }
+    };
+  }
+
   private handleMessage(data: any): void {
     if (!data || typeof data !== "object") return;
 
@@ -329,6 +394,21 @@ export class WsChartTransport {
             cb(data as DomUpdateMsg);
           } catch (err) {
             console.warn("[WsChartTransport] dom listener error:", err);
+          }
+        }
+      }
+      return;
+    }
+
+    // ── 4. Realtime Quote Update ──
+    if (data.type === "quote_update" && data.symbol) {
+      const subs = this.quoteSubscribers.get(data.symbol);
+      if (subs && subs.size > 0) {
+        for (const cb of subs) {
+          try {
+            cb(data as QuoteUpdateMsg);
+          } catch (err) {
+            console.warn("[WsChartTransport] quote listener error:", err);
           }
         }
       }

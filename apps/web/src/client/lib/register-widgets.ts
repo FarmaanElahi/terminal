@@ -1,5 +1,5 @@
 import { ChartWidget } from "../components/chart/ChartWidget.js";
-import { WatchlistWidget } from "../components/widgets/watchlist-widget.js";
+import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { registerWidget } from "./widget-registry.js";
@@ -22,13 +22,13 @@ export function registerAllWidgets(): void {
     },
   });
 
-  // Watchlist widget
+  // Watchlist widget (powered by unified screener engine)
   registerWidget({
     type: "watchlist",
     title: "Watchlist",
     icon: "TableProperties",
-    component: WatchlistWidget,
-    defaultSettings: {},
+    component: ScreenerWidget,
+    defaultSettings: { listId: null, columnSetId: null },
   });
 
   // Technical Screener
@@ -36,11 +36,8 @@ export function registerAllWidgets(): void {
     type: "screener",
     title: "Screener",
     icon: "TableProperties",
-    component: placeholder(
-      "Screener",
-      "Multi-asset screener with custom technical filters.",
-    ),
-    defaultSettings: {},
+    component: ScreenerWidget,
+    defaultSettings: { listId: null, columnSetId: null },
   });
 
   // Depth of Market

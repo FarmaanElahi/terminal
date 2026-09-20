@@ -113,14 +113,79 @@ export class UpstoxProvider implements MarketDataProvider {
     }
 
     const exch = rawExch.toUpperCase();
+    const cachedIsin = this.isinCache.get(symbol);
+    if (cachedIsin) {
+      return `${exch}_EQ|${cachedIsin}`;
+    }
+
     return `${exch}_EQ|${ticker}`;
+  }
+
+  private readonly isinCache = new Map<string, string>();
+
+  async resolveInstrumentKeyAsync(
+    symbol: string,
+    symbolItem?: BackendSymbolItem,
+  ): Promise<string> {
+    if (symbolItem?.isin && symbolItem?.exch) {
+      return `${symbolItem.exch.toUpperCase()}_EQ|${symbolItem.isin}`;
+    }
+
+    const known = KNOWN_UPSTOX_INDICES[symbol];
+    if (known) return known;
+
+    if (symbolItem?.type === "index") {
+      const exch = (symbolItem.exch || symbol.split(":")[0] || "NSE").toUpperCase();
+      return `${exch}_INDEX|${symbolItem.n}`;
+    }
+
+    if (symbolItem?.providers?.upstox) {
+      return symbolItem.providers.upstox;
+    }
+
+    const cachedIsin = this.isinCache.get(symbol);
+    if (cachedIsin) {
+      const exch = (symbolItem?.exch || symbol.split(":")[0] || "NSE").toUpperCase();
+      return `${exch}_EQ|${cachedIsin}`;
+    }
+
+    // If ISIN is missing from catalog item or symbolItem was undefined,
+    // fetch directly from TradingView's symbol endpoint
+    try {
+      const url = `https://scanner.tradingview.com/symbol?symbol=${encodeURIComponent(
+        symbol,
+      )}&fields=name,description,logoid,type,isin,exchange&no_404=true`;
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          isin?: string | null;
+          exchange?: string | null;
+          type?: string | null;
+          name?: string | null;
+        };
+
+        const exch = (data.exchange || symbol.split(":")[0] || "NSE").toUpperCase();
+        if (data.type === "index") {
+          return `${exch}_INDEX|${data.name || symbol.split(":")[1]}`;
+        }
+        if (data.isin && data.isin.trim().length > 0) {
+          const isin = data.isin.trim();
+          this.isinCache.set(symbol, isin);
+          return `${exch}_EQ|${isin}`;
+        }
+      }
+    } catch (err) {
+      console.warn(`[UpstoxProvider] Dynamic ISIN lookup failed for ${symbol}:`, err);
+    }
+
+    return this.resolveInstrumentKey(symbol, symbolItem);
   }
 
   async fetchBars(
     params: FetchBarsParams,
     symbolItem?: BackendSymbolItem,
   ): Promise<CompactBar[]> {
-    const instrumentKey = this.resolveInstrumentKey(params.symbol, symbolItem);
+    const instrumentKey = await this.resolveInstrumentKeyAsync(params.symbol, symbolItem);
 
     const { unit, interval, isDailyOrAbove } = parseResolution(params.tf);
     const toDate = toDateString(params.toSec);

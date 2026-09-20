@@ -13,6 +13,7 @@ import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 import symbolsRoute from "./routes/symbols";
 import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
+import scanRoute from "./routes/scan";
 
 // Re-export DO for wrangler to pick up
 export { FeedDO } from "./feed/FeedDO";
@@ -36,6 +37,8 @@ app.get("/api/health", (c) => {
 
 // ─── API routes ────────────────────────────────────────────────────────────────
 app.route("/api/symbols", symbolsRoute);
+app.route("/api/scan", scanRoute);
+app.route("/scan", scanRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);

@@ -9,7 +9,7 @@ import seedData from "./symbols.json" with { type: "json" };
 
 export class SymbolManager {
   private readonly symbolsMap = new Map<string, BackendSymbolItem>();
-  private readonly bucket?: R2Bucket;
+  private bucket?: R2Bucket;
   private r2Loaded = false;
   private loadPromise: Promise<void> | null = null;
 
@@ -29,11 +29,17 @@ export class SymbolManager {
   /**
    * Hydrate symbols from R2 if bucket is available.
    * Tries symbols-backend.json first (contains provider keys), then symbols.json.
-   * Cached in memory for the lifetime of this instance.
+   * Cached in memory for the lifetime of this instance once populated.
    * Deduplicates concurrent in-flight load requests.
    */
-  async loadFromR2(): Promise<void> {
-    if (this.r2Loaded) return;
+  async loadFromR2(bucketOverride?: R2Bucket): Promise<void> {
+    if (bucketOverride) {
+      this.bucket = bucketOverride;
+    }
+
+    // Only bail if successfully loaded AND map is not empty
+    if (this.r2Loaded && this.symbolsMap.size > 0) return;
+
     if (this.loadPromise) return this.loadPromise;
     const bucket = this.bucket;
     if (!bucket) return;
@@ -50,18 +56,18 @@ export class SymbolManager {
             | { symbols?: BackendSymbolItem[] }
             | BackendSymbolItem[];
           const list = Array.isArray(data) ? data : data?.symbols;
-          if (Array.isArray(list)) {
+          if (Array.isArray(list) && list.length > 0) {
             for (const item of list) {
               if (item?.s) {
                 this.symbolsMap.set(item.s, item);
               }
             }
+            this.r2Loaded = true;
           }
         }
       } catch (err) {
         console.warn("[SymbolManager] Failed to load symbols from R2:", err);
       } finally {
-        this.r2Loaded = true;
         this.loadPromise = null;
       }
     })();
@@ -72,6 +78,13 @@ export class SymbolManager {
   /** Look up a symbol by its TradingView key (e.g. "NSE:RELIANCE"). */
   get(symbol: string): BackendSymbolItem | undefined {
     return this.symbolsMap.get(symbol);
+  }
+
+  /** Set or update a symbol in cache. */
+  set(item: BackendSymbolItem): void {
+    if (item?.s) {
+      this.symbolsMap.set(item.s, item);
+    }
   }
 
   /** All loaded symbols as an array. */

@@ -7,6 +7,8 @@ import { AppHeader } from "./components/layout/AppHeader.js";
 import { LayoutEngine } from "./components/dashboard/LayoutEngine.js";
 import { useLayoutStore } from "./stores/layout-store.js";
 import { useSymbolStore } from "./stores/symbol-store.js";
+import { usePrefsStore } from "./stores/prefs-store.js";
+import { loadPreferences } from "./lib/storage/prefs.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -16,6 +18,9 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     void useSymbolStore.getState().fetchSymbols();
+    void loadPreferences().then((p) => {
+      usePrefsStore.getState().initialize(p);
+    });
   }, []);
 
   useEffect(() => {

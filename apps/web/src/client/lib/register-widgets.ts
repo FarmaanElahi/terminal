@@ -1,6 +1,7 @@
 import { ChartWidget } from "../components/chart/ChartWidget.js";
 import { WatchlistWidget } from "../components/widgets/watchlist-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
+import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
@@ -50,6 +51,18 @@ export function registerAllWidgets(): void {
     icon: "BarChart3",
     component: DomWidget,
     defaultSettings: {},
+  });
+
+  // Mini Chart Grid
+  registerWidget({
+    type: "mini_chart",
+    title: "Mini Charts",
+    icon: "Grid2x2",
+    component: MiniChartWidget,
+    defaultSettings: {
+      timeframe: "1D",
+      gridColumns: 3,
+    },
   });
 
   // Realtime Alerts

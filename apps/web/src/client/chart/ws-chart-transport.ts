@@ -7,6 +7,7 @@
 import type { CompactBar } from "../../server/shared/market-data-provider";
 import type { DomUpdateMsg } from "../../server/feed/feed-protocol";
 
+export type { CompactBar };
 export type { DomUpdateMsg, DomDepthLevel } from "../../server/feed/feed-protocol";
 
 export interface BarsResponse {

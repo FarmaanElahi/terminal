@@ -1,5 +1,6 @@
 import { ChartWidget } from "../components/chart/ChartWidget.js";
 import { WatchlistWidget } from "../components/widgets/watchlist-widget.js";
+import { DomWidget } from "../components/widgets/dom-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
@@ -47,10 +48,7 @@ export function registerAllWidgets(): void {
     type: "dom",
     title: "DOM Ladder",
     icon: "BarChart3",
-    component: placeholder(
-      "DOM Ladder",
-      "Top-down bid/ask ladder with volume profile and market depth.",
-    ),
+    component: DomWidget,
     defaultSettings: {},
   });
 

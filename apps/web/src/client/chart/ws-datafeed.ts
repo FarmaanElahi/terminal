@@ -223,17 +223,42 @@ export class WsDatafeed {
     }
   }
 
+  private readonly barSubscriptions = new Map<string, () => void>();
+
   subscribeBars(
-    _symbolInfo: LibrarySymbolInfo,
-    _resolution: string,
-    _onRealtimeCallback: (bar: DatafeedBar) => void,
-    _subscriberUID: string,
+    symbolInfo: LibrarySymbolInfo,
+    resolution: string,
+    onRealtimeCallback: (bar: DatafeedBar) => void,
+    subscriberUID: string,
     _onResetCacheNeededCallback: () => void,
   ): void {
-    // Historical candle proxy only as planned; live streaming will be added later
+    const existing = this.barSubscriptions.get(subscriberUID);
+    if (existing) existing();
+
+    const unsub = this.transport.subscribeBars(
+      symbolInfo.ticker,
+      resolution,
+      (compactBar) => {
+        const bar: DatafeedBar = {
+          time: compactBar[0],
+          open: compactBar[1],
+          high: compactBar[2],
+          low: compactBar[3],
+          close: compactBar[4],
+          volume: compactBar[5],
+        };
+        onRealtimeCallback(bar);
+      },
+    );
+
+    this.barSubscriptions.set(subscriberUID, unsub);
   }
 
-  unsubscribeBars(_subscriberUID: string): void {
-    // No-op for now
+  unsubscribeBars(subscriberUID: string): void {
+    const unsub = this.barSubscriptions.get(subscriberUID);
+    if (unsub) {
+      unsub();
+      this.barSubscriptions.delete(subscriberUID);
+    }
   }
 }

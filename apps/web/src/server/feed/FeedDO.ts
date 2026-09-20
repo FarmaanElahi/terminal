@@ -15,23 +15,19 @@ import type { CompactBar } from "../shared/market-data-provider";
 import { SymbolManager } from "../symbols/SymbolManager";
 import { UpstoxProvider } from "./upstox/UpstoxProvider";
 
-export interface GetBarsClientMsg {
-  type: "get_bars";
-  symbol: string;
-  tf: string;
-  to: number; // Unix seconds
-  count?: number;
-  reqId?: number;
-}
+import type { GetBarsClientMsg, BarsServerMsg } from "./feed-protocol";
 
-export interface BarsServerMsg {
-  type: "bars";
-  symbol: string;
-  tf: string;
-  bars: CompactBar[];
-  noData: boolean;
-  reqId?: number;
-}
+export type {
+  GetBarsClientMsg,
+  BarsServerMsg,
+  BarUpdateMsg,
+  DomUpdateMsg,
+  DomDepthLevel,
+  SubBarsClientMsg,
+  UnsubBarsClientMsg,
+  SubDomClientMsg,
+  UnsubDomClientMsg,
+} from "./feed-protocol";
 
 export class FeedDO extends DurableObject {
   private readonly provider = new UpstoxProvider();

@@ -18,6 +18,8 @@ export interface DomUpdateMsg {
   asks: DomDepthLevel[];
   ltp?: number;
   cp?: number;
+  ucl?: number;
+  lcl?: number;
   totalBidQty?: number;
   totalAskQty?: number;
   ts: number;

@@ -98,6 +98,8 @@ async function fetchQuoteSnapshot(
   asks: DomDepthLevel[];
   ltp: number;
   cp: number;
+  ucl?: number;
+  lcl?: number;
   totalBidQty: number;
   totalAskQty: number;
 } | null> {
@@ -136,10 +138,12 @@ async function fetchQuoteSnapshot(
 
     const ltp = Number(row.last_price) || 0;
     const cp = Number(row.ohlc?.close) || 0;
+    const ucl = Number(row.upper_circuit_limit) || 0;
+    const lcl = Number(row.lower_circuit_limit) || 0;
     const totalBidQty = Number(row.total_buy_quantity) || 0;
     const totalAskQty = Number(row.total_sell_quantity) || 0;
 
-    return { bids, asks, ltp, cp, totalBidQty, totalAskQty };
+    return { bids, asks, ltp, cp, ucl, lcl, totalBidQty, totalAskQty };
   } catch (err) {
     console.warn(`[feed] fetchQuoteSnapshot error for ${instrumentKey}:`, err);
     return null;
@@ -495,6 +499,8 @@ feedRoute.get(
                   asks: snap.asks,
                   ltp: snap.ltp,
                   cp: snap.cp,
+                  ucl: snap.ucl,
+                  lcl: snap.lcl,
                   totalBidQty: snap.totalBidQty,
                   totalAskQty: snap.totalAskQty,
                   ts: Date.now(),

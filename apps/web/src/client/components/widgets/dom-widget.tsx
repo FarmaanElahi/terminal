@@ -1,25 +1,25 @@
 /**
  * Depth of Market (DOM) Widget for apps/web.
- * Top-down bid/ask order book ladder, buy/sell volume pressure indicator,
- * and live quote statistics.
- * Connects to workspace channel linking and streams real-time updates via WsChartTransport.
+ * Top-down bid/ask ladder with pinned top-by-quantity levels, circuit limits,
+ * spread, and total volume metrics.
+ * 100% consistent with the extension DOM widget UI and design tokens.
  * Zero non-null assertions (!).
  */
 
 import React, { useEffect, useMemo, useState } from "react";
-import { BarChart3, TrendingDown, TrendingUp, Layers } from "lucide-react";
+import { BarChart3, Layers } from "lucide-react";
 import { useWidgetChannel } from "../../lib/widget-channel";
 import type { WidgetProps } from "../../types/layout";
 import {
   WsChartTransport,
   type DomUpdateMsg,
-  type DomDepthLevel,
 } from "../../chart/ws-chart-transport";
 
 interface DomSettings {
-  symbol?: string;
-  levels?: number;
+  symbol?: string | null;
 }
+
+const TOP_N = 3;
 
 export function DomWidget({
   instanceId,
@@ -27,24 +27,17 @@ export function DomWidget({
 }: WidgetProps): React.ReactElement {
   const s = (settings ?? {}) as DomSettings;
   const { selectedSymbol } = useWidgetChannel(instanceId);
-  const symbol = selectedSymbol ?? s.symbol ?? "NSE:RELIANCE";
+  const symbol = selectedSymbol ?? s.symbol ?? null;
 
-  const [domData, setDomData] = useState<DomUpdateMsg | null>(null);
-  const [connecting, setConnecting] = useState(true);
+  const [snapshot, setSnapshot] = useState<DomUpdateMsg | null>(null);
 
   useEffect(() => {
-    if (!symbol) {
-      setDomData(null);
-      setConnecting(false);
-      return;
-    }
+    setSnapshot(null);
+    if (symbol === null || symbol === "") return;
 
-    setConnecting(true);
     const transport = WsChartTransport.getInstance();
-
-    const unsub = transport.subscribeDom(symbol, (update) => {
-      setDomData(update);
-      setConnecting(false);
+    const unsub = transport.subscribeDom(symbol, (snap) => {
+      setSnapshot(snap);
     });
 
     return () => {
@@ -52,228 +45,322 @@ export function DomWidget({
     };
   }, [symbol]);
 
-  // Derived stats
+  // Compute totals and pinned top-by-quantity levels from the depth ladder
   const {
     bids,
     asks,
+    pinnedBids,
+    pinnedAsks,
     maxQty,
     totalBidQty,
     totalAskQty,
-    buyRatio,
-    sellRatio,
-    spread,
-    spreadPct,
   } = useMemo(() => {
-    const rawBids = domData?.bids ?? [];
-    const rawAsks = domData?.asks ?? [];
+    const rawBids = snapshot?.bids ?? [];
+    const rawAsks = snapshot?.asks ?? [];
 
-    const bList = [...rawBids].filter((b) => b.price > 0 && b.quantity > 0);
-    const aList = [...rawAsks].filter((a) => a.price > 0 && a.quantity > 0);
+    const bs = rawBids
+      .filter((l) => l.price > 0 && l.quantity > 0)
+      .map((l) => ({ price: l.price, qty: l.quantity }))
+      .sort((a, b) => b.price - a.price);
 
-    bList.sort((a, b) => b.price - a.price);
-    aList.sort((a, b) => a.price - b.price);
+    const as = rawAsks
+      .filter((l) => l.price > 0 && l.quantity > 0)
+      .map((l) => ({ price: l.price, qty: l.quantity }))
+      .sort((a, b) => a.price - b.price);
 
-    let maxQ = 1;
-    let sumBid = 0;
-    let sumAsk = 0;
+    let mx = 0;
+    let tb = 0;
+    let ta = 0;
 
-    for (const b of bList) {
-      if (b.quantity > maxQ) maxQ = b.quantity;
-      sumBid += b.quantity;
+    for (const l of bs) {
+      if (l.qty > mx) mx = l.qty;
+      tb += l.qty;
     }
-    for (const a of aList) {
-      if (a.quantity > maxQ) maxQ = a.quantity;
-      sumAsk += a.quantity;
+    for (const l of as) {
+      if (l.qty > mx) mx = l.qty;
+      ta += l.qty;
     }
 
-    const totalQty = sumBid + sumAsk;
-    const bRatio = totalQty > 0 ? (sumBid / totalQty) * 100 : 50;
-    const sRatio = totalQty > 0 ? (sumAsk / totalQty) * 100 : 50;
+    if (snapshot?.totalBidQty && snapshot.totalBidQty > tb) {
+      tb = snapshot.totalBidQty;
+    }
+    if (snapshot?.totalAskQty && snapshot.totalAskQty > ta) {
+      ta = snapshot.totalAskQty;
+    }
 
-    const bestBid = bList[0]?.price ?? 0;
-    const bestAsk = aList[0]?.price ?? 0;
-    const sp = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
-    const spPct = bestBid > 0 ? (sp / bestBid) * 100 : 0;
+    const pb = [...bs].sort((a, b) => b.qty - a.qty).slice(0, TOP_N);
+    const pa = [...as].sort((a, b) => b.qty - a.qty).slice(0, TOP_N);
 
     return {
-      bids: bList,
-      asks: aList,
-      maxQty: maxQ,
-      totalBidQty: sumBid,
-      totalAskQty: sumAsk,
-      buyRatio: bRatio,
-      sellRatio: sRatio,
-      spread: sp,
-      spreadPct: spPct,
+      bids: bs,
+      asks: as,
+      pinnedBids: pb,
+      pinnedAsks: pa,
+      maxQty: mx,
+      totalBidQty: tb,
+      totalAskQty: ta,
     };
-  }, [domData]);
+  }, [snapshot]);
 
-  const ltp = domData?.ltp ?? 0;
-  const cp = domData?.cp ?? 0;
-  const change = ltp > 0 && cp > 0 ? ltp - cp : 0;
-  const changePct = cp > 0 ? (change / cp) * 100 : 0;
-  const isUp = change >= 0;
-
-  if (!symbol) {
+  // ── Empty / loading states ──
+  if (symbol === null || symbol === "") {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center text-muted-foreground">
-        <Layers className="mb-2 h-8 w-8 opacity-40" />
-        <p className="text-sm font-medium">No Symbol Selected</p>
-        <p className="text-xs">Pick a symbol from the watchlist or channel to view Depth of Market.</p>
-      </div>
+      <Empty
+        icon={<Layers className="h-4 w-4 text-muted-foreground" />}
+        title="No symbol"
+        body="Pick an NSE / BSE symbol from the watchlist (or set one on this widget) to see depth."
+      />
     );
   }
 
-  const maxRows = Math.max(bids.length, asks.length, 5);
-  const rows: Array<{
-    bid?: DomDepthLevel;
-    ask?: DomDepthLevel;
-  }> = [];
-
-  for (let i = 0; i < maxRows; i++) {
-    rows.push({
-      bid: bids[i],
-      ask: asks[i],
-    });
+  if (snapshot === null) {
+    return (
+      <Empty
+        icon={<BarChart3 className="h-4 w-4 text-muted-foreground animate-pulse" />}
+        title={`Loading depth for ${symbol}…`}
+        body="Waiting for the first frame from the Upstox feed. If this takes more than a few seconds, the market may be closed."
+      />
+    );
   }
 
+  const ltp = snapshot.ltp ?? 0;
+  const cp = snapshot.cp ?? 0;
+  const ch = ltp > 0 && cp > 0 ? ltp - cp : 0;
+  const chp = cp > 0 ? (ch / cp) * 100 : 0;
+  const bestBid = bids[0]?.price ?? 0;
+  const bestAsk = asks[0]?.price ?? 0;
+  const spread = bestAsk > 0 && bestBid > 0 ? bestAsk - bestBid : 0;
+
+  const ucl = snapshot.ucl ?? 0;
+  const lcl = snapshot.lcl ?? 0;
+  const prevClose = cp > 0 ? cp : 0;
+  const uclPct =
+    ucl > 0 && prevClose > 0 ? ((ucl - prevClose) / prevClose) * 100 : null;
+  const lclPct =
+    lcl > 0 && prevClose > 0 ? ((lcl - prevClose) / prevClose) * 100 : null;
+
   return (
-    <div className="flex h-full w-full select-none flex-col overflow-hidden bg-background text-xs text-foreground">
-      {/* ── Top Header: Symbol, Price, Change ── */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-3 py-2">
-        <div className="flex items-baseline gap-2">
-          <span className="font-mono text-sm font-bold tracking-tight">
-            {symbol}
+    <div className="flex h-full w-full select-none flex-col overflow-hidden text-xs">
+      {/* ── Header: symbol + LTP + change ── */}
+      <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-border px-2 py-1">
+        <span className="font-mono text-[11px] font-semibold">{symbol}</span>
+        <div className="flex items-baseline gap-2 font-tabular">
+          <span className="text-sm font-semibold">{fmt(ltp)}</span>
+          <span
+            className={
+              ch > 0
+                ? "text-success"
+                : ch < 0
+                  ? "text-destructive"
+                  : "text-muted-foreground"
+            }
+          >
+            {ch > 0 ? "+" : ""}
+            {fmt(ch)} ({chp >= 0 ? "+" : ""}
+            {chp.toFixed(2)}%)
           </span>
-          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground uppercase">
-            DOM
-          </span>
-        </div>
-
-        <div className="flex items-baseline gap-2 font-mono">
-          <span className="text-base font-bold tabular-nums">
-            {ltp > 0 ? ltp.toFixed(2) : "—"}
-          </span>
-          {cp > 0 && (
-            <span
-              className={`flex items-center text-xs font-semibold tabular-nums ${
-                isUp ? "text-emerald-500" : "text-rose-500"
-              }`}
-            >
-              {isUp ? (
-                <TrendingUp className="mr-0.5 h-3 w-3 inline" />
-              ) : (
-                <TrendingDown className="mr-0.5 h-3 w-3 inline" />
-              )}
-              {isUp ? "+" : ""}
-              {change.toFixed(2)} ({isUp ? "+" : ""}
-              {changePct.toFixed(2)}%)
-            </span>
-          )}
         </div>
       </div>
 
-      {/* ── Buy / Sell Volume Pressure Bar ── */}
-      <div className="shrink-0 border-b border-border/40 bg-muted/10 px-3 py-1.5">
-        <div className="mb-1 flex justify-between font-mono text-[10px] font-medium">
-          <span className="text-emerald-500">
-            BUY {buyRatio.toFixed(1)}% ({totalBidQty.toLocaleString()})
-          </span>
-          <span className="text-rose-500">
-            {sellRatio.toFixed(1)}% SELL ({totalAskQty.toLocaleString()})
-          </span>
-        </div>
-        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full bg-emerald-500 transition-all duration-300"
-            style={{ width: `${buyRatio}%` }}
-          />
-          <div
-            className="h-full bg-rose-500 transition-all duration-300"
-            style={{ width: `${sellRatio}%` }}
-          />
-        </div>
-      </div>
-
-      {/* ── Spread Ribbon ── */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border/30 bg-muted/5 px-3 py-1 font-mono text-[11px] text-muted-foreground">
-        <span>Spread</span>
-        <span className="tabular-nums font-semibold">
-          {spread > 0 ? `${spread.toFixed(2)} (${spreadPct.toFixed(3)}%)` : "—"}
-        </span>
-      </div>
-
-      {/* ── Depth Ladder Table ── */}
-      <div className="flex-1 overflow-y-auto">
-        <table className="w-full border-collapse font-mono text-xs">
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-muted/40 text-[10px] text-muted-foreground uppercase">
-            <tr>
-              <th className="py-1 pl-3 pr-2 text-left font-semibold">Bid Size</th>
-              <th className="py-1 px-2 text-right font-semibold text-emerald-500">
-                Bid
-              </th>
-              <th className="py-1 px-2 text-left font-semibold text-rose-500">
-                Ask
-              </th>
-              <th className="py-1 pl-2 pr-3 text-right font-semibold">Ask Size</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/20">
-            {rows.map((row, idx) => {
-              const bQty = row.bid?.quantity ?? 0;
-              const bPrice = row.bid?.price ?? 0;
-              const aQty = row.ask?.quantity ?? 0;
-              const aPrice = row.ask?.price ?? 0;
-
-              const bidWidth = maxQty > 0 && bQty > 0 ? (bQty / maxQty) * 100 : 0;
-              const askWidth = maxQty > 0 && aQty > 0 ? (aQty / maxQty) * 100 : 0;
-
-              return (
-                <tr key={idx} className="h-6 hover:bg-muted/30">
-                  {/* Bid Size with relative bar */}
-                  <td className="relative py-0.5 pl-3 pr-2 text-left tabular-nums text-muted-foreground">
-                    <div
-                      className="absolute inset-y-0 right-0 bg-emerald-500/15 pointer-events-none"
-                      style={{ width: `${bidWidth}%` }}
-                    />
-                    <span className="relative z-1">
-                      {bQty > 0 ? bQty.toLocaleString() : "—"}
-                    </span>
-                  </td>
-
-                  {/* Bid Price */}
-                  <td className="py-0.5 px-2 text-right font-semibold tabular-nums text-emerald-500">
-                    {bPrice > 0 ? bPrice.toFixed(2) : "—"}
-                  </td>
-
-                  {/* Ask Price */}
-                  <td className="py-0.5 px-2 text-left font-semibold tabular-nums text-rose-500">
-                    {aPrice > 0 ? aPrice.toFixed(2) : "—"}
-                  </td>
-
-                  {/* Ask Size with relative bar */}
-                  <td className="relative py-0.5 pl-2 pr-3 text-right tabular-nums text-muted-foreground">
-                    <div
-                      className="absolute inset-y-0 left-0 bg-rose-500/15 pointer-events-none"
-                      style={{ width: `${askWidth}%` }}
-                    />
-                    <span className="relative z-1">
-                      {aQty > 0 ? aQty.toLocaleString() : "—"}
-                    </span>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-
-        {connecting && !domData && (
-          <div className="flex h-32 items-center justify-center p-4 text-xs text-muted-foreground">
-            <BarChart3 className="mr-2 h-4 w-4 animate-pulse" />
-            Connecting to live market depth…
+      {/* ── Best bid / ask + spread ── */}
+      <div className="grid shrink-0 grid-cols-3 border-b border-border text-center text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1">
+          <div>Best Bid</div>
+          <div className="font-tabular text-[11px] text-success">
+            {fmt(bestBid)}
           </div>
-        )}
+        </div>
+        <div className="border-r border-border py-1">
+          <div>Spread</div>
+          <div className="font-tabular text-[11px] text-foreground">
+            {fmt(spread)}
+          </div>
+        </div>
+        <div className="py-1">
+          <div>Best Ask</div>
+          <div className="font-tabular text-[11px] text-destructive">
+            {fmt(bestAsk)}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Upper / Lower circuit headroom (% of prev close) ── */}
+      <div className="grid shrink-0 grid-cols-2 border-b border-border text-center text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1">
+          <div>Upper Circuit</div>
+          <div className="font-tabular text-[11px] text-success">
+            {uclPct !== null ? `+${uclPct.toFixed(2)}%` : "—"}
+          </div>
+        </div>
+        <div className="py-1">
+          <div>Lower Circuit</div>
+          <div className="font-tabular text-[11px] text-destructive">
+            {lclPct !== null ? `${lclPct.toFixed(2)}%` : "—"}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Ladder: bids on left, asks on right. Top-N pinned above scrollable book ── */}
+      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-hidden">
+        <Side
+          pinned={pinnedBids}
+          rows={bids}
+          maxQty={maxQty}
+          side="bid"
+        />
+        <Side
+          pinned={pinnedAsks}
+          rows={asks}
+          maxQty={maxQty}
+          side="ask"
+        />
+      </div>
+
+      {/* ── Footer: totals ── */}
+      <div className="grid shrink-0 grid-cols-2 border-t border-border text-[10px] uppercase tracking-wide text-muted-foreground">
+        <div className="border-r border-border py-1 text-center">
+          Total bid{" "}
+          <span className="font-tabular text-success">
+            {fmtInt(totalBidQty)}
+          </span>
+        </div>
+        <div className="py-1 text-center">
+          Total ask{" "}
+          <span className="font-tabular text-destructive">
+            {fmtInt(totalAskQty)}
+          </span>
+        </div>
       </div>
     </div>
   );
+}
+
+interface SideProps {
+  pinned: { price: number; qty: number }[];
+  rows: { price: number; qty: number }[];
+  maxQty: number;
+  side: "bid" | "ask";
+}
+
+function Side({
+  pinned,
+  rows,
+  maxQty,
+  side,
+}: SideProps): React.ReactElement {
+  const isBid = side === "bid";
+  return (
+    <div
+      className={`flex min-h-0 flex-col font-tabular ${
+        isBid ? "border-r border-border" : ""
+      }`}
+    >
+      <div
+        className={`flex shrink-0 items-center px-2 py-1 text-[10px] uppercase tracking-wide ${
+          isBid ? "justify-start text-success" : "justify-end text-destructive"
+        }`}
+      >
+        {isBid ? "Bid" : "Ask"}
+      </div>
+      {rows.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center py-2 text-[10px] text-muted-foreground">
+          —
+        </div>
+      ) : (
+        <>
+          {/* Pinned section: top-N levels by quantity */}
+          {pinned.length > 0 ? (
+            <div className="shrink-0 border-b border-border/70 bg-muted/30">
+              {pinned.map((r, i) => (
+                <Row
+                  key={`${side}-pin-${i}-${r.price}`}
+                  row={r}
+                  maxQty={maxQty}
+                  isBid={isBid}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {/* Scrollable price ladder: full book in display order */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {rows.map((r, i) => (
+              <Row
+                key={`${side}-${i}-${r.price}`}
+                row={r}
+                maxQty={maxQty}
+                isBid={isBid}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Row({
+  row,
+  maxQty,
+  isBid,
+}: {
+  row: { price: number; qty: number };
+  maxQty: number;
+  isBid: boolean;
+}): React.ReactElement {
+  const pct = maxQty > 0 ? (row.qty / maxQty) * 100 : 0;
+  return (
+    <div className="relative flex items-center justify-between px-2 py-0.5 text-[11px]">
+      {/* Volume bar — fades from edge inward */}
+      <div
+        className={`pointer-events-none absolute inset-y-0 ${
+          isBid ? "left-0 bg-success/15" : "right-0 bg-destructive/15"
+        }`}
+        style={{ width: `${pct}%` }}
+      />
+      {isBid ? (
+        <>
+          <span className="relative z-10">{fmtInt(row.qty)}</span>
+          <span className="relative z-10 text-success">{fmt(row.price)}</span>
+        </>
+      ) : (
+        <>
+          <span className="relative z-10 text-destructive">{fmt(row.price)}</span>
+          <span className="relative z-10">{fmtInt(row.qty)}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Empty({
+  icon,
+  title,
+  body,
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  body: string;
+}): React.ReactElement {
+  return (
+    <div className="flex h-full w-full items-center justify-center p-4 text-center">
+      <div className="max-w-sm">
+        <div className="mb-1 flex items-center justify-center gap-1.5 text-sm font-semibold">
+          {icon ?? <BarChart3 className="h-4 w-4 text-muted-foreground" />}
+          {title}
+        </div>
+        <p className="text-[11px] text-muted-foreground">{body}</p>
+      </div>
+    </div>
+  );
+}
+
+function fmt(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  return n.toFixed(2);
+}
+
+function fmtInt(n: number): string {
+  if (!Number.isFinite(n)) return "—";
+  return Math.round(n).toLocaleString("en-IN");
 }

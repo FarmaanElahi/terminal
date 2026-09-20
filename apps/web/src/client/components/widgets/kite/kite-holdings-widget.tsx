@@ -13,6 +13,7 @@ import { AccountPicker } from "./account-picker.js";
 import { RefreshIntervalPicker } from "./refresh-interval-picker.js";
 import { KiteColumnPicker } from "./kite-column-picker.js";
 import { KiteStatusBanner } from "./kite-status.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { LastRefreshed } from "./last-refreshed.js";
 import {
   DEFAULT_HOLDING_COLUMNS,
@@ -185,7 +186,7 @@ export function KiteHoldingsWidget(props: KiteHoldingsWidgetProps): React.ReactE
                 <tr
                   key={`${h.exchange}:${h.tradingsymbol}`}
                   onClick={() => handleRowClick(h)}
-                  className="group cursor-pointer border-b border-border/50 hover:bg-muted/40 transition-colors"
+                  className="group relative cursor-pointer border-b border-border/50 hover:bg-muted/40 transition-colors"
                   title="Click to view chart"
                 >
                   <td className="whitespace-nowrap px-2.5 py-1.5 text-left">
@@ -198,19 +199,60 @@ export function KiteHoldingsWidget(props: KiteHoldingsWidgetProps): React.ReactE
                       </span>
                     </div>
                   </td>
-                  {columns.map((c) => {
+                  {columns.map((c, idx) => {
                     const rawVal = c.pick(h);
                     const isPnl = c.pnlSign;
                     const numVal = typeof rawVal === "number" ? rawVal : undefined;
+                    const isLast = idx === columns.length - 1;
 
                     return (
                       <td
                         key={c.id}
                         className={`whitespace-nowrap px-2.5 py-1.5 ${
                           c.align === "right" ? "text-right font-mono" : "text-left"
-                        } ${isPnl ? pnlClass(numVal) : "text-foreground"}`}
+                        } ${isPnl ? pnlClass(numVal) : "text-foreground"} ${isLast ? "relative" : ""}`}
                       >
                         {formatCellValue(c, rawVal)}
+                        {isLast && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                useKiteOrderDialog.getState().show({
+                                  accountId,
+                                  symbol: `${h.exchange}:${h.tradingsymbol}`,
+                                  transactionType: "BUY",
+                                  lastPrice: h.last_price,
+                                });
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
+                              title="Add to holding"
+                            >
+                              Add
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const totalQty = (h.quantity ?? 0) + (h.t1_quantity ?? 0);
+                                useKiteOrderDialog.getState().show({
+                                  accountId,
+                                  symbol: `${h.exchange}:${h.tradingsymbol}`,
+                                  transactionType: "SELL",
+                                  lockTransactionType: true,
+                                  quantity: totalQty > 0 ? totalQty : 1,
+                                  lastPrice: h.last_price,
+                                });
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              title="Exit holding"
+                            >
+                              Exit
+                            </button>
+                          </div>
+                        )}
                       </td>
                     );
                   })}

@@ -1,8 +1,10 @@
 import type React from "react";
+import { Plus } from "lucide-react";
 import type { WidgetProps } from "../../../types/layout.js";
 import { KitePositionsWidget } from "./kite-positions-widget.js";
 import { KiteHoldingsWidget } from "./kite-holdings-widget.js";
 import { KiteOrdersWidget } from "./kite-orders-widget.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 
 export type KiteTradingTab = "positions" | "holdings" | "orders";
 
@@ -59,6 +61,19 @@ export function KiteTradingWidget(props: WidgetProps): React.ReactElement {
         }`}
       >
         Orders
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          const accId = (props.settings as { accountId?: string })?.accountId;
+          useKiteOrderDialog.getState().show({ accountId: accId });
+        }}
+        className="flex items-center gap-0.5 rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors ml-1"
+        title="Place new Kite order"
+      >
+        <Plus className="h-3 w-3" />
+        <span>Order</span>
       </button>
     </div>
   );

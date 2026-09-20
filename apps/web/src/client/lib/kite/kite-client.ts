@@ -293,6 +293,89 @@ class KiteClient {
     });
   }
 
+  async placeOrder(
+    account: KiteAccount,
+    variety: string,
+    params: Record<string, unknown>,
+  ): Promise<KiteRestResult<{ order_id: string }>> {
+    return this.callProxy<{ order_id: string }>(
+      account,
+      `/orders/${encodeURIComponent(variety)}`,
+      { method: "POST", body: params },
+    );
+  }
+
+  async getOrderHistory(
+    account: KiteAccount,
+    orderId: string,
+  ): Promise<KiteRestResult<KiteOrder[]>> {
+    return this.callProxy<KiteOrder[]>(
+      account,
+      `/orders/${encodeURIComponent(orderId)}`,
+    );
+  }
+
+  async placeGtt(
+    account: KiteAccount,
+    params: Record<string, unknown>,
+  ): Promise<KiteRestResult<{ trigger_id: number }>> {
+    return this.callProxy<{ trigger_id: number }>(
+      account,
+      "/gtt/triggers",
+      { method: "POST", body: params },
+    );
+  }
+
+  async modifyGtt(
+    account: KiteAccount,
+    triggerId: number | string,
+    params: Record<string, unknown>,
+  ): Promise<KiteRestResult<{ trigger_id: number }>> {
+    return this.callProxy<{ trigger_id: number }>(
+      account,
+      `/gtt/triggers/${encodeURIComponent(String(triggerId))}`,
+      { method: "PUT", body: params },
+    );
+  }
+
+  async calculateOrderMargins(
+    account: KiteAccount,
+    orders: unknown[],
+  ): Promise<KiteRestResult<Array<{
+    total?: number;
+    margins?: { total?: number };
+    required?: number;
+    charges?: {
+      brokerage?: number;
+      transaction_tax?: number;
+      exchange_turnover_charge?: number;
+      sebi_turnover_charge?: number;
+      stamp_duty?: number;
+      gst?: {
+        igst?: number;
+        cgst?: number;
+        sgst?: number;
+        total?: number;
+      };
+      total?: number;
+    };
+  }>>> {
+    return this.callProxy(account, "/margins/orders", {
+      method: "POST",
+      body: orders,
+    });
+  }
+
+  async getQuoteLtp(
+    account: KiteAccount,
+    instrument: string,
+  ): Promise<KiteRestResult<Record<string, { last_price: number; instrument_token?: number }>>> {
+    return this.callProxy(account, "/quote/ltp", {
+      method: "GET",
+      query: { i: instrument },
+    });
+  }
+
   async getMargins(account: KiteAccount): Promise<KiteRestResult<KiteMarginsData>> {
     return this.callProxy<KiteMarginsData>(account, "/user/margins");
   }

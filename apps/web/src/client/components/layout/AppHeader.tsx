@@ -1,23 +1,12 @@
-import React, { useState } from "react";
-import { Database, Moon, RotateCcw, Settings, Sun } from "lucide-react";
-import { useLayoutStore } from "../../stores/layout-store.js";
+import React from "react";
+import { Settings } from "lucide-react";
 import { useFeedStatus } from "../../lib/use-feed-status.js";
 import { useSettingsDialogStore } from "../../stores/settings-dialog-store.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
-import { SyncDialog } from "../widgets/screener/sync-dialog.js";
 import { SettingsDialog } from "../settings/SettingsDialog.js";
 
 export function AppHeader(): React.ReactElement {
-  const [syncOpen, setSyncOpen] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
   const { dotColorClass, tooltip } = useFeedStatus();
-  const theme = useLayoutStore((s) => s.theme);
-  const setTheme = useLayoutStore((s) => s.setTheme);
-  const resetLayout = useLayoutStore((s) => s.resetToDefaultLayout);
-
-  const toggleTheme = () => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  };
 
   return (
     <>
@@ -37,65 +26,18 @@ export function AppHeader(): React.ReactElement {
           </div>
         </div>
 
-        {/* Right Section: Sync Market Data, Reset Layout & Theme Toggle */}
+        {/* Right Section: Settings only */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => setSyncOpen(true)}
-            className="relative h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            title="Sync market data — download daily candles for all selected markets"
-          >
-            <Database className="h-3.5 w-3.5" />
-            {isSyncing ? (
-              <span
-                aria-hidden
-                className="absolute right-0.5 top-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-primary ring-1 ring-background"
-              />
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm("Reset workspace to default layout?")) {
-                resetLayout();
-              }
-            }}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            title="Reset Workspace Layout"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => useSettingsDialogStore.getState().show("trading")}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            title="Settings & Kite Accounts"
+            onClick={() => useSettingsDialogStore.getState().show()}
+            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors cursor-pointer"
+            title="Settings (Data, Accounts, Preferences)"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-          >
-            {theme === "dark" ? (
-              <Sun className="h-3.5 w-3.5" />
-            ) : (
-              <Moon className="h-3.5 w-3.5" />
-            )}
-          </button>
         </div>
       </header>
-
-      <SyncDialog
-        open={syncOpen}
-        onClose={() => setSyncOpen(false)}
-        onSyncStateChange={setIsSyncing}
-      />
 
       <SettingsDialog />
     </>

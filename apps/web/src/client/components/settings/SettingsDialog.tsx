@@ -5,7 +5,7 @@
  */
 
 import React from "react";
-import { KeyRound, Radio, SlidersHorizontal, X } from "lucide-react";
+import { Database, KeyRound, SlidersHorizontal, X } from "lucide-react";
 import {
   useSettingsDialogStore,
   type SettingsTab,
@@ -13,7 +13,7 @@ import {
 import { Dialog, DialogContent } from "../ui/dialog.js";
 import { KiteAccountsSection } from "./KiteAccountsSection.js";
 import { GeneralSection } from "./GeneralSection.js";
-import { FeedSection } from "./FeedSection.js";
+import { DataSection } from "./DataSection.js";
 
 interface NavItem {
   id: SettingsTab;
@@ -22,9 +22,9 @@ interface NavItem {
 }
 
 const NAV_ITEMS: ReadonlyArray<NavItem> = [
+  { id: "data", label: "Data", icon: Database },
   { id: "trading", label: "Trading & Accounts", icon: KeyRound },
   { id: "general", label: "General", icon: SlidersHorizontal },
-  { id: "feed", label: "Data Feed", icon: Radio },
 ];
 
 export function SettingsDialog(): React.ReactElement {
@@ -47,7 +47,7 @@ export function SettingsDialog(): React.ReactElement {
           <button
             type="button"
             onClick={hide}
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             aria-label="Close Settings"
           >
             <X className="h-4 w-4" />
@@ -66,7 +66,7 @@ export function SettingsDialog(): React.ReactElement {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2.5 w-full rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left ${
+                  className={`flex items-center gap-2.5 w-full rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left cursor-pointer ${
                     isActive
                       ? "bg-primary text-primary-foreground shadow-sm"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -81,9 +81,9 @@ export function SettingsDialog(): React.ReactElement {
 
           {/* Right Content Area */}
           <div className="flex-1 overflow-y-auto p-5 bg-card/40">
+            {activeTab === "data" && <DataSection />}
             {activeTab === "trading" && <KiteAccountsSection />}
             {activeTab === "general" && <GeneralSection />}
-            {activeTab === "feed" && <FeedSection />}
           </div>
         </div>
       </DialogContent>

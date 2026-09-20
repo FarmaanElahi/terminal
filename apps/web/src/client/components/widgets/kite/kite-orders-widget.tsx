@@ -5,10 +5,11 @@
  */
 
 import React, { useMemo, useState } from "react";
-import { ListChecks, Trash2, X } from "lucide-react";
+import { ListChecks, Pencil, Plus, Trash2, X } from "lucide-react";
 import type { WidgetProps } from "../../../types/layout.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useKiteStore } from "../../../stores/kite-store.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { kiteClient, type KiteGtt, type KiteOrder } from "../../../lib/kite/kite-client.js";
 import { AccountPicker } from "./account-picker.js";
 import { RefreshIntervalPicker } from "./refresh-interval-picker.js";
@@ -277,17 +278,37 @@ export function KiteOrdersWidget(props: KiteOrdersWidgetProps): React.ReactEleme
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-1.5 text-right">
                         {isOpen && (
-                          <button
-                            type="button"
-                            title="Cancel Order"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCancelOrder(o);
-                            }}
-                            className="rounded p-1 text-rose-500 hover:bg-rose-500/10 transition-colors"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              title="Modify Order"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                useKiteOrderDialog.getState().show({
+                                  accountId: accountId ?? undefined,
+                                  symbol: `${o.exchange}:${o.tradingsymbol}`,
+                                  transactionType: o.transaction_type,
+                                  quantity: o.quantity,
+                                  lastPrice: o.price > 0 ? o.price : undefined,
+                                  variety: o.variety as any,
+                                });
+                              }}
+                              className="rounded p-1 text-primary hover:bg-primary/10 transition-colors"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Cancel Order"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCancelOrder(o);
+                              }}
+                              className="rounded p-1 text-rose-500 hover:bg-rose-500/10 transition-colors"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -368,17 +389,46 @@ export function KiteOrdersWidget(props: KiteOrdersWidgetProps): React.ReactEleme
                     </td>
                     <td className="whitespace-nowrap px-2.5 py-1.5 text-right">
                       {g.status === "active" && (
-                        <button
-                          type="button"
-                          title="Delete GTT Trigger"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCancelGtt(g);
-                          }}
-                          className="rounded p-1 text-rose-500 hover:bg-rose-500/10 transition-colors"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            title="Edit GTT Trigger"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              useKiteOrderDialog.getState().show({
+                                accountId: accountId ?? undefined,
+                                mode: "gtt",
+                                symbol: `${g.condition.exchange}:${g.condition.tradingsymbol}`,
+                                gttEdit: {
+                                  triggerId: g.id,
+                                  type: g.type,
+                                  lastPrice: g.condition.last_price,
+                                  triggerValues: g.condition.trigger_values,
+                                  legs: g.orders.map((ord: any) => ({
+                                    transactionType: ord.transaction_type,
+                                    quantity: ord.quantity,
+                                    product: ord.product ?? "CNC",
+                                    price: ord.price,
+                                  })),
+                                },
+                              });
+                            }}
+                            className="rounded p-1 text-primary hover:bg-primary/10 transition-colors"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete GTT Trigger"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCancelGtt(g);
+                            }}
+                            className="rounded p-1 text-rose-500 hover:bg-rose-500/10 transition-colors"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

@@ -10,6 +10,7 @@ import { useSymbolStore } from "./stores/symbol-store.js";
 import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
 import { setupIframeBridge } from "./lib/iframe-bridge.js";
+import { KiteOrderDialog } from "./components/widgets/kite/kite-order-dialog.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -44,6 +45,7 @@ export function App(): React.ReactElement {
           <div className="flex-1 min-h-0 relative">
             <LayoutEngine />
           </div>
+          <KiteOrderDialog />
         </div>
       </WidgetPortalProvider>
     </DndProvider>

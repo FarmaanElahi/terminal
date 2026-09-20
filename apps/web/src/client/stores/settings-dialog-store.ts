@@ -5,7 +5,7 @@
 
 import { create } from "zustand";
 
-export type SettingsTab = "trading" | "general" | "feed";
+export type SettingsTab = "data" | "trading" | "general";
 
 interface SettingsDialogState {
   open: boolean;
@@ -18,9 +18,9 @@ interface SettingsDialogState {
 
 export const useSettingsDialogStore = create<SettingsDialogState>((set) => ({
   open: false,
-  activeTab: "trading",
+  activeTab: "data",
 
-  show: (tab = "trading") => set({ open: true, activeTab: tab }),
+  show: (tab = "data") => set({ open: true, activeTab: tab }),
   hide: () => set({ open: false }),
   setActiveTab: (activeTab) => set({ activeTab }),
 }));

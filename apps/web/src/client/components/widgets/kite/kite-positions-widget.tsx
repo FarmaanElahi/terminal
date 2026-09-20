@@ -13,6 +13,7 @@ import { AccountPicker } from "./account-picker.js";
 import { RefreshIntervalPicker } from "./refresh-interval-picker.js";
 import { KiteColumnPicker } from "./kite-column-picker.js";
 import { KiteStatusBanner } from "./kite-status.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import { LastRefreshed } from "./last-refreshed.js";
 import {
   DEFAULT_POSITION_COLUMNS,
@@ -198,7 +199,7 @@ export function KitePositionsWidget(props: KitePositionsWidgetProps): React.Reac
                 <tr
                   key={`${pos.exchange}:${pos.tradingsymbol}:${pos.product}`}
                   onClick={() => handleRowClick(pos)}
-                  className="group cursor-pointer border-b border-border/50 hover:bg-muted/40 transition-colors"
+                  className="group relative cursor-pointer border-b border-border/50 hover:bg-muted/40 transition-colors"
                   title="Click to view chart"
                 >
                   <td className="whitespace-nowrap px-2.5 py-1.5 text-left">
@@ -211,19 +212,77 @@ export function KitePositionsWidget(props: KitePositionsWidgetProps): React.Reac
                       </span>
                     </div>
                   </td>
-                  {columns.map((c) => {
+                  {columns.map((c, idx) => {
                     const rawVal = c.pick(pos);
                     const isPnl = c.pnlSign;
                     const numVal = typeof rawVal === "number" ? rawVal : undefined;
+                    const isLast = idx === columns.length - 1;
 
                     return (
                       <td
                         key={c.id}
                         className={`whitespace-nowrap px-2.5 py-1.5 ${
                           c.align === "right" ? "text-right font-mono" : "text-left"
-                        } ${isPnl ? pnlClass(numVal) : "text-foreground"}`}
+                        } ${isPnl ? pnlClass(numVal) : "text-foreground"} ${isLast ? "relative" : ""}`}
                       >
                         {formatCellValue(c, rawVal)}
+                        {isLast && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-1 rounded bg-popover/95 p-0.5 opacity-0 shadow-md ring-1 ring-border transition-opacity group-hover:pointer-events-auto group-hover:opacity-100"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                useKiteOrderDialog.getState().show({
+                                  accountId,
+                                  symbol: `${pos.exchange}:${pos.tradingsymbol}`,
+                                  transactionType: "BUY",
+                                  lastPrice: pos.last_price,
+                                });
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
+                              title="Buy more"
+                            >
+                              B
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                useKiteOrderDialog.getState().show({
+                                  accountId,
+                                  symbol: `${pos.exchange}:${pos.tradingsymbol}`,
+                                  transactionType: "SELL",
+                                  lastPrice: pos.last_price,
+                                });
+                              }}
+                              className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                              title="Sell"
+                            >
+                              S
+                            </button>
+                            {pos.quantity !== 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const isLong = pos.quantity > 0;
+                                  useKiteOrderDialog.getState().show({
+                                    accountId,
+                                    symbol: `${pos.exchange}:${pos.tradingsymbol}`,
+                                    transactionType: isLong ? "SELL" : "BUY",
+                                    lockTransactionType: true,
+                                    quantity: Math.abs(pos.quantity),
+                                    lastPrice: pos.last_price,
+                                  });
+                                }}
+                                className="rounded px-1.5 py-0.5 text-[10px] font-semibold bg-muted text-foreground hover:bg-muted/80 border border-border/80"
+                                title="Square off position"
+                              >
+                                {pos.quantity > 0 ? "Exit" : "Cover"}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     );
                   })}

@@ -27,6 +27,7 @@ export function emitSymbolToParent(symbol: string): void {
     return;
   }
 
+  console.log("[terminal-web:iframe-bridge] postMessage symbolChanged to parent:", symbol);
   window.parent.postMessage(
     {
       type: "symbolChanged",
@@ -71,6 +72,7 @@ export function setupIframeBridge(): () => void {
           const current = useLayoutStore.getState().globalContext.symbol;
           if (current === symbol) return;
 
+          console.log("[terminal-web:iframe-bridge] applying symbol from parent:", symbol);
           isApplyingRemoteSymbol = true;
           try {
             useLayoutStore.getState().updateGlobalContext({ symbol });

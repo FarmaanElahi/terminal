@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   CalendarClock,
   LayoutGrid,
   LineChart,
@@ -20,7 +21,7 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   screener: TableProperties,
   watchlist: List,
   chart: LineChart,
-  mini_chart: LineChart,
+  dom: BarChart3,
   alerts: Users,
   broker: LinkIcon,
   earnings_calendar: CalendarClock,

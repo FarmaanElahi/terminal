@@ -14,6 +14,7 @@ import symbolsRoute from "./routes/symbols";
 import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
 import scanRoute from "./routes/scan";
+import kiteRoute from "./routes/kite";
 
 // Re-export DO for wrangler to pick up
 export { FeedDO } from "./feed/FeedDO";
@@ -39,6 +40,7 @@ app.get("/api/health", (c) => {
 app.route("/api/symbols", symbolsRoute);
 app.route("/api/scan", scanRoute);
 app.route("/scan", scanRoute);
+app.route("/api/kite", kiteRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);

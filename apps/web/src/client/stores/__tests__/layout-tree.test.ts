@@ -138,4 +138,11 @@ describe("layout-tree operations", () => {
       expect(cloned.children[1]?.id).not.toBe(child2.id);
     }
   });
+
+  it("resolves default titles for Kite portfolio widgets", () => {
+    expect(getWidgetDefaultTitle("kite")).toBe("Kite Position/Hold/Order");
+    expect(getWidgetDefaultTitle("positions")).toBe("Kite Position/Hold/Order");
+    expect(getWidgetDefaultTitle("holdings")).toBe("Kite Position/Hold/Order");
+    expect(getWidgetDefaultTitle("orders")).toBe("Kite Position/Hold/Order");
+  });
 });

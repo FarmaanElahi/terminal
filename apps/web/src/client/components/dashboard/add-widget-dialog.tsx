@@ -1,10 +1,13 @@
 import {
   BarChart3,
+  Briefcase,
   CalendarClock,
+  Landmark,
   LayoutGrid,
   LineChart,
   Link as LinkIcon,
   List,
+  ListChecks,
   Search,
   TableProperties,
   Users,
@@ -25,6 +28,10 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   alerts: Users,
   broker: LinkIcon,
   earnings_calendar: CalendarClock,
+  kite: Briefcase,
+  positions: Briefcase,
+  holdings: Landmark,
+  orders: ListChecks,
 };
 
 function getWidgetIcon(type: string): React.ElementType {
@@ -45,7 +52,7 @@ export function AddWidgetDialog({
   const [query, setQuery] = useState("");
   if (!open) return null;
 
-  const all = getAllWidgets();
+  const all = getAllWidgets().filter((w) => !w.hidden);
   const widgets = query.trim().length > 0
     ? all.filter(
         (w) =>

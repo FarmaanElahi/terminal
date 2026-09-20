@@ -1,13 +1,19 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { handleOAuthRedirect } from "./lib/kite/kite-oauth.js";
 import "./styles/globals.css";
 
-const root = document.getElementById("root");
-if (!root) throw new Error("Missing #root element");
+// Check if window is handling a Kite OAuth redirect callback
+const isOAuthPopup = handleOAuthRedirect();
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+if (!isOAuthPopup) {
+  const root = document.getElementById("root");
+  if (!root) throw new Error("Missing #root element");
+
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

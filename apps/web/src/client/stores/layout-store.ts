@@ -35,6 +35,7 @@ import {
 } from "./layout-tree.js";
 
 export { createDefaultLayout, createPane, getWidgetDefaultTitle };
+export type { WorkspaceState };
 
 const STORAGE_KEY = "@terminal/layout-state";
 

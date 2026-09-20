@@ -97,4 +97,5 @@ export interface WidgetDefinition {
   icon: string;
   component: React.ComponentType<WidgetProps>;
   defaultSettings: Record<string, unknown>;
+  hidden?: boolean;
 }

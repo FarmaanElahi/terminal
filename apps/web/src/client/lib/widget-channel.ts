@@ -1,6 +1,7 @@
 import { useCallback } from "react";
-import { useLayoutStore } from "../stores/layout-store";
-import type { ChannelColor, LayoutNode } from "../types/layout";
+import { useLayoutStore } from "../stores/layout-store.js";
+import type { ChannelColor, LayoutNode } from "../types/layout.js";
+import { emitSymbolToParent } from "./iframe-bridge.js";
 
 function findOwningPaneChannel(
   node: LayoutNode,
@@ -47,6 +48,7 @@ export function useWidgetChannel(instanceId: string): {
       } else {
         useLayoutStore.getState().updateChannelContext(channel, { symbol });
       }
+      emitSymbolToParent(symbol);
     },
     [channel],
   );

@@ -37,6 +37,14 @@ export function getWidgetDefaultTitle(widgetType: string): string {
     return "Chart";
   }
   if (widgetType === "watchlist") return "Watchlist";
+  if (
+    widgetType === "kite" ||
+    widgetType === "positions" ||
+    widgetType === "holdings" ||
+    widgetType === "orders"
+  ) {
+    return "Kite Position/Hold/Order";
+  }
   return (
     widgetType.charAt(0).toUpperCase() + widgetType.slice(1).replace(/_/g, " ")
   );

@@ -2,6 +2,10 @@ import { ChartWidget } from "../components/chart/ChartWidget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
+import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-widget.js";
+import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
+import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
+import { KiteTradingWidget } from "../components/widgets/kite/kite-trading-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -61,27 +65,40 @@ export function registerAllWidgets(): void {
     defaultSettings: {},
   });
 
-  // Orders Journal
+  // Unified Kite Position/Hold/Order widget
   registerWidget({
-    type: "orders",
-    title: "Orders",
-    icon: "ListChecks",
-    component: placeholder(
-      "Orders",
-      "Trade order management and live execution status.",
-    ),
-    defaultSettings: {},
+    type: "kite",
+    title: "Kite Position/Hold/Order",
+    icon: "Briefcase",
+    component: KiteTradingWidget,
+    defaultSettings: { accountId: null, activeTab: "positions" },
   });
 
-  // Open Positions
+  // Backwards-compatibility aliases for existing layouts
   registerWidget({
     type: "positions",
-    title: "Positions",
+    title: "Kite Position/Hold/Order",
     icon: "Briefcase",
-    component: placeholder(
-      "Positions",
-      "Open positions, mark-to-market P&L, and portfolio risk.",
-    ),
-    defaultSettings: {},
+    component: KiteTradingWidget,
+    defaultSettings: { accountId: null, activeTab: "positions" },
+    hidden: true,
+  });
+
+  registerWidget({
+    type: "holdings",
+    title: "Kite Position/Hold/Order",
+    icon: "Landmark",
+    component: KiteTradingWidget,
+    defaultSettings: { accountId: null, activeTab: "holdings" },
+    hidden: true,
+  });
+
+  registerWidget({
+    type: "orders",
+    title: "Kite Position/Hold/Order",
+    icon: "ListChecks",
+    component: KiteTradingWidget,
+    defaultSettings: { accountId: null, activeTab: "orders" },
+    hidden: true,
   });
 }

@@ -9,6 +9,7 @@ import { useLayoutStore } from "./stores/layout-store.js";
 import { useSymbolStore } from "./stores/symbol-store.js";
 import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
+import { setupIframeBridge } from "./lib/iframe-bridge.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -17,10 +18,15 @@ export function App(): React.ReactElement {
   const theme = useLayoutStore((s) => s.theme);
 
   useEffect(() => {
+    const teardownBridge = setupIframeBridge();
     void useSymbolStore.getState().fetchSymbols();
     void loadPreferences().then((p) => {
       usePrefsStore.getState().initialize(p);
     });
+
+    return () => {
+      teardownBridge();
+    };
   }, []);
 
   useEffect(() => {

@@ -1,9 +1,11 @@
 import React, { useState } from "react";
-import { Database, Moon, RotateCcw, Sun } from "lucide-react";
+import { Database, Moon, RotateCcw, Settings, Sun } from "lucide-react";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import { useFeedStatus } from "../../lib/use-feed-status.js";
+import { useSettingsDialogStore } from "../../stores/settings-dialog-store.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
 import { SyncDialog } from "../widgets/screener/sync-dialog.js";
+import { SettingsDialog } from "../settings/SettingsDialog.js";
 
 export function AppHeader(): React.ReactElement {
   const [syncOpen, setSyncOpen] = useState(false);
@@ -67,6 +69,15 @@ export function AppHeader(): React.ReactElement {
 
           <button
             type="button"
+            onClick={() => useSettingsDialogStore.getState().show("trading")}
+            className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+            title="Settings & Kite Accounts"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
             onClick={toggleTheme}
             className="h-6 w-6 flex items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
             title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
@@ -85,6 +96,8 @@ export function AppHeader(): React.ReactElement {
         onClose={() => setSyncOpen(false)}
         onSyncStateChange={setIsSyncing}
       />
+
+      <SettingsDialog />
     </>
   );
 }

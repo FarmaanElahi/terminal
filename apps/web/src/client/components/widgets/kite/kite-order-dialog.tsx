@@ -1,43 +1,44 @@
 /**
- * Global Kite Order Window Modal for @terminal/web.
+ * Global Kite order modal for @terminal/web.
  * Driven by `useKiteOrderDialog`.
  *
- * Flow is a 3-step state machine:
- *   - "form"    — user configures exchange, symbol, side (BUY/SELL), qty, order type, product, price
- *   - "confirm" — summary review before placing order
- *   - "status"  — polls order until COMPLETE / REJECTED / CANCELLED or displays GTT trigger ID
+ * Flow is a three-step state machine: form → confirm → status.
+ *   - "form"    — the user fills in the order
+ *   - "confirm" — a summary card the user must accept before we submit
+ *   - "status"  — for regular orders we poll until the order reaches a
+ *                 terminal state (COMPLETE/REJECTED/CANCELLED) and show
+ *                 the result inline; for GTTs we show the trigger_id.
  *
- * Fully reactive with live margins calculation, charges breakdown, and bidirectional amount/qty sync.
+ * Sections in the form: Account · Symbol · Side & Quantity · Order
+ * details · Margin · Submit. Visually grouped blocks matching the
+ * extension design tokens and layout.
+ *
  * Zero non-null assertions (!).
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Info,
-  Loader2,
-  RefreshCw,
-  X,
-  XCircle,
-} from "lucide-react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../ui/dialog.js";
-import { AccountPicker } from "./account-picker.js";
-import { KiteSymbolSearch, type Exchange } from "./kite-symbol-search.js";
-import { formatPrice } from "./kite-formatting.js";
-import { useKiteStore } from "../../../stores/kite-store.js";
+import { AlertCircle, ArrowLeft, ArrowRight, X } from "lucide-react";
+import type React from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useKiteStore, hydrateKiteStore } from "../../../stores/kite-store.js";
 import {
   useKiteOrderDialog,
   type OrderDialogPrefill,
 } from "../../../stores/kite-order-dialog-store.js";
+import { useSymbolStore } from "../../../stores/symbol-store.js";
 import {
   kiteClient,
   type KiteOrder,
-  type KiteRestResult,
 } from "../../../lib/kite/kite-client.js";
+import type { KiteAccount } from "../../../lib/kite/kite-accounts.js";
+
+import { AccountPicker } from "./account-picker.js";
+import { formatPrice } from "./kite-formatting.js";
+import {
+  KiteSymbolSearch,
+  EXCHANGES,
+  type Exchange,
+} from "./kite-symbol-search.js";
 
 type Mode = "regular" | "gtt";
 type Step = "form" | "confirm" | "status";
@@ -46,7 +47,21 @@ type OrderType = "MARKET" | "LIMIT" | "SL" | "SL-M";
 type Product = "CNC" | "NRML" | "MIS";
 type GttType = "single" | "two-leg";
 
-interface ChargesBreakdown {
+const NUMBER_INPUT_CLASS =
+  "h-7 w-full rounded-sm border border-border bg-input px-1.5 font-tabular text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:m-0 [&::-webkit-outer-spin-button]:m-0";
+const TEXT_INPUT_CLASS =
+  "h-7 w-full rounded-sm border border-border bg-input px-1.5 text-xs";
+
+interface MarginInfo {
+  total?: number;
+  available?: number;
+  required?: number;
+  shortfall?: number;
+  /** Per-leg charges breakdown from `/margins/orders`. */
+  charges?: ChargesBreakdown;
+}
+
+export interface ChargesBreakdown {
   brokerage: number;
   transactionTax: number;
   exchangeTurnoverCharge: number;
@@ -54,14 +69,6 @@ interface ChargesBreakdown {
   stampDuty: number;
   gst: number;
   total: number;
-}
-
-interface MarginInfo {
-  total?: number;
-  available?: number;
-  required?: number;
-  shortfall?: number;
-  charges?: ChargesBreakdown;
 }
 
 interface SubmittedOrder {
@@ -81,6 +88,11 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const accounts = useKiteStore((s) => s.accounts);
   const defaultAccountId = useKiteStore((s) => s.defaultAccountId);
   const marginsCache = useKiteStore((s) => s.marginsCache);
+  const setMargins = useKiteStore((s) => s.setMargins);
+
+  useEffect(() => {
+    hydrateKiteStore();
+  }, []);
 
   // ── Step machine ──
   const [step, setStep] = useState<Step>("form");
@@ -89,7 +101,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // ── Form fields ──
+  // ── Form state ──
   const [mode, setMode] = useState<Mode>("regular");
   const [accountId, setAccountId] = useState<string | null>(null);
   const [variety, setVariety] = useState<Variety>("regular");
@@ -105,7 +117,6 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [triggerPrice, setTriggerPrice] = useState<number>(0);
   const [validity, setValidity] = useState<"DAY" | "IOC">("DAY");
 
-  // GTT fields
   const [gttType, setGttType] = useState<GttType>("single");
   const [gttLastPrice, setGttLastPrice] = useState<number>(0);
   const [gttSingleTrigger, setGttSingleTrigger] = useState<number>(0);
@@ -116,144 +127,22 @@ export function KiteOrderDialog(): React.ReactElement | null {
   const [gttProduct, setGttProduct] = useState<Product>("CNC");
   const [editingGttId, setEditingGttId] = useState<number | null>(null);
 
-  // Live LTP query state
-  const [liveLtp, setLiveLtp] = useState<number | null>(null);
-  const [showCharges, setShowCharges] = useState(false);
-
-  // Margins
+  const [overrideMargin, setOverrideMargin] = useState(false);
   const [marginCheck, setMarginCheck] = useState<{
     loading: boolean;
     info: MarginInfo | null;
     error: string | null;
   }>({ loading: false, info: null, error: null });
 
-  // ── Reset & Initialize on open ──
-  useEffect(() => {
-    if (!open) return;
+  const activeAccount = accounts.find((a) => a.id === accountId);
+  const liveLtp = useLiveLtp(activeAccount, exchange, tradingsymbol);
 
-    setStep("form");
-    setSubmitted(null);
-    setSubmittedGtt(null);
-    setErrorMsg(null);
-    setSubmitting(false);
-    setMarginCheck({ loading: false, info: null, error: null });
+  // ── Amount ↔ Quantity bidirectional sync ──
+  const refPrice =
+    (orderType === "LIMIT" || orderType === "SL") && price > 0
+      ? price
+      : liveLtp ?? 0;
 
-    const initialMode = prefill.mode ?? "regular";
-    setMode(initialMode);
-    setAccountId(prefill.accountId ?? defaultAccountId ?? accounts[0]?.id ?? null);
-
-    const hasPrefillSymbol = typeof prefill.symbol === "string" && prefill.symbol !== "";
-    setSymbolManualMode(hasPrefillSymbol);
-    if (hasPrefillSymbol && prefill.symbol) {
-      const idx = prefill.symbol.indexOf(":");
-      if (idx > 0) {
-        setExchange(prefill.symbol.slice(0, idx) as Exchange);
-        setTradingsymbol(prefill.symbol.slice(idx + 1));
-      } else {
-        setTradingsymbol(prefill.symbol);
-      }
-    } else {
-      setExchange("NSE");
-      setTradingsymbol("");
-    }
-
-    setVariety(prefill.variety ?? "regular");
-    setTransactionType(prefill.transactionType ?? "BUY");
-    setProduct(prefill.variety === "co" ? "MIS" : "MIS");
-    setOrderType(prefill.lastPrice !== undefined && prefill.lastPrice > 0 ? "LIMIT" : "MARKET");
-    setQuantity(prefill.quantity ?? 1);
-    setAmountOverride(null);
-    setPrice(prefill.lastPrice ?? 0);
-    setTriggerPrice(0);
-    setValidity("DAY");
-
-    if (prefill.lastPrice !== undefined) {
-      setLiveLtp(prefill.lastPrice);
-    } else {
-      setLiveLtp(null);
-    }
-
-    // GTT prefill handling
-    if (prefill.gttEdit) {
-      const edit = prefill.gttEdit;
-      setEditingGttId(edit.triggerId);
-      setGttType(edit.type);
-      setGttLastPrice(edit.lastPrice);
-      if (edit.type === "single") {
-        setGttSingleTrigger(edit.triggerValues[0] ?? 0);
-        const leg = edit.legs[0];
-        if (leg) {
-          setTransactionType(leg.transactionType);
-          setQuantity(leg.quantity);
-          setGttLeg1Price(leg.price);
-          setGttProduct(leg.product);
-        }
-      } else {
-        setGttStopLoss(edit.triggerValues[0] ?? 0);
-        setGttTarget(edit.triggerValues[1] ?? 0);
-        const leg1 = edit.legs[0];
-        const leg2 = edit.legs[1];
-        if (leg1) {
-          setTransactionType(leg1.transactionType);
-          setQuantity(leg1.quantity);
-          setGttLeg1Price(leg1.price);
-          setGttProduct(leg1.product);
-        }
-        if (leg2) {
-          setGttLeg2Price(leg2.price);
-        }
-      }
-    } else {
-      setEditingGttId(null);
-      setGttType("single");
-      const lp = prefill.lastPrice ?? 0;
-      setGttLastPrice(lp);
-      setGttSingleTrigger(lp > 0 ? Math.round(lp * 0.95 * 100) / 100 : 0);
-      setGttLeg1Price(lp > 0 ? Math.round(lp * 0.95 * 100) / 100 : 0);
-      setGttStopLoss(lp > 0 ? Math.round(lp * 0.95 * 100) / 100 : 0);
-      setGttTarget(lp > 0 ? Math.round(lp * 1.05 * 100) / 100 : 0);
-      setGttLeg2Price(lp > 0 ? Math.round(lp * 1.05 * 100) / 100 : 0);
-      setGttProduct("CNC");
-    }
-  }, [open, prefill, defaultAccountId, accounts]);
-
-  // ── Fetch LTP when symbol changes ──
-  useEffect(() => {
-    if (!open || !tradingsymbol || !accountId) return;
-    const activeAcc = accounts.find((a) => a.id === accountId);
-    if (!activeAcc || !activeAcc.accessToken || activeAcc.expired) return;
-
-    const inst = `${exchange}:${tradingsymbol}`;
-    let cancelled = false;
-
-    kiteClient.getQuoteLtp(activeAcc, inst).then((res) => {
-      if (cancelled) return;
-      if (res.ok && res.data) {
-        const item = res.data[inst] ?? Object.values(res.data)[0];
-        if (item && item.last_price > 0) {
-          setLiveLtp(item.last_price);
-          if (gttLastPrice === 0) {
-            setGttLastPrice(item.last_price);
-            setGttSingleTrigger(Math.round(item.last_price * 0.95 * 100) / 100);
-            setGttLeg1Price(Math.round(item.last_price * 0.95 * 100) / 100);
-            setGttStopLoss(Math.round(item.last_price * 0.95 * 100) / 100);
-            setGttTarget(Math.round(item.last_price * 1.05 * 100) / 100);
-            setGttLeg2Price(Math.round(item.last_price * 1.05 * 100) / 100);
-          }
-          if (price === 0 && orderType === "LIMIT") {
-            setPrice(item.last_price);
-          }
-        }
-      }
-    }).catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, exchange, tradingsymbol, accountId, accounts, gttLastPrice, price, orderType]);
-
-  // ── Reference Price for Amount calculation ──
-  const refPrice = (orderType === "LIMIT" || orderType === "SL") && price > 0 ? price : (liveLtp ?? 0);
   const displayedAmount =
     amountOverride !== null
       ? amountOverride
@@ -261,96 +150,259 @@ export function KiteOrderDialog(): React.ReactElement | null {
         ? Math.round(quantity * refPrice * 100) / 100
         : 0;
 
-  const handleQuantityChange = (q: number) => {
-    setQuantity(Math.max(1, q));
+  const setQuantityFromUI = (q: number): void => {
+    setQuantity(q);
     setAmountOverride(null);
   };
 
-  const handleAmountChange = (a: number) => {
+  const setAmountFromUI = (a: number): void => {
     setAmountOverride(a);
     if (refPrice > 0 && a > 0) {
-      setQuantity(Math.max(1, Math.floor(a / refPrice)));
+      const q = Math.max(1, Math.floor(a / refPrice));
+      setQuantity(q);
     }
   };
 
-  // ── Check Margins Effect (Debounced) ──
+  const accountMargins = accountId ? marginsCache[accountId] ?? null : null;
+  const marginsLoading = false;
+
+  // Escape key to close
   useEffect(() => {
-    if (!open || mode !== "regular" || !tradingsymbol || !accountId) {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, close]);
+
+  // Keep state mirrors in refs for initial mount
+  const prefillRef = useRef(prefill);
+  prefillRef.current = prefill;
+  const defaultAccountRef = useRef(defaultAccountId);
+  defaultAccountRef.current = defaultAccountId;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
+
+  useEffect(() => {
+    if (!open) return;
+    const p = prefillRef.current;
+    const da = defaultAccountRef.current;
+    const a = accountsRef.current;
+
+    setStep("form");
+    setSubmitted(null);
+    setSubmittedGtt(null);
+    setErrorMsg(null);
+    setSubmitting(false);
+    setOverrideMargin(false);
+    setMarginCheck({ loading: false, info: null, error: null });
+
+    const initialMode = p.mode ?? "regular";
+    setMode(initialMode);
+    setAccountId(p.accountId ?? da ?? a[0]?.id ?? null);
+
+    const hasPrefillSymbol = typeof p.symbol === "string" && p.symbol !== "";
+    setSymbolManualMode(hasPrefillSymbol);
+    if (hasPrefillSymbol && typeof p.symbol === "string") {
+      const idx = p.symbol.indexOf(":");
+      if (idx > 0) {
+        const ex = p.symbol.slice(0, idx) as Exchange;
+        if ((EXCHANGES as readonly string[]).includes(ex)) setExchange(ex);
+        setTradingsymbol(p.symbol.slice(idx + 1));
+      } else {
+        setTradingsymbol(p.symbol);
+      }
+    } else {
+      setExchange("NSE");
+      setTradingsymbol("");
+    }
+
+    setVariety(p.variety ?? "regular");
+    setTransactionType(p.transactionType ?? "BUY");
+    setProduct(p.variety === "co" ? "MIS" : "MIS");
+    setOrderType(p.lastPrice !== undefined ? "LIMIT" : "MARKET");
+    setQuantity(p.quantity ?? 1);
+    setAmountOverride(null);
+    setValidity("DAY");
+
+    const lp = p.lastPrice ?? 0;
+    setPrice(lp);
+    setTriggerPrice(0);
+
+    if (p.gttEdit !== undefined) {
+      const e = p.gttEdit;
+      setMode("gtt");
+      setEditingGttId(e.triggerId);
+      setGttType(e.type);
+      setGttLastPrice(e.lastPrice);
+      const t0 = e.triggerValues[0] ?? 0;
+      const t1 = e.triggerValues[1] ?? 0;
+      if (e.type === "single") {
+        setGttSingleTrigger(t0);
+      } else {
+        setGttStopLoss(t0);
+        setGttTarget(t1);
+      }
+      const leg0 = e.legs[0];
+      if (leg0 !== undefined) {
+        setTransactionType(leg0.transactionType);
+        setQuantity(leg0.quantity);
+        setGttProduct(leg0.product);
+        setGttLeg1Price(leg0.price);
+      }
+      const leg1 = e.legs[1];
+      if (leg1 !== undefined) setGttLeg2Price(leg1.price);
+    } else {
+      setEditingGttId(null);
+      setGttLastPrice(lp);
+      setGttSingleTrigger(lp > 0 ? roundTwo(lp * 1.05) : 0);
+      setGttStopLoss(lp > 0 ? roundTwo(lp * 0.95) : 0);
+      setGttTarget(lp > 0 ? roundTwo(lp * 1.05) : 0);
+      setGttLeg1Price(lp);
+      setGttLeg2Price(lp);
+      setGttType("single");
+      setGttProduct("CNC");
+    }
+  }, [open]);
+
+  // Keep `product` in sync with `variety` (cover orders force MIS).
+  useEffect(() => {
+    if (variety === "co") {
+      setProduct("MIS");
+      if (orderType === "SL" || orderType === "SL-M") setOrderType("LIMIT");
+    }
+  }, [variety, orderType]);
+
+  // Auto-populate GTT defaults from the live LTP
+  useEffect(() => {
+    if (mode !== "gtt" || step !== "form") return;
+    if (liveLtp === null || liveLtp <= 0) return;
+    if (gttLastPrice !== 0) return;
+    setGttLastPrice(liveLtp);
+    setGttSingleTrigger(roundTwo(liveLtp * 1.05));
+    setGttStopLoss(roundTwo(liveLtp * 0.95));
+    setGttTarget(roundTwo(liveLtp * 1.05));
+    setGttLeg1Price(liveLtp);
+    setGttLeg2Price(liveLtp);
+  }, [mode, step, liveLtp, gttLastPrice]);
+
+  // Fetch margins on account select if missing
+  useEffect(() => {
+    if (!accountId || !activeAccount || !activeAccount.accessToken || activeAccount.expired) {
+      return;
+    }
+    const cached = marginsCache[accountId];
+    if (!cached || Date.now() - cached.fetchedAt > 60_000) {
+      kiteClient.getMargins(activeAccount).then((res) => {
+        if (res.ok && res.data?.equity?.available?.live_balance !== undefined) {
+          setMargins(accountId, res.data.equity.available.live_balance);
+        }
+      }).catch(() => {});
+    }
+  }, [accountId, activeAccount, marginsCache, setMargins]);
+
+  // ── Pre-trade margin check (regular only, debounced) ──
+  const debounceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!open || step !== "form") return;
+    if (mode !== "regular") {
       setMarginCheck({ loading: false, info: null, error: null });
       return;
     }
-    const activeAcc = accounts.find((a) => a.id === accountId);
-    if (!activeAcc || !activeAcc.accessToken || activeAcc.expired) return;
-
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setMarginCheck((prev) => ({ ...prev, loading: true }));
-      const leg = {
-        exchange,
-        tradingsymbol,
-        transaction_type: transactionType,
-        variety,
-        product,
-        order_type: orderType,
-        quantity,
-        price: orderType === "LIMIT" ? price : 0,
-        trigger_price: orderType === "SL" || orderType === "SL-M" || variety === "co" ? triggerPrice : 0,
-      };
-
-      kiteClient.calculateOrderMargins(activeAcc, [leg]).then((res) => {
-        if (cancelled) return;
-        if (res.ok && Array.isArray(res.data) && res.data[0]) {
-          const m = res.data[0];
-          const available = marginsCache[accountId]?.available ?? 0;
-          const req = m.total ?? m.margins?.total ?? m.required ?? 0;
-          const ch = m.charges;
-          setMarginCheck({
-            loading: false,
-            error: null,
-            info: {
-              required: req,
-              available,
-              shortfall: req > available ? req - available : 0,
-              charges: ch
-                ? {
-                    brokerage: ch.brokerage ?? 0,
-                    transactionTax: ch.transaction_tax ?? 0,
-                    exchangeTurnoverCharge: ch.exchange_turnover_charge ?? 0,
-                    sebiTurnoverCharge: ch.sebi_turnover_charge ?? 0,
-                    stampDuty: ch.stamp_duty ?? 0,
-                    gst: ch.gst?.total ?? 0,
-                    total: ch.total ?? 0,
-                  }
-                : undefined,
-            },
-          });
-        } else {
-          setMarginCheck({
-            loading: false,
-            info: null,
-            error: res.error ?? "Failed to fetch margin",
-          });
-        }
-      }).catch((err) => {
-        if (!cancelled) {
-          setMarginCheck({
-            loading: false,
-            info: null,
-            error: err instanceof Error ? err.message : "Margin check error",
-          });
-        }
-      });
-    }, 400);
-
+    if (
+      accountId === null ||
+      tradingsymbol === "" ||
+      quantity <= 0 ||
+      (orderType === "LIMIT" && price <= 0) ||
+      ((orderType === "SL" || orderType === "SL-M") && triggerPrice <= 0)
+    ) {
+      setMarginCheck({ loading: false, info: null, error: null });
+      return;
+    }
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = window.setTimeout(() => {
+      void runMarginCheck();
+    }, 350);
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
     };
+
+    async function runMarginCheck() {
+      if (!activeAccount) return;
+      setMarginCheck({ loading: true, info: null, error: null });
+      try {
+        const leg = {
+          exchange,
+          tradingsymbol,
+          transaction_type: transactionType,
+          variety,
+          product,
+          order_type: orderType,
+          quantity,
+          price: orderType === "LIMIT" ? price : 0,
+          trigger_price:
+            orderType === "SL" || orderType === "SL-M" ? triggerPrice : 0,
+        };
+        const res = await kiteClient.calculateOrderMargins(activeAccount, [leg]);
+        if (!res.ok || !Array.isArray(res.data) || res.data.length === 0) {
+          setMarginCheck({
+            loading: false,
+            info: null,
+            error: res.error ?? "no margin response",
+          });
+          return;
+        }
+
+        const first = res.data[0];
+        if (!first) {
+          setMarginCheck({ loading: false, info: null, error: "no margin response" });
+          return;
+        }
+
+        const required = first.total ?? first.required ?? first.margins?.total ?? 0;
+        const available = accountMargins?.available ?? 0;
+        const shortfall = Math.max(0, required - available);
+        const c = first.charges;
+        const charges: ChargesBreakdown | undefined =
+          c !== undefined && c !== null
+            ? {
+                brokerage: c.brokerage ?? 0,
+                transactionTax: c.transaction_tax ?? 0,
+                exchangeTurnoverCharge: c.exchange_turnover_charge ?? 0,
+                sebiTurnoverCharge: c.sebi_turnover_charge ?? 0,
+                stampDuty: c.stamp_duty ?? 0,
+                gst:
+                  c.gst?.total ??
+                  (c.gst?.cgst ?? 0) + (c.gst?.sgst ?? 0) + (c.gst?.igst ?? 0),
+                total: c.total ?? 0,
+              }
+            : undefined;
+
+        setMarginCheck({
+          loading: false,
+          info: { required, available, shortfall, charges },
+          error: null,
+        });
+      } catch (err) {
+        setMarginCheck({
+          loading: false,
+          info: null,
+          error: err instanceof Error ? err.message : "margin check failed",
+        });
+      }
+    }
   }, [
     open,
+    step,
     mode,
     accountId,
-    accounts,
+    activeAccount,
     exchange,
     tradingsymbol,
     transactionType,
@@ -360,64 +412,58 @@ export function KiteOrderDialog(): React.ReactElement | null {
     quantity,
     price,
     triggerPrice,
-    marginsCache,
+    accountMargins?.available,
   ]);
 
-  // ── Form Validation ──
-  const validationError = useMemo(() => {
-    if (!tradingsymbol.trim()) return "Please select or enter a symbol.";
-    if (!accountId) return "Please select a Kite account.";
-    if (quantity <= 0) return "Quantity must be greater than 0.";
+  if (!open) return null;
 
-    if (mode === "regular") {
-      if ((orderType === "LIMIT" || orderType === "SL") && price <= 0) {
-        return "Please specify a valid limit price.";
-      }
-      if ((orderType === "SL" || orderType === "SL-M" || variety === "co") && triggerPrice <= 0) {
-        return "Please specify a valid trigger price.";
-      }
-    } else {
-      if (gttType === "single") {
-        if (gttSingleTrigger <= 0) return "Single trigger price must be > 0.";
-        if (gttLeg1Price <= 0) return "Limit price must be > 0.";
-      } else {
-        if (gttStopLoss <= 0 || gttTarget <= 0) return "Stop loss and target triggers must be > 0.";
-        if (gttLeg1Price <= 0 || gttLeg2Price <= 0) return "Leg prices must be > 0.";
-      }
-    }
-    return null;
-  }, [
-    tradingsymbol,
-    accountId,
-    quantity,
-    mode,
-    orderType,
-    price,
-    triggerPrice,
-    variety,
-    gttType,
-    gttSingleTrigger,
-    gttLeg1Price,
-    gttStopLoss,
-    gttTarget,
-    gttLeg2Price,
-  ]);
+  const blockSubmit =
+    mode === "regular" &&
+    marginCheck.info?.shortfall !== undefined &&
+    marginCheck.info.shortfall > 0 &&
+    !overrideMargin;
 
-  // ── Place Order Handler ──
-  const handleSubmitOrder = async () => {
-    if (validationError || !accountId) return;
-    const activeAcc = accounts.find((a) => a.id === accountId);
-    if (!activeAcc || !activeAcc.accessToken || activeAcc.expired) {
-      setErrorMsg("Account is not connected. Please log in first.");
+  const formValid = tradingsymbol !== "" && quantity > 0 && accountId !== null;
+
+  const handleProceed = () => {
+    if (!formValid) {
+      setErrorMsg(
+        accountId === null ? "Pick an account" : "Symbol and quantity required",
+      );
       return;
     }
-
-    setSubmitting(true);
+    if (mode === "gtt") {
+      if (gttLastPrice <= 0) {
+        setErrorMsg(
+          "Set the last-price reference (Kite uses it to validate the trigger).",
+        );
+        return;
+      }
+      if (gttType === "single" && gttSingleTrigger <= 0) {
+        setErrorMsg("Trigger value required.");
+        return;
+      }
+      if (gttType === "two-leg" && (gttStopLoss <= 0 || gttTarget <= 0)) {
+        setErrorMsg("Stop-loss and target trigger values required.");
+        return;
+      }
+      if (gttLeg1Price <= 0 || (gttType === "two-leg" && gttLeg2Price <= 0)) {
+        setErrorMsg("Limit price for each leg required.");
+        return;
+      }
+    }
     setErrorMsg(null);
+    setStep("confirm");
+  };
 
+  const submitOrder = async () => {
+    if (!activeAccount) return;
+    setErrorMsg(null);
+    setSubmitting(true);
     try {
       if (mode === "regular") {
         const payload: Record<string, unknown> = {
+          variety,
           exchange,
           tradingsymbol,
           transaction_type: transactionType,
@@ -433,11 +479,10 @@ export function KiteOrderDialog(): React.ReactElement | null {
           payload.trigger_price = triggerPrice;
         }
 
-        const res = await kiteClient.placeOrder(activeAcc, variety, payload);
+        const res = await kiteClient.placeOrder(activeAccount, variety, payload);
         if (!res.ok || !res.data?.order_id) {
           throw new Error(res.error ?? "Failed to place order.");
         }
-
         setSubmitted({ orderId: res.data.order_id, variety });
         setStep("status");
       } else {
@@ -485,7 +530,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
               ];
 
         if (editingGttId !== null) {
-          const res = await kiteClient.modifyGtt(activeAcc, editingGttId, {
+          const res = await kiteClient.modifyGtt(activeAccount, editingGttId, {
             type: gttType,
             condition,
             orders,
@@ -493,12 +538,12 @@ export function KiteOrderDialog(): React.ReactElement | null {
           if (!res.ok) throw new Error(res.error ?? "Failed to modify GTT trigger.");
           setSubmittedGtt({ triggerId: editingGttId });
         } else {
-          const res = await kiteClient.placeGtt(activeAcc, {
+          const res = await kiteClient.placeGtt(activeAccount, {
             type: gttType,
             condition,
             orders,
           });
-          if (!res.ok || !res.data?.trigger_id) {
+          if (!res.ok || res.data?.trigger_id === undefined) {
             throw new Error(res.error ?? "Failed to create GTT trigger.");
           }
           setSubmittedGtt({ triggerId: res.data.trigger_id });
@@ -506,790 +551,1369 @@ export function KiteOrderDialog(): React.ReactElement | null {
         setStep("status");
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Order execution failed");
+      setErrorMsg(err instanceof Error ? err.message : "submit failed");
+      setStep("form");
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (!open) return null;
-
-  const isBuy = transactionType === "BUY";
-  const activeAcc = accounts.find((a) => a.id === accountId);
-
   return (
-    <Dialog open={open} onOpenChange={(val) => { if (!val) close(); }}>
-      <DialogContent className="max-w-md p-0 overflow-hidden gap-0 border-border bg-card">
-        {/* Top Header */}
-        <div className={`flex items-center justify-between border-b px-3 py-2 text-xs select-none transition-colors ${
-          step === "status"
-            ? "border-border bg-card"
-            : isBuy
-              ? "bg-primary/10 border-primary/20 text-primary"
-              : "bg-destructive/10 border-destructive/20 text-destructive"
-        }`}>
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-sm">
-              {editingGttId ? "Modify GTT Trigger" : `${transactionType} ${tradingsymbol || "Order"}`}
-            </span>
-            {tradingsymbol && (
-              <span className="rounded bg-background/50 px-1.5 py-0.2 text-[10px] font-mono text-foreground">
-                {exchange}
-              </span>
-            )}
-            {liveLtp !== null && liveLtp > 0 && (
-              <span className="font-mono text-xs text-foreground font-semibold">
-                ₹{formatPrice(liveLtp)}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {step === "form" && (
-              <div className="flex rounded border border-border/80 bg-background/80 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setMode("regular")}
-                  className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                    mode === "regular"
-                      ? isBuy ? "bg-primary text-primary-foreground" : "bg-destructive text-destructive-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Regular
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode("gtt")}
-                  className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                    mode === "gtt"
-                      ? isBuy ? "bg-primary text-primary-foreground" : "bg-destructive text-destructive-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  GTT
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={close}
-              className="rounded p-1 text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-xs"
+      onClick={close}
+    >
+      <div
+        className="flex w-[600px] max-h-[92vh] flex-col gap-2 overflow-y-auto rounded-sm border border-border bg-card p-3 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ── Header ───────────────────────────────────────── */}
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">
+            {step === "form"
+              ? mode === "regular"
+                ? "Place order"
+                : editingGttId !== null
+                  ? "Edit GTT"
+                  : "Place GTT"
+              : step === "confirm"
+                ? "Confirm"
+                : mode === "regular"
+                  ? "Order status"
+                  : editingGttId !== null
+                    ? "GTT updated"
+                    : "GTT created"}
+          </h2>
+          <button
+            type="button"
+            onClick={close}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {errorMsg && (
-          <div className="flex items-center gap-2 border-b border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span className="text-[11px] leading-tight">{errorMsg}</span>
-          </div>
-        )}
-
-        {/* Step 1: Form */}
-        {step === "form" && (
-          <div className="flex flex-col gap-3 p-3 text-xs max-h-[75vh] overflow-y-auto">
-            {/* Account & Side selector */}
-            <div className="flex items-center justify-between gap-2">
-              <AccountPicker accountId={accountId} onChange={setAccountId} />
-
-              <div className="flex rounded border border-border bg-input p-0.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={prefill.lockTransactionType}
-                  onClick={() => setTransactionType("BUY")}
-                  className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
-                    isBuy
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  BUY
-                </button>
-                <button
-                  type="button"
-                  disabled={prefill.lockTransactionType}
-                  onClick={() => setTransactionType("SELL")}
-                  className={`rounded px-3 py-1 text-xs font-semibold transition-colors ${
-                    !isBuy
-                      ? "bg-destructive text-destructive-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  SELL
-                </button>
-              </div>
-            </div>
-
-            {/* Symbol picker */}
-            <div className="flex flex-col gap-1 rounded border border-border/80 bg-muted/20 p-2.5">
-              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
-                Instrument
-              </label>
-              <KiteSymbolSearch
-                exchange={exchange}
-                tradingsymbol={tradingsymbol}
-                onChange={({ exchange: ex, tradingsymbol: sym }) => {
-                  setExchange(ex);
-                  setTradingsymbol(sym);
-                }}
-                manual={symbolManualMode}
-                onModeChange={({ manual }) => setSymbolManualMode(manual)}
-                inputClass="h-7 w-full rounded-sm border border-border bg-input px-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-              />
-            </div>
-
-            {mode === "regular" ? (
-              <>
-                {/* Product selector: MIS vs CNC/NRML */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] font-medium text-muted-foreground block mb-1">
-                      Product
-                    </label>
-                    <div className="flex rounded border border-border bg-input p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setProduct("MIS")}
-                        className={`flex-1 rounded py-1 text-[11px] font-medium transition-colors ${
-                          product === "MIS"
-                            ? "bg-card text-foreground shadow-sm border border-border/50"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        Intraday (MIS)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setProduct(exchange === "NFO" || exchange === "MCX" ? "NRML" : "CNC")}
-                        className={`flex-1 rounded py-1 text-[11px] font-medium transition-colors ${
-                          product === "CNC" || product === "NRML"
-                            ? "bg-card text-foreground shadow-sm border border-border/50"
-                            : "text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        {exchange === "NFO" || exchange === "MCX" ? "Overnight (NRML)" : "Longterm (CNC)"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-medium text-muted-foreground block mb-1">
-                      Order Type
-                    </label>
-                    <div className="flex rounded border border-border bg-input p-0.5">
-                      {(["MARKET", "LIMIT", "SL", "SL-M"] as const).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setOrderType(t)}
-                          className={`flex-1 rounded py-1 text-[10px] font-medium transition-colors ${
-                            orderType === t
-                              ? "bg-card text-foreground shadow-sm border border-border/50"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Quantity & Amount live calculation */}
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-medium text-muted-foreground">Quantity</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={quantity}
-                      onChange={(e) => handleQuantityChange(parseInt(e.target.value, 10) || 1)}
-                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-medium text-muted-foreground flex items-center justify-between">
-                      <span>Amount (Approx)</span>
-                      {refPrice > 0 && (
-                        <span className="text-[9px] text-muted-foreground">@ ₹{formatPrice(refPrice)}</span>
-                      )}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={displayedAmount || ""}
-                      onChange={(e) => handleAmountChange(parseFloat(e.target.value) || 0)}
-                      placeholder="₹ 0.00"
-                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono text-muted-foreground focus:text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                </div>
-
-                {/* Price fields for Limit / SL */}
-                {(orderType === "LIMIT" || orderType === "SL") && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-medium text-muted-foreground">Limit Price</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        min={0.05}
-                        value={price || ""}
-                        onChange={(e) => setPrice(parseFloat(e.target.value) || 0)}
-                        placeholder="0.00"
-                        className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
-                    </div>
-                    {orderType === "SL" && (
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] font-medium text-muted-foreground">Trigger Price</label>
-                        <input
-                          type="number"
-                          step="0.05"
-                          min={0.05}
-                          value={triggerPrice || ""}
-                          onChange={(e) => setTriggerPrice(parseFloat(e.target.value) || 0)}
-                          placeholder="0.00"
-                          className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {orderType === "SL-M" && (
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-medium text-muted-foreground">Trigger Price</label>
-                    <input
-                      type="number"
-                      step="0.05"
-                      min={0.05}
-                      value={triggerPrice || ""}
-                      onChange={(e) => setTriggerPrice(parseFloat(e.target.value) || 0)}
-                      placeholder="0.00"
-                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                )}
-
-                {/* Validity & Variety */}
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <span>Validity:</span>
-                    <button
-                      type="button"
-                      onClick={() => setValidity(validity === "DAY" ? "IOC" : "DAY")}
-                      className="font-semibold text-foreground underline decoration-dotted"
-                    >
-                      {validity}
-                    </button>
-                  </div>
-
-                  <div className="flex items-center gap-1 text-[11px]">
-                    <span className="text-muted-foreground">Variety:</span>
-                    <select
-                      value={variety}
-                      onChange={(e) => setVariety(e.target.value as Variety)}
-                      className="rounded bg-input border border-border px-1.5 py-0.5 text-xs text-foreground"
-                    >
-                      <option value="regular">Regular</option>
-                      <option value="amo">AMO (After Market)</option>
-                      <option value="co">Cover Order (CO)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Dynamic Margin & Charges Summary */}
-                <div className="flex flex-col gap-1.5 rounded border border-border/80 bg-muted/20 p-2.5 mt-1">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted-foreground">Required Margin:</span>
-                    {marginCheck.loading ? (
-                      <Loader2 className="h-3 w-3 animate-spin text-primary" />
-                    ) : marginCheck.info ? (
-                      <strong className="font-mono text-foreground">
-                        ₹{formatPrice(marginCheck.info.required ?? 0)}
-                      </strong>
-                    ) : (
-                      <span className="font-mono text-muted-foreground">—</span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted-foreground">Available Cash:</span>
-                    <span className="font-mono text-muted-foreground">
-                      ₹{formatPrice(marginsCache[accountId ?? ""]?.available ?? 0)}
-                    </span>
-                  </div>
-
-                  {marginCheck.info?.shortfall ? (
-                    <div className="flex items-center justify-between text-[11px] text-amber-500 font-medium">
-                      <span>Margin Shortfall:</span>
-                      <span className="font-mono">₹{formatPrice(marginCheck.info.shortfall)}</span>
-                    </div>
-                  ) : null}
-
-                  {marginCheck.info?.charges && (
-                    <div className="pt-1 border-t border-border/60">
-                      <button
-                        type="button"
-                        onClick={() => setShowCharges(!showCharges)}
-                        className="flex w-full items-center justify-between text-[10px] text-muted-foreground hover:text-foreground"
-                      >
-                        <span>Estimated Charges: ₹{formatPrice(marginCheck.info.charges.total)}</span>
-                        {showCharges ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                      </button>
-
-                      {showCharges && (
-                        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-muted-foreground pt-1.5 font-mono">
-                          <div>Brokerage: ₹{formatPrice(marginCheck.info.charges.brokerage)}</div>
-                          <div>STT / CTT: ₹{formatPrice(marginCheck.info.charges.transactionTax)}</div>
-                          <div>Exchange: ₹{formatPrice(marginCheck.info.charges.exchangeTurnoverCharge)}</div>
-                          <div>GST: ₹{formatPrice(marginCheck.info.charges.gst)}</div>
-                          <div>SEBI: ₹{formatPrice(marginCheck.info.charges.sebiTurnoverCharge)}</div>
-                          <div>Stamp Duty: ₹{formatPrice(marginCheck.info.charges.stampDuty)}</div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              /* GTT Trigger Form */
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex rounded border border-border bg-input p-0.5 w-full">
-                    <button
-                      type="button"
-                      onClick={() => setGttType("single")}
-                      className={`flex-1 rounded py-1 text-xs font-medium transition-colors ${
-                        gttType === "single"
-                          ? "bg-card text-foreground shadow-sm"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      Single Trigger
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGttType("two-leg")}
-                      className={`flex-1 rounded py-1 text-xs font-medium transition-colors ${
-                        gttType === "two-leg"
-                          ? "bg-card text-foreground shadow-sm"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      OCO (Stoploss + Target)
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-medium text-muted-foreground">Quantity</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={quantity}
-                      onChange={(e) => setQuantity(parseInt(e.target.value, 10) || 1)}
-                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-medium text-muted-foreground">Product</label>
-                    <select
-                      value={gttProduct}
-                      onChange={(e) => setGttProduct(e.target.value as Product)}
-                      className="h-7 w-full rounded border border-border bg-input px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    >
-                      <option value="CNC">CNC (Delivery)</option>
-                      <option value="NRML">NRML (Overnight)</option>
-                      <option value="MIS">MIS (Intraday)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {gttType === "single" ? (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-medium text-muted-foreground">Trigger Price</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        value={gttSingleTrigger || ""}
-                        onChange={(e) => setGttSingleTrigger(parseFloat(e.target.value) || 0)}
-                        placeholder="0.00"
-                        className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-medium text-muted-foreground">Limit Price</label>
-                      <input
-                        type="number"
-                        step="0.05"
-                        value={gttLeg1Price || ""}
-                        onChange={(e) => setGttLeg1Price(parseFloat(e.target.value) || 0)}
-                        placeholder="0.00"
-                        className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2 rounded border border-border/80 bg-muted/20 p-2.5">
-                    <div className="text-[11px] font-semibold text-foreground">Stop Loss Leg</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] text-muted-foreground">Trigger Price</label>
-                        <input
-                          type="number"
-                          step="0.05"
-                          value={gttStopLoss || ""}
-                          onChange={(e) => setGttStopLoss(parseFloat(e.target.value) || 0)}
-                          className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] text-muted-foreground">Limit Price</label>
-                        <input
-                          type="number"
-                          step="0.05"
-                          value={gttLeg1Price || ""}
-                          onChange={(e) => setGttLeg1Price(parseFloat(e.target.value) || 0)}
-                          className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="text-[11px] font-semibold text-foreground pt-1 border-t border-border/50">Target Leg</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] text-muted-foreground">Trigger Price</label>
-                        <input
-                          type="number"
-                          step="0.05"
-                          value={gttTarget || ""}
-                          onChange={(e) => setGttTarget(parseFloat(e.target.value) || 0)}
-                          className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] text-muted-foreground">Limit Price</label>
-                        <input
-                          type="number"
-                          step="0.05"
-                          value={gttLeg2Price || ""}
-                          onChange={(e) => setGttLeg2Price(parseFloat(e.target.value) || 0)}
-                          className="h-7 w-full rounded border border-border bg-input px-2 text-xs font-mono font-medium focus:outline-none focus:ring-1 focus:ring-primary"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Bottom Actions */}
-            <div className="flex items-center justify-between pt-2 border-t border-border mt-1">
-              <button
-                type="button"
-                onClick={close}
-                className="rounded px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-              >
-                Cancel
-              </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setStep("confirm")}
-                  disabled={Boolean(validationError) || submitting}
-                  className={`flex items-center gap-1.5 rounded px-4 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                    isBuy
-                      ? "bg-primary hover:bg-primary/90"
-                      : "bg-destructive hover:bg-destructive/90"
-                  }`}
-                >
-                  <span>Review {mode === "gtt" ? "GTT" : "Order"}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Confirm Order Summary */}
-        {step === "confirm" && (
-          <div className="flex flex-col gap-3 p-4 text-xs">
-            <div className="rounded-md border border-border bg-muted/30 p-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between pb-2 border-b border-border/80">
-                <span className="font-bold text-sm text-foreground">
-                  {transactionType} {quantity} × {exchange}:{tradingsymbol}
-                </span>
-                <span className={`rounded px-2 py-0.5 text-xs font-bold text-white ${
-                  isBuy ? "bg-primary" : "bg-destructive"
-                }`}>
-                  {transactionType}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <span className="text-muted-foreground block text-[10px]">Product</span>
-                  <span className="font-medium text-foreground">{mode === "gtt" ? gttProduct : product}</span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block text-[10px]">Order Type</span>
-                  <span className="font-medium text-foreground">{mode === "gtt" ? "GTT Trigger" : orderType}</span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block text-[10px]">Price</span>
-                  <span className="font-mono font-medium text-foreground">
-                    {mode === "gtt"
-                      ? `₹${formatPrice(gttLeg1Price)}`
-                      : orderType === "MARKET" ? "MARKET" : `₹${formatPrice(price)}`}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground block text-[10px]">Account</span>
-                  <span className="font-medium text-foreground">{activeAcc?.label ?? activeAcc?.userId ?? "—"}</span>
-                </div>
-              </div>
-
-              {marginCheck.info?.required ? (
-                <div className="flex items-center justify-between pt-2 border-t border-border/60 text-xs">
-                  <span className="text-muted-foreground">Required Margin:</span>
-                  <span className="font-mono font-semibold text-foreground">
-                    ₹{formatPrice(marginCheck.info.required)}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-border mt-1">
-              <button
-                type="button"
-                onClick={() => setStep("form")}
-                disabled={submitting}
-                className="flex items-center gap-1 rounded px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <ArrowLeft className="h-3 w-3" />
-                <span>Edit</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSubmitOrder}
-                disabled={submitting}
-                className={`flex items-center gap-1.5 rounded px-4 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-50 ${
-                  isBuy ? "bg-primary hover:bg-primary/90" : "bg-destructive hover:bg-destructive/90"
-                }`}
-              >
-                {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>Confirm & Place {transactionType}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 3: Status / Live Polling */}
-        {step === "status" && (
-          <OrderStatusView
-            submittedOrder={submitted}
-            submittedGtt={submittedGtt}
+        {step === "form" ? (
+          <FormView
+            mode={mode}
+            setMode={setMode}
             accountId={accountId}
-            onClose={close}
-            onNewOrder={() => setStep("form")}
+            setAccountId={setAccountId}
+            accountMargins={accountMargins}
+            marginsLoading={marginsLoading}
+            exchange={exchange}
+            tradingsymbol={tradingsymbol}
+            onSymbol={(next) => {
+              setExchange(next.exchange);
+              setTradingsymbol(next.tradingsymbol);
+            }}
+            symbolManualMode={symbolManualMode}
+            setSymbolManualMode={setSymbolManualMode}
+            transactionType={transactionType}
+            setTransactionType={setTransactionType}
+            lockTransactionType={prefill.lockTransactionType === true}
+            quantity={quantity}
+            setQuantity={setQuantityFromUI}
+            amount={displayedAmount}
+            setAmount={setAmountFromUI}
+            refPrice={refPrice}
+            variety={variety}
+            setVariety={setVariety}
+            product={product}
+            setProduct={setProduct}
+            orderType={orderType}
+            setOrderType={setOrderType}
+            price={price}
+            setPrice={setPrice}
+            triggerPrice={triggerPrice}
+            setTriggerPrice={setTriggerPrice}
+            validity={validity}
+            setValidity={setValidity}
+            gttType={gttType}
+            setGttType={setGttType}
+            gttProduct={gttProduct}
+            setGttProduct={setGttProduct}
+            gttLastPrice={gttLastPrice}
+            setGttLastPrice={setGttLastPrice}
+            gttSingleTrigger={gttSingleTrigger}
+            setGttSingleTrigger={setGttSingleTrigger}
+            gttStopLoss={gttStopLoss}
+            setGttStopLoss={setGttStopLoss}
+            gttTarget={gttTarget}
+            setGttTarget={setGttTarget}
+            gttLeg1Price={gttLeg1Price}
+            setGttLeg1Price={setGttLeg1Price}
+            gttLeg2Price={gttLeg2Price}
+            setGttLeg2Price={setGttLeg2Price}
+            margin={marginCheck}
+            override={overrideMargin}
+            onOverrideChange={setOverrideMargin}
+            errorMsg={errorMsg}
+            onCancel={close}
+            onProceed={handleProceed}
+            blockSubmit={blockSubmit}
+            formValid={formValid}
           />
-        )}
-      </DialogContent>
-    </Dialog>
+        ) : null}
+
+        {step === "confirm" ? (
+          <ConfirmView
+            mode={mode}
+            accountLabel={
+              accounts.find((a) => a.id === accountId)?.label ??
+              accounts.find((a) => a.id === accountId)?.userName ??
+              "—"
+            }
+            accountAvailable={accountMargins?.available}
+            exchange={exchange}
+            tradingsymbol={tradingsymbol}
+            transactionType={transactionType}
+            quantity={quantity}
+            variety={variety}
+            product={product}
+            orderType={orderType}
+            price={price}
+            triggerPrice={triggerPrice}
+            validity={validity}
+            gttType={gttType}
+            gttSingleTrigger={gttSingleTrigger}
+            gttStopLoss={gttStopLoss}
+            gttTarget={gttTarget}
+            gttLeg1Price={gttLeg1Price}
+            gttLeg2Price={gttLeg2Price}
+            gttProduct={gttProduct}
+            margin={marginCheck.info}
+            errorMsg={errorMsg}
+            submitting={submitting}
+            onBack={() => setStep("form")}
+            onConfirm={submitOrder}
+          />
+        ) : null}
+
+        {step === "status" ? (
+          mode === "regular" && submitted !== null ? (
+            <OrderStatusView
+              account={activeAccount}
+              orderId={submitted.orderId}
+              onClose={close}
+              onPlaceAnother={() => setStep("form")}
+            />
+          ) : submittedGtt !== null ? (
+            <GttCreatedView
+              triggerId={submittedGtt.triggerId}
+              wasEdit={editingGttId !== null}
+              onClose={close}
+              onPlaceAnother={() => setStep("form")}
+            />
+          ) : null
+        ) : null}
+      </div>
+    </div>
   );
 }
 
-function OrderStatusView({
-  submittedOrder,
-  submittedGtt,
-  accountId,
-  onClose,
-  onNewOrder,
-}: {
-  submittedOrder: SubmittedOrder | null;
-  submittedGtt: SubmittedGtt | null;
+// ─────────────────────────────────────────────────────────────────────
+// FormView
+// ─────────────────────────────────────────────────────────────────────
+
+interface FormViewProps {
+  mode: Mode;
+  setMode: (m: Mode) => void;
   accountId: string | null;
-  onClose: () => void;
-  onNewOrder: () => void;
+  setAccountId: (id: string) => void;
+  accountMargins: { available: number } | null;
+  marginsLoading: boolean;
+  exchange: Exchange;
+  tradingsymbol: string;
+  onSymbol: (next: { exchange: Exchange; tradingsymbol: string }) => void;
+  symbolManualMode: boolean;
+  setSymbolManualMode: (v: boolean) => void;
+  transactionType: "BUY" | "SELL";
+  setTransactionType: (t: "BUY" | "SELL") => void;
+  lockTransactionType: boolean;
+  quantity: number;
+  setQuantity: (n: number) => void;
+  amount: number;
+  setAmount: (n: number) => void;
+  refPrice: number;
+  variety: Variety;
+  setVariety: (v: Variety) => void;
+  product: Product;
+  setProduct: (p: Product) => void;
+  orderType: OrderType;
+  setOrderType: (t: OrderType) => void;
+  price: number;
+  setPrice: (n: number) => void;
+  triggerPrice: number;
+  setTriggerPrice: (n: number) => void;
+  validity: "DAY" | "IOC";
+  setValidity: (v: "DAY" | "IOC") => void;
+  gttType: GttType;
+  setGttType: (t: GttType) => void;
+  gttProduct: Product;
+  setGttProduct: (p: Product) => void;
+  gttLastPrice: number;
+  setGttLastPrice: (n: number) => void;
+  gttSingleTrigger: number;
+  setGttSingleTrigger: (n: number) => void;
+  gttStopLoss: number;
+  setGttStopLoss: (n: number) => void;
+  gttTarget: number;
+  setGttTarget: (n: number) => void;
+  gttLeg1Price: number;
+  setGttLeg1Price: (n: number) => void;
+  gttLeg2Price: number;
+  setGttLeg2Price: (n: number) => void;
+  margin: { loading: boolean; info: MarginInfo | null; error: string | null };
+  override: boolean;
+  onOverrideChange: (v: boolean) => void;
+  errorMsg: string | null;
+  onCancel: () => void;
+  onProceed: () => void;
+  blockSubmit: boolean;
+  formValid: boolean;
+}
+
+function FormView(props: FormViewProps): React.ReactElement {
+  const {
+    mode,
+    setMode,
+    accountId,
+    setAccountId,
+    accountMargins,
+    marginsLoading,
+    exchange,
+    tradingsymbol,
+    onSymbol,
+    symbolManualMode,
+    setSymbolManualMode,
+    transactionType,
+    setTransactionType,
+    lockTransactionType,
+    quantity,
+    setQuantity,
+    amount,
+    setAmount,
+    refPrice,
+    variety,
+    setVariety,
+    product,
+    setProduct,
+    orderType,
+    setOrderType,
+    price,
+    setPrice,
+    triggerPrice,
+    setTriggerPrice,
+    validity,
+    setValidity,
+    gttType,
+    setGttType,
+    gttProduct,
+    setGttProduct,
+    gttLastPrice,
+    setGttLastPrice,
+    gttSingleTrigger,
+    setGttSingleTrigger,
+    gttStopLoss,
+    setGttStopLoss,
+    gttTarget,
+    setGttTarget,
+    gttLeg1Price,
+    setGttLeg1Price,
+    gttLeg2Price,
+    setGttLeg2Price,
+    margin,
+    override,
+    onOverrideChange,
+    errorMsg,
+    onCancel,
+    onProceed,
+    blockSubmit,
+    formValid,
+  } = props;
+
+  return (
+    <>
+      {/* ── Mode toggle + account row ── */}
+      <div className="flex items-center gap-2">
+        <SegBtn active={mode === "regular"} onClick={() => setMode("regular")}>
+          Regular
+        </SegBtn>
+        <SegBtn active={mode === "gtt"} onClick={() => setMode("gtt")}>
+          GTT
+        </SegBtn>
+        <div className="ml-auto flex items-center gap-2 text-[10px] text-muted-foreground">
+          <AccountPicker
+            accountId={accountId}
+            onChange={(id) => setAccountId(id)}
+          />
+          <span className="font-tabular">
+            {marginsLoading
+              ? "Margins…"
+              : accountMargins !== null
+                ? `Avail ₹${formatPrice(accountMargins.available)}`
+                : "Avail —"}
+          </span>
+        </div>
+      </div>
+
+      {/* ── Symbol picker ── */}
+      <KiteSymbolSearch
+        exchange={exchange}
+        tradingsymbol={tradingsymbol}
+        onChange={onSymbol}
+        manual={symbolManualMode}
+        onModeChange={({ manual }) => setSymbolManualMode(manual)}
+        inputClass={TEXT_INPUT_CLASS}
+      />
+
+      {/* ── Side toggle + Qty + Amount ── */}
+      <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-border">
+        <button
+          type="button"
+          onClick={() => !lockTransactionType && setTransactionType("BUY")}
+          disabled={lockTransactionType && transactionType !== "BUY"}
+          className={`py-1 text-xs font-semibold transition-colors ${
+            transactionType === "BUY"
+              ? "bg-success text-success-foreground"
+              : "bg-muted/30 text-muted-foreground hover:text-foreground"
+          } ${lockTransactionType ? "cursor-default" : ""}`}
+        >
+          BUY
+        </button>
+        <button
+          type="button"
+          onClick={() => !lockTransactionType && setTransactionType("SELL")}
+          disabled={lockTransactionType && transactionType !== "SELL"}
+          className={`py-1 text-xs font-semibold transition-colors ${
+            transactionType === "SELL"
+              ? "bg-destructive text-destructive-foreground"
+              : "bg-muted/30 text-muted-foreground hover:text-foreground"
+          } ${lockTransactionType ? "cursor-default" : ""}`}
+        >
+          SELL
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Quantity">
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={quantity}
+            onChange={(e) => setQuantity(Number(e.target.value))}
+            className={NUMBER_INPUT_CLASS}
+          />
+        </Field>
+        <Field
+          label={
+            refPrice > 0
+              ? `Amount (₹) @ ${refPrice.toFixed(2)}`
+              : "Amount (₹)"
+          }
+        >
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={amount === 0 && refPrice <= 0 ? "" : amount}
+            disabled={refPrice <= 0}
+            placeholder={refPrice <= 0 ? "needs price/LTP" : "auto"}
+            onChange={(e) => setAmount(Number(e.target.value))}
+            className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
+          />
+        </Field>
+      </div>
+
+      {/* ── Order details ── */}
+      <div className="rounded-sm border border-border bg-input/40 p-2">
+        <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+          {mode === "regular" ? "Order details" : "GTT details"}
+        </div>
+        {mode === "regular" ? (
+          <RegularDetails
+            variety={variety}
+            setVariety={setVariety}
+            product={product}
+            setProduct={setProduct}
+            orderType={orderType}
+            setOrderType={setOrderType}
+            price={price}
+            setPrice={setPrice}
+            triggerPrice={triggerPrice}
+            setTriggerPrice={setTriggerPrice}
+            validity={validity}
+            setValidity={setValidity}
+          />
+        ) : (
+          <GttDetails
+            gttType={gttType}
+            setGttType={setGttType}
+            gttProduct={gttProduct}
+            setGttProduct={setGttProduct}
+            lastPrice={gttLastPrice}
+            setLastPrice={setGttLastPrice}
+            singleTrigger={gttSingleTrigger}
+            setSingleTrigger={setGttSingleTrigger}
+            stopLoss={gttStopLoss}
+            setStopLoss={setGttStopLoss}
+            target={gttTarget}
+            setTarget={setGttTarget}
+            leg1Price={gttLeg1Price}
+            setLeg1Price={setGttLeg1Price}
+            leg2Price={gttLeg2Price}
+            setLeg2Price={setGttLeg2Price}
+          />
+        )}
+      </div>
+
+      {/* ── Pre-trade check (regular only) ── */}
+      {mode === "regular" ? (
+        <MarginBlock
+          margin={margin}
+          override={override}
+          onOverrideChange={onOverrideChange}
+        />
+      ) : null}
+
+      {errorMsg !== null ? (
+        <div className="flex items-center gap-1 text-[11px] text-destructive">
+          <AlertCircle className="h-3.5 w-3.5" />
+          {errorMsg}
+        </div>
+      ) : null}
+
+      <div className="mt-1 flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-sm bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:opacity-90 cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onProceed}
+          disabled={!formValid || blockSubmit}
+          className={`flex items-center gap-1 rounded-sm px-3 py-1 text-xs font-medium transition-opacity disabled:opacity-40 cursor-pointer ${
+            transactionType === "BUY"
+              ? "bg-success text-success-foreground"
+              : "bg-destructive text-destructive-foreground"
+          }`}
+        >
+          Review
+          <ArrowRight className="h-3 w-3" />
+        </button>
+      </div>
+    </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// ConfirmView
+// ─────────────────────────────────────────────────────────────────────
+
+function ConfirmView({
+  mode,
+  accountLabel,
+  accountAvailable,
+  exchange,
+  tradingsymbol,
+  transactionType,
+  quantity,
+  variety,
+  product,
+  orderType,
+  price,
+  triggerPrice,
+  validity,
+  gttType,
+  gttSingleTrigger,
+  gttStopLoss,
+  gttTarget,
+  gttLeg1Price,
+  gttLeg2Price,
+  gttProduct,
+  margin,
+  errorMsg,
+  submitting,
+  onBack,
+  onConfirm,
+}: {
+  mode: Mode;
+  accountLabel: string;
+  accountAvailable: number | undefined;
+  exchange: Exchange;
+  tradingsymbol: string;
+  transactionType: "BUY" | "SELL";
+  quantity: number;
+  variety: Variety;
+  product: Product;
+  orderType: OrderType;
+  price: number;
+  triggerPrice: number;
+  validity: "DAY" | "IOC";
+  gttType: GttType;
+  gttSingleTrigger: number;
+  gttStopLoss: number;
+  gttTarget: number;
+  gttLeg1Price: number;
+  gttLeg2Price: number;
+  gttProduct: Product;
+  margin: MarginInfo | null;
+  errorMsg: string | null;
+  submitting: boolean;
+  onBack: () => void;
+  onConfirm: () => void;
 }): React.ReactElement {
-  const accounts = useKiteStore((s) => s.accounts);
-  const activeAcc = accounts.find((a) => a.id === accountId);
+  return (
+    <>
+      <div className="rounded-sm border border-border bg-input p-3 text-xs">
+        <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
+          <span>Review the order</span>
+          <span>You are about to:</span>
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <span
+            className={`rounded-sm px-2 py-0.5 text-[11px] font-semibold ${
+              transactionType === "BUY"
+                ? "bg-success text-success-foreground"
+                : "bg-destructive text-destructive-foreground"
+            }`}
+          >
+            {transactionType}
+          </span>
+          <span className="text-sm font-semibold text-foreground">
+            {quantity}
+          </span>
+          <span className="text-sm font-mono text-foreground">
+            {exchange}:{tradingsymbol}
+          </span>
+        </div>
 
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 font-tabular text-[11px]">
+          <SummaryRow label="Account" value={accountLabel} />
+          <SummaryRow
+            label="Account available"
+            value={
+              accountAvailable !== undefined
+                ? `₹${formatPrice(accountAvailable)}`
+                : "—"
+            }
+          />
+          {mode === "regular" ? (
+            <>
+              <SummaryRow label="Variety" value={variety} />
+              <SummaryRow label="Product" value={product} />
+              <SummaryRow label="Order type" value={orderType} />
+              <SummaryRow
+                label="Validity"
+                value={variety === "amo" ? "—" : validity}
+              />
+              {orderType === "LIMIT" || orderType === "SL" ? (
+                <SummaryRow label="Price" value={`₹${formatPrice(price)}`} />
+              ) : null}
+              {orderType === "SL" || orderType === "SL-M" || variety === "co" ? (
+                <SummaryRow
+                  label={variety === "co" ? "SL trigger" : "Trigger"}
+                  value={`₹${formatPrice(triggerPrice)}`}
+                />
+              ) : null}
+              {margin !== null ? (
+                <>
+                  <SummaryRow
+                    label="Required margin"
+                    value={`₹${formatPrice(margin.required ?? 0)}`}
+                  />
+                  <SummaryRow
+                    label="Shortfall"
+                    value={`₹${formatPrice(margin.shortfall ?? 0)}`}
+                    valueClass={
+                      (margin.shortfall ?? 0) > 0
+                        ? "text-destructive"
+                        : "text-success"
+                    }
+                  />
+                  {margin.charges !== undefined ? (
+                    <SummaryRow
+                      label="Total charges"
+                      value={`₹${formatPrice(margin.charges.total)}`}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <SummaryRow label="GTT type" value={gttType} />
+              <SummaryRow label="Product" value={gttProduct} />
+              {gttType === "single" ? (
+                <>
+                  <SummaryRow
+                    label="Trigger"
+                    value={`₹${formatPrice(gttSingleTrigger)}`}
+                  />
+                  <SummaryRow
+                    label="Limit price"
+                    value={`₹${formatPrice(gttLeg1Price)}`}
+                  />
+                </>
+              ) : (
+                <>
+                  <SummaryRow
+                    label="Stop-loss trigger"
+                    value={`₹${formatPrice(gttStopLoss)} → ₹${formatPrice(gttLeg1Price)}`}
+                  />
+                  <SummaryRow
+                    label="Target trigger"
+                    value={`₹${formatPrice(gttTarget)} → ₹${formatPrice(gttLeg2Price)}`}
+                  />
+                </>
+              )}
+            </>
+          )}
+        </dl>
+      </div>
+
+      {errorMsg !== null ? (
+        <div className="flex items-center gap-1 text-[11px] text-destructive">
+          <AlertCircle className="h-3.5 w-3.5" />
+          {errorMsg}
+        </div>
+      ) : null}
+
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          disabled={submitting}
+          className="flex items-center gap-1 rounded-sm bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:opacity-90 disabled:opacity-40 cursor-pointer"
+        >
+          <ArrowLeft className="h-3 w-3" />
+          Back
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={submitting}
+          className={`rounded-sm px-3 py-1 text-xs font-medium transition-opacity disabled:opacity-40 cursor-pointer ${
+            transactionType === "BUY"
+              ? "bg-success text-success-foreground"
+              : "bg-destructive text-destructive-foreground"
+          }`}
+        >
+          {submitting ? "Submitting…" : `Confirm ${transactionType}`}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function SummaryRow({
+  label,
+  value,
+  valueClass,
+}: {
+  label: string;
+  value: string;
+  valueClass?: string;
+}): React.ReactElement {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className={`text-right text-foreground ${valueClass ?? ""}`}>
+        {value}
+      </dd>
+    </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// OrderStatusView — polls until terminal status
+// ─────────────────────────────────────────────────────────────────────
+
+const TERMINAL_STATUSES = new Set(["COMPLETE", "REJECTED", "CANCELLED"]);
+
+function OrderStatusView({
+  account,
+  orderId,
+  onClose,
+  onPlaceAnother,
+}: {
+  account: KiteAccount | undefined;
+  orderId: string;
+  onClose: () => void;
+  onPlaceAnother: () => void;
+}): React.ReactElement {
   const [order, setOrder] = useState<KiteOrder | null>(null);
-  const [loading, setLoading] = useState(Boolean(submittedOrder));
   const [error, setError] = useState<string | null>(null);
+  const [polling, setPolling] = useState(true);
 
-  // Poll order until terminal state
   useEffect(() => {
-    if (!submittedOrder || !activeAcc) return;
-    let pollCount = 0;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    if (!account) {
+      setPolling(false);
+      return;
+    }
     let cancelled = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
-      pollCount++;
+      attempts++;
       try {
-        const res = await kiteClient.getOrderHistory(activeAcc, submittedOrder.orderId);
+        const res = await kiteClient.getOrders(account);
         if (cancelled) return;
-        if (res.ok && res.data && res.data.length > 0) {
-          const latest = res.data[res.data.length - 1];
-          if (latest) {
-            setOrder(latest);
-            const status = latest.status;
-            if (status === "COMPLETE" || status === "REJECTED" || status === "CANCELLED") {
-              setLoading(false);
+        if (res.ok && Array.isArray(res.data)) {
+          const match = res.data.find((o) => o.order_id === orderId);
+          if (match !== null && match !== undefined) {
+            setOrder(match);
+            if (TERMINAL_STATUSES.has(match.status as string)) {
+              setPolling(false);
               return;
             }
           }
         }
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Error polling order status");
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "status fetch failed");
       }
-
-      if (pollCount < 30 && !cancelled) {
-        timer = setTimeout(poll, 1000);
-      } else {
-        setLoading(false);
+      if (attempts >= 20) {
+        setPolling(false);
+        return;
       }
+      timer = setTimeout(poll, 1500);
     };
 
     void poll();
-
     return () => {
       cancelled = true;
-      if (timer) clearTimeout(timer);
+      if (timer !== null) clearTimeout(timer);
     };
-  }, [submittedOrder, activeAcc]);
+  }, [account, orderId]);
 
-  if (submittedGtt) {
-    return (
-      <div className="flex flex-col items-center justify-center p-6 text-center gap-3">
-        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-          <CheckCircle2 className="h-6 w-6" />
-        </div>
-        <div className="flex flex-col gap-1">
-          <h4 className="font-semibold text-foreground text-sm">GTT Trigger Created</h4>
-          <p className="text-[11px] text-muted-foreground">
-            Trigger ID: <strong className="font-mono text-foreground">{submittedGtt.triggerId}</strong>
-          </p>
-        </div>
-        <div className="flex items-center gap-2 mt-3">
-          <button
-            type="button"
-            onClick={onNewOrder}
-            className="rounded px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"
-          >
-            Place Another
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            Done
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const status = order?.status;
-  const isComplete = status === "COMPLETE";
-  const isRejected = status === "REJECTED";
-  const isCancelled = status === "CANCELLED";
+  const status = order?.status ?? "PENDING";
+  const isTerminal = TERMINAL_STATUSES.has(status as string);
 
   return (
-    <div className="flex flex-col items-center justify-center p-6 text-center gap-3">
-      {loading ? (
-        <>
-          <Loader2 className="h-10 w-10 text-primary animate-spin" />
-          <div className="flex flex-col gap-1">
-            <h4 className="font-semibold text-foreground text-sm">Order Placed</h4>
-            <p className="text-[11px] text-muted-foreground">
-              Waiting for exchange confirmation... ID:{" "}
-              <span className="font-mono">{submittedOrder?.orderId}</span>
-            </p>
-          </div>
-        </>
-      ) : isComplete ? (
-        <>
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-500">
-            <CheckCircle2 className="h-6 w-6" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h4 className="font-semibold text-emerald-500 text-sm">Order Executed</h4>
-            <p className="text-[11px] text-muted-foreground">
-              Filled {order?.filled_quantity} / {order?.quantity} @ ₹
-              {formatPrice(order?.average_price ?? 0)}
-            </p>
-          </div>
-        </>
-      ) : isRejected ? (
-        <>
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-            <XCircle className="h-6 w-6" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h4 className="font-semibold text-destructive text-sm">Order Rejected</h4>
-            <p className="text-[11px] text-muted-foreground max-w-xs">
-              {order?.status_message ?? "The order was rejected by exchange or broker."}
-            </p>
-          </div>
-        </>
-      ) : isCancelled ? (
-        <>
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <X className="h-6 w-6" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h4 className="font-semibold text-foreground text-sm">Order Cancelled</h4>
-            <p className="text-[11px] text-muted-foreground">
-              Order {submittedOrder?.orderId} was cancelled.
-            </p>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
-            <Info className="h-6 w-6" />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h4 className="font-semibold text-foreground text-sm">Order Status: {status ?? "PENDING"}</h4>
-            <p className="text-[11px] text-muted-foreground">
-              Order ID: <span className="font-mono">{submittedOrder?.orderId}</span>
-            </p>
-          </div>
-        </>
-      )}
+    <div className="flex flex-col gap-3">
+      <div className="rounded-sm border border-border bg-input p-3">
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-block rounded-sm px-2 py-0.5 text-[11px] font-medium ${pillClass(
+              status as string,
+            )}`}
+          >
+            {status}
+          </span>
+          {polling && !isTerminal ? (
+            <span className="text-[10px] text-muted-foreground">
+              Watching for updates…
+            </span>
+          ) : null}
+        </div>
 
-      {error && <p className="text-[10px] text-destructive">{error}</p>}
+        <div className="mt-2 flex flex-col gap-0.5 text-xs">
+          <div className="font-mono text-[11px] text-muted-foreground">
+            ID {orderId}
+          </div>
+          {order !== null ? (
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-[11px] font-medium ${
+                  order.transaction_type === "BUY"
+                    ? "text-success"
+                    : "text-destructive"
+                }`}
+              >
+                {order.transaction_type}
+              </span>
+              <span>{order.quantity}</span>
+              <span className="font-mono">
+                {order.exchange}:{order.tradingsymbol}
+              </span>
+              <span className="ml-auto font-tabular text-[11px]">
+                {order.average_price > 0
+                  ? `@ ₹${formatPrice(order.average_price)}`
+                  : `@ ₹${formatPrice(order.price)}`}
+              </span>
+            </div>
+          ) : null}
+          {order !== null && order.filled_quantity !== order.quantity ? (
+            <div className="font-tabular text-[10px] text-muted-foreground">
+              Filled {order.filled_quantity} / {order.quantity}
+            </div>
+          ) : null}
+          {status === "REJECTED" && order?.status_message !== undefined ? (
+            <div className="mt-1 text-[11px] text-destructive">
+              {order.status_message}
+            </div>
+          ) : null}
+        </div>
+      </div>
 
-      <div className="flex items-center gap-2 mt-3">
+      {error !== null ? (
+        <div className="text-[11px] text-destructive">{error}</div>
+      ) : null}
+
+      <div className="flex items-center justify-end gap-2">
         <button
           type="button"
-          onClick={onNewOrder}
-          className="rounded px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted"
+          onClick={onPlaceAnother}
+          className="rounded-sm bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:opacity-90 cursor-pointer"
         >
-          Place Another
+          Place another
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="rounded bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          className="rounded-sm bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 cursor-pointer"
         >
-          Done
+          Close
         </button>
       </div>
     </div>
   );
+}
+
+function GttCreatedView({
+  triggerId,
+  wasEdit,
+  onClose,
+  onPlaceAnother,
+}: {
+  triggerId: number | string;
+  wasEdit: boolean;
+  onClose: () => void;
+  onPlaceAnother: () => void;
+}): React.ReactElement {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="rounded-sm border border-border bg-input p-3 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="rounded-sm bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">
+            {wasEdit ? "UPDATED" : "CREATED"}
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            {wasEdit
+              ? "Trigger updated; Kite will use the new condition / orders."
+              : "Trigger is now active and will fire when the condition is met."}
+          </span>
+        </div>
+        <div className="mt-2 font-mono text-[11px] text-muted-foreground">
+          Trigger ID {triggerId}
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <button
+          type="button"
+          onClick={onPlaceAnother}
+          className="rounded-sm bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:opacity-90 cursor-pointer"
+        >
+          Place another
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-sm bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 cursor-pointer"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function pillClass(status: string): string {
+  switch (status) {
+    case "COMPLETE":
+      return "bg-success/15 text-success";
+    case "REJECTED":
+      return "bg-destructive/15 text-destructive";
+    case "CANCELLED":
+      return "bg-muted text-muted-foreground";
+    case "OPEN":
+    case "TRIGGER PENDING":
+      return "bg-primary/15 text-primary";
+    default:
+      return "bg-warning/15 text-warning";
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// Sub-sections + helpers
+// ─────────────────────────────────────────────────────────────────────
+
+function RegularDetails({
+  variety,
+  setVariety,
+  product,
+  setProduct,
+  orderType,
+  setOrderType,
+  price,
+  setPrice,
+  triggerPrice,
+  setTriggerPrice,
+  validity,
+  setValidity,
+}: {
+  variety: Variety;
+  setVariety: (v: Variety) => void;
+  product: Product;
+  setProduct: (p: Product) => void;
+  orderType: OrderType;
+  setOrderType: (t: OrderType) => void;
+  price: number;
+  setPrice: (n: number) => void;
+  triggerPrice: number;
+  setTriggerPrice: (n: number) => void;
+  validity: "DAY" | "IOC";
+  setValidity: (v: "DAY" | "IOC") => void;
+}): React.ReactElement {
+  const allowedTypes: OrderType[] =
+    variety === "co" ? ["MARKET", "LIMIT"] : ["MARKET", "LIMIT", "SL", "SL-M"];
+  const showPrice = orderType === "LIMIT" || orderType === "SL";
+  const showTrigger =
+    orderType === "SL" || orderType === "SL-M" || variety === "co";
+
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <Field label="Variety">
+        <select
+          value={variety}
+          onChange={(e) => setVariety(e.target.value as Variety)}
+          className={TEXT_INPUT_CLASS}
+        >
+          <option value="regular">regular</option>
+          <option value="amo">AMO</option>
+          <option value="co">cover</option>
+        </select>
+      </Field>
+      <Field label="Product">
+        <select
+          value={product}
+          onChange={(e) => setProduct(e.target.value as Product)}
+          disabled={variety === "co"}
+          className={`${TEXT_INPUT_CLASS} disabled:opacity-60`}
+        >
+          <option value="MIS">MIS</option>
+          <option value="CNC">CNC</option>
+          <option value="NRML">NRML</option>
+        </select>
+      </Field>
+      <Field label="Order type">
+        <select
+          value={orderType}
+          onChange={(e) => setOrderType(e.target.value as OrderType)}
+          className={TEXT_INPUT_CLASS}
+        >
+          {allowedTypes.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Price" muted={!showPrice}>
+        <input
+          type="number"
+          min={0}
+          step={0.05}
+          value={price === 0 && !showPrice ? "" : price}
+          disabled={!showPrice}
+          onChange={(e) => setPrice(Number(e.target.value))}
+          className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
+        />
+      </Field>
+      <Field
+        label={variety === "co" ? "SL trigger" : "Trigger price"}
+        muted={!showTrigger}
+      >
+        <input
+          type="number"
+          min={0}
+          step={0.05}
+          value={triggerPrice === 0 && !showTrigger ? "" : triggerPrice}
+          disabled={!showTrigger}
+          onChange={(e) => setTriggerPrice(Number(e.target.value))}
+          className={`${NUMBER_INPUT_CLASS} disabled:opacity-50`}
+        />
+      </Field>
+      {variety !== "amo" ? (
+        <Field label="Validity">
+          <select
+            value={validity}
+            onChange={(e) => setValidity(e.target.value as "DAY" | "IOC")}
+            className={TEXT_INPUT_CLASS}
+          >
+            <option value="DAY">DAY</option>
+            <option value="IOC">IOC</option>
+          </select>
+        </Field>
+      ) : null}
+    </div>
+  );
+}
+
+function GttDetails({
+  gttType,
+  setGttType,
+  gttProduct,
+  setGttProduct,
+  lastPrice,
+  setLastPrice,
+  singleTrigger,
+  setSingleTrigger,
+  stopLoss,
+  setStopLoss,
+  target,
+  setTarget,
+  leg1Price,
+  setLeg1Price,
+  leg2Price,
+  setLeg2Price,
+}: {
+  gttType: GttType;
+  setGttType: (t: GttType) => void;
+  gttProduct: Product;
+  setGttProduct: (p: Product) => void;
+  lastPrice: number;
+  setLastPrice: (n: number) => void;
+  singleTrigger: number;
+  setSingleTrigger: (n: number) => void;
+  stopLoss: number;
+  setStopLoss: (n: number) => void;
+  target: number;
+  setTarget: (n: number) => void;
+  leg1Price: number;
+  setLeg1Price: (n: number) => void;
+  leg2Price: number;
+  setLeg2Price: (n: number) => void;
+}): React.ReactElement {
+  return (
+    <div className="grid grid-cols-3 gap-2">
+      <Field label="Type">
+        <select
+          value={gttType}
+          onChange={(e) => setGttType(e.target.value as GttType)}
+          className={TEXT_INPUT_CLASS}
+        >
+          <option value="single">single</option>
+          <option value="two-leg">OCO</option>
+        </select>
+      </Field>
+      <Field label="Product">
+        <select
+          value={gttProduct}
+          onChange={(e) => setGttProduct(e.target.value as Product)}
+          className={TEXT_INPUT_CLASS}
+        >
+          <option value="CNC">CNC</option>
+          <option value="MIS">MIS</option>
+          <option value="NRML">NRML</option>
+        </select>
+      </Field>
+      <Field label="Last price (ref)">
+        <input
+          type="number"
+          min={0}
+          step={0.05}
+          value={lastPrice}
+          onChange={(e) => setLastPrice(Number(e.target.value))}
+          className={NUMBER_INPUT_CLASS}
+        />
+      </Field>
+      {gttType === "single" ? (
+        <>
+          <Field label="Trigger value">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={singleTrigger}
+              onChange={(e) => setSingleTrigger(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+          <Field label="Limit price">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={leg1Price}
+              onChange={(e) => setLeg1Price(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+        </>
+      ) : (
+        <>
+          <Field label="Stop-loss trigger">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={stopLoss}
+              onChange={(e) => setStopLoss(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+          <Field label="Target trigger">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={target}
+              onChange={(e) => setTarget(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+          <Field label="SL limit">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={leg1Price}
+              onChange={(e) => setLeg1Price(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+          <Field label="Target limit">
+            <input
+              type="number"
+              min={0}
+              step={0.05}
+              value={leg2Price}
+              onChange={(e) => setLeg2Price(Number(e.target.value))}
+              className={NUMBER_INPUT_CLASS}
+            />
+          </Field>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MarginBlock({
+  margin,
+  override,
+  onOverrideChange,
+}: {
+  margin: { loading: boolean; info: MarginInfo | null; error: string | null };
+  override: boolean;
+  onOverrideChange: (v: boolean) => void;
+}): React.ReactElement {
+  const info = margin.info;
+  const shortfall = info?.shortfall ?? 0;
+
+  return (
+    <div className="min-h-[148px]">
+      <div className="flex items-baseline justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
+        <span>Pre-trade check</span>
+        <span className={margin.loading ? "" : "invisible"}>Loading…</span>
+      </div>
+      <div className="mt-1 grid grid-cols-3 gap-2 text-xs font-tabular">
+        <MarginCell
+          label="Required"
+          value={info ? `₹${formatPrice(info.required ?? 0)}` : "—"}
+        />
+        <MarginCell
+          label="Available"
+          value={info ? `₹${formatPrice(info.available ?? 0)}` : "—"}
+        />
+        <MarginCell
+          label="Shortfall"
+          value={info ? `₹${formatPrice(shortfall)}` : "—"}
+          valueClass={
+            info === null
+              ? "text-muted-foreground"
+              : shortfall > 0
+                ? "text-destructive"
+                : "text-success"
+          }
+        />
+      </div>
+
+      {/* Charges breakdown */}
+      <div className="mt-2 rounded-sm border border-border bg-input/40 p-2 text-[10px]">
+        <div className="mb-1 flex items-baseline justify-between uppercase tracking-wide text-muted-foreground">
+          <span>Estimated charges</span>
+          <span className="font-tabular text-[11px] text-foreground">
+            {info?.charges
+              ? `₹${formatPrice(info.charges.total)}`
+              : "—"}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-x-2 gap-y-0.5 font-tabular text-[10px]">
+          <ChargeRow
+            label="Brokerage"
+            value={info?.charges?.brokerage}
+          />
+          <ChargeRow
+            label="STT/CTT"
+            value={info?.charges?.transactionTax}
+          />
+          <ChargeRow
+            label="GST"
+            value={info?.charges?.gst}
+          />
+          <ChargeRow
+            label="Exch. txn"
+            value={info?.charges?.exchangeTurnoverCharge}
+          />
+          <ChargeRow
+            label="SEBI"
+            value={info?.charges?.sebiTurnoverCharge}
+          />
+          <ChargeRow
+            label="Stamp"
+            value={info?.charges?.stampDuty}
+          />
+        </div>
+      </div>
+
+      <div className="mt-1 min-h-[18px] text-[11px]">
+        {margin.error !== null ? (
+          <span className="text-destructive">{margin.error}</span>
+        ) : info !== null && shortfall > 0 ? (
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              className="accent-destructive"
+              checked={override}
+              onChange={(e) => onOverrideChange(e.target.checked)}
+            />
+            Override and place anyway
+          </label>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ChargeRow({
+  label,
+  value,
+}: {
+  label: string;
+  value?: number;
+}): React.ReactElement {
+  return (
+    <div className="flex items-baseline justify-between gap-1">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="text-foreground">
+        {typeof value === "number" ? `₹${value.toFixed(2)}` : "—"}
+      </span>
+    </div>
+  );
+}
+
+function MarginCell({
+  label,
+  value,
+  valueClass,
+}: {
+  label: string;
+  value: string;
+  valueClass?: string;
+}): React.ReactElement {
+  return (
+    <div>
+      <div className="text-[10px] text-muted-foreground">{label}</div>
+      <div className={`text-foreground ${valueClass ?? ""}`}>{value}</div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  className,
+  muted,
+  children,
+}: {
+  label: string;
+  className?: string;
+  muted?: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <label className={`flex flex-col gap-1 ${className ?? ""}`}>
+      <span
+        className={`text-[10px] uppercase tracking-wide ${
+          muted === true ? "text-muted-foreground/60" : "text-muted-foreground"
+        }`}
+      >
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function SegBtn({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-sm border border-border px-2.5 py-0.5 text-xs transition-colors cursor-pointer ${
+        active
+          ? "bg-primary text-primary-foreground"
+          : "bg-input text-muted-foreground hover:text-foreground"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function roundTwo(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function useLiveLtp(
+  account: KiteAccount | undefined,
+  exchange: string,
+  tradingsymbol: string,
+): number | null {
+  const [ltp, setLtp] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!tradingsymbol) {
+      setLtp(null);
+      return;
+    }
+    let cancelled = false;
+
+    if (account && account.accessToken && !account.expired) {
+      kiteClient
+        .getQuoteLtp(account, `${exchange}:${tradingsymbol}`)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.ok && res.data) {
+            const key = `${exchange}:${tradingsymbol}`;
+            const item = res.data[key] ?? res.data[tradingsymbol];
+            if (item?.last_price && item.last_price > 0) {
+              setLtp(item.last_price);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [account, exchange, tradingsymbol]);
+
+  return ltp;
 }

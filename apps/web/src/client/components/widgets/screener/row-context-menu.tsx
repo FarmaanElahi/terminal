@@ -2,6 +2,7 @@ import type { List } from "@terminal/shared";
 import { Check } from "lucide-react";
 import type React from "react";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
+import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
 import {
   addSymbolsToList,
   removeSymbolsFromList,
@@ -35,9 +36,13 @@ export function RowContextMenuContent({
 }: RowContextMenuContentProps): React.ReactElement {
   const updateList = usePrefsStore((s) => s.updateList);
   const allLists = usePrefsStore((s) => s.lists);
+  const showOrderDialog = useKiteOrderDialog((s) => s.show);
 
   const isMulti = symbols.length > 1;
   const single = !isMulti ? (symbols[0] ?? null) : null;
+  const tradable =
+    single !== null &&
+    (single.startsWith("NSE:") || single.startsWith("BSE:") || !single.includes(":"));
 
   const memberState = (list: List): MembershipTriState => {
     const set = new Set(list.symbols ?? []);
@@ -120,6 +125,34 @@ export function RowContextMenuContent({
           )}
         </ContextMenuSubContent>
       </ContextMenuSub>
+      {!isMulti && tradable && single !== null ? (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onSelect={() =>
+              showOrderDialog({
+                symbol: single,
+                transactionType: "BUY",
+              })
+            }
+            className="text-success focus:text-success"
+          >
+            Buy on Kite…
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() =>
+              showOrderDialog({
+                symbol: single,
+                transactionType: "SELL",
+              })
+            }
+            className="text-destructive focus:text-destructive"
+          >
+            Sell on Kite…
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      ) : null}
       {!isMulti && single !== null && onCreateAlert !== undefined ? (
         <ContextMenuItem onSelect={() => onCreateAlert(single)}>
           Add alert…

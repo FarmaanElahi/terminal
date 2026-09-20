@@ -2,10 +2,20 @@ import React, { useState, useMemo } from "react";
 import type { WidgetProps } from "../../types/layout.js";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
+import { useKiteOrderDialog } from "../../stores/kite-order-dialog-store.js";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "../ui/context-menu.js";
 import { Search } from "lucide-react";
 
 export function WatchlistWidget({ instanceId }: WidgetProps): React.ReactElement {
   const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
+  const showOrderDialog = useKiteOrderDialog((s) => s.show);
   const symbols = useSymbolStore((s) => s.symbols);
   const search = useSymbolStore((s) => s.search);
   const isLoaded = useSymbolStore((s) => s.isLoaded);
@@ -53,26 +63,73 @@ export function WatchlistWidget({ instanceId }: WidgetProps): React.ReactElement
             <tbody className="divide-y divide-border/20">
               {filteredSymbols.map((item) => {
                 const isSelected = selectedSymbol === item.s;
+                const tickerOnly = item.n || (item.s.includes(":") ? item.s.split(":")[1] : item.s);
                 return (
-                  <tr
-                    key={item.s}
-                    onClick={() => setSelectedSymbol(item.s)}
-                    className={`cursor-pointer transition-colors ${
-                      isSelected
-                        ? "bg-primary/20 hover:bg-primary/25 font-medium"
-                        : "hover:bg-muted/40"
-                    }`}
-                  >
-                    <td className="py-1.5 px-3 font-semibold text-foreground">
-                      {item.n}
-                    </td>
-                    <td className="py-1.5 px-3 text-muted-foreground truncate max-w-[180px]">
-                      {item.d}
-                    </td>
-                    <td className="py-1.5 px-3 text-right text-[10px] text-muted-foreground font-mono">
-                      {item.exch}
-                    </td>
-                  </tr>
+                  <ContextMenu key={item.s}>
+                    <ContextMenuTrigger asChild>
+                      <tr
+                        onClick={() => setSelectedSymbol(item.s)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? "bg-primary/20 hover:bg-primary/25 font-medium"
+                            : "hover:bg-muted/40"
+                        }`}
+                      >
+                        <td className="py-1.5 px-3 font-semibold text-foreground">
+                          {item.n}
+                        </td>
+                        <td className="py-1.5 px-3 text-muted-foreground truncate max-w-[180px]">
+                          {item.d}
+                        </td>
+                        <td className="py-1.5 px-3 text-right text-[10px] text-muted-foreground font-mono">
+                          {item.exch}
+                        </td>
+                      </tr>
+                    </ContextMenuTrigger>
+                    <ContextMenuContent className="min-w-[180px]">
+                      <ContextMenuLabel className="font-mono text-[10px] text-muted-foreground">
+                        {item.s}
+                      </ContextMenuLabel>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() =>
+                          showOrderDialog({
+                            symbol: item.s,
+                            transactionType: "BUY",
+                          })
+                        }
+                        className="text-success focus:text-success"
+                      >
+                        Buy on Kite…
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() =>
+                          showOrderDialog({
+                            symbol: item.s,
+                            transactionType: "SELL",
+                          })
+                        }
+                        className="text-destructive focus:text-destructive"
+                      >
+                        Sell on Kite…
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void navigator.clipboard?.writeText(tickerOnly ?? "");
+                        }}
+                      >
+                        Copy ticker
+                      </ContextMenuItem>
+                      <ContextMenuItem
+                        onSelect={() => {
+                          void navigator.clipboard?.writeText(item.s);
+                        }}
+                      >
+                        Copy full symbol
+                      </ContextMenuItem>
+                    </ContextMenuContent>
+                  </ContextMenu>
                 );
               })}
             </tbody>

@@ -16,6 +16,8 @@ Both halves are versioned and developed together so the wire protocol between th
 | Path | Package | Role |
 |---|---|---|
 | [apps/extension](apps/extension) | `@terminal/extension` | Chrome MV3 sidepanel — Vite + CRXJS + React 19 + Tailwind 4 + shadcn/ui. Background service worker holds the single WebSocket to the proxy and fans out updates to UI panes. |
+| [apps/extension2](apps/extension2) | `@terminal/extension2` | Lightweight Chrome MV3 sidepanel iframe host with staging/prod environment selector, standard Settings (Backup & Restore), and TradingView symbol sync. |
+| [apps/web](apps/web) | `@terminal/web` | Fullstack web platform (Hono + React + Vite + Cloudflare Workers) embeddable inside the extension iframe. |
 | [apps/tv-realtime](apps/tv-realtime) | `@terminal/tv-realtime` | Cloudflare Worker, deployed as worker name **`tv-realtime`**. One Durable Object multiplexes many extension clients onto a single upstream TradingView socket. Also exposes HTTP (`/bars`, `/chart`, `/quote`, `/quotes`, `/scan`, `/health`) and MCP (`POST /mcp`). See [apps/tv-realtime/CLAUDE.md](apps/tv-realtime/CLAUDE.md) for in-app conventions. |
 | [packages/shared](packages/shared) | `@terminal/shared` | Pure TypeScript core — formula engine, OHLCV ring buffer, screener logic, domain types. No DOM, no Chrome APIs. Consumed by the extension. |
 

@@ -288,7 +288,7 @@ In RAM, `MatrixStore` maintains:
    - `closes: Float32Array` (offset: `base + 8000`, length: 500)
    - `volumes: Float32Array` (offset: `base + 10000`, length: 500)
 3. Zero allocation: indicator formulas read directly from typed array views without allocating intermediate objects.
-4. Bar `499` in-place live overlay: updated every minute from the TradingView bulk snapshot during active market hours.
+4. Bar `499` in-place live overlay: updated every minute from TradingView delta snapshots (`last_bar_update_time > lastWatermarkTs`), patching only active symbols and skipping quiet periods.
 
 ---
 

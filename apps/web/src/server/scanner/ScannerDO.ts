@@ -317,7 +317,7 @@ export class ScannerDO extends DurableObject<Env> {
       if (msg.type === "subscribe" && msg.req) {
         ws.serializeAttachment({ req: msg.req });
         const result = await this.scan(msg.req);
-        ws.send(JSON.stringify({ type: "scan_update", ...result }));
+        ws.send(JSON.stringify({ type: "scan_update", id: msg.id, ...result }));
         return;
       }
     } catch (err) {

@@ -16,6 +16,7 @@ import {
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useSymbolStore } from "../../../stores/symbol-store.js";
 import { getBuiltInList, isBuiltInListId } from "./built-in-lists.js";
+import { ScannerTransport } from "./scanner-transport.js";
 import type {
   BarsState,
   ColumnValue,
@@ -313,25 +314,6 @@ export function useScreenerData(
     return userLists.find((l) => l.id === listId) ?? null;
   }, [listId, userLists]);
 
-  const [rawRows, setRawRows] = useState<ScreenerRow[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [filteredCount, setFilteredCount] = useState(0);
-  const [unfilteredCount, setUnfilteredCount] = useState(0);
-  const [status, setStatus] = useState<ScreenerStatus>("idle");
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(null);
-  const [refreshingSnapshot, setRefreshingSnapshot] = useState(false);
-  const [evalDurationMs, setEvalDurationMs] = useState<number | null>(null);
-  const [durationMs, setDurationMs] = useState<number | null>(null);
-
-  // Guard against race conditions and overlapping requests
-  const scanSeqRef = useRef(0);
-  const inFlightRef = useRef(false);
-
-  const setVisibleSymbols = useCallback((_symbols: ReadonlyArray<string>) => {
-    // No-op for server-driven screener (ScreenerTable virtualizes all rows in memory)
-  }, []);
-
   const universeParams = useMemo(() => {
     return buildUniverseParams(resolvedList, userListsRef.current);
   }, [resolvedList, userLists]);
@@ -352,8 +334,46 @@ export function useScreenerData(
 
   const market = universeParams.market ?? "india";
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const activePayloadRef = useRef<ScanRequest | null>(null);
+  const [rawRows, setRawRows] = useState<ScreenerRow[]>(() => {
+    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    if (!cached) return [];
+    const colIds = cached.columns ?? requestedColumns.map((c) => c.id);
+    return mapScanRowsToScreenerRows(cached.rows, colIds);
+  });
+  const [totalCount, setTotalCount] = useState(() => {
+    return ScannerTransport.getInstance(market).getLatestResponse()?.total ?? 0;
+  });
+  const [filteredCount, setFilteredCount] = useState(() => {
+    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    return cached?.filteredCount ?? cached?.filterCount ?? cached?.rows.length ?? 0;
+  });
+  const [unfilteredCount, setUnfilteredCount] = useState(() => {
+    return ScannerTransport.getInstance(market).getLatestResponse()?.total ?? 0;
+  });
+  const [status, setStatus] = useState<ScreenerStatus>(() => {
+    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    return cached ? (cached.rows.length === 0 ? "empty" : "ready") : "idle";
+  });
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(() => {
+    return ScannerTransport.getInstance(market).getLatestResponse() ? Date.now() : null;
+  });
+  const [refreshingSnapshot, setRefreshingSnapshot] = useState(false);
+  const [evalDurationMs, setEvalDurationMs] = useState<number | null>(() => {
+    return ScannerTransport.getInstance(market).getLatestResponse()?.evalDurationMs ?? null;
+  });
+  const [durationMs, setDurationMs] = useState<number | null>(() => {
+    return ScannerTransport.getInstance(market).getLatestResponse()?.durationMs ?? null;
+  });
+
+  // Guard against race conditions and overlapping requests
+  const scanSeqRef = useRef(0);
+  const inFlightRef = useRef(false);
+
+  const setVisibleSymbols = useCallback((_symbols: ReadonlyArray<string>) => {
+    // No-op for server-driven screener (ScreenerTable virtualizes all rows in memory)
+  }, []);
+
   const requestedColumnsRef = useRef(requestedColumns);
   requestedColumnsRef.current = requestedColumns;
 
@@ -371,78 +391,14 @@ export function useScreenerData(
     inFlightRef.current = false;
   }, []);
 
-  // Establish persistent WebSocket connection for real-time streaming updates
+  // Connect to persistent singleton ScannerTransport across tab switches
   useEffect(() => {
-    let ws: WebSocket | null = null;
-    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-    let pingInterval: ReturnType<typeof setInterval> | null = null;
-    let isDisposed = false;
-
-    const connect = () => {
-      if (isDisposed) return;
-      try {
-        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const wsUrl = `${protocol}//${window.location.host}/api/screener/ws?market=${encodeURIComponent(market)}`;
-        ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          // Send active query subscription as soon as socket connects
-          if (activePayloadRef.current && ws?.readyState === WebSocket.OPEN) {
-            ws.send(
-              JSON.stringify({
-                type: "subscribe",
-                req: activePayloadRef.current,
-              }),
-            );
-          }
-        };
-
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data);
-            if (msg.type === "scan_result" || msg.type === "scan_update") {
-              const res = (msg.result ?? msg) as ScanResponse;
-              const colIds = res.columns ?? requestedColumnsRef.current.map((c) => c.id);
-              applyScanResponse(res, colIds);
-            }
-          } catch (e) {
-            console.error("[use-screener-data] WS message error:", e);
-          }
-        };
-
-        ws.onclose = () => {
-          wsRef.current = null;
-          if (!isDisposed) {
-            reconnectTimeout = setTimeout(connect, 3000);
-          }
-        };
-
-        ws.onerror = (e) => {
-          console.warn("[use-screener-data] WS error:", e);
-        };
-      } catch (err) {
-        console.warn("[use-screener-data] WS connection failed:", err);
-      }
-    };
-
-    connect();
-
-    pingInterval = setInterval(() => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: "ping" }));
-      }
-    }, 25_000);
-
-    return () => {
-      isDisposed = true;
-      if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (pingInterval) clearInterval(pingInterval);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
+    const transport = ScannerTransport.getInstance(market);
+    const unsubscribe = transport.subscribe((data) => {
+      const colIds = data.columns ?? requestedColumnsRef.current.map((c) => c.id);
+      applyScanResponse(data, colIds);
+    });
+    return unsubscribe;
   }, [market, applyScanResponse]);
 
   const executeScan = useCallback(
@@ -467,7 +423,7 @@ export function useScreenerData(
       if (isRefresh) {
         setRefreshingSnapshot(true);
       } else {
-        setStatus("loading");
+        setStatus((prev) => (prev === "ready" ? "ready" : "loading"));
         setError(undefined);
       }
 
@@ -481,38 +437,15 @@ export function useScreenerData(
           columns: requestedColumns,
           sort: sortParam,
         };
-        activePayloadRef.current = payload;
 
-        // If WebSocket stream is connected, send query over socket for instant evaluation
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: "subscribe",
-              id: String(currentSeq),
-              req: payload,
-            }),
-          );
-          return;
-        }
-
-        // Fallback to HTTP POST if WebSocket is offline or connecting
-        const resp = await fetch("/api/screener/scan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-
-        if (!resp.ok) {
-          const text = await resp.text().catch(() => "");
-          throw new Error(`Scan request failed: HTTP ${resp.status} ${text}`);
-        }
+        const transport = ScannerTransport.getInstance(market);
+        const data = await transport.scan(payload);
 
         // Drop out-of-order response if a newer scan was started
         if (currentSeq !== scanSeqRef.current) {
           return;
         }
 
-        const data = (await resp.json()) as ScanResponse;
         const colIds = data.columns ?? requestedColumns.map((c) => c.id);
         applyScanResponse(data, colIds);
       } catch (err) {
@@ -528,7 +461,7 @@ export function useScreenerData(
         }
       }
     },
-    [resolvedList, universeParams, conditions, requestedColumns, sortParam, applyScanResponse],
+    [resolvedList, universeParams, conditions, requestedColumns, sortParam, market, applyScanResponse],
   );
 
   // Initial scan or list/filter/sort change

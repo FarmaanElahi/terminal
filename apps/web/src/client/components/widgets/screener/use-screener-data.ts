@@ -479,19 +479,6 @@ export function useScreenerData(
     };
   }, [executeScan]);
 
-  // Periodic polling for live quotes at standard configured refresh interval
-  useEffect(() => {
-    if (status !== "ready" && status !== "empty") return;
-
-    const timer = setInterval(() => {
-      void executeScan(true);
-    }, cadenceMs);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [executeScan, cadenceMs, status]);
-
   // Re-map rows with latest metadata (e.g. logos, company names) when symbol catalog loads/updates
   useEffect(() => {
     if (rawRows.length === 0 || symbolCatalog.length === 0) return;

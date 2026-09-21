@@ -135,27 +135,34 @@ stateDiagram-v2
   ```
   This ensures query state survives hibernation cycles without any disk storage writes.
 
-### 5.2 Message Protocol Specification
+### 5.2 Multi-Query Subscription Multiplexing (`subId`)
+
+In trading workspaces, users frequently place multiple independent screeners side-by-side (e.g. Watchlist in Pane 1 and RSI Screener in Pane 2). Rather than opening multiple WebSockets or allowing queries to overwrite each other, `ScannerDO` and `ScannerTransport` multiplex queries over **1 persistent socket connection** using a subscription identifier (`subId`):
 
 ```
-Client                                                  ScannerDO
-  |                                                         |
-  |--- {"type":"ping"} ------------------------------------>|
-  |<-- {"type":"pong", "ts": 1726912345678} ----------------|
-  |                                                         |
-  |--- {"type":"subscribe", "id":"1", "req":{...}} -------->|
-  |    (Stores attachment & runs instant scan)              |
-  |<-- {"type":"scan_update", "id":"1", rows: [...]} -------|
-  |                                                         |
-  |    [1-Minute Market Alarm Triggers]                     |
-  |<-- {"type":"scan_update", rows: [...]} (push) ----------|
-  |                                                         |
-  |--- {"type":"scan", "id":"2", "req":{...}} ------------->|
-  |<-- {"type":"scan_result", "id":"2", rows: [...]} -------|
+Client                                                         ScannerDO
+  |                                                                |
+  |--- {"type":"subscribe","subId":"pane-1","id":"1","req":{...}} ->|
+  |    (Stores attachment.subs['pane-1'] & runs instant scan)      |
+  |<-- {"type":"scan_update","subId":"pane-1","id":"1", rows: [...]} |
+  |                                                                |
+  |--- {"type":"subscribe","subId":"pane-2","id":"2","req":{...}} ->|
+  |    (Stores attachment.subs['pane-2'] & runs instant scan)      |
+  |<-- {"type":"scan_update","subId":"pane-2","id":"2", rows: [...]} |
+  |                                                                |
+  |    [1-Minute Market Alarm Triggers]                            |
+  |<-- {"type":"scan_update","subId":"pane-1", rows: [...]} (push)-|
+  |<-- {"type":"scan_update","subId":"pane-2", rows: [...]} (push)-|
+  |                                                                |
+  |    [User closes Pane 1]                                        |
+  |--- {"type":"unsubscribe","subId":"pane-1"} -------------------->|
+  |    (Removes 'pane-1'; 'pane-2' remains active & streaming)     |
+  |<-- {"type":"unsubscribed","subId":"pane-1"} -------------------|
 ```
 
-* **`subscribe`**: Attaches active `ScanRequest` to the socket, evaluates immediately, and subscribes the client to live 1-minute alarm broadcasts.
-* **`scan`**: One-shot AST scan evaluating query and returning `scan_result` with matching `id`.
+* **`subscribe`**: Attaches a named query `[subId]: ScanRequest` to the socket attachment, evaluates immediately, and subscribes the `subId` stream to live 1-minute alarm broadcasts.
+* **`unsubscribe`**: Removes the specific `subId` from `attachment.subs`. Other open widgets remain active. When all `subId`s are removed, the DO pauses scans for that socket during alarm cycles.
+* **`scan`**: One-shot AST scan evaluating query and returning `scan_result` with matching `id` and `subId`.
 * **`ping` / `pong`**: Heartbeat every 25 seconds keeping intermediary NAT/proxies alive.
 * **`error`**: Structured error payload (`{ type: "error", message, id? }`).
 
@@ -163,43 +170,44 @@ Client                                                  ScannerDO
 
 ## 6. Client-Side Persistent Singleton Transport (`ScannerTransport`)
 
-### 6.1 The Tab-Switching Dilemma
-In multi-tab trading terminals, users constantly navigate between **Screener**, **Charts**, **DOM Order Book**, and **Positions**.
-When WebSocket lifecycle was bound to React's `useEffect` inside `use-screener-data.ts`:
-1. Navigating to the Chart tab unmounted the Screener widget, calling `ws.close()`.
-2. Navigating back to the Screener tab triggered a new WebSocket connection, TCP/TLS handshake, and query subscription.
-3. The UI flashed an empty state or loading spinner for 200–500 ms on every tab switch.
+### 6.1 The Tab-Switching & Multi-Widget Dilemma
+In multi-tab trading terminals, users constantly navigate between **Screener**, **Charts**, **DOM Order Book**, and **Positions**, often with multiple screener widgets configured in a split layout.
+1. Without a singleton transport, switching tabs unmounted widgets, triggering reconnect loops.
+2. Without subscription multiplexing, opening two screeners simultaneously caused the second query to overwrite the first.
 
-### 6.2 The Solution: `ScannerTransport` Singleton
-Connection management was moved out of React components into `ScannerTransport`:
+### 6.2 The Solution: Multiplexed `ScannerTransport` Singleton
+Connection and subscription management is centralized in `ScannerTransport`:
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph Browser["Browser Window"]
-        Tab1["Screener Tab"]
-        Tab2["Secondary Screener Widget"]
+        Tab1["Pane 1: Watchlist Widget<br/>(subId: 'pane-1')"]
+        Tab2["Pane 2: Technical Screener<br/>(subId: 'pane-2')"]
         ST["ScannerTransport.getInstance('india')<br/>(Strict Singleton)"]
-        Cache["In-Memory ScanResponse Cache"]
+        SubMap["Subscriptions Map<br/>'pane-1' ➔ Callback 1<br/>'pane-2' ➔ Callback 2"]
+        CacheMap["Per-Widget Cache Map<br/>'pane-1' ➔ Result 1<br/>'pane-2' ➔ Result 2"]
 
         Tab1 -- subscribe / unsub --> ST
         Tab2 -- subscribe / unsub --> ST
-        ST <--> Cache
+        ST <--> SubMap
+        ST <--> CacheMap
     end
 
-    subgraph Edge["Cloudflare Workers"]
+    subgraph Edge["Cloudflare Workers & DO"]
         WS["GET /api/screener/ws?market=india"]
     end
 
-    ST <== "1 Persistent WebSocket Connection" ==> WS
+    ST <== "1 Multiplexed WebSocket Connection" ==> WS
 ```
 
-* **Strict 1 Connection per Market:** `ScannerTransport.getInstance(market)` maintains a single persistent socket across the entire browser session.
-* **Zero Disconnects on Tab Switch:** When the Screener unmounts, it unregisters its callback from `subscribers`, but `ScannerTransport` **deliberately keeps the WebSocket open and warm**.
-* **0 ms Instant Render on Return:** `ScannerTransport` caches the latest `ScanResponse`. When `useScreenerData` mounts upon tab return, it initializes state directly from `transport.getLatestResponse()`—providing **instant rendering with 0 ms visual latency**.
+* **Strict 1 Connection per Market:** `ScannerTransport.getInstance(market)` maintains a single persistent socket across all widgets and tabs.
+* **Query Isolation by `subId`:** Each widget registers with its `subId` (derived from widget `instanceId`). Data responses and push updates are routed strictly to the corresponding widget listener.
+* **Per-Widget In-Memory Caching:** `ScannerTransport` caches the latest `ScanResponse` per `subId`. When switching between tabs, each screener widget re-hydrates instantly with **0 ms visual latency**.
+* **Independent Unsubscribe:** Closing or switching away from one pane only unregisters that pane's `subId`. Other visible panes continue streaming without interruption.
 * **Automated Resilience:**
   - Pings every 25s.
   - Automatically reconnects with linear backoff (2.5s) if connection drops.
-  - Automatically re-subscribes active query payload upon reconnection.
+  - Automatically re-subscribes all active `subId` queries upon reconnection.
   - Gracefully falls back to HTTP `POST /api/screener/scan` if WebSockets are offline.
 
 ---

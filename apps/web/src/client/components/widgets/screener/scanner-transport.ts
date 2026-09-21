@@ -1,7 +1,7 @@
 /**
  * Singleton client transport for Screener WebSocket streaming (/api/screener/ws).
  * Maintains strictly 1 persistent WebSocket connection per market across tab transitions
- * and widget lifecycle events, preventing reconnection loops and providing 0-lag caching.
+ * and widget lifecycle events, supporting multi-query subscription multiplexing.
  * Zero non-null assertions (!).
  */
 
@@ -17,6 +17,12 @@ interface PendingRequest {
   resolve: (res: ScanResponse) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  subId?: string;
+}
+
+interface ActiveSubscription {
+  listener: ScannerListener;
+  req: ScanRequest | null;
 }
 
 export class ScannerTransport {
@@ -29,10 +35,10 @@ export class ScannerTransport {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
 
-  private activePayload: ScanRequest | null = null;
-  private latestResponse: ScanResponse | null = null;
+  // Multiplexed subscriptions by subId (e.g. widget instanceId)
+  private readonly subscriptions = new Map<string, ActiveSubscription>();
+  private readonly latestResponses = new Map<string, ScanResponse>();
 
-  private readonly subscribers = new Set<ScannerListener>();
   private readonly statusSubscribers = new Set<(status: ScannerConnectionStatus) => void>();
   private connectionStatus: ScannerConnectionStatus = "disconnected";
 
@@ -73,8 +79,17 @@ export class ScannerTransport {
     return this.ws !== null && this.ws.readyState === WebSocket.OPEN;
   }
 
-  getLatestResponse(): ScanResponse | null {
-    return this.latestResponse;
+  /**
+   * Returns the latest cached response for a specific subId, or the first available cached response.
+   */
+  getLatestResponse(subId = "default"): ScanResponse | null {
+    const direct = this.latestResponses.get(subId);
+    if (direct !== undefined) return direct;
+    if (subId === "default") {
+      const first = this.latestResponses.values().next();
+      return first.done ? null : first.value;
+    }
+    return null;
   }
 
   subscribeStatus(cb: (status: ScannerConnectionStatus) => void): () => void {
@@ -140,16 +155,19 @@ export class ScannerTransport {
             }
           }, 25_000);
 
-          // Immediately resubscribe active query if present and subscribers exist
-          if (this.activePayload && this.subscribers.size > 0) {
-            try {
-              ws.send(
-                JSON.stringify({
-                  type: "subscribe",
-                  req: this.activePayload,
-                }),
-              );
-            } catch {}
+          // Resubscribe all active subscriptions on open
+          for (const [subId, entry] of this.subscriptions.entries()) {
+            if (entry.req) {
+              try {
+                ws.send(
+                  JSON.stringify({
+                    type: "subscribe",
+                    subId,
+                    req: entry.req,
+                  }),
+                );
+              } catch {}
+            }
           }
 
           resolve();
@@ -219,9 +237,10 @@ export class ScannerTransport {
     }
 
     if (data.type === "scan_result" || data.type === "scan_update") {
-      const { type: _type, id: _id, result, ...rest } = data;
+      const { type: _type, id: _id, subId: _subId, result, ...rest } = data;
       const res = (result ?? rest) as ScanResponse;
-      this.latestResponse = res;
+      const targetSubId = typeof data.subId === "string" ? data.subId : "default";
+      this.latestResponses.set(targetSubId, res);
 
       if (data.id != null) {
         const idKey = String(data.id);
@@ -233,11 +252,20 @@ export class ScannerTransport {
         }
       }
 
-      for (const sub of this.subscribers) {
+      const directSub = this.subscriptions.get(targetSubId);
+      if (directSub) {
         try {
-          sub(res);
+          directSub.listener(res);
         } catch (err) {
-          console.warn("[ScannerTransport] subscriber callback error:", err);
+          console.warn(`[ScannerTransport] subscriber callback error for ${targetSubId}:`, err);
+        }
+      } else if (!data.subId) {
+        for (const s of this.subscriptions.values()) {
+          try {
+            s.listener(res);
+          } catch (err) {
+            console.warn("[ScannerTransport] broadcast subscriber callback error:", err);
+          }
         }
       }
       return;
@@ -257,23 +285,30 @@ export class ScannerTransport {
   }
 
   /**
-   * Subscribe to scanner updates.
-   * If a cached response is available, it is dispatched immediately via microtask.
-   * Unsubscribing removes the callback but keeps the underlying WebSocket alive.
+   * Subscribe to scanner updates for a specific subscription ID (e.g. widget instanceId).
+   * Overloaded to allow optional subId (defaults to "default").
    */
-  subscribe(cb: ScannerListener): () => void {
-    const wasEmpty = this.subscribers.size === 0;
-    this.subscribers.add(cb);
+  subscribe(subId: string, cb: ScannerListener): () => void;
+  subscribe(cb: ScannerListener): () => void;
+  subscribe(arg1: string | ScannerListener, arg2?: ScannerListener): () => void {
+    const subId = typeof arg1 === "string" ? arg1 : "default";
+    const cb = typeof arg1 === "function" ? arg1 : (arg2 ?? (() => {}));
 
-    // Eagerly dispatch latest cached response to avoid blank flicker on tab return
-    if (this.latestResponse !== null) {
-      const cached = this.latestResponse;
+    const existing = this.subscriptions.get(subId);
+    this.subscriptions.set(subId, {
+      listener: cb,
+      req: existing?.req ?? null,
+    });
+
+    // Eagerly dispatch cached response for this subId to avoid blank flicker on tab return
+    const cached = this.latestResponses.get(subId);
+    if (cached !== undefined) {
       queueMicrotask(() => {
-        if (this.subscribers.has(cb)) {
+        if (this.subscriptions.has(subId)) {
           try {
             cb(cached);
           } catch (err) {
-            console.warn("[ScannerTransport] eager subscriber error:", err);
+            console.warn(`[ScannerTransport] eager subscriber error for ${subId}:`, err);
           }
         }
       });
@@ -281,39 +316,45 @@ export class ScannerTransport {
 
     void this.connect().catch(() => {});
 
-    // If transitioning from 0 subscribers to >= 1 and socket is open, restore subscription
-    if (wasEmpty && this.activePayload && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    // If socket is open and this subscription has an active query, restore subscription
+    const req = this.subscriptions.get(subId)?.req;
+    if (req && this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(
           JSON.stringify({
             type: "subscribe",
-            req: this.activePayload,
+            subId,
+            req,
           }),
         );
       } catch {}
     }
 
     return () => {
-      this.subscribers.delete(cb);
-      // When the last subscriber unmounts, notify the server to pause live broadcasts
-      if (this.subscribers.size === 0) {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          try {
-            this.ws.send(JSON.stringify({ type: "unsubscribe" }));
-          } catch {}
-        }
+      this.subscriptions.delete(subId);
+      // Notify server that this subId is closed
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(JSON.stringify({ type: "unsubscribe", subId }));
+        } catch {}
       }
     };
   }
 
   /**
-   * Send active query subscription over WebSocket.
+   * Send active query subscription over WebSocket for a subId.
    */
-  sendSubscription(req: ScanRequest): void {
-    this.activePayload = req;
+  sendSubscription(req: ScanRequest, subId = "default"): void {
+    const existing = this.subscriptions.get(subId);
+    if (existing) {
+      existing.req = req;
+    } else {
+      this.subscriptions.set(subId, { listener: () => {}, req });
+    }
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
-        this.ws.send(JSON.stringify({ type: "subscribe", req }));
+        this.ws.send(JSON.stringify({ type: "subscribe", subId, req }));
       } catch {}
     } else {
       void this.connect();
@@ -321,27 +362,33 @@ export class ScannerTransport {
   }
 
   /**
-   * Evaluates a scan query.
+   * Evaluates a scan query for a specific subId.
    * Prioritizes the active WebSocket connection with promise-based correlation,
    * falling back to HTTP POST /api/screener/scan if offline or timed out.
    */
-  async scan(req: ScanRequest, timeoutMs = 8000): Promise<ScanResponse> {
-    this.activePayload = req;
+  async scan(req: ScanRequest, subId = "default", timeoutMs = 8000): Promise<ScanResponse> {
+    const existing = this.subscriptions.get(subId);
+    if (existing) {
+      existing.req = req;
+    } else {
+      this.subscriptions.set(subId, { listener: () => {}, req });
+    }
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       const id = String(++this.seqCounter);
       return new Promise<ScanResponse>((resolve, reject) => {
         const timer = setTimeout(() => {
           this.pendingRequests.delete(id);
-          this.fetchScanHttp(req).then(resolve, reject);
+          this.fetchScanHttp(req, subId).then(resolve, reject);
         }, timeoutMs);
 
-        this.pendingRequests.set(id, { resolve, reject, timer });
+        this.pendingRequests.set(id, { resolve, reject, timer, subId });
 
         try {
           this.ws?.send(
             JSON.stringify({
               type: "subscribe",
+              subId,
               id,
               req,
             }),
@@ -349,17 +396,17 @@ export class ScannerTransport {
         } catch {
           clearTimeout(timer);
           this.pendingRequests.delete(id);
-          this.fetchScanHttp(req).then(resolve, reject);
+          this.fetchScanHttp(req, subId).then(resolve, reject);
         }
       });
     }
 
     // Socket not ready — connect in background and execute via HTTP
     void this.connect().catch(() => {});
-    return this.fetchScanHttp(req);
+    return this.fetchScanHttp(req, subId);
   }
 
-  private async fetchScanHttp(req: ScanRequest): Promise<ScanResponse> {
+  private async fetchScanHttp(req: ScanRequest, subId = "default"): Promise<ScanResponse> {
     const resp = await fetch("/api/screener/scan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -372,13 +419,14 @@ export class ScannerTransport {
     }
 
     const data = (await resp.json()) as ScanResponse;
-    this.latestResponse = data;
+    this.latestResponses.set(subId, data);
 
-    for (const sub of this.subscribers) {
+    const sub = this.subscriptions.get(subId);
+    if (sub) {
       try {
-        sub(data);
+        sub.listener(data);
       } catch (err) {
-        console.warn("[ScannerTransport] subscriber error:", err);
+        console.warn(`[ScannerTransport] subscriber error for ${subId}:`, err);
       }
     }
 
@@ -410,7 +458,8 @@ export class ScannerTransport {
       this.ws.close();
       this.ws = null;
     }
-    this.subscribers.clear();
+    this.subscriptions.clear();
+    this.latestResponses.clear();
     this.statusSubscribers.clear();
     this.setStatus("disconnected");
   }

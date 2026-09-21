@@ -300,6 +300,7 @@ export class ScannerDO extends DurableObject<Env> {
       const msg = JSON.parse(message) as {
         type?: string;
         id?: string;
+        subId?: string;
         req?: ScanRequest;
       };
 
@@ -310,20 +311,33 @@ export class ScannerDO extends DurableObject<Env> {
 
       if (msg.type === "scan" && msg.req) {
         const result = await this.scan(msg.req);
-        ws.send(JSON.stringify({ type: "scan_result", id: msg.id, ...result }));
+        ws.send(JSON.stringify({ type: "scan_result", id: msg.id, subId: msg.subId, ...result }));
         return;
       }
 
       if (msg.type === "subscribe" && msg.req) {
-        ws.serializeAttachment({ req: msg.req });
+        const subId = msg.subId ?? "default";
+        const currentAttachment = (ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null) ?? {};
+        const subs = { ...(currentAttachment.subs ?? {}) };
+        subs[subId] = msg.req;
+        ws.serializeAttachment({ subs });
+
         const result = await this.scan(msg.req);
-        ws.send(JSON.stringify({ type: "scan_update", id: msg.id, ...result }));
+        ws.send(JSON.stringify({ type: "scan_update", id: msg.id, subId, ...result }));
         return;
       }
 
       if (msg.type === "unsubscribe") {
-        ws.serializeAttachment(null);
-        ws.send(JSON.stringify({ type: "unsubscribed", id: msg.id }));
+        const subId = msg.subId;
+        const currentAttachment = (ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null) ?? {};
+        if (subId) {
+          const subs = { ...(currentAttachment.subs ?? {}) };
+          delete subs[subId];
+          ws.serializeAttachment(Object.keys(subs).length > 0 ? { subs } : null);
+        } else {
+          ws.serializeAttachment(null);
+        }
+        ws.send(JSON.stringify({ type: "unsubscribed", id: msg.id, subId }));
         return;
       }
     } catch (err) {
@@ -344,8 +358,21 @@ export class ScannerDO extends DurableObject<Env> {
     if (sockets.length === 0) return;
 
     for (const ws of sockets) {
-      const attachment = ws.deserializeAttachment() as { req?: ScanRequest } | null;
-      if (attachment?.req) {
+      const attachment = ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null;
+      if (!attachment) continue;
+
+      if (attachment.subs && Object.keys(attachment.subs).length > 0) {
+        for (const [subId, req] of Object.entries(attachment.subs)) {
+          if (req) {
+            try {
+              const result = await this.scan(req);
+              ws.send(JSON.stringify({ type: "scan_update", subId, ...result }));
+            } catch (err) {
+              console.error("[ScannerDO] broadcast error for subId", subId, err);
+            }
+          }
+        }
+      } else if (attachment.req) {
         try {
           const result = await this.scan(attachment.req);
           ws.send(JSON.stringify({ type: "scan_update", ...result }));

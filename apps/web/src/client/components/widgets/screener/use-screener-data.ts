@@ -297,6 +297,7 @@ export function useScreenerData(
   sort: ScreenerSort,
   bypassFilters = false,
   _liveFilter = true,
+  instanceId?: string,
 ): ScreenerData {
   const userLists = usePrefsStore((s) => s.lists);
   const symbolCatalog = useSymbolStore((s) => s.symbols);
@@ -333,37 +334,38 @@ export function useScreenerData(
   }, [sort]);
 
   const market = universeParams.market ?? "india";
+  const subId = instanceId ?? (listId !== null ? `screener:${listId}` : "screener:default");
 
   const [rawRows, setRawRows] = useState<ScreenerRow[]>(() => {
-    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    const cached = ScannerTransport.getInstance(market).getLatestResponse(subId);
     if (!cached) return [];
     const colIds = cached.columns ?? requestedColumns.map((c) => c.id);
     return mapScanRowsToScreenerRows(cached.rows, colIds);
   });
   const [totalCount, setTotalCount] = useState(() => {
-    return ScannerTransport.getInstance(market).getLatestResponse()?.total ?? 0;
+    return ScannerTransport.getInstance(market).getLatestResponse(subId)?.total ?? 0;
   });
   const [filteredCount, setFilteredCount] = useState(() => {
-    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    const cached = ScannerTransport.getInstance(market).getLatestResponse(subId);
     return cached?.filteredCount ?? cached?.filterCount ?? cached?.rows.length ?? 0;
   });
   const [unfilteredCount, setUnfilteredCount] = useState(() => {
-    return ScannerTransport.getInstance(market).getLatestResponse()?.total ?? 0;
+    return ScannerTransport.getInstance(market).getLatestResponse(subId)?.total ?? 0;
   });
   const [status, setStatus] = useState<ScreenerStatus>(() => {
-    const cached = ScannerTransport.getInstance(market).getLatestResponse();
+    const cached = ScannerTransport.getInstance(market).getLatestResponse(subId);
     return cached ? (cached.rows.length === 0 ? "empty" : "ready") : "idle";
   });
   const [error, setError] = useState<string | undefined>(undefined);
   const [lastSnapshotAt, setLastSnapshotAt] = useState<number | null>(() => {
-    return ScannerTransport.getInstance(market).getLatestResponse() ? Date.now() : null;
+    return ScannerTransport.getInstance(market).getLatestResponse(subId) ? Date.now() : null;
   });
   const [refreshingSnapshot, setRefreshingSnapshot] = useState(false);
   const [evalDurationMs, setEvalDurationMs] = useState<number | null>(() => {
-    return ScannerTransport.getInstance(market).getLatestResponse()?.evalDurationMs ?? null;
+    return ScannerTransport.getInstance(market).getLatestResponse(subId)?.evalDurationMs ?? null;
   });
   const [durationMs, setDurationMs] = useState<number | null>(() => {
-    return ScannerTransport.getInstance(market).getLatestResponse()?.durationMs ?? null;
+    return ScannerTransport.getInstance(market).getLatestResponse(subId)?.durationMs ?? null;
   });
 
   // Guard against race conditions and overlapping requests
@@ -394,12 +396,12 @@ export function useScreenerData(
   // Connect to persistent singleton ScannerTransport across tab switches
   useEffect(() => {
     const transport = ScannerTransport.getInstance(market);
-    const unsubscribe = transport.subscribe((data) => {
+    const unsubscribe = transport.subscribe(subId, (data) => {
       const colIds = data.columns ?? requestedColumnsRef.current.map((c) => c.id);
       applyScanResponse(data, colIds);
     });
     return unsubscribe;
-  }, [market, applyScanResponse]);
+  }, [market, subId, applyScanResponse]);
 
   const executeScan = useCallback(
     async (isRefresh = false) => {
@@ -439,7 +441,7 @@ export function useScreenerData(
         };
 
         const transport = ScannerTransport.getInstance(market);
-        const data = await transport.scan(payload);
+        const data = await transport.scan(payload, subId);
 
         // Drop out-of-order response if a newer scan was started
         if (currentSeq !== scanSeqRef.current) {

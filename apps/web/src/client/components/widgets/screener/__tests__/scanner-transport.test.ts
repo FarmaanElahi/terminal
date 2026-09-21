@@ -102,7 +102,7 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
     expect(transport.getLatestResponse()).toEqual(mockResponse);
   });
 
-  it("sends unsubscribe message over WebSocket when last subscriber unmounts", () => {
+  it("sends unsubscribe message over WebSocket when subscriber unmounts", () => {
     const transport = ScannerTransport.getInstance("india");
 
     const mockWs = {
@@ -114,15 +114,65 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
     // @ts-expect-error mock private ws
     transport.ws = mockWs;
 
-    const unsub1 = transport.subscribe(vi.fn());
-    const unsub2 = transport.subscribe(vi.fn());
+    const unsub1 = transport.subscribe("pane-1", vi.fn());
+    const unsub2 = transport.subscribe("pane-2", vi.fn());
 
-    // Unsubscribing 1 of 2 should NOT send unsubscribe
+    // Unsubscribing pane-1 sends unsubscribe with subId: "pane-1"
     unsub1();
-    expect(mockWs.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe" }));
+    expect(mockWs.send).toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe", subId: "pane-1" }));
 
-    // Unsubscribing the last one SHOULD send unsubscribe to the server
+    // Unsubscribing pane-2 sends unsubscribe with subId: "pane-2"
     unsub2();
-    expect(mockWs.send).toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe" }));
+    expect(mockWs.send).toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe", subId: "pane-2" }));
+  });
+
+  it("isolates data updates between multiplexed subIds", () => {
+    const transport = ScannerTransport.getInstance("india");
+
+    const cb1 = vi.fn();
+    const cb2 = vi.fn();
+
+    transport.subscribe("pane-watchlist", cb1);
+    transport.subscribe("pane-screener", cb2);
+
+    const res1: ScanResponse = {
+      total: 1,
+      filteredCount: 1,
+      durationMs: 2,
+      rows: [{ symbol: "NSE:RELIANCE", values: [2500] }],
+      columns: ["_last"],
+    };
+
+    const res2: ScanResponse = {
+      total: 1,
+      filteredCount: 1,
+      durationMs: 2,
+      rows: [{ symbol: "NSE:TCS", values: [3400] }],
+      columns: ["_last"],
+    };
+
+    // @ts-expect-error test simulation
+    transport.handleMessage({
+      type: "scan_update",
+      subId: "pane-watchlist",
+      ...res1,
+    });
+
+    expect(cb1).toHaveBeenCalledWith(res1);
+    expect(cb2).not.toHaveBeenCalled();
+
+    // @ts-expect-error test simulation
+    transport.handleMessage({
+      type: "scan_update",
+      subId: "pane-screener",
+      ...res2,
+    });
+
+    expect(cb2).toHaveBeenCalledWith(res2);
+    expect(cb1).toHaveBeenCalledTimes(1);
+
+    // Verify per-subId cache isolation
+    expect(transport.getLatestResponse("pane-watchlist")).toEqual(res1);
+    expect(transport.getLatestResponse("pane-screener")).toEqual(res2);
   });
 });

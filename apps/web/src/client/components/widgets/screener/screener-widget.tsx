@@ -117,6 +117,7 @@ export function ScreenerWidget({
     sort,
     filtersBypassed,
     liveFilter,
+    instanceId,
   );
 
   const [frozenSortKey, setFrozenSortKey] = useState<string[] | null>(null);

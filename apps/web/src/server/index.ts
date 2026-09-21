@@ -95,10 +95,12 @@ export default {
           try {
             const doId = env.SCANNER_DO.idFromName("market:india");
             const stub = env.SCANNER_DO.get(doId);
-            const res = await stub.rollEndOfDay("india");
-            console.log(`[scheduled] Rolled EOD for ${res.rolledCount} stocks at ts ${res.timestamp}`);
+            const res = await stub.dailyMarketSync("india", ["NSE", "BSE"]);
+            console.log(
+              `[scheduled] Daily off-market sync completed: ${res.succeeded}/${res.total} succeeded, ${res.failed} failed, ${res.prunedCount} pruned in ${res.durationMs}ms`,
+            );
           } catch (err) {
-            console.error("[scheduled] ScannerDO rollEndOfDay failed:", err);
+            console.error("[scheduled] ScannerDO dailyMarketSync failed:", err);
           }
         })(),
       ]),

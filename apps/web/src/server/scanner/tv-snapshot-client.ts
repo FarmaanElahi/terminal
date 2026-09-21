@@ -52,7 +52,6 @@ export async function fetchTradingViewSnapshot(
     filter,
     columns,
     sort: { sortBy: "market_cap_basic", sortOrder: "desc" },
-    range: [0, 10000],
     markets: [market],
   };
 

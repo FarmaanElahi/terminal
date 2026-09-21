@@ -134,4 +134,29 @@ screenerRoute.post("/roll", async (c) => {
   }
 });
 
+// ─── POST /api/screener/sync ──────────────────────────────────────────────────
+screenerRoute.post("/sync", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      market?: string;
+      exchanges?: string[];
+    };
+    const market = body.market ?? "india";
+    const exchanges = Array.isArray(body.exchanges) ? body.exchanges : ["NSE", "BSE"];
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+
+    const result = await stub.dailyMarketSync(market, exchanges);
+    return c.json(result);
+  } catch (err) {
+    console.error("[screener-route] sync error:", err);
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : "Sync failed",
+      },
+      500,
+    );
+  }
+});
+
 export default screenerRoute;

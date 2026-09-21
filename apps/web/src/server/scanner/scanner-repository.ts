@@ -147,4 +147,33 @@ export class ScannerRepository {
     }
     return null;
   }
+
+  /**
+   * Retrieves all symbol names currently stored in SQLite.
+   */
+  getAllSymbols(): string[] {
+    const cursor = this.sql.exec("SELECT symbol FROM stock_candles");
+    const symbols: string[] = [];
+    for (const row of cursor) {
+      if (typeof row.symbol === "string" && row.symbol.length > 0) {
+        symbols.push(row.symbol);
+      }
+    }
+    return symbols;
+  }
+
+  /**
+   * Deletes a list of symbols from SQLite (e.g. delisted or suspended tickers).
+   * Returns count of deleted stocks.
+   */
+  deleteStocks(symbols: ReadonlyArray<string>): number {
+    if (symbols.length === 0) return 0;
+    let deleted = 0;
+    for (const sym of symbols) {
+      if (!sym) continue;
+      this.sql.exec("DELETE FROM stock_candles WHERE symbol = ?", sym);
+      deleted++;
+    }
+    return deleted;
+  }
 }

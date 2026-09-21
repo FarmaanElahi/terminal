@@ -15,6 +15,7 @@ import { ScanEvaluator } from "./scan-evaluator.js";
 import { ScannerRepository } from "./scanner-repository.js";
 import { SnapshotCache } from "./snapshot-cache.js";
 import { sortAndPaginate } from "./sort-paginator.js";
+import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
 import { TvWsDownloader } from "./tv-ws-downloader.js";
 import {
   MATRIX_TOTAL_BYTES,
@@ -75,6 +76,15 @@ export class ScannerDO extends DurableObject<Env> {
     if (url.pathname === "/roll" && req.method === "POST") {
       const body = (await req.json().catch(() => ({}))) as { market?: string };
       const result = await this.rollEndOfDay(body.market);
+      return Response.json(result);
+    }
+
+    if (url.pathname === "/sync" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as {
+        market?: string;
+        exchanges?: string[];
+      };
+      const result = await this.dailyMarketSync(body.market, body.exchanges);
       return Response.json(result);
     }
 
@@ -185,5 +195,42 @@ export class ScannerDO extends DurableObject<Env> {
     this.queryCache.clear();
 
     return { rolledCount: batch.length, timestamp: nowTs };
+  }
+
+  /**
+   * Comprehensive off-market market-wide dynamic sync:
+   * 1. Dynamically discovers ALL active primary common stocks from TradingView (uncapped).
+   * 2. Bootstraps 500-day history for all symbols with multi-pass retries.
+   * 3. Prunes delisted/suspended symbols from SQLite.
+   * 4. Rehydrates MatrixStore cleanly in RAM, bumps version, and invalidates query caches.
+   */
+  async dailyMarketSync(
+    market = "india",
+    exchanges: string[] = ["NSE", "BSE"],
+  ): Promise<BootstrapStats & { prunedCount: number }> {
+    const snapshot = await fetchTradingViewSnapshot(market, exchanges);
+    const activeSymbols = Array.from(snapshot.keys());
+
+    // 1. Run full bootstrap across discovered active universe with multi-pass retries
+    const stats = await this.bootstrapQueue.run(activeSymbols);
+
+    // 2. Identify and prune any delisted tickers from SQLite
+    const activeSet = new Set(activeSymbols);
+    const existingSymbols = this.repo.getAllSymbols();
+    const toDelete = existingSymbols.filter((s) => !activeSet.has(s));
+    const prunedCount = this.repo.deleteStocks(toDelete);
+
+    // 3. Cleanly rehydrate MatrixStore from SQLite
+    this.matrix.clear();
+    this.repo.hydrateMatrix(this.matrix);
+
+    // 4. Invalidate caches
+    this.snapshotCache.bumpVersion();
+    this.queryCache.clear();
+
+    return {
+      ...stats,
+      prunedCount,
+    };
   }
 }

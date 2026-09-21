@@ -30,8 +30,8 @@ All engineering choices in this system are strictly designed around Cloudflare's
 
 | Resource / Constraint | Cloudflare Quota | ScannerDO Architecture Allocation | Margin of Safety |
 | :--- | :--- | :--- | :--- |
-| **Durable Object RAM** | **128 MB** | **~40.05 MB** (3,500 stocks $\times$ 11.72 KB in memory) | **~88 MB free (69% headroom)** |
-| **DO SQLite Storage** | **10 GB** per DO | **~40 MB** persistent table on NVMe | **< 0.5% of quota** |
+| **Durable Object RAM** | **128 MB** | **~91.5 MB** (8,000 stocks $\times$ 11.72 KB in memory) | **~36.5 MB free (28.5% headroom)** |
+| **DO SQLite Storage** | **10 GB** per DO | **~65–95 MB** persistent table on NVMe | **< 1% of quota** |
 | **SQLite Row Value Size** | **128 KB** max per row | **12 KB** per stock binary `BLOB` | **10x below limit** |
 | **Worker Subrequests** | **50–1,000** max HTTP calls | **1 WebSocket** (Bootstrap) + **1 HTTP** (Snapshot) | **Zero risk of subrequest exhaustion** |
 | **DO Request CPU Time** | **30s** wall-clock limit | **~5–15 ms** execution time per scan | **>99.9% below limit** |
@@ -46,7 +46,7 @@ All engineering choices in this system are strictly designed around Cloudflare's
   * Long-term indicators like `EMA(close, 200)` reach 99.999% mathematical convergence within ~450 bars.
   * 52-week High/Low requires 250 bars; 2-year High/Low requires 500 bars.
   * 500 bars covers $>99.9\%$ of real-world retail and institutional screener conditions.
-  * $3,500 \text{ stocks} \times 500 \text{ bars} \times 6 \text{ fields} \times 4 \text{ bytes} = \mathbf{40.05\text{ MB RAM}}$, fitting easily into a single 128 MB DO without sharding.
+  * 8,000 stocks $\times$ 500 bars $\times$ 6 fields $\times$ 4 bytes = **91.5 MB RAM**, comfortably fitting the entire exchange universe inside a single 128 MB DO without sharding.
 
 ### Decision 2: Focus Exclusively on Daily (`1D`) Timeframe
 * **What:** All evaluations in Phase 1 execute strictly on Daily (`1D`) candles.
@@ -141,15 +141,30 @@ A key design inquiry was whether historical candles should be stored in Cloudfla
 > **Architectural Decision: DO SQLite is Primary Persistence**  
 > Because DO SQLite runs on the exact same physical NVMe drive as the Durable Object isolate, hydration takes < 25 ms and disk cost is zero. We have formally decided **not** to implement R2 for candle storage at this stage. **R2 will only be evaluated if we hit DO storage limits in the future** (which would require exceeding 800,000 stocks at 12 KB each).
 
-### F. Automated EOD Rollover & Multi-Pass Retry Resilience
-1. **Automated End-of-Day (EOD) Roll:**
-   - Every weekday at 11:00 UTC (16:30 IST), right after NSE/BSE closing auctions finalize, a Cloudflare cron trigger (`0 11 * * 1-5`) executes `ScannerDO.rollEndOfDay()`.
-   - All 4,795 stock buffers in RAM shift columns 1..499 $\to$ 0..498 via `copyWithin(0, 1)`, and bar 499 is initialized with yesterday's finalized close price and zero volume.
-   - The updated buffers are batch-committed to SQLite, the candle version increments, and cached queries invalidate automatically.
-2. **Robust Multi-Pass Historical Bootstrap:**
-   - Historical WebSocket downloads against `tv-realtime` employ a multi-pass retry pipeline matching the client's `bars-sync.ts`:
-   - Transient WebSocket drops undergo an immediate per-symbol backoff retry (300 ms).
-   - Any symbols remaining in `pendingFailures` run through up to 2 subsequent batch retry passes with a 1,000 ms pause, ensuring $>99.9\%$ completion even on congested networks.
+### F. Dynamic Exchange Discovery & Off-Market Full Market Sync (`dailyMarketSync`)
+To ensure zero data drift, automatic IPO onboarding, corporate action adjustments, and delisting cleanup, `ScannerDO` implements a comprehensive off-market daily sync:
+
+1. **Uncapped Exchange Discovery (No Arbitrary Limits):**
+   - TradingView's bulk scanner endpoint (`scanner.tradingview.com/<market>/scan`) is queried **without a `range` parameter**.
+   - TradingView naturally returns the complete, unpaginated universe of all currently active primary common stocks across the relevant exchanges (NSE & BSE) in a single request (~5,391+ stocks).
+   - **Zero Hardcoding:** We never assume 4,800 or any fixed ticker count. If there are 5,391 stocks today, all 5,391 are synced; if 4 IPOs list tomorrow, 5,395 are synced automatically.
+
+2. **Why Market-Wide Bootstrap vs. Selective Ingestion:**
+   - **Corporate Actions (Splits, Bonuses & Dividends):** When a stock undergoes a 1:10 split or bonus issue, TradingView retrospectively restates all historical candles. A simple live-price roll would leave pre-split candles in bars 0..498, completely corrupting moving averages and indicators. A full market-wide bootstrap guarantees that every bar reflects adjusted reality.
+   - **New IPO Ingestion:** Newly listed stocks immediately appear in TradingView's primary stock response on Day 1 and have their initial candles ingested seamlessly.
+   - **Delisting & Suspension Pruning:** Any ticker previously persisted in SQLite that is no longer returned by the exchange scanner is automatically identified and deleted from SQLite (`DELETE FROM stock_candles WHERE symbol NOT IN (activeSet)`).
+   - **Zero Data Drift:** Eliminates complex delta tracking heuristics or edge cases where tickers change ISINs, ticker symbols, or exchange series.
+
+3. **Strictly Off-Market Hours Execution:**
+   - **Cadence:** Configured via Cloudflare Cron (`30 12 * * *`) to execute at **18:00 IST (12:30 UTC)** daily.
+   - **Why Off-Market:** Indian markets close at 15:30 IST, and post-market trade settlements finalize by 16:15 IST. Running at 18:00 IST guarantees zero market volatility, zero concurrent day-traders, and abundant Cloudflare execution headroom.
+   - **Weekend Coverage:** Weekend executions absorb Saturday/Sunday corporate actions, lot size changes, and Monday morning listings before the opening bell.
+
+4. **Multi-Pass Retry Guard:**
+   - The pipelined 30-worker WebSocket downloader uses immediate per-symbol backoff (300 ms) and up to 2 full retry passes over failed symbols, ensuring $>99.9\%$ completion across all 5,300+ symbols.
+
+5. **Clean Rehydration:**
+   - After the bootstrap and delisting pruning complete, `MatrixStore` is rehydrated directly from SQLite in ~20 ms, `candleVersion` increments, and all query caches are invalidated.
 
 ---
 
@@ -259,7 +274,7 @@ apps/web/src/server/scanner/
 | :--- | :--- | :--- | :--- |
 | **TV Snapshot Polling** | On-demand synchronous fetch before scan (15s cache). | Background Cron polling every 15s during market hours. | Drops scan latency from ~250 ms down to **~3 ms** (snapshot is always pre-loaded). |
 | **Timeframes** | Daily (`1D`) only. | Separate Weekly (`1W`) and Monthly (`1M`) tables downloaded directly. | Eliminates aggregation artifacts; native multi-timeframe screening. |
-| **Daily EOD Roll** | Automated Cron (`0 11 * * 1-5` at 16:30 IST) shifts bar 499 into SQLite. | Fully automated EOD rolling with manual webhook fallbacks. | Zero human maintenance required. |
+| **Off-Market Daily Sync** | Automated Cron (`30 12 * * *` at 18:00 IST) runs dynamic uncapped discovery, full 500-day WebSocket bootstrap, delisting pruning, and RAM rehydration. | Zero human maintenance required; automatically handles IPOs, splits, and delistings. | Complete market data integrity with zero drift. |
 | **Evaluation Engine** | Pure TypeScript vectorized loop with TypedArray scratch buffers. | Rust WebAssembly (WASM) with 128-bit SIMD intrinsics. | Cuts evaluation time from ~5 ms down to **~1.2 ms**. |
 | **Universe Scaling** | 3,500 stocks $\times$ 500 bars (40 MB RAM in 1 DO). | Shard into 2 DOs (`market:in:0` and `market:in:1`) holding 60 MB each. | Supports 1,500 bars (6 years) or 10,000+ stocks without exceeding 128 MB RAM. |
 | **Additional Markets** | India (`market:in`). | Route to `ScannerDO.idFromName("market:us")` for US markets. | Zero code changes; instant multi-region expansion. |

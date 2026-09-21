@@ -231,25 +231,47 @@ Each stock's 500 daily bars are stored in an unpadded binary `ArrayBuffer` in co
 Total per stock: 12,000 bytes (11.72 KB)
 ```
 
-### 7.2 SQLite Ledger Schema (`ctx.storage.sql`)
+### 7.2 Cloudflare R2 Binary Snapshot Layout (`terminal-prod` / `terminal-local`)
+To eliminate the 9,675 SQLite read units previously consumed on every cold wake, `ScannerDO` persists and hydrates its full universe state using Cloudflare R2 (`env.SYMBOLS_BUCKET`):
+
+1. **`scanner/{market}/matrix.bin`**:
+   - Raw binary slice of the entire contiguous `ArrayBuffer` (`MatrixStore.exportSnapshot().buffer`).
+   - Sized at $N \times 12,000\text{ bytes}$ (e.g. 3,161 stocks $\times$ 12,000 bytes = ~37.9 MB).
+   - Zero-copy pointer binding: On cold wake, `hydrateFromSnapshot(buffer, symbols)` binds this `ArrayBuffer` directly into memory in $O(1)$ time (< 15 ms), bypassing all iterative row deserialization.
+2. **`scanner/{market}/symbols.json`**:
+   - Compact JSON array of indexed symbol strings: `["NSE:RELIANCE", "NSE:TCS", ...]`.
+   - The array index directly corresponds to `stock_index` and the row offset `index * 12,000` in `matrix.bin`.
+
+### 7.3 SQLite Ledger Schema (`ctx.storage.sql`)
+SQLite co-located with `ScannerDO` serves as the authoritative historical write ledger and cold fallback if R2 is unseeded:
+
 ```sql
 CREATE TABLE IF NOT EXISTS stock_candles (
   symbol TEXT PRIMARY KEY,
-  stock_index INTEGER UNIQUE, -- 0 to 3499 (offset in RAM matrix)
-  name TEXT,
-  exchange TEXT,
-  sector TEXT,
-  updated_at INTEGER,
-  bars BLOB -- 12,000 bytes raw binary buffer
+  stock_index INTEGER UNIQUE, -- Row offset in RAM matrix (0 to N-1)
+  updated_at INTEGER,         -- Unix epoch timestamp of last update
+  bars BLOB                   -- 12,000 bytes raw binary buffer (500 bars * 24 bytes)
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_index ON stock_candles(stock_index);
 ```
 
-### 7.3 In-Memory RAM Matrix (`ScannerDO`)
-`ScannerDO` manages:
-1. `rawMatrix = new ArrayBuffer(symbols.length * 12000)` (~42 MB for 3,500 stocks).
-2. `stockViews = new Map<string, OhlcvPointers>()`: Zero-copy TypedArray views pointing into slices of `rawMatrix`. Lookups and evaluations are zero-allocation pointer operations.
+* **Write Path:** When new historical bars are ingested or synced from the pipelined WebSocket downloader, `saveBatch()` writes 12 KB BLOBs into `stock_candles` inside an atomic SQLite transaction.
+* **R2 Snapshot Export:** Once a full batch is committed to SQLite, `ScannerDO` exports the contiguous in-memory buffer and commits the snapshot to Cloudflare R2 (`saveSnapshotToR2`), ensuring subsequent cold wakes bypass SQLite completely.
+* **Zero Read-Unit Cold Wake:** By routing cold wake hydration through R2 Class B operations, D1/SQLite read units are **0**, preventing quota exhaustion regardless of how many times the Durable Object evicts and wakes.
+
+### 7.4 In-Memory RAM Matrix & TypedArray Pointers (`ScannerDO`)
+In RAM, `MatrixStore` maintains:
+1. `rawMatrix = new ArrayBuffer(symbols.length * 12000)` (~38–45 MB for 3,161–3,800 stocks).
+2. `stockViews = new Map<string, OhlcvPointers>()`:
+   - `timestamps: Uint32Array` (offset: `base + 0`, length: 500)
+   - `opens: Float32Array` (offset: `base + 2000`, length: 500)
+   - `highs: Float32Array` (offset: `base + 4000`, length: 500)
+   - `lows: Float32Array` (offset: `base + 6000`, length: 500)
+   - `closes: Float32Array` (offset: `base + 8000`, length: 500)
+   - `volumes: Float32Array` (offset: `base + 10000`, length: 500)
+3. Zero allocation: indicator formulas read directly from typed array views without allocating intermediate objects.
+4. Bar `499` in-place live overlay: updated every minute from the TradingView bulk snapshot during active market hours.
 
 ---
 

@@ -89,5 +89,37 @@ describe("matrix-store", () => {
     store.ensureCapacity(100);
     expect(store.capacity).toBe(currentCap);
   });
+
+  it("exports snapshot and hydrates directly into another MatrixStore", () => {
+    const sourceStore = new MatrixStore(20);
+    const mockCandles: CompactBarInput[] = [
+      { t: 1700000000, o: 100, h: 105, l: 95, c: 102, v: 5000 },
+    ];
+    const buf = encodeBars(mockCandles);
+
+    sourceStore.setStockBuffer("SYM_A", buf);
+    sourceStore.setStockBuffer("SYM_B", buf);
+    expect(sourceStore.size).toBe(2);
+
+    const snapshot = sourceStore.exportSnapshot();
+    expect(snapshot.symbols).toEqual(["SYM_A", "SYM_B"]);
+    expect(snapshot.buffer.byteLength).toBe(2 * BYTES_PER_STOCK);
+
+    const targetStore = new MatrixStore();
+    targetStore.hydrateFromSnapshot(snapshot.buffer, snapshot.symbols);
+
+    expect(targetStore.size).toBe(2);
+    expect(targetStore.has("SYM_A")).toBe(true);
+    expect(targetStore.has("SYM_B")).toBe(true);
+    expect(targetStore.getIndex("SYM_A")).toBe(0);
+    expect(targetStore.getIndex("SYM_B")).toBe(1);
+
+    const exportedA = targetStore.exportStockBuffer("SYM_A");
+    expect(exportedA).not.toBeNull();
+    const decoded = decodeBars(exportedA as ArrayBuffer);
+    expect(decoded.length).toBe(1);
+    expect(decoded[0]?.c).toBe(102);
+  });
 });
+
 

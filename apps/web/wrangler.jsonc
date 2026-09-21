@@ -41,7 +41,8 @@
   "r2_buckets": [
     {
       "binding": "SYMBOLS_BUCKET",
-      "bucket_name": "terminal-symbols"
+      "bucket_name": "terminal-prod",
+      "preview_bucket_name": "terminal-local"
     }
   ],
   "secrets_store_secrets": [

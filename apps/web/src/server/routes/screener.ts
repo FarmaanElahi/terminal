@@ -10,6 +10,20 @@ import type { ScanRequest } from "../scanner/types.js";
 
 const screenerRoute = new Hono<{ Bindings: Env }>();
 
+// ─── GET /api/screener/ws ─────────────────────────────────────────────────────
+screenerRoute.get("/ws", async (c) => {
+  const upgrade = c.req.header("Upgrade");
+  if (upgrade?.toLowerCase() !== "websocket") {
+    return c.text("Expected WebSocket", 426);
+  }
+
+  const market = c.req.query("market") ?? "india";
+  const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+  const stub = c.env.SCANNER_DO.get(doId);
+
+  return stub.fetch(c.req.raw);
+});
+
 // ─── POST /api/screener/scan ──────────────────────────────────────────────────
 screenerRoute.post("/scan", async (c) => {
   try {
@@ -102,6 +116,20 @@ screenerRoute.get("/status", async (c) => {
       },
       500,
     );
+  }
+});
+
+// ─── POST /api/screener/snapshot/save ─────────────────────────────────────────
+screenerRoute.post("/snapshot/save", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { market?: string };
+    const market = body.market ?? "india";
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+    const result = await stub.saveSnapshot(market);
+    return c.json(result);
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

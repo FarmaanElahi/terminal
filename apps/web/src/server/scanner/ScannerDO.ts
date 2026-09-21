@@ -8,6 +8,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
+import { getMarketSession } from "./market-session.js";
 import { MatrixStore } from "./matrix-store.js";
 import { QueryCache } from "./query-cache.js";
 import { ScanEvaluator } from "./scan-evaluator.js";
@@ -23,13 +24,15 @@ import {
 } from "./types.js";
 
 export class ScannerDO extends DurableObject<Env> {
+  private market = "india";
   private readonly matrix = new MatrixStore();
   private readonly repo: ScannerRepository;
-  private readonly snapshotCache = new SnapshotCache(15_000);
+  private readonly snapshotCache = new SnapshotCache(60_000); // 1-minute snapshot freshness window
   private readonly evaluator = new ScanEvaluator();
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
   private readonly bootstrapQueue: BootstrapQueue;
+
   constructor(
     ctx: DurableObjectState,
     env: Env,
@@ -39,14 +42,22 @@ export class ScannerDO extends DurableObject<Env> {
     this.wsDownloader = new TvWsDownloader();
     this.bootstrapQueue = new BootstrapQueue(this.matrix, this.repo, this.wsDownloader);
 
-    // Hydrate in-memory matrix from SQLite on cold wake
+    // Hydrate matrix on cold wake (Prefer R2 for $0 Class B read; fallback to SQLite if unseeded)
     this.ctx.blockConcurrencyWhile(async () => {
-      this.repo.initSchema();
-      const count = this.repo.getCount();
-      if (count > 0) {
-        this.matrix.ensureCapacity(count);
+      const r2Loaded = await this.loadSnapshotFromR2(this.market);
+      if (!r2Loaded) {
+        this.repo.initSchema();
+        const count = this.repo.getCount();
+        if (count > 0) {
+          this.matrix.ensureCapacity(count);
+          this.repo.hydrateMatrix(this.matrix);
+          // Seed R2 immediately from SQLite so future cold wakes use R2
+          await this.saveSnapshotToR2(this.market);
+        }
       }
-      this.repo.hydrateMatrix(this.matrix);
+
+      // Arm market session alarm
+      await this.ensureAlarmArmed();
     });
   }
 
@@ -54,6 +65,14 @@ export class ScannerDO extends DurableObject<Env> {
 
   override async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
+
+    // ─── WebSocket Upgrade (/api/screener/ws) ──────────────────────────────────
+    if (req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const { 0: client, 1: server } = new WebSocketPair();
+      this.ctx.acceptWebSocket(server);
+      await this.ensureAlarmArmed();
+      return new Response(null, { status: 101, webSocket: client });
+    }
 
     if (url.pathname === "/scan" && req.method === "POST") {
       const body = (await req.json().catch(() => ({}))) as ScanRequest;
@@ -76,6 +95,13 @@ export class ScannerDO extends DurableObject<Env> {
       return Response.json(status);
     }
 
+    if (url.pathname === "/snapshot/save" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { market?: string };
+      const market = body.market ?? this.market;
+      await this.saveSnapshotToR2(market);
+      return Response.json({ ok: true, stockCount: this.matrix.size, market });
+    }
+
     return new Response("Not found", { status: 404 });
   }
 
@@ -84,8 +110,10 @@ export class ScannerDO extends DurableObject<Env> {
   async scan(req: ScanRequest): Promise<ScanResponse> {
     const startTime = performance.now();
     const market = req.market ?? "india";
+    this.market = market;
+    void this.ensureAlarmArmed();
 
-    // 1. Ensure live snapshot in RAM is fresh (< 15s)
+    // 1. Ensure live snapshot in RAM is fresh (< 60s)
     const candleVersion = await this.snapshotCache.ensureFresh(this.matrix, market);
 
     // 2. Resolve candidate symbols (from explicit symbols array, or exchange filter)
@@ -199,6 +227,9 @@ export class ScannerDO extends DurableObject<Env> {
       this.snapshotCache.bumpVersion();
       this.queryCache.clear();
 
+      // 5. Save updated matrix snapshot to R2 for future cold wakes
+      await this.saveSnapshotToR2(market);
+
       return {
         ...stats,
         prunedCount,
@@ -208,6 +239,7 @@ export class ScannerDO extends DurableObject<Env> {
     const stats = await this.bootstrapQueue.run(targetSymbols);
     this.snapshotCache.bumpVersion();
     this.queryCache.clear();
+    await this.saveSnapshotToR2(market);
     return stats;
   }
 
@@ -225,5 +257,170 @@ export class ScannerDO extends DurableObject<Env> {
       snapshotAgeSec: this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,
     };
+  }
+
+  async saveSnapshot(market = "india"): Promise<{ ok: boolean; stockCount: number; market: string }> {
+    await this.saveSnapshotToR2(market);
+    return { ok: true, stockCount: this.matrix.size, market };
+  }
+
+  // ─── Market-Aware Alarm (1-Minute Active Heartbeat / Off-Hours Sleep) ────────
+
+  override async alarm(): Promise<void> {
+    const session = getMarketSession(this.market);
+
+    if (session.isOpen) {
+      try {
+        const oldVersion = this.snapshotCache.version;
+        const newVersion = await this.snapshotCache.ensureFresh(this.matrix, this.market);
+        // If live quotes updated, broadcast fresh results to connected WebSocket clients
+        if (newVersion !== oldVersion) {
+          await this.broadcastToSubscribers();
+        }
+      } catch (err) {
+        console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
+      }
+
+      // Re-arm alarm in 60 seconds (1 minute interval) to keep DO resident in RAM
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    } else {
+      console.log(
+        `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Sleeping until next open at ${new Date(session.nextOpenMs).toISOString()}`,
+      );
+      await this.ctx.storage.setAlarm(session.nextOpenMs);
+      // DO will now idle and unload from memory, saving 100% of RAM/CPU off-hours
+    }
+  }
+
+  // ─── WebSocket Streaming Protocol ────────────────────────────────────────────
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string") return;
+    try {
+      const msg = JSON.parse(message) as {
+        type?: string;
+        id?: string;
+        req?: ScanRequest;
+      };
+
+      if (msg.type === "ping") {
+        ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+        return;
+      }
+
+      if (msg.type === "scan" && msg.req) {
+        const result = await this.scan(msg.req);
+        ws.send(JSON.stringify({ type: "scan_result", id: msg.id, ...result }));
+        return;
+      }
+
+      if (msg.type === "subscribe" && msg.req) {
+        ws.serializeAttachment({ req: msg.req });
+        const result = await this.scan(msg.req);
+        ws.send(JSON.stringify({ type: "scan_update", ...result }));
+        return;
+      }
+    } catch (err) {
+      ws.send(JSON.stringify({ type: "error", message: err instanceof Error ? err.message : String(err) }));
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    ws.close(code, reason);
+  }
+
+  override async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
+    console.error("[ScannerDO] WebSocket error:", error);
+  }
+
+  private async broadcastToSubscribers(): Promise<void> {
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length === 0) return;
+
+    for (const ws of sockets) {
+      const attachment = ws.deserializeAttachment() as { req?: ScanRequest } | null;
+      if (attachment?.req) {
+        try {
+          const result = await this.scan(attachment.req);
+          ws.send(JSON.stringify({ type: "scan_update", ...result }));
+        } catch (err) {
+          console.error("[ScannerDO] broadcast error:", err);
+        }
+      }
+    }
+  }
+
+  // ─── R2 Binary Snapshot Hydration & Storage ──────────────────────────────────
+
+  private async loadSnapshotFromR2(market: string): Promise<boolean> {
+    try {
+      if (!this.env.SYMBOLS_BUCKET) return false;
+      const [matrixObj, symbolsObj] = await Promise.all([
+        this.env.SYMBOLS_BUCKET.get(`scanner/${market}/matrix.bin`),
+        this.env.SYMBOLS_BUCKET.get(`scanner/${market}/symbols.json`),
+      ]);
+
+      if (!matrixObj || !symbolsObj) {
+        return false;
+      }
+
+      const buffer = await matrixObj.arrayBuffer();
+      const symbols = (await symbolsObj.json()) as string[];
+
+      if (buffer.byteLength === 0 || symbols.length === 0) {
+        return false;
+      }
+
+      this.matrix.hydrateFromSnapshot(buffer, symbols);
+      console.log(
+        `[ScannerDO] Successfully hydrated ${symbols.length} stocks from R2 (${(buffer.byteLength / 1024 / 1024).toFixed(1)} MB)`,
+      );
+      return true;
+    } catch (err) {
+      console.warn(`[ScannerDO] Failed to hydrate from R2:`, err);
+      return false;
+    }
+  }
+
+  private async saveSnapshotToR2(market: string): Promise<void> {
+    try {
+      if (!this.env.SYMBOLS_BUCKET) return;
+      const snapshot = this.matrix.exportSnapshot();
+      if (snapshot.symbols.length === 0) return;
+
+      await Promise.all([
+        this.env.SYMBOLS_BUCKET.put(`scanner/${market}/matrix.bin`, snapshot.buffer, {
+          customMetadata: {
+            stockCount: String(snapshot.symbols.length),
+            updatedAt: String(Date.now()),
+          },
+        }),
+        this.env.SYMBOLS_BUCKET.put(
+          `scanner/${market}/symbols.json`,
+          JSON.stringify(snapshot.symbols),
+        ),
+      ]);
+      console.log(
+        `[ScannerDO] Saved ${snapshot.symbols.length} stocks snapshot to R2 for market:${market}`,
+      );
+    } catch (err) {
+      console.error(`[ScannerDO] Failed to save snapshot to R2:`, err);
+    }
+  }
+
+  private async ensureAlarmArmed(): Promise<void> {
+    try {
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      if (currentAlarm === null) {
+        const session = getMarketSession(this.market);
+        if (session.isOpen) {
+          await this.ctx.storage.setAlarm(Date.now() + 60_000);
+        } else {
+          await this.ctx.storage.setAlarm(session.nextOpenMs);
+        }
+      }
+    } catch (err) {
+      console.warn("[ScannerDO] Failed to arm market alarm:", err);
+    }
   }
 }

@@ -105,6 +105,40 @@ export class MatrixStore {
     return this.matrixBuffer.slice(offset, offset + BYTES_PER_STOCK);
   }
 
+  /**
+   * Directly hydrates the matrix store from a pre-allocated contiguous snapshot and symbol list.
+   * Runs in O(N) memory with zero per-stock buffer allocations or parsing overhead (< 1 ms).
+   */
+  hydrateFromSnapshot(buffer: ArrayBuffer, symbols: readonly string[]): void {
+    this.matrixBuffer = buffer;
+    this.currentCapacity = Math.max(symbols.length, Math.floor(buffer.byteLength / BYTES_PER_STOCK));
+    this.symbolToIndex.clear();
+    this.indexToSymbol.length = 0;
+    this.nextFreeIndex = symbols.length;
+
+    for (let i = 0; i < symbols.length; i++) {
+      const sym = symbols[i];
+      if (sym) {
+        this.symbolToIndex.set(sym, i);
+        this.indexToSymbol[i] = sym;
+      }
+    }
+  }
+
+  /**
+   * Exports a compact snapshot containing the contiguous binary buffer for all active stocks
+   * and the ordered symbol array, ready for direct R2 persistence.
+   */
+  exportSnapshot(): { buffer: ArrayBuffer; symbols: string[] } {
+    const activeCount = this.symbolToIndex.size;
+    const activeBytes = activeCount * BYTES_PER_STOCK;
+    const cleanBuffer = this.matrixBuffer.slice(0, activeBytes);
+    return {
+      buffer: cleanBuffer,
+      symbols: [...this.indexToSymbol.slice(0, activeCount)],
+    };
+  }
+
   clear(): void {
     this.symbolToIndex.clear();
     this.indexToSymbol.length = 0;

@@ -350,6 +350,101 @@ export function useScreenerData(
     return { by, order: sort.column.direction ?? "asc" };
   }, [sort]);
 
+  const market = universeParams.market ?? "india";
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const activePayloadRef = useRef<ScanRequest | null>(null);
+  const requestedColumnsRef = useRef(requestedColumns);
+  requestedColumnsRef.current = requestedColumns;
+
+  const applyScanResponse = useCallback((data: ScanResponse, colIds: string[]) => {
+    const mapped = mapScanRowsToScreenerRows(data.rows, colIds);
+    setRawRows(mapped);
+    setTotalCount(data.total);
+    setFilteredCount(data.filteredCount ?? data.filterCount ?? mapped.length);
+    setUnfilteredCount(data.total);
+    setLastSnapshotAt(Date.now());
+    setEvalDurationMs(data.evalDurationMs ?? null);
+    setDurationMs(data.durationMs ?? null);
+    setStatus(mapped.length === 0 ? "empty" : "ready");
+    setRefreshingSnapshot(false);
+    inFlightRef.current = false;
+  }, []);
+
+  // Establish persistent WebSocket connection for real-time streaming updates
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let pingInterval: ReturnType<typeof setInterval> | null = null;
+    let isDisposed = false;
+
+    const connect = () => {
+      if (isDisposed) return;
+      try {
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const wsUrl = `${protocol}//${window.location.host}/api/screener/ws?market=${encodeURIComponent(market)}`;
+        ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          // Send active query subscription as soon as socket connects
+          if (activePayloadRef.current && ws?.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: "subscribe",
+                req: activePayloadRef.current,
+              }),
+            );
+          }
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "scan_result" || msg.type === "scan_update") {
+              const res = (msg.result ?? msg) as ScanResponse;
+              const colIds = res.columns ?? requestedColumnsRef.current.map((c) => c.id);
+              applyScanResponse(res, colIds);
+            }
+          } catch (e) {
+            console.error("[use-screener-data] WS message error:", e);
+          }
+        };
+
+        ws.onclose = () => {
+          wsRef.current = null;
+          if (!isDisposed) {
+            reconnectTimeout = setTimeout(connect, 3000);
+          }
+        };
+
+        ws.onerror = (e) => {
+          console.warn("[use-screener-data] WS error:", e);
+        };
+      } catch (err) {
+        console.warn("[use-screener-data] WS connection failed:", err);
+      }
+    };
+
+    connect();
+
+    pingInterval = setInterval(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: "ping" }));
+      }
+    }, 25_000);
+
+    return () => {
+      isDisposed = true;
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (pingInterval) clearInterval(pingInterval);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [market, applyScanResponse]);
+
   const executeScan = useCallback(
     async (isRefresh = false) => {
       if (!resolvedList) {
@@ -386,7 +481,21 @@ export function useScreenerData(
           columns: requestedColumns,
           sort: sortParam,
         };
+        activePayloadRef.current = payload;
 
+        // If WebSocket stream is connected, send query over socket for instant evaluation
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: "subscribe",
+              id: String(currentSeq),
+              req: payload,
+            }),
+          );
+          return;
+        }
+
+        // Fallback to HTTP POST if WebSocket is offline or connecting
         const resp = await fetch("/api/screener/scan", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -405,16 +514,7 @@ export function useScreenerData(
 
         const data = (await resp.json()) as ScanResponse;
         const colIds = data.columns ?? requestedColumns.map((c) => c.id);
-        const mapped = mapScanRowsToScreenerRows(data.rows, colIds);
-
-        setRawRows(mapped);
-        setTotalCount(data.total);
-        setFilteredCount(data.filteredCount ?? data.filterCount ?? mapped.length);
-        setUnfilteredCount(data.total);
-        setLastSnapshotAt(Date.now());
-        setEvalDurationMs(data.evalDurationMs ?? null);
-        setDurationMs(data.durationMs ?? null);
-        setStatus(mapped.length === 0 ? "empty" : "ready");
+        applyScanResponse(data, colIds);
       } catch (err) {
         if (currentSeq === scanSeqRef.current) {
           console.warn("[use-screener-data] executeScan error:", err);
@@ -428,7 +528,7 @@ export function useScreenerData(
         }
       }
     },
-    [resolvedList, universeParams, conditions, requestedColumns, sortParam],
+    [resolvedList, universeParams, conditions, requestedColumns, sortParam, applyScanResponse],
   );
 
   // Initial scan or list/filter/sort change

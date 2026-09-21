@@ -446,26 +446,41 @@ export class FeedDO extends DurableObject {
       // ── Realtime Quote dispatch ──
       const quoteLtp = update.ltpc?.ltp ?? update.ohlc[0]?.close;
       if (quoteLtp !== undefined && Number.isFinite(quoteLtp)) {
-        const cp = update.ltpc?.cp;
+        // Prefer the 1d candle for day-level OHLC; fall back to first available.
+        const dayOhlc =
+          update.ohlc.find((o) => o.interval === "1d") ?? update.ohlc[0];
+
+        // ltpc.cp is Upstox's previous-day close. Only use it when it differs
+        // from ltp — Upstox sometimes sets cp === ltp on the first tick of a
+        // session before the prev-close is populated, which would yield ch=0.
+        const cpRaw = update.ltpc?.cp;
+        const cp =
+          cpRaw !== undefined &&
+          cpRaw > 0 &&
+          Math.abs(cpRaw - quoteLtp) > 0.0001
+            ? cpRaw
+            : undefined;
+
         const ch =
-          cp !== undefined && cp > 0
+          cp !== undefined
             ? Number((quoteLtp - cp).toFixed(2))
             : undefined;
         const chp =
-          cp !== undefined && cp > 0
+          cp !== undefined
             ? Number((((quoteLtp - cp) / cp) * 100).toFixed(2))
             : undefined;
-        const volume = update.ltpc?.ltq ?? update.ohlc[0]?.vol;
-        const ts = update.ltpc?.ltt ?? update.ohlc[0]?.ts ?? Date.now();
-        const open = update.ohlc[0]?.open;
-        const high = update.ohlc[0]?.high;
-        const low = update.ohlc[0]?.low;
+
+        const volume = update.ltpc?.ltq ?? dayOhlc?.vol;
+        const ts = update.ltpc?.ltt ?? dayOhlc?.ts ?? Date.now();
+        const open = dayOhlc?.open;
+        const high = dayOhlc?.high;
+        const low = dayOhlc?.low;
 
         const quoteMsg: QuoteUpdateMsg = {
           type: "quote_update",
           symbol,
           ltp: quoteLtp,
-          cp,
+          cp: cpRaw,
           ch,
           chp,
           volume,
@@ -476,6 +491,7 @@ export class FeedDO extends DurableObject {
         };
         this.broadcastQuoteUpdate(symbol, quoteMsg);
       }
+
 
       // ── 2. Realtime Candle Ingestion ──
       const price = update.ltpc?.ltp ?? update.ohlc[0]?.close;

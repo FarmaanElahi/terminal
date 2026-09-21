@@ -250,8 +250,9 @@ apps/web/src/server/scanner/
 
 ### Route Wiring (`apps/web/src/server/routes/screener.ts`):
 * `POST /api/screener/scan` $\to$ Dispatches to `ScannerDO.scan(payload)`.
-* `POST /api/screener/bootstrap` $\to$ Triggers background historical download via WebSocket.
-* `GET /api/screener/status` $\to$ Returns loaded stock count, RAM usage, snapshot cache age.
+* `POST /api/screener/bootstrap` $\to$ Unified historical bootstrap: uncapped dynamic market discovery (if no symbols provided) or scoped symbol seeding, with multi-pass retries and delisting pruning.
+* `GET /api/screener/bootstrap/progress` $\to$ Real-time telemetry on active bootstrap progress, retry phases, and counts.
+* `GET /api/screener/status` $\to$ Returns loaded stock count, RAM usage, snapshot cache age, and candle version.
 
 ---
 

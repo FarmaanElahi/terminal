@@ -7,7 +7,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
-import { rollStockBuffer } from "./candle-packer.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
 import { MatrixStore } from "./matrix-store.js";
 import { QueryCache } from "./query-cache.js";
@@ -62,30 +61,18 @@ export class ScannerDO extends DurableObject<Env> {
     }
 
     if (url.pathname === "/bootstrap" && req.method === "POST") {
-      const body = (await req.json().catch(() => ({}))) as { symbols?: string[] };
-      const symbols = Array.isArray(body.symbols) ? body.symbols : [];
-      const stats = await this.bootstrap(symbols);
+      const body = (await req.json().catch(() => ({}))) as {
+        symbols?: string[];
+        market?: string;
+        exchanges?: string[];
+      };
+      const stats = await this.bootstrap(body.symbols, body.market, body.exchanges);
       return Response.json(stats);
     }
 
     if (url.pathname === "/status" && req.method === "GET") {
       const status = await this.getStatus();
       return Response.json(status);
-    }
-
-    if (url.pathname === "/roll" && req.method === "POST") {
-      const body = (await req.json().catch(() => ({}))) as { market?: string };
-      const result = await this.rollEndOfDay(body.market);
-      return Response.json(result);
-    }
-
-    if (url.pathname === "/sync" && req.method === "POST") {
-      const body = (await req.json().catch(() => ({}))) as {
-        market?: string;
-        exchanges?: string[];
-      };
-      const result = await this.dailyMarketSync(body.market, body.exchanges);
-      return Response.json(result);
     }
 
     return new Response("Not found", { status: 404 });
@@ -141,8 +128,49 @@ export class ScannerDO extends DurableObject<Env> {
     };
   }
 
-  async bootstrap(symbols: string[]): Promise<BootstrapStats> {
-    const stats = await this.bootstrapQueue.run(symbols);
+  /**
+   * Comprehensive 500-day historical candle bootstrap with multi-pass retries:
+   * - If symbols are provided: seeds those specific tickers.
+   * - If symbols are omitted or empty: dynamically discovers the uncapped active universe
+   *   from TradingView, ingests all symbols, prunes delisted stocks from SQLite,
+   *   and cleanly rehydrates memory.
+   */
+  async bootstrap(
+    symbols?: string[],
+    market = "india",
+    exchanges: string[] = ["NSE", "BSE"],
+  ): Promise<BootstrapStats & { prunedCount?: number }> {
+    let targetSymbols = Array.isArray(symbols) && symbols.length > 0 ? symbols : [];
+    let prunedCount = 0;
+
+    if (targetSymbols.length === 0) {
+      const snapshot = await fetchTradingViewSnapshot(market, exchanges);
+      targetSymbols = Array.from(snapshot.keys());
+
+      // 1. Run full bootstrap across discovered active universe with multi-pass retries
+      const stats = await this.bootstrapQueue.run(targetSymbols);
+
+      // 2. Identify and prune any delisted tickers from SQLite
+      const activeSet = new Set(targetSymbols);
+      const existingSymbols = this.repo.getAllSymbols();
+      const toDelete = existingSymbols.filter((s) => !activeSet.has(s));
+      prunedCount = this.repo.deleteStocks(toDelete);
+
+      // 3. Cleanly rehydrate MatrixStore from SQLite
+      this.matrix.clear();
+      this.repo.hydrateMatrix(this.matrix);
+
+      // 4. Invalidate caches
+      this.snapshotCache.bumpVersion();
+      this.queryCache.clear();
+
+      return {
+        ...stats,
+        prunedCount,
+      };
+    }
+
+    const stats = await this.bootstrapQueue.run(targetSymbols);
     this.snapshotCache.bumpVersion();
     this.queryCache.clear();
     return stats;
@@ -161,76 +189,6 @@ export class ScannerDO extends DurableObject<Env> {
       lastSnapshotTs: this.snapshotCache.lastRunAt,
       snapshotAgeSec: this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,
-    };
-  }
-
-  /**
-   * Rolls the 500-day window after market close:
-   * Shifts index 1..499 into 0..498 for all stocks, flushes updated buffers to SQLite,
-   * and clears memory caches.
-   */
-  async rollEndOfDay(_market?: string): Promise<{ rolledCount: number; timestamp: number }> {
-    const symbols = this.matrix.getSymbols();
-    const nowTs = Math.floor(Date.now() / 1000);
-
-    const batch: Array<{ symbol: string; stockIndex: number; bars: ArrayBuffer }> = [];
-
-    for (const symbol of symbols) {
-      const offset = this.matrix.getByteOffsetForSymbol(symbol);
-      const stockIndex = this.matrix.getIndex(symbol);
-      if (offset === undefined || stockIndex === undefined) continue;
-
-      rollStockBuffer(this.matrix.buffer, offset, nowTs);
-
-      const stockSlice = this.matrix.exportStockBuffer(symbol);
-      if (stockSlice) {
-        batch.push({ symbol, stockIndex, bars: stockSlice });
-      }
-    }
-
-    if (batch.length > 0) {
-      this.repo.saveBatch(batch);
-    }
-    this.snapshotCache.bumpVersion();
-    this.queryCache.clear();
-
-    return { rolledCount: batch.length, timestamp: nowTs };
-  }
-
-  /**
-   * Comprehensive off-market market-wide dynamic sync:
-   * 1. Dynamically discovers ALL active primary common stocks from TradingView (uncapped).
-   * 2. Bootstraps 500-day history for all symbols with multi-pass retries.
-   * 3. Prunes delisted/suspended symbols from SQLite.
-   * 4. Rehydrates MatrixStore cleanly in RAM, bumps version, and invalidates query caches.
-   */
-  async dailyMarketSync(
-    market = "india",
-    exchanges: string[] = ["NSE", "BSE"],
-  ): Promise<BootstrapStats & { prunedCount: number }> {
-    const snapshot = await fetchTradingViewSnapshot(market, exchanges);
-    const activeSymbols = Array.from(snapshot.keys());
-
-    // 1. Run full bootstrap across discovered active universe with multi-pass retries
-    const stats = await this.bootstrapQueue.run(activeSymbols);
-
-    // 2. Identify and prune any delisted tickers from SQLite
-    const activeSet = new Set(activeSymbols);
-    const existingSymbols = this.repo.getAllSymbols();
-    const toDelete = existingSymbols.filter((s) => !activeSet.has(s));
-    const prunedCount = this.repo.deleteStocks(toDelete);
-
-    // 3. Cleanly rehydrate MatrixStore from SQLite
-    this.matrix.clear();
-    this.repo.hydrateMatrix(this.matrix);
-
-    // 4. Invalidate caches
-    this.snapshotCache.bumpVersion();
-    this.queryCache.clear();
-
-    return {
-      ...stats,
-      prunedCount,
     };
   }
 }

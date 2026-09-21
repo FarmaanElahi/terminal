@@ -134,41 +134,6 @@ export function shiftRingBuffer(
 }
 
 /**
- * Rolls the 500-day window after market close:
- * Shifts columns 1..499 -> 0..498 via copyWithin(0, 1) and initializes bar 499
- * with the completed close price from bar 498 and zero volume for the upcoming session.
- */
-export function rollStockBuffer(
-  buffer: ArrayBuffer,
-  byteOffset: number,
-  newTimestamp?: number,
-): void {
-  const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-  const o = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const h = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const l = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const c = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const v = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
-
-  ts.copyWithin(0, 1);
-  o.copyWithin(0, 1);
-  h.copyWithin(0, 1);
-  l.copyWithin(0, 1);
-  c.copyWithin(0, 1);
-  v.copyWithin(0, 1);
-
-  const last = BAR_COUNT - 1;
-  const prevClose = c[BAR_COUNT - 2] ?? Number.NaN;
-
-  ts[last] = newTimestamp ?? Math.floor(Date.now() / 1000);
-  o[last] = prevClose;
-  h[last] = prevClose;
-  l[last] = prevClose;
-  c[last] = prevClose;
-  v[last] = 0;
-}
-
-/**
  * Patches bar index 499 in-place with today's live snapshot data.
  * Zero allocations, zero disk writes.
  */

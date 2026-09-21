@@ -8,8 +8,6 @@ import { Hono } from "hono";
 import type { Env } from "../env.js";
 import type { ScanRequest } from "../scanner/types.js";
 
-import { fetchTradingViewSnapshot } from "../scanner/tv-snapshot-client.js";
-
 const screenerRoute = new Hono<{ Bindings: Env }>();
 
 // ─── POST /api/screener/scan ──────────────────────────────────────────────────
@@ -43,24 +41,14 @@ screenerRoute.post("/bootstrap", async (c) => {
       market?: string;
       symbols?: string[];
       exchanges?: string[];
-      offset?: number;
-      limit?: number;
     };
     const market = body.market ?? "india";
-    let symbols = Array.isArray(body.symbols) && body.symbols.length > 0 ? body.symbols : [];
-
-    if (symbols.length === 0) {
-      const exchanges = Array.isArray(body.exchanges) ? body.exchanges : [];
-      const snapshot = await fetchTradingViewSnapshot(market, exchanges);
-      const offset = Math.max(0, body.offset ?? 0);
-      const limit = Math.max(1, Math.min(body.limit ?? 6000, 6000));
-      symbols = Array.from(snapshot.keys()).slice(offset, offset + limit);
-    }
+    const exchanges = Array.isArray(body.exchanges) ? body.exchanges : ["NSE", "BSE"];
 
     const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
     const stub = c.env.SCANNER_DO.get(doId);
 
-    const stats = await stub.bootstrap(symbols);
+    const stats = await stub.bootstrap(body.symbols, market, exchanges);
     return c.json(stats);
   } catch (err) {
     console.error("[screener-route] bootstrap error:", err);
@@ -107,52 +95,6 @@ screenerRoute.get("/status", async (c) => {
     return c.json(
       {
         error: err instanceof Error ? err.message : "Status query failed",
-      },
-      500,
-    );
-  }
-});
-
-// ─── POST /api/screener/roll ──────────────────────────────────────────────────
-screenerRoute.post("/roll", async (c) => {
-  try {
-    const body = (await c.req.json().catch(() => ({}))) as { market?: string };
-    const market = body.market ?? "india";
-    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
-    const stub = c.env.SCANNER_DO.get(doId);
-
-    const result = await stub.rollEndOfDay(market);
-    return c.json(result);
-  } catch (err) {
-    console.error("[screener-route] roll error:", err);
-    return c.json(
-      {
-        error: err instanceof Error ? err.message : "Roll failed",
-      },
-      500,
-    );
-  }
-});
-
-// ─── POST /api/screener/sync ──────────────────────────────────────────────────
-screenerRoute.post("/sync", async (c) => {
-  try {
-    const body = (await c.req.json().catch(() => ({}))) as {
-      market?: string;
-      exchanges?: string[];
-    };
-    const market = body.market ?? "india";
-    const exchanges = Array.isArray(body.exchanges) ? body.exchanges : ["NSE", "BSE"];
-    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
-    const stub = c.env.SCANNER_DO.get(doId);
-
-    const result = await stub.dailyMarketSync(market, exchanges);
-    return c.json(result);
-  } catch (err) {
-    console.error("[screener-route] sync error:", err);
-    return c.json(
-      {
-        error: err instanceof Error ? err.message : "Sync failed",
       },
       500,
     );

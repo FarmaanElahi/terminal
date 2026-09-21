@@ -320,6 +320,12 @@ export class ScannerDO extends DurableObject<Env> {
         ws.send(JSON.stringify({ type: "scan_update", id: msg.id, ...result }));
         return;
       }
+
+      if (msg.type === "unsubscribe") {
+        ws.serializeAttachment(null);
+        ws.send(JSON.stringify({ type: "unsubscribed", id: msg.id }));
+        return;
+      }
     } catch (err) {
       ws.send(JSON.stringify({ type: "error", message: err instanceof Error ? err.message : String(err) }));
     }

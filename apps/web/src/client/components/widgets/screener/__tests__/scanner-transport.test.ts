@@ -101,4 +101,28 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
     }));
     expect(transport.getLatestResponse()).toEqual(mockResponse);
   });
+
+  it("sends unsubscribe message over WebSocket when last subscriber unmounts", () => {
+    const transport = ScannerTransport.getInstance("india");
+
+    const mockWs = {
+      readyState: 1, // WebSocket.OPEN
+      send: vi.fn(),
+      close: vi.fn(),
+    };
+
+    // @ts-expect-error mock private ws
+    transport.ws = mockWs;
+
+    const unsub1 = transport.subscribe(vi.fn());
+    const unsub2 = transport.subscribe(vi.fn());
+
+    // Unsubscribing 1 of 2 should NOT send unsubscribe
+    unsub1();
+    expect(mockWs.send).not.toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe" }));
+
+    // Unsubscribing the last one SHOULD send unsubscribe to the server
+    unsub2();
+    expect(mockWs.send).toHaveBeenCalledWith(JSON.stringify({ type: "unsubscribe" }));
+  });
 });

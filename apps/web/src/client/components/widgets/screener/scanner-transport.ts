@@ -140,8 +140,8 @@ export class ScannerTransport {
             }
           }, 25_000);
 
-          // Immediately resubscribe active query if present
-          if (this.activePayload) {
+          // Immediately resubscribe active query if present and subscribers exist
+          if (this.activePayload && this.subscribers.size > 0) {
             try {
               ws.send(
                 JSON.stringify({
@@ -214,7 +214,7 @@ export class ScannerTransport {
   private handleMessage(data: any): void {
     if (!data || typeof data !== "object") return;
 
-    if (data.type === "pong") {
+    if (data.type === "pong" || data.type === "unsubscribed") {
       return;
     }
 
@@ -262,6 +262,7 @@ export class ScannerTransport {
    * Unsubscribing removes the callback but keeps the underlying WebSocket alive.
    */
   subscribe(cb: ScannerListener): () => void {
+    const wasEmpty = this.subscribers.size === 0;
     this.subscribers.add(cb);
 
     // Eagerly dispatch latest cached response to avoid blank flicker on tab return
@@ -280,9 +281,28 @@ export class ScannerTransport {
 
     void this.connect().catch(() => {});
 
+    // If transitioning from 0 subscribers to >= 1 and socket is open, restore subscription
+    if (wasEmpty && this.activePayload && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(
+          JSON.stringify({
+            type: "subscribe",
+            req: this.activePayload,
+          }),
+        );
+      } catch {}
+    }
+
     return () => {
       this.subscribers.delete(cb);
-      // Explicitly DO NOT close this.ws to preserve the connection across tab switches
+      // When the last subscriber unmounts, notify the server to pause live broadcasts
+      if (this.subscribers.size === 0) {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({ type: "unsubscribe" }));
+          } catch {}
+        }
+      }
     };
   }
 

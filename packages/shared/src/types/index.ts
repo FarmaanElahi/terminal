@@ -481,4 +481,10 @@ export interface Settings {
   };
   /** Stream detailed Upstox feed diagnostic events to debug listeners. Default false. */
   feedDebugEventsEnabled?: boolean;
+  /**
+   * Upstox access token for the browser-direct WebSocket feed and historical bar
+   * fetches. Tokens are long-lived (~1 year). Paste from the Upstox developer
+   * console. Stored in localStorage via prefs. Required for realtime LTP/CHG%.
+   */
+  upstoxAccessToken?: string;
 }

@@ -5,7 +5,7 @@
 
 import { create } from "zustand";
 
-export type SettingsTab = "data" | "trading" | "general";
+export type SettingsTab = "data" | "trading" | "general" | "upstox";
 
 interface SettingsDialogState {
   open: boolean;

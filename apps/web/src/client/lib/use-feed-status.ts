@@ -21,9 +21,6 @@ export function useFeedStatus(): UseFeedStatusResult {
 
   useEffect(() => {
     const transport = WsChartTransport.getInstance();
-    // Ensure transport connection is initiated
-    void transport.connect().catch(() => {});
-
     return transport.subscribeFeedStatus((next) => {
       setState(next);
     });

@@ -92,6 +92,12 @@ export class FeedDO extends DurableObject {
   // Live Candle Builders: "${symbol}:${tf}" -> CandleBuilder
   private readonly candleBuilders = new Map<string, CandleBuilder>();
 
+  // Previous-day close cache: instrumentKey → prev close price.
+  // Populated from the first full-mode snapshot tick where cp differs from ltp.
+  // Upstox sometimes sends cp === ltp on early ticks before prev-close is ready;
+  // caching the first valid value means later ticks compute ch/chp correctly.
+  private readonly prevCloseCache = new Map<string, number>();
+
 
   private currentFeedStatus: FeedConnectionStatus = "connecting";
   private currentFeedStatusMessage?: string;

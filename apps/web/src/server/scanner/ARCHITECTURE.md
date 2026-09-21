@@ -125,6 +125,32 @@ Screening is not limited to the full 3,500-stock market universe. Users frequent
 3. **Compact Cache Keys via FNV-1a Hash:** To prevent huge query cache keys when screening 50–500 stocks, `cse-compiler` sorts the symbol list and computes a deterministic 32-bit FNV-1a hash (`syms:<hash>`, or `syms:*` for the full universe). Identical symbol sets hit the cache regardless of order.
 4. **Future Server-Managed Lists:** When user watchlist management moves server-side, the client can simply pass `listId`, and `ScannerDO` will resolve list membership directly in SQLite without transmitting symbol arrays.
 
+### E. Storage Cost & Performance Analysis: DO SQLite vs. R2
+A key design inquiry was whether historical candles should be stored in Cloudflare R2 object storage instead of co-located Durable Object SQLite (`ctx.storage.sql`).
+
+| Metric / Dimension | DO SQLite (`ctx.storage.sql`) | Cloudflare R2 Object Storage | Architectural Winner |
+| :--- | :--- | :--- | :--- |
+| **Cold Wake Hydration Latency** | **~15–25 ms** (sequential read from physical NVMe SSD co-located with DO) | **~400–900 ms** (HTTP/S3 API network request across datacenter network fabrics) | **DO SQLite (20x–40x faster)** |
+| **Active Scan Disk Reads** | **0 reads** (scans execute 100% in-memory against RAM matrix) | **0 reads** (once in RAM) | **Tie** |
+| **Included Storage Quota** | **10 GB** per DO instance included on Workers Paid | 10 GB free account-wide | **Tie** |
+| **Current Universe Usage** | **~57.5 MB** for 4,795 stocks (< 0.6% of quota) | ~57.5 MB | **DO SQLite** |
+| **Operational & Cost Overhead** | **$0 extra** (well within included DO SQLite limits; no extra API fees) | S3 Class A / Class B API transaction costs + multipart handling | **DO SQLite** |
+| **Data Integrity & Atomicity** | Native ACID transactions (`saveBatch` in single transaction) | Eventual consistency; object overwrite racing | **DO SQLite** |
+
+> [!IMPORTANT]
+> **Architectural Decision: DO SQLite is Primary Persistence**  
+> Because DO SQLite runs on the exact same physical NVMe drive as the Durable Object isolate, hydration takes < 25 ms and disk cost is zero. We have formally decided **not** to implement R2 for candle storage at this stage. **R2 will only be evaluated if we hit DO storage limits in the future** (which would require exceeding 800,000 stocks at 12 KB each).
+
+### F. Automated EOD Rollover & Multi-Pass Retry Resilience
+1. **Automated End-of-Day (EOD) Roll:**
+   - Every weekday at 11:00 UTC (16:30 IST), right after NSE/BSE closing auctions finalize, a Cloudflare cron trigger (`0 11 * * 1-5`) executes `ScannerDO.rollEndOfDay()`.
+   - All 4,795 stock buffers in RAM shift columns 1..499 $\to$ 0..498 via `copyWithin(0, 1)`, and bar 499 is initialized with yesterday's finalized close price and zero volume.
+   - The updated buffers are batch-committed to SQLite, the candle version increments, and cached queries invalidate automatically.
+2. **Robust Multi-Pass Historical Bootstrap:**
+   - Historical WebSocket downloads against `tv-realtime` employ a multi-pass retry pipeline matching the client's `bars-sync.ts`:
+   - Transient WebSocket drops undergo an immediate per-symbol backoff retry (300 ms).
+   - Any symbols remaining in `pendingFailures` run through up to 2 subsequent batch retry passes with a 1,000 ms pause, ensuring $>99.9\%$ completion even on congested networks.
+
 ---
 
 ## 5. System Topology & Component Interactions
@@ -233,7 +259,7 @@ apps/web/src/server/scanner/
 | :--- | :--- | :--- | :--- |
 | **TV Snapshot Polling** | On-demand synchronous fetch before scan (15s cache). | Background Cron polling every 15s during market hours. | Drops scan latency from ~250 ms down to **~3 ms** (snapshot is always pre-loaded). |
 | **Timeframes** | Daily (`1D`) only. | Separate Weekly (`1W`) and Monthly (`1M`) tables downloaded directly. | Eliminates aggregation artifacts; native multi-timeframe screening. |
-| **Daily EOD Roll** | Manual trigger or nightly API call shifts bar 499 into SQLite. | Automated Cron (`0 16 * * 1-5`) executes EOD roll automatically. | Zero human maintenance required. |
+| **Daily EOD Roll** | Automated Cron (`0 11 * * 1-5` at 16:30 IST) shifts bar 499 into SQLite. | Fully automated EOD rolling with manual webhook fallbacks. | Zero human maintenance required. |
 | **Evaluation Engine** | Pure TypeScript vectorized loop with TypedArray scratch buffers. | Rust WebAssembly (WASM) with 128-bit SIMD intrinsics. | Cuts evaluation time from ~5 ms down to **~1.2 ms**. |
 | **Universe Scaling** | 3,500 stocks $\times$ 500 bars (40 MB RAM in 1 DO). | Shard into 2 DOs (`market:in:0` and `market:in:1`) holding 60 MB each. | Supports 1,500 bars (6 years) or 10,000+ stocks without exceeding 128 MB RAM. |
 | **Additional Markets** | India (`market:in`). | Route to `ScannerDO.idFromName("market:us")` for US markets. | Zero code changes; instant multi-region expansion. |

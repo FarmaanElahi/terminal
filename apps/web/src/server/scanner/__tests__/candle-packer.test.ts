@@ -4,6 +4,7 @@ import {
   encodeBars,
   patchLiveBar,
   populateScratchView,
+  rollStockBuffer,
   shiftRingBuffer,
 } from "../candle-packer.js";
 import { BAR_COUNT, BYTES_PER_STOCK, type CompactBarInput, type SnapshotBar } from "../types.js";
@@ -131,5 +132,43 @@ describe("candle-packer", () => {
     expect(scratch.close[1]).toBeCloseTo(12);
     expect(scratch.volume[0]).toBe(500);
     expect(scratch.volume[1]).toBe(600);
+  });
+
+  it("rolls stock buffer for EOD: shifts bars 1..499 to 0..498 and initializes bar 499 with prevClose and 0 volume", () => {
+    const candles: CompactBarInput[] = [];
+    for (let i = 0; i < 500; i++) {
+      candles.push({
+        t: 1000 + i * 86400,
+        o: 100 + i,
+        h: 105 + i,
+        l: 95 + i,
+        c: 102 + i,
+        v: 1000 + i,
+      });
+    }
+
+    const buffer = encodeBars(candles);
+    const tomorrowTs = 1000 + 500 * 86400;
+
+    rollStockBuffer(buffer, 0, tomorrowTs);
+
+    const decoded = decodeBars(buffer);
+    expect(decoded.length).toBe(500);
+
+    // Old bar 0 dropped, old bar 1 is now at index 0
+    expect(decoded[0]?.t).toBe(1000 + 1 * 86400);
+    expect(decoded[0]?.o).toBeCloseTo(101);
+
+    // Old bar 499 is now at index 498
+    expect(decoded[498]?.c).toBeCloseTo(102 + 499);
+
+    // New bar 499 initialized with prevClose and volume 0
+    const lastBar = decoded[499];
+    expect(lastBar?.t).toBe(tomorrowTs);
+    expect(lastBar?.o).toBeCloseTo(102 + 499);
+    expect(lastBar?.h).toBeCloseTo(102 + 499);
+    expect(lastBar?.l).toBeCloseTo(102 + 499);
+    expect(lastBar?.c).toBeCloseTo(102 + 499);
+    expect(lastBar?.v).toBe(0);
   });
 });

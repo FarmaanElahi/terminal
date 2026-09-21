@@ -8,6 +8,9 @@
     "enabled": true
   },
   "upload_source_maps": true,
+  "triggers": {
+    "crons": ["0 11 * * 1-5"]
+  },
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",

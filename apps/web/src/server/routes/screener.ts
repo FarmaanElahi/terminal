@@ -113,4 +113,25 @@ screenerRoute.get("/status", async (c) => {
   }
 });
 
+// ─── POST /api/screener/roll ──────────────────────────────────────────────────
+screenerRoute.post("/roll", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { market?: string };
+    const market = body.market ?? "india";
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+
+    const result = await stub.rollEndOfDay(market);
+    return c.json(result);
+  } catch (err) {
+    console.error("[screener-route] roll error:", err);
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : "Roll failed",
+      },
+      500,
+    );
+  }
+});
+
 export default screenerRoute;

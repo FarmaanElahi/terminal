@@ -88,6 +88,20 @@ export default {
     env: Env,
     ctx: ExecutionContext,
   ): Promise<void> {
-    ctx.waitUntil(syncSymbolsToR2(env));
+    ctx.waitUntil(
+      Promise.all([
+        syncSymbolsToR2(env),
+        (async () => {
+          try {
+            const doId = env.SCANNER_DO.idFromName("market:india");
+            const stub = env.SCANNER_DO.get(doId);
+            const res = await stub.rollEndOfDay("india");
+            console.log(`[scheduled] Rolled EOD for ${res.rolledCount} stocks at ts ${res.timestamp}`);
+          } catch (err) {
+            console.error("[scheduled] ScannerDO rollEndOfDay failed:", err);
+          }
+        })(),
+      ]),
+    );
   },
 };

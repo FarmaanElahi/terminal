@@ -7,6 +7,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
+import { rollStockBuffer } from "./candle-packer.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
 import { MatrixStore } from "./matrix-store.js";
 import { QueryCache } from "./query-cache.js";
@@ -69,6 +70,12 @@ export class ScannerDO extends DurableObject<Env> {
     if (url.pathname === "/status" && req.method === "GET") {
       const status = await this.getStatus();
       return Response.json(status);
+    }
+
+    if (url.pathname === "/roll" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { market?: string };
+      const result = await this.rollEndOfDay(body.market);
+      return Response.json(result);
     }
 
     return new Response("Not found", { status: 404 });
@@ -145,5 +152,38 @@ export class ScannerDO extends DurableObject<Env> {
       snapshotAgeSec: this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,
     };
+  }
+
+  /**
+   * Rolls the 500-day window after market close:
+   * Shifts index 1..499 into 0..498 for all stocks, flushes updated buffers to SQLite,
+   * and clears memory caches.
+   */
+  async rollEndOfDay(_market?: string): Promise<{ rolledCount: number; timestamp: number }> {
+    const symbols = this.matrix.getSymbols();
+    const nowTs = Math.floor(Date.now() / 1000);
+
+    const batch: Array<{ symbol: string; stockIndex: number; bars: ArrayBuffer }> = [];
+
+    for (const symbol of symbols) {
+      const offset = this.matrix.getByteOffsetForSymbol(symbol);
+      const stockIndex = this.matrix.getIndex(symbol);
+      if (offset === undefined || stockIndex === undefined) continue;
+
+      rollStockBuffer(this.matrix.buffer, offset, nowTs);
+
+      const stockSlice = this.matrix.exportStockBuffer(symbol);
+      if (stockSlice) {
+        batch.push({ symbol, stockIndex, bars: stockSlice });
+      }
+    }
+
+    if (batch.length > 0) {
+      this.repo.saveBatch(batch);
+    }
+    this.snapshotCache.bumpVersion();
+    this.queryCache.clear();
+
+    return { rolledCount: batch.length, timestamp: nowTs };
   }
 }

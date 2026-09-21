@@ -47,14 +47,14 @@ export class WsChartTransport {
 
   private readonly client = LocalFeedClient.getInstance();
 
-  // Kept for API compatibility — subscribeQuotes uses per-symbol Sets so the
-  // screener's incremental diff pattern (stable callback + idempotent Set.add)
-  // still works correctly.
+  // Per-symbol quote subscriber sets — screener uses stable callback refs
+  // so idempotent Set.add/delete semantics must be preserved.
   private readonly quoteSubscribers = new Map<
     string,
     Set<(data: QuoteUpdateMsg) => void>
   >();
-  private quoteUnsub: (() => void) | null = null;
+  // Per-symbol unsub functions returned by LocalFeedClient.subscribeQuotes
+  private readonly quoteUnsubFns = new Map<string, () => void>();
 
   private constructor() {}
 
@@ -90,10 +90,9 @@ export class WsChartTransport {
 
   // ── Quote subscription ──────────────────────────────────────────────────────
   //
-  // Maintains the same ref-counted Set<callback> per symbol so the screener's
-  // stable-callback + incremental-diff pattern (introduced in the previous fix)
-  // continues to work: Set.add is idempotent and the returned unsub removes
-  // the callback from all symbols in the batch.
+  // Each symbol gets one upstream subscription. Multiple callbacks share it via
+  // the per-symbol Set. The screener's stable-callback pattern (same fn ref
+  // across renders) means Set.add is idempotent — safe to call repeatedly.
 
   subscribeQuotes(
     symbols: string[],
@@ -101,7 +100,6 @@ export class WsChartTransport {
   ): () => void {
     if (symbols.length === 0) return () => {};
 
-    // Register callback in per-symbol sets (for idempotent add semantics)
     const newlySubbed: string[] = [];
     for (const sym of symbols) {
       let set = this.quoteSubscribers.get(sym);
@@ -111,32 +109,25 @@ export class WsChartTransport {
       if (isFirst) newlySubbed.push(sym);
     }
 
-    // Subscribe newly-added symbols via LocalFeedClient
-    if (newlySubbed.length > 0) {
-      const unsub = this.client.subscribeQuotes(newlySubbed, (msg) => {
-        // Fan out to all callbacks registered for this symbol
+    // Open one upstream sub per newly-visible symbol, fan out to all callbacks
+    for (const sym of newlySubbed) {
+      const unsub = this.client.subscribeQuotes([sym], (msg) => {
         const subs = this.quoteSubscribers.get(msg.symbol);
         if (subs) for (const cb of subs) cb(msg);
       });
-      // Wrap into the per-symbol unsub tracking
-      const prev = this.quoteUnsub;
-      this.quoteUnsub = () => { prev?.(); unsub(); };
+      this.quoteUnsubFns.set(sym, unsub);
     }
 
-    // Return unsub that removes onQuote from each symbol
     return () => {
-      const toUnsub: string[] = [];
       for (const sym of symbols) {
         const set = this.quoteSubscribers.get(sym);
         if (!set) continue;
         set.delete(onQuote);
         if (set.size === 0) {
           this.quoteSubscribers.delete(sym);
-          toUnsub.push(sym);
+          const unsub = this.quoteUnsubFns.get(sym);
+          if (unsub) { unsub(); this.quoteUnsubFns.delete(sym); }
         }
-      }
-      if (toUnsub.length > 0) {
-        this.client.subscribeQuotes(toUnsub, () => {})(); // unsub via empty round-trip
       }
     };
   }
@@ -148,18 +139,15 @@ export class WsChartTransport {
   }
 
   subscribeFeedStatus(cb: (state: FeedStatusState) => void): () => void {
-    // Emit current state immediately (matches old behaviour)
-    cb(this.client.getStatusState());
+    cb(this.client.getStatusState()); // emit current immediately
     return this.client.onStatusChange(cb);
   }
 
   reconnectFeed(): void {
-    // With local feed, "reconnect" means cycling the token
-    const token = LocalFeedClient.getInstance()["feed" as keyof LocalFeedClient];
-    // No-op for now — the UpstoxLocalFeed auto-reconnects
+    // UpstoxLocalFeed auto-reconnects; nothing to do here
   }
 
-  // ── Debug (no-op stubs — debug panel now reads from UpstoxLocalFeed directly) ─
+  // ── Debug (no-op stubs) ─────────────────────────────────────────────────────
 
   setDebugEnabled(_enabled: boolean): void {}
   isDebugEnabled(): boolean { return false; }

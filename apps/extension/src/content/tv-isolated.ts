@@ -8,20 +8,20 @@
 
 declare global {
   interface Window {
-    __terminalExtension2TvIsolatedLoaded?: boolean;
+    __terminalExtensionTvIsolatedLoaded?: boolean;
   }
 }
 
-if (!window.__terminalExtension2TvIsolatedLoaded) {
-  window.__terminalExtension2TvIsolatedLoaded = true;
+if (!window.__terminalExtensionTvIsolatedLoaded) {
+  window.__terminalExtensionTvIsolatedLoaded = true;
 
-  console.log("[terminal:extension2:tv-isolated] loaded on", window.location.href);
+  console.log("[terminal:extension:tv-isolated] loaded on", window.location.href);
 
   // SW -> page bridge (forward changeSymbol to MAIN world)
   chrome.runtime.onMessage.addListener((request) => {
     if (!request || typeof request !== "object") return;
     if (request.destination === "page") {
-      console.log("[terminal:extension2:tv-isolated] SW -> page forwarding:", request);
+      console.log("[terminal:extension:tv-isolated] SW -> page forwarding:", request);
       window.postMessage(request, "*");
     }
   });

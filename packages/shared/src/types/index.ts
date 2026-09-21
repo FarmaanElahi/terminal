@@ -479,4 +479,6 @@ export interface Settings {
     gttType?: "single" | "two-leg";
     gttProduct?: "CNC" | "NRML" | "MIS";
   };
+  /** Stream detailed Upstox feed diagnostic events to debug listeners. Default false. */
+  feedDebugEventsEnabled?: boolean;
 }

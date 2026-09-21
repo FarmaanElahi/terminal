@@ -10,6 +10,11 @@ import type {
   QuoteUpdateMsg,
   FeedConnectionStatus,
   FeedStatusServerMsg,
+  FeedDebugEvent,
+  FeedDebugLevel,
+  FeedDebugStage,
+  FeedDebugServerMsg,
+  FeedDebugHistoryServerMsg,
 } from "../../server/feed/feed-protocol";
 
 export type {
@@ -18,6 +23,11 @@ export type {
   QuoteUpdateMsg,
   FeedConnectionStatus,
   FeedStatusServerMsg,
+  FeedDebugEvent,
+  FeedDebugLevel,
+  FeedDebugStage,
+  FeedDebugServerMsg,
+  FeedDebugHistoryServerMsg,
 } from "../../server/feed/feed-protocol";
 
 export interface FeedStatusState {
@@ -61,6 +71,10 @@ export class WsChartTransport {
   private readonly domSubscribers = new Map<string, Set<(data: DomUpdateMsg) => void>>();
   // Active Quote subscriptions: symbol -> Set of callbacks
   private readonly quoteSubscribers = new Map<string, Set<(data: QuoteUpdateMsg) => void>>();
+
+  // Feed Diagnostics & Debug Telemetry
+  private debugEnabled = false;
+  private readonly debugSubscribers = new Set<(event: FeedDebugEvent) => void>();
 
   static getInstance(): WsChartTransport {
     if (!WsChartTransport.instance) {
@@ -119,6 +133,13 @@ export class WsChartTransport {
             const symbols = Array.from(this.quoteSubscribers.keys());
             try {
               this.ws?.send(JSON.stringify({ type: "sub_quotes", symbols }));
+            } catch {}
+          }
+
+          // Re-subscribe debug events if enabled
+          if (this.debugEnabled) {
+            try {
+              this.ws?.send(JSON.stringify({ type: "sub_debug" }));
             } catch {}
           }
 
@@ -379,16 +400,69 @@ export class WsChartTransport {
     };
   }
 
+  /**
+   * Enable or disable debug event streaming for this WebSocket connection.
+   */
+  setDebugEnabled(enabled: boolean): void {
+    this.debugEnabled = enabled;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: "set_debug", enabled }));
+      } catch {}
+    }
+  }
+
+  isDebugEnabled(): boolean {
+    return this.debugEnabled;
+  }
+
+  /**
+   * Subscribe to realtime feed debug telemetry events.
+   * Dispatches events emitted by UpstoxFeed and FeedDO.
+   */
+  subscribeDebug(cb: (event: FeedDebugEvent) => void): () => void {
+    this.debugSubscribers.add(cb);
+    return () => {
+      this.debugSubscribers.delete(cb);
+    };
+  }
+
   private handleMessage(data: any): void {
     if (!data || typeof data !== "object") return;
+
+    // ── Feed Debug Event ──
+    if (data.type === "feed_debug" && data.event) {
+      for (const cb of this.debugSubscribers) {
+        try {
+          cb(data.event);
+        } catch (err) {
+          console.warn("[WsChartTransport] debug subscriber error:", err);
+        }
+      }
+      return;
+    }
+
+    // ── Feed Debug History Replay ──
+    if (data.type === "feed_debug_history" && Array.isArray(data.events)) {
+      for (const event of data.events) {
+        for (const cb of this.debugSubscribers) {
+          try {
+            cb(event);
+          } catch (err) {
+            console.warn("[WsChartTransport] debug subscriber error:", err);
+          }
+        }
+      }
+      return;
+    }
 
     // ── 0. Feed Connection Status Message ──
     if (data.type === "feed_status") {
       this.feedStatusState = {
         status: data.status,
         message: data.message,
-        hasReceivedUpdate: Boolean(data.hasData || this.feedStatusState.hasReceivedUpdate),
-        lastUpdateTs: this.feedStatusState.lastUpdateTs,
+        hasReceivedUpdate: Boolean(data.hasData || data.status === "connected" || this.feedStatusState.hasReceivedUpdate),
+        lastUpdateTs: this.feedStatusState.lastUpdateTs || Date.now(),
       };
       this.notifyFeedStatus();
       return;
@@ -474,6 +548,16 @@ export class WsChartTransport {
         }
       }
       return;
+    }
+  }
+
+  reconnectFeed(): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: "reconnect_feed" }));
+      } catch {}
+    } else {
+      void this.connect();
     }
   }
 

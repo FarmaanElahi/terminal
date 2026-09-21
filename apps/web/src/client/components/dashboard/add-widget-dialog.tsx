@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Briefcase,
+  Bug,
   CalendarClock,
   Landmark,
   LayoutGrid,
@@ -32,6 +33,7 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   positions: Briefcase,
   holdings: Landmark,
   orders: ListChecks,
+  "feed-debug": Bug,
 };
 
 function getWidgetIcon(type: string): React.ElementType {

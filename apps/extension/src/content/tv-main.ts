@@ -42,7 +42,7 @@ function applyChangeSymbol(symbol: string, attempt = 0): void {
   if (!api || typeof api.changeSymbol !== "function") {
     if (attempt < 20) {
       console.warn(
-        `[terminal:extension2:tv-main] TradingViewApi not ready yet, retrying for "${symbol}" (attempt ${attempt + 1})...`,
+        `[terminal:extension:tv-main] TradingViewApi not ready yet, retrying for "${symbol}" (attempt ${attempt + 1})...`,
       );
       if (typeof window !== "undefined") {
         window.clearTimeout(retryChangeTimeout);
@@ -50,7 +50,7 @@ function applyChangeSymbol(symbol: string, attempt = 0): void {
       }
       return;
     }
-    console.error(`[terminal:extension2:tv-main] TradingViewApi not available after 5s for symbol "${symbol}"`);
+    console.error(`[terminal:extension:tv-main] TradingViewApi not available after 5s for symbol "${symbol}"`);
     return;
   }
 
@@ -62,13 +62,13 @@ function applyChangeSymbol(symbol: string, attempt = 0): void {
         interval = intervalInfo.interval;
       }
     } catch (e) {
-      console.warn("[terminal:extension2:tv-main] getSymbolInterval failed, falling back to 'D':", e);
+      console.warn("[terminal:extension:tv-main] getSymbolInterval failed, falling back to 'D':", e);
     }
 
-    console.log(`[terminal:extension2:tv-main] calling TradingViewApi.changeSymbol("${symbol}", "${interval}")`);
+    console.log(`[terminal:extension:tv-main] calling TradingViewApi.changeSymbol("${symbol}", "${interval}")`);
     api.changeSymbol(symbol, interval);
   } catch (err) {
-    console.error("[terminal:extension2:tv-main] changeSymbol failed:", err);
+    console.error("[terminal:extension:tv-main] changeSymbol failed:", err);
   }
 }
 
@@ -91,7 +91,7 @@ function subscribeToBridge(): () => void {
         (event.data as { symbol?: string }).symbol;
 
       if (typeof symbol === "string" && symbol.length > 0) {
-        console.log("[terminal:extension2:tv-main] bridge received changeSymbol:", symbol);
+        console.log("[terminal:extension:tv-main] bridge received changeSymbol:", symbol);
         applyChangeSymbol(symbol);
       }
     }
@@ -102,7 +102,7 @@ function subscribeToBridge(): () => void {
 }
 
 function initTvMain(): void {
-  console.log("[terminal:extension2:tv-main] initializing unidirectional bridge listener (iframe -> TV only)");
+  console.log("[terminal:extension:tv-main] initializing unidirectional bridge listener (iframe -> TV only)");
   const unsubBridge = subscribeToBridge();
 
   window.addEventListener("beforeunload", () => {

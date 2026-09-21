@@ -345,39 +345,88 @@ export function useScreenerData(
   //
   // Ticks write to quoteMapRef and bump quoteVersion.
   // setBaseRows is intentionally NOT called here.
+  //
+  // Incremental diffing: rather than tearing down all subscriptions on every
+  // scroll event, we diff visibleSymbols against the currently-subscribed set
+  // and only SUB newly-visible symbols and UNSUB symbols that scrolled away.
+  //
+  // The callback is stable (useCallback with [] deps) so it can be used as a
+  // ref-counted identity in WsChartTransport's quoteSubscribers Map<sym, Set<fn>>.
+  // Set.add is idempotent, which makes the "add-then-unsub" removal pattern safe.
+  const onQuoteUpdate = useCallback(
+    (quoteUpdate: QuoteUpdateMsg) => {
+      const incoming: QuoteData = {
+        lp: quoteUpdate.ltp,
+        ch: quoteUpdate.ch,
+        chp: quoteUpdate.chp,
+        volume: quoteUpdate.volume,
+        open_price: quoteUpdate.open,
+        high_price: quoteUpdate.high,
+        low_price: quoteUpdate.low,
+        lp_time: Math.floor(quoteUpdate.ts / 1000),
+      };
+      const prev = quoteMapRef.current.get(quoteUpdate.symbol);
+      quoteMapRef.current.set(
+        quoteUpdate.symbol,
+        prev !== undefined ? { ...prev, ...incoming } : incoming,
+      );
+      // Also update the bars-cache so formula columns can read the live last price.
+      applyQuotesSnapshot(quoteUpdate.symbol, incoming);
+      // Bump version to trigger a cheap display re-render.
+      setQuoteVersion((v) => v + 1);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [], // stable — all mutations go through refs, never through closed-over state
+  );
+
+  // Tracks the set of symbols currently registered with WsChartTransport.
+  // Must stay in sync with all subscribeQuotes/unsub calls below.
+  const subscribedSymbolsRef = useRef<Set<string>>(new Set());
+
+  // Incremental subscription update: runs on visibleKey changes but avoids
+  // touching symbols that are in both old and new visible sets.
   useEffect(() => {
-    if (status !== "ready" || visibleSymbols.length === 0) return;
-
     const transport = WsChartTransport.getInstance();
-    const dispose = transport.subscribeQuotes(
-      visibleSymbols,
-      (quoteUpdate: QuoteUpdateMsg) => {
-        const incoming: QuoteData = {
-          lp: quoteUpdate.ltp,
-          ch: quoteUpdate.ch,
-          chp: quoteUpdate.chp,
-          volume: quoteUpdate.volume,
-          open_price: quoteUpdate.open,
-          high_price: quoteUpdate.high,
-          low_price: quoteUpdate.low,
-          lp_time: Math.floor(quoteUpdate.ts / 1000),
-        };
-        const prev = quoteMapRef.current.get(quoteUpdate.symbol);
-        quoteMapRef.current.set(
-          quoteUpdate.symbol,
-          prev !== undefined ? { ...prev, ...incoming } : incoming,
-        );
-        // Also update the bars-cache so formula columns can read the live last price.
-        applyQuotesSnapshot(quoteUpdate.symbol, incoming);
-        // Bump version to trigger a cheap display re-render.
-        setQuoteVersion((v) => v + 1);
-      },
-    );
+    const newSet = new Set(status === "ready" ? visibleSymbols : []);
+    const oldSet = subscribedSymbolsRef.current;
 
+    const toAdd = [...newSet].filter((s) => !oldSet.has(s));
+    const toRemove = [...oldSet].filter((s) => !newSet.has(s));
+
+    if (toAdd.length > 0) {
+      // Idempotent: Set.add deduplicates if onQuoteUpdate is already registered.
+      transport.subscribeQuotes(toAdd, onQuoteUpdate);
+    }
+    if (toRemove.length > 0) {
+      // subscribeQuotes(toRemove, onQuoteUpdate) is idempotent (already in Set).
+      // The returned unsub() removes onQuoteUpdate from every symbol in toRemove;
+      // when the subscriber set empties, unsub_quotes is sent to the server.
+      const unsub = transport.subscribeQuotes(toRemove, onQuoteUpdate);
+      unsub();
+    }
+
+    subscribedSymbolsRef.current = newSet;
+    // No return cleanup here — lifetime is managed by the teardown effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, visibleKey, onQuoteUpdate]);
+
+  // Teardown: unsubscribe everything when the component unmounts or the list
+  // switches (the resolveKey effect clears quoteMapRef and triggers a new
+  // visibleKey which the above effect handles incrementally).
+  useEffect(() => {
     return () => {
-      dispose();
+      const transport = WsChartTransport.getInstance();
+      const syms = [...subscribedSymbolsRef.current];
+      if (syms.length > 0) {
+        // Idempotent add + immediate unsub = clean removal of onQuoteUpdate.
+        const unsub = transport.subscribeQuotes(syms, onQuoteUpdate);
+        unsub();
+      }
+      subscribedSymbolsRef.current.clear();
     };
-  }, [status, visibleKey]);
+  }, [onQuoteUpdate]);
+
+
 
   // ── Scan-snapshot scheduler ───────────────────────────────────────────────
   const snapshotSpec = useMemo<SnapshotSpec | null>(() => {

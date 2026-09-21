@@ -3,7 +3,7 @@ import pkg from "../package.json" with { type: "json" };
 
 export default defineManifest({
   manifest_version: 3,
-  name: "Terminal (Iframe)",
+  name: "Terminal",
   description: "Modern trading terminal sidepanel with TV chart synchronization",
   version: pkg.version,
   action: {

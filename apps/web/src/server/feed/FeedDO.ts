@@ -20,16 +20,24 @@ import type {
   DomDepthLevel,
   DomUpdateMsg,
   FeedClientMsg,
+  FeedConnectionStatus,
+  FeedDebugEvent,
+  FeedDebugHistoryServerMsg,
+  FeedDebugLevel,
+  FeedDebugServerMsg,
+  FeedDebugStage,
+  FeedStatusServerMsg,
   GetBarsClientMsg,
   QuoteUpdateMsg,
+  SetDebugClientMsg,
   SubBarsClientMsg,
+  SubDebugClientMsg,
   SubDomClientMsg,
   SubQuotesClientMsg,
   UnsubBarsClientMsg,
+  UnsubDebugClientMsg,
   UnsubDomClientMsg,
   UnsubQuotesClientMsg,
-  FeedConnectionStatus,
-  FeedStatusServerMsg,
 } from "./feed-protocol";
 
 export type {
@@ -41,12 +49,20 @@ export type {
   QuoteUpdateMsg,
   FeedConnectionStatus,
   FeedStatusServerMsg,
+  FeedDebugEvent,
+  FeedDebugLevel,
+  FeedDebugStage,
+  FeedDebugServerMsg,
+  FeedDebugHistoryServerMsg,
   SubBarsClientMsg,
   UnsubBarsClientMsg,
   SubDomClientMsg,
   UnsubDomClientMsg,
   SubQuotesClientMsg,
   UnsubQuotesClientMsg,
+  SubDebugClientMsg,
+  UnsubDebugClientMsg,
+  SetDebugClientMsg,
 } from "./feed-protocol";
 
 interface ClientState {
@@ -55,6 +71,7 @@ interface ClientState {
   barSubs: Set<string>; // "${symbol}:${tf}"
   domSubs: Set<string>; // "${symbol}"
   quoteSubs: Set<string>; // "${symbol}"
+  debugEvents?: boolean;
 }
 import { getUpstoxToken } from "./upstox/token";
 import { fetchQuoteSnapshot } from "./upstox/quote-snapshot";
@@ -80,10 +97,32 @@ export class FeedDO extends DurableObject {
   private currentFeedStatusMessage?: string;
   private hasReceivedData = false;
 
+  // Rolling buffer of the latest 50 debug events for instant replay to newly subscribed debug clients
+  private readonly debugHistory: FeedDebugEvent[] = [];
+  private clientDrainTimer: ReturnType<typeof setTimeout> | null = null;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.symbolManager = new SymbolManager((this.env as Env)?.SYMBOLS_BUCKET);
     void this.symbolManager.loadFromR2((this.env as Env)?.SYMBOLS_BUCKET);
+  }
+
+  private emitDebugEvent(event: FeedDebugEvent): void {
+    this.debugHistory.push(event);
+    if (this.debugHistory.length > 50) {
+      this.debugHistory.shift();
+    }
+    const payload = JSON.stringify({
+      type: "feed_debug",
+      event,
+    } satisfies FeedDebugServerMsg);
+    for (const client of this.clients.values()) {
+      if (client.debugEvents) {
+        try {
+          client.ws.send(payload);
+        } catch {}
+      }
+    }
   }
 
   private broadcastFeedStatus(targetWs?: WebSocket): void {
@@ -115,18 +154,36 @@ export class FeedDO extends DurableObject {
         onStatus: (status, message) => {
           this.currentFeedStatus = status;
           this.currentFeedStatusMessage = message;
+          if (status === "connected") {
+            this.hasReceivedData = true;
+          }
           this.broadcastFeedStatus();
         },
+        onDebug: (event) => this.emitDebugEvent(event),
       });
     }
+    const current = this.upstoxFeed.getStatus();
+    this.currentFeedStatus = current.status;
+    this.currentFeedStatusMessage = current.message;
+
     void getUpstoxToken(this.env as Env).then((token) => {
       if (token && this.upstoxFeed) {
         this.upstoxFeed.setToken(token);
+        this.upstoxFeed.ensureStarted();
       } else if (!token) {
         this.currentFeedStatus = "error";
         this.currentFeedStatusMessage =
           "No Upstox token configured in environment (UPSTOX_READ_TOKEN or UPSTOX_SECRET)";
         this.broadcastFeedStatus();
+        this.emitDebugEvent({
+          id: `dbg-${Date.now()}-notok`,
+          ts: Date.now(),
+          level: "error",
+          stage: "token",
+          summary: "No Upstox credentials found in environment",
+          detail: "Neither UPSTOX_READ_TOKEN nor UPSTOX_SECRET found in Worker environment bindings.",
+          diagnosis: "UpstoxFeed cannot connect without an access token. Ensure UPSTOX_READ_TOKEN or UPSTOX_SECRET is configured in Cloudflare Secrets Store.",
+        });
       }
     });
     return this.upstoxFeed;
@@ -166,6 +223,11 @@ export class FeedDO extends DurableObject {
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
 
+    if (this.clientDrainTimer) {
+      clearTimeout(this.clientDrainTimer);
+      this.clientDrainTimer = null;
+    }
+
     const clientId = `client-${++this.clientCounter}`;
     this.clients.set(server, {
       id: clientId,
@@ -178,6 +240,16 @@ export class FeedDO extends DurableObject {
     this.ensureFeed();
     // Immediately emit connection status as soon as client connects
     this.broadcastFeedStatus(server);
+
+    this.emitDebugEvent({
+      id: `dbg-${Date.now()}-${clientId}`,
+      ts: Date.now(),
+      level: "info",
+      stage: "client",
+      summary: `Client connected to /feed (${clientId})`,
+      detail: `Active client connections: ${this.clients.size}`,
+      data: { clientId, totalClients: this.clients.size },
+    });
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -212,6 +284,16 @@ export class FeedDO extends DurableObject {
     if (!client) return;
     this.clients.delete(ws);
 
+    this.emitDebugEvent({
+      id: `dbg-${Date.now()}-${client.id}-disc`,
+      ts: Date.now(),
+      level: "info",
+      stage: "client",
+      summary: `Client disconnected from /feed (${client.id})`,
+      detail: `Remaining client connections: ${this.clients.size}`,
+      data: { clientId: client.id, remainingClients: this.clients.size },
+    });
+
     const feed = this.upstoxFeed;
     if (!feed) return;
 
@@ -233,12 +315,37 @@ export class FeedDO extends DurableObject {
       }
     }
 
-    // Unsubscribe Quote feeds
+    // Unsubscribe Quote feeds (batched)
+    const quoteKeysToUnsub: string[] = [];
     for (const symbol of client.quoteSubs) {
       const instrumentKey = this.symbolToInstrumentKey.get(symbol);
       if (instrumentKey) {
-        feed.unsubscribe([instrumentKey], client.id);
+        quoteKeysToUnsub.push(instrumentKey);
       }
+    }
+    if (quoteKeysToUnsub.length > 0) {
+      feed.unsubscribe(quoteKeysToUnsub, client.id);
+    }
+
+    if (this.clients.size === 0) {
+      this.emitDebugEvent({
+        id: `dbg-${Date.now()}-drain`,
+        ts: Date.now(),
+        level: "info",
+        stage: "client",
+        summary: "No clients active — starting 15s disconnect grace period",
+        detail: "If a browser tab reconnects within 15s (e.g. page refresh), Upstox connection will remain warm and uninterrupted.",
+      });
+
+      if (this.clientDrainTimer) clearTimeout(this.clientDrainTimer);
+      this.clientDrainTimer = setTimeout(() => {
+        this.clientDrainTimer = null;
+        if (this.clients.size === 0 && this.upstoxFeed) {
+          this.upstoxFeed.disconnect("No active clients (grace period expired)");
+          this.currentFeedStatus = "disconnected";
+          this.currentFeedStatusMessage = "No active clients connected";
+        }
+      }, 15000);
     }
   }
 
@@ -452,6 +559,30 @@ export class FeedDO extends DurableObject {
       this.handleUnsubQuotes(msg as UnsubQuotesClientMsg, client);
       return;
     }
+
+    // ── 8. sub_debug: Realtime Feed Diagnostics Subscription ──
+    if (msg.type === "sub_debug") {
+      this.handleSubDebug(ws, client);
+      return;
+    }
+
+    // ── 9. unsub_debug: Realtime Feed Diagnostics Unsubscription ──
+    if (msg.type === "unsub_debug") {
+      this.handleUnsubDebug(client);
+      return;
+    }
+
+    // ── 10. set_debug: Realtime Feed Diagnostics Toggle ──
+    if (msg.type === "set_debug") {
+      this.handleSetDebug(ws, msg as SetDebugClientMsg, client);
+      return;
+    }
+
+    // ── 11. reconnect_feed: Manual Reconnect Request ──
+    if (msg.type === "reconnect_feed") {
+      this.handleReconnectFeed();
+      return;
+    }
   }
 
   private async handleGetBars(
@@ -653,7 +784,7 @@ export class FeedDO extends DurableObject {
   }
 
   private async handleSubQuotes(
-    ws: WebSocket,
+    _ws: WebSocket,
     msg: SubQuotesClientMsg,
     client: ClientState,
   ): Promise<void> {
@@ -666,36 +797,9 @@ export class FeedDO extends DurableObject {
       const instrumentKey = await this.resolveAndMapInstrumentKey(symbol);
       if (instrumentKey) {
         keysToSub.push(instrumentKey);
-
-        // Pull initial quote once via REST and push to this client (vital when market is closed)
-        void getUpstoxToken(this.env as Env).then(async (token) => {
-          if (!token) return;
-          const snap = await fetchQuoteSnapshot(instrumentKey, token);
-          if (snap && client.quoteSubs.has(symbol)) {
-            const ch =
-              snap.cp > 0 ? Number((snap.ltp - snap.cp).toFixed(2)) : undefined;
-            const chp =
-              snap.cp > 0
-                ? Number((((snap.ltp - snap.cp) / snap.cp) * 100).toFixed(2))
-                : undefined;
-            const quoteMsg: QuoteUpdateMsg = {
-              type: "quote_update",
-              symbol,
-              ltp: snap.ltp,
-              cp: snap.cp,
-              ch,
-              chp,
-              volume: snap.volume,
-              open: snap.open,
-              high: snap.high,
-              low: snap.low,
-              ts: Date.now(),
-            };
-            try {
-              ws.send(JSON.stringify(quoteMsg));
-            } catch {}
-          }
-        });
+        // NOTE: No REST fetchQuoteSnapshot here. Each call consumes a Cloudflare
+        // subrequest (50-limit budget). LTP / CHG% arrive via the Upstox WebSocket
+        // tick that the UpstoxFeed.subscribe() call below will trigger.
       }
     }
 
@@ -705,17 +809,77 @@ export class FeedDO extends DurableObject {
     }
   }
 
-
   private handleUnsubQuotes(
     msg: UnsubQuotesClientMsg,
     client: ClientState,
   ): void {
+    // Collect all instrument keys first, then batch into a single unsubscribe
+    // call. Previously we looped one-by-one, sending a separate Upstox WS frame
+    // per symbol (O(N) frames per unsub message).
+    const keysToUnsub: string[] = [];
     for (const symbol of msg.symbols) {
       client.quoteSubs.delete(symbol);
       const instrumentKey = this.symbolToInstrumentKey.get(symbol);
-      if (instrumentKey && this.upstoxFeed) {
-        this.upstoxFeed.unsubscribe([instrumentKey], client.id);
+      if (instrumentKey) {
+        keysToUnsub.push(instrumentKey);
       }
     }
+    if (keysToUnsub.length > 0 && this.upstoxFeed) {
+      this.upstoxFeed.unsubscribe(keysToUnsub, client.id);
+    }
+  }
+
+  private handleSubDebug(ws: WebSocket, client: ClientState): void {
+    client.debugEvents = true;
+    this.replayDebugHistory(ws);
+    if (this.upstoxFeed) {
+      this.upstoxFeed.ensureStarted();
+    }
+  }
+
+  private handleUnsubDebug(client: ClientState): void {
+    client.debugEvents = false;
+  }
+
+  private handleSetDebug(
+    ws: WebSocket,
+    msg: SetDebugClientMsg,
+    client: ClientState,
+  ): void {
+    const enabled = Boolean(msg.enabled);
+    client.debugEvents = enabled;
+    if (enabled) {
+      this.replayDebugHistory(ws);
+      if (this.upstoxFeed) {
+        this.upstoxFeed.ensureStarted();
+      }
+    }
+  }
+
+  private handleReconnectFeed(): void {
+    this.emitDebugEvent({
+      id: `dbg-${Date.now()}-reconnect-req`,
+      ts: Date.now(),
+      level: "info",
+      stage: "client",
+      summary: "Manual feed reconnect requested from client",
+      detail: "Triggering upstream re-authorization and WebSocket reconnect.",
+    });
+    if (this.upstoxFeed) {
+      this.upstoxFeed.reconnect();
+    } else {
+      this.ensureFeed();
+    }
+  }
+
+  private replayDebugHistory(ws: WebSocket): void {
+    if (this.debugHistory.length === 0) return;
+    try {
+      const histMsg: FeedDebugHistoryServerMsg = {
+        type: "feed_debug_history",
+        events: [...this.debugHistory],
+      };
+      ws.send(JSON.stringify(histMsg));
+    } catch {}
   }
 }

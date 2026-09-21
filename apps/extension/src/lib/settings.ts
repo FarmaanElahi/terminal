@@ -1,5 +1,5 @@
 /**
- * Settings store for @terminal/extension2.
+ * Settings store for @terminal/extension.
  *
  * Persists environment targets (Production, Staging, Local, Custom)
  * and TradingView sync preferences in chrome.storage.local.
@@ -45,7 +45,7 @@ export async function loadExtensionSettings(): Promise<ExtensionSettings> {
       syncTradingView: data.syncTradingView ?? DEFAULT_SETTINGS.syncTradingView,
     };
   } catch (err) {
-    console.warn("[extension2:settings] load failed:", err);
+    console.warn("[extension:settings] load failed:", err);
     return DEFAULT_SETTINGS;
   }
 }
@@ -59,7 +59,7 @@ export async function saveExtensionSettings(
     try {
       await chrome.storage.local.set({ [STORAGE_KEY_SETTINGS]: next });
     } catch (err) {
-      console.warn("[extension2:settings] save failed:", err);
+      console.warn("[extension:settings] save failed:", err);
     }
   }
   return next;

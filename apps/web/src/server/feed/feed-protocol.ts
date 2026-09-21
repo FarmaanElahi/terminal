@@ -97,6 +97,23 @@ export interface UnsubQuotesClientMsg {
   symbols: string[];
 }
 
+export interface SubDebugClientMsg {
+  type: "sub_debug";
+}
+
+export interface UnsubDebugClientMsg {
+  type: "unsub_debug";
+}
+
+export interface SetDebugClientMsg {
+  type: "set_debug";
+  enabled: boolean;
+}
+
+export interface ReconnectFeedClientMsg {
+  type: "reconnect_feed";
+}
+
 export type FeedClientMsg =
   | GetBarsClientMsg
   | SubBarsClientMsg
@@ -104,7 +121,11 @@ export type FeedClientMsg =
   | SubDomClientMsg
   | UnsubDomClientMsg
   | SubQuotesClientMsg
-  | UnsubQuotesClientMsg;
+  | UnsubQuotesClientMsg
+  | SubDebugClientMsg
+  | UnsubDebugClientMsg
+  | SetDebugClientMsg
+  | ReconnectFeedClientMsg;
 
 export type FeedConnectionStatus =
   | "connecting"
@@ -120,9 +141,44 @@ export interface FeedStatusServerMsg {
   ts: number;
 }
 
+export type FeedDebugLevel = "info" | "warn" | "error" | "success";
+
+export type FeedDebugStage =
+  | "token"
+  | "auth"
+  | "connection"
+  | "close"
+  | "heartbeat"
+  | "subscription"
+  | "data"
+  | "client";
+
+export interface FeedDebugEvent {
+  id: string;
+  ts: number;
+  level: FeedDebugLevel;
+  stage: FeedDebugStage;
+  summary: string;
+  detail?: string;
+  diagnosis?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface FeedDebugServerMsg {
+  type: "feed_debug";
+  event: FeedDebugEvent;
+}
+
+export interface FeedDebugHistoryServerMsg {
+  type: "feed_debug_history";
+  events: FeedDebugEvent[];
+}
+
 export type FeedServerMsg =
   | BarsServerMsg
   | BarUpdateMsg
   | DomUpdateMsg
   | QuoteUpdateMsg
-  | FeedStatusServerMsg;
+  | FeedStatusServerMsg
+  | FeedDebugServerMsg
+  | FeedDebugHistoryServerMsg;

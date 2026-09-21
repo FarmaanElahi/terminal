@@ -6,6 +6,7 @@ import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-w
 import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
 import { KiteTradingWidget } from "../components/widgets/kite/kite-trading-widget.js";
+import { FeedDebugWidget } from "../components/widgets/feed-debug/feed-debug-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -72,6 +73,15 @@ export function registerAllWidgets(): void {
     icon: "Briefcase",
     component: KiteTradingWidget,
     defaultSettings: { accountId: null, activeTab: "positions" },
+  });
+
+  // Upstox Feed Diagnostics & Telemetry
+  registerWidget({
+    type: "feed-debug",
+    title: "Feed Diagnostics",
+    icon: "Bug",
+    component: FeedDebugWidget,
+    defaultSettings: {},
   });
 
   // Backwards-compatibility aliases for existing layouts

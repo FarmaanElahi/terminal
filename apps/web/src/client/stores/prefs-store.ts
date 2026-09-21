@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS: Settings = {
   eodRefreshHourLocal: 16,
   screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],
+  feedDebugEventsEnabled: false,
 };
 
 export const DEFAULT_COLOR_LISTS: ReadonlyArray<List> = [

@@ -1,5 +1,5 @@
 /**
- * Background service worker for @terminal/extension2.
+ * Background service worker for @terminal/extension.
  *
  * Responsibilities:
  * 1. Open sidepanel on extension icon click.
@@ -11,7 +11,7 @@
 if (chrome.sidePanel?.setPanelBehavior) {
   chrome.sidePanel
     .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((err) => console.error("[terminal:extension2] setPanelBehavior failed:", err));
+    .catch((err) => console.error("[terminal:extension] setPanelBehavior failed:", err));
 }
 
 // Relays messages between TradingView tabs and the extension sidepanel
@@ -35,7 +35,7 @@ async function broadcastToTvTabs(msg: unknown): Promise<void> {
       url: ["*://*.tradingview.com/*", "*://tradingview.com/*"],
     });
     console.log(
-      `[terminal:extension2:sw] broadcasting to ${tabs.length} TV tab(s):`,
+      `[terminal:extension:sw] broadcasting to ${tabs.length} TV tab(s):`,
       tabs.map((t) => `${t.id}@${t.url}`),
       msg,
     );
@@ -47,14 +47,14 @@ async function broadcastToTvTabs(msg: unknown): Promise<void> {
         delivered++;
       } catch (err) {
         console.warn(
-          `[terminal:extension2:sw] sendMessage to tab ${tab.id} failed:`,
+          `[terminal:extension:sw] sendMessage to tab ${tab.id} failed:`,
           err instanceof Error ? err.message : err,
         );
       }
     }
-    console.log(`[terminal:extension2:sw] delivered to ${delivered}/${tabs.length} tabs`);
+    console.log(`[terminal:extension:sw] delivered to ${delivered}/${tabs.length} tabs`);
   } catch (err) {
-    console.warn("[terminal:extension2:sw] broadcastToTvTabs failed:", err);
+    console.warn("[terminal:extension:sw] broadcastToTvTabs failed:", err);
   }
 }
 
@@ -69,7 +69,7 @@ async function injectIntoExistingTvTabs(): Promise<void> {
     const mainFile = cs.find((entry) => entry.world === "MAIN")?.js?.[0];
 
     if (!isolatedFile || !mainFile) {
-      console.warn("[terminal:extension2:sw] content scripts missing from manifest");
+      console.warn("[terminal:extension:sw] content scripts missing from manifest");
       return;
     }
 
@@ -77,7 +77,7 @@ async function injectIntoExistingTvTabs(): Promise<void> {
       url: ["*://*.tradingview.com/*", "*://tradingview.com/*"],
     });
     if (tabs.length === 0) return;
-    console.log(`[terminal:extension2:sw] injecting scripts into ${tabs.length} existing TV tabs`);
+    console.log(`[terminal:extension:sw] injecting scripts into ${tabs.length} existing TV tabs`);
     for (const tab of tabs) {
       if (tab.id === undefined) continue;
       try {
@@ -90,13 +90,13 @@ async function injectIntoExistingTvTabs(): Promise<void> {
           files: [mainFile],
           world: "MAIN",
         });
-        console.log(`[terminal:extension2:sw] injected into tab ${tab.id}`);
+        console.log(`[terminal:extension:sw] injected into tab ${tab.id}`);
       } catch (err) {
-        console.warn(`[terminal:extension2:sw] injection failed for tab ${tab.id}:`, err);
+        console.warn(`[terminal:extension:sw] injection failed for tab ${tab.id}:`, err);
       }
     }
   } catch (err) {
-    console.warn("[terminal:extension2:sw] injectIntoExistingTvTabs failed:", err);
+    console.warn("[terminal:extension:sw] injectIntoExistingTvTabs failed:", err);
   }
 }
 

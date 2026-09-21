@@ -1,9 +1,9 @@
 {
-  "name": "@terminal/extension2",
+  "name": "@terminal/extension",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Terminal — Lightweight Iframe Host Chrome MV3 Extension (Sidepanel + TV Sync)",
+  "description": "Terminal — Chrome sidepanel extension (standalone iframe host + TV sync)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

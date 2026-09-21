@@ -2,7 +2,7 @@
  * Iframe bridge for @terminal/web.
  *
  * Handles bidirectional postMessage communication between @terminal/web (when
- * running inside an iframe) and its host container (e.g. @terminal/extension2 sidepanel).
+ * running inside an iframe) and its host container (e.g. @terminal/extension sidepanel).
  *
  * Surfaces:
  * 1. Outgoing symbol changes: screener/watchlist/chart selection -> host -> TradingView tabs.

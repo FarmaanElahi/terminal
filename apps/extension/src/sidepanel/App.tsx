@@ -80,7 +80,7 @@ export function App(): React.ReactElement {
 
         if (symbol && typeof symbol === "string") {
           if (settings.syncTradingView) {
-            console.log("[extension2] symbol changed in iframe:", symbol);
+            console.log("[extension] symbol changed in iframe:", symbol);
             void chrome.runtime.sendMessage({
               type: "tv-change-symbol",
               symbol,

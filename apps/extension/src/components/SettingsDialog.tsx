@@ -1,10 +1,10 @@
 /**
- * Standard Settings dialog for @terminal/extension2.
+ * Standard Settings dialog for @terminal/extension.
  *
  * Provides:
  * 1. Preferences Backup & Restore:
  *    - Export preferences JSON snapshot.
- *    - Import / Restore existing backups from the original @terminal/extension.
+ *    - Import / Restore existing backups from the legacy @terminal/extension-old.
  * 2. Environment Targets:
  *    - Separate URLs for Production, Staging, Local Dev, and Custom.
  *    - Environment switcher.

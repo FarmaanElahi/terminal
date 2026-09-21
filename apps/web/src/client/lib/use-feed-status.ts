@@ -43,13 +43,10 @@ export function useFeedStatus(): UseFeedStatusResult {
     dotColorClass = "bg-amber-500 animate-pulse";
     tooltip = state.message || "Connecting to Upstox feed…";
   } else if (state.status === "connected") {
-    if (state.hasReceivedUpdate) {
-      dotColorClass = "bg-emerald-500";
-      tooltip = "Data feed connected (realtime market data active)";
-    } else {
-      dotColorClass = "bg-amber-500";
-      tooltip = "Connected to Upstox feed (waiting for market updates…)";
-    }
+    dotColorClass = "bg-emerald-500";
+    tooltip = state.hasReceivedUpdate
+      ? "Data feed connected (realtime market data active)"
+      : "Connected to Upstox feed (ready)";
   }
 
   return {

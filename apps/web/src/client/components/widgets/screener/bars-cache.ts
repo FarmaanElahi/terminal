@@ -52,6 +52,12 @@ const inflight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 
 const symbolVersions = new Map<string, number>();
+const latestQuotes = new Map<string, QuoteData>();
+
+export function getLatestQuote(symbol: string): QuoteData | undefined {
+  return latestQuotes.get(symbol);
+}
+
 function bumpSymbol(symbol: string): void {
   symbolVersions.set(symbol, (symbolVersions.get(symbol) ?? 0) + 1);
   notify();
@@ -406,6 +412,8 @@ export interface ScanSnapshot {
   l: number;
   c: number;
   v: number;
+  ch?: number;
+  chp?: number;
 }
 
 export function applyScanSnapshot(symbol: string, snap: ScanSnapshot): void {
@@ -419,6 +427,18 @@ export function applyScanSnapshot(symbol: string, snap: ScanSnapshot): void {
   ) {
     return;
   }
+
+  // Update latestQuotes for instant builtin field access
+  latestQuotes.set(symbol, {
+    lp: snap.c,
+    open_price: snap.o,
+    high_price: snap.h,
+    low_price: snap.l,
+    volume: snap.v,
+    lp_time: snap.t,
+    ch: snap.ch,
+    chp: snap.chp,
+  });
 
   const view = store.getView(symbol, "1D");
   if (view === null || view.length === 0) {

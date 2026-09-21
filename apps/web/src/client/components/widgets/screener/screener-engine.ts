@@ -14,6 +14,7 @@ import {
   type Node,
 } from "@terminal/shared";
 import {
+  getLatestQuote,
   getState as getBarsState,
   getView,
   type BarsState,
@@ -86,6 +87,7 @@ export function compileColumns(columns: ScreenerColumn[]): CompiledColumns {
  * prioritizing realtime streaming quote over static snapshot data.
  */
 export function resolveBuiltinValue(base: BaseRow, field: BuiltinField): ColumnValue {
+  const q = getLatestQuote(base.symbol);
   switch (field) {
     case "symbol": {
       const idx = base.symbol.indexOf(":");
@@ -95,21 +97,25 @@ export function resolveBuiltinValue(base: BaseRow, field: BuiltinField): ColumnV
       return base.description !== "" ? base.description : (base.name || base.symbol);
     case "last":
       return (
+        q?.lp ??
         base.quote.lp ??
         (typeof base.static.close === "number" ? base.static.close : null)
       );
     case "chg_pct":
       return (
+        q?.chp ??
         base.quote.chp ??
         (typeof base.static.change === "number" ? base.static.change : null)
       );
     case "chg_abs":
       return (
+        q?.ch ??
         base.quote.ch ??
         (typeof base.static.change_abs === "number" ? base.static.change_abs : null)
       );
     case "volume":
       return (
+        q?.volume ??
         base.quote.volume ??
         (typeof base.static.volume === "number" ? base.static.volume : null)
       );

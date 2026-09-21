@@ -19,7 +19,6 @@ import { v4 as uuidv4 } from "uuid";
 import { create } from "zustand";
 
 import { createDebouncedSaver } from "../lib/storage/prefs.js";
-import { UpstoxLocalFeed } from "../feeds/upstox/upstox-local-feed.js";
 
 const debouncedSaver = createDebouncedSaver(500);
 
@@ -164,10 +163,6 @@ export const usePrefsStore = create<PrefsStore>((set, get) => ({
         drawings: prefs.chartStorage?.drawings ?? {},
       },
     });
-    // Connect Upstox feed with persisted token
-    if (mergedSettings.upstoxAccessToken) {
-      UpstoxLocalFeed.getInstance().setToken(mergedSettings.upstoxAccessToken);
-    }
   },
 
   createList: (input) => {
@@ -243,9 +238,5 @@ export const usePrefsStore = create<PrefsStore>((set, get) => ({
   updateSettings: (patch) => {
     set((state) => ({ settings: { ...state.settings, ...patch } }));
     persistCurrent(get);
-    // Keep Upstox feed in sync when token changes
-    if (patch.upstoxAccessToken !== undefined) {
-      UpstoxLocalFeed.getInstance().setToken(patch.upstoxAccessToken ?? "");
-    }
   },
 }));

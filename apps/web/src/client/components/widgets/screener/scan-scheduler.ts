@@ -45,6 +45,8 @@ const SNAPSHOT_COLUMNS = [
   "close",
   "volume",
   "daily-bar.time",
+  "change",
+  "change_abs",
 ] as const;
 
 const SNAPSHOT_PAGE_SIZE = 5_000;
@@ -266,6 +268,8 @@ function applySnapshotRow(symbol: string, d: ReadonlyArray<unknown>): void {
   const c = d[3];
   const v = d[4];
   const t = d[5];
+  const chp = d[6];
+  const ch = d[7];
   if (
     typeof o !== "number" ||
     typeof h !== "number" ||
@@ -276,7 +280,16 @@ function applySnapshotRow(symbol: string, d: ReadonlyArray<unknown>): void {
   ) {
     return;
   }
-  applyScanSnapshot(symbol, { t, o, h, l, c, v });
+  applyScanSnapshot(symbol, {
+    t,
+    o,
+    h,
+    l,
+    c,
+    v,
+    ch: typeof ch === "number" ? ch : undefined,
+    chp: typeof chp === "number" ? chp : undefined,
+  });
 }
 
 export function subscribeSnapshot(
@@ -362,7 +375,17 @@ export function coldLoadSystemScan(
       for (;;) {
         const page = await fetchScan({
           ...scanQuery,
-          columns: [...fieldOrder],
+          columns: [
+            ...fieldOrder,
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "daily-bar.time",
+            "change",
+            "change_abs",
+          ],
           range: [offset, offset + COLD_PAGE_SIZE],
         });
         for (const entry of page.data) {
@@ -375,6 +398,27 @@ export function coldLoadSystemScan(
           });
           staticBySymbol.set(entry.s, fields);
           symbols.push(entry.s);
+
+          const o = entry.d[fieldOrder.length];
+          const h = entry.d[fieldOrder.length + 1];
+          const l = entry.d[fieldOrder.length + 2];
+          const c = entry.d[fieldOrder.length + 3];
+          const v = entry.d[fieldOrder.length + 4];
+          const t = entry.d[fieldOrder.length + 5];
+          const chp = entry.d[fieldOrder.length + 6];
+          const ch = entry.d[fieldOrder.length + 7];
+          if (typeof t === "number" && typeof c === "number") {
+            applyScanSnapshot(entry.s, {
+              t,
+              o: Number(o),
+              h: Number(h),
+              l: Number(l),
+              c,
+              v: Number(v),
+              ch: typeof ch === "number" ? ch : undefined,
+              chp: typeof chp === "number" ? chp : undefined,
+            });
+          }
         }
         offset += page.data.length;
         if (page.data.length === 0 || symbols.length >= page.totalCount) break;
@@ -387,4 +431,68 @@ export function coldLoadSystemScan(
 
   inflightColdLoads.set(key, { promise });
   return promise;
+}
+
+export async function coldLoadTickersScan(
+  tickers: ReadonlyArray<string>,
+  fieldOrder: ReadonlyArray<string>,
+): Promise<Map<string, StaticBag>> {
+  const staticBySymbol = new Map<string, StaticBag>();
+  if (tickers.length === 0) return staticBySymbol;
+
+  const PAGE_SIZE = 5_000;
+  for (let offset = 0; offset < tickers.length; offset += PAGE_SIZE) {
+    const slice = tickers.slice(offset, offset + PAGE_SIZE);
+    try {
+      const resp = await fetchScan({
+        symbols: { tickers: [...slice] },
+        columns: [
+          ...fieldOrder,
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "daily-bar.time",
+          "change",
+          "change_abs",
+        ],
+        range: [0, slice.length],
+      });
+      for (const entry of resp.data) {
+        const fields: StaticBag = {};
+        fieldOrder.forEach((field, i) => {
+          const v = entry.d[i];
+          if (typeof v === "string" || typeof v === "number" || v === null) {
+            fields[field] = v;
+          }
+        });
+        staticBySymbol.set(entry.s, fields);
+
+        const o = entry.d[fieldOrder.length];
+        const h = entry.d[fieldOrder.length + 1];
+        const l = entry.d[fieldOrder.length + 2];
+        const c = entry.d[fieldOrder.length + 3];
+        const v = entry.d[fieldOrder.length + 4];
+        const t = entry.d[fieldOrder.length + 5];
+        const chp = entry.d[fieldOrder.length + 6];
+        const ch = entry.d[fieldOrder.length + 7];
+        if (typeof t === "number" && typeof c === "number") {
+          applyScanSnapshot(entry.s, {
+            t,
+            o: Number(o),
+            h: Number(h),
+            l: Number(l),
+            c,
+            v: Number(v),
+            ch: typeof ch === "number" ? ch : undefined,
+            chp: typeof chp === "number" ? chp : undefined,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("[scan-scheduler] coldLoadTickersScan failed:", err);
+    }
+  }
+  return staticBySymbol;
 }

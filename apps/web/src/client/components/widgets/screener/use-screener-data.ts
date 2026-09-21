@@ -65,6 +65,7 @@ import {
 } from "./screener-engine.js";
 import type {
   BuiltinField,
+  ColumnValue,
   ScreenerColumn,
   ScreenerSort,
 } from "./types.js";
@@ -349,46 +350,78 @@ export function useScreenerData(
     schedulerRef.current?.refreshNow();
   }, []);
 
-  // ── Historical bars for formula columns ───────────────────────────────────
-  useEffect(() => {
-    if (status !== "ready" || baseRows.length === 0) return;
-    const formulaTfs = new Map<string, number>();
+  // ── Server-side vector formula scan integration ─────────────────────────
+  const [serverFormulaValues, setServerFormulaValues] = useState<
+    Map<string, Record<string, ColumnValue>>
+  >(() => new Map());
 
-    for (const col of compiled.columns) {
-      if (col.kind === "formula" || col.kind === "condition") {
-        const comp = compiled.formulas.get(col.id);
-        if (comp && !comp.error) {
-          const prev = formulaTfs.get(col.timeframe) ?? 0;
-          if (comp.lookback > prev) formulaTfs.set(col.timeframe, comp.lookback);
-        }
-      }
+  const formulaColumns = useMemo(() => {
+    return compiled.columns.filter(
+      (col): col is ScreenerColumn & { formula: string } =>
+        (col.kind === "formula" || col.kind === "condition") &&
+        "formula" in col &&
+        typeof col.formula === "string" &&
+        col.formula.length > 0,
+    );
+  }, [compiled.columns]);
+
+  useEffect(() => {
+    if (status !== "ready" || baseRows.length === 0 || formulaColumns.length === 0) {
+      return;
     }
 
-    if (formulaTfs.size === 0) return;
-
     let cancelled = false;
-    const symbols = baseRows.map((r) => r.symbol);
-    const disposers: Array<() => void> = [];
 
     void (async () => {
       try {
-        await prefetchBars(symbols, [...formulaTfs.keys()]);
-      } catch {
-        // prefetchBars already logs; fall through to per-symbol path.
-      }
-      if (cancelled) return;
-      for (const sym of symbols) {
-        for (const [tf, lookback] of formulaTfs) {
-          disposers.push(subscribeBars(sym, tf, lookback));
+        const payload = {
+          symbols: baseRows.map((r) => r.symbol),
+          columns: formulaColumns.map((c) => ({ id: c.id, formula: c.formula })),
+        };
+        const resp = await fetch("/api/screener/scan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        if (!resp.ok) return;
+        const data = (await resp.json()) as {
+          columns?: string[];
+          rows?: Array<{
+            symbol: string;
+            values: Array<number | boolean | null> | Record<string, ColumnValue>;
+          }>;
+        };
+        if (cancelled || !data || !Array.isArray(data.rows)) return;
+
+        const colIds = data.columns ?? formulaColumns.map((c) => c.id);
+        const valMap = new Map<string, Record<string, ColumnValue>>();
+
+        for (const r of data.rows) {
+          if (!r.symbol || !r.values) continue;
+          if (Array.isArray(r.values)) {
+            const rowVal: Record<string, ColumnValue> = {};
+            for (let i = 0; i < colIds.length; i++) {
+              const id = colIds[i];
+              if (id !== undefined) {
+                rowVal[id] = r.values[i] ?? null;
+              }
+            }
+            valMap.set(r.symbol, rowVal);
+          } else if (typeof r.values === "object") {
+            valMap.set(r.symbol, r.values);
+          }
         }
+        setServerFormulaValues(valMap);
+      } catch (err) {
+        console.warn("[use-screener-data] server scan fetch failed:", err);
       }
     })();
 
     return () => {
       cancelled = true;
-      for (const d of disposers) d();
     };
-  }, [status, baseRows, compiled]);
+  }, [status, baseRows.length, formulaColumns]);
 
   // Subscribe to bars-cache change notifications so formula columns re-evaluate
   // when candle data arrives (scan poll, live bar updates).
@@ -402,10 +435,12 @@ export function useScreenerData(
     () => 0,
   );
 
-  // ── Row build & filter (driven by bars-cache and scan snapshot) ───────────
+  // ── Row build & filter (driven by server scan, bars-cache, and scan snapshot)
   const builtRows = useMemo(() => {
-    return baseRows.map((r) => buildRow(r, compiled));
-  }, [baseRows, compiled, cacheVersion]);
+    return baseRows.map((r) =>
+      buildRow(r, compiled, serverFormulaValues.get(r.symbol)),
+    );
+  }, [baseRows, compiled, cacheVersion, serverFormulaValues]);
 
   // filteredResult holds the set of symbols that pass active filters.
   const filteredResult = useMemo(() => {

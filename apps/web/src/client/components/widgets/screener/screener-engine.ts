@@ -125,7 +125,11 @@ export function resolveBuiltinValue(base: BaseRow, field: BuiltinField): ColumnV
 /**
  * Evaluates compiled columns against a base row and historical OHLCV bar buffers.
  */
-export function buildRow(base: BaseRow, compiled: CompiledColumns): ScreenerRow {
+export function buildRow(
+  base: BaseRow,
+  compiled: CompiledColumns,
+  serverValues?: Record<string, ColumnValue>,
+): ScreenerRow {
   const values: Record<string, ColumnValue> = {};
   const cellStates: Record<string, BarsState | "compile-error"> = {};
 
@@ -135,6 +139,13 @@ export function buildRow(base: BaseRow, compiled: CompiledColumns): ScreenerRow 
     } else if (col.kind === "scan") {
       values[col.id] = base.static[col.field] ?? null;
     } else if (col.kind === "formula" || col.kind === "condition") {
+      // 1. If server-side evaluation returned a pre-computed value, use it directly
+      if (serverValues && serverValues[col.id] !== undefined) {
+        values[col.id] = serverValues[col.id] ?? null;
+        cellStates[col.id] = "loaded";
+        continue;
+      }
+
       const comp = compiled.formulas.get(col.id);
       if (!comp || comp.error) {
         cellStates[col.id] = "compile-error";

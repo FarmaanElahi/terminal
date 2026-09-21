@@ -9,6 +9,7 @@ import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
 
 export class SnapshotCache {
   private lastFetchedAt: number | null = null;
+  private lastWatermarkTs: number | null = null;
   private candleVersion = 1;
   private inflight: Promise<number> | null = null;
 
@@ -22,9 +23,20 @@ export class SnapshotCache {
     return this.lastFetchedAt;
   }
 
+  get watermarkTs(): number | null {
+    return this.lastWatermarkTs;
+  }
+
   get ageSec(): number | null {
     if (this.lastFetchedAt === null) return null;
     return Math.floor((Date.now() - this.lastFetchedAt) / 1000);
+  }
+
+  /**
+   * Resets the watermark to force a clean full baseline snapshot on the next refresh cycle.
+   */
+  resetWatermark(): void {
+    this.lastWatermarkTs = null;
   }
 
   /**
@@ -37,10 +49,16 @@ export class SnapshotCache {
 
   /**
    * Ensures the live snapshot in MatrixStore is fresh (< ttlMs).
-   * Overwrites bar 499 across all existing stocks in RAM if stale.
+   * Overwrites bar 499 for updated stocks in RAM if stale.
+   * If watermark is null (cold start), performs a full baseline snapshot across all symbols.
+   * On subsequent calls, fetches delta symbols strictly updated after lastWatermarkTs.
    * Returns current candleVersion.
    */
-  async ensureFresh(matrix: MatrixStore, market = "india"): Promise<number> {
+  async ensureFresh(
+    matrix: MatrixStore,
+    market = "india",
+    exchanges: string[] = market === "india" ? ["NSE"] : [],
+  ): Promise<number> {
     const now = Date.now();
     if (this.lastFetchedAt !== null && now - this.lastFetchedAt < this.ttlMs) {
       return this.candleVersion;
@@ -52,12 +70,17 @@ export class SnapshotCache {
 
     this.inflight = (async () => {
       try {
-        const snapshot = await fetchTradingViewSnapshot(market);
-        if (snapshot.size > 0) {
+        const { bars, maxUpdateTs } = await fetchTradingViewSnapshot(
+          market,
+          exchanges,
+          this.lastWatermarkTs ?? undefined,
+        );
+
+        if (bars.size > 0) {
           let patchedCount = 0;
           const buf = matrix.buffer;
 
-          for (const [symbol, bar] of snapshot) {
+          for (const [symbol, bar] of bars) {
             const offset = matrix.getByteOffsetForSymbol(symbol);
             if (offset !== undefined) {
               patchLiveBar(buf, offset, bar);
@@ -69,6 +92,13 @@ export class SnapshotCache {
             this.candleVersion++;
           }
         }
+
+        if (maxUpdateTs !== null) {
+          if (this.lastWatermarkTs === null || maxUpdateTs > this.lastWatermarkTs) {
+            this.lastWatermarkTs = maxUpdateTs;
+          }
+        }
+
         this.lastFetchedAt = Date.now();
       } finally {
         this.inflight = null;

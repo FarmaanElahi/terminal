@@ -48,6 +48,12 @@ export interface SnapshotBar {
   close: number;
   volume: number;
   timestamp?: number;
+  lastBarUpdateTime?: number;
+}
+
+export interface TradingViewSnapshotResult {
+  bars: Map<string, SnapshotBar>;
+  maxUpdateTs: number | null;
 }
 
 export interface CompactBarInput {
@@ -118,4 +124,5 @@ export interface ScannerStatus {
   lastSnapshotTs: number | null;
   snapshotAgeSec: number | null;
   candleVersion: number;
+  watermarkTs?: number | null;
 }

@@ -207,7 +207,7 @@ export class ScannerDO extends DurableObject<Env> {
     let prunedCount = 0;
 
     if (targetSymbols.length === 0) {
-      const snapshot = await fetchTradingViewSnapshot(market, exchanges);
+      const { bars: snapshot } = await fetchTradingViewSnapshot(market, exchanges);
       targetSymbols = Array.from(snapshot.keys());
 
       // 1. Run full bootstrap across discovered active universe with multi-pass retries
@@ -224,6 +224,7 @@ export class ScannerDO extends DurableObject<Env> {
       this.repo.hydrateMatrix(this.matrix);
 
       // 4. Invalidate caches
+      this.snapshotCache.resetWatermark();
       this.snapshotCache.bumpVersion();
       this.queryCache.clear();
 
@@ -237,6 +238,7 @@ export class ScannerDO extends DurableObject<Env> {
     }
 
     const stats = await this.bootstrapQueue.run(targetSymbols);
+    this.snapshotCache.resetWatermark();
     this.snapshotCache.bumpVersion();
     this.queryCache.clear();
     await this.saveSnapshotToR2(market);
@@ -256,6 +258,7 @@ export class ScannerDO extends DurableObject<Env> {
       lastSnapshotTs: this.snapshotCache.lastRunAt,
       snapshotAgeSec: this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,
+      watermarkTs: this.snapshotCache.watermarkTs,
     };
   }
 

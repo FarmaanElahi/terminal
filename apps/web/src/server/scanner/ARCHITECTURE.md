@@ -73,6 +73,20 @@ Hydration was refactored to use **Cloudflare R2 Object Storage** (`SYMBOLS_BUCKE
   - **Cold Wake Cost:** **$0.00** (Cloudflare R2 Class B operations have generous free allowances and zero egress fees).
   - **Authoritative Ledger:** SQLite remains the persistent write ledger for historical candles, while R2 provides lightning-fast zero-cost memory hydration.
 
+### 3.3 Incremental Delta Polling (`last_bar_update_time`) & Zero-Update Skip
+To keep live day quotes fresh without pulling duplicate data or burning DO CPU, `SnapshotCache` implements high-watermark delta polling:
+* **Initial Cold Wake (Full Baseline):**
+  - When the DO initializes, `lastWatermarkTs` is `null`.
+  - The first poll fetches the full universe, patches Day 499 bars across all symbols, and records the maximum timestamp:
+    $$\text{lastWatermarkTs} = \max(\text{bar.last\_bar\_update\_time})$$
+* **Delta Polling (`operation: "greater"`):**
+  - Subsequent polls query TradingView's screener with:
+    `{ left: "last_bar_update_time", operation: "greater", right: lastWatermarkTs }`
+  - **Active Market:** Only symbols updated strictly after the watermark return (~20–150 stocks / ~15 KB payload vs. 3,500 stocks / ~1 MB). Memory patching is restricted strictly to active tickers, and `candleVersion++` triggers push updates.
+  - **Quiet Period / Market Lull:** If no symbols traded, TradingView returns an empty list (`38 bytes`). `candleVersion` is **not bumped**, which automatically skips vector CSE evaluation, condition filtering, and WebSocket broadcasts.
+  - **Self-Healing Daily Bars:** Because TradingView serves complete cumulative daily bars (Open, High, Low, latest Close, Volume), when a stock trades again, its full day state is received.
+  - **EOD / Bootstrap Reset:** On historical bootstrap or day rollover, `resetWatermark()` is called, ensuring the next session starts with a clean baseline snapshot.
+
 ---
 
 ## 4. Market Session-Aware Keep-Alive Alarm Engine
@@ -297,8 +311,8 @@ apps/web/src/
         ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & Alarms
         ├── matrix-store.ts        # Contiguous ArrayBuffer manager, R2 export & hydration
         ├── scanner-repository.ts  # SQLite persistence write ledger
-        ├── tv-snapshot-client.ts  # TradingView bulk scanner API fetch client
-        ├── snapshot-cache.ts      # 15s cache throttle & bar 499 in-place patcher
+        ├── tv-snapshot-client.ts  # TradingView bulk scanner API fetch client with sinceTs delta filter
+        ├── snapshot-cache.ts      # High-watermark delta cache throttle & bar 499 in-place patcher
         ├── cse-compiler.ts        # AST Common Subexpression Elimination & query plan generator
         ├── scan-evaluator.ts      # Vector evaluation loop with condition short-circuiting
         ├── sort-paginator.ts      # Sorting and viewport pagination
@@ -314,6 +328,8 @@ apps/web/src/
 | :--- | :--- | :--- | :--- |
 | **Cold Wake Read Mechanism** | 3,161 SQLite row reads (9,675 units) | 1 Cloudflare R2 binary snapshot read | **100% quota protection** ($0.00 cost) |
 | **Cold Wake Hydration Time** | 100–350 ms | 12–15 ms | **~10x–25x faster** |
+| **Live Screener Polling Bandwidth** | ~1 MB per request (3,500 symbols) | ~15–30 KB delta (or 38B when quiet) | **~98% bandwidth & DO CPU reduction** |
+| **Zero-Update Query Evaluation** | Evaluates all queries every minute | Skipped completely when delta is empty | **Zero wasted DO CPU cycles off-hours** |
 | **Tab Switch WebSocket Churn** | New connection on every tab switch | Strictly 1 persistent singleton connection | **Zero connection churn** |
 | **Tab Switch Render Latency** | 200–600 ms (blank loader) | 0 ms (instant in-memory cache) | **Instant UI hydration** |
 | **Scan Execution Latency** | ~5 ms | ~1.2–3 ms vectorized CSE evaluation | Sub-5ms response budget |

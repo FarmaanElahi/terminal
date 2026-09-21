@@ -4,7 +4,7 @@
  * Zero non-null assertions (!).
  */
 
-import type { SnapshotBar } from "./types.js";
+import type { SnapshotBar, TradingViewSnapshotResult } from "./types.js";
 
 const DEFAULT_HEADERS = {
   Accept: "application/json",
@@ -26,11 +26,14 @@ interface TvScanResponse {
 /**
  * Fetches current day's OHLCV for all primary stocks in the specified market.
  * e.g. market = "india" or "america"
+ *
+ * If `sinceTs` is provided, filters for symbols updated strictly after that timestamp.
  */
 export async function fetchTradingViewSnapshot(
   market = "india",
   exchanges: string[] = market === "india" ? ["NSE"] : [],
-): Promise<Map<string, SnapshotBar>> {
+  sinceTs?: number,
+): Promise<TradingViewSnapshotResult> {
   const effectiveExchanges =
     exchanges.length > 0
       ? exchanges
@@ -52,8 +55,16 @@ export async function fetchTradingViewSnapshot(
     });
   }
 
-  // Column order: [0: open, 1: high, 2: low, 3: close, 4: volume]
-  const columns = ["open", "high", "low", "close", "volume"];
+  if (typeof sinceTs === "number" && sinceTs > 0) {
+    filter.push({
+      left: "last_bar_update_time",
+      operation: "greater",
+      right: sinceTs,
+    });
+  }
+
+  // Column order: [0: open, 1: high, 2: low, 3: close, 4: volume, 5: last_bar_update_time]
+  const columns = ["open", "high", "low", "close", "volume", "last_bar_update_time"];
 
   const payload = {
     filter,
@@ -63,6 +74,7 @@ export async function fetchTradingViewSnapshot(
   };
 
   const snapshotMap = new Map<string, SnapshotBar>();
+  let maxUpdateTs: number | null = null;
 
   try {
     const url = `https://scanner.tradingview.com/${market}/scan`;
@@ -74,11 +86,11 @@ export async function fetchTradingViewSnapshot(
 
     if (!resp.ok) {
       console.warn(`[tv-snapshot-client] TV scan responded with status ${resp.status}`);
-      return snapshotMap;
+      return { bars: snapshotMap, maxUpdateTs };
     }
 
     const json = (await resp.json()) as TvScanResponse;
-    if (!json || !Array.isArray(json.data)) return snapshotMap;
+    if (!json || !Array.isArray(json.data)) return { bars: snapshotMap, maxUpdateTs };
 
     const nowSec = Math.floor(Date.now() / 1000);
 
@@ -90,6 +102,11 @@ export async function fetchTradingViewSnapshot(
       const l = typeof d[2] === "number" ? d[2] : Number.NaN;
       const c = typeof d[3] === "number" ? d[3] : Number.NaN;
       const v = typeof d[4] === "number" ? d[4] : 0;
+      const lastBarUpdate = typeof d[5] === "number" ? d[5] : undefined;
+
+      if (lastBarUpdate !== undefined) {
+        maxUpdateTs = maxUpdateTs === null ? lastBarUpdate : Math.max(maxUpdateTs, lastBarUpdate);
+      }
 
       snapshotMap.set(item.s, {
         symbol: item.s,
@@ -99,11 +116,12 @@ export async function fetchTradingViewSnapshot(
         close: c,
         volume: v,
         timestamp: nowSec,
+        lastBarUpdateTime: lastBarUpdate,
       });
     }
   } catch (err) {
     console.error("[tv-snapshot-client] fetch snapshot error:", err);
   }
 
-  return snapshotMap;
+  return { bars: snapshotMap, maxUpdateTs };
 }

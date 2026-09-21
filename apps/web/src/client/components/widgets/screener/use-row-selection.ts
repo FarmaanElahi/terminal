@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { clamp } from "../../../lib/utils.js";
-import type { ScreenerRow } from "./screener-engine.js";
+import type { ScreenerRow } from "./types.js";
 
 export interface UseRowSelectionParams {
   displayRows: ReadonlyArray<ScreenerRow>;

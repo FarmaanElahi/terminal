@@ -1,22 +1,21 @@
 /**
- * In-memory manager for the contiguous 40.05 MB ArrayBuffer holding all 3,500 stocks.
+ * In-memory manager for contiguous ArrayBuffer holding stock candlestick data.
+ * Dynamically resizes as stocks are added to minimize RAM consumption.
  * Zero non-null assertions (!).
  */
 
-import {
-  BYTES_PER_STOCK,
-  MATRIX_TOTAL_BYTES,
-  MAX_STOCKS,
-} from "./types.js";
+import { BYTES_PER_STOCK } from "./types.js";
 
 export class MatrixStore {
-  private readonly matrixBuffer: ArrayBuffer;
+  private matrixBuffer: ArrayBuffer;
   private readonly symbolToIndex = new Map<string, number>();
   private readonly indexToSymbol: string[] = [];
   private nextFreeIndex = 0;
+  private currentCapacity: number;
 
-  constructor() {
-    this.matrixBuffer = new ArrayBuffer(MATRIX_TOTAL_BYTES);
+  constructor(initialCapacity = 500) {
+    this.currentCapacity = Math.max(10, initialCapacity);
+    this.matrixBuffer = new ArrayBuffer(this.currentCapacity * BYTES_PER_STOCK);
   }
 
   get buffer(): ArrayBuffer {
@@ -25,6 +24,27 @@ export class MatrixStore {
 
   get size(): number {
     return this.symbolToIndex.size;
+  }
+
+  get capacity(): number {
+    return this.currentCapacity;
+  }
+
+  get byteLength(): number {
+    return this.matrixBuffer.byteLength;
+  }
+
+  /**
+   * Ensures the buffer has enough capacity to hold at least `neededStocks`.
+   * Grows the buffer automatically if needed, preserving all existing data.
+   */
+  ensureCapacity(neededStocks: number): void {
+    if (neededStocks <= this.currentCapacity) return;
+    const newCapacity = Math.max(neededStocks + 64, Math.ceil(this.currentCapacity * 1.25));
+    const newBuffer = new ArrayBuffer(newCapacity * BYTES_PER_STOCK);
+    new Uint8Array(newBuffer).set(new Uint8Array(this.matrixBuffer));
+    this.matrixBuffer = newBuffer;
+    this.currentCapacity = newCapacity;
   }
 
   has(symbol: string): boolean {
@@ -50,14 +70,13 @@ export class MatrixStore {
 
   /**
    * Allocates an index slot for a symbol or returns its existing index.
+   * Dynamically resizes buffer if capacity is reached.
    */
   allocateOrGetIndex(symbol: string): number {
     const existing = this.symbolToIndex.get(symbol);
     if (existing !== undefined) return existing;
 
-    if (this.nextFreeIndex >= MAX_STOCKS) {
-      throw new Error(`MatrixStore full: cannot allocate beyond ${MAX_STOCKS} stocks`);
-    }
+    this.ensureCapacity(this.nextFreeIndex + 1);
 
     const idx = this.nextFreeIndex++;
     this.symbolToIndex.set(symbol, idx);

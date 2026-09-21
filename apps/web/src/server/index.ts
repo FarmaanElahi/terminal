@@ -95,7 +95,7 @@ export default {
           try {
             const doId = env.SCANNER_DO.idFromName("market:india");
             const stub = env.SCANNER_DO.get(doId);
-            const res = await stub.bootstrap(undefined, "india", ["NSE", "BSE"]);
+            const res = await stub.bootstrap(undefined, "india", ["NSE"]);
             console.log(
               `[scheduled] Off-market bootstrap completed: ${res.succeeded}/${res.total} succeeded, ${res.failed} failed, ${res.prunedCount ?? 0} pruned in ${res.durationMs}ms`,
             );

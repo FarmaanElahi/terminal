@@ -12,8 +12,7 @@ export const FIELD_COUNT = 6;     // timestamp, open, high, low, close, volume
 export const BYTES_PER_BAR = FIELD_COUNT * BYTES_PER_FIELD; // 24 bytes
 export const BYTES_PER_STOCK = BAR_COUNT * BYTES_PER_BAR;   // 12,000 bytes
 
-export const MAX_STOCKS = 8_000;
-export const MATRIX_TOTAL_BYTES = MAX_STOCKS * BYTES_PER_STOCK; // 96,000,000 bytes (~91.55 MB)
+export const DEFAULT_MATRIX_CAPACITY = 500;
 
 // Columnar field byte offsets within each 12,000-byte stock block
 export const FIELD_BYTES = BAR_COUNT * BYTES_PER_FIELD; // 2,000 bytes
@@ -29,9 +28,6 @@ export const OFFSET_VOLUME = FIELD_BYTES * 5;           // 10,000
 export interface StockCandleRow {
   symbol: string;
   stockIndex: number;
-  name: string;
-  exchange: string;
-  sector?: string;
   updatedAt: number;
   bars: ArrayBuffer;
 }
@@ -81,6 +77,7 @@ export interface ScanColumn {
 
 export interface ScanRequest {
   market?: string;
+  exchanges?: string[];
   symbols?: string[];
   conditions?: ScanCondition[];
   conditionalLogic?: ConditionalLogic;
@@ -97,16 +94,20 @@ export interface ScanRequest {
 
 export interface ScanResultRow {
   symbol: string;
+  name?: string;
   values: Array<number | boolean | null>;
 }
 
 export interface ScanResponse {
   total: number;
+  filterCount?: number;
+  filteredCount?: number;
   columns: string[];
   rows: ScanResultRow[];
   cached?: boolean;
   snapshotAgeMs?: number;
   durationMs?: number;
+  evalDurationMs?: number;
 }
 
 export interface ScannerStatus {

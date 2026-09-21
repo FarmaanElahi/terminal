@@ -22,6 +22,7 @@ const SYSTEM_LISTS: SystemListSpec[] = [
     category: "market",
     scanQuery: {
       markets: ["india"],
+      exchanges: ["NSE"],
       sort_by: "volume",
       sort_order: "desc",
     },
@@ -45,17 +46,6 @@ const SYSTEM_LISTS: SystemListSpec[] = [
     scanQuery: {
       markets: ["india"],
       exchanges: ["NSE"],
-      sort_by: "volume",
-      sort_order: "desc",
-    },
-  },
-  {
-    id: "sys:exc:BSE",
-    name: "BSE Stock",
-    category: "exchange",
-    scanQuery: {
-      markets: ["india"],
-      exchanges: ["BSE"],
       sort_by: "volume",
       sort_order: "desc",
     },

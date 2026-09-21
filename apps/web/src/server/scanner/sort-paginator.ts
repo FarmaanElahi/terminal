@@ -54,8 +54,15 @@ export function sortAndPaginate(
     }
   }
 
-  const offset = Math.max(0, page?.offset ?? 0);
-  const limit = Math.max(1, Math.min(page?.limit ?? 50, 500));
+  if (!page) {
+    return {
+      total,
+      rows: sorted,
+    };
+  }
+
+  const offset = Math.max(0, page.offset ?? 0);
+  const limit = Math.max(1, page.limit ?? total);
   const pagedRows = sorted.slice(offset, offset + limit);
 
   return {

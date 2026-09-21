@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeBars } from "../candle-packer.js";
+import { decodeBars, encodeBars } from "../candle-packer.js";
 import { MatrixStore } from "../matrix-store.js";
 import { BYTES_PER_STOCK, type CompactBarInput } from "../types.js";
 
@@ -46,4 +46,48 @@ describe("matrix-store", () => {
 
     expect(store.getSymbols()).toEqual(["SYM1", "SYM2"]);
   });
+
+  it("dynamically resizes buffer when exceeding initial capacity", () => {
+    const store = new MatrixStore(10);
+    expect(store.capacity).toBe(10);
+    expect(store.byteLength).toBe(10 * BYTES_PER_STOCK);
+
+    const mockCandles: CompactBarInput[] = [
+      { t: 100, o: 50, h: 55, l: 45, c: 52, v: 1000 },
+    ];
+    const initialBuffer = encodeBars(mockCandles);
+    store.setStockBuffer("SYM0", initialBuffer);
+
+    // Fill up to 25 symbols (exceeding initial 10)
+    for (let i = 1; i < 25; i++) {
+      store.allocateOrGetIndex(`SYM${i}`);
+    }
+
+    expect(store.size).toBe(25);
+    expect(store.capacity).toBeGreaterThanOrEqual(25);
+    expect(store.byteLength).toBe(store.capacity * BYTES_PER_STOCK);
+
+    // Verify SYM0's data is intact after buffer reallocation
+    const exported0 = store.exportStockBuffer("SYM0");
+    expect(exported0).not.toBeNull();
+    const candles = decodeBars(exported0 as ArrayBuffer);
+    expect(candles.length).toBe(1);
+    expect(candles[0]?.t).toBe(100);
+    expect(candles[0]?.c).toBe(52);
+  });
+
+  it("ensureCapacity expands capacity proactively", () => {
+    const store = new MatrixStore(50);
+    expect(store.capacity).toBe(50);
+
+    store.ensureCapacity(3000);
+    expect(store.capacity).toBeGreaterThanOrEqual(3000);
+    expect(store.byteLength).toBe(store.capacity * BYTES_PER_STOCK);
+
+    // ensureCapacity with smaller or equal number does nothing
+    const currentCap = store.capacity;
+    store.ensureCapacity(100);
+    expect(store.capacity).toBe(currentCap);
+  });
 });
+

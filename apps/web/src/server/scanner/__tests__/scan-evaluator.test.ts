@@ -61,4 +61,55 @@ describe("scan-evaluator", () => {
     expect(bullOnly.length).toBe(1);
     expect(bullOnly[0]?.symbol).toBe("BULL");
   });
+
+  it("benchmarks evaluation time over 3,161 stocks x 500 bars", () => {
+    const matrix = new MatrixStore(3200);
+    const evaluator = new ScanEvaluator();
+
+    const candles: CompactBarInput[] = [];
+    for (let i = 0; i < 500; i++) {
+      candles.push({
+        t: 1700000000 + i * 86400,
+        o: 100 + (i % 20),
+        h: 105 + (i % 20),
+        l: 95 + (i % 20),
+        c: 102 + (i % 20),
+        v: 1000 + (i % 500),
+      });
+    }
+    const buf = encodeBars(candles);
+
+    // Populate 3,161 stocks
+    for (let i = 0; i < 3161; i++) {
+      matrix.setStockBuffer(`NSE:STOCK_${i}`, buf);
+    }
+
+    const plan = compileExecutionPlan(
+      [
+        { formula: "close > EMA(close, 20)" },
+        { formula: "RSI(14) > 50" },
+      ],
+      [
+        { id: "c_close", formula: "close" },
+        { id: "c_rsi", formula: "RSI(14)" },
+      ],
+      "and",
+    );
+
+    // Warm-up JIT
+    evaluator.evaluatePlan(plan, matrix, "and");
+
+    // Benchmark
+    const start = performance.now();
+    const iterations = 5;
+    let totalMatches = 0;
+    for (let it = 0; it < iterations; it++) {
+      const res = evaluator.evaluatePlan(plan, matrix, "and");
+      totalMatches = res.length;
+    }
+    const elapsed = (performance.now() - start) / iterations;
+    console.log(`\n>>> [BENCHMARK] 3,161 stocks evaluated in ${elapsed.toFixed(2)} ms per pass (matches: ${totalMatches}) <<<\n`);
+
+    expect(elapsed).toBeLessThan(100);
+  });
 });

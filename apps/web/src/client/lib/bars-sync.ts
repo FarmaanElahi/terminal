@@ -12,12 +12,29 @@
  */
 
 import type { Candle } from "@terminal/shared";
-import { fetchScan } from "../components/widgets/screener/scan-scheduler.js";
 import {
   readCandleFreshness,
   writeCandles,
 } from "./storage/candle-cache.js";
 import { TvWsClient, type Bar } from "./tv-ws-client.js";
+
+async function fetchScan(
+  query: Record<string, unknown>,
+): Promise<{ totalCount: number; data: Array<{ s: string; d: Array<unknown> }> }> {
+  const resp = await fetch("/api/scan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(query),
+  });
+  if (!resp.ok) {
+    const text = await resp.text().catch(() => "");
+    throw new Error(`Scan failed: HTTP ${resp.status} ${text}`);
+  }
+  return (await resp.json()) as {
+    totalCount: number;
+    data: Array<{ s: string; d: Array<unknown> }>;
+  };
+}
 
 export interface SyncScope {
   market: string;

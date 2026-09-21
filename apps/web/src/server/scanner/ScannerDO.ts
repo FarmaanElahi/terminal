@@ -17,8 +17,6 @@ import { sortAndPaginate } from "./sort-paginator.js";
 import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
 import { TvWsDownloader } from "./tv-ws-downloader.js";
 import {
-  MATRIX_TOTAL_BYTES,
-  MAX_STOCKS,
   type ScanRequest,
   type ScanResponse,
   type ScannerStatus,
@@ -32,7 +30,6 @@ export class ScannerDO extends DurableObject<Env> {
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
   private readonly bootstrapQueue: BootstrapQueue;
-
   constructor(
     ctx: DurableObjectState,
     env: Env,
@@ -45,6 +42,10 @@ export class ScannerDO extends DurableObject<Env> {
     // Hydrate in-memory matrix from SQLite on cold wake
     this.ctx.blockConcurrencyWhile(async () => {
       this.repo.initSchema();
+      const count = this.repo.getCount();
+      if (count > 0) {
+        this.matrix.ensureCapacity(count);
+      }
       this.repo.hydrateMatrix(this.matrix);
     });
   }
@@ -81,50 +82,84 @@ export class ScannerDO extends DurableObject<Env> {
   // ─── Core RPC Methods ───────────────────────────────────────────────────────
 
   async scan(req: ScanRequest): Promise<ScanResponse> {
-    const startTime = Date.now();
+    const startTime = performance.now();
     const market = req.market ?? "india";
 
     // 1. Ensure live snapshot in RAM is fresh (< 15s)
     const candleVersion = await this.snapshotCache.ensureFresh(this.matrix, market);
 
-    // 2. Compile AST and extract Common Subexpressions
-    const plan = compileExecutionPlan(req.conditions, req.columns, req.conditionalLogic, req.symbols);
+    // 2. Resolve candidate symbols (from explicit symbols array, or exchange filter)
+    let candidateSymbols = req.symbols;
+    const effectiveExchanges =
+      req.exchanges && req.exchanges.length > 0
+        ? req.exchanges
+        : market === "india"
+          ? ["NSE"]
+          : undefined;
+
+    if (!candidateSymbols && effectiveExchanges && effectiveExchanges.length > 0) {
+      const allowed = new Set(effectiveExchanges);
+      candidateSymbols = this.matrix.getSymbols().filter((sym) => {
+        const exch = sym.split(":")[0];
+        return exch !== undefined && allowed.has(exch);
+      });
+    }
+
+    const totalSearchCount = candidateSymbols ? candidateSymbols.length : this.matrix.size;
+
+    // 3. Compile AST and extract Common Subexpressions
+    const plan = compileExecutionPlan(req.conditions, req.columns, req.conditionalLogic, candidateSymbols);
 
     const columnIds = plan.columns.map((c) => c.id);
 
-    // 3. Check version-aware query cache
+    // 4. Check version-aware query cache
     const cached = this.queryCache.get(candleVersion, plan.querySignature);
     if (cached !== null) {
       const paged = sortAndPaginate(cached.rows, columnIds, req.sort, req.page);
       return {
         total: cached.total,
+        filterCount: cached.filterCount,
+        filteredCount: cached.filterCount,
         columns: columnIds,
         rows: paged.rows,
         cached: true,
         snapshotAgeMs: this.snapshotCache.ageSec !== null ? this.snapshotCache.ageSec * 1000 : 0,
-        durationMs: Date.now() - startTime,
+        durationMs: Math.round(performance.now() - startTime),
+        evalDurationMs: 0,
       };
     }
 
-    // 4. Evaluate execution plan across MatrixStore
-    const allMatches = this.evaluator.evaluatePlan(plan, this.matrix, req.conditionalLogic, req.symbols);
+    // 5. Evaluate execution plan across MatrixStore
+    const evalStart = performance.now();
+    const allMatches = this.evaluator.evaluatePlan(
+      plan,
+      this.matrix,
+      req.conditionalLogic,
+      candidateSymbols,
+    );
+    const evalDurationMs = Math.round((performance.now() - evalStart) * 100) / 100;
 
-    // 5. Store full evaluated matches in query cache
+    // 6. Store full evaluated matches in query cache
     this.queryCache.set(candleVersion, plan.querySignature, {
-      total: allMatches.length,
+      total: totalSearchCount,
+      filterCount: allMatches.length,
       rows: allMatches,
+      evalDurationMs,
     });
 
-    // 6. Sort and paginate for the active viewport
+    // 7. Sort and paginate for the active viewport (unpaginated if page is omitted)
     const paged = sortAndPaginate(allMatches, columnIds, req.sort, req.page);
 
     return {
-      total: allMatches.length,
+      total: totalSearchCount,
+      filterCount: allMatches.length,
+      filteredCount: allMatches.length,
       columns: columnIds,
       rows: paged.rows,
       cached: false,
       snapshotAgeMs: this.snapshotCache.ageSec !== null ? this.snapshotCache.ageSec * 1000 : 0,
-      durationMs: Date.now() - startTime,
+      durationMs: Math.round(performance.now() - startTime),
+      evalDurationMs,
     };
   }
 
@@ -138,7 +173,7 @@ export class ScannerDO extends DurableObject<Env> {
   async bootstrap(
     symbols?: string[],
     market = "india",
-    exchanges: string[] = ["NSE", "BSE"],
+    exchanges: string[] = market === "india" ? ["NSE"] : [],
   ): Promise<BootstrapStats & { prunedCount?: number }> {
     let targetSymbols = Array.isArray(symbols) && symbols.length > 0 ? symbols : [];
     let prunedCount = 0;
@@ -184,8 +219,8 @@ export class ScannerDO extends DurableObject<Env> {
     return {
       ready: true,
       stockCount: this.matrix.size,
-      maxStocks: MAX_STOCKS,
-      ramBytes: MATRIX_TOTAL_BYTES,
+      maxStocks: this.matrix.capacity,
+      ramBytes: this.matrix.byteLength,
       lastSnapshotTs: this.snapshotCache.lastRunAt,
       snapshotAgeSec: this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,

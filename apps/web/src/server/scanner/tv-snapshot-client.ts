@@ -29,19 +29,26 @@ interface TvScanResponse {
  */
 export async function fetchTradingViewSnapshot(
   market = "india",
-  exchanges: string[] = [],
+  exchanges: string[] = market === "india" ? ["NSE"] : [],
 ): Promise<Map<string, SnapshotBar>> {
+  const effectiveExchanges =
+    exchanges.length > 0
+      ? exchanges
+      : market === "india"
+        ? ["NSE"]
+        : [];
+
   const filter: Array<{ left: string; operation: string; right: unknown }> = [
     { left: "is_primary", operation: "equal", right: true },
     { left: "type", operation: "equal", right: "stock" },
     { left: "typespecs", operation: "has_none_of", right: ["pref"] },
   ];
 
-  if (exchanges.length > 0) {
+  if (effectiveExchanges.length > 0) {
     filter.push({
       left: "exchange",
       operation: "in_range",
-      right: exchanges,
+      right: effectiveExchanges,
     });
   }
 

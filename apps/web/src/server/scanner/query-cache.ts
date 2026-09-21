@@ -8,8 +8,10 @@ import type { ScanResultRow } from "./types.js";
 
 export interface CachedScanResult {
   readonly total: number;
+  readonly filterCount: number;
   readonly rows: readonly ScanResultRow[];
   readonly createdAt: number;
+  readonly evalDurationMs?: number;
 }
 
 export class QueryCache {
@@ -42,7 +44,12 @@ export class QueryCache {
   set(
     candleVersion: number,
     querySignature: string,
-    result: { total: number; rows: readonly ScanResultRow[] },
+    result: {
+      total: number;
+      filterCount?: number;
+      rows: readonly ScanResultRow[];
+      evalDurationMs?: number;
+    },
   ): void {
     const key = `${candleVersion}:${querySignature}`;
 
@@ -56,8 +63,10 @@ export class QueryCache {
 
     this.cache.set(key, {
       total: result.total,
+      filterCount: result.filterCount ?? result.rows.length,
       rows: result.rows,
       createdAt: Date.now(),
+      evalDurationMs: result.evalDurationMs,
     });
   }
 

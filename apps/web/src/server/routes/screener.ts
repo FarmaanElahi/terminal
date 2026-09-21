@@ -43,7 +43,11 @@ screenerRoute.post("/bootstrap", async (c) => {
       exchanges?: string[];
     };
     const market = body.market ?? "india";
-    const exchanges = Array.isArray(body.exchanges) ? body.exchanges : ["NSE", "BSE"];
+    const exchanges = Array.isArray(body.exchanges)
+      ? body.exchanges
+      : market === "india"
+        ? ["NSE"]
+        : [];
 
     const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
     const stub = c.env.SCANNER_DO.get(doId);

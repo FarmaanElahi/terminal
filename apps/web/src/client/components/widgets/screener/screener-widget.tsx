@@ -721,7 +721,11 @@ export function ScreenerWidget({
         ) : data.status === "empty" ? (
           <EmptyState
             title="No symbols"
-            body="The list resolved to zero symbols."
+            body={
+              hasActiveFilters && !filtersBypassed
+                ? "No symbols match the active filters."
+                : "The list resolved to zero symbols."
+            }
           />
         ) : (
           <ScreenerTable
@@ -753,7 +757,7 @@ export function ScreenerWidget({
       </div>
 
       {/* Status bar */}
-      {data.status === "ready" ? (
+      {data.status === "ready" || data.status === "empty" ? (
         <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card/50 px-3 py-1 text-[10px] text-muted-foreground">
           {hasActiveFilters && !filtersBypassed ? (
             <span className="font-tabular tabular-nums">
@@ -782,6 +786,19 @@ export function ScreenerWidget({
             intervalMs={data.snapshotIntervalMs}
             refreshing={data.refreshing}
           />
+          {data.evalDurationMs !== null && (
+            <>
+              <span aria-hidden className="opacity-50">
+                ·
+              </span>
+              <span
+                className="font-tabular tabular-nums opacity-80"
+                title={`Vector evaluation: ${data.evalDurationMs > 0 ? `${data.evalDurationMs}ms` : "<15ms (RAM)"} (Total request: ${data.durationMs ?? 0}ms)`}
+              >
+                {data.evalDurationMs > 0 ? `${data.evalDurationMs}ms` : "<15ms"} eval
+              </span>
+            </>
+          )}
           <button
             type="button"
             onClick={data.refreshNow}

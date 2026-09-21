@@ -410,3 +410,24 @@ export function resolveSort(raw: unknown): ScreenerSort {
     ? { flagged: legacy.direction, column: null }
     : { flagged: null, column: legacy };
 }
+
+export type BarsState = "idle" | "loading" | "loaded" | "error";
+
+export interface QuoteData {
+  lp?: number;
+  chp?: number;
+  volume?: number;
+}
+
+export type StaticBag = Record<string, string | number | null | undefined>;
+
+export interface ScreenerRow {
+  symbol: string;
+  name: string;
+  description: string;
+  quote: QuoteData;
+  static: StaticBag;
+  values: Record<string, ColumnValue>;
+  cellStates: Record<string, BarsState | "compile-error">;
+}
+

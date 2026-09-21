@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { List } from "@terminal/shared";
-import { parse, evaluateLast } from "@terminal/shared";
 import {
   addSymbolsToList,
   removeSymbolsFromList,
@@ -13,9 +12,8 @@ import {
   DEFAULT_COLUMNS,
 } from "../types.js";
 import { sortRows, type ScreenerRow } from "../use-screener-data.js";
-import { applyQuoteSnapshot, getView } from "../bars-cache.js";
 
-describe("Screener Engine & Sorting", () => {
+describe("Screener Sorting & List Actions", () => {
   it("cycles sort directions correctly", () => {
     expect(nextSort(null, "last")).toEqual({
       columnId: "last",
@@ -91,32 +89,6 @@ describe("Screener Engine & Sorting", () => {
     );
     // Flagged (C) first, then unflagged (B, A) sorted desc by last
     expect(sorted2.map((r) => r.symbol)).toEqual(["NSE:C", "NSE:B", "NSE:A"]);
-  });
-
-  it("evaluates technical formulas using @terminal/shared against bars cache", () => {
-    const symbol = "NSE:FORMULA_TEST";
-    applyQuoteSnapshot(symbol, {
-      lp: 100,
-      open_price: 95,
-      high_price: 105,
-      low_price: 90,
-      volume: 1000,
-      lp_time: 1710000000,
-    });
-
-    const view = getView(symbol, "1D");
-    expect(view).not.toBeNull();
-
-    if (view) {
-      const ast = parse("C > 90");
-      const res = evaluateLast(ast, view);
-      expect(res).toBe(true);
-
-      const ast2 = parse("C / O");
-      const res2 = evaluateLast(ast2, view);
-      expect(typeof res2).toBe("number");
-      expect(Number(res2).toFixed(4)).toBe((100 / 95).toFixed(4));
-    }
   });
 
   it("enforces single-tag invariant and deduplication across color lists", () => {

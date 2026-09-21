@@ -1,5 +1,6 @@
 /**
  * SQLite persistence layer for ScannerDO using ctx.storage.sql.
+ * Stores only candle binary data and slot indices (static metadata comes from symbol dump).
  * Zero non-null assertions (!).
  */
 
@@ -17,9 +18,6 @@ export class ScannerRepository {
       CREATE TABLE IF NOT EXISTS stock_candles (
         symbol TEXT PRIMARY KEY,
         stock_index INTEGER UNIQUE,
-        name TEXT,
-        exchange TEXT,
-        sector TEXT,
         updated_at INTEGER,
         bars BLOB
       );
@@ -57,21 +55,15 @@ export class ScannerRepository {
     symbol: string,
     stockIndex: number,
     bars: ArrayBuffer,
-    name = "",
-    exchange = "",
-    sector = "",
   ): void {
     const now = Date.now();
     this.sql.exec(
       `
-      INSERT OR REPLACE INTO stock_candles (symbol, stock_index, name, exchange, sector, updated_at, bars)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT OR REPLACE INTO stock_candles (symbol, stock_index, updated_at, bars)
+      VALUES (?, ?, ?, ?)
     `,
       symbol,
       stockIndex,
-      name,
-      exchange,
-      sector,
       now,
       bars,
     );
@@ -85,9 +77,6 @@ export class ScannerRepository {
       symbol: string;
       stockIndex: number;
       bars: ArrayBuffer;
-      name?: string;
-      exchange?: string;
-      sector?: string;
     }>,
   ): void {
     if (stocks.length === 0) return;
@@ -96,14 +85,11 @@ export class ScannerRepository {
     for (const s of stocks) {
       this.sql.exec(
         `
-        INSERT OR REPLACE INTO stock_candles (symbol, stock_index, name, exchange, sector, updated_at, bars)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO stock_candles (symbol, stock_index, updated_at, bars)
+        VALUES (?, ?, ?, ?)
       `,
         s.symbol,
         s.stockIndex,
-        s.name ?? "",
-        s.exchange ?? "",
-        s.sector ?? "",
         now,
         s.bars,
       );
@@ -127,7 +113,7 @@ export class ScannerRepository {
   getStock(symbol: string): StockCandleRow | null {
     const cursor = this.sql.exec(
       `
-      SELECT symbol, stock_index, name, exchange, sector, updated_at, bars 
+      SELECT symbol, stock_index, updated_at, bars 
       FROM stock_candles 
       WHERE symbol = ?
     `,
@@ -138,9 +124,6 @@ export class ScannerRepository {
       return {
         symbol: String(row.symbol),
         stockIndex: Number(row.stock_index),
-        name: String(row.name ?? ""),
-        exchange: String(row.exchange ?? ""),
-        sector: String(row.sector ?? ""),
         updatedAt: Number(row.updated_at ?? 0),
         bars: row.bars as ArrayBuffer,
       };

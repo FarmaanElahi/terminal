@@ -5,8 +5,7 @@
  * color classification, and cell state representations.
  */
 
-import type { BarsState } from "./bars-cache";
-import type { ColumnFormat, ColumnValue, ScreenerColumn } from "./types";
+import type { BarsState, ColumnFormat, ColumnValue, ScreenerColumn } from "./types.js";
 
 export const MIN_COLUMN_WIDTH = 40;
 export const RIBBON_COLUMN_WIDTH = 18;

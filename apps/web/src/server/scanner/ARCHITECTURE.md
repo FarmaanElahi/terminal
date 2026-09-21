@@ -259,13 +259,16 @@ apps/web/src/server/scanner/
 ## 7. Client Migration Plan (`apps/web` & `apps/extension`)
 
 1. **Remove Raw Bar Streaming in Screener View:**
-   - In `apps/web/src/client/components/widgets/screener/use-screener-data.ts`, remove calls to `prefetchBars()` and `subscribeBars()`.
-   - The browser stops fetching hundreds of individual ticker WebSocket streams.
+   - Client screener is completely decoupled from local bar storage.
+   - Removed `bars-cache.ts`, `bars-aggregate.ts`, and `screener-engine.ts`.
+   - The browser never fetches hundreds of individual ticker WebSocket streams or evaluates formulas locally.
 2. **Delegate Scan to Server:**
-   - Instead of evaluating formulas locally in the browser V8 thread, send active conditions and column formulas to `POST /api/screener/scan`.
-   - Render pre-calculated scalar values directly into table cells.
-3. **Preserve `bars-cache.ts` for Single Charts:**
-   - Local bar caching is retained **exclusively** for rendering the interactive candlestick chart when a user clicks on an individual stock.
+   - Active conditions and column formulas are sent to `POST /api/screener/scan`.
+   - ScannerDO evaluates the entire market universe (~5,400 stocks) in RAM in <5ms.
+   - Server returns the complete, unpaginated matching result set.
+   - Client virtualizes the full list with smooth scrolling and live quote polling on the configured cadence.
+3. **Charts Use Dedicated Transport:**
+   - Single candlestick charts use `WsChartTransport` and `candle-cache` directly, independent of the screener.
 
 ---
 

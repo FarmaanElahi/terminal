@@ -36,4 +36,15 @@ describe("sort-paginator", () => {
     expect(result.total).toBe(4);
     expect(result.rows.map((r) => r.symbol)).toEqual(["B", "C"]);
   });
+
+  it("returns all rows unpaginated when page is omitted", () => {
+    const manyRows: ScanResultRow[] = Array.from({ length: 120 }, (_, i) => ({
+      symbol: `SYM_${i}`,
+      values: [i, i * 10],
+    }));
+    const result = sortAndPaginate(manyRows, columns, { by: "rsi", order: "desc" });
+    expect(result.total).toBe(120);
+    expect(result.rows.length).toBe(120);
+    expect(result.rows[0]?.symbol).toBe("SYM_119");
+  });
 });

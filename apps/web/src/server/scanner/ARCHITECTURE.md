@@ -100,11 +100,15 @@ stateDiagram-v2
     CheckSession --> MarketClosed: Off-Hours or Weekend
 
     state MarketOpen {
-        PollTradingView: 1-Minute TV Quote Snapshot
-        UpdateMatrix: Update Bar 499 in RAM
+        PollTradingView: 1-Minute TV Delta Snapshot (> watermark)
+        CheckDelta: Any updates?
+        UpdateMatrix: Update Bar 499 in RAM & Bump Version
         BroadcastUpdate: Push scan_update to Connected WebSockets
         ScheduleNext1Min: Alarm in +60 Seconds
-        PollTradingView --> UpdateMatrix --> BroadcastUpdate --> ScheduleNext1Min
+        PollTradingView --> CheckDelta
+        CheckDelta --> UpdateMatrix: Yes (Deltas exist)
+        UpdateMatrix --> BroadcastUpdate --> ScheduleNext1Min
+        CheckDelta --> ScheduleNext1Min: No (Zero updates / skip)
     }
 
     state MarketClosed {
@@ -125,10 +129,9 @@ stateDiagram-v2
 1. **Market Open (`session.isOpen === true`)**:
    - `ScannerDO` sets an alarm every **60 seconds**.
    - On alarm:
-     - Polls TradingView bulk scanner for latest prices and volumes.
-     - Patches bar index `499` in-place in `MatrixStore`.
-     - Re-evaluates active queries for all connected WebSocket clients.
-     - Broadcasts `scan_update` to all connected clients.
+     - Polls TradingView bulk scanner for delta updates (`last_bar_update_time > lastWatermarkTs`).
+     - **If updates exist:** Patches bar index `499` in-place in `MatrixStore`, bumps `candleVersion`, re-evaluates active queries, and broadcasts `scan_update` to connected clients.
+     - **If zero updates (quiet period):** Skips matrix patching, skips query re-evaluation, and skips broadcasts.
      - Reschedules alarm for `Date.now() + 60_000 ms`.
 2. **Market Closed (`session.isOpen === false`)**:
    - Computes `session.nextOpenMs`, automatically skipping evening hours, Saturday, and Sunday.

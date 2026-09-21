@@ -37,7 +37,7 @@ export class BootstrapQueue {
     private readonly matrix: MatrixStore,
     private readonly repo: ScannerRepository,
     private readonly downloader: TvWsDownloader,
-    private readonly concurrency = 20,
+    private readonly concurrency = 30,
   ) {}
 
   getProgress(): BootstrapProgress {

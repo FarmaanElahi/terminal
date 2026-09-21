@@ -42,15 +42,19 @@ screenerRoute.post("/bootstrap", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
       market?: string;
       symbols?: string[];
+      exchanges?: string[];
+      offset?: number;
       limit?: number;
     };
     const market = body.market ?? "india";
     let symbols = Array.isArray(body.symbols) && body.symbols.length > 0 ? body.symbols : [];
 
     if (symbols.length === 0) {
-      const snapshot = await fetchTradingViewSnapshot(market);
-      const limit = Math.max(1, Math.min(body.limit ?? 100, 3500));
-      symbols = Array.from(snapshot.keys()).slice(0, limit);
+      const exchanges = Array.isArray(body.exchanges) ? body.exchanges : [];
+      const snapshot = await fetchTradingViewSnapshot(market, exchanges);
+      const offset = Math.max(0, body.offset ?? 0);
+      const limit = Math.max(1, Math.min(body.limit ?? 6000, 6000));
+      symbols = Array.from(snapshot.keys()).slice(offset, offset + limit);
     }
 
     const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
@@ -63,6 +67,26 @@ screenerRoute.post("/bootstrap", async (c) => {
     return c.json(
       {
         error: err instanceof Error ? err.message : "Bootstrap failed",
+      },
+      500,
+    );
+  }
+});
+
+// ─── GET /api/screener/bootstrap/progress ──────────────────────────────────────
+screenerRoute.get("/bootstrap/progress", async (c) => {
+  try {
+    const market = c.req.query("market") ?? "india";
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+
+    const progress = await stub.getBootstrapProgress();
+    return c.json(progress);
+  } catch (err) {
+    console.error("[screener-route] progress error:", err);
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : "Progress query failed",
       },
       500,
     );

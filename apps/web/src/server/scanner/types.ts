@@ -12,8 +12,8 @@ export const FIELD_COUNT = 6;     // timestamp, open, high, low, close, volume
 export const BYTES_PER_BAR = FIELD_COUNT * BYTES_PER_FIELD; // 24 bytes
 export const BYTES_PER_STOCK = BAR_COUNT * BYTES_PER_BAR;   // 12,000 bytes
 
-export const MAX_STOCKS = 3_500;
-export const MATRIX_TOTAL_BYTES = MAX_STOCKS * BYTES_PER_STOCK; // 42,000,000 bytes (~40.05 MB)
+export const MAX_STOCKS = 6_000;
+export const MATRIX_TOTAL_BYTES = MAX_STOCKS * BYTES_PER_STOCK; // 72,000,000 bytes (~68.66 MB)
 
 // Columnar field byte offsets within each 12,000-byte stock block
 export const FIELD_BYTES = BAR_COUNT * BYTES_PER_FIELD; // 2,000 bytes

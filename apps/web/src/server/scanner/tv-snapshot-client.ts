@@ -33,6 +33,8 @@ export async function fetchTradingViewSnapshot(
 ): Promise<Map<string, SnapshotBar>> {
   const filter: Array<{ left: string; operation: string; right: unknown }> = [
     { left: "is_primary", operation: "equal", right: true },
+    { left: "type", operation: "equal", right: "stock" },
+    { left: "typespecs", operation: "has_none_of", right: ["pref"] },
   ];
 
   if (exchanges.length > 0) {
@@ -50,7 +52,7 @@ export async function fetchTradingViewSnapshot(
     filter,
     columns,
     sort: { sortBy: "market_cap_basic", sortOrder: "desc" },
-    range: [0, 5000],
+    range: [0, 10000],
     markets: [market],
   };
 

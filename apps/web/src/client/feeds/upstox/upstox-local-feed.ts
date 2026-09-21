@@ -222,9 +222,8 @@ export class UpstoxLocalFeed {
     const trimmed = token.trim();
     if (trimmed === this.token) return;
     this.token = trimmed;
-    // Reconnect with the new token
     this.disconnect();
-    if (trimmed) this.connect();
+    if (trimmed) void this.connect();
     else this.setStatus("no_token");
   }
 
@@ -247,22 +246,62 @@ export class UpstoxLocalFeed {
 
   // ── Realtime WebSocket ─────────────────────────────────────────────────────
 
-  private connect(): void {
+  private async connect(): Promise<void> {
     if (this.ws) return;
     if (!this.token) { this.setStatus("no_token"); return; }
 
     this.setStatus("connecting");
-    const url = `wss://api.upstox.com/v3/feed/market-data-feed?access_token=${encodeURIComponent(this.token)}`;
 
+    // Step 1: Get pre-signed WebSocket URL from Upstox authorize endpoint
+    let wsUrl: string;
     try {
-      const ws = new WebSocket(url);
+      const resp = await fetch(
+        "https://api.upstox.com/v3/feed/market-data-feed/authorize",
+        {
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            Accept: "application/json",
+          },
+        },
+      );
+
+      if (!resp.ok) {
+        console.warn("[UpstoxLocalFeed] authorize failed:", resp.status, resp.statusText);
+        this.setStatus("error");
+        this.scheduleReconnect();
+        return;
+      }
+
+      const json = (await resp.json()) as {
+        status?: string;
+        data?: { authorizedRedirectUri?: string };
+      };
+
+      const uri = json?.data?.authorizedRedirectUri;
+      if (!uri) {
+        console.warn("[UpstoxLocalFeed] authorize response missing authorizedRedirectUri:", json);
+        this.setStatus("error");
+        this.scheduleReconnect();
+        return;
+      }
+
+      wsUrl = uri;
+    } catch (err) {
+      console.warn("[UpstoxLocalFeed] authorize fetch error:", err);
+      this.setStatus("error");
+      this.scheduleReconnect();
+      return;
+    }
+
+    // Step 2: Connect to the pre-signed WebSocket URL
+    try {
+      const ws = new WebSocket(wsUrl);
       this.ws = ws;
       ws.binaryType = "arraybuffer";
 
       ws.onopen = () => {
         this.reconnectDelay = 1000;
         this.setStatus("connected");
-        // Re-subscribe everything
         this.resubscribeAll();
       };
 
@@ -283,7 +322,8 @@ export class UpstoxLocalFeed {
           this.scheduleReconnect();
         }
       };
-    } catch {
+    } catch (err) {
+      console.warn("[UpstoxLocalFeed] WebSocket connect error:", err);
       this.ws = null;
       this.setStatus("error");
       this.scheduleReconnect();
@@ -361,7 +401,7 @@ export class UpstoxLocalFeed {
     if (toSub.length > 0) this.sendSubscribeFrame("sub", mode, toSub);
     if (toUpgrade.length > 0) this.sendSubscribeFrame("sub", "full_d30", toUpgrade);
 
-    if (!this.ws) this.connect();
+    if (!this.ws) void this.connect();
   }
 
   unsubscribeKeys(keys: string[], consumerId: string): void {

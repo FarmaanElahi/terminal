@@ -11,7 +11,6 @@ import type { Env } from "./env";
 import symbolsRoute from "./routes/symbols";
 import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
-import scanRoute from "./routes/scan";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
 
@@ -60,8 +59,6 @@ app.get("/api/health", async (c) => {
 
 // ─── API routes ────────────────────────────────────────────────────────────────
 app.route("/api/symbols", symbolsRoute);
-app.route("/api/scan", scanRoute);
-app.route("/scan", scanRoute);
 app.route("/api/screener", screenerRoute);
 app.route("/api/kite", kiteRoute);
 

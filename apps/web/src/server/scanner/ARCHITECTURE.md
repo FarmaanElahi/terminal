@@ -104,23 +104,29 @@ stateDiagram-v2
 
     state MarketOpen {
         CheckToken: Upstox Token Available?
-        FetchUpstox: 15s Upstox V3 Bulk Quotes (~7 batches of 450)
-        FetchTVFallback: 15s TV Delta Snapshot (> watermark)
+        FetchUpstox: 7s Upstox V3 Bulk Quotes (~7 batches of 450)
+        FetchTVFallback: 7s TV Delta Snapshot (> watermark)
         UpdateMatrix: Patch Bar 499 in RAM & Bump Version
         BroadcastUpdate: Push scan_update to Connected WebSockets
-        ScheduleNext15s: Alarm in +15 Seconds
+        ScheduleNext7s: Alarm in +7 Seconds
 
         CheckToken --> FetchUpstox: Yes
         CheckToken --> FetchTVFallback: No / Error
         FetchUpstox --> UpdateMatrix: Quotes Received (source = upstox)
         FetchTVFallback --> UpdateMatrix: Deltas Received (source = tradingview)
-        UpdateMatrix --> BroadcastUpdate --> ScheduleNext15s
-        ScheduleNext15s --> CheckToken
+        UpdateMatrix --> BroadcastUpdate --> ScheduleNext7s
+        ScheduleNext7s --> CheckToken
     }
 
     state MarketClosed {
+        CheckEOD: Is Weekday & EOD Not Run Today?
+        RunEOD: Sync Symbols, Full TV Bootstrap & Save Matrix to R2
         CalculateNextOpen: Compute nextOpenMs (e.g. Next Mon 09:00 IST)
         HibernateDO: Schedule Alarm for nextOpenMs & Hibernate
+
+        CheckEOD --> RunEOD: Yes (Market just closed at 16:05 IST)
+        CheckEOD --> CalculateNextOpen: No (Already completed)
+        RunEOD --> CalculateNextOpen
         CalculateNextOpen --> HibernateDO
     }
 
@@ -129,16 +135,23 @@ stateDiagram-v2
 
 ### 4.1 Indian Market Trading Window
 * **Active Trading Hours:** `09:00:00` to `16:05:00 IST`
-* **Extended Post-Close Buffer:** Indian markets halt regular trading at `15:30 IST`. We explicitly extend the active window by **+30 minutes (to 16:05 IST)** to ingest post-market closing auctions, block deal settlements, and official weighted closing prices.
+* **Extended Post-Close Buffer:** Indian markets halt regular trading at `15:30 IST`. We explicitly extend the active window by **+35 minutes (to 16:05 IST)** to ingest post-market closing auctions, block deal settlements, and official weighted closing prices.
 
 ### 4.2 Dynamic Alarm Cycle
 1. **Market Open (`session.isOpen === true`)**:
-   - `ScannerDO` sets an alarm every **15 seconds**.
+   - `ScannerDO` sets an alarm every **7 seconds** (providing ~1–3s live quote freshness while staying strictly within Upstox's 2,000 req / 30 min rate limit).
    - On alarm:
      - Ingests real-time quotes via Upstox V3 (or TradingView delta fallback).
      - **If updates exist:** Patches bar index `499` in-place in `MatrixStore`, bumps `candleVersion`, re-evaluates active queries, and broadcasts `scan_update` to connected clients.
-     - Reschedules alarm for `Date.now() + 15_000 ms`.
+     - Reschedules alarm for `Date.now() + 7_000 ms`.
 2. **Market Closed (`session.isOpen === false`)**:
+   - Detects market close and checks if EOD routine has run today (`lastEodDate !== todayDateStr`).
+   - If not yet run on a trading day:
+     - Automatically syncs symbols to R2 (`syncSymbolsToR2`).
+     - Bootstraps full 500-day historical bars from TradingView across the universe.
+     - Prunes delisted stocks from `MatrixStore` in-memory.
+     - Saves the clean binary snapshot (`matrix.bin` and `symbols.json`) directly to R2.
+     - Updates `lastEodDate` in DO storage.
    - Computes `session.nextOpenMs`, automatically skipping evening hours, Saturday, and Sunday.
    - Sets the alarm for the opening bell (e.g., `Monday 09:00:00 IST`).
    - The DO unloads from memory, incurring **zero duration billing** until the next market session starts.
@@ -320,9 +333,8 @@ apps/web/src/
     └── scanner/
         ├── ARCHITECTURE.md        # This canonical architecture reference
         ├── market-session.ts      # Trading hours calculator (09:00–16:05 IST, nextOpenMs)
-        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & 15s Alarms
+        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & 7s Alarms
         ├── matrix-store.ts        # Contiguous ArrayBuffer manager, R2 export & hydration
-        ├── scanner-repository.ts  # SQLite persistence write ledger
         ├── upstox-instrument-mapper.ts # ISIN validation, prefix extraction, and R2 instruments.json
         ├── upstox-quote-client.ts # Upstox V3 Market Quote client with bisection error isolation
         ├── tv-snapshot-client.ts  # TradingView bulk scanner API fetch client with sinceTs delta filter
@@ -341,8 +353,8 @@ apps/web/src/
 | Metric | Before Optimizations | Current Production System | Architecture Advantage |
 | :--- | :--- | :--- | :--- |
 | **Data Delay** | 15-minute delayed (TradingView) | **0-second real-time (Upstox V3)** | Live exchange quotes |
-| **Alarm Update Frequency** | Manual / 60-second periodic | **15-second active market heartbeat** | 4x faster refresh |
-| **Upstox Rate Limit Usage** | 0% (unused) | **0.47 req/s (< 1% of 50 req/s quota)** | 7 parallel calls / 15s |
+| **Alarm Update Frequency** | Manual / 60-second periodic | **7-second active market heartbeat** | ~8.5x faster refresh |
+| **Upstox Rate Limit Usage** | 0% (unused) | **~56 req/min (1,680 / 30 min)** | Strict compliance (< 2,000 quota) |
 | **Cold Wake Read Mechanism** | 3,161 SQLite row reads (9,675 units) | 1 Cloudflare R2 binary snapshot read | **100% quota protection** ($0.00 cost) |
 | **Cold Wake Hydration Time** | 100–350 ms | 12–15 ms | **~10x–25x faster** |
 | **Live Screener Polling Bandwidth** | ~1 MB per request (3,500 symbols) | ~15–30 KB delta (or Upstox bulk) | **~98% bandwidth reduction** |
@@ -350,5 +362,5 @@ apps/web/src/
 | **Tab Switch WebSocket Churn** | New connection on every tab switch | Strictly 1 persistent singleton connection | **Zero connection churn** |
 | **Tab Switch Render Latency** | 200–600 ms (blank loader) | 0 ms (instant in-memory cache) | **Instant UI hydration** |
 | **Scan Execution Latency** | ~5 ms | ~1.2–3 ms vectorized CSE evaluation | Sub-5ms response budget |
-| **Active Market Updates** | Manual HTTP poll | 15-second server push via WebSocket | **Real-time push delivery** |
+| **Active Market Updates** | Manual HTTP poll | 7-second server push via WebSocket | **Real-time push delivery** |
 | **Off-Hours Cloudflare Cost** | Manual sleep / continuous polling | Session-aware cron hibernation | **Zero billing outside market hours** |

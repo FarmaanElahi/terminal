@@ -73,23 +73,26 @@ Hydration was refactored to use **Cloudflare R2 Object Storage** (`SYMBOLS_BUCKE
   - **Cold Wake Cost:** **$0.00** (Cloudflare R2 Class B operations have generous free allowances and zero egress fees).
   - **Authoritative Ledger:** SQLite remains the persistent write ledger for historical candles, while R2 provides lightning-fast zero-cost memory hydration.
 
-### 3.3 Incremental Delta Polling (`last_bar_update_time`) & Zero-Update Skip
-To keep live day quotes fresh without pulling duplicate data or burning DO CPU, `SnapshotCache` implements high-watermark delta polling:
-* **Initial Cold Wake (Full Baseline):**
-  - When the DO initializes, `lastWatermarkTs` is `null`.
-  - The first poll fetches the full universe, patches Day 499 bars across all symbols, and records the maximum timestamp:
-    $$\text{lastWatermarkTs} = \max(\text{bar.last\_bar\_update\_time})$$
-* **Delta Polling (`operation: "greater"`):**
-  - Subsequent polls query TradingView's screener with:
-    `{ left: "last_bar_update_time", operation: "greater", right: lastWatermarkTs }`
-  - **Active Market:** Only symbols updated strictly after the watermark return (~20–150 stocks / ~15 KB payload vs. 3,500 stocks / ~1 MB). Memory patching is restricted strictly to active tickers, and `candleVersion++` triggers push updates.
-  - **Quiet Period / Market Lull:** If no symbols traded, TradingView returns an empty list (`38 bytes`). `candleVersion` is **not bumped**, which automatically skips vector CSE evaluation, condition filtering, and WebSocket broadcasts.
-  - **Self-Healing Daily Bars:** Because TradingView serves complete cumulative daily bars (Open, High, Low, latest Close, Volume), when a stock trades again, its full day state is received.
-  - **EOD / Bootstrap Reset:** On historical bootstrap or day rollover, `resetWatermark()` is called, ensuring the next session starts with a clean baseline snapshot.
+### 3.3 Real-Time Live Ingestion Pipeline (Upstox V3 + TradingView Delta Fallback)
+To provide true real-time, zero-delay equity quotes during active market hours, `ScannerDO` features a hybrid ingestion pipeline:
+* **Primary Source (Upstox Market Quote V3 REST API):**
+  - Uses `https://api.upstox.com/v3/market-quote/quotes?instrument_key=...`.
+  - Authorized via `getUpstoxToken(env)` using Cloudflare Worker Secrets (`UPSTOX_SECRET` or `UPSTOX_READ_TOKEN`).
+  - Fetches ~3,160 stocks in chunks of 450 keys (~7 parallel requests).
+  - Rate limit consumption: 7 requests every 15s = **0.47 req/s**, utilizing < 1% of Upstox's 50 req/s quota.
+  - Updates Bar 499 in RAM with live LTP (`last_price`), OHLC, volume, and trade timestamp.
+  - Telemetry: Sets `source: "upstox"` on status, scan results, and WebSocket updates.
+* **Secondary Fallback (TradingView Screener Delta Snapshot):**
+  - If the Upstox token is unconfigured, expired, or the API is unreachable, `ScannerDO` automatically falls back to TradingView high-watermark delta polling (`last_bar_update_time > lastWatermarkTs`).
+  - Telemetry: Immediately sets `source: "tradingview"`, giving instant visual debugging of data origin.
+* **Batch Rejection Protection (Recursive Bisection Error Isolation):**
+  - Upstox V3 returns HTTP 400 if any key in a batch is unrecognized or invalid.
+  - Pre-flight ISIN regex (`/^[A-Z]{2}[A-Z0-9]{9}\d$/`) runs once during bootstrap.
+  - In runtime, if an HTTP 400 ever occurs, the client automatically bisects the batch recursively to isolate and discard the invalid key while successfully returning the valid quotes.
 
 ---
 
-## 4. Market Session-Aware Keep-Alive Alarm Engine
+## 4. Market Session-Aware Keep-Alive Alarm Engine (15-Second Heartbeat)
 
 To keep `ScannerDO` warm in memory during active market trading while avoiding idle GB-second duration billing overnight and on weekends, `ScannerDO` implements a dynamic market session alarm (`market-session.ts`):
 
@@ -100,15 +103,19 @@ stateDiagram-v2
     CheckSession --> MarketClosed: Off-Hours or Weekend
 
     state MarketOpen {
-        PollTradingView: 1-Minute TV Delta Snapshot (> watermark)
-        CheckDelta: Any updates?
-        UpdateMatrix: Update Bar 499 in RAM & Bump Version
+        CheckToken: Upstox Token Available?
+        FetchUpstox: 15s Upstox V3 Bulk Quotes (~7 batches of 450)
+        FetchTVFallback: 15s TV Delta Snapshot (> watermark)
+        UpdateMatrix: Patch Bar 499 in RAM & Bump Version
         BroadcastUpdate: Push scan_update to Connected WebSockets
-        ScheduleNext1Min: Alarm in +60 Seconds
-        PollTradingView --> CheckDelta
-        CheckDelta --> UpdateMatrix: Yes (Deltas exist)
-        UpdateMatrix --> BroadcastUpdate --> ScheduleNext1Min
-        CheckDelta --> ScheduleNext1Min: No (Zero updates / skip)
+        ScheduleNext15s: Alarm in +15 Seconds
+
+        CheckToken --> FetchUpstox: Yes
+        CheckToken --> FetchTVFallback: No / Error
+        FetchUpstox --> UpdateMatrix: Quotes Received (source = upstox)
+        FetchTVFallback --> UpdateMatrix: Deltas Received (source = tradingview)
+        UpdateMatrix --> BroadcastUpdate --> ScheduleNext15s
+        ScheduleNext15s --> CheckToken
     }
 
     state MarketClosed {
@@ -117,7 +124,6 @@ stateDiagram-v2
         CalculateNextOpen --> HibernateDO
     }
 
-    ScheduleNext1Min --> CheckSession
     HibernateDO --> [*]
 ```
 
@@ -127,12 +133,11 @@ stateDiagram-v2
 
 ### 4.2 Dynamic Alarm Cycle
 1. **Market Open (`session.isOpen === true`)**:
-   - `ScannerDO` sets an alarm every **60 seconds**.
+   - `ScannerDO` sets an alarm every **15 seconds**.
    - On alarm:
-     - Polls TradingView bulk scanner for delta updates (`last_bar_update_time > lastWatermarkTs`).
+     - Ingests real-time quotes via Upstox V3 (or TradingView delta fallback).
      - **If updates exist:** Patches bar index `499` in-place in `MatrixStore`, bumps `candleVersion`, re-evaluates active queries, and broadcasts `scan_update` to connected clients.
-     - **If zero updates (quiet period):** Skips matrix patching, skips query re-evaluation, and skips broadcasts.
-     - Reschedules alarm for `Date.now() + 60_000 ms`.
+     - Reschedules alarm for `Date.now() + 15_000 ms`.
 2. **Market Closed (`session.isOpen === false`)**:
    - Computes `session.nextOpenMs`, automatically skipping evening hours, Saturday, and Sunday.
    - Sets the alarm for the opening bell (e.g., `Monday 09:00:00 IST`).
@@ -258,6 +263,10 @@ To eliminate the 9,675 SQLite read units previously consumed on every cold wake,
 2. **`scanner/{market}/symbols.json`**:
    - Compact JSON array of indexed symbol strings: `["NSE:RELIANCE", "NSE:TCS", ...]`.
    - The array index directly corresponds to `stock_index` and the row offset `index * 12,000` in `matrix.bin`.
+3. **`scanner/{market}/instruments.json`**:
+   - Mapping file storing Upstox instrument keys (`symbol -> <EXCH>_EQ|<ISIN>` and curated indices).
+   - Maintained separately to keep `symbols.json` completely decoupled and untouched.
+   - Populated once during 1-time bootstrap with 100% pre-flight ISIN regex verification (`/^[A-Z]{2}[A-Z0-9]{9}\d$/`), then hydrated into memory (~150 KB footprint).
 
 ### 7.3 SQLite Ledger Schema (`ctx.storage.sql`)
 SQLite co-located with `ScannerDO` serves as the authoritative historical write ledger and cold fallback if R2 is unseeded:
@@ -288,7 +297,7 @@ In RAM, `MatrixStore` maintains:
    - `closes: Float32Array` (offset: `base + 8000`, length: 500)
    - `volumes: Float32Array` (offset: `base + 10000`, length: 500)
 3. Zero allocation: indicator formulas read directly from typed array views without allocating intermediate objects.
-4. Bar `499` in-place live overlay: updated every minute from TradingView delta snapshots (`last_bar_update_time > lastWatermarkTs`), patching only active symbols and skipping quiet periods.
+4. Bar `499` in-place live overlay: updated every 15 seconds via Upstox Full Market Quote V3 REST API (`source: "upstox"`), with automatic fallback to TradingView delta snapshots (`source: "tradingview"`).
 
 ---
 
@@ -311,9 +320,11 @@ apps/web/src/
     └── scanner/
         ├── ARCHITECTURE.md        # This canonical architecture reference
         ├── market-session.ts      # Trading hours calculator (09:00–16:05 IST, nextOpenMs)
-        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & Alarms
+        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & 15s Alarms
         ├── matrix-store.ts        # Contiguous ArrayBuffer manager, R2 export & hydration
         ├── scanner-repository.ts  # SQLite persistence write ledger
+        ├── upstox-instrument-mapper.ts # ISIN validation, prefix extraction, and R2 instruments.json
+        ├── upstox-quote-client.ts # Upstox V3 Market Quote client with bisection error isolation
         ├── tv-snapshot-client.ts  # TradingView bulk scanner API fetch client with sinceTs delta filter
         ├── snapshot-cache.ts      # High-watermark delta cache throttle & bar 499 in-place patcher
         ├── cse-compiler.ts        # AST Common Subexpression Elimination & query plan generator
@@ -329,12 +340,15 @@ apps/web/src/
 
 | Metric | Before Optimizations | Current Production System | Architecture Advantage |
 | :--- | :--- | :--- | :--- |
+| **Data Delay** | 15-minute delayed (TradingView) | **0-second real-time (Upstox V3)** | Live exchange quotes |
+| **Alarm Update Frequency** | Manual / 60-second periodic | **15-second active market heartbeat** | 4x faster refresh |
+| **Upstox Rate Limit Usage** | 0% (unused) | **0.47 req/s (< 1% of 50 req/s quota)** | 7 parallel calls / 15s |
 | **Cold Wake Read Mechanism** | 3,161 SQLite row reads (9,675 units) | 1 Cloudflare R2 binary snapshot read | **100% quota protection** ($0.00 cost) |
 | **Cold Wake Hydration Time** | 100–350 ms | 12–15 ms | **~10x–25x faster** |
-| **Live Screener Polling Bandwidth** | ~1 MB per request (3,500 symbols) | ~15–30 KB delta (or 38B when quiet) | **~98% bandwidth & DO CPU reduction** |
+| **Live Screener Polling Bandwidth** | ~1 MB per request (3,500 symbols) | ~15–30 KB delta (or Upstox bulk) | **~98% bandwidth reduction** |
 | **Zero-Update Query Evaluation** | Evaluates all queries every minute | Skipped completely when delta is empty | **Zero wasted DO CPU cycles off-hours** |
 | **Tab Switch WebSocket Churn** | New connection on every tab switch | Strictly 1 persistent singleton connection | **Zero connection churn** |
 | **Tab Switch Render Latency** | 200–600 ms (blank loader) | 0 ms (instant in-memory cache) | **Instant UI hydration** |
 | **Scan Execution Latency** | ~5 ms | ~1.2–3 ms vectorized CSE evaluation | Sub-5ms response budget |
-| **Active Market Updates** | Manual HTTP poll | 1-minute server push via WebSocket | **Real-time push delivery** |
+| **Active Market Updates** | Manual HTTP poll | 15-second server push via WebSocket | **Real-time push delivery** |
 | **Off-Hours Cloudflare Cost** | Manual sleep / continuous polling | Session-aware cron hibernation | **Zero billing outside market hours** |

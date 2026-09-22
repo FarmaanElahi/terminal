@@ -114,6 +114,7 @@ export interface ScanResponse {
   snapshotAgeMs?: number;
   durationMs?: number;
   evalDurationMs?: number;
+  source?: "upstox" | "tradingview";
 }
 
 export interface ScannerStatus {
@@ -125,4 +126,5 @@ export interface ScannerStatus {
   snapshotAgeSec: number | null;
   candleVersion: number;
   watermarkTs?: number | null;
+  source?: "upstox" | "tradingview";
 }

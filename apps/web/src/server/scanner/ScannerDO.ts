@@ -6,7 +6,9 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
+import { getUpstoxToken } from "../feed/upstox/token.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
+import { patchLiveBar } from "./candle-packer.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
 import { getMarketSession } from "./market-session.js";
 import { MatrixStore } from "./matrix-store.js";
@@ -22,16 +24,26 @@ import {
   type ScanResponse,
   type ScannerStatus,
 } from "./types.js";
+import {
+  harvestTvInstruments,
+  loadInstrumentsFromR2,
+  saveInstrumentsToR2,
+} from "./upstox-instrument-mapper.js";
+import { fetchUpstoxV3Quotes } from "./upstox-quote-client.js";
 
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
   private readonly matrix = new MatrixStore();
   private readonly repo: ScannerRepository;
-  private readonly snapshotCache = new SnapshotCache(60_000); // 1-minute snapshot freshness window
+  private readonly snapshotCache = new SnapshotCache(15_000); // 15-second snapshot freshness window
   private readonly evaluator = new ScanEvaluator();
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
   private readonly bootstrapQueue: BootstrapQueue;
+  private readonly symbolToInstrumentKey = new Map<string, string>();
+  private readonly instrumentKeyToSymbol = new Map<string, string>();
+  private liveSource: "upstox" | "tradingview" = "tradingview";
+  private lastLiveFetchTs: number | null = null;
 
   constructor(
     ctx: DurableObjectState,
@@ -102,6 +114,22 @@ export class ScannerDO extends DurableObject<Env> {
       return Response.json({ ok: true, stockCount: this.matrix.size, market });
     }
 
+    if (url.pathname === "/instruments/sync" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { market?: string };
+      const market = body.market ?? this.market;
+      const instruments = await harvestTvInstruments(market);
+      if (this.env.SYMBOLS_BUCKET) {
+        await saveInstrumentsToR2(this.env.SYMBOLS_BUCKET, market, instruments);
+      }
+      this.symbolToInstrumentKey.clear();
+      this.instrumentKeyToSymbol.clear();
+      for (const [sym, key] of Object.entries(instruments)) {
+        this.symbolToInstrumentKey.set(sym, key);
+        this.instrumentKeyToSymbol.set(key, sym);
+      }
+      return Response.json({ ok: true, count: this.symbolToInstrumentKey.size, market });
+    }
+
     return new Response("Not found", { status: 404 });
   }
 
@@ -113,8 +141,8 @@ export class ScannerDO extends DurableObject<Env> {
     this.market = market;
     void this.ensureAlarmArmed();
 
-    // 1. Ensure live snapshot in RAM is fresh (< 60s)
-    const candleVersion = await this.snapshotCache.ensureFresh(this.matrix, market);
+    // 1. Ensure live snapshot in RAM is fresh (< 15s)
+    const candleVersion = await this.refreshLiveQuotes(market);
 
     // 2. Resolve candidate symbols (from explicit symbols array, or exchange filter)
     let candidateSymbols = req.symbols;
@@ -151,9 +179,15 @@ export class ScannerDO extends DurableObject<Env> {
         columns: columnIds,
         rows: paged.rows,
         cached: true,
-        snapshotAgeMs: this.snapshotCache.ageSec !== null ? this.snapshotCache.ageSec * 1000 : 0,
+        snapshotAgeMs:
+          this.lastLiveFetchTs !== null
+            ? Date.now() - this.lastLiveFetchTs
+            : this.snapshotCache.ageSec !== null
+              ? this.snapshotCache.ageSec * 1000
+              : 0,
         durationMs: Math.round(performance.now() - startTime),
         evalDurationMs: 0,
+        source: this.liveSource,
       };
     }
 
@@ -185,9 +219,15 @@ export class ScannerDO extends DurableObject<Env> {
       columns: columnIds,
       rows: paged.rows,
       cached: false,
-      snapshotAgeMs: this.snapshotCache.ageSec !== null ? this.snapshotCache.ageSec * 1000 : 0,
+      snapshotAgeMs:
+        this.lastLiveFetchTs !== null
+          ? Date.now() - this.lastLiveFetchTs
+          : this.snapshotCache.ageSec !== null
+            ? this.snapshotCache.ageSec * 1000
+            : 0,
       durationMs: Math.round(performance.now() - startTime),
       evalDurationMs,
+      source: this.liveSource,
     };
   }
 
@@ -231,6 +271,26 @@ export class ScannerDO extends DurableObject<Env> {
       // 5. Save updated matrix snapshot to R2 for future cold wakes
       await this.saveSnapshotToR2(market);
 
+      // 6. Bootstrap Upstox instrument keys once during 1-time bootstrap
+      try {
+        console.log(`[ScannerDO] Bootstrapping Upstox instrument keys for market:${market}...`);
+        const instruments = await harvestTvInstruments(market);
+        if (this.env.SYMBOLS_BUCKET) {
+          await saveInstrumentsToR2(this.env.SYMBOLS_BUCKET, market, instruments);
+        }
+        this.symbolToInstrumentKey.clear();
+        this.instrumentKeyToSymbol.clear();
+        for (const [sym, key] of Object.entries(instruments)) {
+          this.symbolToInstrumentKey.set(sym, key);
+          this.instrumentKeyToSymbol.set(key, sym);
+        }
+        console.log(
+          `[ScannerDO] Bootstrapped ${this.symbolToInstrumentKey.size} Upstox instruments for market:${market}`,
+        );
+      } catch (err) {
+        console.warn(`[ScannerDO] Failed to bootstrap Upstox instruments:`, err);
+      }
+
       return {
         ...stats,
         prunedCount,
@@ -255,10 +315,14 @@ export class ScannerDO extends DurableObject<Env> {
       stockCount: this.matrix.size,
       maxStocks: this.matrix.capacity,
       ramBytes: this.matrix.byteLength,
-      lastSnapshotTs: this.snapshotCache.lastRunAt,
-      snapshotAgeSec: this.snapshotCache.ageSec,
+      lastSnapshotTs: this.lastLiveFetchTs ?? this.snapshotCache.lastRunAt,
+      snapshotAgeSec:
+        this.lastLiveFetchTs !== null
+          ? Math.floor((Date.now() - this.lastLiveFetchTs) / 1000)
+          : this.snapshotCache.ageSec,
       candleVersion: this.snapshotCache.version,
       watermarkTs: this.snapshotCache.watermarkTs,
+      source: this.liveSource,
     };
   }
 
@@ -267,7 +331,76 @@ export class ScannerDO extends DurableObject<Env> {
     return { ok: true, stockCount: this.matrix.size, market };
   }
 
-  // ─── Market-Aware Alarm (1-Minute Active Heartbeat / Off-Hours Sleep) ────────
+  /**
+   * Refreshes live quotes with 15-second TTL cache.
+   * Prefers Upstox V3 Market Quote REST API when token and instrument mapping are available.
+   * Automatically falls back to TradingView snapshot on error or when token is absent.
+   */
+  private async refreshLiveQuotes(market = this.market): Promise<number> {
+    const now = Date.now();
+    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 15_000) {
+      return this.snapshotCache.version;
+    }
+
+    const session = getMarketSession(market);
+    if (!session.isOpen) {
+      return this.snapshotCache.version;
+    }
+
+    // Lazy-load instruments from R2 if empty in memory
+    if (this.symbolToInstrumentKey.size === 0 && this.env.SYMBOLS_BUCKET) {
+      const mapping = await loadInstrumentsFromR2(this.env.SYMBOLS_BUCKET, market);
+      if (mapping) {
+        for (const [sym, key] of Object.entries(mapping)) {
+          this.symbolToInstrumentKey.set(sym, key);
+          this.instrumentKeyToSymbol.set(key, sym);
+        }
+      }
+    }
+
+    const token = await getUpstoxToken(this.env as Env);
+    let updatedQuotes = 0;
+
+    if (token && this.symbolToInstrumentKey.size > 0) {
+      try {
+        const keys = Array.from(this.symbolToInstrumentKey.values());
+        const quotes = await fetchUpstoxV3Quotes(keys, token);
+        if (quotes.size > 0) {
+          const buf = this.matrix.buffer;
+          for (const [key, bar] of quotes) {
+            const sym = this.instrumentKeyToSymbol.get(key);
+            if (sym) {
+              const offset = this.matrix.getByteOffsetForSymbol(sym);
+              if (offset !== undefined) {
+                patchLiveBar(buf, offset, bar);
+                updatedQuotes++;
+              }
+            }
+          }
+          if (updatedQuotes > 0) {
+            this.liveSource = "upstox";
+            this.lastLiveFetchTs = Date.now();
+            return this.snapshotCache.bumpVersion();
+          }
+        }
+      } catch (err) {
+        console.warn("[ScannerDO] Upstox quotes fetch failed, falling back to TV:", err);
+      }
+    }
+
+    // Fallback to TradingView snapshot
+    try {
+      const ver = await this.snapshotCache.ensureFresh(this.matrix, market);
+      this.liveSource = "tradingview";
+      this.lastLiveFetchTs = Date.now();
+      return ver;
+    } catch (err) {
+      console.warn("[ScannerDO] TradingView snapshot fallback error:", err);
+      return this.snapshotCache.version;
+    }
+  }
+
+  // ─── Market-Aware Alarm (15-Second Active Heartbeat / Off-Hours Sleep) ────────
 
   override async alarm(): Promise<void> {
     const session = getMarketSession(this.market);
@@ -275,7 +408,7 @@ export class ScannerDO extends DurableObject<Env> {
     if (session.isOpen) {
       try {
         const oldVersion = this.snapshotCache.version;
-        const newVersion = await this.snapshotCache.ensureFresh(this.matrix, this.market);
+        const newVersion = await this.refreshLiveQuotes(this.market);
         // If live quotes updated, broadcast fresh results to connected WebSocket clients
         if (newVersion !== oldVersion) {
           await this.broadcastToSubscribers();
@@ -284,8 +417,8 @@ export class ScannerDO extends DurableObject<Env> {
         console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
       }
 
-      // Re-arm alarm in 60 seconds (1 minute interval) to keep DO resident in RAM
-      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+      // Re-arm alarm in 15 seconds (15-second heartbeat) during active market hours
+      await this.ctx.storage.setAlarm(Date.now() + 15_000);
     } else {
       console.log(
         `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Sleeping until next open at ${new Date(session.nextOpenMs).toISOString()}`,
@@ -391,10 +524,23 @@ export class ScannerDO extends DurableObject<Env> {
   private async loadSnapshotFromR2(market: string): Promise<boolean> {
     try {
       if (!this.env.SYMBOLS_BUCKET) return false;
-      const [matrixObj, symbolsObj] = await Promise.all([
+      const [matrixObj, symbolsObj, instrumentsMapping] = await Promise.all([
         this.env.SYMBOLS_BUCKET.get(`scanner/${market}/matrix.bin`),
         this.env.SYMBOLS_BUCKET.get(`scanner/${market}/symbols.json`),
+        loadInstrumentsFromR2(this.env.SYMBOLS_BUCKET, market),
       ]);
+
+      if (instrumentsMapping) {
+        this.symbolToInstrumentKey.clear();
+        this.instrumentKeyToSymbol.clear();
+        for (const [sym, key] of Object.entries(instrumentsMapping)) {
+          this.symbolToInstrumentKey.set(sym, key);
+          this.instrumentKeyToSymbol.set(key, sym);
+        }
+        console.log(
+          `[ScannerDO] Loaded ${this.symbolToInstrumentKey.size} Upstox instruments from R2`,
+        );
+      }
 
       if (!matrixObj || !symbolsObj) {
         return false;

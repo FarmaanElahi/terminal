@@ -37,7 +37,7 @@ const BATCH_SIZE = 450; // Under Upstox 500 max limit
 /**
  * Parses an Upstox V3 quote row into a standardized SnapshotBar.
  */
-export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow): SnapshotBar {
+export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow, symbol: string = ""): SnapshotBar {
   const ohlc = row.ohlc;
   const o = typeof ohlc?.open === "number" ? ohlc.open : Number.NaN;
   const h = typeof ohlc?.high === "number" ? ohlc.high : Number.NaN;
@@ -68,7 +68,7 @@ export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow): SnapshotBar {
     if (!isNaN(parsed)) ts = Math.floor(parsed / 1000);
   }
 
-  return { open: o, high: h, low: l, close: c, volume: v, timestamp: ts };
+  return { symbol, open: o, high: h, low: l, close: c, volume: v, timestamp: ts };
 }
 
 /**
@@ -125,7 +125,7 @@ export async function fetchUpstoxBatch(
       if (!row) continue;
       // Key may be given in instrument_token (e.g. "NSE_EQ|INE848E01016") or object key
       const tokenKey = row.instrument_token || keyOrSymbol;
-      const bar = parseUpstoxRowToBar(row);
+      const bar = parseUpstoxRowToBar(row, tokenKey);
       result.set(tokenKey, bar);
     }
   } catch (err) {

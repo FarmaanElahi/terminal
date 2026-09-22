@@ -8,6 +8,9 @@
     "enabled": true
   },
   "upload_source_maps": true,
+  "vars": {
+    "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev"
+  },
 
   "assets": {
     "directory": "./dist/client",
@@ -49,5 +52,27 @@
       "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
       "secret_name": "upstock_read_token"
     }
-  ]
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "terminal-prod",
+      "database_id": "98b0dc61-f04e-4170-8009-112a7fbc4246",
+      "preview_database_id": "terminal-local",
+      "migrations_dir": "src/server/db/migrations"
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "CACHE",
+      "id": "1b5a96c10b254ab0a27f7f9fc9069b4e",
+      "preview_id": "TERMINAL_LOCAL_CACHE"
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "30 2 * * 1-5",
+      "35 10 * * 1-5"
+    ]
+  }
 }

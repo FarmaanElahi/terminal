@@ -221,7 +221,7 @@ export function App(): React.ReactElement {
           key={iframeKey}
           src={activeUrl}
           className="h-full w-full border-0"
-          allow="clipboard-read; clipboard-write; microphone; camera"
+          allow="clipboard-read; clipboard-write; microphone; camera; publickey-credentials-get; publickey-credentials-create"
           title="Terminal Workspace"
         />
       </main>

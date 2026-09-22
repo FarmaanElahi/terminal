@@ -442,9 +442,11 @@ export class ScannerDO extends DurableObject<Env> {
    * 3. Prunes delisted stocks and saves matrix snapshot to R2.
    * 4. Updates lastEodDate marker in DO storage.
    */
-  private async runEodRoutine(dateStr: string): Promise<void> {
+  async runEodRoutine(dateStr?: string): Promise<void> {
+    const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
+    const effectiveDateStr = dateStr ?? new Date().toLocaleDateString("en-CA", { timeZone: tz });
     console.log(
-      `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Running automated EOD routine for ${dateStr}...`,
+      `[ScannerDO] Running automated EOD routine for market ${this.market} (${effectiveDateStr})...`,
     );
     try {
       if (this.env.SYMBOLS_BUCKET) {

@@ -9,6 +9,10 @@ export interface Env {
   FEED_DO: DurableObjectNamespace<FeedDO>;
   SCANNER_DO: DurableObjectNamespace<ScannerDO>;
   SYMBOLS_BUCKET: R2Bucket;
+  DB: D1Database;
+  CACHE: KVNamespace;
+  BETTER_AUTH_SECRET?: string;
+  BETTER_AUTH_URL?: string;
   UPSTOX_SECRET?: {
     get(): Promise<string | null>;
   };

@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
+import { Loader2 } from "lucide-react";
 import { registerAllWidgets } from "./lib/register-widgets.js";
 import { WidgetPortalProvider } from "./components/dashboard/widget-portal.js";
 import { AppHeader } from "./components/layout/AppHeader.js";
@@ -11,14 +12,19 @@ import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
 import { setupIframeBridge } from "./lib/iframe-bridge.js";
 import { KiteOrderDialog } from "./components/widgets/kite/kite-order-dialog.js";
+import { useSession } from "./lib/auth-client.js";
+import { AuthView } from "./components/auth/AuthView.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
 
 export function App(): React.ReactElement {
   const theme = useLayoutStore((s) => s.theme);
+  const { data: session, isPending } = useSession();
 
   useEffect(() => {
+    if (!session?.user) return;
+
     const teardownBridge = setupIframeBridge();
     void useSymbolStore.getState().fetchSymbols();
     void loadPreferences().then((p) => {
@@ -28,7 +34,7 @@ export function App(): React.ReactElement {
     return () => {
       teardownBridge();
     };
-  }, []);
+  }, [session?.user]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -36,6 +42,23 @@ export function App(): React.ReactElement {
       document.documentElement.classList.add(theme);
     }
   }, [theme]);
+
+  // While validating session
+  if (isPending) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground select-none">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          <span className="text-xs text-muted-foreground font-mono">Verifying terminal credentials...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // If not authenticated, render Passkey login / registration view
+  if (!session?.user) {
+    return <AuthView />;
+  }
 
   return (
     <DndProvider backend={HTML5Backend}>

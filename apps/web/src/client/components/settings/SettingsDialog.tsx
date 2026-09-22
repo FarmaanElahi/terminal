@@ -37,7 +37,7 @@ export function SettingsDialog(): React.ReactElement {
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) hide(); }}>
       <DialogContent
         showCloseButton={false}
-        className="max-w-3xl h-[560px] p-0 overflow-hidden flex flex-col border border-border bg-card shadow-2xl rounded-lg"
+        className="max-w-3xl h-[560px] p-0 overflow-hidden flex flex-col border border-border bg-card shadow-2xl rounded-none"
       >
         {/* Header bar */}
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5 bg-card shrink-0">
@@ -47,7 +47,7 @@ export function SettingsDialog(): React.ReactElement {
           <button
             type="button"
             onClick={hide}
-            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+            className="rounded-none p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             aria-label="Close Settings"
           >
             <X className="h-4 w-4" />
@@ -66,7 +66,7 @@ export function SettingsDialog(): React.ReactElement {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2.5 w-full rounded-md px-2.5 py-2 text-xs font-medium transition-colors text-left cursor-pointer ${
+                  className={`flex items-center gap-2.5 w-full rounded-none px-2.5 py-2 text-xs font-medium transition-colors text-left cursor-pointer ${
                     isActive
                       ? "bg-primary text-primary-foreground shadow-sm"
                       : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"

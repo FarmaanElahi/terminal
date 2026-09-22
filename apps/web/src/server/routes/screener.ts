@@ -7,14 +7,39 @@
 import { Hono } from "hono";
 import type { Env } from "../env.js";
 import type { ScanRequest } from "../scanner/types.js";
+import { getAuth } from "../auth/auth.js";
+import { validateToken, requireAdmin, type AuthContextVariables } from "../auth/middleware.js";
+import { syncSymbolsToR2 } from "../scanner/sync-symbols.js";
 
-const screenerRoute = new Hono<{ Bindings: Env }>();
+const screenerRoute = new Hono<{
+  Bindings: Env;
+  Variables: AuthContextVariables;
+}>();
 
 // ─── GET /api/screener/ws ─────────────────────────────────────────────────────
 screenerRoute.get("/ws", async (c) => {
   const upgrade = c.req.header("Upgrade");
   if (upgrade?.toLowerCase() !== "websocket") {
     return c.text("Expected WebSocket", 426);
+  }
+
+  // Session validation via Cookie or ?token=<sessionToken> query parameter
+  const token = c.req.query("token");
+  let sessionData = null;
+
+  try {
+    const auth = getAuth(c.env, c.req.raw);
+    sessionData = await auth.api.getSession({
+      headers: c.req.raw.headers,
+    });
+  } catch {}
+
+  if (!sessionData && token) {
+    sessionData = await validateToken(c.env, token, c.req.raw);
+  }
+
+  if (!sessionData || !sessionData.user || !sessionData.session) {
+    return c.text("Unauthorized", 401);
   }
 
   const market = c.req.query("market") ?? "india";
@@ -48,8 +73,8 @@ screenerRoute.post("/scan", async (c) => {
   }
 });
 
-// ─── POST /api/screener/bootstrap ─────────────────────────────────────────────
-screenerRoute.post("/bootstrap", async (c) => {
+// ─── POST /api/screener/bootstrap (Admin only) ──────────────────────────────
+screenerRoute.post("/bootstrap", requireAdmin, async (c) => {
   try {
     const body = (await c.req.json().catch(() => ({}))) as {
       market?: string;
@@ -119,8 +144,8 @@ screenerRoute.get("/status", async (c) => {
   }
 });
 
-// ─── POST /api/screener/snapshot/save ─────────────────────────────────────────
-screenerRoute.post("/snapshot/save", async (c) => {
+// ─── POST /api/screener/snapshot/save (Admin only) ───────────────────────────
+screenerRoute.post("/snapshot/save", requireAdmin, async (c) => {
   try {
     const body = (await c.req.json().catch(() => ({}))) as { market?: string };
     const market = body.market ?? "india";
@@ -133,8 +158,8 @@ screenerRoute.post("/snapshot/save", async (c) => {
   }
 });
 
-// ─── POST /api/screener/instruments/sync ─────────────────────────────────────
-screenerRoute.post("/instruments/sync", async (c) => {
+// ─── POST /api/screener/instruments/sync (Admin only) ───────────────────────
+screenerRoute.post("/instruments/sync", requireAdmin, async (c) => {
   try {
     const body = (await c.req.json().catch(() => ({}))) as { market?: string };
     const market = body.market ?? "india";
@@ -150,5 +175,35 @@ screenerRoute.post("/instruments/sync", async (c) => {
     return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
+
+// ─── POST /api/screener/eod & /api/screener/trigger-eod (Admin only) ─────────
+const handleEodTrigger = async (c: any) => {
+  const market = c.req.query("market") ?? "india";
+  c.executionCtx.waitUntil(
+    (async () => {
+      console.log(`[screener:eod] Running EOD dump for market:${market}...`);
+      try {
+        if (c.env.SYMBOLS_BUCKET) {
+          console.log("[screener:eod] Syncing symbols to R2...");
+          await syncSymbolsToR2(c.env);
+        }
+        if (c.env.SCANNER_DO) {
+          console.log("[screener:eod] Invoking ScannerDO.runEodRoutine...");
+          const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+          const stub = c.env.SCANNER_DO.get(doId);
+          await stub.runEodRoutine();
+        }
+        console.log("[screener:eod] EOD dump completed successfully!");
+      } catch (err) {
+        console.error("[screener:eod] EOD dump failed:", err);
+      }
+    })(),
+  );
+
+  return c.json({ success: true, message: "EOD dump initiated in background" });
+};
+
+screenerRoute.post("/eod", requireAdmin, handleEodTrigger);
+screenerRoute.post("/trigger-eod", requireAdmin, handleEodTrigger);
 
 export default screenerRoute;

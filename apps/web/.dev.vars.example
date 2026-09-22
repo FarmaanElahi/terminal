@@ -1,0 +1,2 @@
+# Local Cloudflare Workers secret for Better Auth (passkey & session signing)
+BETTER_AUTH_SECRET=your_32_byte_secret_here

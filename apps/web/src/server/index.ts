@@ -13,6 +13,10 @@ import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
+import { getAuth } from "./auth/auth";
+import { authRoutes, adminRoutes } from "./auth/routes";
+import { requireAuth } from "./auth/middleware";
+import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 
 // Re-export DO for wrangler to pick up
 export { FeedDO } from "./feed/FeedDO";
@@ -24,9 +28,10 @@ const app = new Hono<{ Bindings: Env }>();
 app.use(
   "*",
   cors({
-    origin: "*",
+    origin: (origin) => origin || "*",
     allowMethods: ["GET", "POST", "OPTIONS"],
     allowHeaders: ["*"],
+    credentials: true,
   }),
 );
 
@@ -44,6 +49,16 @@ app.get("/api/health", async (c) => {
       secretError = err?.message || String(err);
     }
   }
+  let scannerStatus = null;
+  if (c.env?.SCANNER_DO) {
+    try {
+      const doId = c.env.SCANNER_DO.idFromName("market:india");
+      const stub = c.env.SCANNER_DO.get(doId);
+      scannerStatus = await stub.getStatus();
+    } catch (err: any) {
+      scannerStatus = { error: err?.message || String(err) };
+    }
+  }
   const rawEnv = c.env as unknown as Record<string, unknown>;
   const rawKeys = Object.keys(c.env || {});
   return c.json({
@@ -53,13 +68,41 @@ app.get("/api/health", async (c) => {
     hasGet,
     tokenLength,
     secretError,
+    scannerStatus,
     rawKeys,
   });
 });
 
+// ─── Public / Auth status & Better Auth Endpoints ─────────────────────────────
+app.route("/api/auth", authRoutes);
+app.on(["POST", "GET"], "/api/auth/*", async (c) => {
+  const auth = getAuth(c.env, c.req.raw);
+  return auth.handler(c.req.raw);
+});
+
+// ─── Admin Dashboard Endpoints (Role Guarded) ─────────────────────────────────
+app.route("/api/admin", adminRoutes);
+
+// ─── Global Authentication Guard for API & Scan Endpoints ────────────────────
+app.use("/api/*", async (c, next) => {
+  if (
+    c.req.path === "/api/health" ||
+    c.req.path.startsWith("/api/auth")
+  ) {
+    return next();
+  }
+  return requireAuth(c as any, next);
+});
+
+app.use("/proxy/*", (c, next) => requireAuth(c as any, next));
+app.use("/scan", (c, next) => requireAuth(c as any, next));
+app.use("/scan/*", (c, next) => requireAuth(c as any, next));
+
 // ─── API routes ────────────────────────────────────────────────────────────────
 app.route("/api/symbols", symbolsRoute);
 app.route("/api/screener", screenerRoute);
+app.route("/api/scan", screenerRoute);
+app.route("/scan", screenerRoute);
 app.route("/api/kite", kiteRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
@@ -79,4 +122,33 @@ app.all("*", async (c) => {
 
 export default {
   fetch: app.fetch,
+  async scheduled(
+    event: { cron: string; scheduledTime: number },
+    env: Env,
+    ctx: ExecutionContext,
+  ): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        console.log(
+          `[scheduled] Cron triggered: ${event.cron} at ${new Date(event.scheduledTime).toISOString()}`,
+        );
+        try {
+          // 1. Sync symbols catalog to R2
+          if (env.SYMBOLS_BUCKET) {
+            console.log("[scheduled] Syncing symbols to R2...");
+            await syncSymbolsToR2(env);
+          }
+          // 2. Trigger ScannerDO bootstrap and snapshot dump to R2
+          if (env.SCANNER_DO) {
+            console.log("[scheduled] Triggering ScannerDO EOD routine...");
+            const doId = env.SCANNER_DO.idFromName("market:india");
+            const stub = env.SCANNER_DO.get(doId);
+            await stub.runEodRoutine();
+          }
+        } catch (err) {
+          console.error("[scheduled] Cron execution failed:", err);
+        }
+      })(),
+    );
+  },
 };

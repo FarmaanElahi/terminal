@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { eq, desc, and, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/client";
 import { requireAuth, requireAdmin } from "./middleware";
+import { toAuthCacheKey } from "./auth";
 import type { Env } from "../env";
 import type { AuthContextVariables } from "./middleware";
 
@@ -142,8 +143,12 @@ adminRoutes.post("/users/:id/ban", async (c) => {
       .where(eq(schema.session.userId, targetId));
     for (const s of userSessions) {
       if (c.env.CACHE) {
+        await c.env.CACHE.delete(toAuthCacheKey(s.token)).catch(() => {});
         await c.env.CACHE.delete(`session:${s.token}`).catch(() => {});
       }
+    }
+    if (c.env.CACHE) {
+      await c.env.CACHE.delete(toAuthCacheKey(`active-sessions-${targetId}`)).catch(() => {});
     }
     await db.delete(schema.session).where(eq(schema.session.userId, targetId));
   }
@@ -162,6 +167,17 @@ adminRoutes.delete("/users/:id", async (c) => {
   }
 
   const db = getDb(c.env);
+  if (c.env.CACHE) {
+    const userSessions = await db
+      .select({ token: schema.session.token })
+      .from(schema.session)
+      .where(eq(schema.session.userId, targetId));
+    for (const s of userSessions) {
+      await c.env.CACHE.delete(toAuthCacheKey(s.token)).catch(() => {});
+      await c.env.CACHE.delete(`session:${s.token}`).catch(() => {});
+    }
+    await c.env.CACHE.delete(toAuthCacheKey(`active-sessions-${targetId}`)).catch(() => {});
+  }
   await db.delete(schema.user).where(eq(schema.user.id, targetId));
 
   return c.json({ success: true, targetId });

@@ -45,7 +45,7 @@ describe("Auth Middleware & Token Validation", () => {
     expect(res).not.toBeNull();
     expect(res?.user.id).toBe("user_abc");
     expect(res?.session.token).toBe("tok_xyz");
-    expect(mockEnv.CACHE.get).toHaveBeenCalledWith("session:tok_xyz");
+    expect(mockEnv.CACHE.get).toHaveBeenCalledWith("auth:session:tok_xyz");
   });
 
   it("ignores expired session in KV cache", async () => {
@@ -149,5 +149,26 @@ describe("Auth Middleware & Token Validation", () => {
     expect(() => getAuth(mockEnvWithoutSecret)).toThrow(
       "BETTER_AUTH_SECRET is not configured in environment bindings",
     );
+  });
+
+  it("correctly prefixes all KV cache entries via toAuthCacheKey", async () => {
+    const { toAuthCacheKey } = await import("../auth.js");
+
+    // Bare session tokens
+    expect(toAuthCacheKey("tok_123456789")).toBe("auth:session:tok_123456789");
+    expect(toAuthCacheKey("session:tok_123456789")).toBe("auth:session:tok_123456789");
+
+    // Active sessions index
+    expect(toAuthCacheKey("active-sessions-user_abc")).toBe("auth:active-sessions:user_abc");
+
+    // Verification challenges
+    expect(toAuthCacheKey("verification:challenge_xyz")).toBe("auth:verification:challenge_xyz");
+
+    // Rate limiting
+    expect(toAuthCacheKey("rate-limit:signin:127.0.0.1")).toBe("auth:rate-limit:signin:127.0.0.1");
+
+    // Idempotent if already prefixed
+    expect(toAuthCacheKey("auth:session:tok_abc")).toBe("auth:session:tok_abc");
+    expect(toAuthCacheKey("auth:active-sessions:u1")).toBe("auth:active-sessions:u1");
   });
 });

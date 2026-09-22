@@ -3,7 +3,7 @@
  * Zero non-null assertions (!).
  */
 import type { Context, MiddlewareHandler } from "hono";
-import { getAuth } from "./auth";
+import { getAuth, toAuthCacheKey } from "./auth";
 import type { Env } from "../env";
 
 export interface AuthContextVariables {
@@ -80,7 +80,12 @@ export async function validateToken(env: Env, token: string, request?: Request) 
   // 1. Fast path: check KV cache directly if session is cached
   if (env.CACHE) {
     try {
-      const cached = await env.CACHE.get(`session:${token}`);
+      const cacheKey = toAuthCacheKey(token);
+      let cached = await env.CACHE.get(cacheKey);
+      if (!cached && cacheKey !== `session:${token}`) {
+        // Fallback check during rollout
+        cached = await env.CACHE.get(`session:${token}`);
+      }
       if (cached) {
         const parsed = JSON.parse(cached);
         if (parsed?.session && parsed?.user) {

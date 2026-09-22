@@ -12,6 +12,38 @@ import { eq, and, isNull } from "drizzle-orm";
 import { getDb, schema } from "../db/client";
 import type { Env } from "../env";
 
+/**
+ * Namespaces all Better Auth secondaryStorage entries in Cloudflare KV.
+ * Ensures all KV keys have clean, domain-scoped prefixes:
+ *   - Sessions: auth:session:<token>
+ *   - Active user sessions: auth:active-sessions:<userId>
+ *   - Verification challenges: auth:verification:<id>
+ *   - Rate limiting: auth:rate-limit:<key>
+ *   - Any other auth entry: auth:<domain>:<key>
+ */
+export function toAuthCacheKey(key: string): string {
+  if (key.startsWith("auth:")) {
+    return key;
+  }
+  if (key.startsWith("verification:")) {
+    return `auth:verification:${key.slice("verification:".length)}`;
+  }
+  if (key.startsWith("active-sessions-")) {
+    return `auth:active-sessions:${key.slice("active-sessions-".length)}`;
+  }
+  if (key.startsWith("session:")) {
+    return `auth:session:${key.slice("session:".length)}`;
+  }
+  if (key.startsWith("rate-limit:")) {
+    return `auth:rate-limit:${key.slice("rate-limit:".length)}`;
+  }
+  if (key.includes(":")) {
+    return `auth:${key}`;
+  }
+  // Default bare token
+  return `auth:session:${key}`;
+}
+
 export function getAuth(env: Env, _request?: Request) {
   const db = getDb(env);
 
@@ -78,7 +110,14 @@ export function getAuth(env: Env, _request?: Request) {
       get: async (key: string) => {
         if (!env.CACHE) return null;
         try {
-          return await env.CACHE.get(key);
+          const k = toAuthCacheKey(key);
+          const val = await env.CACHE.get(k);
+          if (val !== null) return val;
+          // Fallback during migration in case legacy unprefixed key still exists
+          if (k !== key) {
+            return await env.CACHE.get(key);
+          }
+          return null;
         } catch {
           return null;
         }
@@ -86,9 +125,17 @@ export function getAuth(env: Env, _request?: Request) {
       getAndDelete: async (key: string) => {
         if (!env.CACHE) return null;
         try {
-          const val = await env.CACHE.get(key);
+          const k = toAuthCacheKey(key);
+          let val = await env.CACHE.get(k);
           if (val !== null) {
-            await env.CACHE.delete(key);
+            await env.CACHE.delete(k);
+            return val;
+          }
+          if (k !== key) {
+            val = await env.CACHE.get(key);
+            if (val !== null) {
+              await env.CACHE.delete(key);
+            }
           }
           return val;
         } catch {
@@ -98,10 +145,11 @@ export function getAuth(env: Env, _request?: Request) {
       increment: async (key: string, ttl: number) => {
         if (!env.CACHE) return 1;
         try {
-          const val = await env.CACHE.get(key);
+          const k = toAuthCacheKey(key);
+          const val = await env.CACHE.get(k);
           const current = val ? parseInt(val, 10) || 0 : 0;
           const next = current + 1;
-          await env.CACHE.put(key, String(next), { expirationTtl: Math.max(ttl, 60) });
+          await env.CACHE.put(k, String(next), { expirationTtl: Math.max(ttl, 60) });
           return next;
         } catch {
           return 1;
@@ -110,10 +158,11 @@ export function getAuth(env: Env, _request?: Request) {
       set: async (key: string, value: string, ttl?: number) => {
         if (!env.CACHE) return;
         try {
+          const k = toAuthCacheKey(key);
           if (ttl && ttl > 0) {
-            await env.CACHE.put(key, value, { expirationTtl: Math.max(ttl, 60) });
+            await env.CACHE.put(k, value, { expirationTtl: Math.max(ttl, 60) });
           } else {
-            await env.CACHE.put(key, value);
+            await env.CACHE.put(k, value);
           }
         } catch (e) {
           console.warn("[auth:kv:set] failed", e);
@@ -122,7 +171,11 @@ export function getAuth(env: Env, _request?: Request) {
       delete: async (key: string) => {
         if (!env.CACHE) return;
         try {
-          await env.CACHE.delete(key);
+          const k = toAuthCacheKey(key);
+          await env.CACHE.delete(k);
+          if (k !== key) {
+            await env.CACHE.delete(key).catch(() => {});
+          }
         } catch (e) {
           console.warn("[auth:kv:delete] failed", e);
         }

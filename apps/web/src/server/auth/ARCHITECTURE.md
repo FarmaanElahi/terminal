@@ -100,19 +100,21 @@ Trading terminal users continuously execute scanner runs, switch timeframes, and
 1. Increase request latency by ~15–30 ms per call.
 2. Rapidly deplete Cloudflare D1 daily read unit quotas.
 
-### 4.2 The Solution: KV-First Secondary Storage
-1. When Better Auth creates or refreshes a session, the session payload is immediately mirrored into Cloudflare KV (`CACHE`):
+### 4.2 The Solution: KV-First Secondary Storage with Strict Domain Prefixing
+1. When Better Auth creates or refreshes a session, the session payload is immediately mirrored into Cloudflare KV (`CACHE`) with strict domain-scoped prefixes:
    ```
-   Key: "session:{sessionToken}"
-   Value: JSON({ session, user })
-   TTL: session.expiresAt (e.g. 7 days)
+   Sessions:            "auth:session:{sessionToken}"
+   Active User Index:   "auth:active-sessions:{userId}"
+   Verifications:       "auth:verification:{challengeId}"
+   Rate Limiting:       "auth:rate-limit:{key}"
+   TTL:                 session.expiresAt (e.g. 7 days)
    ```
 2. On every incoming request:
-   - The Hono middleware checks `CACHE.get("session:{token}")`.
+   - The Hono middleware checks `CACHE.get("auth:session:{token}")`.
    - **Cache Hit (~2–4 ms):** Session and user identity are populated directly into `c.set("user")` and `c.set("session")`. Zero D1 reads occur.
    - **Cache Miss:** Fall back to D1 via Better Auth, re-populate KV, and proceed.
 3. On Logout / Session Revocation:
-   - KV entry is deleted (`CACHE.delete("session:{token}")`).
+   - KV entries are deleted (`CACHE.delete("auth:session:{token}")` and `CACHE.delete("auth:active-sessions:{userId}")`).
    - D1 session record is deleted.
 
 ---

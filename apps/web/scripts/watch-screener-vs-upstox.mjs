@@ -26,7 +26,7 @@ function getArg(name, defaultValue) {
   return defaultValue;
 }
 
-const intervalSec = parseInt(getArg('interval', '5'), 10);
+const intervalSec = parseInt(getArg('interval', '7'), 10);
 const rawSymbolsArg = getArg('symbols', 'NSE:RELIANCE,NSE:PCJEWELLER,NSE:KALYANKJIL,NSE:GENESYS,NSE:OPTIEMUS');
 const symbolsToWatch = rawSymbolsArg.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
 

@@ -34,7 +34,7 @@ import { syncSymbolsToR2 } from "./sync-symbols.js";
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
   private readonly matrix = new MatrixStore();
-  private readonly snapshotCache = new SnapshotCache(5_000); // 5-second snapshot freshness window
+  private readonly snapshotCache = new SnapshotCache(7_000); // 7-second snapshot freshness window
   private readonly evaluator = new ScanEvaluator();
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
@@ -328,13 +328,13 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   /**
-   * Refreshes live quotes with 5-second TTL cache.
+   * Refreshes live quotes with 7-second TTL cache.
    * Prefers Upstox V3 Market Quote REST API when token and instrument mapping are available.
    * Automatically falls back to TradingView snapshot on error or when token is absent.
    */
   private async refreshLiveQuotes(market = this.market): Promise<number> {
     const now = Date.now();
-    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 5_000) {
+    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 7_000) {
       return this.snapshotCache.version;
     }
 
@@ -413,8 +413,8 @@ export class ScannerDO extends DurableObject<Env> {
         console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
       }
 
-      // Re-arm alarm in 5 seconds (5-second heartbeat) during active market hours
-      await this.ctx.storage.setAlarm(Date.now() + 5_000);
+      // Re-arm alarm in 7 seconds (7-second heartbeat) during active market hours
+      await this.ctx.storage.setAlarm(Date.now() + 7_000);
     } else {
       const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
       const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
@@ -630,7 +630,7 @@ export class ScannerDO extends DurableObject<Env> {
       if (currentAlarm === null) {
         const session = getMarketSession(this.market);
         if (session.isOpen) {
-          await this.ctx.storage.setAlarm(Date.now() + 5_000);
+          await this.ctx.storage.setAlarm(Date.now() + 7_000);
         } else {
           await this.ctx.storage.setAlarm(session.nextOpenMs);
         }

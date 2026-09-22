@@ -6,7 +6,6 @@
 
 import { encodeBars } from "./candle-packer.js";
 import type { MatrixStore } from "./matrix-store.js";
-import type { ScannerRepository } from "./scanner-repository.js";
 import { TvWsDownloader } from "./tv-ws-downloader.js";
 
 export interface BootstrapStats {
@@ -45,7 +44,6 @@ export class BootstrapQueue {
 
   constructor(
     private readonly matrix: MatrixStore,
-    private readonly repo: ScannerRepository,
     private readonly downloader: TvWsDownloader,
     private readonly concurrency = 30,
   ) {}
@@ -139,8 +137,7 @@ export class BootstrapQueue {
         const bars = await this.downloader.fetchBars(symbol, 500);
         if (bars.length > 0) {
           const buffer = encodeBars(bars);
-          const stockIndex = this.matrix.setStockBuffer(symbol, buffer);
-          this.repo.saveStock(symbol, stockIndex, buffer);
+          this.matrix.setStockBuffer(symbol, buffer);
           return true;
         }
       } catch (err) {

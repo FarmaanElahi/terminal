@@ -14,7 +14,6 @@ import { getMarketSession } from "./market-session.js";
 import { MatrixStore } from "./matrix-store.js";
 import { QueryCache } from "./query-cache.js";
 import { ScanEvaluator } from "./scan-evaluator.js";
-import { ScannerRepository } from "./scanner-repository.js";
 import { SnapshotCache } from "./snapshot-cache.js";
 import { sortAndPaginate } from "./sort-paginator.js";
 import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
@@ -35,8 +34,7 @@ import { syncSymbolsToR2 } from "./sync-symbols.js";
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
   private readonly matrix = new MatrixStore();
-  private readonly repo: ScannerRepository;
-  private readonly snapshotCache = new SnapshotCache(15_000); // 15-second snapshot freshness window
+  private readonly snapshotCache = new SnapshotCache(5_000); // 5-second snapshot freshness window
   private readonly evaluator = new ScanEvaluator();
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
@@ -51,24 +49,12 @@ export class ScannerDO extends DurableObject<Env> {
     env: Env,
   ) {
     super(ctx, env);
-    this.repo = new ScannerRepository(this.ctx.storage.sql);
     this.wsDownloader = new TvWsDownloader();
-    this.bootstrapQueue = new BootstrapQueue(this.matrix, this.repo, this.wsDownloader);
+    this.bootstrapQueue = new BootstrapQueue(this.matrix, this.wsDownloader);
 
-    // Hydrate matrix on cold wake (Prefer R2 for $0 Class B read; fallback to SQLite if unseeded)
+    // Hydrate matrix on cold wake purely from R2 ($0 Class B read)
     this.ctx.blockConcurrencyWhile(async () => {
-      const r2Loaded = await this.loadSnapshotFromR2(this.market);
-      if (!r2Loaded) {
-        this.repo.initSchema();
-        const count = this.repo.getCount();
-        if (count > 0) {
-          this.matrix.ensureCapacity(count);
-          this.repo.hydrateMatrix(this.matrix);
-          // Seed R2 immediately from SQLite so future cold wakes use R2
-          await this.saveSnapshotToR2(this.market);
-        }
-      }
-
+      await this.loadSnapshotFromR2(this.market);
       // Arm market session alarm
       await this.ensureAlarmArmed();
     });
@@ -254,15 +240,20 @@ export class ScannerDO extends DurableObject<Env> {
       // 1. Run full bootstrap across discovered active universe with multi-pass retries
       const stats = await this.bootstrapQueue.run(targetSymbols);
 
-      // 2. Identify and prune any delisted tickers from SQLite
+      // 2. Identify and prune any delisted tickers
       const activeSet = new Set(targetSymbols);
-      const existingSymbols = this.repo.getAllSymbols();
+      const existingSymbols = this.matrix.getSymbols();
       const toDelete = existingSymbols.filter((s) => !activeSet.has(s));
-      prunedCount = this.repo.deleteStocks(toDelete);
-
-      // 3. Cleanly rehydrate MatrixStore from SQLite
-      this.matrix.clear();
-      this.repo.hydrateMatrix(this.matrix);
+      prunedCount = toDelete.length;
+      if (prunedCount > 0) {
+        const activeSymbols = existingSymbols.filter((s) => activeSet.has(s));
+        const compacted = new MatrixStore(activeSymbols.length);
+        for (const s of activeSymbols) {
+          const buf = this.matrix.exportStockBuffer(s);
+          if (buf) compacted.setStockBuffer(s, buf);
+        }
+        this.matrix.hydrateFromSnapshot(compacted.buffer, activeSymbols);
+      }
 
       // 4. Invalidate caches
       this.snapshotCache.resetWatermark();
@@ -337,13 +328,13 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   /**
-   * Refreshes live quotes with 15-second TTL cache.
+   * Refreshes live quotes with 5-second TTL cache.
    * Prefers Upstox V3 Market Quote REST API when token and instrument mapping are available.
    * Automatically falls back to TradingView snapshot on error or when token is absent.
    */
   private async refreshLiveQuotes(market = this.market): Promise<number> {
     const now = Date.now();
-    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 15_000) {
+    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 5_000) {
       return this.snapshotCache.version;
     }
 
@@ -422,8 +413,8 @@ export class ScannerDO extends DurableObject<Env> {
         console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
       }
 
-      // Re-arm alarm in 15 seconds (15-second heartbeat) during active market hours
-      await this.ctx.storage.setAlarm(Date.now() + 15_000);
+      // Re-arm alarm in 5 seconds (5-second heartbeat) during active market hours
+      await this.ctx.storage.setAlarm(Date.now() + 5_000);
     } else {
       const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
       const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
@@ -639,7 +630,7 @@ export class ScannerDO extends DurableObject<Env> {
       if (currentAlarm === null) {
         const session = getMarketSession(this.market);
         if (session.isOpen) {
-          await this.ctx.storage.setAlarm(Date.now() + 15_000);
+          await this.ctx.storage.setAlarm(Date.now() + 5_000);
         } else {
           await this.ctx.storage.setAlarm(session.nextOpenMs);
         }

@@ -414,6 +414,19 @@ export function useScreenerData(
         return;
       }
 
+      // Short-circuit: simple/color lists with no symbols — no point hitting the server
+      if (
+        (resolvedList.type === "simple" || resolvedList.type === "color") &&
+        resolvedList.symbols.length === 0
+      ) {
+        setRawRows([]);
+        setStatus("empty");
+        setTotalCount(0);
+        setFilteredCount(0);
+        setUnfilteredCount(0);
+        return;
+      }
+
       // Avoid overlapping requests if one is still in-flight
       if (inFlightRef.current && isRefresh) {
         return;

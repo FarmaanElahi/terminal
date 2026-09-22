@@ -41,8 +41,11 @@ export class ScanEvaluator {
     logic: ConditionalLogic = "and",
     targetSymbols?: ReadonlyArray<string>,
   ): ScanResultRow[] {
+    // `undefined` = no filter (scan full universe); `[]` = explicit empty set (return nothing)
     const symbols =
-      targetSymbols && targetSymbols.length > 0 ? targetSymbols : matrix.getSymbols();
+      targetSymbols === undefined ? matrix.getSymbols()
+      : targetSymbols.length > 0  ? targetSymbols
+      : [];
     const rawBuffer = matrix.buffer;
     const matchedRows: ScanResultRow[] = [];
 

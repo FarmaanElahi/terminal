@@ -148,7 +148,9 @@ export class ScannerDO extends DurableObject<Env> {
       });
     }
 
-    const totalSearchCount = candidateSymbols ? candidateSymbols.length : this.matrix.size;
+    // `undefined` = no filter; `[]` = explicit empty set (list has no members)
+    const totalSearchCount =
+      candidateSymbols === undefined ? this.matrix.size : candidateSymbols.length;
 
     // 3. Compile AST and extract Common Subexpressions
     const plan = compileExecutionPlan(req.conditions, req.columns, req.conditionalLogic, candidateSymbols);

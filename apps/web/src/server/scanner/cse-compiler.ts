@@ -110,7 +110,8 @@ export function compileExecutionPlan(
   // Generate deterministic query signature for caching
   const condSig = parsedConditions.map((c) => c.sig).join(";");
   const colSig = parsedColumns.map((c) => c.sig).join(";");
-  const symSig = symbols && symbols.length > 0 ? hashSymbols(symbols) : "*";
+  // `undefined` = full universe ("*"); `[]` = explicitly empty list ("∅")
+  const symSig = symbols === undefined ? "*" : symbols.length > 0 ? hashSymbols(symbols) : "∅";
   const querySignature = `logic:${conditionalLogic}|conds:[${condSig}]|cols:[${colSig}]|syms:${symSig}`;
 
   return {

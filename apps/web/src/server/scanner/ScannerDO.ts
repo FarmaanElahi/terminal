@@ -30,6 +30,7 @@ import {
   saveInstrumentsToR2,
 } from "./upstox-instrument-mapper.js";
 import { fetchUpstoxV3Quotes } from "./upstox-quote-client.js";
+import { syncSymbolsToR2 } from "./sync-symbols.js";
 
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
@@ -291,6 +292,10 @@ export class ScannerDO extends DurableObject<Env> {
         console.warn(`[ScannerDO] Failed to bootstrap Upstox instruments:`, err);
       }
 
+      const tz = market === "india" ? "Asia/Kolkata" : "America/New_York";
+      const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
+      await this.ctx.storage.put("lastEodDate", todayDateStr);
+
       return {
         ...stats,
         prunedCount,
@@ -400,7 +405,7 @@ export class ScannerDO extends DurableObject<Env> {
     }
   }
 
-  // ─── Market-Aware Alarm (15-Second Active Heartbeat / Off-Hours Sleep) ────────
+  // ─── Market-Aware Alarm (15-Second Active Heartbeat / Off-Hours Sleep & EOD) ─
 
   override async alarm(): Promise<void> {
     const session = getMarketSession(this.market);
@@ -420,11 +425,49 @@ export class ScannerDO extends DurableObject<Env> {
       // Re-arm alarm in 15 seconds (15-second heartbeat) during active market hours
       await this.ctx.storage.setAlarm(Date.now() + 15_000);
     } else {
-      console.log(
-        `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Sleeping until next open at ${new Date(session.nextOpenMs).toISOString()}`,
-      );
+      const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
+      const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
+      const dayOfWeekStr = new Date().toLocaleDateString("en-US", { weekday: "short", timeZone: tz });
+      const isWeekday = !["Sat", "Sun"].includes(dayOfWeekStr);
+      const lastEod = await this.ctx.storage.get<string>("lastEodDate");
+
+      if (isWeekday && lastEod !== todayDateStr) {
+        await this.runEodRoutine(todayDateStr);
+      } else {
+        console.log(
+          `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Sleeping until next open at ${new Date(session.nextOpenMs).toISOString()}`,
+        );
+      }
+
       await this.ctx.storage.setAlarm(session.nextOpenMs);
       // DO will now idle and unload from memory, saving 100% of RAM/CPU off-hours
+    }
+  }
+
+  /**
+   * Executes post-market EOD processing:
+   * 1. Syncs active symbols to R2.
+   * 2. Bootstraps full 500-day bars from TradingView across the universe.
+   * 3. Prunes delisted stocks and saves matrix snapshot to R2.
+   * 4. Updates lastEodDate marker in DO storage.
+   */
+  private async runEodRoutine(dateStr: string): Promise<void> {
+    console.log(
+      `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Running automated EOD routine for ${dateStr}...`,
+    );
+    try {
+      if (this.env.SYMBOLS_BUCKET) {
+        console.log(`[ScannerDO] Syncing symbols to R2...`);
+        await syncSymbolsToR2(this.env as Env);
+      }
+      console.log(`[ScannerDO] Running full bootstrap from TradingView for market:${this.market}...`);
+      const stats = await this.bootstrap(undefined, this.market);
+      console.log(
+        `[ScannerDO] EOD bootstrap completed: ${stats.succeeded}/${stats.total} succeeded, ${stats.failed} failed, ${stats.prunedCount ?? 0} pruned in ${stats.durationMs}ms`,
+      );
+      await this.ctx.storage.put("lastEodDate", dateStr);
+    } catch (err) {
+      console.error(`[ScannerDO] EOD bootstrap failed:`, err);
     }
   }
 
@@ -596,7 +639,7 @@ export class ScannerDO extends DurableObject<Env> {
       if (currentAlarm === null) {
         const session = getMarketSession(this.market);
         if (session.isOpen) {
-          await this.ctx.storage.setAlarm(Date.now() + 60_000);
+          await this.ctx.storage.setAlarm(Date.now() + 15_000);
         } else {
           await this.ctx.storage.setAlarm(session.nextOpenMs);
         }

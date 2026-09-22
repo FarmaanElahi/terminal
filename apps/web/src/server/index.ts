@@ -7,7 +7,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { Env } from "./env";
-import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 
 import symbolsRoute from "./routes/symbols";
 import feedRoute from "./routes/feed";
@@ -83,27 +82,4 @@ app.all("*", async (c) => {
 
 export default {
   fetch: app.fetch,
-  async scheduled(
-    _event: ScheduledEvent,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
-    ctx.waitUntil(
-      Promise.all([
-        syncSymbolsToR2(env),
-        (async () => {
-          try {
-            const doId = env.SCANNER_DO.idFromName("market:india");
-            const stub = env.SCANNER_DO.get(doId);
-            const res = await stub.bootstrap(undefined, "india", ["NSE"]);
-            console.log(
-              `[scheduled] Off-market bootstrap completed: ${res.succeeded}/${res.total} succeeded, ${res.failed} failed, ${res.prunedCount ?? 0} pruned in ${res.durationMs}ms`,
-            );
-          } catch (err) {
-            console.error("[scheduled] ScannerDO bootstrap failed:", err);
-          }
-        })(),
-      ]),
-    );
-  },
 };

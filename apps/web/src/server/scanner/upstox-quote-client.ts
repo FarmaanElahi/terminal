@@ -83,7 +83,8 @@ export async function fetchUpstoxBatch(
   if (keys.length === 0) return result;
 
   try {
-    const url = `${UPSTOX_V3_URL}?instrument_key=${encodeURIComponent(keys.join(","))}`;
+    const param = keys.map((k) => encodeURIComponent(k)).join(",");
+    const url = `${UPSTOX_V3_URL}?instrument_key=${param}`;
     const resp = await fetch(url, {
       method: "GET",
       headers: {

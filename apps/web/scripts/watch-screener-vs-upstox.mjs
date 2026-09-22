@@ -157,8 +157,17 @@ async function fetchFromUpstox(instrumentKeysMap) {
         const tokenKey = row.instrument_token || keyOrName;
         const sym = keyToSym.get(tokenKey);
         if (sym) {
+          const ltp = row.last_price ?? row.ohlc?.close ?? null;
+          let chg = null;
+          if (typeof row.prev_close_price === 'number' && row.prev_close_price > 0 && typeof ltp === 'number') {
+            chg =
+              typeof row.net_change === 'number'
+                ? (row.net_change / row.prev_close_price) * 100
+                : ((ltp - row.prev_close_price) / row.prev_close_price) * 100;
+          }
           map.set(sym, {
-            ltp: row.last_price ?? row.ohlc?.close ?? null,
+            ltp,
+            chg,
             tradeTime: row.last_trade_time ? new Date(Number(row.last_trade_time)).toLocaleTimeString() : 'N/A',
             volume: row.volume ?? 0,
           });
@@ -200,6 +209,14 @@ async function fetchFromTradingView(symbols) {
 
 // ─── Main Polling Loop ──────────────────────────────────────────────────────
 
+function fmtPriceChg(price, chg) {
+  if (price === null || price === undefined) return 'N/A';
+  const pStr = price.toFixed(2);
+  if (chg === null || chg === undefined) return pStr;
+  const sign = chg >= 0 ? '+' : '';
+  return `${pStr} (${sign}${chg.toFixed(2)}%)`;
+}
+
 async function main() {
   console.log('Resolving Upstox instrument keys for symbols...');
   const instrumentKeysMap = await resolveInstrumentKeys(symbolsToWatch);
@@ -218,9 +235,9 @@ async function main() {
     ]);
 
     console.clear();
-    console.log(`========================================================================================================`);
+    console.log(`==================================================================================================================`);
     console.log(` 🕒 ${new Date().toLocaleTimeString()} (Tick #${iteration}) | Screener Source: [ ${screenerRes.source.toUpperCase()} ] | Age: ${screenerRes.ageMs}ms | Round-trip: ${screenerRes.duration}ms`);
-    console.log(`========================================================================================================`);
+    console.log(`==================================================================================================================`);
 
     if (upstoxRes.error) {
       console.warn(`⚠️  Upstox API Error: ${upstoxRes.error}`);
@@ -232,32 +249,34 @@ async function main() {
       const ups = upstoxRes.map.get(sym);
       const tv = tvRes.map.get(sym);
 
-      const scrLtp = scr?.price !== null && scr?.price !== undefined ? scr.price.toFixed(2) : 'N/A';
-      const upsLtp = ups?.ltp !== null && ups?.ltp !== undefined ? ups.ltp.toFixed(2) : 'N/A';
-      const tvLtp = tv?.close !== null && tv?.close !== undefined ? tv.close.toFixed(2) : 'N/A';
-
       let matchStatus = '❓';
-      let diff = 'N/A';
+      let diffLtp = 'N/A';
+      let diffChg = 'N/A';
 
       if (scr?.price !== null && ups?.ltp !== null && scr?.price !== undefined && ups?.ltp !== undefined) {
-        const d = Math.abs(scr.price - ups.ltp);
-        diff = d < 0.001 ? '0.00' : (scr.price - ups.ltp).toFixed(2);
-        if (d < 0.05) {
-          matchStatus = '✅ MATCH (LIVE)';
+        const dPrice = Math.abs(scr.price - ups.ltp);
+        const dChg = scr?.chg !== null && ups?.chg !== null ? Math.abs(scr.chg - ups.chg) : null;
+
+        diffLtp = dPrice < 0.001 ? '0.00' : (scr.price - ups.ltp).toFixed(2);
+        diffChg = dChg !== null ? (dChg < 0.005 ? '0.00%' : `${(scr.chg - ups.chg).toFixed(2)}%`) : 'N/A';
+
+        if (dPrice < 0.05 && (dChg === null || dChg < 0.05)) {
+          matchStatus = '✅ LIVE MATCH';
         } else if (tv?.close !== null && tv?.close !== undefined && Math.abs(scr.price - tv.close) < 0.05) {
-          matchStatus = '⚠️ MATCH TV (DELAYED)';
+          matchStatus = '⚠️ DELAYED TV';
         } else {
-          matchStatus = `❌ DIFF (${diff})`;
+          matchStatus = `❌ DIFF`;
         }
       }
 
       rows.push({
         Symbol: sym,
-        'Screener LTP': scrLtp,
-        'Upstox Live': upsLtp,
-        'TV Delayed': tvLtp,
-        'Diff (Scr - Up)': diff,
-        'Match Result': matchStatus,
+        'Screener (API)': fmtPriceChg(scr?.price, scr?.chg),
+        'Upstox (Live)': fmtPriceChg(ups?.ltp, ups?.chg),
+        'TV (Delayed)': fmtPriceChg(tv?.close, tv?.change),
+        'Diff LTP': diffLtp,
+        'Diff %Chg': diffChg,
+        'Match Status': matchStatus,
         'Upstox Time': ups?.tradeTime ?? 'N/A',
       });
     }

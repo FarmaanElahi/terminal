@@ -133,4 +133,22 @@ screenerRoute.post("/snapshot/save", async (c) => {
   }
 });
 
+// ─── POST /api/screener/instruments/sync ─────────────────────────────────────
+screenerRoute.post("/instruments/sync", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { market?: string };
+    const market = body.market ?? "india";
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+    const resp = await stub.fetch("https://scanner.internal/instruments/sync", {
+      method: "POST",
+      body: JSON.stringify({ market }),
+      headers: { "Content-Type": "application/json" },
+    });
+    return c.json(await resp.json());
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
 export default screenerRoute;

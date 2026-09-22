@@ -481,4 +481,11 @@ export interface Settings {
   };
   /** Stream detailed feed diagnostic events to debug listeners. Default false. */
   feedDebugEventsEnabled?: boolean;
+  /**
+   * Global quick-slot map for the screener. Maps digit keys "1"–"9" to
+   * a simple watchlist id. Pressing the digit key in the screener adds
+   * or removes the selected symbol(s) from that list. Unassigned slots
+   * are absent from the record.
+   */
+  quickSlots?: Partial<Record<"1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", string>>;
 }

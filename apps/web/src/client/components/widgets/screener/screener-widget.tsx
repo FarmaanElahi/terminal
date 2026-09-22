@@ -4,6 +4,7 @@ import {
   Copy,
   Filter,
   FilterX,
+  Keyboard,
   List as ListIcon,
   MoreVertical,
   Pencil,
@@ -14,10 +15,11 @@ import {
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { removeSymbolsFromList } from "../../../lib/list-actions.js";
+import { addSymbolsToList, removeSymbolsFromList } from "../../../lib/list-actions.js";
 import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { useActiveListStore } from "../../../stores/active-list-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
+import { toast } from "../../../stores/toast-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import { EmptyState } from "../../ui/empty-state.js";
 import {
@@ -34,6 +36,7 @@ import { copySymbolsToClipboard } from "./copy-symbols.js";
 import { EditColumnsDialog } from "./edit-columns-dialog.js";
 import { ListEditor } from "./list-editor.js";
 import { ListSelectionDialog } from "./list-selection-dialog.js";
+import { QuickSlotSettingsDialog } from "./quick-slot-settings-dialog.js";
 import { SaveColumnSetDialog } from "./save-column-set-dialog.js";
 import { ScreenerTable } from "./screener-table.js";
 import { SnapshotFreshness } from "./snapshot-freshness.js";
@@ -85,6 +88,7 @@ export function ScreenerWidget({
 
   const userLists = usePrefsStore((s) => s.lists);
   const columnSets = usePrefsStore((s) => s.columnSets);
+  const quickSlots = usePrefsStore((s) => s.settings.quickSlots) ?? {};
   const builtIns = useMemo(() => getBuiltInLists(), []);
 
   const activeSet = useMemo(
@@ -255,6 +259,7 @@ export function ScreenerWidget({
   }>({ open: false, initial: null });
   const [listDialogOpen, setListDialogOpen] = useState(false);
   const [editColumnsOpen, setEditColumnsOpen] = useState(false);
+  const [quickSlotsOpen, setQuickSlotsOpen] = useState(false);
   const [columnSetDialog, setColumnSetDialog] = useState<{
     open: boolean;
     mode: "save" | "rename";
@@ -486,6 +491,55 @@ export function ScreenerWidget({
         return;
       }
 
+      // Quick-slot keys 1–9: add/remove selected symbols from assigned list
+      if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const key = e.key as "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+        const listId = quickSlots[key];
+
+        if (listId === undefined) {
+          toast(`Key ${key}: no list assigned — open Quick-slot settings to assign one`, "default");
+          return;
+        }
+
+        const targetList = userLists.find((l) => l.id === listId && l.type === "simple");
+        if (targetList === undefined) {
+          toast(`Key ${key}: list no longer exists — reassign in Quick-slot settings`, "destructive");
+          return;
+        }
+
+        // Symbols to act on: multi-selection, or single selected symbol
+        const symbols: string[] =
+          selectedSymbols.size > 0
+            ? Array.from(selectedSymbols)
+            : selectedSymbol != null
+              ? [selectedSymbol]
+              : [];
+
+        if (symbols.length === 0) {
+          toast(`Key ${key}: select a row first`, "default");
+          return;
+        }
+
+        e.preventDefault();
+
+        // Determine membership: if ALL symbols are already in the list → remove; else add
+        const memberSet = new Set(targetList.symbols);
+        const allInList = symbols.every((s) => memberSet.has(s));
+
+        const allLists = usePrefsStore.getState().lists;
+
+        if (allInList) {
+          removeSymbolsFromList(targetList, symbols, updateList);
+          const label = symbols.length === 1 ? symbols[0] : `${symbols.length} symbols`;
+          toast(`Removed ${label} from ${targetList.name}`, "default");
+        } else {
+          addSymbolsToList(targetList, symbols, allLists, updateList);
+          const label = symbols.length === 1 ? symbols[0] : `${symbols.length} symbols`;
+          toast(`Added ${label} to ${targetList.name}`, "success");
+        }
+        return;
+      }
+
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
@@ -518,10 +572,13 @@ export function ScreenerWidget({
     [
       data.status,
       displayRows.length,
-      selectAll,
+      quickSlots,
+      userLists,
+      selectedSymbol,
       selectedSymbols,
       selectedList,
       updateList,
+      selectAll,
       clearSelection,
       selectByOffset,
       selectAbsolute,
@@ -568,12 +625,14 @@ export function ScreenerWidget({
               l.type === "color" &&
               typeof l.color === "string" &&
               l.color.length > 0;
+            // Find if this list has a quick-slot assignment
+            const slotKey = Object.entries(quickSlots).find(([, id]) => id === l.id)?.[0];
             return (
               <button
                 key={l.id}
                 type="button"
                 onClick={() => handleListChange(l.id)}
-                title={l.name}
+                title={slotKey !== undefined ? `${l.name} · key ${slotKey}` : l.name}
                 className="shrink-0 cursor-pointer rounded-sm p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 <span
@@ -590,6 +649,7 @@ export function ScreenerWidget({
                     </span>
                   )}
                 </span>
+
               </button>
             );
           })}
@@ -638,6 +698,10 @@ export function ScreenerWidget({
             <DropdownMenuItem onSelect={() => setListDialogOpen(true)}>
               <ListIcon className="h-3 w-3" />
               Browse all lists…
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setQuickSlotsOpen(true)}>
+              <Keyboard className="h-3 w-3" />
+              Quick-slot settings (1–9)…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setEditColumnsOpen(true)}>
@@ -874,6 +938,10 @@ export function ScreenerWidget({
         onOpenChange={setListDialogOpen}
         selectedId={listId}
         onSelect={(id) => handleListChange(id)}
+      />
+      <QuickSlotSettingsDialog
+        open={quickSlotsOpen}
+        onOpenChange={setQuickSlotsOpen}
       />
       <SaveColumnSetDialog
         open={columnSetDialog.open}

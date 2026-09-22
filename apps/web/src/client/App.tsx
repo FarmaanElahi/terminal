@@ -12,6 +12,7 @@ import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
 import { setupIframeBridge } from "./lib/iframe-bridge.js";
 import { KiteOrderDialog } from "./components/widgets/kite/kite-order-dialog.js";
+import { Toaster } from "./components/ui/toast.js";
 import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
 
@@ -69,6 +70,7 @@ export function App(): React.ReactElement {
             <LayoutEngine />
           </div>
           <KiteOrderDialog />
+          <Toaster />
         </div>
       </WidgetPortalProvider>
     </DndProvider>

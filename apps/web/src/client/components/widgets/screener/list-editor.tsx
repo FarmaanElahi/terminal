@@ -78,9 +78,7 @@ export function ListEditor({
   const canSave =
     (isColorList || name.trim().length > 0) &&
     (initial !== null ||
-      (type === "combo"
-        ? sourceListIds.length > 0
-        : parsed.valid.length > 0));
+      (type === "combo" ? sourceListIds.length > 0 : true));
 
   const handleSave = (): void => {
     if (!canSave) return;
@@ -265,7 +263,7 @@ export function ListEditor({
                   {parsed.invalid.length > 4 ? "…" : ""}
                 </p>
               ) : (
-                <p className="text-[10px] text-emerald-500">
+                <p className={`text-[10px] ${parsed.valid.length === 0 ? "text-muted-foreground" : "text-emerald-500"}`}>
                   {parsed.valid.length} valid symbol
                   {parsed.valid.length === 1 ? "" : "s"}
                 </p>

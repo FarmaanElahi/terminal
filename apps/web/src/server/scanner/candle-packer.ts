@@ -162,11 +162,12 @@ export function rollStockBuffer(
   c.copyWithin(0, 1);
   v.copyWithin(0, 1);
 
+  const baseline = prevClose !== undefined && !Number.isNaN(prevClose) ? prevClose : Number.NaN;
   ts[last] = sessionTimestamp;
-  o[last] = Number.NaN;
-  h[last] = Number.NaN;
-  l[last] = Number.NaN;
-  c[last] = prevClose !== undefined && !Number.isNaN(prevClose) ? prevClose : Number.NaN;
+  o[last] = baseline;
+  h[last] = baseline;
+  l[last] = baseline;
+  c[last] = baseline;
   v[last] = 0;
 }
 

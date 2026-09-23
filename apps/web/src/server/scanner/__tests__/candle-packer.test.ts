@@ -137,12 +137,14 @@ describe("candle-packer", () => {
     expect(prevBar?.c).toBeCloseTo(601);
     expect(prevBar?.o).toBeCloseTo(599);
 
-    // Bar 499 is initialized for the new session
+    // Bar 499 is initialized for the new session with all OHLC values equal to previous close
     const todayBar = decoded[499];
     expect(todayBar?.t).toBe(sessionTs);
-    expect(todayBar?.c).toBeCloseTo(601); // Baseline carries yesterday's close
+    expect(todayBar?.o).toBeCloseTo(601);
+    expect(todayBar?.h).toBeCloseTo(601);
+    expect(todayBar?.l).toBeCloseTo(601);
+    expect(todayBar?.c).toBeCloseTo(601);
     expect(todayBar?.v).toBe(0);
-    expect(Number.isNaN(todayBar?.o)).toBe(true);
   });
 
   it("patches bar 499 and aligns bar 498 (C.1) with official exchange prevClose", () => {

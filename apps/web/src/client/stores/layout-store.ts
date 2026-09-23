@@ -69,6 +69,7 @@ export interface LayoutActions {
     toPaneId: string,
     zone: DropZone,
   ) => void;
+  reorderTab: (paneId: string, fromIndex: number, toIndex: number) => void;
   resizeSplit: (splitId: string, sizes: number[]) => void;
   removePane: (paneId: string) => void;
   updateWidgetSettings: (
@@ -384,6 +385,28 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
             createSplitFromDrop(node, newPane, zone),
           );
         }
+        return mutateActiveLayout(state, () => ({ root: newRoot }));
+      });
+    },
+
+    reorderTab: (paneId, fromIndex, toIndex) => {
+      if (fromIndex === toIndex) return;
+      syncSet((state) => {
+        const layout = state.layouts.find((l) => l.id === state.activeLayoutId);
+        if (layout === undefined) return {};
+        const newRoot = mutateNode(layout.root, paneId, (node) => {
+          if (node.type !== "pane") return node;
+          const tabs = [...node.tabs];
+          const [moved] = tabs.splice(fromIndex, 1);
+          if (moved === undefined) return node;
+          tabs.splice(toIndex, 0, moved);
+          // Keep activeTabIndex tracking the same tab after reorder
+          const activeTab = node.tabs[node.activeTabIndex];
+          const newActiveIndex = activeTab !== undefined
+            ? tabs.findIndex((t) => t.id === activeTab.id)
+            : 0;
+          return { ...node, tabs, activeTabIndex: Math.max(0, newActiveIndex) };
+        });
         return mutateActiveLayout(state, () => ({ root: newRoot }));
       });
     },

@@ -1,7 +1,6 @@
 import { ExternalLink, Maximize2, Minimize2, Pencil, Plus, X } from "lucide-react";
-import type React from "react";
-import { memo, useCallback, useState } from "react";
-import { useDrag } from "react-dnd";
+import React, { memo, useCallback, useRef, useState } from "react";
+import { useDrag, useDrop } from "react-dnd";
 
 import { useLayoutStore } from "../../stores/layout-store";
 import type {
@@ -185,6 +184,7 @@ const PaneHeader = memo(function PaneHeader({
             key={tab.id}
             paneId={pane.id}
             tab={tab}
+            index={i}
             isActive={i === pane.activeTabIndex}
             onClick={() => onTabClick(i)}
             onClose={() => onTabClose(tab.id)}
@@ -238,6 +238,7 @@ const PaneHeader = memo(function PaneHeader({
 interface TabButtonProps {
   paneId: string;
   tab: PaneNode["tabs"][number];
+  index: number;
   isActive: boolean;
   onClick: () => void;
   onClose: () => void;
@@ -246,6 +247,7 @@ interface TabButtonProps {
 const TabButton = memo(function TabButton({
   paneId,
   tab,
+  index,
   isActive,
   onClick,
   onClose,
@@ -258,6 +260,53 @@ const TabButton = memo(function TabButton({
     }),
     [paneId, tab.id],
   );
+
+  // Drop target: same-pane reorder only
+  const tabRef = useRef<HTMLDivElement>(null);
+  const [dropSide, setDropSide] = useState<"left" | "right" | null>(null);
+
+  const [, dropRef] = useDrop<DragItem>(
+    () => ({
+      accept: "tab",
+      hover(item, monitor) {
+        // Only handle same-pane reorder here
+        if (item.paneId !== paneId || item.tabId === tab.id) {
+          setDropSide(null);
+          return;
+        }
+        const el = tabRef.current;
+        if (!el) return;
+        const { left, width } = el.getBoundingClientRect();
+        const clientX = monitor.getClientOffset()?.x ?? left;
+        setDropSide(clientX - left < width / 2 ? "left" : "right");
+      },
+      drop(item, monitor) {
+        if (monitor.didDrop()) return;
+        if (item.paneId !== paneId || item.tabId === tab.id) return;
+        const el = tabRef.current;
+        const { left, width } = el?.getBoundingClientRect() ?? { left: 0, width: 0 };
+        const clientX = monitor.getClientOffset()?.x ?? left;
+        const side = clientX - left < width / 2 ? "left" : "right";
+        const s = useLayoutStore.getState();
+        const layout = s.layouts.find((l) => l.id === s.activeLayoutId);
+        const fromIndex = getTabIndexInPane(layout?.root ?? null, paneId, item.tabId ?? "");
+        if (fromIndex === -1) return;
+        const toIndex = side === "left" ? index : index + 1;
+        const adjusted = fromIndex < toIndex ? toIndex - 1 : toIndex;
+        s.reorderTab(paneId, fromIndex, adjusted);
+        setDropSide(null);
+      },
+      collect: () => ({}),
+    }),
+    [paneId, tab.id, index],
+  );
+
+  // Combine drag + drop + local refs
+  const setRef = useCallback((el: HTMLDivElement | null): void => {
+    (tabRef as React.MutableRefObject<HTMLDivElement | null>).current = el;
+    (dragRef as unknown as (el: HTMLDivElement | null) => void)(el);
+    (dropRef as unknown as (el: HTMLDivElement | null) => void)(el);
+  }, [dragRef, dropRef]);
 
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -285,11 +334,11 @@ const TabButton = memo(function TabButton({
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
-          ref={dragRef as unknown as React.Ref<HTMLDivElement>}
+          ref={setRef}
           role="button"
           tabIndex={0}
           className={`
-            group relative flex min-w-0 max-w-[150px] cursor-pointer items-center gap-1 overflow-hidden
+            group relative flex min-w-0 max-w-[150px] cursor-pointer items-center gap-1 overflow-visible
             px-2 py-1 text-xs
             ${isDragging ? "opacity-40" : ""}
             ${
@@ -309,7 +358,14 @@ const TabButton = memo(function TabButton({
             if (isEditing) return;
             if (e.key === "Enter" || e.key === " ") onClick();
           }}
+          onMouseLeave={() => setDropSide(null)}
         >
+          {/* Drop insertion indicator */}
+          {dropSide === "left" ? (
+            <div className="pointer-events-none absolute -left-0.5 bottom-0 top-0 w-0.5 bg-primary" />
+          ) : dropSide === "right" ? (
+            <div className="pointer-events-none absolute -right-0.5 bottom-0 top-0 w-0.5 bg-primary" />
+          ) : null}
           {isActive ? (
             <div className="absolute left-0 right-0 top-0 h-0.5 bg-primary" />
           ) : null}
@@ -387,3 +443,21 @@ const TabButton = memo(function TabButton({
     </ContextMenu>
   );
 });
+
+/** Recursively walk the layout tree to find a tab's index within a given pane. Returns -1 if not found. */
+function getTabIndexInPane(
+  node: import("../../types/layout").LayoutNode | null,
+  paneId: string,
+  tabId: string,
+): number {
+  if (!node) return -1;
+  if (node.type === "pane") {
+    if (node.id !== paneId) return -1;
+    return node.tabs.findIndex((t) => t.id === tabId);
+  }
+  for (const child of node.children) {
+    const idx = getTabIndexInPane(child, paneId, tabId);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}

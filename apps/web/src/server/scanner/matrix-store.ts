@@ -4,7 +4,8 @@
  * Zero non-null assertions (!).
  */
 
-import { BYTES_PER_STOCK } from "./types.js";
+import { BAR_COUNT, BYTES_PER_STOCK, OFFSET_TIMESTAMP } from "./types.js";
+import { rollStockBuffer } from "./candle-packer.js";
 
 export class MatrixStore {
   private matrixBuffer: ArrayBuffer;
@@ -137,6 +138,34 @@ export class MatrixStore {
       buffer: cleanBuffer,
       symbols: [...this.indexToSymbol.slice(0, activeCount)],
     };
+  }
+
+  /**
+   * Rolls all allocated stocks in the matrix forward by 1 trading session:
+   * Shifts bars 1..499 to 0..498, drops bar 0, initializes bar 499 with sessionTimestamp.
+   * Runs across all stocks in RAM in sub-millisecond time (< 1ms).
+   */
+  rollAllStocks(sessionTimestamp: number): void {
+    for (let i = 0; i < this.nextFreeIndex; i++) {
+      const offset = this.getByteOffset(i);
+      rollStockBuffer(this.matrixBuffer, offset, sessionTimestamp);
+    }
+  }
+
+  /**
+   * Extracts the YYYY-MM-DD date string of bar 499 from the matrix in the market's timezone.
+   */
+  getLatestBarDate(market = "india"): string | null {
+    const tz = market === "india" ? "Asia/Kolkata" : "America/New_York";
+    for (let i = 0; i < this.nextFreeIndex; i++) {
+      const offset = this.getByteOffset(i);
+      const tsView = new Uint32Array(this.matrixBuffer, offset + OFFSET_TIMESTAMP, BAR_COUNT);
+      const ts = tsView[BAR_COUNT - 1];
+      if (ts !== undefined && ts > 0) {
+        return new Date(ts * 1000).toLocaleDateString("en-CA", { timeZone: tz });
+      }
+    }
+    return null;
   }
 
   clear(): void {

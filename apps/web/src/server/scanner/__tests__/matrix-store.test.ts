@@ -120,6 +120,51 @@ describe("matrix-store", () => {
     expect(decoded.length).toBe(1);
     expect(decoded[0]?.c).toBe(102);
   });
+
+  it("rolls all stocks forward and tracks latest bar date", () => {
+    const store = new MatrixStore();
+    const candles: CompactBarInput[] = [];
+    // 2026-09-22 09:15 IST = 1790048700
+    const sep22Ts = 1790048700;
+
+    for (let i = 0; i < 500; i++) {
+      candles.push({
+        t: sep22Ts - (499 - i) * 86400,
+        o: 100 + i,
+        h: 105 + i,
+        l: 95 + i,
+        c: 102 + i,
+        v: 1000,
+      });
+    }
+
+    const buffer = encodeBars(candles);
+    store.setStockBuffer("NSE:RELIANCE", buffer);
+    store.setStockBuffer("NSE:TCS", buffer);
+
+    expect(store.getLatestBarDate("india")).toBe("2026-09-22");
+
+    // Roll for Sep 23 session (2026-09-23 09:15 IST = 1790135100)
+    const sep23Ts = 1790135100;
+    store.rollAllStocks(sep23Ts);
+
+    expect(store.getLatestBarDate("india")).toBe("2026-09-23");
+
+    // Verify Reliance bar 498 holds Sep 22's close (102 + 499 = 601)
+    const relBuf = store.exportStockBuffer("NSE:RELIANCE");
+    expect(relBuf).not.toBeNull();
+    const relBars = decodeBars(relBuf as ArrayBuffer);
+    expect(relBars.length).toBe(500);
+
+    const prevBar = relBars[498];
+    expect(prevBar?.t).toBe(sep22Ts);
+    expect(prevBar?.c).toBeCloseTo(601);
+
+    const todayBar = relBars[499];
+    expect(todayBar?.t).toBe(sep23Ts);
+    expect(todayBar?.c).toBeCloseTo(601);
+    expect(todayBar?.v).toBe(0);
+  });
 });
 
 

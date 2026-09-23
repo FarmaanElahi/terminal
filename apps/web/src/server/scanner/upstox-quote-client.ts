@@ -22,6 +22,8 @@ export interface UpstoxV3QuoteRow {
   instrument_token?: string;
   symbol?: string;
   last_price?: number;
+  prev_close_price?: number;
+  net_change?: number;
   volume?: number;
 }
 
@@ -58,6 +60,13 @@ export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow, symbol: string = ""):
         ? ohlc.volume
         : 0;
 
+  const prevClose =
+    typeof row.prev_close_price === "number" && row.prev_close_price > 0
+      ? row.prev_close_price
+      : typeof ohlc?.close === "number" && ohlc.close > 0
+        ? ohlc.close
+        : undefined;
+
   let ts = Math.floor(Date.now() / 1000);
   if (typeof row.last_trade_time === "string" && !isNaN(Number(row.last_trade_time))) {
     ts = Math.floor(Number(row.last_trade_time) / 1000);
@@ -68,7 +77,7 @@ export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow, symbol: string = ""):
     if (!isNaN(parsed)) ts = Math.floor(parsed / 1000);
   }
 
-  return { symbol, open: o, high: h, low: l, close: c, volume: v, timestamp: ts };
+  return { symbol, open: o, high: h, low: l, close: c, volume: v, prevClose, timestamp: ts };
 }
 
 /**

@@ -133,17 +133,37 @@ export default {
           `[scheduled] Cron triggered: ${event.cron} at ${new Date(event.scheduledTime).toISOString()}`,
         );
         try {
-          // 1. Sync symbols catalog to R2
-          if (env.SYMBOLS_BUCKET) {
-            console.log("[scheduled] Syncing symbols to R2...");
-            await syncSymbolsToR2(env);
-          }
-          // 2. Trigger ScannerDO bootstrap and snapshot dump to R2
-          if (env.SCANNER_DO) {
-            console.log("[scheduled] Triggering ScannerDO EOD routine...");
-            const doId = env.SCANNER_DO.idFromName("market:india");
-            const stub = env.SCANNER_DO.get(doId);
-            await stub.runEodRoutine();
+          const isPremarket = event.cron === "30 2 * * *";
+
+          if (isPremarket) {
+            console.log("[scheduled] Running 08:00 AM IST Premarket Routine...");
+            // 1. Trigger ScannerDO premarket routine (checks Upstox Holiday API & rolls matrix if trading day)
+            if (env.SCANNER_DO) {
+              const doId = env.SCANNER_DO.idFromName("market:india");
+              const stub = env.SCANNER_DO.get(doId);
+              const res = await stub.runPremarketRoutine();
+              console.log("[scheduled] Premarket routine result:", JSON.stringify(res));
+
+              // 2. If it is an active trading session, sync symbols to R2 (indexes newly listed IPO stocks before premarket)
+              if (res.ok && res.reason !== "not_a_trading_day" && env.SYMBOLS_BUCKET) {
+                console.log("[scheduled] Active trading day: Syncing IPO symbols to R2...");
+                await syncSymbolsToR2(env);
+              }
+            }
+          } else {
+            console.log("[scheduled] Running Post-Market EOD Routine...");
+            // 1. Sync symbols catalog to R2
+            if (env.SYMBOLS_BUCKET) {
+              console.log("[scheduled] Syncing symbols to R2...");
+              await syncSymbolsToR2(env);
+            }
+            // 2. Trigger ScannerDO bootstrap and snapshot dump to R2
+            if (env.SCANNER_DO) {
+              console.log("[scheduled] Triggering ScannerDO EOD routine...");
+              const doId = env.SCANNER_DO.idFromName("market:india");
+              const stub = env.SCANNER_DO.get(doId);
+              await stub.runEodRoutine();
+            }
           }
         } catch (err) {
           console.error("[scheduled] Cron execution failed:", err);

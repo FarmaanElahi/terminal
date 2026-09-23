@@ -4,6 +4,7 @@ import {
   encodeBars,
   patchLiveBar,
   populateScratchView,
+  rollStockBuffer,
   shiftRingBuffer,
 } from "../candle-packer.js";
 import { BAR_COUNT, BYTES_PER_STOCK, type CompactBarInput, type SnapshotBar } from "../types.js";
@@ -107,6 +108,68 @@ describe("candle-packer", () => {
     expect(lastBar?.l).toBeCloseTo(99);
     expect(lastBar?.c).toBeCloseTo(112);
     expect(lastBar?.v).toBe(5000);
+  });
+
+  it("rolls stock buffer forward by 1 trading session: shifts yesterday to bar 498 and resets bar 499", () => {
+    const candles: CompactBarInput[] = [];
+    for (let i = 0; i < 500; i++) {
+      candles.push({
+        t: 1000 + i * 86400,
+        o: 100 + i,
+        h: 105 + i,
+        l: 95 + i,
+        c: 102 + i,
+        v: 1000 + i,
+      });
+    }
+
+    const buffer = encodeBars(candles);
+    const sessionTs = 1790000000;
+
+    rollStockBuffer(buffer, 0, sessionTs);
+
+    const decoded = decodeBars(buffer);
+    expect(decoded.length).toBe(500);
+
+    // Old bar 499 (c = 102 + 499 = 601) is now at bar 498 (C.1)
+    const prevBar = decoded[498];
+    expect(prevBar?.t).toBe(1000 + 499 * 86400);
+    expect(prevBar?.c).toBeCloseTo(601);
+    expect(prevBar?.o).toBeCloseTo(599);
+
+    // Bar 499 is initialized for the new session
+    const todayBar = decoded[499];
+    expect(todayBar?.t).toBe(sessionTs);
+    expect(todayBar?.c).toBeCloseTo(601); // Baseline carries yesterday's close
+    expect(todayBar?.v).toBe(0);
+    expect(Number.isNaN(todayBar?.o)).toBe(true);
+  });
+
+  it("patches bar 499 and aligns bar 498 (C.1) with official exchange prevClose", () => {
+    const candles: CompactBarInput[] = [
+      { t: 1000, o: 100, h: 110, l: 90, c: 105, v: 1000 },
+      { t: 2000, o: 105, h: 115, l: 95, c: 110, v: 1200 },
+    ];
+    const buffer = encodeBars(candles);
+
+    const snapshot: SnapshotBar = {
+      symbol: "TEST",
+      open: 112,
+      high: 120,
+      low: 111,
+      close: 118,
+      volume: 8000,
+      prevClose: 109.5, // Adjusted previous close from exchange
+    };
+
+    patchLiveBar(buffer, 0, snapshot);
+    const decoded = decodeBars(buffer);
+
+    const last = decoded[decoded.length - 1];
+    const prev = decoded[decoded.length - 2];
+
+    expect(last?.c).toBeCloseTo(118);
+    expect(prev?.c).toBeCloseTo(109.5);
   });
 
   it("populates scratch OhlcvView with Float64 data", () => {

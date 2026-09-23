@@ -63,8 +63,8 @@ export async function fetchTradingViewSnapshot(
     });
   }
 
-  // Column order: [0: open, 1: high, 2: low, 3: close, 4: volume, 5: last_bar_update_time]
-  const columns = ["open", "high", "low", "close", "volume", "last_bar_update_time"];
+  // Column order: [0: open, 1: high, 2: low, 3: close, 4: volume, 5: last_bar_update_time, 6: change_abs]
+  const columns = ["open", "high", "low", "close", "volume", "last_bar_update_time", "change_abs"];
 
   const payload = {
     filter,
@@ -103,6 +103,8 @@ export async function fetchTradingViewSnapshot(
       const c = typeof d[3] === "number" ? d[3] : Number.NaN;
       const v = typeof d[4] === "number" ? d[4] : 0;
       const lastBarUpdate = typeof d[5] === "number" ? d[5] : undefined;
+      const changeAbs = typeof d[6] === "number" ? d[6] : undefined;
+      const prevClose = !Number.isNaN(c) && changeAbs !== undefined ? c - changeAbs : undefined;
 
       if (lastBarUpdate !== undefined) {
         maxUpdateTs = maxUpdateTs === null ? lastBarUpdate : Math.max(maxUpdateTs, lastBarUpdate);
@@ -115,6 +117,7 @@ export async function fetchTradingViewSnapshot(
         low: l,
         close: c,
         volume: v,
+        prevClose,
         timestamp: nowSec,
         lastBarUpdateTime: lastBarUpdate,
       });

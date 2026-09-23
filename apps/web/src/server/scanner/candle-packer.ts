@@ -134,6 +134,43 @@ export function shiftRingBuffer(
 }
 
 /**
+ * Rolls a stock's 500-bar ring buffer forward by 1 trading session:
+ * - Drops bar 0
+ * - Shifts bars 1..499 to 0..498 (copyWithin(0, 1))
+ * - Bar 499 (yesterday's finalized candle) becomes bar 498 (C.1 / O.1 / H.1 / L.1 / V.1)
+ * - Bar 499 is initialized with sessionTimestamp, NaN for O/H/L, prevClose for C, 0 for V
+ */
+export function rollStockBuffer(
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  sessionTimestamp: number,
+): void {
+  const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
+  const o = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
+  const h = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
+  const l = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
+  const c = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
+  const v = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
+
+  const last = BAR_COUNT - 1;
+  const prevClose = c[last];
+
+  ts.copyWithin(0, 1);
+  o.copyWithin(0, 1);
+  h.copyWithin(0, 1);
+  l.copyWithin(0, 1);
+  c.copyWithin(0, 1);
+  v.copyWithin(0, 1);
+
+  ts[last] = sessionTimestamp;
+  o[last] = Number.NaN;
+  h[last] = Number.NaN;
+  l[last] = Number.NaN;
+  c[last] = prevClose !== undefined && !Number.isNaN(prevClose) ? prevClose : Number.NaN;
+  v[last] = 0;
+}
+
+/**
  * Patches bar index 499 in-place with today's live snapshot data.
  * Zero allocations, zero disk writes.
  */
@@ -154,6 +191,11 @@ export function patchLiveBar(
   if (!Number.isNaN(snapshot.low)) l[last] = snapshot.low;
   if (!Number.isNaN(snapshot.close)) c[last] = snapshot.close;
   if (!Number.isNaN(snapshot.volume)) v[last] = snapshot.volume;
+
+  // Align previous close on bar 498 (C.1) if official exchange previous close is provided
+  if (snapshot.prevClose !== undefined && snapshot.prevClose > 0) {
+    c[last - 1] = snapshot.prevClose;
+  }
 
   if (snapshot.timestamp !== undefined && snapshot.timestamp > 0) {
     const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);

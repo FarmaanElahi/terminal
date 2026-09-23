@@ -47,6 +47,7 @@ export interface SnapshotBar {
   low: number;
   close: number;
   volume: number;
+  prevClose?: number;
   timestamp?: number;
   lastBarUpdateTime?: number;
 }

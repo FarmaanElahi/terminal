@@ -104,6 +104,30 @@ screenerRoute.post("/bootstrap", requireAdmin, async (c) => {
   }
 });
 
+// ─── POST /api/screener/premarket (Admin only) ──────────────────────────────
+screenerRoute.post("/premarket", requireAdmin, async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      market?: string;
+      date?: string;
+    };
+    const market = body.market ?? "india";
+    const doId = c.env.SCANNER_DO.idFromName(`market:${market}`);
+    const stub = c.env.SCANNER_DO.get(doId);
+
+    const result = await stub.runPremarketRoutine(body.date);
+    return c.json(result);
+  } catch (err) {
+    console.error("[screener-route] premarket error:", err);
+    return c.json(
+      {
+        error: err instanceof Error ? err.message : "Premarket routine failed",
+      },
+      500,
+    );
+  }
+});
+
 // ─── GET /api/screener/bootstrap/progress ──────────────────────────────────────
 screenerRoute.get("/bootstrap/progress", async (c) => {
   try {

@@ -30,6 +30,7 @@ import {
 } from "./upstox-instrument-mapper.js";
 import { fetchUpstoxV3Quotes } from "./upstox-quote-client.js";
 import { syncSymbolsToR2 } from "./sync-symbols.js";
+import { isTradingDay } from "./market-holiday-client.js";
 
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
@@ -87,6 +88,18 @@ export class ScannerDO extends DurableObject<Env> {
       };
       const stats = await this.bootstrap(body.symbols, body.market, body.exchanges);
       return Response.json(stats);
+    }
+
+    if (url.pathname === "/premarket" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { date?: string };
+      const res = await this.runPremarketRoutine(body.date);
+      return Response.json(res);
+    }
+
+    if (url.pathname === "/eod" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { date?: string };
+      await this.runEodRoutine(body.date);
+      return Response.json({ ok: true });
     }
 
     if (url.pathname === "/status" && req.method === "GET") {
@@ -438,6 +451,59 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   /**
+   * Executes premarket 08:00 AM IST processing:
+   * 1. Checks if today is an active trading session using Upstox Market Holidays API.
+   * 2. If it is a holiday/weekend with no trading session, safely skips.
+   * 3. If it is an active trading day and matrix has not yet been rolled for today:
+   *    - Rolls all stocks forward by 1 bar (bar 499 becomes bar 498, bar 499 reset for today).
+   *    - Updates lastRolledDate in DO storage.
+   *    - Clears query cache, bumps version, saves baseline snapshot to R2.
+   *    - Arms alarm for market open (09:00 IST).
+   */
+  async runPremarketRoutine(dateStr?: string): Promise<{ ok: boolean; rolled: boolean; reason?: string }> {
+    const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
+    const targetDateStr = dateStr ?? new Date().toLocaleDateString("en-CA", { timeZone: tz });
+
+    console.log(`[ScannerDO] Running premarket routine for market:${this.market} (${targetDateStr})...`);
+
+    // 1. Check if target date is an active trading day for this market
+    const tradingDay = await isTradingDay(targetDateStr, this.market);
+    if (!tradingDay) {
+      console.log(`[ScannerDO] ${targetDateStr} is NOT an active trading session for ${this.market}. Skipping premarket candle reset.`);
+      return { ok: true, rolled: false, reason: "not_a_trading_day" };
+    }
+
+    // 2. Prevent duplicate rolls on the same day
+    const lastRolled = await this.ctx.storage.get<string>("lastRolledDate");
+    const matrixDate = this.matrix.getLatestBarDate(this.market);
+
+    if (lastRolled === targetDateStr || matrixDate === targetDateStr) {
+      console.log(`[ScannerDO] Matrix already rolled for ${targetDateStr} (lastRolled=${lastRolled}, matrixDate=${matrixDate}). Skipping duplicate roll.`);
+      return { ok: true, rolled: false, reason: "already_rolled" };
+    }
+
+    // 3. Roll all stocks forward by 1 bar
+    const [year, month, day] = targetDateStr.split("-").map(Number);
+    const sessionOpenMs = Date.UTC(year ?? 2026, (month ?? 1) - 1, day ?? 1, 3, 45, 0); // 09:15 AM IST = 03:45 UTC
+    const sessionOpenSec = Math.floor(sessionOpenMs / 1000);
+
+    this.matrix.rollAllStocks(sessionOpenSec);
+    await this.ctx.storage.put("lastRolledDate", targetDateStr);
+
+    this.snapshotCache.resetWatermark();
+    this.snapshotCache.bumpVersion();
+    this.queryCache.clear();
+
+    await this.saveSnapshotToR2(this.market);
+
+    // Ensure session alarm is armed for market open
+    await this.ensureAlarmArmed();
+
+    console.log(`[ScannerDO] Successfully rolled matrix for trading day ${targetDateStr}. Bar 498 now holds yesterday's finalized candle.`);
+    return { ok: true, rolled: true };
+  }
+
+  /**
    * Executes post-market EOD processing:
    * 1. Syncs active symbols to R2.
    * 2. Bootstraps full 500-day bars from TradingView across the universe.
@@ -460,7 +526,7 @@ export class ScannerDO extends DurableObject<Env> {
       console.log(
         `[ScannerDO] EOD bootstrap completed: ${stats.succeeded}/${stats.total} succeeded, ${stats.failed} failed, ${stats.prunedCount ?? 0} pruned in ${stats.durationMs}ms`,
       );
-      await this.ctx.storage.put("lastEodDate", dateStr);
+      await this.ctx.storage.put("lastEodDate", effectiveDateStr);
     } catch (err) {
       console.error(`[ScannerDO] EOD bootstrap failed:`, err);
     }

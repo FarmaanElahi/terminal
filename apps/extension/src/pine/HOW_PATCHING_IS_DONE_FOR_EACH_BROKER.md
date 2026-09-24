@@ -172,12 +172,12 @@ To allow interactive testing on Kite charts without navigating away:
    - CodeMirror 6 with VS Code One Dark theme.
    - Validates Pine Script syntax, required `indicator("Title", overlay=...)` declaration, and arguments.
    - Saves scripts to `chrome.storage.local`.
-   - **Update on Chart**: Transpiles Pine Script into PineJS JavaScript and dispatches `PINE_UPDATE_CHART` to the chart frame.
-4. **Live Chart Refresh (`zerodha.ts`)**:
-   - Receives `PINE_UPDATE_CHART`.
-   - Registers the transpiled factory in `dynamicStudies`.
-   - Finds the active TradingView chart widget via `findActiveWidget()`.
-   - Calls `chart.createStudy(name, false, false)` to render the updated indicator on the live chart instantly.
+   - **Save & Apply (Reload)**: Saves the script and triggers an automatic reload of the broker chart page (`PINE_SAVE_AND_RELOAD`).
+4. **Registration on Chart Reload (`zerodha.ts`)**:
+   - TradingView's Charting Library resolves custom indicators once during chart initialization via `custom_indicators_getter`. Indicators cannot be injected into an already-running chart dynamically without a chart reload.
+   - Upon page reload, `zerodha.ts` reads saved Pine scripts from storage at `document_start`.
+   - When TradingView chart initializes and requests custom indicators, `zerodha.ts` transpiles the Pine Script using `@opus-aether-ai/pine-transpiler` and injects them alongside the base `MAs` indicator.
+   - The indicator is immediately available and registered in TradingView's `Indicators (fx)` dialog.
 
 ---
 

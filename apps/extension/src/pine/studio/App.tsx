@@ -146,78 +146,54 @@ plot(close, "Close")
     return true;
   };
 
-  // Save script
-  const handleSave = async () => {
-    const isValid = handleValidate();
-    if (!isValid) return;
-
-    const validation = validateAndCompilePineScript(code);
-    const name = validation.name;
-    const scriptToSave: UserPineScript = {
-      id: currentScript?.id || validation.id,
-      name,
-      code,
-      compiledJs: validation.compiledJs,
-      updatedAt: Date.now(),
-    };
-
-    const updated = await saveUserPineScript(scriptToSave);
-    setScripts(updated);
-    setStatusMessage(`Saved "${name}"`);
-    setStatusKind("saved");
-  };
-
-  // Update on chart (transpiles, saves, and pushes to broker chart)
-  const handleUpdateOnChart = async () => {
+  // Save script and optionally auto-reload broker chart page
+  const handleSave = async (autoReload = true) => {
     setIsUpdating(true);
     try {
       const validation = validateAndCompilePineScript(code);
-      if (!validation.valid || !validation.compiledJs) {
+      if (!validation.valid) {
         setValidationErrors(validation.errors);
         const firstErr = validation.errors[0];
-        setStatusMessage(firstErr ? `Error at line ${firstErr.line ?? 1}: ${firstErr.message}` : "Validation failed");
+        setStatusMessage(
+          firstErr ? `Error at line ${firstErr.line ?? 1}: ${firstErr.message}` : "Validation failed"
+        );
         setStatusKind("error");
         return;
       }
 
       setValidationErrors([]);
       const name = validation.name;
-
-      // 1. Save locally with compiled JS bundle
       const scriptToSave: UserPineScript = {
         id: currentScript?.id || validation.id,
         name,
         code,
-        compiledJs: validation.compiledJs,
         updatedAt: Date.now(),
       };
+
       const updated = await saveUserPineScript(scriptToSave);
       setScripts(updated);
 
-      // 2. Dispatch to broker chart tab
+      // Notify parent broker page to persist and optionally auto-reload
       const messagePayload = {
-        type: "PINE_UPDATE_CHART",
+        type: autoReload ? "PINE_SAVE_AND_RELOAD" : "PINE_SAVE_SCRIPT",
         payload: {
           id: scriptToSave.id,
           name,
-          compiledJs: validation.compiledJs,
           code,
         },
       };
 
-      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-        chrome.runtime.sendMessage(messagePayload, () => {
-          // Handled asynchronously
-        });
-      }
-
-      // Also dispatch postMessage to parent frame (broker tab host)
       if (typeof window !== "undefined" && window.parent) {
         window.parent.postMessage(messagePayload, "*");
       }
 
-      setStatusMessage(`Applied "${name}" to chart`);
-      setStatusKind("success");
+      if (autoReload) {
+        setStatusMessage(`Saved "${name}"! Reloading chart...`);
+        setStatusKind("success");
+      } else {
+        setStatusMessage(`Saved "${name}"`);
+        setStatusKind("saved");
+      }
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : String(err));
       setStatusKind("error");
@@ -226,15 +202,12 @@ plot(close, "Close")
     }
   };
 
-  // Hotkey support: Cmd+S / Ctrl+S to save, Cmd+Enter / Ctrl+Enter to update chart
+  // Hotkey support: Cmd+S / Ctrl+S or Cmd+Enter to save and reload chart
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
         e.preventDefault();
-        void handleSave();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        void handleUpdateOnChart();
+        void handleSave(true);
       }
     };
 
@@ -302,8 +275,9 @@ plot(close, "Close")
 
           <button
             type="button"
-            onClick={handleSave}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-secondary-foreground transition-colors cursor-pointer"
+            onClick={() => handleSave(false)}
+            disabled={isUpdating}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-secondary-foreground transition-colors cursor-pointer disabled:opacity-50"
           >
             <Save className="h-3.5 w-3.5" />
             <span>Save</span>
@@ -311,12 +285,12 @@ plot(close, "Close")
 
           <button
             type="button"
-            onClick={handleUpdateOnChart}
+            onClick={() => handleSave(true)}
             disabled={isUpdating}
             className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-sm bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
           >
             <Play className="h-3 w-3 fill-current" />
-            <span>Update on Chart</span>
+            <span>Save & Apply (Reload)</span>
           </button>
         </div>
       </div>

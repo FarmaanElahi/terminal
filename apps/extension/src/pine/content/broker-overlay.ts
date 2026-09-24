@@ -295,6 +295,41 @@
     }
   }
 
+  const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
+
+  // Sync saved scripts from chrome.storage.local to window.localStorage
+  function syncStoredScriptsToPage(): void {
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      chrome.storage.local.get("terminal_user_pine_scripts", (result) => {
+        const scripts = result.terminal_user_pine_scripts;
+        if (Array.isArray(scripts) && scripts.length > 0) {
+          const list = scripts
+            .filter((s) => s && s.id && typeof s.code === "string")
+            .map((s) => ({ id: s.id, name: s.name, code: s.code }));
+          try {
+            localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
+          } catch {}
+
+          // Also post to all frames
+          document.querySelectorAll("iframe").forEach((frame) => {
+            try {
+              frame.contentWindow?.postMessage(
+                {
+                  source: "terminal-pine-bridge",
+                  type: "PINE_SYNC_STUDIES",
+                  payload: list,
+                },
+                "*"
+              );
+            } catch {}
+          });
+        }
+      });
+    }
+  }
+
+  syncStoredScriptsToPage();
+
   // ─── Listen for Extension Messages ─────────────────────────────────
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== "object") return;
@@ -305,25 +340,53 @@
     }
   });
 
-  // ─── Listen for iframe Messages (e.g. PINE_UPDATE_CHART) ───────────
+  // ─── Listen for iframe Messages ───────────────────────────────────
   window.addEventListener("message", (event) => {
     if (!event.data || typeof event.data !== "object") return;
 
-    if (event.data.type === "PINE_UPDATE_CHART") {
-      // Forward to all frames (including tv.zerodha.com TradingView iframe)
-      const frames = document.querySelectorAll("iframe");
-      frames.forEach((frame) => {
+    if (
+      event.data.type === "PINE_SAVE_SCRIPT" ||
+      event.data.type === "PINE_SAVE_AND_RELOAD" ||
+      event.data.type === "PINE_UPDATE_CHART"
+    ) {
+      const payload = event.data.payload;
+      if (payload && payload.id && payload.code) {
+        // Update local storage on host page
         try {
-          frame.contentWindow?.postMessage(
-            {
-              source: "terminal-pine-bridge",
-              type: "PINE_UPDATE_CHART",
-              payload: event.data.payload,
-            },
-            "*"
-          );
+          const raw = localStorage.getItem(RUNTIME_STUDIES_STORAGE_KEY);
+          const list: any[] = raw ? JSON.parse(raw) : [];
+          const idx = list.findIndex((item) => item.id === payload.id);
+          const entry = { id: payload.id, name: payload.name, code: payload.code };
+          if (idx >= 0) {
+            list[idx] = entry;
+          } else {
+            list.push(entry);
+          }
+          localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
         } catch {}
-      });
+
+        // Forward to all child frames
+        const frames = document.querySelectorAll("iframe");
+        frames.forEach((frame) => {
+          try {
+            frame.contentWindow?.postMessage(
+              {
+                source: "terminal-pine-bridge",
+                type: "PINE_SAVE_SCRIPT",
+                payload,
+              },
+              "*"
+            );
+          } catch {}
+        });
+
+        // If requested to reload, reload page automatically
+        if (event.data.type === "PINE_SAVE_AND_RELOAD" || event.data.reload) {
+          setTimeout(() => {
+            window.location.reload();
+          }, 150);
+        }
+      }
     }
   });
 })();

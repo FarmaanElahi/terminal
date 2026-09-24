@@ -116,7 +116,6 @@ export function validateAndCompilePineScript(source: string): ValidationResult {
     }
 
     const originalFactory = result.indicatorFactory;
-    const compiledJs = (originalFactory as unknown as { __pineJsBody?: string }).__pineJsBody;
 
     // Wrap factory with TradingView v3.6.31 metainfo compatibility
     const compatibleFactory = (PineJS: PineJSRuntime): CustomStudy => {
@@ -137,7 +136,6 @@ export function validateAndCompilePineScript(source: string): ValidationResult {
       id,
       name,
       errors: [],
-      compiledJs,
       indicatorFactory: compatibleFactory,
     };
   } catch (err) {

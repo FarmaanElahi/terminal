@@ -441,7 +441,7 @@
 
     const { type, payload } = event.data;
     if (type === "APPLY_STUDY" && payload?.name) {
-      const widget = window.__kiteActiveWidget;
+      const widget = findActiveWidget();
       if (widget && typeof widget.activeChart === "function") {
         try {
           const chart = widget.activeChart();
@@ -461,14 +461,65 @@
         } catch (err) {
           console.error(`[KiteIndicatorEngine] Failed to apply study "${payload.name}":`, err);
         }
+      } else {
+        console.warn("[KiteIndicatorEngine] No active widget found to apply study.");
       }
     }
   });
 
-  // Global diagnostics helper
+  /**
+   * Helper to find the active chart widget on window
+   * Checks window.__kiteActiveWidget, window.tradingview_eea04, or any window.tradingview_<hash>
+   */
+  function findActiveWidget() {
+    if (window.__kiteActiveWidget && typeof window.__kiteActiveWidget.activeChart === "function") {
+      return window.__kiteActiveWidget;
+    }
+
+    // Check for any window.tradingview_* instance assigned by Zerodha
+    for (const key of Object.keys(window)) {
+      if (/^tradingview_[a-zA-Z0-9]+$/.test(key)) {
+        const candidate = window[key];
+        if (candidate && (typeof candidate.activeChart === "function" || typeof candidate.chart === "function")) {
+          window.__kiteActiveWidget = candidate;
+          window.__kiteWidgetKey = key;
+          return candidate;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  // Periodic poll to bind window.tradingview_* widget instance as soon as Zerodha instantiates it
+  const pollInterval = setInterval(() => {
+    const found = findActiveWidget();
+    if (found) {
+      clearInterval(pollInterval);
+      console.log(`%c[KiteIndicatorEngine]%c Detected active Zerodha chart widget at window.${window.__kiteWidgetKey || "tradingview_widget"}`, "color: #10b981; font-weight: bold;", "");
+    }
+  }, 250);
+
+  // Stop polling after 15 seconds
+  setTimeout(() => clearInterval(pollInterval), 15000);
+
+  // Global diagnostics helper available in DevTools console
   window.__kiteIndicatorEngine = {
     version: "1.0.0",
-    getWidget: () => window.__kiteActiveWidget,
+    getWidget: findActiveWidget,
+    getChart: () => {
+      const w = findActiveWidget();
+      return w && typeof w.activeChart === "function" ? w.activeChart() : null;
+    },
+    applyStudy: (name) => {
+      const w = findActiveWidget();
+      if (!w) {
+        console.error("[KiteIndicatorEngine] Chart widget not found. Open a TradingView chart on Kite first.");
+        return;
+      }
+      const chart = w.activeChart();
+      return chart.createStudy(name || "Breakout: 5% & >100Cr Turnover", false, false);
+    },
     getCustomStudies: getMyCustomStudies,
   };
 })();

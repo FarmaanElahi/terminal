@@ -21,7 +21,7 @@
   let isMaximized = false;
   let prevBounds = { width: "800px", height: "560px", top: "80px", left: "calc(50% - 400px)" };
 
-  function createFloatingTrigger(): void {
+  function createFloatingTrigger() {
     if (document.getElementById(TRIGGER_BTN_ID)) return;
 
     const btn = document.createElement("button");
@@ -72,7 +72,7 @@
     document.body.appendChild(btn);
   }
 
-  function createOverlay(): HTMLDivElement {
+  function createOverlay() {
     const container = document.createElement("div");
     container.id = OVERLAY_ID;
 

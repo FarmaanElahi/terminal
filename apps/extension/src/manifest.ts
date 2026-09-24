@@ -50,10 +50,15 @@ export default defineManifest({
       all_frames: true,
       world: "MAIN",
     },
+    {
+      matches: ["*://kite.zerodha.com/*"],
+      js: ["src/pine/content/broker-overlay.ts"],
+      run_at: "document_idle",
+    },
   ],
   web_accessible_resources: [
     {
-      resources: ["src/tab/index.html"],
+      resources: ["src/tab/index.html", "src/pine/studio/index.html"],
       matches: ["<all_urls>"],
     },
   ],

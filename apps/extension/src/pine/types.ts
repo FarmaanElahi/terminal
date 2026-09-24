@@ -1,5 +1,5 @@
 /**
- * Types for TradingView PineJS Indicator Engine & Broker Patching
+ * Types for TradingView PineJS Indicator Engine, Pine Studio & Broker Patching
  */
 
 export interface MetainfoPlot {
@@ -118,4 +118,27 @@ export interface BrokerPatcher {
   readonly name: string;
   isTargetDomain(): boolean;
   install(): void;
+}
+
+export interface UserPineScript {
+  id: string;
+  name: string;
+  code: string;
+  compiledJs?: string;
+  updatedAt: number;
+}
+
+export interface ValidationError {
+  message: string;
+  line?: number;
+  column?: number;
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  id: string;
+  name: string;
+  errors: ValidationError[];
+  compiledJs?: string;
+  indicatorFactory?: (PineJS: PineJSRuntime) => CustomStudy;
 }

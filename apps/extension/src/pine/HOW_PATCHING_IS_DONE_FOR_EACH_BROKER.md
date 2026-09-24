@@ -1,6 +1,6 @@
 # How Patching is Done for Each Broker
 
-This document details how broker-specific TradingView Charting Library monkey patching is architected and executed within the extension.
+This document details how broker-specific TradingView Charting Library monkey patching and the interactive Pine Studio overlay are architected and executed within the extension.
 
 ---
 
@@ -8,24 +8,26 @@ This document details how broker-specific TradingView Charting Library monkey pa
 
 Brokers that provide TradingView charts embed customized builds of the TradingView Charting Library (typically versions between 1.x and 3.x). Because these charts run inside third-party contexts and iframes, standard extensions cannot modify them through normal DOM manipulation.
 
-Instead, we use a **MAIN-world `document_start` monkey-patching pipeline**:
+Instead, we use a **MAIN-world `document_start` monkey-patching pipeline** combined with an **ISOLATED-world floating overlay**:
 
 ```
 +-------------------------------------------------------------------------+
-| Broker Page / Chart Iframe (MAIN Execution World)                       |
+| Broker Top Window (e.g. kite.zerodha.com)                               |
 +-------------------------------------------------------------------------+
-                                    |
-      1. Content Script executes at `document_start` before broker JS
-                                    |
-      2. Broker Patcher (`src/pine/brokers/<broker>.ts`) activates
-                                    |
-      3. Global traps intercept window.TradingView & container options
-                                    |
-      4. `custom_indicators_getter` / `getCustomIndicators` is chained
-                                    |
-      5. Custom PineJS studies (e.g. `MAs`) are registered
-                                    |
-      6. Broker loads TradingView; indicators appear in 'fx' modal
+  |                                                                     |
+  | [ISOLATED World]                                                    | [MAIN World]
+  | `broker-overlay.ts`                                                 | `zerodha-main.ts`
+  | - Injects floating resizable Pine Studio modal                      | - Traps window.TradingView
+  | - Houses CodeMirror editor with Pine language server                | - Traps window.tradingview_<hash>
+  | - Dispatches `PINE_UPDATE_CHART` on compile                         | - Chains `getCustomIndicators`
+  |                                                                     |
+  +-----------------------------------+---------------------------------+
+                                      |
+                       [tv.zerodha.com Chart Iframe]
+                                      |
+                     TradingView Chart Library executes
+                        - Injects custom studies (MAs + Pine Studio scripts)
+                        - Applies/updates indicators live on chart
 ```
 
 ### Module Structure in `src/pine`:
@@ -33,12 +35,20 @@ Instead, we use a **MAIN-world `document_start` monkey-patching pipeline**:
 ```
 src/pine/
 ├── types.ts                               # Shared types for PineJS runtime, metainfo, and patchers
+├── storage.ts                             # Chrome storage persistence for user Pine scripts
+├── transpiler/
+│   └── compiler.ts                        # Pine Script (v5/v6) parser, validator & PineJS code generator
 ├── studies/
 │   └── mas.ts                             # Base 'MAs' study (EMAs 10, 20, 50, 200)
+├── studio/
+│   ├── index.html                         # Isolated web-accessible page for Pine Studio iframe
+│   ├── main.tsx                           # React entry point
+│   └── App.tsx                            # VS Code style editor with toolbar, validation, and status bar
 ├── brokers/
 │   ├── index.ts                           # Broker registry
-│   └── zerodha.ts                         # Zerodha Kite patcher
+│   └── zerodha.ts                         # Zerodha Kite patcher & dynamic study manager
 ├── content/
+│   ├── broker-overlay.ts                  # Floating, resizable Pine Studio modal on broker page
 │   └── zerodha-main.ts                    # MAIN-world content script entry point
 └── HOW_PATCHING_IS_DONE_FOR_EACH_BROKER.md # This architecture guide
 ```
@@ -112,7 +122,7 @@ const chainedGetter = function (this: unknown, PineJS: PineJSRuntime) {
     ? Promise.resolve().then(() => originalGetter.call(this, PineJS))
     : Promise.resolve([]);
 
-  // Resolve custom studies (MAs)
+  // Resolve custom studies (base MAs + user Pine Studio scripts)
   const customPromise = Promise.resolve().then(() => self.getInjectedStudies(PineJS));
 
   // Merge safely using Promise.allSettled
@@ -132,7 +142,7 @@ opts.custom_indicators_getter = chainedGetter;
 
 ## 3. Base Indicator: `MAs` (`src/pine/studies/mas.ts`)
 
-The base injected study is kept strictly minimal:
+The default built-in study is kept strictly minimal:
 - **Name**: `"MAs"`
 - **Type**: Price overlay study (`is_price_study: true`, `linkedToSeries: true`)
 - **Plots**: 4 EMAs computed via `PineJS.Std.ema`:
@@ -144,7 +154,34 @@ The base injected study is kept strictly minimal:
 
 ---
 
-## 4. How to Add a New Broker
+## 4. Floating Pine Studio Overlay (`src/pine/studio/` & `broker-overlay.ts`)
+
+To allow interactive testing on Kite charts without navigating away:
+
+1. **Triggering**:
+   - In the Terminal Extension (sidepanel or Settings modal), users click **"Toggle Pine Studio on Active Chart"**.
+   - Sends a `TOGGLE_PINE_STUDIO` message to the active broker tab.
+2. **Overlay Host (`broker-overlay.ts`)**:
+   - Injects a floating, draggable, resizable window (`#__terminal_pine_studio_overlay__`) onto `kite.zerodha.com`.
+   - Features:
+     - Header drag-handle for repositioning.
+     - Minimize (`–`), Maximize (`□`), and Close (`✕`) buttons.
+     - Custom corner drag-handle for smooth resizing.
+     - Embedded isolated `<iframe>` pointing to `src/pine/studio/index.html`.
+3. **Editor & Language Server (`compiler.ts` & `App.tsx`)**:
+   - CodeMirror 6 with VS Code One Dark theme.
+   - Validates Pine Script syntax, required `indicator("Title", overlay=...)` declaration, and arguments.
+   - Saves scripts to `chrome.storage.local`.
+   - **Update on Chart**: Transpiles Pine Script into PineJS JavaScript and dispatches `PINE_UPDATE_CHART` to the chart frame.
+4. **Live Chart Refresh (`zerodha.ts`)**:
+   - Receives `PINE_UPDATE_CHART`.
+   - Registers the transpiled factory in `dynamicStudies`.
+   - Finds the active TradingView chart widget via `findActiveWidget()`.
+   - Calls `chart.createStudy(name, false, false)` to render the updated indicator on the live chart instantly.
+
+---
+
+## 5. How to Add a New Broker
 
 To add patching for a new broker (e.g., Dhan, Fyers, Upstox, Groww):
 
@@ -180,5 +217,10 @@ To add patching for a new broker (e.g., Dhan, Fyers, Upstox, Groww):
      run_at: "document_start",
      all_frames: true,
      world: "MAIN",
+   },
+   {
+     matches: ["*://*.mybroker.com/*"],
+     js: ["src/pine/content/broker-overlay.ts"],
+     run_at: "document_idle",
    }
    ```

@@ -1,5 +1,4 @@
 import { ChartWidget } from "../components/chart/ChartWidget.js";
-import { PineStudioWidget } from "../components/widgets/pine-studio-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
@@ -22,18 +21,6 @@ export function registerAllWidgets(): void {
     title: "Chart",
     icon: "CandlestickChart",
     component: ChartWidget,
-    defaultSettings: {
-      symbol: "NSE:NIFTY",
-      interval: "15",
-    },
-  });
-
-  // Pine Script Dynamic Indicator Engine Studio
-  registerWidget({
-    type: "pine-studio",
-    title: "Pine Script Studio",
-    icon: "FileCode",
-    component: PineStudioWidget,
     defaultSettings: {
       symbol: "NSE:NIFTY",
       interval: "15",

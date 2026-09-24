@@ -18,6 +18,7 @@ import type {
 declare global {
   interface Window {
     __terminalZerodhaPatched?: boolean;
+    __terminalActiveWidget?: unknown;
     TradingView?: {
       widget?: unknown;
       [key: string]: unknown;
@@ -26,9 +27,19 @@ declare global {
   }
 }
 
+interface StoredRuntimeStudy {
+  id: string;
+  name: string;
+  compiledJs: string;
+}
+
+const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
+
 export class ZerodhaPatcher implements BrokerPatcher {
   readonly id = "zerodha";
   readonly name = "Zerodha Kite";
+
+  private dynamicStudies: Map<string, StoredRuntimeStudy> = new Map();
 
   isTargetDomain(): boolean {
     if (typeof window === "undefined" || !window.location) return false;
@@ -48,6 +59,8 @@ export class ZerodhaPatcher implements BrokerPatcher {
       ""
     );
 
+    this.loadPersistedDynamicStudies();
+    this.setupMessageListener();
     this.hookTradingViewGlobal();
     this.scanAndTrapContainers();
 
@@ -57,25 +70,152 @@ export class ZerodhaPatcher implements BrokerPatcher {
   }
 
   /**
+   * Load any previously saved dynamic Pine studies from localStorage
+   */
+  private loadPersistedDynamicStudies(): void {
+    try {
+      const raw = localStorage.getItem(RUNTIME_STUDIES_STORAGE_KEY);
+      if (raw) {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item && item.id && item.compiledJs) {
+              this.dynamicStudies.set(item.id, item);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore parse errors
+    }
+  }
+
+  /**
+   * Save dynamic studies to localStorage
+   */
+  private persistDynamicStudies(): void {
+    try {
+      const list = Array.from(this.dynamicStudies.values());
+      localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  /**
+   * Listen for PINE_UPDATE_CHART messages from Pine Studio
+   */
+  private setupMessageListener(): void {
+    window.addEventListener("message", (event) => {
+      if (!event.data || typeof event.data !== "object") return;
+
+      if (event.data.type === "PINE_UPDATE_CHART" && event.data.payload) {
+        const { id, name, compiledJs } = event.data.payload as {
+          id: string;
+          name: string;
+          compiledJs: string;
+        };
+
+        if (id && compiledJs) {
+          console.log(`%c[Terminal Pine Engine]%c Received updated Pine Script: "${name}"`, "color: #10b981; font-weight: bold;", "");
+          this.dynamicStudies.set(id, { id, name, compiledJs });
+          this.persistDynamicStudies();
+
+          // Apply or update on active chart widget
+          this.applyStudyToChart(name);
+        }
+      }
+    });
+  }
+
+  /**
+   * Find active TradingView widget on Zerodha
+   */
+  private findActiveWidget(): any {
+    if (window.__terminalActiveWidget && typeof (window.__terminalActiveWidget as any).activeChart === "function") {
+      return window.__terminalActiveWidget;
+    }
+
+    for (const key of Object.keys(window)) {
+      if (/^tradingview_[a-zA-Z0-9]+$/.test(key)) {
+        const candidate = window[key] as any;
+        if (candidate && (typeof candidate.activeChart === "function" || typeof candidate.chart === "function")) {
+          window.__terminalActiveWidget = candidate;
+          return candidate;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Apply or update a study on the active TradingView chart
+   */
+  private applyStudyToChart(studyName: string): void {
+    const widget = this.findActiveWidget();
+    if (!widget || typeof widget.activeChart !== "function") {
+      console.warn("[Terminal Pine Engine] Chart widget not ready yet. Indicator will appear in 'Indicators (fx)' dialog.");
+      return;
+    }
+
+    try {
+      const chart = widget.activeChart();
+
+      // Remove existing study with same name if present
+      if (typeof chart.getAllStudies === "function") {
+        const all = chart.getAllStudies();
+        for (const s of all) {
+          if (s.name === studyName || s.description === studyName) {
+            try {
+              chart.removeEntity(s.id);
+            } catch {}
+          }
+        }
+      }
+
+      chart.createStudy(studyName, false, false);
+      console.log(`%c[Terminal Pine Engine]%c Successfully applied "${studyName}" to active chart!`, "color: #10b981; font-weight: bold;", "");
+    } catch (err) {
+      console.error("[Terminal Pine Engine] Error applying study to chart:", err);
+    }
+  }
+
+  /**
    * Return custom indicators to inject into TradingView
    */
   private getInjectedStudies(PineJS: PineJSRuntime): CustomStudy[] {
     const studies: CustomStudy[] = [];
 
+    // 1. Base study: MAs (10, 20, 50, 200)
     try {
       const mas = createMAsStudy(PineJS);
       if (mas) {
-        // Enforce required metainfo format to prevent library.js _tryCreateFormatter crash
-        if (!mas.metainfo.format) {
-          mas.metainfo.format = { type: "inherit" };
-        }
-        if (mas.metainfo.precision === undefined) {
-          mas.metainfo.precision = 2;
-        }
+        if (!mas.metainfo.format) mas.metainfo.format = { type: "inherit" };
+        if (mas.metainfo.precision === undefined) mas.metainfo.precision = 2;
         studies.push(mas);
       }
     } catch (err) {
       console.error("[Terminal Pine Engine] Failed to instantiate MAs study:", err);
+    }
+
+    // 2. Dynamically compiled user studies from Pine Studio
+    for (const item of this.dynamicStudies.values()) {
+      try {
+        const factory = new Function("PineJS", item.compiledJs);
+        const userStudy = factory(PineJS) as CustomStudy;
+        if (userStudy) {
+          userStudy.name = item.name;
+          if (userStudy.metainfo) {
+            userStudy.metainfo.name = item.name;
+            userStudy.metainfo.description = item.name;
+            if (!userStudy.metainfo.format) userStudy.metainfo.format = { type: "inherit" };
+            if (userStudy.metainfo.precision === undefined) userStudy.metainfo.precision = 2;
+          }
+          studies.push(userStudy);
+        }
+      } catch (compileErr) {
+        console.warn("[Terminal Pine Engine] Could not instantiate user study:", item.name, compileErr);
+      }
     }
 
     return studies;
@@ -227,7 +367,9 @@ export class ZerodhaPatcher implements BrokerPatcher {
           self.hookOptionsObject(options);
         }
         if (typeof widget === "function") {
-          return new (widget as new (opts: BrokerChartOptions) => unknown)(options);
+          const instance = new (widget as new (opts: BrokerChartOptions) => unknown)(options);
+          window.__terminalActiveWidget = instance;
+          return instance;
         }
         return this;
       }

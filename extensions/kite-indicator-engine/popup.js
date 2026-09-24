@@ -1,17 +1,16 @@
 document.addEventListener("DOMContentLoaded", () => {
-  const btnBreakout = document.getElementById("btn-apply-breakout");
-  const btnRibbon = document.getElementById("btn-apply-ribbon");
+  const btnSmartCandle = document.getElementById("btn-apply-smart-candle");
   const toggleAutoApply = document.getElementById("toggle-auto-apply");
 
   // Load auto-apply config from storage
   chrome.storage.local.get(["kite_indicator_engine_config_v1"], (res) => {
-    const config = res.kite_indicator_engine_config_v1 || { autoApplyBreakout: true };
-    toggleAutoApply.checked = Boolean(config.autoApplyBreakout);
+    const config = res.kite_indicator_engine_config_v1 || { autoApplySmartCandle: true };
+    toggleAutoApply.checked = config.autoApplySmartCandle !== false;
   });
 
   // Handle auto-apply toggle
   toggleAutoApply.addEventListener("change", () => {
-    const updated = { autoApplyBreakout: toggleAutoApply.checked };
+    const updated = { autoApplySmartCandle: toggleAutoApply.checked };
     chrome.storage.local.set({ kite_indicator_engine_config_v1: updated });
   });
 
@@ -29,11 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  btnBreakout.addEventListener("click", () => {
-    sendApplyStudy("Breakout: 5% & >100Cr Turnover");
-  });
-
-  btnRibbon.addEventListener("click", () => {
-    sendApplyStudy("Dynamic Trend Ribbon");
+  btnSmartCandle.addEventListener("click", () => {
+    sendApplyStudy("Smart Candle Classifier");
   });
 });

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Kite Indicator Engine</title>
+  <title>Kite Pine Engine</title>
   <style>
     * {
       box-sizing: border-box;
@@ -84,7 +84,7 @@
       color: #787b86;
     }
     .btn {
-      padding: 5px 10px;
+      padding: 6px 12px;
       border-radius: 4px;
       font-size: 11px;
       font-weight: 500;
@@ -170,26 +170,18 @@
     </div>
   </div>
 
-  <div class="section-title">Available Indicators</div>
+  <div class="section-title">Injected Indicator</div>
 
   <div class="indicator-card">
     <div class="indicator-info">
-      <div class="indicator-name">Breakout (5% & >100Cr)</div>
-      <div class="indicator-desc">Blue bar + 🔥 Label on condition</div>
+      <div class="indicator-name">Smart Candle Classifier</div>
+      <div class="indicator-desc">10 MTF MAs, CB/Demand/RMV candles, EMA crosses</div>
     </div>
-    <button class="btn btn-primary" id="btn-apply-breakout">+ Apply</button>
-  </div>
-
-  <div class="indicator-card">
-    <div class="indicator-info">
-      <div class="indicator-name">Dynamic Trend Ribbon</div>
-      <div class="indicator-desc">EMA 10 & EMA 30 cloud</div>
-    </div>
-    <button class="btn btn-primary" id="btn-apply-ribbon">+ Apply</button>
+    <button class="btn btn-primary" id="btn-apply-smart-candle">+ Apply</button>
   </div>
 
   <div class="toggle-row">
-    <span>Auto-apply Breakout on chart open</span>
+    <span>Auto-apply on chart open</span>
     <label class="switch">
       <input type="checkbox" id="toggle-auto-apply" checked>
       <span class="slider"></span>
@@ -197,7 +189,7 @@
   </div>
 
   <div class="footer">
-    💡 Custom indicators are also permanently listed inside TradingView's <strong>Indicators (fx)</strong> dialog on Zerodha Kite.
+    💡 Also available directly in TradingView's <strong>Indicators (fx) &gt; Smart Candle Classifier</strong> on Zerodha Kite.
   </div>
 
   <script src="popup.js"></script>

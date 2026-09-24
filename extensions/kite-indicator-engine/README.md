@@ -1,6 +1,6 @@
 # Zerodha Kite — Custom Indicator Engine Chrome Extension (MV3)
 
-A Manifest V3 Chrome Extension that intercepts Zerodha Kite's TradingView Charting Library and injects dynamic custom Pine Script indicators via `custom_indicators_getter`.
+A Manifest V3 Chrome Extension that intercepts Zerodha Kite's TradingView Charting Library and injects the custom **Smart Candle Classifier** indicator via `custom_indicators_getter`.
 
 ---
 
@@ -20,27 +20,27 @@ A Manifest V3 Chrome Extension that intercepts Zerodha Kite's TradingView Charti
                 +-------- window.postMessage("...") <---------------+
                                                                     |
                                                   Traps `TradingView.widget`
+                                                  and `window.tradingview_*`
                                                   at document_start
                                                                     |
                                                   Chains `custom_indicators_getter`
                                                   + Zerodha Studies (CPR, Camarilla)
-                                                  + Custom PineJS Studies
+                                                  + Smart Candle Classifier
 ```
 
 ### 1. `manifest.json` (Manifest V3)
 * **Target Domains**: `*://kite.zerodha.com/*` and `*://tv.zerodha.com/*`
 * **Execution Timing**: `"run_at": "document_start"`
 * **Frame Injection**: `"all_frames": true` (Zerodha loads TradingView in an iframe on `tv.zerodha.com`)
-* **Execution Context**: `"world": "MAIN"` for `injector.js`, allowing direct interception of `window.TradingView`.
+* **Execution Context**: `"world": "MAIN"` for `injector.js`, allowing direct interception of `window.TradingView` and `window.tradingview_<hash>`.
 
 ### 2. The Interceptor Hook (`injector.js`)
-* Traps `window.TradingView` using `Object.defineProperty` as soon as the script tag begins loading.
-* Traps `TradingView.widget` constructor before Zerodha's chart instantiation code runs.
-* Intercepts `options.custom_indicators_getter` and merges Zerodha's indicators with custom PineJS studies:
+* Traps `window.TradingView` and Zerodha's chart configuration object (`window.tradingview_<hash>`).
+* Intercepts `options.getCustomIndicators` and `options.custom_indicators_getter`, cleanly merging Zerodha's indicators with **Smart Candle Classifier**:
   ```javascript
-  const originalGetter = options.custom_indicators_getter;
-  options.custom_indicators_getter = function(PineJS) {
-    const zerodhaPromise = originalGetter ? originalGetter(PineJS) : Promise.resolve([]);
+  const originalGetter = options.getCustomIndicators || options.custom_indicators_getter;
+  const chainedGetter = function(PineJS) {
+    const zerodhaPromise = originalGetter ? originalGetter.call(this, PineJS) : Promise.resolve([]);
     const myCustomPromise = getMyCustomStudies(PineJS);
     return Promise.allSettled([zerodhaPromise, myCustomPromise]).then(([zRes, myRes]) => [
       ...(zRes.status === "fulfilled" && Array.isArray(zRes.value) ? zRes.value : []),
@@ -51,22 +51,23 @@ A Manifest V3 Chrome Extension that intercepts Zerodha Kite's TradingView Charti
 
 ---
 
-## Included Indicators
+## Injected Indicator: Smart Candle Classifier
 
-1. **Breakout (5% & >100Cr Turnover)**:
-   * **Bar Coloring**: Automatically paints breakout bars in blue (`#2962FF`) via a native `bar_colorer` plot.
-   * **Shape Label**: Draws a blue label below the bar with black text `🔥 5% >100Cr` via a native `shapes` plot (`shape_label_up`).
-   * **Customizable Inputs**: Directly adjustable in TradingView's settings modal (`Min % Price Move`, `Min Turnover (Crore)`).
-2. **Dynamic Trend Ribbon**:
-   * Dual EMA ribbon (Fast EMA 10 in green, Slow EMA 30 in red).
+* **10 Multi-Timeframe Moving Averages**: Configurable EMAs/SMAs with calendar-aligned higher timeframe aggregation.
+* **Candle Classification (`bar_colorer`)**:
+  * **High CB** (`#0000FF`): ATR breakout + high closing range or big daily move.
+  * **CB** (`#2196F3`): ATR breakout with good quality open.
+  * **Demand Candle** (`#4D9650`): EMA bounce on above-average volume.
+  * **RMV Contraction** (`#787B86`): Volatility contraction via Range Multiverse Volatility.
+  * **Poor Contraction** (`#550E0E`): Distribution candle on volume.
+* **EMA Golden Cross Signals (`shapes`)**: Bullish short/long EMA crossovers.
 
 ---
 
-## How to Install in Chrome
+## How to Install / Reload in Chrome
 
 1. Open Chrome and navigate to `chrome://extensions/`.
 2. Toggle on **Developer mode** in the top-right corner.
-3. Click **Load unpacked**.
-4. Select the `extensions/kite-indicator-engine/` folder.
-5. Navigate to [kite.zerodha.com](https://kite.zerodha.com) and open any stock chart (TradingView mode).
-6. Open the **Indicators (fx)** dialog — your custom studies appear in the list alongside Zerodha's built-in indicators!
+3. If already loaded, click the **Reload icon (↻)** on the **Zerodha Kite — Dynamic TradingView Indicator Engine** extension card.
+4. Navigate to [kite.zerodha.com](https://kite.zerodha.com) and open any stock chart (TradingView mode).
+5. Open the **Indicators (fx)** dialog — **Smart Candle Classifier** will appear in the indicator list!

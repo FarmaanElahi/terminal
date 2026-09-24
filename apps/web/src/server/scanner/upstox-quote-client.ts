@@ -33,8 +33,15 @@ export interface UpstoxV3QuoteResponse {
   errors?: Array<{ errorCode: string; message: string; propertyPath?: string }>;
 }
 
+export class UpstoxRateLimitError extends Error {
+  constructor(message = "Upstox HTTP 429: Too Many Requests") {
+    super(message);
+    this.name = "UpstoxRateLimitError";
+  }
+}
+
 const UPSTOX_V3_URL = "https://api.upstox.com/v3/market-quote/quotes";
-const BATCH_SIZE = 450; // Under Upstox 500 max limit
+const BATCH_SIZE = 500; // Upstox max limit
 
 /**
  * Parses an Upstox V3 quote row into a standardized SnapshotBar.
@@ -120,6 +127,12 @@ export async function fetchUpstoxBatch(
       return result;
     }
 
+    if (resp.status === 429) {
+      const errText = await resp.text().catch(() => "");
+      console.warn(`[upstox-quote-client] Upstox HTTP 429: ${errText}`);
+      throw new UpstoxRateLimitError(errText || "Upstox HTTP 429");
+    }
+
     if (!resp.ok) {
       console.warn(`[upstox-quote-client] Upstox HTTP ${resp.status}: ${await resp.text()}`);
       return result;
@@ -138,6 +151,9 @@ export async function fetchUpstoxBatch(
       result.set(tokenKey, bar);
     }
   } catch (err) {
+    if (err instanceof UpstoxRateLimitError) {
+      throw err;
+    }
     console.warn(`[upstox-quote-client] Upstox batch fetch error:`, err);
   }
 

@@ -3,6 +3,7 @@ import {
   parseUpstoxRowToBar,
   fetchUpstoxBatch,
   fetchUpstoxV3Quotes,
+  UpstoxRateLimitError,
   type UpstoxV3QuoteRow,
 } from "../upstox-quote-client.js";
 
@@ -140,6 +141,22 @@ describe("upstox-quote-client", () => {
       expect(res.get("NSE_EQ|VALID_KEY")?.close).toBe(500);
       expect(res.has("NSE_EQ|BAD_KEY")).toBe(false);
     });
+
+    it("throws UpstoxRateLimitError on HTTP 429", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        text: async () =>
+          JSON.stringify({
+            status: "error",
+            errors: [{ errorCode: "UDAPI10005", message: "Too Many Request Sent" }],
+          }),
+      });
+
+      await expect(
+        fetchUpstoxBatch(["NSE_EQ|INE002A01018"], "mock-token"),
+      ).rejects.toThrow(UpstoxRateLimitError);
+    });
   });
 
   describe("fetchUpstoxV3Quotes", () => {
@@ -166,6 +183,22 @@ describe("upstox-quote-client", () => {
       const res = await fetchUpstoxV3Quotes(["NSE_EQ|INE111A01011"], "mock-token");
       expect(res.size).toBe(1);
       expect(res.get("NSE_EQ|INE111A01011")?.close).toBe(250);
+    });
+
+    it("bubbles UpstoxRateLimitError when any batch hits HTTP 429", async () => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+        text: async () =>
+          JSON.stringify({
+            status: "error",
+            errors: [{ errorCode: "UDAPI10005", message: "Too Many Request Sent" }],
+          }),
+      });
+
+      await expect(
+        fetchUpstoxV3Quotes(["NSE_EQ|INE002A01018"], "mock-token"),
+      ).rejects.toThrow(UpstoxRateLimitError);
     });
   });
 });

@@ -13,7 +13,7 @@ export class SnapshotCache {
   private candleVersion = 1;
   private inflight: Promise<number> | null = null;
 
-  constructor(private readonly ttlMs = 7_000) {}
+  constructor(private readonly ttlMs = 10_000) {}
 
   get version(): number {
     return this.candleVersion;

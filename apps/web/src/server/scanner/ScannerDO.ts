@@ -28,14 +28,14 @@ import {
   loadInstrumentsFromR2,
   saveInstrumentsToR2,
 } from "./upstox-instrument-mapper.js";
-import { fetchUpstoxV3Quotes } from "./upstox-quote-client.js";
+import { fetchUpstoxV3Quotes, UpstoxRateLimitError } from "./upstox-quote-client.js";
 import { syncSymbolsToR2 } from "./sync-symbols.js";
 import { isTradingDay } from "./market-holiday-client.js";
 
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
   private readonly matrix = new MatrixStore();
-  private readonly snapshotCache = new SnapshotCache(7_000); // 7-second snapshot freshness window
+  private readonly snapshotCache = new SnapshotCache(10_000); // 10-second snapshot freshness window
   private readonly evaluator = new ScanEvaluator();
   private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
@@ -43,6 +43,7 @@ export class ScannerDO extends DurableObject<Env> {
   private readonly symbolToInstrumentKey = new Map<string, string>();
   private readonly instrumentKeyToSymbol = new Map<string, string>();
   private liveSource: "upstox" | "tradingview" = "tradingview";
+  private upstoxBlockedUntil = 0; // Cooldown timestamp for 429 rate-limit circuit breaker
   private lastLiveFetchTs: number | null = null;
 
   constructor(
@@ -321,6 +322,7 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   async getStatus(): Promise<ScannerStatus> {
+    const isCircuitBreakerOpen = Date.now() < this.upstoxBlockedUntil;
     return {
       ready: true,
       stockCount: this.matrix.size,
@@ -334,6 +336,8 @@ export class ScannerDO extends DurableObject<Env> {
       candleVersion: this.snapshotCache.version,
       watermarkTs: this.snapshotCache.watermarkTs,
       source: this.liveSource,
+      circuitBreakerOpen: isCircuitBreakerOpen,
+      circuitBreakerUntil: isCircuitBreakerOpen ? this.upstoxBlockedUntil : null,
     };
   }
 
@@ -343,13 +347,13 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   /**
-   * Refreshes live quotes with 7-second TTL cache.
+   * Refreshes live quotes with 10-second TTL cache.
    * Prefers Upstox V3 Market Quote REST API when token and instrument mapping are available.
    * Automatically falls back to TradingView snapshot on error or when token is absent.
    */
   private async refreshLiveQuotes(market = this.market): Promise<number> {
     const now = Date.now();
-    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 7_000) {
+    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 10_000) {
       return this.snapshotCache.version;
     }
 
@@ -372,7 +376,9 @@ export class ScannerDO extends DurableObject<Env> {
     const token = await getUpstoxToken(this.env as Env);
     let updatedQuotes = 0;
 
-    if (token && this.symbolToInstrumentKey.size > 0) {
+    const isUpstoxBlocked = Date.now() < this.upstoxBlockedUntil;
+
+    if (token && this.symbolToInstrumentKey.size > 0 && !isUpstoxBlocked) {
       try {
         const keys = Array.from(this.symbolToInstrumentKey.values());
         const quotes = await fetchUpstoxV3Quotes(keys, token);
@@ -395,7 +401,15 @@ export class ScannerDO extends DurableObject<Env> {
           }
         }
       } catch (err) {
-        console.warn("[ScannerDO] Upstox quotes fetch failed, falling back to TV:", err);
+        if (err instanceof UpstoxRateLimitError) {
+          // Open circuit breaker for 5 minutes (300,000 ms)
+          this.upstoxBlockedUntil = Date.now() + 5 * 60 * 1000;
+          console.warn(
+            `[ScannerDO] Upstox rate limit hit (HTTP 429). Circuit breaker open for 5 minutes until ${new Date(this.upstoxBlockedUntil).toISOString()}`,
+          );
+        } else {
+          console.warn("[ScannerDO] Upstox quotes fetch failed, falling back to TV:", err);
+        }
       }
     }
 
@@ -428,8 +442,8 @@ export class ScannerDO extends DurableObject<Env> {
         console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
       }
 
-      // Re-arm alarm in 7 seconds (7-second heartbeat) during active market hours
-      await this.ctx.storage.setAlarm(Date.now() + 7_000);
+      // Re-arm alarm in 10 seconds (10-second heartbeat) during active market hours
+      await this.ctx.storage.setAlarm(Date.now() + 10_000);
     } else {
       const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
       const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
@@ -700,7 +714,7 @@ export class ScannerDO extends DurableObject<Env> {
       if (currentAlarm === null) {
         const session = getMarketSession(this.market);
         if (session.isOpen) {
-          await this.ctx.storage.setAlarm(Date.now() + 7_000);
+          await this.ctx.storage.setAlarm(Date.now() + 10_000);
         } else {
           await this.ctx.storage.setAlarm(session.nextOpenMs);
         }

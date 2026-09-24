@@ -128,4 +128,6 @@ export interface ScannerStatus {
   candleVersion: number;
   watermarkTs?: number | null;
   source?: "upstox" | "tradingview";
+  circuitBreakerOpen?: boolean;
+  circuitBreakerUntil?: number | null;
 }

@@ -25,6 +25,8 @@ export default defineManifest({
   host_permissions: [
     "*://*.tradingview.com/*",
     "*://tradingview.com/*",
+    "*://kite.zerodha.com/*",
+    "*://tv.zerodha.com/*",
     "http://localhost:*/*",
     "https://*.workers.dev/*",
     "<all_urls>",
@@ -39,6 +41,13 @@ export default defineManifest({
       matches: ["*://*.tradingview.com/*", "*://tradingview.com/*"],
       js: ["src/content/tv-main.ts"],
       run_at: "document_idle",
+      world: "MAIN",
+    },
+    {
+      matches: ["*://kite.zerodha.com/*", "*://tv.zerodha.com/*"],
+      js: ["src/pine/content/zerodha-main.ts"],
+      run_at: "document_start",
+      all_frames: true,
       world: "MAIN",
     },
   ],

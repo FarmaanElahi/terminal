@@ -433,6 +433,123 @@
     hookTradingView(_tv);
   }
 
+  /**
+   * Hook Zerodha's options object (e.g. window.tradingview_eea04)
+   * Zerodha names the getter getCustomIndicators: t => { ... }
+   */
+  function hookOptionsObject(opts) {
+    if (!opts || typeof opts !== "object" || opts.__kiteHooked) {
+      return;
+    }
+    opts.__kiteHooked = true;
+
+    console.log(
+      "%c[KiteIndicatorEngine]%c Intercepted Zerodha chart config object!",
+      "color: #10b981; font-weight: bold;",
+      "",
+      opts
+    );
+
+    const originalGetter = opts.getCustomIndicators || opts.custom_indicators_getter;
+
+    const chainedGetter = function (PineJS) {
+      console.log(
+        "%c[KiteIndicatorEngine]%c getCustomIndicators called by TradingView!",
+        "color: #3b82f6; font-weight: bold;",
+        ""
+      );
+
+      const zerodhaPromise =
+        typeof originalGetter === "function"
+          ? Promise.resolve().then(() => originalGetter.call(this, PineJS))
+          : Promise.resolve([]);
+
+      const myCustomPromise = Promise.resolve().then(() => getMyCustomStudies(PineJS));
+
+      return Promise.allSettled([zerodhaPromise, myCustomPromise]).then(([zResult, myResult]) => {
+        const zList = zResult.status === "fulfilled" && Array.isArray(zResult.value) ? zResult.value : [];
+        const myList = myResult.status === "fulfilled" && Array.isArray(myResult.value) ? myResult.value : [];
+
+        if (zResult.status === "rejected") {
+          console.warn("[KiteIndicatorEngine] Zerodha indicators getter error:", zResult.reason);
+        }
+
+        console.log(
+          `%c[KiteIndicatorEngine]%c Ready with ${zList.length} Zerodha studies and ${myList.length} Custom studies:`,
+          "color: #10b981; font-weight: bold;",
+          "",
+          myList.map((s) => s.name)
+        );
+
+        return [...zList, ...myList];
+      });
+    };
+
+    // Set BOTH getCustomIndicators and custom_indicators_getter so TradingView picks it up in all versions!
+    opts.getCustomIndicators = chainedGetter;
+    opts.custom_indicators_getter = chainedGetter;
+  }
+
+  /**
+   * Trap any window.tradingview_<hash> property (e.g. window.tradingview_eea04)
+   */
+  function trapContainerProperty(containerId) {
+    if (!containerId || window["__trapped_" + containerId]) return;
+    window["__trapped_" + containerId] = true;
+
+    let _val = window[containerId];
+    if (_val && typeof _val === "object") {
+      hookOptionsObject(_val);
+    }
+
+    try {
+      Object.defineProperty(window, containerId, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return _val;
+        },
+        set(newVal) {
+          _val = newVal;
+          if (_val && typeof _val === "object") {
+            hookOptionsObject(_val);
+          }
+        },
+      });
+    } catch (e) {}
+  }
+
+  // Scan and trap existing keys and DOM elements immediately
+  function scanAndTrap() {
+    // 1. Scan window properties matching tradingview_<hash>
+    for (const key of Object.keys(window)) {
+      if (/^tradingview_[a-zA-Z0-9]+$/.test(key)) {
+        trapContainerProperty(key);
+        if (window[key] && typeof window[key] === "object") {
+          hookOptionsObject(window[key]);
+        }
+      }
+    }
+
+    // 2. Scan DOM elements with id starting with tradingview_
+    if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+      try {
+        const els = document.querySelectorAll('[id^="tradingview_"]');
+        for (const el of els) {
+          if (el && el.id) {
+            trapContainerProperty(el.id);
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  scanAndTrap();
+
+  // High-frequency scanner at startup to intercept the moment Zerodha defines tradingview_<hash>
+  const startupScanInterval = setInterval(scanAndTrap, 50);
+  setTimeout(() => clearInterval(startupScanInterval), 12000);
+
   // 2. Listen for messages from extension popup or companion bridge
   window.addEventListener("message", (event) => {
     if (event.source !== window || !event.data || event.data.source !== "kite-indicator-bridge") {

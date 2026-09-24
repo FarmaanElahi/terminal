@@ -1,22 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "PineChart",
+  "name": "PineEngine",
   "version": "1.0.0",
-  "description": "Floating Pine Studio IDE & TradingView Dynamic Indicator Engine for Zerodha Kite",
-  "permissions": [
-    "storage",
-    "tabs"
-  ],
+  "description": "TradingView Indicator Engine with Terminal Smart Candles for Zerodha Kite",
   "host_permissions": [
     "*://kite.zerodha.com/*",
     "*://tv.zerodha.com/*"
   ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "action": {
-    "default_title": "Toggle Pine Studio"
-  },
   "content_scripts": [
     {
       "matches": [
@@ -29,38 +19,6 @@
       "run_at": "document_start",
       "all_frames": true,
       "world": "MAIN"
-    },
-    {
-      "matches": [
-        "*://kite.zerodha.com/*",
-        "*://tv.zerodha.com/*"
-      ],
-      "js": [
-        "bridge.js"
-      ],
-      "run_at": "document_start",
-      "all_frames": true
-    },
-    {
-      "matches": [
-        "*://kite.zerodha.com/*",
-        "*://tv.zerodha.com/*"
-      ],
-      "js": [
-        "overlay.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "index.html",
-        "assets/*"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
     }
   ]
 }

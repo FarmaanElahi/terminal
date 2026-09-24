@@ -9,7 +9,7 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    emptyOutDir: false,
+    emptyOutDir: true,
     lib: {
       entry: path.resolve(__dirname, "src/injector/injector.ts"),
       name: "PineChartInjector",

@@ -90,6 +90,8 @@ export interface PineJSStd {
   highest?: (source: unknown, length: number, ctx: PineJSContext) => number;
   lowest?: (source: unknown, length: number, ctx: PineJSContext) => number;
   dayofweek?: (ctxOrTime: unknown, ctx?: unknown) => number;
+  change?: (source: unknown, ctx?: PineJSContext) => number;
+  cross?: (n_0: unknown, n_1: unknown, ctx?: PineJSContext) => boolean;
 }
 
 export interface PineJSRuntime {
@@ -111,25 +113,4 @@ export interface BrokerChartOptions {
   getCustomIndicators?: CustomIndicatorsGetter;
   __terminalHooked?: boolean;
   [key: string]: unknown;
-}
-
-export interface UserPineScript {
-  id: string;
-  name: string;
-  code: string;
-  updatedAt: number;
-}
-
-export interface ValidationError {
-  message: string;
-  line?: number;
-  column?: number;
-}
-
-export interface ValidationResult {
-  valid: boolean;
-  id: string;
-  name: string;
-  errors: ValidationError[];
-  indicatorFactory?: (PineJS: PineJSRuntime) => CustomStudy;
 }

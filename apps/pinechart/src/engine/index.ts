@@ -1,6 +1,7 @@
 export {
   PineEngine,
-  extractPineIndicatorName,
   type PineEngineOptions,
-  type PineScriptItem,
+  type StudyFactory,
 } from "./pine-engine.js";
+
+export { createTerminalSmartCandlesStudy } from "../indicators/terminal-smart-candles.js";

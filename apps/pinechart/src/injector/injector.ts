@@ -46,14 +46,50 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
 
   const dynamicStudies: Map<string, { id: string; name: string; code: string }> = new Map();
 
+  const getActiveWidget = (): any => {
+    if (window.__pineChartActiveWidget) return window.__pineChartActiveWidget;
+
+    // Scan window for tradingview container objects
+    for (const key of Object.keys(window)) {
+      if (/^tradingview_[a-zA-Z0-9]+$/.test(key)) {
+        const cand = (window as any)[key];
+        if (cand && (typeof cand.activeChart === "function" || typeof cand.chart === "function")) {
+          window.__pineChartActiveWidget = cand;
+          return cand;
+        }
+      }
+    }
+
+    if (
+      (window as any).tvWidget &&
+      (typeof (window as any).tvWidget.activeChart === "function" ||
+        typeof (window as any).tvWidget.chart === "function")
+    ) {
+      window.__pineChartActiveWidget = (window as any).tvWidget;
+      return (window as any).tvWidget;
+    }
+
+    return null;
+  };
+
   const getChartApi = () => {
-    const w = window.__pineChartActiveWidget as any;
+    const w = getActiveWidget();
     if (!w) return null;
-    return typeof w.activeChart === "function"
-      ? w.activeChart()
-      : typeof w.chart === "function"
-      ? w.chart()
-      : null;
+    try {
+      if (typeof w.activeChart === "function") {
+        const c = w.activeChart();
+        if (c && (typeof c.createMultipointShape === "function" || typeof c.createShape === "function")) {
+          return c;
+        }
+      }
+      if (typeof w.chart === "function") {
+        const c = w.chart();
+        if (c && (typeof c.createMultipointShape === "function" || typeof c.createShape === "function")) {
+          return c;
+        }
+      }
+    } catch {}
+    return null;
   };
 
   const getContainer = () => {
@@ -68,11 +104,27 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
   const hostBridge = new VisualEventsHostBridge(getChartApi, getContainer);
 
   let commitTimer: ReturnType<typeof setTimeout> | null = null;
+  let commitRetries = 0;
   function scheduleCommit(): void {
     if (commitTimer) clearTimeout(commitTimer);
     commitTimer = setTimeout(() => {
+      const chart = getChartApi();
+      if (!chart) {
+        if (commitRetries < 20) {
+          commitRetries++;
+          const delay = Math.min(200 * commitRetries, 2000);
+          console.log(
+            `%c[PineChart:Visual]%c Chart API not ready yet, retrying sync in ${delay}ms (attempt ${commitRetries}/20)...`,
+            "color: #f59e0b; font-weight: bold;",
+            ""
+          );
+          commitTimer = setTimeout(scheduleCommit, delay);
+        }
+        return;
+      }
+      commitRetries = 0;
       hostBridge.commit();
-    }, 100);
+    }, 60);
   }
 
   // 1. Immediately load any persisted scripts from localStorage into memory
@@ -173,8 +225,46 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
               const origMain = studyInstance.main;
               studyInstance.main = function (this: any, ctx: any, inputs: any) {
                 const vals = origMain.call(this, ctx, inputs);
-                if (vals && (vals as any).__visualEvents) {
-                  hostBridge.ingestBarEvents((vals as any).__visualEvents);
+
+                // Extract bar time and index to map Pine coordinates to Unix timestamps
+                let barTimeMs: number | null = null;
+                if (typeof PineJS?.Std?.time === "function") {
+                  try {
+                    const t = Number(PineJS.Std.time(ctx));
+                    if (Number.isFinite(t) && t > 0) barTimeMs = t;
+                  } catch {}
+                }
+                if (!barTimeMs && (ctx as any)?.symbol?.time) {
+                  const t = Number((ctx as any).symbol.time);
+                  if (Number.isFinite(t) && t > 0) barTimeMs = t;
+                }
+                if (!barTimeMs && typeof (ctx as any)?.f_time === "function") {
+                  try {
+                    const t = Number((ctx as any).f_time());
+                    if (Number.isFinite(t) && t > 0) barTimeMs = t;
+                  } catch {}
+                }
+
+                const rawEvents = vals && (vals as any).__visualEvents;
+                const barIdx =
+                  typeof ctx?.bar_index === "number"
+                    ? ctx.bar_index
+                    : Array.isArray(rawEvents) && rawEvents[0]?.barIndex !== undefined
+                    ? rawEvents[0].barIndex
+                    : undefined;
+
+                if (barIdx !== undefined && barTimeMs !== null) {
+                  hostBridge.recordBarTime(barIdx, barTimeMs);
+                }
+
+                if (Array.isArray(rawEvents) && rawEvents.length > 0) {
+                  console.log(
+                    `%c[PineChart:Visual]%c Ingesting ${rawEvents.length} visual event(s) at bar ${barIdx ?? "?"} (time: ${barTimeMs ? new Date(barTimeMs).toISOString() : "?"}):`,
+                    "color: #8b5cf6; font-weight: bold;",
+                    "",
+                    rawEvents.map((e: any) => `${e.call} (id=${e.pineHandleId})`)
+                  );
+                  hostBridge.ingestBarEvents(rawEvents);
                   scheduleCommit();
                 }
                 return vals;
@@ -270,6 +360,14 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
           val = newVal;
           if (val && typeof val === "object") {
             hookOptionsObject(val);
+            if (
+              typeof (val as any).activeChart === "function" ||
+              typeof (val as any).chart === "function"
+            ) {
+              window.__pineChartActiveWidget = val;
+              attachPineButtonToWidget(val);
+              hostBridge.commit();
+            }
           }
         },
       });
@@ -408,7 +506,15 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     // 2. Also hook onChartReady()
     if (typeof w.onChartReady === "function") {
       try {
-        (w.onChartReady as (cb: () => void) => void)(tryCreateButton);
+        (w.onChartReady as (cb: () => void) => void)(() => {
+          tryCreateButton();
+          console.log(
+            "%c[PineChart:Visual]%c widget.onChartReady fired! Flushing drawings...",
+            "color: #10b981; font-weight: bold;",
+            ""
+          );
+          hostBridge.commit();
+        });
       } catch {}
     }
 

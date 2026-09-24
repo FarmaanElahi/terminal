@@ -5,8 +5,11 @@
  * https://github.com/Opus-Aether-AI/pine-transpiler/blob/main/docs/HOST_RENDERING_CONTRACT.md
  *
  * Consumes the `__visualEvents` stream emitted by the transpiled indicator
- * on each bar to render stateful drawing handles (box, line, label, table)
- * via TradingView Chart Line Tools & Canvas Overlay.
+ * on each bar to render stateful drawing handles:
+ * - box    -> TradingView Drawings API (rectangle, 100% read-only)
+ * - line   -> TradingView Drawings API (trend_line, 100% read-only)
+ * - label  -> TradingView Drawings API (text / arrow_up / arrow_down, 100% read-only)
+ * - table  -> Viewport DOM Overlay (HTML Grid, pointer-events: none)
  */
 
 export interface VisualStyleSemantics {
@@ -36,6 +39,7 @@ export interface BoxDrawing {
   bgcolor?: string;
   extend?: string;
   xloc?: string;
+  isDirty?: boolean;
 }
 
 export interface LineDrawing {
@@ -49,6 +53,7 @@ export interface LineDrawing {
   style?: string;
   extend?: string;
   xloc?: string;
+  isDirty?: boolean;
 }
 
 export interface LabelDrawing {
@@ -62,6 +67,8 @@ export interface LabelDrawing {
   yloc?: string;
   xloc?: string;
   tooltip?: string;
+  size?: string;
+  isDirty?: boolean;
 }
 
 export interface TableCell {
@@ -84,6 +91,18 @@ export interface TableDrawing {
   border_color?: string;
   border_width?: number;
   cells: Map<string, TableCell>; // key: `${column}_${row}`
+  isDirty?: boolean;
+}
+
+function parseCoord(val: unknown): number {
+  if (val === null || val === undefined || val === "na" || val === "") return NaN;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function parseColor(val: unknown): string | undefined {
+  if (typeof val !== "string" || !val || val === "na") return undefined;
+  return val;
 }
 
 export class VisualEventsStore {
@@ -91,12 +110,10 @@ export class VisualEventsStore {
   public lines: Map<number, LineDrawing> = new Map();
   public labels: Map<number, LabelDrawing> = new Map();
   public tables: Map<number, TableDrawing> = new Map();
+  public deletedHandles: { ns: string; id: number }[] = [];
 
-  /**
-   * Process a batch of visual events from a bar calculation
-   */
   public processEvents(events: VisualEvent[]): void {
-    if (!Array.isArray(events)) return;
+    if (!Array.isArray(events) || events.length === 0) return;
 
     for (const ev of events) {
       if (!ev || !ev.call) continue;
@@ -108,143 +125,228 @@ export class VisualEventsStore {
 
       switch (ns) {
         case "box":
-          this.handleBoxEvent(method, id, ev.args);
+          this.handleBoxEvent(method, id, ev.args, ev.style);
           break;
         case "line":
-          this.handleLineEvent(method, id, ev.args);
+          this.handleLineEvent(method, id, ev.args, ev.style);
           break;
         case "label":
-          this.handleLabelEvent(method, id, ev.args);
+          this.handleLabelEvent(method, id, ev.args, ev.style);
           break;
         case "table":
-          this.handleTableEvent(method, id, ev.args);
+          this.handleTableEvent(method, id, ev.args, ev.style);
           break;
       }
     }
   }
 
-  private handleBoxEvent(method: string | undefined, id: number, args: unknown[]): void {
+  private handleBoxEvent(
+    method: string | undefined,
+    id: number,
+    args: unknown[],
+    style?: VisualStyleSemantics | null
+  ): void {
     if (method === "new") {
       this.boxes.set(id, {
         id,
-        left: Number(args[0]),
-        top: Number(args[1]),
-        right: Number(args[2]),
-        bottom: Number(args[3]),
-        border_color: typeof args[4] === "string" ? args[4] : undefined,
-        border_width: typeof args[5] === "number" ? args[5] : undefined,
-        bgcolor: typeof args[7] === "string" ? args[7] : undefined,
+        left: parseCoord(args[0]),
+        top: parseCoord(args[1]),
+        right: parseCoord(args[2]),
+        bottom: parseCoord(args[3]),
+        border_color: parseColor(args[4]) || style?.colors?.[1],
+        border_width: typeof args[5] === "number" ? args[5] : style?.linewidth ?? undefined,
+        bgcolor: parseColor(args[9]) || parseColor(args[7]) || style?.colors?.[0],
+        isDirty: true,
       });
     } else if (method === "delete") {
       this.boxes.delete(id);
+      this.deletedHandles.push({ ns: "box", id });
     } else if (this.boxes.has(id)) {
       const box = this.boxes.get(id)!;
+      box.isDirty = true;
+      const handleObj = args[0] && typeof args[0] === "object" ? (args[0] as Record<string, unknown>) : null;
+      if (handleObj && typeof handleObj.__id === "number") {
+        if ("left" in handleObj) box.left = parseCoord(handleObj.left);
+        if ("top" in handleObj) box.top = parseCoord(handleObj.top);
+        if ("right" in handleObj) box.right = parseCoord(handleObj.right);
+        if ("bottom" in handleObj) box.bottom = parseCoord(handleObj.bottom);
+        if ("bgcolor" in handleObj) box.bgcolor = parseColor(handleObj.bgcolor);
+        if ("border_color" in handleObj) box.border_color = parseColor(handleObj.border_color);
+        if ("border_width" in handleObj) box.border_width = Number(handleObj.border_width) || box.border_width;
+      }
       switch (method) {
         case "set_left":
-          box.left = Number(args[1]);
+          box.left = parseCoord(args[1]);
           break;
         case "set_right":
-          box.right = Number(args[1]);
+          box.right = parseCoord(args[1]);
           break;
         case "set_top":
-          box.top = Number(args[1]);
+          box.top = parseCoord(args[1]);
           break;
         case "set_bottom":
-          box.bottom = Number(args[1]);
+          box.bottom = parseCoord(args[1]);
           break;
         case "set_bgcolor":
-          box.bgcolor = String(args[1]);
+          box.bgcolor = parseColor(args[1]);
           break;
         case "set_border_color":
-          box.border_color = String(args[1]);
+          box.border_color = parseColor(args[1]);
           break;
         case "set_border_width":
-          box.border_width = Number(args[1]);
+          box.border_width = Number(args[1]) || undefined;
           break;
       }
     }
   }
 
-  private handleLineEvent(method: string | undefined, id: number, args: unknown[]): void {
+  private handleLineEvent(
+    method: string | undefined,
+    id: number,
+    args: unknown[],
+    style?: VisualStyleSemantics | null
+  ): void {
     if (method === "new") {
       this.lines.set(id, {
         id,
-        x1: Number(args[0]),
-        y1: Number(args[1]),
-        x2: Number(args[2]),
-        y2: Number(args[3]),
-        color: typeof args[5] === "string" ? args[5] : undefined,
-        width: typeof args[7] === "number" ? args[7] : undefined,
+        x1: parseCoord(args[0]),
+        y1: parseCoord(args[1]),
+        x2: parseCoord(args[2]),
+        y2: parseCoord(args[3]),
+        color: parseColor(args[6]) || parseColor(args[5]) || style?.colors?.[0],
+        width: typeof args[8] === "number" ? args[8] : typeof args[7] === "number" ? args[7] : style?.linewidth ?? undefined,
+        isDirty: true,
       });
     } else if (method === "delete") {
       this.lines.delete(id);
+      this.deletedHandles.push({ ns: "line", id });
     } else if (this.lines.has(id)) {
       const line = this.lines.get(id)!;
+      line.isDirty = true;
+      const handleObj = args[0] && typeof args[0] === "object" ? (args[0] as Record<string, unknown>) : null;
+      if (handleObj && typeof handleObj.__id === "number") {
+        if ("x1" in handleObj) line.x1 = parseCoord(handleObj.x1);
+        if ("y1" in handleObj) line.y1 = parseCoord(handleObj.y1);
+        if ("x2" in handleObj) line.x2 = parseCoord(handleObj.x2);
+        if ("y2" in handleObj) line.y2 = parseCoord(handleObj.y2);
+        if ("color" in handleObj) line.color = parseColor(handleObj.color);
+        if ("width" in handleObj) line.width = Number(handleObj.width) || line.width;
+      }
       switch (method) {
         case "set_xy1":
-          line.x1 = Number(args[1]);
-          line.y1 = Number(args[2]);
+          line.x1 = parseCoord(args[1]);
+          line.y1 = parseCoord(args[2]);
           break;
         case "set_xy2":
-          line.x2 = Number(args[1]);
-          line.y2 = Number(args[2]);
+          line.x2 = parseCoord(args[1]);
+          line.y2 = parseCoord(args[2]);
+          break;
+        case "set_x1":
+          line.x1 = parseCoord(args[1]);
+          break;
+        case "set_y1":
+          line.y1 = parseCoord(args[1]);
+          break;
+        case "set_x2":
+          line.x2 = parseCoord(args[1]);
+          break;
+        case "set_y2":
+          line.y2 = parseCoord(args[1]);
           break;
         case "set_color":
-          line.color = String(args[1]);
+          line.color = parseColor(args[1]);
           break;
         case "set_width":
-          line.width = Number(args[1]);
+          line.width = Number(args[1]) || undefined;
           break;
       }
     }
   }
 
-  private handleLabelEvent(method: string | undefined, id: number, args: unknown[]): void {
+  private handleLabelEvent(
+    method: string | undefined,
+    id: number,
+    args: unknown[],
+    style?: VisualStyleSemantics | null
+  ): void {
     if (method === "new") {
       this.labels.set(id, {
         id,
-        x: Number(args[0]),
-        y: Number(args[1]),
+        x: parseCoord(args[0]),
+        y: parseCoord(args[1]),
         text: String(args[2] ?? ""),
+        xloc: typeof args[3] === "string" ? args[3] : undefined,
         yloc: typeof args[4] === "string" ? args[4] : undefined,
-        color: typeof args[5] === "string" ? args[5] : undefined,
+        color: parseColor(args[5]) || style?.colors?.[0],
         style: typeof args[6] === "string" ? args[6] : undefined,
-        textcolor: typeof args[7] === "string" ? args[7] : undefined,
+        textcolor: parseColor(args[7]) || style?.colors?.[1],
+        size: typeof args[8] === "string" ? args[8] : undefined,
+        tooltip: typeof args[9] === "string" ? args[9] : undefined,
+        isDirty: true,
       });
     } else if (method === "delete") {
       this.labels.delete(id);
+      this.deletedHandles.push({ ns: "label", id });
     } else if (this.labels.has(id)) {
       const label = this.labels.get(id)!;
+      label.isDirty = true;
+      const handleObj = args[0] && typeof args[0] === "object" ? (args[0] as Record<string, unknown>) : null;
+      if (handleObj && typeof handleObj.__id === "number") {
+        if ("x" in handleObj) label.x = parseCoord(handleObj.x);
+        if ("y" in handleObj) label.y = parseCoord(handleObj.y);
+        if ("text" in handleObj && handleObj.text !== undefined) label.text = String(handleObj.text);
+        if ("color" in handleObj) label.color = parseColor(handleObj.color);
+        if ("textcolor" in handleObj) label.textcolor = parseColor(handleObj.textcolor);
+        if ("style" in handleObj && typeof handleObj.style === "string") label.style = handleObj.style;
+      }
       switch (method) {
         case "set_text":
           label.text = String(args[1] ?? "");
           break;
         case "set_xy":
-          label.x = Number(args[1]);
-          label.y = Number(args[2]);
+          label.x = parseCoord(args[1]);
+          label.y = parseCoord(args[2]);
+          break;
+        case "set_x":
+          label.x = parseCoord(args[1]);
+          break;
+        case "set_y":
+          label.y = parseCoord(args[1]);
           break;
         case "set_color":
-          label.color = String(args[1]);
+          label.color = parseColor(args[1]);
           break;
         case "set_textcolor":
-          label.textcolor = String(args[1]);
+          label.textcolor = parseColor(args[1]);
+          break;
+        case "set_style":
+          if (typeof args[1] === "string") label.style = args[1];
           break;
       }
     }
   }
 
-  private handleTableEvent(method: string | undefined, id: number, args: unknown[]): void {
+  private handleTableEvent(
+    method: string | undefined,
+    id: number,
+    args: unknown[],
+    style?: VisualStyleSemantics | null
+  ): void {
     if (method === "new") {
       this.tables.set(id, {
         id,
         position: String(args[0] || "top_right"),
         columns: Number(args[1] || 1),
         rows: Number(args[2] || 1),
-        bgcolor: typeof args[3] === "string" ? args[3] : undefined,
+        bgcolor: parseColor(args[3]) || style?.colors?.[0],
+        border_color: parseColor(args[5]),
+        border_width: typeof args[6] === "number" ? args[6] : undefined,
         cells: new Map(),
+        isDirty: true,
       });
     } else if (method === "delete") {
       this.tables.delete(id);
+      this.deletedHandles.push({ ns: "table", id });
     } else if (method === "cell" && this.tables.has(id)) {
       const table = this.tables.get(id)!;
       const column = Number(args[1]);
@@ -256,16 +358,24 @@ export class VisualEventsStore {
         text: String(args[3] ?? ""),
         width: typeof args[4] === "number" ? args[4] : undefined,
         height: typeof args[5] === "number" ? args[5] : undefined,
-        text_color: typeof args[6] === "string" ? args[6] : undefined,
-        bgcolor: typeof args[8] === "string" ? args[8] : undefined,
+        text_color: parseColor(args[6]) || style?.colors?.[0],
+        text_size: typeof args[7] === "string" ? args[7] : undefined,
+        bgcolor: parseColor(args[8]),
       });
+      table.isDirty = true;
     } else if (method === "clear" && this.tables.has(id)) {
       const table = this.tables.get(id)!;
       table.cells.clear();
+      table.isDirty = true;
     }
   }
 
   public clear(): void {
+    for (const id of this.boxes.keys()) this.deletedHandles.push({ ns: "box", id });
+    for (const id of this.lines.keys()) this.deletedHandles.push({ ns: "line", id });
+    for (const id of this.labels.keys()) this.deletedHandles.push({ ns: "label", id });
+    for (const id of this.tables.keys()) this.deletedHandles.push({ ns: "table", id });
+
     this.boxes.clear();
     this.lines.clear();
     this.labels.clear();
@@ -279,12 +389,50 @@ export class VisualEventsStore {
 export class VisualEventsBridge {
   private store: VisualEventsStore = new VisualEventsStore();
   private entityMap: Map<string, string> = new Map(); // key: `${ns}_${id}`, val: tvEntityId
+  public barTimes: Map<number, number> = new Map();
 
   constructor(private getChart: () => any) {}
 
-  /**
-   * Called on every bar calculate with the returned plot values and __visualEvents
-   */
+  public recordBarTime(barIndex: number, timeMs: number): void {
+    if (Number.isFinite(barIndex) && Number.isFinite(timeMs) && timeMs > 0) {
+      this.barTimes.set(barIndex, timeMs);
+    }
+  }
+
+  public resolveTime(val: number, xloc?: string): number {
+    if (!Number.isFinite(val)) return Math.floor(Date.now() / 1000);
+    if (xloc === "bar_time" || val > 10000000000) return Math.floor(val / 1000);
+    if (val > 100000000) return Math.floor(val);
+
+    const barIndex = Math.round(val);
+    if (this.barTimes.has(barIndex)) {
+      return Math.floor(this.barTimes.get(barIndex)! / 1000);
+    }
+
+    const sorted = Array.from(this.barTimes.keys()).sort((a, b) => a - b);
+    const firstIdx = sorted[0];
+    const lastIdx = sorted[sorted.length - 1];
+
+    if (
+      sorted.length >= 2 &&
+      typeof firstIdx === "number" &&
+      typeof lastIdx === "number"
+    ) {
+      const firstTime = this.barTimes.get(firstIdx);
+      const lastTime = this.barTimes.get(lastIdx);
+      if (typeof firstTime === "number" && typeof lastTime === "number") {
+        const step = (lastTime - firstTime) / (lastIdx - firstIdx || 1);
+        if (barIndex > lastIdx) return Math.floor((lastTime + (barIndex - lastIdx) * step) / 1000);
+        if (barIndex < firstIdx) return Math.floor((firstTime - (firstIdx - barIndex) * step) / 1000);
+      }
+    } else if (typeof firstIdx === "number") {
+      const single = this.barTimes.get(firstIdx);
+      if (typeof single === "number") return Math.floor(single / 1000);
+    }
+
+    return Math.floor(Date.now() / 1000);
+  }
+
   public handleBarOutput(values: unknown): void {
     if (!values || typeof values !== "object") return;
 
@@ -295,95 +443,168 @@ export class VisualEventsBridge {
     }
   }
 
-  /**
-   * Synchronize current store state with TradingView's Line Tools shapes
-   */
   public syncToTradingView(): void {
     const chart = this.getChart();
-    if (!chart || typeof chart.createMultipointShape !== "function") return;
+    if (!chart) return;
 
-    // 1. Sync Boxes -> TradingView 'rectangle' multipoint shape
-    for (const [id, box] of this.store.boxes.entries()) {
-      const key = `box_${id}`;
-      if (!this.entityMap.has(key)) {
+    // 1. Process deletions
+    while (this.store.deletedHandles.length > 0) {
+      const item = this.store.deletedHandles.pop();
+      if (!item) continue;
+      const key = `${item.ns}_${item.id}`;
+      const entityId = this.entityMap.get(key);
+      if (entityId && typeof chart.removeEntity === "function") {
         try {
-          const res = chart.createMultipointShape(
-            [
-              { time: Math.floor(box.left / 1000), price: box.top },
-              { time: Math.floor(box.right / 1000), price: box.bottom },
-            ],
-            {
-              shape: "rectangle",
-              lock: true,
-              disableSelection: true,
-              disableSave: true,
-              disableUndo: true,
-              overrides: {
-                backgroundColor: box.bgcolor || "rgba(33, 150, 243, 0.2)",
-                color: box.border_color || "#2196F3",
-                linewidth: box.border_width || 1,
-              },
-            }
-          );
-          if (res && typeof (res as Promise<unknown>).then === "function") {
-            (res as Promise<unknown>).then((id) => { if (id) this.entityMap.set(key, String(id)); }).catch(() => {});
-          } else if (res) {
-            this.entityMap.set(key, String(res));
+          chart.removeEntity(entityId);
+        } catch {}
+      }
+      this.entityMap.delete(key);
+    }
+
+    // 2. Sync Boxes
+    if (typeof chart.createMultipointShape === "function") {
+      for (const [id, box] of this.store.boxes.entries()) {
+        const key = `box_${id}`;
+        if (!Number.isFinite(box.left) || !Number.isFinite(box.top) || !Number.isFinite(box.right) || !Number.isFinite(box.bottom)) continue;
+
+        if (box.isDirty && this.entityMap.has(key)) {
+          const old = this.entityMap.get(key);
+          if (old && typeof chart.removeEntity === "function") {
+            try { chart.removeEntity(old); } catch {}
           }
-        } catch (e) {
-          // Chart may still be initializing or points off-screen
+          this.entityMap.delete(key);
+        }
+
+        if (!this.entityMap.has(key)) {
+          try {
+            const t1 = this.resolveTime(box.left, box.xloc);
+            const t2 = this.resolveTime(box.right, box.xloc);
+            const res = chart.createMultipointShape(
+              [
+                { time: t1, price: box.top },
+                { time: t2, price: box.bottom },
+              ],
+              {
+                shape: "rectangle",
+                lock: true,
+                disableSelection: true,
+                disableSave: true,
+                disableUndo: true,
+                overrides: {
+                  backgroundColor: box.bgcolor || "rgba(33, 150, 243, 0.2)",
+                  color: box.border_color || "#2196F3",
+                  linewidth: box.border_width || 1,
+                  fillBackground: Boolean(box.bgcolor),
+                },
+              }
+            );
+            this.handleEntityResult(key, res);
+            box.isDirty = false;
+          } catch {}
         }
       }
     }
 
-    // 2. Sync Lines -> TradingView 'trend_line' shape
-    for (const [id, line] of this.store.lines.entries()) {
-      const key = `line_${id}`;
-      if (!this.entityMap.has(key)) {
-        try {
-          const res = chart.createMultipointShape(
-            [
-              { time: Math.floor(line.x1 / 1000), price: line.y1 },
-              { time: Math.floor(line.x2 / 1000), price: line.y2 },
-            ],
-            {
-              shape: "trend_line",
-              lock: true,
-              disableSelection: true,
-              disableSave: true,
-              disableUndo: true,
-              overrides: {
-                linecolor: line.color || "#FF9800",
-                linewidth: line.width || 1,
-              },
-            }
-          );
-          if (res && typeof (res as Promise<unknown>).then === "function") {
-            (res as Promise<unknown>).then((id) => { if (id) this.entityMap.set(key, String(id)); }).catch(() => {});
-          } else if (res) {
-            this.entityMap.set(key, String(res));
+    // 3. Sync Lines
+    if (typeof chart.createMultipointShape === "function") {
+      for (const [id, line] of this.store.lines.entries()) {
+        const key = `line_${id}`;
+        if (!Number.isFinite(line.x1) || !Number.isFinite(line.y1) || !Number.isFinite(line.x2) || !Number.isFinite(line.y2)) continue;
+
+        if (line.isDirty && this.entityMap.has(key)) {
+          const old = this.entityMap.get(key);
+          if (old && typeof chart.removeEntity === "function") {
+            try { chart.removeEntity(old); } catch {}
           }
-        } catch (e) {}
+          this.entityMap.delete(key);
+        }
+
+        if (!this.entityMap.has(key)) {
+          try {
+            const t1 = this.resolveTime(line.x1, line.xloc);
+            const t2 = this.resolveTime(line.x2, line.xloc);
+            const res = chart.createMultipointShape(
+              [
+                { time: t1, price: line.y1 },
+                { time: t2, price: line.y2 },
+              ],
+              {
+                shape: "trend_line",
+                lock: true,
+                disableSelection: true,
+                disableSave: true,
+                disableUndo: true,
+                overrides: {
+                  linecolor: line.color || "#FF9800",
+                  linewidth: line.width || 1,
+                },
+              }
+            );
+            this.handleEntityResult(key, res);
+            line.isDirty = false;
+          } catch {}
+        }
       }
     }
 
-    // 3. Clean up deleted entities
-    for (const [key, entityId] of this.entityMap.entries()) {
-      const [ns, idStr] = key.split("_");
-      const id = Number(idStr);
-      let exists = false;
-      if (ns === "box") exists = this.store.boxes.has(id);
-      if (ns === "line") exists = this.store.lines.has(id);
-      if (ns === "label") exists = this.store.labels.has(id);
+    // 4. Sync Labels
+    if (typeof chart.createShape === "function") {
+      for (const [id, label] of this.store.labels.entries()) {
+        const key = `label_${id}`;
+        if (!Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
 
-      if (!exists) {
-        try {
-          if (typeof chart.removeEntity === "function") {
-            chart.removeEntity(entityId);
+        if (label.isDirty && this.entityMap.has(key)) {
+          const old = this.entityMap.get(key);
+          if (old && typeof chart.removeEntity === "function") {
+            try { chart.removeEntity(old); } catch {}
           }
-        } catch (e) {}
-        this.entityMap.delete(key);
+          this.entityMap.delete(key);
+        }
+
+        if (!this.entityMap.has(key)) {
+          try {
+            const t = this.resolveTime(label.x, label.xloc);
+            let shapeType = "text";
+            if (label.style?.includes("up")) shapeType = "arrow_up";
+            else if (label.style?.includes("down")) shapeType = "arrow_down";
+            else if (label.style === "flag") shapeType = "flag";
+
+            const res = chart.createShape(
+              { time: t, price: label.y },
+              {
+                shape: shapeType,
+                text: label.text || "",
+                lock: true,
+                disableSelection: true,
+                disableSave: true,
+                disableUndo: true,
+                overrides: {
+                  text: label.text || "",
+                  color: label.textcolor || "#FFFFFF",
+                  textColor: label.textcolor || "#FFFFFF",
+                  backgroundColor: label.color || "#2962FF",
+                  fontsize: label.size === "small" ? 10 : label.size === "large" ? 15 : 12,
+                  fillBackground: Boolean(label.color),
+                },
+              }
+            );
+            this.handleEntityResult(key, res);
+            label.isDirty = false;
+          } catch {}
+        }
       }
+    }
+  }
+
+  private handleEntityResult(key: string, result: unknown): void {
+    if (result && typeof (result as Promise<unknown>).then === "function") {
+      (result as Promise<unknown>)
+        .then((entityId) => {
+          if (entityId) this.entityMap.set(key, String(entityId));
+        })
+        .catch(() => {});
+    } else if (result) {
+      this.entityMap.set(key, String(result));
     }
   }
 
@@ -393,10 +614,11 @@ export class VisualEventsBridge {
       for (const entityId of this.entityMap.values()) {
         try {
           chart.removeEntity(entityId);
-        } catch (e) {}
+        } catch {}
       }
     }
     this.entityMap.clear();
+    this.barTimes.clear();
     this.store.clear();
   }
 }

@@ -297,7 +297,8 @@ export class VisualEventsStore {
         if ("text" in handleObj && handleObj.text !== undefined) label.text = String(handleObj.text);
         if ("color" in handleObj) label.color = parseColor(handleObj.color);
         if ("textcolor" in handleObj) label.textcolor = parseColor(handleObj.textcolor);
-        if ("style" in handleObj && typeof handleObj.style === "string") label.style = handleObj.style;
+        if ("yloc" in handleObj && typeof handleObj.yloc === "string") label.yloc = handleObj.yloc;
+        if ("xloc" in handleObj && typeof handleObj.xloc === "string") label.xloc = handleObj.xloc;
       }
       switch (method) {
         case "set_text":
@@ -321,6 +322,12 @@ export class VisualEventsStore {
           break;
         case "set_style":
           if (typeof args[1] === "string") label.style = args[1];
+          break;
+        case "set_yloc":
+          if (typeof args[1] === "string") label.yloc = args[1];
+          break;
+        case "set_xloc":
+          if (typeof args[1] === "string") label.xloc = args[1];
           break;
       }
     }
@@ -551,7 +558,12 @@ export class VisualEventsBridge {
     if (typeof chart.createShape === "function") {
       for (const [id, label] of this.store.labels.entries()) {
         const key = `label_${id}`;
-        if (!Number.isFinite(label.x) || !Number.isFinite(label.y)) continue;
+        const ylocStr = String(label.yloc || "").toLowerCase();
+        const isStickedAbove = ylocStr.includes("abovebar");
+        const isStickedBelow = ylocStr.includes("belowbar");
+        const isSticked = isStickedAbove || isStickedBelow;
+
+        if (!Number.isFinite(label.x) || (!Number.isFinite(label.y) && !isSticked)) continue;
 
         if (label.isDirty && this.entityMap.has(key)) {
           const old = this.entityMap.get(key);
@@ -564,13 +576,40 @@ export class VisualEventsBridge {
         if (!this.entityMap.has(key)) {
           try {
             const t = this.resolveTime(label.x, label.xloc);
-            let shapeType = "text";
-            if (label.style?.includes("up")) shapeType = "arrow_up";
-            else if (label.style?.includes("down")) shapeType = "arrow_down";
-            else if (label.style === "flag") shapeType = "flag";
+            let shapeType = "arrow_down";
+            if (label.style && label.style.includes("up")) {
+              shapeType = "arrow_up";
+            } else if (label.style && label.style.includes("down")) {
+              shapeType = "arrow_down";
+            } else if (label.style === "none" || label.style === "style_none") {
+              shapeType = "text";
+            } else if (label.style === "flag") {
+              shapeType = "flag";
+            } else if (isStickedBelow) {
+              shapeType = "arrow_up";
+            } else {
+              shapeType = "arrow_down";
+            }
+
+            const point: Record<string, unknown> = { time: t };
+            if (isStickedAbove) {
+              point.channel = "high";
+              if (Number.isFinite(label.y)) point.price = label.y;
+            } else if (isStickedBelow) {
+              point.channel = "low";
+              if (Number.isFinite(label.y)) point.price = label.y;
+            } else if (Number.isFinite(label.y)) {
+              point.price = label.y;
+            } else {
+              point.channel = "close";
+            }
+
+            const fontSize = label.size === "small" ? 10 : label.size === "large" ? 15 : 12;
+            const shapeColor = label.color || "#2962FF";
+            const rawTextColor = label.textcolor || "#FFFFFF";
 
             const res = chart.createShape(
-              { time: t, price: label.y },
+              point as any,
               {
                 shape: shapeType,
                 text: label.text || "",
@@ -578,13 +617,15 @@ export class VisualEventsBridge {
                 disableSelection: true,
                 disableSave: true,
                 disableUndo: true,
+                filled: true,
+                showInObjectsTree: false,
+                zOrder: "top",
                 overrides: {
                   text: label.text || "",
-                  color: label.textcolor || "#FFFFFF",
-                  textColor: label.textcolor || "#FFFFFF",
-                  backgroundColor: label.color || "#2962FF",
-                  fontsize: label.size === "small" ? 10 : label.size === "large" ? 15 : 12,
-                  fillBackground: Boolean(label.color),
+                  color: shapeColor,
+                  backgroundColor: shapeColor,
+                  textColor: rawTextColor,
+                  fontsize: fontSize,
                 },
               }
             );

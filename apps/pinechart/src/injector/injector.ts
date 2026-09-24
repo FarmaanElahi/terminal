@@ -5,8 +5,7 @@
  * Executes synchronously at document_start before any page scripts or TradingView runs.
  */
 
-import { transpileToPineJS } from "@opus-aether-ai/pine-transpiler";
-import { VisualEventsHostBridge } from "./visual-renderer.js";
+import { PineEngine } from "../engine/pine-engine.js";
 import type {
   BrokerChartOptions,
   CustomIndicatorsGetter,
@@ -44,30 +43,53 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     ""
   );
 
-  const dynamicStudies: Map<string, { id: string; name: string; code: string }> = new Map();
-
   const getActiveWidget = (): any => {
     if (window.__pineChartActiveWidget) return window.__pineChartActiveWidget;
 
-    // Scan window for tradingview container objects
-    for (const key of Object.keys(window)) {
-      if (/^tradingview_[a-zA-Z0-9]+$/.test(key)) {
-        const cand = (window as any)[key];
-        if (cand && (typeof cand.activeChart === "function" || typeof cand.chart === "function")) {
-          window.__pineChartActiveWidget = cand;
-          return cand;
-        }
+    // 1. Zerodha Kite's chartGlobalVars.tvWidget (primary chart widget in tv.zerodha.com)
+    const cgv = (window as any).chartGlobalVars;
+    if (cgv?.tvWidget && (typeof cgv.tvWidget.activeChart === "function" || typeof cgv.tvWidget.chart === "function")) {
+      window.__pineChartActiveWidget = cgv.tvWidget;
+      try { if (window.top && window.top !== window) window.top.__pineChartActiveWidget = cgv.tvWidget; } catch {}
+      return cgv.tvWidget;
+    }
+
+    // 2. Direct tradingViewApi / tvWidget
+    const directCandidates = [
+      (window as any).tradingViewApi,
+      (window as any).tradingviewApi,
+      (window as any).tvWidget,
+      (window as any)._tvWidget,
+    ];
+    for (const cand of directCandidates) {
+      if (cand && (typeof cand.activeChart === "function" || typeof cand.chart === "function")) {
+        window.__pineChartActiveWidget = cand;
+        try { if (window.top && window.top !== window) window.top.__pineChartActiveWidget = cand; } catch {}
+        return cand;
       }
     }
 
-    if (
-      (window as any).tvWidget &&
-      (typeof (window as any).tvWidget.activeChart === "function" ||
-        typeof (window as any).tvWidget.chart === "function")
-    ) {
-      window.__pineChartActiveWidget = (window as any).tvWidget;
-      return (window as any).tvWidget;
+    // 3. Scan window for any object with activeChart or chart
+    for (const key of Object.keys(window)) {
+      try {
+        const cand = (window as any)[key];
+        if (cand && typeof cand === "object" && (typeof cand.activeChart === "function" || typeof cand.chart === "function")) {
+          window.__pineChartActiveWidget = cand;
+          try { if (window.top && window.top !== window) window.top.__pineChartActiveWidget = cand; } catch {}
+          return cand;
+        }
+      } catch {}
     }
+
+    // 4. Scan parent / top if accessible
+    try {
+      if (window.parent && window.parent !== window) {
+        const pCgv = (window.parent as any).chartGlobalVars;
+        if (pCgv?.tvWidget && typeof pCgv.tvWidget.activeChart === "function") {
+          return pCgv.tvWidget;
+        }
+      }
+    } catch {}
 
     return null;
   };
@@ -101,52 +123,24 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     ) as HTMLElement | null;
   };
 
-  const hostBridge = new VisualEventsHostBridge(getChartApi, getContainer);
+  const pineEngine = new PineEngine({
+    enableDrawings: true,
+    getChartApi,
+    getContainer,
+  });
 
-  let commitTimer: ReturnType<typeof setTimeout> | null = null;
-  let commitRetries = 0;
-  function scheduleCommit(): void {
-    if (commitTimer) clearTimeout(commitTimer);
-    commitTimer = setTimeout(() => {
-      const chart = getChartApi();
-      if (!chart) {
-        if (commitRetries < 20) {
-          commitRetries++;
-          const delay = Math.min(200 * commitRetries, 2000);
-          console.log(
-            `%c[PineChart:Visual]%c Chart API not ready yet, retrying sync in ${delay}ms (attempt ${commitRetries}/20)...`,
-            "color: #f59e0b; font-weight: bold;",
-            ""
-          );
-          commitTimer = setTimeout(scheduleCommit, delay);
-        }
-        return;
-      }
-      commitRetries = 0;
-      hostBridge.commit();
-    }, 60);
-  }
-
-  // 1. Immediately load any persisted scripts from localStorage into memory
+  // 1. Immediately load any persisted scripts from localStorage into PineEngine
   try {
     const raw = localStorage.getItem(RUNTIME_STUDIES_STORAGE_KEY);
     if (raw) {
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
-        for (const item of list) {
-          if (item && item.id && typeof item.code === "string" && item.code.trim()) {
-            dynamicStudies.set(item.id, {
-              id: item.id,
-              name: item.name || "Custom Indicator",
-              code: item.code,
-            });
-          }
-        }
+        pineEngine.setScripts(list);
         console.log(
-          `%c[PineChart:Visual]%c Loaded ${dynamicStudies.size} persisted user study/studies from localStorage:`,
+          `%c[PineChart:Visual]%c Loaded ${pineEngine.getScripts().length} persisted user study/studies from localStorage:`,
           "color: #8b5cf6; font-weight: bold;",
           "",
-          Array.from(dynamicStudies.values()).map((s) => s.name)
+          pineEngine.getScripts().map((s) => s.name)
         );
       }
     }
@@ -165,28 +159,14 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
       payload
     ) {
       if (Array.isArray(payload)) {
-        dynamicStudies.clear();
-        hostBridge.clear();
-        for (const item of payload) {
-          if (item && item.id && typeof item.code === "string" && item.code.trim()) {
-            dynamicStudies.set(item.id, {
-              id: item.id,
-              name: item.name || "Custom Indicator",
-              code: item.code,
-            });
-          }
-        }
+        pineEngine.setScripts(payload);
       } else if (payload.id && typeof payload.code === "string" && payload.code.trim()) {
-        dynamicStudies.set(payload.id, {
-          id: payload.id,
-          name: payload.name || "Custom Indicator",
-          code: payload.code,
-        });
+        pineEngine.setScript(payload.code, payload.name, payload.id);
       }
 
       // Sync into localStorage
       try {
-        const list = Array.from(dynamicStudies.values());
+        const list = pineEngine.getScripts();
         if (list.length > 0) {
           localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
         } else {
@@ -196,156 +176,9 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     }
   });
 
-  // 3. Generate custom studies from user Pine scripts
-  function getCustomStudies(PineJS: PineJSRuntime): CustomStudy[] {
-    const studies: CustomStudy[] = [];
-
-    // Dynamic user Pine scripts
-    for (const item of dynamicStudies.values()) {
-      try {
-        if (!item.code) continue;
-        const res = transpileToPineJS(item.code, item.id, item.name);
-        if (res.success && res.indicatorFactory) {
-          const userStudy = res.indicatorFactory(PineJS as any) as unknown as CustomStudy;
-          if (userStudy) {
-            userStudy.name = item.name;
-            if (userStudy.metainfo) {
-              userStudy.metainfo.name = item.name;
-              userStudy.metainfo.description = item.name;
-              if (!userStudy.metainfo.shortDescription) {
-                userStudy.metainfo.shortDescription = item.name;
-              }
-              if (!userStudy.metainfo.format) userStudy.metainfo.format = { type: "inherit" };
-              if (userStudy.metainfo.precision === undefined) userStudy.metainfo.precision = 2;
-            }
-
-            // Hook study constructor and main() to consume visual events stream
-            const OrigCtor = userStudy.constructor;
-            userStudy.constructor = function (this: any) {
-              console.log(
-                `%c[PineChart:Visual]%c userStudy.constructor called for indicator "${item.name}"`,
-                "color: #10b981; font-weight: bold;",
-                ""
-              );
-              const target = this && typeof this === "object" ? this : {};
-              const instance = typeof OrigCtor === "function" ? OrigCtor.call(target) || target : target;
-              const origMain = instance.main || target.main;
-
-              const wrappedMain = function (this: any, ctx: any, inputs: any) {
-                const vals = origMain ? origMain.call(this, ctx, inputs) : [];
-
-                // Extract bar time and index to map Pine coordinates to Unix timestamps
-                let barTimeMs: number | null = null;
-                if (typeof PineJS?.Std?.time === "function") {
-                  try {
-                    const t = Number(PineJS.Std.time(ctx));
-                    if (Number.isFinite(t) && t > 0) barTimeMs = t;
-                  } catch {}
-                }
-                if (!barTimeMs && (ctx as any)?.symbol?.time) {
-                  const t = Number((ctx as any).symbol.time);
-                  if (Number.isFinite(t) && t > 0) barTimeMs = t;
-                }
-                if (!barTimeMs && typeof (ctx as any)?.f_time === "function") {
-                  try {
-                    const t = Number((ctx as any).f_time());
-                    if (Number.isFinite(t) && t > 0) barTimeMs = t;
-                  } catch {}
-                }
-
-                const rawEvents = vals && (vals as any).__visualEvents;
-                const barIdx =
-                  typeof ctx?.bar_index === "number"
-                    ? ctx.bar_index
-                    : Array.isArray(rawEvents) && rawEvents[0]?.barIndex !== undefined
-                    ? rawEvents[0].barIndex
-                    : undefined;
-
-                if (barIdx !== undefined && barTimeMs !== null) {
-                  hostBridge.recordBarTime(barIdx, barTimeMs);
-                }
-
-                if (Array.isArray(rawEvents) && rawEvents.length > 0) {
-                  console.log(
-                    `%c[PineChart:Visual]%c Ingesting ${rawEvents.length} visual event(s) at bar ${barIdx ?? "?"} (time: ${barTimeMs ? new Date(barTimeMs).toISOString() : "?"}):`,
-                    "color: #8b5cf6; font-weight: bold;",
-                    "",
-                    rawEvents.map((e: any) => `${e.call} (id=${e.pineHandleId})`)
-                  );
-                  hostBridge.ingestBarEvents(rawEvents);
-                  scheduleCommit();
-                }
-                return vals;
-              };
-
-              target.main = wrappedMain;
-              instance.main = wrappedMain;
-              return instance;
-            } as unknown as CustomStudy["constructor"];
-
-            studies.push(userStudy);
-          }
-        }
-      } catch (err) {
-        console.warn(`[PineChart] Could not instantiate study "${item.name}":`, err);
-      }
-    }
-
-    return studies;
-  }
-
-  // 5. Chained indicators getter
-  function createChainedGetter(originalGetter?: CustomIndicatorsGetter): CustomIndicatorsGetter {
-    return function (this: unknown, PineJS: PineJSRuntime) {
-      console.log(
-        "%c[PineChart:Visual]%c Custom indicators requested by TradingView chart",
-        "color: #3b82f6; font-weight: bold;",
-        ""
-      );
-
-      const zerodhaPromise =
-        typeof originalGetter === "function"
-          ? Promise.resolve().then(() => originalGetter.call(this, PineJS))
-          : Promise.resolve([]);
-
-      const customPromise = Promise.resolve().then(() => getCustomStudies(PineJS));
-
-      return Promise.allSettled([zerodhaPromise, customPromise]).then(([zRes, cRes]) => {
-        const zList = zRes.status === "fulfilled" && Array.isArray(zRes.value) ? zRes.value : [];
-        const cList = cRes.status === "fulfilled" && Array.isArray(cRes.value) ? cRes.value : [];
-
-        console.log(
-          `%c[PineChart:Visual]%c Merged ${zList.length} Zerodha studies with ${cList.length} Custom studies:`,
-          "color: #10b981; font-weight: bold;",
-          "",
-          cList.map((s) => s.name)
-        );
-
-        return [...zList, ...cList];
-      });
-    };
-  }
-
-  // 6. Hook options object
+  // 3. Hook broker options object
   function hookOptionsObject(opts: BrokerChartOptions): void {
-    if (!opts || typeof opts !== "object" || opts.__terminalHooked) {
-      return;
-    }
-    opts.__terminalHooked = true;
-
-    console.log(
-      "%c[PineChart]%c Intercepted chart config options object!",
-      "color: #10b981; font-weight: bold;",
-      "",
-      opts
-    );
-
-    const originalGetter = (opts.getCustomIndicators ||
-      opts.custom_indicators_getter) as CustomIndicatorsGetter | undefined;
-    const chainedGetter = createChainedGetter(originalGetter);
-
-    opts.getCustomIndicators = chainedGetter;
-    opts.custom_indicators_getter = chainedGetter;
+    pineEngine.hookBrokerOptions(opts);
   }
 
   // 7. Trap window.tradingview_<hash> container properties
@@ -377,7 +210,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
             ) {
               window.__pineChartActiveWidget = val;
               attachPineButtonToWidget(val);
-              hostBridge.commit();
+              pineEngine.commitDrawings();
             }
           }
         },
@@ -524,7 +357,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
             "color: #10b981; font-weight: bold;",
             ""
           );
-          hostBridge.commit();
+          pineEngine.commitDrawings();
         });
       } catch {}
     }
@@ -671,7 +504,47 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     hookWidget(tv);
   }
 
+  // 13. Trap and poll window.chartGlobalVars for Zerodha Kite tvWidget
+  let _cgv = (window as any).chartGlobalVars;
+  try {
+    Object.defineProperty(window, "chartGlobalVars", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return _cgv;
+      },
+      set(newCgv) {
+        _cgv = newCgv;
+        if (_cgv?.tvWidget) {
+          const w = _cgv.tvWidget;
+          window.__pineChartActiveWidget = w;
+          attachPineButtonToWidget(w);
+          pineEngine.commitDrawings();
+        }
+      },
+    });
+  } catch {}
+
+  const pollForWidget = () => {
+    const w = getActiveWidget();
+    if (w) {
+      attachPineButtonToWidget(w);
+      if (typeof w.onChartReady === "function" && !(w as any).__pineChartReadyHooked) {
+        (w as any).__pineChartReadyHooked = true;
+        try {
+          w.onChartReady(() => {
+            attachPineButtonToWidget(w);
+            pineEngine.commitDrawings();
+          });
+        } catch {}
+      }
+    }
+  };
+
   scanAndTrapContainers();
+  pollForWidget();
   const scanInterval = setInterval(scanAndTrapContainers, 5);
+  const widgetInterval = setInterval(pollForWidget, 100);
   setTimeout(() => clearInterval(scanInterval), 5000);
+  setTimeout(() => clearInterval(widgetInterval), 25000);
 })();

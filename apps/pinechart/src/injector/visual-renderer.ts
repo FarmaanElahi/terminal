@@ -357,7 +357,8 @@ export class VisualEventsStore {
         if ("text" in handleObj && handleObj.text !== undefined) label.text = String(handleObj.text);
         if ("color" in handleObj) label.color = parseColor(handleObj.color);
         if ("textcolor" in handleObj) label.textcolor = parseColor(handleObj.textcolor);
-        if ("style" in handleObj && typeof handleObj.style === "string") label.style = handleObj.style;
+        if ("yloc" in handleObj && typeof handleObj.yloc === "string") label.yloc = handleObj.yloc;
+        if ("xloc" in handleObj && typeof handleObj.xloc === "string") label.xloc = handleObj.xloc;
       }
 
       switch (method) {
@@ -382,6 +383,12 @@ export class VisualEventsStore {
           break;
         case "set_style":
           if (typeof args[1] === "string") label.style = args[1];
+          break;
+        case "set_yloc":
+          if (typeof args[1] === "string") label.yloc = args[1];
+          break;
+        case "set_xloc":
+          if (typeof args[1] === "string") label.xloc = args[1];
           break;
       }
 
@@ -497,6 +504,16 @@ export class TVDrawingsRenderer {
       this.entityMap.delete(key);
     }
 
+    let ownerStudyId: string | undefined;
+    try {
+      if (typeof chart.getAllStudies === "function") {
+        const studies = chart.getAllStudies();
+        if (Array.isArray(studies) && studies.length > 0) {
+          ownerStudyId = String(studies[0].id);
+        }
+      }
+    } catch {}
+
     // 2. Sync Boxes -> TradingView 'rectangle' multipoint shape
     if (typeof chart.createMultipointShape === "function") {
       for (const [id, box] of store.boxes.entries()) {
@@ -545,6 +562,10 @@ export class TVDrawingsRenderer {
                 disableSelection: true, // 100% Read-only
                 disableSave: true,      // 100% Read-only
                 disableUndo: true,      // 100% Read-only
+                filled: Boolean(box.bgcolor),
+                showInObjectsTree: false,
+                zOrder: "top",
+                ...(ownerStudyId ? { ownerStudyId } : {}),
                 overrides: {
                   backgroundColor: box.bgcolor || "rgba(33, 150, 243, 0.18)",
                   color: box.border_color || "#2196F3",
@@ -609,6 +630,9 @@ export class TVDrawingsRenderer {
                 disableSelection: true, // 100% Read-only
                 disableSave: true,      // 100% Read-only
                 disableUndo: true,      // 100% Read-only
+                showInObjectsTree: false,
+                zOrder: "top",
+                ...(ownerStudyId ? { ownerStudyId } : {}),
                 overrides: {
                   linecolor: line.color || "#FF9800",
                   linewidth: line.width || 1,
@@ -632,8 +656,14 @@ export class TVDrawingsRenderer {
       for (const [id, label] of store.labels.entries()) {
         const key = `label_${id}`;
 
+        const ylocStr = String(label.yloc || "").toLowerCase();
+        const isStickedAbove = ylocStr.includes("abovebar");
+        const isStickedBelow = ylocStr.includes("belowbar");
+        const isSticked = isStickedAbove || isStickedBelow;
+
         // Skip if coordinates are uninitialized or NaN (e.g. label.new(na, na, ...))
-        if (!Number.isFinite(label.x) || !Number.isFinite(label.y)) {
+        // StickedPoint anchors directly to high/low channel, so numeric price is not mandatory
+        if (!Number.isFinite(label.x) || (!Number.isFinite(label.y) && !isSticked)) {
           continue;
         }
 
@@ -651,26 +681,49 @@ export class TVDrawingsRenderer {
           try {
             const t = this.resolveTime(label.x, label.xloc);
 
-            // Determine valid TradingView Charting Library shape type
-            let shapeType = "text";
+            // Arrow shape as requested: arrow_down / arrow_up based on style and yloc
+            let shapeType = "arrow_down";
             if (label.style && label.style.includes("up")) {
               shapeType = "arrow_up";
             } else if (label.style && label.style.includes("down")) {
               shapeType = "arrow_down";
+            } else if (label.style === "none" || label.style === "style_none") {
+              shapeType = "text";
             } else if (label.style === "flag") {
               shapeType = "flag";
+            } else if (isStickedBelow) {
+              shapeType = "arrow_up";
+            } else {
+              shapeType = "arrow_down";
+            }
+
+            // StickedPoint: Determined by an OHLC price channel ('high' or 'low') on a bar at a specified timestamp.
+            // PricedPoint: Determined by a numeric price on a bar at a specified timestamp.
+            const point: Record<string, unknown> = { time: t };
+            if (isStickedAbove) {
+              point.channel = "high";
+              if (Number.isFinite(label.y)) point.price = label.y;
+            } else if (isStickedBelow) {
+              point.channel = "low";
+              if (Number.isFinite(label.y)) point.price = label.y;
+            } else if (Number.isFinite(label.y)) {
+              point.price = label.y;
+            } else {
+              point.channel = "close";
             }
 
             console.log(
-              `%c[PineChart:Visual]%c Creating label [id=${id}] shape="${shapeType}" at (${t}, ${label.y}): "${label.text}"`,
+              `%c[PineChart:Visual]%c Creating label [id=${id}] shape="${shapeType}" at (${t}, ${point.channel ? `channel:${point.channel}` : `price:${point.price}`}): "${label.text}"`,
               "color: #10b981; font-weight: bold;",
               ""
             );
 
             const fontSize = label.size === "small" ? 10 : label.size === "large" ? 15 : 12;
+            const shapeColor = label.color || "#2962FF";
+            const rawTextColor = label.textcolor || "#FFFFFF";
 
             const res = chart.createShape(
-              { time: t, price: label.y },
+              point as any,
               {
                 shape: shapeType,
                 text: label.text || "",
@@ -678,13 +731,16 @@ export class TVDrawingsRenderer {
                 disableSelection: true, // 100% Read-only
                 disableSave: true,      // 100% Read-only
                 disableUndo: true,      // 100% Read-only
+                filled: true,
+                showInObjectsTree: false,
+                zOrder: "top",
+                ...(ownerStudyId ? { ownerStudyId } : {}),
                 overrides: {
                   text: label.text || "",
-                  color: label.textcolor || "#FFFFFF",
-                  textColor: label.textcolor || "#FFFFFF",
-                  backgroundColor: label.color || "#2962FF",
+                  color: shapeColor,
+                  backgroundColor: shapeColor,
+                  textColor: rawTextColor,
                   fontsize: fontSize,
-                  fillBackground: Boolean(label.color),
                 },
               }
             );
@@ -885,7 +941,7 @@ export class VisualEventsHostBridge {
   public barTimes: Map<number, number> = new Map();
 
   constructor(
-    getChartApi: () => any,
+    private getChartApi: () => any,
     getContainer: () => HTMLElement | null
   ) {
     this.drawingsRenderer = new TVDrawingsRenderer(getChartApi, (val, xloc) => this.resolveTime(val, xloc));
@@ -955,6 +1011,17 @@ export class VisualEventsHostBridge {
         return Math.floor(singleTime / 1000);
       }
     }
+
+    // Fallback: chart visible range end, or current time
+    try {
+      const chart = this.getChartApi();
+      if (chart && typeof chart.getVisibleRange === "function") {
+        const vr = chart.getVisibleRange();
+        if (vr && Number.isFinite(vr.to)) {
+          return Math.floor(vr.to);
+        }
+      }
+    } catch {}
 
     // Fallback: current time in seconds
     return Math.floor(Date.now() / 1000);

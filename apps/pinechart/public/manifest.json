@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PineChart",
   "version": "1.0.0",
-  "description": "Pine Studio IDE & TradingView Dynamic Indicator Engine for Zerodha Kite",
+  "description": "Floating Pine Studio IDE & TradingView Dynamic Indicator Engine for Zerodha Kite",
   "permissions": [
     "storage",
     "tabs"
@@ -15,7 +15,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Open Pine Studio"
+    "default_title": "Toggle Pine Studio"
   },
   "content_scripts": [
     {
@@ -40,6 +40,26 @@
       ],
       "run_at": "document_start",
       "all_frames": true
+    },
+    {
+      "matches": [
+        "*://kite.zerodha.com/*"
+      ],
+      "js": [
+        "overlay.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "index.html",
+        "assets/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
     }
   ]
 }

@@ -216,6 +216,21 @@ export function App(): React.ReactElement {
       const updated = await saveUserPineScript(scriptToSave);
       setScripts(updated);
 
+      // Forward to parent window (if running in floating overlay on Kite)
+      if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+        window.parent.postMessage(
+          {
+            type: autoReload ? "PINE_SAVE_AND_RELOAD" : "PINE_SAVE_SCRIPT",
+            payload: {
+              id: scriptToSave.id,
+              name,
+              code,
+            },
+          },
+          "*"
+        );
+      }
+
       if (autoReload && typeof chrome !== "undefined" && chrome.tabs) {
         // Find Zerodha Kite or TV tabs to reload
         chrome.tabs.query({}, (tabs) => {
@@ -230,7 +245,7 @@ export function App(): React.ReactElement {
             chartTabs.forEach((t) => {
               if (t.id) chrome.tabs.reload(t.id);
             });
-            setStatusMessage(`Saved "${name}"! Reloaded ${chartTabs.length} Zerodha chart tab(s).`);
+            setStatusMessage(`Saved "${name}"! Applying & reloading chart...`);
           } else {
             setStatusMessage(`Saved "${name}"! Open a Zerodha Kite chart tab to view your indicator.`);
           }

@@ -27,21 +27,16 @@ import {
 import { validatePineScript } from "../transpiler/compiler.js";
 import type { UserPineScript, ValidationError } from "../types.js";
 
-const DEFAULT_BLANK_SCRIPT = `//@version=5
-indicator("Custom Multi-EMA", overlay=true)
+const DEFAULT_BLANK_SCRIPT = `//@version=6
+indicator("My Custom Indicator", overlay=true)
 
-// Fast & Slow EMAs
-emaFast = ta.ema(close, 20)
-emaSlow = ta.ema(close, 50)
-
-plot(emaFast, color=color.green, title="EMA 20", linewidth=2)
-plot(emaSlow, color=color.red, title="EMA 50", linewidth=2)
+plot(close, "Close")
 `;
 
 const TEMPLATES: { name: string; code: string }[] = [
   {
     name: "Multi-EMA Cross",
-    code: `//@version=5
+    code: `//@version=6
 indicator("Multi-EMA Cross", overlay=true)
 
 fast = ta.ema(close, 9)
@@ -55,7 +50,7 @@ plot(slow, color=color.red, title="EMA 50", linewidth=2)
   },
   {
     name: "Bollinger Bands",
-    code: `//@version=5
+    code: `//@version=6
 indicator("Bollinger Bands Custom", overlay=true)
 
 length = 20
@@ -83,7 +78,7 @@ function sanitizeIndicatorId(name: string): string {
 
 export function App(): React.ReactElement {
   const [scripts, setScripts] = useState<UserPineScript[]>([]);
-  const [activeScriptId, setActiveScriptId] = useState<string>("");
+  const [activeScriptId, setActiveScriptId] = useState<string | null>(null);
   const [code, setCode] = useState<string>(DEFAULT_BLANK_SCRIPT);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
   const [statusMessage, setStatusMessage] = useState<string>("Compiler ready. Write or edit Pine Script and click Save & Apply.");
@@ -105,17 +100,10 @@ export function App(): React.ReactElement {
           setCode(selected.code);
         }
       } else {
-        const initialName = extractIndicatorName(DEFAULT_BLANK_SCRIPT, "Custom Multi-EMA");
-        const initial: UserPineScript = {
-          id: sanitizeIndicatorId(initialName),
-          name: initialName,
-          code: DEFAULT_BLANK_SCRIPT,
-          updatedAt: Date.now(),
-        };
-        const saved = await saveUserPineScript(initial);
-        setScripts(saved);
-        setActiveScriptId(initial.id);
-        setCode(initial.code);
+        // Start fresh with no auto-saved indicators
+        setScripts([]);
+        setActiveScriptId(null);
+        setCode(DEFAULT_BLANK_SCRIPT);
       }
     })();
   }, []);
@@ -155,21 +143,41 @@ export function App(): React.ReactElement {
 
   const handleDeleteScript = async (idToDelete: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (scripts.length <= 1) {
-      setStatusMessage("Cannot delete the only script.");
-      setStatusKind("error");
-      return;
-    }
-
     const updated = await deleteUserPineScript(idToDelete);
     setScripts(updated);
-    if (activeScriptId === idToDelete) {
-      const nextScript = updated[0];
-      if (nextScript) {
-        setActiveScriptId(nextScript.id);
-        setCode(nextScript.code);
+    if (updated.length > 0) {
+      if (activeScriptId === idToDelete) {
+        const nextScript = updated[0];
+        if (nextScript) {
+          setActiveScriptId(nextScript.id);
+          setCode(nextScript.code);
+        }
+      }
+    } else {
+      setActiveScriptId(null);
+      setCode(DEFAULT_BLANK_SCRIPT);
+    }
+
+    // Sync deletion across window and parent overlay
+    if (typeof window !== "undefined") {
+      window.postMessage(
+        {
+          type: "PINE_SYNC_STUDIES",
+          payload: updated,
+        },
+        "*"
+      );
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(
+          {
+            type: "PINE_SYNC_STUDIES",
+            payload: updated,
+          },
+          "*"
+        );
       }
     }
+
     setStatusMessage("Script deleted.");
     setStatusKind("idle");
   };
@@ -215,6 +223,7 @@ export function App(): React.ReactElement {
 
       const updated = await saveUserPineScript(scriptToSave);
       setScripts(updated);
+      setActiveScriptId(scriptToSave.id);
 
       // Forward to parent window (if running in floating overlay on Kite)
       if (typeof window !== "undefined" && window.parent && window.parent !== window) {
@@ -299,7 +308,7 @@ export function App(): React.ReactElement {
             <span className="text-[var(--muted-foreground)]">/</span>
             <span className="font-medium text-xs text-[var(--foreground)]">Pine Studio</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              v5 / v6
+              v6
             </span>
           </div>
         </div>
@@ -362,35 +371,42 @@ export function App(): React.ReactElement {
 
             {/* Scripts List */}
             <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
-              {scripts.map((s) => {
-                const isActive = s.id === activeScriptId;
-                return (
-                  <div
-                    key={s.id}
-                    onClick={() => handleSelectScript(s.id)}
-                    className={`group flex items-center justify-between px-2.5 py-2 rounded-sm text-xs cursor-pointer transition-colors ${
-                      isActive
-                        ? "bg-primary/15 text-primary font-medium border border-primary/30"
-                        : "text-[var(--foreground)] hover:bg-[var(--muted)]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <FileCode className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-primary" : "text-[var(--muted-foreground)]"}`} />
-                      <span className="truncate">{s.name}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteScript(s.id, e)}
-                      disabled={scripts.length <= 1}
-                      title="Delete script"
-                      className="opacity-0 group-hover:opacity-100 p-1 hover:bg-rose-500/20 hover:text-rose-400 rounded text-[var(--muted-foreground)] transition-all disabled:hidden"
+              {scripts.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-[var(--muted-foreground)]">
+                  No saved indicators.
+                  <br />
+                  <span className="text-[10px] opacity-75">Click Save or New to create one.</span>
+                </div>
+              ) : (
+                scripts.map((s) => {
+                  const isActive = s.id === activeScriptId;
+                  return (
+                    <div
+                      key={s.id}
+                      onClick={() => handleSelectScript(s.id)}
+                      className={`group flex items-center justify-between px-2.5 py-2 rounded-sm text-xs cursor-pointer transition-colors ${
+                        isActive
+                          ? "bg-primary/15 text-primary font-medium border border-primary/30"
+                          : "text-[var(--foreground)] hover:bg-[var(--muted)]"
+                      }`}
                     >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="flex items-center gap-2 truncate">
+                        <FileCode className={`h-3.5 w-3.5 shrink-0 ${isActive ? "text-primary" : "text-[var(--muted-foreground)]"}`} />
+                        <span className="truncate">{s.name}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteScript(s.id, e)}
+                        title="Delete script"
+                        className="opacity-0 group-hover:opacity-100 p-1 hover:bg-rose-500/20 hover:text-rose-400 rounded text-[var(--muted-foreground)] transition-all cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             {/* Templates Section */}

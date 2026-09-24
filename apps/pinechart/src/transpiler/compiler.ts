@@ -6,9 +6,8 @@
 
 import {
   canTranspilePineScript,
-  extractMetadata,
   transpileToPineJS,
-  type TranspileResult,
+  type TranspileToPineJSResult,
 } from "@opus-aether-ai/pine-transpiler";
 import type { ValidationResult } from "../types.js";
 
@@ -32,7 +31,7 @@ export function validatePineScript(
 
   // 1. Check transpiler compatibility
   const check = canTranspilePineScript(trimmed);
-  if (!check.transpilable) {
+  if (!check.valid) {
     return {
       valid: false,
       id: scriptId,
@@ -45,13 +44,13 @@ export function validatePineScript(
     };
   }
 
-  // 2. Extract metadata
+  // 2. Extract name
   try {
-    const meta = extractMetadata(trimmed);
-    const resolvedName = meta.title || scriptName;
+    const match = trimmed.match(/indicator\s*\(\s*["']([^"']+)["']/i);
+    const resolvedName = match?.[1]?.trim() || scriptName;
 
     // 3. Transpile to PineJS
-    const transpileRes: TranspileResult = transpileToPineJS(trimmed, scriptId, resolvedName);
+    const transpileRes: TranspileToPineJSResult = transpileToPineJS(trimmed, scriptId, resolvedName);
 
     if (!transpileRes.success) {
       return {
@@ -60,9 +59,9 @@ export function validatePineScript(
         name: resolvedName,
         errors: [
           {
-            message: transpileRes.error?.message || "Failed to transpile Pine Script to PineJS.",
-            line: (transpileRes.error as { line?: number })?.line,
-            column: (transpileRes.error as { column?: number })?.column,
+            message: transpileRes.error || "Failed to transpile Pine Script to PineJS.",
+            line: transpileRes.errorLine,
+            column: transpileRes.errorColumn,
           },
         ],
       };

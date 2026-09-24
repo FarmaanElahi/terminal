@@ -24,20 +24,22 @@
           }))
       : [];
 
-    if (list.length > 0) {
-      try {
+    try {
+      if (list.length > 0) {
         localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
-      } catch (e) {}
+      } else {
+        localStorage.removeItem(RUNTIME_STUDIES_STORAGE_KEY);
+      }
+    } catch (e) {}
 
-      window.postMessage(
-        {
-          source: "pinechart-bridge",
-          type: "PINE_SYNC_STUDIES",
-          payload: list,
-        },
-        "*"
-      );
-    }
+    window.postMessage(
+      {
+        source: "pinechart-bridge",
+        type: "PINE_SYNC_STUDIES",
+        payload: list,
+      },
+      "*"
+    );
   }
 
   if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
@@ -47,7 +49,7 @@
 
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== "local") return;
-      if (changes[PINE_SCRIPTS_KEY] && changes[PINE_SCRIPTS_KEY].newValue) {
+      if (changes[PINE_SCRIPTS_KEY]) {
         syncScripts(changes[PINE_SCRIPTS_KEY].newValue);
       }
     });

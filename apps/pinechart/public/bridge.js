@@ -1,0 +1,55 @@
+/**
+ * PineChart — Companion Content Script (ISOLATED world)
+ *
+ * Runs across all frames at document_start.
+ * Reads chrome.storage.local and bridges saved Pine scripts to the page and localStorage.
+ */
+
+(function () {
+  "use strict";
+
+  const PINE_SCRIPTS_KEY = "terminal_pine_user_scripts_v1";
+  const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
+
+  function syncScripts(raw) {
+    const list = Array.isArray(raw)
+      ? raw
+          .filter(
+            (s) => s && s.id && typeof s.code === "string" && s.code.trim()
+          )
+          .map((s) => ({
+            id: s.id,
+            name: s.name || "Custom Indicator",
+            code: s.code,
+          }))
+      : [];
+
+    if (list.length > 0) {
+      try {
+        localStorage.setItem(RUNTIME_STUDIES_STORAGE_KEY, JSON.stringify(list));
+      } catch (e) {}
+
+      window.postMessage(
+        {
+          source: "pinechart-bridge",
+          type: "PINE_SYNC_STUDIES",
+          payload: list,
+        },
+        "*"
+      );
+    }
+  }
+
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get([PINE_SCRIPTS_KEY], (res) => {
+      syncScripts(res[PINE_SCRIPTS_KEY]);
+    });
+
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local") return;
+      if (changes[PINE_SCRIPTS_KEY] && changes[PINE_SCRIPTS_KEY].newValue) {
+        syncScripts(changes[PINE_SCRIPTS_KEY].newValue);
+      }
+    });
+  }
+})();

@@ -1,6 +1,5 @@
 import {
   ExternalLink,
-  FileCode,
   Layers,
   RefreshCw,
   Settings as SettingsIcon,
@@ -144,16 +143,6 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleTogglePineStudio = (): void => {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query) return;
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const activeTab = tabs[0];
-      if (activeTab?.id) {
-        chrome.tabs.sendMessage(activeTab.id, { type: "TOGGLE_PINE_STUDIO" });
-      }
-    });
-  };
-
   if (!isReady) {
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-background text-xs text-muted-foreground">
@@ -212,15 +201,6 @@ export function App(): React.ReactElement {
             className="flex h-6 w-6 items-center justify-center rounded-sm hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
           >
             <ExternalLink className="h-3 w-3" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTogglePineStudio}
-            title="Toggle Pine Studio on Active Chart"
-            className="flex h-6 w-6 items-center justify-center rounded-sm hover:bg-muted/60 hover:text-foreground transition-colors cursor-pointer"
-          >
-            <FileCode className="h-3 w-3" />
           </button>
 
           <button

@@ -34,7 +34,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         tab: path.resolve(__dirname, "src/tab/index.html"),
-        studio: path.resolve(__dirname, "src/pine/studio/index.html"),
       },
     },
   },

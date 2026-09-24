@@ -4,9 +4,11 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import {
   AlertCircle,
   CheckCircle2,
+  ExternalLink,
   FileCode,
   Play,
   Plus,
+  RotateCw,
   Save,
   Trash2,
 } from "lucide-react";
@@ -17,18 +19,25 @@ import {
   loadUserPineScripts,
   saveUserPineScript,
 } from "../storage.js";
-import {
-  extractIndicatorName,
-  sanitizeIndicatorId,
-  validateAndCompilePineScript,
-} from "../transpiler/compiler.js";
+import { validatePineScript } from "../transpiler/compiler.js";
 import type { UserPineScript, ValidationError } from "../types.js";
 
 const DEFAULT_BLANK_SCRIPT = `//@version=5
 indicator("My Custom Indicator", overlay=true)
 
-plot(close, "Close Price")
+// Plot moving averages
+plot(ta.ema(close, 20), color=color.green, title="EMA 20")
+plot(ta.ema(close, 50), color=color.red, title="EMA 50")
 `;
+
+function extractIndicatorName(code: string, fallback: string): string {
+  const match = code.match(/indicator\s*\(\s*["']([^"']+)["']/);
+  return match?.[1] ? match[1].trim() : fallback;
+}
+
+function sanitizeIndicatorId(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 40) || "custom_indicator";
+}
 
 export function App(): React.ReactElement {
   const [scripts, setScripts] = useState<UserPineScript[]>([]);
@@ -53,7 +62,6 @@ export function App(): React.ReactElement {
           setCode(selected.code);
         }
       } else {
-        // Initialize with bare starter script
         const initialName = extractIndicatorName(DEFAULT_BLANK_SCRIPT, "My Custom Indicator");
         const initial: UserPineScript = {
           id: sanitizeIndicatorId(initialName),
@@ -69,12 +77,10 @@ export function App(): React.ReactElement {
     })();
   }, []);
 
-  // Current active script object
   const currentScript = useMemo(() => {
     return scripts.find((s) => s.id === activeScriptId) || null;
   }, [scripts, activeScriptId]);
 
-  // Handle script selection
   const handleSelectScript = (id: string) => {
     const selected = scripts.find((s) => s.id === id);
     if (!selected) return;
@@ -85,7 +91,6 @@ export function App(): React.ReactElement {
     setStatusKind("idle");
   };
 
-  // Create new script
   const handleNewScript = async () => {
     const id = "script_" + Date.now();
     const newCode = `//@version=5
@@ -109,7 +114,6 @@ plot(close, "Close")
     setStatusKind("saved");
   };
 
-  // Delete script
   const handleDeleteScript = async () => {
     if (!currentScript) return;
     if (scripts.length <= 1) {
@@ -129,9 +133,8 @@ plot(close, "Close")
     setStatusKind("idle");
   };
 
-  // Validate script using language server / compiler
   const handleValidate = (): boolean => {
-    const result = validateAndCompilePineScript(code);
+    const result = validatePineScript(code);
     if (!result.valid) {
       setValidationErrors(result.errors);
       const firstErr = result.errors[0];
@@ -146,11 +149,10 @@ plot(close, "Close")
     return true;
   };
 
-  // Save script and optionally auto-reload broker chart page
-  const handleSave = async (autoReload = true) => {
+  const handleSave = async (autoReload = false) => {
     setIsUpdating(true);
     try {
-      const validation = validateAndCompilePineScript(code);
+      const validation = validatePineScript(code);
       if (!validation.valid) {
         setValidationErrors(validation.errors);
         const firstErr = validation.errors[0];
@@ -173,23 +175,16 @@ plot(close, "Close")
       const updated = await saveUserPineScript(scriptToSave);
       setScripts(updated);
 
-      // Notify parent broker page to persist and optionally auto-reload
-      const messagePayload = {
-        type: autoReload ? "PINE_SAVE_AND_RELOAD" : "PINE_SAVE_SCRIPT",
-        payload: {
-          id: scriptToSave.id,
-          name,
-          code,
-        },
-      };
-
-      if (typeof window !== "undefined" && window.parent) {
-        window.parent.postMessage(messagePayload, "*");
-      }
-
-      if (autoReload) {
+      if (autoReload && typeof chrome !== "undefined" && chrome.tabs) {
         setStatusMessage(`Saved "${name}"! Reloading chart...`);
         setStatusKind("success");
+
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          const tab = tabs[0];
+          if (tab && tab.id) {
+            chrome.tabs.reload(tab.id);
+          }
+        });
       } else {
         setStatusMessage(`Saved "${name}"`);
         setStatusKind("saved");
@@ -202,7 +197,12 @@ plot(close, "Close")
     }
   };
 
-  // Hotkey support: Cmd+S / Ctrl+S or Cmd+Enter to save and reload chart
+  const openInNewTab = () => {
+    if (typeof chrome !== "undefined" && chrome.tabs) {
+      chrome.tabs.create({ url: chrome.runtime.getURL("index.html") });
+    }
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
@@ -216,26 +216,26 @@ plot(close, "Close")
   });
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#111114] text-[#d1d4dc] font-sans overflow-hidden select-none border border-border">
+    <div className="flex flex-col h-screen w-screen bg-[#111114] text-[#d1d4dc] font-sans overflow-hidden select-none">
       {/* ─── Top Toolbar ───────────────────────────────────────── */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[#17171c] border-b border-border text-xs gap-2">
+      <div className="flex items-center justify-between px-3 py-2 bg-[#17171c] border-b border-[#2a2e39] text-xs gap-2 shrink-0">
         {/* Left: Indicator Title & Script Selector */}
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 font-semibold text-foreground">
-            <FileCode className="h-4 w-4 text-primary" />
+          <div className="flex items-center gap-1.5 font-semibold text-white">
+            <FileCode className="h-4 w-4 text-emerald-400" />
             <span className="tracking-tight">Pine Studio</span>
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-primary/20 text-primary border border-primary/30">
+            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
               v5/v6
             </span>
           </div>
 
-          <div className="h-4 w-px bg-border/60 mx-1" />
+          <div className="h-4 w-px bg-[#2a2e39] mx-1" />
 
           {/* Script dropdown */}
           <select
             value={activeScriptId}
             onChange={(e) => handleSelectScript(e.target.value)}
-            className="bg-[#202028] text-foreground text-xs rounded-sm border border-border px-2 py-1 outline-none hover:border-primary/50 focus:border-primary transition-colors cursor-pointer max-w-[160px] truncate"
+            className="bg-[#202028] text-white text-xs rounded-sm border border-[#2a2e39] px-2 py-1 outline-none hover:border-emerald-500/50 focus:border-emerald-500 transition-colors cursor-pointer max-w-[160px] truncate"
           >
             {scripts.map((s) => (
               <option key={s.id} value={s.id}>
@@ -248,7 +248,7 @@ plot(close, "Close")
             type="button"
             onClick={handleNewScript}
             title="New Script"
-            className="flex h-6 w-6 items-center justify-center rounded-sm bg-secondary/40 hover:bg-secondary text-secondary-foreground border border-border transition-colors cursor-pointer"
+            className="p-1 hover:bg-[#2a2e39] text-gray-400 hover:text-white rounded transition-colors"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -257,19 +257,22 @@ plot(close, "Close")
             type="button"
             onClick={handleDeleteScript}
             title="Delete Script"
-            className="flex h-6 w-6 items-center justify-center rounded-sm bg-secondary/40 hover:bg-rose-500/20 hover:text-rose-400 text-muted-foreground border border-border transition-colors cursor-pointer"
+            disabled={scripts.length <= 1}
+            className="p-1 hover:bg-[#2a2e39] text-gray-400 hover:text-rose-400 disabled:opacity-30 rounded transition-colors"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
 
         {/* Right: Actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleValidate}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-secondary-foreground transition-colors cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#202028] hover:bg-[#2a2e39] text-gray-300 hover:text-white border border-[#2a2e39] transition-colors"
+            title="Validate Pine Script syntax"
           >
+            <Play className="h-3 w-3 text-emerald-400" />
             <span>Validate</span>
           </button>
 
@@ -277,9 +280,10 @@ plot(close, "Close")
             type="button"
             onClick={() => handleSave(false)}
             disabled={isUpdating}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs rounded-sm border border-border bg-secondary/50 hover:bg-secondary text-secondary-foreground transition-colors cursor-pointer disabled:opacity-50"
+            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#202028] hover:bg-[#2a2e39] text-gray-300 hover:text-white border border-[#2a2e39] transition-colors"
+            title="Save script"
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save className="h-3 w-3 text-blue-400" />
             <span>Save</span>
           </button>
 
@@ -287,16 +291,26 @@ plot(close, "Close")
             type="button"
             onClick={() => handleSave(true)}
             disabled={isUpdating}
-            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-sm bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium shadow-sm transition-colors"
+            title="Save script and reload the chart (Cmd+S / Ctrl+S)"
           >
-            <Play className="h-3 w-3 fill-current" />
+            <RotateCw className={`h-3 w-3 ${isUpdating ? "animate-spin" : ""}`} />
             <span>Save & Apply (Reload)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openInNewTab}
+            title="Open Pine Studio in Full Tab"
+            className="p-1 hover:bg-[#2a2e39] text-gray-400 hover:text-white rounded transition-colors"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
       {/* ─── CodeMirror Editor ─────────────────────────────────── */}
-      <div className="flex-1 relative overflow-hidden bg-[#0d0d11]">
+      <div className="flex-1 min-h-0 relative overflow-hidden bg-[#111114]">
         <CodeMirror
           value={code}
           height="100%"
@@ -305,47 +319,64 @@ plot(close, "Close")
             setCode(val);
             if (statusKind !== "idle") setStatusKind("idle");
           }}
-          className="h-full text-xs font-mono"
           basicSetup={{
             lineNumbers: true,
             highlightActiveLineGutter: true,
             highlightSpecialChars: true,
+            history: true,
             foldGutter: true,
+            drawSelection: true,
+            dropCursor: true,
+            allowMultipleSelections: true,
+            indentOnInput: true,
+            syntaxHighlighting: true,
             bracketMatching: true,
             closeBrackets: true,
             autocompletion: true,
+            rectangularSelection: true,
+            crosshairCursor: true,
             highlightActiveLine: true,
+            highlightSelectionMatches: true,
+            closeBracketsKeymap: true,
+            defaultKeymap: true,
+            searchKeymap: true,
+            historyKeymap: true,
+            foldKeymap: true,
+            completionKeymap: true,
+            lintKeymap: true,
           }}
+          className="h-full text-xs font-mono"
         />
       </div>
 
-      {/* ─── Bottom Status Bar (VS Code Style) ─────────────────── */}
-      <div className="flex items-center justify-between px-3 py-1 bg-[#141419] border-t border-border text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-2">
-          {statusKind === "error" ? (
-            <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-          ) : statusKind === "success" || statusKind === "saved" ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-          ) : (
-            <span className="h-2 w-2 rounded-full bg-muted-foreground/50 shrink-0" />
-          )}
+      {/* ─── Bottom Status Bar ──────────────────────────────────── */}
+      <div className="flex items-center justify-between px-3 py-1.5 bg-[#17171c] border-t border-[#2a2e39] text-[11px] text-gray-400 shrink-0">
+        <div className="flex items-center gap-2 truncate">
+          {statusKind === "error" && <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />}
+          {statusKind === "success" && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
+          {statusKind === "saved" && <Save className="h-3.5 w-3.5 text-blue-400 shrink-0" />}
           <span
-            className={
+            className={`truncate ${
               statusKind === "error"
-                ? "text-rose-400 font-mono text-[11px]"
+                ? "text-rose-400"
                 : statusKind === "success"
                 ? "text-emerald-400"
-                : "text-muted-foreground"
-            }
+                : statusKind === "saved"
+                ? "text-blue-400"
+                : "text-gray-400"
+            }`}
           >
             {statusMessage}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <span>{currentScript?.name || "Pine Script"}</span>
-          <span className="text-border">|</span>
-          <span className="text-emerald-400/90">Zerodha Kite Connected</span>
+        <div className="flex items-center gap-3 shrink-0 text-gray-500 font-mono text-[10px]">
+          {validationErrors.length > 0 && (
+            <span className="text-rose-400 font-semibold">
+              {validationErrors.length} error{validationErrors.length > 1 ? "s" : ""}
+            </span>
+          )}
+          <span>Cmd+S to Save & Apply</span>
         </div>
       </div>
     </div>

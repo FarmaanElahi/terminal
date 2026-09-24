@@ -113,18 +113,10 @@ export interface BrokerChartOptions {
   [key: string]: unknown;
 }
 
-export interface BrokerPatcher {
-  readonly id: string;
-  readonly name: string;
-  isTargetDomain(): boolean;
-  install(): void;
-}
-
 export interface UserPineScript {
   id: string;
   name: string;
   code: string;
-  compiledJs?: string;
   updatedAt: number;
 }
 
@@ -139,6 +131,5 @@ export interface ValidationResult {
   id: string;
   name: string;
   errors: ValidationError[];
-  compiledJs?: string;
   indicatorFactory?: (PineJS: PineJSRuntime) => CustomStudy;
 }

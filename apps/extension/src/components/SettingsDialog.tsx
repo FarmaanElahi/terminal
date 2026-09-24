@@ -16,7 +16,6 @@ import {
   AlertTriangle,
   Check,
   Download,
-  FileCode,
   Globe,
   Radio,
   RefreshCw,
@@ -135,33 +134,6 @@ export function SettingsDialog({
     } finally {
       setBusy(null);
     }
-  };
-
-  const handleTogglePineStudio = (): void => {
-    if (typeof chrome === "undefined" || !chrome.tabs?.query) {
-      setStatus({ kind: "err", message: "Chrome tabs API not available." });
-      return;
-    }
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const activeTab = tabs[0];
-      if (!activeTab?.id) {
-        setStatus({ kind: "err", message: "No active browser tab found." });
-        return;
-      }
-      chrome.tabs.sendMessage(activeTab.id, { type: "TOGGLE_PINE_STUDIO" }, () => {
-        if (chrome.runtime.lastError) {
-          setStatus({
-            kind: "err",
-            message: "Open a Zerodha Kite chart tab to view Pine Studio.",
-          });
-        } else {
-          setStatus({
-            kind: "ok",
-            message: "Toggled Pine Studio on active Kite chart.",
-          });
-        }
-      });
-    });
   };
 
   return (
@@ -309,21 +281,6 @@ export function SettingsDialog({
               />
               <span>Enable two-way symbol sync with *.tradingview.com</span>
             </label>
-          </Section>
-
-          {/* ─── Pine Studio (Broker Overlay) ────────────────────── */}
-          <Section
-            title="Pine Studio (Broker Chart Overlay)"
-            description="Open the floating Pine Script editor directly on Zerodha Kite charts to compile, validate, and update custom indicators on the live chart."
-          >
-            <button
-              type="button"
-              onClick={handleTogglePineStudio}
-              className="flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/20 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/30 transition-colors cursor-pointer"
-            >
-              <FileCode className="h-3.5 w-3.5" />
-              <span>Toggle Pine Studio on Active Chart</span>
-            </button>
           </Section>
 
           {status !== null ? (

@@ -1,7 +1,7 @@
 /**
  * Pine Studio Storage Service (chrome.storage.local)
  *
- * Persists user Pine Scripts, active script selection, and compiled bundles.
+ * Persists user Pine Scripts and active script selection.
  */
 
 import type { UserPineScript } from "./types.js";

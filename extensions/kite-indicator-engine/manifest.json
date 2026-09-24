@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Zerodha Kite — Dynamic TradingView Indicator Engine",
+  "version": "1.0.0",
+  "description": "Intercepts Zerodha Kite TradingView charts and injects dynamic custom Pine Script indicators via custom_indicators_getter.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "*://kite.zerodha.com/*",
+    "*://tv.zerodha.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://kite.zerodha.com/*",
+        "*://tv.zerodha.com/*"
+      ],
+      "js": [
+        "injector.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://kite.zerodha.com/*",
+        "*://tv.zerodha.com/*"
+      ],
+      "js": [
+        "bridge-isolated.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Kite Indicator Engine"
+  }
+}

@@ -39,3 +39,12 @@ chrome.action.onClicked.addListener(async (tab) => {
     await chrome.tabs.create({ url });
   }
 });
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "TOGGLE_PINE_STUDIO") {
+    const tabId = sender.tab?.id;
+    if (tabId) {
+      chrome.tabs.sendMessage(tabId, { type: "TOGGLE_PINE_STUDIO" }).catch(() => {});
+    }
+  }
+});

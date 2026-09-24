@@ -55,4 +55,28 @@
       }
     });
   }
+
+  // Forward TOGGLE_PINE_STUDIO messages from page or iframe to background/tabs
+  window.addEventListener("message", (event) => {
+    if (!event.data || typeof event.data !== "object") return;
+    if (event.data.type === "TOGGLE_PINE_STUDIO") {
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        chrome.runtime.sendMessage({ type: "TOGGLE_PINE_STUDIO" }).catch(() => {});
+      }
+    }
+  });
+
+  // Shortcut inside this frame (Alt+P or Option+P)
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+          chrome.runtime.sendMessage({ type: "TOGGLE_PINE_STUDIO" }).catch(() => {});
+        }
+      }
+    },
+    true
+  );
 })();

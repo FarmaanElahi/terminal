@@ -8,69 +8,18 @@
 (function () {
   "use strict";
 
-  // Prevent multiple injections
+  // Only inject floating studio in top-level window
+  if (window !== window.top) return;
   if (window.__pineChartOverlayInjected) return;
   window.__pineChartOverlayInjected = true;
 
   const OVERLAY_ID = "__pinechart_floating_studio__";
-  const TRIGGER_BTN_ID = "__pinechart_floating_trigger__";
   const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
 
   let overlayContainer = null;
   let isMinimized = false;
   let isMaximized = false;
   let prevBounds = { width: "800px", height: "560px", top: "80px", left: "calc(50% - 400px)" };
-
-  function createFloatingTrigger() {
-    if (document.getElementById(TRIGGER_BTN_ID)) return;
-
-    const btn = document.createElement("button");
-    btn.id = TRIGGER_BTN_ID;
-    btn.title = "Toggle Pine Studio (Terminal)";
-    btn.innerHTML = `
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="16 18 22 12 16 6"></polyline>
-        <polyline points="8 6 2 12 8 18"></polyline>
-      </svg>
-      <span>Pine Studio</span>
-    `;
-
-    Object.assign(btn.style, {
-      position: "fixed",
-      bottom: "16px",
-      right: "16px",
-      zIndex: "9999998",
-      display: "flex",
-      alignItems: "center",
-      gap: "6px",
-      padding: "6px 12px",
-      backgroundColor: "#17171c",
-      color: "#10b981",
-      border: "1px solid #2a2e39",
-      borderRadius: "20px",
-      boxShadow: "0 4px 14px rgba(0,0,0,0.5)",
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-      fontSize: "12px",
-      fontWeight: "600",
-      cursor: "pointer",
-      userSelect: "none",
-      transition: "all 0.2s ease",
-    });
-
-    btn.onmouseenter = () => {
-      btn.style.backgroundColor = "#202028";
-      btn.style.borderColor = "#10b981";
-      btn.style.transform = "translateY(-1px)";
-    };
-    btn.onmouseleave = () => {
-      btn.style.backgroundColor = "#17171c";
-      btn.style.borderColor = "#2a2e39";
-      btn.style.transform = "translateY(0)";
-    };
-
-    btn.onclick = () => togglePineStudio();
-    document.body.appendChild(btn);
-  }
 
   function createOverlay() {
     const container = document.createElement("div");
@@ -363,9 +312,14 @@
     });
   }
 
-  // ─── Listen for Iframe Messages (Save & Reload) ────────────────────
+  // ─── Listen for Messages (Chart Button, Shortcut, Save & Reload) ───
   window.addEventListener("message", (event) => {
     if (!event.data || typeof event.data !== "object") return;
+
+    if (event.data.type === "TOGGLE_PINE_STUDIO" || event.data.type === "OPEN_PINE_STUDIO") {
+      togglePineStudio();
+      return;
+    }
 
     if (event.data.type === "PINE_SAVE_SCRIPT" || event.data.type === "PINE_SAVE_AND_RELOAD") {
       const payload = event.data.payload;
@@ -414,10 +368,15 @@
     }
   });
 
-  // Attach floating trigger pill after DOM is ready
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", createFloatingTrigger);
-  } else {
-    createFloatingTrigger();
-  }
+  // ─── Global Keyboard Shortcut (Alt+P / Option+P) ───────────────────
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        togglePineStudio();
+      }
+    },
+    true
+  );
 })();

@@ -43,7 +43,8 @@
     },
     {
       "matches": [
-        "*://kite.zerodha.com/*"
+        "*://kite.zerodha.com/*",
+        "*://tv.zerodha.com/*"
       ],
       "js": [
         "overlay.js"

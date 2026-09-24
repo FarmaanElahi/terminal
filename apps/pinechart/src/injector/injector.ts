@@ -263,7 +263,167 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     });
   }
 
-  // 10. Hook window.TradingView and TradingView.widget constructor
+  // 10. Helper to toggle Pine Studio across frames
+  function triggerTogglePineStudio(): void {
+    console.log(
+      "%c[PineChart]%c Toggling Pine Studio from chart button / shortcut",
+      "color: #10b981; font-weight: bold;",
+      ""
+    );
+    window.postMessage({ type: "TOGGLE_PINE_STUDIO", source: "pinechart-injector" }, "*");
+    try {
+      if (window.top && window.top !== window) {
+        window.top.postMessage({ type: "TOGGLE_PINE_STUDIO", source: "pinechart-injector" }, "*");
+      }
+    } catch {}
+    try {
+      if (window.parent && window.parent !== window && window.parent !== window.top) {
+        window.parent.postMessage({ type: "TOGGLE_PINE_STUDIO", source: "pinechart-injector" }, "*");
+      }
+    } catch {}
+  }
+
+  // Keyboard shortcut (Alt+P / Option+P) inside chart window
+  window.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerTogglePineStudio();
+      }
+    },
+    true
+  );
+
+  // 11. Attach Pine Studio button to TradingView widget header toolbar via createButton() API
+  function attachPineButtonToWidget(widget: unknown): void {
+    if (!widget || typeof widget !== "object") return;
+    const w = widget as Record<string, unknown>;
+    if (w.__pineButtonAttached) return;
+
+    const tryCreateButton = () => {
+      if (w.__pineButtonAttached) return;
+
+      try {
+        if (typeof w.createButton === "function") {
+          w.__pineButtonAttached = true;
+          const btn = (w.createButton as (opts: { align: string }) => HTMLElement)({ align: "right" });
+          if (btn) {
+            btn.setAttribute("title", "Pine Studio (Alt+P)");
+            btn.setAttribute("data-role", "button");
+            btn.classList.add("apply-common-tooltip", "pinechart-tv-button");
+            btn.innerHTML = `
+              <div style="display:flex;align-items:center;gap:4px;padding:0 8px;height:100%;font-weight:600;font-size:12px;color:#10b981;cursor:pointer;user-select:none;">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="16 18 22 12 16 6"></polyline>
+                  <polyline points="8 6 2 12 8 18"></polyline>
+                </svg>
+                <span>Pine</span>
+              </div>
+            `;
+
+            btn.addEventListener("mouseenter", () => {
+              btn.style.backgroundColor = "rgba(16, 185, 129, 0.12)";
+            });
+            btn.addEventListener("mouseleave", () => {
+              btn.style.backgroundColor = "transparent";
+            });
+            btn.addEventListener("click", (e: MouseEvent) => {
+              e.preventDefault();
+              e.stopPropagation();
+              triggerTogglePineStudio();
+            });
+
+            console.log(
+              "%c[PineChart]%c Successfully created Pine Studio button in TradingView header toolbar via widget.createButton({ align: 'right' })",
+              "color: #10b981; font-weight: bold;",
+              ""
+            );
+          }
+        }
+      } catch (err) {
+        console.warn("[PineChart] Error calling widget.createButton:", err);
+      }
+    };
+
+    // 1. Try headerReady() Promise (recommended by TradingView documentation)
+    if (typeof w.headerReady === "function") {
+      try {
+        const hr = (w.headerReady as () => Promise<void>)();
+        if (hr && typeof hr.then === "function") {
+          hr.then(tryCreateButton).catch(() => {});
+        }
+      } catch {}
+    }
+
+    // 2. Also hook onChartReady()
+    if (typeof w.onChartReady === "function") {
+      try {
+        (w.onChartReady as (cb: () => void) => void)(tryCreateButton);
+      } catch {}
+    }
+
+    // 3. Fallback delayed attempts in case events already fired
+    setTimeout(tryCreateButton, 600);
+    setTimeout(tryCreateButton, 1800);
+    setTimeout(tryCreateButton, 3500);
+
+    // 4. Ultimate DOM fallback if createButton is not supported by broker build
+    setTimeout(() => {
+      if (w.__pineButtonAttached) return;
+      try {
+        const toolbar = document.querySelector(
+          '[data-name="header-toolbar"], [data-role="group"], .group-toolbar, .tv-header'
+        );
+        if (toolbar && !toolbar.querySelector(".pinechart-tv-button")) {
+          w.__pineButtonAttached = true;
+          const btn = document.createElement("div");
+          btn.setAttribute("title", "Pine Studio (Alt+P)");
+          btn.setAttribute("data-role", "button");
+          btn.className = "apply-common-tooltip pinechart-tv-button";
+          btn.innerHTML = `
+            <div style="display:flex;align-items:center;gap:4px;padding:0 8px;height:100%;font-weight:600;font-size:12px;color:#10b981;cursor:pointer;user-select:none;">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+              <span>Pine</span>
+            </div>
+          `;
+          btn.addEventListener("click", (e: MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            triggerTogglePineStudio();
+          });
+          toolbar.appendChild(btn);
+        }
+      } catch {}
+    }, 4500);
+  }
+
+  // Inject CSS stylesheet for button styling
+  try {
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `
+      .pinechart-tv-button {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        height: 28px !important;
+        margin: 0 2px !important;
+        border-radius: 4px !important;
+        cursor: pointer !important;
+        transition: background-color 0.15s ease !important;
+      }
+      .pinechart-tv-button:hover {
+        background-color: rgba(16, 185, 129, 0.15) !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(styleEl);
+  } catch {}
+
+  // 12. Hook window.TradingView and TradingView.widget constructor
   let tv = window.TradingView;
 
   const hookWidget = (targetTv: typeof tv) => {
@@ -297,6 +457,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
         }
         const instance = new (OriginalWidget as new (opts: BrokerChartOptions) => unknown)(options);
         window.__pineChartActiveWidget = instance;
+        attachPineButtonToWidget(instance);
         return instance;
       }
 

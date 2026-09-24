@@ -6,6 +6,7 @@
  */
 
 import { transpileToPineJS } from "@opus-aether-ai/pine-transpiler";
+import { VisualEventsHostBridge } from "./visual-renderer.js";
 import type {
   BrokerChartOptions,
   CustomIndicatorsGetter,
@@ -45,6 +46,35 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
 
   const dynamicStudies: Map<string, { id: string; name: string; code: string }> = new Map();
 
+  const getChartApi = () => {
+    const w = window.__pineChartActiveWidget as any;
+    if (!w) return null;
+    return typeof w.activeChart === "function"
+      ? w.activeChart()
+      : typeof w.chart === "function"
+      ? w.chart()
+      : null;
+  };
+
+  const getContainer = () => {
+    return (
+      document.querySelector(".chart-container") ||
+      document.querySelector(".chart-page") ||
+      document.querySelector('[id^="tradingview_"]') ||
+      document.body
+    ) as HTMLElement | null;
+  };
+
+  const hostBridge = new VisualEventsHostBridge(getChartApi, getContainer);
+
+  let commitTimer: ReturnType<typeof setTimeout> | null = null;
+  function scheduleCommit(): void {
+    if (commitTimer) clearTimeout(commitTimer);
+    commitTimer = setTimeout(() => {
+      hostBridge.commit();
+    }, 100);
+  }
+
   // 1. Immediately load any persisted scripts from localStorage into memory
   try {
     const raw = localStorage.getItem(RUNTIME_STUDIES_STORAGE_KEY);
@@ -83,6 +113,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
     ) {
       if (Array.isArray(payload)) {
         dynamicStudies.clear();
+        hostBridge.clear();
         for (const item of payload) {
           if (item && item.id && typeof item.code === "string" && item.code.trim()) {
             dynamicStudies.set(item.id, {
@@ -134,6 +165,23 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
               if (!userStudy.metainfo.format) userStudy.metainfo.format = { type: "inherit" };
               if (userStudy.metainfo.precision === undefined) userStudy.metainfo.precision = 2;
             }
+
+            // Hook study constructor and main() to consume visual events stream
+            const OrigCtor = userStudy.constructor;
+            userStudy.constructor = function (this: any) {
+              const studyInstance = typeof OrigCtor === "function" ? new (OrigCtor as any)() : this;
+              const origMain = studyInstance.main;
+              studyInstance.main = function (this: any, ctx: any, inputs: any) {
+                const vals = origMain.call(this, ctx, inputs);
+                if (vals && (vals as any).__visualEvents) {
+                  hostBridge.ingestBarEvents((vals as any).__visualEvents);
+                  scheduleCommit();
+                }
+                return vals;
+              };
+              return studyInstance;
+            } as unknown as CustomStudy["constructor"];
+
             studies.push(userStudy);
           }
         }

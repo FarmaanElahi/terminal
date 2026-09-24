@@ -307,7 +307,7 @@ export class VisualEventsBridge {
       const key = `box_${id}`;
       if (!this.entityMap.has(key)) {
         try {
-          const entityId = chart.createMultipointShape(
+          const res = chart.createMultipointShape(
             [
               { time: Math.floor(box.left / 1000), price: box.top },
               { time: Math.floor(box.right / 1000), price: box.bottom },
@@ -317,6 +317,7 @@ export class VisualEventsBridge {
               lock: true,
               disableSelection: true,
               disableSave: true,
+              disableUndo: true,
               overrides: {
                 backgroundColor: box.bgcolor || "rgba(33, 150, 243, 0.2)",
                 color: box.border_color || "#2196F3",
@@ -324,7 +325,11 @@ export class VisualEventsBridge {
               },
             }
           );
-          if (entityId) this.entityMap.set(key, entityId);
+          if (res && typeof (res as Promise<unknown>).then === "function") {
+            (res as Promise<unknown>).then((id) => { if (id) this.entityMap.set(key, String(id)); }).catch(() => {});
+          } else if (res) {
+            this.entityMap.set(key, String(res));
+          }
         } catch (e) {
           // Chart may still be initializing or points off-screen
         }
@@ -336,7 +341,7 @@ export class VisualEventsBridge {
       const key = `line_${id}`;
       if (!this.entityMap.has(key)) {
         try {
-          const entityId = chart.createMultipointShape(
+          const res = chart.createMultipointShape(
             [
               { time: Math.floor(line.x1 / 1000), price: line.y1 },
               { time: Math.floor(line.x2 / 1000), price: line.y2 },
@@ -346,13 +351,18 @@ export class VisualEventsBridge {
               lock: true,
               disableSelection: true,
               disableSave: true,
+              disableUndo: true,
               overrides: {
                 linecolor: line.color || "#FF9800",
                 linewidth: line.width || 1,
               },
             }
           );
-          if (entityId) this.entityMap.set(key, entityId);
+          if (res && typeof (res as Promise<unknown>).then === "function") {
+            (res as Promise<unknown>).then((id) => { if (id) this.entityMap.set(key, String(id)); }).catch(() => {});
+          } else if (res) {
+            this.entityMap.set(key, String(res));
+          }
         } catch (e) {}
       }
     }

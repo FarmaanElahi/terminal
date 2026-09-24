@@ -25,8 +25,6 @@ export default defineManifest({
   host_permissions: [
     "*://*.tradingview.com/*",
     "*://tradingview.com/*",
-    "*://kite.zerodha.com/*",
-    "*://tv.zerodha.com/*",
     "http://localhost:*/*",
     "https://*.workers.dev/*",
     "<all_urls>",

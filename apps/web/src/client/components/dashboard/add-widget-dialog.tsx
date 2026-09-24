@@ -9,6 +9,7 @@ import {
   Link as LinkIcon,
   List,
   ListChecks,
+  FileCode,
   Search,
   TableProperties,
   Users,
@@ -33,6 +34,7 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   positions: Briefcase,
   holdings: Landmark,
   orders: ListChecks,
+  "pine-studio": FileCode,
   "feed-debug": Bug,
 };
 

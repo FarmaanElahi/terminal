@@ -29,7 +29,7 @@ export class PasskeyRegistrationService {
    * Resolves or provisions a user record during WebAuthn passkey registration.
    */
   async resolveUser(params: {
-    context: unknown;
+    context?: unknown;
     ctx?: unknown;
   }): Promise<RegistrationUserResult> {
     const payload = this.parsePayload(params.context, params.ctx);
@@ -46,7 +46,7 @@ export class PasskeyRegistrationService {
     ]);
 
     const isFirstPasskey = allPasskeys.length === 0;
-    const existingUser = allUsers.find((u) => u.email.toLowerCase() === email);
+    const existingUser = allUsers.find((u: typeof schema.user.$inferSelect) => u.email.toLowerCase() === email);
 
     // 1. Zero-User Bootstrap: First passkey registrant is promoted/created as Master Admin
     if (isFirstPasskey) {

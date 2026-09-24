@@ -17,5 +17,8 @@
   "devDependencies": {
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"
+  },
+  "dependencies": {
+    "@opus-aether-ai/pine-transpiler": "^0.4.11"
   }
 }

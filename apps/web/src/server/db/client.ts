@@ -7,4 +7,5 @@ export function getDb(env: Env) {
 }
 
 export type Database = ReturnType<typeof getDb>;
+export type AppDb = Database;
 export { schema };

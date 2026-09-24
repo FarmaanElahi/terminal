@@ -444,10 +444,22 @@
       const widget = window.__kiteActiveWidget;
       if (widget && typeof widget.activeChart === "function") {
         try {
-          widget.activeChart().createStudy(payload.name, false, false);
-          console.log(`[KiteIndicatorEngine] Dynamically added study: "${payload.name}"`);
+          const chart = widget.activeChart();
+          // Remove existing instance first to cleanly update without duplicates
+          if (typeof chart.getAllStudies === "function") {
+            const allStudies = chart.getAllStudies();
+            for (const s of allStudies) {
+              if (s.name === payload.name || s.description === payload.name) {
+                try {
+                  chart.removeEntity(s.id);
+                } catch (e) {}
+              }
+            }
+          }
+          chart.createStudy(payload.name, false, false);
+          console.log(`[KiteIndicatorEngine] Successfully applied/updated study: "${payload.name}"`);
         } catch (err) {
-          console.error(`[KiteIndicatorEngine] Failed to add study "${payload.name}":`, err);
+          console.error(`[KiteIndicatorEngine] Failed to apply study "${payload.name}":`, err);
         }
       }
     }

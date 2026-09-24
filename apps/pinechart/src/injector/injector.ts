@@ -39,7 +39,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
   window.__pineChartZerodhaPatched = true;
 
   console.log(
-    "%c[PineChart]%c Synchronous injector initialized at document_start (MAIN world)",
+    "%c[PineChart:Visual]%c Synchronous injector initialized at document_start (MAIN world)",
     "color: #10b981; font-weight: bold;",
     ""
   );
@@ -143,9 +143,10 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
           }
         }
         console.log(
-          `%c[PineChart]%c Loaded ${dynamicStudies.size} persisted user study/studies from localStorage`,
+          `%c[PineChart:Visual]%c Loaded ${dynamicStudies.size} persisted user study/studies from localStorage:`,
           "color: #8b5cf6; font-weight: bold;",
-          ""
+          "",
+          Array.from(dynamicStudies.values()).map((s) => s.name)
         );
       }
     }
@@ -221,10 +222,17 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
             // Hook study constructor and main() to consume visual events stream
             const OrigCtor = userStudy.constructor;
             userStudy.constructor = function (this: any) {
-              const studyInstance = typeof OrigCtor === "function" ? new (OrigCtor as any)() : this;
-              const origMain = studyInstance.main;
-              studyInstance.main = function (this: any, ctx: any, inputs: any) {
-                const vals = origMain.call(this, ctx, inputs);
+              console.log(
+                `%c[PineChart:Visual]%c userStudy.constructor called for indicator "${item.name}"`,
+                "color: #10b981; font-weight: bold;",
+                ""
+              );
+              const target = this && typeof this === "object" ? this : {};
+              const instance = typeof OrigCtor === "function" ? OrigCtor.call(target) || target : target;
+              const origMain = instance.main || target.main;
+
+              const wrappedMain = function (this: any, ctx: any, inputs: any) {
+                const vals = origMain ? origMain.call(this, ctx, inputs) : [];
 
                 // Extract bar time and index to map Pine coordinates to Unix timestamps
                 let barTimeMs: number | null = null;
@@ -269,7 +277,10 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
                 }
                 return vals;
               };
-              return studyInstance;
+
+              target.main = wrappedMain;
+              instance.main = wrappedMain;
+              return instance;
             } as unknown as CustomStudy["constructor"];
 
             studies.push(userStudy);
@@ -287,7 +298,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
   function createChainedGetter(originalGetter?: CustomIndicatorsGetter): CustomIndicatorsGetter {
     return function (this: unknown, PineJS: PineJSRuntime) {
       console.log(
-        "%c[PineChart]%c Custom indicators requested by TradingView chart",
+        "%c[PineChart:Visual]%c Custom indicators requested by TradingView chart",
         "color: #3b82f6; font-weight: bold;",
         ""
       );
@@ -304,7 +315,7 @@ const RUNTIME_STUDIES_STORAGE_KEY = "terminal_pine_runtime_studies_v1";
         const cList = cRes.status === "fulfilled" && Array.isArray(cRes.value) ? cRes.value : [];
 
         console.log(
-          `%c[PineChart]%c Merged ${zList.length} Zerodha studies with ${cList.length} Custom studies:`,
+          `%c[PineChart:Visual]%c Merged ${zList.length} Zerodha studies with ${cList.length} Custom studies:`,
           "color: #10b981; font-weight: bold;",
           "",
           cList.map((s) => s.name)

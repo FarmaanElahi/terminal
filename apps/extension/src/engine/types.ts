@@ -1,5 +1,5 @@
 /**
- * Types for TradingView PineJS Indicator Engine, Pine Studio & Broker Patching
+ * Types for TradingView PineJS Indicator Engine & Broker Patching
  */
 
 export interface MetainfoPlot {

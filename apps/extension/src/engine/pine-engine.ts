@@ -7,13 +7,13 @@
  * 3. Strict deduplication to guarantee studies are never initialized or listed more than once.
  */
 
-import { createTerminalSmartCandlesStudy } from "../indicators/terminal-smart-candles.js";
+import { createTerminalSmartCandlesStudy } from "./indicators/terminal-smart-candles.js";
 import type {
   BrokerChartOptions,
   CustomIndicatorsGetter,
   CustomStudy,
   PineJSRuntime,
-} from "../types.js";
+} from "./types.js";
 
 export type StudyFactory = (PineJS: PineJSRuntime) => CustomStudy;
 

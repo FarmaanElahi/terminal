@@ -1,13 +1,13 @@
 /**
- * PineEngine — Zerodha Kite & TradingView Synchronous Indicator Injector (MAIN world)
+ * PineEngine — Zerodha Kite & Broker Synchronous Indicator Injector (MAIN world)
  *
- * Built as a standalone IIFE bundle (injector.js).
+ * Built as a standalone IIFE bundle (indicator-injector.js).
  * Executes synchronously at document_start in the MAIN page execution context
  * before any page scripts or TradingView runs, chaining Terminal Smart Candles into custom_indicators_getter.
  */
 
-import { PineEngine } from "../engine/pine-engine.js";
-import type { BrokerChartOptions } from "../types.js";
+import { PineEngine } from "./pine-engine.js";
+import type { BrokerChartOptions } from "./types.js";
 
 declare global {
   interface Window {

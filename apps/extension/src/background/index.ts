@@ -63,10 +63,21 @@ async function injectIntoExistingTvTabs(): Promise<void> {
     const manifest = chrome.runtime.getManifest();
     const cs = (manifest.content_scripts ?? []) as ReadonlyArray<{
       js?: string[];
+      matches?: string[];
       world?: "ISOLATED" | "MAIN";
     }>;
-    const isolatedFile = cs.find((entry) => entry.world !== "MAIN")?.js?.[0];
-    const mainFile = cs.find((entry) => entry.world === "MAIN")?.js?.[0];
+    const isolatedEntry = cs.find(
+      (entry) =>
+        entry.world !== "MAIN" &&
+        entry.matches?.some((m) => m.includes("tradingview")),
+    );
+    const mainEntry = cs.find(
+      (entry) =>
+        entry.world === "MAIN" &&
+        entry.matches?.some((m) => m.includes("tradingview")),
+    );
+    const isolatedFile = isolatedEntry?.js?.[0];
+    const mainFile = mainEntry?.js?.[0];
 
     if (!isolatedFile || !mainFile) {
       console.warn("[terminal:extension:sw] content scripts missing from manifest");

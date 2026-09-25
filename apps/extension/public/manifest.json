@@ -1,0 +1,76 @@
+{
+  "manifest_version": 3,
+  "name": "Terminal",
+  "description": "Modern trading terminal sidepanel with TV chart synchronization & indicator engine",
+  "version": "0.1.0",
+  "action": {
+    "default_title": "Open Terminal"
+  },
+  "side_panel": {
+    "default_path": "src/sidepanel/index.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "*://*.tradingview.com/*",
+    "*://tradingview.com/*",
+    "*://kite.zerodha.com/*",
+    "*://tv.zerodha.com/*",
+    "http://localhost:*/*",
+    "https://*.workers.dev/*",
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://kite.zerodha.com/*",
+        "*://tv.zerodha.com/*"
+      ],
+      "js": [
+        "indicator-injector.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.tradingview.com/*",
+        "*://tradingview.com/*"
+      ],
+      "js": [
+        "tv-isolated.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "*://*.tradingview.com/*",
+        "*://tradingview.com/*"
+      ],
+      "js": [
+        "tv-main.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "src/tab/index.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

@@ -245,7 +245,7 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
         const body = Math.abs(close - open);
         const totalRange = high - low;
         const bodyRatio = totalRange > 0 ? body / totalRange : 0;
-        const isBullish = close >= open;
+        const isBullish = close >= open && chg > 0;
         const openLowDiff = Math.abs(open - low);
 
         const emaFast = emaFastLen === ema2Len ? ema2 : PineJS.Std.ema(closeS, emaFastLen, this._context);
@@ -259,6 +259,7 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
           chg >= minChange && isBullish;
         const isDC2 =
           open === low &&
+          chg > 0 &&
           Number.isFinite(emaFast) &&
           Number.isFinite(emaSlow) &&
           emaFast > emaSlow;

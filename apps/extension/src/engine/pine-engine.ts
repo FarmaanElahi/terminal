@@ -8,6 +8,7 @@
  */
 
 import { createTerminalSmartCandlesStudy } from "./indicators/terminal-smart-candles.js";
+import { createTurnoverStudy } from "./indicators/turnover.js";
 import type {
   BrokerChartOptions,
   CustomIndicatorsGetter,
@@ -34,8 +35,9 @@ export class PineEngine {
       ...options,
     };
 
-    // Register built-in static indicator: Terminal Smart Candles
+    // Register built-in static indicators
     this.registerStudy("terminal_smart_candles", createTerminalSmartCandlesStudy);
+    this.registerStudy("turnover", createTurnoverStudy);
   }
 
   /**

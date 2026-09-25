@@ -8,6 +8,7 @@ export interface MetainfoPlot {
   palette?: string;
   plottype?: string | number;
   location?: string;
+  display?: number;
 }
 
 export interface MetainfoPlotStyle {
@@ -24,6 +25,7 @@ export interface MetainfoPlotStyle {
   text?: string;
   textColor?: string;
   size?: string;
+  display?: number;
 }
 
 export interface MetainfoInput {

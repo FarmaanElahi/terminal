@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import type { QuickSlotKey } from "@terminal/shared";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -89,6 +90,7 @@ export function ScreenerWidget({
   const userLists = usePrefsStore((s) => s.lists);
   const columnSets = usePrefsStore((s) => s.columnSets);
   const quickSlots = usePrefsStore((s) => s.settings.quickSlots) ?? {};
+  const quickSlotGroups = usePrefsStore((s) => s.settings.quickSlotGroups) ?? [];
   const builtIns = useMemo(() => getBuiltInLists(), []);
 
   const activeSet = useMemo(
@@ -491,10 +493,16 @@ export function ScreenerWidget({
         return;
       }
 
-      // Quick-slot keys 1–9: add/remove selected symbols from assigned list
-      if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const key = e.key as "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
-        const listId = quickSlots[key];
+      // Quick-slot keys 1–9 and 0: add/remove selected symbols from assigned list
+      if (/^[0-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const key = e.key as QuickSlotKey;
+
+        // Find which group and slot owns this key
+        const targetGroup = quickSlotGroups.find((g) => g.slots.some((s) => s.key === key));
+        const targetSlot = targetGroup?.slots.find((s) => s.key === key);
+
+        // Fallback to quickSlots flat map if groups haven't initialized
+        const listId = targetSlot?.listId ?? quickSlots[key];
 
         if (listId === undefined) {
           toast(`Key ${key}: no list assigned — open Quick-slot settings to assign one`, "default");
@@ -533,9 +541,36 @@ export function ScreenerWidget({
           const label = symbols.length === 1 ? symbols[0] : `${symbols.length} symbols`;
           toast(`Removed ${label} from ${targetList.name}`, "default");
         } else {
+          // Enforce mutual exclusion within the same group:
+          // If symbol is in another slot of this group, remove it from that slot's list
+          const removedFromNames: string[] = [];
+          if (targetGroup) {
+            const symbolsSet = new Set(symbols);
+            const otherSlots = targetGroup.slots.filter((s) => s.key !== key && s.listId);
+            for (const otherSlot of otherSlots) {
+              if (!otherSlot.listId) continue;
+              const otherList = allLists.find(
+                (l) => l.id === otherSlot.listId && l.type === "simple",
+              );
+              if (!otherList) continue;
+              const overlap = otherList.symbols.filter((s) => symbolsSet.has(s));
+              if (overlap.length > 0) {
+                removeSymbolsFromList(otherList, overlap, updateList);
+                removedFromNames.push(otherList.name);
+              }
+            }
+          }
+
           addSymbolsToList(targetList, symbols, allLists, updateList);
           const label = symbols.length === 1 ? symbols[0] : `${symbols.length} symbols`;
-          toast(`Added ${label} to ${targetList.name}`, "success");
+          if (removedFromNames.length > 0) {
+            toast(
+              `Added ${label} to ${targetList.name} (removed from ${removedFromNames.join(", ")})`,
+              "success",
+            );
+          } else {
+            toast(`Added ${label} to ${targetList.name}`, "success");
+          }
         }
         return;
       }
@@ -573,6 +608,7 @@ export function ScreenerWidget({
       data.status,
       displayRows.length,
       quickSlots,
+      quickSlotGroups,
       userLists,
       selectedSymbol,
       selectedSymbols,
@@ -701,7 +737,7 @@ export function ScreenerWidget({
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setQuickSlotsOpen(true)}>
               <Keyboard className="h-3 w-3" />
-              Quick-slot settings (1–9)…
+              Quick-slot settings (1–0)…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setEditColumnsOpen(true)}>

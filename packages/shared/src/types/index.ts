@@ -482,10 +482,27 @@ export interface Settings {
   /** Stream detailed feed diagnostic events to debug listeners. Default false. */
   feedDebugEventsEnabled?: boolean;
   /**
-   * Global quick-slot map for the screener. Maps digit keys "1"–"9" to
-   * a simple watchlist id. Pressing the digit key in the screener adds
-   * or removes the selected symbol(s) from that list. Unassigned slots
-   * are absent from the record.
+   * Groups of quick-slots. Each group contains slots mapped to keys ("1"–"9", "0").
+   * Within a group, a symbol can only belong to one slot's list at a time.
    */
-  quickSlots?: Partial<Record<"1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", string>>;
+  quickSlotGroups?: QuickSlotGroup[];
+  /**
+   * Global quick-slot map for the screener. Maps digit keys "1"–"9", "0" to
+   * a simple watchlist id. Kept in sync with quickSlotGroups.
+   */
+  quickSlots?: Partial<Record<QuickSlotKey, string>>;
 }
+
+export type QuickSlotKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0";
+
+export interface QuickSlotItem {
+  key: QuickSlotKey;
+  listId?: string;
+}
+
+export interface QuickSlotGroup {
+  id: string;
+  name: string;
+  slots: QuickSlotItem[];
+}
+

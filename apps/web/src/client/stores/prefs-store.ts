@@ -13,6 +13,9 @@ import type {
   Formula,
   List,
   Preferences,
+  QuickSlotGroup,
+  QuickSlotItem,
+  QuickSlotKey,
   Settings,
 } from "@terminal/shared";
 import { v4 as uuidv4 } from "uuid";
@@ -21,6 +24,44 @@ import { create } from "zustand";
 import { createDebouncedSaver } from "../lib/storage/prefs.js";
 
 const debouncedSaver = createDebouncedSaver(500);
+
+export function normalizeQuickSlotSettings(settings: Settings): Settings {
+  let groups = settings.quickSlotGroups;
+
+  // Migration: if quickSlotGroups is undefined or empty, but quickSlots has entries:
+  if (!groups || groups.length === 0) {
+    const legacySlots = settings.quickSlots ?? {};
+    const slots: QuickSlotItem[] = [];
+    for (const [k, listId] of Object.entries(legacySlots)) {
+      if (listId) {
+        slots.push({ key: k as QuickSlotKey, listId });
+      }
+    }
+    groups = [
+      {
+        id: "group-turnover",
+        name: "Turnover",
+        slots,
+      },
+    ];
+  }
+
+  // Derive flat quickSlots map from groups
+  const flatSlots: Partial<Record<QuickSlotKey, string>> = {};
+  for (const group of groups) {
+    for (const slot of group.slots) {
+      if (slot.listId) {
+        flatSlots[slot.key] = slot.listId;
+      }
+    }
+  }
+
+  return {
+    ...settings,
+    quickSlotGroups: groups,
+    quickSlots: flatSlots,
+  };
+}
 
 const DEFAULT_SETTINGS: Settings = {
   wsUrl: typeof window !== "undefined"
@@ -36,6 +77,14 @@ const DEFAULT_SETTINGS: Settings = {
   screenerSnapshotRefreshSeconds: 10,
   favouriteListIds: [],
   feedDebugEventsEnabled: false,
+  quickSlotGroups: [
+    {
+      id: "group-turnover",
+      name: "Turnover",
+      slots: [],
+    },
+  ],
+  quickSlots: {},
 };
 
 export const DEFAULT_COLOR_LISTS: ReadonlyArray<List> = [
@@ -147,7 +196,8 @@ export const usePrefsStore = create<PrefsStore>((set, get) => ({
   ...INITIAL_STATE,
 
   initialize: (prefs) => {
-    const mergedSettings: Settings = { ...DEFAULT_SETTINGS, ...(prefs.settings ?? {}) };
+    const rawSettings: Settings = { ...DEFAULT_SETTINGS, ...(prefs.settings ?? {}) };
+    const mergedSettings = normalizeQuickSlotSettings(rawSettings);
     set({
       lists: withSeededColorLists(prefs.lists ?? []),
       columnSets: prefs.columnSets ?? [],
@@ -236,7 +286,13 @@ export const usePrefsStore = create<PrefsStore>((set, get) => ({
   },
 
   updateSettings: (patch) => {
-    set((state) => ({ settings: { ...state.settings, ...patch } }));
+    set((state) => {
+      let nextSettings = { ...state.settings, ...patch };
+      if (patch.quickSlotGroups !== undefined || patch.quickSlots !== undefined) {
+        nextSettings = normalizeQuickSlotSettings(nextSettings);
+      }
+      return { settings: nextSettings };
+    });
     persistCurrent(get);
   },
 }));

@@ -66,25 +66,50 @@ export function App(): React.ReactElement {
         payload?: any;
       };
 
-      // Outgoing symbol selection: webapp -> extension -> TradingView
+      // Outgoing symbol selection: webapp -> extension -> TradingView & Kite
       if (
         data.type === "symbolChanged" ||
         data.type === "changeSymbol" ||
         data.type === "tv-change-symbol"
       ) {
-        const payload = data.payload as { symbol?: string } | string | undefined;
+        const payload = data.payload as
+          | { symbol?: string; external_kite_symbol?: string }
+          | string
+          | undefined;
         const symbol =
           (payload && typeof payload === "object" ? payload.symbol : undefined) ??
           (typeof payload === "string" ? payload : undefined) ??
           (data as any).symbol;
 
+        const external_kite_symbol =
+          (payload && typeof payload === "object" ? payload.external_kite_symbol : undefined) ??
+          (data as any).external_kite_symbol;
+
         if (symbol && typeof symbol === "string") {
           if (settings.syncTradingView) {
-            console.log("[extension] symbol changed in iframe:", symbol);
+            console.log("[extension] symbol changed in iframe -> broadcasting tv-change-symbol:", symbol);
             void chrome.runtime.sendMessage({
               type: "tv-change-symbol",
               symbol,
             });
+          }
+
+          if (settings.syncKite) {
+            if (external_kite_symbol && typeof external_kite_symbol === "string") {
+              console.log(
+                "[extension] symbol changed in iframe -> broadcasting kite-change-symbol:",
+                external_kite_symbol,
+              );
+              void chrome.runtime.sendMessage({
+                type: "kite-change-symbol",
+                symbol,
+                external_kite_symbol,
+              });
+            } else {
+              console.warn(
+                `[extension] Kite sync is enabled, but external_kite_symbol was not provided for symbol "${symbol}"`,
+              );
+            }
           }
         }
       }
@@ -100,7 +125,7 @@ export function App(): React.ReactElement {
     return () => {
       window.removeEventListener("message", handleWindowMessage);
     };
-  }, [settings.syncTradingView]);
+  }, [settings.syncTradingView, settings.syncKite]);
 
   const handleReload = (): void => {
     setIframeKey((k) => k + 1);

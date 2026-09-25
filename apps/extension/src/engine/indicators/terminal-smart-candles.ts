@@ -124,7 +124,8 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
         },
         inputs: {
           in_min_change: 4.8,
-          in_high_body_ratio: 0.8,
+          in_strong_body_ratio: 0.8,
+          in_acceptable_body_ratio: 0.7,
           in_override_change: 9.5,
           in_dc_tolerance: 5.0,
           in_ema_fast: 20,
@@ -142,7 +143,8 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
       },
       inputs: [
         { id: "in_min_change", name: "Min Change %", type: "float", defval: 4.8, min: 0.1, max: 100, step: 0.1, group: "CB Settings" },
-        { id: "in_high_body_ratio", name: "High CB Min Body Ratio", type: "float", defval: 0.8, min: 0.1, max: 1.0, step: 0.05, group: "CB Settings" },
+        { id: "in_strong_body_ratio", name: "Strong Body Ratio", type: "float", defval: 0.8, min: 0.1, max: 1.0, step: 0.05, group: "CB Settings" },
+        { id: "in_acceptable_body_ratio", name: "Acceptable Body Ratio", type: "float", defval: 0.7, min: 0.1, max: 1.0, step: 0.05, group: "CB Settings" },
         { id: "in_override_change", name: "High CB Override Change %", type: "float", defval: 9.5, min: 0.1, max: 100, step: 0.1, group: "CB Settings" },
         { id: "in_dc_tolerance", name: "DC Open-Low Max % of Body", type: "float", defval: 5.0, min: 0.1, max: 50.0, step: 0.5, group: "DC / Trend Settings" },
         { id: "in_ema_fast", name: "DC2 EMA Fast Length", type: "integer", defval: 20, min: 1, max: 500, step: 1, group: "DC / Trend Settings" },
@@ -178,22 +180,23 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
 
         // CB & DC Inputs
         const minChange = Number(this._input(0));
-        const highBodyRatio = Number(this._input(1));
-        const overrideChange = Number(this._input(2));
-        const dcTolerancePct = Number(this._input(3));
-        const emaFastLen = Math.max(1, Math.floor(Number(this._input(4))));
-        const emaSlowLen = Math.max(1, Math.floor(Number(this._input(5))));
+        const strongBodyRatio = Number(this._input(1));
+        const acceptableBodyRatio = Number(this._input(2));
+        const overrideChange = Number(this._input(3));
+        const dcTolerancePct = Number(this._input(4));
+        const emaFastLen = Math.max(1, Math.floor(Number(this._input(5))));
+        const emaSlowLen = Math.max(1, Math.floor(Number(this._input(6))));
 
         // EMA Inputs (Chart Timeframe)
-        const showEma1 = Boolean(this._input(6));
-        const ema1Len = Math.max(1, Math.floor(Number(this._input(7))));
-        const showEma2 = Boolean(this._input(8));
-        const ema2Len = Math.max(1, Math.floor(Number(this._input(9))));
-        const showEma3 = Boolean(this._input(10));
-        const ema3Len = Math.max(1, Math.floor(Number(this._input(11))));
-        const showEma4 = Boolean(this._input(12));
-        const ema4Len = Math.max(1, Math.floor(Number(this._input(13))));
-        const showCross = Boolean(this._input(14));
+        const showEma1 = Boolean(this._input(7));
+        const ema1Len = Math.max(1, Math.floor(Number(this._input(8))));
+        const showEma2 = Boolean(this._input(9));
+        const ema2Len = Math.max(1, Math.floor(Number(this._input(10))));
+        const showEma3 = Boolean(this._input(11));
+        const ema3Len = Math.max(1, Math.floor(Number(this._input(12))));
+        const showEma4 = Boolean(this._input(13));
+        const ema4Len = Math.max(1, Math.floor(Number(this._input(14))));
+        const showCross = Boolean(this._input(15));
 
         // 4 EMAs computed on chart timeframe
         const ema1 = PineJS.Std.ema(closeS, ema1Len, this._context);
@@ -250,7 +253,8 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
 
         const isHighCB =
           chg >= overrideChange ||
-          (chg >= minChange && bodyRatio >= highBodyRatio && isBullish);
+          (chg >= minChange && bodyRatio >= strongBodyRatio && isBullish) ||
+          (chg >= minChange && bodyRatio >= acceptableBodyRatio && open === low && isBullish);
         const isLowCB =
           chg >= minChange && isBullish;
         const isDC2 =

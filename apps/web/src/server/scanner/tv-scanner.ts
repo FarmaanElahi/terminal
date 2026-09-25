@@ -8,6 +8,11 @@
  */
 
 import type { BackendSymbolItem } from "../shared/market-data-provider";
+import {
+  fetchKiteInstrumentsMap,
+  resolveKiteSymbol,
+  CURATED_KITE_INDEX_SYMBOLS,
+} from "./kite-instrument-mapper";
 
 export interface CompactSymbolLookup {
   s: string;
@@ -73,6 +78,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "NSE_INDEX|Nifty 50",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["NSE:NIFTY"],
   },
   {
     s: "NSE:BANKNIFTY",
@@ -87,6 +93,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "NSE_INDEX|Nifty Bank",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["NSE:BANKNIFTY"],
   },
   {
     s: "BSE:SENSEX",
@@ -100,6 +107,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "BSE_INDEX|SENSEX",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["BSE:SENSEX"],
   },
   {
     s: "NSE:FINNIFTY",
@@ -113,6 +121,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "NSE_INDEX|Nifty Fin Service",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["NSE:FINNIFTY"],
   },
   {
     s: "NSE:MIDCPNIFTY",
@@ -126,6 +135,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "NSE_INDEX|NIFTY MID SELECT",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["NSE:MIDCPNIFTY"],
   },
   {
     s: "NSE:CNXIT",
@@ -139,6 +149,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "NSE_INDEX|Nifty IT",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["NSE:CNXIT"],
   },
   {
     s: "BSE:BANKEX",
@@ -152,6 +163,7 @@ export const CURATED_INDICES: BackendSymbolItem[] = [
     providers: {
       upstox: "BSE_INDEX|BANKEX",
     },
+    external_kite_symbol: CURATED_KITE_INDEX_SYMBOLS["BSE:BANKEX"],
   },
   {
     s: "SP:SPX",
@@ -301,13 +313,17 @@ export async function harvestAllSymbols(): Promise<{
   clientCatalog: SymbolsCatalogClient;
   compactLookup: CompactSymbolLookup[];
 }> {
-  // 1. Fetch India (NSE, BSE)
-  const indiaSymbols = await fetchScannerScope("india", ["NSE", "BSE"]);
+  // 1. Fetch India (NSE, BSE), America (NASDAQ, NYSE, AMEX), and Kite instruments concurrently
+  const [indiaSymbols, americaSymbols, kiteMap] = await Promise.all([
+    fetchScannerScope("india", ["NSE", "BSE"]),
+    fetchScannerScope("america", ["NASDAQ", "NYSE", "AMEX"]),
+    fetchKiteInstrumentsMap().catch((err) => {
+      console.warn("[tv-scanner] Kite instruments fetch failed:", err);
+      return new Map<string, string>();
+    }),
+  ]);
 
-  // 2. Fetch America (NASDAQ, NYSE, AMEX)
-  const americaSymbols = await fetchScannerScope("america", ["NASDAQ", "NYSE", "AMEX"]);
-
-  // 3. Deduplicate and merge with curated indices
+  // 2. Deduplicate and merge with curated indices
   const symbolMap = new Map<string, BackendSymbolItem>();
 
   // Add curated indices first
@@ -315,9 +331,13 @@ export async function harvestAllSymbols(): Promise<{
     symbolMap.set(idx.s, idx);
   }
 
-  // Add India equities
+  // Add India equities with external_kite_symbol mapping
   for (const item of indiaSymbols) {
     if (!symbolMap.has(item.s)) {
+      const kiteSymbol = resolveKiteSymbol(item.s, item.exch, item.n, kiteMap);
+      if (kiteSymbol !== undefined) {
+        item.external_kite_symbol = kiteSymbol;
+      }
       symbolMap.set(item.s, item);
     }
   }

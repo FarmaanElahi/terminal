@@ -26,6 +26,7 @@ export interface SymbolItem {
   pricescale?: number;
   minmov?: number;
   providers?: Record<string, string>;
+  external_kite_symbol?: string; // "<EXCHANGE>:<TRADING_SYMBOL>:<TOKEN>"
 }
 
 export interface SymbolsCatalog {

@@ -15,18 +15,8 @@ const extensionScripts: Array<{
     formats: ["iife"],
     fileName: () => "indicator-injector.js",
   },
-  {
-    entry: path.resolve(__dirname, "src/content/tv-isolated.ts"),
-    name: "TvIsolated",
-    formats: ["iife"],
-    fileName: () => "tv-isolated.js",
-  },
-  {
-    entry: path.resolve(__dirname, "src/content/tv-main.ts"),
-    name: "TvMain",
-    formats: ["iife"],
-    fileName: () => "tv-main.js",
-  },
+
+
   {
     entry: path.resolve(__dirname, "src/background/index.ts"),
     name: "TerminalBackground",

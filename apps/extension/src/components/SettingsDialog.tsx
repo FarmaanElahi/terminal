@@ -279,7 +279,25 @@ export function SettingsDialog({
                 }
                 className="rounded-xs border-border text-primary focus:ring-primary h-3.5 w-3.5"
               />
-              <span>Enable two-way symbol sync with *.tradingview.com</span>
+              <span>Enable symbol sync with *.tradingview.com</span>
+            </label>
+          </Section>
+
+          {/* ─── Zerodha Kite Integration ─────────────────────────── */}
+          <Section
+            title="Zerodha Kite Synchronization"
+            description="Automatically synchronize active symbol between the terminal workspace and open Zerodha Kite TradingView charts (*.zerodha.com)."
+          >
+            <label className="flex items-center gap-2 text-[11px] text-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.syncKite}
+                onChange={(e) =>
+                  updateSetting("syncKite", e.target.checked)
+                }
+                className="rounded-xs border-border text-primary focus:ring-primary h-3.5 w-3.5"
+              />
+              <span>Enable symbol sync with *.zerodha.com</span>
             </label>
           </Section>
 

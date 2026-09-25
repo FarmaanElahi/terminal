@@ -14,6 +14,7 @@ export interface ExtensionSettings {
   localUrl: string;
   customUrl: string;
   syncTradingView: boolean;
+  syncKite: boolean;
 }
 
 export const STORAGE_KEY_SETTINGS = "terminal:iframe:settings";
@@ -25,6 +26,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   localUrl: "http://localhost:5173",
   customUrl: "",
   syncTradingView: true,
+  syncKite: true,
 };
 
 export async function loadExtensionSettings(): Promise<ExtensionSettings> {
@@ -43,6 +45,7 @@ export async function loadExtensionSettings(): Promise<ExtensionSettings> {
       localUrl: data.localUrl || DEFAULT_SETTINGS.localUrl,
       customUrl: data.customUrl ?? DEFAULT_SETTINGS.customUrl,
       syncTradingView: data.syncTradingView ?? DEFAULT_SETTINGS.syncTradingView,
+      syncKite: data.syncKite ?? DEFAULT_SETTINGS.syncKite,
     };
   } catch (err) {
     console.warn("[extension:settings] load failed:", err);

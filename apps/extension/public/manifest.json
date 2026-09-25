@@ -29,6 +29,7 @@
     "<all_urls>"
   ],
   "content_scripts": [
+
     {
       "matches": [
         "*://kite.zerodha.com/*",
@@ -39,27 +40,6 @@
       ],
       "run_at": "document_start",
       "all_frames": true,
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "*://*.tradingview.com/*",
-        "*://tradingview.com/*"
-      ],
-      "js": [
-        "tv-isolated.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "*://*.tradingview.com/*",
-        "*://tradingview.com/*"
-      ],
-      "js": [
-        "tv-main.js"
-      ],
-      "run_at": "document_idle",
       "world": "MAIN"
     }
   ],

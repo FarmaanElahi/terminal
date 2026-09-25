@@ -1,9 +1,13 @@
 /**
- * PineEngine — Zerodha Kite & Broker Synchronous Indicator Injector (MAIN world)
+ * PineEngine — Zerodha Kite & Broker Synchronous Indicator Injector & Symbol Switcher (MAIN world)
  *
  * Built as a standalone IIFE bundle (indicator-injector.js).
  * Executes synchronously at document_start in the MAIN page execution context
- * before any page scripts or TradingView runs, chaining Terminal Smart Candles into custom_indicators_getter.
+ * before any page scripts or TradingView runs:
+ * 1. Chains Terminal Smart Candles into custom_indicators_getter.
+ * 2. Traps TradingView.widget constructor & container properties to capture widget instances.
+ * 3. Bridges incoming "kiteChangeSymbol" window postMessages to switch active chart symbol in-place across all iframes (Kite terminal mode, embedded charts, and pop-outs).
+ * 4. NEVER performs full page reloads.
  */
 
 import { PineEngine } from "./pine-engine.js";
@@ -12,8 +16,12 @@ import type { BrokerChartOptions } from "./types.js";
 declare global {
   interface Window {
     __pineEngineZerodhaPatched?: boolean;
+    __kiteActiveWidget?: unknown;
+    __terminalKiteActiveWidget?: unknown;
+    tvWidget?: unknown;
     TradingView?: {
       widget?: unknown;
+      __terminalWidgets?: Set<unknown>;
       [key: string]: unknown;
     };
     [key: string]: unknown;
@@ -29,12 +37,67 @@ declare global {
   window.__pineEngineZerodhaPatched = true;
 
   console.log(
-    "%c[PineEngine]%c Synchronous injector initialized at document_start (MAIN world)",
+    "%c[PineEngine]%c Synchronous injector & symbol switcher initialized at document_start (MAIN world)",
     "color: #10b981; font-weight: bold;",
-    ""
+    "",
   );
 
   const pineEngine = new PineEngine();
+
+  interface TrackedWidget {
+    instance: any;
+    options?: BrokerChartOptions;
+    isReady: boolean;
+  }
+
+  const trackedWidgets = new Set<TrackedWidget>();
+
+  function registerActiveWidget(instance: any, options?: BrokerChartOptions): void {
+    if (!instance) return;
+
+    for (const tw of trackedWidgets) {
+      if (tw.instance === instance) return;
+    }
+
+    const tracked: TrackedWidget = { instance, options, isReady: false };
+    trackedWidgets.add(tracked);
+    window.__terminalKiteActiveWidget = instance;
+    window.__kiteActiveWidget = instance;
+
+    const tv = window.TradingView;
+    if (tv) {
+      if (!tv.__terminalWidgets) {
+        tv.__terminalWidgets = new Set();
+      }
+      tv.__terminalWidgets.add(instance);
+    }
+
+    console.log(
+      "%c[PineEngine:Kite]%c Registered TradingView widget instance",
+      "color: #10b981; font-weight: bold;",
+      "",
+      instance,
+    );
+
+    if (typeof instance.onChartReady === "function") {
+      try {
+        instance.onChartReady(() => {
+          tracked.isReady = true;
+          console.log(
+            "%c[PineEngine:Kite]%c Chart widget onChartReady fired",
+            "color: #10b981; font-weight: bold;",
+            "",
+          );
+        });
+      } catch (err) {
+        console.warn("[PineEngine:Kite] onChartReady registration error:", err);
+      }
+    } else {
+      setTimeout(() => {
+        tracked.isReady = true;
+      }, 500);
+    }
+  }
 
   // 1. Hook broker options object
   function hookOptionsObject(opts: BrokerChartOptions): void {
@@ -54,6 +117,13 @@ declare global {
     let val = window[containerId] as BrokerChartOptions | undefined;
     if (val && typeof val === "object") {
       hookOptionsObject(val);
+      if (
+        typeof (val as any).activeChart === "function" ||
+        typeof (val as any).chart === "function" ||
+        typeof (val as any).setSymbol === "function"
+      ) {
+        registerActiveWidget(val);
+      }
     }
 
     try {
@@ -67,6 +137,13 @@ declare global {
           val = newVal;
           if (val && typeof val === "object") {
             hookOptionsObject(val);
+            if (
+              typeof (newVal as any).activeChart === "function" ||
+              typeof (newVal as any).chart === "function" ||
+              typeof (newVal as any).setSymbol === "function"
+            ) {
+              registerActiveWidget(newVal);
+            }
           }
         },
       });
@@ -114,7 +191,11 @@ declare global {
     (targetTv as Record<string, unknown>).__terminalHooked = true;
 
     const wrapWidgetConstructor = (OriginalWidget: unknown) => {
-      if (!OriginalWidget || typeof OriginalWidget !== "function" || ((OriginalWidget as unknown) as Record<string, unknown>).__terminalWrapped) {
+      if (
+        !OriginalWidget ||
+        typeof OriginalWidget !== "function" ||
+        ((OriginalWidget as unknown) as Record<string, unknown>).__terminalWrapped
+      ) {
         return OriginalWidget;
       }
 
@@ -122,7 +203,9 @@ declare global {
         if (options && typeof options === "object") {
           hookOptionsObject(options);
         }
-        return new (OriginalWidget as any)(options, ...args);
+        const instance = new (OriginalWidget as any)(options, ...args);
+        registerActiveWidget(instance, options);
+        return instance;
       }
 
       PatchedWidget.prototype = (OriginalWidget as any).prototype;
@@ -168,4 +251,6 @@ declare global {
       });
     } catch {}
   }
+
 })();
+

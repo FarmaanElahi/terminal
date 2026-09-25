@@ -14,6 +14,7 @@
 import type { Preferences } from "@terminal/shared";
 import { useLayoutStore, type WorkspaceState } from "../stores/layout-store.js";
 import { usePrefsStore } from "../stores/prefs-store.js";
+import { useSymbolStore } from "../stores/symbol-store.js";
 import { loadPreferences, savePreferences } from "./storage/prefs.js";
 
 let isApplyingRemoteSymbol = false;
@@ -27,16 +28,61 @@ export function emitSymbolToParent(symbol: string): void {
     return;
   }
 
-  console.log("[terminal-web:iframe-bridge] postMessage symbolChanged to parent:", symbol);
+  const symbolItem = useSymbolStore.getState().getSymbol(symbol);
+  const external_kite_symbol = symbolItem?.external_kite_symbol;
+
+  console.log(
+    "[terminal-web:iframe-bridge] postMessage symbolChanged to parent:",
+    symbol,
+    "external_kite_symbol:",
+    external_kite_symbol,
+  );
   window.parent.postMessage(
     {
       type: "symbolChanged",
       source: "terminal-web",
       destination: "extension",
-      payload: { symbol },
+      payload: {
+        symbol,
+        external_kite_symbol,
+      },
     },
     "*",
   );
+
+  // If external_kite_symbol was not ready yet (e.g. catalog still fetching), retry once catalog loads
+  if (!external_kite_symbol && (symbol.startsWith("NSE:") || symbol.startsWith("BSE:"))) {
+    const unsub = useSymbolStore.subscribe((state) => {
+      const item = state.getSymbol(symbol);
+      if (item?.external_kite_symbol) {
+        unsub();
+        console.log(
+          "[terminal-web:iframe-bridge] deferred postMessage symbolChanged to parent with external_kite_symbol:",
+          symbol,
+          item.external_kite_symbol,
+        );
+        if (typeof window !== "undefined" && window.parent && window.parent !== window) {
+          window.parent.postMessage(
+            {
+              type: "symbolChanged",
+              source: "terminal-web",
+              destination: "extension",
+              payload: {
+                symbol,
+                external_kite_symbol: item.external_kite_symbol,
+              },
+            },
+            "*",
+          );
+        }
+      }
+    });
+    setTimeout(() => {
+      try {
+        unsub();
+      } catch {}
+    }, 5000);
+  }
 }
 
 export function setupIframeBridge(): () => void {

@@ -26,6 +26,14 @@ describe("TradingView Scanner Ingestion (apps/web)", () => {
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
       const urlStr = String(url);
+      if (urlStr.includes("api.kite.trade/instruments")) {
+        const mockCsv = `instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange
+738561,2885,RELIANCE,"RELIANCE INDUSTRIES",0,,0,0.1,1,EQ,NSE,NSE`;
+        return new Response(mockCsv, {
+          status: 200,
+          headers: { "Content-Type": "text/csv" },
+        });
+      }
       if (urlStr.includes("/india/scan")) {
         return new Response(JSON.stringify(mockIndiaResponse), {
           status: 200,
@@ -44,22 +52,27 @@ describe("TradingView Scanner Ingestion (apps/web)", () => {
     try {
       const { backendCatalog, clientCatalog, compactLookup } = await harvestAllSymbols();
 
-      // 1. Curated indices are present
+      // 1. Curated indices are present with Kite symbols
       const nifty = clientCatalog.symbols.find((s) => s.s === "NSE:NIFTY");
       expect(nifty).toBeDefined();
       expect(nifty?.type).toBe("index");
+      expect(nifty?.external_kite_symbol).toBe("NSE:NIFTY 50:256265");
+      expect(typeof nifty?.external_kite_symbol).toBe("string");
 
-      // 2. Scanned stocks are present
+      // 2. Scanned stocks are present with mapped external_kite_symbol
       const reliance = clientCatalog.symbols.find((s) => s.s === "NSE:RELIANCE");
       expect(reliance).toBeDefined();
       expect(reliance?.isin).toBe("INE002A01018");
+      expect(reliance?.external_kite_symbol).toBe("NSE:RELIANCE:738561");
+      expect(typeof reliance?.external_kite_symbol).toBe("string");
       expect((reliance as any).providers).toBeUndefined();
 
-      // 3. US equities are present
+      // 3. US equities are present without Kite tokens/symbols
       const aapl = clientCatalog.symbols.find((s) => s.s === "NASDAQ:AAPL");
       expect(aapl).toBeDefined();
       expect(aapl?.exch).toBe("NASDAQ");
       expect(aapl?.session).toBe("0930-1600");
+      expect(aapl?.external_kite_symbol).toBeUndefined();
 
       // 4. Compact lookup is streamlined for fast routing
       const compactAapl = compactLookup.find((c) => c.s === "NASDAQ:AAPL");

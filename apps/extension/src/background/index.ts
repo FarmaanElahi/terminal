@@ -3,9 +3,11 @@
  *
  * Responsibilities:
  * 1. Open sidepanel on extension icon click.
- * 2. Bridge symbol changes between the webapp iframe and open TradingView tabs.
- * 3. Auto-inject content scripts into pre-existing TradingView tabs on install/startup.
+ * 2. Dispatch symbol changes to registered ChartHosts (TradingView, Zerodha Kite, etc.).
+ * 3. Auto-inject indicator engine into existing Kite tabs on startup.
  */
+
+import { defaultHostRegistry } from "../hosts/index.js";
 
 // Configure side panel to open on action click
 if (chrome.sidePanel?.setPanelBehavior) {
@@ -14,107 +16,76 @@ if (chrome.sidePanel?.setPanelBehavior) {
     .catch((err) => console.error("[terminal:extension] setPanelBehavior failed:", err));
 }
 
-// Relays messages between TradingView tabs and the extension sidepanel
+// Relays messages between extension sidepanel and open chart tabs
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
 
-  // Symbol change from sidepanel / iframe -> broadcast to TradingView tabs
-  if (message.type === "tv-change-symbol" && typeof message.symbol === "string") {
-    void broadcastToTvTabs({
-      type: "changeSymbol",
-      payload: { symbol: message.symbol },
-      destination: "page",
+  // Unified symbol change event across all capable hosts
+  if (message.type === "change-symbol" && typeof message.symbol === "string") {
+    void defaultHostRegistry.dispatchSymbolChange({
+      symbol: message.symbol,
+      external_kite_symbol:
+        typeof message.external_kite_symbol === "string"
+          ? message.external_kite_symbol
+          : undefined,
     });
+    return;
+  }
+
+  // Symbol change targeted specifically to TradingView tabs
+  if (message.type === "tv-change-symbol" && typeof message.symbol === "string") {
+    void defaultHostRegistry.dispatchSymbolChange(
+      { symbol: message.symbol },
+      "tradingview",
+    );
+    return;
+  }
+
+  // Symbol change targeted specifically to Zerodha Kite tabs
+  if (
+    message.type === "kite-change-symbol" &&
+    typeof message.external_kite_symbol === "string"
+  ) {
+    void defaultHostRegistry.dispatchSymbolChange(
+      {
+        symbol: typeof message.symbol === "string" ? message.symbol : "",
+        external_kite_symbol: message.external_kite_symbol,
+      },
+      "zerodha-kite",
+    );
     return;
   }
 });
 
-async function broadcastToTvTabs(msg: unknown): Promise<void> {
+async function injectIntoExistingKiteTabs(): Promise<void> {
   try {
     const tabs = await chrome.tabs.query({
-      url: ["*://*.tradingview.com/*", "*://tradingview.com/*"],
-    });
-    console.log(
-      `[terminal:extension:sw] broadcasting to ${tabs.length} TV tab(s):`,
-      tabs.map((t) => `${t.id}@${t.url}`),
-      msg,
-    );
-    let delivered = 0;
-    for (const tab of tabs) {
-      if (tab.id === undefined) continue;
-      try {
-        await chrome.tabs.sendMessage(tab.id, msg);
-        delivered++;
-      } catch (err) {
-        console.warn(
-          `[terminal:extension:sw] sendMessage to tab ${tab.id} failed:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-    console.log(`[terminal:extension:sw] delivered to ${delivered}/${tabs.length} tabs`);
-  } catch (err) {
-    console.warn("[terminal:extension:sw] broadcastToTvTabs failed:", err);
-  }
-}
-
-async function injectIntoExistingTvTabs(): Promise<void> {
-  try {
-    const manifest = chrome.runtime.getManifest();
-    const cs = (manifest.content_scripts ?? []) as ReadonlyArray<{
-      js?: string[];
-      matches?: string[];
-      world?: "ISOLATED" | "MAIN";
-    }>;
-    const isolatedEntry = cs.find(
-      (entry) =>
-        entry.world !== "MAIN" &&
-        entry.matches?.some((m) => m.includes("tradingview")),
-    );
-    const mainEntry = cs.find(
-      (entry) =>
-        entry.world === "MAIN" &&
-        entry.matches?.some((m) => m.includes("tradingview")),
-    );
-    const isolatedFile = isolatedEntry?.js?.[0];
-    const mainFile = mainEntry?.js?.[0];
-
-    if (!isolatedFile || !mainFile) {
-      console.warn("[terminal:extension:sw] content scripts missing from manifest");
-      return;
-    }
-
-    const tabs = await chrome.tabs.query({
-      url: ["*://*.tradingview.com/*", "*://tradingview.com/*"],
+      url: ["*://kite.zerodha.com/*", "*://tv.zerodha.com/*"],
     });
     if (tabs.length === 0) return;
-    console.log(`[terminal:extension:sw] injecting scripts into ${tabs.length} existing TV tabs`);
+    console.log(`[terminal:extension:sw] injecting indicator engine into ${tabs.length} existing Kite tabs`);
     for (const tab of tabs) {
       if (tab.id === undefined) continue;
       try {
         await chrome.scripting.executeScript({
-          target: { tabId: tab.id, allFrames: false },
-          files: [isolatedFile],
-        });
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id, allFrames: false },
-          files: [mainFile],
+          target: { tabId: tab.id, allFrames: true },
+          files: ["indicator-injector.js"],
           world: "MAIN",
         });
-        console.log(`[terminal:extension:sw] injected into tab ${tab.id}`);
+        console.log(`[terminal:extension:sw] injected indicator engine into Kite tab ${tab.id}`);
       } catch (err) {
-        console.warn(`[terminal:extension:sw] injection failed for tab ${tab.id}:`, err);
+        console.warn(`[terminal:extension:sw] Kite injection failed for tab ${tab.id}:`, err);
       }
     }
   } catch (err) {
-    console.warn("[terminal:extension:sw] injectIntoExistingTvTabs failed:", err);
+    console.warn("[terminal:extension:sw] injectIntoExistingKiteTabs failed:", err);
   }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  void injectIntoExistingTvTabs();
+  void injectIntoExistingKiteTabs();
 });
 
-void injectIntoExistingTvTabs();
+void injectIntoExistingKiteTabs();
 
 export {};

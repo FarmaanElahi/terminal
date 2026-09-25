@@ -505,13 +505,13 @@ export function ScreenerWidget({
         const listId = targetSlot?.listId ?? quickSlots[key];
 
         if (listId === undefined) {
-          toast(`Key ${key}: no list assigned — open Quick-slot settings to assign one`, "default");
+          toast(`Key ${key}: no list assigned — open Quick lists to assign one`, "default");
           return;
         }
 
         const targetList = userLists.find((l) => l.id === listId && l.type === "simple");
         if (targetList === undefined) {
-          toast(`Key ${key}: list no longer exists — reassign in Quick-slot settings`, "destructive");
+          toast(`Key ${key}: list no longer exists — reassign in Quick lists`, "destructive");
           return;
         }
 
@@ -737,7 +737,7 @@ export function ScreenerWidget({
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setQuickSlotsOpen(true)}>
               <Keyboard className="h-3 w-3" />
-              Quick-slot settings (1–0)…
+              Quick lists (1–0)…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setEditColumnsOpen(true)}>

@@ -2,7 +2,7 @@ import type { ChartHost, SymbolChangePayload } from "./types.js";
 
 export interface KiteSymbolDetails {
   segment: string;
-  tradingSymbol: string;
+  tradingsymbol: string;
   token: string;
 }
 
@@ -12,9 +12,9 @@ export function parseKiteSymbol(raw: string): KiteSymbolDetails | null {
   if (parts.length < 3) return null;
   const segment = parts[0]?.trim() ?? "";
   const token = parts[parts.length - 1]?.trim() ?? "";
-  const tradingSymbol = parts.slice(1, parts.length - 1).join(":").trim();
-  if (!segment || !tradingSymbol || !token) return null;
-  return { segment, tradingSymbol, token };
+  const tradingsymbol = parts.slice(1, parts.length - 1).join(":").trim();
+  if (!segment || !tradingsymbol || !token) return null;
+  return { segment, tradingsymbol, token };
 }
 
 /**
@@ -40,13 +40,10 @@ export const zerodhaKiteHost: ChartHost = {
       world: "MAIN",
       args: [details],
       func: (p) => {
-        console.log("[terminal:zerodha-kite] Direct MAIN-world symbol switch:", p);
-
         // 1. Check all tv-chart-iframe elements
         const iframes = document.querySelectorAll<HTMLIFrameElement>(
           "iframe.tv-chart-iframe, iframe[class*='tv-chart-iframe'], iframe[class*='tv-chart']",
         );
-        console.log(`[terminal:zerodha-kite] Found ${iframes.length} tv-chart-iframe(s)`);
 
         let applied = 0;
         for (let i = 0; i < iframes.length; i++) {
@@ -56,9 +53,6 @@ export const zerodhaKiteHost: ChartHost = {
             if (cu && typeof cu.changeSymbol === "function") {
               cu.changeSymbol(p);
               applied++;
-              console.log(`[terminal:zerodha-kite] Successfully called chartUtils.changeSymbol on iframe #${i}`);
-            } else {
-              console.warn(`[terminal:zerodha-kite] chartUtils not found on iframe #${i}`);
             }
           } catch (err) {
             console.warn(`[terminal:zerodha-kite] Error calling chartUtils on iframe #${i}:`, err);
@@ -71,7 +65,6 @@ export const zerodhaKiteHost: ChartHost = {
           if (win?.chartUtils && typeof win.chartUtils.changeSymbol === "function") {
             win.chartUtils.changeSymbol(p);
             applied++;
-            console.log("[terminal:zerodha-kite] Successfully called window.chartUtils.changeSymbol on self");
           }
         } catch {}
 

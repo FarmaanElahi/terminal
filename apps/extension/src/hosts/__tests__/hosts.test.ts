@@ -9,7 +9,7 @@ describe("ChartHost: parseKiteSymbol", () => {
     const res = parseKiteSymbol("NSE:CARTRADE:1384193");
     expect(res).toEqual({
       segment: "NSE",
-      tradingSymbol: "CARTRADE",
+      tradingsymbol: "CARTRADE",
       token: "1384193",
     });
   });
@@ -18,7 +18,7 @@ describe("ChartHost: parseKiteSymbol", () => {
     const res = parseKiteSymbol("BSE:TATA:MOTORS:500570");
     expect(res).toEqual({
       segment: "BSE",
-      tradingSymbol: "TATA:MOTORS",
+      tradingsymbol: "TATA:MOTORS",
       token: "500570",
     });
   });

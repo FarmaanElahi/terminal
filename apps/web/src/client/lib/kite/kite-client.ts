@@ -146,17 +146,27 @@ export interface SessionResult {
 class KiteClient {
   /**
    * Exchanges requestToken for access_token by invoking /api/kite/session.
+   * Supports accountId for server-side encrypted vault updating.
    */
   async exchangeSessionToken(
-    apiKey: string,
-    apiSecret: string,
-    requestToken: string,
+    accountIdOrApiKey: string,
+    requestTokenOrApiSecret: string,
+    legacyRequestToken?: string,
   ): Promise<KiteRestResult<SessionResult>> {
     try {
+      const isAccountId = !legacyRequestToken;
+      const body = isAccountId
+        ? { accountId: accountIdOrApiKey, requestToken: requestTokenOrApiSecret }
+        : {
+            apiKey: accountIdOrApiKey,
+            apiSecret: requestTokenOrApiSecret,
+            requestToken: legacyRequestToken,
+          };
+
       const resp = await fetch("/api/kite/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey, apiSecret, requestToken }),
+        body: JSON.stringify(body),
       });
       const json = await resp.json() as {
         ok: boolean;
@@ -181,6 +191,7 @@ class KiteClient {
 
   /**
    * Forward a REST call to Kite via /api/kite/proxy.
+   * Uses accountId to securely leverage server-side encrypted credentials.
    */
   async callProxy<T>(
     account: KiteAccount,
@@ -191,11 +202,20 @@ class KiteClient {
       query?: Record<string, string | number>;
     } = {},
   ): Promise<KiteRestResult<T>> {
-    if (!account.apiKey || !account.accessToken) {
+    if (!account || !account.id) {
       return {
         ok: false,
         status: 401,
-        error: "Account is not logged in or missing access token",
+        error: "Account ID is missing",
+      };
+    }
+
+    if (account.expired) {
+      return {
+        ok: false,
+        status: 401,
+        tokenInvalid: true,
+        error: "Account session expired. Please log in again.",
       };
     }
 
@@ -204,6 +224,7 @@ class KiteClient {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          accountId: account.id,
           endpoint,
           method: options.method ?? "GET",
           apiKey: account.apiKey,

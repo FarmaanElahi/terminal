@@ -22,6 +22,7 @@ import { v4 as uuidv4 } from "uuid";
 import { create } from "zustand";
 
 import { createDebouncedSaver } from "../lib/storage/prefs.js";
+import { syncManager } from "../lib/sync/sync-manager.js";
 
 const debouncedSaver = createDebouncedSaver(500);
 
@@ -180,7 +181,7 @@ function uid(): string {
 
 function persistCurrent(get: () => PrefsState): void {
   const current = get();
-  debouncedSaver.save({
+  const snapshot: Preferences = {
     version: 1,
     lists: current.lists,
     columnSets: current.columnSets,
@@ -189,7 +190,14 @@ function persistCurrent(get: () => PrefsState): void {
     alerts: current.alerts,
     settings: current.settings,
     chartStorage: current.chartStorage,
-  });
+  };
+  debouncedSaver.save(snapshot);
+
+  // NOTE: chartStorage (TradingView drawings & indicator templates) is kept strictly local
+  // in IndexedDB/localStorage for now until realtime charts are integrated. We omit it from the
+  // cloud sync payload to keep payloads sub-5KB. We will add it back when needed.
+  const { chartStorage: _omitted, ...cloudPayload } = snapshot;
+  syncManager.schedulePreferencesPush(cloudPayload as Preferences);
 }
 
 export const usePrefsStore = create<PrefsStore>((set, get) => ({
@@ -205,13 +213,16 @@ export const usePrefsStore = create<PrefsStore>((set, get) => ({
       formulas: prefs.formulas ?? [],
       alerts: prefs.alerts ?? [],
       settings: mergedSettings,
-      chartStorage: {
-        charts: prefs.chartStorage?.charts ?? [],
-        studyTemplates: prefs.chartStorage?.studyTemplates ?? [],
-        drawingTemplates: prefs.chartStorage?.drawingTemplates ?? [],
-        chartTemplates: prefs.chartStorage?.chartTemplates ?? [],
-        drawings: prefs.chartStorage?.drawings ?? {},
-      },
+      // If server does not provide chartStorage, preserve existing local drawings & templates
+      chartStorage: prefs.chartStorage
+        ? {
+            charts: prefs.chartStorage.charts ?? [],
+            studyTemplates: prefs.chartStorage.studyTemplates ?? [],
+            drawingTemplates: prefs.chartStorage.drawingTemplates ?? [],
+            chartTemplates: prefs.chartStorage.chartTemplates ?? [],
+            drawings: prefs.chartStorage.drawings ?? {},
+          }
+        : get().chartStorage,
     });
   },
 

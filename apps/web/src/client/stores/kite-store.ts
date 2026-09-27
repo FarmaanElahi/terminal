@@ -1,12 +1,16 @@
 /**
- * Reactive Zustand store mirror of localStorage["terminal:kite-accounts"] and settings.
- * Synchronizes across tabs using window storage events and locally via custom events.
+ * Reactive Zustand store mirror for broker accounts and settings.
+ * Synchronizes across tabs and connects with the encrypted server vault.
+ * Zero plaintext secrets in localStorage.
  * Zero non-null assertions (!).
  */
 
 import { create } from "zustand";
 import {
   addAccount as addAccountStorage,
+  createAccountOnServer,
+  deleteAccountOnServer,
+  fetchAccountsFromServer,
   getKiteSettings,
   isTokenStale,
   KITE_ACCOUNTS_STORAGE_KEY,
@@ -15,6 +19,7 @@ import {
   removeAccount as removeAccountStorage,
   setKiteSettings,
   updateAccount as updateAccountStorage,
+  updateAccountOnServer,
   type KiteAccount,
 } from "../lib/kite/kite-accounts.js";
 
@@ -32,6 +37,23 @@ interface KiteStoreState {
   // Actions
   setAccountsLocal: (accounts: KiteAccount[]) => void;
   setDefaultAccountId: (id: string | null) => void;
+  fetchAccounts: () => Promise<void>;
+  createAccountCloud: (account: {
+    label: string;
+    apiKey: string;
+    apiSecret: string;
+    broker?: string;
+    isDefault?: boolean;
+  }) => Promise<KiteAccount>;
+  updateAccountCloud: (
+    id: string,
+    patch: {
+      label?: string;
+      apiKey?: string;
+      apiSecret?: string;
+      isDefault?: boolean;
+    },
+  ) => Promise<KiteAccount>;
   addAccount: (account: Omit<KiteAccount, "id">) => KiteAccount;
   updateAccount: (id: string, patch: Partial<Omit<KiteAccount, "id">>) => void;
   removeAccount: (id: string) => void;
@@ -39,7 +61,7 @@ interface KiteStoreState {
   setMargins: (accountId: string, available: number) => void;
 }
 
-export const useKiteStore = create<KiteStoreState>((set) => ({
+export const useKiteStore = create<KiteStoreState>((set, get) => ({
   accounts: [],
   defaultAccountId: null,
   hydrated: false,
@@ -52,7 +74,56 @@ export const useKiteStore = create<KiteStoreState>((set) => ({
     set({ defaultAccountId: id });
   },
 
+  fetchAccounts: async () => {
+    try {
+      const serverAccounts = await fetchAccountsFromServer();
+      if (serverAccounts.length > 0) {
+        set((state) => {
+          const currentDef = state.defaultAccountId;
+          const defaultAcc = serverAccounts.find((a) => a.isDefault) ?? serverAccounts[0];
+          return {
+            accounts: serverAccounts,
+            defaultAccountId: currentDef && serverAccounts.some((a) => a.id === currentDef)
+              ? currentDef
+              : (defaultAcc?.id ?? null),
+            hydrated: true,
+          };
+        });
+      }
+    } catch (err) {
+      console.warn("[kite-store] failed to fetch server accounts:", err);
+    }
+  },
+
+  createAccountCloud: async (account) => {
+    const created = await createAccountOnServer(account);
+    set((state) => ({
+      accounts: [...state.accounts.filter((a) => a.id !== created.id), created],
+      defaultAccountId: state.defaultAccountId ?? created.id,
+    }));
+    return created;
+  },
+
+  updateAccountCloud: async (id, patch) => {
+    const updated = await updateAccountOnServer(id, patch);
+    set((state) => ({
+      accounts: state.accounts.map((a) => (a.id === id ? { ...a, ...updated } : a)),
+    }));
+    return updated;
+  },
+
   addAccount: (account) => {
+    // If apiKey and apiSecret provided, create encrypted cloud account in background
+    if (account.apiKey && account.apiSecret) {
+      void get().createAccountCloud({
+        label: account.label,
+        apiKey: account.apiKey,
+        apiSecret: account.apiSecret,
+        broker: account.broker,
+        isDefault: account.isDefault,
+      });
+    }
+
     const created = addAccountStorage(account);
     const accounts = listAccounts();
     set((state) => ({
@@ -64,21 +135,32 @@ export const useKiteStore = create<KiteStoreState>((set) => ({
 
   updateAccount: (id, patch) => {
     updateAccountStorage(id, patch);
-    set({ accounts: listAccounts() });
+    set((state) => ({
+      accounts: state.accounts.map((a) => (a.id === id ? { ...a, ...patch } : a)),
+    }));
   },
 
   removeAccount: (id) => {
     removeAccountStorage(id);
-    const accounts = listAccounts();
-    set((state) => ({
-      accounts,
-      defaultAccountId: state.defaultAccountId === id ? (accounts[0]?.id ?? null) : state.defaultAccountId,
-    }));
+    void deleteAccountOnServer(id).catch((err) => {
+      console.warn("[kite-store] failed to delete from server:", err);
+    });
+
+    set((state) => {
+      const accounts = state.accounts.filter((a) => a.id !== id);
+      return {
+        accounts,
+        defaultAccountId:
+          state.defaultAccountId === id ? (accounts[0]?.id ?? null) : state.defaultAccountId,
+      };
+    });
   },
 
   markExpired: (id) => {
     updateAccountStorage(id, { expired: true });
-    set({ accounts: listAccounts() });
+    set((state) => ({
+      accounts: state.accounts.map((a) => (a.id === id ? { ...a, ...patchExpired(a) } : a)),
+    }));
   },
 
   setMargins: (accountId, available) => {
@@ -91,10 +173,14 @@ export const useKiteStore = create<KiteStoreState>((set) => ({
   },
 }));
 
+function patchExpired(acc: KiteAccount): Partial<KiteAccount> {
+  return { expired: true };
+}
+
 let listenerInstalled = false;
 
 /**
- * Hydrates accounts from localStorage and installs storage/custom event listeners.
+ * Hydrates accounts from server and memory/localStorage and installs listeners.
  */
 export function hydrateKiteStore(): void {
   const accounts = listAccounts();
@@ -107,18 +193,16 @@ export function hydrateKiteStore(): void {
     hydrated: true,
   });
 
+  // Fetch fresh server accounts in background
+  if (typeof window !== "undefined") {
+    void useKiteStore.getState().fetchAccounts();
+  }
+
   if (listenerInstalled || typeof window === "undefined") return;
   listenerInstalled = true;
 
   const syncAccounts = () => {
-    const fresh = listAccounts();
-    const currentDef = useKiteStore.getState().defaultAccountId;
-    useKiteStore.setState({
-      accounts: fresh,
-      defaultAccountId: currentDef && fresh.some((a) => a.id === currentDef)
-        ? currentDef
-        : (fresh[0]?.id ?? null),
-    });
+    void useKiteStore.getState().fetchAccounts();
   };
 
   const syncSettings = () => {

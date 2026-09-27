@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -81,3 +81,46 @@ export const systemSettings = sqliteTable("system_settings", {
   value: text("value").notNull(),
   updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
 });
+
+export const BROKER_ENUM = ["kite", "upstox"] as const;
+export type BrokerType = (typeof BROKER_ENUM)[number];
+
+export const userPreferences = sqliteTable("user_preferences", {
+  userId: text("userId").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  data: text("data").notNull(),
+  version: integer("version").notNull().default(1),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+});
+
+export const userLayouts = sqliteTable("user_layouts", {
+  userId: text("userId").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  data: text("data").notNull(),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+});
+
+export const brokerAccounts = sqliteTable("broker_accounts", {
+  id: text("id").primaryKey(),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  broker: text("broker", { enum: ["kite", "upstox"] }).notNull(),
+  label: text("label").notNull(),
+  brokerUserId: text("brokerUserId"),
+  brokerUserName: text("brokerUserName"),
+  isDefault: integer("isDefault", { mode: "boolean" }).notNull().default(false),
+  expired: integer("expired", { mode: "boolean" }).notNull().default(false),
+  loginTime: text("loginTime"),
+  lastVerifiedAt: integer("lastVerifiedAt"),
+  keyId: text("keyId").notNull().default("v1"),
+  salt: text("salt").notNull(),
+  iv: text("iv").notNull(),
+  authTag: text("authTag").notNull(),
+  encryptedCredentials: text("encryptedCredentials").notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("broker_acc_user_broker_idx").on(table.userId, table.broker),
+]);
+

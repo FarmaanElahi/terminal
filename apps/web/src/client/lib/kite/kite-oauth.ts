@@ -97,12 +97,10 @@ export function handleOAuthRedirect(): boolean {
 
   if (target) {
     kiteClient
-      .exchangeSessionToken(target.apiKey, target.apiSecret, requestToken)
+      .exchangeSessionToken(target.id, requestToken)
       .then((res) => {
         if (res.ok && res.data) {
           useKiteStore.getState().updateAccount(target.id, {
-            accessToken: res.data.access_token,
-            publicToken: res.data.public_token,
             userId: res.data.user_id,
             userName: res.data.user_name,
             loginTime: res.data.login_time,
@@ -126,8 +124,25 @@ export function handleOAuthRedirect(): boolean {
 export async function startKiteLogin(
   account: KiteAccount,
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!account.apiKey || !account.apiSecret) {
-    return { ok: false, error: "API key and API secret are required to log in." };
+  let loginUrl = "";
+  try {
+    const urlResp = await fetch(`/api/kite/login-url?accountId=${encodeURIComponent(account.id)}`);
+    if (urlResp.ok) {
+      const urlJson = await urlResp.json() as { ok: boolean; loginUrl?: string };
+      if (urlJson.ok && urlJson.loginUrl) {
+        loginUrl = urlJson.loginUrl;
+      }
+    }
+  } catch {
+    // fallback
+  }
+
+  if (!loginUrl) {
+    if (account.apiKey) {
+      loginUrl = `https://kite.zerodha.com/connect/login?api_key=${encodeURIComponent(account.apiKey)}&v=3`;
+    } else {
+      return { ok: false, error: "Unable to generate login URL for account. Please verify account settings." };
+    }
   }
 
   try {
@@ -140,8 +155,6 @@ export async function startKiteLogin(
   const height = 720;
   const left = Math.max(0, Math.floor((window.screen?.width ?? 1024) / 2 - width / 2));
   const top = Math.max(0, Math.floor((window.screen?.height ?? 768) / 2 - height / 2));
-
-  const loginUrl = `https://kite.zerodha.com/connect/login?api_key=${encodeURIComponent(account.apiKey)}&v=3`;
 
   const popup = window.open(
     loginUrl,
@@ -182,15 +195,12 @@ export async function startKiteLogin(
 
       try {
         const res = await kiteClient.exchangeSessionToken(
-          account.apiKey,
-          account.apiSecret,
+          account.id,
           token.trim(),
         );
 
         if (res.ok && res.data) {
           useKiteStore.getState().updateAccount(account.id, {
-            accessToken: res.data.access_token,
-            publicToken: res.data.public_token,
             userId: res.data.user_id,
             userName: res.data.user_name,
             loginTime: res.data.login_time,

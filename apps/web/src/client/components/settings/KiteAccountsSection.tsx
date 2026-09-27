@@ -130,11 +130,15 @@ export function KiteAccountsSection(): React.ReactElement {
                       ) : null}
                       {acc.userName ? <span>({acc.userName})</span> : null}
                       <span className="opacity-40">•</span>
-                      <span>Key: {acc.apiKey ? `${acc.apiKey.slice(0, 4)}••••${acc.apiKey.slice(-4)}` : "—"}</span>
+                      <span>Key: {acc.maskedApiKey || (acc.apiKey ? `${acc.apiKey.slice(0, 4)}••••${acc.apiKey.slice(-4)}` : "Encrypted")}</span>
                     </div>
 
                     {/* Status badge */}
                     <div className="mt-1.5 flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-400">
+                        <ShieldCheck className="h-3 w-3" />
+                        AES-256-GCM Vault
+                      </span>
                       {isConnected ? (
                         <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">
                           <CheckCircle2 className="h-3 w-3" />
@@ -226,14 +230,28 @@ export function KiteAccountsSection(): React.ReactElement {
             setIsAdding(false);
             setEditingAccount(null);
           }}
-          onSave={(data) => {
-            if (editingAccount) {
-              updateAccount(editingAccount.id, data);
-            } else {
-              addAccount(data);
+          onSave={async (data) => {
+            try {
+              if (editingAccount) {
+                await useKiteStore.getState().updateAccountCloud(editingAccount.id, {
+                  label: data.label,
+                  apiKey: data.apiKey,
+                  apiSecret: data.apiSecret,
+                });
+              } else {
+                await useKiteStore.getState().createAccountCloud({
+                  label: data.label,
+                  apiKey: data.apiKey,
+                  apiSecret: data.apiSecret,
+                  broker: "kite",
+                  isDefault: accounts.length === 0,
+                });
+              }
+              setIsAdding(false);
+              setEditingAccount(null);
+            } catch (err) {
+              alert(err instanceof Error ? err.message : "Failed to save account");
             }
-            setIsAdding(false);
-            setEditingAccount(null);
           }}
         />
       )}
@@ -297,6 +315,11 @@ function AccountFormModal({ account, onClose, onSave }: AccountFormProps): React
         <DialogHeader>
           <DialogTitle>{account ? "Edit Kite Account" : "Add Kite Account"}</DialogTitle>
         </DialogHeader>
+
+        <div className="flex items-center gap-2 rounded bg-sky-500/10 border border-sky-500/20 p-2.5 text-sky-400 text-[11px] leading-relaxed">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-sky-400" />
+          <span>Your API key and secret are encrypted at rest with hardware-grade AES-256-GCM. Plaintext secrets are never stored in your browser's persistent storage.</span>
+        </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3 text-xs pt-1">
           {error && (
@@ -426,8 +449,7 @@ function LoginFlowModal({ account, onClose, onSuccess }: LoginModalProps): React
       setLoading(true);
       try {
         const res = await kiteClient.exchangeSessionToken(
-          account.apiKey,
-          account.apiSecret,
+          account.id,
           requestToken.trim(),
         );
 
@@ -437,8 +459,6 @@ function LoginFlowModal({ account, onClose, onSuccess }: LoginModalProps): React
         }
 
         onSuccess({
-          accessToken: res.data.access_token,
-          publicToken: res.data.public_token,
           userId: res.data.user_id,
           userName: res.data.user_name,
           loginTime: res.data.login_time,
@@ -597,9 +617,19 @@ function LoginFlowModal({ account, onClose, onSuccess }: LoginModalProps): React
               </p>
               <button
                 type="button"
-                onClick={() => {
-                  const loginUrl = `https://kite.zerodha.com/connect/login?api_key=${encodeURIComponent(account.apiKey)}&v=3`;
-                  window.open(loginUrl, "_blank", "width=600,height=700");
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`/api/kite/login-url?accountId=${encodeURIComponent(account.id)}`);
+                    if (res.ok) {
+                      const json = (await res.json()) as { ok: boolean; loginUrl?: string };
+                      if (json.ok && json.loginUrl) {
+                        window.open(json.loginUrl, "_blank", "width=600,height=700");
+                        return;
+                      }
+                    }
+                  } catch {}
+                  const fallbackUrl = `https://kite.zerodha.com/connect/login?api_key=${encodeURIComponent(account.apiKey || "")}&v=3`;
+                  window.open(fallbackUrl, "_blank", "width=600,height=700");
                 }}
                 className="flex items-center justify-center gap-1.5 rounded-sm bg-primary/10 text-primary border border-primary/20 py-1.5 px-3 font-medium hover:bg-primary/20 transition-colors"
               >

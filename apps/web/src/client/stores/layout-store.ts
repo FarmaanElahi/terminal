@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 import { getWidget } from "../lib/widget-registry.js";
+import { syncManager } from "../lib/sync/sync-manager.js";
 import type {
   ChannelColor,
   ChannelContext,
@@ -166,6 +167,7 @@ function persistState(state: LayoutStore): void {
         theme: state.theme,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+      syncManager.scheduleLayoutPush(serializable);
     } catch (err) {
       console.warn("[layout-store] save failed:", err);
     }

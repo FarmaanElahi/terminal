@@ -1,6 +1,7 @@
 /**
- * Per-account Kite credentials live in localStorage under "terminal:kite-accounts".
- * Stored locally in the user's browser, synced across tabs via storage events.
+ * Per-account broker metadata and credential management.
+ * Credentials are encrypted at rest on the server via AES-256-GCM.
+ * No plaintext access tokens or secrets are stored in localStorage.
  * Zero non-null assertions (!).
  */
 
@@ -12,10 +13,13 @@ export interface KiteAccount {
   id: string;
   /** Human label shown in the account picker and settings. */
   label: string;
-  apiKey: string;
-  /** API secret for OAuth session token exchange. */
-  apiSecret: string;
-  /** Populated after successful token exchange. */
+  broker?: "kite" | "upstox";
+  /** Masked key for safe UI display (e.g. "kit****123"). */
+  maskedApiKey?: string;
+  /** Ephemeral raw apiKey (only during initial creation/login before cloud encryption). */
+  apiKey?: string;
+  /** Ephemeral raw apiSecret (only during initial creation/login before cloud encryption). */
+  apiSecret?: string;
   accessToken?: string;
   publicToken?: string;
   userId?: string;
@@ -26,6 +30,7 @@ export interface KiteAccount {
   lastVerifiedAt?: number;
   /** True after a 403 TokenException; cleared on next successful login. */
   expired?: boolean;
+  isDefault?: boolean;
 }
 
 export interface KiteSettings {
@@ -44,6 +49,89 @@ function notifySettingsChanged(): void {
   }
 }
 
+/**
+ * Fetches sanitized accounts from the encrypted server vault.
+ */
+export async function fetchAccountsFromServer(): Promise<KiteAccount[]> {
+  try {
+    const res = await fetch("/api/broker/accounts");
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok: boolean; accounts?: KiteAccount[] };
+    return json.ok && Array.isArray(json.accounts) ? json.accounts : [];
+  } catch (err) {
+    console.warn("[kite-accounts] fetchAccountsFromServer error:", err);
+    return [];
+  }
+}
+
+/**
+ * Creates an encrypted broker account on the server.
+ */
+export async function createAccountOnServer(account: {
+  label: string;
+  apiKey: string;
+  apiSecret: string;
+  broker?: string;
+  isDefault?: boolean;
+}): Promise<KiteAccount> {
+  const res = await fetch("/api/broker/accounts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(account),
+  });
+
+  const json = (await res.json()) as { ok: boolean; account?: KiteAccount; error?: string };
+  if (!res.ok || !json.ok || !json.account) {
+    throw new Error(json.error || "Failed to create broker account");
+  }
+
+  notifyAccountsChanged();
+  return json.account;
+}
+
+/**
+ * Updates an encrypted broker account on the server.
+ */
+export async function updateAccountOnServer(
+  id: string,
+  patch: {
+    label?: string;
+    apiKey?: string;
+    apiSecret?: string;
+    isDefault?: boolean;
+  },
+): Promise<KiteAccount> {
+  const res = await fetch(`/api/broker/accounts/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+
+  const json = (await res.json()) as { ok: boolean; account?: KiteAccount; error?: string };
+  if (!res.ok || !json.ok || !json.account) {
+    throw new Error(json.error || "Failed to update broker account");
+  }
+
+  notifyAccountsChanged();
+  return json.account;
+}
+
+/**
+ * Deletes an encrypted broker account from the server.
+ */
+export async function deleteAccountOnServer(id: string): Promise<void> {
+  const res = await fetch(`/api/broker/accounts/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error("Failed to delete broker account");
+  }
+  notifyAccountsChanged();
+}
+
+/**
+ * Reads local cached accounts (fallback / legacy migration source).
+ */
 export function listAccounts(): KiteAccount[] {
   if (typeof window === "undefined" || !window.localStorage) return [];
   try {
@@ -127,12 +215,7 @@ export function setKiteSettings(settings: KiteSettings): void {
 function isKiteAccount(v: unknown): v is KiteAccount {
   if (v === null || typeof v !== "object") return false;
   const o = v as Record<string, unknown>;
-  return (
-    typeof o.id === "string" &&
-    typeof o.label === "string" &&
-    typeof o.apiKey === "string" &&
-    typeof o.apiSecret === "string"
-  );
+  return typeof o.id === "string" && typeof o.label === "string";
 }
 
 /**

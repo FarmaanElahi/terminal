@@ -16,5 +16,6 @@ export interface Env {
   UPSTOX_SECRET?: {
     get(): Promise<string | null>;
   };
+  BROKER_ENCRYPTION_SECRET?: string;
 }
 

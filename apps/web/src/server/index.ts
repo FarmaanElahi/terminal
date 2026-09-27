@@ -13,6 +13,8 @@ import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
+import userDataRoute from "./routes/user-data";
+import brokerRoute from "./routes/broker";
 import { getAuth } from "./auth/auth";
 import { authRoutes, adminRoutes } from "./auth/routes";
 import { requireAuth } from "./auth/middleware";
@@ -104,6 +106,8 @@ app.route("/api/screener", screenerRoute);
 app.route("/api/scan", screenerRoute);
 app.route("/scan", screenerRoute);
 app.route("/api/kite", kiteRoute);
+app.route("/api/user", userDataRoute);
+app.route("/api/broker", brokerRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);

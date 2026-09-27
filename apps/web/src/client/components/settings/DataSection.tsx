@@ -9,8 +9,11 @@
 import {
   AlertTriangle,
   Check,
+  Cloud,
+  CloudCheck,
   Download,
   FolderArchive,
+  Loader2,
   RefreshCw,
   Trash2,
   Upload,
@@ -22,9 +25,26 @@ import { clearStore, STORE_CANDLES, STORE_SYMBOLS } from "../../lib/storage/idb.
 import { loadPreferences, savePreferences } from "../../lib/storage/prefs.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import { usePrefsStore } from "../../stores/prefs-store.js";
+import { useSyncStore } from "../../stores/sync-store.js";
+import { syncManager } from "../../lib/sync/sync-manager.js";
 import type { Preferences } from "@terminal/shared";
 
 export function DataSection(): React.ReactElement {
+  // ─── Cloud Sync State ───
+  const syncStatus = useSyncStore((s) => s.status);
+  const lastSyncedAt = useSyncStore((s) => s.lastSyncedAt);
+  const syncError = useSyncStore((s) => s.error);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+
+  const handleManualSync = async () => {
+    setIsManualSyncing(true);
+    try {
+      await syncManager.forceSyncNow();
+    } finally {
+      setIsManualSyncing(false);
+    }
+  };
+
   // ─── Backup & Restore State ───
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<"export" | "import" | "clear-candles" | "clear-symbols" | null>(null);
@@ -175,7 +195,76 @@ export function DataSection(): React.ReactElement {
         </p>
       </div>
 
-      {/* ─── 1. Preferences Backup & Restore ─── */}
+      {/* ─── 1. Cloud Synchronization & Server Persistence ─── */}
+      <div className="rounded-md border border-border bg-card/60 p-4 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+            <Cloud className="h-3.5 w-3.5 text-primary" />
+            Cloud Storage & Sync
+          </h4>
+          <div className="flex items-center gap-2">
+            {syncStatus === "synced" && (
+              <span className="flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                <Check className="h-3 w-3" />
+                Cloud Synced
+              </span>
+            )}
+            {syncStatus === "syncing" && (
+              <span className="flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Syncing…
+              </span>
+            )}
+            {syncStatus === "offline" && (
+              <span className="flex items-center gap-1 rounded-full border border-zinc-500/30 bg-zinc-500/10 px-2 py-0.5 text-[10px] font-medium text-zinc-400">
+                Offline
+              </span>
+            )}
+            {syncStatus === "error" && (
+              <span className="flex items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-400">
+                <AlertTriangle className="h-3 w-3" />
+                Sync Error
+              </span>
+            )}
+            {syncStatus === "idle" && (
+              <span className="flex items-center gap-1 rounded-full border border-zinc-500/30 bg-zinc-500/10 px-2 py-0.5 text-[10px] font-medium text-zinc-400">
+                Local Only
+              </span>
+            )}
+          </div>
+        </div>
+
+        <p className="text-[11px] text-muted-foreground leading-relaxed">
+          Your watchlists, custom column sets, screener filters, formulas, alerts, and docking layouts are automatically backed up to Cloudflare D1 with edge caching. Broker credentials are encrypted at rest via hardware-grade AES-256-GCM.
+        </p>
+
+        {lastSyncedAt && (
+          <div className="text-[11px] text-muted-foreground">
+            Last backed up to cloud: <span className="text-foreground font-medium">{new Date(lastSyncedAt).toLocaleTimeString()}</span>
+          </div>
+        )}
+
+        {syncError && (
+          <div className="flex items-center gap-1.5 text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded px-2.5 py-1">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>{syncError}</span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={isManualSyncing || syncStatus === "syncing"}
+            className="flex items-center gap-1.5 rounded-sm border border-border bg-secondary/60 px-3 py-1.5 text-xs font-medium text-secondary-foreground hover:bg-secondary transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isManualSyncing ? "animate-spin" : ""}`} />
+            <span>{isManualSyncing ? "Syncing Now…" : "Sync Now"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ─── 2. Preferences Backup & Restore ─── */}
       <div className="rounded-md border border-border bg-card/60 p-4 flex flex-col gap-3">
         <h4 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
           <FolderArchive className="h-3.5 w-3.5 text-primary" />

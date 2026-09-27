@@ -3,7 +3,8 @@
  */
 
 import type { Execution } from "../types";
-import { parseZerodhaTradebook } from "./zerodha-adapter";
+import { parseZerodhaTradebook, parseKiteApiTrades, type KiteApiTrade } from "./zerodha-adapter";
+export { parseZerodhaTradebook, parseKiteApiTrades, type KiteApiTrade };
 
 export interface TradebookAdapter {
   id: string;

@@ -10,6 +10,7 @@ import {
   TrendingDown,
   RefreshCw,
   Search,
+  Plus,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -26,6 +27,7 @@ import type { WidgetProps } from "../../../types/layout.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useJournalStore, type Trade, type TradeLeg } from "../../../stores/journal-store.js";
 import { JournalSymbolCell } from "./journal-symbol-cell";
+import { AddJournalAccountDialog } from "./add-journal-account-dialog";
 
 function formatIST(date: Date | string | null | undefined): string {
   if (!date) return "—";
@@ -60,6 +62,7 @@ function formatDuration(ms?: number | null): string {
 
 export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
   const {
+    accounts,
     trades,
     totalTrades,
     loading,
@@ -73,6 +76,8 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     updateAnnotation,
   } = useJournalStore();
 
+  const [selectedTradeAccountId, setSelectedTradeAccountId] = useState<string>("");
+  const [showAddAccountModal, setShowAddAccountModal] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
   // Annotation Modal
@@ -92,14 +97,20 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     useLayoutStore.getState().updateGlobalContext({ symbol });
   };
 
-  // Summary Metrics
+  // Filtered trades by account (ad-hoc inspection vs unified all accounts)
+  const displayTrades = useMemo(() => {
+    if (!selectedTradeAccountId) return trades;
+    return trades.filter((t) => t.journalAccountId === selectedTradeAccountId);
+  }, [trades, selectedTradeAccountId]);
+
+  // Summary Metrics computed over displayTrades
   const metrics = useMemo(() => {
     let closedTrades = 0;
     let winningTrades = 0;
     let netPnlTotal = 0;
     let openTrades = 0;
 
-    for (const t of trades) {
+    for (const t of displayTrades) {
       if (t.status === "open") {
         openTrades++;
       } else {
@@ -116,9 +127,9 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
       winRate,
       netPnlTotal,
       openTrades,
-      totalCount: trades.length,
+      totalCount: displayTrades.length,
     };
-  }, [trades]);
+  }, [displayTrades]);
 
   const toggleRow = (tradeKey: string) => {
     setExpandedRow((prev) => (prev === tradeKey ? null : tradeKey));
@@ -218,6 +229,30 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
       {/* ─── Filter & Action Toolbar ─────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2 border-b border-border bg-card/40">
         <div className="flex items-center gap-2">
+          {/* Account Picker */}
+          <select
+            value={selectedTradeAccountId}
+            onChange={(e) => setSelectedTradeAccountId(e.target.value)}
+            className="h-7 px-2 bg-muted/60 border border-border rounded text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+          >
+            <option value="">All Accounts (Unified)</option>
+            {accounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.label} ({acc.broker.toUpperCase()})
+              </option>
+            ))}
+          </select>
+
+          {/* Add Account Button */}
+          <button
+            onClick={() => setShowAddAccountModal(true)}
+            title="Link Broker Account"
+            className="flex items-center gap-1 h-7 px-2 bg-muted/60 hover:bg-muted border border-border rounded text-xs text-foreground transition-colors font-medium"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Add Account</span>
+          </button>
+
           {/* Symbol Search */}
           <div className="relative flex items-center">
             <Search className="w-3.5 h-3.5 absolute left-2 text-muted-foreground pointer-events-none" />
@@ -250,7 +285,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
 
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted-foreground font-mono">
-            {trades.length} trades
+            {displayTrades.length} trades
           </span>
 
           <button
@@ -266,7 +301,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
 
       {/* ─── Trades Table ────────────────────────────────────── */}
       <div className="flex-1 overflow-auto">
-        {trades.length === 0 ? (
+        {displayTrades.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
             <Layers className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
             <p className="font-medium text-foreground text-sm">No Matched Trades</p>
@@ -294,7 +329,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/50">
-              {trades.map((t) => {
+              {displayTrades.map((t) => {
                 const isOpen = t.status === "open";
                 const isLong = t.direction === "long";
                 const isExpanded = expandedRow === t.tradeKey;
@@ -620,6 +655,12 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
           </div>
         </div>
       )}
+
+      {/* ─── Add Journal Account Modal ───────────────────────── */}
+      <AddJournalAccountDialog
+        open={showAddAccountModal}
+        onClose={() => setShowAddAccountModal(false)}
+      />
     </div>
   );
 }

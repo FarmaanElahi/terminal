@@ -19,6 +19,8 @@ import { getAuth } from "./auth/auth";
 import { authRoutes, adminRoutes } from "./auth/routes";
 import { requireAuth } from "./auth/middleware";
 import { syncSymbolsToR2 } from "./scanner/sync-symbols";
+import { getDb } from "./db/client";
+import { syncAllActiveBrokerAccounts } from "./journal/zerodha-sync";
 
 // Re-export DO for wrangler to pick up
 export { ScannerDO } from "./scanner/ScannerDO";
@@ -165,6 +167,10 @@ export default {
               const stub = env.SCANNER_DO.get(doId);
               await stub.runEodRoutine();
             }
+            // 3. Sync EOD trades for active broker accounts in Trading Journal
+            console.log("[scheduled] Syncing EOD trades for active broker accounts in Trading Journal...");
+            const db = getDb(env);
+            await syncAllActiveBrokerAccounts(db, env);
           }
         } catch (err) {
           console.error("[scheduled] Cron execution failed:", err);

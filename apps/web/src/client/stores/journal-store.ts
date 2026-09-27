@@ -94,7 +94,14 @@ interface JournalStoreState {
       profitTarget?: number;
     },
   ) => Promise<boolean>;
-  createAccount: (label: string, broker?: string) => Promise<JournalAccountInfo | null>;
+  createAccount: (label: string, broker?: string, brokerAccountId?: string) => Promise<JournalAccountInfo | null>;
+  syncAccount: (accountId: string) => Promise<{
+    success: boolean;
+    insertedCount: number;
+    duplicateCount: number;
+    totalReceived: number;
+    error?: string;
+  }>;
   deleteAccount: (id: string) => Promise<boolean>;
   clearExecutions: (accountId?: string) => Promise<boolean>;
   recomputeTrades: () => Promise<void>;
@@ -303,25 +310,70 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
     }
   },
 
-  createAccount: async (label, broker = "zerodha") => {
+  createAccount: async (label, broker = "zerodha", brokerAccountId) => {
     try {
       const res = await fetch("/api/journal/accounts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ label, broker }),
+        body: JSON.stringify({ label, broker, brokerAccountId }),
         credentials: "include",
       });
 
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error((json as any).error || `Failed to create account (HTTP ${res.status})`);
+      }
       const json = (await res.json()) as { account: JournalAccountInfo };
       set((state) => ({
         accounts: [...state.accounts, json.account],
         selectedAccountId: json.account.id,
       }));
       return json.account;
-    } catch (err) {
+    } catch (err: any) {
       console.warn("[journal-store] Create account error:", err);
-      return null;
+      throw err;
+    }
+  },
+
+  syncAccount: async (accountId: string) => {
+    set({ loading: true });
+    try {
+      const res = await fetch(`/api/journal/accounts/${encodeURIComponent(accountId)}/sync`, {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = (await res.json()) as {
+        success: boolean;
+        insertedCount?: number;
+        duplicateCount?: number;
+        totalReceived?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Sync failed with HTTP ${res.status}`);
+      }
+      await Promise.all([
+        get().loadJournal(),
+        get().fetchTrades(),
+        get().fetchExecutions(),
+      ]);
+      return {
+        success: true,
+        insertedCount: data.insertedCount ?? 0,
+        duplicateCount: data.duplicateCount ?? 0,
+        totalReceived: data.totalReceived ?? 0,
+      };
+    } catch (err: any) {
+      console.warn("[journal-store] Sync account error:", err);
+      return {
+        success: false,
+        insertedCount: 0,
+        duplicateCount: 0,
+        totalReceived: 0,
+        error: err?.message || "Sync failed",
+      };
+    } finally {
+      set({ loading: false });
     }
   },
 

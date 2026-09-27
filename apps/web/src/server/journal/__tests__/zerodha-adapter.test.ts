@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseZerodhaTradebook } from "../adapters/zerodha-adapter";
+import { parseZerodhaTradebook, parseKiteApiTrades } from "../adapters/zerodha-adapter";
 
 describe("Zerodha Console Tradebook Adapter", () => {
   const sampleCsv = `symbol,isin,trade_date,exchange,segment,series,trade_type,auction,quantity,price,trade_id,order_id,order_execution_time
@@ -76,5 +76,61 @@ FCL,INE045J01034,2026-08-06,NSE,EQ,EQ,sell,false,1000.000000,41.599998,204125227
     const res2 = parseZerodhaTradebook(badRowCsv);
     expect(res2.executions).toHaveLength(0);
     expect(res2.errors[0]).toContain("Invalid quantity");
+  });
+
+  it("successfully parses live Kite Connect GET /trades API JSON array into canonical Execution records", () => {
+    const apiTrades = [
+      {
+        trade_id: "159918",
+        order_id: "151220000000000",
+        exchange: "NSE",
+        tradingsymbol: "SBIN",
+        transaction_type: "BUY",
+        product: "CNC",
+        average_price: 250.0,
+        price: 250.0,
+        quantity: 10,
+        fill_timestamp: "2026-09-25 10:15:23",
+        exchange_timestamp: "2026-09-25 10:15:23",
+      },
+      {
+        trade_id: 159919,
+        order_id: 151220000000001,
+        exchange: "NSE",
+        tradingsymbol: "SBIN",
+        transaction_type: "SELL",
+        product: "CNC",
+        average_price: 255.5,
+        price: 255.5,
+        quantity: 10,
+        fill_timestamp: "2026-09-25 14:30:00",
+        exchange_timestamp: "2026-09-25 14:30:00",
+      },
+    ];
+
+    const executions = parseKiteApiTrades(apiTrades);
+    expect(executions).toHaveLength(2);
+
+    const buyExec = executions[0];
+    expect(buyExec?.symbol).toBe("NSE:SBIN");
+    expect(buyExec?.exchange).toBe("NSE");
+    expect(buyExec?.side).toBe("buy");
+    expect(buyExec?.quantity).toBe(10);
+    expect(buyExec?.price).toBe(250.0);
+    expect(buyExec?.brokerTradeId).toBe("159918");
+    expect(buyExec?.orderId).toBe("151220000000000");
+    expect(buyExec?.source).toBe("broker_sync");
+    // 10:15:23 IST = 04:45:23 UTC
+    expect(buyExec?.executedAt.toISOString()).toBe("2026-09-25T04:45:23.000Z");
+
+    const sellExec = executions[1];
+    expect(sellExec?.symbol).toBe("NSE:SBIN");
+    expect(sellExec?.side).toBe("sell");
+    expect(sellExec?.quantity).toBe(10);
+    expect(sellExec?.price).toBe(255.5);
+    expect(sellExec?.brokerTradeId).toBe("159919");
+    expect(sellExec?.orderId).toBe("151220000000001");
+    // 14:30:00 IST = 09:00:00 UTC
+    expect(sellExec?.executedAt.toISOString()).toBe("2026-09-25T09:00:00.000Z");
   });
 });

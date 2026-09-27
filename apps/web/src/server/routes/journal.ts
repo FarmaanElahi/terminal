@@ -13,11 +13,14 @@
  */
 
 import { Hono } from "hono";
+import { eq, and } from "drizzle-orm";
 import type { Env } from "../env";
 import type { AuthContextVariables } from "../auth/middleware";
 import { getDb } from "../db/client";
+import { brokerAccounts } from "../db/schema";
 import { JournalService } from "../journal/journal-service";
 import { getAdapter } from "../journal/adapters";
+import { syncJournalAccountTrades } from "../journal/zerodha-sync";
 
 const journalRoute = new Hono<{
   Bindings: Env;
@@ -82,7 +85,27 @@ journalRoute.post("/accounts", async (c) => {
 
   const db = getDb(c.env);
   try {
-    const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+    const { journal, accounts } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+
+    // If brokerAccountId is provided, validate ownership and uniqueness
+    if (body.brokerAccountId) {
+      const brokerAcc = await db
+        .select()
+        .from(brokerAccounts)
+        .where(and(eq(brokerAccounts.id, body.brokerAccountId), eq(brokerAccounts.userId, user.id)))
+        .get();
+
+      if (!brokerAcc) {
+        return c.json({ error: "Broker account not found or does not belong to you" }, 404);
+      }
+
+      // Check if already linked to this journal
+      const existing = accounts.find((a) => a.brokerAccountId === body.brokerAccountId);
+      if (existing) {
+        return c.json({ error: "This broker account is already linked to your journal", account: existing }, 409);
+      }
+    }
+
     const account = await JournalService.createJournalAccount(
       db,
       journal.id,
@@ -93,6 +116,43 @@ journalRoute.post("/accounts", async (c) => {
     return c.json({ account }, 201);
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to create account" }, 500);
+  }
+});
+
+/**
+ * POST /api/journal/accounts/:id/sync
+ * Manually triggers EOD trade sync for a linked broker account.
+ */
+journalRoute.post("/accounts/:id/sync", async (c) => {
+  const user = getAuthUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+  const accountId = c.req.param("id");
+  const db = getDb(c.env);
+
+  try {
+    const { journal, accounts } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+    const targetAccount = accounts.find((a) => a.id === accountId);
+    if (!targetAccount) {
+      return c.json({ error: "Journal account not found" }, 404);
+    }
+    if (!targetAccount.brokerAccountId) {
+      return c.json({ error: "This account has no linked broker. Only linked accounts can be synced." }, 400);
+    }
+
+    const syncResult = await syncJournalAccountTrades(db, c.env, targetAccount.id);
+    if (!syncResult.success) {
+      return c.json({ error: syncResult.error || "Sync failed", skipped: syncResult.skipped }, 400);
+    }
+
+    return c.json({
+      success: true,
+      insertedCount: syncResult.insertedCount,
+      duplicateCount: syncResult.duplicateCount,
+      totalReceived: syncResult.totalReceived,
+    });
+  } catch (err: any) {
+    return c.json({ error: err?.message || "Failed to sync account trades" }, 500);
   }
 });
 

@@ -212,12 +212,6 @@ export function parseZerodhaTradebook(csvContent: string): ParseResult {
       const { symbol, exchange } = normalizeTradingViewSymbol(rawSymbol, rawExchange);
       const executedAt = parseZerodhaDate(rawDate, rawExecTime);
 
-      // Determine asset class
-      let assetClass: AssetClass = "equity";
-      if (rawSegment === "FO" || rawSegment === "NFO" || rawSegment === "BFO") {
-        assetClass = symbol.includes("CE") || symbol.includes("PE") ? "option" : "futures";
-      }
-
       // If trade_id is missing, generate deterministic fallback key from row contents
       const brokerTradeId = rawTradeId && rawTradeId.trim()
         ? rawTradeId.trim()
@@ -237,7 +231,7 @@ export function parseZerodhaTradebook(csvContent: string): ParseResult {
         orderId: rawOrderId && rawOrderId.trim() ? rawOrderId.trim() : undefined,
         symbol,
         exchange,
-        assetClass,
+        assetClass: "equity",
         side,
         quantity,
         price,
@@ -257,4 +251,73 @@ export function parseZerodhaTradebook(csvContent: string): ParseResult {
     errors,
     totalRows: rows.length - 1,
   };
+}
+
+/**
+ * Raw trade object structure returned by Kite Connect API:
+ * GET https://api.kite.trade/trades
+ */
+export interface KiteApiTrade {
+  trade_id: string | number;
+  order_id: string | number;
+  exchange: string;
+  tradingsymbol: string;
+  transaction_type: "BUY" | "SELL" | string;
+  product?: string;
+  average_price?: number;
+  price?: number;
+  quantity: number;
+  fill_timestamp?: string;
+  exchange_timestamp?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Converts live Kite Connect API `GET /trades` array into canonical Execution records.
+ * Uses the same TradingView symbol normalization, IST timestamp parsing, and idempotency keying as CSV.
+ */
+export function parseKiteApiTrades(trades: KiteApiTrade[]): Execution[] {
+  if (!Array.isArray(trades)) return [];
+
+  const executions: Execution[] = [];
+
+  for (const t of trades) {
+    const rawSymbol = String(t.tradingsymbol || "").trim();
+    if (!rawSymbol) continue;
+
+    const rawExchange = String(t.exchange || "NSE").trim().toUpperCase();
+    const { symbol, exchange } = normalizeTradingViewSymbol(rawSymbol, rawExchange);
+
+    const side: OrderSide = String(t.transaction_type || "").toLowerCase().includes("buy") ? "buy" : "sell";
+    const quantity = Math.abs(Number(t.quantity) || 0);
+    const price = Number(t.average_price ?? t.price ?? 0);
+
+    if (quantity <= 0 || price < 0 || isNaN(quantity) || isNaN(price)) {
+      continue;
+    }
+
+    const rawTime = t.fill_timestamp || t.exchange_timestamp || "";
+    const executedAt = parseZerodhaDate("", rawTime);
+
+    const brokerTradeId = String(t.trade_id || "").trim();
+    const orderId = t.order_id ? String(t.order_id).trim() : undefined;
+
+    executions.push({
+      brokerTradeId: brokerTradeId || `${symbol}-${executedAt.getTime()}-${orderId ?? "0"}-${quantity}-${price}`,
+      orderId,
+      symbol,
+      exchange,
+      assetClass: "equity",
+      side,
+      quantity,
+      price,
+      fee: 0,
+      currency: "INR",
+      executedAt,
+      source: "broker_sync",
+      rawPayload: JSON.stringify(t),
+    });
+  }
+
+  return executions;
 }

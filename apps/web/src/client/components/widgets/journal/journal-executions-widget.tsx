@@ -23,6 +23,7 @@ import { useLayoutStore } from "../../../stores/layout-store.js";
 import { useJournalStore, type ExecutionRecord } from "../../../stores/journal-store.js";
 import { useSymbolStore } from "../../../stores/symbol-store.js";
 import { JournalSymbolCell } from "./journal-symbol-cell";
+import { AddJournalAccountDialog } from "./add-journal-account-dialog";
 
 function formatIST(dateStr: string): string {
   try {
@@ -57,10 +58,24 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
     splitExecution,
     removeSplit,
     clearExecutions,
+    syncAccount,
   } = useJournalStore();
 
   const [symbolSearch, setSymbolSearch] = useState("");
   const [sideFilter, setSideFilter] = useState<"all" | "buy" | "sell">("all");
+
+  // Add Account Modal State
+  const [showAddAccountModal, setShowAddAccountModal] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+
+  // Auto-dismiss sync feedback banner
+  useEffect(() => {
+    if (syncFeedback) {
+      const timer = setTimeout(() => setSyncFeedback(null), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [syncFeedback]);
 
   // Import Modal State
   const [showImportModal, setShowImportModal] = useState(false);
@@ -85,8 +100,70 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
     void loadJournal();
   }, [loadJournal]);
 
+  const selectedAccount = useMemo(() => {
+    return accounts.find((a) => a.id === selectedAccountId) ?? null;
+  }, [accounts, selectedAccountId]);
+
+  const handleSyncAccount = async () => {
+    if (selectedAccount?.brokerAccountId) {
+      setSyncing(true);
+      setSyncFeedback(null);
+      try {
+        const res = await syncAccount(selectedAccount.id);
+        if (res.success) {
+          setSyncFeedback({
+            type: "success",
+            message: `Synced ${res.insertedCount} trade fills (${res.duplicateCount} duplicates skipped).`,
+          });
+        } else {
+          setSyncFeedback({
+            type: "error",
+            message: res.error || "Sync failed",
+          });
+        }
+      } catch (err: any) {
+        setSyncFeedback({
+          type: "error",
+          message: err?.message || "Sync failed",
+        });
+      } finally {
+        setSyncing(false);
+      }
+      return;
+    }
+
+    const linkedAccounts = accounts.filter((a) => Boolean(a.brokerAccountId));
+    if (linkedAccounts.length === 0) return;
+
+    setSyncing(true);
+    setSyncFeedback(null);
+    let totalNew = 0;
+    let totalDups = 0;
+    try {
+      for (const acc of linkedAccounts) {
+        const res = await syncAccount(acc.id);
+        totalNew += res.insertedCount;
+        totalDups += res.duplicateCount;
+      }
+      setSyncFeedback({
+        type: "success",
+        message: `Synced ${linkedAccounts.length} broker accounts: ${totalNew} new fills (${totalDups} duplicates skipped).`,
+      });
+    } catch (err: any) {
+      setSyncFeedback({
+        type: "error",
+        message: err?.message || "Sync failed",
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const filteredExecutions = useMemo(() => {
     let result = executions;
+    if (selectedAccountId) {
+      result = result.filter((e) => e.journalAccountId === selectedAccountId);
+    }
     if (symbolSearch.trim()) {
       const q = symbolSearch.toUpperCase().trim();
       const symbolStore = useSymbolStore.getState();
@@ -104,7 +181,7 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
       result = result.filter((e) => e.side === sideFilter);
     }
     return result;
-  }, [executions, symbolSearch, sideFilter]);
+  }, [executions, selectedAccountId, symbolSearch, sideFilter]);
 
   const handleSymbolClick = (symbol: string) => {
     useLayoutStore.getState().updateGlobalContext({ symbol });
@@ -239,12 +316,40 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
             onChange={(e) => setSelectedAccountId(e.target.value || null)}
             className="h-7 px-2 bg-muted/60 border border-border rounded text-xs focus:outline-none focus:ring-1 focus:ring-primary"
           >
+            <option value="">All Accounts</option>
             {accounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
                 {acc.label} ({acc.broker.toUpperCase()})
               </option>
             ))}
           </select>
+
+          {/* Add Account Button */}
+          <button
+            onClick={() => setShowAddAccountModal(true)}
+            title="Link Broker Account"
+            className="flex items-center gap-1 h-7 px-2 bg-muted/60 hover:bg-muted border border-border rounded text-xs text-foreground transition-colors font-medium"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Add Account</span>
+          </button>
+
+          {/* Sync Broker Trades Button */}
+          {(selectedAccount?.brokerAccountId || (!selectedAccountId && accounts.some((a) => Boolean(a.brokerAccountId)))) && (
+            <button
+              onClick={() => void handleSyncAccount()}
+              disabled={syncing}
+              title={
+                selectedAccount?.lastSyncAt
+                  ? `Sync today's trades from Zerodha (Last synced: ${formatIST(selectedAccount.lastSyncAt)})`
+                  : "Sync today's trades from Zerodha"
+              }
+              className="flex items-center gap-1.5 h-7 px-2 bg-muted/60 hover:bg-muted border border-border rounded text-xs text-foreground transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin text-primary" : ""}`} />
+              <span className="hidden sm:inline">Sync Now</span>
+            </button>
+          )}
 
           {/* Search Box */}
           <div className="relative flex items-center">
@@ -312,6 +417,32 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
           </button>
         </div>
       </div>
+
+      {/* ─── Sync Feedback Banner ───────────────────────────── */}
+      {syncFeedback && (
+        <div
+          className={`flex items-center justify-between px-3 py-1.5 text-xs border-b ${
+            syncFeedback.type === "success"
+              ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+              : "bg-rose-500/10 text-rose-500 border-rose-500/20"
+          }`}
+        >
+          <div className="flex items-center gap-1.5">
+            {syncFeedback.type === "success" ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{syncFeedback.message}</span>
+          </div>
+          <button
+            onClick={() => setSyncFeedback(null)}
+            className="p-0.5 hover:opacity-75 transition-opacity"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* ─── Executions Ledger Table ────────────────────────── */}
       <div className="flex-1 overflow-auto">
@@ -646,6 +777,12 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
           </div>
         </div>
       )}
+
+      {/* ─── Add Journal Account Modal ───────────────────────── */}
+      <AddJournalAccountDialog
+        open={showAddAccountModal}
+        onClose={() => setShowAddAccountModal(false)}
+      />
     </div>
   );
 }

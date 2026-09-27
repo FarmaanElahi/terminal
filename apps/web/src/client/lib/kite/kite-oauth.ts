@@ -10,8 +10,8 @@
  * Zero non-null assertions (!).
  */
 
-import { listAccounts, updateAccount, type KiteAccount } from "./kite-accounts.js";
-import { kiteClient } from "./kite-client.js";
+import { isAccountConnected, listAccounts, updateAccount, type KiteAccount } from "./kite-accounts.js";
+import { kiteClient, type SessionResult } from "./kite-client.js";
 import { useKiteStore } from "../../stores/kite-store.js";
 
 const OAUTH_CHANNEL_NAME = "terminal:kite-oauth";
@@ -93,7 +93,7 @@ export function handleOAuthRedirect(): boolean {
   const accounts = listAccounts();
   const target = pendingId
     ? (accounts.find((a) => a.id === pendingId) ?? null)
-    : (accounts.find((a) => !a.accessToken || a.expired) ?? accounts[0] ?? null);
+    : (accounts.find((a) => !isAccountConnected(a)) ?? accounts[0] ?? null);
 
   if (target) {
     kiteClient
@@ -123,7 +123,7 @@ export function handleOAuthRedirect(): boolean {
  */
 export async function startKiteLogin(
   account: KiteAccount,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; data?: SessionResult }> {
   let loginUrl = "";
   try {
     const urlResp = await fetch(`/api/kite/login-url?accountId=${encodeURIComponent(account.id)}`);
@@ -207,7 +207,7 @@ export async function startKiteLogin(
             lastVerifiedAt: Date.now(),
             expired: false,
           });
-          resolve({ ok: true });
+          resolve({ ok: true, data: res.data });
         } else {
           resolve({ ok: false, error: res.error ?? "Failed to exchange session token with Kite." });
         }

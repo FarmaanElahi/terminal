@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   addAccount,
   getAccount,
+  isAccountConnected,
   isTokenStale,
   listAccounts,
   removeAccount,
@@ -102,10 +103,44 @@ describe("kite-accounts", () => {
       expect(isTokenStale({ lastVerifiedAt: verifiedAt }, refUtc)).toBe(true);
     });
 
-    it("marks token valid if verified after 06:00 IST today", () => {
-      const refUtc = Date.UTC(2026, 8, 20, 12, 0, 0); // 17:30 IST
-      const verifiedAt = Date.UTC(2026, 8, 20, 5, 0, 0); // after 00:30 UTC
-      expect(isTokenStale({ lastVerifiedAt: verifiedAt }, refUtc)).toBe(false);
+    it("evaluates loginTime correctly when lastVerifiedAt is omitted", () => {
+      const refUtc = Date.UTC(2026, 8, 20, 12, 0, 0); // 17:30 IST on 2026-09-20
+      // 10:00 AM IST on 2026-09-20 (valid today)
+      expect(isTokenStale({ loginTime: "2026-09-20 10:00:00" }, refUtc)).toBe(false);
+      // Yesterday's login
+      expect(isTokenStale({ loginTime: "2026-09-19 10:00:00" }, refUtc)).toBe(true);
+    });
+  });
+
+  describe("isAccountConnected", () => {
+    it("returns false for null or undefined account", () => {
+      expect(isAccountConnected(null)).toBe(false);
+      expect(isAccountConnected(undefined)).toBe(false);
+    });
+
+    it("returns false if expired is true", () => {
+      expect(isAccountConnected({ expired: true, lastVerifiedAt: Date.now() })).toBe(false);
+    });
+
+    it("returns false if no session tokens or timestamps exist", () => {
+      expect(isAccountConnected({ expired: false })).toBe(false);
+    });
+
+    it("returns true for a connected account verified today", () => {
+      const refUtc = Date.UTC(2026, 8, 20, 12, 0, 0);
+      const verifiedAt = Date.UTC(2026, 8, 20, 5, 0, 0);
+      expect(isAccountConnected({ lastVerifiedAt: verifiedAt, expired: false }, refUtc)).toBe(true);
+    });
+
+    it("returns true for a connected account in zero-storage vault (no accessToken, but valid loginTime)", () => {
+      const refUtc = Date.UTC(2026, 8, 20, 12, 0, 0);
+      expect(
+        isAccountConnected(
+          { loginTime: "2026-09-20 10:00:00", expired: false },
+          refUtc,
+        ),
+      ).toBe(true);
     });
   });
 });
+

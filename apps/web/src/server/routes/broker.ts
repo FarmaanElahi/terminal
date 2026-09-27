@@ -26,6 +26,8 @@ export interface SanitizedBrokerAccount {
   label: string;
   brokerUserId?: string | null;
   brokerUserName?: string | null;
+  userId?: string | null;
+  userName?: string | null;
   isDefault: boolean;
   expired: boolean;
   loginTime?: string | null;
@@ -92,6 +94,8 @@ brokerRoute.get("/accounts", async (c) => {
       label: row.label,
       brokerUserId: row.brokerUserId,
       brokerUserName: row.brokerUserName,
+      userId: row.brokerUserId,
+      userName: row.brokerUserName,
       isDefault: Boolean(row.isDefault),
       expired: Boolean(row.expired),
       loginTime: row.loginTime,
@@ -190,6 +194,8 @@ brokerRoute.post("/accounts", async (c) => {
     label,
     brokerUserId: null,
     brokerUserName: null,
+    userId: null,
+    userName: null,
     isDefault,
     expired: false,
     loginTime: null,
@@ -343,6 +349,8 @@ brokerRoute.put("/accounts/:id", async (c) => {
     label: newLabel,
     brokerUserId: existing.brokerUserId,
     brokerUserName: existing.brokerUserName,
+    userId: existing.brokerUserId,
+    userName: existing.brokerUserName,
     isDefault,
     expired,
     loginTime,
@@ -491,6 +499,8 @@ brokerRoute.post("/accounts/migrate", async (c) => {
       label,
       brokerUserId: acc.userId || null,
       brokerUserName: acc.userName || null,
+      userId: acc.userId || null,
+      userName: acc.userName || null,
       isDefault: sanitizedResults.length === 0,
       expired: Boolean(acc.expired),
       loginTime: acc.loginTime || null,

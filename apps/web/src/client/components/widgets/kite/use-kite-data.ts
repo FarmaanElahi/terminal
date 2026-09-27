@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isAccountConnected } from "../../../lib/kite/kite-accounts.js";
 import {
   kiteClient,
   type KiteGtt,
@@ -36,9 +37,7 @@ export function usePositions(
     accountId ? (s.accounts.find((a) => a.id === accountId) ?? null) : null,
   );
 
-  const apiKey = account?.apiKey ?? "";
-  const accessToken = account?.accessToken ?? "";
-  const isExpired = account?.expired ?? false;
+  const isConnected = isAccountConnected(account);
 
   const inflight = useRef(0);
 
@@ -47,7 +46,7 @@ export function usePositions(
       ? useKiteStore.getState().accounts.find((a) => a.id === accountId)
       : null;
 
-    if (!acc || !acc.accessToken || acc.expired) {
+    if (!acc || !isAccountConnected(acc)) {
       setState({ data: null, loading: false, error: null, lastFetchedAt: null });
       return;
     }
@@ -84,14 +83,14 @@ export function usePositions(
           lastFetchedAt: prev.lastFetchedAt,
         }));
       });
-  }, [accountId, apiKey, accessToken, isExpired]);
+  }, [accountId, isConnected]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!accountId || pollMs <= 0 || !accessToken || isExpired) return;
+    if (!accountId || pollMs <= 0 || !isConnected) return;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
@@ -99,7 +98,7 @@ export function usePositions(
       refresh();
     }, pollMs);
     return () => window.clearInterval(timer);
-  }, [accountId, refresh, pollMs, accessToken, isExpired]);
+  }, [accountId, refresh, pollMs, isConnected]);
 
   return { ...state, refresh };
 }
@@ -119,9 +118,7 @@ export function useHoldings(
     accountId ? (s.accounts.find((a) => a.id === accountId) ?? null) : null,
   );
 
-  const apiKey = account?.apiKey ?? "";
-  const accessToken = account?.accessToken ?? "";
-  const isExpired = account?.expired ?? false;
+  const isConnected = isAccountConnected(account);
 
   const inflight = useRef(0);
 
@@ -130,7 +127,7 @@ export function useHoldings(
       ? useKiteStore.getState().accounts.find((a) => a.id === accountId)
       : null;
 
-    if (!acc || !acc.accessToken || acc.expired) {
+    if (!acc || !isAccountConnected(acc)) {
       setState({ data: null, loading: false, error: null, lastFetchedAt: null });
       return;
     }
@@ -167,14 +164,14 @@ export function useHoldings(
           lastFetchedAt: prev.lastFetchedAt,
         }));
       });
-  }, [accountId, apiKey, accessToken, isExpired]);
+  }, [accountId, isConnected]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!accountId || pollMs <= 0 || !accessToken || isExpired) return;
+    if (!accountId || pollMs <= 0 || !isConnected) return;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
@@ -182,7 +179,7 @@ export function useHoldings(
       refresh();
     }, pollMs);
     return () => window.clearInterval(timer);
-  }, [accountId, refresh, pollMs, accessToken, isExpired]);
+  }, [accountId, refresh, pollMs, isConnected]);
 
   return { ...state, refresh };
 }
@@ -202,9 +199,7 @@ export function useOrders(
     accountId ? (s.accounts.find((a) => a.id === accountId) ?? null) : null,
   );
 
-  const apiKey = account?.apiKey ?? "";
-  const accessToken = account?.accessToken ?? "";
-  const isExpired = account?.expired ?? false;
+  const isConnected = isAccountConnected(account);
 
   const inflight = useRef(0);
 
@@ -213,7 +208,7 @@ export function useOrders(
       ? useKiteStore.getState().accounts.find((a) => a.id === accountId)
       : null;
 
-    if (!acc || !acc.accessToken || acc.expired) {
+    if (!acc || !isAccountConnected(acc)) {
       setState({ data: null, loading: false, error: null, lastFetchedAt: null });
       return;
     }
@@ -250,14 +245,14 @@ export function useOrders(
           lastFetchedAt: prev.lastFetchedAt,
         }));
       });
-  }, [accountId, apiKey, accessToken, isExpired]);
+  }, [accountId, isConnected]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!accountId || pollMs <= 0 || !accessToken || isExpired) return;
+    if (!accountId || pollMs <= 0 || !isConnected) return;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
@@ -265,7 +260,7 @@ export function useOrders(
       refresh();
     }, pollMs);
     return () => window.clearInterval(timer);
-  }, [accountId, refresh, pollMs, accessToken, isExpired]);
+  }, [accountId, refresh, pollMs, isConnected]);
 
   return { ...state, refresh };
 }
@@ -285,9 +280,7 @@ export function useGtts(
     accountId ? (s.accounts.find((a) => a.id === accountId) ?? null) : null,
   );
 
-  const apiKey = account?.apiKey ?? "";
-  const accessToken = account?.accessToken ?? "";
-  const isExpired = account?.expired ?? false;
+  const isConnected = isAccountConnected(account);
 
   const inflight = useRef(0);
 
@@ -296,7 +289,7 @@ export function useGtts(
       ? useKiteStore.getState().accounts.find((a) => a.id === accountId)
       : null;
 
-    if (!acc || !acc.accessToken || acc.expired) {
+    if (!acc || !isAccountConnected(acc)) {
       setState({ data: null, loading: false, error: null, lastFetchedAt: null });
       return;
     }
@@ -333,14 +326,14 @@ export function useGtts(
           lastFetchedAt: prev.lastFetchedAt,
         }));
       });
-  }, [accountId, apiKey, accessToken, isExpired]);
+  }, [accountId, isConnected]);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   useEffect(() => {
-    if (!accountId || pollMs <= 0 || !accessToken || isExpired) return;
+    if (!accountId || pollMs <= 0 || !isConnected) return;
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
@@ -348,7 +341,7 @@ export function useGtts(
       refresh();
     }, pollMs);
     return () => window.clearInterval(timer);
-  }, [accountId, refresh, pollMs, accessToken, isExpired]);
+  }, [accountId, refresh, pollMs, isConnected]);
 
   return { ...state, refresh };
 }

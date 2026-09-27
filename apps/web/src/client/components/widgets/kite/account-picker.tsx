@@ -6,6 +6,7 @@
 
 import React, { useEffect, useState } from "react";
 import { ChevronDown, Plus, Settings, UserCircle2 } from "lucide-react";
+import { isAccountConnected } from "../../../lib/kite/kite-accounts.js";
 import { kiteClient } from "../../../lib/kite/kite-client.js";
 import { formatPrice } from "./kite-formatting.js";
 import { useKiteStore } from "../../../stores/kite-store.js";
@@ -38,7 +39,7 @@ export function AccountPicker({ accountId, onChange }: Props): React.ReactElemen
     const currentMargins = useKiteStore.getState().marginsCache;
 
     for (const a of currentAccounts) {
-      if (a.accessToken && !a.expired && !fetchingRef.current.has(a.id)) {
+      if (isAccountConnected(a) && !fetchingRef.current.has(a.id)) {
         const cached = currentMargins[a.id];
         // Cache for 60s
         if (!cached || Date.now() - cached.fetchedAt > 60_000) {
@@ -108,11 +109,11 @@ export function AccountPicker({ accountId, onChange }: Props): React.ReactElemen
                     {isSelected && <span className="text-[10px] text-primary">●</span>}
                   </div>
                   <div className="flex w-full items-center justify-between text-[10px] text-muted-foreground">
-                    <span>{a.userId ?? "—"}</span>
+                    <span>{a.userId ?? a.brokerUserId ?? "—"}</span>
                     <span>
                       {cached
                         ? `₹${formatPrice(cached.available)}`
-                        : !a.accessToken
+                        : !isAccountConnected(a)
                           ? "Logged out"
                           : "Ready"}
                     </span>

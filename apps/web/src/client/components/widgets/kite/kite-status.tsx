@@ -40,10 +40,10 @@ export function KiteStatusBanner({ accountId }: Props): React.ReactElement | nul
     );
   }
 
-  const noToken = !account.accessToken;
-  const stale = !noToken && isTokenStale(account);
+  const hasSession = Boolean(account.lastVerifiedAt || account.loginTime || account.accessToken);
+  const stale = hasSession && isTokenStale(account);
 
-  if (noToken) {
+  if (!hasSession) {
     return (
       <div className="flex items-center justify-between gap-2 border-b border-border bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-500">
         <div className="flex items-center gap-1.5">

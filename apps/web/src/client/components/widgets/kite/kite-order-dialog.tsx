@@ -30,7 +30,10 @@ import {
   kiteClient,
   type KiteOrder,
 } from "../../../lib/kite/kite-client.js";
-import type { KiteAccount } from "../../../lib/kite/kite-accounts.js";
+import {
+  isAccountConnected,
+  type KiteAccount,
+} from "../../../lib/kite/kite-accounts.js";
 
 import { AccountPicker } from "./account-picker.js";
 import { formatPrice } from "./kite-formatting.js";
@@ -289,7 +292,7 @@ export function KiteOrderDialog(): React.ReactElement | null {
 
   // Fetch margins on account select if missing
   useEffect(() => {
-    if (!accountId || !activeAccount || !activeAccount.accessToken || activeAccount.expired) {
+    if (!accountId || !activeAccount || !isAccountConnected(activeAccount)) {
       return;
     }
     const cached = marginsCache[accountId];
@@ -1894,7 +1897,7 @@ function useLiveLtp(
     }
     let cancelled = false;
 
-    if (account && account.accessToken && !account.expired) {
+    if (account && isAccountConnected(account)) {
       kiteClient
         .getQuoteLtp(account, `${exchange}:${tradingsymbol}`)
         .then((res) => {

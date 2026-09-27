@@ -24,6 +24,8 @@ export interface KiteAccount {
   publicToken?: string;
   userId?: string;
   userName?: string;
+  brokerUserId?: string;
+  brokerUserName?: string;
   /** Kite returns this as a string in IST: "YYYY-MM-DD HH:mm:ss". */
   loginTime?: string;
   /** Epoch ms of the last successful token verification. */
@@ -57,7 +59,12 @@ export async function fetchAccountsFromServer(): Promise<KiteAccount[]> {
     const res = await fetch("/api/broker/accounts");
     if (!res.ok) return [];
     const json = (await res.json()) as { ok: boolean; accounts?: KiteAccount[] };
-    return json.ok && Array.isArray(json.accounts) ? json.accounts : [];
+    if (!json.ok || !Array.isArray(json.accounts)) return [];
+    return json.accounts.map((a) => ({
+      ...a,
+      userId: a.userId ?? a.brokerUserId,
+      userName: a.userName ?? a.brokerUserName,
+    }));
   } catch (err) {
     console.warn("[kite-accounts] fetchAccountsFromServer error:", err);
     return [];
@@ -233,13 +240,38 @@ export function todaysIstSixAmEpochMs(referenceMs: number = Date.now()): number 
 }
 
 /**
- * Returns true if lastVerifiedAt predates today's 06:00 IST cutoff or is missing.
+ * Returns true if lastVerifiedAt or loginTime predates today's 06:00 IST cutoff or is missing.
  */
 export function isTokenStale(
-  account: Pick<KiteAccount, "lastVerifiedAt" | "expired">,
+  account: Pick<KiteAccount, "lastVerifiedAt" | "expired" | "loginTime">,
   now: number = Date.now(),
 ): boolean {
   if (account.expired === true) return true;
-  if (typeof account.lastVerifiedAt !== "number") return true;
-  return account.lastVerifiedAt < todaysIstSixAmEpochMs(now);
+  if (typeof account.lastVerifiedAt === "number") {
+    return account.lastVerifiedAt < todaysIstSixAmEpochMs(now);
+  }
+  if (account.loginTime) {
+    const timeStr = account.loginTime.includes("T")
+      ? account.loginTime
+      : account.loginTime.replace(" ", "T") + "+05:30";
+    const parsed = Date.parse(timeStr);
+    if (!Number.isNaN(parsed)) {
+      return parsed < todaysIstSixAmEpochMs(now);
+    }
+  }
+  return true;
 }
+
+/**
+ * Returns true if an account has a valid, active broker session today.
+ */
+export function isAccountConnected(
+  account: Pick<KiteAccount, "lastVerifiedAt" | "expired" | "loginTime" | "accessToken"> | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!account || account.expired) return false;
+  const hasSession = Boolean(account.lastVerifiedAt || account.loginTime || account.accessToken);
+  if (!hasSession) return false;
+  return !isTokenStale(account, now);
+}
+

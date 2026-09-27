@@ -98,9 +98,9 @@ export function KiteAccountsSection(): React.ReactElement {
         <div className="flex flex-col gap-2.5">
           {accounts.map((acc) => {
             const isDefault = acc.id === defaultAccountId;
-            const hasToken = Boolean(acc.accessToken);
-            const isStale = !hasToken || isTokenStale(acc);
-            const isConnected = hasToken && !isStale && !acc.expired;
+            const hasSession = Boolean(acc.lastVerifiedAt || acc.loginTime || acc.accessToken);
+            const isStale = isTokenStale(acc);
+            const isConnected = hasSession && !isStale && !acc.expired;
 
             return (
               <div
@@ -125,10 +125,10 @@ export function KiteAccountsSection(): React.ReactElement {
                       )}
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                      {acc.userId ? (
-                        <span>ID: <strong className="text-foreground">{acc.userId}</strong></span>
+                      {acc.userId || acc.brokerUserId ? (
+                        <span>ID: <strong className="text-foreground">{acc.userId || acc.brokerUserId}</strong></span>
                       ) : null}
-                      {acc.userName ? <span>({acc.userName})</span> : null}
+                      {acc.userName || acc.brokerUserName ? <span>({acc.userName || acc.brokerUserName})</span> : null}
                       <span className="opacity-40">•</span>
                       <span>Key: {acc.maskedApiKey || (acc.apiKey ? `${acc.apiKey.slice(0, 4)}••••${acc.apiKey.slice(-4)}` : "Encrypted")}</span>
                     </div>
@@ -145,7 +145,7 @@ export function KiteAccountsSection(): React.ReactElement {
                           Connected
                           {acc.loginTime ? ` (since ${acc.loginTime.slice(11, 16)})` : ""}
                         </span>
-                      ) : acc.expired || (hasToken && isStale) ? (
+                      ) : acc.expired || (hasSession && isStale) ? (
                         <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
                           <AlertTriangle className="h-3 w-3" />
                           Token Expired (Daily 06:00 IST)
@@ -170,7 +170,7 @@ export function KiteAccountsSection(): React.ReactElement {
                       className="flex items-center gap-1 rounded-sm bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
                     >
                       <LogIn className="h-3 w-3" />
-                      {hasToken ? "Re-login" : "Log In"}
+                      {hasSession ? "Re-login" : "Log In"}
                     </button>
                   ) : (
                     <button
@@ -419,8 +419,15 @@ function LoginFlowModal({ account, onClose, onSuccess }: LoginModalProps): React
       const res = await startKiteLogin(account);
       if (res.ok) {
         setSuccess(true);
+        await useKiteStore.getState().fetchAccounts();
         setTimeout(() => {
-          onSuccess({});
+          onSuccess(res.data ? {
+            userId: res.data.user_id,
+            userName: res.data.user_name,
+            loginTime: res.data.login_time,
+            lastVerifiedAt: Date.now(),
+            expired: false,
+          } : {});
         }, 1000);
       } else {
         setError(res.error ?? "Login failed. You can also paste your request_token manually below.");
@@ -458,6 +465,7 @@ function LoginFlowModal({ account, onClose, onSuccess }: LoginModalProps): React
           return;
         }
 
+        await useKiteStore.getState().fetchAccounts();
         onSuccess({
           userId: res.data.user_id,
           userName: res.data.user_name,

@@ -7,6 +7,8 @@ import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-wid
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
 import { KiteTradingWidget } from "../components/widgets/kite/kite-trading-widget.js";
 import { FeedDebugWidget } from "../components/widgets/feed-debug/feed-debug-widget.js";
+import { JournalExecutionsWidget } from "../components/widgets/journal/journal-executions-widget.js";
+import { JournalTradesWidget } from "../components/widgets/journal/journal-trades-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -81,6 +83,24 @@ export function registerAllWidgets(): void {
     title: "Feed Diagnostics",
     icon: "Bug",
     component: FeedDebugWidget,
+    defaultSettings: {},
+  });
+
+  // Trading Journal — Raw Executions Ledger
+  registerWidget({
+    type: "journal-executions",
+    title: "Journal Executions",
+    icon: "FileSpreadsheet",
+    component: JournalExecutionsWidget,
+    defaultSettings: {},
+  });
+
+  // Trading Journal — Trades & Analytics
+  registerWidget({
+    type: "journal-trades",
+    title: "Journal Trades",
+    icon: "BookOpen",
+    component: JournalTradesWidget,
     defaultSettings: {},
   });
 

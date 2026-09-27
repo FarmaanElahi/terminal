@@ -1,8 +1,10 @@
 import {
   BarChart3,
+  BookOpen,
   Briefcase,
   Bug,
   CalendarClock,
+  FileSpreadsheet,
   Landmark,
   LayoutGrid,
   LineChart,
@@ -36,6 +38,8 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   orders: ListChecks,
   "pine-studio": FileCode,
   "feed-debug": Bug,
+  "journal-executions": FileSpreadsheet,
+  "journal-trades": BookOpen,
 };
 
 function getWidgetIcon(type: string): React.ElementType {

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -122,5 +122,114 @@ export const brokerAccounts = sqliteTable("broker_accounts", {
   createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
 }, (table) => [
   index("broker_acc_user_broker_idx").on(table.userId, table.broker),
+]);
+
+export const journals = sqliteTable("journals", {
+  id: text("id").primaryKey(),
+  userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+  name: text("name").notNull().default("Default Journal"),
+  isDefault: integer("isDefault", { mode: "boolean" }).notNull().default(true),
+  calcMethod: text("calcMethod", { enum: ["fifo", "lifo", "wavg"] }).notNull().default("wavg"),
+  currency: text("currency").notNull().default("INR"),
+  timeZone: text("timeZone").notNull().default("Asia/Kolkata"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+});
+
+export const journalAccounts = sqliteTable("journal_accounts", {
+  id: text("id").primaryKey(),
+  journalId: text("journalId").notNull().references(() => journals.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  broker: text("broker").notNull().default("zerodha"),
+  brokerAccountId: text("brokerAccountId"),
+  lastSyncAt: integer("lastSyncAt", { mode: "timestamp" }),
+  syncStatus: text("syncStatus", { enum: ["idle", "syncing", "success", "error"] }).notNull().default("idle"),
+  syncError: text("syncError"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_acc_journal_idx").on(table.journalId),
+]);
+
+export const journalExecutions = sqliteTable("journal_executions", {
+  id: text("id").primaryKey(),
+  journalAccountId: text("journalAccountId").notNull().references(() => journalAccounts.id, { onDelete: "cascade" }),
+  brokerTradeId: text("brokerTradeId").notNull(),
+  orderId: text("orderId"),
+  symbol: text("symbol").notNull(),
+  exchange: text("exchange").notNull().default("NSE"),
+  assetClass: text("assetClass", { enum: ["equity", "option", "futures", "forex", "crypto", "cfd", "other"] }).notNull().default("equity"),
+  side: text("side", { enum: ["buy", "sell"] }).notNull(),
+  quantity: real("quantity").notNull(),
+  price: real("price").notNull(),
+  fee: real("fee").notNull().default(0),
+  executedAt: integer("executedAt", { mode: "timestamp" }).notNull(),
+  source: text("source", { enum: ["broker_sync", "csv_import", "manual"] }).notNull().default("csv_import"),
+  rawPayload: text("rawPayload"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_exec_acc_idx").on(table.journalAccountId),
+  index("journal_exec_symbol_idx").on(table.symbol),
+  index("journal_exec_time_idx").on(table.executedAt),
+  uniqueIndex("journal_exec_trade_id_uidx").on(table.journalAccountId, table.brokerTradeId),
+]);
+
+export const journalExecutionSplits = sqliteTable("journal_execution_splits", {
+  id: text("id").primaryKey(),
+  executionId: text("executionId").notNull().references(() => journalExecutions.id, { onDelete: "cascade" }),
+  splitIndex: integer("splitIndex").notNull(),
+  quantity: real("quantity").notNull(),
+  customTradeId: text("customTradeId"),
+  notes: text("notes"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_splits_exec_idx").on(table.executionId),
+]);
+
+export const journalTradeAnnotations = sqliteTable("journal_trade_annotations", {
+  id: text("id").primaryKey(),
+  journalId: text("journalId").notNull().references(() => journals.id, { onDelete: "cascade" }),
+  tradeKey: text("tradeKey").notNull(),
+  customName: text("customName"),
+  tags: text("tags"),
+  notes: text("notes"),
+  stopLoss: real("stopLoss"),
+  profitTarget: real("profitTarget"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_anno_key_idx").on(table.journalId, table.tradeKey),
+]);
+
+export const journalTrades = sqliteTable("journal_trades", {
+  id: text("id").primaryKey(),
+  journalId: text("journalId").notNull().references(() => journals.id, { onDelete: "cascade" }),
+  journalAccountId: text("journalAccountId").notNull().references(() => journalAccounts.id, { onDelete: "cascade" }),
+  symbol: text("symbol").notNull(),
+  exchange: text("exchange").notNull().default("NSE"),
+  direction: text("direction", { enum: ["long", "short"] }).notNull(),
+  status: text("status", { enum: ["open", "closed_win", "closed_loss", "closed_breakeven"] }).notNull(),
+  quantity: real("quantity").notNull(),
+  openQuantity: real("openQuantity").notNull().default(0),
+  avgEntryPrice: real("avgEntryPrice").notNull(),
+  avgExitPrice: real("avgExitPrice"),
+  grossPnl: real("grossPnl").notNull().default(0),
+  fees: real("fees").notNull().default(0),
+  netPnl: real("netPnl").notNull().default(0),
+  returnPct: real("returnPct").notNull().default(0),
+  executionCount: integer("executionCount").notNull(),
+  legsJson: text("legsJson").notNull(),
+  openedAt: integer("openedAt", { mode: "timestamp" }).notNull(),
+  closedAt: integer("closedAt", { mode: "timestamp" }),
+  durationMs: integer("durationMs"),
+  customName: text("customName"),
+  notes: text("notes"),
+  tags: text("tags"),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_trades_journal_idx").on(table.journalId),
+  index("journal_trades_acc_idx").on(table.journalAccountId),
+  index("journal_trades_status_idx").on(table.status),
+  index("journal_trades_time_idx").on(table.openedAt),
 ]);
 

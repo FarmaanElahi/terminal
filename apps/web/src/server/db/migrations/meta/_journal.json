@@ -15,6 +15,13 @@
       "when": 1790495813581,
       "tag": "0001_bitter_thunderbird",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1790516325493,
+      "tag": "0002_pretty_dagger",
+      "breakpoints": true
     }
   ]
 }

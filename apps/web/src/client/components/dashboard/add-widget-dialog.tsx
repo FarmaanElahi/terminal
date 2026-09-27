@@ -2,7 +2,6 @@ import {
   BarChart3,
   BookOpen,
   Briefcase,
-  Bug,
   CalendarClock,
   FileSpreadsheet,
   Landmark,
@@ -28,6 +27,7 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   screener: TableProperties,
   watchlist: List,
   chart: LineChart,
+  "mini-charts": LayoutGrid,
   dom: BarChart3,
   alerts: Users,
   broker: LinkIcon,
@@ -37,7 +37,6 @@ const WIDGET_ICONS: Record<string, React.ElementType> = {
   holdings: Landmark,
   orders: ListChecks,
   "pine-studio": FileCode,
-  "feed-debug": Bug,
   "journal-executions": FileSpreadsheet,
   "journal-trades": BookOpen,
 };

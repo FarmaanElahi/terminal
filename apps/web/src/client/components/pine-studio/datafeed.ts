@@ -1,9 +1,8 @@
 /**
- * Datafeed Provider for TradingView Charting Library
- *
- * Conforms to TradingView IBasicDataFeed interface.
+ * Datafeed for TradingView Charting Library (Pine Studio).
+ * Backed by the tv-realtime worker.
  */
-import { WsDatafeed } from "../../chart/ws-datafeed";
+import { TvRealtimeDatafeed } from "../../chart/tv-realtime-datafeed";
 
-export const datafeed = new WsDatafeed();
+export const datafeed = new TvRealtimeDatafeed();
 export default datafeed;

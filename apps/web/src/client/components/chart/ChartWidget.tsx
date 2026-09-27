@@ -6,13 +6,13 @@
  * - Custom indicators (Smart Candle Classifier, RMV)
  * - SymbolCache with ETag conditional hydration & logo support
  * - ChartBridge for typed RPC & channel events
- * - Native WsDatafeed connecting to /feed WebSocket
+ * - TvRealtimeDatafeed connecting to tv-realtime worker (TradingView data)
  */
 import { useEffect, useRef } from "react";
 import { ChartBridge } from "../../chart/bridge/chart-bridge.js";
-import { getCustomIndicators } from "../../chart/indicators/custom-indicators.js";
 import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapter.js";
-import { WsDatafeed } from "../../chart/ws-datafeed.js";
+import { TvRealtimeDatafeed } from "../../chart/tv-realtime-datafeed.js";
+import { getCustomIndicators } from "@terminal/shared";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
 
@@ -111,6 +111,7 @@ export function ChartWidget({
   const readyRef = useRef(false);
   const bridgeRef = useRef<ChartBridge | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const datafeedRef = useRef<TvRealtimeDatafeed | null>(null);
 
   const { channel: _channel, selectedSymbol, setSelectedSymbol } = useWidgetChannel(
     instanceId ?? "",
@@ -212,7 +213,8 @@ export function ChartWidget({
         await Promise.all([useSymbolStore.getState().fetchSymbols(), loadTradingViewScript()]);
         if (unmounted || !containerRef.current || !window.TradingView) return;
 
-        const datafeed = new WsDatafeed();
+        const datafeed = new TvRealtimeDatafeed();
+        datafeedRef.current = datafeed;
 
         const widget = new window.TradingView.widget({
           symbol: activeSymbol,
@@ -227,8 +229,8 @@ export function ChartWidget({
           save_load_adapter: localSaveLoadAdapter,
           load_last_chart: true,
           auto_save_delay: 2,
-          custom_indicators_getter: (PineJS: unknown) => {
-            return Promise.resolve(getCustomIndicators(PineJS));
+          custom_indicators_getter: (PineJS: any) => {
+            return getCustomIndicators(PineJS);
           },
           enabled_features: [
             "study_templates",
@@ -321,6 +323,10 @@ export function ChartWidget({
         clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
+      try {
+        datafeedRef.current?.dispose();
+        datafeedRef.current = null;
+      } catch {}
       try {
         if (widgetRef.current) {
           widgetRef.current.remove();

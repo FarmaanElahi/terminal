@@ -248,6 +248,9 @@ importers:
       hono:
         specifier: ^4.7.11
         version: 4.13.8
+      lightweight-charts:
+        specifier: ^5.2.0
+        version: 5.2.0
       lucide-react:
         specifier: ^0.575.0
         version: 0.575.0(react@19.2.5)

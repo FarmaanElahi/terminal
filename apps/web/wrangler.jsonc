@@ -20,20 +20,12 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "FEED_DO",
-        "class_name": "FeedDO"
-      },
-      {
         "name": "SCANNER_DO",
         "class_name": "ScannerDO"
       }
     ]
   },
   "migrations": [
-    {
-      "tag": "v1",
-      "new_sqlite_classes": ["FeedDO"]
-    },
     {
       "tag": "v2",
       "new_sqlite_classes": ["ScannerDO"]
@@ -83,10 +75,6 @@
       },
       "durable_objects": {
         "bindings": [
-          {
-            "name": "FEED_DO",
-            "class_name": "FeedDO"
-          },
           {
             "name": "SCANNER_DO",
             "class_name": "ScannerDO"

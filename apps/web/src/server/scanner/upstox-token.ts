@@ -3,7 +3,7 @@
  * Extracts the read token from Cloudflare Worker secrets or environment variables.
  * Zero non-null assertions (!).
  */
-import type { Env } from "../../env";
+import type { Env } from "../env";
 
 export async function getUpstoxToken(env?: Env): Promise<string | null> {
   if (!env) return null;

@@ -33,6 +33,7 @@
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.7.11",
+    "lightweight-charts": "^5.2.0",
     "lucide-react": "^0.575.0",
     "react": "^19.2.0",
     "react-dnd": "^16.0.1",

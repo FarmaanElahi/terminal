@@ -1,4 +1,5 @@
 import { ChartWidget } from "../components/chart/ChartWidget.js";
+import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
 import { placeholder } from "../components/widgets/placeholder-widget.js";
@@ -6,7 +7,6 @@ import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-w
 import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
 import { KiteTradingWidget } from "../components/widgets/kite/kite-trading-widget.js";
-import { FeedDebugWidget } from "../components/widgets/feed-debug/feed-debug-widget.js";
 import { JournalExecutionsWidget } from "../components/widgets/journal/journal-executions-widget.js";
 import { JournalTradesWidget } from "../components/widgets/journal/journal-trades-widget.js";
 import { registerWidget } from "./widget-registry.js";
@@ -26,6 +26,19 @@ export function registerAllWidgets(): void {
     defaultSettings: {
       symbol: "NSE:NIFTY",
       interval: "15",
+    },
+  });
+
+  // Mini Charts widget — grid of lightweight-charts candlestick tiles
+  registerWidget({
+    type: "mini-charts",
+    title: "Mini Charts",
+    icon: "LayoutGrid",
+    component: MiniChartWidget,
+    defaultSettings: {
+      symbols: ["NSE:NIFTY", "NSE:BANKNIFTY", "NSE:FINNIFTY", "NSE:RELIANCE"],
+      resolution: "15",
+      columns: 2,
     },
   });
 
@@ -77,14 +90,6 @@ export function registerAllWidgets(): void {
     defaultSettings: { accountId: null, activeTab: "positions" },
   });
 
-  // Upstox Feed Diagnostics & Telemetry
-  registerWidget({
-    type: "feed-debug",
-    title: "Feed Diagnostics",
-    icon: "Bug",
-    component: FeedDebugWidget,
-    defaultSettings: {},
-  });
 
   // Trading Journal — Raw Executions Ledger
   registerWidget({

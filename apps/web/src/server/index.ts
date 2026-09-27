@@ -9,7 +9,6 @@ import { cors } from "hono/cors";
 import type { Env } from "./env";
 
 import symbolsRoute from "./routes/symbols";
-import feedRoute from "./routes/feed";
 import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
@@ -22,7 +21,6 @@ import { requireAuth } from "./auth/middleware";
 import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 
 // Re-export DO for wrangler to pick up
-export { FeedDO } from "./feed/FeedDO";
 export { ScannerDO } from "./scanner/ScannerDO";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -113,9 +111,6 @@ app.route("/api/journal", journalRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);
-
-// ─── WebSocket feed ────────────────────────────────────────────────────────────
-app.route("/feed", feedRoute);
 
 // ─── SPA fallthrough ──────────────────────────────────────────────────────────
 // Static assets + React client are served from ASSETS binding

@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { Settings, Shield, LogOut } from "lucide-react";
-import { useFeedStatus } from "../../lib/use-feed-status.js";
 import { useSettingsDialogStore } from "../../stores/settings-dialog-store.js";
 import { LayoutTabsList } from "../dashboard/layout-tabs-bar.js";
 import { SettingsDialog } from "../settings/SettingsDialog.js";
@@ -8,7 +7,6 @@ import { useSession, signOut } from "../../lib/auth-client.js";
 import { AdminDashboardDialog } from "../admin/AdminDashboardDialog.js";
 
 export function AppHeader(): React.ReactElement {
-  const { dotColorClass, tooltip } = useFeedStatus();
   const { data: session } = useSession();
   const [adminOpen, setAdminOpen] = useState(false);
 
@@ -31,7 +29,7 @@ export function AppHeader(): React.ReactElement {
         {/* Left Section: Brand & Workspace Tabs */}
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-1.5 font-semibold tracking-tight text-foreground shrink-0">
-            <span className={`h-1.5 w-1.5 rounded-full ${dotColorClass}`} title={tooltip} />
+            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
             <span className="font-sans text-xs">Terminal</span>
           </div>
 

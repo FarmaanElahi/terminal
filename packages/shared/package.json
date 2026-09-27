@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./formula": "./src/formula/index.ts",
+    "./indicators": "./src/indicators/index.ts",
     "./ohlcv": "./src/ohlcv/index.ts",
     "./screener": "./src/screener/index.ts",
     "./types": "./src/types/index.ts"

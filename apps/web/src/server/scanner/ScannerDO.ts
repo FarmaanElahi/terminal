@@ -6,7 +6,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
-import { getUpstoxToken } from "../feed/upstox/token.js";
+import { getUpstoxToken } from "./upstox-token.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
 import { patchLiveBar } from "./candle-packer.js";
 import { compileExecutionPlan } from "./cse-compiler.js";

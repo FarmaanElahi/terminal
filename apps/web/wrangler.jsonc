@@ -41,6 +41,11 @@
   ],
   "r2_buckets": [
     {
+      "binding": "BUCKET",
+      "bucket_name": "terminal-prod",
+      "preview_bucket_name": "terminal-local"
+    },
+    {
       "binding": "SYMBOLS_BUCKET",
       "bucket_name": "terminal-prod",
       "preview_bucket_name": "terminal-local"
@@ -90,6 +95,11 @@
         ]
       },
       "r2_buckets": [
+        {
+          "binding": "BUCKET",
+          "bucket_name": "terminal-prod",
+          "preview_bucket_name": "terminal-local"
+        },
         {
           "binding": "SYMBOLS_BUCKET",
           "bucket_name": "terminal-prod",

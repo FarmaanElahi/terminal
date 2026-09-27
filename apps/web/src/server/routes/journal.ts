@@ -307,12 +307,22 @@ journalRoute.get("/executions", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    const result = await JournalService.getJournalExecutions(db, journal.id, {
+    const ifNoneMatch = c.req.header("if-none-match");
+
+    const result = await JournalService.getExecutions(c.env, journal.id, {
       symbol: symbol || undefined,
       side: side === "buy" || side === "sell" ? side : undefined,
       limit: isNaN(limit) ? 50 : limit,
       offset: isNaN(offset) ? 0 : offset,
     });
+
+    if (result.etag) {
+      c.header("ETag", result.etag);
+      if (ifNoneMatch && ifNoneMatch === result.etag && !symbol && !side) {
+        return c.body(null, 304);
+      }
+    }
+
     return c.json(result);
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to fetch executions" }, 500);

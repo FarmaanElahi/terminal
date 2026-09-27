@@ -1,22 +1,22 @@
 /**
  * Core Journal Service.
- * Orchestrates immutable execution ingestion, D1 persistence, KV edge caching,
- * pluggable trade matching, and execution split/merge operations.
+ * Orchestrates immutable execution ingestion in Cloudflare R2,
+ * in-memory deduplication, smart incremental D1 trade materialization,
+ * and execution split/revert operations.
  * Zero non-null assertions (!).
  */
 
-import { eq, and, or, inArray, desc, isNull } from "drizzle-orm";
+import { eq, and, inArray, desc, isNull, like, ne, count } from "drizzle-orm";
 import type { Env } from "../env";
 import {
   journals,
   journalAccounts,
-  journalExecutions,
   journalExecutionSplits,
   journalTradeAnnotations,
   journalTrades,
 } from "../db/schema";
 import { getMatchingEngine } from "./matching-engine/registry";
-import type { Execution, Trade, ExecutionSplit } from "./types";
+import type { Execution, Trade, ExecutionSplit, TradeDirection, TradeStatus } from "./types";
 
 export interface IngestResult {
   insertedCount: number;
@@ -38,11 +38,30 @@ export interface ExecutionFilterOptions {
   offset?: number;
 }
 
-function getCacheKey(journalId: string, sub: string): string {
-  return `journal:${journalId}:${sub}`;
-}
-
 export class JournalService {
+  /**
+   * Resolves the target R2 bucket binding from Env or R2Bucket instance.
+   */
+  private static resolveBucket(target: Env | R2Bucket): R2Bucket {
+    if (target && "get" in target && "put" in target && typeof (target as any).get === "function") {
+      return target as R2Bucket;
+    }
+    const env = target as Env;
+    const bucket = env.BUCKET ?? env.SYMBOLS_BUCKET;
+    if (!bucket) {
+      throw new Error("R2 storage bucket is not configured");
+    }
+    return bucket;
+  }
+
+  /**
+   * Canonical R2 storage path for execution fills ledger.
+   * Format: journal/{journalId}/execution/execution.json
+   */
+  private static getExecutionKey(journalId: string): string {
+    return `journal/${journalId}/execution/execution.json`;
+  }
+
   /**
    * Ensures a default journal and at least one journal account exists for the user.
    */
@@ -88,12 +107,12 @@ export class JournalService {
       );
 
     for (const dummy of dummyAccounts) {
-      const hasExec = await db
-        .select({ id: journalExecutions.id })
-        .from(journalExecutions)
-        .where(eq(journalExecutions.journalAccountId, dummy.id))
+      const tradesForAccount = await db
+        .select({ id: journalTrades.id })
+        .from(journalTrades)
+        .where(eq(journalTrades.journalAccountId, dummy.id))
         .get();
-      if (!hasExec) {
+      if (!tradesForAccount) {
         await db.delete(journalAccounts).where(eq(journalAccounts.id, dummy.id));
       }
     }
@@ -143,21 +162,108 @@ export class JournalService {
   }
 
   /**
-   * Deletes a journal account and all its executions.
+   * Deletes a journal account and all its executions from R2, then rematerializes trades in D1.
    */
   static async deleteJournalAccount(db: any, env: Env, journalId: string, accountId: string): Promise<boolean> {
     await db
       .delete(journalAccounts)
       .where(and(eq(journalAccounts.id, accountId), eq(journalAccounts.journalId, journalId)));
 
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    await this.clearAccountExecutions(db, env, journalId, accountId);
     return true;
   }
 
   /**
+   * Loads raw execution fills ledger from R2 object storage.
+   */
+  static async loadExecutions(
+    target: Env | R2Bucket,
+    journalId: string,
+  ): Promise<{ executions: Execution[]; etag?: string }> {
+    const bucket = this.resolveBucket(target);
+    const key = this.getExecutionKey(journalId);
+    const object = await bucket.get(key);
+    if (!object) {
+      return { executions: [], etag: undefined };
+    }
+
+    try {
+      const text = await object.text();
+      const rawList = JSON.parse(text);
+      if (!Array.isArray(rawList)) {
+        return { executions: [], etag: object.httpEtag };
+      }
+
+      const executions: Execution[] = rawList.map((e: any) => ({
+        id: e.id || crypto.randomUUID(),
+        journalAccountId: e.journalAccountId,
+        brokerTradeId: String(e.brokerTradeId || ""),
+        orderId: e.orderId ? String(e.orderId) : undefined,
+        symbol: String(e.symbol || "").toUpperCase(),
+        exchange: e.exchange || "NSE",
+        assetClass: e.assetClass || "equity",
+        side: e.side === "sell" ? "sell" : "buy",
+        quantity: Number(e.quantity) || 0,
+        price: Number(e.price) || 0,
+        fee: Number(e.fee) || 0,
+        currency: e.currency || "INR",
+        executedAt: e.executedAt ? new Date(e.executedAt) : new Date(),
+        source: e.source || "csv_import",
+        rawPayload: e.rawPayload,
+      }));
+
+      return { executions, etag: object.httpEtag };
+    } catch (err) {
+      console.error("[journal-service] Failed to parse execution ledger from R2:", err);
+      return { executions: [], etag: object.httpEtag };
+    }
+  }
+
+  /**
+   * Persists raw execution fills ledger into R2 object storage.
+   */
+  static async saveExecutions(
+    target: Env | R2Bucket,
+    journalId: string,
+    executions: Execution[],
+  ): Promise<string> {
+    const bucket = this.resolveBucket(target);
+    const key = this.getExecutionKey(journalId);
+
+    const serialized = JSON.stringify(
+      executions.map((e) => ({
+        id: e.id || crypto.randomUUID(),
+        journalAccountId: e.journalAccountId,
+        brokerTradeId: e.brokerTradeId,
+        orderId: e.orderId || null,
+        symbol: e.symbol,
+        exchange: e.exchange || "NSE",
+        assetClass: e.assetClass || "equity",
+        side: e.side,
+        quantity: e.quantity,
+        price: e.price,
+        fee: e.fee ?? 0,
+        currency: e.currency || "INR",
+        executedAt:
+          e.executedAt instanceof Date && !isNaN(e.executedAt.getTime())
+            ? e.executedAt.toISOString()
+            : new Date().toISOString(),
+        source: e.source || "csv_import",
+        rawPayload: e.rawPayload || null,
+      })),
+    );
+
+    const res = await bucket.put(key, serialized, {
+      httpMetadata: { contentType: "application/json" },
+    });
+
+    return res?.httpEtag ?? "";
+  }
+
+  /**
    * Idempotent ingestion of standardized execution fills.
-   * Inserts only new executions checking existing (journalAccountId, brokerTradeId).
-   * Updates KV cache with materialized trades.
+   * Loads executions from R2, performs O(1) in-memory deduplication via Set<brokerTradeId>,
+   * appends net-new fills, saves to R2, and incrementally materializes trades in D1.
    */
   static async ingestExecutions(
     db: any,
@@ -170,63 +276,63 @@ export class JournalService {
       return { insertedCount: 0, duplicateCount: 0, totalReceived: 0 };
     }
 
-    const now = new Date();
-    // Cloudflare D1 limit: max 100 bound parameters per query.
-    // 15 columns per execution * 5 rows = 75 parameters (< 100).
-    const chunkSize = 5;
-    const statements: any[] = [];
+    // 1. Load current execution ledger from R2
+    const { executions: existing } = await this.loadExecutions(env, journalId);
 
-    for (let i = 0; i < executions.length; i += chunkSize) {
-      const chunk = executions.slice(i, i + chunkSize);
-      const values = chunk.map((e) => {
-        const execTime =
-          e.executedAt instanceof Date && !isNaN(e.executedAt.getTime())
-            ? e.executedAt
-            : now;
+    // 2. In-memory Set for O(1) deduplication check
+    const existingTradeIds = new Set(existing.map((e) => e.brokerTradeId));
 
-        return {
-          id: crypto.randomUUID(),
-          journalAccountId,
+    // 3. Filter only net-new fills
+    const newFills: Execution[] = [];
+    let dupCount = 0;
+    for (const e of executions) {
+      if (e.brokerTradeId && existingTradeIds.has(e.brokerTradeId)) {
+        dupCount++;
+      } else {
+        if (e.brokerTradeId) {
+          existingTradeIds.add(e.brokerTradeId);
+        }
+        newFills.push({
+          id: e.id || crypto.randomUUID(),
+          journalAccountId: e.journalAccountId || journalAccountId,
           brokerTradeId: e.brokerTradeId,
-          orderId: e.orderId || null,
+          orderId: e.orderId,
           symbol: e.symbol,
           exchange: e.exchange || "NSE",
           assetClass: e.assetClass || "equity",
           side: e.side,
           quantity: e.quantity,
           price: e.price,
-          fee: e.fee || 0,
-          executedAt: execTime,
+          fee: e.fee ?? 0,
+          currency: e.currency || "INR",
+          executedAt:
+            e.executedAt instanceof Date && !isNaN(e.executedAt.getTime())
+              ? e.executedAt
+              : new Date(),
           source: e.source || "csv_import",
-          rawPayload: typeof e.rawPayload === "object" ? JSON.stringify(e.rawPayload) : (e.rawPayload || null),
-          createdAt: now,
-        };
-      });
-
-      statements.push(db.insert(journalExecutions).values(values).onConflictDoNothing());
-    }
-
-    let totalInserted = 0;
-
-    // Execute in batches of up to 50 statements to respect D1 limits
-    const BATCH_SIZE = 50;
-    for (let i = 0; i < statements.length; i += BATCH_SIZE) {
-      const stmtChunk = statements.slice(i, i + BATCH_SIZE);
-      if (typeof db.batch === "function") {
-        const batchResults: any[] = await db.batch(stmtChunk as any);
-        for (const res of batchResults) {
-          const changes = res?.meta?.changes ?? res?.changes;
-          totalInserted += typeof changes === "number" ? changes : 0;
-        }
-      } else {
-        for (const stmt of stmtChunk) {
-          const res: any = await stmt;
-          const changes = res?.meta?.changes ?? res?.changes;
-          totalInserted += typeof changes === "number" ? changes : 0;
-        }
+          rawPayload: e.rawPayload,
+        });
       }
     }
 
+    if (newFills.length === 0) {
+      return {
+        insertedCount: 0,
+        duplicateCount: dupCount,
+        totalReceived: executions.length,
+      };
+    }
+
+    // 4. Append and chronologically sort all executions
+    const allExecutions = [...existing, ...newFills].sort(
+      (a, b) => new Date(a.executedAt).getTime() - new Date(b.executedAt).getTime(),
+    );
+
+    // 5. Persist updated execution ledger in R2
+    await this.saveExecutions(env, journalId, allExecutions);
+
+    // 6. Update journal account sync state in D1
+    const now = new Date();
     await db
       .update(journalAccounts)
       .set({
@@ -237,28 +343,31 @@ export class JournalService {
       })
       .where(eq(journalAccounts.id, journalAccountId));
 
-    // Recompute and materialize trades into journal_trades & KV
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    // 7. Incrementally materialize trades into D1 (0 writes for unchanged closed trades)
+    await this.materializeTrades(db, env, journalId, allExecutions);
 
     return {
-      insertedCount: totalInserted,
-      duplicateCount: Math.max(0, executions.length - totalInserted),
+      insertedCount: newFills.length,
+      duplicateCount: dupCount,
       totalReceived: executions.length,
     };
   }
 
   /**
-   * Recomputes all trades from raw executions and persists them into:
-   * 1. `journal_trades` in D1
-   * 2. `c.env.CACHE` KV namespace (under key `journal:${journalId}:trades`)
+   * Smart Incremental Trade Materialization:
+   * 1. Matches executions in memory using journal matching engine (WAVG / FIFO).
+   * 2. Diffs computed trades against existing rows in D1 `journal_trades`.
+   * 3. Performs ZERO D1 writes on unchanged trades.
+   * 4. Only executes INSERT on net-new trades and UPDATE on modified trades.
+   * 5. Eliminates KV writes entirely.
    */
-  static async recomputeAndMaterializeTrades(
+  static async materializeTrades(
     db: any,
     env: Env,
     journalId: string,
-    skipKvCache = false,
+    executionsInput?: Execution[],
   ): Promise<Trade[]> {
-    // 1. Get journal calcMethod
+    // 1. Get journal calcMethod & timeZone
     const journal = await db.select().from(journals).where(eq(journals.id, journalId)).get();
     const calcMethod = journal?.calcMethod || "wavg";
     const engine = getMatchingEngine(calcMethod);
@@ -269,31 +378,15 @@ export class JournalService {
       .from(journalAccounts)
       .where(eq(journalAccounts.journalId, journalId));
 
-    if (accounts.length === 0) return [];
     const accountIds = accounts.map((a: { id: string }) => a.id);
+    const defaultAccountId = accountIds[0] || "";
 
-    // 3. Fetch all raw executions for this journal via innerJoin to stay under SQL parameter limits
-    const execRows = await db
-      .select({
-        id: journalExecutions.id,
-        journalAccountId: journalExecutions.journalAccountId,
-        brokerTradeId: journalExecutions.brokerTradeId,
-        orderId: journalExecutions.orderId,
-        symbol: journalExecutions.symbol,
-        exchange: journalExecutions.exchange,
-        assetClass: journalExecutions.assetClass,
-        side: journalExecutions.side,
-        quantity: journalExecutions.quantity,
-        price: journalExecutions.price,
-        fee: journalExecutions.fee,
-        executedAt: journalExecutions.executedAt,
-        source: journalExecutions.source,
-        rawPayload: journalExecutions.rawPayload,
-      })
-      .from(journalExecutions)
-      .innerJoin(journalAccounts, eq(journalExecutions.journalAccountId, journalAccounts.id))
-      .where(eq(journalAccounts.journalId, journalId))
-      .orderBy(journalExecutions.executedAt);
+    // 3. Load executions from input or from R2
+    let executions = executionsInput;
+    if (!executions) {
+      const loaded = await this.loadExecutions(env, journalId);
+      executions = loaded.executions;
+    }
 
     // 4. Fetch all splits
     const splitRows = await db.select().from(journalExecutionSplits);
@@ -316,38 +409,24 @@ export class JournalService {
       annosByKey.set(a.tradeKey, a);
     }
 
-    // 6. Map D1 rows to canonical Execution[]
-    const executions: Execution[] = execRows.map((r: any) => ({
-      brokerTradeId: r.brokerTradeId,
-      orderId: r.orderId || undefined,
-      symbol: r.symbol,
-      exchange: r.exchange,
-      assetClass: r.assetClass,
-      side: r.side,
-      quantity: r.quantity,
-      price: r.price,
-      fee: r.fee,
-      executedAt: new Date(r.executedAt),
-      source: r.source,
-      rawPayload: r.rawPayload,
-    }));
-
-    // 7. Run pluggable matching engine in memory
+    // 6. Pluggable in-memory matching engine
     const computedTrades = engine.match(executions, {
       splits,
       timeZone: journal?.timeZone || "Asia/Kolkata",
       intradayNetting: false,
     });
 
-    // Join accountId, journalId, and annotations
+    // Map symbols to accountIds
     const accountIdForSymbol = new Map<string, string>();
-    for (const r of execRows) {
-      accountIdForSymbol.set(r.symbol, r.journalAccountId);
+    for (const r of executions) {
+      if (r.journalAccountId) {
+        accountIdForSymbol.set(r.symbol, r.journalAccountId);
+      }
     }
 
     const finalizedTrades: Trade[] = computedTrades.map((t) => {
       const anno = annosByKey.get(t.tradeKey);
-      const accId = accountIdForSymbol.get(t.symbol) || accountIds[0];
+      const accId = accountIdForSymbol.get(t.symbol) || defaultAccountId;
       return {
         ...t,
         journalId,
@@ -360,69 +439,149 @@ export class JournalService {
       };
     });
 
+    // 7. Incremental D1 reconciliation (Diff fresh trades against existing D1 rows)
+    const existingRows = await db
+      .select()
+      .from(journalTrades)
+      .where(eq(journalTrades.journalId, journalId));
+
+    const existingMap = new Map<string, typeof journalTrades.$inferSelect>();
+    for (const r of existingRows) {
+      existingMap.set(r.id, r);
+    }
+
+    const freshMap = new Map<string, Trade>();
+    const toInsert: any[] = [];
+    const toUpdate: any[] = [];
+
     const now = new Date();
 
-    // 8. Materialize into D1 `journal_trades` table (wipe and repopulate cleanly)
-    await db.delete(journalTrades).where(eq(journalTrades.journalId, journalId));
+    for (const t of finalizedTrades) {
+      freshMap.set(t.tradeKey, t);
+      const existing = existingMap.get(t.tradeKey);
 
-    if (finalizedTrades.length > 0) {
-      // Cloudflare D1 limit: max 100 bound parameters per query.
-      // 24 columns per trade * 3 rows = 72 parameters (< 100).
-      const chunkSize = 3;
-      const tradeStatements: any[] = [];
-      for (let i = 0; i < finalizedTrades.length; i += chunkSize) {
-        const chunk = finalizedTrades.slice(i, i + chunkSize);
-        const rows = chunk.map((t) => ({
-          id: t.tradeKey,
-          journalId,
-          journalAccountId: t.journalAccountId,
-          symbol: t.symbol,
-          exchange: t.exchange,
-          direction: t.direction,
-          status: t.status,
-          quantity: t.quantity,
-          openQuantity: t.openQuantity,
-          avgEntryPrice: t.avgEntryPrice,
-          avgExitPrice: t.avgExitPrice || null,
-          grossPnl: t.grossPnl,
-          fees: t.fees,
-          netPnl: t.netPnl,
-          returnPct: t.returnPct,
-          executionCount: t.executionCount,
-          legsJson: JSON.stringify(t.legs),
-          openedAt: t.openedAt,
-          closedAt: t.closedAt || null,
-          durationMs: t.durationMs || null,
-          customName: t.customName || null,
-          notes: t.notes || null,
-          tags: t.tags ? JSON.stringify(t.tags) : null,
-          updatedAt: now,
-        }));
-        tradeStatements.push(db.insert(journalTrades).values(rows));
-      }
+      const rowValues = {
+        id: t.tradeKey,
+        journalId,
+        journalAccountId: t.journalAccountId,
+        symbol: t.symbol,
+        exchange: t.exchange,
+        direction: t.direction,
+        status: t.status,
+        quantity: t.quantity,
+        openQuantity: t.openQuantity,
+        avgEntryPrice: t.avgEntryPrice,
+        avgExitPrice: t.avgExitPrice || null,
+        grossPnl: t.grossPnl,
+        fees: t.fees,
+        netPnl: t.netPnl,
+        returnPct: t.returnPct,
+        executionCount: t.executionCount,
+        legsJson: JSON.stringify(t.legs),
+        openedAt: t.openedAt,
+        closedAt: t.closedAt || null,
+        durationMs: t.durationMs || null,
+        customName: t.customName || null,
+        notes: t.notes || null,
+        tags: t.tags ? JSON.stringify(t.tags) : null,
+        updatedAt: now,
+      };
 
-      const BATCH_SIZE = 50;
-      for (let i = 0; i < tradeStatements.length; i += BATCH_SIZE) {
-        const stmtChunk = tradeStatements.slice(i, i + BATCH_SIZE);
-        if (typeof db.batch === "function") {
-          await db.batch(stmtChunk as any);
-        } else {
-          for (const s of stmtChunk) {
-            await s;
-          }
+      if (!existing) {
+        // Net-new trade
+        toInsert.push(rowValues);
+      } else {
+        // Check if dirty (status changed, fills added, or pnl recalculated)
+        const isUnchanged =
+          existing.status === t.status &&
+          existing.executionCount === t.executionCount &&
+          Math.abs(existing.openQuantity - t.openQuantity) < 0.0001 &&
+          Math.abs(existing.quantity - t.quantity) < 0.0001 &&
+          Math.abs(existing.netPnl - t.netPnl) < 0.01 &&
+          Math.abs(existing.grossPnl - t.grossPnl) < 0.01 &&
+          Math.abs(existing.fees - t.fees) < 0.01 &&
+          Math.abs(existing.avgEntryPrice - t.avgEntryPrice) < 0.0001 &&
+          Math.abs((existing.avgExitPrice ?? 0) - (t.avgExitPrice ?? 0)) < 0.0001 &&
+          existing.customName === (t.customName || null) &&
+          existing.notes === (t.notes || null) &&
+          existing.legsJson === rowValues.legsJson;
+
+        if (!isUnchanged) {
+          toUpdate.push(rowValues);
         }
       }
     }
 
-    // 9. Put into KV Cache (`c.env.CACHE`) if binding exists and not skipped
-    if (!skipKvCache && env?.CACHE) {
-      try {
-        const cachePayload = JSON.stringify(finalizedTrades);
-        await env.CACHE.put(getCacheKey(journalId, "trades"), cachePayload, {
-          expirationTtl: 86400, // 24 hours
-        });
-      } catch (err) {
-        console.warn("[journal-service] Failed to write trades to KV cache:", err);
+    // Find removed trades (e.g. if executions were cleared or split reverted)
+    const toDeleteIds: string[] = [];
+    for (const existing of existingRows) {
+      if (!freshMap.has(existing.id)) {
+        toDeleteIds.push(existing.id);
+      }
+    }
+
+    // 8. Execute batch operations in D1 ONLY for dirty / new / deleted rows
+    const statements: any[] = [];
+
+    // Deletions
+    if (toDeleteIds.length > 0) {
+      statements.push(
+        db.delete(journalTrades).where(inArray(journalTrades.id, toDeleteIds)),
+      );
+    }
+
+    // Inserts (chunked 3 rows per statement to stay well below 100 D1 bound parameters)
+    const INSERT_CHUNK = 3;
+    for (let i = 0; i < toInsert.length; i += INSERT_CHUNK) {
+      const chunk = toInsert.slice(i, i + INSERT_CHUNK);
+      statements.push(db.insert(journalTrades).values(chunk));
+    }
+
+    // Updates
+    for (const row of toUpdate) {
+      statements.push(
+        db
+          .update(journalTrades)
+          .set({
+            journalAccountId: row.journalAccountId,
+            symbol: row.symbol,
+            exchange: row.exchange,
+            direction: row.direction,
+            status: row.status,
+            quantity: row.quantity,
+            openQuantity: row.openQuantity,
+            avgEntryPrice: row.avgEntryPrice,
+            avgExitPrice: row.avgExitPrice,
+            grossPnl: row.grossPnl,
+            fees: row.fees,
+            netPnl: row.netPnl,
+            returnPct: row.returnPct,
+            executionCount: row.executionCount,
+            legsJson: row.legsJson,
+            openedAt: row.openedAt,
+            closedAt: row.closedAt,
+            durationMs: row.durationMs,
+            customName: row.customName,
+            notes: row.notes,
+            tags: row.tags,
+            updatedAt: now,
+          })
+          .where(eq(journalTrades.id, row.id)),
+      );
+    }
+
+    // Execute in batches of 50 statements
+    if (statements.length > 0) {
+      const BATCH_SIZE = 50;
+      for (let i = 0; i < statements.length; i += BATCH_SIZE) {
+        const chunk = statements.slice(i, i + BATCH_SIZE);
+        if (typeof db.batch === "function") {
+          await db.batch(chunk as any);
+        } else {
+          for (const s of chunk) {
+            await s;
+          }
+        }
       }
     }
 
@@ -430,7 +589,19 @@ export class JournalService {
   }
 
   /**
-   * Atomically clears all executions for an account and resets trades.
+   * Alias for backward compatibility. Recomputes and materializes trades.
+   */
+  static async recomputeAndMaterializeTrades(
+    db: any,
+    env: Env,
+    journalId: string,
+    _skipKvCache = true,
+  ): Promise<Trade[]> {
+    return this.materializeTrades(db, env, journalId);
+  }
+
+  /**
+   * Atomically clears all executions for an account in R2 and rematerializes D1 trades.
    */
   static async clearAccountExecutions(
     db: any,
@@ -438,16 +609,15 @@ export class JournalService {
     journalId: string,
     journalAccountId: string,
   ): Promise<boolean> {
-    await db
-      .delete(journalExecutions)
-      .where(eq(journalExecutions.journalAccountId, journalAccountId));
-
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    const { executions } = await this.loadExecutions(env, journalId);
+    const remaining = executions.filter((e) => e.journalAccountId !== journalAccountId);
+    await this.saveExecutions(env, journalId, remaining);
+    await this.materializeTrades(db, env, journalId, remaining);
     return true;
   }
 
   /**
-   * Retrieves trades using the Zero-D1-Read hot path (KV Cache + In-Memory Filtering).
+   * Fast SQL retrieval of trades directly from D1 (Zero KV writes, Zero KV lag).
    */
   static async getJournalTrades(
     db: any,
@@ -455,89 +625,107 @@ export class JournalService {
     journalId: string,
     options?: TradeFilterOptions,
   ): Promise<{ trades: Trade[]; total: number }> {
-    let allTrades: Trade[] | null = null;
+    const conditions = [eq(journalTrades.journalId, journalId)];
 
-    // 1. Try reading from KV Cache (1 KV read, 0 D1 row reads!)
-    if (env?.CACHE) {
-      try {
-        const cached = await env.CACHE.get(getCacheKey(journalId, "trades"), "json");
-        if (cached && Array.isArray(cached)) {
-          allTrades = cached as Trade[];
-        }
-      } catch (err) {
-        console.warn("[journal-service] KV cache read failed, falling back to D1:", err);
-      }
-    }
-
-    // 2. Cache miss -> Recompute and seed KV
-    if (!allTrades) {
-      allTrades = await this.recomputeAndMaterializeTrades(db, env, journalId);
-    }
-
-    // 3. Fast In-Memory Filtering & Pagination
-    let filtered = allTrades;
     if (options?.symbol) {
       const sym = options.symbol.toUpperCase().trim();
-      filtered = filtered.filter(
-        (t) =>
-          t.symbol.toUpperCase().includes(sym) ||
-          (t.customName && t.customName.toUpperCase().includes(sym)),
-      );
+      conditions.push(like(journalTrades.symbol, `%${sym}%`));
     }
+
     if (options?.status && options.status !== "all") {
       if (options.status === "open") {
-        filtered = filtered.filter((t) => t.status === "open");
+        conditions.push(eq(journalTrades.status, "open"));
       } else if (options.status === "closed") {
-        filtered = filtered.filter((t) => t.status !== "open");
+        conditions.push(ne(journalTrades.status, "open"));
       }
     }
 
-    const total = filtered.length;
-    const offset = options?.offset || 0;
-    const limit = options?.limit || 50;
-    const paginated = filtered.slice(offset, offset + limit);
+    const whereClause = conditions.length === 1 ? conditions[0] : and(...conditions);
 
-    return { trades: paginated, total };
+    // Total count query
+    const countRes = await db
+      .select({ count: count() })
+      .from(journalTrades)
+      .where(whereClause);
+    let total = Number(countRes[0]?.count ?? 0);
+
+    const limit = options?.limit || 50;
+    const offset = options?.offset || 0;
+
+    // If D1 is empty on a cold journal, attempt initial hydration from R2
+    if (total === 0 && !options?.symbol && (!options?.status || options.status === "all")) {
+      const { executions } = await this.loadExecutions(env, journalId);
+      if (executions.length > 0) {
+        const recomputed = await this.materializeTrades(db, env, journalId, executions);
+        if (recomputed.length > 0) {
+          total = recomputed.length;
+          return {
+            trades: recomputed.slice(offset, offset + limit),
+            total,
+          };
+        }
+      }
+    }
+
+    const rows = await db
+      .select()
+      .from(journalTrades)
+      .where(whereClause)
+      .orderBy(desc(journalTrades.openedAt))
+      .limit(limit)
+      .offset(offset);
+
+    const trades: Trade[] = rows.map((r: any) => ({
+      id: r.id,
+      tradeKey: r.id,
+      journalId: r.journalId,
+      journalAccountId: r.journalAccountId,
+      symbol: r.symbol,
+      exchange: r.exchange,
+      direction: r.direction as TradeDirection,
+      status: r.status as TradeStatus,
+      quantity: r.quantity,
+      openQuantity: r.openQuantity,
+      avgEntryPrice: r.avgEntryPrice,
+      avgExitPrice: r.avgExitPrice ?? undefined,
+      grossPnl: r.grossPnl,
+      fees: r.fees,
+      netPnl: r.netPnl,
+      returnPct: r.returnPct,
+      executionCount: r.executionCount,
+      legs: r.legsJson ? JSON.parse(r.legsJson) : [],
+      openedAt: new Date(r.openedAt),
+      closedAt: r.closedAt ? new Date(r.closedAt) : undefined,
+      durationMs: r.durationMs ?? undefined,
+      customName: r.customName ?? undefined,
+      notes: r.notes ?? undefined,
+      tags: r.tags ? JSON.parse(r.tags) : undefined,
+    }));
+
+    return { trades, total };
   }
 
   /**
-   * Retrieves raw executions with pagination.
+   * Retrieves raw executions from R2 object storage with in-memory filtering and pagination.
    */
-  static async getJournalExecutions(
-    db: any,
+  static async getExecutions(
+    target: Env | R2Bucket,
     journalId: string,
     options?: ExecutionFilterOptions,
-  ): Promise<{ executions: any[]; total: number }> {
-    const all = await db
-      .select({
-        id: journalExecutions.id,
-        journalAccountId: journalExecutions.journalAccountId,
-        brokerTradeId: journalExecutions.brokerTradeId,
-        orderId: journalExecutions.orderId,
-        symbol: journalExecutions.symbol,
-        exchange: journalExecutions.exchange,
-        assetClass: journalExecutions.assetClass,
-        side: journalExecutions.side,
-        quantity: journalExecutions.quantity,
-        price: journalExecutions.price,
-        fee: journalExecutions.fee,
-        executedAt: journalExecutions.executedAt,
-        source: journalExecutions.source,
-        rawPayload: journalExecutions.rawPayload,
-        createdAt: journalExecutions.createdAt,
-      })
-      .from(journalExecutions)
-      .innerJoin(journalAccounts, eq(journalExecutions.journalAccountId, journalAccounts.id))
-      .where(eq(journalAccounts.journalId, journalId))
-      .orderBy(desc(journalExecutions.executedAt));
+  ): Promise<{ executions: Execution[]; total: number; etag?: string }> {
+    const { executions, etag } = await this.loadExecutions(target, journalId);
 
-    let filtered = all;
+    // Sort descending by executedAt for audit display
+    let filtered = [...executions].sort(
+      (a, b) => new Date(b.executedAt).getTime() - new Date(a.executedAt).getTime(),
+    );
+
     if (options?.symbol) {
       const sym = options.symbol.toUpperCase().trim();
-      filtered = filtered.filter((e: any) => e.symbol.toUpperCase().includes(sym));
+      filtered = filtered.filter((e) => e.symbol.toUpperCase().includes(sym));
     }
     if (options?.side) {
-      filtered = filtered.filter((e: any) => e.side === options.side);
+      filtered = filtered.filter((e) => e.side === options.side);
     }
 
     const total = filtered.length;
@@ -545,7 +733,33 @@ export class JournalService {
     const limit = options?.limit || 50;
     const paginated = filtered.slice(offset, offset + limit);
 
-    return { executions: paginated, total };
+    return { executions: paginated, total, etag };
+  }
+
+  /**
+   * Alias for backward compatibility.
+   */
+  static async getJournalExecutions(
+    targetOrDb: any,
+    journalIdOrTarget: any,
+    optionsOrJournalId?: any,
+    maybeOptions?: any,
+  ): Promise<{ executions: Execution[]; total: number; etag?: string }> {
+    let target: Env | R2Bucket;
+    let journalId: string;
+    let opts: ExecutionFilterOptions | undefined;
+
+    if (typeof journalIdOrTarget === "string") {
+      target = targetOrDb;
+      journalId = journalIdOrTarget;
+      opts = optionsOrJournalId;
+    } else {
+      target = targetOrDb;
+      journalId = optionsOrJournalId as string;
+      opts = maybeOptions;
+    }
+
+    return this.getExecutions(target, journalId, opts);
   }
 
   /**
@@ -558,11 +772,10 @@ export class JournalService {
     executionId: string,
     splits: Array<{ quantity: number; customTradeId?: string; notes?: string }>,
   ): Promise<boolean> {
-    const exec = await db
-      .select()
-      .from(journalExecutions)
-      .where(or(eq(journalExecutions.brokerTradeId, executionId), eq(journalExecutions.id, executionId)))
-      .get();
+    const { executions } = await this.loadExecutions(env, journalId);
+    const exec = executions.find(
+      (e) => e.brokerTradeId === executionId || e.id === executionId,
+    );
 
     if (!exec) throw new Error(`Execution "${executionId}" not found`);
 
@@ -573,15 +786,17 @@ export class JournalService {
       );
     }
 
+    const execKey = exec.id || exec.brokerTradeId;
+
     // Delete existing splits for this execution
     await db
       .delete(journalExecutionSplits)
-      .where(eq(journalExecutionSplits.executionId, exec.id));
+      .where(eq(journalExecutionSplits.executionId, execKey));
 
     const now = new Date();
     const rows = splits.map((s, idx) => ({
       id: crypto.randomUUID(),
-      executionId: exec.id,
+      executionId: execKey,
       splitIndex: idx,
       quantity: s.quantity,
       customTradeId: s.customTradeId || null,
@@ -591,8 +806,8 @@ export class JournalService {
 
     await db.insert(journalExecutionSplits).values(rows);
 
-    // Recompute trades
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    // Rematerialize trades with incremental diffing
+    await this.materializeTrades(db, env, journalId, executions);
     return true;
   }
 
@@ -605,19 +820,20 @@ export class JournalService {
     journalId: string,
     executionId: string,
   ): Promise<boolean> {
-    const exec = await db
-      .select()
-      .from(journalExecutions)
-      .where(or(eq(journalExecutions.brokerTradeId, executionId), eq(journalExecutions.id, executionId)))
-      .get();
+    const { executions } = await this.loadExecutions(env, journalId);
+    const exec = executions.find(
+      (e) => e.brokerTradeId === executionId || e.id === executionId,
+    );
 
     if (!exec) throw new Error(`Execution "${executionId}" not found`);
 
+    const execKey = exec.id || exec.brokerTradeId;
+
     await db
       .delete(journalExecutionSplits)
-      .where(eq(journalExecutionSplits.executionId, exec.id));
+      .where(eq(journalExecutionSplits.executionId, execKey));
 
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    await this.materializeTrades(db, env, journalId, executions);
     return true;
   }
 
@@ -666,7 +882,7 @@ export class JournalService {
       });
     }
 
-    await this.recomputeAndMaterializeTrades(db, env, journalId);
+    await this.materializeTrades(db, env, journalId);
     return true;
   }
 }

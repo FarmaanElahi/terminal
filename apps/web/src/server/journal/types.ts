@@ -27,6 +27,10 @@ export type TradeStatus =
  * Permanent and immutable audit trail.
  */
 export interface Execution {
+  /** Internal unique identifier in R2 execution ledger */
+  id?: string;
+  /** Linked journal account identifier */
+  journalAccountId?: string;
   /** Unique exchange/broker trade identifier (e.g. Zerodha trade_id: "203740876") */
   brokerTradeId: string;
   /** Associated broker order identifier (e.g. Zerodha order_id: "1100000033907590") */

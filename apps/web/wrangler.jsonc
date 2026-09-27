@@ -27,8 +27,16 @@
   },
   "migrations": [
     {
+      "tag": "v1",
+      "new_sqlite_classes": ["FeedDO"]
+    },
+    {
       "tag": "v2",
       "new_sqlite_classes": ["ScannerDO"]
+    },
+    {
+      "tag": "v3",
+      "deleted_classes": ["FeedDO"]
     }
   ],
   "r2_buckets": [

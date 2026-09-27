@@ -217,15 +217,6 @@ export function parseZerodhaTradebook(csvContent: string): ParseResult {
         ? rawTradeId.trim()
         : `${symbol}-${executedAt.getTime()}-${rawOrderId ?? "0"}-${quantity}-${price}`;
 
-      const rawPayloadObj: Record<string, unknown> = {};
-      for (let c = 0; c < header.length; c++) {
-        const headerKey = header[c];
-        const cellValue = row[c];
-        if (headerKey && cellValue !== undefined) {
-          rawPayloadObj[headerKey] = cellValue;
-        }
-      }
-
       executions.push({
         brokerTradeId,
         orderId: rawOrderId && rawOrderId.trim() ? rawOrderId.trim() : undefined,
@@ -239,7 +230,6 @@ export function parseZerodhaTradebook(csvContent: string): ParseResult {
         currency: "INR",
         executedAt,
         source: "csv_import",
-        rawPayload: JSON.stringify(rawPayloadObj),
       });
     } catch (err) {
       errors.push(`Row ${i + 1}: ${err instanceof Error ? err.message : String(err)}`);
@@ -315,7 +305,6 @@ export function parseKiteApiTrades(trades: KiteApiTrade[]): Execution[] {
       currency: "INR",
       executedAt,
       source: "broker_sync",
-      rawPayload: JSON.stringify(t),
     });
   }
 

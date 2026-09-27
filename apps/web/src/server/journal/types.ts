@@ -55,8 +55,6 @@ export interface Execution {
   executedAt: Date;
   /** Ingestion source */
   source: "csv_import" | "broker_sync" | "manual";
-  /** Raw broker payload preserved for full audit trail */
-  rawPayload?: Record<string, unknown> | string;
 }
 
 /**

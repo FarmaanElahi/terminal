@@ -197,7 +197,6 @@ export class JournalService {
         currency: e.currency || "INR",
         executedAt: e.executedAt ? new Date(e.executedAt) : new Date(),
         source: e.source || "csv_import",
-        rawPayload: e.rawPayload,
       }));
 
       return { executions, etag: object.httpEtag };
@@ -236,7 +235,6 @@ export class JournalService {
             ? e.executedAt.toISOString()
             : new Date().toISOString(),
         source: e.source || "csv_import",
-        rawPayload: e.rawPayload || null,
       })),
     );
 
@@ -297,7 +295,6 @@ export class JournalService {
               ? e.executedAt
               : new Date(),
           source: e.source || "csv_import",
-          rawPayload: e.rawPayload,
         });
       }
     }

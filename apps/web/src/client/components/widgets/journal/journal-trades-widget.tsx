@@ -302,13 +302,30 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
       {/* ─── Trades Table ────────────────────────────────────── */}
       <div className="flex-1 overflow-auto">
         {displayTrades.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
-            <Layers className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
-            <p className="font-medium text-foreground text-sm">No Matched Trades</p>
-            <p className="mt-1 max-w-sm text-xs">
-              Trades are automatically matched flat-to-flat from your raw executions ledger.
-            </p>
-          </div>
+          accounts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
+              <Layers className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
+              <p className="font-medium text-foreground text-sm">No Journal Account Linked</p>
+              <p className="mt-1 max-w-sm text-xs">
+                To start tracking and analyzing trades, link your Zerodha broker account.
+              </p>
+              <button
+                onClick={() => setShowAddAccountModal(true)}
+                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded text-xs font-medium hover:bg-primary/90"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Link Broker Account</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
+              <Layers className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
+              <p className="font-medium text-foreground text-sm">No Matched Trades</p>
+              <p className="mt-1 max-w-sm text-xs">
+                Trades are automatically matched flat-to-flat from your raw executions ledger.
+              </p>
+            </div>
+          )
         ) : (
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-muted/80 backdrop-blur-sm border-b border-border z-10 text-[11px] text-muted-foreground font-semibold">

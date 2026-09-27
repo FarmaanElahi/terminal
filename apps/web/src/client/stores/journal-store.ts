@@ -222,7 +222,11 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
       const effectiveAccountId =
         accountId && accountId !== "undefined" && accountId !== "null"
           ? accountId
-          : get().selectedAccountId || get().accounts[0]?.id || "default";
+          : get().selectedAccountId || get().accounts[0]?.id;
+
+      if (!effectiveAccountId) {
+        throw new Error("No journal account found. Please link or add an account first.");
+      }
 
       const res = await fetch(`/api/journal/accounts/${encodeURIComponent(effectiveAccountId)}/import`, {
         method: "POST",

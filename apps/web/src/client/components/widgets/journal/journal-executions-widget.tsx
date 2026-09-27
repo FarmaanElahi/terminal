@@ -188,6 +188,10 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
   };
 
   const handleOpenImport = () => {
+    if (accounts.length === 0) {
+      setShowAddAccountModal(true);
+      return;
+    }
     setCsvInput("");
     setImportResult(null);
     setShowImportModal(true);
@@ -447,20 +451,49 @@ export function JournalExecutionsWidget(_props: WidgetProps): React.ReactElement
       {/* ─── Executions Ledger Table ────────────────────────── */}
       <div className="flex-1 overflow-auto">
         {filteredExecutions.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
-            <FileSpreadsheet className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
-            <p className="font-medium text-foreground text-sm">No Executions Found</p>
-            <p className="mt-1 max-w-sm text-xs">
-              Upload a Zerodha Console Tradebook CSV to import raw trade fills.
-            </p>
-            <button
-              onClick={handleOpenImport}
-              className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded text-xs font-medium hover:bg-primary/90"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Import Tradebook CSV
-            </button>
-          </div>
+          accounts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
+              <FileSpreadsheet className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
+              <p className="font-medium text-foreground text-sm">No Journal Account Linked</p>
+              <p className="mt-1 max-w-sm text-xs">
+                To start tracking and analyzing trades, link your Zerodha broker account.
+              </p>
+              <button
+                onClick={() => setShowAddAccountModal(true)}
+                className="mt-3 flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded text-xs font-medium hover:bg-primary/90"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Link Broker Account</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center h-full p-6 text-center text-muted-foreground">
+              <FileSpreadsheet className="w-10 h-10 mb-2 stroke-[1.2] text-muted-foreground/50" />
+              <p className="font-medium text-foreground text-sm">No Executions Found</p>
+              <p className="mt-1 max-w-sm text-xs">
+                Upload a Zerodha Console Tradebook CSV or click Sync to fetch today&apos;s trade fills.
+              </p>
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  onClick={handleOpenImport}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-primary text-primary-foreground rounded text-xs font-medium hover:bg-primary/90"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import Tradebook CSV</span>
+                </button>
+                {selectedAccount?.brokerAccountId && (
+                  <button
+                    onClick={() => void handleSyncAccount()}
+                    disabled={syncing}
+                    className="flex items-center gap-1.5 px-3 py-1.5 border border-border bg-card rounded text-xs font-medium hover:bg-muted"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin text-primary" : ""}`} />
+                    <span>Sync Today&apos;s Trades</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )
         ) : (
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 bg-muted/80 backdrop-blur-sm border-b border-border z-10 text-[11px] text-muted-foreground font-semibold">

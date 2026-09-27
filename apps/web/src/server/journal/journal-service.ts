@@ -5,7 +5,7 @@
  * Zero non-null assertions (!).
  */
 
-import { eq, and, or, inArray, desc } from "drizzle-orm";
+import { eq, and, or, inArray, desc, isNull } from "drizzle-orm";
 import type { Env } from "../env";
 import {
   journals,
@@ -75,29 +75,33 @@ export class JournalService {
       journal = await db.select().from(journals).where(eq(journals.id, journalId)).get();
     }
 
-    let accounts = await db
+    // Clean up any legacy auto-created dummy accounts if they have no linked broker and no executions
+    const dummyAccounts = await db
+      .select()
+      .from(journalAccounts)
+      .where(
+        and(
+          eq(journalAccounts.journalId, journal.id),
+          eq(journalAccounts.label, "Zerodha Main"),
+          isNull(journalAccounts.brokerAccountId),
+        ),
+      );
+
+    for (const dummy of dummyAccounts) {
+      const hasExec = await db
+        .select({ id: journalExecutions.id })
+        .from(journalExecutions)
+        .where(eq(journalExecutions.journalAccountId, dummy.id))
+        .get();
+      if (!hasExec) {
+        await db.delete(journalAccounts).where(eq(journalAccounts.id, dummy.id));
+      }
+    }
+
+    const accounts = await db
       .select()
       .from(journalAccounts)
       .where(eq(journalAccounts.journalId, journal.id));
-
-    if (accounts.length === 0) {
-      const defaultAccId = crypto.randomUUID();
-      await db.insert(journalAccounts).values({
-        id: defaultAccId,
-        journalId: journal.id,
-        label: "Zerodha Main",
-        broker: "zerodha",
-        brokerAccountId: null,
-        syncStatus: "idle",
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      accounts = await db
-        .select()
-        .from(journalAccounts)
-        .where(eq(journalAccounts.journalId, journal.id));
-    }
 
     return { journal, accounts };
   }

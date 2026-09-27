@@ -168,7 +168,7 @@ journalRoute.delete("/accounts/:id", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    await JournalService.deleteJournalAccount(db, c.env, journal.id, accountId);
+    await JournalService.deleteJournalAccount(db, c.env.BUCKET, journal.id, accountId);
     return c.json({ success: true });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to delete account" }, 500);
@@ -194,7 +194,7 @@ journalRoute.post("/accounts/:id/clear", async (c) => {
     if (!targetAccount) {
       return c.json({ error: "No valid journal account found" }, 400);
     }
-    await JournalService.clearAccountExecutions(db, c.env, journal.id, targetAccount.id);
+    await JournalService.clearAccountExecutions(db, c.env.BUCKET, journal.id, targetAccount.id);
     return c.json({ success: true });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to clear executions" }, 500);
@@ -273,7 +273,7 @@ journalRoute.post("/accounts/:id/import", async (c) => {
 
     const ingestResult = await JournalService.ingestExecutions(
       db,
-      c.env,
+      c.env.BUCKET,
       journal.id,
       targetAccountId,
       parseResult.executions,
@@ -309,7 +309,7 @@ journalRoute.get("/executions", async (c) => {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
     const ifNoneMatch = c.req.header("if-none-match");
 
-    const result = await JournalService.getExecutions(c.env, journal.id, {
+    const result = await JournalService.getExecutions(c.env.BUCKET, journal.id, {
       symbol: symbol || undefined,
       side: side === "buy" || side === "sell" ? side : undefined,
       limit: isNaN(limit) ? 50 : limit,
@@ -349,7 +349,7 @@ journalRoute.post("/executions/:id/split", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    await JournalService.splitExecution(db, c.env, journal.id, executionId, body.splits);
+    await JournalService.splitExecution(db, c.env.BUCKET, journal.id, executionId, body.splits);
     return c.json({ success: true });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to split execution" }, 400);
@@ -368,7 +368,7 @@ journalRoute.delete("/executions/:id/split", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    await JournalService.removeExecutionSplit(db, c.env, journal.id, executionId);
+    await JournalService.removeExecutionSplit(db, c.env.BUCKET, journal.id, executionId);
     return c.json({ success: true });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to revert execution split" }, 500);
@@ -391,7 +391,7 @@ journalRoute.get("/trades", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    const result = await JournalService.getJournalTrades(db, c.env, journal.id, {
+    const result = await JournalService.getJournalTrades(db, c.env.BUCKET, journal.id, {
       symbol: symbol || undefined,
       status: status || "all",
       limit: isNaN(limit) ? 50 : limit,
@@ -423,7 +423,7 @@ journalRoute.post("/trades/:tradeKey/annotation", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    await JournalService.updateTradeAnnotation(db, c.env, journal.id, tradeKey, body);
+    await JournalService.updateTradeAnnotation(db, c.env.BUCKET, journal.id, tradeKey, body);
     return c.json({ success: true });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to update trade annotation" }, 500);
@@ -441,7 +441,7 @@ journalRoute.post("/recompute", async (c) => {
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    const trades = await JournalService.recomputeAndMaterializeTrades(db, c.env, journal.id);
+    const trades = await JournalService.recomputeAndMaterializeTrades(db, c.env.BUCKET, journal.id);
     return c.json({ success: true, count: trades.length });
   } catch (err: any) {
     return c.json({ error: err?.message || "Failed to recompute trades" }, 500);

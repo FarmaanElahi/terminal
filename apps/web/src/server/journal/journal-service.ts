@@ -7,7 +7,6 @@
  */
 
 import { eq, and, inArray, desc, isNull, like, ne, count } from "drizzle-orm";
-import type { Env } from "../env";
 import {
   journals,
   journalAccounts,
@@ -39,21 +38,6 @@ export interface ExecutionFilterOptions {
 }
 
 export class JournalService {
-  /**
-   * Resolves the target R2 bucket binding from Env or R2Bucket instance.
-   */
-  private static resolveBucket(target: Env | R2Bucket): R2Bucket {
-    if (target && "get" in target && "put" in target && typeof (target as any).get === "function") {
-      return target as R2Bucket;
-    }
-    const env = target as Env;
-    const bucket = env.BUCKET ?? env.SYMBOLS_BUCKET;
-    if (!bucket) {
-      throw new Error("R2 storage bucket is not configured");
-    }
-    return bucket;
-  }
-
   /**
    * Canonical R2 storage path for execution fills ledger.
    * Format: journal/{journalId}/execution/execution.json
@@ -164,12 +148,17 @@ export class JournalService {
   /**
    * Deletes a journal account and all its executions from R2, then rematerializes trades in D1.
    */
-  static async deleteJournalAccount(db: any, env: Env, journalId: string, accountId: string): Promise<boolean> {
+  static async deleteJournalAccount(
+    db: any,
+    bucket: R2Bucket,
+    journalId: string,
+    accountId: string,
+  ): Promise<boolean> {
     await db
       .delete(journalAccounts)
       .where(and(eq(journalAccounts.id, accountId), eq(journalAccounts.journalId, journalId)));
 
-    await this.clearAccountExecutions(db, env, journalId, accountId);
+    await this.clearAccountExecutions(db, bucket, journalId, accountId);
     return true;
   }
 
@@ -177,10 +166,9 @@ export class JournalService {
    * Loads raw execution fills ledger from R2 object storage.
    */
   static async loadExecutions(
-    target: Env | R2Bucket,
+    bucket: R2Bucket,
     journalId: string,
   ): Promise<{ executions: Execution[]; etag?: string }> {
-    const bucket = this.resolveBucket(target);
     const key = this.getExecutionKey(journalId);
     const object = await bucket.get(key);
     if (!object) {
@@ -223,11 +211,10 @@ export class JournalService {
    * Persists raw execution fills ledger into R2 object storage.
    */
   static async saveExecutions(
-    target: Env | R2Bucket,
+    bucket: R2Bucket,
     journalId: string,
     executions: Execution[],
   ): Promise<string> {
-    const bucket = this.resolveBucket(target);
     const key = this.getExecutionKey(journalId);
 
     const serialized = JSON.stringify(
@@ -267,7 +254,7 @@ export class JournalService {
    */
   static async ingestExecutions(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     journalAccountId: string,
     executions: Execution[],
@@ -277,7 +264,7 @@ export class JournalService {
     }
 
     // 1. Load current execution ledger from R2
-    const { executions: existing } = await this.loadExecutions(env, journalId);
+    const { executions: existing } = await this.loadExecutions(bucket, journalId);
 
     // 2. In-memory Set for O(1) deduplication check
     const existingTradeIds = new Set(existing.map((e) => e.brokerTradeId));
@@ -329,7 +316,7 @@ export class JournalService {
     );
 
     // 5. Persist updated execution ledger in R2
-    await this.saveExecutions(env, journalId, allExecutions);
+    await this.saveExecutions(bucket, journalId, allExecutions);
 
     // 6. Update journal account sync state in D1
     const now = new Date();
@@ -344,7 +331,7 @@ export class JournalService {
       .where(eq(journalAccounts.id, journalAccountId));
 
     // 7. Incrementally materialize trades into D1 (0 writes for unchanged closed trades)
-    await this.materializeTrades(db, env, journalId, allExecutions);
+    await this.materializeTrades(db, bucket, journalId, allExecutions);
 
     return {
       insertedCount: newFills.length,
@@ -363,7 +350,7 @@ export class JournalService {
    */
   static async materializeTrades(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     executionsInput?: Execution[],
   ): Promise<Trade[]> {
@@ -384,7 +371,7 @@ export class JournalService {
     // 3. Load executions from input or from R2
     let executions = executionsInput;
     if (!executions) {
-      const loaded = await this.loadExecutions(env, journalId);
+      const loaded = await this.loadExecutions(bucket, journalId);
       executions = loaded.executions;
     }
 
@@ -593,11 +580,10 @@ export class JournalService {
    */
   static async recomputeAndMaterializeTrades(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
-    _skipKvCache = true,
   ): Promise<Trade[]> {
-    return this.materializeTrades(db, env, journalId);
+    return this.materializeTrades(db, bucket, journalId);
   }
 
   /**
@@ -605,14 +591,14 @@ export class JournalService {
    */
   static async clearAccountExecutions(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     journalAccountId: string,
   ): Promise<boolean> {
-    const { executions } = await this.loadExecutions(env, journalId);
+    const { executions } = await this.loadExecutions(bucket, journalId);
     const remaining = executions.filter((e) => e.journalAccountId !== journalAccountId);
-    await this.saveExecutions(env, journalId, remaining);
-    await this.materializeTrades(db, env, journalId, remaining);
+    await this.saveExecutions(bucket, journalId, remaining);
+    await this.materializeTrades(db, bucket, journalId, remaining);
     return true;
   }
 
@@ -621,7 +607,7 @@ export class JournalService {
    */
   static async getJournalTrades(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     options?: TradeFilterOptions,
   ): Promise<{ trades: Trade[]; total: number }> {
@@ -654,9 +640,9 @@ export class JournalService {
 
     // If D1 is empty on a cold journal, attempt initial hydration from R2
     if (total === 0 && !options?.symbol && (!options?.status || options.status === "all")) {
-      const { executions } = await this.loadExecutions(env, journalId);
+      const { executions } = await this.loadExecutions(bucket, journalId);
       if (executions.length > 0) {
-        const recomputed = await this.materializeTrades(db, env, journalId, executions);
+        const recomputed = await this.materializeTrades(db, bucket, journalId, executions);
         if (recomputed.length > 0) {
           total = recomputed.length;
           return {
@@ -709,11 +695,11 @@ export class JournalService {
    * Retrieves raw executions from R2 object storage with in-memory filtering and pagination.
    */
   static async getExecutions(
-    target: Env | R2Bucket,
+    bucket: R2Bucket,
     journalId: string,
     options?: ExecutionFilterOptions,
   ): Promise<{ executions: Execution[]; total: number; etag?: string }> {
-    const { executions, etag } = await this.loadExecutions(target, journalId);
+    const { executions, etag } = await this.loadExecutions(bucket, journalId);
 
     // Sort descending by executedAt for audit display
     let filtered = [...executions].sort(
@@ -737,42 +723,16 @@ export class JournalService {
   }
 
   /**
-   * Alias for backward compatibility.
-   */
-  static async getJournalExecutions(
-    targetOrDb: any,
-    journalIdOrTarget: any,
-    optionsOrJournalId?: any,
-    maybeOptions?: any,
-  ): Promise<{ executions: Execution[]; total: number; etag?: string }> {
-    let target: Env | R2Bucket;
-    let journalId: string;
-    let opts: ExecutionFilterOptions | undefined;
-
-    if (typeof journalIdOrTarget === "string") {
-      target = targetOrDb;
-      journalId = journalIdOrTarget;
-      opts = optionsOrJournalId;
-    } else {
-      target = targetOrDb;
-      journalId = optionsOrJournalId as string;
-      opts = maybeOptions;
-    }
-
-    return this.getExecutions(target, journalId, opts);
-  }
-
-  /**
    * Splits an execution fill into multiple custom trade lots.
    */
   static async splitExecution(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     executionId: string,
     splits: Array<{ quantity: number; customTradeId?: string; notes?: string }>,
   ): Promise<boolean> {
-    const { executions } = await this.loadExecutions(env, journalId);
+    const { executions } = await this.loadExecutions(bucket, journalId);
     const exec = executions.find(
       (e) => e.brokerTradeId === executionId || e.id === executionId,
     );
@@ -807,7 +767,7 @@ export class JournalService {
     await db.insert(journalExecutionSplits).values(rows);
 
     // Rematerialize trades with incremental diffing
-    await this.materializeTrades(db, env, journalId, executions);
+    await this.materializeTrades(db, bucket, journalId, executions);
     return true;
   }
 
@@ -816,11 +776,11 @@ export class JournalService {
    */
   static async removeExecutionSplit(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     executionId: string,
   ): Promise<boolean> {
-    const { executions } = await this.loadExecutions(env, journalId);
+    const { executions } = await this.loadExecutions(bucket, journalId);
     const exec = executions.find(
       (e) => e.brokerTradeId === executionId || e.id === executionId,
     );
@@ -833,7 +793,7 @@ export class JournalService {
       .delete(journalExecutionSplits)
       .where(eq(journalExecutionSplits.executionId, execKey));
 
-    await this.materializeTrades(db, env, journalId, executions);
+    await this.materializeTrades(db, bucket, journalId, executions);
     return true;
   }
 
@@ -842,7 +802,7 @@ export class JournalService {
    */
   static async updateTradeAnnotation(
     db: any,
-    env: Env,
+    bucket: R2Bucket,
     journalId: string,
     tradeKey: string,
     annotation: { customName?: string; tags?: string[]; notes?: string; stopLoss?: number; profitTarget?: number },
@@ -882,7 +842,7 @@ export class JournalService {
       });
     }
 
-    await this.materializeTrades(db, env, journalId);
+    await this.materializeTrades(db, bucket, journalId);
     return true;
   }
 }

@@ -235,7 +235,7 @@ export async function syncJournalAccountTrades(
   // Ingest idempotently into Journal
   const ingestResult = await JournalService.ingestExecutions(
     db,
-    env,
+    env.BUCKET,
     account.journalId,
     account.id,
     executions,

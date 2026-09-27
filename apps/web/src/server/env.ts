@@ -6,7 +6,7 @@ import type { ScannerDO } from "./scanner/ScannerDO";
 export interface Env {
   ASSETS: Fetcher;
   SCANNER_DO: DurableObjectNamespace<ScannerDO>;
-  BUCKET?: R2Bucket;
+  BUCKET: R2Bucket;
   SYMBOLS_BUCKET: R2Bucket;
   DB: D1Database;
   CACHE: KVNamespace;

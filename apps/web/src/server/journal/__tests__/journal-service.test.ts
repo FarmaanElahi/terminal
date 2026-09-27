@@ -222,7 +222,7 @@ describe("JournalService (Option C Architecture)", () => {
       // Initial ingestion
       const result1 = await JournalService.ingestExecutions(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         accountId,
         initialExecs,
@@ -258,7 +258,7 @@ describe("JournalService (Option C Architecture)", () => {
 
       const result2 = await JournalService.ingestExecutions(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         accountId,
         secondBatch,
@@ -296,7 +296,7 @@ describe("JournalService (Option C Architecture)", () => {
 
       const dupResult = await JournalService.ingestExecutions(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         accountId,
         execs,
@@ -339,7 +339,7 @@ describe("JournalService (Option C Architecture)", () => {
       // First run: inserts the closed trade
       await JournalService.materializeTrades(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         execs,
       );
@@ -357,7 +357,7 @@ describe("JournalService (Option C Architecture)", () => {
       // Second run: exact same executions
       await JournalService.materializeTrades(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         execs,
       );
@@ -385,7 +385,7 @@ describe("JournalService (Option C Architecture)", () => {
       // First run: creates open position
       await JournalService.materializeTrades(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         [fill1],
       );
@@ -412,7 +412,7 @@ describe("JournalService (Option C Architecture)", () => {
 
       await JournalService.materializeTrades(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         [fill1, fill2],
       );
@@ -511,7 +511,7 @@ describe("JournalService (Option C Architecture)", () => {
 
       await JournalService.clearAccountExecutions(
         mockDb as any,
-        { BUCKET: mockBucket as any } as any,
+        mockBucket as any,
         journalId,
         accountId,
       );

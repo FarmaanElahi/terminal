@@ -13,7 +13,7 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:prod": "wrangler d1 migrations apply DB --remote"
+    "db:migrate:prod": "wrangler d1 migrations apply DB --env prod --remote"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.5",

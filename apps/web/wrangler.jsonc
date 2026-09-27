@@ -74,5 +74,55 @@
       "30 2 * * *",
       "35 10 * * 1-5"
     ]
+  },
+  "env": {
+    "prod": {
+      "name": "terminal-web",
+      "vars": {
+        "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev"
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "FEED_DO",
+            "class_name": "FeedDO"
+          },
+          {
+            "name": "SCANNER_DO",
+            "class_name": "ScannerDO"
+          }
+        ]
+      },
+      "r2_buckets": [
+        {
+          "binding": "SYMBOLS_BUCKET",
+          "bucket_name": "terminal-prod",
+          "preview_bucket_name": "terminal-local"
+        }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "UPSTOX_SECRET",
+          "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+          "secret_name": "upstock_read_token"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "terminal-prod",
+          "database_id": "98b0dc61-f04e-4170-8009-112a7fbc4246",
+          "preview_database_id": "terminal-local",
+          "migrations_dir": "src/server/db/migrations"
+        }
+      ],
+      "kv_namespaces": [
+        {
+          "binding": "CACHE",
+          "id": "1b5a96c10b254ab0a27f7f9fc9069b4e",
+          "preview_id": "TERMINAL_LOCAL_CACHE"
+        }
+      ]
+    }
   }
 }

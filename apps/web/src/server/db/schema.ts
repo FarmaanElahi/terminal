@@ -233,3 +233,20 @@ export const journalTrades = sqliteTable("journal_trades", {
   index("journal_trades_time_idx").on(table.openedAt),
 ]);
 
+export const journalCapitalLedger = sqliteTable("journal_capital_ledger", {
+  id: text("id").primaryKey(),
+  journalId: text("journalId").notNull().references(() => journals.id, { onDelete: "cascade" }),
+  journalAccountId: text("journalAccountId").references(() => journalAccounts.id, { onDelete: "set null" }),
+  eventType: text("eventType", { enum: ["initial_balance", "deposit", "withdrawal", "charges"] }).notNull(),
+  amount: real("amount").notNull(),
+  timestamp: integer("timestamp", { mode: "timestamp" }).notNull(),
+  notes: text("notes"),
+  createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+}, (table) => [
+  index("journal_capital_journal_idx").on(table.journalId),
+  index("journal_capital_acc_idx").on(table.journalAccountId),
+  index("journal_capital_time_idx").on(table.timestamp),
+]);
+
+

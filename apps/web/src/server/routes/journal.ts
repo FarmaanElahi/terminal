@@ -19,6 +19,7 @@ import type { AuthContextVariables } from "../auth/middleware";
 import { getDb } from "../db/client";
 import { brokerAccounts } from "../db/schema";
 import { JournalService } from "../journal/journal-service";
+import { CapitalService } from "../journal/capital-service";
 import { getAdapter } from "../journal/adapters";
 import { syncJournalAccountTrades } from "../journal/zerodha-sync";
 
@@ -431,20 +432,132 @@ journalRoute.post("/trades/:tradeKey/annotation", async (c) => {
 });
 
 /**
- * POST /api/journal/recompute
- * Manually force recomputes trades and updates materialized D1 & KV caches.
+ * GET /api/journal/capital
+ * Returns capital summary, ledger history, and enriched trade metrics.
  */
-journalRoute.post("/recompute", async (c) => {
+journalRoute.get("/capital", async (c) => {
   const user = getAuthUser(c);
   if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+  const period = c.req.query("period") || "current_year";
+  const db = getDb(c.env);
+
+  try {
+    const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+    const ledger = await CapitalService.getLedgerEntries(db, journal.id);
+    const tradesResult = await JournalService.getJournalTrades(db, c.env?.BUCKET, journal.id, { limit: 10000 });
+
+    const { summary, tradeMetrics } = CapitalService.evaluateCapitalTimeline(ledger, tradesResult.trades, period);
+
+    return c.json({
+      summary,
+      ledger,
+      tradeMetrics,
+    });
+  } catch (err: any) {
+    return c.json({ error: err?.message || "Failed to fetch capital summary" }, 500);
+  }
+});
+
+/**
+ * POST /api/journal/capital/ledger
+ * Creates a capital ledger event (initial_balance, deposit, withdrawal, charges).
+ */
+journalRoute.post("/capital/ledger", async (c) => {
+  const user = getAuthUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+  const body = await c.req.json<{
+    eventType: "initial_balance" | "deposit" | "withdrawal" | "charges";
+    amount: number;
+    timestamp: string | number;
+    journalAccountId?: string | null;
+    notes?: string | null;
+  }>();
+
+  if (!body.eventType || !["initial_balance", "deposit", "withdrawal", "charges"].includes(body.eventType)) {
+    return c.json({ error: "Invalid or missing eventType" }, 400);
+  }
+
+  if (typeof body.amount !== "number" || isNaN(body.amount) || body.amount <= 0) {
+    return c.json({ error: "Amount must be a positive number" }, 400);
+  }
+
+  if (!body.timestamp) {
+    return c.json({ error: "Timestamp is required" }, 400);
+  }
 
   const db = getDb(c.env);
   try {
     const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
-    const trades = await JournalService.recomputeAndMaterializeTrades(db, c.env.BUCKET, journal.id);
-    return c.json({ success: true, count: trades.length });
+    const entry = await CapitalService.addLedgerEntry(db, journal.id, {
+      eventType: body.eventType,
+      amount: body.amount,
+      timestamp: body.timestamp,
+      journalAccountId: body.journalAccountId,
+      notes: body.notes,
+    });
+
+    return c.json({ success: true, entry });
   } catch (err: any) {
-    return c.json({ error: err?.message || "Failed to recompute trades" }, 500);
+    return c.json({ error: err?.message || "Failed to add ledger entry" }, 500);
+  }
+});
+
+/**
+ * PUT /api/journal/capital/ledger/:id
+ * Updates an existing capital ledger entry.
+ */
+journalRoute.put("/capital/ledger/:id", async (c) => {
+  const user = getAuthUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+  const id = c.req.param("id");
+  const body = await c.req.json<{
+    eventType?: "initial_balance" | "deposit" | "withdrawal" | "charges";
+    amount?: number;
+    timestamp?: string | number;
+    journalAccountId?: string | null;
+    notes?: string | null;
+  }>();
+
+  if (body.eventType && !["initial_balance", "deposit", "withdrawal", "charges"].includes(body.eventType)) {
+    return c.json({ error: "Invalid eventType" }, 400);
+  }
+
+  if (body.amount !== undefined && (typeof body.amount !== "number" || isNaN(body.amount) || body.amount <= 0)) {
+    return c.json({ error: "Amount must be a positive number" }, 400);
+  }
+
+  const db = getDb(c.env);
+  try {
+    const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+    const updated = await CapitalService.updateLedgerEntry(db, journal.id, id, body);
+    if (!updated) {
+      return c.json({ error: "Ledger entry not found" }, 404);
+    }
+    return c.json({ success: true, entry: updated });
+  } catch (err: any) {
+    return c.json({ error: err?.message || "Failed to update ledger entry" }, 500);
+  }
+});
+
+/**
+ * DELETE /api/journal/capital/ledger/:id
+ * Deletes a capital ledger entry.
+ */
+journalRoute.delete("/capital/ledger/:id", async (c) => {
+  const user = getAuthUser(c);
+  if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+  const id = c.req.param("id");
+  const db = getDb(c.env);
+  try {
+    const { journal } = await JournalService.getOrCreateDefaultJournal(db, user.id);
+    await CapitalService.deleteLedgerEntry(db, journal.id, id);
+    return c.json({ success: true });
+  } catch (err: any) {
+    return c.json({ error: err?.message || "Failed to delete ledger entry" }, 500);
   }
 });
 

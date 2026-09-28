@@ -6,8 +6,28 @@
  */
 
 import { create } from "zustand";
-import type { Trade, TradeLeg, OrderSide, TradeStatus } from "../../server/journal/types";
-export type { Trade, TradeLeg, OrderSide, TradeStatus };
+import type {
+  Trade,
+  TradeLeg,
+  OrderSide,
+  TradeStatus,
+  CapitalLedgerEntry,
+  CapitalLedgerEventType,
+  EnrichedTradeMetrics,
+  JournalCapitalSummary,
+  JournalPeriodSummary,
+} from "../../server/journal/types";
+export type {
+  Trade,
+  TradeLeg,
+  OrderSide,
+  TradeStatus,
+  CapitalLedgerEntry,
+  CapitalLedgerEventType,
+  EnrichedTradeMetrics,
+  JournalCapitalSummary,
+  JournalPeriodSummary,
+};
 
 export interface JournalAccountInfo {
   id: string;
@@ -69,9 +89,34 @@ interface JournalStoreState {
   loading: boolean;
   error: string | null;
 
+  capitalSummary: JournalCapitalSummary | null;
+  capitalLedger: CapitalLedgerEntry[];
+  tradeMetricsMap: Record<string, EnrichedTradeMetrics>;
+  selectedPeriod: string;
+
   // Actions
   loadJournal: () => Promise<void>;
   setSelectedAccountId: (id: string | null) => void;
+  setSelectedPeriod: (period: string) => Promise<void>;
+  loadCapital: (period?: string) => Promise<void>;
+  addLedgerEntry: (entry: {
+    eventType: CapitalLedgerEventType;
+    amount: number;
+    timestamp: string | number | Date;
+    journalAccountId?: string | null;
+    notes?: string | null;
+  }) => Promise<boolean>;
+  updateLedgerEntry: (
+    id: string,
+    entry: {
+      eventType?: CapitalLedgerEventType;
+      amount?: number;
+      timestamp?: string | number | Date;
+      journalAccountId?: string | null;
+      notes?: string | null;
+    },
+  ) => Promise<boolean>;
+  deleteLedgerEntry: (id: string) => Promise<boolean>;
   fetchTrades: (customFilters?: { symbol?: string; status?: "all" | "open" | "closed" }) => Promise<void>;
   fetchExecutions: (customFilters?: { symbol?: string; side?: "all" | "buy" | "sell" }) => Promise<void>;
   setTradeSymbolFilter: (symbol: string) => void;
@@ -112,6 +157,11 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
   accounts: [],
   selectedAccountId: null,
 
+  capitalSummary: null,
+  capitalLedger: [],
+  tradeMetricsMap: {},
+  selectedPeriod: "current_year",
+
   trades: [],
   totalTrades: 0,
   tradeSymbolFilter: "",
@@ -147,8 +197,8 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
         loading: false,
       });
 
-      // Concurrently fetch initial trades & executions
-      await Promise.all([get().fetchTrades(), get().fetchExecutions()]);
+      // Concurrently fetch initial trades, executions & capital
+      await Promise.all([get().fetchTrades(), get().fetchExecutions(), get().loadCapital()]);
     } catch (err: any) {
       set({ error: err?.message || "Failed to initialize journal", loading: false });
     }
@@ -156,6 +206,89 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
 
   setSelectedAccountId: (id: string | null) => {
     set({ selectedAccountId: id });
+  },
+
+  setSelectedPeriod: async (period: string) => {
+    set({ selectedPeriod: period });
+    await get().loadCapital(period);
+  },
+
+  loadCapital: async (period?: string) => {
+    const activePeriod = period ?? get().selectedPeriod;
+    try {
+      const res = await fetch(`/api/journal/capital?period=${encodeURIComponent(activePeriod)}`, {
+        credentials: "include",
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          summary: JournalCapitalSummary;
+          ledger: CapitalLedgerEntry[];
+          tradeMetrics: Record<string, EnrichedTradeMetrics>;
+        };
+        set({
+          capitalSummary: json.summary,
+          capitalLedger: json.ledger,
+          tradeMetricsMap: json.tradeMetrics,
+        });
+      }
+    } catch (err) {
+      console.warn("[journal-store] Failed to load capital:", err);
+    }
+  },
+
+  addLedgerEntry: async (entry) => {
+    try {
+      const res = await fetch("/api/journal/capital/ledger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...entry,
+          timestamp: new Date(entry.timestamp).toISOString(),
+        }),
+        credentials: "include",
+      });
+      if (!res.ok) return false;
+      await get().loadCapital();
+      return true;
+    } catch (err) {
+      console.warn("[journal-store] Add ledger entry error:", err);
+      return false;
+    }
+  },
+
+  updateLedgerEntry: async (id, entry) => {
+    try {
+      const res = await fetch(`/api/journal/capital/ledger/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...entry,
+          timestamp: entry.timestamp ? new Date(entry.timestamp).toISOString() : undefined,
+        }),
+        credentials: "include",
+      });
+      if (!res.ok) return false;
+      await get().loadCapital();
+      return true;
+    } catch (err) {
+      console.warn("[journal-store] Update ledger entry error:", err);
+      return false;
+    }
+  },
+
+  deleteLedgerEntry: async (id) => {
+    try {
+      const res = await fetch(`/api/journal/capital/ledger/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (!res.ok) return false;
+      await get().loadCapital();
+      return true;
+    } catch (err) {
+      console.warn("[journal-store] Delete ledger entry error:", err);
+      return false;
+    }
   },
 
   fetchTrades: async (customFilters) => {
@@ -433,7 +566,7 @@ export const useJournalStore = create<JournalStoreState>((set, get) => ({
         credentials: "include",
       });
       if (res.ok) {
-        await get().fetchTrades();
+        await Promise.all([get().fetchTrades(), get().loadCapital()]);
       }
     } catch (err) {
       console.warn("[journal-store] Recompute error:", err);

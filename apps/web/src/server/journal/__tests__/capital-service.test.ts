@@ -1,0 +1,247 @@
+import { describe, it, expect } from "vitest";
+import { CapitalService } from "../capital-service";
+import type { CapitalLedgerEntry, Trade } from "../types";
+
+describe("CapitalService — Timeline & NAV Engine", () => {
+  it("initializes base NAV at 100.0 with starting capital", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000,
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const { summary } = CapitalService.evaluateCapitalTimeline(ledger, [], "year:2024", new Date("2024-06-01"));
+
+    expect(summary.allTime.startingCapital).toBe(1000000);
+    expect(summary.allTime.currentCapital).toBe(1000000);
+    expect(summary.allTime.cumulativeReturnPct).toBe(0);
+    expect(summary.hasCapitalConfigured).toBe(true);
+  });
+
+  it("deposit increases cash capital but preserves exact cumulative return % (NAV Unitization)", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000, // 10,000 units @ 100.0
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-2",
+        journalId: "j-1",
+        eventType: "deposit",
+        amount: 550000, // Depositing at NAV 110.0 => 5,000 new units
+        timestamp: new Date("2024-03-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const trade: Trade = {
+      id: "t-1",
+      tradeKey: "tk-1",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:RELIANCE",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 100,
+      openQuantity: 0,
+      avgEntryPrice: 2000,
+      avgExitPrice: 3000,
+      grossPnl: 100000,
+      fees: 0,
+      netPnl: 100000, // Profit makes capital 1,100,000 => NAV becomes 110.0 (+10%)
+      returnPct: 50,
+      openedAt: new Date("2024-01-15T09:15:00Z"),
+      closedAt: new Date("2024-02-01T15:30:00Z"),
+      executionCount: 2,
+      legs: [],
+    };
+
+    const { summary } = CapitalService.evaluateCapitalTimeline(ledger, [trade], "year:2024", new Date("2024-06-01"));
+
+    // Total capital: 1,000,000 (initial) + 100,000 (profit) + 550,000 (deposit) = 1,650,000
+    expect(summary.allTime.currentCapital).toBe(1650000);
+    expect(summary.allTime.totalDeposits).toBe(550000);
+    expect(summary.allTime.totalRealizedPnl).toBe(100000);
+
+    // Return % must remain exactly +10% despite the 5.5L deposit!
+    expect(Math.round(summary.allTime.cumulativeReturnPct)).toBe(10);
+  });
+
+  it("charges event deducts cash and lowers NAV appropriately", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000,
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-2",
+        journalId: "j-1",
+        eventType: "charges",
+        amount: 50000, // -5% charge
+        timestamp: new Date("2024-01-31T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const { summary } = CapitalService.evaluateCapitalTimeline(ledger, [], "year:2024", new Date("2024-06-01"));
+
+    expect(summary.allTime.currentCapital).toBe(950000);
+    expect(summary.allTime.totalCharges).toBe(50000);
+    expect(Math.round(summary.allTime.cumulativeReturnPct)).toBe(-5);
+  });
+
+  it("calculates point-in-time trade allocation % and planned risk % correctly", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000, // 10L capital
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const trade: Trade = {
+      id: "t-1",
+      tradeKey: "tk-1",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:TCS",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 100,
+      openQuantity: 0,
+      avgEntryPrice: 2000, // Position value = 200,000 (20% of 10L portfolio)
+      avgExitPrice: 2100,
+      grossPnl: 10000,
+      fees: 0,
+      netPnl: 10000,
+      returnPct: 5,
+      openedAt: new Date("2024-01-10T09:15:00Z"),
+      closedAt: new Date("2024-01-12T15:30:00Z"),
+      executionCount: 2,
+      legs: [],
+      stopLoss: 1900, // Planned risk = 100 * 100 = 10,000 (1% of 10L portfolio)
+    };
+
+    const { tradeMetrics } = CapitalService.evaluateCapitalTimeline(ledger, [trade], "year:2024");
+    const m = tradeMetrics["t-1"];
+
+    expect(m).toBeDefined();
+    expect(m?.portfolioCapitalAtEntry).toBe(1000000);
+    expect(m?.allocationPct).toBe(20);
+    expect(m?.plannedRiskPct).toBe(1);
+    expect(m?.realizedRocPct).toBe(1);
+  });
+
+  it("pins analysis period and isolates current year progress from past novice losses", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000,
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    // Novice trade in 2024: Lost -200,000 (-20%)
+    const trade2024: Trade = {
+      id: "t-2024",
+      tradeKey: "tk-2024",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:INFY",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_loss",
+      quantity: 200,
+      openQuantity: 0,
+      avgEntryPrice: 1500,
+      avgExitPrice: 500,
+      grossPnl: -200000,
+      fees: 0,
+      netPnl: -200000,
+      returnPct: -66.6,
+      openedAt: new Date("2024-05-01T09:15:00Z"),
+      closedAt: new Date("2024-05-10T15:30:00Z"),
+      executionCount: 2,
+      legs: [],
+    };
+
+    // Experienced trade in 2026: Made +160,000 (+20% on 800k base)
+    const trade2026: Trade = {
+      id: "t-2026",
+      tradeKey: "tk-2026",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:RELIANCE",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 100,
+      openQuantity: 0,
+      avgEntryPrice: 2500,
+      avgExitPrice: 4100,
+      grossPnl: 160000,
+      fees: 0,
+      netPnl: 160000,
+      returnPct: 64,
+      openedAt: new Date("2026-02-01T09:15:00Z"),
+      closedAt: new Date("2026-02-15T15:30:00Z"),
+      executionCount: 2,
+      legs: [],
+    };
+
+    // Slicing for year:2026
+    const { summary } = CapitalService.evaluateCapitalTimeline(
+      ledger,
+      [trade2024, trade2026],
+      "year:2026",
+      new Date("2026-06-01"),
+    );
+
+    // All time: Started with 10L, lost 2L in 2024, made 1.6L in 2026 => 9.6L (-4% all time)
+    expect(summary.allTime.currentCapital).toBe(960000);
+    expect(Math.round(summary.allTime.cumulativeReturnPct)).toBe(-4);
+
+    // Period (2026):
+    // Starting capital on Jan 1, 2026 was 800,000 (after 2024 losses)
+    expect(summary.period.startingCapital).toBe(800000);
+    expect(summary.period.endingCapital).toBe(960000);
+    expect(summary.period.periodNetPnl).toBe(160000);
+    expect(summary.period.closedTradesCount).toBe(1);
+    expect(summary.period.periodWinRate).toBe(100);
+
+    // 2026 Return %: from 800k to 960k is exactly +20%! (2024 losses do not drag it down!)
+    expect(Math.round(summary.period.periodReturnPct)).toBe(20);
+
+    // Available years includes 2024 and 2026
+    expect(summary.availableYears).toContain(2024);
+    expect(summary.availableYears).toContain(2026);
+  });
+});

@@ -24,6 +24,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  Wallet,
 } from "lucide-react";
 import type { WidgetProps } from "../../../types/layout.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
@@ -31,6 +32,7 @@ import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useJournalStore, type Trade, type TradeLeg } from "../../../stores/journal-store.js";
 import { JournalSymbolCell } from "./journal-symbol-cell";
 import { AddJournalAccountDialog } from "./add-journal-account-dialog";
+import { ManageCapitalDialog } from "./manage-capital-dialog";
 
 function formatIST(date: Date | string | null | undefined): string {
   if (!date) return "—";
@@ -77,6 +79,10 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     fetchTrades,
     recomputeTrades,
     updateAnnotation,
+    capitalSummary,
+    tradeMetricsMap,
+    selectedPeriod,
+    setSelectedPeriod,
   } = useJournalStore();
 
   const privacyMode = usePrefsStore((s) => s.settings.journalPrivacyMode ?? false);
@@ -84,6 +90,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
 
   const [selectedTradeAccountId, setSelectedTradeAccountId] = useState<string>("");
   const [showAddAccountModal, setShowAddAccountModal] = useState(false);
+  const [showManageCapitalModal, setShowManageCapitalModal] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
 
   // Annotation Modal
@@ -103,11 +110,30 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     useLayoutStore.getState().updateGlobalContext({ symbol });
   };
 
-  // Filtered trades by account (ad-hoc inspection vs unified all accounts)
+  // Filtered trades by account & active period bounds
+  const periodBounds = useMemo(() => {
+    if (capitalSummary?.period && selectedPeriod !== "all") {
+      return {
+        start: new Date(capitalSummary.period.periodStart).getTime(),
+        end: new Date(capitalSummary.period.periodEnd).getTime(),
+      };
+    }
+    return null;
+  }, [capitalSummary, selectedPeriod]);
+
   const displayTrades = useMemo(() => {
-    if (!selectedTradeAccountId) return trades;
-    return trades.filter((t) => t.journalAccountId === selectedTradeAccountId);
-  }, [trades, selectedTradeAccountId]);
+    let list = trades;
+    if (selectedTradeAccountId) {
+      list = list.filter((t) => t.journalAccountId === selectedTradeAccountId);
+    }
+    if (periodBounds) {
+      list = list.filter((t) => {
+        const time = t.closedAt ? new Date(t.closedAt).getTime() : new Date(t.openedAt).getTime();
+        return time >= periodBounds.start && time <= periodBounds.end;
+      });
+    }
+    return list;
+  }, [trades, selectedTradeAccountId, periodBounds]);
 
   // Summary Metrics computed over displayTrades
   const metrics = useMemo(() => {
@@ -175,7 +201,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
   return (
     <div className="flex flex-col h-full bg-background text-foreground text-xs select-none">
       {/* ─── Metric Ribbon ───────────────────────────────────── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2 border-b border-border bg-card/60">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2 border-b border-border bg-card/60">
         {/* Net P&L */}
         <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
           <div>
@@ -201,6 +227,9 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                 </>
               )}
             </div>
+            <div className="text-[10px] text-muted-foreground/75 truncate max-w-[130px]">
+              {capitalSummary?.period.periodLabel || "Selected Period"}
+            </div>
           </div>
           {metrics.netPnlTotal >= 0 ? (
             <TrendingUp className="w-5 h-5 text-emerald-500/70" />
@@ -209,47 +238,125 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
           )}
         </div>
 
+        {/* Period Return % (NAV) */}
+        <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
+          <div>
+            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Period Return (NAV)</div>
+            <div
+              className={`text-sm font-bold font-mono ${
+                privacyMode
+                  ? "text-muted-foreground tracking-wider"
+                  : (capitalSummary?.period.periodReturnPct ?? 0) >= 0
+                  ? "text-emerald-500"
+                  : "text-rose-500"
+              }`}
+            >
+              {privacyMode ? (
+                "***"
+              ) : capitalSummary ? (
+                `${capitalSummary.period.periodReturnPct >= 0 ? "+" : ""}${capitalSummary.period.periodReturnPct.toFixed(1)}%`
+              ) : (
+                "—"
+              )}
+            </div>
+            <div className="text-[10px] text-muted-foreground/75">True TWR Unitization</div>
+          </div>
+          <Percent className="w-5 h-5 text-muted-foreground/50" />
+        </div>
+
+        {/* Total Capital */}
+        <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
+          <div>
+            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Total Portfolio Capital</div>
+            <div className="text-sm font-bold font-mono text-primary">
+              {privacyMode ? (
+                "***"
+              ) : capitalSummary?.hasCapitalConfigured ? (
+                `₹${capitalSummary.allTime.currentCapital.toLocaleString("en-IN", {
+                  maximumFractionDigits: 0,
+                })}`
+              ) : (
+                <button
+                  onClick={() => setShowManageCapitalModal(true)}
+                  className="text-xs text-primary underline cursor-pointer"
+                >
+                  Set Capital
+                </button>
+              )}
+            </div>
+            <div className="text-[10px] text-muted-foreground/75">Unified All Accounts</div>
+          </div>
+          <Wallet className="w-5 h-5 text-primary/60" />
+        </div>
+
         {/* Win Rate */}
         <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
           <div>
             <div className="text-[10px] text-muted-foreground uppercase font-semibold">Win Rate</div>
             <div className="text-sm font-bold font-mono text-foreground">
               {metrics.winRate.toFixed(1)}%
-              <span className="text-[10px] font-normal text-muted-foreground ml-1">
-                ({metrics.winningTrades}/{metrics.closedTrades})
-              </span>
+            </div>
+            <div className="text-[10px] text-muted-foreground/75">
+              ({metrics.winningTrades}/{metrics.closedTrades} closed)
             </div>
           </div>
-          <Percent className="w-5 h-5 text-muted-foreground/50" />
+          <CheckCircle2 className="w-5 h-5 text-muted-foreground/50" />
         </div>
 
-        {/* Open Positions */}
+        {/* Max Drawdown */}
         <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
           <div>
-            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Open Positions</div>
-            <div className="text-sm font-bold font-mono text-primary">{metrics.openTrades}</div>
+            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Max Drawdown</div>
+            <div className="text-sm font-bold font-mono text-amber-500">
+              {capitalSummary ? `-${capitalSummary.period.periodDrawdownPct.toFixed(1)}%` : "—"}
+            </div>
+            <div className="text-[10px] text-muted-foreground/75">
+              Open: {metrics.openTrades} position{metrics.openTrades === 1 ? "" : "s"}
+            </div>
           </div>
-          <Clock className="w-5 h-5 text-primary/60" />
-        </div>
-
-        {/* Total Trades */}
-        <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
-          <div>
-            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Total Trades</div>
-            <div className="text-sm font-bold font-mono text-foreground">{metrics.totalCount}</div>
-          </div>
-          <Layers className="w-5 h-5 text-muted-foreground/50" />
+          <Clock className="w-5 h-5 text-amber-500/60" />
         </div>
       </div>
 
       {/* ─── Filter & Action Toolbar ─────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-2 p-2 border-b border-border bg-card/40">
         <div className="flex items-center gap-2">
+          {/* Period Selector */}
+          <select
+            value={selectedPeriod}
+            onChange={(e) => void setSelectedPeriod(e.target.value)}
+            className="h-7 px-2 bg-muted/60 border border-border rounded text-xs text-foreground focus:outline-hidden focus:ring-1 focus:ring-primary cursor-pointer font-medium"
+            title="Analysis Period"
+          >
+            <optgroup label="Rolling Windows">
+              <option value="current_year">{new Date().getFullYear()} (Current Year)</option>
+              <option value="this_month">This Month</option>
+              <option value="last_month">Last Month</option>
+              <option value="last_3_months">Last 3 Months (90d)</option>
+              <option value="last_6_months">Last 6 Months (180d)</option>
+            </optgroup>
+            {capitalSummary?.availableYears &&
+              capitalSummary.availableYears.filter((y) => y !== new Date().getFullYear()).length > 0 && (
+                <optgroup label="Past Calendar Years">
+                  {capitalSummary.availableYears
+                    .filter((y) => y !== new Date().getFullYear())
+                    .map((yr) => (
+                      <option key={yr} value={`year:${yr}`}>
+                        {yr}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
+            <optgroup label="Complete History">
+              <option value="all">All Time</option>
+            </optgroup>
+          </select>
+
           {/* Account Picker */}
           <select
             value={selectedTradeAccountId}
             onChange={(e) => setSelectedTradeAccountId(e.target.value)}
-            className="h-7 px-2 bg-muted/60 border border-border rounded text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+            className="h-7 px-2 bg-muted/60 border border-border rounded text-xs focus:outline-hidden focus:ring-1 focus:ring-primary"
           >
             <option value="">All Accounts (Unified)</option>
             {accounts.map((acc) => (
@@ -263,7 +370,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
           <button
             onClick={() => setShowAddAccountModal(true)}
             title="Link Broker Account"
-            className="flex items-center gap-1 h-7 px-2 bg-muted/60 hover:bg-muted border border-border rounded text-xs text-foreground transition-colors font-medium"
+            className="flex items-center gap-1 h-7 px-2 bg-muted/60 hover:bg-muted border border-border rounded text-xs text-foreground transition-colors font-medium cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Add Account</span>
@@ -287,7 +394,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
               <button
                 key={st}
                 onClick={() => setTradeStatusFilter(st)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize transition-colors ${
+                className={`px-2 py-0.5 rounded text-[11px] font-medium capitalize transition-colors cursor-pointer ${
                   tradeStatusFilter === st
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:text-foreground"
@@ -303,6 +410,16 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
           <span className="text-[11px] text-muted-foreground font-mono">
             {displayTrades.length} trades
           </span>
+
+          {/* Capital Ledger Dialog Button */}
+          <button
+            onClick={() => setShowManageCapitalModal(true)}
+            title="Manage Capital Ledger & Portfolio Sizing"
+            className="flex items-center gap-1 h-7 px-2.5 rounded bg-muted hover:bg-muted/80 text-foreground transition-colors border border-border cursor-pointer"
+          >
+            <Wallet className="w-3.5 h-3.5 text-primary" />
+            <span className="text-[11px] font-medium hidden sm:inline">Capital</span>
+          </button>
 
           {/* Privacy Mode Toggle */}
           <button
@@ -375,6 +492,8 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                 <th className="py-2 px-3 text-right">Avg Exit</th>
                 <th className="py-2 px-3 text-right">Net P&L</th>
                 <th className="py-2 px-3 text-right">Return %</th>
+                <th className="py-2 px-2.5 text-right font-medium">Alloc %</th>
+                <th className="py-2 px-2.5 text-right font-medium">ROC %</th>
                 <th className="py-2 px-3">Opened</th>
                 <th className="py-2 px-3">Duration</th>
                 <th className="py-2 px-2 text-center">Legs</th>
@@ -386,6 +505,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                 const isOpen = t.status === "open";
                 const isLong = t.direction === "long";
                 const isExpanded = expandedRow === t.tradeKey;
+                const tMetrics = tradeMetricsMap[t.id];
 
                 let statusBadge = (
                   <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-blue-500/15 text-blue-400">
@@ -493,6 +613,31 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                           </span>
                         )}
                       </td>
+                      {/* Alloc % */}
+                      <td className="py-2 px-2.5 text-right font-mono text-[11px] whitespace-nowrap">
+                        {privacyMode ? (
+                          <span className="text-muted-foreground font-bold tracking-wider">***</span>
+                        ) : tMetrics && tMetrics.allocationPct > 0 ? (
+                          <span className="text-muted-foreground font-medium">{tMetrics.allocationPct.toFixed(1)}%</span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      {/* ROC % */}
+                      <td className="py-2 px-2.5 text-right font-mono text-[11px] font-semibold whitespace-nowrap">
+                        {privacyMode ? (
+                          <span className="text-muted-foreground tracking-wider">***</span>
+                        ) : isOpen ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : tMetrics && tMetrics.portfolioCapitalAtEntry > 0 ? (
+                          <span className={tMetrics.realizedRocPct >= 0 ? "text-emerald-500" : "text-rose-500"}>
+                            {tMetrics.realizedRocPct >= 0 ? "+" : ""}
+                            {tMetrics.realizedRocPct.toFixed(2)}%
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
                       <td className="py-2 px-3 font-mono text-muted-foreground text-[11px] whitespace-nowrap">
                         {formatIST(t.openedAt)}
                       </td>
@@ -525,7 +670,7 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                     {/* ─── Expanded Order-Level Legs Drawer ────── */}
                     {isExpanded && (
                       <tr className="bg-muted/20 border-b border-border">
-                        <td colSpan={13} className="p-3">
+                        <td colSpan={15} className="p-3">
                           <div className="bg-card/80 border border-border rounded-lg p-3 space-y-2">
                             <div className="flex items-center justify-between text-xs font-semibold text-muted-foreground pb-1 border-b border-border">
                               <div className="flex items-center gap-1.5">
@@ -536,6 +681,37 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                                 Partial fills sharing the same order ID are aggregated into single legs
                               </span>
                             </div>
+
+                            {tMetrics && tMetrics.portfolioCapitalAtEntry > 0 && (
+                              <div className="flex flex-wrap items-center gap-4 p-2 rounded bg-muted/40 border border-border text-[11px]">
+                                <div>
+                                  <span className="text-muted-foreground">Portfolio at Entry: </span>
+                                  <span className="font-mono font-medium">
+                                    {privacyMode ? "***" : `₹${tMetrics.portfolioCapitalAtEntry.toLocaleString("en-IN")}`}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Position Allocation: </span>
+                                  <span className="font-mono font-medium">
+                                    {privacyMode ? "***" : `${tMetrics.allocationPct.toFixed(1)}%`}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-muted-foreground">Portfolio ROC: </span>
+                                  <span className={`font-mono font-semibold ${tMetrics.realizedRocPct >= 0 ? "text-emerald-500" : "text-rose-500"}`}>
+                                    {privacyMode ? "***" : `${tMetrics.realizedRocPct >= 0 ? "+" : ""}${tMetrics.realizedRocPct.toFixed(2)}%`}
+                                  </span>
+                                </div>
+                                {t.stopLoss && tMetrics.plannedRiskPct !== undefined && (
+                                  <div>
+                                    <span className="text-muted-foreground">Planned Risk: </span>
+                                    <span className="font-mono font-semibold text-amber-500">
+                                      {privacyMode ? "***" : `${tMetrics.plannedRiskPct.toFixed(2)}% R`}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             <table className="w-full text-left text-xs border-collapse">
                               <thead>
@@ -731,6 +907,12 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
       <AddJournalAccountDialog
         open={showAddAccountModal}
         onClose={() => setShowAddAccountModal(false)}
+      />
+
+      {/* ─── Manage Capital Modal ────────────────────────────── */}
+      <ManageCapitalDialog
+        open={showManageCapitalModal}
+        onClose={() => setShowManageCapitalModal(false)}
       />
     </div>
   );

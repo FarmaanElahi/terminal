@@ -179,3 +179,65 @@ export interface MatchingEngine {
   readonly description: string;
   match(executions: Execution[], options?: MatchingOptions): Trade[];
 }
+
+/**
+ * Capital Ledger & Risk Engine Types
+ */
+export type CapitalLedgerEventType = "initial_balance" | "deposit" | "withdrawal" | "charges";
+
+export interface CapitalLedgerEntry {
+  id: string;
+  journalId: string;
+  journalAccountId?: string | null;
+  eventType: CapitalLedgerEventType;
+  amount: number;
+  timestamp: Date;
+  notes?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface EnrichedTradeMetrics {
+  tradeKey: string;
+  portfolioCapitalAtEntry: number;
+  allocationPct: number;
+  realizedRocPct: number;
+  plannedRiskPct?: number;
+}
+
+export interface JournalPeriodSummary {
+  periodKey: string;
+  periodLabel: string;
+  periodStart: Date;
+  periodEnd: Date;
+  startingCapital: number;
+  endingCapital: number;
+  netInflows: number;
+  periodNetPnl: number;
+  periodCharges: number;
+  periodReturnPct: number;
+  periodWinRate: number;
+  closedTradesCount: number;
+  winningTradesCount: number;
+  losingTradesCount: number;
+  periodDrawdownPct: number;
+}
+
+export interface JournalCapitalSummary {
+  allTime: {
+    startingCapital: number;
+    currentCapital: number;
+    totalDeposits: number;
+    totalWithdrawals: number;
+    totalCharges: number;
+    totalRealizedPnl: number;
+    netInflows: number;
+    cumulativeReturnPct: number;
+    peakCapital: number;
+    currentDrawdownPct: number;
+  };
+  period: JournalPeriodSummary;
+  availableYears: number[];
+  hasCapitalConfigured: boolean;
+}
+

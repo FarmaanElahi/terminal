@@ -496,6 +496,12 @@ export interface Settings {
    * Masks sensitive profit/loss metrics with '***'. Only applies to trades, not executions.
    */
   journalPrivacyMode?: boolean;
+  /**
+   * P&L display profile for Journal:
+   * 'gross' = pure trade P&L (actual profits/losses from trade executions)
+   * 'net' = post-charges P&L (includes broker charges, STT, and fees)
+   */
+  journalPnlProfile?: "gross" | "net";
 }
 
 export type QuickSlotKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0";

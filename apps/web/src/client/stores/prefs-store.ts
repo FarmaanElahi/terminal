@@ -87,6 +87,7 @@ const DEFAULT_SETTINGS: Settings = {
   ],
   quickSlots: {},
   journalPrivacyMode: false,
+  journalPnlProfile: "gross",
 };
 
 export const DEFAULT_COLOR_LISTS: ReadonlyArray<List> = [

@@ -202,22 +202,51 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     <div className="flex flex-col h-full bg-background text-foreground text-xs select-none">
       {/* ─── Metric Ribbon ───────────────────────────────────── */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2 border-b border-border bg-card/60">
-        {/* Net P&L */}
+        {/* Card 1: Gross P&L (Trades) */}
         {(() => {
           const cfPnl = capitalSummary?.period.carriedForwardPnl ?? 0;
-          const displayPnl = (selectedPeriod === "all" || cfPnl !== 0) && capitalSummary
-            ? capitalSummary.period.periodNetPnl
-            : metrics.netPnlTotal;
+          const grossPnl =
+            (selectedPeriod === "all" || cfPnl !== 0) && capitalSummary
+              ? capitalSummary.period.periodNetPnl
+              : metrics.netPnlTotal;
+
+          const baseCap =
+            (capitalSummary && capitalSummary.period.startingCapital > 0
+              ? capitalSummary.period.startingCapital
+              : capitalSummary?.allTime.startingCapital) ?? 0;
+
+          const grossReturn =
+            capitalSummary?.period.grossReturnPct !== undefined &&
+            Math.abs(capitalSummary.period.grossReturnPct) > 0.0001
+              ? capitalSummary.period.grossReturnPct
+              : baseCap > 0
+              ? (grossPnl / baseCap) * 100
+              : 0;
 
           return (
             <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
-              <div>
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Closed Net P&L</div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between pr-2">
+                  <span className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    Gross P&L (Trades)
+                  </span>
+                  <span
+                    className={`text-[11px] font-bold font-mono px-1.5 py-0.5 rounded ${
+                      privacyMode
+                        ? "text-muted-foreground bg-muted"
+                        : grossReturn >= 0
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : "bg-rose-500/15 text-rose-400"
+                    }`}
+                  >
+                    {privacyMode ? "***" : `${grossReturn >= 0 ? "+" : ""}${grossReturn.toFixed(1)}%`}
+                  </span>
+                </div>
                 <div
-                  className={`text-sm font-bold font-mono ${
+                  className={`text-sm font-bold font-mono mt-0.5 ${
                     privacyMode
                       ? "text-muted-foreground tracking-wider"
-                      : displayPnl >= 0
+                      : grossPnl >= 0
                       ? "text-emerald-500"
                       : "text-rose-500"
                   }`}
@@ -226,56 +255,102 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                     "***"
                   ) : (
                     <>
-                      {displayPnl >= 0 ? "+" : "-"}₹
-                      {Math.abs(displayPnl).toLocaleString("en-IN", {
+                      {grossPnl >= 0 ? "+" : "-"}₹
+                      {Math.abs(grossPnl).toLocaleString("en-IN", {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
                     </>
                   )}
                 </div>
-                <div className="text-[10px] text-muted-foreground/75 truncate max-w-[130px]">
+                <div className="text-[10px] text-muted-foreground/75 truncate mt-0.5">
                   {cfPnl !== 0
                     ? cfPnl < 0
                       ? `Incl. -₹${Math.abs(cfPnl).toLocaleString("en-IN")} CF Loss`
                       : `Incl. +₹${cfPnl.toLocaleString("en-IN")} CF Profit`
-                    : capitalSummary?.period.periodLabel || "Selected Period"}
+                    : "Pure trade executions"}
                 </div>
               </div>
-              {displayPnl >= 0 ? (
-                <TrendingUp className="w-5 h-5 text-emerald-500/70" />
+              {grossPnl >= 0 ? (
+                <TrendingUp className="w-5 h-5 text-emerald-500/70 shrink-0 ml-1.5" />
               ) : (
-                <TrendingDown className="w-5 h-5 text-rose-500/70" />
+                <TrendingDown className="w-5 h-5 text-rose-500/70 shrink-0 ml-1.5" />
               )}
             </div>
           );
         })()}
 
-        {/* Period Return % (NAV) */}
-        <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
-          <div>
-            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Period Return (NAV)</div>
-            <div
-              className={`text-sm font-bold font-mono ${
-                privacyMode
-                  ? "text-muted-foreground tracking-wider"
-                  : (capitalSummary?.period.periodReturnPct ?? 0) >= 0
-                  ? "text-emerald-500"
-                  : "text-rose-500"
-              }`}
-            >
-              {privacyMode ? (
-                "***"
-              ) : capitalSummary ? (
-                `${capitalSummary.period.periodReturnPct >= 0 ? "+" : ""}${capitalSummary.period.periodReturnPct.toFixed(1)}%`
+        {/* Card 2: Net P&L (Post-Brokerage) */}
+        {(() => {
+          const cfPnl = capitalSummary?.period.carriedForwardPnl ?? 0;
+          const grossPnl =
+            (selectedPeriod === "all" || cfPnl !== 0) && capitalSummary
+              ? capitalSummary.period.periodNetPnl
+              : metrics.netPnlTotal;
+
+          const charges = capitalSummary?.period.periodCharges ?? 0;
+          const netPnl = capitalSummary?.period.netRealizedPnl ?? (grossPnl - charges);
+          const netReturn = capitalSummary?.period.periodReturnPct ?? 0;
+
+          return (
+            <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between pr-2">
+                  <span className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    Net P&L (Post-Fees)
+                  </span>
+                  <span
+                    className={`text-[11px] font-bold font-mono px-1.5 py-0.5 rounded ${
+                      privacyMode
+                        ? "text-muted-foreground bg-muted"
+                        : netReturn >= 0
+                        ? "bg-emerald-500/15 text-emerald-400"
+                        : "bg-rose-500/15 text-rose-400"
+                    }`}
+                  >
+                    {privacyMode ? "***" : `${netReturn >= 0 ? "+" : ""}${netReturn.toFixed(1)}%`}
+                  </span>
+                </div>
+                <div
+                  className={`text-sm font-bold font-mono mt-0.5 ${
+                    privacyMode
+                      ? "text-muted-foreground tracking-wider"
+                      : netPnl >= 0
+                      ? "text-emerald-500"
+                      : "text-rose-500"
+                  }`}
+                >
+                  {privacyMode ? (
+                    "***"
+                  ) : (
+                    <>
+                      {netPnl >= 0 ? "+" : "-"}₹
+                      {Math.abs(netPnl).toLocaleString("en-IN", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </>
+                  )}
+                </div>
+                <div
+                  className="text-[10px] text-muted-foreground/75 truncate mt-0.5"
+                  title={`Brokerage & charges deducted: ₹${charges.toLocaleString("en-IN")}`}
+                >
+                  {charges > 0 ? (
+                    <span>Incl. -₹{Math.abs(charges).toLocaleString("en-IN", { maximumFractionDigits: 0 })} broker fees</span>
+                  ) : (
+                    "True TWR Unitization"
+                  )}
+                </div>
+              </div>
+              {netPnl >= 0 ? (
+                <TrendingUp className="w-5 h-5 text-emerald-500/70 shrink-0 ml-1.5" />
               ) : (
-                "—"
+                <TrendingDown className="w-5 h-5 text-rose-500/70 shrink-0 ml-1.5" />
               )}
             </div>
-            <div className="text-[10px] text-muted-foreground/75">True TWR Unitization</div>
-          </div>
-          <Percent className="w-5 h-5 text-muted-foreground/50" />
-        </div>
+          );
+        })()}
 
         {/* Total Capital */}
         <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">

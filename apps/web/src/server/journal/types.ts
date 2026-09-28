@@ -220,8 +220,10 @@ export interface JournalPeriodSummary {
   netInflows: number;
   periodNetPnl: number;
   periodCharges: number;
+  netRealizedPnl: number;
   carriedForwardPnl: number;
   periodReturnPct: number;
+  grossReturnPct: number;
   periodWinRate: number;
   closedTradesCount: number;
   winningTradesCount: number;
@@ -237,9 +239,11 @@ export interface JournalCapitalSummary {
     totalWithdrawals: number;
     totalCharges: number;
     totalRealizedPnl: number;
+    netRealizedPnl: number;
     carriedForwardPnl: number;
     netInflows: number;
     cumulativeReturnPct: number;
+    grossReturnPct: number;
     peakCapital: number;
     currentDrawdownPct: number;
   };

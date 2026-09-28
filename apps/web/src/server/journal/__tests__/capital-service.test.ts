@@ -312,4 +312,84 @@ describe("CapitalService — Timeline & NAV Engine", () => {
     expect(resAll.summary.allTime.totalCharges).toBe(10000);
     expect(resAll.summary.allTime.currentCapital).toBe(390000);
   });
+
+  it("accurately computes Gross Return % and Net Return % when capital is funded mid-year and for all-time", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 884993.45,
+        timestamp: new Date("2026-07-31T12:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-2",
+        journalId: "j-1",
+        eventType: "carried_forward_pnl",
+        amount: -145555.58,
+        timestamp: new Date("2026-07-31T12:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-3",
+        journalId: "j-1",
+        eventType: "charges",
+        amount: 48167.89,
+        timestamp: new Date("2026-07-31T12:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const trade: Trade = {
+      id: "t-1",
+      tradeKey: "tk-1",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:EXICOM",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 1779,
+      openQuantity: 0,
+      avgEntryPrice: 163.02,
+      avgExitPrice: 181.2,
+      grossPnl: 124413.75,
+      fees: 0,
+      netPnl: 124413.75,
+      returnPct: 11.15,
+      openedAt: new Date("2026-08-01T09:15:00Z"),
+      closedAt: new Date("2026-09-01T15:30:00Z"),
+      executionCount: 6,
+      legs: [],
+    };
+
+    // 1. Evaluate Current Year (2026)
+    const resYear = CapitalService.evaluateCapitalTimeline(ledger, [trade], "year:2026", new Date("2026-09-29"));
+
+    // Starting capital for the period must be the funded capital (884,993.45), NOT 0
+    expect(resYear.summary.period.startingCapital).toBe(884993.45);
+
+    // Gross P&L: 124,413.75 - 145,555.58 = -21,141.83
+    expect(Math.round(resYear.summary.period.periodNetPnl * 100) / 100).toBe(-21141.83);
+
+    // Gross Return %: (-21,141.83 / 884,993.45) * 100 = -2.3889...% ≈ -2.39% (MUST NOT BE 0!)
+    expect(resYear.summary.period.grossReturnPct).toBeCloseTo(-2.39, 1);
+
+    // Net P&L: -21,141.83 - 48,167.89 = -69,309.72
+    expect(Math.round(resYear.summary.period.netRealizedPnl * 100) / 100).toBe(-69309.72);
+
+    // Net Return % (TWR NAV): approx -7.83%
+    expect(resYear.summary.period.periodReturnPct).toBeCloseTo(-7.83, 1);
+
+    // 2. Evaluate All-Time
+    const resAll = CapitalService.evaluateCapitalTimeline(ledger, [trade], "all", new Date("2026-09-29"));
+    expect(resAll.summary.period.startingCapital).toBe(884993.45);
+    expect(resAll.summary.period.grossReturnPct).toBeCloseTo(-2.39, 1);
+    expect(resAll.summary.allTime.grossReturnPct).toBeCloseTo(-2.39, 1);
+    expect(resAll.summary.allTime.netRealizedPnl).toBeCloseTo(-69309.72, 1);
+  });
 });

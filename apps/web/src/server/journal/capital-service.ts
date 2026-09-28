@@ -447,19 +447,23 @@ export class CapitalService {
     let periodTradesClosed = 0;
     let periodWins = 0;
     let periodLosses = 0;
-    let periodNetPnl = 0;
+    let periodGrossTradePnl = 0;
+    let periodTradeFees = 0;
 
     for (const t of trades) {
       if (t.closedAt && t.status !== "open") {
         const closeTime = t.closedAt.getTime();
         if (closeTime >= startMs && closeTime <= endMs) {
           periodTradesClosed++;
-          periodNetPnl += t.netPnl;
+          periodGrossTradePnl += t.grossPnl;
+          periodTradeFees += t.fees || 0;
           if (t.netPnl > 0.01) periodWins++;
           else if (t.netPnl < -0.01) periodLosses++;
         }
       }
     }
+
+    let periodGrossPnl = periodGrossTradePnl;
 
     // Charges and cash flows in period
     let periodDeposits = 0;
@@ -474,12 +478,13 @@ export class CapitalService {
         else if (e.eventType === "withdrawal") periodWithdrawals += e.amount;
         else if (e.eventType === "charges") periodCharges += e.amount;
         else if (e.eventType === "carried_forward_pnl") {
-          periodNetPnl += e.amount;
+          periodGrossPnl += e.amount;
           periodCarriedForwardPnl += e.amount;
         }
       }
     }
 
+    const totalPeriodCharges = periodCharges + periodTradeFees;
     const periodNetInflows = periodDeposits - periodWithdrawals;
     const periodWinRate = periodTradesClosed > 0 ? (periodWins / periodTradesClosed) * 100 : 0;
 
@@ -501,18 +506,39 @@ export class CapitalService {
       }
     }
 
+    let effectivePeriodStartCapital = periodStartSnapshot.capital;
+    if (effectivePeriodStartCapital <= 0) {
+      for (const snap of snapshots) {
+        if (snap.timestamp >= startMs && snap.timestamp <= endMs && snap.capital > 0) {
+          effectivePeriodStartCapital = snap.capital;
+          break;
+        }
+      }
+    }
+    if (effectivePeriodStartCapital <= 0 && startingCapital > 0) {
+      effectivePeriodStartCapital = startingCapital;
+    }
+
+    const periodNetRealizedPnl = periodGrossPnl - totalPeriodCharges;
+    const periodGrossReturnPct =
+      effectivePeriodStartCapital > 0
+        ? (periodGrossPnl / effectivePeriodStartCapital) * 100
+        : 0;
+
     const periodSummary: JournalPeriodSummary = {
       periodKey,
       periodLabel: bounds.label,
       periodStart: bounds.start,
       periodEnd: bounds.end,
-      startingCapital: periodStartSnapshot.capital,
+      startingCapital: effectivePeriodStartCapital,
       endingCapital: periodEndSnapshot.capital,
       netInflows: periodNetInflows,
-      periodNetPnl,
-      periodCharges,
+      periodNetPnl: periodGrossPnl,
+      periodCharges: totalPeriodCharges,
+      netRealizedPnl: periodNetRealizedPnl,
       carriedForwardPnl: periodCarriedForwardPnl,
       periodReturnPct,
+      grossReturnPct: periodGrossReturnPct,
       periodWinRate,
       closedTradesCount: periodTradesClosed,
       winningTradesCount: periodWins,
@@ -520,17 +546,30 @@ export class CapitalService {
       periodDrawdownPct: periodMaxDrawdownPct,
     };
 
+    let allTimeTradeFees = 0;
+    for (const t of trades) {
+      if (t.closedAt && t.status !== "open") {
+        allTimeTradeFees += t.fees || 0;
+      }
+    }
+    const allTimeTotalCharges = totalCharges + allTimeTradeFees;
+    const allTimeNetRealizedPnl = totalRealizedPnl - allTimeTotalCharges;
+    const allTimeGrossReturnPct =
+      startingCapital > 0 ? (totalRealizedPnl / startingCapital) * 100 : 0;
+
     const summary: JournalCapitalSummary = {
       allTime: {
         startingCapital,
         currentCapital: runningCapital,
         totalDeposits,
         totalWithdrawals,
-        totalCharges,
+        totalCharges: allTimeTotalCharges,
         totalRealizedPnl,
+        netRealizedPnl: allTimeNetRealizedPnl,
         carriedForwardPnl: totalCarriedForwardPnl,
         netInflows,
         cumulativeReturnPct: allTimeReturnPct,
+        grossReturnPct: allTimeGrossReturnPct,
         peakCapital,
         currentDrawdownPct,
       },

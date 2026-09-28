@@ -2,25 +2,44 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Hono } from "hono";
 import userDataRoute from "../user-data";
 
+let mockPrefRow: any = null;
+let mockLayoutRow: any = null;
+
+vi.mock("../../db/client", () => ({
+  getDb: () => ({
+    select: () => ({
+      from: (table: any) => ({
+        where: () => ({
+          get: async () => {
+            const tableName =
+              table?.[Symbol.for("drizzle:Name")] ??
+              table?._?.name ??
+              table?.name;
+            if (tableName === "user_preferences") return mockPrefRow;
+            if (tableName === "user_layouts") return mockLayoutRow;
+            return null;
+          },
+        }),
+      }),
+    }),
+  }),
+}));
+
 describe("User Data Sync Routes (/api/user)", () => {
   let app: Hono<any>;
-  let mockKV: Map<string, string>;
-  let mockPreferencesDb: Map<string, any>;
-  let mockLayoutsDb: Map<string, any>;
 
   beforeEach(() => {
-    mockKV = new Map();
-    mockPreferencesDb = new Map();
-    mockLayoutsDb = new Map();
-
-    const mockEnv = {
-      CACHE: {
-        get: vi.fn(async (key: string) => mockKV.get(key) || null),
-        put: vi.fn(async (key: string, val: string) => {
-          mockKV.set(key, val);
-        }),
-      },
-      DB: {},
+    mockPrefRow = {
+      userId: "test-user-123",
+      data: JSON.stringify({ lists: [{ id: "l1", name: "Tech" }] }),
+      revision: 5,
+      updatedAt: new Date(1700000000000),
+    };
+    mockLayoutRow = {
+      userId: "test-user-123",
+      data: JSON.stringify({ activeLayoutId: "lay-1" }),
+      revision: 3,
+      updatedAt: new Date(1700000000000),
     };
 
     app = new Hono();
@@ -40,28 +59,9 @@ describe("User Data Sync Routes (/api/user)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("returns cached sync bundle from KV cache directly with 304 if ETag matches", async () => {
-    const testUserId = "test-user-123";
-    const cachedBundle = {
-      preferences: { lists: [{ id: "l1", name: "Tech" }] },
-      preferencesRevision: 5,
-      preferencesUpdatedAt: 1700000000,
-      layouts: { activeLayoutId: "lay-1" },
-      layoutsRevision: 3,
-      layoutsUpdatedAt: 1700000000,
-      combinedRevision: 8,
-    };
-    mockKV.set(`user:sync:${testUserId}`, JSON.stringify(cachedBundle));
-
-    const mockEnv = {
-      CACHE: {
-        get: vi.fn(async (k: string) => mockKV.get(k) || null),
-        put: vi.fn(async (k: string, v: string) => mockKV.set(k, v)),
-      },
-    };
-
+  it("returns user data bundle from D1 directly with 304 if ETag matches", async () => {
     // 1. Without ETag -> 200 OK + data
-    const res = await app.request("/api/user/sync", {}, mockEnv);
+    const res = await app.request("/api/user/data");
     expect(res.status).toBe(200);
     const json = (await res.json()) as any;
     expect(json.ok).toBe(true);
@@ -70,13 +70,20 @@ describe("User Data Sync Routes (/api/user)", () => {
 
     // 2. With matching If-None-Match -> 304 Not Modified (0 bytes body)
     const res304 = await app.request(
-      "/api/user/sync",
+      "/api/user/data",
       {
         headers: { "If-None-Match": '"8"' },
       },
-      mockEnv,
     );
     expect(res304.status).toBe(304);
+  });
+
+  it("GET /sync serves as backwards-compatible alias for /data", async () => {
+    const res = await app.request("/api/user/sync");
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as any;
+    expect(json.ok).toBe(true);
+    expect(json.data.combinedRevision).toBe(8);
   });
 
   it("rejects PUT /preferences without valid data object", async () => {

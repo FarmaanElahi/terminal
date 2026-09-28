@@ -25,6 +25,7 @@ class SyncManager {
   private pendingLayout: WorkspaceState | null = null;
   private isRevalidating = false;
   private hasMigrated = false;
+  private hasInitialSyncCompleted = false;
 
   /**
    * Initializes background synchronization. Called once when app loads.
@@ -32,24 +33,14 @@ class SyncManager {
   async init(): Promise<void> {
     if (typeof window === "undefined") return;
 
-    // Run background revalidation without blocking UI
+    // Load initial state ONCE on page load/boot
     setTimeout(() => {
-      void this.revalidate();
-    }, 100);
+      void this.loadInitialState();
+    }, 50);
 
-    // Revalidate on tab focus (throttled to at most once per 30 seconds)
-    let lastFocusRevalidate = 0;
-    window.addEventListener("focus", () => {
-      const now = Date.now();
-      if (now - lastFocusRevalidate < 30_000) return;
-      lastFocusRevalidate = now;
-      void this.revalidate();
-    });
-
-    // Revalidate when coming back online
+    // Keep online/offline status updated without pulling from server mid-session
     window.addEventListener("online", () => {
-      useSyncStore.getState().setStatus("syncing");
-      void this.revalidate();
+      useSyncStore.getState().setStatus("idle");
     });
 
     window.addEventListener("offline", () => {
@@ -58,10 +49,11 @@ class SyncManager {
   }
 
   /**
-   * Queries GET /api/user/sync using conditional ETag headers.
+   * Loads initial preferences and layouts from server on page boot.
+   * Runs ONCE per page lifecycle — never overwrites active session state mid-session.
    */
-  async revalidate(): Promise<void> {
-    if (this.isRevalidating || typeof window === "undefined") return;
+  async loadInitialState(): Promise<void> {
+    if (this.hasInitialSyncCompleted || this.isRevalidating || typeof window === "undefined") return;
     if (!navigator.onLine) {
       useSyncStore.getState().setStatus("offline");
       return;
@@ -76,7 +68,7 @@ class SyncManager {
         headers["If-None-Match"] = `"${currentRev}"`;
       }
 
-      const res = await fetch("/api/user/sync", {
+      const res = await fetch("/api/user/data", {
         method: "GET",
         headers,
       });
@@ -120,17 +112,13 @@ class SyncManager {
           return;
         }
 
-        // Hydrate preferences from server if server has valid preferences and no local changes are pending
-        if (this.pendingPreferences !== null) {
-          console.log("[sync-manager] skipping preferences hydration: local changes pending push");
-        } else if (bundle.preferences) {
+        // Hydrate preferences from server on initial boot only if no local changes pending
+        if (this.pendingPreferences === null && bundle.preferences) {
           usePrefsStore.getState().initialize(bundle.preferences);
         }
 
-        // Hydrate layouts from server if server has valid layout state and no local changes are pending
-        if (this.pendingLayout !== null) {
-          console.log("[sync-manager] skipping layout hydration: local changes pending push");
-        } else if (bundle.layouts && Array.isArray(bundle.layouts.layouts) && bundle.layouts.layouts.length > 0) {
+        // Hydrate layouts from server on initial boot only if no local changes pending
+        if (this.pendingLayout === null && bundle.layouts && Array.isArray(bundle.layouts.layouts) && bundle.layouts.layouts.length > 0) {
           useLayoutStore.getState().initializeLayout(bundle.layouts);
         }
 
@@ -138,10 +126,20 @@ class SyncManager {
         await this.checkAndMigrateLegacyData();
       }
     } catch (err) {
-      console.warn("[sync-manager] background revalidation warning:", err);
+      console.warn("[sync-manager] initial state load warning:", err);
       useSyncStore.getState().setError(err instanceof Error ? err.message : "Sync error");
     } finally {
       this.isRevalidating = false;
+      this.hasInitialSyncCompleted = true;
+    }
+  }
+
+  /**
+   * For backwards compatibility or manual refresh: only runs if initial load hasn't completed.
+   */
+  async revalidate(): Promise<void> {
+    if (!this.hasInitialSyncCompleted) {
+      await this.loadInitialState();
     }
   }
 
@@ -343,7 +341,7 @@ class SyncManager {
       });
     }
 
-    await this.revalidate();
+    useSyncStore.getState().setStatus("synced");
   }
 }
 

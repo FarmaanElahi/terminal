@@ -26,6 +26,8 @@ export function App(): React.ReactElement {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
   const [isReady, setIsReady] = useState(false);
+  const lastTvBroadcastRef = useRef<{ symbol: string; time: number }>({ symbol: "", time: 0 });
+  const lastKiteBroadcastRef = useRef<{ key: string; time: number }>({ key: "", time: 0 });
 
   // Load persisted settings on mount
   useEffect(() => {
@@ -86,25 +88,33 @@ export function App(): React.ReactElement {
           (data as any).external_kite_symbol;
 
         if (symbol && typeof symbol === "string") {
+          const now = Date.now();
           if (settings.syncTradingView) {
-            console.log("[extension] symbol changed in iframe -> broadcasting tv-change-symbol:", symbol);
-            void chrome.runtime.sendMessage({
-              type: "tv-change-symbol",
-              symbol,
-            });
+            if (lastTvBroadcastRef.current.symbol !== symbol || now - lastTvBroadcastRef.current.time > 300) {
+              lastTvBroadcastRef.current = { symbol, time: now };
+              console.log("[extension] symbol changed in iframe -> broadcasting tv-change-symbol:", symbol);
+              void chrome.runtime.sendMessage({
+                type: "tv-change-symbol",
+                symbol,
+              });
+            }
           }
 
           if (settings.syncKite) {
             if (external_kite_symbol && typeof external_kite_symbol === "string") {
-              console.log(
-                "[extension] symbol changed in iframe -> broadcasting kite-change-symbol:",
-                external_kite_symbol,
-              );
-              void chrome.runtime.sendMessage({
-                type: "kite-change-symbol",
-                symbol,
-                external_kite_symbol,
-              });
+              const kiteKey = `${symbol}|${external_kite_symbol}`;
+              if (lastKiteBroadcastRef.current.key !== kiteKey || now - lastKiteBroadcastRef.current.time > 300) {
+                lastKiteBroadcastRef.current = { key: kiteKey, time: now };
+                console.log(
+                  "[extension] symbol changed in iframe -> broadcasting kite-change-symbol:",
+                  external_kite_symbol,
+                );
+                void chrome.runtime.sendMessage({
+                  type: "kite-change-symbol",
+                  symbol,
+                  external_kite_symbol,
+                });
+              }
             } else {
               console.warn(
                 `[extension] Kite sync is enabled, but external_kite_symbol was not provided for symbol "${symbol}"`,

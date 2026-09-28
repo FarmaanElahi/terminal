@@ -19,6 +19,9 @@ import { loadPreferences, savePreferences } from "./storage/prefs.js";
 
 let isApplyingRemoteSymbol = false;
 let bridgeInitialized = false;
+let lastEmittedSymbol: string | null = null;
+let lastEmittedTime = 0;
+let pendingDeferredUnsub: (() => void) | null = null;
 
 export function emitSymbolToParent(symbol: string): void {
   if (typeof window === "undefined" || !window.parent || window.parent === window) {
@@ -27,6 +30,22 @@ export function emitSymbolToParent(symbol: string): void {
   if (isApplyingRemoteSymbol) {
     return;
   }
+
+  // Cancel any pending deferred subscription for a previous symbol
+  if (pendingDeferredUnsub) {
+    try {
+      pendingDeferredUnsub();
+    } catch {}
+    pendingDeferredUnsub = null;
+  }
+
+  // Deduplicate identical emits within 300ms to avoid double-dispatching to parent
+  const now = Date.now();
+  if (lastEmittedSymbol === symbol && now - lastEmittedTime < 300) {
+    return;
+  }
+  lastEmittedSymbol = symbol;
+  lastEmittedTime = now;
 
   const symbolItem = useSymbolStore.getState().getSymbol(symbol);
   const external_kite_symbol = symbolItem?.external_kite_symbol;
@@ -56,6 +75,9 @@ export function emitSymbolToParent(symbol: string): void {
       const item = state.getSymbol(symbol);
       if (item?.external_kite_symbol) {
         unsub();
+        if (pendingDeferredUnsub === unsub) {
+          pendingDeferredUnsub = null;
+        }
         console.log(
           "[terminal-web:iframe-bridge] deferred postMessage symbolChanged to parent with external_kite_symbol:",
           symbol,
@@ -77,10 +99,14 @@ export function emitSymbolToParent(symbol: string): void {
         }
       }
     });
+    pendingDeferredUnsub = unsub;
     setTimeout(() => {
       try {
         unsub();
       } catch {}
+      if (pendingDeferredUnsub === unsub) {
+        pendingDeferredUnsub = null;
+      }
     }, 5000);
   }
 }

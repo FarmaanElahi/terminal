@@ -125,4 +125,35 @@ describe("ChartHostRegistry", () => {
     expect(chrome.tabs.query).not.toHaveBeenCalled();
     expect(mockChangeSymbol).not.toHaveBeenCalled();
   });
+
+  it("deduplicates rapid identical symbol dispatches to the same host within 300ms", async () => {
+    const mockChangeSymbol = vi.fn().mockResolvedValue(undefined);
+    const mockHost: ChartHost = {
+      id: "mock-broker",
+      name: "Mock Broker",
+      urlPatterns: ["*://mock.broker.com/*"],
+      canHandle: (payload: SymbolChangePayload) => Boolean(payload.symbol),
+      changeSymbol: mockChangeSymbol,
+    };
+
+    registry.register(mockHost);
+
+    (globalThis as any).chrome = {
+      tabs: {
+        query: vi.fn().mockResolvedValue([{ id: 101 }]),
+      },
+    };
+
+    // First dispatch executes
+    await registry.dispatchSymbolChange({ symbol: "TEST_DEDUPE" });
+    expect(mockChangeSymbol).toHaveBeenCalledTimes(1);
+
+    // Second rapid dispatch of the same symbol within 300ms is deduplicated
+    await registry.dispatchSymbolChange({ symbol: "TEST_DEDUPE" });
+    expect(mockChangeSymbol).toHaveBeenCalledTimes(1);
+
+    // A dispatch with a different symbol executes immediately
+    await registry.dispatchSymbolChange({ symbol: "ANOTHER_SYM" });
+    expect(mockChangeSymbol).toHaveBeenCalledTimes(2);
+  });
 });

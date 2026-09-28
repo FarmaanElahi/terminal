@@ -6,6 +6,7 @@ import type { ChartHost, SymbolChangePayload } from "./types.js";
  */
 export class ChartHostRegistry {
   private hosts = new Map<string, ChartHost>();
+  private lastDispatched = new Map<string, { key: string; time: number }>();
 
   /**
    * Register a new chart host.
@@ -47,6 +48,14 @@ export class ChartHostRegistry {
 
     for (const host of targets) {
       if (!host.canHandle(payload)) continue;
+
+      const dedupeKey = `${payload.symbol}|${payload.external_kite_symbol ?? ""}`;
+      const now = Date.now();
+      const last = this.lastDispatched.get(host.id);
+      if (last && last.key === dedupeKey && now - last.time < 300) {
+        continue;
+      }
+      this.lastDispatched.set(host.id, { key: dedupeKey, time: now });
 
       try {
         const tabs = await chrome.tabs.query({ url: host.urlPatterns });

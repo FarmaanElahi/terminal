@@ -63,7 +63,8 @@ export class CapitalService {
     const id = crypto.randomUUID();
     const now = new Date();
     const ts = new Date(data.timestamp);
-    const amount = Math.abs(Number(data.amount));
+    const rawAmount = Number(data.amount);
+    const amount = data.eventType === "carried_forward_pnl" ? rawAmount : Math.abs(rawAmount);
 
     await db.insert(journalCapitalLedger).values({
       id,
@@ -116,8 +117,12 @@ export class CapitalService {
     const now = new Date();
     const updateValues: Record<string, any> = { updatedAt: now };
 
+    const targetType = data.eventType || (existing.eventType as CapitalLedgerEventType);
     if (data.eventType) updateValues.eventType = data.eventType;
-    if (data.amount !== undefined) updateValues.amount = Math.abs(Number(data.amount));
+    if (data.amount !== undefined) {
+      const rawAmount = Number(data.amount);
+      updateValues.amount = targetType === "carried_forward_pnl" ? rawAmount : Math.abs(rawAmount);
+    }
     if (data.timestamp) updateValues.timestamp = new Date(data.timestamp);
     if (data.journalAccountId !== undefined) updateValues.journalAccountId = data.journalAccountId;
     if (data.notes !== undefined) updateValues.notes = data.notes;
@@ -311,6 +316,7 @@ export class CapitalService {
     let totalWithdrawals = 0;
     let totalCharges = 0;
     let totalRealizedPnl = 0;
+    let totalCarriedForwardPnl = 0;
 
     const tradeMetrics: Record<string, EnrichedTradeMetrics> = {};
     const snapshots: TimelineSnapshot[] = [];
@@ -349,6 +355,13 @@ export class CapitalService {
         } else if (e.eventType === "charges") {
           totalCharges += amount;
           runningCapital = Math.max(0, runningCapital - amount);
+          if (totalUnits > 0) {
+            currentNav = runningCapital / totalUnits;
+          }
+        } else if (e.eventType === "carried_forward_pnl") {
+          totalRealizedPnl += amount;
+          totalCarriedForwardPnl += amount;
+          runningCapital = Math.max(0, runningCapital + amount);
           if (totalUnits > 0) {
             currentNav = runningCapital / totalUnits;
           }
@@ -452,6 +465,7 @@ export class CapitalService {
     let periodDeposits = 0;
     let periodWithdrawals = 0;
     let periodCharges = 0;
+    let periodCarriedForwardPnl = 0;
 
     for (const e of ledgerEntries) {
       const eTime = e.timestamp.getTime();
@@ -459,6 +473,10 @@ export class CapitalService {
         if (e.eventType === "deposit") periodDeposits += e.amount;
         else if (e.eventType === "withdrawal") periodWithdrawals += e.amount;
         else if (e.eventType === "charges") periodCharges += e.amount;
+        else if (e.eventType === "carried_forward_pnl") {
+          periodNetPnl += e.amount;
+          periodCarriedForwardPnl += e.amount;
+        }
       }
     }
 
@@ -493,6 +511,7 @@ export class CapitalService {
       netInflows: periodNetInflows,
       periodNetPnl,
       periodCharges,
+      carriedForwardPnl: periodCarriedForwardPnl,
       periodReturnPct,
       periodWinRate,
       closedTradesCount: periodTradesClosed,
@@ -509,6 +528,7 @@ export class CapitalService {
         totalWithdrawals,
         totalCharges,
         totalRealizedPnl,
+        carriedForwardPnl: totalCarriedForwardPnl,
         netInflows,
         cumulativeReturnPct: allTimeReturnPct,
         peakCapital,

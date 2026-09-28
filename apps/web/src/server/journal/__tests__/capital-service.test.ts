@@ -244,4 +244,72 @@ describe("CapitalService — Timeline & NAV Engine", () => {
     expect(summary.availableYears).toContain(2024);
     expect(summary.availableYears).toContain(2026);
   });
+
+  it("carried_forward_pnl integrates into all-time final P&L and baseline capital seamlessly", () => {
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 500000,
+        timestamp: new Date("2024-01-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-2",
+        journalId: "j-1",
+        eventType: "charges",
+        amount: 10000,
+        timestamp: new Date("2024-12-31T12:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "l-3",
+        journalId: "j-1",
+        eventType: "carried_forward_pnl",
+        amount: -150000, // -150k novice loss
+        timestamp: new Date("2024-12-31T12:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const trade2025: Trade = {
+      id: "t-2025",
+      tradeKey: "tk-2025",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:TCS",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 50,
+      openQuantity: 0,
+      avgEntryPrice: 3000,
+      avgExitPrice: 4000,
+      grossPnl: 50000,
+      fees: 0,
+      netPnl: 50000,
+      returnPct: 33.3,
+      openedAt: new Date("2025-02-01T09:15:00Z"),
+      closedAt: new Date("2025-02-15T15:30:00Z"),
+      executionCount: 2,
+      legs: [],
+    };
+
+    // 1. Evaluate Current Year 2025
+    const res2025 = CapitalService.evaluateCapitalTimeline(ledger, [trade2025], "year:2025", new Date("2025-06-01"));
+    expect(res2025.summary.period.startingCapital).toBe(340000);
+    expect(res2025.summary.period.endingCapital).toBe(390000);
+    expect(res2025.summary.period.periodNetPnl).toBe(50000);
+
+    // 2. Evaluate All-Time
+    const resAll = CapitalService.evaluateCapitalTimeline(ledger, [trade2025], "all", new Date("2025-06-01"));
+    expect(resAll.summary.allTime.totalRealizedPnl).toBe(-100000);
+    expect(resAll.summary.allTime.carriedForwardPnl).toBe(-150000);
+    expect(resAll.summary.allTime.totalCharges).toBe(10000);
+    expect(resAll.summary.allTime.currentCapital).toBe(390000);
+  });
 });

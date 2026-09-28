@@ -88,6 +88,7 @@ describe("Journal Capital Routes (/api/journal/capital)", () => {
             totalWithdrawals: 0,
             totalCharges: 0,
             totalRealizedPnl: 10000,
+            carriedForwardPnl: 0,
             netInflows: 0,
             cumulativeReturnPct: 2,
             peakCapital: 510000,
@@ -103,6 +104,7 @@ describe("Journal Capital Routes (/api/journal/capital)", () => {
             netInflows: 0,
             periodNetPnl: 10000,
             periodCharges: 0,
+            carriedForwardPnl: 0,
             periodReturnPct: 2,
             periodWinRate: 100,
             closedTradesCount: 1,
@@ -211,6 +213,36 @@ describe("Journal Capital Routes (/api/journal/capital)", () => {
       expect(json.success).toBe(true);
       expect(json.entry.id).toBe("cap-new-1");
       expect(json.entry.amount).toBe(850);
+    });
+
+    it("creates carried_forward_pnl entry with negative amount successfully", async () => {
+      const mockCreated = {
+        id: "cap-cf-1",
+        journalId: "journal-1",
+        eventType: "carried_forward_pnl",
+        amount: -135000,
+        timestamp: "2024-12-31T23:59:59.000Z",
+        notes: "Novice trading loss",
+        createdAt: new Date().toISOString(),
+      };
+
+      vi.mocked(CapitalService.addLedgerEntry).mockResolvedValue(mockCreated as any);
+
+      const res = await app.request("/api/journal/capital/ledger", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventType: "carried_forward_pnl",
+          amount: -135000,
+          timestamp: "2024-12-31T23:59:59.000Z",
+          notes: "Novice trading loss",
+        }),
+      });
+
+      expect(res.status).toBe(200);
+      const json = await res.json() as any;
+      expect(json.success).toBe(true);
+      expect(json.entry.amount).toBe(-135000);
     });
   });
 

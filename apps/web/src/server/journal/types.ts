@@ -183,7 +183,12 @@ export interface MatchingEngine {
 /**
  * Capital Ledger & Risk Engine Types
  */
-export type CapitalLedgerEventType = "initial_balance" | "deposit" | "withdrawal" | "charges";
+export type CapitalLedgerEventType =
+  | "initial_balance"
+  | "deposit"
+  | "withdrawal"
+  | "charges"
+  | "carried_forward_pnl";
 
 export interface CapitalLedgerEntry {
   id: string;
@@ -215,6 +220,7 @@ export interface JournalPeriodSummary {
   netInflows: number;
   periodNetPnl: number;
   periodCharges: number;
+  carriedForwardPnl: number;
   periodReturnPct: number;
   periodWinRate: number;
   closedTradesCount: number;
@@ -231,6 +237,7 @@ export interface JournalCapitalSummary {
     totalWithdrawals: number;
     totalCharges: number;
     totalRealizedPnl: number;
+    carriedForwardPnl: number;
     netInflows: number;
     cumulativeReturnPct: number;
     peakCapital: number;

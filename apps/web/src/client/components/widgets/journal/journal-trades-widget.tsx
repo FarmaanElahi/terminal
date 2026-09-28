@@ -203,40 +203,53 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
       {/* ─── Metric Ribbon ───────────────────────────────────── */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2 border-b border-border bg-card/60">
         {/* Net P&L */}
-        <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
-          <div>
-            <div className="text-[10px] text-muted-foreground uppercase font-semibold">Closed Net P&L</div>
-            <div
-              className={`text-sm font-bold font-mono ${
-                privacyMode
-                  ? "text-muted-foreground tracking-wider"
-                  : metrics.netPnlTotal >= 0
-                  ? "text-emerald-500"
-                  : "text-rose-500"
-              }`}
-            >
-              {privacyMode ? (
-                "***"
+        {(() => {
+          const cfPnl = capitalSummary?.period.carriedForwardPnl ?? 0;
+          const displayPnl = (selectedPeriod === "all" || cfPnl !== 0) && capitalSummary
+            ? capitalSummary.period.periodNetPnl
+            : metrics.netPnlTotal;
+
+          return (
+            <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">
+              <div>
+                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Closed Net P&L</div>
+                <div
+                  className={`text-sm font-bold font-mono ${
+                    privacyMode
+                      ? "text-muted-foreground tracking-wider"
+                      : displayPnl >= 0
+                      ? "text-emerald-500"
+                      : "text-rose-500"
+                  }`}
+                >
+                  {privacyMode ? (
+                    "***"
+                  ) : (
+                    <>
+                      {displayPnl >= 0 ? "+" : "-"}₹
+                      {Math.abs(displayPnl).toLocaleString("en-IN", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </>
+                  )}
+                </div>
+                <div className="text-[10px] text-muted-foreground/75 truncate max-w-[130px]">
+                  {cfPnl !== 0
+                    ? cfPnl < 0
+                      ? `Incl. -₹${Math.abs(cfPnl).toLocaleString("en-IN")} CF Loss`
+                      : `Incl. +₹${cfPnl.toLocaleString("en-IN")} CF Profit`
+                    : capitalSummary?.period.periodLabel || "Selected Period"}
+                </div>
+              </div>
+              {displayPnl >= 0 ? (
+                <TrendingUp className="w-5 h-5 text-emerald-500/70" />
               ) : (
-                <>
-                  {metrics.netPnlTotal >= 0 ? "+" : ""}₹
-                  {metrics.netPnlTotal.toLocaleString("en-IN", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </>
+                <TrendingDown className="w-5 h-5 text-rose-500/70" />
               )}
             </div>
-            <div className="text-[10px] text-muted-foreground/75 truncate max-w-[130px]">
-              {capitalSummary?.period.periodLabel || "Selected Period"}
-            </div>
-          </div>
-          {metrics.netPnlTotal >= 0 ? (
-            <TrendingUp className="w-5 h-5 text-emerald-500/70" />
-          ) : (
-            <TrendingDown className="w-5 h-5 text-rose-500/70" />
-          )}
-        </div>
+          );
+        })()}
 
         {/* Period Return % (NAV) */}
         <div className="p-2 rounded bg-muted/40 border border-border flex items-center justify-between">

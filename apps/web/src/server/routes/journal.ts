@@ -20,6 +20,7 @@ import { getDb } from "../db/client";
 import { brokerAccounts } from "../db/schema";
 import { JournalService } from "../journal/journal-service";
 import { CapitalService } from "../journal/capital-service";
+import type { CapitalLedgerEventType } from "../journal/types";
 import { getAdapter } from "../journal/adapters";
 import { syncJournalAccountTrades } from "../journal/zerodha-sync";
 
@@ -468,19 +469,33 @@ journalRoute.post("/capital/ledger", async (c) => {
   if (!user) return c.json({ error: "Unauthorized" }, 401);
 
   const body = await c.req.json<{
-    eventType: "initial_balance" | "deposit" | "withdrawal" | "charges";
+    eventType: CapitalLedgerEventType;
     amount: number;
     timestamp: string | number;
     journalAccountId?: string | null;
     notes?: string | null;
   }>();
 
-  if (!body.eventType || !["initial_balance", "deposit", "withdrawal", "charges"].includes(body.eventType)) {
+  const VALID_EVENT_TYPES: CapitalLedgerEventType[] = [
+    "initial_balance",
+    "deposit",
+    "withdrawal",
+    "charges",
+    "carried_forward_pnl",
+  ];
+
+  if (!body.eventType || !VALID_EVENT_TYPES.includes(body.eventType)) {
     return c.json({ error: "Invalid or missing eventType" }, 400);
   }
 
-  if (typeof body.amount !== "number" || isNaN(body.amount) || body.amount <= 0) {
-    return c.json({ error: "Amount must be a positive number" }, 400);
+  const isCf = body.eventType === "carried_forward_pnl";
+  if (
+    typeof body.amount !== "number" ||
+    isNaN(body.amount) ||
+    (!isCf && body.amount <= 0) ||
+    (isCf && body.amount === 0)
+  ) {
+    return c.json({ error: isCf ? "Amount cannot be zero" : "Amount must be a positive number" }, 400);
   }
 
   if (!body.timestamp) {
@@ -514,19 +529,27 @@ journalRoute.put("/capital/ledger/:id", async (c) => {
 
   const id = c.req.param("id");
   const body = await c.req.json<{
-    eventType?: "initial_balance" | "deposit" | "withdrawal" | "charges";
+    eventType?: CapitalLedgerEventType;
     amount?: number;
     timestamp?: string | number;
     journalAccountId?: string | null;
     notes?: string | null;
   }>();
 
-  if (body.eventType && !["initial_balance", "deposit", "withdrawal", "charges"].includes(body.eventType)) {
+  const VALID_EVENT_TYPES: CapitalLedgerEventType[] = [
+    "initial_balance",
+    "deposit",
+    "withdrawal",
+    "charges",
+    "carried_forward_pnl",
+  ];
+
+  if (body.eventType && !VALID_EVENT_TYPES.includes(body.eventType)) {
     return c.json({ error: "Invalid eventType" }, 400);
   }
 
-  if (body.amount !== undefined && (typeof body.amount !== "number" || isNaN(body.amount) || body.amount <= 0)) {
-    return c.json({ error: "Amount must be a positive number" }, 400);
+  if (body.amount !== undefined && (typeof body.amount !== "number" || isNaN(body.amount) || body.amount === 0)) {
+    return c.json({ error: "Amount cannot be zero" }, 400);
   }
 
   const db = getDb(c.env);

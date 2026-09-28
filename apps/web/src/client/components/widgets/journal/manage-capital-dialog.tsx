@@ -16,6 +16,8 @@ import {
   Receipt,
   Scale,
   Calendar,
+  TrendingUp,
+  TrendingDown,
 } from "lucide-react";
 import { useJournalStore, type CapitalLedgerEventType } from "../../../stores/journal-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
@@ -45,8 +47,18 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
     setError(null);
 
     const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    if (isNaN(parsedAmount)) {
+      setError("Please enter a valid amount");
+      return;
+    }
+
+    if (eventType !== "carried_forward_pnl" && parsedAmount <= 0) {
       setError("Please enter a valid amount greater than 0");
+      return;
+    }
+
+    if (eventType === "carried_forward_pnl" && parsedAmount === 0) {
+      setError("Carried-forward P&L amount cannot be zero");
       return;
     }
 
@@ -86,7 +98,7 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
     }
   };
 
-  const getEventBadge = (type: CapitalLedgerEventType) => {
+  const getEventBadge = (type: CapitalLedgerEventType, amt?: number) => {
     switch (type) {
       case "initial_balance":
         return (
@@ -110,6 +122,19 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
         return (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
             <Receipt className="w-3 h-3" /> Charges / Fees (-)
+          </span>
+        );
+      case "carried_forward_pnl":
+        if (amt !== undefined && amt < 0) {
+          return (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">
+              <TrendingDown className="w-3 h-3" /> CF Loss (-)
+            </span>
+          );
+        }
+        return (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            <TrendingUp className="w-3 h-3" /> CF Profit (+)
           </span>
         );
     }
@@ -143,7 +168,7 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
         <div className="p-5 overflow-y-auto space-y-5">
           {/* Summary Ribbon */}
           {capitalSummary && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <div className="p-3 rounded border border-border bg-card/60">
                 <div className="text-[10px] uppercase font-semibold text-muted-foreground">Starting Capital</div>
                 <div className="text-sm font-bold font-mono text-foreground mt-0.5">
@@ -162,6 +187,25 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
                     "***"
                   ) : (
                     `₹${capitalSummary.allTime.netInflows.toLocaleString("en-IN")}`
+                  )}
+                </div>
+              </div>
+
+              <div className="p-3 rounded border border-border bg-card/60">
+                <div className="text-[10px] uppercase font-semibold text-muted-foreground">Carried-Forward P&L</div>
+                <div
+                  className={`text-sm font-bold font-mono mt-0.5 ${
+                    (capitalSummary.allTime.carriedForwardPnl ?? 0) >= 0
+                      ? "text-emerald-500"
+                      : "text-rose-500"
+                  }`}
+                >
+                  {privacyMode ? (
+                    "***"
+                  ) : (
+                    `${(capitalSummary.allTime.carriedForwardPnl ?? 0) >= 0 ? "+" : "-"}₹${Math.abs(
+                      capitalSummary.allTime.carriedForwardPnl ?? 0,
+                    ).toLocaleString("en-IN")}`
                   )}
                 </div>
               </div>
@@ -219,21 +263,32 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
                     <option value="deposit">Deposit (+)</option>
                     <option value="withdrawal">Withdrawal (-)</option>
                     <option value="charges">Monthly / Period Charges (-)</option>
+                    <option value="carried_forward_pnl">Carried-Forward P&L (Loss - / Profit +)</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-medium text-muted-foreground block mb-1">Amount (₹)</label>
+                  <label className="text-[11px] font-medium text-muted-foreground block mb-1">
+                    {eventType === "carried_forward_pnl" ? "P&L Amount (₹) (Negative for Loss)" : "Amount (₹)"}
+                  </label>
                   <input
                     type="number"
                     step="any"
-                    min="0"
-                    placeholder="e.g. 500000"
+                    placeholder={
+                      eventType === "carried_forward_pnl"
+                        ? "e.g. -135000 (loss) or 50000 (profit)"
+                        : "e.g. 500000"
+                    }
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     className="w-full h-8 px-2.5 text-xs font-mono rounded border border-border bg-background text-foreground focus:outline-hidden focus:border-primary"
                     required
                   />
+                  {eventType === "carried_forward_pnl" && (
+                    <span className="text-[10px] text-muted-foreground/80 mt-1 block">
+                      Use minus sign (e.g. <span className="font-mono text-rose-400">-135000</span>) for past novice losses.
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -334,12 +389,22 @@ export function ManageCapitalDialog({ open, onClose }: Props): React.ReactElemen
                               year: "numeric",
                             })}
                           </td>
-                          <td className="py-2 px-3 whitespace-nowrap">{getEventBadge(entry.eventType)}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">{getEventBadge(entry.eventType, entry.amount)}</td>
                           <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
                             {acc ? acc.label : "—"}
                           </td>
-                          <td className="py-2 px-3 text-right font-mono font-semibold whitespace-nowrap">
-                            ₹{entry.amount.toLocaleString("en-IN")}
+                          <td
+                            className={`py-2 px-3 text-right font-mono font-semibold whitespace-nowrap ${
+                              entry.eventType === "carried_forward_pnl"
+                                ? entry.amount >= 0
+                                  ? "text-emerald-500"
+                                  : "text-rose-500"
+                                : ""
+                            }`}
+                          >
+                            {entry.eventType === "carried_forward_pnl"
+                              ? `${entry.amount >= 0 ? "+" : "-"}₹${Math.abs(entry.amount).toLocaleString("en-IN")}`
+                              : `₹${entry.amount.toLocaleString("en-IN")}`}
                           </td>
                           <td className="py-2 px-3 text-muted-foreground text-[11px] truncate max-w-[180px]">
                             {entry.notes || "—"}

@@ -245,6 +245,66 @@ export class CapitalService {
   }
 
   /**
+   * Computes the maximum (peak) capital exposure and peak quantity held at any
+   * single point in time across the life of a multi-leg trade.
+   * Prevents inflated allocations when scaling in and out repeatedly.
+   */
+  public static computeTradePeakExposure(trade: Trade): {
+    peakPositionValue: number;
+    peakQuantity: number;
+  } {
+    const isLong = trade.direction === "long";
+    const legs = (trade.legs || []).slice().sort((a, b) => {
+      const aTime = a.executedAt instanceof Date ? a.executedAt.getTime() : new Date(a.executedAt).getTime();
+      const bTime = b.executedAt instanceof Date ? b.executedAt.getTime() : new Date(b.executedAt).getTime();
+      return aTime - bTime;
+    });
+
+    if (legs.length === 0) {
+      const fallbackQty = trade.openQuantity > 0 ? trade.openQuantity : trade.quantity;
+      return {
+        peakPositionValue: fallbackQty * trade.avgEntryPrice,
+        peakQuantity: fallbackQty,
+      };
+    }
+
+    let currentQty = 0;
+    let currentCostBasis = 0;
+    let peakQty = 0;
+    let peakPositionValue = 0;
+
+    for (const leg of legs) {
+      const isAdding = isLong ? leg.side === "buy" : leg.side === "sell";
+      if (isAdding) {
+        currentQty += leg.quantity;
+        currentCostBasis += leg.quantity * leg.avgPrice;
+      } else {
+        if (currentQty > 0) {
+          const avgCost = currentCostBasis / currentQty;
+          const reduceQty = Math.min(currentQty, leg.quantity);
+          currentQty -= reduceQty;
+          currentCostBasis = Math.max(0, currentCostBasis - reduceQty * avgCost);
+        }
+      }
+
+      if (currentCostBasis > peakPositionValue) {
+        peakPositionValue = currentCostBasis;
+      }
+      if (currentQty > peakQty) {
+        peakQty = currentQty;
+      }
+    }
+
+    if (peakPositionValue <= 0) {
+      const fallbackQty = trade.openQuantity > 0 ? trade.openQuantity : trade.quantity;
+      peakPositionValue = fallbackQty * trade.avgEntryPrice;
+      peakQty = fallbackQty;
+    }
+
+    return { peakPositionValue, peakQuantity: peakQty };
+  }
+
+  /**
    * Deterministically evaluates the continuous capital & NAV timeline.
    * Merges capital ledger entries and trades sorted by timestamp.
    * Computes point-in-time metrics for every trade and slices the requested period summary.
@@ -377,13 +437,13 @@ export class CapitalService {
       } else if (item.kind === "trade_open") {
         const t = item.trade;
         const capAtEntry = Math.max(0, runningCapital);
-        const positionValue = t.quantity * t.avgEntryPrice;
-        const allocationPct = capAtEntry > 0 ? (positionValue / capAtEntry) * 100 : 0;
+        const { peakPositionValue, peakQuantity } = CapitalService.computeTradePeakExposure(t);
+        const allocationPct = capAtEntry > 0 ? (peakPositionValue / capAtEntry) * 100 : 0;
         const realizedRocPct = capAtEntry > 0 ? (t.netPnl / capAtEntry) * 100 : 0;
 
         let plannedRiskPct: number | undefined = undefined;
         if (t.stopLoss && t.stopLoss > 0 && capAtEntry > 0) {
-          const riskAmount = t.quantity * Math.abs(t.avgEntryPrice - t.stopLoss);
+          const riskAmount = peakQuantity * Math.abs(t.avgEntryPrice - t.stopLoss);
           plannedRiskPct = (riskAmount / capAtEntry) * 100;
         }
 
@@ -391,6 +451,8 @@ export class CapitalService {
           tradeKey: t.tradeKey,
           portfolioCapitalAtEntry: capAtEntry,
           allocationPct,
+          peakPositionValue,
+          peakQuantity,
           realizedRocPct,
           plannedRiskPct,
         };

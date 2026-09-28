@@ -392,4 +392,61 @@ describe("CapitalService — Timeline & NAV Engine", () => {
     expect(resAll.summary.allTime.grossReturnPct).toBeCloseTo(-2.39, 1);
     expect(resAll.summary.allTime.netRealizedPnl).toBeCloseTo(-69309.72, 1);
   });
+
+  it("computes peak position allocation across multiple buy and sell scaling legs rather than summing gross buys", () => {
+    // Portfolio has 1,000,000 capital
+    const ledger: CapitalLedgerEntry[] = [
+      {
+        id: "l-1",
+        journalId: "j-1",
+        eventType: "initial_balance",
+        amount: 1000000,
+        timestamp: new Date("2026-08-01T00:00:00Z"),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    // User buys 2,000 @ 100, sells 1,500 @ 110, buys 2,000 @ 105, sells 2,500 @ 120
+    // Gross cumulative buys: 4,000 shares * ~102.5 avg = ~410,000 (would be 41% if summed)
+    // But peak exposure at any one point is 2,500 shares @ ~104 = ~260,000 (26%)
+    const scaledTrade: Trade = {
+      id: "t-scaled",
+      tradeKey: "tk-scaled",
+      journalId: "j-1",
+      journalAccountId: "acc-1",
+      symbol: "NSE:SCALED",
+      exchange: "NSE",
+      direction: "long",
+      status: "closed_win",
+      quantity: 4000, // Total gross buys
+      openQuantity: 0,
+      avgEntryPrice: 102.5,
+      avgExitPrice: 116.25,
+      grossPnl: 55000,
+      fees: 0,
+      netPnl: 55000,
+      returnPct: 13.4,
+      openedAt: new Date("2026-08-02T09:15:00Z"),
+      closedAt: new Date("2026-08-10T15:30:00Z"),
+      executionCount: 4,
+      legs: [
+        { id: "leg1", side: "buy", quantity: 2000, avgPrice: 100, totalValue: 200000, fee: 0, executedAt: new Date("2026-08-02T09:15:00Z"), fillCount: 1, brokerTradeIds: ["1"] },
+        { id: "leg2", side: "sell", quantity: 1500, avgPrice: 110, totalValue: 165000, fee: 0, executedAt: new Date("2026-08-03T10:00:00Z"), fillCount: 1, brokerTradeIds: ["2"] },
+        { id: "leg3", side: "buy", quantity: 2000, avgPrice: 105, totalValue: 210000, fee: 0, executedAt: new Date("2026-08-04T11:00:00Z"), fillCount: 1, brokerTradeIds: ["3"] },
+        { id: "leg4", side: "sell", quantity: 2500, avgPrice: 120, totalValue: 300000, fee: 0, executedAt: new Date("2026-08-10T15:30:00Z"), fillCount: 1, brokerTradeIds: ["4"] },
+      ],
+    };
+
+    const { tradeMetrics } = CapitalService.evaluateCapitalTimeline(ledger, [scaledTrade], "year:2026", new Date("2026-08-20"));
+    const metrics = tradeMetrics["t-scaled"];
+
+    expect(metrics).toBeDefined();
+    // Peak position value should be 260,000, NOT 410,000
+    expect(metrics?.peakPositionValue).toBe(260000);
+    expect(metrics?.peakQuantity).toBe(2500);
+
+    // Peak allocation % is 260,000 / 1,000,000 = 26.0% (NOT 41.0%!)
+    expect(metrics?.allocationPct).toBe(26.0);
+  });
 });

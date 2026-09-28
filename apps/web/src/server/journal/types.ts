@@ -206,6 +206,8 @@ export interface EnrichedTradeMetrics {
   tradeKey: string;
   portfolioCapitalAtEntry: number;
   allocationPct: number;
+  peakPositionValue?: number;
+  peakQuantity?: number;
   realizedRocPct: number;
   plannedRiskPct?: number;
 }

@@ -779,10 +779,15 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-muted-foreground">Position Allocation: </span>
+                                  <span className="text-muted-foreground">Peak Allocation: </span>
                                   <span className="font-mono font-medium">
                                     {privacyMode ? "***" : `${tMetrics.allocationPct.toFixed(1)}%`}
                                   </span>
+                                  {tMetrics.peakPositionValue && tMetrics.peakPositionValue > 0 && !privacyMode && (
+                                    <span className="text-[10px] text-muted-foreground ml-1">
+                                      (₹{Math.round(tMetrics.peakPositionValue).toLocaleString("en-IN")} max)
+                                    </span>
+                                  )}
                                 </div>
                                 <div>
                                   <span className="text-muted-foreground">Portfolio ROC: </span>

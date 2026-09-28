@@ -90,4 +90,42 @@ describe("Layout Store", () => {
     const state = useLayoutStore.getState();
     expect(state.channelContexts.blue.symbol).toBe("NSE:TCS");
   });
+
+  it("preserves active session symbol during layout rehydration from server", () => {
+    // 1. User selects symbol in current session
+    useLayoutStore.getState().updateGlobalContext({ symbol: "NSE:RELIANCE" });
+    expect(useLayoutStore.getState().globalContext.symbol).toBe("NSE:RELIANCE");
+
+    // 2. Incoming server state arrives with stale symbol
+    const serverState = {
+      layouts: useLayoutStore.getState().layouts,
+      activeLayoutId: useLayoutStore.getState().activeLayoutId,
+      maximizedPaneId: null,
+      channelContexts: { blue: {}, red: {}, green: {}, yellow: {} },
+      globalContext: { symbol: "NSE:NIFTY" },
+      theme: "dark" as const,
+    };
+
+    useLayoutStore.getState().initializeLayout(serverState);
+
+    // Active symbol must NOT be overwritten by the stale server state
+    expect(useLayoutStore.getState().globalContext.symbol).toBe("NSE:RELIANCE");
+  });
+
+  it("preserves active channel symbols during layout rehydration from server", () => {
+    useLayoutStore.getState().updateChannelContext("blue", { symbol: "NSE:INFY" });
+
+    const serverState = {
+      layouts: useLayoutStore.getState().layouts,
+      activeLayoutId: useLayoutStore.getState().activeLayoutId,
+      maximizedPaneId: null,
+      channelContexts: { blue: { symbol: "NSE:SBIN" }, red: {}, green: {}, yellow: {} },
+      globalContext: {},
+      theme: "dark" as const,
+    };
+
+    useLayoutStore.getState().initializeLayout(serverState);
+
+    expect(useLayoutStore.getState().channelContexts.blue.symbol).toBe("NSE:INFY");
+  });
 });

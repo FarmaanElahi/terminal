@@ -205,6 +205,7 @@ userDataRoute.put("/preferences", async (c) => {
     });
   }
 
+  let layoutRev = 0;
   // Update KV cache with fresh state
   if (c.env.CACHE) {
     try {
@@ -221,7 +222,7 @@ userDataRoute.put("/preferences", async (c) => {
         } catch {}
       }
 
-      const layoutRev = layoutRow?.revision ?? 0;
+      layoutRev = layoutRow?.revision ?? 0;
       const bundle: UserSyncBundle = {
         preferences: body.data as Record<string, unknown>,
         preferencesRevision: nextRevision,
@@ -245,6 +246,7 @@ userDataRoute.put("/preferences", async (c) => {
   return c.json({
     ok: true,
     revision: nextRevision,
+    combinedRevision: nextRevision + layoutRev,
     updatedAt: now.getTime(),
   });
 });
@@ -296,6 +298,7 @@ userDataRoute.put("/layouts", async (c) => {
     });
   }
 
+  let prefRev = 0;
   // Update KV cache with fresh state
   if (c.env.CACHE) {
     try {
@@ -312,7 +315,7 @@ userDataRoute.put("/layouts", async (c) => {
         } catch {}
       }
 
-      const prefRev = prefRow?.revision ?? 0;
+      prefRev = prefRow?.revision ?? 0;
       const bundle: UserSyncBundle = {
         preferences,
         preferencesRevision: prefRev,
@@ -336,6 +339,7 @@ userDataRoute.put("/layouts", async (c) => {
   return c.json({
     ok: true,
     revision: nextRevision,
+    combinedRevision: prefRev + nextRevision,
     updatedAt: now.getTime(),
   });
 });

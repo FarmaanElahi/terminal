@@ -37,8 +37,12 @@ class SyncManager {
       void this.revalidate();
     }, 100);
 
-    // Revalidate on tab focus
+    // Revalidate on tab focus (throttled to at most once per 30 seconds)
+    let lastFocusRevalidate = 0;
     window.addEventListener("focus", () => {
+      const now = Date.now();
+      if (now - lastFocusRevalidate < 30_000) return;
+      lastFocusRevalidate = now;
       void this.revalidate();
     });
 
@@ -116,13 +120,17 @@ class SyncManager {
           return;
         }
 
-        // Hydrate preferences from server if server has valid preferences
-        if (bundle.preferences) {
+        // Hydrate preferences from server if server has valid preferences and no local changes are pending
+        if (this.pendingPreferences !== null) {
+          console.log("[sync-manager] skipping preferences hydration: local changes pending push");
+        } else if (bundle.preferences) {
           usePrefsStore.getState().initialize(bundle.preferences);
         }
 
-        // Hydrate layouts from server if server has valid layout state
-        if (bundle.layouts && Array.isArray(bundle.layouts.layouts) && bundle.layouts.layouts.length > 0) {
+        // Hydrate layouts from server if server has valid layout state and no local changes are pending
+        if (this.pendingLayout !== null) {
+          console.log("[sync-manager] skipping layout hydration: local changes pending push");
+        } else if (bundle.layouts && Array.isArray(bundle.layouts.layouts) && bundle.layouts.layouts.length > 0) {
           useLayoutStore.getState().initializeLayout(bundle.layouts);
         }
 
@@ -256,8 +264,8 @@ class SyncManager {
         });
 
         if (res.ok) {
-          const json = (await res.json()) as { ok: boolean; revision: number; updatedAt: number };
-          useSyncStore.getState().setSynced(json.revision, json.updatedAt);
+          const json = (await res.json()) as { ok: boolean; revision: number; combinedRevision?: number; updatedAt: number };
+          useSyncStore.getState().setSynced(json.combinedRevision ?? json.revision, json.updatedAt);
         } else if (res.status === 401) {
           useSyncStore.getState().setStatus("idle");
         } else {
@@ -296,8 +304,8 @@ class SyncManager {
         });
 
         if (res.ok) {
-          const json = (await res.json()) as { ok: boolean; revision: number; updatedAt: number };
-          useSyncStore.getState().setSynced(json.revision, json.updatedAt);
+          const json = (await res.json()) as { ok: boolean; revision: number; combinedRevision?: number; updatedAt: number };
+          useSyncStore.getState().setSynced(json.combinedRevision ?? json.revision, json.updatedAt);
         } else if (res.status === 401) {
           useSyncStore.getState().setStatus("idle");
         } else {

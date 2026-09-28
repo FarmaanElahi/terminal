@@ -86,6 +86,7 @@ const DEFAULT_SETTINGS: Settings = {
     },
   ],
   quickSlots: {},
+  journalPrivacyMode: false,
 };
 
 export const DEFAULT_COLOR_LISTS: ReadonlyArray<List> = [

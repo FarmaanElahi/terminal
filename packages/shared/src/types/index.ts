@@ -491,6 +491,11 @@ export interface Settings {
    * a simple watchlist id. Kept in sync with quickSlotGroups.
    */
   quickSlots?: Partial<Record<QuickSlotKey, string>>;
+  /**
+   * Hide trade quantities, net P&L, and return percentages in Journal trade views.
+   * Masks sensitive profit/loss metrics with '***'. Only applies to trades, not executions.
+   */
+  journalPrivacyMode?: boolean;
 }
 
 export type QuickSlotKey = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0";

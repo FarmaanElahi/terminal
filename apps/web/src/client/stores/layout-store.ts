@@ -152,26 +152,22 @@ function getStoredState(): WorkspaceState {
   }
 }
 
-let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 function persistState(state: LayoutStore): void {
   if (typeof window === "undefined" || !window.localStorage) return;
-  if (saveTimeout !== null) clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(() => {
-    try {
-      const serializable: WorkspaceState = {
-        layouts: state.layouts,
-        activeLayoutId: state.activeLayoutId,
-        maximizedPaneId: null,
-        channelContexts: state.channelContexts,
-        globalContext: state.globalContext,
-        theme: state.theme,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-      syncManager.scheduleLayoutPush(serializable);
-    } catch (err) {
-      console.warn("[layout-store] save failed:", err);
-    }
-  }, 250);
+  const serializable: WorkspaceState = {
+    layouts: state.layouts,
+    activeLayoutId: state.activeLayoutId,
+    maximizedPaneId: null,
+    channelContexts: state.channelContexts,
+    globalContext: state.globalContext,
+    theme: state.theme,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+  } catch (err) {
+    console.warn("[layout-store] save failed:", err);
+  }
+  syncManager.scheduleLayoutPush(serializable);
 }
 
 // ─── Store ─────────────────────────────────────────────────────────
@@ -202,19 +198,49 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         document.documentElement.classList.add(theme);
       }
 
-      syncSet({
+      // Preserve active local symbol and channel symbols if set in current session
+      const currentGlobal = get().globalContext;
+      const currentChannels = get().channelContexts;
+      const targetSymbol = currentGlobal.symbol || serverState.globalContext?.symbol;
+
+      const mergedGlobal: ChannelContext = {
+        ...serverState.globalContext,
+        ...(targetSymbol ? { symbol: targetSymbol } : {}),
+      };
+
+      const mergedChannels = {
+        blue: { ...serverState.channelContexts?.blue, ...currentChannels.blue },
+        red: { ...serverState.channelContexts?.red, ...currentChannels.red },
+        green: { ...serverState.channelContexts?.green, ...currentChannels.green },
+        yellow: { ...serverState.channelContexts?.yellow, ...currentChannels.yellow },
+      };
+
+      // Set directly to avoid re-triggering a push of server data back to server
+      set({
         layouts: serverState.layouts,
         activeLayoutId: activeId,
         maximizedPaneId: null,
-        channelContexts: serverState.channelContexts ?? {
-          blue: {},
-          red: {},
-          green: {},
-          yellow: {},
-        },
-        globalContext: serverState.globalContext ?? {},
+        channelContexts: mergedChannels,
+        globalContext: mergedGlobal,
         theme,
       });
+
+      // Update localStorage synchronously
+      if (typeof window !== "undefined" && window.localStorage) {
+        try {
+          const serializable: WorkspaceState = {
+            layouts: serverState.layouts,
+            activeLayoutId: activeId,
+            maximizedPaneId: null,
+            channelContexts: mergedChannels,
+            globalContext: mergedGlobal,
+            theme,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+        } catch (err) {
+          console.warn("[layout-store] failed to persist to localStorage:", err);
+        }
+      }
     },
 
     // ─── Tree mutations ──────────────────────────────────────────────

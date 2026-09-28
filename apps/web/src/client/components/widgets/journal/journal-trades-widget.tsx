@@ -22,9 +22,12 @@ import {
   CheckCircle2,
   Calendar,
   Clock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import type { WidgetProps } from "../../../types/layout.js";
 import { useLayoutStore } from "../../../stores/layout-store.js";
+import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useJournalStore, type Trade, type TradeLeg } from "../../../stores/journal-store.js";
 import { JournalSymbolCell } from "./journal-symbol-cell";
 import { AddJournalAccountDialog } from "./add-journal-account-dialog";
@@ -75,6 +78,9 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
     recomputeTrades,
     updateAnnotation,
   } = useJournalStore();
+
+  const privacyMode = usePrefsStore((s) => s.settings.journalPrivacyMode ?? false);
+  const updateSettings = usePrefsStore((s) => s.updateSettings);
 
   const [selectedTradeAccountId, setSelectedTradeAccountId] = useState<string>("");
   const [showAddAccountModal, setShowAddAccountModal] = useState(false);
@@ -176,14 +182,24 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
             <div className="text-[10px] text-muted-foreground uppercase font-semibold">Closed Net P&L</div>
             <div
               className={`text-sm font-bold font-mono ${
-                metrics.netPnlTotal >= 0 ? "text-emerald-500" : "text-rose-500"
+                privacyMode
+                  ? "text-muted-foreground tracking-wider"
+                  : metrics.netPnlTotal >= 0
+                  ? "text-emerald-500"
+                  : "text-rose-500"
               }`}
             >
-              {metrics.netPnlTotal >= 0 ? "+" : ""}₹
-              {metrics.netPnlTotal.toLocaleString("en-IN", {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+              {privacyMode ? (
+                "***"
+              ) : (
+                <>
+                  {metrics.netPnlTotal >= 0 ? "+" : ""}₹
+                  {metrics.netPnlTotal.toLocaleString("en-IN", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </>
+              )}
             </div>
           </div>
           {metrics.netPnlTotal >= 0 ? (
@@ -288,10 +304,30 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
             {displayTrades.length} trades
           </span>
 
+          {/* Privacy Mode Toggle */}
+          <button
+            onClick={() => updateSettings({ journalPrivacyMode: !privacyMode })}
+            title={
+              privacyMode
+                ? "Privacy Mode Active (***) — Click to show trade Qty & P&L"
+                : "Privacy Mode Inactive — Click to hide trade Qty & P&L with ***"
+            }
+            className={`flex items-center gap-1 h-7 px-2 rounded border transition-colors cursor-pointer ${
+              privacyMode
+                ? "bg-primary/10 border-primary text-primary font-semibold"
+                : "bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground border-border"
+            }`}
+          >
+            {privacyMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            <span className="text-[11px] font-medium hidden sm:inline">
+              {privacyMode ? "Privacy (***)" : "Privacy"}
+            </span>
+          </button>
+
           <button
             onClick={() => void recomputeTrades()}
             title="Recompute Trade Matching"
-            className="flex items-center gap-1 h-7 px-2.5 rounded bg-muted hover:bg-muted/80 text-foreground transition-colors border border-border"
+            className="flex items-center gap-1 h-7 px-2.5 rounded bg-muted hover:bg-muted/80 text-foreground transition-colors border border-border cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             <span className="text-[11px] font-medium">Recompute</span>
@@ -409,11 +445,17 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                       </td>
                       <td className="py-2 px-2 text-center whitespace-nowrap">{statusBadge}</td>
                       <td className="py-2 px-3 text-right font-mono font-medium whitespace-nowrap">
-                        {t.quantity.toLocaleString("en-IN")}
-                        {isOpen && t.openQuantity > 0 && (
-                          <span className="text-muted-foreground text-[10px] block">
-                            (Open: {t.openQuantity.toLocaleString("en-IN")})
-                          </span>
+                        {privacyMode ? (
+                          <span className="text-muted-foreground font-bold tracking-wider">***</span>
+                        ) : (
+                          <>
+                            {t.quantity.toLocaleString("en-IN")}
+                            {isOpen && t.openQuantity > 0 && (
+                              <span className="text-muted-foreground text-[10px] block">
+                                (Open: {t.openQuantity.toLocaleString("en-IN")})
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="py-2 px-3 text-right font-mono whitespace-nowrap">
@@ -425,7 +467,9 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                           : "—"}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">
-                        {isOpen ? (
+                        {privacyMode ? (
+                          <span className="text-muted-foreground tracking-wider">***</span>
+                        ) : isOpen ? (
                           <span className="text-muted-foreground">—</span>
                         ) : (
                           <span className={t.netPnl >= 0 ? "text-emerald-500" : "text-rose-500"}>
@@ -438,7 +482,9 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                         )}
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-semibold whitespace-nowrap">
-                        {isOpen ? (
+                        {privacyMode ? (
+                          <span className="text-muted-foreground tracking-wider">***</span>
+                        ) : isOpen ? (
                           <span className="text-muted-foreground">—</span>
                         ) : (
                           <span className={t.returnPct >= 0 ? "text-emerald-500" : "text-rose-500"}>
@@ -525,13 +571,21 @@ export function JournalTradesWidget(_props: WidgetProps): React.ReactElement {
                                       {leg.orderId || "—"}
                                     </td>
                                     <td className="py-1.5 px-2 text-right font-medium">
-                                      {leg.quantity.toLocaleString("en-IN")}
+                                      {privacyMode ? (
+                                        <span className="text-muted-foreground font-bold tracking-wider">***</span>
+                                      ) : (
+                                        leg.quantity.toLocaleString("en-IN")
+                                      )}
                                     </td>
                                     <td className="py-1.5 px-2 text-right">
                                       ₹{leg.avgPrice.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </td>
                                     <td className="py-1.5 px-2 text-right">
-                                      ₹{leg.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      {privacyMode ? (
+                                        <span className="text-muted-foreground tracking-wider">***</span>
+                                      ) : (
+                                        `₹${leg.totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                      )}
                                     </td>
                                     <td className="py-1.5 px-2 text-center">
                                       <span className="inline-block bg-muted px-1.5 py-0.2 rounded text-muted-foreground text-[10px]">

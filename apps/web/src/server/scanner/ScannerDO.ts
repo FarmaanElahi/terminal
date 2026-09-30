@@ -67,10 +67,7 @@ export class ScannerDO extends DurableObject<Env> {
     // Hydrate matrix on cold wake purely from R2 ($0 Class B read)
     this.ctx.blockConcurrencyWhile(async () => {
       await this.loadSnapshotFromR2(this.market);
-      const session = getMarketSession(this.market);
-      if (session.isOpen) {
-        await this.initializeLiveDataPipeline();
-      }
+      await this.initializeLiveDataPipeline();
     });
   }
 
@@ -83,8 +80,7 @@ export class ScannerDO extends DurableObject<Env> {
     if (req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
-      const session = getMarketSession(this.market);
-      if (session.isOpen && !this.livePipelineInitialized) {
+      if (!this.livePipelineInitialized) {
         void this.initializeLiveDataPipeline();
       }
       return new Response(null, { status: 101, webSocket: client });
@@ -158,10 +154,7 @@ export class ScannerDO extends DurableObject<Env> {
 
     // 1. Ensure live pipeline is running or live snapshot in RAM is fresh (< 15s)
     if (!this.livePipelineInitialized) {
-      const session = getMarketSession(market);
-      if (session.isOpen) {
-        await this.initializeLiveDataPipeline();
-      }
+      await this.initializeLiveDataPipeline();
     }
 
     let candleVersion = this.snapshotCache.version;

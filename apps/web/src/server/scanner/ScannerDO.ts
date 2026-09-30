@@ -19,6 +19,10 @@ import { sortAndPaginate } from "./sort-paginator.js";
 import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
 import { TvWsDownloader } from "./tv-ws-downloader.js";
 import {
+  BAR_COUNT,
+  OFFSET_CLOSE,
+  OFFSET_HIGH,
+  OFFSET_LOW,
   type ScanRequest,
   type ScanResponse,
   type ScannerStatus,
@@ -31,6 +35,9 @@ import {
 import { fetchUpstoxV3Quotes, UpstoxRateLimitError } from "./upstox-quote-client.js";
 import { syncSymbolsToR2 } from "./sync-symbols.js";
 import { isTradingDay } from "./market-holiday-client.js";
+import { UpstoxWsFeed } from "./upstox-ws-feed.js";
+import type { LtpcTick } from "./feed-decoder.js";
+import { Scanner } from "./scanner.js";
 
 export class ScannerDO extends DurableObject<Env> {
   private market = "india";
@@ -45,6 +52,9 @@ export class ScannerDO extends DurableObject<Env> {
   private liveSource: "upstox" | "tradingview" = "tradingview";
   private upstoxBlockedUntil = 0; // Cooldown timestamp for 429 rate-limit circuit breaker
   private lastLiveFetchTs: number | null = null;
+  private upstoxWsFeed: UpstoxWsFeed | null = null;
+  private readonly scanners = new Map<string, Scanner>();
+  private livePipelineInitialized = false;
 
   constructor(
     ctx: DurableObjectState,
@@ -57,8 +67,10 @@ export class ScannerDO extends DurableObject<Env> {
     // Hydrate matrix on cold wake purely from R2 ($0 Class B read)
     this.ctx.blockConcurrencyWhile(async () => {
       await this.loadSnapshotFromR2(this.market);
-      // Arm market session alarm
-      await this.ensureAlarmArmed();
+      const session = getMarketSession(this.market);
+      if (session.isOpen) {
+        await this.initializeLiveDataPipeline();
+      }
     });
   }
 
@@ -71,7 +83,10 @@ export class ScannerDO extends DurableObject<Env> {
     if (req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
-      await this.ensureAlarmArmed();
+      const session = getMarketSession(this.market);
+      if (session.isOpen && !this.livePipelineInitialized) {
+        void this.initializeLiveDataPipeline();
+      }
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -140,10 +155,19 @@ export class ScannerDO extends DurableObject<Env> {
     const startTime = performance.now();
     const market = req.market ?? "india";
     this.market = market;
-    void this.ensureAlarmArmed();
 
-    // 1. Ensure live snapshot in RAM is fresh (< 15s)
-    const candleVersion = await this.refreshLiveQuotes(market);
+    // 1. Ensure live pipeline is running or live snapshot in RAM is fresh (< 15s)
+    if (!this.livePipelineInitialized) {
+      const session = getMarketSession(market);
+      if (session.isOpen) {
+        await this.initializeLiveDataPipeline();
+      }
+    }
+
+    let candleVersion = this.snapshotCache.version;
+    if (!this.livePipelineInitialized) {
+      candleVersion = await this.refreshLiveQuotes(market);
+    }
 
     // 2. Resolve candidate symbols (from explicit symbols array, or exchange filter)
     let candidateSymbols = req.symbols;
@@ -425,42 +449,119 @@ export class ScannerDO extends DurableObject<Env> {
     }
   }
 
-  // ─── Market-Aware Alarm (15-Second Active Heartbeat / Off-Hours Sleep & EOD) ─
+  /**
+   * Initializes the live market data pipeline:
+   * 1. Prefetches all symbols via Upstox REST to establish full OHLCV baseline
+   * 2. Connects Upstox WebSocket in ltpc mode for real-time tick streaming
+   */
+  private async initializeLiveDataPipeline(): Promise<void> {
+    if (this.livePipelineInitialized) return;
 
-  override async alarm(): Promise<void> {
-    const session = getMarketSession(this.market);
-
-    if (session.isOpen) {
-      try {
-        const oldVersion = this.snapshotCache.version;
-        const newVersion = await this.refreshLiveQuotes(this.market);
-        // If live quotes updated, broadcast fresh results to connected WebSocket clients
-        if (newVersion !== oldVersion) {
-          await this.broadcastToSubscribers();
+    // Lazy-load instruments from R2 if empty in memory
+    if (this.symbolToInstrumentKey.size === 0 && this.env.SYMBOLS_BUCKET) {
+      const mapping = await loadInstrumentsFromR2(this.env.SYMBOLS_BUCKET, this.market);
+      if (mapping) {
+        for (const [sym, key] of Object.entries(mapping)) {
+          this.symbolToInstrumentKey.set(sym, key);
+          this.instrumentKeyToSymbol.set(key, sym);
         }
-      } catch (err) {
-        console.warn(`[ScannerDO] Periodic snapshot refresh error:`, err);
       }
+    }
 
-      // Re-arm alarm in 10 seconds (10-second heartbeat) during active market hours
-      await this.ctx.storage.setAlarm(Date.now() + 10_000);
-    } else {
-      const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
-      const todayDateStr = new Date().toLocaleDateString("en-CA", { timeZone: tz });
-      const dayOfWeekStr = new Date().toLocaleDateString("en-US", { weekday: "short", timeZone: tz });
-      const isWeekday = !["Sat", "Sun"].includes(dayOfWeekStr);
-      const lastEod = await this.ctx.storage.get<string>("lastEodDate");
+    const token = await getUpstoxToken(this.env as Env);
+    if (!token) {
+      console.log("[ScannerDO] initializeLiveDataPipeline: No Upstox token found (UPSTOX_SECRET is unset or empty).");
+      return;
+    }
+    if (this.symbolToInstrumentKey.size === 0) {
+      console.log("[ScannerDO] initializeLiveDataPipeline: No instrument mappings found in memory or R2.");
+      return;
+    }
+    console.log(`[ScannerDO] Starting Upstox live pipeline with ${this.symbolToInstrumentKey.size} instruments...`);
 
-      if (isWeekday && lastEod !== todayDateStr) {
-        await this.runEodRoutine(todayDateStr);
-      } else {
-        console.log(
-          `[ScannerDO] Market ${this.market} active window closed (16:05 IST). Sleeping until next open at ${new Date(session.nextOpenMs).toISOString()}`,
-        );
+    const keys = Array.from(this.symbolToInstrumentKey.values());
+
+    // 1. One-time REST prefetch to establish baseline candle in matrix
+    try {
+      console.log(`[ScannerDO] Running one-time REST prefetch for ${keys.length} instruments...`);
+      const quotes = await fetchUpstoxV3Quotes(keys, token);
+      if (quotes.size > 0) {
+        let updatedCount = 0;
+        for (const [key, bar] of quotes) {
+          const sym = this.instrumentKeyToSymbol.get(key);
+          if (sym) {
+            let offset = this.matrix.getByteOffsetForSymbol(sym);
+            if (offset === undefined) {
+              const idx = this.matrix.allocateOrGetIndex(sym);
+              offset = this.matrix.getByteOffset(idx);
+            }
+            patchLiveBar(this.matrix.buffer, offset, bar);
+            updatedCount++;
+          }
+        }
+        if (updatedCount > 0) {
+          this.liveSource = "upstox";
+          this.lastLiveFetchTs = Date.now();
+          this.snapshotCache.bumpVersion();
+          console.log(`[ScannerDO] REST prefetch loaded ${updatedCount} live quotes`);
+        }
       }
+    } catch (err) {
+      console.warn("[ScannerDO] Upstox REST prefetch error:", err);
+    }
 
-      await this.ctx.storage.setAlarm(session.nextOpenMs);
-      // DO will now idle and unload from memory, saving 100% of RAM/CPU off-hours
+    // 2. Connect Upstox WebSocket for real-time ticks in LTPC mode
+    this.upstoxWsFeed = new UpstoxWsFeed({
+      onTick: (tick) => this.handleUpstoxTick(tick),
+      onStatus: (status) => console.log(`[ScannerDO] Upstox WS status: ${status}`),
+    });
+    this.upstoxWsFeed.setToken(token);
+    this.upstoxWsFeed.subscribe(keys);
+    this.livePipelineInitialized = true;
+  }
+
+  /**
+   * Handles each real-time LTPC tick from Upstox WebSocket:
+   * - Updates bar 499 close price to tick.ltp
+   * - Extends high if ltp > high
+   * - Extends low if ltp < low
+   * - Marks all active Scanners dirty for next backpressure cycle
+   */
+  private handleUpstoxTick(tick: LtpcTick): void {
+    const sym = this.instrumentKeyToSymbol.get(tick.instrumentKey);
+    if (!sym) return;
+
+    let offset = this.matrix.getByteOffsetForSymbol(sym);
+    if (offset === undefined) {
+      const idx = this.matrix.allocateOrGetIndex(sym);
+      offset = this.matrix.getByteOffset(idx);
+    }
+
+    const buf = this.matrix.buffer;
+    const last = BAR_COUNT - 1;
+
+    const h = new Float32Array(buf, offset + OFFSET_HIGH, BAR_COUNT);
+    const l = new Float32Array(buf, offset + OFFSET_LOW, BAR_COUNT);
+    const c = new Float32Array(buf, offset + OFFSET_CLOSE, BAR_COUNT);
+
+    c[last] = tick.ltp;
+
+    const currentHigh = h[last];
+    if (currentHigh === undefined || Number.isNaN(currentHigh) || tick.ltp > currentHigh) {
+      h[last] = tick.ltp;
+    }
+
+    const currentLow = l[last];
+    if (currentLow === undefined || Number.isNaN(currentLow) || tick.ltp < currentLow) {
+      l[last] = tick.ltp;
+    }
+
+    this.liveSource = "upstox";
+    this.lastLiveFetchTs = Date.now();
+
+    // Mark all active scanners dirty
+    for (const scanner of this.scanners.values()) {
+      scanner.markDirty();
     }
   }
 
@@ -510,19 +611,17 @@ export class ScannerDO extends DurableObject<Env> {
 
     await this.saveSnapshotToR2(this.market);
 
-    // Ensure session alarm is armed for market open
-    await this.ensureAlarmArmed();
-
     console.log(`[ScannerDO] Successfully rolled matrix for trading day ${targetDateStr}. Bar 498 now holds yesterday's finalized candle.`);
     return { ok: true, rolled: true };
   }
 
   /**
    * Executes post-market EOD processing:
-   * 1. Syncs active symbols to R2.
-   * 2. Bootstraps full 500-day bars from TradingView across the universe.
-   * 3. Prunes delisted stocks and saves matrix snapshot to R2.
-   * 4. Updates lastEodDate marker in DO storage.
+   * 1. Tears down live Upstox WebSocket feed and active scanners.
+   * 2. Syncs active symbols to R2.
+   * 3. Bootstraps full 500-day bars from TradingView across the universe.
+   * 4. Prunes delisted stocks and saves matrix snapshot to R2.
+   * 5. Updates lastEodDate marker in DO storage.
    */
   async runEodRoutine(dateStr?: string): Promise<void> {
     const tz = this.market === "india" ? "Asia/Kolkata" : "America/New_York";
@@ -530,6 +629,18 @@ export class ScannerDO extends DurableObject<Env> {
     console.log(
       `[ScannerDO] Running automated EOD routine for market ${this.market} (${effectiveDateStr})...`,
     );
+
+    // Cleanly tear down live WebSocket feed and scanners
+    if (this.upstoxWsFeed) {
+      this.upstoxWsFeed.dispose();
+      this.upstoxWsFeed = null;
+      this.livePipelineInitialized = false;
+    }
+    for (const [subId, scanner] of this.scanners) {
+      scanner.dispose();
+      this.scanners.delete(subId);
+    }
+
     try {
       if (this.env.SYMBOLS_BUCKET) {
         console.log(`[ScannerDO] Syncing symbols to R2...`);
@@ -571,25 +682,43 @@ export class ScannerDO extends DurableObject<Env> {
 
       if (msg.type === "subscribe" && msg.req) {
         const subId = msg.subId ?? "default";
-        const currentAttachment = (ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null) ?? {};
-        const subs = { ...(currentAttachment.subs ?? {}) };
-        subs[subId] = msg.req;
-        ws.serializeAttachment({ subs });
 
-        const result = await this.scan(msg.req);
-        ws.send(JSON.stringify({ type: "scan_update", id: msg.id, subId, ...result }));
+        // Dispose previous scanner for this subId if any
+        const existing = this.scanners.get(subId);
+        if (existing) {
+          existing.dispose();
+        }
+
+        const scanner = new Scanner({
+          subId,
+          req: msg.req,
+          ws,
+          matrix: this.matrix,
+          evaluator: this.evaluator,
+          getCandleVersion: () => this.snapshotCache.version,
+          initialId: msg.id,
+        });
+
+        this.scanners.set(subId, scanner);
+        await scanner.start();
         return;
       }
 
       if (msg.type === "unsubscribe") {
         const subId = msg.subId;
-        const currentAttachment = (ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null) ?? {};
         if (subId) {
-          const subs = { ...(currentAttachment.subs ?? {}) };
-          delete subs[subId];
-          ws.serializeAttachment(Object.keys(subs).length > 0 ? { subs } : null);
+          const scanner = this.scanners.get(subId);
+          if (scanner) {
+            scanner.dispose();
+            this.scanners.delete(subId);
+          }
         } else {
-          ws.serializeAttachment(null);
+          for (const [sId, scanner] of this.scanners) {
+            if (scanner.belongsTo(ws)) {
+              scanner.dispose();
+              this.scanners.delete(sId);
+            }
+          }
         }
         ws.send(JSON.stringify({ type: "unsubscribed", id: msg.id, subId }));
         return;
@@ -600,39 +729,21 @@ export class ScannerDO extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    for (const [subId, scanner] of this.scanners) {
+      if (scanner.belongsTo(ws)) {
+        scanner.dispose();
+        this.scanners.delete(subId);
+      }
+    }
     ws.close(code, reason);
   }
 
-  override async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
+  override async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
     console.error("[ScannerDO] WebSocket error:", error);
-  }
-
-  private async broadcastToSubscribers(): Promise<void> {
-    const sockets = this.ctx.getWebSockets();
-    if (sockets.length === 0) return;
-
-    for (const ws of sockets) {
-      const attachment = ws.deserializeAttachment() as { subs?: Record<string, ScanRequest>; req?: ScanRequest } | null;
-      if (!attachment) continue;
-
-      if (attachment.subs && Object.keys(attachment.subs).length > 0) {
-        for (const [subId, req] of Object.entries(attachment.subs)) {
-          if (req) {
-            try {
-              const result = await this.scan(req);
-              ws.send(JSON.stringify({ type: "scan_update", subId, ...result }));
-            } catch (err) {
-              console.error("[ScannerDO] broadcast error for subId", subId, err);
-            }
-          }
-        }
-      } else if (attachment.req) {
-        try {
-          const result = await this.scan(attachment.req);
-          ws.send(JSON.stringify({ type: "scan_update", ...result }));
-        } catch (err) {
-          console.error("[ScannerDO] broadcast error:", err);
-        }
+    for (const [subId, scanner] of this.scanners) {
+      if (scanner.belongsTo(ws)) {
+        scanner.dispose();
+        this.scanners.delete(subId);
       }
     }
   }
@@ -705,22 +816,6 @@ export class ScannerDO extends DurableObject<Env> {
       );
     } catch (err) {
       console.error(`[ScannerDO] Failed to save snapshot to R2:`, err);
-    }
-  }
-
-  private async ensureAlarmArmed(): Promise<void> {
-    try {
-      const currentAlarm = await this.ctx.storage.getAlarm();
-      if (currentAlarm === null) {
-        const session = getMarketSession(this.market);
-        if (session.isOpen) {
-          await this.ctx.storage.setAlarm(Date.now() + 10_000);
-        } else {
-          await this.ctx.storage.setAlarm(session.nextOpenMs);
-        }
-      }
-    } catch (err) {
-      console.warn("[ScannerDO] Failed to arm market alarm:", err);
     }
   }
 }

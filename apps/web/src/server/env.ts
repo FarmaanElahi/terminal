@@ -12,9 +12,7 @@ export interface Env {
   CACHE: KVNamespace;
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
-  UPSTOX_SECRET?: {
-    get(): Promise<string | null>;
-  };
+  UPSTOX_SECRET?: string;
   BROKER_ENCRYPTION_SECRET?: string;
 }
 

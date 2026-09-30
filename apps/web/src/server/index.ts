@@ -40,18 +40,6 @@ app.use(
 
 // ─── Health check ──────────────────────────────────────────────────────────────
 app.get("/api/health", async (c) => {
-  let secretType = typeof c.env?.UPSTOX_SECRET;
-  let hasGet = typeof c.env?.UPSTOX_SECRET?.get === "function";
-  let tokenLength = 0;
-  let secretError = null;
-  if (hasGet && c.env?.UPSTOX_SECRET) {
-    try {
-      const val = await c.env.UPSTOX_SECRET.get();
-      tokenLength = typeof val === "string" ? val.trim().length : 0;
-    } catch (err: any) {
-      secretError = err?.message || String(err);
-    }
-  }
   let scannerStatus = null;
   if (c.env?.SCANNER_DO) {
     try {
@@ -62,17 +50,10 @@ app.get("/api/health", async (c) => {
       scannerStatus = { error: err?.message || String(err) };
     }
   }
-  const rawEnv = c.env as unknown as Record<string, unknown>;
-  const rawKeys = Object.keys(c.env || {});
   return c.json({
     status: "ok",
     service: "terminal-web",
-    secretType,
-    hasGet,
-    tokenLength,
-    secretError,
     scannerStatus,
-    rawKeys,
   });
 });
 

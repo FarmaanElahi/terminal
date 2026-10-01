@@ -466,6 +466,9 @@ export class ScannerDO extends DurableObject<Env> {
       const ver = await this.snapshotCache.ensureFresh(this.matrix, market);
       this.liveSource = "tradingview";
       this.lastLiveFetchTs = Date.now();
+      for (const scanner of this.scanners.values()) {
+        scanner.markDirty();
+      }
       return ver;
     } catch (err) {
       console.warn("[ScannerDO] TradingView snapshot fallback error:", err);
@@ -633,9 +636,9 @@ export class ScannerDO extends DurableObject<Env> {
     this.liveSource = "upstox";
     this.lastLiveFetchTs = Date.now();
 
-    // Mark all active scanners dirty
+    // Mark all active scanners dirty with the specific ticked symbol
     for (const scanner of this.scanners.values()) {
-      scanner.markDirty();
+      scanner.markDirty(sym);
     }
   }
 
@@ -786,6 +789,7 @@ export class ScannerDO extends DurableObject<Env> {
           matrix: this.matrix,
           evaluator: this.evaluator,
           getCandleVersion: () => this.snapshotCache.version,
+          getSource: () => this.liveSource,
           initialId: msg.id,
         });
 

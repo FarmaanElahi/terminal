@@ -380,15 +380,36 @@ export function useScreenerData(
   requestedColumnsRef.current = requestedColumns;
 
   const applyScanResponse = useCallback((data: ScanResponse, colIds: string[]) => {
-    const mapped = mapScanRowsToScreenerRows(data.rows, colIds);
-    setRawRows(mapped);
-    setTotalCount(data.total);
-    setFilteredCount(data.filteredCount ?? data.filterCount ?? mapped.length);
-    setUnfilteredCount(data.total);
+    if (data.updateType === "diff") {
+      setRawRows((prev) => {
+        if (prev.length === 0) {
+          return mapScanRowsToScreenerRows(data.rows, colIds);
+        }
+        const incoming = mapScanRowsToScreenerRows(data.rows, colIds);
+        const incomingBySym = new Map(incoming.map((r) => [r.symbol, r]));
+        let hasChanges = false;
+        const next = prev.map((row) => {
+          const updated = incomingBySym.get(row.symbol);
+          if (updated) {
+            hasChanges = true;
+            return updated;
+          }
+          return row;
+        });
+        return hasChanges ? next : prev;
+      });
+    } else {
+      const mapped = mapScanRowsToScreenerRows(data.rows, colIds);
+      setRawRows(mapped);
+      setTotalCount(data.total);
+      setFilteredCount(data.filteredCount ?? data.filterCount ?? mapped.length);
+      setUnfilteredCount(data.total);
+      setStatus(mapped.length === 0 ? "empty" : "ready");
+    }
+
     setLastSnapshotAt(Date.now());
     setEvalDurationMs(data.evalDurationMs ?? null);
     setDurationMs(data.durationMs ?? null);
-    setStatus(mapped.length === 0 ? "empty" : "ready");
     setRefreshingSnapshot(false);
     inFlightRef.current = false;
   }, []);

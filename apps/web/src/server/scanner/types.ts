@@ -117,6 +117,7 @@ export interface ScanResponse {
   durationMs?: number;
   evalDurationMs?: number;
   source?: "upstox" | "tradingview";
+  updateType?: "full" | "diff";
 }
 
 export interface FeedTelemetryStatus {

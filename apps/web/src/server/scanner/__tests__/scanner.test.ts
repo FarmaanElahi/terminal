@@ -277,4 +277,112 @@ describe("Scanner Container", () => {
 
     scanner.dispose();
   });
+
+  it("sends updateType: diff with only ticked matching symbols on periodic broadcast", async () => {
+    const scanner = new Scanner({
+      subId: "test-diff-updates",
+      req: {
+        conditions: [{ formula: "close > 2000" }],
+        columns: [{ id: "c", formula: "close" }],
+      },
+      ws: mockWs as unknown as WebSocket,
+      matrix,
+      evaluator,
+      getCandleVersion: () => 1,
+      broadcastIntervalMs: 2000,
+    });
+
+    await scanner.start();
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+    const initial = JSON.parse(mockWs.send.mock.calls[0]![0] as string);
+    expect(initial.updateType).toBe("full");
+    expect(initial.rows.length).toBe(2);
+
+    // Only RELIANCE ticks
+    const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
+    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    relClose[499] = 2600;
+
+    scanner.markDirty("NSE:RELIANCE");
+    expect(scanner.currentDirtyCount).toBe(1);
+
+    // Advance 2 seconds
+    vi.advanceTimersByTime(2000);
+
+    expect(mockWs.send).toHaveBeenCalledTimes(2);
+    const diff = JSON.parse(mockWs.send.mock.calls[1]![0] as string);
+    expect(diff.updateType).toBe("diff");
+    // Only RELIANCE was computed and sent!
+    expect(diff.rows.length).toBe(1);
+    expect(diff.rows[0].symbol).toBe("NSE:RELIANCE");
+    expect(diff.rows[0].values[0]).toBe(2600);
+    expect(scanner.currentDirtyCount).toBe(0);
+
+    // Fast-forward another 2 seconds without any ticks: NO send should occur
+    vi.advanceTimersByTime(2000);
+    expect(mockWs.send).toHaveBeenCalledTimes(2);
+
+    scanner.dispose();
+  });
+
+  it("ignores ticks for non-matching symbols in broadcast cycle", async () => {
+    const scanner = new Scanner({
+      subId: "test-non-matching-ticks",
+      req: {
+        conditions: [{ formula: "close > 2000" }],
+      },
+      ws: mockWs as unknown as WebSocket,
+      matrix,
+      evaluator,
+      getCandleVersion: () => 1,
+      broadcastIntervalMs: 2000,
+    });
+
+    await scanner.start();
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+
+    // Tick arrives for a symbol not in the matching set
+    scanner.markDirty("NSE:INFY");
+    expect(scanner.currentDirtyCount).toBe(0);
+
+    vi.advanceTimersByTime(2000);
+    // Broadcast skipped because no matching symbols were dirty
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+
+    scanner.dispose();
+  });
+
+  it("dispatches full broadcast with source when fallback occurs", async () => {
+    let currentSource: "upstox" | "tradingview" = "upstox";
+    const scanner = new Scanner({
+      subId: "test-tv-fallback",
+      req: {
+        conditions: [{ formula: "close > 2000" }],
+      },
+      ws: mockWs as unknown as WebSocket,
+      matrix,
+      evaluator,
+      getCandleVersion: () => 1,
+      getSource: () => currentSource,
+      broadcastIntervalMs: 2000,
+    });
+
+    await scanner.start();
+    const initial = JSON.parse(mockWs.send.mock.calls[0]![0] as string);
+    expect(initial.source).toBe("upstox");
+
+    // TradingView fallback: source switches and markDirty() called without sym
+    currentSource = "tradingview";
+    scanner.markDirty();
+
+    vi.advanceTimersByTime(2000);
+
+    expect(mockWs.send).toHaveBeenCalledTimes(2);
+    const fallbackUpdate = JSON.parse(mockWs.send.mock.calls[1]![0] as string);
+    expect(fallbackUpdate.updateType).toBe("full");
+    expect(fallbackUpdate.source).toBe("tradingview");
+    expect(fallbackUpdate.rows.length).toBe(2);
+
+    scanner.dispose();
+  });
 });

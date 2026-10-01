@@ -240,7 +240,25 @@ export class ScannerTransport {
       const { type: _type, id: _id, subId: _subId, result, ...rest } = data;
       const res = (result ?? rest) as ScanResponse;
       const targetSubId = typeof data.subId === "string" ? data.subId : "default";
-      this.latestResponses.set(targetSubId, res);
+
+      if (res.updateType === "diff") {
+        const cached = this.latestResponses.get(targetSubId);
+        if (cached) {
+          const incomingBySym = new Map(res.rows.map((r) => [r.symbol, r]));
+          const mergedRows = cached.rows.map((r) => incomingBySym.get(r.symbol) ?? r);
+          this.latestResponses.set(targetSubId, {
+            ...cached,
+            rows: mergedRows,
+            source: res.source ?? cached.source,
+            durationMs: res.durationMs ?? cached.durationMs,
+            evalDurationMs: res.evalDurationMs ?? cached.evalDurationMs,
+          });
+        } else {
+          this.latestResponses.set(targetSubId, res);
+        }
+      } else {
+        this.latestResponses.set(targetSubId, res);
+      }
 
       if (data.id != null) {
         const idKey = String(data.id);

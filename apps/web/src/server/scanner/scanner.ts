@@ -28,6 +28,7 @@ export interface ScannerOptions {
   matrix: MatrixStore;
   evaluator: ScanEvaluator;
   getCandleVersion: () => number;
+  getSource?: () => "upstox" | "tradingview";
   intervalMs?: number;
   filterIntervalMs?: number;
   broadcastIntervalMs?: number;
@@ -41,11 +42,15 @@ export class Scanner {
   private readonly matrix: MatrixStore;
   private readonly evaluator: ScanEvaluator;
   private readonly getCandleVersion: () => number;
+  private readonly getSource?: () => "upstox" | "tradingview";
   private readonly initialId?: string;
 
   private liveFilter: boolean;
   private matchingSymbols: string[] = [];
+  private matchingSymbolsSet = new Set<string>();
+  private readonly dirtySymbols = new Set<string>();
   private totalCandidateCount = 0;
+  private needsFullBroadcast = true;
 
   private isFilterDirty = false;
   private isBroadcastDirty = false;
@@ -63,11 +68,11 @@ export class Scanner {
     this.matrix = opts.matrix;
     this.evaluator = opts.evaluator;
     this.getCandleVersion = opts.getCandleVersion;
+    this.getSource = opts.getSource;
     this.liveFilter = opts.req.liveFilter ?? false;
 
-    const baseInterval = opts.intervalMs ?? 5_000;
-    this.filterIntervalMs = opts.filterIntervalMs ?? baseInterval;
-    this.broadcastIntervalMs = opts.broadcastIntervalMs ?? baseInterval;
+    this.filterIntervalMs = opts.filterIntervalMs ?? 5_000;
+    this.broadcastIntervalMs = opts.broadcastIntervalMs ?? opts.intervalMs ?? 2_000;
     this.initialId = opts.initialId;
   }
 
@@ -79,6 +84,10 @@ export class Scanner {
     return this.matchingSymbols.length;
   }
 
+  get currentDirtyCount(): number {
+    return this.dirtySymbols.size;
+  }
+
   /**
    * Start the scanner: establishes initial membership, pushes the initial scan
    * result immediately, and arms decoupled interval timers for filtering and broadcasting.
@@ -87,15 +96,18 @@ export class Scanner {
     if (this.disposed) return;
 
     this.runFilterCycle();
-    this.runBroadcastCycle(this.initialId);
+    this.runBroadcastCycle(this.initialId, "full");
     this.isFilterDirty = false;
     this.isBroadcastDirty = false;
+    this.dirtySymbols.clear();
+    this.needsFullBroadcast = false;
 
-    // Decoupled 5-second interval timers
+    // Periodic filter cycle (default 5,000 ms)
     this.filterTimer = setInterval(() => {
       this.tickFilter();
     }, this.filterIntervalMs);
 
+    // Periodic broadcast cycle (default 2,000 ms)
     this.broadcastTimer = setInterval(() => {
       this.tickBroadcast();
     }, this.broadcastIntervalMs);
@@ -103,27 +115,44 @@ export class Scanner {
 
   /**
    * Marks that new market tick data has arrived.
-   * Both filter cycle (if liveFilter active) and broadcast cycle are marked dirty.
+   * If a specific symbol is provided, records it in dirtySymbols if it matches the current view.
+   * If symbol is omitted (e.g. bulk TradingView update), flags for full broadcast.
    */
-  markDirty(): void {
-    this.isFilterDirty = true;
-    this.isBroadcastDirty = true;
+  markDirty(sym?: string): void {
+    if (this.disposed) return;
+
+    if (sym !== undefined) {
+      if (this.matchingSymbolsSet.has(sym)) {
+        this.dirtySymbols.add(sym);
+        this.isBroadcastDirty = true;
+      }
+      if (this.liveFilter) {
+        this.isFilterDirty = true;
+      }
+    } else {
+      this.needsFullBroadcast = true;
+      this.isBroadcastDirty = true;
+      this.isFilterDirty = true;
+    }
   }
 
   /**
    * Updates the scan request configuration (e.g. filter/sort change or liveFilter toggle):
-   * Re-evaluates membership immediately and pushes fresh results to client.
+   * Re-evaluates membership immediately and pushes fresh full results to client.
    */
   updateRequest(req: ScanRequest, id?: string): void {
     if (this.disposed) return;
     this.req = req;
     this.liveFilter = req.liveFilter ?? false;
+    this.needsFullBroadcast = true;
 
     this.runFilterCycle();
-    this.runBroadcastCycle(id);
+    this.runBroadcastCycle(id, "full");
 
     this.isFilterDirty = false;
     this.isBroadcastDirty = false;
+    this.dirtySymbols.clear();
+    this.needsFullBroadcast = false;
   }
 
   /**
@@ -140,17 +169,42 @@ export class Scanner {
   tickFilter(): void {
     if (this.disposed || !this.isFilterDirty || !this.liveFilter) return;
     this.isFilterDirty = false;
+    const prevSymbols = this.matchingSymbols;
     this.runFilterCycle();
+
+    // If membership changed, flag that next broadcast must send a full table
+    if (this.hasMembershipChanged(prevSymbols, this.matchingSymbols)) {
+      this.needsFullBroadcast = true;
+      this.isBroadcastDirty = true;
+    }
+  }
+
+  private hasMembershipChanged(a: string[], b: string[]): boolean {
+    if (a.length !== b.length) return true;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return true;
+    }
+    return false;
   }
 
   /**
-   * Periodic broadcast tick: computes column values for current matchingSymbols,
-   * sorts/paginates, and sends updates over WebSocket.
+   * Periodic broadcast tick: computes column values and sends updates over WebSocket.
+   * If needsFullBroadcast: sends all matching symbols (full).
+   * Else if dirtySymbols has items: sends only the ticked symbols (diff).
+   * Else: skips transmission completely.
    */
   tickBroadcast(): void {
     if (this.disposed || !this.isBroadcastDirty) return;
     this.isBroadcastDirty = false;
-    this.runBroadcastCycle();
+
+    if (this.needsFullBroadcast) {
+      this.runBroadcastCycle(undefined, "full");
+      this.needsFullBroadcast = false;
+      this.dirtySymbols.clear();
+    } else if (this.dirtySymbols.size > 0) {
+      this.runBroadcastCycle(undefined, "diff");
+      this.dirtySymbols.clear();
+    }
   }
 
   /**
@@ -158,7 +212,12 @@ export class Scanner {
    */
   evaluate(): ScanResponse {
     this.runFilterCycle();
-    return this.runBroadcastCycle();
+    const res = this.runBroadcastCycle(undefined, "full");
+    return res ?? {
+      total: this.totalCandidateCount,
+      columns: [],
+      rows: [],
+    };
   }
 
   /**
@@ -187,7 +246,7 @@ export class Scanner {
 
   /**
    * Filter Stage: Evaluates filter conditions against the candidate universe.
-   * Updates `this.matchingSymbols` and flags `isBroadcastDirty = true`.
+   * Updates `this.matchingSymbols` and `this.matchingSymbolsSet`.
    */
   private runFilterCycle(): void {
     const candidates = this.resolveCandidateSymbols();
@@ -208,14 +267,22 @@ export class Scanner {
     );
 
     this.matchingSymbols = matches;
-    this.isBroadcastDirty = true;
+    this.matchingSymbolsSet = new Set(matches);
   }
 
   /**
-   * Broadcast Stage: Computes column values for the current `this.matchingSymbols`,
-   * sorts, paginates, and dispatches the payload to the WebSocket client.
+   * Broadcast Stage: Computes column values, formats payload, and dispatches to WebSocket client.
+   * If mode is "full": evaluates all matchingSymbols, applies sort/pagination.
+   * If mode is "diff": evaluates only the targetSymbols that received ticks.
    */
-  private runBroadcastCycle(id?: string): ScanResponse {
+  private runBroadcastCycle(id?: string, forceMode?: "full" | "diff"): ScanResponse | null {
+    const mode = forceMode ?? (this.needsFullBroadcast ? "full" : "diff");
+    const targetSymbols = mode === "full" ? this.matchingSymbols : Array.from(this.dirtySymbols);
+
+    if (mode === "diff" && targetSymbols.length === 0) {
+      return null;
+    }
+
     const startTime = performance.now();
     const candidates = this.resolveCandidateSymbols();
     const plan = compileExecutionPlan(
@@ -227,10 +294,14 @@ export class Scanner {
     const columnIds = plan.columns.map((c) => c.id);
 
     const evalStart = performance.now();
-    const rows = this.evaluator.computeColumns(plan, this.matrix, this.matchingSymbols);
+    const rows = this.evaluator.computeColumns(plan, this.matrix, targetSymbols);
     const evalDurationMs = Math.round((performance.now() - evalStart) * 100) / 100;
 
-    const paged = sortAndPaginate(rows, columnIds, this.req.sort, this.req.page);
+    const paged = mode === "full"
+      ? sortAndPaginate(rows, columnIds, this.req.sort, this.req.page)
+      : { rows, total: rows.length };
+
+    const source = this.getSource ? this.getSource() : "upstox";
 
     const result: ScanResponse = {
       total: this.totalCandidateCount,
@@ -242,7 +313,8 @@ export class Scanner {
       snapshotAgeMs: 0,
       durationMs: Math.round(performance.now() - startTime),
       evalDurationMs,
-      source: "upstox",
+      source,
+      updateType: mode,
     };
 
     this.send(result, id);
@@ -276,6 +348,8 @@ export class Scanner {
       clearInterval(this.broadcastTimer);
       this.broadcastTimer = null;
     }
+    this.dirtySymbols.clear();
+    this.matchingSymbolsSet.clear();
     this.isFilterDirty = false;
     this.isBroadcastDirty = false;
   }

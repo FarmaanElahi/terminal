@@ -189,4 +189,53 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
     expect(transport.getLatestResponse("pane-watchlist")).toEqual(res1);
     expect(transport.getLatestResponse("pane-screener")).toEqual(res2);
   });
+
+  it("merges updateType: diff into latestResponses cache so tab transitions preserve all rows", () => {
+    const transport = ScannerTransport.getInstance("india");
+
+    const initialFull: ScanResponse = {
+      total: 2,
+      filteredCount: 2,
+      durationMs: 4,
+      rows: [
+        { symbol: "NSE:RELIANCE", values: [2500] },
+        { symbol: "NSE:TCS", values: [3400] },
+      ],
+      columns: ["_last"],
+      updateType: "full",
+    };
+
+    // 1. Initial full scan received
+    // @ts-expect-error test simulation
+    transport.handleMessage({
+      type: "scan_result",
+      subId: "test-pane",
+      ...initialFull,
+    });
+
+    expect(transport.getLatestResponse("test-pane")).toEqual(initialFull);
+
+    // 2. Differential update arrives: only RELIANCE ticked with new price 2550
+    const diffUpdate: ScanResponse = {
+      total: 2,
+      filteredCount: 2,
+      durationMs: 1,
+      rows: [{ symbol: "NSE:RELIANCE", values: [2550] }],
+      columns: ["_last"],
+      updateType: "diff",
+    };
+
+    // @ts-expect-error test simulation
+    transport.handleMessage({
+      type: "scan_update",
+      subId: "test-pane",
+      ...diffUpdate,
+    });
+
+    // 3. Cached response must contain BOTH stocks with RELIANCE's updated price
+    const merged = transport.getLatestResponse("test-pane");
+    expect(merged?.rows.length).toBe(2);
+    expect(merged?.rows.find((r) => r.symbol === "NSE:RELIANCE")?.values[0]).toBe(2550);
+    expect(merged?.rows.find((r) => r.symbol === "NSE:TCS")?.values[0]).toBe(3400);
+  });
 });

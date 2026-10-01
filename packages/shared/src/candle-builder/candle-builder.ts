@@ -2,13 +2,14 @@
  * Feed-agnostic, resolution-aware CandleBuilder.
  *
  * Folds raw trade ticks ({ timestamp, price, volume? }) into real-time
- * candles for TradingView. Handles:
- *   - Arbitrary minute resolutions (1, 2, 3, 5, 10, 15, 30, 45, 60, 120, 240).
- *   - Higher timeframes (1D, 1W, 1M).
- *   - Session-anchored bucket alignment (e.g. 09:15 IST market open).
+ * candles. Supports:
+ *   - Arbitrary dynamic minute resolutions (1, 3, 5, 7, 13, 15, 30, 45, 60, 120, 240, etc.).
+ *   - Arbitrary dynamic higher timeframes (1D, 2D, 1W, 2W, 1M, 3M, 6M, 12M).
+ *   - Session-anchored bucket alignment (09:15 IST market open for India NSE/BSE).
+ *   - Strict 12:00:00 AM UTC (00:00:00 UTC) timestamps for Daily, Weekly, and Monthly/Macro bars.
+ *   - Exact starting UTC timestamps for intraday minute bars.
  *   - In-place candle mutation and bucket rollover (onBarClose + onBarUpdate).
- *   - Historical seeding to resume trailing in-progress candles.
- *   - Explicit lifecycle disposal on teardown.
+ *   - Single-candle in-memory storage (zero historical retention).
  */
 
 export interface CandleTick {
@@ -30,33 +31,91 @@ export interface BuiltCandle {
   volume: number;
 }
 
-export type ResolutionString =
-  | "1"
-  | "2"
-  | "3"
-  | "5"
-  | "10"
-  | "15"
-  | "30"
-  | "45"
-  | "60"
-  | "120"
-  | "240"
-  | "D"
-  | "1D"
-  | "W"
-  | "1W"
-  | "M"
-  | "1M"
-  | string;
+/** [timestamp_ms, open, high, low, close, volume] */
+export type CandleTuple = [number, number, number, number, number, number];
+
+export function candleToTuple(candle: BuiltCandle): CandleTuple {
+  return [candle.time, candle.open, candle.high, candle.low, candle.close, candle.volume];
+}
+
+export function tupleToCandle(tuple: CandleTuple): BuiltCandle {
+  return {
+    time: tuple[0],
+    open: tuple[1],
+    high: tuple[2],
+    low: tuple[3],
+    close: tuple[4],
+    volume: tuple[5],
+  };
+}
+
+export type TimeUnit = "minute" | "day" | "week" | "month";
+
+export interface ParsedTimeframe {
+  readonly raw: string;
+  readonly multiplier: number;
+  readonly unit: TimeUnit;
+  readonly stepMinutes?: number;
+}
+
+/**
+ * Parses any arbitrary timeframe string without hardcoded tables:
+ * Examples: "1", "1m", "7m", "15m", "45m", "1h", "2h", "1D", "2D", "1W", "1M", "3M", "6M", "12M", "1Y".
+ */
+export function parseTimeframe(resolution: string): ParsedTimeframe {
+  const raw = String(resolution).trim();
+  const upper = raw.toUpperCase();
+
+  // Match optional number followed by unit letter: ^(\d+)?([MHDWY])?$
+  const match = upper.match(/^(\d+)?([A-Z])?$/);
+  if (!match) {
+    return { raw, multiplier: 1, unit: "minute", stepMinutes: 1 };
+  }
+
+  const numPart = match[1];
+  const unitPart = match[2];
+  const n = numPart ? parseInt(numPart, 10) : 1;
+  const multiplier = Number.isFinite(n) && n > 0 ? n : 1;
+
+  if (unitPart === "D") {
+    return { raw, multiplier, unit: "day" };
+  }
+  if (unitPart === "W") {
+    return { raw, multiplier, unit: "week" };
+  }
+  if (unitPart === "Y") {
+    return { raw, multiplier: multiplier * 12, unit: "month" };
+  }
+  if (unitPart === "M") {
+    // If just "M" or "1M", "3M", "12M" -> month unit
+    // Note: if user passes "1m" (lowercase m), it might be minute or month.
+    // By convention in trading:
+    // "m" / minutes without unit or with lowercase 'm' (or <= 240) = minute,
+    // "M" uppercase with no digits or "1M", "3M", "12M" = month.
+    if (raw.endsWith("m") && !raw.endsWith("M") && multiplier <= 360) {
+      return { raw, multiplier, unit: "minute", stepMinutes: multiplier };
+    }
+    return { raw, multiplier, unit: "month" };
+  }
+  if (unitPart === "H") {
+    return { raw, multiplier, unit: "minute", stepMinutes: multiplier * 60 };
+  }
+
+  // Default: minute unit (e.g. "1", "5", "15m")
+  return { raw, multiplier, unit: "minute", stepMinutes: multiplier };
+}
+
+// ─── India NSE/BSE Market Session Constants ──────────────────────────────────
+// Note: India equity regular session begins at 09:15 AM IST (555 minutes from midnight).
+// India Standard Time (IST) is UTC+5:30 (+330 minutes).
+export const INDIA_SESSION_OPEN_MINUTE = 555; // 09:15 AM IST
+export const INDIA_TIMEZONE_OFFSET_MINUTES = 330; // +5:30
 
 export interface CandleBuilderOptions {
-  /** Resolution string (e.g. "1", "5", "15", "60", "1D", "1W"). */
-  resolution: ResolutionString;
+  /** Resolution string (e.g. "1", "5", "15", "60", "1h", "1D", "1W", "1M", "12M"). */
+  resolution: string;
   /**
-   * Session start offset from midnight in minutes (e.g. 555 for 09:15 IST).
-   * Used for intraday minute resolutions so 5m/15m/75m bars align to the market open.
-   * Default is 555 (09:15). Set to 0 for standard clock alignment.
+   * Session start offset from midnight in minutes (default: 555 for 09:15 IST, India NSE/BSE).
    */
   sessionOpenMinute?: number;
   /**
@@ -70,14 +129,9 @@ export interface CandleBuilderOptions {
 }
 
 export class CandleBuilder {
-  private readonly resolution: ResolutionString;
-  private readonly resolutionMinutes: number | null; // null if 1D/1W/1M
-  private readonly isDaily: boolean;
-  private readonly isWeekly: boolean;
-  private readonly isMonthly: boolean;
-
-  private readonly sessionOpenMinute: number;
-  private readonly timezoneOffsetMinutes: number;
+  readonly parsed: ParsedTimeframe;
+  readonly sessionOpenMinute: number;
+  readonly timezoneOffsetMinutes: number;
 
   private activeCandle: BuiltCandle | null = null;
   private onBarUpdate?: (bar: BuiltCandle) => void;
@@ -85,45 +139,19 @@ export class CandleBuilder {
   private isDisposed = false;
 
   constructor(opts: CandleBuilderOptions) {
-    this.resolution = opts.resolution;
-    this.sessionOpenMinute = opts.sessionOpenMinute ?? 555; // 09:15 default
-    this.timezoneOffsetMinutes = opts.timezoneOffsetMinutes ?? 330; // IST default
+    this.parsed = parseTimeframe(opts.resolution);
+    this.sessionOpenMinute = opts.sessionOpenMinute ?? INDIA_SESSION_OPEN_MINUTE;
+    this.timezoneOffsetMinutes = opts.timezoneOffsetMinutes ?? INDIA_TIMEZONE_OFFSET_MINUTES;
     this.onBarUpdate = opts.onBarUpdate;
     this.onBarClose = opts.onBarClose;
-
-    const res = String(opts.resolution).toUpperCase().trim();
-    if (res === "D" || res === "1D") {
-      this.isDaily = true;
-      this.isWeekly = false;
-      this.isMonthly = false;
-      this.resolutionMinutes = null;
-    } else if (res === "W" || res === "1W") {
-      this.isDaily = false;
-      this.isWeekly = true;
-      this.isMonthly = false;
-      this.resolutionMinutes = null;
-    } else if (res === "M" || res === "1M") {
-      this.isDaily = false;
-      this.isWeekly = false;
-      this.isMonthly = true;
-      this.resolutionMinutes = null;
-    } else {
-      this.isDaily = false;
-      this.isWeekly = false;
-      this.isMonthly = false;
-      const parsed = parseInt(res, 10);
-      this.resolutionMinutes = !Number.isNaN(parsed) && parsed > 0 ? parsed : 1;
-    }
   }
 
-  /** Get configured resolution string. */
-  getResolution(): ResolutionString {
-    return this.resolution;
+  get resolution(): string {
+    return this.parsed.raw;
   }
 
   /**
    * Pre-seed the builder with the latest historical candle.
-   * If the candle matches the current bucket, it is adopted as the active candle.
    */
   seed(candles: readonly BuiltCandle[]): void {
     if (this.isDisposed || candles.length === 0) return;
@@ -133,20 +161,34 @@ export class CandleBuilder {
     }
   }
 
+  /**
+   * Pre-seed directly from a CandleTuple.
+   */
+  seedTuple(tuple: CandleTuple): void {
+    if (this.isDisposed) return;
+    const baseline = tupleToCandle(tuple);
+    if (this.activeCandle === null || this.activeCandle.time < baseline.time) {
+      this.activeCandle = baseline;
+    } else if (this.activeCandle.time === baseline.time) {
+      this.activeCandle.open = baseline.open;
+      this.activeCandle.high = Math.max(baseline.high, this.activeCandle.high);
+      this.activeCandle.low = Math.min(baseline.low, this.activeCandle.low);
+      this.activeCandle.volume = baseline.volume + this.activeCandle.volume;
+    }
+  }
+
   /** Get the current forming in-progress candle, if any. */
   getActiveCandle(): BuiltCandle | null {
     return this.activeCandle ? { ...this.activeCandle } : null;
   }
 
+  getActiveTuple(): CandleTuple | null {
+    return this.activeCandle ? candleToTuple(this.activeCandle) : null;
+  }
+
   /**
-   * Ingest a single raw trade tick.
-   *
-   * If the tick lands in the active bucket:
-   *   - Updates high, low, close, volume and fires `onBarUpdate`.
-   *
-   * If the tick advances past the active bucket:
-   *   - Fires `onBarClose` for the completed candle.
-   *   - Opens a new candle and fires `onBarUpdate`.
+   * Ingest a single raw trade tick:
+   * Updates forming candle or detects bucket boundary rollover.
    */
   addTick(tick: CandleTick): { update?: BuiltCandle; closed?: BuiltCandle } {
     if (this.isDisposed) return {};
@@ -189,7 +231,7 @@ export class CandleBuilder {
         volume,
       };
     } else {
-      // Out of order tick older than active bucket — ignore to avoid corruption
+      // Out-of-order tick older than active bucket: ignore
       return {};
     }
 
@@ -202,32 +244,53 @@ export class CandleBuilder {
   }
 
   /**
-   * Calculate bucket start timestamp in UTC epoch milliseconds.
+   * Calculate bucket start timestamp in UTC epoch milliseconds:
+   * - Daily, Weekly, and Monthly/Macro bars strictly start at 12:00:00 AM UTC (00:00:00 UTC).
+   * - Intraday minute bars start at their exact starting time in UTC.
    */
   getBucketStart(timestampMs: number): number {
-    if (this.isDaily) {
-      // 00:00:00 UTC of the day
-      const d = new Date(timestampMs);
-      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    if (this.parsed.unit === "day") {
+      const localDate = new Date(timestampMs + this.timezoneOffsetMinutes * 60_000);
+      const dayFloorUtc = Date.UTC(
+        localDate.getUTCFullYear(),
+        localDate.getUTCMonth(),
+        localDate.getUTCDate(),
+        0,
+        0,
+        0,
+      );
+      if (this.parsed.multiplier === 1) return dayFloorUtc;
+      const epochDays = Math.floor(dayFloorUtc / 86_400_000);
+      return Math.floor(epochDays / this.parsed.multiplier) * this.parsed.multiplier * 86_400_000;
     }
 
-    if (this.isWeekly) {
-      // Monday 00:00:00 UTC of the week
-      const d = new Date(timestampMs);
-      const day = d.getUTCDay();
-      // Monday is 1; if Sunday (0), distance is 6 days back
-      const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
-      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), diff);
+    if (this.parsed.unit === "week") {
+      const localDate = new Date(timestampMs + this.timezoneOffsetMinutes * 60_000);
+      const day = localDate.getUTCDay();
+      const diffDays = localDate.getUTCDate() - day + (day === 0 ? -6 : 1);
+      const mondayUtc = Date.UTC(
+        localDate.getUTCFullYear(),
+        localDate.getUTCMonth(),
+        diffDays,
+        0,
+        0,
+        0,
+      );
+      if (this.parsed.multiplier === 1) return mondayUtc;
+      const epochWeeks = Math.floor(mondayUtc / (7 * 86_400_000));
+      return Math.floor(epochWeeks / this.parsed.multiplier) * this.parsed.multiplier * (7 * 86_400_000);
     }
 
-    if (this.isMonthly) {
-      // 1st of the month 00:00:00 UTC
-      const d = new Date(timestampMs);
-      return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+    if (this.parsed.unit === "month") {
+      const localDate = new Date(timestampMs + this.timezoneOffsetMinutes * 60_000);
+      const month = localDate.getUTCMonth();
+      const stepMonths = this.parsed.multiplier;
+      const bucketMonth = Math.floor(month / stepMonths) * stepMonths;
+      return Date.UTC(localDate.getUTCFullYear(), bucketMonth, 1, 0, 0, 0);
     }
 
     // Intraday minute resolutions
-    const stepMinutes = this.resolutionMinutes ?? 1;
+    const stepMinutes = this.parsed.stepMinutes ?? 1;
     const tzOffsetMs = this.timezoneOffsetMinutes * 60_000;
     const localMs = timestampMs + tzOffsetMs;
 
@@ -238,7 +301,7 @@ export class CandleBuilder {
 
     let bucketMinuteInDay: number;
     if (deltaFromSessionOpen >= 0) {
-      // Aligned with session open (e.g. 09:15 IST)
+      // Regular trading session (>= 09:15 IST)
       const bucketIndex = Math.floor(deltaFromSessionOpen / stepMinutes);
       bucketMinuteInDay = this.sessionOpenMinute + bucketIndex * stepMinutes;
     } else {

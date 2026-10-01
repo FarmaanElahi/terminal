@@ -12,7 +12,8 @@
     "dev": "pnpm -r --parallel dev",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint"
+    "lint": "pnpm -r lint",
+    "live:ticks": "node apps/web/scripts/watch-live-ticks.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

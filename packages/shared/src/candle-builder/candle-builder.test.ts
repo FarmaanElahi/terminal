@@ -210,4 +210,48 @@ describe("CandleBuilder", () => {
     expect(onBarUpdate).toHaveBeenCalledTimes(1); // Only the pre-dispose call
     expect(onBarClose).not.toHaveBeenCalled();
   });
+
+  it("handles non-standard dynamic minute resolutions (7m, 13m, 45m, 3h)", () => {
+    const builder7m = new CandleBuilder({ resolution: "7m" });
+    expect(builder7m.parsed.multiplier).toBe(7);
+    expect(builder7m.parsed.stepMinutes).toBe(7);
+    expect(builder7m.getBucketStart(T_0915_IST + 5 * 60_000)).toBe(T_0915_IST);
+    expect(builder7m.getBucketStart(T_0915_IST + 7 * 60_000)).toBe(T_0915_IST + 7 * 60_000);
+
+    const builder13m = new CandleBuilder({ resolution: "13m" });
+    expect(builder13m.parsed.stepMinutes).toBe(13);
+    expect(builder13m.getBucketStart(T_0915_IST + 12 * 60_000)).toBe(T_0915_IST);
+
+    const builder45m = new CandleBuilder({ resolution: "45m" });
+    expect(builder45m.parsed.stepMinutes).toBe(45);
+    expect(builder45m.getBucketStart(T_0915_IST + 44 * 60_000)).toBe(T_0915_IST);
+    expect(builder45m.getBucketStart(T_0915_IST + 45 * 60_000)).toBe(T_0915_IST + 45 * 60_000);
+
+    const builder3h = new CandleBuilder({ resolution: "3h" });
+    expect(builder3h.parsed.stepMinutes).toBe(180);
+    expect(builder3h.getBucketStart(T_0915_IST + 179 * 60_000)).toBe(T_0915_IST);
+    expect(builder3h.getBucketStart(T_0915_IST + 180 * 60_000)).toBe(T_0915_IST + 180 * 60_000);
+  });
+
+  it("enforces strict 12:00:00 AM UTC (00:00:00 UTC) for 1D, 1W, 6M, 12M", () => {
+    // 2024-03-15 14:30 IST is 2024-03-15 09:00 UTC
+    const ts = Date.UTC(2024, 2, 15, 9, 0, 0);
+
+    // Daily -> strictly 2024-03-15 00:00:00 UTC
+    const builder1D = new CandleBuilder({ resolution: "1D" });
+    expect(builder1D.getBucketStart(ts)).toBe(Date.UTC(2024, 2, 15, 0, 0, 0));
+
+    // Weekly -> strictly Monday 2024-03-11 00:00:00 UTC
+    const builder1W = new CandleBuilder({ resolution: "1W" });
+    expect(builder1W.getBucketStart(ts)).toBe(Date.UTC(2024, 2, 11, 0, 0, 0));
+
+    // 6M (half-yearly) -> strictly Jan 1, 2024 00:00:00 UTC
+    const builder6M = new CandleBuilder({ resolution: "6M" });
+    expect(builder6M.getBucketStart(ts)).toBe(Date.UTC(2024, 0, 1, 0, 0, 0));
+
+    // 12M (yearly) -> strictly Jan 1, 2024 00:00:00 UTC
+    const builder12M = new CandleBuilder({ resolution: "12M" });
+    expect(builder12M.getBucketStart(ts)).toBe(Date.UTC(2024, 0, 1, 0, 0, 0));
+  });
 });
+

@@ -23,6 +23,7 @@ import {
   OFFSET_CLOSE,
   OFFSET_HIGH,
   OFFSET_LOW,
+  OFFSET_VOLUME,
   type ScanRequest,
   type ScanResponse,
   type ScannerStatus,
@@ -536,6 +537,7 @@ export class ScannerDO extends DurableObject<Env> {
     const h = new Float32Array(buf, offset + OFFSET_HIGH, BAR_COUNT);
     const l = new Float32Array(buf, offset + OFFSET_LOW, BAR_COUNT);
     const c = new Float32Array(buf, offset + OFFSET_CLOSE, BAR_COUNT);
+    const v = new Float32Array(buf, offset + OFFSET_VOLUME, BAR_COUNT);
 
     c[last] = tick.ltp;
 
@@ -547,6 +549,11 @@ export class ScannerDO extends DurableObject<Env> {
     const currentLow = l[last];
     if (currentLow === undefined || Number.isNaN(currentLow) || tick.ltp < currentLow) {
       l[last] = tick.ltp;
+    }
+
+    if (tick.ltq > 0) {
+      const currentVol = v[last];
+      v[last] = (currentVol === undefined || Number.isNaN(currentVol) ? 0 : currentVol) + tick.ltq;
     }
 
     this.liveSource = "upstox";

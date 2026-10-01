@@ -118,6 +118,17 @@ export interface ScanResponse {
   source?: "upstox" | "tradingview";
 }
 
+export interface FeedTelemetryStatus {
+  totalTicks: number;
+  windowTicks: number;
+  ticksPerSec: number;
+  activeSymbols1m: number;
+  activeSymbolsToday: number;
+  totalSubscribed: number;
+  silentSymbolsCount: number;
+  silentSample?: string[];
+}
+
 export interface ScannerStatus {
   ready: boolean;
   stockCount: number;
@@ -130,4 +141,5 @@ export interface ScannerStatus {
   source?: "upstox" | "tradingview";
   circuitBreakerOpen?: boolean;
   circuitBreakerUntil?: number | null;
+  feedTelemetry?: FeedTelemetryStatus;
 }

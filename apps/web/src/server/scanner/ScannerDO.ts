@@ -56,6 +56,12 @@ export class ScannerDO extends DurableObject<Env> {
   private upstoxWsFeed: UpstoxWsFeed | null = null;
   private readonly scanners = new Map<string, Scanner>();
   private livePipelineInitialized = false;
+  private totalTicksReceived = 0;
+  private windowTicksReceived = 0;
+  private readonly symbolsTickedToday = new Set<string>();
+  private readonly symbolsTickedWindow = new Set<string>();
+  private lastTelemetryLogTs = Date.now();
+  private telemetryInterval: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     ctx: DurableObjectState,
@@ -341,6 +347,20 @@ export class ScannerDO extends DurableObject<Env> {
 
   async getStatus(): Promise<ScannerStatus> {
     const isCircuitBreakerOpen = Date.now() < this.upstoxBlockedUntil;
+    const now = Date.now();
+    const elapsedSec = Math.max(1, Math.round((now - this.lastTelemetryLogTs) / 1000));
+    const tps = Math.round(this.windowTicksReceived / elapsedSec);
+    const totalSubscribed = this.symbolToInstrumentKey.size;
+    const silentSymbols: string[] = [];
+    if (totalSubscribed > 0) {
+      for (const sym of this.symbolToInstrumentKey.keys()) {
+        if (!this.symbolsTickedToday.has(sym)) {
+          silentSymbols.push(sym);
+          if (silentSymbols.length >= 10) break;
+        }
+      }
+    }
+
     return {
       ready: true,
       stockCount: this.matrix.size,
@@ -356,6 +376,16 @@ export class ScannerDO extends DurableObject<Env> {
       source: this.liveSource,
       circuitBreakerOpen: isCircuitBreakerOpen,
       circuitBreakerUntil: isCircuitBreakerOpen ? this.upstoxBlockedUntil : null,
+      feedTelemetry: {
+        totalTicks: this.totalTicksReceived,
+        windowTicks: this.windowTicksReceived,
+        ticksPerSec: tps,
+        activeSymbols1m: this.symbolsTickedWindow.size,
+        activeSymbolsToday: this.symbolsTickedToday.size,
+        totalSubscribed,
+        silentSymbolsCount: Math.max(0, totalSubscribed - this.symbolsTickedToday.size),
+        silentSample: silentSymbols,
+      },
     };
   }
 
@@ -512,6 +542,38 @@ export class ScannerDO extends DurableObject<Env> {
     this.upstoxWsFeed.setToken(token);
     this.upstoxWsFeed.subscribe(keys);
     this.livePipelineInitialized = true;
+
+    if (!this.telemetryInterval) {
+      this.telemetryInterval = setInterval(() => {
+        const now = Date.now();
+        if (now - this.lastTelemetryLogTs >= 60_000) {
+          this.logFeedTelemetry(now);
+        }
+      }, 60_000);
+    }
+  }
+
+  /**
+   * Logs a periodic 1-minute summary of incoming WebSocket tick velocity and symbol coverage.
+   */
+  private logFeedTelemetry(now = Date.now()): void {
+    const elapsedSec = Math.max(1, Math.round((now - this.lastTelemetryLogTs) / 1000));
+    const tps = Math.round(this.windowTicksReceived / elapsedSec);
+    const totalSubscribed = this.symbolToInstrumentKey.size;
+    const windowSymbolsCount = this.symbolsTickedWindow.size;
+    const todaySymbolsCount = this.symbolsTickedToday.size;
+    const silentCount = Math.max(0, totalSubscribed - todaySymbolsCount);
+
+    console.log(
+      `[ScannerDO:Telemetry] Ticks: ${this.windowTicksReceived} (${tps}/s) | ` +
+      `Active (1m): ${windowSymbolsCount}/${totalSubscribed} (${totalSubscribed > 0 ? Math.round((windowSymbolsCount / totalSubscribed) * 100) : 0}%) | ` +
+      `Active (Today): ${todaySymbolsCount}/${totalSubscribed} (${totalSubscribed > 0 ? Math.round((todaySymbolsCount / totalSubscribed) * 100) : 0}%) | ` +
+      `Silent Today: ${silentCount}`,
+    );
+
+    this.windowTicksReceived = 0;
+    this.symbolsTickedWindow.clear();
+    this.lastTelemetryLogTs = now;
   }
 
   /**
@@ -519,11 +581,23 @@ export class ScannerDO extends DurableObject<Env> {
    * - Updates bar 499 close price to tick.ltp
    * - Extends high if ltp > high
    * - Extends low if ltp < low
+   * - Accumulates volume from tick.ltq
+   * - Tracks symbol-level telemetry & logs periodic 1m summaries
    * - Marks all active Scanners dirty for next backpressure cycle
    */
   private handleUpstoxTick(tick: LtpcTick): void {
     const sym = this.instrumentKeyToSymbol.get(tick.instrumentKey);
     if (!sym) return;
+
+    this.totalTicksReceived++;
+    this.windowTicksReceived++;
+    this.symbolsTickedToday.add(sym);
+    this.symbolsTickedWindow.add(sym);
+
+    const now = Date.now();
+    if (now - this.lastTelemetryLogTs >= 60_000) {
+      this.logFeedTelemetry(now);
+    }
 
     let offset = this.matrix.getByteOffsetForSymbol(sym);
     if (offset === undefined) {
@@ -609,6 +683,12 @@ export class ScannerDO extends DurableObject<Env> {
     this.snapshotCache.bumpVersion();
     this.queryCache.clear();
 
+    this.symbolsTickedToday.clear();
+    this.symbolsTickedWindow.clear();
+    this.totalTicksReceived = 0;
+    this.windowTicksReceived = 0;
+    this.lastTelemetryLogTs = Date.now();
+
     await this.saveSnapshotToR2(this.market);
 
     console.log(`[ScannerDO] Successfully rolled matrix for trading day ${targetDateStr}. Bar 498 now holds yesterday's finalized candle.`);
@@ -631,6 +711,10 @@ export class ScannerDO extends DurableObject<Env> {
     );
 
     // Cleanly tear down live WebSocket feed and scanners
+    if (this.telemetryInterval) {
+      clearInterval(this.telemetryInterval);
+      this.telemetryInterval = null;
+    }
     if (this.upstoxWsFeed) {
       this.upstoxWsFeed.dispose();
       this.upstoxWsFeed = null;

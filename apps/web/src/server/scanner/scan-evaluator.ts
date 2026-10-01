@@ -33,21 +33,21 @@ export class ScanEvaluator {
   };
 
   /**
-   * Evaluates the execution plan across all stocks currently in the matrix.
+   * Evaluates ONLY the conditions of the plan to determine matching symbols.
+   * Zero computation of column ASTs.
    */
-  evaluatePlan(
+  filterSymbols(
     plan: ExecutionPlan,
     matrix: MatrixStore,
     logic: ConditionalLogic = "and",
     targetSymbols?: ReadonlyArray<string>,
-  ): ScanResultRow[] {
-    // `undefined` = no filter (scan full universe); `[]` = explicit empty set (return nothing)
+  ): string[] {
     const symbols =
       targetSymbols === undefined ? matrix.getSymbols()
       : targetSymbols.length > 0  ? targetSymbols
       : [];
     const rawBuffer = matrix.buffer;
-    const matchedRows: ScanResultRow[] = [];
+    const matchedSymbols: string[] = [];
 
     const hasConditions = plan.conditions.length > 0;
     const isAnd = logic === "and";
@@ -56,16 +56,18 @@ export class ScanEvaluator {
       const byteOffset = matrix.getByteOffsetForSymbol(symbol);
       if (byteOffset === undefined) continue;
 
-      // Populate pre-allocated scratch view with this stock's candles (up to plan.maxLookback)
       populateScratchView(rawBuffer, byteOffset, this.scratchView, plan.maxLookback);
 
-      // Check if stock has valid close data
       const lastClose = this.scratchClose[plan.maxLookback - 1];
       if (lastClose === undefined || Number.isNaN(lastClose)) {
         continue;
       }
 
-      // Active view slice for this evaluation
+      if (!hasConditions) {
+        matchedSymbols.push(symbol);
+        continue;
+      }
+
       const activeView: OhlcvView = {
         length: plan.maxLookback,
         open: this.scratchOpen.subarray(0, plan.maxLookback),
@@ -75,29 +77,62 @@ export class ScanEvaluator {
         volume: this.scratchVolume.subarray(0, plan.maxLookback),
       };
 
-      // ── Step 1: Condition evaluation with short-circuiting ─────────────────
-      if (hasConditions) {
-        let passes = isAnd;
-
-        for (const cond of plan.conditions) {
-          const result = this.evalCondition(cond, activeView);
-          if (isAnd) {
-            if (!result) {
-              passes = false;
-              break; // Short-circuit: skip remaining conditions and columns
-            }
-          } else {
-            if (result) {
-              passes = true;
-              break; // Short-circuit: OR passed, proceed
-            }
+      let passes = isAnd;
+      for (const cond of plan.conditions) {
+        const result = this.evalCondition(cond, activeView);
+        if (isAnd) {
+          if (!result) {
+            passes = false;
+            break;
+          }
+        } else {
+          if (result) {
+            passes = true;
+            break;
           }
         }
-
-        if (!passes) continue;
       }
 
-      // ── Step 2: Compute requested column values for matching stock ────────
+      if (passes) {
+        matchedSymbols.push(symbol);
+      }
+    }
+
+    return matchedSymbols;
+  }
+
+  /**
+   * Computes requested column values for an already-filtered list of symbols.
+   * Zero condition evaluations.
+   */
+  computeColumns(
+    plan: ExecutionPlan,
+    matrix: MatrixStore,
+    symbols: ReadonlyArray<string>,
+  ): ScanResultRow[] {
+    const rawBuffer = matrix.buffer;
+    const rows: ScanResultRow[] = [];
+
+    for (const symbol of symbols) {
+      const byteOffset = matrix.getByteOffsetForSymbol(symbol);
+      if (byteOffset === undefined) continue;
+
+      populateScratchView(rawBuffer, byteOffset, this.scratchView, plan.maxLookback);
+
+      const lastClose = this.scratchClose[plan.maxLookback - 1];
+      if (lastClose === undefined || Number.isNaN(lastClose)) {
+        continue;
+      }
+
+      const activeView: OhlcvView = {
+        length: plan.maxLookback,
+        open: this.scratchOpen.subarray(0, plan.maxLookback),
+        high: this.scratchHigh.subarray(0, plan.maxLookback),
+        low: this.scratchLow.subarray(0, plan.maxLookback),
+        close: this.scratchClose.subarray(0, plan.maxLookback),
+        volume: this.scratchVolume.subarray(0, plan.maxLookback),
+      };
+
       const values: Array<number | boolean | null> = new Array(plan.columns.length);
       for (let i = 0; i < plan.columns.length; i++) {
         const col = plan.columns[i];
@@ -115,10 +150,24 @@ export class ScanEvaluator {
         }
       }
 
-      matchedRows.push({ symbol, values });
+      rows.push({ symbol, values });
     }
 
-    return matchedRows;
+    return rows;
+  }
+
+  /**
+   * Evaluates the execution plan across all candidate stocks:
+   * Filters matching symbols then computes column values.
+   */
+  evaluatePlan(
+    plan: ExecutionPlan,
+    matrix: MatrixStore,
+    logic: ConditionalLogic = "and",
+    targetSymbols?: ReadonlyArray<string>,
+  ): ScanResultRow[] {
+    const matching = this.filterSymbols(plan, matrix, logic, targetSymbols);
+    return this.computeColumns(plan, matrix, matching);
   }
 
   private evalCondition(cond: CompiledCondition, view: OhlcvView): boolean {

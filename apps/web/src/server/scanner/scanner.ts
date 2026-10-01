@@ -1,10 +1,17 @@
 /**
- * Scanner — Modular container managing the evaluation and broadcast lifecycle
- * for an individual client screener subscription.
+ * Scanner — Modular container managing the decoupled evaluation and broadcast
+ * lifecycle for an individual client screener subscription.
  *
- * Each Scanner holds its own ScanRequest config, tracks whether data has updated
- * via `isDirty`, and re-evaluates the full universe on a 5-second backpressure
- * cadence, pushing updates directly to its client WebSocket.
+ * Supports two distinct modes:
+ * 1. Live Filtering Disabled (liveFilter: false, default):
+ *    Condition filters are evaluated ONCE on startup/config change to determine
+ *    symbol membership. Membership is then frozen — subsequent ticks do not re-run
+ *    filters across 3,000+ stocks, but column values update live every 5s.
+ * 2. Live Filtering Enabled (liveFilter: true):
+ *    Condition filters are re-evaluated continuously every 5s to dynamically
+ *    admit/remove matching symbols.
+ *
+ * The filtering cycle and value broadcast cycle run on decoupled 5-second intervals.
  * Zero non-null assertions (!).
  */
 
@@ -22,6 +29,8 @@ export interface ScannerOptions {
   evaluator: ScanEvaluator;
   getCandleVersion: () => number;
   intervalMs?: number;
+  filterIntervalMs?: number;
+  broadcastIntervalMs?: number;
   initialId?: string;
 }
 
@@ -32,11 +41,19 @@ export class Scanner {
   private readonly matrix: MatrixStore;
   private readonly evaluator: ScanEvaluator;
   private readonly getCandleVersion: () => number;
-  private readonly intervalMs: number;
   private readonly initialId?: string;
 
-  private isDirty = false;
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private liveFilter: boolean;
+  private matchingSymbols: string[] = [];
+  private totalCandidateCount = 0;
+
+  private isFilterDirty = false;
+  private isBroadcastDirty = false;
+
+  private filterTimer: ReturnType<typeof setInterval> | null = null;
+  private broadcastTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly filterIntervalMs: number;
+  private readonly broadcastIntervalMs: number;
   private disposed = false;
 
   constructor(opts: ScannerOptions) {
@@ -46,42 +63,67 @@ export class Scanner {
     this.matrix = opts.matrix;
     this.evaluator = opts.evaluator;
     this.getCandleVersion = opts.getCandleVersion;
-    this.intervalMs = opts.intervalMs ?? 5_000;
+    this.liveFilter = opts.req.liveFilter ?? false;
+
+    const baseInterval = opts.intervalMs ?? 5_000;
+    this.filterIntervalMs = opts.filterIntervalMs ?? baseInterval;
+    this.broadcastIntervalMs = opts.broadcastIntervalMs ?? baseInterval;
     this.initialId = opts.initialId;
   }
 
+  get isLiveFilter(): boolean {
+    return this.liveFilter;
+  }
+
+  get currentMatchingCount(): number {
+    return this.matchingSymbols.length;
+  }
+
   /**
-   * Start the scanner: sends the initial scan result immediately and arms the
-   * interval timer for backpressure updates.
+   * Start the scanner: establishes initial membership, pushes the initial scan
+   * result immediately, and arms decoupled interval timers for filtering and broadcasting.
    */
   async start(): Promise<void> {
     if (this.disposed) return;
-    const result = this.evaluate();
-    this.send(result, this.initialId);
 
-    this.timer = setInterval(() => {
-      this.tick();
-    }, this.intervalMs);
+    this.runFilterCycle();
+    this.runBroadcastCycle(this.initialId);
+    this.isFilterDirty = false;
+    this.isBroadcastDirty = false;
+
+    // Decoupled 5-second interval timers
+    this.filterTimer = setInterval(() => {
+      this.tickFilter();
+    }, this.filterIntervalMs);
+
+    this.broadcastTimer = setInterval(() => {
+      this.tickBroadcast();
+    }, this.broadcastIntervalMs);
   }
 
   /**
    * Marks that new market tick data has arrived.
-   * Gated so that periodic evaluation only executes when data changed.
-   * Full source list is always evaluated when dirty since ticks can filter symbols IN or OUT.
+   * Both filter cycle (if liveFilter active) and broadcast cycle are marked dirty.
    */
   markDirty(): void {
-    this.isDirty = true;
+    this.isFilterDirty = true;
+    this.isBroadcastDirty = true;
   }
 
   /**
-   * Updates the scan request configuration and immediately pushes fresh results.
+   * Updates the scan request configuration (e.g. filter/sort change or liveFilter toggle):
+   * Re-evaluates membership immediately and pushes fresh results to client.
    */
-  updateRequest(req: ScanRequest): void {
+  updateRequest(req: ScanRequest, id?: string): void {
     if (this.disposed) return;
     this.req = req;
-    this.isDirty = false;
-    const result = this.evaluate();
-    this.send(result);
+    this.liveFilter = req.liveFilter ?? false;
+
+    this.runFilterCycle();
+    this.runBroadcastCycle(id);
+
+    this.isFilterDirty = false;
+    this.isBroadcastDirty = false;
   }
 
   /**
@@ -92,23 +134,38 @@ export class Scanner {
   }
 
   /**
-   * Periodic evaluation tick: runs only if data is dirty.
+   * Periodic filter tick: re-evaluates condition membership across universe.
+   * Only runs when data is dirty AND liveFilter mode is enabled.
    */
-  tick(): void {
-    if (this.disposed || !this.isDirty) return;
-    this.isDirty = false;
-    const result = this.evaluate();
-    this.send(result);
+  tickFilter(): void {
+    if (this.disposed || !this.isFilterDirty || !this.liveFilter) return;
+    this.isFilterDirty = false;
+    this.runFilterCycle();
   }
 
   /**
-   * Evaluates the current ScanRequest against the MatrixStore.
+   * Periodic broadcast tick: computes column values for current matchingSymbols,
+   * sorts/paginates, and sends updates over WebSocket.
+   */
+  tickBroadcast(): void {
+    if (this.disposed || !this.isBroadcastDirty) return;
+    this.isBroadcastDirty = false;
+    this.runBroadcastCycle();
+  }
+
+  /**
+   * Synchronous scan evaluation (used by tests and initial REST /scan RPC).
    */
   evaluate(): ScanResponse {
-    const startTime = performance.now();
-    const market = this.req.market ?? "india";
+    this.runFilterCycle();
+    return this.runBroadcastCycle();
+  }
 
-    // 1. Resolve candidate symbols (from explicit symbols array, or exchange filter)
+  /**
+   * Resolves the universe of candidate symbols matching exchange / symbol constraints.
+   */
+  private resolveCandidateSymbols(): string[] | undefined {
+    const market = this.req.market ?? "india";
     let candidateSymbols = this.req.symbols;
     const effectiveExchanges =
       this.req.exchanges && this.req.exchanges.length > 0
@@ -125,35 +182,60 @@ export class Scanner {
       });
     }
 
-    const totalSearchCount =
-      candidateSymbols === undefined ? this.matrix.size : candidateSymbols.length;
+    return candidateSymbols;
+  }
 
-    // 2. Compile AST and extract Common Subexpressions
+  /**
+   * Filter Stage: Evaluates filter conditions against the candidate universe.
+   * Updates `this.matchingSymbols` and flags `isBroadcastDirty = true`.
+   */
+  private runFilterCycle(): void {
+    const candidates = this.resolveCandidateSymbols();
+    this.totalCandidateCount = candidates === undefined ? this.matrix.size : candidates.length;
+
     const plan = compileExecutionPlan(
       this.req.conditions,
       this.req.columns,
       this.req.conditionalLogic,
-      candidateSymbols,
+      candidates,
     );
-    const columnIds = plan.columns.map((c) => c.id);
 
-    // 3. Evaluate execution plan across MatrixStore
-    const evalStart = performance.now();
-    const allMatches = this.evaluator.evaluatePlan(
+    const matches = this.evaluator.filterSymbols(
       plan,
       this.matrix,
       this.req.conditionalLogic,
-      candidateSymbols,
+      candidates,
     );
+
+    this.matchingSymbols = matches;
+    this.isBroadcastDirty = true;
+  }
+
+  /**
+   * Broadcast Stage: Computes column values for the current `this.matchingSymbols`,
+   * sorts, paginates, and dispatches the payload to the WebSocket client.
+   */
+  private runBroadcastCycle(id?: string): ScanResponse {
+    const startTime = performance.now();
+    const candidates = this.resolveCandidateSymbols();
+    const plan = compileExecutionPlan(
+      this.req.conditions,
+      this.req.columns,
+      this.req.conditionalLogic,
+      candidates,
+    );
+    const columnIds = plan.columns.map((c) => c.id);
+
+    const evalStart = performance.now();
+    const rows = this.evaluator.computeColumns(plan, this.matrix, this.matchingSymbols);
     const evalDurationMs = Math.round((performance.now() - evalStart) * 100) / 100;
 
-    // 4. Sort and paginate for the active viewport
-    const paged = sortAndPaginate(allMatches, columnIds, this.req.sort, this.req.page);
+    const paged = sortAndPaginate(rows, columnIds, this.req.sort, this.req.page);
 
-    return {
-      total: totalSearchCount,
-      filterCount: allMatches.length,
-      filteredCount: allMatches.length,
+    const result: ScanResponse = {
+      total: this.totalCandidateCount,
+      filterCount: this.matchingSymbols.length,
+      filteredCount: this.matchingSymbols.length,
       columns: columnIds,
       rows: paged.rows,
       cached: false,
@@ -162,13 +244,16 @@ export class Scanner {
       evalDurationMs,
       source: "upstox",
     };
+
+    this.send(result, id);
+    return result;
   }
 
   private send(result: ScanResponse, id?: string): void {
     if (this.disposed) return;
     try {
       const payload: Record<string, unknown> = {
-        type: "scan_update",
+        type: id !== undefined ? "scan_result" : "scan_update",
         subId: this.subId,
         ...result,
       };
@@ -183,10 +268,15 @@ export class Scanner {
 
   dispose(): void {
     this.disposed = true;
-    if (this.timer !== null) {
-      clearInterval(this.timer);
-      this.timer = null;
+    if (this.filterTimer !== null) {
+      clearInterval(this.filterTimer);
+      this.filterTimer = null;
     }
-    this.isDirty = false;
+    if (this.broadcastTimer !== null) {
+      clearInterval(this.broadcastTimer);
+      this.broadcastTimer = null;
+    }
+    this.isFilterDirty = false;
+    this.isBroadcastDirty = false;
   }
 }

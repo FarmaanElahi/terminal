@@ -97,6 +97,7 @@ export interface ScanRequest {
     offset: number;
     limit: number;
   };
+  liveFilter?: boolean;
 }
 
 export interface ScanResultRow {

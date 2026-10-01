@@ -362,11 +362,10 @@ export class ScannerTransport {
   }
 
   /**
-   * Evaluates a scan query for a specific subId.
-   * Prioritizes the active WebSocket connection with promise-based correlation,
-   * falling back to HTTP POST /api/screener/scan if offline or timed out.
+   * Evaluates a scan query for a specific subId over WebSocket.
+   * Ensures the WebSocket connection is established and returns the correlated ScanResponse.
    */
-  async scan(req: ScanRequest, subId = "default", timeoutMs = 8000): Promise<ScanResponse> {
+  async scan(req: ScanRequest, subId = "default", timeoutMs = 10000): Promise<ScanResponse> {
     const existing = this.subscriptions.get(subId);
     if (existing) {
       existing.req = req;
@@ -374,63 +373,38 @@ export class ScannerTransport {
       this.subscriptions.set(subId, { listener: () => {}, req });
     }
 
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      const id = String(++this.seqCounter);
-      return new Promise<ScanResponse>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pendingRequests.delete(id);
-          this.fetchScanHttp(req, subId).then(resolve, reject);
-        }, timeoutMs);
-
-        this.pendingRequests.set(id, { resolve, reject, timer, subId });
-
-        try {
-          this.ws?.send(
-            JSON.stringify({
-              type: "subscribe",
-              subId,
-              id,
-              req,
-            }),
-          );
-        } catch {
-          clearTimeout(timer);
-          this.pendingRequests.delete(id);
-          this.fetchScanHttp(req, subId).then(resolve, reject);
-        }
-      });
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      await this.connect();
     }
 
-    // Socket not ready — connect in background and execute via HTTP
-    void this.connect().catch(() => {});
-    return this.fetchScanHttp(req, subId);
-  }
-
-  private async fetchScanHttp(req: ScanRequest, subId = "default"): Promise<ScanResponse> {
-    const resp = await fetch("/api/screener/scan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(req),
-    });
-
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      throw new Error(`Scan request failed: HTTP ${resp.status} ${text}`);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      throw new Error("Scanner WebSocket is not connected");
     }
 
-    const data = (await resp.json()) as ScanResponse;
-    this.latestResponses.set(subId, data);
+    const id = String(++this.seqCounter);
+    return new Promise<ScanResponse>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRequests.delete(id);
+        reject(new Error("Scanner query timed out"));
+      }, timeoutMs);
 
-    const sub = this.subscriptions.get(subId);
-    if (sub) {
+      this.pendingRequests.set(id, { resolve, reject, timer, subId });
+
       try {
-        sub.listener(data);
+        this.ws?.send(
+          JSON.stringify({
+            type: "subscribe",
+            subId,
+            id,
+            req,
+          }),
+        );
       } catch (err) {
-        console.warn(`[ScannerTransport] subscriber error for ${subId}:`, err);
+        clearTimeout(timer);
+        this.pendingRequests.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
       }
-    }
-
-    return data;
+    });
   }
 
   /**

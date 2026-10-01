@@ -197,4 +197,84 @@ describe("Scanner Container", () => {
     // No further sends after dispose
     expect(mockWs.send).toHaveBeenCalledTimes(1);
   });
+
+  it("freezes symbol membership when liveFilter is false and only updates column values", async () => {
+    // Condition: close > 2000. Initially, RELIANCE (2500) and TCS (3500) match.
+    const scanner = new Scanner({
+      subId: "test-livefilter-off",
+      req: {
+        conditions: [{ formula: "close > 2000" }],
+        columns: [{ id: "c", formula: "close" }],
+        liveFilter: false,
+      },
+      ws: mockWs as unknown as WebSocket,
+      matrix,
+      evaluator,
+      getCandleVersion: () => 1,
+      intervalMs: 5000,
+    });
+
+    await scanner.start();
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+    const initial = JSON.parse(mockWs.send.mock.calls[0]![0] as string);
+    expect(initial.rows.map((r: any) => r.symbol).sort()).toEqual(["NSE:RELIANCE", "NSE:TCS"]);
+
+    // Update matrix: drop RELIANCE price to 1000 (no longer satisfies close > 2000)
+    const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
+    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    relClose[499] = 1000;
+
+    scanner.markDirty();
+    vi.advanceTimersByTime(5000);
+
+    expect(mockWs.send).toHaveBeenCalledTimes(2);
+    const update = JSON.parse(mockWs.send.mock.calls[1]![0] as string);
+    // RELIANCE is STILL in the rows because liveFilter is false (membership frozen)
+    expect(update.rows.map((r: any) => r.symbol).sort()).toEqual(["NSE:RELIANCE", "NSE:TCS"]);
+    // But RELIANCE's close value updated to 1000!
+    const relRow = update.rows.find((r: any) => r.symbol === "NSE:RELIANCE");
+    expect(relRow.values[0]).toBe(1000);
+
+    scanner.dispose();
+  });
+
+  it("dynamically re-filters symbol membership when liveFilter is true", async () => {
+    // Drop RELIANCE to 1000 so only TCS (3800) matches initially
+    const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
+    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    relClose[499] = 1000;
+
+    const scanner = new Scanner({
+      subId: "test-livefilter-on",
+      req: {
+        conditions: [{ formula: "close > 2000" }],
+        columns: [{ id: "c", formula: "close" }],
+        liveFilter: true,
+      },
+      ws: mockWs as unknown as WebSocket,
+      matrix,
+      evaluator,
+      getCandleVersion: () => 1,
+      intervalMs: 5000,
+    });
+
+    await scanner.start();
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+    const initial = JSON.parse(mockWs.send.mock.calls[0]![0] as string);
+    // Only TCS (3800) matches since RELIANCE is currently 1000
+    expect(initial.rows.map((r: any) => r.symbol)).toEqual(["NSE:TCS"]);
+
+    // Now raise RELIANCE back to 2500 (satisfies close > 2000 again)
+    relClose[499] = 2500;
+
+    scanner.markDirty();
+    vi.advanceTimersByTime(5000);
+
+    expect(mockWs.send).toHaveBeenCalledTimes(2);
+    const update = JSON.parse(mockWs.send.mock.calls[1]![0] as string);
+    // RELIANCE is dynamically re-admitted because liveFilter is true!
+    expect(update.rows.map((r: any) => r.symbol).sort()).toEqual(["NSE:RELIANCE", "NSE:TCS"]);
+
+    scanner.dispose();
+  });
 });

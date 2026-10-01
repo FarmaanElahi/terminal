@@ -767,8 +767,14 @@ export class ScannerDO extends DurableObject<Env> {
       if (msg.type === "subscribe" && msg.req) {
         const subId = msg.subId ?? "default";
 
-        // Dispose previous scanner for this subId if any
+        // If existing scanner already exists for this subId on this WebSocket, update in-place
         const existing = this.scanners.get(subId);
+        if (existing && existing.belongsTo(ws)) {
+          existing.updateRequest(msg.req, msg.id);
+          return;
+        }
+
+        // Dispose previous scanner for this subId if any (e.g. from a superseded socket)
         if (existing) {
           existing.dispose();
         }

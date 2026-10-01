@@ -56,10 +56,20 @@ describe("scan-evaluator", () => {
     const bearOnly = evaluator.evaluatePlan(plan, matrix, "and", ["BEAR"]);
     expect(bearOnly.length).toBe(0);
 
-    // Filter to targetSymbols including BULL
     const bullOnly = evaluator.evaluatePlan(plan, matrix, "and", ["BULL", "NON_EXISTENT"]);
     expect(bullOnly.length).toBe(1);
     expect(bullOnly[0]?.symbol).toBe("BULL");
+
+    // Decoupled test: filterSymbols alone returns ["BULL"]
+    const filteredSymbols = evaluator.filterSymbols(plan, matrix, "and");
+    expect(filteredSymbols).toEqual(["BULL"]);
+
+    // Decoupled test: computeColumns alone evaluates values for given symbols without checking conditions
+    const computedRows = evaluator.computeColumns(plan, matrix, ["BULL", "BEAR"]);
+    expect(computedRows.length).toBe(2);
+    expect(computedRows[0]?.symbol).toBe("BULL");
+    expect(computedRows[1]?.symbol).toBe("BEAR");
+    expect(computedRows[1]?.values[0]).toBeCloseTo(199 - 49 * 2);
   });
 
   it("benchmarks evaluation time over 3,161 stocks x 500 bars", () => {

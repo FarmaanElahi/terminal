@@ -71,7 +71,7 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
     unsubTab2();
   });
 
-  it("falls back to HTTP POST when WebSocket is offline", async () => {
+  it("sends scan request over WebSocket with correlated id and resolves response", async () => {
     const transport = ScannerTransport.getInstance("india");
 
     const mockResponse: ScanResponse = {
@@ -82,24 +82,38 @@ describe("ScannerTransport Singleton & Lifecycle", () => {
       columns: ["_last"],
     };
 
-    // Mock global fetch
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => mockResponse,
-    } as unknown as Response);
+    const mockWs = {
+      readyState: 1, // WebSocket.OPEN
+      send: vi.fn((msgStr: string) => {
+        const parsed = JSON.parse(msgStr);
+        queueMicrotask(() => {
+          // @ts-expect-error accessing private method for test simulation
+          transport.handleMessage({
+            type: "scan_result",
+            id: parsed.id,
+            subId: parsed.subId,
+            ...mockResponse,
+          });
+        });
+      }),
+      close: vi.fn(),
+    };
+
+    // @ts-expect-error mock private ws
+    transport.ws = mockWs;
 
     const req: ScanRequest = {
       market: "india",
       conditions: [],
+      liveFilter: false,
     };
 
-    const res = await transport.scan(req);
+    const res = await transport.scan(req, "pane-test");
     expect(res).toEqual(mockResponse);
-    expect(global.fetch).toHaveBeenCalledWith("/api/screener/scan", expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify(req),
-    }));
-    expect(transport.getLatestResponse()).toEqual(mockResponse);
+    expect(mockWs.send).toHaveBeenCalledWith(
+      expect.stringContaining('"type":"subscribe"'),
+    );
+    expect(transport.getLatestResponse("pane-test")).toEqual(mockResponse);
   });
 
   it("sends unsubscribe message over WebSocket when subscriber unmounts", () => {

@@ -1,6 +1,6 @@
 /**
  * Screener data hook — resolves list ID and column set into live table rows.
- * Backed by high-performance server-side vector scanner (ScannerDO via /api/screener/scan).
+ * Backed by high-performance server-side vector scanner (ScannerDO via WebSocket /api/screener/ws).
  * Zero non-null assertions (!).
  */
 
@@ -296,7 +296,7 @@ export function useScreenerData(
   columns: ScreenerColumn[],
   sort: ScreenerSort,
   bypassFilters = false,
-  _liveFilter = true,
+  liveFilter = false,
   instanceId?: string,
 ): ScreenerData {
   const userLists = usePrefsStore((s) => s.lists);
@@ -438,6 +438,7 @@ export function useScreenerData(
           conditionalLogic: "and",
           columns: requestedColumns,
           sort: sortParam,
+          liveFilter,
         };
 
         const transport = ScannerTransport.getInstance(market);
@@ -463,7 +464,7 @@ export function useScreenerData(
         }
       }
     },
-    [resolvedList, universeParams, conditions, requestedColumns, sortParam, market, applyScanResponse],
+    [resolvedList, universeParams, conditions, requestedColumns, sortParam, market, liveFilter, applyScanResponse],
   );
 
   // Initial scan or list/filter/sort change

@@ -136,8 +136,8 @@ export class TvWsDownloader {
 
   async fetchBars(
     symbol: string,
-    count = 500,
-    timeoutMs = 15_000,
+    count = 2200,
+    timeoutMs = 20_000,
   ): Promise<CompactBarInput[]> {
     await this.connect();
 

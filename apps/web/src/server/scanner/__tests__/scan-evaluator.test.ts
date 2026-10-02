@@ -122,4 +122,53 @@ describe("scan-evaluator", () => {
 
     expect(elapsed).toBeLessThan(100);
   });
+
+  it("evaluates multi-timeframe conditions and columns (1D, 1W, 1M)", async () => {
+    const { encodeMultiTimeframeBars } = await import("../candle-packer.js");
+    const matrix = new MatrixStore();
+    const evaluator = new ScanEvaluator();
+
+    // Stock A: 1D bullish, 1W bullish (weekly close rising 100 -> 200)
+    const dailyA: CompactBarInput[] = [];
+    for (let i = 0; i < 50; i++) {
+      dailyA.push({ t: 0, o: 100 + i, h: 105 + i, l: 95 + i, c: 102 + i, v: 1000 });
+    }
+    const weeklyA: CompactBarInput[] = [];
+    for (let i = 0; i < 20; i++) {
+      weeklyA.push({ t: 0, o: 100 + i * 5, h: 108 + i * 5, l: 98 + i * 5, c: 105 + i * 5, v: 5000 });
+    }
+    const monthlyA: CompactBarInput[] = [];
+    for (let i = 0; i < 10; i++) {
+      monthlyA.push({ t: 0, o: 50 + i * 10, h: 60 + i * 10, l: 45 + i * 10, c: 55 + i * 10, v: 20000 });
+    }
+    matrix.setStockBuffer("STOCK_A", encodeMultiTimeframeBars({ daily: dailyA, weekly: weeklyA, monthly: monthlyA }));
+
+    // Stock B: 1D bullish, but 1W bearish (weekly close falling 200 -> 100)
+    const weeklyB: CompactBarInput[] = [];
+    for (let i = 0; i < 20; i++) {
+      weeklyB.push({ t: 0, o: 200 - i * 5, h: 205 - i * 5, l: 190 - i * 5, c: 195 - i * 5, v: 5000 });
+    }
+    matrix.setStockBuffer("STOCK_B", encodeMultiTimeframeBars({ daily: dailyA, weekly: weeklyB, monthly: monthlyA }));
+
+    // Plan with 1W condition: weekly close > weekly EMA(close, 5)
+    // and 1M column: monthly close
+    const plan = compileExecutionPlan(
+      [{ formula: "close > EMA(close, 5)", timeframe: "1W" }],
+      [
+        { id: "daily_close", formula: "close", timeframe: "1D" },
+        { id: "weekly_close", formula: "close", timeframe: "1W" },
+        { id: "monthly_close", formula: "close", timeframe: "1M" },
+      ],
+      "and",
+    );
+
+    const matches = evaluator.evaluatePlan(plan, matrix, "and");
+
+    // Only STOCK_A should match because its weekly close is in an uptrend
+    expect(matches.length).toBe(1);
+    expect(matches[0]?.symbol).toBe("STOCK_A");
+    expect(matches[0]?.values[0]).toBeCloseTo(102 + 49); // Daily close
+    expect(matches[0]?.values[1]).toBeCloseTo(105 + 19 * 5); // Weekly close
+    expect(matches[0]?.values[2]).toBeCloseTo(55 + 9 * 10); // Monthly close
+  });
 });

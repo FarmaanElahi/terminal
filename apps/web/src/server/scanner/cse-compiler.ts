@@ -10,12 +10,19 @@ import {
   preprocess,
   type Node,
 } from "@terminal/shared";
-import { BAR_COUNT, type ScanColumn, type ScanCondition } from "./types.js";
+import {
+  BAR_COUNT_1D,
+  getBarCountForTimeframe,
+  type ScanColumn,
+  type ScanCondition,
+  type Timeframe,
+} from "./types.js";
 
 export interface CompiledCondition {
   readonly raw: ScanCondition;
   readonly ast: Node | null;
   readonly lookback: number;
+  readonly timeframe: Timeframe;
   readonly sig: string;
 }
 
@@ -24,6 +31,7 @@ export interface CompiledColumn {
   readonly formula: string;
   readonly ast: Node | null;
   readonly lookback: number;
+  readonly timeframe: Timeframe;
   readonly sig: string;
 }
 
@@ -31,6 +39,7 @@ export interface ExecutionPlan {
   readonly conditions: readonly CompiledCondition[];
   readonly columns: readonly CompiledColumn[];
   readonly maxLookback: number;
+  readonly maxLookbacks: Record<Timeframe, number>;
   readonly querySignature: string;
 }
 
@@ -45,10 +54,15 @@ export function compileExecutionPlan(
 ): ExecutionPlan {
   const parsedConditions: CompiledCondition[] = [];
   const parsedColumns: CompiledColumn[] = [];
-  let maxLookback = 1;
+  let maxLookback1D = 0;
+  let maxLookback1W = 0;
+  let maxLookback1M = 0;
 
   for (const cond of conditions) {
     if (!cond.formula || cond.formula.trim().length === 0) continue;
+    const tf: Timeframe = cond.timeframe === "1W" || cond.timeframe === "1M" ? cond.timeframe : "1D";
+    const maxBars = getBarCountForTimeframe(tf);
+
     try {
       const { body, params } = preprocess(cond.formula.trim());
       const ast = parse(body, { params });
@@ -60,14 +74,17 @@ export function compileExecutionPlan(
             ? (cond.trueWhenParam ?? 5) - 1
             : 0;
 
-      const lookback = Math.min(BAR_COUNT, Math.max(1, formulaLb + temporalExtra));
-      if (lookback > maxLookback) maxLookback = lookback;
+      const lookback = Math.min(maxBars, Math.max(1, formulaLb + temporalExtra));
+      if (tf === "1D" && lookback > maxLookback1D) maxLookback1D = lookback;
+      if (tf === "1W" && lookback > maxLookback1W) maxLookback1W = lookback;
+      if (tf === "1M" && lookback > maxLookback1M) maxLookback1M = lookback;
 
       parsedConditions.push({
         raw: cond,
         ast,
         lookback,
-        sig: `${cond.formula}:${cond.trueWhen ?? "now"}:${cond.trueWhenParam ?? 0}`,
+        timeframe: tf,
+        sig: `${cond.formula}:${cond.trueWhen ?? "now"}:${cond.trueWhenParam ?? 0}:${tf}`,
       });
     } catch (err) {
       console.warn(`[cse-compiler] condition parse failed for "${cond.formula}":`, err);
@@ -75,25 +92,32 @@ export function compileExecutionPlan(
         raw: cond,
         ast: null,
         lookback: 1,
-        sig: `error:${cond.formula}`,
+        timeframe: tf,
+        sig: `error:${cond.formula}:${tf}`,
       });
     }
   }
 
   for (const col of columns) {
     if (!col.formula || col.formula.trim().length === 0) continue;
+    const tf: Timeframe = col.timeframe === "1W" || col.timeframe === "1M" ? col.timeframe : "1D";
+    const maxBars = getBarCountForTimeframe(tf);
+
     try {
       const { body, params } = preprocess(col.formula.trim());
       const ast = parse(body, { params });
-      const lookback = Math.min(BAR_COUNT, Math.max(1, computeLookback(ast)));
-      if (lookback > maxLookback) maxLookback = lookback;
+      const lookback = Math.min(maxBars, Math.max(1, computeLookback(ast)));
+      if (tf === "1D" && lookback > maxLookback1D) maxLookback1D = lookback;
+      if (tf === "1W" && lookback > maxLookback1W) maxLookback1W = lookback;
+      if (tf === "1M" && lookback > maxLookback1M) maxLookback1M = lookback;
 
       parsedColumns.push({
         id: col.id,
         formula: col.formula,
         ast,
         lookback,
-        sig: `${col.id}=${col.formula}`,
+        timeframe: tf,
+        sig: `${col.id}=${col.formula}:${tf}`,
       });
     } catch (err) {
       console.warn(`[cse-compiler] column parse failed for "${col.id}":`, err);
@@ -102,7 +126,8 @@ export function compileExecutionPlan(
         formula: col.formula,
         ast: null,
         lookback: 1,
-        sig: `error:${col.id}`,
+        timeframe: tf,
+        sig: `error:${col.id}:${tf}`,
       });
     }
   }
@@ -114,13 +139,22 @@ export function compileExecutionPlan(
   const symSig = symbols === undefined ? "*" : symbols.length > 0 ? hashSymbols(symbols) : "∅";
   const querySignature = `logic:${conditionalLogic}|conds:[${condSig}]|cols:[${colSig}]|syms:${symSig}`;
 
+  const maxLookbacks: Record<Timeframe, number> = {
+    "1D": maxLookback1D > 0 ? maxLookback1D : maxLookback1W === 0 && maxLookback1M === 0 ? 1 : 0,
+    "1W": maxLookback1W,
+    "1M": maxLookback1M,
+  };
+  const maxLookback = Math.max(maxLookback1D, maxLookback1W, maxLookback1M, 1);
+
   return {
     conditions: parsedConditions,
     columns: parsedColumns,
     maxLookback,
+    maxLookbacks,
     querySignature,
   };
 }
+
 
 /**
  * Fast, deterministic 32-bit FNV-1a hash of sorted symbol list.

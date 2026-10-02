@@ -7,10 +7,10 @@
 
 import type { Env } from "../env.js";
 import type { BootstrapQueue, BootstrapStats } from "./bootstrap-queue.js";
+import { getIsoWeekKey, getMonthKey } from "./candle-aggregator.js";
 import { isTradingDay } from "./market-holiday-client.js";
 import type { MatrixStorageService } from "./matrix-storage.js";
 import type { MatrixStore } from "./matrix-store.js";
-import type { QueryCache } from "./query-cache.js";
 import type { SnapshotCache } from "./snapshot-cache.js";
 import { syncSymbolsToR2 } from "./sync-symbols.js";
 
@@ -18,7 +18,6 @@ export interface MarketScheduleOptions {
   matrix: MatrixStore;
   storage: DurableObjectStorage;
   storageService: MatrixStorageService;
-  queryCache: QueryCache;
   snapshotCache: SnapshotCache;
   bootstrapQueue: BootstrapQueue;
   env: Env;
@@ -33,10 +32,12 @@ export class MarketScheduleService {
    * Premarket 08:00 AM IST processing:
    * 1. Checks if today is an active trading session using Upstox Market Holidays API.
    * 2. If it is a holiday/weekend with no trading session, safely skips.
-   * 3. If it is an active trading day and matrix has not yet been rolled for today:
-   *    - Rolls all stocks forward by 1 bar (bar 499 becomes bar 498, bar 499 reset for today).
-   *    - Updates lastRolledDate in DO storage.
-   *    - Clears query cache, bumps version, saves baseline snapshot to R2.
+   * 3. If it is an active trading day:
+   *    - Rolls daily ring buffer forward (bar 499 -> 498).
+   *    - Checks if new ISO week has started; if so, rolls weekly ring buffer (bar 199 -> 198).
+   *    - Checks if new calendar month has started; if so, rolls monthly ring buffer (bar 99 -> 98).
+   *    - Updates lastRolledDate, lastRolledWeek, and lastRolledMonth in DO storage.
+   *    - Bumps version, saves baseline snapshot to R2.
    */
   async runPremarketRoutine(
     market: string,
@@ -58,32 +59,51 @@ export class MarketScheduleService {
 
     // 2. Prevent duplicate rolls on the same day
     const lastRolled = await this.opts.storage.get<string>("lastRolledDate");
-    const matrixDate = this.opts.matrix.getLatestBarDate(market);
-
-    if (lastRolled === targetDateStr || matrixDate === targetDateStr) {
+    if (lastRolled === targetDateStr) {
       console.log(
-        `[MarketScheduleService] Matrix already rolled for ${targetDateStr} (lastRolled=${lastRolled}, matrixDate=${matrixDate}). Skipping duplicate roll.`,
+        `[MarketScheduleService] Matrix already rolled for ${targetDateStr} (lastRolled=${lastRolled}). Skipping duplicate roll.`,
       );
       return { ok: true, rolled: false, reason: "already_rolled" };
     }
 
-    // 3. Roll all stocks forward by 1 bar
+    // 3. Roll Daily buffer
     const [year, month, day] = targetDateStr.split("-").map(Number);
     const sessionOpenMs = Date.UTC(year ?? 2026, (month ?? 1) - 1, day ?? 1, 3, 45, 0); // 09:15 AM IST = 03:45 UTC
     const sessionOpenSec = Math.floor(sessionOpenMs / 1000);
 
-    this.opts.matrix.rollAllStocks(sessionOpenSec);
+    this.opts.matrix.rollAllStocks();
     await this.opts.storage.put("lastRolledDate", targetDateStr);
+
+    // 4. Check & roll Weekly buffer on first trading session of ISO week (Monday-Sunday)
+    const currentWeekKey = getIsoWeekKey(sessionOpenSec);
+    const lastRolledWeek = await this.opts.storage.get<string>("lastRolledWeek");
+    if (lastRolledWeek !== currentWeekKey) {
+      console.log(
+        `[MarketScheduleService] New ISO week detected (${currentWeekKey} vs last=${lastRolledWeek}). Rolling weekly candles...`,
+      );
+      this.opts.matrix.rollAllStocksWeekly();
+      await this.opts.storage.put("lastRolledWeek", currentWeekKey);
+    }
+
+    // 5. Check & roll Monthly buffer on first trading session of calendar month
+    const currentMonthKey = getMonthKey(sessionOpenSec);
+    const lastRolledMonth = await this.opts.storage.get<number>("lastRolledMonth");
+    if (lastRolledMonth !== currentMonthKey) {
+      console.log(
+        `[MarketScheduleService] New calendar month detected (${currentMonthKey} vs last=${lastRolledMonth}). Rolling monthly candles...`,
+      );
+      this.opts.matrix.rollAllStocksMonthly();
+      await this.opts.storage.put("lastRolledMonth", currentMonthKey);
+    }
 
     this.opts.snapshotCache.resetWatermark();
     this.opts.snapshotCache.bumpVersion();
-    this.opts.queryCache.clear();
 
     this.opts.onResetTelemetry();
     await this.opts.storageService.saveSnapshotToR2(market);
 
     console.log(
-      `[MarketScheduleService] Successfully rolled matrix for trading day ${targetDateStr}. Bar 498 now holds yesterday's finalized candle.`,
+      `[MarketScheduleService] Successfully rolled multi-timeframe matrix for trading day ${targetDateStr}.`,
     );
     return { ok: true, rolled: true };
   }

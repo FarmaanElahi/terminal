@@ -13,6 +13,7 @@ describe("LiveTickPatcher", () => {
   it("patches close, updates high/low, and accumulates volume", () => {
     const matrix = new MatrixStore(10);
     const sym = "NSE:RELIANCE";
+    matrix.allocateOrGetIndex(sym);
 
     // First tick
     LiveTickPatcher.patchTick(matrix, sym, {

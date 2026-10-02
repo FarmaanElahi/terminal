@@ -13,23 +13,60 @@ import {
 import { populateScratchView } from "./candle-packer.js";
 import type { CompiledCondition, ExecutionPlan } from "./cse-compiler.js";
 import type { MatrixStore } from "./matrix-store.js";
-import { BAR_COUNT, type ConditionalLogic, type ScanResultRow } from "./types.js";
+import {
+  BAR_COUNT_1D,
+  BAR_COUNT_1W,
+  BAR_COUNT_1M,
+  type ConditionalLogic,
+  type ScanResultRow,
+  type Timeframe,
+} from "./types.js";
 
 export class ScanEvaluator {
-  // Pre-allocated static scratch arrays to avoid GC allocations in the 3,500-stock loop
-  private readonly scratchOpen = new Float64Array(BAR_COUNT);
-  private readonly scratchHigh = new Float64Array(BAR_COUNT);
-  private readonly scratchLow = new Float64Array(BAR_COUNT);
-  private readonly scratchClose = new Float64Array(BAR_COUNT);
-  private readonly scratchVolume = new Float64Array(BAR_COUNT);
+  // Pre-allocated static scratch arrays across all 3 timeframes (32 KB total RAM)
+  private readonly scratch1DOpen = new Float64Array(BAR_COUNT_1D);
+  private readonly scratch1DHigh = new Float64Array(BAR_COUNT_1D);
+  private readonly scratch1DLow = new Float64Array(BAR_COUNT_1D);
+  private readonly scratch1DClose = new Float64Array(BAR_COUNT_1D);
+  private readonly scratch1DVolume = new Float64Array(BAR_COUNT_1D);
 
-  private readonly scratchView: OhlcvView = {
-    length: BAR_COUNT,
-    open: this.scratchOpen,
-    high: this.scratchHigh,
-    low: this.scratchLow,
-    close: this.scratchClose,
-    volume: this.scratchVolume,
+  private readonly scratch1WOpen = new Float64Array(BAR_COUNT_1W);
+  private readonly scratch1WHigh = new Float64Array(BAR_COUNT_1W);
+  private readonly scratch1WLow = new Float64Array(BAR_COUNT_1W);
+  private readonly scratch1WClose = new Float64Array(BAR_COUNT_1W);
+  private readonly scratch1WVolume = new Float64Array(BAR_COUNT_1W);
+
+  private readonly scratch1MOpen = new Float64Array(BAR_COUNT_1M);
+  private readonly scratch1MHigh = new Float64Array(BAR_COUNT_1M);
+  private readonly scratch1MLow = new Float64Array(BAR_COUNT_1M);
+  private readonly scratch1MClose = new Float64Array(BAR_COUNT_1M);
+  private readonly scratch1MVolume = new Float64Array(BAR_COUNT_1M);
+
+  private readonly view1D: OhlcvView = {
+    length: BAR_COUNT_1D,
+    open: this.scratch1DOpen,
+    high: this.scratch1DHigh,
+    low: this.scratch1DLow,
+    close: this.scratch1DClose,
+    volume: this.scratch1DVolume,
+  };
+
+  private readonly view1W: OhlcvView = {
+    length: BAR_COUNT_1W,
+    open: this.scratch1WOpen,
+    high: this.scratch1WHigh,
+    low: this.scratch1WLow,
+    close: this.scratch1WClose,
+    volume: this.scratch1WVolume,
+  };
+
+  private readonly view1M: OhlcvView = {
+    length: BAR_COUNT_1M,
+    open: this.scratch1MOpen,
+    high: this.scratch1MHigh,
+    low: this.scratch1MLow,
+    close: this.scratch1MClose,
+    volume: this.scratch1MVolume,
   };
 
   /**
@@ -52,15 +89,40 @@ export class ScanEvaluator {
     const hasConditions = plan.conditions.length > 0;
     const isAnd = logic === "and";
 
+    const lb1D = plan.maxLookbacks?.["1D"] ?? plan.maxLookback;
+    const lb1W = plan.maxLookbacks?.["1W"] ?? 0;
+    const lb1M = plan.maxLookbacks?.["1M"] ?? 0;
+
     for (const symbol of symbols) {
       const byteOffset = matrix.getByteOffsetForSymbol(symbol);
       if (byteOffset === undefined) continue;
 
-      populateScratchView(rawBuffer, byteOffset, this.scratchView, plan.maxLookback);
+      if (lb1D > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1D, lb1D, "1D");
+        const lastClose = this.scratch1DClose[lb1D - 1];
+        if (lastClose === undefined || Number.isNaN(lastClose)) {
+          continue;
+        }
+      }
 
-      const lastClose = this.scratchClose[plan.maxLookback - 1];
-      if (lastClose === undefined || Number.isNaN(lastClose)) {
-        continue;
+      if (lb1W > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1W, lb1W, "1W");
+        if (lb1D === 0) {
+          const lastClose = this.scratch1WClose[lb1W - 1];
+          if (lastClose === undefined || Number.isNaN(lastClose)) {
+            continue;
+          }
+        }
+      }
+
+      if (lb1M > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1M, lb1M, "1M");
+        if (lb1D === 0 && lb1W === 0) {
+          const lastClose = this.scratch1MClose[lb1M - 1];
+          if (lastClose === undefined || Number.isNaN(lastClose)) {
+            continue;
+          }
+        }
       }
 
       if (!hasConditions) {
@@ -68,17 +130,12 @@ export class ScanEvaluator {
         continue;
       }
 
-      const activeView: OhlcvView = {
-        length: plan.maxLookback,
-        open: this.scratchOpen.subarray(0, plan.maxLookback),
-        high: this.scratchHigh.subarray(0, plan.maxLookback),
-        low: this.scratchLow.subarray(0, plan.maxLookback),
-        close: this.scratchClose.subarray(0, plan.maxLookback),
-        volume: this.scratchVolume.subarray(0, plan.maxLookback),
-      };
-
       let passes = isAnd;
       for (const cond of plan.conditions) {
+        const tf = cond.timeframe ?? "1D";
+        const maxLb = tf === "1W" ? lb1W : tf === "1M" ? lb1M : lb1D;
+        const activeView = this.getActiveViewForTimeframe(tf, maxLb);
+
         const result = this.evalCondition(cond, activeView);
         if (isAnd) {
           if (!result) {
@@ -113,25 +170,41 @@ export class ScanEvaluator {
     const rawBuffer = matrix.buffer;
     const rows: ScanResultRow[] = [];
 
+    const lb1D = plan.maxLookbacks?.["1D"] ?? plan.maxLookback;
+    const lb1W = plan.maxLookbacks?.["1W"] ?? 0;
+    const lb1M = plan.maxLookbacks?.["1M"] ?? 0;
+
     for (const symbol of symbols) {
       const byteOffset = matrix.getByteOffsetForSymbol(symbol);
       if (byteOffset === undefined) continue;
 
-      populateScratchView(rawBuffer, byteOffset, this.scratchView, plan.maxLookback);
-
-      const lastClose = this.scratchClose[plan.maxLookback - 1];
-      if (lastClose === undefined || Number.isNaN(lastClose)) {
-        continue;
+      if (lb1D > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1D, lb1D, "1D");
+        const lastClose = this.scratch1DClose[lb1D - 1];
+        if (lastClose === undefined || Number.isNaN(lastClose)) {
+          continue;
+        }
       }
 
-      const activeView: OhlcvView = {
-        length: plan.maxLookback,
-        open: this.scratchOpen.subarray(0, plan.maxLookback),
-        high: this.scratchHigh.subarray(0, plan.maxLookback),
-        low: this.scratchLow.subarray(0, plan.maxLookback),
-        close: this.scratchClose.subarray(0, plan.maxLookback),
-        volume: this.scratchVolume.subarray(0, plan.maxLookback),
-      };
+      if (lb1W > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1W, lb1W, "1W");
+        if (lb1D === 0) {
+          const lastClose = this.scratch1WClose[lb1W - 1];
+          if (lastClose === undefined || Number.isNaN(lastClose)) {
+            continue;
+          }
+        }
+      }
+
+      if (lb1M > 0) {
+        populateScratchView(rawBuffer, byteOffset, this.view1M, lb1M, "1M");
+        if (lb1D === 0 && lb1W === 0) {
+          const lastClose = this.scratch1MClose[lb1M - 1];
+          if (lastClose === undefined || Number.isNaN(lastClose)) {
+            continue;
+          }
+        }
+      }
 
       const values: Array<number | boolean | null> = new Array(plan.columns.length);
       for (let i = 0; i < plan.columns.length; i++) {
@@ -140,6 +213,10 @@ export class ScanEvaluator {
           values[i] = null;
           continue;
         }
+
+        const tf = col.timeframe ?? "1D";
+        const maxLb = tf === "1W" ? lb1W : tf === "1M" ? lb1M : lb1D;
+        const activeView = this.getActiveViewForTimeframe(tf, maxLb);
 
         const slice = tailSlice(activeView, col.lookback);
         try {
@@ -155,6 +232,38 @@ export class ScanEvaluator {
 
     return rows;
   }
+
+  private getActiveViewForTimeframe(timeframe: Timeframe, maxLb: number): OhlcvView {
+    if (timeframe === "1W") {
+      return {
+        length: maxLb,
+        open: this.scratch1WOpen.subarray(0, maxLb),
+        high: this.scratch1WHigh.subarray(0, maxLb),
+        low: this.scratch1WLow.subarray(0, maxLb),
+        close: this.scratch1WClose.subarray(0, maxLb),
+        volume: this.scratch1WVolume.subarray(0, maxLb),
+      };
+    }
+    if (timeframe === "1M") {
+      return {
+        length: maxLb,
+        open: this.scratch1MOpen.subarray(0, maxLb),
+        high: this.scratch1MHigh.subarray(0, maxLb),
+        low: this.scratch1MLow.subarray(0, maxLb),
+        close: this.scratch1MClose.subarray(0, maxLb),
+        volume: this.scratch1MVolume.subarray(0, maxLb),
+      };
+    }
+    return {
+      length: maxLb,
+      open: this.scratch1DOpen.subarray(0, maxLb),
+      high: this.scratch1DHigh.subarray(0, maxLb),
+      low: this.scratch1DLow.subarray(0, maxLb),
+      close: this.scratch1DClose.subarray(0, maxLb),
+      volume: this.scratch1DVolume.subarray(0, maxLb),
+    };
+  }
+
 
   /**
    * Evaluates the execution plan across all candidate stocks:

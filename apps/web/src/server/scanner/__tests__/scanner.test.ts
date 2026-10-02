@@ -7,7 +7,7 @@ import { Scanner } from "../scanner.js";
 import { MatrixStore } from "../matrix-store.js";
 import { ScanEvaluator } from "../scan-evaluator.js";
 import { encodeBars } from "../candle-packer.js";
-import type { CompactBarInput, ScanRequest } from "../types.js";
+import { OFFSET_CLOSE, type CompactBarInput, type ScanRequest } from "../types.js";
 
 function createCandles(count: number, basePrice = 100): CompactBarInput[] {
   const bars: CompactBarInput[] = [];
@@ -221,7 +221,7 @@ describe("Scanner Container", () => {
 
     // Update matrix: drop RELIANCE price to 1000 (no longer satisfies close > 2000)
     const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
-    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    const relClose = new Float32Array(matrix.buffer, relOffset + OFFSET_CLOSE, 500);
     relClose[499] = 1000;
 
     scanner.markDirty();
@@ -241,7 +241,7 @@ describe("Scanner Container", () => {
   it("dynamically re-filters symbol membership when liveFilter is true", async () => {
     // Drop RELIANCE to 1000 so only TCS (3800) matches initially
     const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
-    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    const relClose = new Float32Array(matrix.buffer, relOffset + OFFSET_CLOSE, 500);
     relClose[499] = 1000;
 
     const scanner = new Scanner({
@@ -300,7 +300,7 @@ describe("Scanner Container", () => {
 
     // Only RELIANCE ticks
     const relOffset = matrix.getByteOffsetForSymbol("NSE:RELIANCE")!;
-    const relClose = new Float32Array(matrix.buffer, relOffset + 8000, 500);
+    const relClose = new Float32Array(matrix.buffer, relOffset + OFFSET_CLOSE, 500);
     relClose[499] = 2600;
 
     scanner.markDirty("NSE:RELIANCE");

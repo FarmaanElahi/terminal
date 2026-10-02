@@ -21,7 +21,6 @@ import { LiveMarketFeedService } from "./live-market-feed.js";
 import { MarketScheduleService } from "./market-routines.js";
 import { MatrixStorageService } from "./matrix-storage.js";
 import { MatrixStore } from "./matrix-store.js";
-import { QueryCache } from "./query-cache.js";
 import { ScanEvaluator } from "./scan-evaluator.js";
 import { SnapshotCache } from "./snapshot-cache.js";
 import { sortAndPaginate } from "./sort-paginator.js";
@@ -36,7 +35,6 @@ export class ScannerDO extends DurableObject<Env> {
   private readonly matrix = new MatrixStore();
   private readonly snapshotCache = new SnapshotCache(10_000);
   private readonly evaluator = new ScanEvaluator();
-  private readonly queryCache = new QueryCache(50);
   private readonly wsDownloader: TvWsDownloader;
   private readonly bootstrapQueue: BootstrapQueue;
 
@@ -77,7 +75,6 @@ export class ScannerDO extends DurableObject<Env> {
       matrix: this.matrix,
       storage: ctx.storage,
       storageService: this.storageService,
-      queryCache: this.queryCache,
       snapshotCache: this.snapshotCache,
       bootstrapQueue: this.bootstrapQueue,
       env,
@@ -180,10 +177,9 @@ export class ScannerDO extends DurableObject<Env> {
       await this.initializeLiveDataPipeline();
     }
 
-    let candleVersion = this.snapshotCache.version;
     if (!this.feedService.initialized) {
       const token = await getUpstoxToken(this.env);
-      candleVersion = await this.feedService.refreshLiveQuotes(market, token);
+      await this.feedService.refreshLiveQuotes(market, token);
     }
 
     // 2. Resolve candidate symbols
@@ -215,30 +211,7 @@ export class ScannerDO extends DurableObject<Env> {
     );
     const columnIds = plan.columns.map((c) => c.id);
 
-    // 4. Check version-aware query cache
-    const cached = this.queryCache.get(candleVersion, plan.querySignature);
-    if (cached !== null) {
-      const paged = sortAndPaginate(cached.rows, columnIds, req.sort, req.page);
-      return {
-        total: cached.total,
-        filterCount: cached.filterCount,
-        filteredCount: cached.filterCount,
-        columns: columnIds,
-        rows: paged.rows,
-        cached: true,
-        snapshotAgeMs:
-          this.feedService.lastFetchTs !== null
-            ? Date.now() - this.feedService.lastFetchTs
-            : this.snapshotCache.ageSec !== null
-              ? this.snapshotCache.ageSec * 1000
-              : 0,
-        durationMs: Math.round(performance.now() - startTime),
-        evalDurationMs: 0,
-        source: this.feedService.source,
-      };
-    }
-
-    // 5. Evaluate execution plan across MatrixStore
+    // 4. Evaluate execution plan across MatrixStore
     const evalStart = performance.now();
     const allMatches = this.evaluator.evaluatePlan(
       plan,
@@ -248,15 +221,7 @@ export class ScannerDO extends DurableObject<Env> {
     );
     const evalDurationMs = Math.round((performance.now() - evalStart) * 100) / 100;
 
-    // 6. Store full evaluated matches in query cache
-    this.queryCache.set(candleVersion, plan.querySignature, {
-      total: totalSearchCount,
-      filterCount: allMatches.length,
-      rows: allMatches,
-      evalDurationMs,
-    });
-
-    // 7. Sort and paginate for the active viewport
+    // 5. Sort and paginate for the active viewport
     const paged = sortAndPaginate(allMatches, columnIds, req.sort, req.page);
 
     return {
@@ -300,18 +265,12 @@ export class ScannerDO extends DurableObject<Env> {
       prunedCount = toDelete.length;
       if (prunedCount > 0) {
         const activeSymbols = existingSymbols.filter((s) => activeSet.has(s));
-        const compacted = new MatrixStore(activeSymbols.length);
-        for (const s of activeSymbols) {
-          const buf = this.matrix.exportStockBuffer(s);
-          if (buf) compacted.setStockBuffer(s, buf);
-        }
-        this.matrix.hydrateFromSnapshot(compacted.buffer, activeSymbols);
+        this.matrix.compactInPlace(activeSymbols);
       }
 
       // 3. Invalidate caches & persist snapshot
       this.snapshotCache.resetWatermark();
       this.snapshotCache.bumpVersion();
-      this.queryCache.clear();
       await this.storageService.saveSnapshotToR2(market);
 
       // 4. Discover and persist Upstox instrument keys
@@ -339,7 +298,6 @@ export class ScannerDO extends DurableObject<Env> {
     const stats = await this.bootstrapQueue.run(targetSymbols);
     this.snapshotCache.resetWatermark();
     this.snapshotCache.bumpVersion();
-    this.queryCache.clear();
     await this.storageService.saveSnapshotToR2(market);
     return stats;
   }

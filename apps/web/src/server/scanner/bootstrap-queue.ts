@@ -4,7 +4,8 @@
  * Zero non-null assertions (!).
  */
 
-import { encodeBars } from "./candle-packer.js";
+import { aggregateMultiTimeframeBars } from "./candle-aggregator.js";
+import { encodeMultiTimeframeBars } from "./candle-packer.js";
 import type { MatrixStore } from "./matrix-store.js";
 import { TvWsDownloader } from "./tv-ws-downloader.js";
 
@@ -134,9 +135,10 @@ export class BootstrapQueue {
         if (attempt > 0) {
           await new Promise((r) => setTimeout(r, 300));
         }
-        const bars = await this.downloader.fetchBars(symbol, 500);
+        const bars = await this.downloader.fetchBars(symbol, 2200);
         if (bars.length > 0) {
-          const buffer = encodeBars(bars);
+          const mtBars = aggregateMultiTimeframeBars(bars);
+          const buffer = encodeMultiTimeframeBars(mtBars);
           this.matrix.setStockBuffer(symbol, buffer);
           return true;
         }

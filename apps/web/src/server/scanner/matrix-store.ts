@@ -4,8 +4,12 @@
  * Zero non-null assertions (!).
  */
 
-import { BAR_COUNT, BYTES_PER_STOCK, OFFSET_TIMESTAMP } from "./types.js";
-import { rollStockBuffer } from "./candle-packer.js";
+import { BYTES_PER_STOCK } from "./types.js";
+import {
+  rollDailyBuffer,
+  rollWeeklyBuffer,
+  rollMonthlyBuffer,
+} from "./candle-packer.js";
 
 export class MatrixStore {
   private matrixBuffer: ArrayBuffer;
@@ -14,8 +18,8 @@ export class MatrixStore {
   private nextFreeIndex = 0;
   private currentCapacity: number;
 
-  constructor(initialCapacity = 500) {
-    this.currentCapacity = Math.max(10, initialCapacity);
+  constructor(initialCapacity = 1) {
+    this.currentCapacity = Math.max(1, initialCapacity);
     this.matrixBuffer = new ArrayBuffer(this.currentCapacity * BYTES_PER_STOCK);
   }
 
@@ -37,11 +41,11 @@ export class MatrixStore {
 
   /**
    * Ensures the buffer has enough capacity to hold at least `neededStocks`.
-   * Grows the buffer automatically if needed, preserving all existing data.
+   * Grows the buffer conservatively by 32 slots (+512 KB) instead of large percentage jumps.
    */
   ensureCapacity(neededStocks: number): void {
     if (neededStocks <= this.currentCapacity) return;
-    const newCapacity = Math.max(neededStocks + 64, Math.ceil(this.currentCapacity * 1.25));
+    const newCapacity = neededStocks + 32;
     const newBuffer = new ArrayBuffer(newCapacity * BYTES_PER_STOCK);
     new Uint8Array(newBuffer).set(new Uint8Array(this.matrixBuffer));
     this.matrixBuffer = newBuffer;
@@ -133,7 +137,10 @@ export class MatrixStore {
   exportSnapshot(): { buffer: ArrayBuffer; symbols: string[] } {
     const activeCount = this.symbolToIndex.size;
     const activeBytes = activeCount * BYTES_PER_STOCK;
-    const cleanBuffer = this.matrixBuffer.slice(0, activeBytes);
+    const cleanBuffer =
+      this.matrixBuffer.byteLength === activeBytes
+        ? this.matrixBuffer
+        : this.matrixBuffer.slice(0, activeBytes);
     return {
       buffer: cleanBuffer,
       symbols: [...this.indexToSymbol.slice(0, activeCount)],
@@ -141,31 +148,75 @@ export class MatrixStore {
   }
 
   /**
+   * Compacts the matrix in-place for active symbols, removing delisted stocks
+   * without allocating a duplicate ArrayBuffer in RAM.
+   */
+  compactInPlace(activeSymbols: readonly string[]): number {
+    const activeSet = new Set(activeSymbols);
+    let targetIndex = 0;
+    const newSymbolToIndex = new Map<string, number>();
+    const newIndexToSymbol: string[] = [];
+
+    for (let i = 0; i < this.nextFreeIndex; i++) {
+      const sym = this.indexToSymbol[i];
+      if (sym && activeSet.has(sym)) {
+        if (targetIndex !== i) {
+          const srcOffset = this.getByteOffset(i);
+          const dstOffset = this.getByteOffset(targetIndex);
+          new Uint8Array(this.matrixBuffer, dstOffset, BYTES_PER_STOCK).set(
+            new Uint8Array(this.matrixBuffer, srcOffset, BYTES_PER_STOCK),
+          );
+        }
+        newSymbolToIndex.set(sym, targetIndex);
+        newIndexToSymbol[targetIndex] = sym;
+        targetIndex++;
+      }
+    }
+
+    const prunedCount = this.nextFreeIndex - targetIndex;
+    this.nextFreeIndex = targetIndex;
+    this.symbolToIndex.clear();
+    for (const [k, v] of newSymbolToIndex) {
+      this.symbolToIndex.set(k, v);
+    }
+    this.indexToSymbol.length = targetIndex;
+    for (let i = 0; i < targetIndex; i++) {
+      this.indexToSymbol[i] = newIndexToSymbol[i]!;
+    }
+
+    return prunedCount;
+  }
+
+  /**
    * Rolls all allocated stocks in the matrix forward by 1 trading session:
-   * Shifts bars 1..499 to 0..498, drops bar 0, initializes bar 499 with sessionTimestamp.
+   * Shifts daily bars 1..499 to 0..498, drops bar 0, resets bar 499.
    * Runs across all stocks in RAM in sub-millisecond time (< 1ms).
    */
-  rollAllStocks(sessionTimestamp: number): void {
+  rollAllStocks(): void {
     for (let i = 0; i < this.nextFreeIndex; i++) {
       const offset = this.getByteOffset(i);
-      rollStockBuffer(this.matrixBuffer, offset, sessionTimestamp);
+      rollDailyBuffer(this.matrixBuffer, offset);
     }
   }
 
   /**
-   * Extracts the YYYY-MM-DD date string of bar 499 from the matrix in the market's timezone.
+   * Rolls the weekly ring buffer (bar 199 -> 198) for all stocks.
    */
-  getLatestBarDate(market = "india"): string | null {
-    const tz = market === "india" ? "Asia/Kolkata" : "America/New_York";
+  rollAllStocksWeekly(): void {
     for (let i = 0; i < this.nextFreeIndex; i++) {
       const offset = this.getByteOffset(i);
-      const tsView = new Uint32Array(this.matrixBuffer, offset + OFFSET_TIMESTAMP, BAR_COUNT);
-      const ts = tsView[BAR_COUNT - 1];
-      if (ts !== undefined && ts > 0) {
-        return new Date(ts * 1000).toLocaleDateString("en-CA", { timeZone: tz });
-      }
+      rollWeeklyBuffer(this.matrixBuffer, offset);
     }
-    return null;
+  }
+
+  /**
+   * Rolls the monthly ring buffer (bar 99 -> 98) for all stocks.
+   */
+  rollAllStocksMonthly(): void {
+    for (let i = 0; i < this.nextFreeIndex; i++) {
+      const offset = this.getByteOffset(i);
+      rollMonthlyBuffer(this.matrixBuffer, offset);
+    }
   }
 
   clear(): void {

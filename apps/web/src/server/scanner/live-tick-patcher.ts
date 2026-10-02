@@ -1,56 +1,67 @@
 /**
  * LiveTickPatcher — Zero-allocation binary mutator for real-time market ticks.
- * Updates bar 499 (latest bar) in the MatrixStore buffer.
+ * Updates bar 499 (1D), bar 199 (1W), and bar 99 (1M) simultaneously in the MatrixStore buffer.
  * Zero non-null assertions (!).
  */
 
 import type { LtpcTick } from "./feed-decoder.js";
 import type { MatrixStore } from "./matrix-store.js";
 import {
-  BAR_COUNT,
-  OFFSET_CLOSE,
-  OFFSET_HIGH,
-  OFFSET_LOW,
-  OFFSET_VOLUME,
+  BAR_COUNT_1D,
+  BAR_COUNT_1W,
+  BAR_COUNT_1M,
+  OFFSET_TIMEFRAME_1D,
+  OFFSET_TIMEFRAME_1W,
+  OFFSET_TIMEFRAME_1M,
 } from "./types.js";
-
-const LAST_BAR_INDEX = BAR_COUNT - 1;
 
 export class LiveTickPatcher {
   /**
-   * Patches an incoming LTPC tick into the 500-day matrix buffer.
-   * Updates close price, extends high/low extremes, and accumulates volume.
+   * Patches an incoming LTPC tick into the multi-timeframe matrix buffer (1D, 1W, 1M).
+   * Updates close price, extends high/low extremes, and accumulates volume across all timeframes.
    */
   static patchTick(matrix: MatrixStore, symbol: string, tick: LtpcTick): void {
-    let offset = matrix.getByteOffsetForSymbol(symbol);
-    if (offset === undefined) {
-      const idx = matrix.allocateOrGetIndex(symbol);
-      offset = matrix.getByteOffset(idx);
-    }
+    const offset = matrix.getByteOffsetForSymbol(symbol);
+    if (offset === undefined) return;
 
     const buf = matrix.buffer;
 
-    const h = new Float32Array(buf, offset + OFFSET_HIGH, BAR_COUNT);
-    const l = new Float32Array(buf, offset + OFFSET_LOW, BAR_COUNT);
-    const c = new Float32Array(buf, offset + OFFSET_CLOSE, BAR_COUNT);
-    const v = new Float32Array(buf, offset + OFFSET_VOLUME, BAR_COUNT);
+    // Daily bar (bar 499)
+    this.patchSubBlock(buf, offset + OFFSET_TIMEFRAME_1D, BAR_COUNT_1D, tick);
+    // Weekly bar (bar 199)
+    this.patchSubBlock(buf, offset + OFFSET_TIMEFRAME_1W, BAR_COUNT_1W, tick);
+    // Monthly bar (bar 99)
+    this.patchSubBlock(buf, offset + OFFSET_TIMEFRAME_1M, BAR_COUNT_1M, tick);
+  }
 
-    c[LAST_BAR_INDEX] = tick.ltp;
+  private static patchSubBlock(
+    buf: ArrayBuffer,
+    subOffset: number,
+    barCount: number,
+    tick: LtpcTick,
+  ): void {
+    const fieldBytes = barCount * 4;
+    const h = new Float32Array(buf, subOffset + fieldBytes, barCount);
+    const l = new Float32Array(buf, subOffset + fieldBytes * 2, barCount);
+    const c = new Float32Array(buf, subOffset + fieldBytes * 3, barCount);
+    const v = new Float32Array(buf, subOffset + fieldBytes * 4, barCount);
 
-    const currentHigh = h[LAST_BAR_INDEX];
-    if (currentHigh === undefined || Number.isNaN(currentHigh) || tick.ltp > currentHigh) {
-      h[LAST_BAR_INDEX] = tick.ltp;
+    const last = barCount - 1;
+    c[last] = tick.ltp;
+
+    const curH = h[last];
+    if (curH === undefined || Number.isNaN(curH) || tick.ltp > curH) {
+      h[last] = tick.ltp;
     }
 
-    const currentLow = l[LAST_BAR_INDEX];
-    if (currentLow === undefined || currentLow === 0 || Number.isNaN(currentLow) || tick.ltp < currentLow) {
-      l[LAST_BAR_INDEX] = tick.ltp;
+    const curL = l[last];
+    if (curL === undefined || curL === 0 || Number.isNaN(curL) || tick.ltp < curL) {
+      l[last] = tick.ltp;
     }
 
     if (tick.ltq > 0) {
-      const currentVol = v[LAST_BAR_INDEX];
-      v[LAST_BAR_INDEX] =
-        (currentVol === undefined || Number.isNaN(currentVol) ? 0 : currentVol) + tick.ltq;
+      const curV = v[last];
+      v[last] = (curV === undefined || Number.isNaN(curV) ? 0 : curV) + tick.ltq;
     }
   }
 }

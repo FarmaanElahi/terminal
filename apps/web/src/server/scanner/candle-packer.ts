@@ -1,68 +1,67 @@
 /**
- * Pure binary packing, unpacking, and ring-buffer shifting for 500-bar columnar buffers.
+ * Pure binary packing, unpacking, and ring-buffer shifting for 5-field multi-timeframe buffers.
  * Zero non-null assertions (!). Pure functions with zero I/O or state.
+ *
+ * Layout per stock: 16,000 bytes
+ * - 0..9,999:     1D Daily (500 bars x 5 Float32 fields = 10,000 bytes)
+ * - 10,000..13,999: 1W Weekly (200 bars x 5 Float32 fields = 4,000 bytes)
+ * - 14,000..15,999: 1M Monthly (100 bars x 5 Float32 fields = 2,000 bytes)
  */
 
 import type { OhlcvView } from "@terminal/shared";
 import {
-  BAR_COUNT,
+  BAR_COUNT_1D,
+  BAR_COUNT_1W,
+  BAR_COUNT_1M,
   BYTES_PER_STOCK,
-  FIELD_BYTES,
-  OFFSET_CLOSE,
-  OFFSET_HIGH,
-  OFFSET_LOW,
-  OFFSET_OPEN,
-  OFFSET_TIMESTAMP,
-  OFFSET_VOLUME,
+  BYTES_PER_STOCK_1D,
+  BYTES_PER_STOCK_1W,
+  BYTES_PER_STOCK_1M,
+  OFFSET_TIMEFRAME_1D,
+  OFFSET_TIMEFRAME_1W,
+  OFFSET_TIMEFRAME_1M,
+  getBarCountForTimeframe,
+  getTimeframeByteOffset,
   type CompactBarInput,
+  type MultiTimeframeCandles,
   type SnapshotBar,
+  type Timeframe,
 } from "./types.js";
 
 /**
- * Encodes an array of candles (up to 500) into a contiguous 12,000-byte ArrayBuffer.
- * If candles.length < 500, candles are right-aligned so the latest candle is at index 499.
- * Leading unused bars contain 0 / NaN.
+ * Populates a single timeframe's 5-field Float32 sub-block in columnar format:
+ * [Open: N*4 bytes][High: N*4 bytes][Low: N*4 bytes][Close: N*4 bytes][Volume: N*4 bytes]
  */
-export function encodeBars(candles: ReadonlyArray<CompactBarInput>): ArrayBuffer {
-  const buffer = new ArrayBuffer(BYTES_PER_STOCK);
-  populateBuffer(buffer, 0, candles);
-  return buffer;
-}
-
-/**
- * Populates a slice of an ArrayBuffer starting at byteOffset with candle data.
- */
-export function populateBuffer(
+export function populateTimeframeBuffer(
   buffer: ArrayBuffer,
   byteOffset: number,
+  barCount: number,
   candles: ReadonlyArray<CompactBarInput>,
 ): void {
-  const tsView = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-  const oView = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const hView = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const lView = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const cView = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const vView = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
+  const fieldBytes = barCount * 4;
 
-  // Fill default empty space
-  tsView.fill(0);
+  const oView = new Float32Array(buffer, byteOffset, barCount);
+  const hView = new Float32Array(buffer, byteOffset + fieldBytes, barCount);
+  const lView = new Float32Array(buffer, byteOffset + fieldBytes * 2, barCount);
+  const cView = new Float32Array(buffer, byteOffset + fieldBytes * 3, barCount);
+  const vView = new Float32Array(buffer, byteOffset + fieldBytes * 4, barCount);
+
   oView.fill(Number.NaN);
   hView.fill(Number.NaN);
   lView.fill(Number.NaN);
   cView.fill(Number.NaN);
   vView.fill(0);
 
-  const count = Math.min(candles.length, BAR_COUNT);
+  const count = Math.min(candles.length, barCount);
   if (count === 0) return;
 
-  const startIdx = BAR_COUNT - count;
+  const startIdx = barCount - count;
   const candleStart = candles.length - count;
 
   for (let i = 0; i < count; i++) {
     const bar = candles[candleStart + i];
     if (!bar) continue;
     const dest = startIdx + i;
-    tsView[dest] = bar.t;
     oView[dest] = bar.o;
     hView[dest] = bar.h;
     lView[dest] = bar.l;
@@ -72,25 +71,77 @@ export function populateBuffer(
 }
 
 /**
- * Decodes a 12,000-byte block into an array of candles, omitting leading empty/NaN bars.
+ * Encodes multi-timeframe candles into a contiguous 16,000-byte ArrayBuffer.
  */
-export function decodeBars(
+export function encodeMultiTimeframeBars(candles: MultiTimeframeCandles): ArrayBuffer {
+  const buffer = new ArrayBuffer(BYTES_PER_STOCK);
+  populateMultiTimeframeStock(buffer, 0, candles);
+  return buffer;
+}
+
+/**
+ * Populates all 3 timeframes (1D, 1W, 1M) for a stock at the given byte offset.
+ */
+export function populateMultiTimeframeStock(
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  candles: MultiTimeframeCandles,
+): void {
+  populateTimeframeBuffer(
+    buffer,
+    byteOffset + OFFSET_TIMEFRAME_1D,
+    BAR_COUNT_1D,
+    candles.daily,
+  );
+  populateTimeframeBuffer(
+    buffer,
+    byteOffset + OFFSET_TIMEFRAME_1W,
+    BAR_COUNT_1W,
+    candles.weekly,
+  );
+  populateTimeframeBuffer(
+    buffer,
+    byteOffset + OFFSET_TIMEFRAME_1M,
+    BAR_COUNT_1M,
+    candles.monthly,
+  );
+}
+
+/**
+ * Backward compatibility wrapper for encoding daily candles alone into 16,000-byte buffer.
+ */
+export function encodeBars(candles: ReadonlyArray<CompactBarInput>): ArrayBuffer {
+  return encodeMultiTimeframeBars({
+    daily: candles,
+    weekly: [],
+    monthly: [],
+  });
+}
+
+/**
+ * Decodes a timeframe sub-block into an array of CompactBarInput candles.
+ */
+export function decodeTimeframeBars(
   buffer: ArrayBuffer,
   byteOffset = 0,
+  timeframe: Timeframe | string = "1D",
 ): CompactBarInput[] {
-  const tsView = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-  const oView = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const hView = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const lView = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const cView = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const vView = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
+  const barCount = getBarCountForTimeframe(timeframe);
+  const subOffset = byteOffset + getTimeframeByteOffset(timeframe);
+  const fieldBytes = barCount * 4;
+
+  const oView = new Float32Array(buffer, subOffset, barCount);
+  const hView = new Float32Array(buffer, subOffset + fieldBytes, barCount);
+  const lView = new Float32Array(buffer, subOffset + fieldBytes * 2, barCount);
+  const cView = new Float32Array(buffer, subOffset + fieldBytes * 3, barCount);
+  const vView = new Float32Array(buffer, subOffset + fieldBytes * 4, barCount);
 
   const out: CompactBarInput[] = [];
-  for (let i = 0; i < BAR_COUNT; i++) {
+  for (let i = 0; i < barCount; i++) {
     const c = cView[i];
     if (c === undefined || Number.isNaN(c)) continue;
     out.push({
-      t: tsView[i] ?? 0,
+      t: 0,
       o: oView[i] ?? 0,
       h: hView[i] ?? 0,
       l: lView[i] ?? 0,
@@ -102,126 +153,35 @@ export function decodeBars(
 }
 
 /**
- * Shifts the ring buffer left by 1 (drops bar 0) and commits newBar at index 499.
- * Executed during daily EOD rolls.
+ * Backward-compatibility helper: decodes daily (1D) bars from buffer.
  */
-export function shiftRingBuffer(
-  buffer: ArrayBuffer,
-  byteOffset: number,
-  newBar: CompactBarInput,
-): void {
-  const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-  const o = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const h = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const l = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const c = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const v = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
-
-  ts.copyWithin(0, 1);
-  o.copyWithin(0, 1);
-  h.copyWithin(0, 1);
-  l.copyWithin(0, 1);
-  c.copyWithin(0, 1);
-  v.copyWithin(0, 1);
-
-  const last = BAR_COUNT - 1;
-  ts[last] = newBar.t;
-  o[last] = newBar.o;
-  h[last] = newBar.h;
-  l[last] = newBar.l;
-  c[last] = newBar.c;
-  v[last] = newBar.v;
+export function decodeBars(buffer: ArrayBuffer, byteOffset = 0): CompactBarInput[] {
+  return decodeTimeframeBars(buffer, byteOffset, "1D");
 }
 
 /**
- * Rolls a stock's 500-bar ring buffer forward by 1 trading session:
- * - Drops bar 0
- * - Shifts bars 1..499 to 0..498 (copyWithin(0, 1))
- * - Bar 499 (yesterday's finalized candle) becomes bar 498 (C.1 / O.1 / H.1 / L.1 / V.1)
- * - Bar 499 is initialized with sessionTimestamp, NaN for O/H/L, prevClose for C, 0 for V
- */
-export function rollStockBuffer(
-  buffer: ArrayBuffer,
-  byteOffset: number,
-  sessionTimestamp: number,
-): void {
-  const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-  const o = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const h = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const l = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const c = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const v = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
-
-  const last = BAR_COUNT - 1;
-  const prevClose = c[last];
-
-  ts.copyWithin(0, 1);
-  o.copyWithin(0, 1);
-  h.copyWithin(0, 1);
-  l.copyWithin(0, 1);
-  c.copyWithin(0, 1);
-  v.copyWithin(0, 1);
-
-  const baseline = prevClose !== undefined && !Number.isNaN(prevClose) ? prevClose : Number.NaN;
-  ts[last] = sessionTimestamp;
-  o[last] = baseline;
-  h[last] = baseline;
-  l[last] = baseline;
-  c[last] = baseline;
-  v[last] = 0;
-}
-
-/**
- * Patches bar index 499 in-place with today's live snapshot data.
- * Zero allocations, zero disk writes.
- */
-export function patchLiveBar(
-  buffer: ArrayBuffer,
-  byteOffset: number,
-  snapshot: SnapshotBar,
-): void {
-  const o = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const h = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const l = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const c = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const v = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
-
-  const last = BAR_COUNT - 1;
-  if (!Number.isNaN(snapshot.open)) o[last] = snapshot.open;
-  if (!Number.isNaN(snapshot.high)) h[last] = snapshot.high;
-  if (!Number.isNaN(snapshot.low)) l[last] = snapshot.low;
-  if (!Number.isNaN(snapshot.close)) c[last] = snapshot.close;
-  if (!Number.isNaN(snapshot.volume)) v[last] = snapshot.volume;
-
-  // Align previous close on bar 498 (C.1) if official exchange previous close is provided
-  if (snapshot.prevClose !== undefined && snapshot.prevClose > 0) {
-    c[last - 1] = snapshot.prevClose;
-  }
-
-  if (snapshot.timestamp !== undefined && snapshot.timestamp > 0) {
-    const ts = new Uint32Array(buffer, byteOffset + OFFSET_TIMESTAMP, BAR_COUNT);
-    ts[last] = snapshot.timestamp;
-  }
-}
-
-/**
- * Fast zero-allocation copy of Float32 stock buffer into a Float64Array scratch view
- * required by @terminal/shared evaluator.
+ * Fast zero-allocation copy of Float32 stock buffer for a specific timeframe into
+ * a Float64Array scratch view required by @terminal/shared evaluator.
  */
 export function populateScratchView(
   buffer: ArrayBuffer,
   byteOffset: number,
   target: OhlcvView,
-  lookback = BAR_COUNT,
+  lookback = BAR_COUNT_1D,
+  timeframe: Timeframe | string = "1D",
 ): void {
-  const lb = Math.min(Math.max(1, lookback), BAR_COUNT);
-  const startIdx = BAR_COUNT - lb;
+  const barCount = getBarCountForTimeframe(timeframe);
+  const subOffset = byteOffset + getTimeframeByteOffset(timeframe);
+  const fieldBytes = barCount * 4;
 
-  const oView = new Float32Array(buffer, byteOffset + OFFSET_OPEN, BAR_COUNT);
-  const hView = new Float32Array(buffer, byteOffset + OFFSET_HIGH, BAR_COUNT);
-  const lView = new Float32Array(buffer, byteOffset + OFFSET_LOW, BAR_COUNT);
-  const cView = new Float32Array(buffer, byteOffset + OFFSET_CLOSE, BAR_COUNT);
-  const vView = new Float32Array(buffer, byteOffset + OFFSET_VOLUME, BAR_COUNT);
+  const lb = Math.min(Math.max(1, lookback), barCount);
+  const startIdx = barCount - lb;
+
+  const oView = new Float32Array(buffer, subOffset, barCount);
+  const hView = new Float32Array(buffer, subOffset + fieldBytes, barCount);
+  const lView = new Float32Array(buffer, subOffset + fieldBytes * 2, barCount);
+  const cView = new Float32Array(buffer, subOffset + fieldBytes * 3, barCount);
+  const vView = new Float32Array(buffer, subOffset + fieldBytes * 4, barCount);
 
   for (let i = 0; i < lb; i++) {
     const src = startIdx + i;
@@ -230,5 +190,141 @@ export function populateScratchView(
     target.low[i] = lView[src] ?? Number.NaN;
     target.close[i] = cView[src] ?? Number.NaN;
     target.volume[i] = vView[src] ?? 0;
+  }
+}
+
+/**
+ * Shifts a single timeframe ring buffer left by 1 and resets the latest bar.
+ */
+function shiftTimeframeRingBuffer(
+  buffer: ArrayBuffer,
+  subOffset: number,
+  barCount: number,
+): void {
+  const fieldBytes = barCount * 4;
+  const o = new Float32Array(buffer, subOffset, barCount);
+  const h = new Float32Array(buffer, subOffset + fieldBytes, barCount);
+  const l = new Float32Array(buffer, subOffset + fieldBytes * 2, barCount);
+  const c = new Float32Array(buffer, subOffset + fieldBytes * 3, barCount);
+  const v = new Float32Array(buffer, subOffset + fieldBytes * 4, barCount);
+
+  const last = barCount - 1;
+  const prevClose = c[last];
+
+  o.copyWithin(0, 1);
+  h.copyWithin(0, 1);
+  l.copyWithin(0, 1);
+  c.copyWithin(0, 1);
+  v.copyWithin(0, 1);
+
+  const baseline = prevClose !== undefined && !Number.isNaN(prevClose) ? prevClose : Number.NaN;
+  o[last] = baseline;
+  h[last] = baseline;
+  l[last] = baseline;
+  c[last] = baseline;
+  v[last] = 0;
+}
+
+/**
+ * Rolls daily ring buffer (bar 499 -> 498).
+ */
+export function rollDailyBuffer(buffer: ArrayBuffer, byteOffset: number): void {
+  shiftTimeframeRingBuffer(buffer, byteOffset + OFFSET_TIMEFRAME_1D, BAR_COUNT_1D);
+}
+
+/**
+ * Rolls weekly ring buffer (bar 199 -> 198).
+ */
+export function rollWeeklyBuffer(buffer: ArrayBuffer, byteOffset: number): void {
+  shiftTimeframeRingBuffer(buffer, byteOffset + OFFSET_TIMEFRAME_1W, BAR_COUNT_1W);
+}
+
+/**
+ * Rolls monthly ring buffer (bar 99 -> 98).
+ */
+export function rollMonthlyBuffer(buffer: ArrayBuffer, byteOffset: number): void {
+  shiftTimeframeRingBuffer(buffer, byteOffset + OFFSET_TIMEFRAME_1M, BAR_COUNT_1M);
+}
+
+/**
+ * Backward compatibility alias for rollDailyBuffer.
+ */
+export function rollStockBuffer(
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  _sessionTimestamp?: number,
+): void {
+  rollDailyBuffer(buffer, byteOffset);
+}
+
+/**
+ * Patches today's live price across Daily (499), Weekly (199), and Monthly (99) candles in-place.
+ */
+export function patchLiveMultiTimeframeBar(
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  snapshot: SnapshotBar,
+): void {
+  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1D, BAR_COUNT_1D, snapshot, false);
+  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1W, BAR_COUNT_1W, snapshot, true);
+  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1M, BAR_COUNT_1M, snapshot, true);
+}
+
+/**
+ * Backward compatibility alias.
+ */
+export function patchLiveBar(
+  buffer: ArrayBuffer,
+  byteOffset: number,
+  snapshot: SnapshotBar,
+): void {
+  patchLiveMultiTimeframeBar(buffer, byteOffset, snapshot);
+}
+
+function patchTimeframeBar(
+  buffer: ArrayBuffer,
+  subOffset: number,
+  barCount: number,
+  snapshot: SnapshotBar,
+  isHigherTf: boolean,
+): void {
+  const fieldBytes = barCount * 4;
+  const o = new Float32Array(buffer, subOffset, barCount);
+  const h = new Float32Array(buffer, subOffset + fieldBytes, barCount);
+  const l = new Float32Array(buffer, subOffset + fieldBytes * 2, barCount);
+  const c = new Float32Array(buffer, subOffset + fieldBytes * 3, barCount);
+  const v = new Float32Array(buffer, subOffset + fieldBytes * 4, barCount);
+
+  const last = barCount - 1;
+
+  if (!Number.isNaN(snapshot.close)) {
+    c[last] = snapshot.close;
+  }
+
+  if (!isHigherTf) {
+    if (!Number.isNaN(snapshot.open)) o[last] = snapshot.open;
+    if (!Number.isNaN(snapshot.high)) h[last] = snapshot.high;
+    if (!Number.isNaN(snapshot.low)) l[last] = snapshot.low;
+    if (!Number.isNaN(snapshot.volume)) v[last] = snapshot.volume;
+    if (snapshot.prevClose !== undefined && snapshot.prevClose > 0) {
+      c[last - 1] = snapshot.prevClose;
+    }
+  } else {
+    // For Weekly and Monthly: expand High and Low, update Close, accumulate Volume
+    if (!Number.isNaN(snapshot.open)) {
+      if (Number.isNaN(o[last])) o[last] = snapshot.open;
+    }
+    if (!Number.isNaN(snapshot.high)) {
+      const curH = h[last];
+      h[last] = curH === undefined || Number.isNaN(curH) ? snapshot.high : Math.max(curH, snapshot.high);
+    }
+    if (!Number.isNaN(snapshot.low)) {
+      const curL = l[last];
+      l[last] = curL === undefined || Number.isNaN(curL) || curL === 0 ? snapshot.low : Math.min(curL, snapshot.low);
+    }
+    if (!Number.isNaN(snapshot.volume) && snapshot.volume > 0) {
+      const curV = v[last];
+      v[last] = (curV === undefined || Number.isNaN(curV) ? 0 : curV) + snapshot.volume;
+    }
   }
 }

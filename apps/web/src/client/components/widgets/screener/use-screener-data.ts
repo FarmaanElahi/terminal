@@ -162,6 +162,12 @@ function buildUniverseParams(
   return { market, exchanges };
 }
 
+function normalizeTimeframe(tf?: string): "1D" | "1W" | "1M" {
+  if (tf === "1W" || tf === "W") return "1W";
+  if (tf === "1M" || tf === "M") return "1M";
+  return "1D";
+}
+
 function buildConditions(
   columns: ScreenerColumn[],
   bypassFilters: boolean,
@@ -174,30 +180,36 @@ function buildConditions(
     if (!flt || flt.state === "off") continue;
 
     if (col.kind === "condition" && col.formula) {
+      const tf = normalizeTimeframe(col.timeframe);
       if (flt.state === "active") {
         conditions.push({
           formula: col.formula,
+          timeframe: tf,
           trueWhen: col.trueWhen,
           trueWhenParam: col.trueWhenParam,
         });
       } else if (flt.state === "inactive") {
         conditions.push({
           formula: `NOT (${col.formula})`,
+          timeframe: tf,
           trueWhen: col.trueWhen,
           trueWhenParam: col.trueWhenParam,
         });
       }
     } else if (col.kind === "formula" && col.formula) {
+      const tf = normalizeTimeframe(col.timeframe);
       const threshold = flt.params?.[0] ?? 0;
       const op = flt.op === "lt" ? "<" : ">";
       if (flt.state === "active") {
         conditions.push({
           formula: `(${col.formula}) ${op} ${threshold}`,
+          timeframe: tf,
         });
       } else if (flt.state === "inactive") {
         const invOp = flt.op === "lt" ? ">=" : "<=";
         conditions.push({
           formula: `(${col.formula}) ${invOp} ${threshold}`,
+          timeframe: tf,
         });
       }
     }
@@ -210,7 +222,7 @@ function buildRequestedColumns(columns: ScreenerColumn[]): ScanColumn[] {
   const added = new Set<string>();
 
   for (const [id, formula] of Object.entries(STANDARD_BUILTIN_FORMULAS)) {
-    reqCols.push({ id, formula });
+    reqCols.push({ id, formula, timeframe: "1D" });
     added.add(id);
   }
 
@@ -220,7 +232,11 @@ function buildRequestedColumns(columns: ScreenerColumn[]): ScanColumn[] {
       col.formula &&
       !added.has(col.id)
     ) {
-      reqCols.push({ id: col.id, formula: col.formula });
+      reqCols.push({
+        id: col.id,
+        formula: col.formula,
+        timeframe: normalizeTimeframe(col.timeframe),
+      });
       added.add(col.id);
     }
   }

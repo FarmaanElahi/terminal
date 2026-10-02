@@ -175,13 +175,15 @@ export async function fetchUpstoxV3Quotes(
     batches.push(instrumentKeys.slice(i, i + BATCH_SIZE));
   }
 
-  const results = await Promise.all(
-    batches.map((batch) => fetchUpstoxBatch(batch, token)),
-  );
-
-  for (const res of results) {
-    for (const [k, v] of res) {
-      combined.set(k, v);
+  for (let i = 0; i < batches.length; i += 2) {
+    const chunk = batches.slice(i, i + 2);
+    const results = await Promise.all(
+      chunk.map((batch) => fetchUpstoxBatch(batch, token)),
+    );
+    for (const res of results) {
+      for (const [k, v] of res) {
+        combined.set(k, v);
+      }
     }
   }
 

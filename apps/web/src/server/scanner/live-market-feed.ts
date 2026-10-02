@@ -127,13 +127,11 @@ export class LiveMarketFeedService {
         for (const [key, bar] of quotes) {
           const sym = this.instrumentKeyToSymbol.get(key);
           if (sym) {
-            let offset = this.matrix.getByteOffsetForSymbol(sym);
-            if (offset === undefined) {
-              const idx = this.matrix.allocateOrGetIndex(sym);
-              offset = this.matrix.getByteOffset(idx);
+            const offset = this.matrix.getByteOffsetForSymbol(sym);
+            if (offset !== undefined) {
+              patchLiveBar(this.matrix.buffer, offset, bar);
+              updatedCount++;
             }
-            patchLiveBar(this.matrix.buffer, offset, bar);
-            updatedCount++;
           }
         }
         if (updatedCount > 0) {

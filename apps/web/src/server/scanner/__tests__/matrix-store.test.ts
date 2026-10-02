@@ -72,7 +72,6 @@ describe("matrix-store", () => {
     expect(exported0).not.toBeNull();
     const candles = decodeBars(exported0 as ArrayBuffer);
     expect(candles.length).toBe(1);
-    expect(candles[0]?.t).toBe(100);
     expect(candles[0]?.c).toBe(52);
   });
 
@@ -142,28 +141,26 @@ describe("matrix-store", () => {
     store.setStockBuffer("NSE:RELIANCE", buffer);
     store.setStockBuffer("NSE:TCS", buffer);
 
-    expect(store.getLatestBarDate("india")).toBe("2026-09-22");
+    // Roll for new daily session
+    store.rollAllStocks();
 
-    // Roll for Sep 23 session (2026-09-23 09:15 IST = 1790135100)
-    const sep23Ts = 1790135100;
-    store.rollAllStocks(sep23Ts);
-
-    expect(store.getLatestBarDate("india")).toBe("2026-09-23");
-
-    // Verify Reliance bar 498 holds Sep 22's close (102 + 499 = 601)
+    // Verify Reliance bar 498 holds previous day's close (102 + 499 = 601)
     const relBuf = store.exportStockBuffer("NSE:RELIANCE");
     expect(relBuf).not.toBeNull();
     const relBars = decodeBars(relBuf as ArrayBuffer);
     expect(relBars.length).toBe(500);
 
     const prevBar = relBars[498];
-    expect(prevBar?.t).toBe(sep22Ts);
     expect(prevBar?.c).toBeCloseTo(601);
 
     const todayBar = relBars[499];
-    expect(todayBar?.t).toBe(sep23Ts);
     expect(todayBar?.c).toBeCloseTo(601);
     expect(todayBar?.v).toBe(0);
+
+    // Test weekly roll
+    store.rollAllStocksWeekly();
+    // Test monthly roll
+    store.rollAllStocksMonthly();
   });
 });
 

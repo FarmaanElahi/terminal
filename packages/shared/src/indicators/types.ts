@@ -94,6 +94,7 @@ export interface PineJSStd {
   dayofweek?: (ctxOrTime: unknown, ctx?: unknown) => number;
   change?: (source: unknown, ctx?: PineJSContext) => number;
   cross?: (n_0: unknown, n_1: unknown, ctx?: PineJSContext) => boolean;
+  crossover?: (n_0: unknown, n_1: unknown, ctx?: PineJSContext) => boolean;
 }
 
 export interface PineJSRuntime {

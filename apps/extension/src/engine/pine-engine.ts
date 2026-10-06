@@ -7,6 +7,7 @@
  * 3. Strict deduplication to guarantee studies are never initialized or listed more than once.
  */
 
+import { createTerminalEmaCrossStudy } from "./indicators/terminal-ema-cross.js";
 import { createTerminalSmartCandlesStudy } from "./indicators/terminal-smart-candles.js";
 import { createTurnoverStudy } from "./indicators/turnover.js";
 import type {
@@ -37,6 +38,7 @@ export class PineEngine {
 
     // Register built-in static indicators
     this.registerStudy("terminal_smart_candles", createTerminalSmartCandlesStudy);
+    this.registerStudy("terminal_ema_cross", createTerminalEmaCrossStudy);
     this.registerStudy("turnover", createTurnoverStudy);
   }
 

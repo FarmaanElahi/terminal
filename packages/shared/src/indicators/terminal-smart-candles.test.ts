@@ -11,6 +11,9 @@ function createMockPineJS(): PineJSRuntime {
       close: (ctx: any) => ctx._bar.close,
       volume: (ctx: any) => ctx._bar.volume ?? 1000,
       ema: (source: any, length: number, ctx: any) => {
+        if (ctx._mockEmaValues && ctx._mockEmaValues[length] !== undefined) {
+          return ctx._mockEmaValues[length];
+        }
         const val = typeof source === "object" && source?.get ? source.get(0) : source;
         if (!ctx._emaMockState) ctx._emaMockState = {};
         const k = 2 / (length + 1);
@@ -34,133 +37,120 @@ function createMockPineJS(): PineJSRuntime {
 
 function createMockContext(
   bar: { open: number; high: number; low: number; close: number; volume?: number }
-): PineJSContext & { _bar: any } {
-  return {
+): PineJSContext & {
+  _bar: any;
+  _mockEmaValues?: Record<number, number>;
+  nextBar: (newBar: any, mockEmaValues?: Record<number, number>) => void;
+  resetCallIndex: () => void;
+} {
+  const varStore = new Map<number, { current: any; prev: any }>();
+  let callIndex = 0;
+
+  const ctx: any = {
     _bar: bar,
+    _mockEmaValues: undefined,
     symbol: {
       period: "D",
       info: {
         type: "stock",
       },
     },
+    nextBar: (newBar: any, mockEmaValues?: Record<number, number>) => {
+      ctx._bar = newBar;
+      ctx._mockEmaValues = mockEmaValues;
+      callIndex = 0;
+      for (const entry of varStore.values()) {
+        entry.prev = entry.current;
+      }
+    },
+    resetCallIndex: () => {
+      callIndex = 0;
+    },
     new_var: (initVal: any) => {
-      let current = initVal;
-      let prev = initVal;
+      const idx = callIndex++;
+      let entry = varStore.get(idx);
+      if (!entry) {
+        entry = { current: initVal, prev: initVal };
+        varStore.set(idx, entry);
+      } else {
+        entry.current = initVal;
+      }
       return {
-        get: (lookback: number = 0) => (lookback === 1 ? prev : current),
+        get: (lookback: number = 0) => (lookback === 1 ? entry.prev : entry.current),
         set: (val: any) => {
-          prev = current;
-          current = val;
+          entry.current = val;
         },
       };
     },
   };
+
+  return ctx;
 }
 
-describe("Terminal Smart Candles Indicator (4 EMAs)", () => {
-  it("has correct metainfo structure with 4 EMAs and cross circle", () => {
+describe("Terminal Smart Candles Indicator (Pure Candle Colorer)", () => {
+  it("has correct metainfo structure with 1 plot (bar colorer) and 7 inputs", () => {
     const PineJS = createMockPineJS();
     const study = createTerminalSmartCandlesStudy(PineJS);
 
     expect(study.name).toBe("Terminal Smart Candles");
     expect(study.metainfo.id).toBe("TerminalSmartCandles@tv-basicstudies-1");
 
-    // 6 plots: bar colorer + 4 EMAs + EMA Cross
-    expect(study.metainfo.plots).toHaveLength(6);
-    expect(study.metainfo.plots.map((p) => p.id)).toEqual([
-      "plot_bar",
-      "plot_ema_1",
-      "plot_ema_2",
-      "plot_ema_3",
-      "plot_ema_4",
-      "plot_ema_cross",
-    ]);
+    // 1 plot: bar colorer only
+    expect(study.metainfo.plots).toHaveLength(1);
+    expect(study.metainfo.plots[0]?.id).toBe("plot_bar");
+    expect(study.metainfo.plots[0]?.type).toBe("bar_colorer");
 
-    // Check EMA styles
-    const styles = study.metainfo.defaults?.styles;
-    expect(styles?.plot_ema_1?.color).toBe("#ff9800");
-    expect(styles?.plot_ema_2?.color).toBe("#4caf50");
-    expect(styles?.plot_ema_3?.color).toBe("#f23645");
-    expect(styles?.plot_ema_4?.color).toBe("#2962ff");
+    // Check palettes
+    expect(study.metainfo.palettes?.barPalette?.colors).toHaveLength(4);
+
+    // 7 inputs total: 4 (CB) + 3 (DC/Trend)
+    expect(study.metainfo.inputs).toHaveLength(7);
+    expect(study.metainfo.inputs?.map((i) => i.id)).toEqual([
+      "in_min_change",
+      "in_strong_body_ratio",
+      "in_acceptable_body_ratio",
+      "in_override_change",
+      "in_dc_tolerance",
+      "in_ema_fast",
+      "in_ema_slow",
+    ]);
 
     // Check defaults
     const defaults = study.metainfo.defaults?.inputs as any;
-    expect(defaults.in_ema1_show).toBe(true);
-    expect(defaults.in_ema1_len).toBe(10);
-    expect(defaults.in_ema2_show).toBe(true);
-    expect(defaults.in_ema2_len).toBe(20);
-    expect(defaults.in_ema3_show).toBe(true);
-    expect(defaults.in_ema3_len).toBe(50);
-    expect(defaults.in_ema4_show).toBe(true);
-    expect(defaults.in_ema4_len).toBe(200);
-    expect(defaults.in_cross_show).toBe(true);
-
-    // 16 inputs total: 7 (CB/DC) + 4*2 (EMAs) + 1 (Cross)
-    expect(study.metainfo.inputs).toHaveLength(16);
+    expect(defaults.in_min_change).toBe(4.8);
+    expect(defaults.in_strong_body_ratio).toBe(0.8);
+    expect(defaults.in_override_change).toBe(9.5);
+    expect(defaults.in_dc_tolerance).toBe(5.0);
+    expect(defaults.in_ema_fast).toBe(20);
+    expect(defaults.in_ema_slow).toBe(50);
   });
 
-  it("calculates 4 EMAs and returns results correctly", () => {
+  it("calculates candle coloring and returns 1-element array [barColor]", () => {
     const PineJS = createMockPineJS();
     const study = createTerminalSmartCandlesStudy(PineJS);
     const instance = new (study.constructor as any)();
 
     const inputValues: Record<number, any> = {
       0: 4.8, 1: 0.8, 2: 0.7, 3: 9.5, 4: 5.0, 5: 20, 6: 50,
-      // EMA 1: show, len 10
-      7: true, 8: 10,
-      // EMA 2: show, len 20
-      9: true, 10: 20,
-      // EMA 3: show, len 50
-      11: true, 12: 50,
-      // EMA 4: show, len 200
-      13: true, 14: 200,
-      // Cross
-      15: true,
     };
     const inputCb = (index: number) => inputValues[index];
 
+    // Bar 1: Base bar (close: 100)
     const ctx = createMockContext({
-      open: 100, high: 105, low: 99, close: 104,
+      open: 100, high: 100, low: 100, close: 100,
     });
     instance.init(ctx, inputCb);
-    const res = instance.main(ctx, inputCb);
+    const res1 = instance.main(ctx, inputCb);
+    expect(res1).toHaveLength(1);
 
-    // res: [barColor, ema1, ema2, ema3, ema4, emaCrossVal]
-    expect(res).toHaveLength(6);
-    expect(Number.isFinite(res[1])).toBe(true); // EMA 1
-    expect(Number.isFinite(res[2])).toBe(true); // EMA 2
-    expect(Number.isFinite(res[3])).toBe(true); // EMA 3
-    expect(Number.isFinite(res[4])).toBe(true); // EMA 4
-  });
-
-  it("returns NaN for disabled EMAs", () => {
-    const PineJS = createMockPineJS();
-    const study = createTerminalSmartCandlesStudy(PineJS);
-    const instance = new (study.constructor as any)();
-
-    const inputValues: Record<number, any> = {
-      0: 4.8, 1: 0.8, 2: 0.7, 3: 9.5, 4: 5.0, 5: 20, 6: 50,
-      // EMA 1: disabled
-      7: false, 8: 10,
-      // EMA 2: enabled
-      9: true, 10: 20,
-      // EMA 3: disabled
-      11: false, 12: 50,
-      // EMA 4: disabled
-      13: false, 14: 200,
-      15: false,
-    };
-    const inputCb = (index: number) => inputValues[index];
-
-    const ctx = createMockContext({
-      open: 100, high: 105, low: 99, close: 104,
+    // Bar 2: Strong High CB (+10% move, body ratio 0.8+)
+    // Prev close: 100. Open: 101, Low: 100.5, High: 110.5, Close: 110 (+10%)
+    ctx.nextBar({
+      open: 101, high: 110.5, low: 100.5, close: 110,
     });
-    instance.init(ctx, inputCb);
-    const res = instance.main(ctx, inputCb);
-
-    expect(Number.isNaN(res[1])).toBe(true); // EMA 1 disabled -> NaN
-    expect(Number.isFinite(res[2])).toBe(true); // EMA 2 enabled
-    expect(Number.isNaN(res[3])).toBe(true); // EMA 3 disabled -> NaN
-    expect(Number.isNaN(res[4])).toBe(true); // EMA 4 disabled -> NaN
+    const res2 = instance.main(ctx, inputCb);
+    expect(res2).toHaveLength(1);
+    // Index 0 is High CB (palette index 0)
+    expect(res2[0]).toBe(0);
   });
 });

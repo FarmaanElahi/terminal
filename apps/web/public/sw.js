@@ -27,12 +27,21 @@ self.addEventListener("push", (event) => {
     }
   }
 
-  const symbol = data.symbol || "";
+  const rawSymbol = data.symbol || "";
+  const colonIdx = rawSymbol.indexOf(":");
+  const symbol = colonIdx >= 0 ? rawSymbol.slice(colonIdx + 1) : rawSymbol;
   const title = data.title || (symbol ? `${symbol} Alert Triggered` : "Terminal Alert");
   const body = data.body || (symbol ? `${symbol} matched your alert condition.` : "Your alert condition was triggered.");
 
+  // Always use the website logo (/icon-192.png) for push notifications.
+  // Symbol logos are reserved strictly for in-app notifications and symbol references.
+  const icon = new URL("/icon-192.png", self.location.origin).href;
+  const badge = new URL("/badge-72.png", self.location.origin).href;
+
   const options = {
     body,
+    icon,
+    badge,
     tag: data.alertId ? `terminal-alert-${data.alertId}` : `terminal-alert-${Date.now()}`,
     renotify: true,
     requireInteraction: true,
@@ -48,28 +57,7 @@ self.addEventListener("push", (event) => {
     console.error("[ServiceWorker] showNotification failed:", err);
   });
 
-  const broadcastPromise = self.clients
-    .matchAll({ type: "window", includeUncontrolled: true })
-    .then((clientList) => {
-      for (const client of clientList) {
-        client.postMessage({
-          type: "ALERT_FIRED",
-          alert: {
-            logId: `log_push_${Date.now()}`,
-            alertId: data.alertId || "push",
-            name: title,
-            symbol: symbol || "ALERT",
-            price: data.price || 0,
-            message: body,
-            sound: "glass",
-            timeframe: "1D",
-            timestamp: new Date().toISOString(),
-          },
-        });
-      }
-    });
-
-  event.waitUntil(Promise.all([notifyPromise, broadcastPromise]));
+  event.waitUntil(notifyPromise);
 });
 
 self.addEventListener("notificationclick", (event) => {

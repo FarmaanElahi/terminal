@@ -63,6 +63,7 @@ alertsRoute.get("/push/subscriptions", async (c) => {
       id: pushSubscriptions.id,
       endpoint: pushSubscriptions.endpoint,
       userAgent: pushSubscriptions.userAgent,
+      deviceName: pushSubscriptions.deviceName,
       createdAt: pushSubscriptions.createdAt,
     })
     .from(pushSubscriptions)
@@ -80,6 +81,7 @@ alertsRoute.post("/push/subscribe", async (c) => {
     endpoint: string;
     keys: { p256dh: string; auth: string };
     userAgent?: string;
+    deviceName?: string;
   }>();
 
   if (!body.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
@@ -89,6 +91,7 @@ alertsRoute.post("/push/subscribe", async (c) => {
   const db = getDb(c.env);
   const now = new Date();
   const subId = `ps_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const cleanDeviceName = body.deviceName?.trim() || null;
 
   await db
     .insert(pushSubscriptions)
@@ -99,6 +102,7 @@ alertsRoute.post("/push/subscribe", async (c) => {
       p256dh: body.keys.p256dh,
       auth: body.keys.auth,
       userAgent: body.userAgent || c.req.header("user-agent") || null,
+      deviceName: cleanDeviceName,
       createdAt: now,
       updatedAt: now,
     })
@@ -108,6 +112,7 @@ alertsRoute.post("/push/subscribe", async (c) => {
         p256dh: body.keys.p256dh,
         auth: body.keys.auth,
         userAgent: body.userAgent || c.req.header("user-agent") || null,
+        ...(cleanDeviceName ? { deviceName: cleanDeviceName } : {}),
         updatedAt: now,
       },
     });
@@ -115,7 +120,55 @@ alertsRoute.post("/push/subscribe", async (c) => {
   return c.json({ ok: true, id: subId });
 });
 
-// DELETE /api/alerts/push/unsubscribe — Revoke a device push subscription
+// PATCH /api/alerts/push/subscriptions/:id — Rename a registered device
+alertsRoute.patch("/push/subscriptions/:id", async (c) => {
+  const userId = c.get("user")?.id;
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+  const id = c.req.param("id");
+  const { deviceName } = await c.req.json<{ deviceName?: string }>();
+  const cleanName = deviceName?.trim();
+  if (!cleanName) {
+    return c.json({ error: "Device name cannot be empty" }, 400);
+  }
+
+  const db = getDb(c.env);
+  await db
+    .update(pushSubscriptions)
+    .set({
+      deviceName: cleanName,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(pushSubscriptions.id, id),
+        eq(pushSubscriptions.userId, userId)
+      )
+    );
+
+  return c.json({ ok: true, id, deviceName: cleanName });
+});
+
+// DELETE /api/alerts/push/subscriptions/:id — Revoke a specific registered device by subscription ID
+alertsRoute.delete("/push/subscriptions/:id", async (c) => {
+  const userId = c.get("user")?.id;
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+  const id = c.req.param("id");
+  const db = getDb(c.env);
+  await db
+    .delete(pushSubscriptions)
+    .where(
+      and(
+        eq(pushSubscriptions.id, id),
+        eq(pushSubscriptions.userId, userId)
+      )
+    );
+
+  return c.json({ ok: true });
+});
+
+// DELETE /api/alerts/push/unsubscribe — Revoke a device push subscription by endpoint
 alertsRoute.delete("/push/unsubscribe", async (c) => {
   const userId = c.get("user")?.id;
   if (!userId) return c.json({ error: "Unauthorized" }, 401);

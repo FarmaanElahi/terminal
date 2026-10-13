@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Speed bolt favicon">
+  <title>Speed bolt favicon</title>
+  <defs>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFF59A"/><stop offset=".5" stop-color="#FFC800"/><stop offset="1" stop-color="#FF9A00"/>
+    </linearGradient>
+    <linearGradient id="ln" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFD60A" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FFD60A" stop-opacity="1"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#FFD000" stop-opacity=".62"/>
+      <stop offset=".4" stop-color="#FFD000" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#FFD000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#383840"/><stop offset="1" stop-color="#121216"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity=".6"/>
+      <stop offset=".45" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity=".5"/>
+    </linearGradient>
+    <filter id="blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="30"/></filter>
+    <filter id="bshadow" x="-40%" y="-40%" width="180%" height="190%">
+      <feDropShadow dx="0" dy="16" stdDeviation="12" flood-color="#B07800" flood-opacity=".5"/>
+    </filter>
+    <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="28" stdDeviation="26" flood-color="#000" flood-opacity=".28"/>
+    </filter>
+  <clipPath id="c"><rect width="64" height="64" rx="14.3168"/></clipPath>
+  </defs>
+  <rect width="64" height="64" rx="14.3168" fill="url(#tile)"/>
+  <g clip-path="url(#c)">
+  <g transform="translate(41.00 32.00) scale(0.06080)">
+    <path d="M120 -380 L-200 45 L-35 45 L-110 380 L210 -95 L35 -95 Z" fill="#FFD000" opacity=".95" filter="url(#blur)" transform="scale(1.06)"/>
+    <rect x="-352.0" y="-175.0" width="220" height="50" rx="25.0" fill="url(#ln)"/>
+    <rect x="-507.2" y="-28.0" width="260" height="56" rx="28.0" fill="url(#ln)"/>
+    <rect x="-344.1" y="125.0" width="220" height="50" rx="25.0" fill="url(#ln)"/>
+    <g filter="url(#bshadow)"><path d="M120 -380 L-200 45 L-35 45 L-110 380 L210 -95 L35 -95 Z" fill="url(#bolt)" stroke="url(#bolt)" stroke-width="22" stroke-linejoin="round"/></g>
+    <path d="M120 -380 L-200 45 L-35 45 L-110 380 L210 -95 L35 -95 Z" fill="#FFFCE8" opacity=".92" transform="scale(.44)"/>
+  </g>
+  </g>
+</svg>

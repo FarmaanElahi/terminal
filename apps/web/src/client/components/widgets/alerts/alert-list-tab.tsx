@@ -1,19 +1,22 @@
 import { BellRing, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
-import type { Alert, AlertStatus } from "../../../../server/alerts/types";
-import { alertTransport } from "../../../lib/alert-transport";
-import { useAlertsStore } from "../../../stores/alerts-store";
-import { useToastStore } from "../../../stores/toast-store";
-import { EmptyState } from "../../ui/empty-state";
+import type { Alert, AlertStatus } from "../../../../server/alerts/types.js";
+import { alertTransport } from "../../../lib/alert-transport.js";
+import { cleanAlertName, useSymbolMeta } from "../../../lib/symbol-format.js";
+import { useAlertsStore } from "../../../stores/alerts-store.js";
+import { useLayoutStore } from "../../../stores/layout-store.js";
+import { useToastStore } from "../../../stores/toast-store.js";
+import { EmptyState } from "../../ui/empty-state.js";
+import { SymbolLogo } from "../symbol-logo.js";
 
 type Filter = "all" | AlertStatus;
 const FILTERS: Filter[] = ["all", "active", "paused", "triggered"];
 
 const STATUS_STYLE: Record<AlertStatus, string> = {
-  active: "bg-emerald-500/15 text-emerald-400",
+  active: "bg-success/15 text-success",
   paused: "bg-muted text-muted-foreground",
-  triggered: "bg-amber-500/15 text-amber-400",
+  triggered: "bg-warning/15 text-warning",
   expired: "bg-destructive/15 text-destructive",
 };
 
@@ -30,6 +33,94 @@ function fmtTime(iso?: string): string {
 function run(p: Promise<unknown>): void {
   p.catch((err: unknown) =>
     useToastStore.getState().show(err instanceof Error ? err.message : String(err), "destructive"),
+  );
+}
+
+function AlertListRow({
+  alert,
+  onEdit,
+}: {
+  alert: Alert;
+  onEdit: (a: Alert) => void;
+}): React.ReactElement {
+  const { bare, companyName, canonicalSymbol } = useSymbolMeta(alert.symbol);
+
+  const handleRowClick = (): void => {
+    if (alert.target === "symbol" && alert.symbol) {
+      useLayoutStore.getState().updateGlobalContext({ symbol: canonicalSymbol });
+    }
+  };
+
+  return (
+    <tr
+      key={alert.id}
+      onClick={handleRowClick}
+      className="group border-t border-border/50 hover:bg-muted/30 cursor-pointer transition-colors"
+      title={alert.target === "symbol" && bare ? `Focus ${bare} in Chart` : undefined}
+    >
+      <td className="px-2 py-2">
+        <span
+          title={alert.errorReason}
+          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[alert.status]}`}
+        >
+          {alert.errorReason ? "error" : alert.status}
+        </span>
+      </td>
+      <td className="max-w-[160px] truncate px-2 py-2 text-foreground font-medium" title={alert.name}>
+        {cleanAlertName(alert.name)}
+      </td>
+      <td className="px-2 py-2 font-mono text-muted-foreground">
+        {alert.target === "symbol" && alert.symbol ? (
+          <div className="flex items-center gap-1.5">
+            <SymbolLogo symbol={alert.symbol} className="h-4 w-4" />
+            <span className="font-semibold text-foreground group-hover:text-primary transition-colors">
+              {bare}
+            </span>
+            {companyName ? (
+              <span className="truncate text-[10px] text-muted-foreground font-normal max-w-[130px]">
+                {companyName}
+              </span>
+            ) : null}
+          </div>
+        ) : (
+          `list:${alert.listId}`
+        )}
+      </td>
+      <td className="max-w-[220px] truncate px-2 py-2 font-mono text-muted-foreground" title={alert.formula}>
+        <span>{alert.formula}</span>
+        {alert.guardConditions && alert.guardConditions.length > 0 ? (
+          <span className="ml-1 rounded bg-muted/60 px-1 py-0.5 text-[9px] font-sans text-muted-foreground">
+            +{alert.guardConditions.length} guard{alert.guardConditions.length > 1 ? "s" : ""}
+          </span>
+        ) : null}
+      </td>
+      <td className="px-2 py-2 text-muted-foreground">{alert.timeframe}</td>
+      <td className="px-2 py-2 text-muted-foreground">
+        {fmtTime(alert.lastTriggeredAt)}
+        {alert.triggerCount > 0 ? ` (${alert.triggerCount}×)` : ""}
+      </td>
+      <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-end gap-0.5">
+          <IconBtn
+            label={alert.status === "active" ? "Pause" : "Resume"}
+            onClick={() =>
+              run(alertTransport.toggleAlert(alert.id, alert.status === "active" ? "paused" : "active"))
+            }
+          >
+            {alert.status === "active" ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </IconBtn>
+          <IconBtn label="Test fire" onClick={() => run(alertTransport.testFire(alert.id))}>
+            <BellRing className="h-3.5 w-3.5" />
+          </IconBtn>
+          <IconBtn label="Edit" onClick={() => onEdit(alert)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </IconBtn>
+          <IconBtn label="Delete" destructive onClick={() => run(alertTransport.deleteAlert(alert.id))}>
+            <Trash2 className="h-3.5 w-3.5" />
+          </IconBtn>
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -80,51 +171,7 @@ export function AlertListTab({ onEdit }: { onEdit: (a: Alert) => void }): React.
             </thead>
             <tbody>
               {rows.map((a) => (
-                <tr key={a.id} className="border-t border-border/50 hover:bg-muted/20">
-                  <td className="px-2 py-1.5">
-                    <span
-                      title={a.errorReason}
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[a.status]}`}
-                    >
-                      {a.errorReason ? "error" : a.status}
-                    </span>
-                  </td>
-                  <td className="max-w-[160px] truncate px-2 py-1.5 text-foreground" title={a.name}>
-                    {a.name}
-                  </td>
-                  <td className="px-2 py-1.5 font-mono text-muted-foreground">
-                    {a.target === "symbol" ? a.symbol : `list:${a.listId}`}
-                  </td>
-                  <td className="max-w-[220px] truncate px-2 py-1.5 font-mono text-muted-foreground" title={a.formula}>
-                    {a.formula}
-                  </td>
-                  <td className="px-2 py-1.5 text-muted-foreground">{a.timeframe}</td>
-                  <td className="px-2 py-1.5 text-muted-foreground">
-                    {fmtTime(a.lastTriggeredAt)}
-                    {a.triggerCount > 0 ? ` (${a.triggerCount}×)` : ""}
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <div className="flex justify-end gap-0.5">
-                      <IconBtn
-                        label={a.status === "active" ? "Pause" : "Resume"}
-                        onClick={() =>
-                          run(alertTransport.toggleAlert(a.id, a.status === "active" ? "paused" : "active"))
-                        }
-                      >
-                        {a.status === "active" ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                      </IconBtn>
-                      <IconBtn label="Test fire" onClick={() => run(alertTransport.testFire(a.id))}>
-                        <BellRing className="h-3.5 w-3.5" />
-                      </IconBtn>
-                      <IconBtn label="Edit" onClick={() => onEdit(a)}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </IconBtn>
-                      <IconBtn label="Delete" onClick={() => run(alertTransport.deleteAlert(a.id))}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </IconBtn>
-                    </div>
-                  </td>
-                </tr>
+                <AlertListRow key={a.id} alert={a} onEdit={onEdit} />
               ))}
             </tbody>
           </table>
@@ -136,20 +183,27 @@ export function AlertListTab({ onEdit }: { onEdit: (a: Alert) => void }): React.
 
 function IconBtn({
   label,
-  onClick,
   children,
+  onClick,
+  destructive,
 }: {
   label: string;
-  onClick: () => void;
   children: React.ReactNode;
+  onClick: () => void;
+  destructive?: boolean;
 }): React.ReactElement {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
-      onClick={onClick}
-      className="cursor-pointer rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground ${
+        destructive ? "hover:text-destructive" : ""
+      }`}
     >
       {children}
     </button>

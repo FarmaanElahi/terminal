@@ -74,8 +74,24 @@ describe("validation", () => {
     expect(r.ok && r.value.status).toBe("active");
     expect(applyPatch(a, { formula: "((" }, ctx.nowIso).ok).toBe(false);
   });
-  it("guards are AND-combined", () => {
-    expect(combinedFormula({ formula: "C > 1", guardConditions: ["V > 5"] })).toBe("(C > 1) AND (V > 5)");
+  it("guards are combined according to guardOperator (all vs any)", () => {
+    expect(combinedFormula({ formula: "CROSSOVER(C, 100)", guardConditions: ["V > 5"], guardOperator: "all" })).toBe(
+      "(CROSSOVER(C, 100)) AND (V > 5)",
+    );
+    expect(
+      combinedFormula({
+        formula: "CROSSOVER(C, 100)",
+        guardConditions: ["V > 5", "RSI(14) < 70"],
+        guardOperator: "all",
+      }),
+    ).toBe("(CROSSOVER(C, 100)) AND ((V > 5) AND (RSI(14) < 70))");
+    expect(
+      combinedFormula({
+        formula: "CROSSOVER(C, 100)",
+        guardConditions: ["V > 5", "RSI(14) < 70"],
+        guardOperator: "any",
+      }),
+    ).toBe("(CROSSOVER(C, 100)) AND ((V > 5) OR (RSI(14) < 70))");
   });
 });
 

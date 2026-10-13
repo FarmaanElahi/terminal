@@ -144,10 +144,11 @@ export class AlertsDO extends DurableObject<Env> {
         // Dispatch Web Push notification to user's registered devices
         const alert = this.registry.get(ev.alertId);
         if (alert && alert.notifyPush !== false) {
+          const cleanTicker = ev.symbol.includes(":") ? ev.symbol.split(":")[1] : ev.symbol;
           void PushNotificationService.sendPushToUser(
             this.userId,
             {
-              title: `${ev.symbol}: Alert Triggered`,
+              title: `${cleanTicker}: Alert Triggered`,
               body: ev.message,
               symbol: ev.symbol,
               price: ev.price,
@@ -315,10 +316,11 @@ export class AlertsDO extends DurableObject<Env> {
     this.broadcast({ type: "logs_updated", logs });
 
     if (a.notifyPush !== false) {
+      const cleanTicker = symbol.includes(":") ? symbol.split(":")[1] : symbol;
       void PushNotificationService.sendPushToUser(
         this.userId,
         {
-          title: `[Test] ${symbol} Alert`,
+          title: `[Test] ${cleanTicker} Alert`,
           body: message,
           symbol,
           price,

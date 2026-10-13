@@ -78,7 +78,7 @@ export function FormulaPreviewPanel({
     <div
       className={`flex items-center gap-2 rounded-sm border px-2.5 py-2 text-[11px] ${
         isTrue
-          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+          ? "border-success/40 bg-success/10 text-success"
           : "border-border bg-muted/30 text-muted-foreground"
       }`}
     >

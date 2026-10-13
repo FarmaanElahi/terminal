@@ -37,6 +37,7 @@ export interface Alert {
 
   formula: string;
   guardConditions?: string[];
+  guardOperator?: "all" | "any";
 
   frequency: AlertFrequency;
   lastTriggeredAt?: string;
@@ -62,6 +63,7 @@ export interface AlertInput {
   timeframe?: AlertTimeframe;
   formula: string;
   guardConditions?: string[];
+  guardOperator?: "all" | "any";
   frequency?: AlertFrequency;
   sound?: AlertSound;
   notifyInApp?: boolean;

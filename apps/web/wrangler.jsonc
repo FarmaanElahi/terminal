@@ -9,7 +9,8 @@
   },
   "upload_source_maps": true,
   "vars": {
-    "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev"
+    "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev",
+    "VAPID_SUBJECT": "mailto:email@terminal-web.com"
   },
 
   "assets": {
@@ -102,7 +103,8 @@
     "prod": {
       "name": "terminal-web",
       "vars": {
-        "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev"
+        "BETTER_AUTH_URL": "https://terminal-web.devfarmaan.workers.dev",
+        "VAPID_SUBJECT": "mailto:email@terminal-web.com"
       },
       "durable_objects": {
         "bindings": [

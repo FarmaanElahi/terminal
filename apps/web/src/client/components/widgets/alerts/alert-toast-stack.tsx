@@ -8,8 +8,10 @@ import { Bell, LineChart, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "../../../lib/utils";
+import { cleanAlertName, useSymbolMeta } from "../../../lib/symbol-format.js";
 import { useAlertToastStore, type AlertToast } from "../../../stores/alert-toast-store";
 import { useLayoutStore } from "../../../stores/layout-store";
+import { SymbolLogo } from "../symbol-logo.js";
 
 const AUTO_DISMISS_MS = 8_000;
 
@@ -23,6 +25,7 @@ function timeAgo(iso: string, now: number): string {
 
 function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement {
   const dismiss = useAlertToastStore((s) => s.dismiss);
+  const { bare, companyName, canonicalSymbol } = useSymbolMeta(toast.symbol);
   const [visible, setVisible] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -49,7 +52,7 @@ function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement {
   }, [hovered, dismiss, toast.id]);
 
   const viewChart = (): void => {
-    useLayoutStore.getState().updateGlobalContext({ symbol: toast.symbol });
+    useLayoutStore.getState().updateGlobalContext({ symbol: canonicalSymbol });
     dismiss(toast.id);
   };
 
@@ -63,16 +66,24 @@ function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement {
         visible ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0",
       )}
     >
-      <span className="absolute left-0 top-0 h-full w-1 bg-amber-400" />
+      <span className="absolute left-0 top-0 h-full w-1 bg-primary" />
       <div className="flex flex-col gap-2 p-3 pl-4">
         <div className="flex items-center gap-2">
           <span className="relative flex h-5 w-5 items-center justify-center">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400/40" />
-            <Bell className="relative h-3.5 w-3.5 text-amber-400" />
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/40" />
+            <Bell className="relative h-3.5 w-3.5 text-primary" />
           </span>
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
-            {toast.symbol}
-          </span>
+          <div className="flex items-center gap-1.5 rounded bg-muted/60 px-1.5 py-0.5">
+            <SymbolLogo symbol={toast.symbol} className="h-3.5 w-3.5" />
+            <span className="font-mono text-[11px] font-semibold text-foreground">
+              {bare}
+            </span>
+          </div>
+          {companyName ? (
+            <span className="truncate text-[10px] text-muted-foreground max-w-[110px]" title={companyName}>
+              {companyName}
+            </span>
+          ) : null}
           {toast.test ? (
             <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">TEST</span>
           ) : null}
@@ -92,7 +103,7 @@ function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement {
         <div className="flex items-center justify-between gap-2">
           <div className="flex flex-col">
             <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {toast.name} · {toast.timeframe}
+              {cleanAlertName(toast.name)} · {toast.timeframe}
             </span>
             <span className="font-mono text-sm font-semibold text-foreground">
               {toast.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}

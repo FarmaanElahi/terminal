@@ -74,8 +74,16 @@ function normalise(input: AlertInput): Validation<Normalised> {
     const gErr = checkFormula(`guard ${i + 1}`, g);
     if (gErr) return { ok: false, error: gErr };
   }
-  if (guards.length > 0) out.guardConditions = guards;
-  else delete out.guardConditions;
+  if (input.guardOperator !== undefined && input.guardOperator !== "all" && input.guardOperator !== "any") {
+    return { ok: false, error: "invalid guardOperator" };
+  }
+  if (guards.length > 0) {
+    out.guardConditions = guards;
+    out.guardOperator = input.guardOperator ?? "all";
+  } else {
+    delete out.guardConditions;
+    delete out.guardOperator;
+  }
 
   if (input.timeframe !== undefined && !ALERT_TIMEFRAMES.includes(input.timeframe)) {
     return { ok: false, error: "invalid timeframe" };
@@ -105,9 +113,10 @@ export function buildAlert(
   const n = normalise(input);
   if (!n.ok) return n;
   const v = n.value;
+  const cleanTicker = v.symbol?.includes(":") ? v.symbol.split(":")[1] : v.symbol;
   const defaultName =
     v.name?.trim() ||
-    `${v.target === "symbol" ? v.symbol : `List ${v.listId}`}: ${v.formula}`.slice(0, MAX_NAME_LEN);
+    `${v.target === "symbol" ? cleanTicker : `List ${v.listId}`}: ${v.formula}`.slice(0, MAX_NAME_LEN);
   const alert: Alert = {
     id: ctx.id,
     userId: ctx.userId,
@@ -126,6 +135,7 @@ export function buildAlert(
     ...(v.symbol !== undefined ? { symbol: v.symbol } : {}),
     ...(v.listId !== undefined ? { listId: v.listId } : {}),
     ...(v.guardConditions !== undefined ? { guardConditions: v.guardConditions } : {}),
+    ...(v.guardOperator !== undefined ? { guardOperator: v.guardOperator } : {}),
     ...(v.messageTemplate !== undefined ? { messageTemplate: v.messageTemplate } : {}),
   };
   return { ok: true, value: alert };
@@ -149,6 +159,7 @@ export function applyPatch(
     ...(existing.symbol !== undefined ? { symbol: existing.symbol } : {}),
     ...(existing.listId !== undefined ? { listId: existing.listId } : {}),
     ...(existing.guardConditions !== undefined ? { guardConditions: existing.guardConditions } : {}),
+    ...(existing.guardOperator !== undefined ? { guardOperator: existing.guardOperator } : {}),
     ...(existing.messageTemplate !== undefined ? { messageTemplate: existing.messageTemplate } : {}),
     ...patch,
   };

@@ -35,7 +35,7 @@ export function AlertsWidget(props: WidgetProps): React.ReactElement {
             <TabsTrigger value="logs">
               Logs
               {unread > 0 ? (
-                <span className="ml-1.5 rounded-full bg-amber-400 px-1.5 text-[10px] font-semibold text-black">
+                <span className="ml-1.5 rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
                   {unread > 99 ? "99+" : unread}
                 </span>
               ) : null}
@@ -44,7 +44,7 @@ export function AlertsWidget(props: WidgetProps): React.ReactElement {
           <span
             title={`Live connection: ${status}`}
             className={`h-1.5 w-1.5 rounded-full ${
-              status === "open" ? "bg-emerald-500" : status === "connecting" ? "bg-amber-400" : "bg-destructive"
+              status === "open" ? "bg-success" : status === "connecting" ? "bg-warning" : "bg-destructive"
             }`}
           />
           <Button size="sm" className="ml-auto" onClick={() => openCreateDialog()}>

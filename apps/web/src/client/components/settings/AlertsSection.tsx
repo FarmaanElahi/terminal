@@ -14,6 +14,12 @@ import {
   VolumeX,
   Play,
   Smartphone,
+  Laptop,
+  Tablet,
+  Pencil,
+  Check,
+  X,
+  Trash2,
   RefreshCw,
   Send,
 } from "lucide-react";
@@ -21,6 +27,7 @@ import type { AlertSound } from "../../../server/alerts/types.js";
 import { ALERT_SOUNDS } from "../../../server/alerts/types.js";
 import { getVolume, setVolume, previewAlertSound, playAlertSound } from "../../lib/audio.js";
 import { usePrefsStore } from "../../stores/prefs-store.js";
+import { parseDeviceInfo, detectCurrentDevice } from "../../lib/device-detection.js";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -45,11 +52,23 @@ export function AlertsSection(): React.ReactElement {
   const [pushSupported, setPushSupported] = useState<boolean>(true);
   const [permission, setPermission] = useState<NotificationPermission>("default");
   const [isSubscribed, setIsSubscribed] = useState<boolean>(false);
+  const [currentEndpoint, setCurrentEndpoint] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [registeredDevices, setRegisteredDevices] = useState<
-    Array<{ id: string; endpoint: string; userAgent: string | null; createdAt: string }>
+    Array<{
+      id: string;
+      endpoint: string;
+      userAgent: string | null;
+      deviceName: string | null;
+      createdAt: string;
+    }>
   >([]);
+
+  // Device renaming & revocation state
+  const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
+  const [editingDeviceName, setEditingDeviceName] = useState<string>("");
+  const [deviceActionLoading, setDeviceActionLoading] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) {
@@ -68,11 +87,14 @@ export function AlertsSection(): React.ReactElement {
       if (reg) {
         const sub = await reg.pushManager.getSubscription();
         setIsSubscribed(sub !== null);
+        setCurrentEndpoint(sub ? sub.endpoint : null);
       } else {
         setIsSubscribed(false);
+        setCurrentEndpoint(null);
       }
     } catch {
       setIsSubscribed(false);
+      setCurrentEndpoint(null);
     }
   }
 
@@ -84,11 +106,70 @@ export function AlertsSection(): React.ReactElement {
           id: string;
           endpoint: string;
           userAgent: string | null;
+          deviceName: string | null;
           createdAt: string;
         }>;
         setRegisteredDevices(subs);
       }
     } catch {}
+  }
+
+  function startEditing(id: string, currentName: string) {
+    setEditingDeviceId(id);
+    setEditingDeviceName(currentName);
+  }
+
+  function cancelEditing() {
+    setEditingDeviceId(null);
+    setEditingDeviceName("");
+  }
+
+  async function handleSaveDeviceName(id: string): Promise<void> {
+    const cleanName = editingDeviceName.trim();
+    if (!cleanName) return;
+    setDeviceActionLoading(id);
+    try {
+      const res = await fetch(`/api/alerts/push/subscriptions/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceName: cleanName }),
+      });
+      if (res.ok) {
+        setRegisteredDevices((prev) =>
+          prev.map((d) => (d.id === id ? { ...d, deviceName: cleanName } : d))
+        );
+        setEditingDeviceId(null);
+      }
+    } catch (err) {
+      console.error("[AlertsSection] Failed to rename device:", err);
+    } finally {
+      setDeviceActionLoading(null);
+    }
+  }
+
+  async function handleRevokeDevice(id: string, endpoint: string): Promise<void> {
+    setDeviceActionLoading(id);
+    try {
+      const res = await fetch(`/api/alerts/push/subscriptions/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setRegisteredDevices((prev) => prev.filter((d) => d.id !== id));
+        if (currentEndpoint && endpoint === currentEndpoint) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          const sub = await reg?.pushManager.getSubscription();
+          if (sub) {
+            await sub.unsubscribe().catch(() => {});
+          }
+          setIsSubscribed(false);
+          setCurrentEndpoint(null);
+        }
+      }
+    } catch (err) {
+      console.error("[AlertsSection] Failed to revoke device:", err);
+    } finally {
+      setDeviceActionLoading(null);
+    }
   }
 
   async function handleTogglePush(): Promise<void> {
@@ -112,6 +193,7 @@ export function AlertsSection(): React.ReactElement {
           }
         }
         setIsSubscribed(false);
+        setCurrentEndpoint(null);
         await fetchRegisteredDevices();
       } else {
         // Request browser permission
@@ -139,6 +221,8 @@ export function AlertsSection(): React.ReactElement {
           applicationServerKey,
         });
 
+        const detected = detectCurrentDevice();
+
         // Save subscription in D1
         const subJson = sub.toJSON();
         await fetch("/api/alerts/push/subscribe", {
@@ -148,10 +232,12 @@ export function AlertsSection(): React.ReactElement {
             endpoint: sub.endpoint,
             keys: subJson.keys,
             userAgent: navigator.userAgent,
+            deviceName: detected.name,
           }),
         });
 
         setIsSubscribed(true);
+        setCurrentEndpoint(sub.endpoint);
         await fetchRegisteredDevices();
       }
     } catch (err) {
@@ -258,22 +344,123 @@ export function AlertsSection(): React.ReactElement {
 
         {/* Registered Devices List */}
         {registeredDevices.length > 0 && (
-          <div className="pt-2 border-t border-border/50">
-            <span className="text-[11px] font-medium text-muted-foreground block mb-1">
-              Registered Devices ({registeredDevices.length}):
-            </span>
-            <div className="space-y-1">
-              {registeredDevices.map((d) => (
-                <div
-                  key={d.id}
-                  className="flex items-center justify-between text-[11px] font-mono text-muted-foreground bg-muted/30 px-2 py-1"
-                >
-                  <span className="truncate max-w-[340px]">
-                    {d.userAgent ? d.userAgent.slice(0, 60) : "Browser Endpoint"}...
-                  </span>
-                  <span>{new Date(d.createdAt).toLocaleDateString()}</span>
-                </div>
-              ))}
+          <div className="pt-3 border-t border-border/50 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                Registered Push Devices ({registeredDevices.length}):
+              </span>
+              <span className="text-[10px] text-muted-foreground/70">
+                Click pencil to rename
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {registeredDevices.map((d) => {
+                const info = parseDeviceInfo(d.userAgent, d.deviceName);
+                const isCurrent = currentEndpoint ? d.endpoint === currentEndpoint : false;
+                const isEditing = editingDeviceId === d.id;
+                const isBusy = deviceActionLoading === d.id;
+
+                const DeviceIcon =
+                  info.type === "mobile"
+                    ? Smartphone
+                    : info.type === "tablet"
+                    ? Tablet
+                    : Laptop;
+
+                return (
+                  <div
+                    key={d.id}
+                    className={`flex items-center justify-between px-2.5 py-1.5 border transition-colors ${
+                      isCurrent
+                        ? "border-primary/40 bg-primary/5"
+                        : "border-border/60 bg-muted/20 hover:bg-muted/30"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1 mr-2">
+                      <div className="p-1 rounded bg-background border border-border/40 text-muted-foreground shrink-0">
+                        <DeviceIcon className="h-3.5 w-3.5" />
+                      </div>
+
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                          <input
+                            type="text"
+                            value={editingDeviceName}
+                            onChange={(e) => setEditingDeviceName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") void handleSaveDeviceName(d.id);
+                              if (e.key === "Escape") cancelEditing();
+                            }}
+                            autoFocus
+                            placeholder="e.g. Farmaan's iPhone"
+                            className="bg-background border border-primary px-2 py-0.5 text-xs text-foreground focus:outline-none flex-1 min-w-[120px] max-w-[240px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveDeviceName(d.id)}
+                            disabled={isBusy || !editingDeviceName.trim()}
+                            title="Save device name"
+                            className="p-1 text-primary hover:bg-primary/20 rounded cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditing}
+                            disabled={isBusy}
+                            title="Cancel"
+                            className="p-1 text-muted-foreground hover:bg-muted rounded cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium text-foreground text-xs truncate">
+                              {info.displayName}
+                            </span>
+                            {isCurrent && (
+                              <span className="inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-medium bg-primary/20 text-primary border border-primary/30 shrink-0">
+                                This Device
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => startEditing(d.id, info.displayName)}
+                              title="Rename device"
+                              className="p-0.5 text-muted-foreground hover:text-foreground opacity-60 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <div className="text-[10px] text-muted-foreground truncate">
+                            {info.details} • Registered {new Date(d.createdAt).toLocaleDateString()}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isEditing && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleRevokeDevice(d.id, d.endpoint)}
+                          title="Revoke push subscription for this device"
+                          className="p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded transition-colors cursor-pointer"
+                        >
+                          {isBusy ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

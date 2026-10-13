@@ -1,10 +1,13 @@
 import { History } from "lucide-react";
 import type React from "react";
-import { alertTransport } from "../../../lib/alert-transport";
-import { useAlertLogsStore } from "../../../stores/alert-logs-store";
-import { useLayoutStore } from "../../../stores/layout-store";
-import { Button } from "../../ui/button";
-import { EmptyState } from "../../ui/empty-state";
+import type { AlertLog } from "../../../../server/alerts/types.js";
+import { alertTransport } from "../../../lib/alert-transport.js";
+import { cleanAlertName, useSymbolMeta } from "../../../lib/symbol-format.js";
+import { useAlertLogsStore } from "../../../stores/alert-logs-store.js";
+import { useLayoutStore } from "../../../stores/layout-store.js";
+import { Button } from "../../ui/button.js";
+import { EmptyState } from "../../ui/empty-state.js";
+import { SymbolLogo } from "../symbol-logo.js";
 
 function fmt(iso: string): string {
   return new Date(iso).toLocaleString("en-IN", {
@@ -16,10 +19,76 @@ function fmt(iso: string): string {
   });
 }
 
+function AlertLogRow({
+  log,
+  isUnread,
+  onSelect,
+}: {
+  log: AlertLog;
+  isUnread: boolean;
+  onSelect: (symbol: string) => void;
+}): React.ReactElement {
+  const { bare, companyName, canonicalSymbol } = useSymbolMeta(log.symbol);
+
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onSelect(canonicalSymbol)}
+        className="group flex w-full cursor-pointer items-start gap-2.5 border-b border-border/50 px-2.5 py-2 text-left transition-colors hover:bg-muted/30"
+        title={`Focus ${bare}${companyName ? ` (${companyName})` : ""} in Chart`}
+      >
+        <span
+          className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+            isUnread ? "bg-primary" : "bg-transparent"
+          }`}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded bg-muted/60 px-1.5 py-0.5">
+              <SymbolLogo symbol={log.symbol} className="h-3.5 w-3.5" />
+              <span className="font-mono text-[11px] font-semibold text-foreground group-hover:text-primary transition-colors">
+                {bare}
+              </span>
+            </div>
+            {companyName ? (
+              <span className="truncate text-[11px] text-muted-foreground font-normal max-w-[160px]">
+                {companyName}
+              </span>
+            ) : null}
+            <span className="ml-auto font-mono text-xs font-medium text-foreground">
+              {log.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+            </span>
+            <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+              {fmt(log.timestamp)}
+            </span>
+          </div>
+
+          <span className="truncate text-xs text-foreground/90 font-medium">
+            {log.message}
+          </span>
+
+          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            <span className="truncate max-w-[240px]">{cleanAlertName(log.name)}</span>
+            <span>·</span>
+            <span className="font-mono">{log.timeframe}</span>
+          </div>
+        </div>
+      </button>
+    </li>
+  );
+}
+
 export function AlertLogsTab(): React.ReactElement {
   const logs = useAlertLogsStore((s) => s.logs);
   const lastReadTs = useAlertLogsStore((s) => s.lastReadTs);
   const markAllRead = useAlertLogsStore((s) => s.markAllRead);
+
+  const handleSelect = (symbol: string): void => {
+    if (symbol) {
+      useLayoutStore.getState().updateGlobalContext({ symbol });
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -36,30 +105,12 @@ export function AlertLogsTab(): React.ReactElement {
       ) : (
         <ul className="min-h-0 flex-1 overflow-auto">
           {logs.map((l) => (
-            <li key={l.id}>
-              <button
-                type="button"
-                onClick={() => useLayoutStore.getState().updateGlobalContext({ symbol: l.symbol })}
-                className="flex w-full cursor-pointer items-start gap-2 border-b border-border/50 px-2.5 py-2 text-left hover:bg-muted/20"
-              >
-                <span
-                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
-                    l.timestamp > lastReadTs ? "bg-amber-400" : "bg-transparent"
-                  }`}
-                />
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold">{l.symbol}</span>
-                    <span className="font-mono text-xs">{l.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
-                    <span className="ml-auto text-[10px] text-muted-foreground">{fmt(l.timestamp)}</span>
-                  </div>
-                  <span className="truncate text-xs text-foreground/90">{l.message}</span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {l.name} · {l.timeframe}
-                  </span>
-                </div>
-              </button>
-            </li>
+            <AlertLogRow
+              key={l.id}
+              log={l}
+              isUnread={l.timestamp > lastReadTs}
+              onSelect={handleSelect}
+            />
           ))}
         </ul>
       )}

@@ -19,7 +19,8 @@ export function renderMessage(template: string | undefined, v: MessageVars): str
   const ticker = v.symbol.includes(":") ? v.symbol.split(":").slice(1).join(":") : v.symbol;
   const map: Record<string, string> = {
     ticker,
-    symbol: v.symbol,
+    symbol: ticker,
+    rawSymbol: v.symbol,
     name: v.name,
     close: fmt(v.close),
     value: fmt(v.value),

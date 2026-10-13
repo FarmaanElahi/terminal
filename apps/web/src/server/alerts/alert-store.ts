@@ -39,7 +39,10 @@ export class AlertStore implements IAlertStore {
       listId: a.listId ?? null,
       timeframe: a.timeframe,
       formula: a.formula,
-      guardConditions: a.guardConditions ? JSON.stringify(a.guardConditions) : null,
+      guardConditions:
+        a.guardConditions && a.guardConditions.length > 0
+          ? JSON.stringify({ mode: a.guardOperator ?? "all", conditions: a.guardConditions })
+          : null,
       frequency: a.frequency,
       sound: a.sound,
       notifyInApp: a.notifyInApp ?? true,
@@ -155,9 +158,17 @@ export class AlertStore implements IAlertStore {
 
   private rowToAlert(r: typeof userAlerts.$inferSelect): Alert {
     let guards: string[] | undefined;
+    let guardOperator: "all" | "any" | undefined;
     if (r.guardConditions) {
       try {
-        guards = JSON.parse(r.guardConditions) as string[];
+        const parsed = JSON.parse(r.guardConditions);
+        if (Array.isArray(parsed)) {
+          guards = parsed;
+          guardOperator = "all";
+        } else if (parsed && typeof parsed === "object" && Array.isArray(parsed.conditions)) {
+          guards = parsed.conditions;
+          guardOperator = parsed.mode === "any" ? "any" : "all";
+        }
       } catch {
         guards = undefined;
       }
@@ -182,6 +193,7 @@ export class AlertStore implements IAlertStore {
       ...(r.symbol ? { symbol: r.symbol } : {}),
       ...(r.listId ? { listId: r.listId } : {}),
       ...(guards ? { guardConditions: guards } : {}),
+      ...(guardOperator ? { guardOperator } : {}),
       ...(r.messageTemplate ? { messageTemplate: r.messageTemplate } : {}),
       ...(r.expiresAt ? { expiresAt: r.expiresAt.toISOString() } : {}),
       ...(r.lastTriggeredAt ? { lastTriggeredAt: r.lastTriggeredAt.toISOString() } : {}),

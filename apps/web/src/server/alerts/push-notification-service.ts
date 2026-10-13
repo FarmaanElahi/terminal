@@ -40,7 +40,7 @@ export async function resolveVapidConfig(env: Env): Promise<{
 
   const publicKey = await getVal(env.VAPID_PUBLIC_KEY);
   const privateKey = await getVal(env.VAPID_PRIVATE_KEY);
-  const subject = (await getVal(env.VAPID_SUBJECT)) || "mailto:support@terminal.internal";
+  const subject = (await getVal(env.VAPID_SUBJECT)) || "mailto:email@terminal-web.com";
 
   if (!publicKey || !privateKey) return null;
   return { publicKey, privateKey, subject };
@@ -101,14 +101,15 @@ export class PushNotificationService {
             return true;
           }
 
+          const errText = await res.text().catch(() => "");
           // RFC 8291 / Web Push: 404 (Not Found) or 410 (Gone) indicates revoked/expired subscription
           if (res.status === 404 || res.status === 410) {
-            console.log(`[PushService] Removing expired push endpoint: ${sub.endpoint.slice(0, 40)}...`);
+            console.log(`[PushService] Removing expired push endpoint: ${sub.endpoint.slice(0, 50)}...`);
             await db
               .delete(pushSubscriptions)
               .where(eq(pushSubscriptions.endpoint, sub.endpoint));
           } else {
-            console.warn(`[PushService] Push service returned HTTP ${res.status} for endpoint: ${sub.endpoint.slice(0, 40)}...`);
+            console.warn(`[PushService] Push service returned HTTP ${res.status} (${errText}) for endpoint: ${sub.endpoint.slice(0, 50)}...`);
           }
           return false;
         } catch (err) {

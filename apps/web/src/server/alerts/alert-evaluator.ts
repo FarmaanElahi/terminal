@@ -35,9 +35,12 @@ export interface EvaluationOutcome {
   changed: Alert[];
 }
 
-export function combinedFormula(alert: Pick<Alert, "formula" | "guardConditions">): string {
-  const parts = [alert.formula, ...(alert.guardConditions ?? [])];
-  return parts.length === 1 ? alert.formula : parts.map((p) => `(${p})`).join(" AND ");
+export function combinedFormula(alert: Pick<Alert, "formula" | "guardConditions" | "guardOperator">): string {
+  const guards = (alert.guardConditions ?? []).map((g) => g.trim()).filter(Boolean);
+  if (guards.length === 0) return alert.formula;
+  const op = alert.guardOperator === "any" ? " OR " : " AND ";
+  const guardsCombined = guards.length === 1 ? guards[0] : guards.map((g) => `(${g})`).join(op);
+  return `(${alert.formula}) AND (${guardsCombined})`;
 }
 
 export function isTruthy(v: number | boolean | null): boolean {

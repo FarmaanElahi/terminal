@@ -18,8 +18,6 @@ import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
 import { AlertToastStack } from "./components/widgets/alerts/alert-toast-stack.js";
 import { startAlertNotifier } from "./lib/alert-notifier.js";
-import { useAlertToastStore } from "./stores/alert-toast-store.js";
-import { playAlertSound } from "./lib/audio.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -38,20 +36,17 @@ export function App(): React.ReactElement {
       usePrefsStore.getState().initialize(p);
     });
 
-    // Listen for service worker push notification clicks or background alerts
+    // Listen for service worker push notification clicks
     const handleSwMessage = (event: MessageEvent): void => {
       if (event.data?.type === "SELECT_SYMBOL" && typeof event.data.symbol === "string") {
         useLayoutStore.getState().updateGlobalContext({ symbol: event.data.symbol });
       }
-      if (event.data?.type === "ALERT_FIRED" && event.data.alert) {
-        useAlertToastStore.getState().push(event.data.alert);
-        if (event.data.alert.sound && event.data.alert.sound !== "none") {
-          void playAlertSound(event.data.alert.sound);
-        }
-      }
     };
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.addEventListener("message", handleSwMessage);
+      void navigator.serviceWorker.register("/sw.js").then((reg) => {
+        void reg.update();
+      });
     }
 
     return () => {

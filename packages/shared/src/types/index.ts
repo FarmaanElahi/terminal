@@ -18,6 +18,30 @@ export interface Symbol {
 }
 
 /**
+ * Filed board-meeting notice and financial results outcome.
+ * Timestamps and dates are stored in strictly UTC on the server.
+ */
+export interface EarningsEvent {
+  /** Channel-linkable form, e.g. "NSE:RELIANCE" */
+  symbol: string;
+  /** Bare ticker, e.g. "RELIANCE" */
+  ticker: string;
+  company: string;
+  /** ISO UTC date string "YYYY-MM-DDTHH:mm:ss.sssZ" (at UTC midnight for the scheduled date) */
+  date: string;
+  /** Epoch ms UTC of the scheduled board meeting date (UTC midnight) */
+  timestamp: number;
+  /** ISO UTC timestamp when results were officially announced/filed, or null if pending */
+  announcedAt: string | null;
+  /** Epoch ms UTC of exact filing time, or null if pending */
+  announcedTimestamp: number | null;
+  /** Filing status: "scheduled" before results outcome is submitted, "announced" after submission */
+  status: "scheduled" | "announced";
+  /** Verbatim notice description or meeting outcome notes */
+  note?: string;
+}
+
+/**
  * - `simple` — user-defined static set of symbols.
  * - `color`  — symbols partitioned by colour (membership is mutually exclusive
  *              across colours of the same colour-list).

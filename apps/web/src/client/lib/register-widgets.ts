@@ -9,6 +9,7 @@ import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.
 import { KiteTradingWidget } from "../components/widgets/kite/kite-trading-widget.js";
 import { JournalExecutionsWidget } from "../components/widgets/journal/journal-executions-widget.js";
 import { JournalTradesWidget } from "../components/widgets/journal/journal-trades-widget.js";
+import { EarningsWidget } from "../components/widgets/earnings/earnings-widget.js";
 import { registerWidget } from "./widget-registry.js";
 
 let registered = false;
@@ -85,6 +86,15 @@ export function registerAllWidgets(): void {
     icon: "History",
     component: AlertsWidget,
     defaultSettings: { defaultTab: "logs" },
+  });
+
+  // Earnings Calendar — exchange-filed board-meeting results dates
+  registerWidget({
+    type: "earnings_calendar",
+    title: "Earnings Calendar",
+    icon: "CalendarClock",
+    component: EarningsWidget,
+    defaultSettings: {},
   });
 
   // Unified Kite Position/Hold/Order widget

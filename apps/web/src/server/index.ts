@@ -16,12 +16,14 @@ import alertsRoute from "./routes/alerts";
 import userDataRoute from "./routes/user-data";
 import brokerRoute from "./routes/broker";
 import journalRoute from "./routes/journal";
+import earningsRoute from "./routes/earnings";
 import { getAuth } from "./auth/auth";
 import { authRoutes, adminRoutes } from "./auth/routes";
 import { requireAuth } from "./auth/middleware";
 import { syncSymbolsToR2 } from "./scanner/sync-symbols";
 import { getDb } from "./db/client";
 import { syncAllActiveBrokerAccounts } from "./journal/zerodha-sync";
+import { syncEarningsCalendar } from "./earnings/earnings-service";
 
 // Re-export DO for wrangler to pick up
 export { ScannerDO } from "./scanner/ScannerDO";
@@ -94,6 +96,7 @@ app.route("/api/kite", kiteRoute);
 app.route("/api/user", userDataRoute);
 app.route("/api/broker", brokerRoute);
 app.route("/api/journal", journalRoute);
+app.route("/api/earnings", earningsRoute);
 
 // ─── TradingView proxy routes (/proxy/tv/logo/*, /proxy/tv/cl/*) ───────────────
 app.route("/proxy/tv", proxyRoute);
@@ -121,6 +124,7 @@ export default {
         );
         try {
           const isPremarket = event.cron === "30 2 * * *";
+          const isEvening = event.cron === "0 16 * * 1-5";
 
           if (isPremarket) {
             console.log("[scheduled] Running 08:00 AM IST Premarket Routine...");
@@ -137,6 +141,15 @@ export default {
                 await syncSymbolsToR2(env);
               }
             }
+
+            // 3. Sync Earnings Calendar to R2 (captures overnight board meeting filings before market open)
+            console.log("[scheduled] Syncing Earnings Calendar to R2 (Premarket)...");
+            await syncEarningsCalendar(env, "india");
+          } else if (isEvening) {
+            console.log("[scheduled] Running 21:30 PM IST Evening Post-Filing Routine...");
+            // Sync Earnings Calendar to capture evening board meeting results submissions
+            console.log("[scheduled] Syncing Earnings Calendar to R2 (Evening)...");
+            await syncEarningsCalendar(env, "india");
           } else {
             console.log("[scheduled] Running Post-Market EOD Routine...");
             // 1. Sync symbols catalog to R2
@@ -155,6 +168,10 @@ export default {
             console.log("[scheduled] Syncing EOD trades for active broker accounts in Trading Journal...");
             const db = getDb(env);
             await syncAllActiveBrokerAccounts(db, env);
+
+            // 4. Sync Earnings Calendar to R2
+            console.log("[scheduled] Syncing Earnings Calendar to R2 (Postmarket)...");
+            await syncEarningsCalendar(env, "india");
           }
         } catch (err) {
           console.error("[scheduled] Cron execution failed:", err);

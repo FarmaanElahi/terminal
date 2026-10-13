@@ -235,7 +235,7 @@ export function DataSection(): React.ReactElement {
         </div>
 
         <p className="text-[11px] text-muted-foreground leading-relaxed">
-          Your watchlists, custom column sets, screener filters, formulas, alerts, and docking layouts are automatically backed up to Cloudflare D1 with edge caching. Broker credentials are encrypted at rest via hardware-grade AES-256-GCM.
+          Your watchlists, custom column sets, screener filters, formulas, alerts, and docking layouts are automatically backed up to encrypted database storage with edge caching. Broker credentials are encrypted at rest via hardware-grade AES-256-GCM.
         </p>
 
         {lastSyncedAt && (

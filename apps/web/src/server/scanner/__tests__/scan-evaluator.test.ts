@@ -172,3 +172,36 @@ describe("scan-evaluator", () => {
     expect(matches[0]?.values[2]).toBeCloseTo(55 + 9 * 10); // Monthly close
   });
 });
+
+describe("scan-evaluator evaluateFormula", () => {
+  function build() {
+    const matrix = new MatrixStore();
+    const candles: CompactBarInput[] = [];
+    for (let i = 0; i < 60; i++) {
+      candles.push({ t: 1700000000 + i * 86400, o: 100, h: 102, l: 98, c: 100 + i, v: 1000 });
+    }
+    matrix.setStockBuffer("NSE:UP", encodeBars(candles));
+    return { matrix, evaluator: new ScanEvaluator() };
+  }
+
+  it("evaluates boolean and numeric formulas on the last bar", () => {
+    const { matrix, evaluator } = build();
+    expect(evaluator.evaluateFormula(matrix, "NSE:UP", "C > EMA(C, 10)").result).toBe(true);
+    const r = evaluator.evaluateFormula(matrix, "NSE:UP", "C");
+    expect(r.result).toBeCloseTo(159);
+    expect(r.ltp).toBeCloseTo(159);
+  });
+
+  it("supports CROSSOVER (no cross on a monotonic series)", () => {
+    const { matrix, evaluator } = build();
+    const r = evaluator.evaluateFormula(matrix, "NSE:UP", "CROSSOVER(C, 120)");
+    expect(r.error).toBeUndefined();
+    expect(r.result === false || r.result === 0).toBe(true);
+  });
+
+  it("reports unknown symbols and bad formulas without throwing", () => {
+    const { matrix, evaluator } = build();
+    expect(evaluator.evaluateFormula(matrix, "NSE:NOPE", "C > 1").error).toMatch(/not found/);
+    expect(evaluator.evaluateFormula(matrix, "NSE:UP", "C >> 1 ((").error).toBeTruthy();
+  });
+});

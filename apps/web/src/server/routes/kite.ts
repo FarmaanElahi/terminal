@@ -1,5 +1,5 @@
 /**
- * /api/kite — Cloudflare Worker proxy for Kite Connect API.
+ * /api/kite — Worker proxy for Kite Connect API.
  * Handles OAuth session token exchange (calculating SHA-256 checksum) and
  * acts as a lightweight CORS-safe proxy for authenticated Kite REST endpoints.
  * Zero non-null assertions (!).

@@ -1,5 +1,5 @@
 /**
- * MatrixStorageService — Manages binary snapshot persistence and hydration in Cloudflare R2.
+ * MatrixStorageService — Manages binary snapshot persistence and hydration in R2 storage.
  * Handles contiguous matrix.bin, symbols.json, and instruments.json.
  * Zero non-null assertions (!).
  */

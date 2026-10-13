@@ -1,5 +1,5 @@
 /**
- * ScannerDO — Cloudflare Durable Object managing the 500-day in-memory matrix,
+ * ScannerDO — Durable Object managing the 500-day in-memory matrix,
  * live market data ingestion pipeline, WebSocket screener multiplexing, and AST evaluations.
  *
  * Refactored architecture:
@@ -14,6 +14,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.js";
+import type { FormulaEvalItem, FormulaEvalResult } from "../gateway/types.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
 import { LiveTickService } from "./live-tick-service.js";
@@ -114,6 +115,11 @@ export class ScannerDO extends DurableObject<Env> {
       const body = (await req.json().catch(() => ({}))) as ScanRequest;
       const result = await this.scan(body);
       return Response.json(result);
+    }
+
+    if (url.pathname === "/formulas/eval" && req.method === "POST") {
+      const body = (await req.json().catch(() => ({}))) as { items?: FormulaEvalItem[] };
+      return Response.json(await this.evaluateFormulas(body.items ?? []));
     }
 
     if (url.pathname === "/bootstrap" && req.method === "POST") {
@@ -241,6 +247,28 @@ export class ScannerDO extends DurableObject<Env> {
       evalDurationMs,
       source: this.feedService.source,
     };
+  }
+
+  /**
+   * Batch formula evaluation against the in-memory matrix (RPC for ScreenerGateway).
+   * Pure read: no user state, no side effects. Per-item failures go in `error`.
+   */
+  async evaluateFormulas(items: FormulaEvalItem[]): Promise<FormulaEvalResult[]> {
+    return items.map((item) => {
+      const r = this.evaluator.evaluateFormula(
+        this.matrix,
+        item.symbol,
+        item.formula,
+        item.timeframe ?? "1D",
+      );
+      return {
+        id: item.id,
+        symbol: item.symbol,
+        result: r.result,
+        ltp: r.ltp,
+        ...(r.error !== undefined ? { error: r.error } : {}),
+      };
+    });
   }
 
   async bootstrap(

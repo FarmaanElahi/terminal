@@ -1,11 +1,11 @@
 /**
- * apps/web — Secondary storage adapter for Better Auth using Cloudflare KV.
+ * apps/web — Secondary storage adapter for Better Auth using KV storage.
  * Namespaces all cache entries with domain-scoped prefixes for clean cache partitioning.
  */
 import type { SecondaryStorage } from "better-auth";
 
 /**
- * Namespaces all Better Auth secondaryStorage entries in Cloudflare KV.
+ * Namespaces all Better Auth secondaryStorage entries in KV storage.
  * Ensures all KV keys have clean, domain-scoped prefixes:
  *   - Sessions: auth:session:<token>
  *   - Active user sessions: auth:active-sessions:<userId>

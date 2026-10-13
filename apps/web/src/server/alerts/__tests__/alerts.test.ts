@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import { isCooldownExpired, istSessionDate } from "../alert-cooldown.js";
+import { AlertEvaluator, combinedFormula } from "../alert-evaluator.js";
+import { renderMessage } from "../alert-message.js";
+import { AlertRegistry } from "../alert-registry.js";
+import { applyPatch, buildAlert } from "../alert-validation.js";
+import type { FormulaEvalItem, FormulaEvalResult } from "../../gateway/types.js";
+import type { Alert, AlertInput, AlertLog, AlertStore } from "../types.js";
+
+class MemStore implements AlertStore {
+  alerts = new Map<string, Alert>();
+  logs: AlertLog[] = [];
+  loadAlerts(_userId?: string) { return [...this.alerts.values()]; }
+  saveAlert(a: Alert) { this.alerts.set(a.id, a); }
+  deleteAlert(id: string, _userId?: string) { this.alerts.delete(id); }
+  appendLog(l: AlertLog, _userId?: string) { this.logs.unshift(l); }
+  getRecentLogs(_userId?: string, n = 100) { return this.logs.slice(0, n); }
+  clearLogs(_userId?: string) { this.logs = []; }
+}
+
+const NOW = Date.parse("2026-03-10T05:00:00Z");
+const ctx = { id: "alt_1", userId: "u1", nowIso: new Date(NOW).toISOString() };
+
+function mk(input: Partial<AlertInput> = {}, id = "alt_1"): Alert {
+  const r = buildAlert(
+    { target: "symbol", symbol: "NSE:INFY", formula: "C > 100", frequency: "once_per_minute", ...input },
+    { ...ctx, id },
+  );
+  if (!r.ok) throw new Error(r.error);
+  return r.value;
+}
+
+function harness(opts: { truth: () => Record<string, boolean | "missing">; list?: string[] }) {
+  const registry = new AlertRegistry();
+  const store = new MemStore();
+  let t = NOW;
+  const gateway = {
+    async evaluateFormulas(items: FormulaEvalItem[]): Promise<FormulaEvalResult[]> {
+      const truth = opts.truth();
+      return items.map((i) => {
+        const v = truth[i.symbol];
+        return v === "missing"
+          ? { id: i.id, symbol: i.symbol, result: null, ltp: null, error: "Symbol not found in market matrix" }
+          : { id: i.id, symbol: i.symbol, result: v ?? false, ltp: 123.45 };
+      });
+    },
+  };
+  let n = 0;
+  const ev = new AlertEvaluator({
+    registry, store, gateway,
+    resolveList: async () => opts.list ?? [],
+    now: () => t,
+    newId: (p) => `${p}_${++n}`,
+  });
+  const add = (a: Alert) => { registry.addOrUpdate(a); store.saveAlert(a); };
+  return { registry, store, ev, add, advance: (ms: number) => { t += ms; } };
+}
+
+describe("validation", () => {
+  it("rejects bad symbol / formula / enums", () => {
+    expect(buildAlert({ target: "symbol", symbol: "INFY", formula: "C > 1" }, ctx).ok).toBe(false);
+    expect(buildAlert({ target: "symbol", symbol: "NSE:INFY", formula: "C >> ((" }, ctx).ok).toBe(false);
+    expect(buildAlert({ target: "symbol", symbol: "NSE:INFY", formula: "C > 1", sound: "beep" as never }, ctx).ok).toBe(false);
+    expect(buildAlert({ target: "list", formula: "C > 1" }, ctx).ok).toBe(false);
+  });
+  it("accepts DSL incl. new primitives and normalises symbol", () => {
+    const a = mk({ symbol: "nse:infy", formula: "CROSSOVER(EMA(C, 20), EMA(C, 50))" });
+    expect(a.symbol).toBe("NSE:INFY");
+    expect(a.status).toBe("active");
+  });
+  it("patch revalidates and re-arms triggered alert on rule change", () => {
+    const a: Alert = { ...mk(), status: "triggered", triggerCount: 1 };
+    const r = applyPatch(a, { formula: "C > 200" }, ctx.nowIso);
+    expect(r.ok && r.value.status).toBe("active");
+    expect(applyPatch(a, { formula: "((" }, ctx.nowIso).ok).toBe(false);
+  });
+  it("guards are AND-combined", () => {
+    expect(combinedFormula({ formula: "C > 1", guardConditions: ["V > 5"] })).toBe("(C > 1) AND (V > 5)");
+  });
+});
+
+describe("cooldown", () => {
+  const base = { triggerCount: 1, lastTriggeredAt: new Date(NOW - 30_000).toISOString(), lastSessionDate: "2026-03-10" };
+  it("once", () => {
+    expect(isCooldownExpired({ ...base, frequency: "once" }, NOW, "x")).toBe(false);
+    expect(isCooldownExpired({ ...base, frequency: "once", triggerCount: 0 }, NOW, "x")).toBe(true);
+  });
+  it("once_per_minute", () => {
+    expect(isCooldownExpired({ ...base, frequency: "once_per_minute" }, NOW, "x")).toBe(false);
+    expect(isCooldownExpired({ ...base, frequency: "once_per_minute" }, NOW + 31_000, "x")).toBe(true);
+  });
+  it("daily frequencies re-arm on session roll", () => {
+    expect(isCooldownExpired({ ...base, frequency: "end_of_day" }, NOW, "2026-03-10")).toBe(false);
+    expect(isCooldownExpired({ ...base, frequency: "once_per_bar" }, NOW, "2026-03-11")).toBe(true);
+  });
+  it("IST session date", () => {
+    expect(istSessionDate(Date.parse("2026-03-10T19:00:00Z"))).toBe("2026-03-11");
+  });
+});
+
+describe("message", () => {
+  it("renders vars and default", () => {
+    const v = { symbol: "NSE:INFY", name: "n", close: 1500.5, value: null, timeIso: "t" };
+    expect(renderMessage("{{ticker}} @ {{close}}", v)).toBe("INFY @ 1,500.5");
+    expect(renderMessage(undefined, v)).toBe("INFY — n");
+  });
+});
+
+describe("AlertEvaluator", () => {
+  it("fires on rising edge only, with cooldown", async () => {
+    let truth: Record<string, boolean> = { "NSE:INFY": false };
+    const h = harness({ truth: () => truth });
+    h.add(mk());
+    expect((await h.ev.evaluate()).fired).toHaveLength(0);
+    truth = { "NSE:INFY": true };
+    const r1 = await h.ev.evaluate();
+    expect(r1.fired).toHaveLength(1);
+    expect(r1.fired[0]).toMatchObject({ symbol: "NSE:INFY", price: 123.45, sound: "glass" });
+    expect(h.store.logs).toHaveLength(1);
+    // sustained truthy → no refire
+    h.advance(120_000);
+    expect((await h.ev.evaluate()).fired).toHaveLength(0);
+    // drop and re-cross inside cooldown → suppressed; after cooldown → fires
+    truth = { "NSE:INFY": false };
+    await h.ev.evaluate();
+    truth = { "NSE:INFY": true };
+    h.advance(10_000);
+    expect((await h.ev.evaluate()).fired).toHaveLength(1);
+    expect(h.registry.get("alt_1")?.triggerCount).toBe(2);
+  });
+
+  it("fires immediately when condition already true on first evaluation", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": true }) });
+    h.add(mk());
+    expect((await h.ev.evaluate()).fired).toHaveLength(1);
+  });
+
+  it("'once' alerts become triggered and stop", async () => {
+    let truth: Record<string, boolean> = { "NSE:INFY": true };
+    const h = harness({ truth: () => truth });
+    h.add(mk({ frequency: "once" }));
+    expect((await h.ev.evaluate()).fired).toHaveLength(1);
+    expect(h.registry.get("alt_1")?.status).toBe("triggered");
+    truth = { "NSE:INFY": false };
+    await h.ev.evaluate();
+    truth = { "NSE:INFY": true };
+    expect((await h.ev.evaluate()).fired).toHaveLength(0);
+  });
+
+  it("paused alerts never fire", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": true }) });
+    h.add({ ...mk(), status: "paused" });
+    expect((await h.ev.evaluate()).fired).toHaveLength(0);
+  });
+
+  it("expires overdue alerts", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": true }) });
+    h.add(mk({ expiresAt: new Date(NOW - 1000).toISOString() }));
+    const r = await h.ev.evaluate();
+    expect(r.fired).toHaveLength(0);
+    expect(h.registry.get("alt_1")?.status).toBe("expired");
+  });
+
+  it("list alerts fire per symbol", async () => {
+    const h = harness({
+      truth: () => ({ "NSE:A": true, "NSE:B": false, "NSE:C": true }),
+      list: ["NSE:A", "NSE:B", "NSE:C"],
+    });
+    h.add(mk({ target: "list", listId: "L1", symbol: undefined }));
+    const r = await h.ev.evaluate();
+    expect(r.fired.map((f) => f.symbol).sort()).toEqual(["NSE:A", "NSE:C"]);
+  });
+
+  it("session roll clears edge state so next-day open re-fires (end_of_day re-armed)", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": true }) });
+    h.add(mk({ frequency: "end_of_day" }));
+    expect((await h.ev.evaluate()).fired).toHaveLength(1);
+    h.advance(60_000);
+    expect((await h.ev.evaluate()).fired).toHaveLength(0);
+    h.advance(24 * 3600_000);
+    expect((await h.ev.evaluate()).fired).toHaveLength(1);
+  });
+
+  it("does not auto-pause missing symbols (user retains control, zero delisting heuristics)", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": "missing" }) });
+    h.add(mk());
+    for (let i = 0; i < 20; i++) await h.ev.evaluate();
+    expect(h.registry.get("alt_1")?.status).toBe("active");
+  });
+
+  it("evaluateSymbol fires only for candidate symbol with low latency", async () => {
+    const h = harness({ truth: () => ({ "NSE:INFY": true, "NSE:TCS": true }) });
+    h.add(mk({ symbol: "NSE:INFY" }, "alt_1"));
+    h.add(mk({ symbol: "NSE:TCS" }, "alt_2"));
+    const res = await h.ev.evaluateSymbol("NSE:INFY", 150.5);
+    expect(res.fired).toHaveLength(1);
+    expect(res.fired[0]?.symbol).toBe("NSE:INFY");
+    expect(res.fired[0]?.price).toBe(150.5);
+  });
+});

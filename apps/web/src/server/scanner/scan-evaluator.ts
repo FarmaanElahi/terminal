@@ -5,9 +5,13 @@
  */
 
 import {
+  computeLookback,
   evaluate,
   evaluateLast,
+  parse,
+  preprocess,
   tailSlice,
+  type Node,
   type OhlcvView,
 } from "@terminal/shared";
 import { populateScratchView } from "./candle-packer.js";
@@ -17,12 +21,26 @@ import {
   BAR_COUNT_1D,
   BAR_COUNT_1W,
   BAR_COUNT_1M,
+  getBarCountForTimeframe,
   type ConditionalLogic,
   type ScanResultRow,
   type Timeframe,
 } from "./types.js";
 
+export interface SingleFormulaResult {
+  result: number | boolean | null;
+  ltp: number | null;
+  error?: string;
+}
+
+interface CachedFormula {
+  ast: Node;
+  lookback: number;
+}
+
 export class ScanEvaluator {
+  /** Parsed-formula cache for ad-hoc evaluations (alerts). Bounded. */
+  private readonly formulaCache = new Map<string, CachedFormula | string>();
   // Pre-allocated static scratch arrays across all 3 timeframes (32 KB total RAM)
   private readonly scratch1DOpen = new Float64Array(BAR_COUNT_1D);
   private readonly scratch1DHigh = new Float64Array(BAR_COUNT_1D);
@@ -68,6 +86,80 @@ export class ScanEvaluator {
     close: this.scratch1MClose,
     volume: this.scratch1MVolume,
   };
+
+  /**
+   * Evaluates a single formula against one symbol's latest bars.
+   * Used by the alert subsystem via ScannerDO.evaluateFormulas.
+   * Never throws: parse / evaluation failures are reported in `error`.
+   */
+  evaluateFormula(
+    matrix: MatrixStore,
+    symbol: string,
+    formula: string,
+    timeframe: Timeframe | string = "1D",
+  ): SingleFormulaResult {
+    const byteOffset = matrix.getByteOffsetForSymbol(symbol);
+    if (byteOffset === undefined) {
+      return { result: null, ltp: null, error: "Symbol not found in market matrix" };
+    }
+
+    const compiled = this.compileFormula(formula, timeframe);
+    if (typeof compiled === "string") {
+      return { result: null, ltp: null, error: compiled };
+    }
+
+    const tf: Timeframe = timeframe === "1W" || timeframe === "1M" ? timeframe : "1D";
+    const lb = compiled.lookback;
+    const view =
+      tf === "1W" ? this.view1W : tf === "1M" ? this.view1M : this.view1D;
+
+    populateScratchView(matrix.buffer, byteOffset, view, lb, tf);
+    const active = this.getActiveViewForTimeframe(tf, lb);
+    const lastClose = active.close[lb - 1];
+    const ltp =
+      lastClose === undefined || Number.isNaN(lastClose) ? null : lastClose;
+    if (ltp === null) {
+      return { result: null, ltp: null, error: "No price data for symbol" };
+    }
+
+    try {
+      const v = evaluateLast(compiled.ast, tailSlice(active, lb));
+      const result = typeof v === "number" && Number.isNaN(v) ? null : v;
+      return { result, ltp };
+    } catch (err) {
+      return {
+        result: null,
+        ltp,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  private compileFormula(
+    formula: string,
+    timeframe: Timeframe | string,
+  ): CachedFormula | string {
+    const tf: Timeframe = timeframe === "1W" || timeframe === "1M" ? timeframe : "1D";
+    const key = `${tf}\u0000${formula}`;
+    const hit = this.formulaCache.get(key);
+    if (hit !== undefined) return hit;
+
+    let entry: CachedFormula | string;
+    try {
+      const { body, params } = preprocess(formula.trim());
+      const ast = parse(body, { params });
+      const lookback = Math.min(
+        getBarCountForTimeframe(tf),
+        Math.max(1, computeLookback(ast)),
+      );
+      entry = { ast, lookback };
+    } catch (err) {
+      entry = err instanceof Error ? err.message : String(err);
+    }
+    if (this.formulaCache.size >= 2000) this.formulaCache.clear();
+    this.formulaCache.set(key, entry);
+    return entry;
+  }
 
   /**
    * Evaluates ONLY the conditions of the plan to determine matching symbols.

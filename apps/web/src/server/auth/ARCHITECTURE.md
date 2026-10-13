@@ -1,7 +1,7 @@
 # Better Auth with Passkeys (WebAuthn) Architecture
 
 **Location:** `apps/web/src/server/auth/`  
-**Runtime:** Cloudflare Workers (Hono) + Cloudflare D1 + Cloudflare KV  
+**Runtime:** Worker runtime (Hono) + D1 + KV  
 **Database Bindings:** `DB` (`terminal-prod` in prod / `terminal-local` in staging/dev)  
 **Cache Bindings:** `CACHE` (`TERMINAL_PROD_CACHE` in prod / `TERMINAL_LOCAL_CACHE` in staging/dev)  
 **Authentication Standard:** FIDO2 / WebAuthn Passkeys (Biometric / Touch ID / Face ID / Security Keys)  
@@ -17,7 +17,7 @@
 
 1. **Strict Passwordless (Passkeys Only):** Eliminates phishing, credential stuffing, and third-party identity provider lock-in. Zero passwords or shared secrets exist anywhere in the database.
 2. **Chrome MV3 Sidepanel Iframe Compatibility:** Overcomes the major barrier of cross-origin iframes in browser extensions by using Partitioned `HttpOnly; Secure; SameSite=None` cookies (CHIPS standard) alongside Bearer token support.
-3. **KV-First Session Verification (0ms D1 Reads):** Session validations on high-frequency API endpoints (`/scan`, `/api/symbols`) and WebSocket connections (`/feed`) query Cloudflare KV first, completely eliminating D1 read round-trips and database quota burn.
+3. **KV-First Session Verification (0ms D1 Reads):** Session validations on high-frequency API endpoints (`/scan`, `/api/symbols`) and WebSocket connections (`/feed`) query KV first, completely eliminating D1 read round-trips and database quota burn.
 4. **Adaptive Bootstrap & Invite-Only Registration:**
    - **Bootstrap Mode (0 users):** Automatically prompts the master administrator to register the primary passkey.
    - **Invite-Only Mode (Normal):** Public self-registration is closed. Only administrators can issue invite tokens.
@@ -61,13 +61,13 @@
 │                   │                                                                      │
 │                   ▼ (Session Cache)                                                      │
 │     ┌───────────────────────────┐                                                        │
-│     │    Cloudflare KV Cache    │ (TERMINAL_PROD_CACHE / TERMINAL_LOCAL_CACHE)           │
+│     │    KV Cache    │ (TERMINAL_PROD_CACHE / TERMINAL_LOCAL_CACHE)           │
 │     │        (CACHE)            │ - Fast session validation without D1 reads             │
 │     └─────────────┬─────────────┘                                                        │
 │                   │ (Cache Miss / Writes / User & Passkey Records)                       │
 │                   ▼                                                                      │
 │     ┌───────────────────────────┐                                                        │
-│     │    Cloudflare D1 (SQL)    │ (terminal-prod / terminal-local)                       │
+│     │    D1 (SQL)    │ (terminal-prod / terminal-local)                       │
 │     │      (Drizzle ORM)        │ - Persistent users, passkeys, sessions, settings       │
 │     └───────────────────────────┘                                                        │
 └──────────────────────────────────────────────────────────────────────────────────────────┘
@@ -77,7 +77,7 @@
 
 ## 3. Database Schema (Drizzle ORM on D1)
 
-The persistence model is managed via Drizzle ORM targeting Cloudflare D1 SQLite.
+The persistence model is managed via Drizzle ORM targeting D1 SQLite.
 
 ### 3.1 Tables Overview
 
@@ -93,15 +93,15 @@ The persistence model is managed via Drizzle ORM targeting Cloudflare D1 SQLite.
 
 ---
 
-## 4. Cache & Performance Architecture (Cloudflare KV)
+## 4. Cache & Performance Architecture (KV)
 
 ### 4.1 The High-Frequency Read Problem
 Trading terminal users continuously execute scanner runs, switch timeframes, and stream order books. Querying D1 on every single HTTP and WebSocket request would:
 1. Increase request latency by ~15–30 ms per call.
-2. Rapidly deplete Cloudflare D1 daily read unit quotas.
+2. Rapidly deplete D1 daily read unit quotas.
 
 ### 4.2 The Solution: KV-First Secondary Storage with Strict Domain Prefixing
-1. When Better Auth creates or refreshes a session, the session payload is immediately mirrored into Cloudflare KV (`CACHE`) with strict domain-scoped prefixes:
+1. When Better Auth creates or refreshes a session, the session payload is immediately mirrored into KV (`CACHE`) with strict domain-scoped prefixes:
    ```
    Sessions:            "auth:session:{sessionToken}"
    Active User Index:   "auth:active-sessions:{userId}"
@@ -128,7 +128,7 @@ sequenceDiagram
     actor Admin as First User / Admin
     participant Client as Web Client (React)
     participant Hono as Hono Server (/api/auth)
-    participant D1 as Cloudflare D1
+    participant D1 as D1
 
     Client->>Hono: GET /api/auth/registration-status
     Hono->>D1: SELECT count(*) FROM users
@@ -152,8 +152,8 @@ sequenceDiagram
     actor User as Authenticated User
     participant Client as Web Client (React)
     participant Hono as Hono Server (/api/auth)
-    participant KV as Cloudflare KV Cache
-    participant D1 as Cloudflare D1
+    participant KV as KV Cache
+    participant D1 as D1
 
     User->>Client: Taps "Sign in with Passkey" (or Conditional UI autofill)
     Client->>Hono: POST /api/auth/passkey/generate-authenticate-options
@@ -205,7 +205,7 @@ To eliminate request header spoofing, proxy header ambiguity, and unexpected URL
 1. **Zero Header Detection:** Neither `Origin`, `Host`, `X-Forwarded-Host`, nor `X-Forwarded-Proto` are used to determine the application's base URL or WebAuthn Relying Party ID (`rpID`).
 2. **Configured via `BETTER_AUTH_URL`:**
    - Local Development (`.dev.vars`): `BETTER_AUTH_URL=http://localhost:5173`
-   - Production Cloudflare Workers: `BETTER_AUTH_URL=https://terminal.example.com`
+   - Production Worker runtime: `BETTER_AUTH_URL=https://terminal.example.com`
 3. **Cookie Attributes Adaptation:**
    - **Localhost (`http://localhost:*`):** Cookies are issued with `SameSite: "lax"`, `Secure: false`, and no `Domain` attribute (satisfying RFC 6265bis requirements so Chrome/Safari never drop local challenge cookies).
    - **Production (`https://*`):** Cookies are issued with `SameSite: "none"`, `Secure: true`, and `Partitioned: true` for cross-origin iframe security.

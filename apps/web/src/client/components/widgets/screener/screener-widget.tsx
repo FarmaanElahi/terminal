@@ -21,6 +21,7 @@ import { useWidgetChannel } from "../../../lib/widget-channel.js";
 import { useActiveListStore } from "../../../stores/active-list-store.js";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { toast } from "../../../stores/toast-store.js";
+import { useAlertDialog } from "../../../stores/alert-dialog-store.js";
 import type { WidgetProps } from "../../../types/layout.js";
 import { EmptyState } from "../../ui/empty-state.js";
 import {
@@ -853,6 +854,9 @@ export function ScreenerWidget({
             onResizeColumn={handleResizeColumn}
             onReorderColumns={handleReorderColumns}
             onVisibleSymbolsChange={data.setVisibleSymbols}
+            onCreateAlert={(symbol) => {
+              useAlertDialog.getState().openCreate({ symbol });
+            }}
           />
         )}
       </div>

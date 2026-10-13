@@ -249,4 +249,78 @@ export const journalCapitalLedger = sqliteTable("journal_capital_ledger", {
   index("journal_capital_time_idx").on(table.timestamp),
 ]);
 
+export const userAlerts = sqliteTable(
+  "user_alerts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    status: text("status").notNull().default("active"),
+    target: text("target").notNull().default("symbol"),
+    symbol: text("symbol"),
+    listId: text("listId"),
+    timeframe: text("timeframe").notNull().default("1D"),
+    formula: text("formula").notNull(),
+    guardConditions: text("guardConditions"),
+    frequency: text("frequency").notNull().default("once_per_minute"),
+    sound: text("sound").notNull().default("glass"),
+    notifyInApp: integer("notifyInApp", { mode: "boolean" }).notNull().default(true),
+    notifyPush: integer("notifyPush", { mode: "boolean" }).notNull().default(true),
+    messageTemplate: text("messageTemplate"),
+    expiresAt: integer("expiresAt", { mode: "timestamp" }),
+    lastTriggeredAt: integer("lastTriggeredAt", { mode: "timestamp" }),
+    lastTriggerValue: real("lastTriggerValue"),
+    lastSessionDate: text("lastSessionDate"),
+    errorReason: text("errorReason"),
+    triggerCount: integer("triggerCount").notNull().default(0),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("idx_user_alerts_user_id").on(table.userId),
+    index("idx_user_alerts_status").on(table.status),
+    index("idx_user_alerts_symbol").on(table.symbol),
+  ],
+);
+
+export const alertLogs = sqliteTable(
+  "alert_logs",
+  {
+    id: text("id").primaryKey(),
+    alertId: text("alertId").notNull().references(() => userAlerts.id, { onDelete: "cascade" }),
+    userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    symbol: text("symbol").notNull(),
+    price: real("price").notNull(),
+    message: text("message").notNull(),
+    sound: text("sound").notNull(),
+    timeframe: text("timeframe").notNull(),
+    timestamp: integer("timestamp", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("idx_alert_logs_user_ts").on(table.userId, table.timestamp),
+    index("idx_alert_logs_alert_id").on(table.alertId),
+  ],
+);
+
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    userAgent: text("userAgent"),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("idx_push_sub_user_id").on(table.userId),
+    index("idx_push_sub_endpoint").on(table.endpoint),
+  ],
+);
+
+
 

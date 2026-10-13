@@ -1,10 +1,10 @@
 # Server-Side Vector Screener & Streaming Scanner Architecture
 
 **Location:** `apps/web/src/server/scanner/`  
-**Runtime:** Cloudflare Workers + Durable Object (`ScannerDO`) with SQLite & R2  
+**Runtime:** Edge Workers + Durable Object (`ScannerDO`) with SQLite & R2  
 **Target Universe:** 3,500+ Stocks $\times$ 500 Daily (`1D`) Bars  
 **Market Scope:** `market:india` (India NSE/BSE), extensible to `market:us`  
-**Persistence:** Cloudflare R2 (`terminal-prod` / `terminal-local`) + Co-located SQLite  
+**Persistence:** R2 Storage (`terminal-prod` / `terminal-local`) + Co-located SQLite  
 **Streaming Protocol:** Full-duplex WebSocket Hibernation (`/api/screener/ws`)  
 **Client Transport:** Singleton `ScannerTransport` (1 persistent connection across tab switches)  
 **Author / Context:** Terminal Market Platform  
@@ -49,8 +49,8 @@ All engineering choices in this system are strictly designed around Cloudflare's
 Initially, `ScannerDO` hydrated its memory matrix by sequentially reading all 3,161 symbol rows from co-located SQLite (`ctx.storage.sql`).
 While NVMe read latency was reasonable (~25–35 ms), **each cold wake consumed 9,675 SQLite read units**. With frequent DO evictions during testing or traffic lulls, this risked rapidly burning through Cloudflare's daily read quotas.
 
-### 3.2 The Solution: Cloudflare R2 Binary Snapshots ($0.00 Cold Wake)
-Hydration was refactored to use **Cloudflare R2 Object Storage** (`SYMBOLS_BUCKET`):
+### 3.2 The Solution: R2 Storage Binary Snapshots ($0.00 Cold Wake)
+Hydration was refactored to use **R2 Storage Object Storage** (`SYMBOLS_BUCKET`):
 * **Bucket Configuration**:
   - Production: `terminal-prod`
   - Development / Preview: `terminal-local`
@@ -70,7 +70,7 @@ Hydration was refactored to use **Cloudflare R2 Object Storage** (`SYMBOLS_BUCKE
 * **Performance & Economic Results**:
   - **Cold Wake Time:** **~12–15 ms** to read and bind the 36 MB buffer.
   - **SQLite Reads on Wake:** **0 read units**.
-  - **Cold Wake Cost:** **$0.00** (Cloudflare R2 Class B operations have generous free allowances and zero egress fees).
+  - **Cold Wake Cost:** **$0.00** (R2 Storage Class B operations have generous free allowances and zero egress fees).
   - **Authoritative Ledger:** SQLite remains the persistent write ledger for historical candles, while R2 provides lightning-fast zero-cost memory hydration.
 
 ### 3.3 Real-Time Live Ingestion Pipeline (Upstox V3 + TradingView Delta Fallback)
@@ -228,7 +228,7 @@ flowchart TD
         ST <--> CacheMap
     end
 
-    subgraph Edge["Cloudflare Workers & DO"]
+    subgraph Edge["Edge Workers & DO"]
         WS["GET /api/screener/ws?market=india"]
     end
 
@@ -266,8 +266,8 @@ Each stock's 500 daily bars are stored in an unpadded binary `ArrayBuffer` in co
 Total per stock: 12,000 bytes (11.72 KB)
 ```
 
-### 7.2 Cloudflare R2 Binary Snapshot Layout (`terminal-prod` / `terminal-local`)
-To eliminate the 9,675 SQLite read units previously consumed on every cold wake, `ScannerDO` persists and hydrates its full universe state using Cloudflare R2 (`env.SYMBOLS_BUCKET`):
+### 7.2 R2 Storage Binary Snapshot Layout (`terminal-prod` / `terminal-local`)
+To eliminate the 9,675 SQLite read units previously consumed on every cold wake, `ScannerDO` persists and hydrates its full universe state using R2 Storage (`env.SYMBOLS_BUCKET`):
 
 1. **`scanner/{market}/matrix.bin`**:
    - Raw binary slice of the entire contiguous `ArrayBuffer` (`MatrixStore.exportSnapshot().buffer`).
@@ -296,7 +296,7 @@ CREATE INDEX IF NOT EXISTS idx_stock_index ON stock_candles(stock_index);
 ```
 
 * **Write Path:** When new historical bars are ingested or synced from the pipelined WebSocket downloader, `saveBatch()` writes 12 KB BLOBs into `stock_candles` inside an atomic SQLite transaction.
-* **R2 Snapshot Export:** Once a full batch is committed to SQLite, `ScannerDO` exports the contiguous in-memory buffer and commits the snapshot to Cloudflare R2 (`saveSnapshotToR2`), ensuring subsequent cold wakes bypass SQLite completely.
+* **R2 Snapshot Export:** Once a full batch is committed to SQLite, `ScannerDO` exports the contiguous in-memory buffer and commits the snapshot to R2 Storage (`saveSnapshotToR2`), ensuring subsequent cold wakes bypass SQLite completely.
 * **Zero Read-Unit Cold Wake:** By routing cold wake hydration through R2 Class B operations, D1/SQLite read units are **0**, preventing quota exhaustion regardless of how many times the Durable Object evicts and wakes.
 
 ### 7.4 In-Memory RAM Matrix & TypedArray Pointers (`ScannerDO`)
@@ -355,7 +355,7 @@ apps/web/src/
 | **Data Delay** | 15-minute delayed (TradingView) | **0-second real-time (Upstox V3)** | Live exchange quotes |
 | **Alarm Update Frequency** | Manual / 60-second periodic | **7-second active market heartbeat** | ~8.5x faster refresh |
 | **Upstox Rate Limit Usage** | 0% (unused) | **~56 req/min (1,680 / 30 min)** | Strict compliance (< 2,000 quota) |
-| **Cold Wake Read Mechanism** | 3,161 SQLite row reads (9,675 units) | 1 Cloudflare R2 binary snapshot read | **100% quota protection** ($0.00 cost) |
+| **Cold Wake Read Mechanism** | 3,161 SQLite row reads (9,675 units) | 1 R2 Storage binary snapshot read | **100% quota protection** ($0.00 cost) |
 | **Cold Wake Hydration Time** | 100–350 ms | 12–15 ms | **~10x–25x faster** |
 | **Live Screener Polling Bandwidth** | ~1 MB per request (3,500 symbols) | ~15–30 KB delta (or Upstox bulk) | **~98% bandwidth reduction** |
 | **Zero-Update Query Evaluation** | Evaluates all queries every minute | Skipped completely when delta is empty | **Zero wasted DO CPU cycles off-hours** |

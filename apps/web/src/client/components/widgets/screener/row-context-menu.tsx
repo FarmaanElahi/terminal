@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import type React from "react";
 import { usePrefsStore } from "../../../stores/prefs-store.js";
 import { useKiteOrderDialog } from "../../../stores/kite-order-dialog-store.js";
+import { useAlertDialog } from "../../../stores/alert-dialog-store.js";
 import {
   addSymbolsToList,
   removeSymbolsFromList,
@@ -37,6 +38,15 @@ export function RowContextMenuContent({
   const updateList = usePrefsStore((s) => s.updateList);
   const allLists = usePrefsStore((s) => s.lists);
   const showOrderDialog = useKiteOrderDialog((s) => s.show);
+  const openAlertDialog = useAlertDialog((s) => s.openCreate);
+
+  const handleCreateAlert = (symbol: string): void => {
+    if (onCreateAlert) {
+      onCreateAlert(symbol);
+    } else {
+      openAlertDialog({ symbol });
+    }
+  };
 
   const isMulti = symbols.length > 1;
   const single = !isMulti ? (symbols[0] ?? null) : null;
@@ -153,8 +163,8 @@ export function RowContextMenuContent({
           <ContextMenuSeparator />
         </>
       ) : null}
-      {!isMulti && single !== null && onCreateAlert !== undefined ? (
-        <ContextMenuItem onSelect={() => onCreateAlert(single)}>
+      {!isMulti && single !== null ? (
+        <ContextMenuItem onSelect={() => handleCreateAlert(single)}>
           Add alert…
         </ContextMenuItem>
       ) : null}

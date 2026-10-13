@@ -12,6 +12,7 @@ import symbolsRoute from "./routes/symbols";
 import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
+import alertsRoute from "./routes/alerts";
 import userDataRoute from "./routes/user-data";
 import brokerRoute from "./routes/broker";
 import journalRoute from "./routes/journal";
@@ -24,6 +25,7 @@ import { syncAllActiveBrokerAccounts } from "./journal/zerodha-sync";
 
 // Re-export DO for wrangler to pick up
 export { ScannerDO } from "./scanner/ScannerDO";
+export { AlertsDO } from "./alerts/AlertsDO";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -85,6 +87,7 @@ app.use("/scan/*", (c, next) => requireAuth(c as any, next));
 // ─── API routes ────────────────────────────────────────────────────────────────
 app.route("/api/symbols", symbolsRoute);
 app.route("/api/screener", screenerRoute);
+app.route("/api/alerts", alertsRoute);
 app.route("/api/scan", screenerRoute);
 app.route("/scan", screenerRoute);
 app.route("/api/kite", kiteRoute);

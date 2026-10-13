@@ -165,7 +165,7 @@ export type AlertFrequency = "once" | "once_per_minute" | "once_per_bar" | "end_
  * `lib/audio.ts` (Web Audio API). All synthesised — no audio files
  * shipped in the extension bundle.
  */
-export type AlertSound = "none" | "beep" | "buzzer" | "digital" | "chime";
+export type AlertSound = "none" | "glass" | "bell" | "chord" | "pulse" | "beep" | "buzzer" | "digital" | "chime";
 
 /**
  * Drawing-alert kinds. Each maps to a native TradingView shape the user
@@ -399,6 +399,9 @@ export interface Settings {
   theme: "dark" | "light";
   alertsEnabled: boolean;
   alertDefaultChannels: AlertChannel[];
+  alertVolume?: number;
+  alertDefaultSound?: AlertSound;
+  alertNotifyInApp?: boolean;
   /**
    * How often (ms) the screener re-applies sort order on live updates.
    * Currently unused — kept in the schema for back-compat with prefs

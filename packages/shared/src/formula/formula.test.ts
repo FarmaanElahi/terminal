@@ -667,3 +667,83 @@ describe("user-defined functions", () => {
     expect(Array.from(r)).toEqual(Array.from(exp));
   });
 });
+
+// ---------------------------------------------------------------------------
+// Alert primitives: CROSSOVER / CROSSUNDER / CROSS / CHANGE / ROC / ATR
+// ---------------------------------------------------------------------------
+
+function viewFromClose(close: number[], spread = 1): OhlcvView {
+  const n = close.length;
+  const c = Float64Array.from(close);
+  return {
+    length: n,
+    open: c.slice(),
+    high: c.map((v) => v + spread),
+    low: c.map((v) => v - spread),
+    close: c,
+    volume: new Float64Array(n).fill(1000),
+  };
+}
+
+function run(formula: string, v: OhlcvView): number[] {
+  const r = evaluate(parse(formula), v);
+  return Array.from(r.values as ArrayLike<number>);
+}
+
+describe("alert primitives", () => {
+  const v = viewFromClose([10, 9, 8, 9, 11, 12, 10, 8]);
+
+  test("CROSSOVER fires only on the upward cross bar", () => {
+    expect(run("CROSSOVER(C, 10)", v)).toEqual([0, 0, 0, 0, 1, 0, 0, 0]);
+  });
+
+  test("CROSSUNDER fires only on the downward cross bar", () => {
+    expect(run("CROSSUNDER(C, 10)", v)).toEqual([0, 1, 0, 0, 0, 0, 0, 1]);
+  });
+
+  test("CROSS fires in both directions", () => {
+    expect(run("CROSS(C, 10)", v)).toEqual([0, 1, 0, 0, 1, 0, 0, 1]);
+  });
+
+  test("CROSSOVER of two moving averages", () => {
+    const close = [...Array(30).fill(10), ...Array.from({ length: 30 }, (_, i) => 10 + i)];
+    const out = run("CROSSOVER(EMA(C, 3), EMA(C, 10))", viewFromClose(close));
+    expect(out.reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  test("CROSSOVER treats NaN as no-cross", () => {
+    const out = run("CROSSOVER(SMA(C, 3), 9)", v);
+    expect(out[0]).toBe(0);
+    expect(out[1]).toBe(0);
+  });
+
+  test("CHANGE and ROC", () => {
+    const ch = run("CHANGE(C, 1)", v);
+    expect(ch[0]).toBeNaN();
+    expect(ch.slice(1)).toEqual([-1, -1, 1, 2, 1, -2, -2]);
+    const r = run("ROC(C, 2)", v);
+    expect(r[1]).toBeNaN();
+    expect(r[2]).toBeCloseTo(((8 - 10) / 10) * 100, 10);
+  });
+
+  test("ROC is NaN when the previous value is 0", () => {
+    const z = viewFromClose([0, 5, 5]);
+    expect(run("ROC(C, 1)", z)[1]).toBeNaN();
+  });
+
+  test("ATR uses Wilder smoothing seeded with SMA of TR", () => {
+    const view = viewFromClose([10, 14, 14, 14, 14, 14], 1); // TR = 2, 5 (gap), then 2
+    const out = run("ATR(3)", view);
+    expect(out[0]).toBeNaN();
+    expect(out[1]).toBeNaN();
+    const tr = [2, 5, 2, 2, 2, 2];
+    const seed = (tr[0]! + tr[1]! + tr[2]!) / 3;
+    expect(out[2]).toBeCloseTo(seed, 10);
+    expect(out[3]).toBeCloseTo((seed * 2 + 2) / 3, 10);
+  });
+
+  test("conditions compose with AND and work as a last-bar boolean", () => {
+    const out = run("CROSSOVER(C, 10) AND V > 500", v);
+    expect(out[4]).toBe(1);
+  });
+});

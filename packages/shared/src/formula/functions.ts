@@ -393,6 +393,116 @@ function maxOf(w: Float64Array): number {
 }
 
 // ---------------------------------------------------------------------------
+// Crossover / momentum / volatility primitives (alerts layer)
+// ---------------------------------------------------------------------------
+
+type CrossMode = "over" | "under" | "both";
+
+/** 1 on the bar where series A crosses series B, else 0. NaN operands → 0. */
+function crossImpl(
+  series: readonly Float64Array[],
+  mode: CrossMode,
+): Float64Array {
+  const a = series[0]!;
+  const b = series[1]!;
+  const n = a.length;
+  const out = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    const pa = a[i - 1]!;
+    const ca = a[i]!;
+    const pb = b[i - 1]!;
+    const cb = b[i]!;
+    if (
+      Number.isNaN(pa) || Number.isNaN(ca) ||
+      Number.isNaN(pb) || Number.isNaN(cb)
+    ) {
+      continue;
+    }
+    const over = pa <= pb && ca > cb;
+    const under = pa >= pb && ca < cb;
+    const hit = mode === "over" ? over : mode === "under" ? under : over || under;
+    if (hit) out[i] = 1;
+  }
+  return out;
+}
+
+const crossover: FuncImpl = (series) => crossImpl(series, "over");
+const crossunder: FuncImpl = (series) => crossImpl(series, "under");
+const cross: FuncImpl = (series) => crossImpl(series, "both");
+
+/** series[i] - series[i - p]. */
+const change: FuncImpl = (series, periods) => {
+  const src = series[0]!;
+  const p = Math.floor(periods[0] ?? 1);
+  const n = src.length;
+  const out = new Float64Array(n);
+  if (p <= 0) {
+    out.fill(NaN);
+    return out;
+  }
+  for (let i = 0; i < n; i++) {
+    out[i] = i < p ? NaN : src[i]! - src[i - p]!;
+  }
+  return out;
+};
+
+/** Rate of change in percent: (series[i] / series[i - p] - 1) * 100. */
+const roc: FuncImpl = (series, periods) => {
+  const src = series[0]!;
+  const p = Math.floor(periods[0] ?? 1);
+  const n = src.length;
+  const out = new Float64Array(n);
+  if (p <= 0) {
+    out.fill(NaN);
+    return out;
+  }
+  for (let i = 0; i < n; i++) {
+    if (i < p) {
+      out[i] = NaN;
+      continue;
+    }
+    const prev = src[i - p]!;
+    const curr = src[i]!;
+    out[i] = prev === 0 || Number.isNaN(prev) || Number.isNaN(curr)
+      ? NaN
+      : ((curr - prev) / prev) * 100;
+  }
+  return out;
+};
+
+/** Average True Range with Wilder (RMA) smoothing. Implicit series: H, L, C. */
+const atr: FuncImpl = (series, periods) => {
+  const high = series[0]!;
+  const low = series[1]!;
+  const close = series[2]!;
+  const p = Math.floor(periods[0] ?? 14);
+  const n = close.length;
+  const out = new Float64Array(n).fill(NaN);
+  if (p <= 0 || n < p) return out;
+
+  const tr = new Float64Array(n);
+  tr[0] = high[0]! - low[0]!;
+  for (let i = 1; i < n; i++) {
+    const pc = close[i - 1]!;
+    tr[i] = Math.max(
+      high[i]! - low[i]!,
+      Math.abs(high[i]! - pc),
+      Math.abs(low[i]! - pc),
+    );
+  }
+
+  let sum = 0;
+  for (let i = 0; i < p; i++) sum += tr[i]!;
+  let prev = sum / p;
+  out[p - 1] = prev;
+  for (let i = p; i < n; i++) {
+    prev = (prev * (p - 1) + tr[i]!) / p;
+    out[i] = prev;
+  }
+  return out;
+};
+
+// ---------------------------------------------------------------------------
 // Register builtins — parity with terminal-data/functions.py
 // ---------------------------------------------------------------------------
 
@@ -423,4 +533,27 @@ register("RMV", 1, rmv, {
   seriesArgs: [],
   implicitSeries: ["H", "L", "C"],
   lookback: (_src, [lb]) => (lb ?? 1) + 3,
+});
+register("CROSSOVER", 2, crossover, {
+  seriesArgs: [0, 1],
+  lookback: (src) => src + 1,
+});
+register("CROSSUNDER", 2, crossunder, {
+  seriesArgs: [0, 1],
+  lookback: (src) => src + 1,
+});
+register("CROSS", 2, cross, {
+  seriesArgs: [0, 1],
+  lookback: (src) => src + 1,
+});
+register("CHANGE", 2, change, {
+  lookback: (src, [p]) => src + (p ?? 1),
+});
+register("ROC", 2, roc, {
+  lookback: (src, [p]) => src + (p ?? 1),
+});
+register("ATR", 1, atr, {
+  seriesArgs: [],
+  implicitSeries: ["H", "L", "C"],
+  lookback: (_src, [p]) => (p ?? 14) * 3,
 });

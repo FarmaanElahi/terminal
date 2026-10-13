@@ -22,6 +22,10 @@
       {
         "name": "SCANNER_DO",
         "class_name": "ScannerDO"
+      },
+      {
+        "name": "ALERTS_DO",
+        "class_name": "AlertsDO"
       }
     ]
   },
@@ -37,6 +41,10 @@
     {
       "tag": "v3",
       "deleted_classes": ["FeedDO"]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": ["AlertsDO"]
     }
   ],
   "r2_buckets": [
@@ -56,6 +64,16 @@
       "binding": "UPSTOX_SECRET",
       "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
       "secret_name": "upstock_read_token"
+    },
+    {
+      "binding": "VAPID_PUBLIC_KEY",
+      "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+      "secret_name": "vapid_public_key"
+    },
+    {
+      "binding": "VAPID_PRIVATE_KEY",
+      "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+      "secret_name": "vapid_private_key"
     }
   ],
   "d1_databases": [
@@ -91,6 +109,10 @@
           {
             "name": "SCANNER_DO",
             "class_name": "ScannerDO"
+          },
+          {
+            "name": "ALERTS_DO",
+            "class_name": "AlertsDO"
           }
         ]
       },
@@ -111,6 +133,16 @@
           "binding": "UPSTOX_SECRET",
           "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
           "secret_name": "upstock_read_token"
+        },
+        {
+          "binding": "VAPID_PUBLIC_KEY",
+          "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+          "secret_name": "vapid_public_key"
+        },
+        {
+          "binding": "VAPID_PRIVATE_KEY",
+          "store_id": "8e96bda4942a4e93b23f992e1dd9a27c",
+          "secret_name": "vapid_private_key"
         }
       ],
       "d1_databases": [

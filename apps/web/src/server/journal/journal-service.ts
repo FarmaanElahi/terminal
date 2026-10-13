@@ -1,6 +1,6 @@
 /**
  * Core Journal Service.
- * Orchestrates immutable execution ingestion in Cloudflare R2,
+ * Orchestrates immutable execution ingestion in R2 storage,
  * in-memory deduplication, smart incremental D1 trade materialization,
  * and execution split/revert operations.
  * Zero non-null assertions (!).

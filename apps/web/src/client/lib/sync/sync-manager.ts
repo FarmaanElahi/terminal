@@ -3,7 +3,7 @@
  *
  * Coordinates:
  * 1. Zero-wait local boot from IndexedDB/localStorage.
- * 2. Background revalidation with Cloudflare KV / D1 via GET /api/user/sync with ETag support.
+ * 2. Background revalidation with KV / D1 via GET /api/user/sync with ETag support.
  * 3. Debounced write-through pushes for preferences and workspace layouts.
  * 4. Automatic migration of legacy local preferences and broker credentials to encrypted server vault.
  * 5. Purges plaintext broker secrets from localStorage once migrated.

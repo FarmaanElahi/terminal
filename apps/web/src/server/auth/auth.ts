@@ -30,7 +30,7 @@ export function getAuth(env: Env, request?: Request) {
 
   if (!secret) {
     throw new Error(
-      "BETTER_AUTH_SECRET is not configured in environment bindings. Please set BETTER_AUTH_SECRET in your Cloudflare environment or .dev.vars file.",
+      "BETTER_AUTH_SECRET is not configured in environment bindings. Please set BETTER_AUTH_SECRET in your server environment or .dev.vars file.",
     );
   }
 

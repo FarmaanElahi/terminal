@@ -5,7 +5,7 @@
  */
 
 import React from "react";
-import { Database, KeyRound, SlidersHorizontal, X } from "lucide-react";
+import { Bell, Database, KeyRound, SlidersHorizontal, X } from "lucide-react";
 import {
   useSettingsDialogStore,
   type SettingsTab,
@@ -14,6 +14,7 @@ import { Dialog, DialogContent } from "../ui/dialog.js";
 import { KiteAccountsSection } from "./KiteAccountsSection.js";
 import { GeneralSection } from "./GeneralSection.js";
 import { DataSection } from "./DataSection.js";
+import { AlertsSection } from "./AlertsSection.js";
 
 interface NavItem {
   id: SettingsTab;
@@ -25,6 +26,7 @@ const NAV_ITEMS: ReadonlyArray<NavItem> = [
   { id: "data",    label: "Data",               icon: Database },
   { id: "trading", label: "Trading & Accounts",  icon: KeyRound },
   { id: "general", label: "General",             icon: SlidersHorizontal },
+  { id: "alerts",  label: "Alerts & Audio",      icon: Bell },
 ];
 
 export function SettingsDialog(): React.ReactElement {
@@ -84,6 +86,7 @@ export function SettingsDialog(): React.ReactElement {
             {activeTab === "data"    && <DataSection />}
             {activeTab === "trading" && <KiteAccountsSection />}
             {activeTab === "general" && <GeneralSection />}
+            {activeTab === "alerts"  && <AlertsSection />}
           </div>
         </div>
       </DialogContent>

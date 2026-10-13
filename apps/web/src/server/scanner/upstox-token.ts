@@ -1,6 +1,6 @@
 /**
  * Upstox authorization token resolver.
- * Extracts the read token from Cloudflare Worker secrets or environment variables.
+ * Extracts the read token from worker secrets or environment variables.
  */
 import type { Env } from "../env";
 
@@ -17,7 +17,7 @@ export async function getUpstoxToken(env?: Env): Promise<string | null> {
     }
   }
 
-  // 2. Cloudflare Secrets Store binding (production)
+  // 2. Secrets Store binding (production)
   if (env.UPSTOX_SECRET && typeof (env.UPSTOX_SECRET as any).get === "function") {
     try {
       const val = await (env.UPSTOX_SECRET as any).get();

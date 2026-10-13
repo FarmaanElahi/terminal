@@ -3,6 +3,7 @@ import type { WidgetProps } from "../../types/layout.js";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
 import { useKiteOrderDialog } from "../../stores/kite-order-dialog-store.js";
+import { useAlertDialog } from "../../stores/alert-dialog-store.js";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -112,6 +113,14 @@ export function WatchlistWidget({ instanceId }: WidgetProps): React.ReactElement
                         className="text-destructive focus:text-destructive"
                       >
                         Sell on Kite…
+                      </ContextMenuItem>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        onSelect={() =>
+                          useAlertDialog.getState().openCreate({ symbol: item.s })
+                        }
+                      >
+                        Add alert…
                       </ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem

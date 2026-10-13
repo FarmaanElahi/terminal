@@ -2,7 +2,7 @@ import { ChartWidget } from "../components/chart/ChartWidget.js";
 import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
-import { placeholder } from "../components/widgets/placeholder-widget.js";
+import { AlertsWidget } from "../components/widgets/alerts/alerts-widget.js";
 import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-widget.js";
 import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
@@ -74,11 +74,17 @@ export function registerAllWidgets(): void {
     type: "alerts",
     title: "Alerts",
     icon: "Bell",
-    component: placeholder(
-      "Alerts",
-      "Real-time technical price, RSI, and crossover alerts.",
-    ),
+    component: AlertsWidget,
     defaultSettings: {},
+  });
+
+  // Dedicated Alert Logs
+  registerWidget({
+    type: "alert-logs",
+    title: "Alert Logs",
+    icon: "History",
+    component: AlertsWidget,
+    defaultSettings: { defaultTab: "logs" },
   });
 
   // Unified Kite Position/Hold/Order widget

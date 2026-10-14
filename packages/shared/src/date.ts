@@ -33,6 +33,20 @@ export function getIstToday(): string {
 }
 
 /**
+ * Returns yesterday's date in Asia/Kolkata as "YYYY-MM-DD".
+ */
+export function getIstYesterday(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+/**
  * Returns today's UTC midnight epoch ms.
  */
 export function getUtcTodayMidnight(now = new Date()): number {
@@ -196,7 +210,8 @@ export function getRelativeDayLabel(
   ).getTime();
 
   const diffDays = Math.round((targetMidnight - baseMidnight) / 86_400_000);
-  if (diffDays < 0) return null;
+  if (diffDays < -1) return null;
+  if (diffDays === -1) return "Yesterday";
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Tomorrow";
   return `in ${diffDays} days`;

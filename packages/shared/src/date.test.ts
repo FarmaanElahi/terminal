@@ -3,6 +3,7 @@ import {
   formatDayLabel,
   formatLocalDateLabel,
   getIstToday,
+  getIstYesterday,
   getRelativeDayLabel,
   getUtcTodayMidnight,
   parseNseDate,
@@ -11,9 +12,11 @@ import {
 } from "./date.js";
 
 describe("date helpers", () => {
-  it("getIstToday returns YYYY-MM-DD format", () => {
+  it("getIstToday and getIstYesterday return YYYY-MM-DD format", () => {
     const today = getIstToday();
+    const yesterday = getIstYesterday();
     expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(yesterday).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it("parseNseDate parses DD-Mon-YYYY into YYYY-MM-DD", () => {
@@ -68,10 +71,11 @@ describe("date helpers", () => {
 
   it("getRelativeDayLabel returns accurate relative descriptions", () => {
     const base = "2026-10-13";
+    expect(getRelativeDayLabel("2026-10-12", base)).toBe("Yesterday");
     expect(getRelativeDayLabel("2026-10-13", base)).toBe("Today");
     expect(getRelativeDayLabel("2026-10-14", base)).toBe("Tomorrow");
     expect(getRelativeDayLabel("2026-10-17", base)).toBe("in 4 days");
-    expect(getRelativeDayLabel("2026-10-10", base)).toBeNull(); // past date
+    expect(getRelativeDayLabel("2026-10-10", base)).toBeNull(); // 3 days ago (past limit)
   });
 
   it("getUtcTodayMidnight returns midnight UTC timestamp", () => {

@@ -228,7 +228,8 @@ export async function syncEarningsCalendar(
   market = "india",
 ): Promise<{ count: number; fetchedAt: number }> {
   const now = new Date();
-  const fromDate = toNseParamDate(now);
+  const yesterday = new Date(now.getTime() - 86_400_000);
+  const fromDate = toNseParamDate(yesterday);
   const toDate = toNseParamDate(new Date(now.getTime() + 45 * 86_400_000));
   // Look back 2 days for corporate announcements to capture today's and yesterday's filings
   const annFromDate = toNseParamDate(new Date(now.getTime() - 2 * 86_400_000));
@@ -325,6 +326,8 @@ export async function getEarningsCalendar(
   const todayIst = getIstToday();
   const todayParsed = parseNseDateToUtc(todayIst);
   const todayTimestamp = todayParsed ? todayParsed.timestamp : 0;
+  // Retain yesterday's earnings so yesterday's earnings remain visible alongside today and future dates
+  const minTimestamp = todayTimestamp - 86_400_000;
 
   // Try reading from R2 if not forcing fresh fetch
   if (!force && env.BUCKET) {
@@ -334,7 +337,7 @@ export async function getEarningsCalendar(
         const text = await obj.text();
         const data = JSON.parse(text) as StoredCalendarData;
         if (data && Array.isArray(data.events)) {
-          const upcoming = data.events.filter((e) => e.timestamp >= todayTimestamp);
+          const upcoming = data.events.filter((e) => e.timestamp >= minTimestamp);
           return { events: upcoming, fetchedAt: data.fetchedAt };
         }
       }
@@ -351,7 +354,7 @@ export async function getEarningsCalendar(
       if (obj) {
         const text = await obj.text();
         const data = JSON.parse(text) as StoredCalendarData;
-        const upcoming = data.events.filter((e) => e.timestamp >= todayTimestamp);
+        const upcoming = data.events.filter((e) => e.timestamp >= minTimestamp);
         return { events: upcoming, fetchedAt: data.fetchedAt };
       }
     }
@@ -367,7 +370,7 @@ export async function getEarningsCalendar(
           const text = await obj.text();
           const data = JSON.parse(text) as StoredCalendarData;
           if (data && Array.isArray(data.events)) {
-            const upcoming = data.events.filter((e) => e.timestamp >= todayTimestamp);
+            const upcoming = data.events.filter((e) => e.timestamp >= minTimestamp);
             return { events: upcoming, fetchedAt: data.fetchedAt };
           }
         }

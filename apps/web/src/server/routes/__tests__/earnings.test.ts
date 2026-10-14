@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { getIstToday, parseNseDateToUtc } from "@terminal/shared";
 import { normalizeNseRows } from "../../earnings/earnings-service";
 import earningsRoute from "../earnings";
 
@@ -119,5 +120,53 @@ describe("GET /api/earnings", () => {
     expect(data.events[0].ticker).toBe("INFY");
     expect(data.events[0].status).toBe("scheduled");
     expect(mockBucket.get).toHaveBeenCalledWith("earnings/india/calendar.json");
+  });
+
+  it("retains yesterday's earnings while filtering out older past events", async () => {
+    const todayParsed = parseNseDateToUtc(getIstToday());
+    const todayTs = todayParsed ? todayParsed.timestamp : 0;
+    const yesterdayTs = todayTs - 86_400_000; // Exact midnight of yesterday
+    const oldPastTs = todayTs - 5 * 86_400_000; // 5 days ago
+
+    const mockEvents = [
+      {
+        symbol: "NSE:YESTERDAY_CO",
+        ticker: "YESTERDAY_CO",
+        company: "Yesterday Company",
+        date: new Date(yesterdayTs).toISOString(),
+        timestamp: yesterdayTs,
+        announcedAt: null,
+        announcedTimestamp: null,
+        status: "announced",
+      },
+      {
+        symbol: "NSE:OLD_CO",
+        ticker: "OLD_CO",
+        company: "Old Company",
+        date: new Date(oldPastTs).toISOString(),
+        timestamp: oldPastTs,
+        announcedAt: null,
+        announcedTimestamp: null,
+        status: "announced",
+      },
+    ];
+
+    const mockBucket = {
+      get: vi.fn().mockResolvedValue({
+        text: async () => JSON.stringify({ fetchedAt: Date.now(), events: mockEvents }),
+      }),
+      put: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const res = await earningsRoute.request(
+      "/?market=india",
+      { method: "GET" },
+      { BUCKET: mockBucket as any } as any,
+    );
+
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as any;
+    expect(data.events).toHaveLength(1);
+    expect(data.events[0].ticker).toBe("YESTERDAY_CO");
   });
 });

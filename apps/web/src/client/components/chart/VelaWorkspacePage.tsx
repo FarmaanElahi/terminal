@@ -8,20 +8,6 @@ import { useSymbolStore } from "../../stores/symbol-store.js";
 const DEFAULT_SYMBOL = "NSE:NIFTY";
 const DEFAULT_TIMEFRAME = "1D";
 
-function sanitizePersistedWorkspace(key: string): void {
-  if (typeof window === "undefined" || !window.localStorage) return;
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return;
-    if (/(?:NSE|BSE):(?=(?:NSE|BSE):)/i.test(raw)) {
-      const cleaned = raw.replace(/(?:NSE|BSE):(?=(?:NSE|BSE):)/gi, "");
-      localStorage.setItem(key, cleaned);
-    }
-  } catch (err) {
-    console.warn("[VelaWorkspacePage] Error sanitizing persisted state:", err);
-  }
-}
-
 export function VelaWorkspacePage(): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const workspaceRef = useRef<VelaWorkspace | null>(null);
@@ -29,9 +15,8 @@ export function VelaWorkspacePage(): React.ReactElement {
   const theme = useLayoutStore((s) => s.theme);
 
   // Symbol is read from ?symbol=... query param with fallback to NSE:NIFTY.
-  // Clean any duplicate prefixes like NSE:NSE:INFY -> NSE:INFY
-  const rawSymbol = searchParams.get("symbol") || DEFAULT_SYMBOL;
-  const symbol = rawSymbol.replace(/(?:NSE|BSE):(?=(?:NSE|BSE):)/gi, "");
+  // Timeframe is strictly fixed to "1D" (timeframe query parameter is ignored).
+  const symbol = searchParams.get("symbol") || DEFAULT_SYMBOL;
 
   // Eagerly prefetch symbols catalog so logo IDs and metadata are immediately available
   useEffect(() => {
@@ -41,10 +26,6 @@ export function VelaWorkspacePage(): React.ReactElement {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-
-    // Sanitize any corrupt duplicate-prefixed symbols from previous session storage
-    sanitizePersistedWorkspace("terminal-vela-workspace");
-    sanitizePersistedWorkspace("vela-workspace");
 
     const provider = new TerminalDataProvider();
 

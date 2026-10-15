@@ -97,22 +97,21 @@ export class TerminalDataProvider {
   }
 
   private resolveTicker(ticker: string): string {
-    const cleanTicker = ticker.replace(/(?:NSE|BSE):(?=(?:NSE|BSE):)/gi, "");
-    if (cleanTicker.includes(":")) {
-      return cleanTicker;
+    if (ticker.includes(":")) {
+      return ticker;
     }
     if (this.defaultExchange) {
-      return `${this.defaultExchange}:${cleanTicker}`;
+      return `${this.defaultExchange}:${ticker}`;
     }
-    const descriptor = this.cachedSymbols?.find((s) => s.ticker === cleanTicker || s.name === cleanTicker);
+    const descriptor = this.cachedSymbols?.find((s) => s.ticker === ticker || s.name === ticker);
     if (descriptor?.prefix || descriptor?.exchange) {
-      return `${descriptor.prefix || descriptor.exchange}:${cleanTicker}`;
+      return `${descriptor.prefix || descriptor.exchange}:${ticker}`;
     }
-    const item = useSymbolStore.getState().getSymbol(cleanTicker);
+    const item = useSymbolStore.getState().getSymbol(ticker);
     if (item?.exch) {
-      return `${item.exch}:${cleanTicker}`;
+      return `${item.exch}:${ticker}`;
     }
-    return `NSE:${cleanTicker}`;
+    return `NSE:${ticker}`;
   }
 
   // ─── WebSocket Connection Management ───────────────────────────────────────

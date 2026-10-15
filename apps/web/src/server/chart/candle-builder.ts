@@ -63,7 +63,10 @@ export class CandleBuilder {
    */
   seedLastBar(symbol: string, timeframe: string, bar: OHLCV): void {
     const key = `${symbol}:${timeframe}`;
-    this.formingBars.set(key, { ...bar });
+    const existing = this.formingBars.get(key);
+    if (!existing || bar.time >= existing.time) {
+      this.formingBars.set(key, { ...bar });
+    }
   }
 
   /**

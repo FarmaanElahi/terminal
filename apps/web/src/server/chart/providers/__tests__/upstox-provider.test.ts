@@ -3,10 +3,14 @@ import {
   aggregateDailyToMonthly,
   aggregateDailyToWeekly,
   aggregateToCustomInterval,
+  calculateLookbackDate,
+  formatIstDate,
   getIsoWeekKey,
   getMonthKey,
+  getStartOfTodayIstMs,
   mergeCandles,
   resolveV3TimeframePlan,
+  stepDateBack,
   UpstoxDataProvider,
 } from "../upstox-provider.js";
 import { parseTicker } from "../registry.js";
@@ -368,6 +372,152 @@ describe("UpstoxDataProvider V3 Integration", () => {
     expect(bars.length).toBe(2);
     const calls = fetchSpy.mock.calls.map((c) => String(c[0]));
     expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/7"))).toBe(true);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("calculates lookback dates dynamically based on target limit and timeframe", () => {
+    const toDateStr = "2026-10-15";
+
+    // Daily: 500 bars -> at least 800 calendar days
+    const daily500Plan = resolveV3TimeframePlan("1D");
+    const daily500From = calculateLookbackDate(toDateStr, daily500Plan, 500);
+    const diffDaysDaily500 = Math.round((new Date(toDateStr).getTime() - new Date(daily500From).getTime()) / 86_400_000);
+    expect(diffDaysDaily500).toBeGreaterThanOrEqual(800);
+
+    // Daily: 1000 bars -> at least 1600 calendar days
+    const daily1000From = calculateLookbackDate(toDateStr, daily500Plan, 1000);
+    const diffDaysDaily1000 = Math.round((new Date(toDateStr).getTime() - new Date(daily1000From).getTime()) / 86_400_000);
+    expect(diffDaysDaily1000).toBeGreaterThanOrEqual(1600);
+
+    // Intraday: 1m 500 bars (375 bars/day -> 2 trading days -> ~11 calendar days)
+    const intra1mPlan = resolveV3TimeframePlan("1m");
+    const intra1mFrom = calculateLookbackDate(toDateStr, intra1mPlan, 500);
+    const diffDaysIntra1m = Math.round((new Date(toDateStr).getTime() - new Date(intra1mFrom).getTime()) / 86_400_000);
+    expect(diffDaysIntra1m).toBeGreaterThanOrEqual(10);
+
+    // Intraday: 15m 500 bars (25 bars/day -> 20 trading days -> ~38 calendar days)
+    const intra15mPlan = resolveV3TimeframePlan("15m");
+    const intra15mFrom = calculateLookbackDate(toDateStr, intra15mPlan, 500);
+    const diffDaysIntra15m = Math.round((new Date(toDateStr).getTime() - new Date(intra15mFrom).getTime()) / 86_400_000);
+    expect(diffDaysIntra15m).toBeGreaterThanOrEqual(35);
+  });
+
+  it("bridges holiday/weekend gaps when initial range has zero candles older than range.to", async () => {
+    // Sunday 2026-10-11 at 12:00:00 IST
+    const sundayMs = new Date("2026-10-11T12:00:00+05:30").getTime();
+    // Friday 2026-10-09 daily candle
+    const fridayDaily = [
+      ["2026-10-09T09:15:00+05:30", 2500, 2520, 2490, 2515, 100000, 0],
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      // If query is strictly Sat-Sun, return empty candles (market closed)
+      if (urlStr.includes("2026-10-11/2026-10-10") || urlStr.includes("2026-10-11/2026-10-11")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: [] } }),
+        } as any;
+      }
+      // Gap-bridge fetch extending backward across the weekend
+      return {
+        ok: true,
+        json: async () => ({ status: "success", data: { candles: fridayDaily } }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // Request with range.to landing on Sunday
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", {
+      to: sundayMs,
+      limit: 10,
+    });
+
+    // Should have bridged the weekend gap and returned the Friday candle
+    expect(bars.length).toBeGreaterThan(0);
+    expect(bars[0]?.close).toBe(2515);
+    expect(bars[0]?.time).toBeLessThan(sundayMs);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("does not pollute past historical queries with today's live candle", async () => {
+    // Past historical query in year 2024
+    const pastToMs = new Date("2024-03-01T15:30:00+05:30").getTime();
+    const pastDaily = [
+      ["2024-03-01T09:15:00+05:30", 1200, 1220, 1195, 1210, 50000, 0],
+    ];
+    // Today's live candle in 2026
+    const todayLive = [
+      ["2026-10-15T09:15:00+05:30", 2600, 2650, 2590, 2640, 80000, 0],
+    ];
+
+    let intradayCalled = false;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        intradayCalled = true;
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: todayLive } }),
+        } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({ status: "success", data: { candles: pastDaily } }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", {
+      to: pastToMs,
+      limit: 50,
+    });
+
+    expect(intradayCalled).toBe(false);
+    expect(bars.length).toBe(1);
+    expect(bars[0]?.time).toBeLessThan(new Date("2025-01-01").getTime());
+    expect(bars[0]?.close).toBe(1210);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("chunks wide intraday queries (> 25 days) into <= 25-day slices to prevent UDAPI1148", async () => {
+    const slice1 = [
+      ["2026-10-15T09:15:00+05:30", 200, 205, 198, 202, 1000, 0],
+    ];
+    const slice2 = [
+      ["2026-09-15T09:15:00+05:30", 195, 201, 194, 200, 1200, 0],
+    ];
+
+    const sliceCalls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      sliceCalls.push(urlStr);
+      if (urlStr.includes("2026-10-15")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: slice1 } }) } as any;
+      }
+      return { ok: true, json: async () => ({ status: "success", data: { candles: slice2 } }) } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // Range spanning ~45 days (exceeds Upstox 30-day limit)
+    const fromMs = new Date("2026-09-01T09:15:00+05:30").getTime();
+    const toMs = new Date("2026-10-15T15:30:00+05:30").getTime();
+
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1m", {
+      from: fromMs,
+      to: toMs,
+      limit: 5000,
+    });
+
+    expect(bars.length).toBe(2);
+    // Verified that multiple chunked historical calls were made
+    expect(sliceCalls.length).toBeGreaterThanOrEqual(2);
 
     fetchSpy.mockRestore();
   });

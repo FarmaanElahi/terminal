@@ -185,7 +185,9 @@ export class ChartDO extends DurableObject<Env> {
       const bars = await provider.getBars(symbol, msg.timeframe, msg.range || {});
 
       // Seed the latest bar into candle builder for seamless live continuity
-      if (bars.length > 0) {
+      // Only seed if this is a live query (range.to is unset or near current time), not a past historical backfill
+      const isHistoricalPast = typeof msg.range?.to === "number" && msg.range.to < Date.now() - 300_000;
+      if (!isHistoricalPast && bars.length > 0) {
         const lastBar = bars[bars.length - 1];
         if (lastBar) {
           this.candleBuilder.seedLastBar(symbol.raw, msg.timeframe, lastBar);

@@ -86,6 +86,79 @@ export function getMonthKey(timestampMs: number): number {
 }
 
 /**
+ * Returns the epoch ms timestamp representing the start of today (00:00:00 IST).
+ */
+export function getStartOfTodayIstMs(): number {
+  const istDateStr = formatIstDate(new Date());
+  return new Date(`${istDateStr}T00:00:00+05:30`).getTime();
+}
+
+/**
+ * Offsets a YYYY-MM-DD IST date string by a given number of calendar days.
+ */
+export function stepDateBack(dateStr: string, daysBack: number): string {
+  const d = new Date(dateStr);
+  d.setUTCDate(d.getUTCDate() - daysBack);
+  return formatIstDate(d);
+}
+
+/**
+ * Calculates a lookback fromDate string in IST based on timeframe plan and target limit.
+ * Accounts for weekends, Indian market holidays, and non-trading periods so that
+ * enough trading sessions are fetched to satisfy targetLimit.
+ */
+export function calculateLookbackDate(
+  toDateStr: string,
+  plan: V3TimeframePlan,
+  targetLimit: number,
+): string {
+  const to = new Date(toDateStr);
+  const limit = Math.max(targetLimit, 1);
+  let daysBack = 7;
+
+  switch (plan.kind) {
+    case "intraday": {
+      const intervalMinutes =
+        plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0
+          ? Math.max(1, Math.floor(plan.aggregateIntervalMs / 60_000))
+          : plan.v3Unit === "hours"
+            ? plan.v3Interval * 60
+            : plan.v3Interval;
+
+      // Indian market session: 09:15 to 15:30 = 375 minutes
+      const barsPerTradingDay = Math.max(1, Math.floor(375 / intervalMinutes));
+      const tradingDaysNeeded = Math.ceil(limit / barsPerTradingDay);
+      // Weekend multiplier (1.55) + 7 days safety buffer for market holidays.
+      // Cap at 60 calendar days per request to prevent API flooding and rate limits.
+      daysBack = Math.min(Math.max(7, Math.ceil(tradingDaysNeeded * 1.55) + 7), 60);
+      break;
+    }
+
+    case "daily": {
+      // ~245 trading sessions per 365 calendar days (~1.55 multiplier) + 30 days buffer.
+      // Cap at 3650 calendar days (10 years) which is the Upstox single-query maximum.
+      daysBack = Math.min(Math.max(365, Math.ceil(limit * 1.6) + 30), 3650);
+      break;
+    }
+
+    case "weekly": {
+      // 1 candle per 7 days + 60 days buffer
+      daysBack = Math.min(Math.max(365 * 3, Math.ceil(limit * 7.5) + 60), 3650);
+      break;
+    }
+
+    case "monthly": {
+      // 1 candle per ~30.5 days + 90 days buffer
+      daysBack = Math.min(Math.max(365 * 5, Math.ceil(limit * 32) + 90), 3650);
+      break;
+    }
+  }
+
+  to.setUTCDate(to.getUTCDate() - daysBack);
+  return formatIstDate(to);
+}
+
+/**
  * Merges historical and intraday candles, deduplicating overlapping timestamps.
  * Intraday bar takes precedence when timestamps collide.
  * Result is sorted ascending by time.
@@ -446,6 +519,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
    * Fetches and merges historical and current intraday candles using Upstox V3 APIs.
    * Handles arbitrary timeframes, converting daily data into weekly and monthly candles.
    */
+  /**
+   * Fetches and merges historical and current intraday candles using Upstox V3 APIs.
+   * Handles arbitrary timeframes, converting daily data into weekly and monthly candles.
+   * Prevents premature data termination across holiday/weekend gaps and guards against
+   * live candle pollution on past historical queries.
+   */
   async getBars(symbol: ParsedSymbol, timeframe: string, range: BarRange): Promise<OHLCV[]> {
     await this.ensureHydrated();
     const instrumentKey = this.resolveInstrumentKey(symbol);
@@ -454,81 +533,263 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     const plan = resolveV3TimeframePlan(timeframe);
-    const toDate = range.to ? formatIstDate(new Date(range.to)) : formatIstDate(new Date());
-    const fromDate = range.from ? formatIstDate(new Date(range.from)) : this.calculateDefaultFromDate(toDate, plan);
+    const rangeTo = range.to;
+    const rangeFrom = range.from;
+    const targetLimit = range.limit && range.limit > 0 ? range.limit : 500;
+    const startOfTodayMs = getStartOfTodayIstMs();
+    // Only query live intraday / live today bar if rangeTo is unset or >= start of today IST
+    const isLiveQuery = rangeTo == null || rangeTo >= startOfTodayMs;
+
+    const toDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
+    const fromDate = rangeFrom != null
+      ? formatIstDate(new Date(rangeFrom))
+      : calculateLookbackDate(toDate, plan, targetLimit);
 
     const encodedKey = encodeURIComponent(instrumentKey);
 
     // ── Weekly Candles ───────────────────────────────────────────────────────
     if (plan.kind === "weekly") {
-      // Fetch daily bars (historical + live intraday today) and aggregate to ISO weeks
       const [histDaily, todayBar] = await Promise.all([
-        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
-        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate, targetLimit),
+        isLiveQuery ? this.fetchTodayDailyBar(encodedKey).catch(() => null) : Promise.resolve(null),
       ]);
 
-      const dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      let dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      if (rangeTo != null) {
+        dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+      }
+
       let weekly = aggregateDailyToWeekly(dailyMerged);
+
+      // Gap bridging: If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
+      const needsGapBridge = rangeTo != null
+        ? weekly.filter((b) => b.time < rangeTo).length === 0
+        : weekly.length === 0;
+
+      if (needsGapBridge) {
+        const bridgeFromDate = stepDateBack(fromDate, Math.max(90, Math.ceil(targetLimit * 7.5)));
+        const extraDaily = await this.fetchV3HistoricalCandles(encodedKey, "days", 1, fromDate, bridgeFromDate, targetLimit);
+        dailyMerged = mergeCandles(extraDaily, dailyMerged);
+        if (rangeTo != null) {
+          dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+        }
+        weekly = aggregateDailyToWeekly(dailyMerged);
+      }
+
+      if (rangeFrom != null) {
+        const inFrom = weekly.filter((b) => b.time >= rangeFrom);
+        if (inFrom.length > 0) weekly = inFrom;
+      }
 
       if (plan.multiplier && plan.multiplier > 1) {
         weekly = this.groupMultiCandles(weekly, plan.multiplier);
       }
-      return this.applyLimit(weekly, range.limit);
+      return this.applyLimit(weekly, targetLimit);
     }
 
     // ── Monthly Candles ──────────────────────────────────────────────────────
     if (plan.kind === "monthly") {
-      // Fetch daily bars (historical + live intraday today) and aggregate to calendar months
       const [histDaily, todayBar] = await Promise.all([
-        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
-        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate, targetLimit),
+        isLiveQuery ? this.fetchTodayDailyBar(encodedKey).catch(() => null) : Promise.resolve(null),
       ]);
 
-      const dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      let dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      if (rangeTo != null) {
+        dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+      }
+
       let monthly = aggregateDailyToMonthly(dailyMerged);
+
+      // Gap bridging: If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
+      const needsGapBridge = rangeTo != null
+        ? monthly.filter((b) => b.time < rangeTo).length === 0
+        : monthly.length === 0;
+
+      if (needsGapBridge) {
+        const bridgeFromDate = stepDateBack(fromDate, Math.max(180, Math.ceil(targetLimit * 32)));
+        const extraDaily = await this.fetchV3HistoricalCandles(encodedKey, "days", 1, fromDate, bridgeFromDate, targetLimit);
+        dailyMerged = mergeCandles(extraDaily, dailyMerged);
+        if (rangeTo != null) {
+          dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+        }
+        monthly = aggregateDailyToMonthly(dailyMerged);
+      }
+
+      if (rangeFrom != null) {
+        const inFrom = monthly.filter((b) => b.time >= rangeFrom);
+        if (inFrom.length > 0) monthly = inFrom;
+      }
 
       if (plan.multiplier && plan.multiplier > 1) {
         monthly = this.groupMultiCandles(monthly, plan.multiplier);
       }
-      return this.applyLimit(monthly, range.limit);
+      return this.applyLimit(monthly, targetLimit);
     }
 
     // ── Daily Candles ────────────────────────────────────────────────────────
     if (plan.kind === "daily") {
       const [histDaily, todayBar] = await Promise.all([
-        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
-        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate, targetLimit),
+        isLiveQuery ? this.fetchTodayDailyBar(encodedKey).catch(() => null) : Promise.resolve(null),
       ]);
 
       let dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      if (rangeTo != null) {
+        dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+      }
+
+      // Gap bridging: If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
+      const needsGapBridge = rangeTo != null
+        ? dailyMerged.filter((b) => b.time < rangeTo).length === 0
+        : dailyMerged.length === 0;
+
+      if (needsGapBridge) {
+        const bridgeFromDate = stepDateBack(fromDate, Math.max(90, Math.ceil(targetLimit * 1.6)));
+        const extraDaily = await this.fetchV3HistoricalCandles(encodedKey, "days", 1, fromDate, bridgeFromDate, targetLimit);
+        dailyMerged = mergeCandles(extraDaily, dailyMerged);
+        if (rangeTo != null) {
+          dailyMerged = dailyMerged.filter((b) => b.time <= rangeTo);
+        }
+      }
+
+      if (rangeFrom != null) {
+        const inFrom = dailyMerged.filter((b) => b.time >= rangeFrom);
+        if (inFrom.length > 0) dailyMerged = inFrom;
+      }
+
       if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
         dailyMerged = aggregateToCustomInterval(dailyMerged, plan.aggregateIntervalMs);
       }
-      return this.applyLimit(dailyMerged, range.limit);
+      return this.applyLimit(dailyMerged, targetLimit);
     }
 
     // ── Intraday Candles (Minutes / Hours) ────────────────────────────────────
     const [histBars, intraBars] = await Promise.all([
-      this.fetchV3HistoricalCandles(encodedKey, plan.v3Unit, plan.v3Interval, toDate, fromDate),
-      this.fetchV3IntradayCandles(encodedKey, plan.v3Unit, plan.v3Interval).catch(() => []),
+      this.fetchV3HistoricalCandles(encodedKey, plan.v3Unit, plan.v3Interval, toDate, fromDate, targetLimit),
+      isLiveQuery ? this.fetchV3IntradayCandles(encodedKey, plan.v3Unit, plan.v3Interval).catch(() => []) : Promise.resolve([]),
     ]);
 
     let merged = mergeCandles(histBars, intraBars);
+    if (rangeTo != null) {
+      merged = merged.filter((b) => b.time <= rangeTo);
+    }
+
+    // Gap bridging: If query lands on a weekend/holiday and yielded zero candles older than rangeTo, extend lookback
+    const needsGapBridge = rangeTo != null
+      ? merged.filter((b) => b.time < rangeTo).length === 0
+      : merged.length === 0;
+
+    if (needsGapBridge) {
+      const bridgeFromDate = stepDateBack(fromDate, 14);
+      const extraBars = await this.fetchV3HistoricalCandles(encodedKey, plan.v3Unit, plan.v3Interval, fromDate, bridgeFromDate, targetLimit);
+      merged = mergeCandles(extraBars, merged);
+      if (rangeTo != null) {
+        merged = merged.filter((b) => b.time <= rangeTo);
+      }
+    }
+
+    if (rangeFrom != null) {
+      const inFrom = merged.filter((b) => b.time >= rangeFrom);
+      if (inFrom.length > 0) merged = inFrom;
+    }
 
     if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
       merged = aggregateToCustomInterval(merged, plan.aggregateIntervalMs);
     }
 
-    return this.applyLimit(merged, range.limit);
+    return this.applyLimit(merged, targetLimit);
   }
 
   // ── Upstox V3 API Fetchers ─────────────────────────────────────────────────
 
   /**
    * Fetches historical multi-day candles from Upstox V3.
+   * Automatically slices requests spanning more than 25 calendar days for intraday
+   * (to prevent Upstox UDAPI1148: Invalid date range error) and multi-year spans for daily.
    * GET /v3/historical-candle/{instrument_key}/{unit}/{interval}/{to_date}/{from_date}
    */
   private async fetchV3HistoricalCandles(
+    encodedKey: string,
+    unit: string,
+    interval: number,
+    toDate: string,
+    fromDate: string,
+    targetLimit?: number,
+  ): Promise<OHLCV[]> {
+    let effectiveTo = toDate;
+    let effectiveFrom = fromDate;
+
+    // Upstox requires to_date >= from_date
+    if (effectiveTo < effectiveFrom) {
+      const tmp = effectiveTo;
+      effectiveTo = effectiveFrom;
+      effectiveFrom = tmp;
+    }
+
+    const isIntraday = unit === "minutes" || unit === "hours";
+    const maxSpanDays = isIntraday ? 25 : 2500;
+    const maxSlices = isIntraday ? 3 : 2;
+
+    const toDateObj = new Date(effectiveTo);
+    const fromDateObj = new Date(effectiveFrom);
+    const diffDays = Math.ceil((toDateObj.getTime() - fromDateObj.getTime()) / 86_400_000);
+
+    if (diffDays <= maxSpanDays) {
+      return this.fetchV3HistoricalSingleSlice(encodedKey, unit, interval, effectiveTo, effectiveFrom);
+    }
+
+    // Chunk backwards from effectiveTo to effectiveFrom in slices of maxSpanDays
+    const allCandlesMap = new Map<number, OHLCV>();
+    let sliceTo = new Date(toDateObj);
+    let sliceCount = 0;
+
+    while (sliceTo.getTime() >= fromDateObj.getTime() && sliceCount < maxSlices) {
+      sliceCount++;
+      const sliceFrom = new Date(sliceTo);
+      sliceFrom.setUTCDate(sliceFrom.getUTCDate() - maxSpanDays);
+      if (sliceFrom.getTime() < fromDateObj.getTime()) {
+        sliceFrom.setTime(fromDateObj.getTime());
+      }
+
+      const sliceToStr = formatIstDate(sliceTo);
+      const sliceFromStr = formatIstDate(sliceFrom);
+
+      const chunk = await this.fetchV3HistoricalSingleSlice(
+        encodedKey,
+        unit,
+        interval,
+        sliceToStr,
+        sliceFromStr,
+      );
+
+      // If Upstox returned no candles for this slice, stop immediately
+      if (chunk.length === 0) {
+        break;
+      }
+
+      for (const bar of chunk) {
+        allCandlesMap.set(bar.time, bar);
+      }
+
+      // If target limit is already met, stop further chunking
+      if (typeof targetLimit === "number" && targetLimit > 0 && allCandlesMap.size >= targetLimit) {
+        break;
+      }
+
+      // Step backwards for next slice
+      sliceTo.setUTCDate(sliceTo.getUTCDate() - maxSpanDays - 1);
+    }
+
+    const merged = Array.from(allCandlesMap.values());
+    merged.sort((a, b) => a.time - b.time);
+    return merged;
+  }
+
+  /**
+   * Fetches a single bounded slice of historical candles from Upstox V3.
+   */
+  private async fetchV3HistoricalSingleSlice(
     encodedKey: string,
     unit: string,
     interval: number,
@@ -683,26 +944,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
   }
 
   private calculateDefaultFromDate(toDateStr: string, plan: V3TimeframePlan): string {
-    const to = new Date(toDateStr);
-    let daysBack = 7;
-
-    switch (plan.kind) {
-      case "intraday":
-        daysBack = plan.v3Interval <= 5 ? 7 : 30;
-        break;
-      case "daily":
-        daysBack = 365;
-        break;
-      case "weekly":
-        daysBack = 365 * 3;
-        break;
-      case "monthly":
-        daysBack = 365 * 5;
-        break;
-    }
-
-    to.setUTCDate(to.getUTCDate() - daysBack);
-    return formatIstDate(to);
+    return calculateLookbackDate(toDateStr, plan, 500);
   }
 
   // ── Live Subscriptions ─────────────────────────────────────────────────────

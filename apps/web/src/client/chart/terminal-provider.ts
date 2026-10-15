@@ -248,7 +248,7 @@ export class TerminalDataProvider {
       const timer = setTimeout(() => {
         this.inFlight.delete(reqId);
         reject(new Error(`getBars timed out for ${resolvedTicker} (${timeframe})`));
-      }, 15_000);
+      }, 30_000);
 
       this.inFlight.set(reqId, { resolve, reject, timer });
 

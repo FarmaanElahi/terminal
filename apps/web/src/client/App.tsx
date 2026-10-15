@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { useInRouterContext, BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { DndProvider } from "react-dnd";
 import { HTML5Backend } from "react-dnd-html5-backend";
 import { Loader2 } from "lucide-react";
@@ -18,9 +19,39 @@ import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
 import { AlertToastStack } from "./components/widgets/alerts/alert-toast-stack.js";
 import { startAlertNotifier } from "./lib/alert-notifier.js";
+import { VelaWorkspacePage } from "./components/chart/VelaWorkspacePage.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
+
+function DashboardView(): React.ReactElement {
+  return (
+    <DndProvider backend={HTML5Backend}>
+      <WidgetPortalProvider>
+        <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground select-none">
+          <AppHeader />
+          <div className="flex-1 min-h-0 relative">
+            <LayoutEngine />
+          </div>
+          <KiteOrderDialog />
+          <GlobalAlertDialog />
+          <Toaster />
+          <AlertToastStack />
+        </div>
+      </WidgetPortalProvider>
+    </DndProvider>
+  );
+}
+
+export function AppRoutes(): React.ReactElement {
+  return (
+    <Routes>
+      <Route path="/" element={<DashboardView />} />
+      <Route path="/charts" element={<VelaWorkspacePage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
 
 export function App(): React.ReactElement {
   const theme = useLayoutStore((s) => s.theme);
@@ -82,20 +113,15 @@ export function App(): React.ReactElement {
     return <AuthView />;
   }
 
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <AppRoutes />;
+  }
+
   return (
-    <DndProvider backend={HTML5Backend}>
-      <WidgetPortalProvider>
-        <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground select-none">
-          <AppHeader />
-          <div className="flex-1 min-h-0 relative">
-            <LayoutEngine />
-          </div>
-          <KiteOrderDialog />
-          <GlobalAlertDialog />
-          <Toaster />
-          <AlertToastStack />
-        </div>
-      </WidgetPortalProvider>
-    </DndProvider>
+    <BrowserRouter>
+      <AppRoutes />
+    </BrowserRouter>
   );
 }
+

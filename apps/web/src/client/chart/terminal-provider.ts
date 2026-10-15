@@ -24,6 +24,7 @@ export interface DataRange {
 export interface TerminalDataProviderOptions {
   wsUrl?: string;
   apiUrl?: string;
+  defaultExchange?: string;
 }
 
 interface InFlightRequest {
@@ -35,6 +36,7 @@ interface InFlightRequest {
 export class TerminalDataProvider {
   private readonly wsUrl: string;
   private readonly apiUrl: string;
+  private readonly defaultExchange?: string;
 
   private ws: WebSocket | null = null;
   private isConnecting = false;
@@ -56,7 +58,12 @@ export class TerminalDataProvider {
   private cachedCalendars: ExchangeCalendarInfo[] | null = null;
   private calendarsPromise: Promise<ExchangeCalendarInfo[]> | null = null;
 
+  /** Pending send callbacks to flush when socket opens */
+  private readonly pendingSends: Array<() => void> = [];
+
   constructor(opts?: TerminalDataProviderOptions) {
+    this.defaultExchange = opts?.defaultExchange;
+
     if (opts?.wsUrl) {
       this.wsUrl = opts.wsUrl;
     } else if (typeof window !== "undefined") {
@@ -80,8 +87,12 @@ export class TerminalDataProvider {
     }
   }
 
-  /** Pending send callbacks to flush when socket opens */
-  private readonly pendingSends: Array<() => void> = [];
+  private resolveTicker(ticker: string): string {
+    if (ticker.includes(":") || !this.defaultExchange) {
+      return ticker;
+    }
+    return `${this.defaultExchange}:${ticker}`;
+  }
 
   // ─── WebSocket Connection Management ───────────────────────────────────────
 
@@ -229,13 +240,14 @@ export class TerminalDataProvider {
    */
   async getBars(ticker: string, timeframe: string, range?: DataRange): Promise<OHLCV[]> {
     this.connect();
+    const resolvedTicker = this.resolveTicker(ticker);
 
     return new Promise<OHLCV[]>((resolve, reject) => {
       const reqId = `req_${Math.random().toString(36).slice(2)}_${Date.now()}`;
 
       const timer = setTimeout(() => {
         this.inFlight.delete(reqId);
-        reject(new Error(`getBars timed out for ${ticker} (${timeframe})`));
+        reject(new Error(`getBars timed out for ${resolvedTicker} (${timeframe})`));
       }, 15_000);
 
       this.inFlight.set(reqId, { resolve, reject, timer });
@@ -243,7 +255,7 @@ export class TerminalDataProvider {
       const payload = {
         type: "get_bars",
         req_id: reqId,
-        ticker,
+        ticker: resolvedTicker,
         timeframe,
         range,
       };
@@ -267,14 +279,15 @@ export class TerminalDataProvider {
     onBar: (bar: OHLCV) => void,
   ): () => void {
     this.connect();
+    const resolvedTicker = this.resolveTicker(ticker);
 
-    const key = `${ticker}:${timeframe}`;
+    const key = `${resolvedTicker}:${timeframe}`;
     let subs = this.subscriptions.get(key);
 
     if (!subs) {
       subs = new Set();
       this.subscriptions.set(key, subs);
-      this.send({ type: "subscribe", ticker, timeframe });
+      this.send({ type: "subscribe", ticker: resolvedTicker, timeframe });
     }
 
     subs.add(onBar);
@@ -285,7 +298,7 @@ export class TerminalDataProvider {
         current.delete(onBar);
         if (current.size === 0) {
           this.subscriptions.delete(key);
-          this.send({ type: "unsubscribe", ticker, timeframe });
+          this.send({ type: "unsubscribe", ticker: resolvedTicker, timeframe });
         }
       }
     };
@@ -319,27 +332,53 @@ export class TerminalDataProvider {
   }
 
   /**
+   * Returns provider capabilities and metadata for Vela integration.
+   */
+  info(): {
+    name: string;
+    displayName: string;
+    capabilities: {
+      enumerate: boolean;
+      stream: boolean;
+      symbolInfo: boolean;
+    };
+  } {
+    return {
+      name: "terminal",
+      displayName: "Terminal Unified",
+      capabilities: {
+        enumerate: true,
+        stream: true,
+        symbolInfo: false,
+      },
+    };
+  }
+
+  /**
    * Returns trading session calendar windows for the ticker's exchange via GET /api/chart/calendar.
    */
   async getCalendar(
     ticker: string,
-    range: [number, number],
+    range: { from: number; to: number; session?: string } | [number, number],
   ): Promise<ReadonlyArray<readonly [number, number]>> {
     const calendars = await this.fetchCalendars();
-    const colonIndex = ticker.indexOf(":");
-    const exchange = colonIndex > 0 ? ticker.slice(0, colonIndex).toUpperCase() : "NSE";
+    const resolvedTicker = this.resolveTicker(ticker);
+    const colonIndex = resolvedTicker.indexOf(":");
+    const exchange = colonIndex > 0 ? resolvedTicker.slice(0, colonIndex).toUpperCase() : "NSE";
 
     const exchCal = calendars.find((c) => c.exchange === exchange) || calendars[0];
     if (!exchCal) return [];
 
+    const fromMs = Array.isArray(range) ? range[0] : range.from;
+    const toMs = Array.isArray(range) ? range[1] : range.to;
+
     // If precomputed windows are provided, filter within range
     if (Array.isArray(exchCal.tradingWindows) && exchCal.tradingWindows.length > 0) {
-      const [fromMs, toMs] = range;
       return exchCal.tradingWindows.filter(([openMs, closeMs]) => closeMs >= fromMs && openMs <= toMs);
     }
 
     // Otherwise compute trading windows using the session timings and holidays
-    return this.computeTradingWindows(exchCal, range[0], range[1]);
+    return this.computeTradingWindows(exchCal, fromMs, toMs);
   }
 
   private async fetchCalendars(): Promise<ExchangeCalendarInfo[]> {

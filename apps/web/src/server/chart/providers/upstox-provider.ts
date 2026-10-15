@@ -396,6 +396,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         pricescale: 100,
         minmov: 5,
         currency: "INR",
+        prefix: exchange,
       });
     }
 

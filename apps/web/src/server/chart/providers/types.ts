@@ -59,6 +59,7 @@ export interface SymbolDescriptor {
   readonly pricescale?: number;// e.g. 100 for 2 decimal places, 100000000 for satoshis
   readonly minmov?: number;    // Minimum price movement (e.g. 5 for 0.05 on NSE)
   readonly currency?: string;  // e.g. "INR", "USD", "USDT"
+  readonly prefix?: string;    // Listing venue prefix for Vela (e.g. "NSE", "BSE")
 }
 
 export interface SessionTiming {

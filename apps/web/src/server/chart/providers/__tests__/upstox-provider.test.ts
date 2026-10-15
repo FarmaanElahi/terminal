@@ -570,9 +570,9 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     expect(requestedUrl).toBeTruthy();
     // Parse toDate and fromDate from URL: /v3/historical-candle/{key}/{unit}/{interval}/{toDate}/{fromDate}
     const parts = requestedUrl.split("/");
-    const fromDate = parts[parts.length - 1];
-    const toDate = parts[parts.length - 2];
-    const diffDays = Math.round((new Date(toDate!).getTime() - new Date(fromDate!).getTime()) / 86_400_000);
+    const fromDate = parts[parts.length - 1] ?? "";
+    const toDate = parts[parts.length - 2] ?? "";
+    const diffDays = Math.round((new Date(toDate).getTime() - new Date(fromDate).getTime()) / 86_400_000);
 
     // Verified: Upstox request span is at least 25 calendar days even though only 5 candles were requested!
     expect(diffDays).toBeGreaterThanOrEqual(25);
@@ -689,9 +689,9 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
 
     // Fire 3 concurrent requests simultaneously (e.g. 3 chart panels or indicators mounting)
     const [res1, res2, res3] = await Promise.all([
-      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
-      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
-      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 1 }),
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 1 }),
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 1 }),
     ]);
 
     expect(res1.length).toBe(1);
@@ -729,6 +729,72 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     const bars2 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", {});
     expect(bars2.length).toBe(0);
     expect(callCount).toBe(1); // Did not make a second request to Upstox!
+
+    fetchSpy.mockRestore();
+  });
+
+  it("actively fetches older chunks backwards to fill up target limit when initial chunk is insufficient", async () => {
+    // Two distinct historical chunks
+    const chunk1 = [
+      ["2026-10-15T09:15:00+05:30", 104, 108, 103, 107, 1000, 0],
+      ["2026-10-15T09:30:00+05:30", 107, 110, 106, 109, 1200, 0],
+    ];
+    const chunk2 = [
+      ["2026-09-10T09:15:00+05:30", 98, 102, 97, 100, 800, 0],
+      ["2026-09-10T09:30:00+05:30", 100, 105, 99, 104, 900, 0],
+    ];
+
+    let fetchCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      fetchCount++;
+      if (fetchCount === 1) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: chunk1 } }) } as any;
+      }
+      return { ok: true, json: async () => ({ status: "success", data: { candles: chunk2 } }) } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // User or chart explicitly requests limit: 4
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 4 });
+
+    // Both chunks were retrieved to fill the requested 4 candles
+    expect(bars.length).toBe(4);
+    expect(fetchCount).toBe(2);
+    expect(bars[0]?.time).toBeLessThan(bars[bars.length - 1]?.time ?? 0);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("stops backward limit-filling immediately when genesis is reached without hammering Upstox", async () => {
+    const chunk1 = [
+      ["2026-10-15T09:15:00+05:30", 104, 108, 103, 107, 1000, 0],
+    ];
+
+    let fetchCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      fetchCount++;
+      if (fetchCount === 1) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: chunk1 } }) } as any;
+      }
+      // Upstream has no older candles (empty data)
+      return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // Caller requests 100 candles, but symbol only has 1 candle ever
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 100 });
+
+    expect(bars.length).toBe(1);
+    // Did not loop 10 times — terminated as soon as genesis was reached
+    expect(fetchCount).toBeLessThanOrEqual(2);
 
     fetchSpy.mockRestore();
   });

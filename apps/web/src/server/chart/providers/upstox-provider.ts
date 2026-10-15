@@ -138,8 +138,8 @@ export function calculateLookbackDate(
       const barsPerTradingDay = Math.max(1, Math.floor(375 / intervalMinutes));
       const tradingDaysNeeded = Math.ceil(limit / barsPerTradingDay);
       // Weekend multiplier (1.55) + 7 days safety buffer for market holidays.
-      // Cap at 60 calendar days per request to prevent API flooding and rate limits.
-      daysBack = Math.min(Math.max(7, Math.ceil(tradingDaysNeeded * 1.55) + 7), 60);
+      // Up to 365 calendar days to ensure large limits (e.g. 500 hourly bars) are fully satisfied.
+      daysBack = Math.min(Math.max(7, Math.ceil(tradingDaysNeeded * 1.55) + 7), 365);
       break;
     }
 
@@ -591,9 +591,22 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       fromDate = stepDateBack(toDate, lookbackDays);
     }
 
+    // Calculate effective base limit needed for weekly, monthly, and aggregated timeframes
+    const effectiveBaseLimit = plan.kind === "weekly"
+      ? targetLimit * 6
+      : plan.kind === "monthly"
+        ? targetLimit * 25
+        : (plan.multiplier && plan.multiplier > 1 ? targetLimit * plan.multiplier : targetLimit);
+
     // Check if cache can already satisfy the request without network calls
     let entry = this.candleCache.get(cacheKey);
-    const canServeFromCache = entry && this.isCacheSufficient(entry, rangeFrom, rangeTo, targetLimit, isLiveQuery);
+    const canServeFromCache = entry && this.isCacheSufficient(
+      entry,
+      rangeFrom,
+      rangeTo,
+      range.limit != null ? effectiveBaseLimit : undefined,
+      isLiveQuery,
+    );
 
     if (!canServeFromCache) {
       let fetchTo = toDate;
@@ -615,7 +628,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         cacheInterval,
         fetchTo,
         fetchFrom,
-        targetLimit,
+        effectiveBaseLimit,
         isLiveQuery,
         isDailyBase,
       );
@@ -646,7 +659,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         cacheInterval,
         bridgeTo,
         bridgeFrom,
-        targetLimit,
+        effectiveBaseLimit,
         false,
         isDailyBase,
       );
@@ -655,6 +668,86 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       bars = entry ? entry.bars : [];
       if (rangeTo != null) {
         bars = bars.filter((b) => b.time <= rangeTo);
+      }
+    }
+
+    // ── Ensure the limit is filled up ───────────────────────────────────────
+    // If an explicit limit is requested and fewer bars than effectiveBaseLimit are available,
+    // actively fetch older chunks backwards until the requested limit is filled up or genesis is reached.
+    if (range.limit != null && rangeFrom == null && bars.length < effectiveBaseLimit) {
+      let fillAttempts = 0;
+      while (
+        bars.length < effectiveBaseLimit &&
+        entry &&
+        !entry.genesisReached &&
+        fillAttempts < 10 &&
+        Date.now() >= this.rateLimitedUntil
+      ) {
+        fillAttempts++;
+        const prevCount = entry.bars.length;
+        const fetchTo = entry.oldestDateStr;
+        const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
+
+        await this.ensureDataFetchedAndCached(
+          encodedKey,
+          cacheKey,
+          cacheUnit,
+          cacheInterval,
+          fetchTo,
+          fetchFrom,
+          effectiveBaseLimit,
+          false,
+          isDailyBase,
+        );
+
+        entry = this.candleCache.get(cacheKey);
+        if (!entry || entry.bars.length <= prevCount) {
+          if (entry) entry.genesisReached = true;
+          break;
+        }
+
+        bars = entry.bars;
+        if (rangeTo != null) {
+          bars = bars.filter((b) => b.time <= rangeTo);
+        }
+      }
+    } else if (rangeFrom != null && entry && !entry.genesisReached) {
+      const oldestBarTime = entry.bars[0]?.time ?? Infinity;
+      if (oldestBarTime > rangeFrom) {
+        let fillAttempts = 0;
+        while (
+          (entry.bars[0]?.time ?? Infinity) > rangeFrom &&
+          !entry.genesisReached &&
+          fillAttempts < 10 &&
+          Date.now() >= this.rateLimitedUntil
+        ) {
+          fillAttempts++;
+          const prevCount = entry.bars.length;
+          const fetchTo = entry.oldestDateStr;
+          const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
+
+          await this.ensureDataFetchedAndCached(
+            encodedKey,
+            cacheKey,
+            cacheUnit,
+            cacheInterval,
+            fetchTo,
+            fetchFrom,
+            effectiveBaseLimit,
+            false,
+            isDailyBase,
+          );
+
+          entry = this.candleCache.get(cacheKey);
+          if (!entry || entry.bars.length <= prevCount) {
+            if (entry) entry.genesisReached = true;
+            break;
+          }
+        }
+        bars = entry ? entry.bars : [];
+        if (rangeTo != null) {
+          bars = bars.filter((b) => b.time <= rangeTo);
+        }
       }
     }
 
@@ -692,7 +785,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     entry: CandleCacheEntry,
     rangeFrom: number | undefined,
     rangeTo: number | undefined,
-    targetLimit: number,
+    effectiveTargetLimit: number | undefined,
     isLiveQuery: boolean,
   ): boolean {
     if (entry.bars.length === 0) return false;
@@ -700,11 +793,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     // If live query, ensure live data is fresh (< 3000ms old)
     if (isLiveQuery && Date.now() - entry.lastLiveFetchMs > 3000) {
       return false;
-    }
-
-    // If recently fetched within 3s, consider cache sufficient
-    if (Date.now() - entry.lastFetchMs < 3000) {
-      return true;
     }
 
     // Right-edge check: if rangeTo is specified, must be <= newest bar time or newest date
@@ -723,12 +811,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       if (rangeFrom < firstBar.time && !entry.genesisReached) {
         return false;
       }
-    } else {
+    } else if (effectiveTargetLimit != null) {
       const count = rangeTo != null
         ? entry.bars.filter((b) => b.time <= rangeTo).length
         : entry.bars.length;
 
-      if (count < targetLimit && !entry.genesisReached) {
+      if (count < effectiveTargetLimit && !entry.genesisReached) {
         return false;
       }
     }
@@ -843,7 +931,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
     const isIntraday = unit === "minutes" || unit === "hours";
     const maxSpanDays = isIntraday ? 25 : 2500;
-    const maxSlices = isIntraday ? 3 : 2;
+    const maxSlices = isIntraday ? 12 : 5;
 
     const toDateObj = new Date(effectiveTo);
     const fromDateObj = new Date(effectiveFrom);

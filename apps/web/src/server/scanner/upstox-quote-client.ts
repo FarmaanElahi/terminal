@@ -25,6 +25,8 @@ export interface UpstoxV3QuoteRow {
   prev_close_price?: number;
   net_change?: number;
   volume?: number;
+  cp?: number;
+  ltq?: number;
 }
 
 export interface UpstoxV3QuoteResponse {
@@ -40,7 +42,7 @@ export class UpstoxRateLimitError extends Error {
   }
 }
 
-const UPSTOX_V3_URL = "https://api.upstox.com/v3/market-quote/quotes";
+const UPSTOX_V3_URL = "https://api.upstox.com/v3/market-quote/ltp";
 const BATCH_SIZE = 500; // Upstox max limit
 
 /**
@@ -68,11 +70,13 @@ export function parseUpstoxRowToBar(row: UpstoxV3QuoteRow, symbol: string = ""):
         : 0;
 
   const prevClose =
-    typeof row.prev_close_price === "number" && row.prev_close_price > 0
-      ? row.prev_close_price
-      : typeof ohlc?.close === "number" && ohlc.close > 0
-        ? ohlc.close
-        : undefined;
+    typeof row.cp === "number" && row.cp > 0
+      ? row.cp
+      : typeof row.prev_close_price === "number" && row.prev_close_price > 0
+        ? row.prev_close_price
+        : typeof ohlc?.close === "number" && ohlc.close > 0
+          ? ohlc.close
+          : undefined;
 
   let ts = Math.floor(Date.now() / 1000);
   if (typeof row.last_trade_time === "string" && !isNaN(Number(row.last_trade_time))) {

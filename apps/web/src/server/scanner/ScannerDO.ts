@@ -183,7 +183,8 @@ export class ScannerDO extends DurableObject<Env> {
       await this.initializeLiveDataPipeline();
     }
 
-    if (!this.feedService.initialized) {
+    const lastFetch = this.feedService.lastFetchTs;
+    if (lastFetch === null || Date.now() - lastFetch >= 30_000) {
       const token = await getUpstoxToken(this.env);
       await this.feedService.refreshLiveQuotes(market, token);
     }

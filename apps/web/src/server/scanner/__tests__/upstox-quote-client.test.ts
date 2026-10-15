@@ -60,6 +60,23 @@ describe("upstox-quote-client", () => {
       expect(bar.volume).toBe(0);
     });
 
+    it("parses LTP V3 response format with top-level last_price, volume, and cp", () => {
+      const row: UpstoxV3QuoteRow = {
+        last_price: 2540.25,
+        volume: 1250000,
+        cp: 2510.0,
+        last_trade_time: "1757000800000",
+        instrument_token: "NSE_EQ|INE002A01018",
+      };
+
+      const bar = parseUpstoxRowToBar(row, "NSE:RELIANCE");
+      expect(bar.symbol).toBe("NSE:RELIANCE");
+      expect(bar.close).toBe(2540.25);
+      expect(bar.volume).toBe(1250000);
+      expect(bar.prevClose).toBe(2510.0);
+      expect(bar.timestamp).toBe(1757000800);
+    });
+
     it("handles completely empty row gracefully with NaNs", () => {
       const bar = parseUpstoxRowToBar({});
       expect(Number.isNaN(bar.open)).toBe(true);

@@ -53,7 +53,7 @@ describe("candle-packer (multi-timeframe 5-field layout)", () => {
   });
 
   it("patches live prices across 1D, 1W, and 1M simultaneously", () => {
-    const daily: CompactBarInput[] = [{ t: 0, o: 100, h: 110, l: 90, c: 105, v: 1000 }];
+    const daily: CompactBarInput[] = [{ t: 0, o: 100, h: 110, l: 90, c: 105, v: 0 }];
     const weekly: CompactBarInput[] = [{ t: 0, o: 95, h: 112, l: 88, c: 105, v: 4000 }];
     const monthly: CompactBarInput[] = [{ t: 0, o: 90, h: 114, l: 85, c: 105, v: 10000 }];
 
@@ -89,6 +89,19 @@ describe("candle-packer (multi-timeframe 5-field layout)", () => {
     expect(lastM.h).toBeCloseTo(120);
     expect(lastM.l).toBeCloseTo(85); // 85 was lower than 87, so stays 85
     expect(lastM.v).toBeCloseTo(12500); // 10000 (prior days) + 2500 (today)
+
+    // Verify idempotency: subsequent snapshot with identical volume produces deltaV = 0
+    patchLiveMultiTimeframeBar(buffer, 0, { ...snapshot, close: 119 });
+    const wBarsSame = decodeTimeframeBars(buffer, 0, "1W");
+    expect(wBarsSame[wBarsSame.length - 1]!.v).toBeCloseTo(6500);
+    expect(wBarsSame[wBarsSame.length - 1]!.c).toBeCloseTo(119);
+
+    // Verify delta accumulation: snapshot with higher volume adds only the incremental delta
+    patchLiveMultiTimeframeBar(buffer, 0, { ...snapshot, close: 121, volume: 3000 });
+    const wBarsUpdated = decodeTimeframeBars(buffer, 0, "1W");
+    expect(wBarsUpdated[wBarsUpdated.length - 1]!.v).toBeCloseTo(7000); // 6500 + (3000 - 2500)
+    const mBarsUpdated = decodeTimeframeBars(buffer, 0, "1M");
+    expect(mBarsUpdated[mBarsUpdated.length - 1]!.v).toBeCloseTo(13000); // 12500 + (3000 - 2500)
   });
 
   it("populates scratch view for specific timeframe (1W and 1M)", () => {

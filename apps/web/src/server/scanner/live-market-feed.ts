@@ -35,6 +35,8 @@ export class LiveMarketFeedService {
   private liveSource: "upstox" | "tradingview" = "tradingview";
   private lastLiveFetchTs: number | null = null;
   private isInitialized = false;
+  private currentToken: string | null = null;
+  private pollingInterval: ReturnType<typeof setInterval> | null = null;
 
   private readonly symbolToInstrumentKey = new Map<string, string>();
   private readonly instrumentKeyToSymbol = new Map<string, string>();
@@ -130,6 +132,9 @@ export class LiveMarketFeedService {
             const offset = this.matrix.getByteOffsetForSymbol(sym);
             if (offset !== undefined) {
               patchLiveBar(this.matrix.buffer, offset, bar);
+              if (bar.timestamp) {
+                LiveTickPatcher.setLastLtt(sym, bar.timestamp * 1000);
+              }
               updatedCount++;
             }
           }
@@ -152,12 +157,35 @@ export class LiveMarketFeedService {
     });
     this.upstoxWsFeed.setToken(token);
     this.upstoxWsFeed.subscribe(keys);
+    this.currentToken = token;
     this.isInitialized = true;
+
+    // Start 30-second live polling strictly during open market hours
+    this.startPolling();
 
     if (!this.telemetryInterval) {
       this.telemetryInterval = setInterval(() => {
         this.telemetry.logTelemetryIfDue(Date.now(), this.symbolToInstrumentKey.size);
       }, 60_000);
+    }
+  }
+
+  private startPolling(): void {
+    if (this.pollingInterval !== null) return;
+    this.pollingInterval = setInterval(() => {
+      const session = getMarketSession("india");
+      if (!session.isOpen) {
+        // Polling is completely turned off outside market hours
+        return;
+      }
+      void this.refreshLiveQuotes("india", this.currentToken);
+    }, 30_000);
+  }
+
+  private stopPolling(): void {
+    if (this.pollingInterval !== null) {
+      clearInterval(this.pollingInterval);
+      this.pollingInterval = null;
     }
   }
 
@@ -191,6 +219,9 @@ export class LiveMarketFeedService {
               const offset = this.matrix.getByteOffsetForSymbol(sym);
               if (offset !== undefined) {
                 patchLiveBar(buf, offset, bar);
+                if (bar.timestamp) {
+                  LiveTickPatcher.setLastLtt(sym, bar.timestamp * 1000);
+                }
                 updatedQuotes++;
               }
             }
@@ -198,6 +229,7 @@ export class LiveMarketFeedService {
           if (updatedQuotes > 0) {
             this.liveSource = "upstox";
             this.lastLiveFetchTs = Date.now();
+            this.onTickDirty(); // notify active scanners of updated matrix
             return this.snapshotCache.bumpVersion();
           }
         }
@@ -246,6 +278,7 @@ export class LiveMarketFeedService {
   }
 
   dispose(): void {
+    this.stopPolling();
     if (this.telemetryInterval !== null) {
       clearInterval(this.telemetryInterval);
       this.telemetryInterval = null;

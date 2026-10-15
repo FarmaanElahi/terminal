@@ -259,15 +259,49 @@ export function rollStockBuffer(
 
 /**
  * Patches today's live price across Daily (499), Weekly (199), and Monthly (99) candles in-place.
+ * Reconciles volume using delta calculation to avoid compounding addition bugs across higher timeframes.
  */
 export function patchLiveMultiTimeframeBar(
   buffer: ArrayBuffer,
   byteOffset: number,
   snapshot: SnapshotBar,
 ): void {
-  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1D, BAR_COUNT_1D, snapshot, false);
-  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1W, BAR_COUNT_1W, snapshot, true);
-  patchTimeframeBar(buffer, byteOffset + OFFSET_TIMEFRAME_1M, BAR_COUNT_1M, snapshot, true);
+  const subOffset1D = byteOffset + OFFSET_TIMEFRAME_1D;
+  const fieldBytes1D = BAR_COUNT_1D * 4;
+  const v1D = new Float32Array(buffer, subOffset1D + fieldBytes1D * 4, BAR_COUNT_1D);
+  const last1D = BAR_COUNT_1D - 1;
+  const curDailyV = v1D[last1D];
+  const oldV = curDailyV === undefined || Number.isNaN(curDailyV) ? 0 : curDailyV;
+
+  let deltaV = 0;
+  if (!Number.isNaN(snapshot.volume) && snapshot.volume >= 0) {
+    const targetV = Math.max(oldV, snapshot.volume);
+    deltaV = targetV - oldV;
+    v1D[last1D] = targetV;
+  }
+
+  // 1. Patch Daily bar (bar 499)
+  patchTimeframeBar(buffer, subOffset1D, BAR_COUNT_1D, snapshot, false, 0);
+
+  // 2. Patch Weekly bar (bar 199) with deltaV
+  patchTimeframeBar(
+    buffer,
+    byteOffset + OFFSET_TIMEFRAME_1W,
+    BAR_COUNT_1W,
+    snapshot,
+    true,
+    deltaV,
+  );
+
+  // 3. Patch Monthly bar (bar 99) with deltaV
+  patchTimeframeBar(
+    buffer,
+    byteOffset + OFFSET_TIMEFRAME_1M,
+    BAR_COUNT_1M,
+    snapshot,
+    true,
+    deltaV,
+  );
 }
 
 /**
@@ -287,6 +321,7 @@ function patchTimeframeBar(
   barCount: number,
   snapshot: SnapshotBar,
   isHigherTf: boolean,
+  deltaV: number,
 ): void {
   const fieldBytes = barCount * 4;
   const o = new Float32Array(buffer, subOffset, barCount);
@@ -302,29 +337,56 @@ function patchTimeframeBar(
   }
 
   if (!isHigherTf) {
-    if (!Number.isNaN(snapshot.open)) o[last] = snapshot.open;
-    if (!Number.isNaN(snapshot.high)) h[last] = snapshot.high;
-    if (!Number.isNaN(snapshot.low)) l[last] = snapshot.low;
-    if (!Number.isNaN(snapshot.volume)) v[last] = snapshot.volume;
+    if (!Number.isNaN(snapshot.open)) {
+      o[last] = snapshot.open;
+    } else if (Number.isNaN(o[last]) && !Number.isNaN(snapshot.close)) {
+      o[last] = snapshot.close;
+    }
+
+    if (!Number.isNaN(snapshot.high)) {
+      h[last] = snapshot.high;
+    } else if (!Number.isNaN(snapshot.close)) {
+      const curH = h[last];
+      if (curH === undefined || Number.isNaN(curH) || snapshot.close > curH) {
+        h[last] = snapshot.close;
+      }
+    }
+
+    if (!Number.isNaN(snapshot.low)) {
+      l[last] = snapshot.low;
+    } else if (!Number.isNaN(snapshot.close)) {
+      const curL = l[last];
+      if (curL === undefined || curL === 0 || Number.isNaN(curL) || snapshot.close < curL) {
+        l[last] = snapshot.close;
+      }
+    }
+
     if (snapshot.prevClose !== undefined && snapshot.prevClose > 0) {
       c[last - 1] = snapshot.prevClose;
     }
   } else {
-    // For Weekly and Monthly: expand High and Low, update Close, accumulate Volume
+    // For Weekly and Monthly: expand High and Low, update Close, accumulate Volume delta
     if (!Number.isNaN(snapshot.open)) {
       if (Number.isNaN(o[last])) o[last] = snapshot.open;
+    } else if (Number.isNaN(o[last]) && !Number.isNaN(snapshot.close)) {
+      o[last] = snapshot.close;
     }
-    if (!Number.isNaN(snapshot.high)) {
+
+    const targetH = !Number.isNaN(snapshot.high) ? snapshot.high : snapshot.close;
+    if (!Number.isNaN(targetH)) {
       const curH = h[last];
-      h[last] = curH === undefined || Number.isNaN(curH) ? snapshot.high : Math.max(curH, snapshot.high);
+      h[last] = curH === undefined || Number.isNaN(curH) ? targetH : Math.max(curH, targetH);
     }
-    if (!Number.isNaN(snapshot.low)) {
+
+    const targetL = !Number.isNaN(snapshot.low) ? snapshot.low : snapshot.close;
+    if (!Number.isNaN(targetL) && targetL > 0) {
       const curL = l[last];
-      l[last] = curL === undefined || Number.isNaN(curL) || curL === 0 ? snapshot.low : Math.min(curL, snapshot.low);
+      l[last] = curL === undefined || Number.isNaN(curL) || curL === 0 ? targetL : Math.min(curL, targetL);
     }
-    if (!Number.isNaN(snapshot.volume) && snapshot.volume > 0) {
+
+    if (deltaV > 0) {
       const curV = v[last];
-      v[last] = (curV === undefined || Number.isNaN(curV) ? 0 : curV) + snapshot.volume;
+      v[last] = (curV === undefined || Number.isNaN(curV) ? 0 : curV) + deltaV;
     }
   }
 }

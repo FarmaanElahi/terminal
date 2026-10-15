@@ -174,6 +174,16 @@ export class TerminalDataProvider {
 
     switch (msg.type) {
       case "bars": {
+        const firstBar = msg.bars?.[0];
+        const lastBar = msg.bars && msg.bars.length > 0 ? msg.bars[msg.bars.length - 1] : undefined;
+        console.log("[TerminalDataProvider:getBars] Response received:", {
+          req_id: msg.req_id,
+          ticker: msg.ticker,
+          timeframe: msg.timeframe,
+          count: msg.bars?.length,
+          firstTime: firstBar ? new Date(firstBar.time).toISOString() : null,
+          lastTime: lastBar ? new Date(lastBar.time).toISOString() : null,
+        });
         const handler = this.inFlight.get(msg.req_id);
         if (handler) {
           clearTimeout(handler.timer);
@@ -245,6 +255,7 @@ export class TerminalDataProvider {
   async getBars(ticker: string, timeframe: string, range?: DataRange): Promise<OHLCV[]> {
     this.connect();
     const resolvedTicker = this.resolveTicker(ticker);
+    console.log("[TerminalDataProvider:getBars] Called with:", { ticker: resolvedTicker, timeframe, range });
     const key = `${resolvedTicker}:${timeframe}:${range?.from ?? ""}:${range?.to ?? ""}:${range?.limit ?? ""}`;
 
     const existing = this.inFlightByKey.get(key);

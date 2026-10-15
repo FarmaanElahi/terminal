@@ -169,6 +169,12 @@ export class ChartDO extends DurableObject<Env> {
     ws: WebSocket,
     msg: Extract<ClientChartMessage, { type: "get_bars" }>,
   ): Promise<void> {
+    console.log("[ChartDO:handleGetBars] Received:", {
+      req_id: msg.req_id,
+      ticker: msg.ticker,
+      timeframe: msg.timeframe,
+      range: msg.range,
+    });
     const symbol = parseTicker(msg.ticker);
     const provider = this.registry.getProviderFor(symbol);
 
@@ -193,6 +199,17 @@ export class ChartDO extends DurableObject<Env> {
           this.candleBuilder.seedLastBar(symbol.raw, msg.timeframe, lastBar);
         }
       }
+
+      const firstBar = bars[0];
+      const endBar = bars.length > 0 ? bars[bars.length - 1] : undefined;
+      console.log("[ChartDO:handleGetBars] Responding:", {
+        req_id: msg.req_id,
+        ticker: symbol.raw,
+        timeframe: msg.timeframe,
+        count: bars.length,
+        firstTime: firstBar ? new Date(firstBar.time).toISOString() : null,
+        lastTime: endBar ? new Date(endBar.time).toISOString() : null,
+      });
 
       this.send(ws, {
         type: "bars",

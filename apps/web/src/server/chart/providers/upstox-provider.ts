@@ -150,9 +150,35 @@ export function stepDateBack(dateStr: string, daysBack: number): string {
 }
 
 /**
+ * Returns the maximum date span in calendar days allowed by Upstox V3 in a single request.
+ * Based on official Upstox V3 historical API specification:
+ * - Minutes <= 15: 1 month (30 calendar days)
+ * - Minutes > 15: 1 quarter (90 calendar days)
+ * - Hours (1..5): 1 quarter (90 calendar days)
+ * - Days (1): 1 decade (10 years / 3650 calendar days)
+ * - Weeks / Months: 10,000 calendar days (entire history)
+ */
+export function getUpstoxV3MaxSpanDays(unit: string, interval: number): number {
+  if (unit === "minutes") {
+    return interval <= 15 ? 30 : 90;
+  }
+  if (unit === "hours") {
+    return 90;
+  }
+  if (unit === "days") {
+    return 3650;
+  }
+  if (unit === "weeks" || unit === "months") {
+    return 10000;
+  }
+  return 30;
+}
+
+/**
  * Calculates a lookback fromDate string in IST based on timeframe plan and target limit.
- * Accounts for weekends, Indian market holidays, and non-trading periods so that
- * enough trading sessions are fetched to satisfy targetLimit.
+ * Accounts for weekends, Indian market holidays, and non-trading periods.
+ * Maximizes single-request data retrieval up to Upstox's capacity per timeframe
+ * so that full limit is fetched in as few requests as possible.
  */
 export function calculateLookbackDate(
   toDateStr: string,
@@ -176,27 +202,35 @@ export function calculateLookbackDate(
       const barsPerTradingDay = Math.max(1, Math.floor(375 / intervalMinutes));
       const tradingDaysNeeded = Math.ceil(limit / barsPerTradingDay);
       // Weekend multiplier (1.55) + 7 days safety buffer for market holidays.
-      // Up to 365 calendar days to ensure large limits (e.g. 500 hourly bars) are fully satisfied.
-      daysBack = Math.min(Math.max(7, Math.ceil(tradingDaysNeeded * 1.55) + 7), 365);
+      const calendarDaysNeeded = Math.ceil(tradingDaysNeeded * 1.55) + 7;
+      const maxSpan = getUpstoxV3MaxSpanDays(plan.v3Unit, plan.v3Interval);
+      // Request at least the full single-request capacity for this timeframe to avoid wasteful small requests
+      daysBack = Math.max(calendarDaysNeeded, maxSpan);
       break;
     }
 
     case "daily": {
-      // ~245 trading sessions per 365 calendar days (~1.55 multiplier) + 30 days buffer.
-      // Cap at 3650 calendar days (10 years) which is the Upstox single-query maximum.
-      daysBack = Math.min(Math.max(365, Math.ceil(limit * 1.6) + 30), 3650);
+      // ~245 trading sessions per 365 calendar days (~1.6 multiplier) + 30 days buffer.
+      const calendarDaysNeeded = Math.ceil(limit * 1.6) + 30;
+      const maxSpan = getUpstoxV3MaxSpanDays("days", 1);
+      // Request at least the full single-request capacity (10 years / 3650 days)
+      daysBack = Math.max(calendarDaysNeeded, maxSpan);
       break;
     }
 
     case "weekly": {
       // 1 candle per 7 days + 60 days buffer
-      daysBack = Math.min(Math.max(365 * 3, Math.ceil(limit * 7.5) + 60), 3650);
+      const calendarDaysNeeded = Math.ceil(limit * 7.5) + 60;
+      const maxSpan = getUpstoxV3MaxSpanDays("weeks", 1);
+      daysBack = Math.max(calendarDaysNeeded, maxSpan);
       break;
     }
 
     case "monthly": {
       // 1 candle per ~30.5 days + 90 days buffer
-      daysBack = Math.min(Math.max(365 * 5, Math.ceil(limit * 32) + 90), 3650);
+      const calendarDaysNeeded = Math.ceil(limit * 32) + 90;
+      const maxSpan = getUpstoxV3MaxSpanDays("months", 1);
+      daysBack = Math.max(calendarDaysNeeded, maxSpan);
       break;
     }
   }
@@ -613,6 +647,20 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         ? targetLimit * 25
         : (plan.multiplier && plan.multiplier > 1 ? targetLimit * plan.multiplier : targetLimit);
 
+    console.log("[UpstoxDataProvider:getBars]", {
+      symbol: symbol.raw,
+      timeframe,
+      range,
+      planKind: plan.kind,
+      unit,
+      interval,
+      toDate,
+      fromDate,
+      targetLimit,
+      effectiveBaseLimit,
+      isLiveQuery,
+    });
+
     // 1. Fetch initial historical chunk + live today candle
     const [histResult, liveCandles] = await Promise.all([
       this.fetchV3HistoricalCandles(encodedKey, unit, interval, toDate, fromDate, effectiveBaseLimit),
@@ -629,7 +677,9 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     // 2. Ensure limit is satisfied if requested and historical genesis is not reached
-    const minLookbackDays = isDailyBase ? Math.max(90, Math.ceil(targetLimit * 1.6)) : 25;
+    const minLookbackDays = isDailyBase
+      ? Math.max(getUpstoxV3MaxSpanDays("days", 1), Math.ceil(targetLimit * 1.6))
+      : getUpstoxV3MaxSpanDays(unit, interval);
     let provenGenesis = histResult.provenGenesis;
 
     // If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
@@ -656,7 +706,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       let fillAttempts = 0;
       while (
         bars.length < effectiveBaseLimit &&
-        fillAttempts < 5 &&
+        fillAttempts < 20 &&
         !provenGenesis &&
         Date.now() >= this.rateLimitedUntil
       ) {
@@ -693,7 +743,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       let fillAttempts = 0;
       while (
         (bars[0]?.time ?? Infinity) > rangeFrom &&
-        fillAttempts < 10 &&
+        fillAttempts < 25 &&
         !provenGenesis &&
         Date.now() >= this.rateLimitedUntil
       ) {
@@ -787,8 +837,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
     const isIntraday = unit === "minutes" || unit === "hours";
     const isDailyOrAbove = unit === "days" || unit === "weeks" || unit === "months";
-    const maxSpanDays = isIntraday ? 25 : 2500;
-    const maxSlices = isIntraday ? 12 : 5;
+    const maxSpanDays = getUpstoxV3MaxSpanDays(unit, interval);
+    const maxSlices = isIntraday ? (unit === "hours" || interval > 15 ? 25 : 60) : 10;
 
     const toDateObj = new Date(effectiveTo);
     const fromDateObj = new Date(effectiveFrom);
@@ -805,7 +855,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       );
       return {
         candles: slice.candles,
-        provenGenesis: slice.emptySuccess && diffDays >= (isIntraday ? 25 : 90),
+        provenGenesis: slice.emptySuccess && diffDays >= Math.min(25, maxSpanDays),
       };
     }
 
@@ -881,6 +931,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${fromDate}`;
+    console.log("[UpstoxDataProvider:slice] Fetching:", url);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
       headers["Authorization"] = `Bearer ${this.token}`;
@@ -903,6 +954,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     };
 
     const rawCandles = json.data?.candles;
+    console.log("[UpstoxDataProvider:slice] Response:", {
+      status: resp.status,
+      count: rawCandles?.length,
+      first: rawCandles?.[0]?.[0],
+      last: rawCandles?.[rawCandles.length - 1]?.[0],
+    });
     const candles = this.parseV3Candles(rawCandles, isDailyOrAbove);
     const emptySuccess = Array.isArray(rawCandles) && rawCandles.length === 0 && json.status === "success";
 

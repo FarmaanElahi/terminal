@@ -1,7 +1,9 @@
 /**
- * Upstox Upstream Market Data Provider.
- * Encapsulates all Upstox-specific APIs, token mapping, WebSocket feed,
- * and historical candle retrieval for Indian exchanges (NSE & BSE).
+ * Upstox Upstream Market Data Provider (V3 API).
+ * Implements historical and real-time candle data for Indian exchanges (NSE & BSE).
+ * Integrates Upstox V3 historical and intraday APIs to merge completed past sessions
+ * with the active trading session into a single, unified candle stream.
+ * Converts intraday/daily data into arbitrary timeframes, including weekly and monthly candles.
  * Zero leakage of Upstox internals to common or outer layers.
  * Zero non-null assertions (!).
  */
@@ -9,7 +11,6 @@
 import type { Env } from "../../env.js";
 import {
   CURATED_INDEX_KEYS,
-  formatInstrumentKey,
   loadInstrumentsFromR2,
 } from "../../scanner/upstox-instrument-mapper.js";
 import { getUpstoxToken } from "../../scanner/upstox-token.js";
@@ -26,7 +27,8 @@ import type {
   UpstreamTick,
 } from "./types.js";
 
-const UPSTOX_HISTORICAL_URL = "https://api.upstox.com/v2/historical-candle";
+const UPSTOX_V3_HISTORICAL_URL = "https://api.upstox.com/v3/historical-candle";
+const UPSTOX_V3_INTRADAY_URL = "https://api.upstox.com/v3/historical-candle/intraday";
 const UPSTOX_HOLIDAYS_URL = "https://api.upstox.com/v2/market/holidays";
 
 const SUPPORTED_EXCHANGES = ["NSE", "BSE"] as const;
@@ -35,6 +37,253 @@ export interface UpstoxProviderOptions {
   env?: Env;
   token?: string;
 }
+
+export interface V3TimeframePlan {
+  readonly kind: "intraday" | "daily" | "weekly" | "monthly";
+  readonly v3Unit: "minutes" | "hours" | "days" | "weeks" | "months";
+  readonly v3Interval: number;
+  readonly aggregateIntervalMs?: number;
+  readonly multiplier?: number;
+}
+
+// ─── Timeframe & Calendar Helper Utilities ───────────────────────────────────
+
+/**
+ * Formats a Date into YYYY-MM-DD in Asia/Kolkata (IST) timezone.
+ */
+export function formatIstDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+/**
+ * Returns Monday-to-Sunday ISO calendar week key for an epoch ms timestamp (e.g. "2026-W40").
+ */
+export function getIsoWeekKey(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  const target = new Date(d.valueOf());
+  const dayNr = (d.getUTCDay() + 6) % 7; // Monday = 0, Sunday = 6
+  target.setUTCDate(target.getUTCDate() - dayNr + 3);
+  const firstThursday = target.valueOf();
+  target.setUTCMonth(0, 1);
+  if (target.getUTCDay() !== 4) {
+    target.setUTCMonth(0, 1 + ((4 - target.getUTCDay() + 7) % 7));
+  }
+  const weekNum = 1 + Math.ceil((firstThursday - target.valueOf()) / 604_800_000);
+  return `${d.getUTCFullYear()}-W${String(weekNum).padStart(2, "0")}`;
+}
+
+/**
+ * Returns absolute month key (year * 12 + monthIndex 0..11) for integer comparison.
+ */
+export function getMonthKey(timestampMs: number): number {
+  const d = new Date(timestampMs);
+  return d.getUTCFullYear() * 12 + d.getUTCMonth();
+}
+
+/**
+ * Merges historical and intraday candles, deduplicating overlapping timestamps.
+ * Intraday bar takes precedence when timestamps collide.
+ * Result is sorted ascending by time.
+ */
+export function mergeCandles(
+  historical: ReadonlyArray<OHLCV>,
+  intraday: ReadonlyArray<OHLCV>,
+): OHLCV[] {
+  const map = new Map<number, OHLCV>();
+  for (const bar of historical) {
+    map.set(bar.time, { ...bar });
+  }
+  for (const bar of intraday) {
+    map.set(bar.time, { ...bar });
+  }
+  const merged = Array.from(map.values());
+  merged.sort((a, b) => a.time - b.time);
+  return merged;
+}
+
+/**
+ * Aggregates chronological daily bars (including today's live session) into
+ * standard ISO Weekly candles (Monday to Sunday).
+ */
+export function aggregateDailyToWeekly(dailyBars: ReadonlyArray<OHLCV>): OHLCV[] {
+  if (dailyBars.length === 0) return [];
+  const weekly: OHLCV[] = [];
+  let curWeek: OHLCV | null = null;
+  let curWeekKey = "";
+
+  for (const bar of dailyBars) {
+    const wKey = getIsoWeekKey(bar.time);
+    if (curWeek === null || curWeekKey !== wKey) {
+      if (curWeek !== null) weekly.push(curWeek);
+      curWeek = { ...bar };
+      curWeekKey = wKey;
+    } else {
+      if (bar.high > curWeek.high) curWeek.high = bar.high;
+      if (bar.low < curWeek.low) curWeek.low = bar.low;
+      curWeek.close = bar.close;
+      curWeek.volume += bar.volume;
+    }
+  }
+  if (curWeek !== null) weekly.push(curWeek);
+  return weekly;
+}
+
+/**
+ * Aggregates chronological daily bars (including today's live session) into
+ * standard Calendar Monthly candles (1st of month to month end).
+ */
+export function aggregateDailyToMonthly(dailyBars: ReadonlyArray<OHLCV>): OHLCV[] {
+  if (dailyBars.length === 0) return [];
+  const monthly: OHLCV[] = [];
+  let curMonth: OHLCV | null = null;
+  let curMonthKey = -1;
+
+  for (const bar of dailyBars) {
+    const mKey = getMonthKey(bar.time);
+    if (curMonth === null || curMonthKey !== mKey) {
+      if (curMonth !== null) monthly.push(curMonth);
+      curMonth = { ...bar };
+      curMonthKey = mKey;
+    } else {
+      if (bar.high > curMonth.high) curMonth.high = bar.high;
+      if (bar.low < curMonth.low) curMonth.low = bar.low;
+      curMonth.close = bar.close;
+      curMonth.volume += bar.volume;
+    }
+  }
+  if (curMonth !== null) monthly.push(curMonth);
+  return monthly;
+}
+
+/**
+ * Aggregates bars into arbitrary custom millisecond intervals (e.g. 7m, 45m, 2h).
+ */
+export function aggregateToCustomInterval(
+  bars: ReadonlyArray<OHLCV>,
+  intervalMs: number,
+): OHLCV[] {
+  if (bars.length === 0 || intervalMs <= 0) return Array.from(bars);
+  const result: OHLCV[] = [];
+  let cur: OHLCV | null = null;
+
+  for (const b of bars) {
+    const bucketTime = Math.floor(b.time / intervalMs) * intervalMs;
+    if (!cur || cur.time !== bucketTime) {
+      if (cur) result.push(cur);
+      cur = {
+        time: bucketTime,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      };
+    } else {
+      if (b.high > cur.high) cur.high = b.high;
+      if (b.low < cur.low) cur.low = b.low;
+      cur.close = b.close;
+      cur.volume += b.volume;
+    }
+  }
+
+  if (cur) result.push(cur);
+  return result;
+}
+
+/**
+ * Resolves any incoming arbitrary timeframe into an Upstox V3 execution plan.
+ * Unlocks unlimited timeframes (1m, 3m, 7m, 15m, 45m, 1h, 2h, 4h, 1D, 2D, 1W, 2W, 1M, 3M).
+ */
+export function resolveV3TimeframePlan(timeframe: string): V3TimeframePlan {
+  const trimmed = (timeframe || "").trim();
+
+  // Monthly: "1M", "M", "3M"
+  if (trimmed === "1M" || trimmed === "M" || trimmed.toUpperCase() === "1MONTH") {
+    return { kind: "monthly", v3Unit: "months", v3Interval: 1 };
+  }
+  if (trimmed.endsWith("M") && !trimmed.endsWith("m")) {
+    const multiplier = parseInt(trimmed.slice(0, -1), 10) || 1;
+    return { kind: "monthly", v3Unit: "months", v3Interval: 1, multiplier };
+  }
+
+  const clean = trimmed.toLowerCase();
+
+  // Weekly: "1W", "W", "2W"
+  if (clean === "1w" || clean === "w") {
+    return { kind: "weekly", v3Unit: "weeks", v3Interval: 1 };
+  }
+  if (clean.endsWith("w")) {
+    const multiplier = parseInt(clean.slice(0, -1), 10) || 1;
+    return { kind: "weekly", v3Unit: "weeks", v3Interval: 1, multiplier };
+  }
+
+  // Daily: "1D", "D", "2D", "3D"
+  if (clean === "1d" || clean === "d") {
+    return { kind: "daily", v3Unit: "days", v3Interval: 1 };
+  }
+  if (clean.endsWith("d")) {
+    const days = parseInt(clean.slice(0, -1), 10) || 1;
+    return {
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+      aggregateIntervalMs: days * 86_400_000,
+    };
+  }
+
+  // Hours: "1h", "2h", "4h"
+  if (clean.endsWith("h")) {
+    const hours = parseInt(clean.slice(0, -1), 10) || 1;
+    if (hours <= 5) {
+      return { kind: "intraday", v3Unit: "hours", v3Interval: hours };
+    }
+    return {
+      kind: "intraday",
+      v3Unit: "hours",
+      v3Interval: 1,
+      aggregateIntervalMs: hours * 3_600_000,
+    };
+  }
+
+  // Minutes: "1m", "5m", "15m", "7m", or pure numbers like "1", "5", "60", "240"
+  let minutes = 1;
+  if (clean.endsWith("m")) {
+    minutes = parseInt(clean.slice(0, -1), 10) || 1;
+  } else {
+    const num = parseInt(clean, 10);
+    if (!isNaN(num) && num > 0) {
+      minutes = num;
+    }
+  }
+
+  // If minutes is 60 or 120, map to hours
+  if (minutes === 60) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: 1 };
+  }
+  if (minutes === 120) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: 2 };
+  }
+
+  // Upstox V3 supports minutes 1..300 natively!
+  if (minutes >= 1 && minutes <= 300) {
+    return { kind: "intraday", v3Unit: "minutes", v3Interval: minutes };
+  }
+
+  // Larger custom minute interval: fetch at 1m and aggregate
+  return {
+    kind: "intraday",
+    v3Unit: "minutes",
+    v3Interval: 1,
+    aggregateIntervalMs: minutes * 60_000,
+  };
+}
+
+// ─── UpstoxDataProvider Class ────────────────────────────────────────────────
 
 export class UpstoxDataProvider implements IUpstreamDataProvider {
   readonly id = "upstox";
@@ -77,10 +326,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     this.ensureWsFeed();
   }
 
-  /**
-   * Hydrates instrument key mappings from R2 scanner mapping and curated indices.
-   * Runs once and deduplicates in-flight calls.
-   */
   async ensureHydrated(): Promise<void> {
     if (this.isHydrated) return;
     if (this.hydratePromise) return this.hydratePromise;
@@ -117,14 +362,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     return this.hydratePromise;
   }
 
-  /**
-   * Resolves standard ParsedSymbol to Upstox instrument key.
-   */
   resolveInstrumentKey(symbol: ParsedSymbol): string | null {
     const direct = this.symbolToKey.get(symbol.raw);
     if (direct) return direct;
 
-    // Check if it's an index
     const upperSym = symbol.ticker.toUpperCase();
     if (symbol.exchange === "NSE" && CURATED_INDEX_KEYS[`NSE:${upperSym}`]) {
       return CURATED_INDEX_KEYS[`NSE:${upperSym}`] || null;
@@ -136,9 +377,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     return null;
   }
 
-  /**
-   * Returns list of symbols supported by Upstox for autocomplete / search.
-   */
   async listSymbols(): Promise<SymbolDescriptor[]> {
     await this.ensureHydrated();
     const result: SymbolDescriptor[] = [];
@@ -164,9 +402,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     return result;
   }
 
-  /**
-   * Returns exchange session schedule and holiday calendar for NSE & BSE.
-   */
   async getCalendar(_range?: { from?: number; to?: number }): Promise<ExchangeCalendarInfo[]> {
     let holidays: HolidayEntry[] = [];
     try {
@@ -207,7 +442,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
   }
 
   /**
-   * Fetches historical OHLCV bars via Upstox V2 Historical Candle API.
+   * Fetches and merges historical and current intraday candles using Upstox V3 APIs.
+   * Handles arbitrary timeframes, converting daily data into weekly and monthly candles.
    */
   async getBars(symbol: ParsedSymbol, timeframe: string, range: BarRange): Promise<OHLCV[]> {
     await this.ensureHydrated();
@@ -216,13 +452,89 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       throw new Error(`[UpstoxDataProvider] Unknown instrument key for symbol: ${symbol.raw}`);
     }
 
-    const intervalMapping = this.mapTimeframeToUpstoxInterval(timeframe);
-    const toDate = range.to ? this.formatDate(new Date(range.to)) : this.formatDate(new Date());
-    const fromDate = range.from ? this.formatDate(new Date(range.from)) : this.calculateDefaultFromDate(toDate, intervalMapping.upstoxInterval);
+    const plan = resolveV3TimeframePlan(timeframe);
+    const toDate = range.to ? formatIstDate(new Date(range.to)) : formatIstDate(new Date());
+    const fromDate = range.from ? formatIstDate(new Date(range.from)) : this.calculateDefaultFromDate(toDate, plan);
 
     const encodedKey = encodeURIComponent(instrumentKey);
-    const url = `${UPSTOX_HISTORICAL_URL}/${encodedKey}/${intervalMapping.upstoxInterval}/${toDate}/${fromDate}`;
 
+    // ── Weekly Candles ───────────────────────────────────────────────────────
+    if (plan.kind === "weekly") {
+      // Fetch daily bars (historical + live intraday today) and aggregate to ISO weeks
+      const [histDaily, todayBar] = await Promise.all([
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
+        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+      ]);
+
+      const dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      let weekly = aggregateDailyToWeekly(dailyMerged);
+
+      if (plan.multiplier && plan.multiplier > 1) {
+        weekly = this.groupMultiCandles(weekly, plan.multiplier);
+      }
+      return this.applyLimit(weekly, range.limit);
+    }
+
+    // ── Monthly Candles ──────────────────────────────────────────────────────
+    if (plan.kind === "monthly") {
+      // Fetch daily bars (historical + live intraday today) and aggregate to calendar months
+      const [histDaily, todayBar] = await Promise.all([
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
+        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+      ]);
+
+      const dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      let monthly = aggregateDailyToMonthly(dailyMerged);
+
+      if (plan.multiplier && plan.multiplier > 1) {
+        monthly = this.groupMultiCandles(monthly, plan.multiplier);
+      }
+      return this.applyLimit(monthly, range.limit);
+    }
+
+    // ── Daily Candles ────────────────────────────────────────────────────────
+    if (plan.kind === "daily") {
+      const [histDaily, todayBar] = await Promise.all([
+        this.fetchV3HistoricalCandles(encodedKey, "days", 1, toDate, fromDate),
+        this.fetchTodayDailyBar(encodedKey).catch(() => null),
+      ]);
+
+      let dailyMerged = mergeCandles(histDaily, todayBar ? [todayBar] : []);
+      if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
+        dailyMerged = aggregateToCustomInterval(dailyMerged, plan.aggregateIntervalMs);
+      }
+      return this.applyLimit(dailyMerged, range.limit);
+    }
+
+    // ── Intraday Candles (Minutes / Hours) ────────────────────────────────────
+    const [histBars, intraBars] = await Promise.all([
+      this.fetchV3HistoricalCandles(encodedKey, plan.v3Unit, plan.v3Interval, toDate, fromDate),
+      this.fetchV3IntradayCandles(encodedKey, plan.v3Unit, plan.v3Interval).catch(() => []),
+    ]);
+
+    let merged = mergeCandles(histBars, intraBars);
+
+    if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
+      merged = aggregateToCustomInterval(merged, plan.aggregateIntervalMs);
+    }
+
+    return this.applyLimit(merged, range.limit);
+  }
+
+  // ── Upstox V3 API Fetchers ─────────────────────────────────────────────────
+
+  /**
+   * Fetches historical multi-day candles from Upstox V3.
+   * GET /v3/historical-candle/{instrument_key}/{unit}/{interval}/{to_date}/{from_date}
+   */
+  private async fetchV3HistoricalCandles(
+    encodedKey: string,
+    unit: string,
+    interval: number,
+    toDate: string,
+    fromDate: string,
+  ): Promise<OHLCV[]> {
+    const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${fromDate}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
       headers["Authorization"] = `Bearer ${this.token}`;
@@ -231,7 +543,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const resp = await fetch(url, { headers });
     if (!resp.ok) {
       const errText = await resp.text().catch(() => "");
-      throw new Error(`[UpstoxDataProvider] Historical candle fetch failed HTTP ${resp.status}: ${errText}`);
+      console.warn(`[UpstoxDataProvider] Historical V3 fetch failed HTTP ${resp.status} (${url}): ${errText}`);
+      return [];
     }
 
     const json = (await resp.json()) as {
@@ -239,8 +552,82 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       data?: { candles?: Array<[string, number, number, number, number, number, number]> };
     };
 
-    const rawCandles = json.data?.candles || [];
-    let bars: OHLCV[] = rawCandles.map((c) => ({
+    return this.parseV3Candles(json.data?.candles);
+  }
+
+  /**
+   * Fetches active trading session intraday candles from Upstox V3.
+   * GET /v3/historical-candle/intraday/{instrument_key}/{unit}/{interval}
+   */
+  private async fetchV3IntradayCandles(
+    encodedKey: string,
+    unit: string,
+    interval: number,
+  ): Promise<OHLCV[]> {
+    const url = `${UPSTOX_V3_INTRADAY_URL}/${encodedKey}/${unit}/${interval}`;
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (this.token) {
+      headers["Authorization"] = `Bearer ${this.token}`;
+    }
+
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) {
+      return [];
+    }
+
+    const json = (await resp.json()) as {
+      status?: string;
+      data?: { candles?: Array<[string, number, number, number, number, number, number]> };
+    };
+
+    return this.parseV3Candles(json.data?.candles);
+  }
+
+  /**
+   * Fetches or constructs today's live daily candle.
+   * Tries intraday days/1 first; falls back to aggregating intraday minutes/1 into a daily candle.
+   */
+  private async fetchTodayDailyBar(encodedKey: string): Promise<OHLCV | null> {
+    // 1. Try intraday days/1
+    const dayBars = await this.fetchV3IntradayCandles(encodedKey, "days", 1);
+    if (dayBars.length > 0) {
+      return dayBars[dayBars.length - 1] || null;
+    }
+
+    // 2. Fallback: Aggregate today's intraday 1-minute bars
+    const minuteBars = await this.fetchV3IntradayCandles(encodedKey, "minutes", 1);
+    if (minuteBars.length === 0) return null;
+
+    const first = minuteBars[0];
+    const last = minuteBars[minuteBars.length - 1];
+    if (!first || !last) return null;
+
+    let high = first.high;
+    let low = first.low;
+    let volume = 0;
+
+    for (const b of minuteBars) {
+      if (b.high > high) high = b.high;
+      if (b.low < low) low = b.low;
+      volume += b.volume;
+    }
+
+    return {
+      time: first.time,
+      open: first.open,
+      high,
+      low,
+      close: last.close,
+      volume,
+    };
+  }
+
+  private parseV3Candles(
+    rawCandles?: Array<[string, number, number, number, number, number, number]>,
+  ): OHLCV[] {
+    if (!Array.isArray(rawCandles) || rawCandles.length === 0) return [];
+
+    const bars: OHLCV[] = rawCandles.map((c) => ({
       time: new Date(c[0]).getTime(),
       open: Number(c[1]),
       high: Number(c[2]),
@@ -249,25 +636,76 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       volume: Number(c[5]) || 0,
     }));
 
-    // Upstox returns candles sorted descending (newest first). Vela requires ascending.
+    // Upstox returns newest first (descending). Sort ascending for charting.
     bars.sort((a, b) => a.time - b.time);
-
-    // If client requested a non-native interval (e.g. 5m from 1m), aggregate bars
-    if (intervalMapping.aggregateIntervalMs > 0) {
-      bars = this.aggregateBars(bars, intervalMapping.aggregateIntervalMs);
-    }
-
-    // Apply limit if specified
-    if (typeof range.limit === "number" && range.limit > 0 && bars.length > range.limit) {
-      bars = bars.slice(bars.length - range.limit);
-    }
-
     return bars;
   }
 
-  /**
-   * Subscribes to live market data feed for symbol.
-   */
+  private groupMultiCandles(bars: ReadonlyArray<OHLCV>, count: number): OHLCV[] {
+    if (bars.length === 0 || count <= 1) return Array.from(bars);
+    const result: OHLCV[] = [];
+
+    for (let i = 0; i < bars.length; i += count) {
+      const chunk = bars.slice(i, i + count);
+      const first = chunk[0];
+      const last = chunk[chunk.length - 1];
+      if (!first || !last) continue;
+
+      let high = first.high;
+      let low = first.low;
+      let volume = 0;
+
+      for (const b of chunk) {
+        if (b.high > high) high = b.high;
+        if (b.low < low) low = b.low;
+        volume += b.volume;
+      }
+
+      result.push({
+        time: first.time,
+        open: first.open,
+        high,
+        low,
+        close: last.close,
+        volume,
+      });
+    }
+
+    return result;
+  }
+
+  private applyLimit(bars: OHLCV[], limit?: number): OHLCV[] {
+    if (typeof limit === "number" && limit > 0 && bars.length > limit) {
+      return bars.slice(bars.length - limit);
+    }
+    return bars;
+  }
+
+  private calculateDefaultFromDate(toDateStr: string, plan: V3TimeframePlan): string {
+    const to = new Date(toDateStr);
+    let daysBack = 7;
+
+    switch (plan.kind) {
+      case "intraday":
+        daysBack = plan.v3Interval <= 5 ? 7 : 30;
+        break;
+      case "daily":
+        daysBack = 365;
+        break;
+      case "weekly":
+        daysBack = 365 * 3;
+        break;
+      case "monthly":
+        daysBack = 365 * 5;
+        break;
+    }
+
+    to.setUTCDate(to.getUTCDate() - daysBack);
+    return formatIstDate(to);
+  }
+
+  // ── Live Subscriptions ─────────────────────────────────────────────────────
+
   subscribe(symbol: ParsedSymbol, onTick: (tick: UpstreamTick) => void): () => void {
     const instrumentKey = this.resolveInstrumentKey(symbol);
     if (!instrumentKey) {
@@ -304,8 +742,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
     this.activeSubscribers.clear();
   }
-
-  // ── Internal Helpers ────────────────────────────────────────────────────────
 
   private ensureWsFeed(): void {
     if (this.wsFeed || !this.token) return;
@@ -348,96 +784,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         console.warn("[UpstoxDataProvider] Tick callback error:", err);
       }
     }
-  }
-
-  private mapTimeframeToUpstoxInterval(tf: string): {
-    upstoxInterval: string;
-    aggregateIntervalMs: number;
-  } {
-    const clean = tf.trim().toLowerCase();
-    switch (clean) {
-      case "1":
-      case "1m":
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 0 };
-      case "3":
-      case "3m":
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 3 * 60_000 };
-      case "5":
-      case "5m":
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 5 * 60_000 };
-      case "10":
-      case "10m":
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 10 * 60_000 };
-      case "15":
-      case "15m":
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 15 * 60_000 };
-      case "30":
-      case "30m":
-        return { upstoxInterval: "30minute", aggregateIntervalMs: 0 };
-      case "60":
-      case "1h":
-      case "60m":
-        return { upstoxInterval: "30minute", aggregateIntervalMs: 60 * 60_000 };
-      case "1d":
-      case "d":
-        return { upstoxInterval: "day", aggregateIntervalMs: 0 };
-      case "1w":
-      case "w":
-        return { upstoxInterval: "week", aggregateIntervalMs: 0 };
-      case "1month":
-      case "1m_month":
-      case "m":
-        return { upstoxInterval: "month", aggregateIntervalMs: 0 };
-      default:
-        return { upstoxInterval: "1minute", aggregateIntervalMs: 0 };
-    }
-  }
-
-  private aggregateBars(bars: OHLCV[], intervalMs: number): OHLCV[] {
-    if (bars.length === 0) return [];
-    const result: OHLCV[] = [];
-    let cur: OHLCV | null = null;
-
-    for (const b of bars) {
-      const bucketTime = Math.floor(b.time / intervalMs) * intervalMs;
-      if (!cur || cur.time !== bucketTime) {
-        if (cur) result.push(cur);
-        cur = {
-          time: bucketTime,
-          open: b.open,
-          high: b.high,
-          low: b.low,
-          close: b.close,
-          volume: b.volume,
-        };
-      } else {
-        if (b.high > cur.high) cur.high = b.high;
-        if (b.low < cur.low) cur.low = b.low;
-        cur.close = b.close;
-        cur.volume += b.volume;
-      }
-    }
-
-    if (cur) result.push(cur);
-    return result;
-  }
-
-  private formatDate(date: Date): string {
-    const y = date.getUTCFullYear();
-    const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-    const d = String(date.getUTCDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  }
-
-  private calculateDefaultFromDate(toDateStr: string, interval: string): string {
-    const to = new Date(toDateStr);
-    let daysBack = 30;
-    if (interval === "day") daysBack = 365;
-    if (interval === "week") daysBack = 365 * 3;
-    if (interval === "month") daysBack = 365 * 5;
-
-    to.setUTCDate(to.getUTCDate() - daysBack);
-    return this.formatDate(to);
   }
 
   private isMarketOpenNow(

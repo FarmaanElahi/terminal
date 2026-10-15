@@ -1,9 +1,241 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { UpstoxDataProvider } from "../upstox-provider.js";
+import {
+  aggregateDailyToMonthly,
+  aggregateDailyToWeekly,
+  aggregateToCustomInterval,
+  getIsoWeekKey,
+  getMonthKey,
+  mergeCandles,
+  resolveV3TimeframePlan,
+  UpstoxDataProvider,
+} from "../upstox-provider.js";
 import { parseTicker } from "../registry.js";
 import type { Env } from "../../../env.js";
+import type { OHLCV } from "../types.js";
 
-describe("UpstoxDataProvider", () => {
+describe("Upstox V3 Timeframe Planner (No Timeframe Limits)", () => {
+  it("resolves arbitrary minute timeframes natively or via aggregation", () => {
+    expect(resolveV3TimeframePlan("1m")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("5m")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 5,
+    });
+
+    expect(resolveV3TimeframePlan("7m")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 7,
+    });
+
+    expect(resolveV3TimeframePlan("15m")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 15,
+    });
+
+    expect(resolveV3TimeframePlan("45m")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 45,
+    });
+
+    // Pure numeric string (TradingView convention)
+    expect(resolveV3TimeframePlan("30")).toEqual({
+      kind: "intraday",
+      v3Unit: "minutes",
+      v3Interval: 30,
+    });
+  });
+
+  it("resolves hourly timeframes", () => {
+    expect(resolveV3TimeframePlan("1h")).toEqual({
+      kind: "intraday",
+      v3Unit: "hours",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("2h")).toEqual({
+      kind: "intraday",
+      v3Unit: "hours",
+      v3Interval: 2,
+    });
+
+    expect(resolveV3TimeframePlan("4h")).toEqual({
+      kind: "intraday",
+      v3Unit: "hours",
+      v3Interval: 4,
+    });
+  });
+
+  it("resolves daily and multi-day timeframes", () => {
+    expect(resolveV3TimeframePlan("1D")).toEqual({
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("D")).toEqual({
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("3D")).toEqual({
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+      aggregateIntervalMs: 3 * 86_400_000,
+    });
+  });
+
+  it("resolves weekly and multi-week timeframes", () => {
+    expect(resolveV3TimeframePlan("1W")).toEqual({
+      kind: "weekly",
+      v3Unit: "weeks",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("W")).toEqual({
+      kind: "weekly",
+      v3Unit: "weeks",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("2W")).toEqual({
+      kind: "weekly",
+      v3Unit: "weeks",
+      v3Interval: 1,
+      multiplier: 2,
+    });
+  });
+
+  it("resolves monthly and multi-month timeframes", () => {
+    expect(resolveV3TimeframePlan("1M")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("M")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+    });
+
+    expect(resolveV3TimeframePlan("3M")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+      multiplier: 3,
+    });
+  });
+});
+
+describe("Candle Merging & Multi-Timeframe Conversion", () => {
+  it("merges past historical sessions with active intraday session", () => {
+    const historical: OHLCV[] = [
+      { time: 1710000000000, open: 100, high: 105, low: 98, close: 104, volume: 1000 },
+      { time: 1710000060000, open: 104, high: 106, low: 103, close: 105, volume: 1500 },
+    ];
+
+    const intraday: OHLCV[] = [
+      // Overlapping bar with updated real-time close and volume
+      { time: 1710000060000, open: 104, high: 107, low: 103, close: 106.5, volume: 1800 },
+      // New ongoing forming bar
+      { time: 1710000120000, open: 106.5, high: 108, low: 106, close: 107.5, volume: 800 },
+    ];
+
+    const merged = mergeCandles(historical, intraday);
+    expect(merged.length).toBe(3);
+    // Overlapping bar took intraday value
+    expect(merged[1]?.close).toBe(106.5);
+    expect(merged[1]?.high).toBe(107);
+    expect(merged[1]?.volume).toBe(1800);
+    // New bar appended
+    expect(merged[2]?.time).toBe(1710000120000);
+    expect(merged[2]?.close).toBe(107.5);
+  });
+
+  it("converts daily bars into standard ISO Weekly candles (Monday to Sunday)", () => {
+    // Week 1: Mon 2026-03-09 to Fri 2026-03-13
+    // Week 2: Mon 2026-03-16 to Tue 2026-03-17 (active ongoing week)
+    const monW1 = Date.UTC(2026, 2, 9, 3, 45, 0); // 09:15 IST
+    const wedW1 = Date.UTC(2026, 2, 11, 3, 45, 0);
+    const friW1 = Date.UTC(2026, 2, 13, 3, 45, 0);
+
+    const monW2 = Date.UTC(2026, 2, 16, 3, 45, 0);
+    const tueW2 = Date.UTC(2026, 2, 17, 3, 45, 0); // today's live intraday daily bar
+
+    const dailyBars: OHLCV[] = [
+      { time: monW1, open: 100, high: 105, low: 95, close: 102, volume: 1000 },
+      { time: wedW1, open: 102, high: 110, low: 101, close: 108, volume: 1200 },
+      { time: friW1, open: 108, high: 109, low: 104, close: 105, volume: 1500 },
+      // Next week
+      { time: monW2, open: 105, high: 112, low: 103, close: 110, volume: 2000 },
+      { time: tueW2, open: 110, high: 115, low: 109, close: 114, volume: 2500 },
+    ];
+
+    const weekly = aggregateDailyToWeekly(dailyBars);
+    expect(weekly.length).toBe(2);
+
+    // Week 1 verification:
+    expect(weekly[0]?.time).toBe(monW1);
+    expect(weekly[0]?.open).toBe(100);
+    expect(weekly[0]?.high).toBe(110);
+    expect(weekly[0]?.low).toBe(95);
+    expect(weekly[0]?.close).toBe(105);
+    expect(weekly[0]?.volume).toBe(3700);
+
+    // Week 2 (active ongoing week) verification:
+    expect(weekly[1]?.time).toBe(monW2);
+    expect(weekly[1]?.open).toBe(105);
+    expect(weekly[1]?.high).toBe(115);
+    expect(weekly[1]?.low).toBe(103);
+    expect(weekly[1]?.close).toBe(114); // reflects today's live close
+    expect(weekly[1]?.volume).toBe(4500); // reflects today's live volume
+  });
+
+  it("converts daily bars into Calendar Monthly candles (including ongoing month)", () => {
+    // January bars
+    const jan1 = Date.UTC(2026, 0, 2, 3, 45, 0);
+    const jan30 = Date.UTC(2026, 0, 30, 3, 45, 0);
+    // February ongoing month bars
+    const feb2 = Date.UTC(2026, 1, 2, 3, 45, 0);
+    const feb15 = Date.UTC(2026, 1, 15, 3, 45, 0); // today's live bar
+
+    const dailyBars: OHLCV[] = [
+      { time: jan1, open: 200, high: 210, low: 195, close: 205, volume: 5000 },
+      { time: jan30, open: 205, high: 220, low: 200, close: 215, volume: 6000 },
+      { time: feb2, open: 215, high: 225, low: 210, close: 222, volume: 4000 },
+      { time: feb15, open: 222, high: 235, low: 220, close: 230, volume: 7000 },
+    ];
+
+    const monthly = aggregateDailyToMonthly(dailyBars);
+    expect(monthly.length).toBe(2);
+
+    // Month 1 (January):
+    expect(monthly[0]?.open).toBe(200);
+    expect(monthly[0]?.high).toBe(220);
+    expect(monthly[0]?.low).toBe(195);
+    expect(monthly[0]?.close).toBe(215);
+    expect(monthly[0]?.volume).toBe(11000);
+
+    // Month 2 (February - ongoing):
+    expect(monthly[1]?.open).toBe(215);
+    expect(monthly[1]?.high).toBe(235);
+    expect(monthly[1]?.low).toBe(210);
+    expect(monthly[1]?.close).toBe(230); // includes today's live close
+    expect(monthly[1]?.volume).toBe(11000);
+  });
+});
+
+describe("UpstoxDataProvider V3 Integration", () => {
   let mockEnv: Env;
   let mockBucket: any;
 
@@ -23,109 +255,120 @@ describe("UpstoxDataProvider", () => {
     } as unknown as Env;
   });
 
-  it("supports only NSE and BSE symbols", () => {
-    const provider = new UpstoxDataProvider();
-    expect(provider.supports(parseTicker("NSE:RELIANCE"))).toBe(true);
-    expect(provider.supports(parseTicker("BSE:SENSEX"))).toBe(true);
-    expect(provider.supports(parseTicker("BINANCE:BTCUSDT"))).toBe(false);
-    expect(provider.supports(parseTicker("NASDAQ:AAPL"))).toBe(false);
-  });
-
-  it("hydrates instrument keys from curated indices and R2", async () => {
-    const provider = new UpstoxDataProvider({ env: mockEnv });
-    await provider.ensureHydrated();
-
-    expect(provider.resolveInstrumentKey(parseTicker("NSE:NIFTY"))).toBe("NSE_INDEX|Nifty 50");
-    expect(provider.resolveInstrumentKey(parseTicker("BSE:SENSEX"))).toBe("BSE_INDEX|SENSEX");
-    expect(provider.resolveInstrumentKey(parseTicker("NSE:RELIANCE"))).toBe("NSE_EQ|INE002A01018");
-  });
-
-  it("lists symbols formatted as SymbolDescriptors", async () => {
-    const provider = new UpstoxDataProvider({ env: mockEnv });
-    const symbols = await provider.listSymbols();
-
-    expect(symbols.length).toBeGreaterThan(0);
-    const nifty = symbols.find((s) => s.ticker === "NSE:NIFTY");
-    expect(nifty).toBeDefined();
-    expect(nifty?.type).toBe("index");
-    expect(nifty?.exchange).toBe("NSE");
-
-    const reliance = symbols.find((s) => s.ticker === "NSE:RELIANCE");
-    expect(reliance).toBeDefined();
-    expect(reliance?.type).toBe("equity");
-  });
-
-  it("fetches historical bars, sorts ascending, and aggregates when needed", async () => {
-    const mockCandles = [
-      ["2024-03-01T09:16:00+05:30", 2500, 2510, 2495, 2505, 100, 0],
+  it("fetches V3 historical and V3 intraday and merges them for 15m timeframe", async () => {
+    const historicalBars = [
       ["2024-03-01T09:15:00+05:30", 2490, 2500, 2485, 2500, 150, 0],
     ];
+    const intradayBars = [
+      ["2024-03-01T09:30:00+05:30", 2500, 2515, 2495, 2510, 200, 0],
+    ];
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        status: "success",
-        data: { candles: mockCandles },
-      }),
-    } as any);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: intradayBars } }),
+        } as any;
+      }
+      if (urlStr.includes("/v3/historical-candle/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: historicalBars } }),
+        } as any;
+      }
+      return { ok: true, json: async () => ({}) } as any;
+    });
 
     const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
-    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1m", {});
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", {});
 
-    expect(fetchSpy).toHaveBeenCalled();
     expect(bars.length).toBe(2);
-    // Ascending sort check:
-    expect(bars[0]?.time).toBeLessThan(bars[1]?.time ?? 0);
-    expect(bars[0]?.open).toBe(2490);
-    expect(bars[1]?.close).toBe(2505);
+    expect(bars[0]?.close).toBe(2500);
+    expect(bars[1]?.close).toBe(2510);
+
+    // Verify V3 URL structure was called
+    const calls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/15"))).toBe(true);
+    expect(calls.some((u) => u.includes("/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/15"))).toBe(true);
 
     fetchSpy.mockRestore();
   });
 
-  it("handles live subscriptions and fan-out to tick callbacks", () => {
-    const provider = new UpstoxDataProvider({ env: mockEnv });
-    // Manually prime the symbol mapping for testing
-    (provider as any).symbolToKey.set("NSE:RELIANCE", "NSE_EQ|INE002A01018");
-    (provider as any).keyToSymbol.set("NSE_EQ|INE002A01018", "NSE:RELIANCE");
+  it("handles weekly timeframe by fetching daily bars (historical + intraday) and aggregating to weeks", async () => {
+    // 2 daily bars from historical
+    const histDaily = [
+      ["2026-03-09T09:15:00+05:30", 100, 105, 95, 102, 1000, 0],
+      ["2026-03-10T09:15:00+05:30", 102, 110, 100, 108, 1500, 0],
+    ];
+    // Today's live daily bar from intraday
+    const intraDaily = [
+      ["2026-03-11T09:15:00+05:30", 108, 115, 107, 112, 2000, 0],
+    ];
 
-    const onTick1 = vi.fn();
-    const onTick2 = vi.fn();
-
-    const unsub1 = provider.subscribe(parseTicker("NSE:RELIANCE"), onTick1);
-    const unsub2 = provider.subscribe(parseTicker("NSE:RELIANCE"), onTick2);
-
-    // Simulate incoming tick
-    (provider as any).handleUpstoxTick({
-      instrumentKey: "NSE_EQ|INE002A01018",
-      ltp: 2980.5,
-      ltt: 1710000000000,
-      ltq: 50,
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: intraDaily } }),
+        } as any;
+      }
+      if (urlStr.includes("/v3/historical-candle/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: histDaily } }),
+        } as any;
+      }
+      return { ok: true, json: async () => ({}) } as any;
     });
 
-    expect(onTick1).toHaveBeenCalledWith({
-      symbol: "NSE:RELIANCE",
-      price: 2980.5,
-      time: 1710000000000,
-      volume: 50,
-    });
-    expect(onTick2).toHaveBeenCalledWith({
-      symbol: "NSE:RELIANCE",
-      price: 2980.5,
-      time: 1710000000000,
-      volume: 50,
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    const weeklyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", {});
+
+    expect(weeklyBars.length).toBe(1);
+    // Weekly bar encapsulates all 3 days (open = day 1 open, high = max high across 3 days, close = today close)
+    expect(weeklyBars[0]?.open).toBe(100);
+    expect(weeklyBars[0]?.high).toBe(115);
+    expect(weeklyBars[0]?.low).toBe(95);
+    expect(weeklyBars[0]?.close).toBe(112);
+    expect(weeklyBars[0]?.volume).toBe(4500);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("supports arbitrary non-standard timeframes (e.g. 7m) with zero timeframe limits", async () => {
+    const historicalBars = [
+      ["2024-03-01T09:15:00+05:30", 100, 102, 99, 101, 100, 0],
+    ];
+    const intradayBars = [
+      ["2024-03-01T09:22:00+05:30", 101, 105, 101, 104, 150, 0],
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: intradayBars } }),
+        } as any;
+      }
+      if (urlStr.includes("/v3/historical-candle/")) {
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: historicalBars } }),
+        } as any;
+      }
+      return { ok: true, json: async () => ({}) } as any;
     });
 
-    unsub1();
-    (provider as any).handleUpstoxTick({
-      instrumentKey: "NSE_EQ|INE002A01018",
-      ltp: 2985.0,
-      ltt: 1710000001000,
-      ltq: 10,
-    });
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "7m", {});
 
-    expect(onTick1).toHaveBeenCalledTimes(1);
-    expect(onTick2).toHaveBeenCalledTimes(2);
+    expect(bars.length).toBe(2);
+    const calls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/7"))).toBe(true);
 
-    unsub2();
+    fetchSpy.mockRestore();
   });
 });

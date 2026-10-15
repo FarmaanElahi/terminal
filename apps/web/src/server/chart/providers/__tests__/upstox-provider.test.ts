@@ -11,8 +11,11 @@ import {
   hasCandleForToday,
   isWeekendIst,
   mergeCandles,
+  mergeLiveDailyIntoMonthly,
+  mergeLiveDailyIntoWeekly,
   resolveV3TimeframePlan,
   stepDateBack,
+  UPSTOX_GENESIS_DATE,
   UpstoxDataProvider,
 } from "../upstox-provider.js";
 import { parseTicker } from "../registry.js";
@@ -135,6 +138,53 @@ describe("Upstox V3 Timeframe Planner (No Timeframe Limits)", () => {
     });
 
     expect(resolveV3TimeframePlan("3M")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+      multiplier: 3,
+    });
+  });
+
+  it("resolves Vela canonical minute numbers for 1D, 1W, 1M, and multi-periods", () => {
+    // 1440 = 1D, 2880 = 2D
+    expect(resolveV3TimeframePlan("1440")).toEqual({
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+    });
+    expect(resolveV3TimeframePlan("2880")).toEqual({
+      kind: "daily",
+      v3Unit: "days",
+      v3Interval: 1,
+      multiplier: 2,
+    });
+
+    // 10080 = 1W, 20160 = 2W
+    expect(resolveV3TimeframePlan("10080")).toEqual({
+      kind: "weekly",
+      v3Unit: "weeks",
+      v3Interval: 1,
+    });
+    expect(resolveV3TimeframePlan("20160")).toEqual({
+      kind: "weekly",
+      v3Unit: "weeks",
+      v3Interval: 1,
+      multiplier: 2,
+    });
+
+    // 43200 = 1M, 86400 = 2M, 129600 = 3M
+    expect(resolveV3TimeframePlan("43200")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+    });
+    expect(resolveV3TimeframePlan("86400")).toEqual({
+      kind: "monthly",
+      v3Unit: "months",
+      v3Interval: 1,
+      multiplier: 2,
+    });
+    expect(resolveV3TimeframePlan("129600")).toEqual({
       kind: "monthly",
       v3Unit: "months",
       v3Interval: 1,
@@ -301,13 +351,12 @@ describe("UpstoxDataProvider V3 Integration", () => {
     fetchSpy.mockRestore();
   });
 
-  it("handles weekly timeframe by fetching daily bars (historical + intraday) and aggregating to weeks", async () => {
-    // 2 daily bars from historical
-    const histDaily = [
-      ["2026-03-09T09:15:00+05:30", 100, 105, 95, 102, 1000, 0],
-      ["2026-03-10T09:15:00+05:30", 102, 110, 100, 108, 1500, 0],
+  it("handles weekly timeframe by fetching native weekly bars and merging today's live daily candle", async () => {
+    // Upstox native weekly bar for this week (covering Monday-Tuesday)
+    const histWeekly = [
+      ["2026-03-09T00:00:00+05:30", 100, 110, 95, 108, 2500, 0],
     ];
-    // Today's live daily bar from intraday
+    // Today's live daily bar from intraday (Wednesday)
     const intraDaily = [
       ["2026-03-11T09:15:00+05:30", 108, 115, 107, 112, 2000, 0],
     ];
@@ -320,10 +369,10 @@ describe("UpstoxDataProvider V3 Integration", () => {
           json: async () => ({ status: "success", data: { candles: intraDaily } }),
         } as any;
       }
-      if (urlStr.includes("/v3/historical-candle/")) {
+      if (urlStr.includes("/weeks/1/")) {
         return {
           ok: true,
-          json: async () => ({ status: "success", data: { candles: histDaily } }),
+          json: async () => ({ status: "success", data: { candles: histWeekly } }),
         } as any;
       }
       return { ok: true, json: async () => ({}) } as any;
@@ -333,12 +382,16 @@ describe("UpstoxDataProvider V3 Integration", () => {
     const weeklyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", {});
 
     expect(weeklyBars.length).toBe(1);
-    // Weekly bar encapsulates all 3 days (open = day 1 open, high = max high across 3 days, close = today close)
+    // Weekly bar encapsulates the week + today (open = Mon open, high = max high, low = min low, close = today close, volume = sum)
     expect(weeklyBars[0]?.open).toBe(100);
     expect(weeklyBars[0]?.high).toBe(115);
     expect(weeklyBars[0]?.low).toBe(95);
     expect(weeklyBars[0]?.close).toBe(112);
     expect(weeklyBars[0]?.volume).toBe(4500);
+
+    // Verify V3 native weeks endpoint was called
+    const calls = fetchSpy.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/weeks/1"))).toBe(true);
 
     fetchSpy.mockRestore();
   });
@@ -520,6 +573,38 @@ describe("UpstoxDataProvider V3 Integration", () => {
     expect(bars.length).toBe(2);
     // Verified that multiple chunked historical calls were made
     expect(sliceCalls.length).toBeGreaterThanOrEqual(2);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("clamps historical requests to UPSTOX_GENESIS_DATE (2000-01-01) to prevent UDAPI1148", async () => {
+    const historicalCalls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      historicalCalls.push(urlStr);
+      return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // Left-scroll query in year 2005 for weekly candles (lookback 7300 days = 20 years would normally go to 1985)
+    const toMs = new Date("2005-01-15T00:00:00+05:30").getTime();
+    await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", {
+      to: toMs,
+      limit: 100,
+    });
+
+    expect(historicalCalls.length).toBeGreaterThan(0);
+    for (const call of historicalCalls) {
+      // Must never request dates earlier than 2000-01-01
+      const parts = call.split("/");
+      const fromDate = parts[parts.length - 1];
+      const toDate = parts[parts.length - 2];
+      expect(fromDate != null && fromDate >= UPSTOX_GENESIS_DATE).toBe(true);
+      expect(toDate != null && toDate >= UPSTOX_GENESIS_DATE).toBe(true);
+    }
 
     fetchSpy.mockRestore();
   });
@@ -996,5 +1081,183 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
       fetchSpy.mockRestore();
       vi.useRealTimers();
     });
+  });
+});
+
+describe("mergeLiveDailyIntoWeekly and mergeLiveDailyIntoMonthly", () => {
+  it("merges active live daily bar into existing weekly candle", () => {
+    // Existing weekly bar for week of Oct 12, 2026 (Mon-Wed)
+    const mondayMs = Date.UTC(2026, 9, 12);
+    const existingWeekly: OHLCV[] = [
+      {
+        time: mondayMs,
+        open: 2500,
+        high: 2550,
+        low: 2480,
+        close: 2530,
+        volume: 300_000,
+      },
+    ];
+
+    // Live daily bar for Thursday Oct 15, 2026
+    const thursMs = Date.UTC(2026, 9, 15);
+    const liveDaily: OHLCV = {
+      time: thursMs,
+      open: 2535,
+      high: 2580, // New weekly high
+      low: 2520,
+      close: 2575, // New weekly close
+      volume: 120_000,
+    };
+
+    const merged = mergeLiveDailyIntoWeekly(existingWeekly, liveDaily);
+    expect(merged.length).toBe(1);
+    expect(merged[0]?.time).toBe(mondayMs);
+    expect(merged[0]?.open).toBe(2500); // Preserved from Monday open
+    expect(merged[0]?.high).toBe(2580); // Updated to higher of existing and live
+    expect(merged[0]?.low).toBe(2480); // Preserved lowest
+    expect(merged[0]?.close).toBe(2575); // Updated to live close
+    expect(merged[0]?.volume).toBe(420_000); // 300_000 + 120_000
+  });
+
+  it("handles holiday week where Upstox returned Tuesday timestamp for weekly bar", () => {
+    // Monday was holiday, Upstox returned Tuesday Oct 13 as bar time
+    const tuesdayMs = Date.UTC(2026, 9, 13);
+    const existingWeekly: OHLCV[] = [
+      {
+        time: tuesdayMs,
+        open: 2520,
+        high: 2540,
+        low: 2510,
+        close: 2535,
+        volume: 100_000,
+      },
+    ];
+
+    // Live daily bar for Wednesday Oct 14
+    const wedMs = Date.UTC(2026, 9, 14);
+    const liveDaily: OHLCV = {
+      time: wedMs,
+      open: 2535,
+      high: 2560,
+      low: 2490, // New weekly low
+      close: 2500,
+      volume: 150_000,
+    };
+
+    const merged = mergeLiveDailyIntoWeekly(existingWeekly, liveDaily);
+    expect(merged.length).toBe(1);
+    // Normalized to Monday of that ISO week
+    expect(merged[0]?.time).toBe(Date.UTC(2026, 9, 12));
+    expect(merged[0]?.open).toBe(2520);
+    expect(merged[0]?.high).toBe(2560);
+    expect(merged[0]?.low).toBe(2490);
+    expect(merged[0]?.close).toBe(2500);
+    expect(merged[0]?.volume).toBe(250_000);
+  });
+
+  it("appends new forming weekly candle on Monday when none exists in historical data", () => {
+    // Past weekly bar for previous week
+    const lastWeekMondayMs = Date.UTC(2026, 9, 5);
+    const pastWeekly: OHLCV[] = [
+      {
+        time: lastWeekMondayMs,
+        open: 2450,
+        high: 2510,
+        low: 2440,
+        close: 2495,
+        volume: 500_000,
+      },
+    ];
+
+    // Live daily bar for Monday Oct 12
+    const currentMondayMs = Date.UTC(2026, 9, 12);
+    const liveDaily: OHLCV = {
+      time: currentMondayMs,
+      open: 2500,
+      high: 2530,
+      low: 2490,
+      close: 2525,
+      volume: 80_000,
+    };
+
+    const merged = mergeLiveDailyIntoWeekly(pastWeekly, liveDaily);
+    expect(merged.length).toBe(2);
+    expect(merged[1]?.time).toBe(currentMondayMs);
+    expect(merged[1]?.open).toBe(2500);
+    expect(merged[1]?.high).toBe(2530);
+    expect(merged[1]?.low).toBe(2490);
+    expect(merged[1]?.close).toBe(2525);
+    expect(merged[1]?.volume).toBe(80_000);
+  });
+
+  it("merges active live daily bar into existing monthly candle", () => {
+    // Existing monthly bar for Oct 1, 2026
+    const oct1Ms = Date.UTC(2026, 9, 1);
+    const existingMonthly: OHLCV[] = [
+      {
+        time: oct1Ms,
+        open: 2400,
+        high: 2600,
+        low: 2380,
+        close: 2550,
+        volume: 2_000_000,
+      },
+    ];
+
+    // Live daily bar for Oct 15, 2026
+    const oct15Ms = Date.UTC(2026, 9, 15);
+    const liveDaily: OHLCV = {
+      time: oct15Ms,
+      open: 2560,
+      high: 2650, // New monthly high
+      low: 2540,
+      close: 2620, // New monthly close
+      volume: 300_000,
+    };
+
+    const merged = mergeLiveDailyIntoMonthly(existingMonthly, liveDaily);
+    expect(merged.length).toBe(1);
+    expect(merged[0]?.time).toBe(oct1Ms);
+    expect(merged[0]?.open).toBe(2400); // Preserved from Oct 1 open
+    expect(merged[0]?.high).toBe(2650); // Updated to higher
+    expect(merged[0]?.low).toBe(2380); // Preserved lowest
+    expect(merged[0]?.close).toBe(2620); // Updated to live close
+    expect(merged[0]?.volume).toBe(2_300_000); // Summed
+  });
+
+  it("appends new forming monthly candle on 1st of month when none exists in historical data", () => {
+    // Past monthly bar for September 2026
+    const sep1Ms = Date.UTC(2026, 8, 1);
+    const pastMonthly: OHLCV[] = [
+      {
+        time: sep1Ms,
+        open: 2300,
+        high: 2450,
+        low: 2280,
+        close: 2410,
+        volume: 4_000_000,
+      },
+    ];
+
+    // Live daily bar for Oct 1, 2026
+    const oct1Ms = Date.UTC(2026, 9, 1);
+    const liveDaily: OHLCV = {
+      time: oct1Ms,
+      open: 2420,
+      high: 2460,
+      low: 2410,
+      close: 2455,
+      volume: 150_000,
+    };
+
+    const merged = mergeLiveDailyIntoMonthly(pastMonthly, liveDaily);
+    expect(merged.length).toBe(2);
+    expect(merged[1]?.time).toBe(oct1Ms);
+    expect(merged[1]?.open).toBe(2420);
+    expect(merged[1]?.high).toBe(2460);
+    expect(merged[1]?.low).toBe(2410);
+    expect(merged[1]?.close).toBe(2455);
+    expect(merged[1]?.volume).toBe(150_000);
   });
 });

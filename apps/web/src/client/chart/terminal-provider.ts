@@ -367,6 +367,7 @@ export class TerminalDataProvider {
   info(): {
     name: string;
     displayName: string;
+    supportedTimeframes: readonly string[];
     capabilities: {
       enumerate: boolean;
       stream: boolean;
@@ -376,6 +377,11 @@ export class TerminalDataProvider {
     return {
       name: "terminal",
       displayName: "Terminal Unified",
+      supportedTimeframes: [
+        "1", "2", "3", "5", "10", "15", "30", "60", "120", "240", "300",
+        "1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "2h", "4h", "5h",
+        "1D", "D", "1W", "W", "1M", "M"
+      ],
       capabilities: {
         enumerate: true,
         stream: true,

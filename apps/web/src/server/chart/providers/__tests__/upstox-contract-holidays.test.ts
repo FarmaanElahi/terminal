@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { UpstoxDataProvider } from "../upstox-provider.js";
+import {
+  aggregateDailyToMonthly,
+  aggregateDailyToWeekly,
+  UpstoxDataProvider,
+} from "../upstox-provider.js";
 import { parseTicker } from "../registry.js";
 import type { Env } from "../../../env.js";
 import type { OHLCV } from "../types.js";
@@ -463,6 +467,32 @@ describe("Upstox Provider Contract & Holiday Resilience", () => {
       const urlStr = String(url);
       if (urlStr.includes("/v3/historical-candle/intraday/")) {
         return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      if (urlStr.includes("/weeks/1/")) {
+        const weekly = aggregateDailyToWeekly(masterDaily);
+        const matched = weekly.map((b) => [
+          new Date(b.time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) + "T00:00:00+05:30",
+          b.open,
+          b.high,
+          b.low,
+          b.close,
+          b.volume,
+          0,
+        ]);
+        return { ok: true, json: async () => ({ status: "success", data: { candles: matched } }) } as any;
+      }
+      if (urlStr.includes("/months/1/")) {
+        const monthly = aggregateDailyToMonthly(masterDaily);
+        const matched = monthly.map((b) => [
+          new Date(b.time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) + "T00:00:00+05:30",
+          b.open,
+          b.high,
+          b.low,
+          b.close,
+          b.volume,
+          0,
+        ]);
+        return { ok: true, json: async () => ({ status: "success", data: { candles: matched } }) } as any;
       }
       const matched = masterDaily.map((b) => [
         new Date(b.time).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) + "T00:00:00+05:30",

@@ -43,14 +43,67 @@ export function parseTimeframeToMs(timeframe: string): number {
     return Math.floor(secs * 1_000);
   }
 
-  // Pure numeric string is treated as minutes (standard TradingView convention, e.g. "5", "60", "240")
+  // Pure numeric string: handle Vela canonical minutes (1440 = 1D, 10080 = 1W, 43200 = 1M) or TV minute numbers
   const numeric = parseFloat(clean);
   if (!isNaN(numeric) && numeric > 0) {
+    if (numeric % 43200 === 0) return (numeric / 43200) * 30 * 86_400_000;
+    if (numeric % 10080 === 0) return (numeric / 10080) * 7 * 86_400_000;
+    if (numeric % 1440 === 0) return (numeric / 1440) * 86_400_000;
     return Math.floor(numeric * 60_000);
   }
 
   // Fallback default: 1 minute
   return 60_000;
+}
+
+/**
+ * Calculates the canonical candle open timestamp (epoch ms UTC) for a given tick time and timeframe.
+ * Daily bars are aligned to 00:00:00.000 UTC of that calendar date.
+ * Weekly bars are aligned to 00:00:00.000 UTC of Monday of that ISO calendar week.
+ * Monthly bars are aligned to 00:00:00.000 UTC of the 1st day of that calendar month.
+ * Intraday bars are floored to intervalMs boundaries.
+ */
+export function getBarOpenTime(tickTime: number, timeframe: string): number {
+  const trimmed = (timeframe || "").trim();
+  const clean = trimmed.toLowerCase();
+  const numeric = parseFloat(clean);
+
+  // Monthly: "1M", "M", "1MONTH", Vela canonical 43200 or multiples
+  if (
+    trimmed === "1M" ||
+    trimmed === "M" ||
+    trimmed.toUpperCase() === "1MONTH" ||
+    (!isNaN(numeric) && numeric % 43200 === 0)
+  ) {
+    const d = new Date(tickTime);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  }
+
+  // Weekly: "1W", "W", Vela canonical 10080 or multiples
+  if (
+    clean === "1w" ||
+    clean === "w" ||
+    (!isNaN(numeric) && numeric % 10080 === 0)
+  ) {
+    const d = new Date(tickTime);
+    const day = d.getUTCDay(); // 0 is Sun, 1 is Mon, ..., 6 is Sat
+    const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), diff);
+  }
+
+  // Daily: "1D", "D", Vela canonical 1440 or multiples
+  if (
+    clean === "1d" ||
+    clean === "d" ||
+    (!isNaN(numeric) && numeric % 1440 === 0)
+  ) {
+    const d = new Date(tickTime);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+
+  // Intraday (minutes, hours, seconds)
+  const intervalMs = parseTimeframeToMs(timeframe);
+  return Math.floor(tickTime / intervalMs) * intervalMs;
 }
 
 export class CandleBuilder {
@@ -85,9 +138,7 @@ export class CandleBuilder {
    */
   processTick(symbol: string, timeframe: string, tick: UpstreamTick): OHLCV {
     const key = `${symbol}:${timeframe}`;
-    const intervalMs = parseTimeframeToMs(timeframe);
-    const tickTime = tick.time;
-    const barOpenTime = Math.floor(tickTime / intervalMs) * intervalMs;
+    const barOpenTime = getBarOpenTime(tick.time, timeframe);
 
     const current = this.formingBars.get(key);
 

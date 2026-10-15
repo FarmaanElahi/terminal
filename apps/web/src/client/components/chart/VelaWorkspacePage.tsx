@@ -31,6 +31,7 @@ export function VelaWorkspacePage(): React.ReactElement {
       },
       symbol,
       timeframe: DEFAULT_TIMEFRAME,
+      timeframes: ["1", "3", "5", "15", "30", "60", "D", "W", "M"],
       theme,
       layout: "1",
       persist: "terminal-vela-workspace",

@@ -31,9 +31,9 @@ describe("Upstox V3 Single-Request Capacity & Limits", () => {
     // Days: 1 decade (10 years / 3650 calendar days)
     expect(getUpstoxV3MaxSpanDays("days", 1)).toBe(3650);
 
-    // Weeks & Months: 10,000 calendar days (all available history back to Jan 2000)
-    expect(getUpstoxV3MaxSpanDays("weeks", 1)).toBe(10000);
-    expect(getUpstoxV3MaxSpanDays("months", 1)).toBe(10000);
+    // Weeks & Months: 7,300 calendar days (20 years)
+    expect(getUpstoxV3MaxSpanDays("weeks", 1)).toBe(7300);
+    expect(getUpstoxV3MaxSpanDays("months", 1)).toBe(7300);
   });
 
   it("calculates lookback dates that maximize single-request capacity without wasteful small requests", () => {
@@ -94,12 +94,14 @@ describe("UpstoxDataProvider Multi-Request Minimization & Full Capacity Retrieva
   });
 
   it("fulfills a 2,000 daily bar request in a single 10-year Upstox API call when candles are present", async () => {
-    // Generate 2000 mock daily candles spanning ~8 years
+    // Generate 2000 mock daily candles spanning ~8 years covering today
     const mockDailyCandles: Array<[string, number, number, number, number, number, number]> = [];
-    const baseDate = new Date("2026-10-15T09:15:00+05:30");
+    const todayIstStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    const baseDate = new Date(`${todayIstStr}T09:15:00+05:30`);
     for (let i = 0; i < 2200; i++) {
       const d = new Date(baseDate.getTime() - i * 86_400_000);
-      mockDailyCandles.push([d.toISOString(), 100 + (i % 20), 105, 95, 102, 1000, 0]);
+      const dateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(d);
+      mockDailyCandles.push([`${dateStr}T00:00:00+05:30`, 100 + (i % 20), 105, 95, 102, 1000, 0]);
     }
 
     let intradayCalled = false;

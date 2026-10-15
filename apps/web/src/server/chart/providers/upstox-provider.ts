@@ -31,6 +31,9 @@ const UPSTOX_V3_HISTORICAL_URL = "https://api.upstox.com/v3/historical-candle";
 const UPSTOX_V3_INTRADAY_URL = "https://api.upstox.com/v3/historical-candle/intraday";
 const UPSTOX_HOLIDAYS_URL = "https://api.upstox.com/v2/market/holidays";
 
+/** Earliest historical date supported by Upstox V3 API across all instruments */
+export const UPSTOX_GENESIS_DATE = "2000-01-01";
+
 const SUPPORTED_EXCHANGES = ["NSE", "BSE"] as const;
 
 export interface UpstoxProviderOptions {
@@ -203,7 +206,7 @@ export function hasCandleForToday(
  * - Minutes > 15: 1 quarter (90 calendar days)
  * - Hours (1..5): 1 quarter (90 calendar days)
  * - Days (1): 1 decade (10 years / 3650 calendar days)
- * - Weeks / Months: 10,000 calendar days (entire history)
+ * - Weeks / Months: 7,300 calendar days (20 years)
  */
 export function getUpstoxV3MaxSpanDays(unit: string, interval: number): number {
   if (unit === "minutes") {
@@ -216,7 +219,7 @@ export function getUpstoxV3MaxSpanDays(unit: string, interval: number): number {
     return 3650;
   }
   if (unit === "weeks" || unit === "months") {
-    return 10000;
+    return 7300;
   }
   return 30;
 }
@@ -283,7 +286,8 @@ export function calculateLookbackDate(
   }
 
   to.setUTCDate(to.getUTCDate() - daysBack);
-  return formatIstDate(to);
+  const calculatedDate = formatIstDate(to);
+  return calculatedDate < UPSTOX_GENESIS_DATE ? UPSTOX_GENESIS_DATE : calculatedDate;
 }
 
 /**
@@ -305,6 +309,90 @@ export function mergeCandles(
   const merged = Array.from(map.values());
   merged.sort((a, b) => a.time - b.time);
   return merged;
+}
+
+/**
+ * Merges today's active forming daily candle into the native weekly candle array.
+ * If the latest weekly candle matches the current ISO week's Monday, it is updated
+ * (High = max, Low = min, Close = liveDaily.close, Volume = sum).
+ * If the current week's candle does not exist yet (e.g. today is Monday, first day of week),
+ * a new forming weekly candle is appended.
+ */
+export function mergeLiveDailyIntoWeekly(
+  weeklyBars: ReadonlyArray<OHLCV>,
+  liveDaily: OHLCV,
+): OHLCV[] {
+  const currentWeekMondayMs = getMondayOfIsoWeek(liveDaily.time);
+  const currentWeekKey = getIsoWeekKey(liveDaily.time);
+  const result: OHLCV[] = weeklyBars.map((b) => ({ ...b }));
+  const existingIdx = result.findIndex(
+    (b) => b.time === currentWeekMondayMs || getIsoWeekKey(b.time) === currentWeekKey,
+  );
+
+  if (existingIdx >= 0) {
+    const existing = result[existingIdx];
+    if (existing) {
+      existing.time = currentWeekMondayMs; // Ensure normalized to Monday
+      existing.high = Math.max(existing.high, liveDaily.high);
+      existing.low = Math.min(existing.low, liveDaily.low);
+      existing.close = liveDaily.close;
+      existing.volume = (existing.volume || 0) + (liveDaily.volume || 0);
+    }
+  } else {
+    result.push({
+      time: currentWeekMondayMs,
+      open: liveDaily.open,
+      high: liveDaily.high,
+      low: liveDaily.low,
+      close: liveDaily.close,
+      volume: liveDaily.volume || 0,
+    });
+    result.sort((a, b) => a.time - b.time);
+  }
+
+  return result;
+}
+
+/**
+ * Merges today's active forming daily candle into the native monthly candle array.
+ * If the latest monthly candle matches the current month's 1st day, it is updated
+ * (High = max, Low = min, Close = liveDaily.close, Volume = sum).
+ * If the current month's candle does not exist yet (e.g. today is 1st of month),
+ * a new forming monthly candle is appended.
+ */
+export function mergeLiveDailyIntoMonthly(
+  monthlyBars: ReadonlyArray<OHLCV>,
+  liveDaily: OHLCV,
+): OHLCV[] {
+  const currentMonthFirstMs = getFirstOfMonth(liveDaily.time);
+  const currentMonthKey = getMonthKey(liveDaily.time);
+  const result: OHLCV[] = monthlyBars.map((b) => ({ ...b }));
+  const existingIdx = result.findIndex(
+    (b) => b.time === currentMonthFirstMs || getMonthKey(b.time) === currentMonthKey,
+  );
+
+  if (existingIdx >= 0) {
+    const existing = result[existingIdx];
+    if (existing) {
+      existing.time = currentMonthFirstMs; // Ensure normalized to 1st of month
+      existing.high = Math.max(existing.high, liveDaily.high);
+      existing.low = Math.min(existing.low, liveDaily.low);
+      existing.close = liveDaily.close;
+      existing.volume = (existing.volume || 0) + (liveDaily.volume || 0);
+    }
+  } else {
+    result.push({
+      time: currentMonthFirstMs,
+      open: liveDaily.open,
+      high: liveDaily.high,
+      low: liveDaily.low,
+      close: liveDaily.close,
+      volume: liveDaily.volume || 0,
+    });
+    result.sort((a, b) => a.time - b.time);
+  }
+
+  return result;
 }
 
 /**
@@ -462,36 +550,38 @@ export function resolveV3TimeframePlan(timeframe: string): V3TimeframePlan {
     }
   }
 
-  // If minutes is 60 or 120, map to hours
-  if (minutes === 60) {
-    return { kind: "intraday", v3Unit: "hours", v3Interval: 1 };
-  }
-  if (minutes === 120) {
-    return { kind: "intraday", v3Unit: "hours", v3Interval: 2 };
-  }
-  if (minutes === 180) {
-    return { kind: "intraday", v3Unit: "hours", v3Interval: 3 };
-  }
-  if (minutes === 240) {
-    return { kind: "intraday", v3Unit: "hours", v3Interval: 4 };
-  }
-  if (minutes === 300) {
-    return { kind: "intraday", v3Unit: "hours", v3Interval: 5 };
+  // Pure numeric representation (Vela canonical minutes or standard minute strings)
+  // Vela canonical multiples:
+  // - Monthly: count * 43200 (43200 = 1M, 86400 = 2M, 129600 = 3M, etc.)
+  if (minutes % 43200 === 0) {
+    const multiplier = minutes / 43200;
+    return multiplier > 1
+      ? { kind: "monthly", v3Unit: "months", v3Interval: 1, multiplier }
+      : { kind: "monthly", v3Unit: "months", v3Interval: 1 };
   }
 
-  // Vela sends 1440 for daily (1440 minutes = 1 day) and 10080 for weekly (10080 minutes = 7 days)
-  if (minutes === 1440) {
-    return { kind: "daily", v3Unit: "days", v3Interval: 1 };
-  }
-  if (minutes === 10080) {
-    return { kind: "weekly", v3Unit: "weeks", v3Interval: 1 };
-  }
-  if (minutes === 43200) {
-    // ~30 days = monthly
-    return { kind: "monthly", v3Unit: "months", v3Interval: 1 };
+  // - Weekly: count * 10080 (10080 = 1W, 20160 = 2W, etc.)
+  if (minutes % 10080 === 0) {
+    const multiplier = minutes / 10080;
+    return multiplier > 1
+      ? { kind: "weekly", v3Unit: "weeks", v3Interval: 1, multiplier }
+      : { kind: "weekly", v3Unit: "weeks", v3Interval: 1 };
   }
 
-  // Upstox V3 supports minutes 1..300 natively!
+  // - Daily: count * 1440 (1440 = 1D, 2880 = 2D, etc.)
+  if (minutes % 1440 === 0) {
+    const multiplier = minutes / 1440;
+    return multiplier > 1
+      ? { kind: "daily", v3Unit: "days", v3Interval: 1, multiplier }
+      : { kind: "daily", v3Unit: "days", v3Interval: 1 };
+  }
+
+  // - Hourly: Upstox V3 supports hours 1..5 natively
+  if (minutes % 60 === 0 && minutes / 60 <= 5) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: minutes / 60 };
+  }
+
+  // - Minute: Upstox V3 supports minutes 1..300 natively!
   if (minutes >= 1 && minutes <= 300) {
     return { kind: "intraday", v3Unit: "minutes", v3Interval: minutes };
   }
@@ -698,9 +788,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const toDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
     const encodedKey = encodeURIComponent(instrumentKey);
 
-    const isDailyBase = plan.kind === "daily" || plan.kind === "weekly" || plan.kind === "monthly";
-    const unit = isDailyBase ? "days" : plan.v3Unit;
-    const interval = isDailyBase ? 1 : plan.v3Interval;
+    const unit = plan.v3Unit;
+    const interval = plan.v3Interval;
 
     let fromDate: string;
     if (rangeFrom != null) {
@@ -709,11 +798,9 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       fromDate = calculateLookbackDate(toDate, plan, targetLimit);
     }
 
-    const effectiveBaseLimit = plan.kind === "weekly"
-      ? targetLimit * 6
-      : plan.kind === "monthly"
-        ? targetLimit * 25
-        : (plan.multiplier && plan.multiplier > 1 ? targetLimit * plan.multiplier : targetLimit);
+    const effectiveBaseLimit = plan.multiplier && plan.multiplier > 1
+      ? targetLimit * plan.multiplier
+      : targetLimit;
 
     console.log("[UpstoxDataProvider:getBars]", {
       symbol: symbol.raw,
@@ -743,27 +830,39 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     // Only query live intraday when:
     // - isLiveQuery === true (rangeTo is unset or in the present/future)
     // - Today is a Monday–Friday weekday (no active live session on weekends)
-    // - Historical data does NOT already contain a candle for today
+    // - For daily/intraday: Historical data does NOT already contain a candle for today
+    // - For weekly/monthly: Fetch today's live daily bar to merge into active week/month
     const now = new Date();
     const todayIst = formatIstDate(now);
     const isWeekend = isWeekendIst(now);
     const historicalCoversToday = hasCandleForToday(histResult.candles, todayIst);
-    const shouldFetchLive = isLiveQuery && !isWeekend && !historicalCoversToday;
+    const shouldFetchLive = isLiveQuery && !isWeekend && (plan.kind === "weekly" || plan.kind === "monthly" || !historicalCoversToday);
 
     console.log("[UpstoxDataProvider:getBars:liveDecision]", {
       isLiveQuery,
       isWeekend,
       historicalCoversToday,
       shouldFetchLive,
+      planKind: plan.kind,
     });
 
     let liveCandles: OHLCV[] = [];
     if (shouldFetchLive) {
       try {
-        if (isDailyBase) {
+        if (plan.kind === "daily") {
           const liveDaily = await this.fetchTodayDailyBar(encodedKey);
           if (liveDaily) {
             liveCandles = [liveDaily];
+          }
+        } else if (plan.kind === "weekly") {
+          const liveDaily = await this.fetchTodayDailyBar(encodedKey);
+          if (liveDaily) {
+            histResult.candles = mergeLiveDailyIntoWeekly(histResult.candles, liveDaily);
+          }
+        } else if (plan.kind === "monthly") {
+          const liveDaily = await this.fetchTodayDailyBar(encodedKey);
+          if (liveDaily) {
+            histResult.candles = mergeLiveDailyIntoMonthly(histResult.candles, liveDaily);
           }
         } else {
           liveCandles = await this.fetchV3IntradayCandles(encodedKey, unit, interval, false);
@@ -779,9 +878,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     // 2. Ensure limit is satisfied if requested and historical genesis is not reached
-    const minLookbackDays = isDailyBase
-      ? Math.max(getUpstoxV3MaxSpanDays("days", 1), Math.ceil(targetLimit * 1.6))
-      : getUpstoxV3MaxSpanDays(unit, interval);
+    const minLookbackDays = getUpstoxV3MaxSpanDays(unit, interval);
     let provenGenesis = histResult.provenGenesis;
 
     // If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
@@ -817,6 +914,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         if (oldestTime === undefined) break;
 
         const chunkTo = formatIstDate(new Date(oldestTime));
+        if (chunkTo <= UPSTOX_GENESIS_DATE) {
+          provenGenesis = true;
+          break;
+        }
         const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
         const chunkResult = await this.fetchV3HistoricalCandles(
           encodedKey,
@@ -854,6 +955,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         if (oldestTime === undefined) break;
 
         const chunkTo = formatIstDate(new Date(oldestTime));
+        if (chunkTo <= UPSTOX_GENESIS_DATE) {
+          provenGenesis = true;
+          break;
+        }
         const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
         const chunkResult = await this.fetchV3HistoricalCandles(
           encodedKey,
@@ -885,24 +990,42 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       bars = bars.filter((b) => b.time >= rangeFrom);
     }
 
-    // 3. Timeframe-specific Aggregations
     if (plan.kind === "weekly") {
-      let weekly = aggregateDailyToWeekly(bars);
-      if (plan.multiplier && plan.multiplier > 1) {
-        weekly = this.groupMultiCandles(weekly, plan.multiplier);
+      const weekMap = new Map<number, OHLCV>();
+      for (const bar of bars) {
+        const monTime = getMondayOfIsoWeek(bar.time);
+        const existing = weekMap.get(monTime);
+        if (!existing) {
+          weekMap.set(monTime, { ...bar, time: monTime });
+        } else {
+          existing.high = Math.max(existing.high, bar.high);
+          existing.low = Math.min(existing.low, bar.low);
+          existing.close = bar.close;
+          existing.volume = (existing.volume || 0) + (bar.volume || 0);
+        }
       }
-      return this.applyLimit(weekly, targetLimit);
+      bars = Array.from(weekMap.values()).sort((a, b) => a.time - b.time);
+    } else if (plan.kind === "monthly") {
+      const monthMap = new Map<number, OHLCV>();
+      for (const bar of bars) {
+        const firstTime = getFirstOfMonth(bar.time);
+        const existing = monthMap.get(firstTime);
+        if (!existing) {
+          monthMap.set(firstTime, { ...bar, time: firstTime });
+        } else {
+          existing.high = Math.max(existing.high, bar.high);
+          existing.low = Math.min(existing.low, bar.low);
+          existing.close = bar.close;
+          existing.volume = (existing.volume || 0) + (bar.volume || 0);
+        }
+      }
+      bars = Array.from(monthMap.values()).sort((a, b) => a.time - b.time);
     }
 
-    if (plan.kind === "monthly") {
-      let monthly = aggregateDailyToMonthly(bars);
-      if (plan.multiplier && plan.multiplier > 1) {
-        monthly = this.groupMultiCandles(monthly, plan.multiplier);
-      }
-      return this.applyLimit(monthly, targetLimit);
-    }
-
-    if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
+    // 3. Timeframe-specific Aggregations
+    if (plan.multiplier && plan.multiplier > 1) {
+      bars = this.groupMultiCandles(bars, plan.multiplier);
+    } else if (plan.aggregateIntervalMs && plan.aggregateIntervalMs > 0) {
       bars = aggregateToCustomInterval(bars, plan.aggregateIntervalMs);
     }
 
@@ -937,6 +1060,14 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       effectiveFrom = tmp;
     }
 
+    // Upstox historical data genesis is 2000-01-01. Any query before 2000-01-01 returns HTTP 400 UDAPI1148: Invalid date range.
+    if (effectiveTo < UPSTOX_GENESIS_DATE) {
+      return { candles: [], provenGenesis: true };
+    }
+    if (effectiveFrom < UPSTOX_GENESIS_DATE) {
+      effectiveFrom = UPSTOX_GENESIS_DATE;
+    }
+
     const isIntraday = unit === "minutes" || unit === "hours";
     const isDailyOrAbove = unit === "days" || unit === "weeks" || unit === "months";
     const maxSpanDays = getUpstoxV3MaxSpanDays(unit, interval);
@@ -969,10 +1100,18 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
     while (sliceTo.getTime() >= fromDateObj.getTime() && sliceCount < maxSlices) {
       sliceCount++;
+      if (formatIstDate(sliceTo) < UPSTOX_GENESIS_DATE) {
+        provenGenesis = true;
+        break;
+      }
+
       const sliceFrom = new Date(sliceTo);
       sliceFrom.setUTCDate(sliceFrom.getUTCDate() - maxSpanDays);
       if (sliceFrom.getTime() < fromDateObj.getTime()) {
         sliceFrom.setTime(fromDateObj.getTime());
+      }
+      if (formatIstDate(sliceFrom) < UPSTOX_GENESIS_DATE) {
+        sliceFrom.setTime(new Date(UPSTOX_GENESIS_DATE).getTime());
       }
 
       const sliceToStr = formatIstDate(sliceTo);
@@ -1032,7 +1171,15 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       return { candles: [], ok: false, status: 429, emptySuccess: false };
     }
 
-    const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${fromDate}`;
+    if (toDate < UPSTOX_GENESIS_DATE) {
+      return { candles: [], ok: true, status: 200, emptySuccess: true };
+    }
+    const safeFromDate = fromDate < UPSTOX_GENESIS_DATE ? UPSTOX_GENESIS_DATE : fromDate;
+    if (safeFromDate > toDate) {
+      return { candles: [], ok: true, status: 200, emptySuccess: true };
+    }
+
+    const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${safeFromDate}`;
     console.log("[UpstoxDataProvider:slice] Fetching:", url);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {

@@ -169,12 +169,12 @@ describe("Candle Merging & Multi-Timeframe Conversion", () => {
   it("converts daily bars into standard ISO Weekly candles (Monday to Sunday)", () => {
     // Week 1: Mon 2026-03-09 to Fri 2026-03-13
     // Week 2: Mon 2026-03-16 to Tue 2026-03-17 (active ongoing week)
-    const monW1 = Date.UTC(2026, 2, 9, 3, 45, 0); // 09:15 IST
-    const wedW1 = Date.UTC(2026, 2, 11, 3, 45, 0);
-    const friW1 = Date.UTC(2026, 2, 13, 3, 45, 0);
+    const monW1 = Date.UTC(2026, 2, 9, 0, 0, 0); // 00:00:00 UTC
+    const wedW1 = Date.UTC(2026, 2, 11, 0, 0, 0);
+    const friW1 = Date.UTC(2026, 2, 13, 0, 0, 0);
 
-    const monW2 = Date.UTC(2026, 2, 16, 3, 45, 0);
-    const tueW2 = Date.UTC(2026, 2, 17, 3, 45, 0); // today's live intraday daily bar
+    const monW2 = Date.UTC(2026, 2, 16, 0, 0, 0);
+    const tueW2 = Date.UTC(2026, 2, 17, 0, 0, 0); // today's live intraday daily bar
 
     const dailyBars: OHLCV[] = [
       { time: monW1, open: 100, high: 105, low: 95, close: 102, volume: 1000 },

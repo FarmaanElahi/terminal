@@ -58,6 +58,44 @@ export interface CandleCacheEntry {
 // ─── Timeframe & Calendar Helper Utilities ───────────────────────────────────
 
 /**
+ * Normalizes an Upstox candle time string or ISO string into an epoch ms timestamp.
+ * Daily, Weekly, and Monthly bars are strictly normalized to 00:00:00.000 UTC of the
+ * calendar trading date (Date.UTC(y, m - 1, d)), ensuring perfect alignment with
+ * Vela Charts and TradingView timescale standards, avoiding 18:30 UTC day-boundary offsets.
+ */
+export function normalizeUpstoxCandleTime(rawTime: string, isDailyOrAbove: boolean): number {
+  if (isDailyOrAbove) {
+    const datePart = rawTime.slice(0, 10);
+    const parts = datePart.split("-").map(Number);
+    const year = parts[0];
+    const month = parts[1];
+    const day = parts[2];
+    if (year !== undefined && month !== undefined && day !== undefined && !isNaN(year) && !isNaN(month) && !isNaN(day)) {
+      return Date.UTC(year, month - 1, day);
+    }
+  }
+  return new Date(rawTime).getTime();
+}
+
+/**
+ * Returns the epoch ms timestamp for Monday 00:00:00.000 UTC of the ISO calendar week containing timestampMs.
+ */
+export function getMondayOfIsoWeek(timestampMs: number): number {
+  const d = new Date(timestampMs);
+  const day = d.getUTCDay(); // 0 is Sun, 1 is Mon, ..., 6 is Sat
+  const diff = d.getUTCDate() - day + (day === 0 ? -6 : 1);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), diff);
+}
+
+/**
+ * Returns the epoch ms timestamp for the 1st of the month 00:00:00.000 UTC containing timestampMs.
+ */
+export function getFirstOfMonth(timestampMs: number): number {
+  const d = new Date(timestampMs);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+}
+
+/**
  * Formats a Date into YYYY-MM-DD in Asia/Kolkata (IST) timezone.
  */
 export function formatIstDate(date: Date): string {
@@ -202,7 +240,7 @@ export function aggregateDailyToWeekly(dailyBars: ReadonlyArray<OHLCV>): OHLCV[]
     const wKey = getIsoWeekKey(bar.time);
     if (curWeek === null || curWeekKey !== wKey) {
       if (curWeek !== null) weekly.push(curWeek);
-      curWeek = { ...bar };
+      curWeek = { ...bar, time: getMondayOfIsoWeek(bar.time) };
       curWeekKey = wKey;
     } else {
       if (bar.high > curWeek.high) curWeek.high = bar.high;
@@ -229,7 +267,7 @@ export function aggregateDailyToMonthly(dailyBars: ReadonlyArray<OHLCV>): OHLCV[
     const mKey = getMonthKey(bar.time);
     if (curMonth === null || curMonthKey !== mKey) {
       if (curMonth !== null) monthly.push(curMonth);
-      curMonth = { ...bar };
+      curMonth = { ...bar, time: getFirstOfMonth(bar.time) };
       curMonthKey = mKey;
     } else {
       if (bar.high > curMonth.high) curMonth.high = bar.high;
@@ -616,7 +654,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       if (entry && entry.bars.length > 0 && rangeTo != null) {
         const firstBarTime = entry.bars[0]?.time ?? 0;
         if (rangeTo <= firstBarTime) {
-          fetchTo = entry.oldestDateStr;
+          fetchTo = formatIstDate(new Date(rangeTo));
           fetchFrom = stepDateBack(fetchTo, minLookbackDays);
         }
       }
@@ -647,9 +685,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       ? bars.filter((b) => b.time < rangeTo).length === 0
       : bars.length === 0;
 
-    if (needsGapBridge) {
+    if (needsGapBridge && !entry?.genesisReached) {
       const bridgeDays = isDailyBase ? Math.max(90, Math.ceil(targetLimit * 1.6)) : 14;
-      const bridgeTo = entry ? entry.oldestDateStr : fromDate;
+      const oldestBar = entry?.bars[0];
+      const bridgeTo = oldestBar ? formatIstDate(new Date(oldestBar.time)) : toDate;
       const bridgeFrom = stepDateBack(bridgeTo, bridgeDays);
 
       await this.ensureDataFetchedAndCached(
@@ -685,7 +724,9 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       ) {
         fillAttempts++;
         const prevCount = entry.bars.length;
-        const fetchTo = entry.oldestDateStr;
+        const oldestTime = entry.bars[0]?.time;
+        if (oldestTime === undefined) break;
+        const fetchTo = formatIstDate(new Date(oldestTime));
         const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
 
         await this.ensureDataFetchedAndCached(
@@ -702,7 +743,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
         entry = this.candleCache.get(cacheKey);
         if (!entry || entry.bars.length <= prevCount) {
-          if (entry) entry.genesisReached = true;
           break;
         }
 
@@ -712,49 +752,46 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         }
       }
     } else if (rangeFrom != null && entry && !entry.genesisReached) {
-      const oldestBarTime = entry.bars[0]?.time ?? Infinity;
-      if (oldestBarTime > rangeFrom) {
-        let fillAttempts = 0;
-        while (
-          (entry.bars[0]?.time ?? Infinity) > rangeFrom &&
-          !entry.genesisReached &&
-          fillAttempts < 10 &&
-          Date.now() >= this.rateLimitedUntil
-        ) {
-          fillAttempts++;
-          const prevCount = entry.bars.length;
-          const fetchTo = entry.oldestDateStr;
-          const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
+      let fillAttempts = 0;
+      while (
+        (entry.bars[0]?.time ?? Infinity) > rangeFrom &&
+        !entry.genesisReached &&
+        fillAttempts < 10 &&
+        Date.now() >= this.rateLimitedUntil
+      ) {
+        fillAttempts++;
+        const prevCount = entry.bars.length;
+        const oldestTime = entry.bars[0]?.time;
+        if (oldestTime === undefined) break;
+        const fetchTo = formatIstDate(new Date(oldestTime));
+        const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
 
-          await this.ensureDataFetchedAndCached(
-            encodedKey,
-            cacheKey,
-            cacheUnit,
-            cacheInterval,
-            fetchTo,
-            fetchFrom,
-            effectiveBaseLimit,
-            false,
-            isDailyBase,
-          );
+        await this.ensureDataFetchedAndCached(
+          encodedKey,
+          cacheKey,
+          cacheUnit,
+          cacheInterval,
+          fetchTo,
+          fetchFrom,
+          effectiveBaseLimit,
+          false,
+          isDailyBase,
+        );
 
-          entry = this.candleCache.get(cacheKey);
-          if (!entry || entry.bars.length <= prevCount) {
-            if (entry) entry.genesisReached = true;
-            break;
-          }
+        entry = this.candleCache.get(cacheKey);
+        if (!entry || entry.bars.length <= prevCount) {
+          break;
         }
-        bars = entry ? entry.bars : [];
-        if (rangeTo != null) {
-          bars = bars.filter((b) => b.time <= rangeTo);
-        }
+      }
+      bars = entry ? entry.bars : [];
+      if (rangeTo != null) {
+        bars = bars.filter((b) => b.time <= rangeTo);
       }
     }
 
     // Apply lower bound filter (rangeFrom) if requested
     if (rangeFrom != null) {
-      const inFrom = bars.filter((b) => b.time >= rangeFrom);
-      if (inFrom.length > 0) bars = inFrom;
+      bars = bars.filter((b) => b.time >= rangeFrom);
     }
 
     // ── Timeframe-specific Aggregations ──────────────────────────────────────
@@ -849,12 +886,13 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
           return;
         }
 
-        const [histCandles, liveCandles] = await Promise.all([
+        const isDailyOrAbove = unit === "days" || unit === "weeks" || unit === "months";
+        const [histResult, liveCandles] = await Promise.all([
           this.fetchV3HistoricalCandles(encodedKey, unit, interval, toDate, fromDate, targetLimit),
           isLiveQuery
             ? (isDailyBase
                 ? this.fetchTodayDailyBar(encodedKey).then((b) => (b ? [b] : [])).catch(() => [])
-                : this.fetchV3IntradayCandles(encodedKey, unit, interval).catch(() => []))
+                : this.fetchV3IntradayCandles(encodedKey, unit, interval, false).catch(() => []))
             : Promise.resolve([]),
         ]);
 
@@ -876,18 +914,23 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
           entry.lastLiveFetchMs = Date.now();
         }
 
-        const spanDays = Math.ceil(
-          (new Date(toDate).getTime() - new Date(fromDate).getTime()) / 86_400_000,
-        );
-        if (histCandles.length === 0 && !isLiveQuery && spanDays >= 7) {
+        if (histResult.provenGenesis) {
           entry.genesisReached = true;
         }
 
-        const combined = mergeCandles(entry.bars, mergeCandles(histCandles, liveCandles));
+        const combined = mergeCandles(entry.bars, mergeCandles(histResult.candles, liveCandles));
         entry.bars = combined;
 
-        if (fromDate < entry.oldestDateStr) entry.oldestDateStr = fromDate;
-        if (toDate > entry.newestDateStr) entry.newestDateStr = toDate;
+        if (entry.bars.length > 0) {
+          const oldestBar = entry.bars[0];
+          if (oldestBar) {
+            entry.oldestDateStr = formatIstDate(new Date(oldestBar.time));
+          }
+          const newestBar = entry.bars[entry.bars.length - 1];
+          if (newestBar) {
+            entry.newestDateStr = formatIstDate(new Date(newestBar.time));
+          }
+        }
 
         if (entry.bars.length > 50_000) {
           entry.bars = entry.bars.slice(-50_000);
@@ -918,7 +961,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     toDate: string,
     fromDate: string,
     targetLimit?: number,
-  ): Promise<OHLCV[]> {
+  ): Promise<{ candles: OHLCV[]; provenGenesis: boolean }> {
     let effectiveTo = toDate;
     let effectiveFrom = fromDate;
 
@@ -930,6 +973,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     const isIntraday = unit === "minutes" || unit === "hours";
+    const isDailyOrAbove = unit === "days" || unit === "weeks" || unit === "months";
     const maxSpanDays = isIntraday ? 25 : 2500;
     const maxSlices = isIntraday ? 12 : 5;
 
@@ -938,13 +982,25 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const diffDays = Math.ceil((toDateObj.getTime() - fromDateObj.getTime()) / 86_400_000);
 
     if (diffDays <= maxSpanDays) {
-      return this.fetchV3HistoricalSingleSlice(encodedKey, unit, interval, effectiveTo, effectiveFrom);
+      const slice = await this.fetchV3HistoricalSingleSlice(
+        encodedKey,
+        unit,
+        interval,
+        effectiveTo,
+        effectiveFrom,
+        isDailyOrAbove,
+      );
+      return {
+        candles: slice.candles,
+        provenGenesis: slice.emptySuccess && diffDays >= (isIntraday ? 25 : 90),
+      };
     }
 
     // Chunk backwards from effectiveTo to effectiveFrom in slices of maxSpanDays
     const allCandlesMap = new Map<number, OHLCV>();
     let sliceTo = new Date(toDateObj);
     let sliceCount = 0;
+    let provenGenesis = false;
 
     while (sliceTo.getTime() >= fromDateObj.getTime() && sliceCount < maxSlices) {
       sliceCount++;
@@ -957,20 +1013,27 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       const sliceToStr = formatIstDate(sliceTo);
       const sliceFromStr = formatIstDate(sliceFrom);
 
-      const chunk = await this.fetchV3HistoricalSingleSlice(
+      const sliceResult = await this.fetchV3HistoricalSingleSlice(
         encodedKey,
         unit,
         interval,
         sliceToStr,
         sliceFromStr,
+        isDailyOrAbove,
       );
 
-      // If Upstox returned no candles for this slice, stop immediately
-      if (chunk.length === 0) {
+      // If Upstox returned rate-limit or HTTP error, stop chunking without marking genesis
+      if (!sliceResult.ok) {
         break;
       }
 
-      for (const bar of chunk) {
+      // If Upstox returned an empty success slice over a full slice span, mark proven genesis
+      if (sliceResult.emptySuccess) {
+        provenGenesis = true;
+        break;
+      }
+
+      for (const bar of sliceResult.candles) {
         allCandlesMap.set(bar.time, bar);
       }
 
@@ -985,7 +1048,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
     const merged = Array.from(allCandlesMap.values());
     merged.sort((a, b) => a.time - b.time);
-    return merged;
+    return { candles: merged, provenGenesis };
   }
 
   /**
@@ -997,7 +1060,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     interval: number,
     toDate: string,
     fromDate: string,
-  ): Promise<OHLCV[]> {
+    isDailyOrAbove = false,
+  ): Promise<{ candles: OHLCV[]; ok: boolean; status: number; emptySuccess: boolean }> {
     const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${fromDate}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
@@ -1012,7 +1076,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       }
       const errText = await resp.text().catch(() => "");
       console.warn(`[UpstoxDataProvider] Historical V3 fetch failed HTTP ${resp.status} (${url}): ${errText}`);
-      return [];
+      return { candles: [], ok: false, status: resp.status, emptySuccess: false };
     }
 
     const json = (await resp.json()) as {
@@ -1020,7 +1084,11 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       data?: { candles?: Array<[string, number, number, number, number, number, number]> };
     };
 
-    return this.parseV3Candles(json.data?.candles);
+    const rawCandles = json.data?.candles;
+    const candles = this.parseV3Candles(rawCandles, isDailyOrAbove);
+    const emptySuccess = Array.isArray(rawCandles) && rawCandles.length === 0 && json.status === "success";
+
+    return { candles, ok: true, status: resp.status, emptySuccess };
   }
 
   /**
@@ -1031,6 +1099,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     encodedKey: string,
     unit: string,
     interval: number,
+    isDailyOrAbove = false,
   ): Promise<OHLCV[]> {
     const url = `${UPSTOX_V3_INTRADAY_URL}/${encodedKey}/${unit}/${interval}`;
     const headers: Record<string, string> = { Accept: "application/json" };
@@ -1052,22 +1121,26 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       data?: { candles?: Array<[string, number, number, number, number, number, number]> };
     };
 
-    return this.parseV3Candles(json.data?.candles);
+    return this.parseV3Candles(json.data?.candles, isDailyOrAbove);
   }
 
   /**
    * Fetches or constructs today's live daily candle.
    * Tries intraday days/1 first; falls back to aggregating intraday minutes/1 into a daily candle.
+   * Ensures the resulting daily bar's timestamp is normalized to 00:00:00.000 UTC of that session.
    */
   private async fetchTodayDailyBar(encodedKey: string): Promise<OHLCV | null> {
     // 1. Try intraday days/1
-    const dayBars = await this.fetchV3IntradayCandles(encodedKey, "days", 1);
+    const dayBars = await this.fetchV3IntradayCandles(encodedKey, "days", 1, true);
     if (dayBars.length > 0) {
-      return dayBars[dayBars.length - 1] || null;
+      const last = dayBars[dayBars.length - 1];
+      if (last) {
+        return last;
+      }
     }
 
     // 2. Fallback: Aggregate today's intraday 1-minute bars
-    const minuteBars = await this.fetchV3IntradayCandles(encodedKey, "minutes", 1);
+    const minuteBars = await this.fetchV3IntradayCandles(encodedKey, "minutes", 1, false);
     if (minuteBars.length === 0) return null;
 
     const first = minuteBars[0];
@@ -1084,8 +1157,15 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       volume += b.volume;
     }
 
+    const firstDateStr = formatIstDate(new Date(first.time));
+    const parts = firstDateStr.split("-").map(Number);
+    const y = parts[0];
+    const m = parts[1];
+    const d = parts[2];
+    const barTime = y !== undefined && m !== undefined && d !== undefined ? Date.UTC(y, m - 1, d) : first.time;
+
     return {
-      time: first.time,
+      time: barTime,
       open: first.open,
       high,
       low,
@@ -1096,11 +1176,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
 
   private parseV3Candles(
     rawCandles?: Array<[string, number, number, number, number, number, number]>,
+    isDailyOrAbove = false,
   ): OHLCV[] {
     if (!Array.isArray(rawCandles) || rawCandles.length === 0) return [];
 
     const bars: OHLCV[] = rawCandles.map((c) => ({
-      time: new Date(c[0]).getTime(),
+      time: normalizeUpstoxCandleTime(c[0], isDailyOrAbove),
       open: Number(c[1]),
       high: Number(c[2]),
       low: Number(c[3]),

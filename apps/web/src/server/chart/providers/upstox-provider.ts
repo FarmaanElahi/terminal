@@ -469,6 +469,27 @@ export function resolveV3TimeframePlan(timeframe: string): V3TimeframePlan {
   if (minutes === 120) {
     return { kind: "intraday", v3Unit: "hours", v3Interval: 2 };
   }
+  if (minutes === 180) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: 3 };
+  }
+  if (minutes === 240) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: 4 };
+  }
+  if (minutes === 300) {
+    return { kind: "intraday", v3Unit: "hours", v3Interval: 5 };
+  }
+
+  // Vela sends 1440 for daily (1440 minutes = 1 day) and 10080 for weekly (10080 minutes = 7 days)
+  if (minutes === 1440) {
+    return { kind: "daily", v3Unit: "days", v3Interval: 1 };
+  }
+  if (minutes === 10080) {
+    return { kind: "weekly", v3Unit: "weeks", v3Interval: 1 };
+  }
+  if (minutes === 43200) {
+    // ~30 days = monthly
+    return { kind: "monthly", v3Unit: "months", v3Interval: 1 };
+  }
 
   // Upstox V3 supports minutes 1..300 natively!
   if (minutes >= 1 && minutes <= 300) {

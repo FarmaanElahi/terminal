@@ -87,15 +87,20 @@ describe("VelaWorkspacePage", () => {
       timeframe: "1D",
       theme: "dark",
       layout: "1",
+      persist: "terminal-vela-workspace",
     });
 
     expect(mockWorkspaceConstructor).toHaveBeenCalledTimes(1);
-    const [passedContainer, passedOpts] = mockWorkspaceConstructor.mock.calls[0];
+    const firstCall = mockWorkspaceConstructor.mock.calls[0];
+    expect(firstCall).toBeDefined();
+    if (!firstCall) throw new Error("Expected constructor call");
+    const [passedContainer, passedOpts] = firstCall;
     expect(passedContainer).toBe(container);
     expect(passedOpts.symbol).toBe("NSE:NIFTY");
     expect(passedOpts.timeframe).toBe("1D");
     expect(passedOpts.layout).toBe("1");
     expect(passedOpts.theme).toBe("dark");
+    expect(passedOpts.persist).toBe("terminal-vela-workspace");
     expect(typeof passedOpts.providers.terminal).toBe("function");
     expect(typeof passedOpts.providers.nse).toBe("function");
     expect(typeof passedOpts.providers.bse).toBe("function");

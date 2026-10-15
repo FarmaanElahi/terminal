@@ -33,7 +33,16 @@ export function VelaWorkspacePage(): React.ReactElement {
       timeframe: DEFAULT_TIMEFRAME,
       theme,
       layout: "1",
+      persist: "terminal-vela-workspace",
     });
+
+    if (searchParams.has("symbol")) {
+      try {
+        workspace.active.setSymbol(symbol);
+      } catch (err) {
+        console.warn("[VelaWorkspacePage] Could not apply explicit URL symbol:", err);
+      }
+    }
 
     workspaceRef.current = workspace;
 

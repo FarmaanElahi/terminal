@@ -45,12 +45,24 @@ app.use(
 // ─── Health check ──────────────────────────────────────────────────────────────
 app.get("/api/health", async (c) => {
   let scannerStatus = null;
+  let testScan = null;
   if (c.env?.SCANNER_DO) {
     try {
       const doId = c.env.SCANNER_DO.idFromName("market:india");
       const stub = c.env.SCANNER_DO.get(doId);
+      if (c.req.query("reset") === "true") {
+        try { await stub.fetch(new Request("http://internal/reset")); } catch {}
+      }
       if (c.req.query("refresh") === "true") {
-        await (stub as any).refreshQuotes("india");
+        testScan = await stub.scan({
+          market: "india",
+          symbols: ["NSE:HCLTECH"],
+          columns: [
+            { id: "c", formula: "close" },
+            { id: "v", formula: "volume" },
+            { id: "chg%", formula: "change_percent" },
+          ],
+        });
       }
       scannerStatus = await stub.getStatus();
     } catch (err: any) {
@@ -61,6 +73,7 @@ app.get("/api/health", async (c) => {
     status: "ok",
     service: "terminal-web",
     scannerStatus,
+    testScan,
   });
 });
 

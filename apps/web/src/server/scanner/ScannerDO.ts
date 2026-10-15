@@ -168,6 +168,15 @@ export class ScannerDO extends DurableObject<Env> {
       return Response.json({ ok: true, count: Object.keys(instruments).length, market });
     }
 
+    if (url.pathname === "/reset") {
+      for (const ws of this.ctx.getWebSockets()) {
+        try { ws.close(1012, "Resetting DO"); } catch {}
+      }
+      this.feedService.dispose();
+      this.ctx.abort("Manual reset requested");
+      return Response.json({ ok: true });
+    }
+
     return new Response("Not found", { status: 404 });
   }
 

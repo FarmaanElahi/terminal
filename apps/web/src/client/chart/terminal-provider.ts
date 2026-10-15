@@ -47,6 +47,9 @@ export class TerminalDataProvider {
   /** Map of req_id -> in-flight promise handlers */
   private readonly inFlight = new Map<string, InFlightRequest>();
 
+  /** Map of request key -> in-flight promise to coalesce duplicate calls */
+  private readonly inFlightByKey = new Map<string, Promise<OHLCV[]>>();
+
   /** Map of channel key (`${ticker}:${timeframe}`) -> Set of onBar callbacks */
   private readonly subscriptions = new Map<string, Set<(bar: OHLCV) => void>>();
 
@@ -237,11 +240,27 @@ export class TerminalDataProvider {
 
   /**
    * Fetches historical bars for symbol and timeframe over WebSocket.
+   * Coalesces identical concurrent in-flight requests to eliminate duplicate socket messages.
    */
   async getBars(ticker: string, timeframe: string, range?: DataRange): Promise<OHLCV[]> {
     this.connect();
     const resolvedTicker = this.resolveTicker(ticker);
+    const key = `${resolvedTicker}:${timeframe}:${range?.from ?? ""}:${range?.to ?? ""}:${range?.limit ?? ""}`;
 
+    const existing = this.inFlightByKey.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = this.doGetBars(resolvedTicker, timeframe, range).finally(() => {
+      this.inFlightByKey.delete(key);
+    });
+
+    this.inFlightByKey.set(key, promise);
+    return promise;
+  }
+
+  private doGetBars(resolvedTicker: string, timeframe: string, range?: DataRange): Promise<OHLCV[]> {
     return new Promise<OHLCV[]>((resolve, reject) => {
       const reqId = `req_${Math.random().toString(36).slice(2)}_${Date.now()}`;
 
@@ -419,18 +438,30 @@ export class TerminalDataProvider {
     // Normalize cur to start of day UTC
     cur.setUTCHours(0, 0, 0, 0);
 
+    const isCrypto = cal.exchange === "BINANCE" || cal.exchange === "CRYPTO";
+    const openHourStr = String(cal.session.openHour).padStart(2, "0");
+    const openMinuteStr = String(cal.session.openMinute).padStart(2, "0");
+    const closeHourStr = String(cal.session.closeHour).padStart(2, "0");
+    const closeMinuteStr = String(cal.session.closeMinute).padStart(2, "0");
+
     while (cur.getTime() <= end.getTime()) {
       const dayOfWeek = cur.getUTCDay();
       const dateStr = cur.toISOString().slice(0, 10);
 
       // Skip weekends (unless 24/7 like Crypto) and known holidays
       const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-      const isCrypto = cal.exchange === "BINANCE" || cal.exchange === "CRYPTO";
 
       if ((isCrypto || !isWeekend) && !holidaySet.has(dateStr)) {
-        const openMs = cur.getTime() + (cal.session.openHour * 60 + cal.session.openMinute) * 60_000;
-        const closeMs = cur.getTime() + (cal.session.closeHour * 60 + cal.session.closeMinute) * 60_000;
-        windows.push([openMs, closeMs]);
+        if (isCrypto) {
+          const openMs = cur.getTime();
+          const closeMs = cur.getTime() + 86_400_000;
+          windows.push([openMs, closeMs]);
+        } else {
+          // Indian exchanges (NSE/BSE) operate in Asia/Kolkata (+05:30)
+          const openMs = new Date(`${dateStr}T${openHourStr}:${openMinuteStr}:00+05:30`).getTime();
+          const closeMs = new Date(`${dateStr}T${closeHourStr}:${closeMinuteStr}:00+05:30`).getTime();
+          windows.push([openMs, closeMs]);
+        }
       }
 
       cur.setUTCDate(cur.getUTCDate() + 1);

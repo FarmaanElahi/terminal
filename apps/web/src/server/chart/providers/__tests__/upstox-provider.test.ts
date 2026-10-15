@@ -522,3 +522,214 @@ describe("UpstoxDataProvider V3 Integration", () => {
     fetchSpy.mockRestore();
   });
 });
+
+describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () => {
+  let mockEnv: Env;
+  let mockBucket: any;
+
+  beforeEach(() => {
+    mockBucket = {
+      get: vi.fn().mockResolvedValue({
+        json: async () => ({
+          "NSE:RELIANCE": "NSE_EQ|INE002A01018",
+        }),
+      }),
+    };
+    mockEnv = {
+      SYMBOLS_BUCKET: mockBucket,
+      UPSTOX_ACCESS_TOKEN: "mock_token",
+    } as unknown as Env;
+  });
+
+  it("pre-fetches at least 25 calendar days for small intraday requests (e.g. 5 candles)", async () => {
+    let requestedUrl = "";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      requestedUrl = urlStr;
+      return {
+        ok: true,
+        json: async () => ({
+          status: "success",
+          data: {
+            candles: [
+              ["2026-10-15T09:15:00+05:30", 100, 105, 99, 102, 1000, 0],
+              ["2026-10-15T09:30:00+05:30", 102, 106, 101, 105, 1200, 0],
+            ],
+          },
+        }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // User or chart asks for just 5 candles on 15m
+    await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 5 });
+
+    expect(requestedUrl).toBeTruthy();
+    // Parse toDate and fromDate from URL: /v3/historical-candle/{key}/{unit}/{interval}/{toDate}/{fromDate}
+    const parts = requestedUrl.split("/");
+    const fromDate = parts[parts.length - 1];
+    const toDate = parts[parts.length - 2];
+    const diffDays = Math.round((new Date(toDate!).getTime() - new Date(fromDate!).getTime()) / 86_400_000);
+
+    // Verified: Upstox request span is at least 25 calendar days even though only 5 candles were requested!
+    expect(diffDays).toBeGreaterThanOrEqual(25);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("serves subsequent small slice requests directly from cache with ZERO additional Upstox calls", async () => {
+    const historicalBars = [
+      ["2026-10-10T09:15:00+05:30", 100, 105, 99, 102, 1000, 0],
+      ["2026-10-11T09:15:00+05:30", 102, 106, 101, 104, 1100, 0],
+      ["2026-10-12T09:15:00+05:30", 104, 108, 103, 107, 1200, 0],
+      ["2026-10-13T09:15:00+05:30", 107, 110, 105, 109, 1300, 0],
+      ["2026-10-14T09:15:00+05:30", 109, 112, 108, 111, 1400, 0],
+    ];
+
+    let fetchCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      fetchCount++;
+      return {
+        ok: true,
+        json: async () => ({ status: "success", data: { candles: historicalBars } }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+
+    // Request 1: Initial load
+    const bars1 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 2 });
+    expect(bars1.length).toBe(2);
+    expect(fetchCount).toBe(1);
+
+    // Request 2: Chart asks for another 3 candles in the same window (e.g. scroll or indicator)
+    const bars2 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 3 });
+    expect(bars2.length).toBe(3);
+    // Fetch count did NOT increase — served 100% from in-memory cache!
+    expect(fetchCount).toBe(1);
+
+    // Request 3: Chart asks for 4 candles
+    const bars3 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 4 });
+    expect(bars3.length).toBe(4);
+    // Still 1 fetch!
+    expect(fetchCount).toBe(1);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("shares cached daily bars across 1D, 1W, and 1M without duplicate Upstox calls", async () => {
+    const dailyCandles = [
+      ["2026-03-02T09:15:00+05:30", 100, 105, 95, 102, 1000, 0],
+      ["2026-03-03T09:15:00+05:30", 102, 110, 100, 108, 1500, 0],
+      ["2026-03-04T09:15:00+05:30", 108, 112, 106, 110, 1200, 0],
+    ];
+
+    let fetchCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      fetchCount++;
+      return {
+        ok: true,
+        json: async () => ({ status: "success", data: { candles: dailyCandles } }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+
+    // 1. Query Daily
+    const dailyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", {});
+    expect(dailyBars.length).toBe(3);
+    expect(fetchCount).toBe(1);
+
+    // 2. Query Weekly — should reuse daily cache
+    const weeklyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", {});
+    expect(weeklyBars.length).toBe(1);
+    expect(fetchCount).toBe(1); // Zero additional calls!
+
+    // 3. Query Monthly — should reuse daily cache
+    const monthlyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1M", {});
+    expect(monthlyBars.length).toBe(1);
+    expect(fetchCount).toBe(1); // Zero additional calls!
+
+    fetchSpy.mockRestore();
+  });
+
+  it("coalesces concurrent requests for the same symbol and timeframe into a single fetch", async () => {
+    let fetchCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      fetchCount++;
+      // Simulate network latency
+      await new Promise((r) => setTimeout(r, 20));
+      return {
+        ok: true,
+        json: async () => ({
+          status: "success",
+          data: {
+            candles: [["2026-10-15T09:15:00+05:30", 500, 510, 495, 505, 1000, 0]],
+          },
+        }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+
+    // Fire 3 concurrent requests simultaneously (e.g. 3 chart panels or indicators mounting)
+    const [res1, res2, res3] = await Promise.all([
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
+      provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 }),
+    ]);
+
+    expect(res1.length).toBe(1);
+    expect(res2.length).toBe(1);
+    expect(res3.length).toBe(1);
+    // Coalesced into exactly 1 HTTP call
+    expect(fetchCount).toBe(1);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("backs off and enters cooldown when Upstox responds with HTTP 429 Too Many Requests", async () => {
+    let callCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      callCount++;
+      return {
+        ok: false,
+        status: 429,
+        text: async () => "Rate limit exceeded",
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+
+    // First call triggers 429
+    const bars1 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", {});
+    expect(bars1.length).toBe(0);
+    expect(callCount).toBe(1);
+
+    // Second call immediately afterwards should be blocked by cooldown, not hammering Upstox
+    const bars2 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", {});
+    expect(bars2.length).toBe(0);
+    expect(callCount).toBe(1); // Did not make a second request to Upstox!
+
+    fetchSpy.mockRestore();
+  });
+});

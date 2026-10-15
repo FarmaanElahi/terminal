@@ -27,6 +27,10 @@
       {
         "name": "ALERTS_DO",
         "class_name": "AlertsDO"
+      },
+      {
+        "name": "CHART_DO",
+        "class_name": "ChartDO"
       }
     ]
   },
@@ -46,6 +50,10 @@
     {
       "tag": "v4",
       "new_sqlite_classes": ["AlertsDO"]
+    },
+    {
+      "tag": "v5",
+      "new_sqlite_classes": ["ChartDO"]
     }
   ],
   "r2_buckets": [

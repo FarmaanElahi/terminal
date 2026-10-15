@@ -17,6 +17,7 @@ import userDataRoute from "./routes/user-data";
 import brokerRoute from "./routes/broker";
 import journalRoute from "./routes/journal";
 import earningsRoute from "./routes/earnings";
+import chartRoute from "./routes/chart";
 import { getAuth } from "./auth/auth";
 import { authRoutes, adminRoutes } from "./auth/routes";
 import { requireAuth } from "./auth/middleware";
@@ -25,9 +26,10 @@ import { getDb } from "./db/client";
 import { syncAllActiveBrokerAccounts } from "./journal/zerodha-sync";
 import { syncEarningsCalendar } from "./earnings/earnings-service";
 
-// Re-export DO for wrangler to pick up
+// Re-export DOs for wrangler to pick up
 export { ScannerDO } from "./scanner/ScannerDO";
 export { AlertsDO } from "./alerts/AlertsDO";
+export { ChartDO } from "./chart/ChartDO";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -91,7 +93,8 @@ app.route("/api/admin", adminRoutes);
 app.use("/api/*", async (c, next) => {
   if (
     c.req.path === "/api/health" ||
-    c.req.path.startsWith("/api/auth")
+    c.req.path.startsWith("/api/auth") ||
+    c.req.path.startsWith("/api/chart")
   ) {
     return next();
   }
@@ -102,7 +105,23 @@ app.use("/proxy/*", (c, next) => requireAuth(c as any, next));
 app.use("/scan", (c, next) => requireAuth(c as any, next));
 app.use("/scan/*", (c, next) => requireAuth(c as any, next));
 
+// ─── Real-Time Chart WebSocket Gateway ────────────────────────────────────────
+const handleChartWs = async (c: import("hono").Context<{ Bindings: Env }>) => {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
+    return c.text("Expected WebSocket", 426);
+  }
+  if (!c.env.CHART_DO) {
+    return c.text("CHART_DO binding not configured", 500);
+  }
+  const stub = c.env.CHART_DO.get(c.env.CHART_DO.idFromName("global"));
+  return stub.fetch(c.req.raw);
+};
+
+app.get("/ws/chart", handleChartWs);
+app.get("/api/chart/ws", handleChartWs);
+
 // ─── API routes ────────────────────────────────────────────────────────────────
+app.route("/api/chart", chartRoute);
 app.route("/api/symbols", symbolsRoute);
 app.route("/api/screener", screenerRoute);
 app.route("/api/alerts", alertsRoute);

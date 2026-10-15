@@ -2,12 +2,14 @@
  * Worker environment bindings for apps/web.
  */
 import type { AlertsDO } from "./alerts/AlertsDO";
+import type { ChartDO } from "./chart/ChartDO";
 import type { ScannerDO } from "./scanner/ScannerDO";
 
 export interface Env {
   ASSETS: Fetcher;
   SCANNER_DO: DurableObjectNamespace<ScannerDO>;
   ALERTS_DO: DurableObjectNamespace<AlertsDO>;
+  CHART_DO: DurableObjectNamespace<ChartDO>;
   BUCKET: R2Bucket;
   SYMBOLS_BUCKET: R2Bucket;
   DB: D1Database;

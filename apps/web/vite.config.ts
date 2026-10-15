@@ -13,6 +13,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+      ...(process.env.VITEST
+        ? {
+            "cloudflare:workers": path.resolve(
+              __dirname,
+              "./src/test/cloudflare-workers-mock.ts",
+            ),
+          }
+        : {}),
     },
   },
 });

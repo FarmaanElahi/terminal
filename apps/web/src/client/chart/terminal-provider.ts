@@ -1,0 +1,420 @@
+/**
+ * Terminal Unified Vela DataProvider.
+ * Conforms to @luxalgo/vela DataProvider interface.
+ * Connects to the global ChartDO WebSocket (/ws/chart) for high-speed
+ * streaming (getBars, subscribe) and queries /api/chart/* for catalog and calendar data.
+ * Zero broker naming leaks (Upstox/Fyers/IBKR) in client code.
+ * Zero non-null assertions (!).
+ */
+
+import type { ServerChartMessage } from "../../server/chart/protocol.js";
+import type {
+  ExchangeCalendarInfo,
+  OHLCV,
+  SymbolDescriptor,
+} from "../../server/chart/providers/types.js";
+
+export interface DataRange {
+  from?: number; // Epoch ms
+  to?: number;   // Epoch ms
+  limit?: number;
+  session?: string;
+}
+
+export interface TerminalDataProviderOptions {
+  wsUrl?: string;
+  apiUrl?: string;
+}
+
+interface InFlightRequest {
+  resolve: (bars: OHLCV[]) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class TerminalDataProvider {
+  private readonly wsUrl: string;
+  private readonly apiUrl: string;
+
+  private ws: WebSocket | null = null;
+  private isConnecting = false;
+  private shouldReconnect = true;
+  private reconnectDelay = 1000;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Map of req_id -> in-flight promise handlers */
+  private readonly inFlight = new Map<string, InFlightRequest>();
+
+  /** Map of channel key (`${ticker}:${timeframe}`) -> Set of onBar callbacks */
+  private readonly subscriptions = new Map<string, Set<(bar: OHLCV) => void>>();
+
+  /** Cached symbol catalog */
+  private cachedSymbols: SymbolDescriptor[] | null = null;
+  private symbolsPromise: Promise<SymbolDescriptor[]> | null = null;
+
+  /** Cached exchange calendars */
+  private cachedCalendars: ExchangeCalendarInfo[] | null = null;
+  private calendarsPromise: Promise<ExchangeCalendarInfo[]> | null = null;
+
+  constructor(opts?: TerminalDataProviderOptions) {
+    if (opts?.wsUrl) {
+      this.wsUrl = opts.wsUrl;
+    } else if (typeof window !== "undefined") {
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      this.wsUrl = `${proto}//${window.location.host}/ws/chart`;
+    } else {
+      this.wsUrl = "ws://localhost:5173/ws/chart";
+    }
+
+    if (opts?.apiUrl) {
+      this.apiUrl = opts.apiUrl.replace(/\/$/, "");
+    } else if (typeof window !== "undefined") {
+      this.apiUrl = window.location.origin;
+    } else {
+      this.apiUrl = "http://localhost:5173";
+    }
+
+    // Auto-connect if in browser environment
+    if (typeof window !== "undefined") {
+      this.connect();
+    }
+  }
+
+  /** Pending send callbacks to flush when socket opens */
+  private readonly pendingSends: Array<() => void> = [];
+
+  // ─── WebSocket Connection Management ───────────────────────────────────────
+
+  connect(): void {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    this.isConnecting = true;
+    this.shouldReconnect = true;
+
+    try {
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+
+      ws.onopen = () => {
+        this.isConnecting = false;
+        this.reconnectDelay = 1000;
+
+        // Flush any queued requests that arrived while connecting
+        while (this.pendingSends.length > 0) {
+          const fn = this.pendingSends.shift();
+          try {
+            fn?.();
+          } catch (err) {
+            console.warn("[TerminalDataProvider] pending send error:", err);
+          }
+        }
+
+        // Re-subscribe all active channels upon reconnect
+        this.resubscribeAll();
+      };
+
+      ws.onmessage = (event: MessageEvent) => {
+        this.handleMessage(event.data);
+      };
+
+      ws.onclose = () => {
+        this.ws = null;
+        this.isConnecting = false;
+        if (this.shouldReconnect) {
+          this.scheduleReconnect();
+        }
+      };
+
+      ws.onerror = (err) => {
+        console.warn("[TerminalDataProvider] WebSocket error:", err);
+      };
+    } catch (err) {
+      this.isConnecting = false;
+      if (this.shouldReconnect) {
+        this.scheduleReconnect();
+      }
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connect();
+    }, this.reconnectDelay);
+    this.reconnectDelay = Math.min(this.reconnectDelay * 1.5, 30_000);
+  }
+
+  private handleMessage(raw: unknown): void {
+    if (typeof raw !== "string") return;
+
+    let msg: ServerChartMessage;
+    try {
+      msg = JSON.parse(raw) as ServerChartMessage;
+    } catch {
+      return;
+    }
+
+    if (!msg || typeof msg.type !== "string") return;
+
+    switch (msg.type) {
+      case "bars": {
+        const handler = this.inFlight.get(msg.req_id);
+        if (handler) {
+          clearTimeout(handler.timer);
+          this.inFlight.delete(msg.req_id);
+          handler.resolve(Array.from(msg.bars));
+        }
+        break;
+      }
+
+      case "bar_update": {
+        const key = `${msg.ticker}:${msg.timeframe}`;
+        const subs = this.subscriptions.get(key);
+        if (subs) {
+          for (const callback of subs) {
+            try {
+              callback(msg.bar);
+            } catch (err) {
+              console.warn("[TerminalDataProvider] onBar callback error:", err);
+            }
+          }
+        }
+        break;
+      }
+
+      case "error": {
+        if (msg.req_id) {
+          const handler = this.inFlight.get(msg.req_id);
+          if (handler) {
+            clearTimeout(handler.timer);
+            this.inFlight.delete(msg.req_id);
+            handler.reject(new Error(msg.message));
+          }
+        } else {
+          console.warn("[TerminalDataProvider] Server error:", msg.message);
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private send(payload: Record<string, unknown>): boolean {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
+  }
+
+  private resubscribeAll(): void {
+    for (const key of this.subscriptions.keys()) {
+      const colonIndex = key.lastIndexOf(":");
+      if (colonIndex > 0) {
+        const ticker = key.slice(0, colonIndex);
+        const timeframe = key.slice(colonIndex + 1);
+        this.send({ type: "subscribe", ticker, timeframe });
+      }
+    }
+  }
+
+  // ─── Vela DataProvider API ─────────────────────────────────────────────────
+
+  /**
+   * Fetches historical bars for symbol and timeframe over WebSocket.
+   */
+  async getBars(ticker: string, timeframe: string, range?: DataRange): Promise<OHLCV[]> {
+    this.connect();
+
+    return new Promise<OHLCV[]>((resolve, reject) => {
+      const reqId = `req_${Math.random().toString(36).slice(2)}_${Date.now()}`;
+
+      const timer = setTimeout(() => {
+        this.inFlight.delete(reqId);
+        reject(new Error(`getBars timed out for ${ticker} (${timeframe})`));
+      }, 15_000);
+
+      this.inFlight.set(reqId, { resolve, reject, timer });
+
+      const payload = {
+        type: "get_bars",
+        req_id: reqId,
+        ticker,
+        timeframe,
+        range,
+      };
+
+      if (!this.send(payload)) {
+        this.pendingSends.push(() => {
+          this.send(payload);
+        });
+      }
+    });
+  }
+
+  /**
+   * Subscribes to live real-time bar updates for symbol and timeframe.
+   * Calls `onBar` with forming candles.
+   * Returns an unsubscribe function.
+   */
+  subscribe(
+    ticker: string,
+    timeframe: string,
+    onBar: (bar: OHLCV) => void,
+  ): () => void {
+    this.connect();
+
+    const key = `${ticker}:${timeframe}`;
+    let subs = this.subscriptions.get(key);
+
+    if (!subs) {
+      subs = new Set();
+      this.subscriptions.set(key, subs);
+      this.send({ type: "subscribe", ticker, timeframe });
+    }
+
+    subs.add(onBar);
+
+    return () => {
+      const current = this.subscriptions.get(key);
+      if (current) {
+        current.delete(onBar);
+        if (current.size === 0) {
+          this.subscriptions.delete(key);
+          this.send({ type: "unsubscribe", ticker, timeframe });
+        }
+      }
+    };
+  }
+
+  /**
+   * Lists symbols available for autocomplete / search via GET /api/chart/symbols.
+   */
+  async listSymbols(): Promise<SymbolDescriptor[]> {
+    if (this.cachedSymbols) return this.cachedSymbols;
+    if (this.symbolsPromise) return this.symbolsPromise;
+
+    this.symbolsPromise = (async () => {
+      try {
+        const resp = await fetch(`${this.apiUrl}/api/chart/symbols`);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch symbols: HTTP ${resp.status}`);
+        }
+        const data = (await resp.json()) as SymbolDescriptor[];
+        this.cachedSymbols = Array.isArray(data) ? data : [];
+        return this.cachedSymbols;
+      } catch (err) {
+        console.warn("[TerminalDataProvider] listSymbols error:", err);
+        return [];
+      } finally {
+        this.symbolsPromise = null;
+      }
+    })();
+
+    return this.symbolsPromise;
+  }
+
+  /**
+   * Returns trading session calendar windows for the ticker's exchange via GET /api/chart/calendar.
+   */
+  async getCalendar(
+    ticker: string,
+    range: [number, number],
+  ): Promise<ReadonlyArray<readonly [number, number]>> {
+    const calendars = await this.fetchCalendars();
+    const colonIndex = ticker.indexOf(":");
+    const exchange = colonIndex > 0 ? ticker.slice(0, colonIndex).toUpperCase() : "NSE";
+
+    const exchCal = calendars.find((c) => c.exchange === exchange) || calendars[0];
+    if (!exchCal) return [];
+
+    // If precomputed windows are provided, filter within range
+    if (Array.isArray(exchCal.tradingWindows) && exchCal.tradingWindows.length > 0) {
+      const [fromMs, toMs] = range;
+      return exchCal.tradingWindows.filter(([openMs, closeMs]) => closeMs >= fromMs && openMs <= toMs);
+    }
+
+    // Otherwise compute trading windows using the session timings and holidays
+    return this.computeTradingWindows(exchCal, range[0], range[1]);
+  }
+
+  private async fetchCalendars(): Promise<ExchangeCalendarInfo[]> {
+    if (this.cachedCalendars) return this.cachedCalendars;
+    if (this.calendarsPromise) return this.calendarsPromise;
+
+    this.calendarsPromise = (async () => {
+      try {
+        const resp = await fetch(`${this.apiUrl}/api/chart/calendar`);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch calendars: HTTP ${resp.status}`);
+        }
+        const data = (await resp.json()) as ExchangeCalendarInfo[];
+        this.cachedCalendars = Array.isArray(data) ? data : [];
+        return this.cachedCalendars;
+      } catch (err) {
+        console.warn("[TerminalDataProvider] getCalendar error:", err);
+        return [];
+      } finally {
+        this.calendarsPromise = null;
+      }
+    })();
+
+    return this.calendarsPromise;
+  }
+
+  private computeTradingWindows(
+    cal: ExchangeCalendarInfo,
+    fromMs: number,
+    toMs: number,
+  ): ReadonlyArray<readonly [number, number]> {
+    const windows: Array<readonly [number, number]> = [];
+    const holidaySet = new Set(cal.holidays.map((h) => h.date));
+
+    const cur = new Date(fromMs);
+    const end = new Date(toMs);
+
+    // Normalize cur to start of day UTC
+    cur.setUTCHours(0, 0, 0, 0);
+
+    while (cur.getTime() <= end.getTime()) {
+      const dayOfWeek = cur.getUTCDay();
+      const dateStr = cur.toISOString().slice(0, 10);
+
+      // Skip weekends (unless 24/7 like Crypto) and known holidays
+      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      const isCrypto = cal.exchange === "BINANCE" || cal.exchange === "CRYPTO";
+
+      if ((isCrypto || !isWeekend) && !holidaySet.has(dateStr)) {
+        const openMs = cur.getTime() + (cal.session.openHour * 60 + cal.session.openMinute) * 60_000;
+        const closeMs = cur.getTime() + (cal.session.closeHour * 60 + cal.session.closeMinute) * 60_000;
+        windows.push([openMs, closeMs]);
+      }
+
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+
+    return windows;
+  }
+
+  dispose(): void {
+    this.shouldReconnect = false;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    for (const req of this.inFlight.values()) {
+      clearTimeout(req.timer);
+      req.reject(new Error("DataProvider disposed"));
+    }
+    this.inFlight.clear();
+    this.subscriptions.clear();
+    if (this.ws) {
+      this.ws.close();
+      this.ws = null;
+    }
+  }
+}

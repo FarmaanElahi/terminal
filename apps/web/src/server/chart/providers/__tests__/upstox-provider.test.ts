@@ -580,7 +580,7 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     fetchSpy.mockRestore();
   });
 
-  it("serves subsequent small slice requests directly from cache with ZERO additional Upstox calls", async () => {
+  it("executes pass-through requests directly without in-memory cache retention", async () => {
     const historicalBars = [
       ["2026-10-10T09:15:00+05:30", 100, 105, 99, 102, 1000, 0],
       ["2026-10-11T09:15:00+05:30", 102, 106, 101, 104, 1100, 0],
@@ -609,27 +609,24 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     expect(bars1.length).toBe(2);
     expect(fetchCount).toBe(1);
 
-    // Request 2: Chart asks for another 3 candles in the same window (e.g. scroll or indicator)
+    // Request 2: Pass-through executes direct Upstox call with zero cache dependency
     const bars2 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 3 });
     expect(bars2.length).toBe(3);
-    // Fetch count did NOT increase — served 100% from in-memory cache!
-    expect(fetchCount).toBe(1);
+    expect(fetchCount).toBe(2);
 
-    // Request 3: Chart asks for 4 candles
+    // Request 3: Pass-through executes direct Upstox call
     const bars3 = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 4 });
     expect(bars3.length).toBe(4);
-    // Still 1 fetch!
-    expect(fetchCount).toBe(1);
+    expect(fetchCount).toBe(3);
 
     fetchSpy.mockRestore();
   });
 
-  it("shares cached daily bars across 1D, 1W, and 1M without duplicate Upstox calls", async () => {
-    const dailyCandles = [
-      ["2026-03-02T09:15:00+05:30", 100, 105, 95, 102, 1000, 0],
-      ["2026-03-03T09:15:00+05:30", 102, 110, 100, 108, 1500, 0],
-      ["2026-03-04T09:15:00+05:30", 108, 112, 106, 110, 1200, 0],
-    ];
+  it("passes through requests for 1D, 1W, and 1M directly to Upstox", async () => {
+    const dailyCandles = Array.from({ length: 30 }, (_, i) => {
+      const day = String(i + 1).padStart(2, "0");
+      return [`2026-03-${day}T09:15:00+05:30`, 100 + i, 105 + i, 95 + i, 102 + i, 1000, 0];
+    });
 
     let fetchCount = 0;
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
@@ -647,24 +644,24 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
 
     // 1. Query Daily
-    const dailyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", {});
+    const dailyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 3 });
     expect(dailyBars.length).toBe(3);
     expect(fetchCount).toBe(1);
 
-    // 2. Query Weekly — should reuse daily cache
-    const weeklyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", {});
+    // 2. Query Weekly — passes through to Upstox and aggregates
+    const weeklyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1W", { limit: 1 });
     expect(weeklyBars.length).toBe(1);
-    expect(fetchCount).toBe(1); // Zero additional calls!
+    expect(fetchCount).toBe(2);
 
-    // 3. Query Monthly — should reuse daily cache
-    const monthlyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1M", {});
+    // 3. Query Monthly — passes through to Upstox and aggregates
+    const monthlyBars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1M", { limit: 1 });
     expect(monthlyBars.length).toBe(1);
-    expect(fetchCount).toBe(1); // Zero additional calls!
+    expect(fetchCount).toBe(3);
 
     fetchSpy.mockRestore();
   });
 
-  it("coalesces concurrent requests for the same symbol and timeframe into a single fetch", async () => {
+  it("handles concurrent pass-through requests cleanly without race conditions", async () => {
     let fetchCount = 0;
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
       const urlStr = String(url);
@@ -687,7 +684,7 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
 
     const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
 
-    // Fire 3 concurrent requests simultaneously (e.g. 3 chart panels or indicators mounting)
+    // Fire 3 concurrent requests simultaneously
     const [res1, res2, res3] = await Promise.all([
       provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 1 }),
       provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 1 }),
@@ -697,8 +694,7 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     expect(res1.length).toBe(1);
     expect(res2.length).toBe(1);
     expect(res3.length).toBe(1);
-    // Coalesced into exactly 1 HTTP call
-    expect(fetchCount).toBe(1);
+    expect(fetchCount).toBe(3);
 
     fetchSpy.mockRestore();
   });

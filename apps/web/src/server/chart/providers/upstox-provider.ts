@@ -420,12 +420,6 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
   /** Active subscriptions: instrumentKey -> Set of tick callbacks */
   private readonly activeSubscribers = new Map<string, Set<(tick: UpstreamTick) => void>>();
 
-  /** In-memory candle cache: cacheKey (e.g. `${encodedKey}:${unit}:${interval}`) -> CandleCacheEntry */
-  private readonly candleCache = new Map<string, CandleCacheEntry>();
-
-  /** Map of in-flight fetch keys -> active Promise to coalesce concurrent identical requests */
-  private readonly inFlightFetches = new Map<string, Promise<void>>();
-
   /** Cooldown timestamp (ms) when Upstox returns HTTP 429 rate limit */
   private rateLimitedUntil = 0;
 
@@ -433,11 +427,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
   private hydratePromise: Promise<void> | null = null;
 
   /**
-   * Resets the in-memory candle cache. Useful for test isolation or manual invalidation.
+   * Resets state. Pass-through architecture has no in-memory candle cache.
    */
   clearCache(): void {
-    this.candleCache.clear();
-    this.inFlightFetches.clear();
+    // Stateless pass-through: no candle cache to clear
   }
 
   constructor(opts?: UpstoxProviderOptions) {
@@ -580,13 +573,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
   }
 
   /**
-   * Fetches and merges historical and current intraday candles using Upstox V3 APIs.
+   * Fetches historical and current intraday candles directly from Upstox V3 APIs as a clean pass-through.
    * Handles arbitrary timeframes, converting daily data into weekly and monthly candles.
-   * Caches full multi-day and multi-year series in memory to eliminate rate limits.
-   * Pre-fetches at least the maximum capacity of 1 Upstox request (25 days for intraday,
-   * 1,000+ days for daily) so that small chart slice requests (5-10 candles) are served
-   * directly from in-memory cache without hitting Upstox API limits.
-   * Coalesces concurrent in-flight requests and bridges holiday/weekend gaps.
+   * Satisfies the requested range and limit with zero in-memory caching.
+   * Zero non-null assertions (!).
    */
   async getBars(symbol: ParsedSymbol, timeframe: string, range: BarRange): Promise<OHLCV[]> {
     await this.ensureHydrated();
@@ -606,186 +596,135 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const toDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
     const encodedKey = encodeURIComponent(instrumentKey);
 
-    // Determine the base cache series key and unit/interval.
-    // Daily, weekly, and monthly all share the same daily base cache ("days:1").
     const isDailyBase = plan.kind === "daily" || plan.kind === "weekly" || plan.kind === "monthly";
-    const cacheUnit = isDailyBase ? "days" : plan.v3Unit;
-    const cacheInterval = isDailyBase ? 1 : plan.v3Interval;
-    const cacheKey = `${encodedKey}:${cacheUnit}:${cacheInterval}`;
+    const unit = isDailyBase ? "days" : plan.v3Unit;
+    const interval = isDailyBase ? 1 : plan.v3Interval;
 
-    // Overfetch window: at least 1 full Upstox request capacity
-    // - Intraday: at least 25 calendar days (Upstox single-query maximum)
-    // - Daily: at least 1,000 calendar days (~3 years)
-    const minLookbackDays = isDailyBase ? 1000 : 25;
     let fromDate: string;
     if (rangeFrom != null) {
-      const diffDays = Math.ceil((new Date(toDate).getTime() - new Date(rangeFrom).getTime()) / 86_400_000);
-      const lookbackDays = Math.max(minLookbackDays, diffDays);
-      fromDate = stepDateBack(toDate, lookbackDays);
+      fromDate = formatIstDate(new Date(rangeFrom));
     } else {
-      const calcFrom = calculateLookbackDate(toDate, plan, targetLimit);
-      const calcDays = Math.ceil((new Date(toDate).getTime() - new Date(calcFrom).getTime()) / 86_400_000);
-      const lookbackDays = Math.max(minLookbackDays, calcDays);
-      fromDate = stepDateBack(toDate, lookbackDays);
+      fromDate = calculateLookbackDate(toDate, plan, targetLimit);
     }
 
-    // Calculate effective base limit needed for weekly, monthly, and aggregated timeframes
     const effectiveBaseLimit = plan.kind === "weekly"
       ? targetLimit * 6
       : plan.kind === "monthly"
         ? targetLimit * 25
         : (plan.multiplier && plan.multiplier > 1 ? targetLimit * plan.multiplier : targetLimit);
 
-    // Check if cache can already satisfy the request without network calls
-    let entry = this.candleCache.get(cacheKey);
-    const canServeFromCache = entry && this.isCacheSufficient(
-      entry,
-      rangeFrom,
-      rangeTo,
-      range.limit != null ? effectiveBaseLimit : undefined,
-      isLiveQuery,
-    );
+    // 1. Fetch initial historical chunk + live today candle
+    const [histResult, liveCandles] = await Promise.all([
+      this.fetchV3HistoricalCandles(encodedKey, unit, interval, toDate, fromDate, effectiveBaseLimit),
+      isLiveQuery
+        ? (isDailyBase
+            ? this.fetchTodayDailyBar(encodedKey).then((b) => (b ? [b] : [])).catch(() => [])
+            : this.fetchV3IntradayCandles(encodedKey, unit, interval, false).catch(() => []))
+        : Promise.resolve([]),
+    ]);
 
-    if (!canServeFromCache) {
-      let fetchTo = toDate;
-      let fetchFrom = fromDate;
-
-      // If cache exists and we need older history before cache's oldest candle:
-      if (entry && entry.bars.length > 0 && rangeTo != null) {
-        const firstBarTime = entry.bars[0]?.time ?? 0;
-        if (rangeTo <= firstBarTime) {
-          fetchTo = formatIstDate(new Date(rangeTo));
-          fetchFrom = stepDateBack(fetchTo, minLookbackDays);
-        }
-      }
-
-      await this.ensureDataFetchedAndCached(
-        encodedKey,
-        cacheKey,
-        cacheUnit,
-        cacheInterval,
-        fetchTo,
-        fetchFrom,
-        effectiveBaseLimit,
-        isLiveQuery,
-        isDailyBase,
-      );
-
-      entry = this.candleCache.get(cacheKey);
-    }
-
-    // Slice bars from cache
-    let bars = entry ? entry.bars : [];
+    let bars = mergeCandles(histResult.candles, liveCandles);
     if (rangeTo != null) {
       bars = bars.filter((b) => b.time <= rangeTo);
     }
 
-    // Gap bridging: If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
-    const needsGapBridge = rangeTo != null
-      ? bars.filter((b) => b.time < rangeTo).length === 0
-      : bars.length === 0;
+    // 2. Ensure limit is satisfied if requested and historical genesis is not reached
+    const minLookbackDays = isDailyBase ? Math.max(90, Math.ceil(targetLimit * 1.6)) : 25;
+    let provenGenesis = histResult.provenGenesis;
 
-    if (needsGapBridge && !entry?.genesisReached) {
-      const bridgeDays = isDailyBase ? Math.max(90, Math.ceil(targetLimit * 1.6)) : 14;
-      const oldestBar = entry?.bars[0];
-      const bridgeTo = oldestBar ? formatIstDate(new Date(oldestBar.time)) : toDate;
-      const bridgeFrom = stepDateBack(bridgeTo, bridgeDays);
-
-      await this.ensureDataFetchedAndCached(
+    // If query lands on a holiday/weekend gap and yielded zero candles older than rangeTo, extend lookback
+    if (bars.length === 0 && !provenGenesis && Date.now() >= this.rateLimitedUntil) {
+      const bridgeTo = stepDateBack(toDate, 1);
+      const bridgeFrom = stepDateBack(bridgeTo, minLookbackDays);
+      const bridgeResult = await this.fetchV3HistoricalCandles(
         encodedKey,
-        cacheKey,
-        cacheUnit,
-        cacheInterval,
+        unit,
+        interval,
         bridgeTo,
         bridgeFrom,
         effectiveBaseLimit,
-        false,
-        isDailyBase,
       );
-
-      entry = this.candleCache.get(cacheKey);
-      bars = entry ? entry.bars : [];
+      if (bridgeResult.provenGenesis) provenGenesis = true;
+      bars = mergeCandles(bridgeResult.candles, bars);
       if (rangeTo != null) {
         bars = bars.filter((b) => b.time <= rangeTo);
       }
     }
 
-    // ── Ensure the limit is filled up ───────────────────────────────────────
-    // If an explicit limit is requested and fewer bars than effectiveBaseLimit are available,
-    // actively fetch older chunks backwards until the requested limit is filled up or genesis is reached.
-    if (range.limit != null && rangeFrom == null && bars.length < effectiveBaseLimit) {
+    // Actively fetch older chunks backwards until requested limit is filled or genesis is reached
+    if (range.limit != null && rangeFrom == null && bars.length < effectiveBaseLimit && !provenGenesis) {
       let fillAttempts = 0;
       while (
         bars.length < effectiveBaseLimit &&
-        entry &&
-        !entry.genesisReached &&
-        fillAttempts < 10 &&
+        fillAttempts < 5 &&
+        !provenGenesis &&
         Date.now() >= this.rateLimitedUntil
       ) {
         fillAttempts++;
-        const prevCount = entry.bars.length;
-        const oldestTime = entry.bars[0]?.time;
+        const oldestTime = bars[0]?.time;
         if (oldestTime === undefined) break;
-        const fetchTo = formatIstDate(new Date(oldestTime));
-        const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
 
-        await this.ensureDataFetchedAndCached(
+        const chunkTo = formatIstDate(new Date(oldestTime));
+        const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
+        const chunkResult = await this.fetchV3HistoricalCandles(
           encodedKey,
-          cacheKey,
-          cacheUnit,
-          cacheInterval,
-          fetchTo,
-          fetchFrom,
+          unit,
+          interval,
+          chunkTo,
+          chunkFrom,
           effectiveBaseLimit,
-          false,
-          isDailyBase,
         );
 
-        entry = this.candleCache.get(cacheKey);
-        if (!entry || entry.bars.length <= prevCount) {
-          break;
+        if (chunkResult.provenGenesis) {
+          provenGenesis = true;
         }
 
-        bars = entry.bars;
+        const prevCount = bars.length;
+        bars = mergeCandles(chunkResult.candles, bars);
         if (rangeTo != null) {
           bars = bars.filter((b) => b.time <= rangeTo);
         }
-      }
-    } else if (rangeFrom != null && entry && !entry.genesisReached) {
-      let fillAttempts = 0;
-      while (
-        (entry.bars[0]?.time ?? Infinity) > rangeFrom &&
-        !entry.genesisReached &&
-        fillAttempts < 10 &&
-        Date.now() >= this.rateLimitedUntil
-      ) {
-        fillAttempts++;
-        const prevCount = entry.bars.length;
-        const oldestTime = entry.bars[0]?.time;
-        if (oldestTime === undefined) break;
-        const fetchTo = formatIstDate(new Date(oldestTime));
-        const fetchFrom = stepDateBack(fetchTo, minLookbackDays);
 
-        await this.ensureDataFetchedAndCached(
-          encodedKey,
-          cacheKey,
-          cacheUnit,
-          cacheInterval,
-          fetchTo,
-          fetchFrom,
-          effectiveBaseLimit,
-          false,
-          isDailyBase,
-        );
-
-        entry = this.candleCache.get(cacheKey);
-        if (!entry || entry.bars.length <= prevCount) {
+        if (bars.length <= prevCount || chunkResult.candles.length === 0) {
           break;
         }
       }
-      bars = entry ? entry.bars : [];
-      if (rangeTo != null) {
-        bars = bars.filter((b) => b.time <= rangeTo);
+    } else if (rangeFrom != null && !provenGenesis) {
+      let fillAttempts = 0;
+      while (
+        (bars[0]?.time ?? Infinity) > rangeFrom &&
+        fillAttempts < 10 &&
+        !provenGenesis &&
+        Date.now() >= this.rateLimitedUntil
+      ) {
+        fillAttempts++;
+        const oldestTime = bars[0]?.time;
+        if (oldestTime === undefined) break;
+
+        const chunkTo = formatIstDate(new Date(oldestTime));
+        const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
+        const chunkResult = await this.fetchV3HistoricalCandles(
+          encodedKey,
+          unit,
+          interval,
+          chunkTo,
+          chunkFrom,
+          effectiveBaseLimit,
+        );
+
+        if (chunkResult.provenGenesis) {
+          provenGenesis = true;
+        }
+
+        const prevCount = bars.length;
+        bars = mergeCandles(chunkResult.candles, bars);
+        if (rangeTo != null) {
+          bars = bars.filter((b) => b.time <= rangeTo);
+        }
+
+        if (bars.length <= prevCount || chunkResult.candles.length === 0) {
+          break;
+        }
       }
     }
 
@@ -794,7 +733,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       bars = bars.filter((b) => b.time >= rangeFrom);
     }
 
-    // ── Timeframe-specific Aggregations ──────────────────────────────────────
+    // 3. Timeframe-specific Aggregations
     if (plan.kind === "weekly") {
       let weekly = aggregateDailyToWeekly(bars);
       if (plan.multiplier && plan.multiplier > 1) {
@@ -818,133 +757,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     return this.applyLimit(bars, targetLimit);
   }
 
-  private isCacheSufficient(
-    entry: CandleCacheEntry,
-    rangeFrom: number | undefined,
-    rangeTo: number | undefined,
-    effectiveTargetLimit: number | undefined,
-    isLiveQuery: boolean,
-  ): boolean {
-    if (entry.bars.length === 0) return false;
 
-    // If live query, ensure live data is fresh (< 3000ms old)
-    if (isLiveQuery && Date.now() - entry.lastLiveFetchMs > 3000) {
-      return false;
-    }
-
-    // Right-edge check: if rangeTo is specified, must be <= newest bar time or newest date
-    if (rangeTo != null && !isLiveQuery) {
-      const lastBar = entry.bars[entry.bars.length - 1];
-      if (lastBar && rangeTo > lastBar.time + 86_400_000) {
-        return false;
-      }
-    }
-
-    // Left-edge check:
-    const firstBar = entry.bars[0];
-    if (!firstBar) return false;
-
-    if (rangeFrom != null) {
-      if (rangeFrom < firstBar.time && !entry.genesisReached) {
-        return false;
-      }
-    } else if (effectiveTargetLimit != null) {
-      const count = rangeTo != null
-        ? entry.bars.filter((b) => b.time <= rangeTo).length
-        : entry.bars.length;
-
-      if (count < effectiveTargetLimit && !entry.genesisReached) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  private async ensureDataFetchedAndCached(
-    encodedKey: string,
-    cacheKey: string,
-    unit: string,
-    interval: number,
-    toDate: string,
-    fromDate: string,
-    targetLimit: number,
-    isLiveQuery: boolean,
-    isDailyBase: boolean,
-  ): Promise<void> {
-    const inFlightKey = `${cacheKey}:${toDate}:${fromDate}:${isLiveQuery}`;
-    const active = this.inFlightFetches.get(inFlightKey);
-    if (active) {
-      await active;
-      return;
-    }
-
-    const fetchPromise = (async () => {
-      try {
-        if (Date.now() < this.rateLimitedUntil) {
-          console.warn("[UpstoxDataProvider] Skipping Upstox fetch during rate limit cooldown.");
-          return;
-        }
-
-        const isDailyOrAbove = unit === "days" || unit === "weeks" || unit === "months";
-        const [histResult, liveCandles] = await Promise.all([
-          this.fetchV3HistoricalCandles(encodedKey, unit, interval, toDate, fromDate, targetLimit),
-          isLiveQuery
-            ? (isDailyBase
-                ? this.fetchTodayDailyBar(encodedKey).then((b) => (b ? [b] : [])).catch(() => [])
-                : this.fetchV3IntradayCandles(encodedKey, unit, interval, false).catch(() => []))
-            : Promise.resolve([]),
-        ]);
-
-        let entry = this.candleCache.get(cacheKey);
-        if (!entry) {
-          entry = {
-            bars: [],
-            oldestDateStr: fromDate,
-            newestDateStr: toDate,
-            genesisReached: false,
-            lastLiveFetchMs: isLiveQuery ? Date.now() : 0,
-            lastFetchMs: Date.now(),
-          };
-          this.candleCache.set(cacheKey, entry);
-        }
-
-        entry.lastFetchMs = Date.now();
-        if (isLiveQuery) {
-          entry.lastLiveFetchMs = Date.now();
-        }
-
-        if (histResult.provenGenesis) {
-          entry.genesisReached = true;
-        }
-
-        const combined = mergeCandles(entry.bars, mergeCandles(histResult.candles, liveCandles));
-        entry.bars = combined;
-
-        if (entry.bars.length > 0) {
-          const oldestBar = entry.bars[0];
-          if (oldestBar) {
-            entry.oldestDateStr = formatIstDate(new Date(oldestBar.time));
-          }
-          const newestBar = entry.bars[entry.bars.length - 1];
-          if (newestBar) {
-            entry.newestDateStr = formatIstDate(new Date(newestBar.time));
-          }
-        }
-
-        if (entry.bars.length > 50_000) {
-          entry.bars = entry.bars.slice(-50_000);
-        }
-      } catch (err) {
-        console.warn(`[UpstoxDataProvider] ensureDataFetchedAndCached error for ${cacheKey}:`, err);
-      } finally {
-        this.inFlightFetches.delete(inFlightKey);
-      }
-    })();
-
-    this.inFlightFetches.set(inFlightKey, fetchPromise);
-    await fetchPromise;
-  }
 
   // ── Upstox V3 API Fetchers ─────────────────────────────────────────────────
 
@@ -1062,6 +875,11 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     fromDate: string,
     isDailyOrAbove = false,
   ): Promise<{ candles: OHLCV[]; ok: boolean; status: number; emptySuccess: boolean }> {
+    if (Date.now() < this.rateLimitedUntil) {
+      console.warn("[UpstoxDataProvider] Skipping Upstox fetch during rate limit cooldown.");
+      return { candles: [], ok: false, status: 429, emptySuccess: false };
+    }
+
     const url = `${UPSTOX_V3_HISTORICAL_URL}/${encodedKey}/${unit}/${interval}/${toDate}/${fromDate}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
@@ -1101,6 +919,10 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     interval: number,
     isDailyOrAbove = false,
   ): Promise<OHLCV[]> {
+    if (Date.now() < this.rateLimitedUntil) {
+      return [];
+    }
+
     const url = `${UPSTOX_V3_INTRADAY_URL}/${encodedKey}/${unit}/${interval}`;
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {

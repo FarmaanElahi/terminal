@@ -280,4 +280,15 @@ describe("TerminalDataProvider", () => {
     });
     expect(iconUnknown).toBeUndefined();
   });
+
+  it("normalizes duplicate prefixes in resolveTicker", () => {
+    const provider = new TerminalDataProvider({ apiUrl: "http://test" });
+    // Access private method for testing
+    const resolve = (provider as any).resolveTicker.bind(provider);
+
+    expect(resolve("NSE:NSE:INFY")).toBe("NSE:INFY");
+    expect(resolve("NSE:INFY")).toBe("NSE:INFY");
+    expect(resolve("BSE:BSE:TCS")).toBe("BSE:TCS");
+    expect(resolve("INFY")).toBe("NSE:INFY");
+  });
 });

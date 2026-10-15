@@ -49,6 +49,9 @@ app.get("/api/health", async (c) => {
     try {
       const doId = c.env.SCANNER_DO.idFromName("market:india");
       const stub = c.env.SCANNER_DO.get(doId);
+      if (c.req.query("refresh") === "true") {
+        await (stub as any).refreshQuotes("india");
+      }
       scannerStatus = await stub.getStatus();
     } catch (err: any) {
       scannerStatus = { error: err?.message || String(err) };

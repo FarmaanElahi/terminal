@@ -182,10 +182,11 @@ export class ScannerDO extends DurableObject<Env> {
     if (!this.feedService.initialized) {
       await this.initializeLiveDataPipeline();
     }
+    const token = await getUpstoxToken(this.env);
+    this.feedService.startPolling(token);
 
     const lastFetch = this.feedService.lastFetchTs;
     if (lastFetch === null || Date.now() - lastFetch >= 30_000) {
-      const token = await getUpstoxToken(this.env);
       await this.feedService.refreshLiveQuotes(market, token);
     }
 
@@ -375,6 +376,13 @@ export class ScannerDO extends DurableObject<Env> {
   async saveSnapshot(market = "india"): Promise<{ ok: boolean; stockCount: number; market: string }> {
     const res = await this.storageService.saveSnapshotToR2(market);
     return { ok: res.ok, stockCount: res.stockCount, market };
+  }
+
+  async refreshQuotes(market = "india"): Promise<{ ok: boolean; version: number }> {
+    const token = await getUpstoxToken(this.env);
+    this.feedService.startPolling(token);
+    const ver = await this.feedService.refreshLiveQuotes(market, token);
+    return { ok: true, version: ver };
   }
 
   private async initializeLiveDataPipeline(): Promise<void> {

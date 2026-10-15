@@ -33,7 +33,8 @@ export class LiveMarketFeedService {
 
   private upstoxWsFeed: UpstoxWsFeed | null = null;
   private liveSource: "upstox" | "tradingview" = "tradingview";
-  private lastLiveFetchTs: number | null = null;
+  private lastRestFetchTs: number | null = null;
+  private lastTickTs: number | null = null;
   private isInitialized = false;
   private currentToken: string | null = null;
   private pollingInterval: ReturnType<typeof setInterval> | null = null;
@@ -53,7 +54,11 @@ export class LiveMarketFeedService {
   }
 
   get lastFetchTs(): number | null {
-    return this.lastLiveFetchTs;
+    return this.lastRestFetchTs;
+  }
+
+  get lastTickTimestamp(): number | null {
+    return this.lastTickTs;
   }
 
   get initialized(): boolean {
@@ -85,7 +90,20 @@ export class LiveMarketFeedService {
     this.instrumentKeyToSymbol.clear();
     for (const [sym, key] of Object.entries(mappings)) {
       this.symbolToInstrumentKey.set(sym, key);
+      // Index canonical key and all common exchange / symbol variations
       this.instrumentKeyToSymbol.set(key, sym);
+      this.instrumentKeyToSymbol.set(key.replace("|", ":"), sym);
+      this.instrumentKeyToSymbol.set(sym, sym);
+
+      const [exch, ticker] = sym.split(":");
+      if (exch && ticker) {
+        this.instrumentKeyToSymbol.set(`${exch}_EQ:${ticker}`, sym);
+        this.instrumentKeyToSymbol.set(`${exch}_EQ|${ticker}`, sym);
+        this.instrumentKeyToSymbol.set(`${exch}_INDEX:${ticker}`, sym);
+        this.instrumentKeyToSymbol.set(`${exch}_INDEX|${ticker}`, sym);
+        this.instrumentKeyToSymbol.set(`${exch}:${ticker}`, sym);
+        this.instrumentKeyToSymbol.set(ticker, sym);
+      }
     }
   }
 
@@ -141,7 +159,7 @@ export class LiveMarketFeedService {
         }
         if (updatedCount > 0) {
           this.liveSource = "upstox";
-          this.lastLiveFetchTs = Date.now();
+          this.lastRestFetchTs = Date.now();
           this.snapshotCache.bumpVersion();
           console.log(`[LiveMarketFeed] REST prefetch loaded ${updatedCount} live quotes`);
         }
@@ -161,7 +179,7 @@ export class LiveMarketFeedService {
     this.isInitialized = true;
 
     // Start 30-second live polling strictly during open market hours
-    this.startPolling();
+    this.startPolling(token);
 
     if (!this.telemetryInterval) {
       this.telemetryInterval = setInterval(() => {
@@ -170,7 +188,8 @@ export class LiveMarketFeedService {
     }
   }
 
-  private startPolling(): void {
+  startPolling(token?: string | null): void {
+    if (token) this.currentToken = token;
     if (this.pollingInterval !== null) return;
     this.pollingInterval = setInterval(() => {
       const session = getMarketSession("india");
@@ -190,12 +209,12 @@ export class LiveMarketFeedService {
   }
 
   /**
-   * Refreshes live quotes with 10-second TTL cache:
+   * Refreshes live quotes with 15-second minimum interval:
    * Prefers Upstox V3 REST, automatically falling back to TradingView snapshot on error or cooldown.
    */
   async refreshLiveQuotes(market: string, token: string | null): Promise<number> {
     const now = Date.now();
-    if (this.lastLiveFetchTs !== null && now - this.lastLiveFetchTs < 10_000) {
+    if (this.lastRestFetchTs !== null && now - this.lastRestFetchTs < 15_000) {
       return this.snapshotCache.version;
     }
 
@@ -228,7 +247,8 @@ export class LiveMarketFeedService {
           }
           if (updatedQuotes > 0) {
             this.liveSource = "upstox";
-            this.lastLiveFetchTs = Date.now();
+            this.lastRestFetchTs = Date.now();
+            console.log(`[LiveMarketFeed] REST refresh updated ${updatedQuotes} / ${quotes.size} quotes`);
             this.onTickDirty(); // notify active scanners of updated matrix
             return this.snapshotCache.bumpVersion();
           }
@@ -249,7 +269,7 @@ export class LiveMarketFeedService {
     try {
       const ver = await this.snapshotCache.ensureFresh(this.matrix, market);
       this.liveSource = "tradingview";
-      this.lastLiveFetchTs = Date.now();
+      this.lastRestFetchTs = Date.now();
       this.onTickDirty(); // bulk full broadcast flag
       return ver;
     } catch (err) {
@@ -272,7 +292,7 @@ export class LiveMarketFeedService {
     LiveTickPatcher.patchTick(this.matrix, sym, tick);
 
     this.liveSource = "upstox";
-    this.lastLiveFetchTs = Date.now();
+    this.lastTickTs = Date.now();
 
     this.onTickDirty(sym, tick);
   }

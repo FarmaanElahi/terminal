@@ -785,7 +785,9 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     // Only query live intraday / live today bar if rangeTo is unset or >= start of today IST
     const isLiveQuery = rangeTo == null || rangeTo >= startOfTodayMs;
 
-    const toDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
+    const nominalToDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
+    // Upstox V3 historical queries require to_date to be 1 calendar day ahead to prevent boundary session truncation.
+    const toDate = stepDateBack(nominalToDate, -1);
     const encodedKey = encodeURIComponent(instrumentKey);
 
     const unit = plan.v3Unit;
@@ -913,11 +915,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         const oldestTime = bars[0]?.time;
         if (oldestTime === undefined) break;
 
-        const chunkTo = formatIstDate(new Date(oldestTime));
-        if (chunkTo <= UPSTOX_GENESIS_DATE) {
+        const chunkToNominal = formatIstDate(new Date(oldestTime));
+        if (chunkToNominal <= UPSTOX_GENESIS_DATE) {
           provenGenesis = true;
           break;
         }
+        const chunkTo = stepDateBack(chunkToNominal, -1);
         const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
         const chunkResult = await this.fetchV3HistoricalCandles(
           encodedKey,
@@ -954,11 +957,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
         const oldestTime = bars[0]?.time;
         if (oldestTime === undefined) break;
 
-        const chunkTo = formatIstDate(new Date(oldestTime));
-        if (chunkTo <= UPSTOX_GENESIS_DATE) {
+        const chunkToNominal = formatIstDate(new Date(oldestTime));
+        if (chunkToNominal <= UPSTOX_GENESIS_DATE) {
           provenGenesis = true;
           break;
         }
+        const chunkTo = stepDateBack(chunkToNominal, -1);
         const chunkFrom = stepDateBack(chunkTo, minLookbackDays);
         const chunkResult = await this.fetchV3HistoricalCandles(
           encodedKey,

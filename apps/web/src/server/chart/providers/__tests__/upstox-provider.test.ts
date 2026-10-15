@@ -553,7 +553,7 @@ describe("UpstoxDataProvider V3 Integration", () => {
         return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
       }
       sliceCalls.push(urlStr);
-      if (urlStr.includes("2026-10-15")) {
+      if (sliceCalls.length === 1) {
         return { ok: true, json: async () => ({ status: "success", data: { candles: slice1 } }) } as any;
       }
       return { ok: true, json: async () => ({ status: "success", data: { candles: slice2 } }) } as any;
@@ -605,6 +605,45 @@ describe("UpstoxDataProvider V3 Integration", () => {
       expect(fromDate != null && fromDate >= UPSTOX_GENESIS_DATE).toBe(true);
       expect(toDate != null && toDate >= UPSTOX_GENESIS_DATE).toBe(true);
     }
+
+    fetchSpy.mockRestore();
+  });
+
+  it("always sends requests for 1-day ahead to prevent boundary truncation", async () => {
+    const requestedUrls: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      requestedUrls.push(urlStr);
+      return {
+        ok: true,
+        json: async () => ({
+          status: "success",
+          data: {
+            candles: [
+              ["2026-10-15T00:00:00+05:30", 100, 105, 95, 102, 1000, 0],
+              ["2026-10-14T00:00:00+05:30", 98, 101, 96, 99, 1000, 0],
+            ],
+          },
+        }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    // Requested toDate is 2026-10-15
+    const toMs = new Date("2026-10-15T15:30:00+05:30").getTime();
+    const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", {
+      to: toMs,
+      limit: 10,
+    });
+
+    // Initial historical request for 2026-10-15 must be 1-day ahead (2026-10-16)
+    expect(requestedUrls[0]).toContain("/days/1/2026-10-16/");
+    // Post-filtering by range.to preserves candles <= toMs
+    expect(bars.length).toBe(2);
+    expect(bars[bars.length - 1]?.close).toBe(102);
 
     fetchSpy.mockRestore();
   });

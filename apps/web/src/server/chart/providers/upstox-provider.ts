@@ -150,6 +150,53 @@ export function stepDateBack(dateStr: string, daysBack: number): string {
 }
 
 /**
+ * Returns true if the given date in Asia/Kolkata (IST) is a weekend (Saturday or Sunday).
+ */
+export function isWeekendIst(date: Date | number = new Date()): boolean {
+  const d = typeof date === "number" ? new Date(date) : date;
+  try {
+    const weekday = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+    }).format(d);
+    return weekday === "Sat" || weekday === "Sun";
+  } catch {
+    const day = d.getDay();
+    return day === 0 || day === 6;
+  }
+}
+
+/**
+ * Checks if the candle array already contains a candle for today's session in IST.
+ * Inspects the most recent candle (last element of time-sorted array) to determine
+ * if its IST date matches today's IST date.
+ */
+export function hasCandleForToday(
+  candles: ReadonlyArray<OHLCV>,
+  todayIstDateStr: string = formatIstDate(new Date()),
+): boolean {
+  if (candles.length === 0) return false;
+  const lastBar = candles[candles.length - 1];
+  if (lastBar && typeof lastBar.time === "number" && !isNaN(lastBar.time)) {
+    try {
+      if (formatIstDate(new Date(lastBar.time)) >= todayIstDateStr) {
+        return true;
+      }
+    } catch {
+      // fallback to iteration
+    }
+  }
+  return candles.some((b) => {
+    if (typeof b.time !== "number" || isNaN(b.time)) return false;
+    try {
+      return formatIstDate(new Date(b.time)) >= todayIstDateStr;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * Returns the maximum date span in calendar days allowed by Upstox V3 in a single request.
  * Based on official Upstox V3 historical API specification:
  * - Minutes <= 15: 1 month (30 calendar days)
@@ -661,15 +708,49 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       isLiveQuery,
     });
 
-    // 1. Fetch initial historical chunk + live today candle
-    const [histResult, liveCandles] = await Promise.all([
-      this.fetchV3HistoricalCandles(encodedKey, unit, interval, toDate, fromDate, effectiveBaseLimit),
-      isLiveQuery
-        ? (isDailyBase
-            ? this.fetchTodayDailyBar(encodedKey).then((b) => (b ? [b] : [])).catch(() => [])
-            : this.fetchV3IntradayCandles(encodedKey, unit, interval, false).catch(() => []))
-        : Promise.resolve([]),
-    ]);
+    // 1. Fetch initial historical chunk first
+    const histResult = await this.fetchV3HistoricalCandles(
+      encodedKey,
+      unit,
+      interval,
+      toDate,
+      fromDate,
+      effectiveBaseLimit,
+    );
+
+    // 2. Conditionally fetch live intraday candles:
+    // Only query live intraday when:
+    // - isLiveQuery === true (rangeTo is unset or in the present/future)
+    // - Today is a Monday–Friday weekday (no active live session on weekends)
+    // - Historical data does NOT already contain a candle for today
+    const now = new Date();
+    const todayIst = formatIstDate(now);
+    const isWeekend = isWeekendIst(now);
+    const historicalCoversToday = hasCandleForToday(histResult.candles, todayIst);
+    const shouldFetchLive = isLiveQuery && !isWeekend && !historicalCoversToday;
+
+    console.log("[UpstoxDataProvider:getBars:liveDecision]", {
+      isLiveQuery,
+      isWeekend,
+      historicalCoversToday,
+      shouldFetchLive,
+    });
+
+    let liveCandles: OHLCV[] = [];
+    if (shouldFetchLive) {
+      try {
+        if (isDailyBase) {
+          const liveDaily = await this.fetchTodayDailyBar(encodedKey);
+          if (liveDaily) {
+            liveCandles = [liveDaily];
+          }
+        } else {
+          liveCandles = await this.fetchV3IntradayCandles(encodedKey, unit, interval, false);
+        }
+      } catch (err) {
+        console.warn("[UpstoxDataProvider] Failed to fetch live candles:", err);
+      }
+    }
 
     let bars = mergeCandles(histResult.candles, liveCandles);
     if (rangeTo != null) {

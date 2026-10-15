@@ -8,6 +8,8 @@ import {
   getIsoWeekKey,
   getMonthKey,
   getStartOfTodayIstMs,
+  hasCandleForToday,
+  isWeekendIst,
   mergeCandles,
   resolveV3TimeframePlan,
   stepDateBack,
@@ -793,5 +795,206 @@ describe("Overfetching & In-Memory Candle Caching to Prevent Rate Limits", () =>
     expect(fetchCount).toBeLessThanOrEqual(2);
 
     fetchSpy.mockRestore();
+  });
+
+  describe("Smart Conditional Intraday Calls", () => {
+    it("identifies weekend days in IST timezone correctly", () => {
+      // Saturday in IST: 2026-10-17 10:00 IST
+      expect(isWeekendIst(new Date("2026-10-17T10:00:00+05:30"))).toBe(true);
+      // Sunday in IST: 2026-10-18 10:00 IST
+      expect(isWeekendIst(new Date("2026-10-18T10:00:00+05:30"))).toBe(true);
+      // Monday in IST: 2026-10-19 10:00 IST
+      expect(isWeekendIst(new Date("2026-10-19T10:00:00+05:30"))).toBe(false);
+      // Thursday in IST: 2026-10-15 10:00 IST
+      expect(isWeekendIst(new Date("2026-10-15T10:00:00+05:30"))).toBe(false);
+      // Friday in IST: 2026-10-16 15:30 IST
+      expect(isWeekendIst(new Date("2026-10-16T15:30:00+05:30"))).toBe(false);
+
+      // Cross-midnight UTC timezone edge cases:
+      // Friday 20:00 UTC = Saturday 01:30 IST (+5:30) -> Saturday (weekend)
+      expect(isWeekendIst(new Date("2026-10-16T20:00:00Z"))).toBe(true);
+      // Sunday 20:00 UTC = Monday 01:30 IST (+5:30) -> Monday (weekday)
+      expect(isWeekendIst(new Date("2026-10-18T20:00:00Z"))).toBe(false);
+    });
+
+    it("detects whether candles already cover today's session in IST", () => {
+      const todayStr = "2026-10-15";
+
+      // Empty candle list
+      expect(hasCandleForToday([], todayStr)).toBe(false);
+
+      // Most recent candle is yesterday (2026-10-14)
+      const yesterdayCandle: OHLCV = {
+        time: Date.UTC(2026, 9, 14),
+        open: 100,
+        high: 105,
+        low: 95,
+        close: 102,
+        volume: 1000,
+      };
+      expect(hasCandleForToday([yesterdayCandle], todayStr)).toBe(false);
+
+      // Most recent candle is today (2026-10-15 daily bar: Date.UTC(2026, 9, 15))
+      const todayDailyCandle: OHLCV = {
+        time: Date.UTC(2026, 9, 15),
+        open: 102,
+        high: 108,
+        low: 101,
+        close: 106,
+        volume: 1500,
+      };
+      expect(hasCandleForToday([yesterdayCandle, todayDailyCandle], todayStr)).toBe(true);
+
+      // Most recent candle is today (2026-10-15 intraday bar)
+      const todayIntraCandle: OHLCV = {
+        time: new Date("2026-10-15T14:30:00+05:30").getTime(),
+        open: 106,
+        high: 107,
+        low: 105,
+        close: 106.5,
+        volume: 200,
+      };
+      expect(hasCandleForToday([yesterdayCandle, todayIntraCandle], todayStr)).toBe(true);
+    });
+
+    it("skips intraday API call on weekends (Saturday / Sunday)", async () => {
+      // Mock system time to Saturday 2026-10-17 11:00:00 IST
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-17T11:00:00+05:30"));
+
+      const histBars = [
+        ["2026-10-16T00:00:00+05:30", 2500, 2520, 2490, 2515, 100000, 0], // Friday candle
+      ];
+
+      let intradayCalled = false;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+        const urlStr = String(url);
+        if (urlStr.includes("/v3/historical-candle/intraday/")) {
+          intradayCalled = true;
+          return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: histBars } }),
+        } as any;
+      });
+
+      const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+      const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 10 });
+
+      expect(bars.length).toBe(1);
+      expect(bars[0]?.close).toBe(2515);
+      // Intraday API call MUST be skipped on weekends
+      expect(intradayCalled).toBe(false);
+
+      fetchSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("skips intraday API call on Sunday", async () => {
+      // Mock system time to Sunday 2026-10-18 14:00:00 IST
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-18T14:00:00+05:30"));
+
+      const histBars = [
+        ["2026-10-16T09:15:00+05:30", 2500, 2520, 2490, 2515, 100000, 0],
+      ];
+
+      let intradayCalled = false;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+        const urlStr = String(url);
+        if (urlStr.includes("/v3/historical-candle/intraday/")) {
+          intradayCalled = true;
+          return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: histBars } }),
+        } as any;
+      });
+
+      const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+      const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 });
+
+      expect(bars.length).toBe(1);
+      expect(intradayCalled).toBe(false);
+
+      fetchSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("skips intraday API call when historical data already covers today's date", async () => {
+      // Mock system time to Thursday 2026-10-15 17:30:00 IST (after market hours, data archived)
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-15T17:30:00+05:30"));
+
+      // Historical response already includes today's candle (2026-10-15)
+      const histBars = [
+        ["2026-10-14T00:00:00+05:30", 2480, 2500, 2470, 2495, 80000, 0],
+        ["2026-10-15T00:00:00+05:30", 2500, 2530, 2495, 2525, 95000, 0],
+      ];
+
+      let intradayCalled = false;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+        const urlStr = String(url);
+        if (urlStr.includes("/v3/historical-candle/intraday/")) {
+          intradayCalled = true;
+          return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: histBars } }),
+        } as any;
+      });
+
+      const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+      const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 10 });
+
+      expect(bars.length).toBe(2);
+      expect(bars[1]?.close).toBe(2525);
+      // Intraday API call MUST be skipped because historical data already covers today
+      expect(intradayCalled).toBe(false);
+
+      fetchSpy.mockRestore();
+      vi.useRealTimers();
+    });
+
+    it("calls intraday API on a weekday when historical data does NOT cover today", async () => {
+      // Mock system time to Thursday 2026-10-15 11:30:00 IST (active market hours)
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-10-15T11:30:00+05:30"));
+
+      // Historical only has yesterday and earlier (up to 2026-10-14)
+      const histBars = [
+        ["2026-10-14T09:15:00+05:30", 2480, 2500, 2470, 2495, 80000, 0],
+      ];
+      // Intraday has today's live session bar
+      const liveBars = [
+        ["2026-10-15T09:15:00+05:30", 2500, 2530, 2495, 2525, 95000, 0],
+      ];
+
+      let intradayCalled = false;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+        const urlStr = String(url);
+        if (urlStr.includes("/v3/historical-candle/intraday/")) {
+          intradayCalled = true;
+          return { ok: true, json: async () => ({ status: "success", data: { candles: liveBars } }) } as any;
+        }
+        return {
+          ok: true,
+          json: async () => ({ status: "success", data: { candles: histBars } }),
+        } as any;
+      });
+
+      const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+      const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "15m", { limit: 10 });
+
+      expect(bars.length).toBe(2);
+      // Intraday API MUST be called on weekday when today is not yet covered by historical
+      expect(intradayCalled).toBe(true);
+
+      fetchSpy.mockRestore();
+      vi.useRealTimers();
+    });
   });
 });

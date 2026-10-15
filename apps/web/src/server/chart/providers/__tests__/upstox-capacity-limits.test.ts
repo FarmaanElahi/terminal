@@ -102,10 +102,12 @@ describe("UpstoxDataProvider Multi-Request Minimization & Full Capacity Retrieva
       mockDailyCandles.push([d.toISOString(), 100 + (i % 20), 105, 95, 102, 1000, 0]);
     }
 
+    let intradayCalled = false;
     const requestedUrls: string[] = [];
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
       const urlStr = String(url);
       if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        intradayCalled = true;
         return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
       }
       requestedUrls.push(urlStr);
@@ -124,6 +126,8 @@ describe("UpstoxDataProvider Multi-Request Minimization & Full Capacity Retrieva
     expect(bars.length).toBe(2000);
     // Verified: Exactly ONE historical API call made to Upstox spanning 10 years (3650 days)!
     expect(requestedUrls.length).toBe(1);
+    // Verified: Intraday call skipped because historical data covers today
+    expect(intradayCalled).toBe(false);
 
     const firstUrl = requestedUrls[0] ?? "";
     const parts = firstUrl.split("/");
@@ -215,5 +219,62 @@ describe("UpstoxDataProvider Multi-Request Minimization & Full Capacity Retrieva
     }
 
     fetchSpy.mockRestore();
+  });
+
+  it("skips intraday fetch on weekends and when historical data already covers today", async () => {
+    // 1. On weekend (Saturday)
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-17T10:00:00+05:30"));
+
+    let intradayCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        intradayCount++;
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: "success",
+          data: {
+            candles: [
+              ["2026-10-16T09:15:00+05:30", 100, 105, 95, 102, 1000, 0],
+            ],
+          },
+        }),
+      } as any;
+    });
+
+    const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
+    await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 10 });
+    expect(intradayCount).toBe(0);
+
+    // 2. On weekday when historical data already covers today
+    vi.setSystemTime(new Date("2026-10-15T16:00:00+05:30"));
+    fetchSpy.mockImplementation(async (url: any) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/v3/historical-candle/intraday/")) {
+        intradayCount++;
+        return { ok: true, json: async () => ({ status: "success", data: { candles: [] } }) } as any;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: "success",
+          data: {
+            candles: [
+              ["2026-10-15T00:00:00+05:30", 100, 105, 95, 102, 1000, 0],
+            ],
+          },
+        }),
+      } as any;
+    });
+
+    await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 10 });
+    expect(intradayCount).toBe(0);
+
+    fetchSpy.mockRestore();
+    vi.useRealTimers();
   });
 });

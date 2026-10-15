@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { VelaWorkspace } from "@luxalgo/vela/workspace";
 import { TerminalDataProvider } from "../../chart/terminal-provider.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
+import { useSymbolStore } from "../../stores/symbol-store.js";
 
 const DEFAULT_SYMBOL = "NSE:NIFTY";
 const DEFAULT_TIMEFRAME = "1D";
@@ -17,6 +18,11 @@ export function VelaWorkspacePage(): React.ReactElement {
   // Timeframe is strictly fixed to "1D" (timeframe query parameter is ignored).
   const symbol = searchParams.get("symbol") || DEFAULT_SYMBOL;
 
+  // Eagerly prefetch symbols catalog so logo IDs and metadata are immediately available
+  useEffect(() => {
+    void useSymbolStore.getState().fetchSymbols();
+  }, []);
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -26,12 +32,11 @@ export function VelaWorkspacePage(): React.ReactElement {
     const workspace = new VelaWorkspace(container, {
       providers: {
         terminal: () => provider,
-        nse: () => new TerminalDataProvider({ defaultExchange: "NSE" }),
-        bse: () => new TerminalDataProvider({ defaultExchange: "BSE" }),
       },
       symbol,
       timeframe: DEFAULT_TIMEFRAME,
       timeframes: ["1", "3", "5", "15", "30", "60", "D", "W", "M"],
+      timezone: "exchange",
       theme,
       layout: "1",
       persist: "terminal-vela-workspace",

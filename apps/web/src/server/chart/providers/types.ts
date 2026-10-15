@@ -60,6 +60,7 @@ export interface SymbolDescriptor {
   readonly minmov?: number;    // Minimum price movement (e.g. 5 for 0.05 on NSE)
   readonly currency?: string;  // e.g. "INR", "USD", "USDT"
   readonly prefix?: string;    // Listing venue prefix for Vela (e.g. "NSE", "BSE")
+  readonly logoid?: string;    // Logo ID for TradingView/Vela asset logo icons
 }
 
 export interface SessionTiming {

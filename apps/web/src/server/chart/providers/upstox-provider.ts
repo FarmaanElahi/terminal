@@ -710,9 +710,9 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       const isIndex = key.includes("_INDEX");
 
       result.push({
-        ticker,
+        ticker: name,
         name,
-        description: isIndex ? `${name} Index` : name,
+        description: name,
         exchange,
         type: isIndex ? "index" : "equity",
         pricescale: 100,

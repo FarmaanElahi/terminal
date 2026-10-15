@@ -132,6 +132,14 @@ describe("TerminalDataProvider", () => {
     fetchSpy.mockRestore();
   });
 
+  it("reports symbolInfo capability as true in info()", () => {
+    const provider = new TerminalDataProvider({ apiUrl: "http://test" });
+    const info = provider.info();
+    expect(info.capabilities.symbolInfo).toBe(true);
+    expect(info.capabilities.stream).toBe(true);
+    expect(info.capabilities.enumerate).toBe(true);
+  });
+
   it("fetches calendar via REST and computes trading windows", async () => {
     const mockCalendar = [
       {
@@ -160,5 +168,116 @@ describe("TerminalDataProvider", () => {
     expect(durationMins).toBe(6 * 60 + 15); // 9:15 to 15:30 is 6h 15m = 375m
 
     fetchSpy.mockRestore();
+  });
+
+  it("handles regular vs extended trading sessions and excludes holidays/weekends in getCalendar", async () => {
+    const mockCalendar = [
+      {
+        exchange: "NSE",
+        timezone: "Asia/Kolkata",
+        isOpen: true,
+        session: { openHour: 9, openMinute: 15, closeHour: 15, closeMinute: 30 },
+        holidays: [{ date: "2026-03-10", description: "Holi" }],
+      },
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => mockCalendar,
+    } as any);
+
+    const provider = new TerminalDataProvider({ apiUrl: "http://test" });
+    // Mon Mar 9 2026 to Wed Mar 11 2026
+    const fromMs = new Date("2026-03-09T00:00:00+05:30").getTime();
+    const toMs = new Date("2026-03-11T23:59:59+05:30").getTime();
+
+    // 1. Regular session: 09:15 to 15:30 (375 mins)
+    const regWindows = await provider.getCalendar("INFY", { from: fromMs, to: toMs, session: "regular" });
+    // Mar 9 is trading, Mar 10 is Holi holiday (excluded), Mar 11 is trading -> exactly 2 windows
+    expect(regWindows.length).toBe(2);
+    const [rStart, rEnd] = regWindows[0] ?? [0, 0];
+    expect((rEnd - rStart) / 60_000).toBe(375);
+
+    // 2. Extended session: 09:00 to 15:30 (390 mins)
+    const extWindows = await provider.getCalendar("INFY", { from: fromMs, to: toMs, session: "extended" });
+    expect(extWindows.length).toBe(2);
+    const [eStart, eEnd] = extWindows[0] ?? [0, 0];
+    expect((eEnd - eStart) / 60_000).toBe(390);
+
+    // 3. Weekend check: Sat Mar 14 to Sun Mar 15 2026
+    const weekendFrom = new Date("2026-03-14T00:00:00+05:30").getTime();
+    const weekendTo = new Date("2026-03-15T23:59:59+05:30").getTime();
+    const weekendWindows = await provider.getCalendar("INFY", { from: weekendFrom, to: weekendTo });
+    expect(weekendWindows.length).toBe(0);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("derives symbolInfo dynamically from provider calendar and symbol metadata", async () => {
+    const mockCalendar = [
+      {
+        exchange: "NSE",
+        timezone: "Asia/Kolkata",
+        isOpen: true,
+        session: { openHour: 9, openMinute: 15, closeHour: 15, closeMinute: 30 },
+        holidays: [],
+      },
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => mockCalendar,
+    } as any);
+
+    const provider = new TerminalDataProvider({ apiUrl: "http://test" });
+    const info = await provider.getSymbolInfo("INFY");
+
+    expect(info).toBeDefined();
+    expect(info?.ticker).toBe("INFY");
+    expect(info?.session).toBe("0915-1530");
+    expect(info?.session_extended).toBe("0900-1530");
+    expect(info?.timezone).toBe("Asia/Kolkata");
+    expect(info?.pricescale).toBe(100);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("resolves symbol icon URLs via /proxy/tv/logo/:slug.svg", async () => {
+    const { useSymbolStore } = await import("../../stores/symbol-store.js");
+    useSymbolStore.getState().setCatalog({
+      exchanges: {},
+      symbols: [
+        {
+          s: "NSE:RELIANCE",
+          n: "RELIANCE",
+          d: "Reliance Industries",
+          type: "stock",
+          exch: "NSE",
+          logoid: "reliance-industries",
+        },
+      ],
+    });
+
+    const provider = new TerminalDataProvider({ apiUrl: "http://test" });
+
+    // With explicit logoid
+    const icon1 = provider.resolveSymbolIcon({
+      ticker: "INFY",
+      logoid: "infosys",
+    });
+    expect(icon1).toBe("/proxy/tv/logo/infosys.svg");
+
+    // Without logoid but present in seed catalog (e.g. RELIANCE has logoid in seed catalog)
+    const icon2 = provider.resolveSymbolIcon({
+      ticker: "RELIANCE",
+    });
+    // RELIANCE in seed symbols catalog has logoid: "reliance-industries"
+    expect(icon2).toBe("/proxy/tv/logo/reliance-industries.svg");
+
+    // Unknown symbol returns undefined (falls back to initials badge)
+    const iconUnknown = provider.resolveSymbolIcon({
+      ticker: "UNKNOWNXYZ",
+    });
+    expect(iconUnknown).toBeUndefined();
   });
 });

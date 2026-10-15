@@ -101,7 +101,6 @@ app.use("/api/*", async (c, next) => {
   return requireAuth(c as any, next);
 });
 
-app.use("/proxy/*", (c, next) => requireAuth(c as any, next));
 app.use("/scan", (c, next) => requireAuth(c as any, next));
 app.use("/scan/*", (c, next) => requireAuth(c as any, next));
 

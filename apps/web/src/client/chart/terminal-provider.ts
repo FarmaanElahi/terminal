@@ -13,6 +13,12 @@ import type {
   OHLCV,
   SymbolDescriptor,
 } from "../../server/chart/providers/types.js";
+import { useSymbolStore } from "../stores/symbol-store.js";
+
+export interface SymbolInfo {
+  ticker: string;
+  [key: string]: unknown;
+}
 
 export interface DataRange {
   from?: number; // Epoch ms
@@ -91,10 +97,21 @@ export class TerminalDataProvider {
   }
 
   private resolveTicker(ticker: string): string {
-    if (ticker.includes(":") || !this.defaultExchange) {
+    if (ticker.includes(":")) {
       return ticker;
     }
-    return `${this.defaultExchange}:${ticker}`;
+    if (this.defaultExchange) {
+      return `${this.defaultExchange}:${ticker}`;
+    }
+    const descriptor = this.cachedSymbols?.find((s) => s.ticker === ticker || s.name === ticker);
+    if (descriptor?.prefix || descriptor?.exchange) {
+      return `${descriptor.prefix || descriptor.exchange}:${ticker}`;
+    }
+    const item = useSymbolStore.getState().getSymbol(ticker);
+    if (item?.exch) {
+      return `${item.exch}:${ticker}`;
+    }
+    return `NSE:${ticker}`;
   }
 
   // ─── WebSocket Connection Management ───────────────────────────────────────
@@ -336,6 +353,7 @@ export class TerminalDataProvider {
 
   /**
    * Lists symbols available for autocomplete / search via GET /api/chart/symbols.
+   * Augments descriptors with logo IDs from the client symbol store.
    */
   async listSymbols(): Promise<SymbolDescriptor[]> {
     if (this.cachedSymbols) return this.cachedSymbols;
@@ -348,7 +366,13 @@ export class TerminalDataProvider {
           throw new Error(`Failed to fetch symbols: HTTP ${resp.status}`);
         }
         const data = (await resp.json()) as SymbolDescriptor[];
-        this.cachedSymbols = Array.isArray(data) ? data : [];
+        const rawList = Array.isArray(data) ? data : [];
+        const store = useSymbolStore.getState();
+        this.cachedSymbols = rawList.map((s) => {
+          if (s.logoid) return s;
+          const storeItem = store.getSymbol(s.ticker) ?? (s.name ? store.getSymbol(s.name) : undefined);
+          return storeItem?.logoid ? { ...s, logoid: storeItem.logoid } : s;
+        });
         return this.cachedSymbols;
       } catch (err) {
         console.warn("[TerminalDataProvider] listSymbols error:", err);
@@ -359,6 +383,20 @@ export class TerminalDataProvider {
     })();
 
     return this.symbolsPromise;
+  }
+
+  /**
+   * Returns the public SVG icon URL for a symbol descriptor or symbol item.
+   * Leverages the unauthenticated proxy endpoint /proxy/tv/logo/:slug.svg.
+   */
+  resolveSymbolIcon(
+    symbol: SymbolDescriptor | { ticker: string; name?: string; logoid?: string; prefix?: string; [key: string]: unknown },
+  ): string | undefined {
+    const logoid = symbol.logoid ??
+      useSymbolStore.getState().getSymbol(symbol.ticker)?.logoid ??
+      (symbol.name ? useSymbolStore.getState().getSymbol(symbol.name)?.logoid : undefined);
+    if (!logoid) return undefined;
+    return `/proxy/tv/logo/${logoid}.svg`;
   }
 
   /**
@@ -385,8 +423,59 @@ export class TerminalDataProvider {
       capabilities: {
         enumerate: true,
         stream: true,
-        symbolInfo: false,
+        symbolInfo: true,
       },
+    };
+  }
+
+  /**
+   * Returns symbol metadata including session timing and timezone derived dynamically from
+   * upstream provider calendar without client-side hardcoding.
+   */
+  async getSymbolInfo(ticker: string): Promise<SymbolInfo | undefined> {
+    const calendars = await this.fetchCalendars();
+    const resolvedTicker = this.resolveTicker(ticker);
+    const colonIndex = resolvedTicker.indexOf(":");
+    const exchange = colonIndex > 0 ? resolvedTicker.slice(0, colonIndex).toUpperCase() : "NSE";
+    const baseTicker = colonIndex > 0 ? resolvedTicker.slice(colonIndex + 1) : resolvedTicker;
+
+    const exchCal = calendars.find((c) => c.exchange === exchange) || calendars[0];
+    const tz = exchCal?.timezone || "Asia/Kolkata";
+    const isCrypto = exchange === "BINANCE" || exchange === "CRYPTO";
+
+    let session = "0915-1530";
+    let sessionExtended = "0900-1530";
+
+    if (isCrypto) {
+      session = "24x7";
+      sessionExtended = "24x7";
+    } else if (exchCal?.session) {
+      const openH = String(exchCal.session.openHour).padStart(2, "0");
+      const openM = String(exchCal.session.openMinute).padStart(2, "0");
+      const closeH = String(exchCal.session.closeHour).padStart(2, "0");
+      const closeM = String(exchCal.session.closeMinute).padStart(2, "0");
+      session = `${openH}${openM}-${closeH}${closeM}`;
+      sessionExtended = `0900-${closeH}${closeM}`;
+    }
+
+    const descriptor = this.cachedSymbols?.find(
+      (s) => s.ticker === baseTicker || s.ticker === resolvedTicker || s.name === baseTicker,
+    );
+    const storeItem =
+      useSymbolStore.getState().getSymbol(baseTicker) ??
+      useSymbolStore.getState().getSymbol(resolvedTicker);
+
+    return {
+      ticker: baseTicker,
+      name: descriptor?.name || storeItem?.n || baseTicker,
+      description: descriptor?.description || storeItem?.d || baseTicker,
+      exchange: descriptor?.exchange || storeItem?.exch || exchange,
+      type: descriptor?.type || storeItem?.type || "equity",
+      session,
+      session_extended: sessionExtended,
+      timezone: tz,
+      pricescale: descriptor?.pricescale || storeItem?.pricescale || 100,
+      minmov: descriptor?.minmov || storeItem?.minmov || 5,
     };
   }
 
@@ -407,6 +496,7 @@ export class TerminalDataProvider {
 
     const fromMs = Array.isArray(range) ? range[0] : range.from;
     const toMs = Array.isArray(range) ? range[1] : range.to;
+    const sessionType = Array.isArray(range) ? "regular" : (range.session || "regular");
 
     // If precomputed windows are provided, filter within range
     if (Array.isArray(exchCal.tradingWindows) && exchCal.tradingWindows.length > 0) {
@@ -414,7 +504,7 @@ export class TerminalDataProvider {
     }
 
     // Otherwise compute trading windows using the session timings and holidays
-    return this.computeTradingWindows(exchCal, fromMs, toMs);
+    return this.computeTradingWindows(exchCal, fromMs, toMs, sessionType);
   }
 
   private async fetchCalendars(): Promise<ExchangeCalendarInfo[]> {
@@ -445,39 +535,67 @@ export class TerminalDataProvider {
     cal: ExchangeCalendarInfo,
     fromMs: number,
     toMs: number,
+    sessionType: string = "regular",
   ): ReadonlyArray<readonly [number, number]> {
     const windows: Array<readonly [number, number]> = [];
-    const holidaySet = new Set(cal.holidays.map((h) => h.date));
-
-    const cur = new Date(fromMs);
-    const end = new Date(toMs);
-
-    // Normalize cur to start of day UTC
-    cur.setUTCHours(0, 0, 0, 0);
-
+    const holidaySet = new Set((cal.holidays || []).map((h) => h.date));
     const isCrypto = cal.exchange === "BINANCE" || cal.exchange === "CRYPTO";
-    const openHourStr = String(cal.session.openHour).padStart(2, "0");
-    const openMinuteStr = String(cal.session.openMinute).padStart(2, "0");
-    const closeHourStr = String(cal.session.closeHour).padStart(2, "0");
-    const closeMinuteStr = String(cal.session.closeMinute).padStart(2, "0");
+    const tz = cal.timezone || "Asia/Kolkata";
+
+    const dateFormatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const weekdayFormatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      weekday: "short",
+    });
+
+    let openH = cal.session.openHour;
+    let openM = cal.session.openMinute;
+    const closeH = cal.session.closeHour;
+    const closeM = cal.session.closeMinute;
+
+    if (sessionType === "extended" && !isCrypto) {
+      // Extended pre-market begins at 09:00 for Indian exchanges
+      openH = 9;
+      openM = 0;
+    }
+
+    const openHourStr = String(openH).padStart(2, "0");
+    const openMinuteStr = String(openM).padStart(2, "0");
+    const closeHourStr = String(closeH).padStart(2, "0");
+    const closeMinuteStr = String(closeM).padStart(2, "0");
+
+    const startDateStr = dateFormatter.format(new Date(fromMs));
+    const endDateStr = dateFormatter.format(new Date(toMs));
+
+    const cur = new Date(`${startDateStr}T00:00:00Z`);
+    const end = new Date(`${endDateStr}T23:59:59Z`);
+
+    const offsetStr = tz === "Asia/Kolkata" ? "+05:30" : "+00:00";
 
     while (cur.getTime() <= end.getTime()) {
-      const dayOfWeek = cur.getUTCDay();
       const dateStr = cur.toISOString().slice(0, 10);
-
-      // Skip weekends (unless 24/7 like Crypto) and known holidays
-      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      const refDate = new Date(`${dateStr}T12:00:00Z`);
+      const weekday = weekdayFormatter.format(refDate);
+      const isWeekend = weekday === "Sat" || weekday === "Sun";
 
       if ((isCrypto || !isWeekend) && !holidaySet.has(dateStr)) {
         if (isCrypto) {
-          const openMs = cur.getTime();
-          const closeMs = cur.getTime() + 86_400_000;
-          windows.push([openMs, closeMs]);
+          const openMs = new Date(`${dateStr}T00:00:00Z`).getTime();
+          const closeMs = openMs + 86_400_000;
+          if (closeMs >= fromMs && openMs <= toMs) {
+            windows.push([openMs, closeMs]);
+          }
         } else {
-          // Indian exchanges (NSE/BSE) operate in Asia/Kolkata (+05:30)
-          const openMs = new Date(`${dateStr}T${openHourStr}:${openMinuteStr}:00+05:30`).getTime();
-          const closeMs = new Date(`${dateStr}T${closeHourStr}:${closeMinuteStr}:00+05:30`).getTime();
-          windows.push([openMs, closeMs]);
+          const openMs = new Date(`${dateStr}T${openHourStr}:${openMinuteStr}:00${offsetStr}`).getTime();
+          const closeMs = new Date(`${dateStr}T${closeHourStr}:${closeMinuteStr}:00${offsetStr}`).getTime();
+          if (closeMs >= fromMs && openMs <= toMs) {
+            windows.push([openMs, closeMs]);
+          }
         }
       }
 

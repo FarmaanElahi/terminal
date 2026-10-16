@@ -1,12 +1,20 @@
 import React, { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { VelaWorkspace } from "@luxalgo/vela/workspace";
+import { PineWorkerEngine } from "@luxalgo/vela-pinets";
 import { TerminalDataProvider } from "../../chart/terminal-provider.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
+import { initPineStudioSidePanel } from "../pine-studio/register-pine-studio.js";
+import { initVelaPriceLinePatch } from "./vela-price-line-patch.js";
 
 const DEFAULT_SYMBOL = "NSE:NIFTY";
 const DEFAULT_TIMEFRAME = "1D";
+
+// Register Pine Studio side panel and apply Vela engine patches at import time
+initPineStudioSidePanel();
+initVelaPriceLinePatch();
+
 
 export function VelaWorkspacePage(): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -33,6 +41,10 @@ export function VelaWorkspacePage(): React.ReactElement {
       providers: {
         terminal: () => provider,
       },
+      engines: {
+        pine: () => new PineWorkerEngine(),
+      },
+      defaultLanguage: "pine",
       symbol,
       timeframe: DEFAULT_TIMEFRAME,
       timeframes: ["1", "3", "5", "15", "30", "60", "D", "W", "M"],

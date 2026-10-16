@@ -174,3 +174,28 @@
     border-radius: 3px;
   }
 }
+
+/* ─── Vela Chart Engine Patches ────────────────────────────────────
+ * PATCH 1: Statusline OHLC Text Neutralization
+ * Vela's Statusline sets inline `b.style.color = ink` on every OHLC number
+ * based on candle body polarity (upColor / downColor). When candles are white
+ * and red, all OHLC text turns white/red, causing flickering and making white
+ * text invisible on light backgrounds.
+ * This override locks O, H, L, C values to clean neutral text, while keeping
+ * the net change % appropriately colored.
+ *
+ * (PATCH 2: Price Line Color Decoupling is tracked for canvas/renderer level)
+ * ────────────────────────────────────────────────────────────────── */
+.vela-statusline .vela-sl-ohlc b {
+  color: var(--vela-fg, var(--foreground, currentColor)) !important;
+  font-weight: 500;
+}
+
+.vela-statusline .vela-sl-change[data-dir="up"] {
+  color: var(--vela-up) !important;
+}
+
+.vela-statusline .vela-sl-change[data-dir="down"] {
+  color: var(--vela-down) !important;
+}
+

@@ -122,4 +122,31 @@ describe("VelaWorkspacePage", () => {
     ws.setTheme("dark");
     expect(mockSetTheme).toHaveBeenCalledWith("dark");
   });
+
+  it("configures pine worker engine and defaultLanguage for PineTS support", () => {
+    const container = { tagName: "DIV" } as unknown as HTMLElement;
+    const provider = new TerminalDataProvider();
+
+    const ws = new VelaWorkspace(container, {
+      providers: {
+        terminal: () => provider,
+      },
+      engines: {
+        pine: () => ({ language: "pine" }) as any,
+      },
+      defaultLanguage: "pine",
+      symbol: "NSE:NIFTY",
+      timeframe: "1D",
+    });
+
+    const call = mockWorkspaceConstructor.mock.calls[0];
+    expect(call).toBeDefined();
+    const [, passedOpts] = call!;
+    expect(passedOpts.defaultLanguage).toBe("pine");
+    expect(typeof passedOpts.engines.pine).toBe("function");
+    const engine = passedOpts.engines.pine();
+    expect(engine.language).toBe("pine");
+
+    ws.destroy();
+  });
 });

@@ -6,7 +6,13 @@ import type { CustomStudy, PineJSRuntime } from "./types.js";
  * Plots Fast EMA and Slow EMA lines with individual visibility toggles,
  * and a Bullish EMA Cross circle indicator marking golden crossovers.
  */
-export function createTerminalEmaCrossStudy(PineJS: PineJSRuntime): CustomStudy {
+export function createTerminalEmaCrossStudy(PineJS?: PineJSRuntime): CustomStudy {
+  // Populate self/window globals for main-thread (e.g. Zerodha Kite injection)
+  if (typeof self !== "undefined" && PineJS) {
+    (self as any).PineJS = PineJS;
+    (self as any).Std = PineJS.Std;
+  }
+
   return {
     name: "Terminal EMA Cross",
     metainfo: {
@@ -93,7 +99,19 @@ export function createTerminalEmaCrossStudy(PineJS: PineJSRuntime): CustomStudy 
         this._context = context;
         this._input = inputCallback;
 
-        const close = PineJS.Std.close(this._context);
+        /**
+         * WHY self.Std / self.PineJS.Std:
+         * In TradingView Charting Library with workers enabled, TradingView serializes `constructor.toString()`
+         * and evaluates it inside a Web Worker via importScripts().
+         * In production builds, bundlers minify lexical parameter names (e.g. `PineJS` -> `t`), severing closures.
+         * TradingView's Web Worker explicitly defines `self.PineJS = { Std: St }` and `self.Std = St`.
+         * Resolving from `self.Std` / `self.PineJS.Std` bypasses lexical minification because property accesses
+         * on `self` are never mangled by the bundler.
+         */
+        const g: any = typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : {};
+        const Std = g.Std || g.PineJS?.Std || PineJS?.Std;
+
+        const close = Std.close(this._context);
         const closeS = this._context.new_var(close);
 
         // Inputs
@@ -104,8 +122,8 @@ export function createTerminalEmaCrossStudy(PineJS: PineJSRuntime): CustomStudy 
         const showCross = Boolean(this._input(4));
 
         // Fast & Slow EMAs
-        const fastEma = PineJS.Std.ema(closeS, fastLen, this._context);
-        const slowEma = PineJS.Std.ema(closeS, slowLen, this._context);
+        const fastEma = Std.ema(closeS, fastLen, this._context);
+        const slowEma = Std.ema(closeS, slowLen, this._context);
 
         // EMA Cross Up (Bullish Golden Cross: Fast EMA crossing above Slow EMA, no cross down)
         const fastEmaS = this._context.new_var(fastEma);
@@ -119,12 +137,12 @@ export function createTerminalEmaCrossStudy(PineJS: PineJSRuntime): CustomStudy 
           Number.isFinite(slowPrev);
 
         let isCrossUp = false;
-        if (typeof PineJS.Std.crossover === "function") {
+        if (typeof Std.crossover === "function") {
           try {
-            isCrossUp = Boolean(PineJS.Std.crossover(fastEma, slowEma, this._context));
+            isCrossUp = Boolean(Std.crossover(fastEma, slowEma, this._context));
           } catch (_e) {
             try {
-              isCrossUp = Boolean((PineJS.Std.crossover as any)(fastEmaS, slowEmaS, this._context));
+              isCrossUp = Boolean((Std.crossover as any)(fastEmaS, slowEmaS, this._context));
             } catch (_e2) {
               isCrossUp = hasCrossData && fastPrev <= slowPrev && fastEma > slowEma;
             }

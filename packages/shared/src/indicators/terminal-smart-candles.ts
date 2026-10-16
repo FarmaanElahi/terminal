@@ -3,7 +3,13 @@ import type { CustomStudy, PineJSRuntime } from "./types.js";
 /**
  * Terminal Smart Candles — High-precision momentum, candle ratio & trend bar colorer.
  */
-export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomStudy {
+export function createTerminalSmartCandlesStudy(PineJS?: PineJSRuntime): CustomStudy {
+  // Populate self/window globals for main-thread (e.g. Zerodha Kite injection)
+  if (typeof self !== "undefined" && PineJS) {
+    (self as any).PineJS = PineJS;
+    (self as any).Std = PineJS.Std;
+  }
+
   return {
     name: "Terminal Smart Candles",
     metainfo: {
@@ -79,10 +85,22 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
         this._context = context;
         this._input = inputCallback;
 
-        const open = PineJS.Std.open(this._context);
-        const high = PineJS.Std.high(this._context);
-        const low = PineJS.Std.low(this._context);
-        const close = PineJS.Std.close(this._context);
+        /**
+         * WHY self.Std / self.PineJS.Std:
+         * In TradingView Charting Library with workers enabled, TradingView serializes `constructor.toString()`
+         * and evaluates it inside a Web Worker via importScripts().
+         * In production builds, bundlers minify lexical parameter names (e.g. `PineJS` -> `t`), severing closures.
+         * TradingView's Web Worker explicitly defines `self.PineJS = { Std: St }` and `self.Std = St`.
+         * Resolving from `self.Std` / `self.PineJS.Std` bypasses lexical minification because property accesses
+         * on `self` are never mangled by the bundler.
+         */
+        const g: any = typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : {};
+        const Std = g.Std || g.PineJS?.Std || PineJS?.Std;
+
+        const open = Std.open(this._context);
+        const high = Std.high(this._context);
+        const low = Std.low(this._context);
+        const close = Std.close(this._context);
 
         const closeS = this._context.new_var(close);
         const prevClose = Number(closeS.get(1));
@@ -96,10 +114,10 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
         const emaFastLen = Math.max(1, Math.floor(Number(this._input(5))));
         const emaSlowLen = Math.max(1, Math.floor(Number(this._input(6))));
 
-        // Standard Change % computation from previous close using PineJS.Std.change
+        // Standard Change % computation from previous close using Std.change
         const priceChange =
-          typeof PineJS.Std.change === "function"
-            ? PineJS.Std.change(closeS, this._context)
+          typeof Std.change === "function"
+            ? Std.change(closeS, this._context)
             : (close - prevClose);
 
         const chg =
@@ -113,8 +131,8 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
         const isBullish = close >= open && chg > 0;
         const openLowDiff = Math.abs(open - low);
 
-        const emaFast = PineJS.Std.ema(closeS, emaFastLen, this._context);
-        const emaSlow = PineJS.Std.ema(closeS, emaSlowLen, this._context);
+        const emaFast = Std.ema(closeS, emaFastLen, this._context);
+        const emaSlow = Std.ema(closeS, emaSlowLen, this._context);
 
         const isHighCB =
           chg >= overrideChange ||

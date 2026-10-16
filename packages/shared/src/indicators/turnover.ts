@@ -5,7 +5,13 @@ import type { CustomStudy, PineJSRuntime } from "./types.js";
  * Configured with display: 8 (status line only) and transparency: 100 so it appears
  * in the chart status line / legend without rendering a line on the canvas.
  */
-export function createTurnoverStudy(PineJS: PineJSRuntime): CustomStudy {
+export function createTurnoverStudy(PineJS?: PineJSRuntime): CustomStudy {
+  // Populate self/window globals for main-thread (e.g. Zerodha Kite injection)
+  if (typeof self !== "undefined" && PineJS) {
+    (self as any).PineJS = PineJS;
+    (self as any).Std = PineJS.Std;
+  }
+
   return {
     name: "Turnover",
     metainfo: {
@@ -62,10 +68,22 @@ export function createTurnoverStudy(PineJS: PineJSRuntime): CustomStudy {
         this._context = context;
         this._input = inputCallback;
 
-        const high = PineJS.Std.high(this._context);
-        const low = PineJS.Std.low(this._context);
-        const close = PineJS.Std.close(this._context);
-        const volume = PineJS.Std.volume(this._context);
+        /**
+         * WHY self.Std / self.PineJS.Std:
+         * In TradingView Charting Library with workers enabled, TradingView serializes `constructor.toString()`
+         * and evaluates it inside a Web Worker via importScripts().
+         * In production builds, bundlers minify lexical parameter names (e.g. `PineJS` -> `t`), severing closures.
+         * TradingView's Web Worker explicitly defines `self.PineJS = { Std: St }` and `self.Std = St`.
+         * Resolving from `self.Std` / `self.PineJS.Std` bypasses lexical minification because property accesses
+         * on `self` are never mangled by the bundler.
+         */
+        const g: any = typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : {};
+        const Std = g.Std || g.PineJS?.Std || PineJS?.Std;
+
+        const high = Std.high(this._context);
+        const low = Std.low(this._context);
+        const close = Std.close(this._context);
+        const volume = Std.volume(this._context);
 
         const hlc3 = (high + low + close) / 3;
 

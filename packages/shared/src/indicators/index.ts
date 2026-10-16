@@ -12,7 +12,11 @@ export * from "./turnover.js";
  * Returns the custom indicator studies for TradingView Charting Library
  * (Terminal Smart Candles, Terminal EMA Cross, and Turnover Cr).
  */
-export function getCustomIndicators(PineJS: PineJSRuntime): Promise<CustomStudy[]> {
+export function getCustomIndicators(PineJS?: PineJSRuntime): Promise<CustomStudy[]> {
+  if (typeof self !== "undefined" && PineJS) {
+    (self as any).PineJS = PineJS;
+    (self as any).Std = PineJS.Std;
+  }
   return Promise.resolve([
     createTerminalSmartCandlesStudy(PineJS),
     createTerminalEmaCrossStudy(PineJS),

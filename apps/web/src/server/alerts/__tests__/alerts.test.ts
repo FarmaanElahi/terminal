@@ -3,8 +3,10 @@ import { isCooldownExpired, istSessionDate } from "../alert-cooldown.js";
 import { AlertEvaluator, combinedFormula } from "../alert-evaluator.js";
 import { renderMessage } from "../alert-message.js";
 import { AlertRegistry } from "../alert-registry.js";
+import { AlertTriggerStore, type StorageLike } from "../alert-trigger-store.js";
 import { applyPatch, buildAlert } from "../alert-validation.js";
-import type { FormulaEvalItem, FormulaEvalResult } from "../../gateway/types.js";
+import { ChartCandleProvider, type ChartBarsFetcher } from "../chart-candle-provider.js";
+import type { OHLCV } from "../../chart/providers/types.js";
 import type { Alert, AlertInput, AlertLog, AlertStore } from "../types.js";
 
 class MemStore implements AlertStore {
@@ -16,6 +18,23 @@ class MemStore implements AlertStore {
   appendLog(l: AlertLog, _userId?: string) { this.logs.unshift(l); }
   getRecentLogs(_userId?: string, n = 100) { return this.logs.slice(0, n); }
   clearLogs(_userId?: string) { this.logs = []; }
+}
+
+class MemStorage implements StorageLike {
+  private readonly data = new Map<string, unknown>();
+  async get<T>(key: string): Promise<T | undefined> { return this.data.get(key) as T | undefined; }
+  async put<T>(key: string, value: T): Promise<void> { this.data.set(key, value); }
+  async delete(keys: string | string[]): Promise<void> {
+    for (const k of Array.isArray(keys) ? keys : [keys]) this.data.delete(k);
+  }
+  async list<T>(options?: { prefix?: string }): Promise<Map<string, T>> {
+    const out = new Map<string, T>();
+    const prefix = options?.prefix ?? "";
+    for (const [k, v] of this.data) {
+      if (k.startsWith(prefix)) out.set(k, v as T);
+    }
+    return out;
+  }
 }
 
 const NOW = Date.parse("2026-03-10T05:00:00Z");
@@ -33,27 +52,77 @@ function mk(input: Partial<AlertInput> = {}, id = "alt_1"): Alert {
 function harness(opts: { truth: () => Record<string, boolean | "missing">; list?: string[] }) {
   const registry = new AlertRegistry();
   const store = new MemStore();
+  const triggerStorage = new MemStorage();
+  const triggerStore = new AlertTriggerStore(triggerStorage);
   let t = NOW;
-  const gateway = {
-    async evaluateFormulas(items: FormulaEvalItem[]): Promise<FormulaEvalResult[]> {
+
+  const mockChartDO: ChartBarsFetcher = {
+    async getBars(ticker: string, _timeframe: string): Promise<OHLCV[]> {
       const truth = opts.truth();
-      return items.map((i) => {
-        const v = truth[i.symbol];
-        return v === "missing"
-          ? { id: i.id, symbol: i.symbol, result: null, ltp: null, error: "Symbol not found in market matrix" }
-          : { id: i.id, symbol: i.symbol, result: v ?? false, ltp: 123.45 };
-      });
+      const v = truth[ticker];
+      if (v === "missing") return [];
+      const close = v ? 123.45 : 50;
+      return [{ time: t, open: close, high: close + 5, low: close - 5, close, volume: 1000 }];
     },
   };
+
+  const candleProvider = new ChartCandleProvider(mockChartDO);
+
+  const syncBarsFromTruth = () => {
+    const truth = opts.truth();
+    for (const [ticker, v] of Object.entries(truth)) {
+      if (v === "missing") {
+        candleProvider.delete(ticker, "1D");
+      } else {
+        const close = v ? 123.45 : 50;
+        candleProvider.applyBar(ticker, "1D", {
+          time: t,
+          open: close,
+          high: close + 5,
+          low: close - 5,
+          close,
+          volume: 1000,
+        });
+      }
+    }
+  };
+
   let n = 0;
   const ev = new AlertEvaluator({
-    registry, store, gateway,
+    registry,
+    store,
+    candleProvider,
+    triggerStore,
     resolveList: async () => opts.list ?? [],
     now: () => t,
     newId: (p) => `${p}_${++n}`,
   });
-  const add = (a: Alert) => { registry.addOrUpdate(a); store.saveAlert(a); };
-  return { registry, store, ev, add, advance: (ms: number) => { t += ms; } };
+
+  const add = (a: Alert) => {
+    registry.addOrUpdate(a);
+    store.saveAlert(a);
+  };
+
+  return {
+    registry,
+    store,
+    triggerStore,
+    candleProvider,
+    ev: {
+      async evaluate() {
+        syncBarsFromTruth();
+        return ev.evaluate();
+      },
+      async evaluateSymbol(symbol: string, tickLtp?: number) {
+        syncBarsFromTruth();
+        return ev.evaluateSymbol(symbol, tickLtp);
+      },
+    },
+    add,
+    advance: (ms: number) => {
+      t += ms;
+    },
+  };
 }
 
 describe("validation", () => {
@@ -67,6 +136,21 @@ describe("validation", () => {
     const a = mk({ symbol: "nse:infy", formula: "CROSSOVER(EMA(C, 20), EMA(C, 50))" });
     expect(a.symbol).toBe("NSE:INFY");
     expect(a.status).toBe("active");
+  });
+  it("enforces immutable alertType on patch", () => {
+    const a = mk({ alertType: "script" });
+    const r = applyPatch(a, { alertType: "price" }, ctx.nowIso);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toBe("alertType is immutable");
+  });
+  it("auto-generates formula from priceConfig", () => {
+    const a = mk({
+      alertType: "price",
+      priceConfig: { operator: "crossover", targetPrice: 2500 },
+      formula: "",
+    });
+    expect(a.alertType).toBe("price");
+    expect(a.formula).toBe("CROSSOVER(C, 2500)");
   });
   it("patch revalidates and re-arms triggered alert on rule change", () => {
     const a: Alert = { ...mk(), status: "triggered", triggerCount: 1 };

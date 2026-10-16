@@ -3,7 +3,7 @@
  * Formulas are parsed with the shared DSL so users get errors at save time.
  */
 
-import { parse, preprocess } from "@terminal/shared";
+import { preprocess, validateAlertFormula } from "@terminal/shared";
 import {
   ALERT_FREQUENCIES,
   ALERT_SOUNDS,
@@ -11,6 +11,8 @@ import {
   type Alert,
   type AlertInput,
   type AlertPatch,
+  type AlertPriceConfig,
+  type AlertType,
 } from "./types.js";
 
 export const MAX_ALERTS_PER_USER = 100;
@@ -24,7 +26,7 @@ export type Validation<T> = { ok: true; value: T } | { ok: false; error: string 
 /** Throws on invalid DSL; returns nothing. */
 export function assertFormulaParses(formula: string): void {
   const { body, params } = preprocess(formula.trim());
-  parse(body, { params });
+  validateAlertFormula(body, { params });
 }
 
 function checkFormula(label: string, f: unknown): string | null {
@@ -45,7 +47,32 @@ function normalise(input: AlertInput): Validation<Normalised> {
   if (input.target !== "symbol" && input.target !== "list") {
     return { ok: false, error: "target must be 'symbol' or 'list'" };
   }
-  const out: Normalised = { ...input };
+
+  const alertType: AlertType =
+    input.alertType ?? (input.priceConfig !== undefined ? "price" : "script");
+  if (alertType !== "price" && alertType !== "script") {
+    return { ok: false, error: "alertType must be 'price' or 'script'" };
+  }
+
+  if (input.priceConfig !== undefined) {
+    const pc = input.priceConfig;
+    if (pc.operator !== "crossover" && pc.operator !== "crossunder" && pc.operator !== "cross") {
+      return { ok: false, error: "invalid priceConfig operator" };
+    }
+    if (typeof pc.targetPrice !== "number" || Number.isNaN(pc.targetPrice)) {
+      return { ok: false, error: "invalid priceConfig targetPrice" };
+    }
+  }
+
+  const out: Normalised = { ...input, alertType };
+
+  if (
+    alertType === "price" &&
+    input.priceConfig !== undefined &&
+    (!input.formula || input.formula.trim().length === 0)
+  ) {
+    out.formula = `${input.priceConfig.operator.toUpperCase()}(C, ${input.priceConfig.targetPrice})`;
+  }
 
   if (input.target === "symbol") {
     const sym = (input.symbol ?? "").trim().toUpperCase();
@@ -62,9 +89,9 @@ function normalise(input: AlertInput): Validation<Normalised> {
     delete out.symbol;
   }
 
-  const fErr = checkFormula("formula", input.formula);
+  const fErr = checkFormula("formula", out.formula);
   if (fErr) return { ok: false, error: fErr };
-  out.formula = input.formula.trim();
+  out.formula = out.formula.trim();
 
   const guards = (input.guardConditions ?? []).map((g) => g.trim()).filter(Boolean);
   if (guards.length > MAX_GUARDS) {
@@ -117,6 +144,7 @@ export function buildAlert(
   const defaultName =
     v.name?.trim() ||
     `${v.target === "symbol" ? cleanTicker : `List ${v.listId}`}: ${v.formula}`.slice(0, MAX_NAME_LEN);
+  const alertType: AlertType = v.alertType ?? (v.priceConfig !== undefined ? "price" : "script");
   const alert: Alert = {
     id: ctx.id,
     userId: ctx.userId,
@@ -124,6 +152,8 @@ export function buildAlert(
     createdAt: ctx.nowIso,
     updatedAt: ctx.nowIso,
     status: "active",
+    alertType,
+    ...(v.priceConfig !== undefined ? { priceConfig: v.priceConfig } : {}),
     target: v.target,
     timeframe: v.timeframe ?? "1D",
     formula: v.formula,
@@ -147,8 +177,14 @@ export function applyPatch(
   patch: AlertPatch,
   nowIso: string,
 ): Validation<Alert> {
+  if (patch.alertType !== undefined && patch.alertType !== existing.alertType) {
+    return { ok: false, error: "alertType is immutable" };
+  }
+
   const merged: AlertInput = {
     name: existing.name,
+    alertType: existing.alertType,
+    ...(existing.priceConfig !== undefined ? { priceConfig: existing.priceConfig } : {}),
     target: existing.target,
     timeframe: existing.timeframe,
     formula: existing.formula,
@@ -175,6 +211,12 @@ export function applyPatch(
 
   const next: Alert = {
     ...built.value,
+    alertType: existing.alertType,
+    ...(patch.priceConfig !== undefined
+      ? { priceConfig: patch.priceConfig }
+      : existing.priceConfig !== undefined
+        ? { priceConfig: existing.priceConfig }
+        : {}),
     createdAt: existing.createdAt,
     // Editing the rule re-arms a triggered / errored alert.
     status:

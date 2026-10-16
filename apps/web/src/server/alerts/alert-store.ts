@@ -5,7 +5,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { alertLogs, userAlerts } from "../db/schema.js";
-import type { Alert, AlertLog, AlertStore as IAlertStore } from "./types.js";
+import type { Alert, AlertLog, AlertStore as IAlertStore, AlertType } from "./types.js";
 
 const MAX_LOGS_PER_USER = 500;
 
@@ -179,6 +179,7 @@ export class AlertStore implements IAlertStore {
       userId: r.userId,
       name: r.name,
       status: r.status as Alert["status"],
+      alertType: (r as { alertType?: AlertType }).alertType ?? "script",
       target: r.target as Alert["target"],
       timeframe: r.timeframe as Alert["timeframe"],
       formula: r.formula,

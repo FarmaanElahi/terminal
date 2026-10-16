@@ -2,19 +2,24 @@
  * AlertsDO — one Durable Object per user (`idFromName("user:" + userId)`).
  *
  * Real-time event-driven actor:
- * - Direct DO-to-DO WebSocket streaming from ScannerDO.LiveTickService
+ * - Direct DO-to-DO WebSocket streaming from ChartDO
+ * - Local high-speed Float64Array OhlcvView buffers via ChartCandleProvider
+ * - Direct DO storage persistence for trigger history & cooldown states via AlertTriggerStore
  * - Edge database persistence via AlertStore
  * - Write-through RPC mutations with instant connected-tab synchronization
  * - Web App Push notification delivery on alert fire
  * - Zero-cost hibernation when all user browser tabs are closed
+ * Zero non-null assertions (!).
  */
 
 import { DurableObject } from "cloudflare:workers";
+import { evaluateScript, parse, preprocess } from "@terminal/shared";
 import type { Env } from "../env.js";
-import { ScreenerGateway } from "../gateway/screener-gateway.js";
+import type { OHLCV } from "../chart/providers/types.js";
 import { AlertStore } from "./alert-store.js";
-import { AlertEvaluator } from "./alert-evaluator.js";
+import { AlertEvaluator, combinedFormula } from "./alert-evaluator.js";
 import { AlertRegistry } from "./alert-registry.js";
+import { AlertTriggerStore } from "./alert-trigger-store.js";
 import { istSessionDate } from "./alert-cooldown.js";
 import { renderMessage } from "./alert-message.js";
 import {
@@ -23,17 +28,18 @@ import {
   assertFormulaParses,
   buildAlert,
 } from "./alert-validation.js";
+import { ChartCandleProvider } from "./chart-candle-provider.js";
+import { ChartConnector } from "./chart-connector.js";
 import { createListResolver } from "./list-resolver.js";
 import { PushNotificationService } from "./push-notification-service.js";
-import { ScannerConnector } from "./scanner-connector.js";
 import type {
   Alert,
   AlertClientMessage,
   AlertFiredEvent,
+  AlertInput,
   AlertLog,
   AlertPatch,
   AlertServerMessage,
-  AlertInput,
 } from "./types.js";
 
 const THROTTLE_WINDOW_MS = 750;
@@ -41,30 +47,35 @@ const THROTTLE_WINDOW_MS = 750;
 export class AlertsDO extends DurableObject<Env> {
   private readonly store: AlertStore;
   private readonly registry = new AlertRegistry();
-  private readonly scannerConnector: ScannerConnector;
+  private readonly chartConnector: ChartConnector;
+  private readonly candleProvider: ChartCandleProvider;
+  private readonly triggerStore: AlertTriggerStore;
   private evaluator: AlertEvaluator | null = null;
-  private gateway: ScreenerGateway;
   private userId = "";
   private isHydrated = false;
 
   // Throttle state: symbol -> timestamp of last evaluation
-  private lastEvalTs = new Map<string, number>();
+  private readonly lastEvalTs = new Map<string, number>();
   // Pending ticks during throttle window: symbol -> latest ltp
-  private pendingTicks = new Map<string, number>();
-  private throttleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly pendingTicks = new Map<string, number>();
+  private readonly throttleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.store = new AlertStore(env.DB);
-    this.gateway = ScreenerGateway.fromEnv(env);
-    this.scannerConnector = new ScannerConnector(env);
+    this.triggerStore = new AlertTriggerStore(ctx.storage);
 
-    this.scannerConnector.setTickCallback((symbol, ltp) => {
-      this.handleIncomingTick(symbol, ltp);
+    const chartStub = env.CHART_DO.get(env.CHART_DO.idFromName("global"));
+    this.candleProvider = new ChartCandleProvider(chartStub);
+    this.chartConnector = new ChartConnector(env, chartStub);
+
+    this.chartConnector.setBarCallback((ticker, timeframe, bar) => {
+      this.handleIncomingBar(ticker, timeframe, bar);
     });
 
     ctx.blockConcurrencyWhile(async () => {
       this.userId = (await ctx.storage.get<string>("userId")) ?? "";
+      await this.triggerStore.loadAll();
       if (this.userId) {
         await this.hydrateAlerts();
       }
@@ -86,7 +97,7 @@ export class AlertsDO extends DurableObject<Env> {
     const loaded = await this.store.loadAlerts(this.userId);
     this.registry.load(loaded);
     this.isHydrated = true;
-    this.evaluator = null; // Re-create with current dependencies
+    this.evaluator = null;
   }
 
   private getEvaluator(): AlertEvaluator {
@@ -94,14 +105,20 @@ export class AlertsDO extends DurableObject<Env> {
       this.evaluator = new AlertEvaluator({
         registry: this.registry,
         store: this.store,
-        gateway: this.gateway,
+        candleProvider: this.candleProvider,
+        triggerStore: this.triggerStore,
         resolveList: createListResolver(this.env, this.userId),
       });
     }
     return this.evaluator;
   }
 
-  // ─── Real-Time DO-to-DO Tick Pipeline ──────────────────────────────────────
+  // ─── Real-Time DO-to-DO Bar Pipeline ───────────────────────────────────────
+
+  private handleIncomingBar(ticker: string, timeframe: string, bar: OHLCV): void {
+    this.candleProvider.applyBar(ticker, timeframe, bar);
+    this.handleIncomingTick(ticker, bar.close);
+  }
 
   private handleIncomingTick(symbol: string, ltp: number): void {
     const sym = symbol.toUpperCase();
@@ -113,7 +130,6 @@ export class AlertsDO extends DurableObject<Env> {
       this.lastEvalTs.set(sym, now);
       void this.executeTickEvaluation(sym, ltp);
     } else {
-      // Stash latest price and schedule evaluation for remaining window
       this.pendingTicks.set(sym, ltp);
       if (!this.throttleTimers.has(sym)) {
         const remaining = THROTTLE_WINDOW_MS - elapsed;
@@ -141,7 +157,6 @@ export class AlertsDO extends DurableObject<Env> {
 
       for (const ev of fired) {
         this.broadcast(ev);
-        // Dispatch Web Push notification to user's registered devices
         const alert = this.registry.get(ev.alertId);
         if (alert && alert.notifyPush !== false) {
           const cleanTicker = ev.symbol.includes(":") ? ev.symbol.split(":")[1] : ev.symbol;
@@ -155,7 +170,7 @@ export class AlertsDO extends DurableObject<Env> {
               alertId: ev.alertId,
               timestamp: Date.now(),
             },
-            this.env
+            this.env,
           );
         }
       }
@@ -172,11 +187,26 @@ export class AlertsDO extends DurableObject<Env> {
   private async syncMarketSubscriptions(): Promise<void> {
     const hasSockets = this.ctx.getWebSockets().length > 0;
     if (!hasSockets) {
-      this.scannerConnector.disconnectAll();
+      this.chartConnector.disconnectAll();
       return;
     }
-    const monitored = this.registry.getMonitoredSymbols();
-    await this.scannerConnector.syncSubscriptions(monitored);
+
+    const monitored = this.registry.getMonitoredChannels();
+    for (const alert of this.registry.active()) {
+      if (alert.target === "list" && alert.listId) {
+        try {
+          const listResolver = createListResolver(this.env, this.userId);
+          const symbols = await listResolver(alert.listId);
+          for (const s of symbols) {
+            monitored.add(`${s.toUpperCase()}:${alert.timeframe}`);
+          }
+        } catch (err) {
+          console.warn("[AlertsDO] Error resolving list symbols:", err);
+        }
+      }
+    }
+
+    await this.chartConnector.syncSubscriptions(monitored);
   }
 
   // ─── RPC Methods (Write-Through) ───────────────────────────────────────────
@@ -231,6 +261,7 @@ export class AlertsDO extends DurableObject<Env> {
 
     this.registry.remove(id);
     await this.store.deleteAlert(id, this.userId);
+    await this.triggerStore.deleteForAlert(id);
     await this.syncMarketSubscriptions();
     this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });
     return true;
@@ -271,16 +302,29 @@ export class AlertsDO extends DurableObject<Env> {
       (a.listId ? (await createListResolver(this.env, this.userId)(a.listId))[0] : undefined);
     if (!symbol) throw new Error("No symbol to test against");
 
-    const [r] = await this.gateway.evaluateFormulas([
-      { id: a.id, symbol, formula: a.formula, timeframe: a.timeframe },
-    ]);
-    const price = r?.ltp ?? 0;
+    const ohlcv = await this.candleProvider.getBars(symbol, a.timeframe);
+    const lastIdx = ohlcv && ohlcv.length > 0 ? ohlcv.length - 1 : -1;
+    const price = lastIdx >= 0 ? (ohlcv.close[lastIdx] ?? 0) : 0;
+    let evalVal: number | null = null;
+
+    if (ohlcv && ohlcv.length > 0) {
+      try {
+        const { body, params } = preprocess(combinedFormula(a));
+        const ast = parse(body, { params });
+        const { result } = evaluateScript(ast, ohlcv);
+        if (result && lastIdx >= 0) {
+          const raw = result.values[lastIdx];
+          evalVal = typeof raw === "number" && !Number.isNaN(raw) ? raw : null;
+        }
+      } catch {}
+    }
+
     const nowIso = new Date().toISOString();
     const message = `[Test] ${renderMessage(a.messageTemplate, {
       symbol,
       name: a.name,
-      close: r?.ltp ?? null,
-      value: typeof r?.result === "number" ? r.result : null,
+      close: price > 0 ? price : null,
+      value: evalVal,
       timeIso: nowIso,
     })}`;
 
@@ -327,7 +371,7 @@ export class AlertsDO extends DurableObject<Env> {
           alertId: a.id,
           timestamp: Date.now(),
         },
-        this.env
+        this.env,
       );
     }
 
@@ -355,7 +399,6 @@ export class AlertsDO extends DurableObject<Env> {
       logs,
     });
 
-    // Start live market subscriptions since client connected
     await this.syncMarketSubscriptions();
 
     return new Response(null, { status: 101, webSocket: client });
@@ -441,20 +484,32 @@ export class AlertsDO extends DurableObject<Env> {
           } catch (err) {
             return ack(false, err instanceof Error ? err.message : String(err));
           }
-          const [r] = await this.gateway.evaluateFormulas([
-            {
-              id: "preview",
-              symbol: msg.symbol.toUpperCase(),
-              formula: msg.formula,
-              timeframe: msg.timeframe ?? "1D",
-            },
-          ]);
-          if (!r || r.error) return ack(false, r?.error ?? "No result");
-          return ack(true, undefined, {
-            result: r.result,
-            ltp: r.ltp,
-            session: istSessionDate(Date.now()),
-          });
+          const symbol = msg.symbol.toUpperCase();
+          const timeframe = msg.timeframe ?? "1D";
+          try {
+            const ohlcv = await this.candleProvider.getBars(symbol, timeframe);
+            if (!ohlcv || ohlcv.length === 0) {
+              return ack(false, "No bar data available for symbol");
+            }
+            const { body, params } = preprocess(msg.formula);
+            const ast = parse(body, { params });
+            const { result } = evaluateScript(ast, ohlcv);
+            const lastIdx = ohlcv.length - 1;
+            const ltp = ohlcv.close[lastIdx] ?? 0;
+            const resVal =
+              result !== null
+                ? result.dtype === "bool"
+                  ? result.values[lastIdx] === 1
+                  : result.values[lastIdx]
+                : null;
+            return ack(true, undefined, {
+              result: resVal,
+              ltp,
+              session: istSessionDate(Date.now()),
+            });
+          } catch (err) {
+            return ack(false, err instanceof Error ? err.message : String(err));
+          }
         }
       }
     } catch (err) {
@@ -467,9 +522,8 @@ export class AlertsDO extends DurableObject<Env> {
       ws.close(code, reason);
     } catch {}
 
-    // If zero open client tabs remain, disconnect upstream market WebSockets and hibernate
     if (this.ctx.getWebSockets().length === 0) {
-      this.scannerConnector.disconnectAll();
+      this.chartConnector.disconnectAll();
       for (const timer of this.throttleTimers.values()) {
         clearTimeout(timer);
       }

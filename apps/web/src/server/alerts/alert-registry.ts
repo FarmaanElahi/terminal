@@ -110,6 +110,16 @@ export class AlertRegistry {
     return set;
   }
 
+  getMonitoredChannels(): Set<string> {
+    const set = new Set<string>();
+    for (const alert of this.alerts.values()) {
+      if (alert.status === "active" && alert.target === "symbol" && alert.symbol) {
+        set.add(`${alert.symbol.toUpperCase()}:${alert.timeframe}`);
+      }
+    }
+    return set;
+  }
+
   private unindex(alert: Alert): void {
     if (alert.target === "symbol" && alert.symbol) {
       const key = alert.symbol.toUpperCase();

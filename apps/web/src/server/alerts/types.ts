@@ -4,16 +4,42 @@
  */
 
 export type AlertStatus = "active" | "paused" | "triggered" | "expired";
-export type AlertFrequency = "once" | "once_per_minute" | "once_per_bar" | "end_of_day";
+export type AlertType = "price" | "script";
+export type AlertFrequency =
+  | "once"
+  | "once_per_minute"
+  | "once_per_hour"
+  | "once_per_bar"
+  | "once_per_day"
+  | "end_of_day";
 export type AlertSound = "none" | "glass" | "bell" | "chord" | "pulse";
 export type AlertTimeframe = "1D" | "1W" | "1M";
 export type AlertTarget = "symbol" | "list";
+
+export interface AlertPriceConfig {
+  operator: "crossover" | "crossunder" | "cross";
+  targetPrice: number;
+}
+
+export interface AlertTriggerState {
+  alertId: string;
+  conditionId: string;
+  startedAtMs: number;
+  lastFiredMs: number;
+  lastBarIndex: number;
+  lastSessionDate: string;
+  fireCount: number;
+  isTriggered: boolean;
+  updatedAtMs: number;
+}
 
 export const ALERT_SOUNDS: readonly AlertSound[] = ["none", "glass", "bell", "chord", "pulse"];
 export const ALERT_FREQUENCIES: readonly AlertFrequency[] = [
   "once",
   "once_per_minute",
+  "once_per_hour",
   "once_per_bar",
+  "once_per_day",
   "end_of_day",
 ];
 export const ALERT_TIMEFRAMES: readonly AlertTimeframe[] = ["1D", "1W", "1M"];
@@ -27,6 +53,9 @@ export interface Alert {
   updatedAt: string;
   status: AlertStatus;
   expiresAt?: string;
+
+  alertType: AlertType;
+  priceConfig?: AlertPriceConfig;
 
   target: AlertTarget;
   /** Required when target === "symbol", e.g. "NSE:RELIANCE". */
@@ -57,6 +86,8 @@ export interface AlertInput {
   name?: string;
   description?: string;
   expiresAt?: string;
+  alertType?: AlertType;
+  priceConfig?: AlertPriceConfig;
   target: AlertTarget;
   symbol?: string;
   listId?: string;

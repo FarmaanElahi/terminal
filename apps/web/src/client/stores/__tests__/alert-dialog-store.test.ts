@@ -42,6 +42,7 @@ describe("AlertDialogStore", () => {
       userId: "user-1",
       name: "Reliance breakout",
       status: "active",
+      alertType: "script",
       target: "symbol",
       symbol: "NSE:RELIANCE",
       timeframe: "1D",

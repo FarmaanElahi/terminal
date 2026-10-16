@@ -25,7 +25,13 @@ export function isCooldownExpired(
       const elapsed = nowMs - Date.parse(state.lastTriggeredAt);
       return !Number.isFinite(elapsed) || elapsed >= 60_000;
     }
+    case "once_per_hour": {
+      if (state.lastTriggeredAt === undefined) return true;
+      const elapsed = nowMs - Date.parse(state.lastTriggeredAt);
+      return !Number.isFinite(elapsed) || elapsed >= 3_600_000;
+    }
     case "once_per_bar":
+    case "once_per_day":
     case "end_of_day":
       return state.lastSessionDate !== currentSessionDate;
   }

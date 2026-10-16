@@ -298,4 +298,36 @@ describe("AlertEvaluator", () => {
     expect(res.fired[0]?.symbol).toBe("NSE:INFY");
     expect(res.fired[0]?.price).toBe(150.5);
   });
+
+  it("evaluateSymbol fires on simulated tick crossover", async () => {
+    let priceState = false;
+    const h = harness({ truth: () => ({ "NSE:INFY": priceState }) });
+    h.add(
+      mk(
+        {
+          symbol: "NSE:INFY",
+          timeframe: "1D",
+          alertType: "price",
+          priceConfig: { operator: "crossover", targetPrice: 100 },
+          formula: 'alertcondition(CROSSOVER(C, 100), "Price Crossed Above 100", "INFY crossed above 100", freq="once_per_bar")',
+          frequency: "once_per_bar",
+        },
+        "alt_crossover",
+      ),
+    );
+
+    // Initial state below 100 (close = 50)
+    await h.ev.evaluateSymbol("NSE:INFY", 50);
+
+    // Advance time by 1 day so a new bar forms
+    h.advance(86_400_000);
+    priceState = true; // next bar close is 123.45
+
+    // Simulated tick crossing above 100 to 125
+    const res = await h.ev.evaluateSymbol("NSE:INFY", 125);
+    expect(res.fired).toHaveLength(1);
+    expect(res.fired[0]?.symbol).toBe("NSE:INFY");
+    expect(res.fired[0]?.price).toBe(125);
+    expect(res.fired[0]?.name).toBe("INFY Crossing Above 100.00");
+  });
 });

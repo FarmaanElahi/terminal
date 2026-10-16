@@ -102,4 +102,71 @@ chartRoute.get("/bars", async (c) => {
   }
 });
 
+// ── POST /api/chart/simulate-tick ─────────────────────────────────────────────
+chartRoute.post("/simulate-tick", async (c) => {
+  try {
+    if (!c.env.CHART_DO) {
+      return c.json({ error: "CHART_DO binding not configured" }, 500);
+    }
+
+    const body = await c.req.json<{
+      ticker?: string;
+      symbol?: string;
+      price: number;
+      volume?: number;
+    }>();
+
+    const ticker = body.ticker || body.symbol || c.req.query("symbol") || c.req.query("ticker");
+    const price = body.price ?? Number(c.req.query("price"));
+
+    if (!ticker || typeof price !== "number" || Number.isNaN(price)) {
+      return c.json({ error: "Missing required fields: ticker (or symbol) and price" }, 400);
+    }
+
+    const id = c.env.CHART_DO.idFromName("global");
+    const chartDO = c.env.CHART_DO.get(id);
+    const updatedBar = await chartDO.simulateTick(ticker, price, body.volume);
+
+    return c.json({ ok: true, ticker, price, bar: updatedBar });
+  } catch (err) {
+    console.error("[chart/simulate-tick] error:", err);
+    return c.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      500,
+    );
+  }
+});
+
+// ── GET /api/chart/simulate-tick (Convenience browser/curl URL) ────────────────
+chartRoute.get("/simulate-tick", async (c) => {
+  try {
+    if (!c.env.CHART_DO) {
+      return c.json({ error: "CHART_DO binding not configured" }, 500);
+    }
+
+    const ticker = c.req.query("symbol") || c.req.query("ticker");
+    const priceStr = c.req.query("price");
+    const price = priceStr ? Number(priceStr) : NaN;
+
+    if (!ticker || Number.isNaN(price)) {
+      return c.json(
+        { error: "Usage: /api/chart/simulate-tick?symbol=NSE:FCL&price=1395" },
+        400,
+      );
+    }
+
+    const id = c.env.CHART_DO.idFromName("global");
+    const chartDO = c.env.CHART_DO.get(id);
+    const updatedBar = await chartDO.simulateTick(ticker, price);
+
+    return c.json({ ok: true, ticker, price, bar: updatedBar });
+  } catch (err) {
+    console.error("[chart/simulate-tick] error:", err);
+    return c.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      500,
+    );
+  }
+});
+
 export default chartRoute;

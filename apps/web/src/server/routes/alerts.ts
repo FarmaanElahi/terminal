@@ -291,6 +291,67 @@ alertsRoute.post("/:id/test", async (c) => {
   }
 });
 
+// POST /api/alerts/simulate-tick — Simulates real-time price tick across chart and alerts
+alertsRoute.post("/simulate-tick", async (c) => {
+  const userId = c.get("user")?.id;
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+  const body = await c.req.json<{ symbol?: string; ticker?: string; price: number }>();
+  const symbol = body.symbol || body.ticker;
+  const price = body.price;
+
+  if (!symbol || typeof price !== "number" || Number.isNaN(price)) {
+    return c.json({ error: "Missing required fields: symbol (or ticker) and price" }, 400);
+  }
+
+  // 1. Simulate on ChartDO so the chart moves in real-time
+  try {
+    const chartStub = c.env.CHART_DO.get(c.env.CHART_DO.idFromName("global"));
+    await chartStub.simulateTick(symbol, price);
+  } catch {}
+
+  // 2. Direct evaluation in AlertsDO
+  const stub = c.env.ALERTS_DO.get(c.env.ALERTS_DO.idFromName(`user:${userId}`));
+  try {
+    const res = await stub.simulateTick(symbol, price, userId);
+    return c.json({ ok: true, symbol, price, firedCount: res.fired });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+});
+
+// GET /api/alerts/simulate-tick — Browser URL convenience for testing
+alertsRoute.get("/simulate-tick", async (c) => {
+  const userId = c.get("user")?.id;
+  if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+  const symbol = c.req.query("symbol") || c.req.query("ticker");
+  const priceStr = c.req.query("price");
+  const price = priceStr ? Number(priceStr) : NaN;
+
+  if (!symbol || Number.isNaN(price)) {
+    return c.json(
+      { error: "Usage: /api/alerts/simulate-tick?symbol=NSE:FCL&price=1395" },
+      400,
+    );
+  }
+
+  // 1. Simulate on ChartDO so the chart moves in real-time
+  try {
+    const chartStub = c.env.CHART_DO.get(c.env.CHART_DO.idFromName("global"));
+    await chartStub.simulateTick(symbol, price);
+  } catch {}
+
+  // 2. Direct evaluation in AlertsDO
+  const stub = c.env.ALERTS_DO.get(c.env.ALERTS_DO.idFromName(`user:${userId}`));
+  try {
+    const res = await stub.simulateTick(symbol, price, userId);
+    return c.json({ ok: true, symbol, price, firedCount: res.fired });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+});
+
 // ─── WebSocket Upgrade Forwarder ─────────────────────────────────────────────
 
 // GET /api/alerts/ws — Forward to user's AlertsDO

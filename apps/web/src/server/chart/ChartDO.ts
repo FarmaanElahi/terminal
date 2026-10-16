@@ -117,6 +117,29 @@ export class ChartDO extends DurableObject<Env> {
     return bars;
   }
 
+  async simulateTick(ticker: string, price: number, volume?: number): Promise<OHLCV> {
+    await this.ensureInitialized();
+    const symbol = parseTicker(ticker);
+    const tick: UpstreamTick = {
+      symbol: symbol.raw,
+      price,
+      time: Date.now(),
+      volume: volume ?? 100,
+    };
+    this.onUpstreamTick(symbol.raw, tick);
+    return (
+      this.candleBuilder.getCurrentBar(symbol.raw, "1D") ??
+      this.candleBuilder.getCurrentBar(symbol.raw, "1m") ?? {
+        time: Date.now(),
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        volume: volume ?? 100,
+      }
+    );
+  }
+
   // ─── HTTP / WebSocket Upgrade ──────────────────────────────────────────────
 
   override async fetch(req: Request): Promise<Response> {
@@ -360,22 +383,30 @@ export class ChartDO extends DurableObject<Env> {
       }
     }
 
+    // Ensure common timeframes are tracked in candleBuilder
+    if (activeTimeframes.size === 0) {
+      activeTimeframes.add("1m");
+      activeTimeframes.add("5m");
+      activeTimeframes.add("1D");
+    }
+
     for (const timeframe of activeTimeframes) {
       const channel = `${rawSymbol}:${timeframe}`;
       const clients = this.channelClients.get(channel);
-      if (!clients || clients.size === 0) continue;
 
       const updatedBar: OHLCV = this.candleBuilder.processTick(rawSymbol, timeframe, tick);
 
-      const updateMsg: ServerChartMessage = {
-        type: "bar_update",
-        ticker: rawSymbol,
-        timeframe,
-        bar: updatedBar,
-      };
+      if (clients && clients.size > 0) {
+        const updateMsg: ServerChartMessage = {
+          type: "bar_update",
+          ticker: rawSymbol,
+          timeframe,
+          bar: updatedBar,
+        };
 
-      for (const ws of clients) {
-        this.send(ws, updateMsg);
+        for (const ws of clients) {
+          this.send(ws, updateMsg);
+        }
       }
     }
   }

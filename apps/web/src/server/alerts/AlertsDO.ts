@@ -378,6 +378,52 @@ export class AlertsDO extends DurableObject<Env> {
     return true;
   }
 
+  async simulateTick(symbol: string, price: number, userId?: string): Promise<{ fired: number }> {
+    if (userId) await this.ensureUserId(userId);
+    if (!this.isHydrated) await this.hydrateAlerts();
+
+    const cleanSym = symbol.toUpperCase();
+    const nowMs = Date.now();
+
+    // Patch active timeframe buffers in candleProvider
+    this.candleProvider.applyTick(cleanSym, "1m", price, nowMs);
+    this.candleProvider.applyTick(cleanSym, "5m", price, nowMs);
+    this.candleProvider.applyTick(cleanSym, "1D", price, nowMs);
+
+    const res = await this.getEvaluator().evaluateSymbol(cleanSym, price);
+
+    if (res.changed.length > 0) {
+      this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });
+    }
+
+    for (const ev of res.fired) {
+      this.broadcast(ev);
+      const alert = this.registry.get(ev.alertId);
+      if (alert && alert.notifyPush !== false) {
+        const cleanTicker = ev.symbol.includes(":") ? ev.symbol.split(":")[1] : ev.symbol;
+        void PushNotificationService.sendPushToUser(
+          this.userId,
+          {
+            title: `${cleanTicker}: Alert Triggered`,
+            body: ev.message,
+            symbol: ev.symbol,
+            price: ev.price,
+            alertId: ev.alertId,
+            timestamp: Date.now(),
+          },
+          this.env,
+        );
+      }
+    }
+
+    if (res.fired.length > 0) {
+      const recentLogs = await this.store.getRecentLogs(this.userId, 100);
+      this.broadcast({ type: "logs_updated", logs: recentLogs });
+    }
+
+    return { fired: res.fired.length };
+  }
+
   // ─── HTTP / WebSocket Upgrade ──────────────────────────────────────────────
 
   override async fetch(req: Request): Promise<Response> {

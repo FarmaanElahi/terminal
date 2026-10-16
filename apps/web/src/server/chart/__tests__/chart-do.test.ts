@@ -190,4 +190,25 @@ describe("ChartDO", () => {
     // All subscribers gone: upstream subscription torn down
     expect(mockUnsub).toHaveBeenCalledTimes(1);
   });
+
+  it("processes simulated ticks via simulateTick and updates forming candle", async () => {
+    const ws = new MockWebSocket();
+    await chartDO.webSocketMessage(
+      ws as any,
+      JSON.stringify({
+        type: "subscribe",
+        ticker: "NSE:RELIANCE",
+        timeframe: "1m",
+      }),
+    );
+
+    const bar = await chartDO.simulateTick("NSE:RELIANCE", 2525.5, 50);
+    expect(bar.close).toBe(2525.5);
+
+    // Verify WebSocket subscriber received bar_update
+    expect(ws.sent.length).toBeGreaterThan(0);
+    const lastMsg = JSON.parse(ws.sent[ws.sent.length - 1] ?? "{}");
+    expect(lastMsg.type).toBe("bar_update");
+    expect(lastMsg.bar.close).toBe(2525.5);
+  });
 });

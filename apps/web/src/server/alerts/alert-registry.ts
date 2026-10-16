@@ -15,6 +15,8 @@ export class AlertRegistry {
   private readonly alerts = new Map<string, Alert>();
   /** symbol (upper) → alert ids, for symbol-target alerts. */
   private readonly symbolIndex = new Map<string, Set<string>>();
+  /** alertId -> Set of symbols for list alerts */
+  private readonly listAlertSymbols = new Map<string, Set<string>>();
   /** `${alertId}|${symbol}` → previous truthiness (for rising-edge detection). */
   private readonly truth = new Map<string, boolean>();
   /** `${alertId}|${symbol}` → last fire (per-symbol cooldown for list alerts). */
@@ -29,6 +31,7 @@ export class AlertRegistry {
   load(alerts: Alert[]): void {
     this.alerts.clear();
     this.symbolIndex.clear();
+    this.listAlertSymbols.clear();
     for (const a of alerts) this.addOrUpdate(a);
   }
 
@@ -43,6 +46,21 @@ export class AlertRegistry {
     if (prev && (prev.formula !== alert.formula || prev.symbol !== alert.symbol)) {
       this.clearAlertState(alert.id);
     }
+  }
+
+  indexListSymbols(alertId: string, symbols: string[]): void {
+    const existing = this.listAlertSymbols.get(alertId);
+    if (existing) {
+      for (const sym of existing) {
+        this.unindexSymbol(sym, alertId);
+      }
+    }
+    const newSet = new Set<string>();
+    for (const sym of symbols) {
+      this.indexSymbol(sym, alertId);
+      newSet.add(sym.toUpperCase());
+    }
+    this.listAlertSymbols.set(alertId, newSet);
   }
 
   remove(id: string): void {
@@ -143,14 +161,26 @@ export class AlertRegistry {
 
   private unindex(alert: Alert): void {
     if (alert.target === "symbol" && alert.symbol) {
-      const upper = alert.symbol.toUpperCase();
-      this.symbolIndex.get(upper)?.delete(alert.id);
-      if (upper.includes(":")) {
-        const bare = upper.split(":")[1] ?? "";
-        if (bare) this.symbolIndex.get(bare)?.delete(alert.id);
-      } else {
-        this.symbolIndex.get(`NSE:${upper}`)?.delete(alert.id);
+      this.unindexSymbol(alert.symbol, alert.id);
+    } else if (alert.target === "list") {
+      const indexed = this.listAlertSymbols.get(alert.id);
+      if (indexed) {
+        for (const sym of indexed) {
+          this.unindexSymbol(sym, alert.id);
+        }
+        this.listAlertSymbols.delete(alert.id);
       }
+    }
+  }
+
+  private unindexSymbol(sym: string, alertId: string): void {
+    const upper = sym.toUpperCase();
+    this.symbolIndex.get(upper)?.delete(alertId);
+    if (upper.includes(":")) {
+      const bare = upper.split(":")[1] ?? "";
+      if (bare) this.symbolIndex.get(bare)?.delete(alertId);
+    } else {
+      this.symbolIndex.get(`NSE:${upper}`)?.delete(alertId);
     }
   }
 

@@ -56,6 +56,27 @@ export function combinedFormula(
   if (guards.length === 0) return alert.formula;
   const op = alert.guardOperator === "any" ? " OR " : " AND ";
   const guardsCombined = guards.length === 1 ? guards[0] : guards.map((g) => `(${g})`).join(op);
+
+  // If formula is an alertcondition call, inject guard condition into the first argument
+  const alertCondMatch = alert.formula.match(/^\s*alertcondition\s*\((.*)\)\s*$/s);
+  if (alertCondMatch && alertCondMatch[1]) {
+    const inner = alertCondMatch[1];
+    const firstComma = inner.indexOf(",");
+    if (firstComma > 0) {
+      const cond = inner.slice(0, firstComma).trim();
+      const rest = inner.slice(firstComma);
+      return `alertcondition((${cond}) AND (${guardsCombined})${rest})`;
+    }
+  }
+
+  // If formula contains assignments (multi-line script), append guards check at the end
+  if (alert.formula.includes("=") || alert.formula.includes("\n") || alert.formula.includes(";")) {
+    if (alert.formula.includes("alertcondition")) {
+      return alert.formula;
+    }
+    return `${alert.formula}\nAND (${guardsCombined})`;
+  }
+
   return `(${alert.formula}) AND (${guardsCombined})`;
 }
 
@@ -102,19 +123,23 @@ export class AlertEvaluator {
 
     for (const alert of candidates) {
       if (alert.status !== "active") continue;
-      const outcome = await this.evaluateSingleAlert(
-        alert,
-        symbol,
-        nowMs,
-        nowIso,
-        session,
-        tickLtp,
-      );
-      if (outcome.fired.length > 0) {
-        fired.push(...outcome.fired);
-      }
-      if (outcome.changed) {
-        changed.push(outcome.changed);
+      try {
+        const outcome = await this.evaluateSingleAlert(
+          alert,
+          symbol,
+          nowMs,
+          nowIso,
+          session,
+          tickLtp,
+        );
+        if (outcome.fired.length > 0) {
+          fired.push(...outcome.fired);
+        }
+        if (outcome.changed) {
+          changed.push(outcome.changed);
+        }
+      } catch (err) {
+        console.error(`[AlertEvaluator] Error evaluating alert ${alert.id} for ${symbol}:`, err);
       }
     }
 
@@ -150,18 +175,22 @@ export class AlertEvaluator {
             : [];
 
       for (const symbol of symbols) {
-        const outcome = await this.evaluateSingleAlert(
-          alert,
-          symbol,
-          nowMs,
-          nowIso,
-          session,
-        );
-        if (outcome.fired.length > 0) {
-          fired.push(...outcome.fired);
-        }
-        if (outcome.changed) {
-          changed.push(outcome.changed);
+        try {
+          const outcome = await this.evaluateSingleAlert(
+            alert,
+            symbol,
+            nowMs,
+            nowIso,
+            session,
+          );
+          if (outcome.fired.length > 0) {
+            fired.push(...outcome.fired);
+          }
+          if (outcome.changed) {
+            changed.push(outcome.changed);
+          }
+        } catch (err) {
+          console.error(`[AlertEvaluator] Error evaluating alert ${alert.id} for ${symbol}:`, err);
         }
       }
     }
@@ -232,8 +261,9 @@ export class AlertEvaluator {
 
         const state = triggerStore.getState(alert.id, conditionId);
         const freq = (ev.freq as AlertFrequency) ?? alert.frequency;
+        const barTime = ohlcv.timestamp?.[ev.barIndex] ?? ohlcv.timestamp?.[lastIdx] ?? 0;
 
-        if (!triggerStore.isCooldownExpired(state, freq, nowMs, session, ev.barIndex)) {
+        if (!triggerStore.isCooldownExpired(state, freq, nowMs, session, barTime)) {
           continue;
         }
 
@@ -242,6 +272,7 @@ export class AlertEvaluator {
           conditionId,
           startedAtMs: state?.startedAtMs ?? nowMs,
           lastFiredMs: nowMs,
+          lastBarTime: barTime,
           lastBarIndex: ev.barIndex,
           lastSessionDate: session,
           fireCount: (state?.fireCount ?? 0) + 1,
@@ -327,7 +358,9 @@ export class AlertEvaluator {
       const conditionId = alert.target === "list" ? symbol : "default";
       const state = triggerStore.getState(alert.id, conditionId);
 
-      if (!triggerStore.isCooldownExpired(state, alert.frequency, nowMs, session, lastIdx)) {
+      const barTime = ohlcv.timestamp?.[lastIdx] ?? 0;
+
+      if (!triggerStore.isCooldownExpired(state, alert.frequency, nowMs, session, barTime)) {
         return { fired: [] };
       }
 
@@ -336,6 +369,7 @@ export class AlertEvaluator {
         conditionId,
         startedAtMs: state?.startedAtMs ?? nowMs,
         lastFiredMs: nowMs,
+        lastBarTime: barTime,
         lastBarIndex: lastIdx,
         lastSessionDate: session,
         fireCount: (state?.fireCount ?? 0) + 1,

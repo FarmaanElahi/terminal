@@ -24,6 +24,9 @@ const DEDUP_WINDOW_MS = 10_000;
 const recentEvents = new Map<string, number>();
 
 function isDuplicate(ev: AlertFiredEvent): boolean {
+  if (ev.test === true) {
+    return false;
+  }
   const now = Date.now();
   // Evict stale entries older than 2 * DEDUP_WINDOW_MS
   for (const [key, ts] of recentEvents.entries()) {

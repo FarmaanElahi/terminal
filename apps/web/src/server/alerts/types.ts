@@ -35,7 +35,8 @@ export interface AlertTriggerState {
   conditionId: string;
   startedAtMs: number;
   lastFiredMs: number;
-  lastBarIndex: number;
+  lastBarTime?: number;
+  lastBarIndex?: number;
   lastSessionDate: string;
   fireCount: number;
   isTriggered: boolean;

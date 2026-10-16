@@ -13,6 +13,35 @@ import { useAlertsStore } from "../../stores/alerts-store.js";
 import { useAlertToastStore } from "../../stores/alert-toast-store.js";
 import { generatePriceAlertFormula } from "../widgets/alerts/create-alert-dialog.js";
 
+export const ALERT_LINE_COLOR = "#3b82f6";
+export const ALERT_LINE_COLOR_DRAG = "#94a3b8";
+export const ALERT_BADGE_BG = "#1e293b";
+export const ALERT_BADGE_BG_DRAG = "#334155";
+export const ALERT_BADGE_BORDER = "#3b82f6";
+export const ALERT_BADGE_BORDER_DRAG = "#94a3b8";
+export const ALERT_BADGE_TEXT = "#ffffff";
+
+/**
+ * Robust symbol matcher that prevents cross-exchange line leaks.
+ * If both symbols declare an exchange (e.g. NSE:TCL vs BSE:TCL), they must match exactly.
+ * If at least one is unqualified, matches bare symbols.
+ */
+export function isSymbolMatch(
+  alertSymbol?: string | null,
+  chartSymbol?: string | null,
+): boolean {
+  if (!alertSymbol || !chartSymbol) return false;
+  if (alertSymbol === chartSymbol) return true;
+  const alertHasColon = alertSymbol.includes(":");
+  const chartHasColon = chartSymbol.includes(":");
+  if (alertHasColon && chartHasColon) {
+    return alertSymbol === chartSymbol;
+  }
+  const alertBare = cleanSymbol(alertSymbol);
+  const chartBare = cleanSymbol(chartSymbol);
+  return alertBare.length > 0 && alertBare === chartBare;
+}
+
 export class ChartAlertLinesManager {
   private widget: any;
   private currentSymbol: string;
@@ -25,6 +54,7 @@ export class ChartAlertLinesManager {
   private unsubSymbolChange?: () => void;
   private draggingAlertIds: Set<string> = new Set();
   private creatingAlertIds: Set<string> = new Set();
+  private symbolSeq: number = 0;
 
   constructor(widget: any, initialSymbol: string) {
     this.widget = widget;
@@ -84,6 +114,7 @@ export class ChartAlertLinesManager {
   }
 
   public handleSymbolChanged(newSymbol: string): void {
+    this.symbolSeq++;
     this.isDataLoaded = false;
     this.activeLines.forEach((line) => {
       try {
@@ -119,17 +150,13 @@ export class ChartAlertLinesManager {
     const chart = this.getChart();
     if (!chart) return;
 
-    const currentBare = cleanSymbol(this.currentSymbol);
-
     const activePriceAlerts = alerts.filter((alert) => {
       if (alert.status !== "active") return false;
       const hasPriceConfig =
         alert.alertType === "price" || alert.priceConfig !== undefined;
       if (!hasPriceConfig) return false;
 
-      if (alert.symbol === this.currentSymbol) return true;
-      const alertBare = cleanSymbol(alert.symbol);
-      return alertBare.length > 0 && alertBare === currentBare;
+      return isSymbolMatch(alert.symbol, this.currentSymbol);
     });
 
     const activeIds = new Set(activePriceAlerts.map((a) => a.id));
@@ -178,6 +205,7 @@ export class ChartAlertLinesManager {
       return;
     }
     this.creatingAlertIds.add(alert.id);
+    const seq = this.symbolSeq;
 
     try {
       const line = await chart.createOrderLine?.();
@@ -186,7 +214,7 @@ export class ChartAlertLinesManager {
       }
 
       // Guard against race conditions when symbol changes or manager is disposed
-      if (!this.isDataLoaded || !this.creatingAlertIds.has(alert.id)) {
+      if (seq !== this.symbolSeq || !this.isDataLoaded || !this.creatingAlertIds.has(alert.id)) {
         try {
           line.remove?.();
         } catch {}
@@ -208,10 +236,10 @@ export class ChartAlertLinesManager {
       line
         .setPrice(targetPrice)
         .setText(`Alert: ${opLabel} ${targetPrice.toFixed(2)}`)
-        .setLineColor("black")
-        .setBodyBorderColor("black")
-        .setBodyTextColor("black")
-        .setBodyBackgroundColor("rgba(255, 255, 255, 0.95)")
+        .setLineColor(ALERT_LINE_COLOR)
+        .setBodyBorderColor(ALERT_BADGE_BORDER)
+        .setBodyTextColor(ALERT_BADGE_TEXT)
+        .setBodyBackgroundColor(ALERT_BADGE_BG)
         .setLineStyle(2)
         .setLineWidth(1)
         .setModifyTooltip("Drag to adjust alert price")
@@ -229,16 +257,18 @@ export class ChartAlertLinesManager {
       line.onMoving(() => {
         this.draggingAlertIds.add(alert.id);
         line
-          .setLineColor("gray")
-          .setBodyBorderColor("gray")
-          .setBodyTextColor("gray");
+          .setLineColor(ALERT_LINE_COLOR_DRAG)
+          .setBodyBorderColor(ALERT_BADGE_BORDER_DRAG)
+          .setBodyTextColor(ALERT_BADGE_TEXT)
+          .setBodyBackgroundColor(ALERT_BADGE_BG_DRAG);
       });
 
       line.onMove(async () => {
         line
-          .setLineColor("gray")
-          .setBodyBorderColor("gray")
-          .setBodyTextColor("gray");
+          .setLineColor(ALERT_LINE_COLOR_DRAG)
+          .setBodyBorderColor(ALERT_BADGE_BORDER_DRAG)
+          .setBodyTextColor(ALERT_BADGE_TEXT)
+          .setBodyBackgroundColor(ALERT_BADGE_BG_DRAG);
 
         const rawPrice = typeof line.getPrice === "function" ? line.getPrice() : 0;
         const newPrice = Math.round(rawPrice * 100) / 100;
@@ -246,9 +276,10 @@ export class ChartAlertLinesManager {
 
         if (newPrice === oldPrice) {
           line
-            .setLineColor("black")
-            .setBodyBorderColor("black")
-            .setBodyTextColor("black");
+            .setLineColor(ALERT_LINE_COLOR)
+            .setBodyBorderColor(ALERT_BADGE_BORDER)
+            .setBodyTextColor(ALERT_BADGE_TEXT)
+            .setBodyBackgroundColor(ALERT_BADGE_BG);
           this.draggingAlertIds.delete(alert.id);
           return;
         }
@@ -273,9 +304,10 @@ export class ChartAlertLinesManager {
           alert.name = newName;
 
           line
-            .setLineColor("black")
-            .setBodyBorderColor("black")
-            .setBodyTextColor("black")
+            .setLineColor(ALERT_LINE_COLOR)
+            .setBodyBorderColor(ALERT_BADGE_BORDER)
+            .setBodyTextColor(ALERT_BADGE_TEXT)
+            .setBodyBackgroundColor(ALERT_BADGE_BG)
             .setText(`Alert: ${opLabel} ${newPrice.toFixed(2)}`);
 
           useAlertToastStore.getState().pushNotice({
@@ -306,9 +338,10 @@ export class ChartAlertLinesManager {
                 if (currentLine) {
                   currentLine
                     .setPrice(oldPrice)
-                    .setLineColor("black")
-                    .setBodyBorderColor("black")
-                    .setBodyTextColor("black")
+                    .setLineColor(ALERT_LINE_COLOR)
+                    .setBodyBorderColor(ALERT_BADGE_BORDER)
+                    .setBodyTextColor(ALERT_BADGE_TEXT)
+                    .setBodyBackgroundColor(ALERT_BADGE_BG)
                     .setText(`Alert: ${opLabel} ${oldPrice.toFixed(2)}`);
                 }
               } catch (undoErr) {
@@ -328,8 +361,10 @@ export class ChartAlertLinesManager {
         } catch (err) {
           line
             .setPrice(oldPrice)
-            .setLineColor("black")
-            .setBodyBorderColor("black");
+            .setLineColor(ALERT_LINE_COLOR)
+            .setBodyBorderColor(ALERT_BADGE_BORDER)
+            .setBodyTextColor(ALERT_BADGE_TEXT)
+            .setBodyBackgroundColor(ALERT_BADGE_BG);
 
           useAlertToastStore.getState().pushNotice({
             kind: "error",
@@ -361,6 +396,11 @@ export class ChartAlertLinesManager {
             symbol: alert.symbol,
           });
         } catch (err) {
+          // Rollback: Re-create line if delete RPC failed
+          const currentChart = this.getChart();
+          if (currentChart && this.isDataLoaded) {
+            void this.createLineForAlert(currentChart, alert);
+          }
           useAlertToastStore.getState().pushNotice({
             kind: "error",
             title: "Cancel Failed",

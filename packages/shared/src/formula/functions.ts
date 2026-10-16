@@ -1171,9 +1171,9 @@ function rmvImpl(
   for (let i = 0; i < n; i++) {
     const lc2 = lowClose2[i] ?? NaN;
     const l2 = low2[i] ?? NaN;
-    term1_2p[i] = (((high2[i] ?? NaN) - (lowOfHigh2[i] ?? NaN)) / lc2) * 100;
-    term2_2p[i] = (((close2[i] ?? NaN) - lc2) / lc2) * 100;
-    term3_2p[i] = (((highOfLow2[i] ?? NaN) - l2) / l2) * 100;
+    term1_2p[i] = lc2 > 0 ? (((high2[i] ?? NaN) - (lowOfHigh2[i] ?? NaN)) / lc2) * 100 : 0;
+    term2_2p[i] = lc2 > 0 ? (((close2[i] ?? NaN) - lc2) / lc2) * 100 : 0;
+    term3_2p[i] = l2 > 0 ? (((highOfLow2[i] ?? NaN) - l2) / l2) * 100 : 0;
     avg2p[i] =
       ((term1_2p[i] ?? 0) + 1.5 * (term2_2p[i] ?? 0) + (term3_2p[i] ?? 0)) / 3;
   }
@@ -1186,8 +1186,8 @@ function rmvImpl(
   const avg3p = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const lc3 = lowClose3[i] ?? NaN;
-    const term1_3p = (((high3[i] ?? NaN) - (lowOfHigh3[i] ?? NaN)) / lc3) * 100;
-    const term2_3p = 1.5 * (((close3[i] ?? NaN) - lc3) / lc3) * 100;
+    const term1_3p = lc3 > 0 ? (((high3[i] ?? NaN) - (lowOfHigh3[i] ?? NaN)) / lc3) * 100 : 0;
+    const term2_3p = lc3 > 0 ? 1.5 * (((close3[i] ?? NaN) - lc3) / lc3) * 100 : 0;
     avg3p[i] = (term1_3p + term2_3p) / 2;
   }
 

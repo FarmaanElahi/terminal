@@ -4,7 +4,16 @@ import { alertTransport } from "../../../lib/alert-transport.js";
 import { useAlertDialog } from "../../../stores/alert-dialog-store.js";
 import { useAlertsStore } from "../../../stores/alerts-store.js";
 import { useAlertToastStore } from "../../../stores/alert-toast-store.js";
-import { ChartAlertLinesManager } from "../chart-alert-lines-manager.js";
+import {
+  ALERT_BADGE_BG,
+  ALERT_BADGE_BORDER,
+  ALERT_BADGE_BORDER_DRAG,
+  ALERT_BADGE_TEXT,
+  ALERT_LINE_COLOR,
+  ALERT_LINE_COLOR_DRAG,
+  ChartAlertLinesManager,
+  isSymbolMatch,
+} from "../chart-alert-lines-manager.js";
 
 function createMockOrderLine(initialPrice = 0) {
   let price = initialPrice;
@@ -257,7 +266,7 @@ describe("ChartAlertLinesManager", () => {
     manager.dispose();
   });
 
-  it("configures created order lines with color black, dashed style, and text", async () => {
+  it("configures created order lines with theme colors, dashed style, and text", async () => {
     const chart = createMockChart("NSE:RELIANCE");
     const widget = createMockWidget(chart);
     const manager = new ChartAlertLinesManager(widget, "NSE:RELIANCE");
@@ -271,10 +280,10 @@ describe("ChartAlertLinesManager", () => {
 
     expect(line?.setPrice).toHaveBeenCalledWith(120.50);
     expect(line?.setText).toHaveBeenCalledWith("Alert: Crossing Above 120.50");
-    expect(line?.setLineColor).toHaveBeenCalledWith("black");
-    expect(line?.setBodyBorderColor).toHaveBeenCalledWith("black");
-    expect(line?.setBodyTextColor).toHaveBeenCalledWith("black");
-    expect(line?.setBodyBackgroundColor).toHaveBeenCalledWith("rgba(255, 255, 255, 0.95)");
+    expect(line?.setLineColor).toHaveBeenCalledWith(ALERT_LINE_COLOR);
+    expect(line?.setBodyBorderColor).toHaveBeenCalledWith(ALERT_BADGE_BORDER);
+    expect(line?.setBodyTextColor).toHaveBeenCalledWith(ALERT_BADGE_TEXT);
+    expect(line?.setBodyBackgroundColor).toHaveBeenCalledWith(ALERT_BADGE_BG);
     expect(line?.setLineStyle).toHaveBeenCalledWith(2);
     expect(line?.setLineWidth).toHaveBeenCalledWith(1);
     expect(line?.setModifyTooltip).toHaveBeenCalledWith("Drag to adjust alert price");
@@ -288,7 +297,7 @@ describe("ChartAlertLinesManager", () => {
     manager.dispose();
   });
 
-  it("sets line color to gray during onMoving", async () => {
+  it("sets line color to dragging style during onMoving", async () => {
     const chart = createMockChart("NSE:RELIANCE");
     const widget = createMockWidget(chart);
     const manager = new ChartAlertLinesManager(widget, "NSE:RELIANCE");
@@ -299,14 +308,14 @@ describe("ChartAlertLinesManager", () => {
     const line = chart.getCreatedLines()[0];
     line?.triggerMoving();
 
-    expect(line?.setLineColor).toHaveBeenLastCalledWith("gray");
-    expect(line?.setBodyBorderColor).toHaveBeenLastCalledWith("gray");
-    expect(line?.setBodyTextColor).toHaveBeenLastCalledWith("gray");
+    expect(line?.setLineColor).toHaveBeenLastCalledWith(ALERT_LINE_COLOR_DRAG);
+    expect(line?.setBodyBorderColor).toHaveBeenLastCalledWith(ALERT_BADGE_BORDER_DRAG);
+    expect(line?.setBodyTextColor).toHaveBeenLastCalledWith(ALERT_BADGE_TEXT);
 
     manager.dispose();
   });
 
-  it("onMove calls alertTransport.updateAlert, restores black color, and pushes update notice toast", async () => {
+  it("onMove calls alertTransport.updateAlert, restores theme color, and pushes update notice toast", async () => {
     const updateSpy = vi.spyOn(alertTransport, "updateAlert").mockResolvedValue(undefined);
 
     const chart = createMockChart("NSE:RELIANCE");
@@ -334,9 +343,9 @@ describe("ChartAlertLinesManager", () => {
       }),
     );
 
-    expect(line?.setLineColor).toHaveBeenLastCalledWith("black");
-    expect(line?.setBodyBorderColor).toHaveBeenLastCalledWith("black");
-    expect(line?.setBodyTextColor).toHaveBeenLastCalledWith("black");
+    expect(line?.setLineColor).toHaveBeenLastCalledWith(ALERT_LINE_COLOR);
+    expect(line?.setBodyBorderColor).toHaveBeenLastCalledWith(ALERT_BADGE_BORDER);
+    expect(line?.setBodyTextColor).toHaveBeenLastCalledWith(ALERT_BADGE_TEXT);
     expect(line?.setText).toHaveBeenLastCalledWith("Alert: Crossing Above 135.00");
 
     const notices = useAlertToastStore.getState().notices;
@@ -370,7 +379,7 @@ describe("ChartAlertLinesManager", () => {
     manager.dispose();
   });
 
-  it("onMove with unchanged price restores black color without calling updateAlert", async () => {
+  it("onMove with unchanged price restores theme color without calling updateAlert", async () => {
     const updateSpy = vi.spyOn(alertTransport, "updateAlert").mockResolvedValue(undefined);
 
     const chart = createMockChart("NSE:RELIANCE");
@@ -386,7 +395,7 @@ describe("ChartAlertLinesManager", () => {
     await line?.triggerMove(120.50);
 
     expect(updateSpy).not.toHaveBeenCalled();
-    expect(line?.setLineColor).toHaveBeenLastCalledWith("black");
+    expect(line?.setLineColor).toHaveBeenLastCalledWith(ALERT_LINE_COLOR);
     expect(useAlertToastStore.getState().notices).toHaveLength(0);
 
     manager.dispose();
@@ -407,7 +416,8 @@ describe("ChartAlertLinesManager", () => {
     await line?.triggerMove(150.00);
 
     expect(line?.setPrice).toHaveBeenLastCalledWith(120.50);
-    expect(line?.setLineColor).toHaveBeenLastCalledWith("black");
+    expect(line?.setLineColor).toHaveBeenLastCalledWith(ALERT_LINE_COLOR);
+    expect(line?.setBodyTextColor).toHaveBeenLastCalledWith(ALERT_BADGE_TEXT);
 
     const notices = useAlertToastStore.getState().notices;
     expect(notices).toHaveLength(1);
@@ -610,5 +620,40 @@ describe("ChartAlertLinesManager", () => {
     }
 
     manager.dispose();
+  });
+
+  it("onCancel restores order line if deleteAlert fails", async () => {
+    vi.spyOn(alertTransport, "deleteAlert").mockRejectedValue(new Error("RPC failed"));
+
+    const chart = createMockChart("NSE:RELIANCE");
+    const widget = createMockWidget(chart);
+    const manager = new ChartAlertLinesManager(widget, "NSE:RELIANCE");
+
+    chart.triggerDataLoaded();
+    await Promise.resolve();
+
+    expect(manager.getActiveLines().size).toBe(1);
+    const line = chart.getCreatedLines()[0];
+
+    await line?.triggerCancel();
+
+    expect(line?.remove).toHaveBeenCalled();
+    // Line was recreated due to rollback
+    expect(chart.createOrderLine).toHaveBeenCalledTimes(2);
+
+    const notices = useAlertToastStore.getState().notices;
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.kind).toBe("error");
+    expect(notices[0]?.title).toBe("Cancel Failed");
+
+    manager.dispose();
+  });
+
+  it("isolates alerts across exchanges (NSE vs BSE)", () => {
+    expect(isSymbolMatch("NSE:TCS", "NSE:TCS")).toBe(true);
+    expect(isSymbolMatch("NSE:TCS", "BSE:TCS")).toBe(false);
+    expect(isSymbolMatch("TCS", "NSE:TCS")).toBe(true);
+    expect(isSymbolMatch("NSE:TCS", "TCS")).toBe(true);
+    expect(isSymbolMatch("NSE:TCS", "NSE:INFY")).toBe(false);
   });
 });

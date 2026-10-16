@@ -71,5 +71,5 @@ export function preprocess(
     }
   }
 
-  return { body: bodyLines.join(" "), params };
+  return { body: bodyLines.join("\n"), params };
 }

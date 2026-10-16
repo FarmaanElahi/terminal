@@ -1352,5 +1352,23 @@ describe("Phase 1: Lookback analysis", () => {
     const lb = computeLookback(scriptAst);
     expect(lb).toBeGreaterThanOrEqual(150);
   });
+
+  test("preserves multi-line scripts with inline comments", () => {
+    const raw = `
+      // Calculate fast and slow EMAs
+      fast = EMA(C, 9) // 9 period fast line
+      slow = EMA(C, 21) // 21 period slow line
+      alertcondition(CROSSOVER(fast, slow), "EMA Cross", "Bullish cross")
+    `;
+    const { body, params } = preprocess(raw);
+    const ast = parse(body, { params });
+    expect(ast.kind).toBe("script");
+    if (ast.kind === "script") {
+      expect(ast.statements.length).toBe(3);
+      expect(ast.statements[0]?.kind).toBe("assign");
+      expect(ast.statements[1]?.kind).toBe("assign");
+      expect(ast.statements[2]?.kind).toBe("alertcondition");
+    }
+  });
 });
 

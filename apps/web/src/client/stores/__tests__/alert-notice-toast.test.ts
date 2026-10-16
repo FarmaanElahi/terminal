@@ -221,4 +221,32 @@ describe("Alert Notice Toast System", () => {
     expect(html).toContain("Alert Info");
     expect(html).toContain("bg-primary");
   });
+
+  it("bypasses deduplication window when event has test: true", () => {
+    const store = useAlertToastStore.getState();
+    const event = {
+      type: "alert_fired" as const,
+      alertId: "alert-test-dedup",
+      logId: "log-test-1",
+      name: "Test Alert",
+      symbol: "NSE:INFY",
+      price: 1500,
+      message: "Test Alert Triggered",
+      sound: "bell" as const,
+      timeframe: "1m",
+      timestamp: new Date().toISOString(),
+      test: true,
+    };
+
+    store.push(event);
+    expect(useAlertToastStore.getState().toasts).toHaveLength(1);
+
+    // Immediate second fire with test: true and different logId (as generated on each click)
+    const secondEvent = {
+      ...event,
+      logId: "log-test-2",
+    };
+    store.push(secondEvent);
+    expect(useAlertToastStore.getState().toasts).toHaveLength(2);
+  });
 });

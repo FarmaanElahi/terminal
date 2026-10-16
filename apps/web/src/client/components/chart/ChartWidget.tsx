@@ -118,6 +118,7 @@ export function ChartWidget({
   const datafeedRef = useRef<TerminalDatafeed | null>(null);
   const linesManagerRef = useRef<ChartAlertLinesManager | null>(null);
   const unsubAlertsRef = useRef<(() => void) | null>(null);
+  const unsubContextMenuRef = useRef<(() => void) | null>(null);
 
   const { channel: _channel, selectedSymbol, setSelectedSymbol } = useWidgetChannel(
     instanceId ?? "",
@@ -316,7 +317,7 @@ export function ChartWidget({
             });
 
             // Native chart alert context menu & alert order lines manager
-            registerChartContextMenu(widget, () => activeSymbolRef.current);
+            unsubContextMenuRef.current = registerChartContextMenu(widget, () => activeSymbolRef.current);
             const linesManager = new ChartAlertLinesManager(widget, activeSymbolRef.current);
             linesManagerRef.current = linesManager;
             const unsubAlerts = useAlertsStore.subscribe((state) => {
@@ -356,6 +357,8 @@ export function ChartWidget({
       } catch {}
       unsubAlertsRef.current?.();
       unsubAlertsRef.current = null;
+      unsubContextMenuRef.current?.();
+      unsubContextMenuRef.current = null;
       linesManagerRef.current?.dispose();
       linesManagerRef.current = null;
       try {

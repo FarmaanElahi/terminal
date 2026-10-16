@@ -74,7 +74,7 @@ export class AlertTriggerStore {
     frequency: AlertFrequency,
     nowMs: number,
     sessionDate: string,
-    currentBarIndex: number,
+    currentBarTime: number,
   ): boolean {
     if (state === undefined) {
       return true;
@@ -91,7 +91,10 @@ export class AlertTriggerStore {
         return nowMs - (state.lastFiredMs ?? 0) >= 3_600_000;
 
       case "once_per_bar":
-        return currentBarIndex > (state.lastBarIndex ?? -1);
+        if (state.lastBarTime !== undefined) {
+          return currentBarTime > state.lastBarTime;
+        }
+        return currentBarTime > (state.lastBarIndex ?? -1);
 
       case "once_per_day":
       case "end_of_day":

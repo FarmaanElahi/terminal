@@ -191,6 +191,7 @@ export class AlertsDO extends DurableObject<Env> {
         try {
           const listResolver = createListResolver(this.env, this.userId);
           const symbols = await listResolver(alert.listId);
+          this.registry.indexListSymbols(alert.id, symbols);
           for (const s of symbols) {
             monitored.add(`${s.toUpperCase()}:${alert.timeframe}`);
           }
@@ -244,6 +245,7 @@ export class AlertsDO extends DurableObject<Env> {
 
     this.registry.addOrUpdate(next.value);
     await this.store.saveAlert(next.value);
+    await this.triggerStore.deleteForAlert(id);
     await this.syncMarketSubscriptions();
     this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });
     return next.value;
@@ -275,6 +277,7 @@ export class AlertsDO extends DurableObject<Env> {
     if (status === "active") {
       delete (next as { errorReason?: string }).errorReason;
       if (existing.status === "triggered") next.triggerCount = 0;
+      await this.triggerStore.deleteForAlert(id);
     }
 
     this.registry.addOrUpdate(next);

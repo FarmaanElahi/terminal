@@ -16,6 +16,9 @@ import { getSharedTerminalDataProvider } from "../../chart/terminal-provider.js"
 import { getCustomIndicators } from "@terminal/shared";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
+import { useAlertsStore } from "../../stores/alerts-store.js";
+import { registerChartContextMenu } from "./chart-context-menu.js";
+import { ChartAlertLinesManager } from "./chart-alert-lines-manager.js";
 
 export interface ChartWidgetProps {
   instanceId?: string;
@@ -113,6 +116,8 @@ export function ChartWidget({
   const bridgeRef = useRef<ChartBridge | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const datafeedRef = useRef<TerminalDatafeed | null>(null);
+  const linesManagerRef = useRef<ChartAlertLinesManager | null>(null);
+  const unsubAlertsRef = useRef<(() => void) | null>(null);
 
   const { channel: _channel, selectedSymbol, setSelectedSymbol } = useWidgetChannel(
     instanceId ?? "",
@@ -135,6 +140,9 @@ export function ChartWidget({
     resolution ||
     urlResolution ||
     "15";
+
+  const activeSymbolRef = useRef(activeSymbol);
+  activeSymbolRef.current = activeSymbol;
 
   const triggerSave = (reason = "manual"): void => {
     if (!widgetRef.current || !readyRef.current) return;
@@ -306,6 +314,15 @@ export function ChartWidget({
             widget.subscribe("onAutoSaveNeeded", () => {
               triggerSave("onAutoSaveNeeded");
             });
+
+            // Native chart alert context menu & alert order lines manager
+            registerChartContextMenu(widget, () => activeSymbolRef.current);
+            const linesManager = new ChartAlertLinesManager(widget, activeSymbolRef.current);
+            linesManagerRef.current = linesManager;
+            const unsubAlerts = useAlertsStore.subscribe((state) => {
+              linesManager.syncAlerts(state.alerts);
+            });
+            unsubAlertsRef.current = unsubAlerts;
           } catch (err) {
             console.warn("[ChartWidget] chart event subscription warning:", err);
           }
@@ -337,6 +354,10 @@ export function ChartWidget({
         datafeedRef.current?.dispose();
         datafeedRef.current = null;
       } catch {}
+      unsubAlertsRef.current?.();
+      unsubAlertsRef.current = null;
+      linesManagerRef.current?.dispose();
+      linesManagerRef.current = null;
       try {
         if (widgetRef.current) {
           widgetRef.current.remove();
@@ -358,6 +379,7 @@ export function ChartWidget({
         console.warn("[ChartWidget] Error setting symbol:", err);
       }
     }
+    linesManagerRef.current?.setSymbol(activeSymbol);
   }, [activeSymbol]);
 
   return (

@@ -19,6 +19,7 @@ import {
   SNIPPET_COMPLETIONS,
   TA_FUNCTION_COMPLETIONS,
 } from "../formula-editor.js";
+import { useAlertDialog, type AlertDialogPrefill } from "../../../../stores/alert-dialog-store.js";
 
 describe("parseEventFormula", () => {
   it("parses simple CROSSOVER", () => {
@@ -138,7 +139,7 @@ describe("Price Alert Auto-Formula Generation", () => {
       targetPrice: 2850,
       timeframe: "5m",
     });
-    expect(preview1).toBe("Trigger when RELIANCE crosses above ₹2,850.00 on 5m chart");
+    expect(preview1).toBe("Trigger when RELIANCE crosses above 2,850.00");
 
     const preview2 = formatPriceAlertPreview({
       symbol: "TCS",
@@ -146,7 +147,7 @@ describe("Price Alert Auto-Formula Generation", () => {
       targetPrice: 3400.5,
       timeframe: "1D",
     });
-    expect(preview2).toBe("Trigger when TCS crosses below ₹3,400.50 on 1D chart");
+    expect(preview2).toBe("Trigger when TCS crosses below 3,400.50");
 
     const preview3 = formatPriceAlertPreview({
       symbol: "NSE:INFY",
@@ -154,7 +155,19 @@ describe("Price Alert Auto-Formula Generation", () => {
       targetPrice: 1900,
       timeframe: "1h",
     });
-    expect(preview3).toBe("Trigger when INFY crosses ₹1,900.00 on 1h chart");
+    expect(preview3).toBe("Trigger when INFY crosses 1,900.00");
+  });
+
+  it("produces preview text without timeframe and without currency icon", () => {
+    const preview = formatPriceAlertPreview({
+      symbol: "NSE:TATAMOTORS",
+      operator: "crossover",
+      targetPrice: 950.25,
+    });
+    expect(preview).toBe("Trigger when TATAMOTORS crosses above 950.25");
+    expect(preview).not.toContain("chart");
+    expect(preview).not.toContain("1m");
+    expect(preview).not.toContain("5m");
   });
 });
 
@@ -319,7 +332,7 @@ describe("Formula Editor Autocomplete Completions", () => {
 });
 
 describe("AlertListTab Badges & Frequency Formatting", () => {
-  it("formats Price Alert badge with event and target price", () => {
+  it("formats Price Alert badge with event and target price without currency symbol", () => {
     const alert: Alert = {
       id: "alert-1",
       userId: "user-1",
@@ -343,7 +356,59 @@ describe("AlertListTab Badges & Frequency Formatting", () => {
 
     const details = getAlertBadgeDetails(alert);
     expect(details.type).toBe("price");
-    expect(details.badgeText).toBe("Crosses Above ₹2,850.00");
+    expect(details.badgeText).toBe("Crossing Above 2,850.00");
+    expect(details.badgeText).not.toContain("₹");
+    expect(details.badgeText).not.toContain("$");
+  });
+
+  it("formats Price Alert badge for crossunder and cross without currency symbol", () => {
+    const alertCrossunder: Alert = {
+      id: "alert-cu",
+      userId: "user-1",
+      name: "Auto-generated",
+      status: "active",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      alertType: "price",
+      priceConfig: {
+        operator: "crossunder",
+        targetPrice: 120,
+      },
+      target: "symbol",
+      symbol: "NSE:TCL",
+      timeframe: "1m",
+      formula: "CROSSUNDER(C, 120)",
+      frequency: "once",
+      triggerCount: 0,
+      sound: "glass",
+    };
+    const cuDetails = getAlertBadgeDetails(alertCrossunder);
+    expect(cuDetails.type).toBe("price");
+    expect(cuDetails.badgeText).toBe("Crossing Below 120.00");
+
+    const alertCross: Alert = {
+      id: "alert-cr",
+      userId: "user-1",
+      name: "Auto-generated",
+      status: "active",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      alertType: "price",
+      priceConfig: {
+        operator: "cross",
+        targetPrice: 500.5,
+      },
+      target: "symbol",
+      symbol: "NSE:INFY",
+      timeframe: "1m",
+      formula: "CROSS(C, 500.5)",
+      frequency: "once",
+      triggerCount: 0,
+      sound: "glass",
+    };
+    const crDetails = getAlertBadgeDetails(alertCross);
+    expect(crDetails.type).toBe("price");
+    expect(crDetails.badgeText).toBe("Crossing 500.50");
   });
 
   it("formats Script Alert badge with condition name", () => {
@@ -376,5 +441,26 @@ describe("AlertListTab Badges & Frequency Formatting", () => {
     expect(formatAlertFrequency("once_per_bar")).toBe("1 bar");
     expect(formatAlertFrequency("once_per_day")).toBe("1 day");
     expect(formatAlertFrequency("end_of_day")).toBe("EOD");
+  });
+});
+
+describe("Prefill configuration", () => {
+  it("stores and delivers prefill with alertType, targetPrice, priceOperator, and timeframe", () => {
+    const prefill: AlertDialogPrefill = {
+      symbol: "NSE:RELIANCE",
+      alertType: "price",
+      targetPrice: 2850,
+      priceOperator: "crossover",
+      timeframe: "1m",
+    };
+
+    useAlertDialog.getState().openCreate(prefill);
+    const state = useAlertDialog.getState();
+    expect(state.open).toBe(true);
+    expect(state.prefill?.alertType).toBe("price");
+    expect(state.prefill?.targetPrice).toBe(2850);
+    expect(state.prefill?.priceOperator).toBe("crossover");
+    expect(state.prefill?.timeframe).toBe("1m");
+    useAlertDialog.getState().close();
   });
 });

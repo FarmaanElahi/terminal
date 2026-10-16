@@ -143,7 +143,7 @@ describe("validation", () => {
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toBe("alertType is immutable");
   });
-  it("auto-generates formula from priceConfig", () => {
+  it("auto-generates formula from priceConfig and computes default name", () => {
     const a = mk({
       alertType: "price",
       priceConfig: { operator: "crossover", targetPrice: 2500 },
@@ -151,6 +151,7 @@ describe("validation", () => {
     });
     expect(a.alertType).toBe("price");
     expect(a.formula).toBe("CROSSOVER(C, 2500)");
+    expect(a.name).toBe("INFY Crossing Above 2500.00");
   });
   it("patch revalidates and re-arms triggered alert on rule change", () => {
     const a: Alert = { ...mk(), status: "triggered", triggerCount: 1 };

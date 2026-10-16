@@ -140,11 +140,22 @@ export function buildAlert(
   const n = normalise(input);
   if (!n.ok) return n;
   const v = n.value;
-  const cleanTicker = v.symbol?.includes(":") ? v.symbol.split(":")[1] : v.symbol;
-  const defaultName =
-    v.name?.trim() ||
-    `${v.target === "symbol" ? cleanTicker : `List ${v.listId}`}: ${v.formula}`.slice(0, MAX_NAME_LEN);
   const alertType: AlertType = v.alertType ?? (v.priceConfig !== undefined ? "price" : "script");
+  const cleanTicker = v.symbol?.includes(":") ? v.symbol.split(":")[1] ?? v.symbol : v.symbol ?? "Symbol";
+  let defaultName: string;
+  if (v.name?.trim()) {
+    defaultName = v.name.trim();
+  } else if (alertType === "price" && v.priceConfig !== undefined) {
+    const opLabel =
+      v.priceConfig.operator === "crossunder"
+        ? "Crossing Below"
+        : v.priceConfig.operator === "cross"
+          ? "Crossing"
+          : "Crossing Above";
+    defaultName = `${cleanTicker} ${opLabel} ${v.priceConfig.targetPrice.toFixed(2)}`;
+  } else {
+    defaultName = `${v.target === "symbol" ? cleanTicker : `List ${v.listId}`}: ${v.formula}`.slice(0, MAX_NAME_LEN);
+  }
   const alert: Alert = {
     id: ctx.id,
     userId: ctx.userId,

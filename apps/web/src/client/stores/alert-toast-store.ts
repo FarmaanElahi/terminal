@@ -8,6 +8,17 @@ export interface AlertToast extends Omit<AlertFiredEvent, "type"> {
   id: string;
 }
 
+export interface AlertNotice {
+  id: string;
+  kind: "update" | "cancel" | "info" | "error";
+  title: string;
+  message: string;
+  symbol?: string;
+  undo?: () => Promise<void> | void;
+  edit?: () => void;
+  timestamp: number;
+}
+
 const MAX_VISIBLE = 5;
 const DEDUP_WINDOW_MS = 10_000;
 const recentEvents = new Map<string, number>();
@@ -31,15 +42,20 @@ function isDuplicate(ev: AlertFiredEvent): boolean {
   return false;
 }
 
-interface AlertToastState {
+export interface AlertToastState {
   toasts: AlertToast[];
+  notices: AlertNotice[];
   push: (ev: AlertFiredEvent) => void;
   dismiss: (id: string) => void;
   clear: () => void;
+  pushNotice: (notice: Omit<AlertNotice, "id" | "timestamp">) => string;
+  dismissNotice: (id: string) => void;
+  clearNotices: () => void;
 }
 
 export const useAlertToastStore = create<AlertToastState>((set) => ({
   toasts: [],
+  notices: [],
   push: (ev) =>
     set((s) => {
       if (s.toasts.some((t) => t.id === ev.logId)) return s;
@@ -49,4 +65,18 @@ export const useAlertToastStore = create<AlertToastState>((set) => ({
     }),
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   clear: () => set({ toasts: [] }),
+  pushNotice: (notice) => {
+    const id = `notice_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newNotice: AlertNotice = {
+      ...notice,
+      id,
+      timestamp: Date.now(),
+    };
+    set((s) => ({
+      notices: [newNotice, ...s.notices].slice(0, MAX_VISIBLE),
+    }));
+    return id;
+  },
+  dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
+  clearNotices: () => set({ notices: [] }),
 }));

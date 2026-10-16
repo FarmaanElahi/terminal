@@ -48,7 +48,10 @@ export function getAlertBadgeDetails(alert: Alert): {
     alert.priceConfig !== undefined ||
     alert.formula.startsWith("CROSSOVER(C,") ||
     alert.formula.startsWith("CROSSUNDER(C,") ||
-    alert.formula.startsWith("CROSS(C,");
+    alert.formula.startsWith("CROSS(C,") ||
+    alert.formula.includes("CROSSOVER(C,") ||
+    alert.formula.includes("CROSSUNDER(C,") ||
+    alert.formula.includes("CROSS(C,");
 
   if (isPrice) {
     let op = alert.priceConfig?.operator;
@@ -65,14 +68,14 @@ export function getAlertBadgeDetails(alert: Alert): {
 
     const opLabel =
       op === "crossunder"
-        ? "Crosses Below"
+        ? "Crossing Below"
         : op === "cross"
-          ? "Crosses"
-          : "Crosses Above";
+          ? "Crossing"
+          : "Crossing Above";
 
     const formattedPrice =
       target !== undefined && !Number.isNaN(target)
-        ? `₹${target.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        ? target.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : "Price";
 
     return {
@@ -124,8 +127,9 @@ function AlertListRow({
   alert: Alert;
   onEdit: (a: Alert) => void;
 }): React.ReactElement {
-  const { bare, companyName, canonicalSymbol } = useSymbolMeta(alert.symbol);
+  const { bare, canonicalSymbol } = useSymbolMeta(alert.symbol);
   const badgeDetails = getAlertBadgeDetails(alert);
+  const isPrice = alert.alertType === "price" || badgeDetails.type === "price";
 
   const handleRowClick = (): void => {
     if (alert.target === "symbol" && alert.symbol) {
@@ -149,15 +153,9 @@ function AlertListRow({
         </span>
       </td>
       <td className="px-2 py-2">
-        {badgeDetails.type === "price" ? (
-          <span className="inline-flex items-center rounded-full border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 text-[10px] font-medium text-blue-400 whitespace-nowrap">
-            {badgeDetails.badgeText}
-          </span>
-        ) : (
-          <span className="inline-flex items-center rounded-full border border-purple-500/30 bg-purple-500/15 px-2 py-0.5 text-[10px] font-medium text-purple-400 whitespace-nowrap">
-            {badgeDetails.badgeText}
-          </span>
-        )}
+        <span className="text-xs text-muted-foreground whitespace-nowrap">
+          {isPrice ? "Price Alert" : "Script Alert"}
+        </span>
       </td>
       <td className="max-w-[150px] truncate px-2 py-2 text-foreground font-medium" title={alert.name}>
         {cleanAlertName(alert.name)}
@@ -169,25 +167,25 @@ function AlertListRow({
             <span className="font-semibold text-foreground group-hover:text-primary transition-colors">
               {bare}
             </span>
-            {companyName ? (
-              <span className="truncate text-[10px] text-muted-foreground font-normal max-w-[120px]">
-                {companyName}
-              </span>
-            ) : null}
           </div>
         ) : (
           `list:${alert.listId}`
         )}
       </td>
-      <td className="max-w-[200px] truncate px-2 py-2 font-mono text-muted-foreground" title={alert.formula}>
-        <span>{alert.formula}</span>
+      <td
+        className="max-w-[200px] truncate px-2 py-2 font-mono text-muted-foreground"
+        title={isPrice ? badgeDetails.badgeText : alert.formula}
+      >
+        <span>{isPrice ? badgeDetails.badgeText : alert.formula}</span>
         {alert.guardConditions && alert.guardConditions.length > 0 ? (
           <span className="ml-1 rounded bg-muted/60 px-1 py-0.5 text-[9px] font-sans text-muted-foreground">
             +{alert.guardConditions.length} guard{alert.guardConditions.length > 1 ? "s" : ""}
           </span>
         ) : null}
       </td>
-      <td className="px-2 py-2 text-muted-foreground whitespace-nowrap font-mono text-[11px]">{alert.timeframe}</td>
+      <td className="px-2 py-2 text-muted-foreground whitespace-nowrap font-mono text-[11px]">
+        {isPrice ? "—" : alert.timeframe}
+      </td>
       <td className="px-2 py-2 text-muted-foreground whitespace-nowrap font-mono text-[11px]">{formatAlertFrequency(alert.frequency)}</td>
       <td className="px-2 py-2 text-muted-foreground whitespace-nowrap">
         {fmtTime(alert.lastTriggeredAt)}

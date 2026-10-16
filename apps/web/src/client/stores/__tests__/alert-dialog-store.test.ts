@@ -36,6 +36,26 @@ describe("AlertDialogStore", () => {
     });
   });
 
+  it("opens create dialog with price alert prefill", () => {
+    useAlertDialog.getState().openCreate({
+      symbol: "NSE:TCS",
+      alertType: "price",
+      targetPrice: 3500.5,
+      priceOperator: "crossunder",
+      timeframe: "1m",
+    });
+    const state = useAlertDialog.getState();
+    expect(state.open).toBe(true);
+    expect(state.editing).toBeUndefined();
+    expect(state.prefill).toEqual({
+      symbol: "NSE:TCS",
+      alertType: "price",
+      targetPrice: 3500.5,
+      priceOperator: "crossunder",
+      timeframe: "1m",
+    });
+  });
+
   it("opens edit dialog with existing alert", () => {
     const mockAlert: Alert = {
       id: "alert-123",

@@ -144,13 +144,13 @@ export function generatePriceAlertFormula(options: {
 
 /**
  * Formats a live human-readable preview for a Price Alert.
- * Example: "Trigger when RELIANCE crosses above ₹2,850.00 on 5m chart"
+ * Example: "Trigger when RELIANCE crosses above 2,850.00"
  */
 export function formatPriceAlertPreview(options: {
   symbol: string;
   operator: PriceOperator;
   targetPrice: number | string;
-  timeframe: string;
+  timeframe?: string;
 }): string {
   const rawSym = options.symbol || "Symbol";
   const sym = rawSym.includes(":") ? rawSym.split(":")[1] ?? rawSym : rawSym;
@@ -162,9 +162,9 @@ export function formatPriceAlertPreview(options: {
         : "crosses";
   const num = typeof options.targetPrice === "number" ? options.targetPrice : parseFloat(options.targetPrice);
   const formattedPrice = !Number.isNaN(num)
-    ? `₹${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    : "₹0.00";
-  return `Trigger when ${sym} ${verb} ${formattedPrice} on ${options.timeframe} chart`;
+    ? num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : "0.00";
+  return `Trigger when ${sym} ${verb} ${formattedPrice}`;
 }
 
 /**
@@ -251,13 +251,13 @@ export function validateScript(formula: string, defaultFreq: string = "once_per_
  * Returns "price" or "script" based on alert metadata.
  */
 export function determineLockedAlertType(
-  editing?: Pick<Alert, "alertType" | "priceConfig" | "formula">,
+  editing?: Partial<Pick<Alert, "alertType" | "priceConfig" | "formula">>,
   fallback: AlertType = "price",
 ): AlertType {
   if (!editing) return fallback;
   if (editing.alertType === "price" || editing.priceConfig !== undefined) return "price";
   if (editing.alertType === "script") return "script";
-  if (parseEventFormula(editing.formula) !== null) return "price";
+  if (editing.formula && parseEventFormula(editing.formula) !== null) return "price";
   return "script";
 }
 
@@ -351,17 +351,22 @@ export function CreateAlertDialog({
       setMessage(editing.messageTemplate ?? "");
     } else {
       const initialSymbol = prefill?.symbol ?? currentSymbol;
-      setAlertType("price");
+      const initialType = prefill?.alertType ?? "price";
+      setAlertType(initialType);
       setSymbol(initialSymbol);
-      setTimeframe("5m");
+      setTimeframe(prefill?.timeframe ?? "1m");
       setFrequency("once_per_minute");
-      setPriceOperator("crossover");
-      setTargetPrice("");
-      setScriptFormula("");
-      setValidationState({
-        isValid: false,
-        message: "Enter an alert script...",
-      });
+      setPriceOperator(prefill?.priceOperator ?? "crossover");
+      setTargetPrice(prefill?.targetPrice !== undefined ? String(prefill.targetPrice) : "");
+      setScriptFormula(prefill?.formula ?? "");
+      setValidationState(
+        prefill?.formula
+          ? validateScript(prefill.formula, "once_per_minute")
+          : {
+              isValid: false,
+              message: "Enter an alert script...",
+            },
+      );
       setSound((settings.alertDefaultSound as AlertSound) ?? "glass");
       setNotifyInApp(settings.alertNotifyInApp ?? true);
       setNotifyPush(true);
@@ -415,6 +420,16 @@ export function CreateAlertDialog({
         frequency,
       });
 
+      const opLabel =
+        priceOperator === "crossunder"
+          ? "Crossing Below"
+          : priceOperator === "cross"
+            ? "Crossing"
+            : "Crossing Above";
+      const fallbackTicker = displayTicker || (symbol.includes(":") ? symbol.split(":")[1] ?? symbol : symbol);
+      const defaultPriceName = `${fallbackTicker} ${opLabel} ${numTargetPrice.toFixed(2)}`;
+      const finalName = name.trim() ? name.trim() : defaultPriceName;
+
       input = {
         alertType: "price",
         priceConfig: {
@@ -423,13 +438,13 @@ export function CreateAlertDialog({
         },
         target: "symbol",
         symbol,
-        timeframe,
+        timeframe: timeframe ?? "1m",
         formula,
         frequency,
         sound,
         notifyInApp,
         notifyPush,
-        ...(name.trim() ? { name: name.trim() } : {}),
+        name: finalName,
         ...(message.trim() ? { messageTemplate: message.trim() } : {}),
       };
     } else {
@@ -579,37 +594,20 @@ export function CreateAlertDialog({
                 </Field>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Timeframe">
-                  <Select value={timeframe} onValueChange={(v) => setTimeframe(v as AlertTimeframe)}>
-                    <SelectTrigger className="h-8 text-xs font-medium">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {TIMEFRAME_OPTIONS.map((tf) => (
-                        <SelectItem key={tf.value} value={tf.value}>
-                          {tf.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-
-                <Field label="Frequency">
-                  <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
-                    <SelectTrigger className="h-8 text-xs font-medium">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FREQUENCY_OPTIONS.map((f) => (
-                        <SelectItem key={f.value} value={f.value}>
-                          {f.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              </div>
+              <Field label="Frequency">
+                <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
+                  <SelectTrigger className="h-8 text-xs font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FREQUENCY_OPTIONS.map((f) => (
+                      <SelectItem key={f.value} value={f.value}>
+                        {f.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
 
               {/* Live Preview Card */}
               <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-card/60 p-3 text-xs text-foreground/90 font-medium">

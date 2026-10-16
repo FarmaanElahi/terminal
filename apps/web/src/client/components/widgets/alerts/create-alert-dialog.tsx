@@ -1,7 +1,9 @@
-/** Create / edit alert modal with Event Builder and Condition Guards. */
+/**
+ * Create / edit alert modal with Price Alert and Script Alert modes.
+ */
 
-import type { List } from "@terminal/shared";
-import { Plus, Trash2 } from "lucide-react";
+import { preprocess, validateAlertFormula, type AlertEventDef } from "@terminal/shared";
+import { AlertCircle, Bell, CheckCircle2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import type {
@@ -10,6 +12,7 @@ import type {
   AlertInput,
   AlertSound,
   AlertTimeframe,
+  AlertType,
 } from "../../../../server/alerts/types";
 import { alertTransport } from "../../../lib/alert-transport";
 import { cleanSymbol, useSymbolMeta } from "../../../lib/symbol-format.js";
@@ -30,36 +33,50 @@ import { Label } from "../../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { SymbolLogo } from "../symbol-logo.js";
 import { SymbolSearchPanel } from "../symbol-search-panel";
-import { FormulaPreviewPanel } from "./formula-preview-panel";
+import { FormulaEditor } from "./formula-editor";
 import { SoundPicker } from "./sound-picker";
 
-const FORMULA_CHIPS = [
-  "CROSSOVER(EMA(C, 20), EMA(C, 50))",
-  "CROSSUNDER(C, SMA(C, 200))",
-  "CROSSOVER(C, VWAP)",
-  "CROSS(RSI(14), 50)",
-  "CROSSOVER(V, SMA(V, 20) * 2)",
-  "ROC(C, 5) > 5",
+export const TIMEFRAME_OPTIONS: Array<{ value: AlertTimeframe; label: string }> = [
+  { value: "1m", label: "1m" },
+  { value: "5m", label: "5m" },
+  { value: "15m", label: "15m" },
+  { value: "30m", label: "30m" },
+  { value: "1h", label: "1h" },
+  { value: "4h", label: "4h" },
+  { value: "1D", label: "1D" },
+  { value: "1W", label: "1W" },
 ];
 
-const FREQUENCIES: Array<{ value: AlertFrequency; label: string }> = [
+export const FREQUENCY_OPTIONS: Array<{ value: AlertFrequency; label: string }> = [
   { value: "once", label: "Only once" },
   { value: "once_per_minute", label: "Once per minute" },
-  { value: "once_per_bar", label: "Once per bar (day)" },
-  { value: "end_of_day", label: "Once per trading day" },
+  { value: "once_per_hour", label: "Once per hour" },
+  { value: "once_per_bar", label: "Once per bar" },
+  { value: "once_per_day", label: "Once per day" },
+];
+
+export type PriceOperator = "crossover" | "crossunder" | "cross";
+
+export const PRICE_OPERATOR_OPTIONS: Array<{ value: PriceOperator; label: string }> = [
+  { value: "crossover", label: "Crossing Above" },
+  { value: "crossunder", label: "Crossing Below" },
+  { value: "cross", label: "Crossing" },
 ];
 
 /**
  * Two-way decompilation parser: splits fn(arg1, arg2) into LHS and RHS inputs
- * respecting nested parentheses.
+ * respecting nested parentheses. Also supports unwrapping alertcondition(...) calls.
  */
 export function parseEventFormula(formula: string): {
-  operator: "crossover" | "crossunder" | "cross";
+  operator: PriceOperator;
   lhs: string;
   rhs: string;
 } | null {
   const trimmed = formula.trim();
-  const match = /^(CROSSOVER|CROSSUNDER|CROSS)\s*\(([\s\S]*)\)$/i.exec(trimmed);
+  const alertCondMatch = /^alertcondition\s*\(\s*([A-Za-z0-9_]+\s*\([\s\S]*?\))\s*,/i.exec(trimmed);
+  const targetStr = alertCondMatch ? alertCondMatch[1] ?? trimmed : trimmed;
+
+  const match = /^(CROSSOVER|CROSSUNDER|CROSS)\s*\(([\s\S]*)\)$/i.exec(targetStr);
   if (!match) return null;
   const rawOp = match[1];
   const inner = match[2];
@@ -82,11 +99,166 @@ export function parseEventFormula(formula: string): {
   const lhs = inner.slice(0, splitIdx).trim();
   const rhs = inner.slice(splitIdx + 1).trim();
 
-  let operator: "crossover" | "crossunder" | "cross" = "crossover";
+  let operator: PriceOperator = "crossover";
   if (opStr === "CROSSUNDER") operator = "crossunder";
   else if (opStr === "CROSS") operator = "cross";
 
   return { operator, lhs, rhs };
+}
+
+/**
+ * Auto-generates alertcondition formula behind the scenes for Price Alerts:
+ * alertcondition(CROSSOVER(C, ${target}), "Price Crossed Above ${target}", "${symbol} crossed above ${target} at {{close}}", freq="${freq}")
+ */
+export function generatePriceAlertFormula(options: {
+  symbol: string;
+  operator: PriceOperator;
+  targetPrice: number | string;
+  frequency: AlertFrequency;
+}): string {
+  const opFunc =
+    options.operator === "crossunder"
+      ? "CROSSUNDER"
+      : options.operator === "cross"
+        ? "CROSS"
+        : "CROSSOVER";
+  const opLabel =
+    options.operator === "crossunder"
+      ? "Crossed Below"
+      : options.operator === "cross"
+        ? "Crossed"
+        : "Crossed Above";
+  const opText =
+    options.operator === "crossunder"
+      ? "crossed below"
+      : options.operator === "cross"
+        ? "crossed"
+        : "crossed above";
+
+  const target = options.targetPrice;
+  const symbol = options.symbol;
+  const freq = options.frequency;
+
+  return `alertcondition(${opFunc}(C, ${target}), "Price ${opLabel} ${target}", "${symbol} ${opText} ${target} at {{close}}", freq="${freq}")`;
+}
+
+/**
+ * Formats a live human-readable preview for a Price Alert.
+ * Example: "Trigger when RELIANCE crosses above ₹2,850.00 on 5m chart"
+ */
+export function formatPriceAlertPreview(options: {
+  symbol: string;
+  operator: PriceOperator;
+  targetPrice: number | string;
+  timeframe: string;
+}): string {
+  const rawSym = options.symbol || "Symbol";
+  const sym = rawSym.includes(":") ? rawSym.split(":")[1] ?? rawSym : rawSym;
+  const verb =
+    options.operator === "crossover"
+      ? "crosses above"
+      : options.operator === "crossunder"
+        ? "crosses below"
+        : "crosses";
+  const num = typeof options.targetPrice === "number" ? options.targetPrice : parseFloat(options.targetPrice);
+  const formattedPrice = !Number.isNaN(num)
+    ? `₹${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : "₹0.00";
+  return `Trigger when ${sym} ${verb} ${formattedPrice} on ${options.timeframe} chart`;
+}
+
+/**
+ * Formats validation success banner text.
+ * Example: "Valid script (2 conditions detected: 'TTM Squeeze Active' [once_per_bar], 'TTM Squeeze Fired' [once_per_minute])"
+ */
+export function formatValidationSuccess(
+  events: readonly AlertEventDef[],
+  defaultFreq: string = "once_per_bar",
+): string {
+  const count = events.length;
+  const condStr = events
+    .map((e) => `'${e.title}' [${e.freq || defaultFreq}]`)
+    .join(", ");
+  return `Valid script (${count} condition${count === 1 ? "" : "s"} detected: ${condStr})`;
+}
+
+/**
+ * Formats formula validation error with exact line number.
+ * Example: "Line 4: Alert script has no condition to evaluate. Either add alertcondition() or end with a condition."
+ */
+export function formatFormulaError(err: unknown, formula: string): string {
+  let message = err instanceof Error ? err.message : String(err);
+  let position: number | undefined;
+
+  if (err && typeof err === "object" && "userMessage" in err) {
+    message = String((err as { userMessage: unknown }).userMessage);
+  } else {
+    message = message.replace(/^FormulaError:\s*/, "");
+  }
+
+  if (err && typeof err === "object" && "position" in err) {
+    position = (err as { position?: number }).position;
+  }
+
+  if (message.includes("no condition to trigger on")) {
+    message = "Alert script has no condition to evaluate. Either add alertcondition() or end with a condition.";
+  }
+
+  let lineNum = 1;
+  if (position !== undefined && position >= 0) {
+    lineNum = formula.slice(0, position).split("\n").length;
+  } else {
+    const lines = formula.split("\n");
+    lineNum = Math.max(1, lines.length);
+  }
+
+  return `Line ${lineNum}: ${message}`;
+}
+
+export interface ScriptValidationResult {
+  isValid: boolean;
+  message: string;
+  events?: readonly AlertEventDef[];
+}
+
+export function validateScript(formula: string, defaultFreq: string = "once_per_bar"): ScriptValidationResult {
+  const trimmed = formula.trim();
+  if (!trimmed) {
+    return {
+      isValid: false,
+      message: "Script is empty. Enter an alert formula or script.",
+    };
+  }
+
+  try {
+    const { body, params } = preprocess(trimmed);
+    const res = validateAlertFormula(body, { params });
+    return {
+      isValid: true,
+      message: formatValidationSuccess(res.events, defaultFreq),
+      events: res.events,
+    };
+  } catch (err) {
+    return {
+      isValid: false,
+      message: formatFormulaError(err, trimmed),
+    };
+  }
+}
+
+/**
+ * Determines immutable locked alertType when editing an existing alert.
+ * Returns "price" or "script" based on alert metadata.
+ */
+export function determineLockedAlertType(
+  editing?: Pick<Alert, "alertType" | "priceConfig" | "formula">,
+  fallback: AlertType = "price",
+): AlertType {
+  if (!editing) return fallback;
+  if (editing.alertType === "price" || editing.priceConfig !== undefined) return "price";
+  if (editing.alertType === "script") return "script";
+  if (parseEventFormula(editing.formula) !== null) return "price";
+  return "script";
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }): React.ReactElement {
@@ -110,27 +282,28 @@ export function CreateAlertDialog({
   prefill?: AlertDialogPrefill | undefined;
 }): React.ReactElement {
   const currentSymbol = useLayoutStore((s) => s.globalContext.symbol);
-  const lists = usePrefsStore((s) => s.lists) as List[];
   const settings = usePrefsStore((s) => s.settings);
-  const userLists = useMemo(() => lists.filter((l) => l.type !== "system"), [lists]);
 
-  const [target, setTarget] = useState<"symbol" | "list">("symbol");
+  // Alert Type: "price" | "script"
+  const [alertType, setAlertType] = useState<AlertType>("price");
+
+  // Strictly symbol-tied
   const [symbol, setSymbol] = useState<string | undefined>(undefined);
-  const [listId, setListId] = useState<string>("");
-  const [timeframe, setTimeframe] = useState<AlertTimeframe>("1D");
-
-  // Mode: "event" (Event-driven trigger) or "custom" (Arbitrary formula)
-  const [formulaMode, setFormulaMode] = useState<"event" | "custom">("event");
-  const [lhs, setLhs] = useState("C");
-  const [eventOp, setEventOp] = useState<"crossover" | "crossunder" | "cross">("crossover");
-  const [rhs, setRhs] = useState("");
-  const [customFormula, setCustomFormula] = useState("");
-
-  // Condition guards
-  const [guards, setGuards] = useState<string[]>([]);
-  const [guardOperator, setGuardOperator] = useState<"all" | "any">("all");
-
+  const [timeframe, setTimeframe] = useState<AlertTimeframe>("5m");
   const [frequency, setFrequency] = useState<AlertFrequency>("once_per_minute");
+
+  // Price Alert Form State
+  const [priceOperator, setPriceOperator] = useState<PriceOperator>("crossover");
+  const [targetPrice, setTargetPrice] = useState<string>("");
+
+  // Script Alert Form State
+  const [scriptFormula, setScriptFormula] = useState<string>("");
+  const [validationState, setValidationState] = useState<ScriptValidationResult>({
+    isValid: false,
+    message: "Enter an alert script...",
+  });
+
+  // Shared alert parameters
   const [sound, setSound] = useState<AlertSound>("glass");
   const [notifyInApp, setNotifyInApp] = useState(true);
   const [notifyPush, setNotifyPush] = useState(true);
@@ -141,121 +314,146 @@ export function CreateAlertDialog({
 
   const symbolMeta = useSymbolMeta(symbol);
 
-  // (Re)initialise whenever the dialog opens.
+  // Initialize or reset form state whenever dialog opens
   useEffect(() => {
     if (!open) return;
     setError(null);
     setSaving(false);
-    if (editing) {
-      setTarget(editing.target);
-      setSymbol(editing.symbol);
-      setListId(editing.listId ?? "");
-      setTimeframe(editing.timeframe);
 
-      const parsed = parseEventFormula(editing.formula);
-      if (parsed) {
-        setFormulaMode("event");
-        setLhs(parsed.lhs);
-        setEventOp(parsed.operator);
-        setRhs(parsed.rhs);
-        setCustomFormula(editing.formula);
+    if (editing) {
+      const initialType = determineLockedAlertType(editing);
+      setAlertType(initialType);
+      const isPrice = initialType === "price";
+      setSymbol(editing.symbol);
+      setTimeframe(editing.timeframe ?? "5m");
+      setFrequency(editing.frequency);
+
+      if (isPrice) {
+        if (editing.priceConfig) {
+          setPriceOperator(editing.priceConfig.operator);
+          setTargetPrice(String(editing.priceConfig.targetPrice));
+        } else {
+          const parsed = parseEventFormula(editing.formula);
+          if (parsed) {
+            setPriceOperator(parsed.operator);
+            setTargetPrice(parsed.rhs);
+          }
+        }
       } else {
-        setFormulaMode("custom");
-        setCustomFormula(editing.formula);
-        setLhs("C");
-        setEventOp("crossover");
-        setRhs("");
+        setScriptFormula(editing.formula);
+        setValidationState(validateScript(editing.formula, editing.frequency));
       }
 
-      setGuards(editing.guardConditions ?? []);
-      setGuardOperator(editing.guardOperator ?? "all");
-      setFrequency(editing.frequency);
       setSound(editing.sound);
       setNotifyInApp(editing.notifyInApp ?? true);
       setNotifyPush(editing.notifyPush ?? true);
       setName(editing.name);
       setMessage(editing.messageTemplate ?? "");
     } else {
-      const initialTarget = prefill?.target ?? (prefill?.listId ? "list" : "symbol");
-      setTarget(initialTarget);
-      setSymbol(prefill?.symbol ?? currentSymbol);
-      setListId(prefill?.listId ?? userLists[0]?.id ?? "");
-      setTimeframe("1D");
-
-      const preFormula = prefill?.formula ?? "";
-      const parsed = preFormula ? parseEventFormula(preFormula) : null;
-      if (parsed) {
-        setFormulaMode("event");
-        setLhs(parsed.lhs);
-        setEventOp(parsed.operator);
-        setRhs(parsed.rhs);
-        setCustomFormula(preFormula);
-      } else if (preFormula) {
-        setFormulaMode("custom");
-        setCustomFormula(preFormula);
-        setLhs("C");
-        setEventOp("crossover");
-        setRhs("");
-      } else {
-        setFormulaMode("event");
-        setLhs("C");
-        setEventOp("crossover");
-        setRhs("");
-        setCustomFormula("");
-      }
-
-      setGuards([]);
-      setGuardOperator("all");
+      const initialSymbol = prefill?.symbol ?? currentSymbol;
+      setAlertType("price");
+      setSymbol(initialSymbol);
+      setTimeframe("5m");
       setFrequency("once_per_minute");
+      setPriceOperator("crossover");
+      setTargetPrice("");
+      setScriptFormula("");
+      setValidationState({
+        isValid: false,
+        message: "Enter an alert script...",
+      });
       setSound((settings.alertDefaultSound as AlertSound) ?? "glass");
       setNotifyInApp(settings.alertNotifyInApp ?? true);
       setNotifyPush(true);
       setName(prefill?.name ?? "");
       setMessage("");
     }
-  }, [open, editing, prefill, currentSymbol, userLists, settings]);
+  }, [open, editing, prefill, currentSymbol, settings]);
 
-  const compiledEventFormula = useMemo(() => {
-    if (formulaMode === "custom") return customFormula.trim();
-    const l = lhs.trim() || "C";
-    const r = rhs.trim();
-    if (!r) return "";
-    const fn = eventOp === "crossunder" ? "CROSSUNDER" : eventOp === "cross" ? "CROSS" : "CROSSOVER";
-    return `${fn}(${l}, ${r})`;
-  }, [formulaMode, customFormula, lhs, eventOp, rhs]);
+  // Debounced live script validation (200ms)
+  useEffect(() => {
+    if (alertType !== "script") return;
+    const timer = setTimeout(() => {
+      setValidationState(validateScript(scriptFormula, frequency));
+    }, 200);
 
-  const previewCombinedFormula = useMemo(() => {
-    if (!compiledEventFormula) return "";
-    const cleanGuards = guards.map((g) => g.trim()).filter(Boolean);
-    if (cleanGuards.length === 0) return compiledEventFormula;
-    const op = guardOperator === "any" ? " OR " : " AND ";
-    const combinedGuards = cleanGuards.length === 1 ? cleanGuards[0] : cleanGuards.map((g) => `(${g})`).join(op);
-    return `(${compiledEventFormula}) AND (${combinedGuards})`;
-  }, [compiledEventFormula, guards, guardOperator]);
+    return () => clearTimeout(timer);
+  }, [scriptFormula, alertType, frequency]);
 
-  const previewSymbol =
-    target === "symbol" ? symbol : userLists.find((l) => l.id === listId)?.symbols[0];
+  const numTargetPrice = parseFloat(targetPrice);
+  const isTargetPriceValid = !Number.isNaN(numTargetPrice) && numTargetPrice > 0;
+
+  const canSave = useMemo(() => {
+    if (saving || !symbol) return false;
+    if (alertType === "price") {
+      return isTargetPriceValid;
+    }
+    return validationState.isValid && scriptFormula.trim().length > 0;
+  }, [saving, symbol, alertType, isTargetPriceValid, validationState.isValid, scriptFormula]);
+
+  const pricePreviewText = useMemo(() => {
+    return formatPriceAlertPreview({
+      symbol: symbolMeta.bare || symbol || "Symbol",
+      operator: priceOperator,
+      targetPrice: isTargetPriceValid ? numTargetPrice : 0,
+      timeframe,
+    });
+  }, [symbolMeta.bare, symbol, priceOperator, isTargetPriceValid, numTargetPrice, timeframe]);
 
   const save = async (): Promise<void> => {
+    if (!symbol) return;
     setSaving(true);
     setError(null);
-    const cleanGuards = guards.map((g) => g.trim()).filter(Boolean);
-    const input: AlertInput = {
-      target,
-      formula: compiledEventFormula,
-      ...(cleanGuards.length > 0 ? { guardConditions: cleanGuards, guardOperator } : {}),
-      timeframe,
-      frequency,
-      sound,
-      notifyInApp,
-      notifyPush,
-      ...(target === "symbol" ? { symbol } : { listId }),
-      ...(name.trim() ? { name: name.trim() } : {}),
-      ...(message.trim() ? { messageTemplate: message.trim() } : {}),
-    };
+
+    let input: AlertInput;
+
+    if (alertType === "price") {
+      const formula = generatePriceAlertFormula({
+        symbol,
+        operator: priceOperator,
+        targetPrice: numTargetPrice,
+        frequency,
+      });
+
+      input = {
+        alertType: "price",
+        priceConfig: {
+          operator: priceOperator,
+          targetPrice: numTargetPrice,
+        },
+        target: "symbol",
+        symbol,
+        timeframe,
+        formula,
+        frequency,
+        sound,
+        notifyInApp,
+        notifyPush,
+        ...(name.trim() ? { name: name.trim() } : {}),
+        ...(message.trim() ? { messageTemplate: message.trim() } : {}),
+      };
+    } else {
+      input = {
+        alertType: "script",
+        target: "symbol",
+        symbol,
+        timeframe,
+        formula: scriptFormula.trim(),
+        frequency,
+        sound,
+        notifyInApp,
+        notifyPush,
+        ...(name.trim() ? { name: name.trim() } : {}),
+        ...(message.trim() ? { messageTemplate: message.trim() } : {}),
+      };
+    }
+
     try {
-      if (editing) await alertTransport.updateAlert(editing.id, input);
-      else await alertTransport.createAlert(input);
+      if (editing) {
+        await alertTransport.updateAlert(editing.id, input);
+      } else {
+        await alertTransport.createAlert(input);
+      }
       onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -263,9 +461,6 @@ export function CreateAlertDialog({
       setSaving(false);
     }
   };
-
-  const canSave =
-    compiledEventFormula.length > 0 && (target === "symbol" ? !!symbol : listId.length > 0) && !saving;
 
   const displayTicker = symbolMeta.bare;
   const companyName = symbolMeta.companyName;
@@ -275,12 +470,12 @@ export function CreateAlertDialog({
       <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {target === "symbol" && symbol ? (
+            {symbol ? (
               <SymbolLogo symbol={symbol} logoid={symbolMeta.logoid} className="h-5 w-5" />
             ) : null}
             <span className="flex items-center gap-1.5 flex-wrap">
               <span>{editing ? "Edit alert" : "Create alert"}</span>
-              {target === "symbol" && displayTicker ? (
+              {displayTicker ? (
                 <>
                   <span className="text-muted-foreground font-normal">on</span>
                   <span className="font-mono text-primary font-semibold">{displayTicker}</span>
@@ -294,310 +489,209 @@ export function CreateAlertDialog({
             </span>
           </DialogTitle>
           <DialogDescription>
-            Event triggers fire strictly on crossing transitions, with optional condition guards as state filters.
+            Configure price threshold alerts or custom script-based event triggers.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3.5">
-          <Field label="Target">
-            <div className="inline-flex w-fit rounded-md bg-muted/30 p-0.5 text-xs">
-              {(["symbol", "list"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTarget(t)}
-                  className={`cursor-pointer rounded px-3 py-1 ${
-                    target === t ? "bg-background text-foreground shadow-xs font-medium" : "text-muted-foreground"
-                  }`}
-                >
-                  {t === "symbol" ? "Symbol" : "Watchlist"}
-                </button>
-              ))}
+        <div className="flex flex-col gap-3.5 pt-1">
+          {/* Mode Switcher: Segmented toggle on create, locked badge on edit */}
+          {editing ? (
+            <div className="flex items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs">
+              <span className="text-muted-foreground font-medium">Alert Type (locked)</span>
+              {alertType === "price" ? (
+                <span className="px-2 py-0.5 text-xs font-semibold rounded bg-primary/20 text-primary">
+                  Price Alert
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 text-xs font-semibold rounded bg-purple-500/20 text-purple-400">
+                  Script Alert
+                </span>
+              )}
             </div>
-          </Field>
-
-          {target === "symbol" ? (
-            <Field label={`Symbol${displayTicker ? ` — ${displayTicker}` : ""}`}>
-              <SymbolSearchPanel
-                currentSymbols={symbol ? [symbol] : []}
-                onPick={(s) => setSymbol(s)}
-                placeholder="Search symbol to change…"
-              />
-            </Field>
           ) : (
-            <Field label="Watchlist">
-              <Select value={listId} onValueChange={setListId}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select a list" />
-                </SelectTrigger>
-                <SelectContent>
-                  {userLists.map((l) => (
-                    <SelectItem key={l.id} value={l.id}>
-                      {l.name} ({l.symbols.length})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            <div className="flex w-full rounded-md bg-muted/40 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setAlertType("price")}
+                className={`flex-1 cursor-pointer rounded py-1.5 text-center font-medium transition-colors ${
+                  alertType === "price"
+                    ? "bg-background text-foreground shadow-xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Price Alert
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlertType("script")}
+                className={`flex-1 cursor-pointer rounded py-1.5 text-center font-medium transition-colors ${
+                  alertType === "script"
+                    ? "bg-background text-foreground shadow-xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Script Alert
+              </button>
+            </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Timeframe">
-              <Select value={timeframe} onValueChange={(v) => setTimeframe(v as AlertTimeframe)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="1D">1 Day</SelectItem>
-                  <SelectItem value="1W">1 Week</SelectItem>
-                  <SelectItem value="1M">1 Month</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="Trigger Frequency">
-              <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {FREQUENCIES.map((f) => (
-                    <SelectItem key={f.value} value={f.value}>
-                      {f.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
+          {/* Strictly Symbol-tied Input */}
+          <Field label={`Symbol${displayTicker ? ` — ${displayTicker}` : ""}`}>
+            <SymbolSearchPanel
+              currentSymbols={symbol ? [symbol] : []}
+              onPick={(s) => setSymbol(s)}
+              placeholder="Search symbol to change..."
+            />
+          </Field>
 
-          {/* Event Trigger / Formula Section */}
-          {formulaMode === "event" ? (
-            <div className="flex flex-col gap-2.5 rounded-lg border border-border/80 bg-card/60 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">Event Trigger</span>
-                <button
-                  type="button"
-                  onClick={() => setFormulaMode("custom")}
-                  className="cursor-pointer text-[11px] text-primary hover:underline"
-                >
-                  Custom Formula mode
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-start">
-                {/* LHS */}
-                <div className="flex flex-col gap-1">
-                  <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">LHS (Expression)</Label>
-                  <Input
-                    value={lhs}
-                    onChange={(e) => setLhs(e.target.value)}
-                    placeholder="e.g. C, EMA(C, 20)"
-                    className="font-mono text-xs h-8"
-                  />
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {["C", "EMA(C, 20)", "SMA(C, 50)", "RSI(14)", "VWAP"].map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setLhs(chip)}
-                        className="cursor-pointer rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
-                      >
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Event Operator */}
-                <div className="flex flex-col gap-1">
-                  <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">Event</Label>
+          {/* Price Alert Form */}
+          {alertType === "price" ? (
+            <div className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Event">
                   <Select
-                    value={eventOp}
-                    onValueChange={(v) => setEventOp(v as "crossover" | "crossunder" | "cross")}
+                    value={priceOperator}
+                    onValueChange={(v) => setPriceOperator(v as PriceOperator)}
                   >
                     <SelectTrigger className="h-8 text-xs font-medium">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="crossover">Crossing Up ↑</SelectItem>
-                      <SelectItem value="crossunder">Crossing Down ↓</SelectItem>
-                      <SelectItem value="cross">Crossing ↕</SelectItem>
+                      {PRICE_OPERATOR_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </Field>
 
-                {/* RHS */}
-                <div className="flex flex-col gap-1">
-                  <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">RHS (Value / Exp)</Label>
+                <Field label="Target Price">
                   <Input
-                    value={rhs}
-                    onChange={(e) => setRhs(e.target.value)}
-                    placeholder="e.g. 2500, EMA(C, 50)"
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    value={targetPrice}
+                    onChange={(e) => setTargetPrice(e.target.value)}
+                    placeholder="e.g. 2850.00"
                     className="font-mono text-xs h-8"
                   />
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {["EMA(C, 50)", "SMA(C, 200)", "VWAP", "H[1]"].map((chip) => (
-                      <button
-                        key={chip}
-                        type="button"
-                        onClick={() => setRhs(chip)}
-                        className="cursor-pointer rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
-                      >
-                        {chip}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                </Field>
               </div>
 
-              {compiledEventFormula ? (
-                <div className="mt-0.5 flex items-center gap-1.5 rounded bg-muted/40 px-2 py-1 font-mono text-[10px] text-muted-foreground">
-                  <span className="font-medium text-foreground/80">Trigger:</span>
-                  <span className="text-primary font-semibold">{compiledEventFormula}</span>
-                </div>
-              ) : null}
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Timeframe">
+                  <Select value={timeframe} onValueChange={(v) => setTimeframe(v as AlertTimeframe)}>
+                    <SelectTrigger className="h-8 text-xs font-medium">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIMEFRAME_OPTIONS.map((tf) => (
+                        <SelectItem key={tf.value} value={tf.value}>
+                          {tf.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field label="Frequency">
+                  <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
+                    <SelectTrigger className="h-8 text-xs font-medium">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FREQUENCY_OPTIONS.map((f) => (
+                        <SelectItem key={f.value} value={f.value}>
+                          {f.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              </div>
+
+              {/* Live Preview Card */}
+              <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-card/60 p-3 text-xs text-foreground/90 font-medium">
+                <Bell className="h-4 w-4 text-primary shrink-0" />
+                <span className="leading-snug">{pricePreviewText}</span>
+              </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-card/60 p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">Custom Formula</span>
-                <button
-                  type="button"
-                  onClick={() => setFormulaMode("event")}
-                  className="cursor-pointer text-[11px] text-primary hover:underline"
-                >
-                  Event Builder mode
-                </button>
-              </div>
-              <Input
-                value={customFormula}
-                onChange={(e) => setCustomFormula(e.target.value)}
-                placeholder="e.g. CROSSOVER(EMA(C, 20), EMA(C, 50))"
-                className="font-mono text-xs"
-              />
-              <div className="flex flex-wrap gap-1 pt-1">
-                {FORMULA_CHIPS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCustomFormula(c)}
-                    className="cursor-pointer rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
+            /* Script Alert Form */
+            <div className="flex flex-col gap-3">
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Timeframe">
+                  <Select value={timeframe} onValueChange={(v) => setTimeframe(v as AlertTimeframe)}>
+                    <SelectTrigger className="h-8 text-xs font-medium">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TIMEFRAME_OPTIONS.map((tf) => (
+                        <SelectItem key={tf.value} value={tf.value}>
+                          {tf.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-          {/* Condition Guards */}
-          <div className="flex flex-col gap-2 rounded-lg border border-border/80 bg-card/60 p-3">
-            <div className="flex items-center justify-between">
-              <div className="flex flex-col">
-                <span className="text-xs font-semibold text-foreground">Condition Guards (Optional)</span>
-                <span className="text-[11px] text-muted-foreground">
-                  Secondary state filters that must hold for the event alert to fire.
-                </span>
+                <Field label="Default Frequency">
+                  <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
+                    <SelectTrigger className="h-8 text-xs font-medium">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FREQUENCY_OPTIONS.map((f) => (
+                        <SelectItem key={f.value} value={f.value}>
+                          {f.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
               </div>
-              {guards.length > 1 && (
-                <div className="inline-flex rounded bg-muted p-0.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setGuardOperator("all")}
-                    className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
-                      guardOperator === "all"
-                        ? "bg-background text-foreground shadow-xs font-medium"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    All (AND)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGuardOperator("any")}
-                    className={`cursor-pointer rounded px-2 py-0.5 transition-colors ${
-                      guardOperator === "any"
-                        ? "bg-background text-foreground shadow-xs font-medium"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    Any (OR)
-                  </button>
+
+              <Field label="Formula Script (CodeMirror with Autocomplete)">
+                <FormulaEditor
+                  value={scriptFormula}
+                  onChange={setScriptFormula}
+                  height="160px"
+                  placeholder='buy = CROSSOVER(C, SMA(C, 20))&#10;alertcondition(buy, "Buy Signal", "Price crossed above SMA 20", freq="once_per_bar")'
+                />
+              </Field>
+
+              {/* Live Pre-Save Validation Banner */}
+              {validationState.isValid ? (
+                <div className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="font-medium leading-relaxed">{validationState.message}</span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                  <span className="font-medium leading-relaxed">{validationState.message}</span>
                 </div>
               )}
             </div>
+          )}
 
-            {guards.map((guard, idx) => (
-              <div key={idx} className="flex items-center gap-1.5">
-                <Input
-                  value={guard}
-                  onChange={(e) => {
-                    const next = [...guards];
-                    next[idx] = e.target.value;
-                    setGuards(next);
-                  }}
-                  placeholder="e.g. V > SMA(V, 20)"
-                  className="font-mono text-xs h-8"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                  onClick={() => setGuards(guards.filter((_, i) => i !== idx))}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ))}
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs"
-                onClick={() => setGuards([...guards, ""])}
-              >
-                <Plus className="mr-1 h-3 w-3" /> Add Guard
-              </Button>
-
-              <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[10px] text-muted-foreground">Presets:</span>
-                {[
-                  { label: "Vol > 20 SMA", formula: "V > SMA(V, 20)" },
-                  { label: "> 200 EMA", formula: "C > EMA(C, 200)" },
-                  { label: "RSI < 70", formula: "RSI(14) < 70" },
-                  { label: "RSI > 30", formula: "RSI(14) > 30" },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      if (!guards.includes(preset.formula)) {
-                        setGuards([...guards.filter(Boolean), preset.formula]);
-                      }
-                    }}
-                    className="cursor-pointer rounded border border-border/60 bg-muted/30 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-                  >
-                    + {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <FormulaPreviewPanel symbol={previewSymbol} formula={previewCombinedFormula} timeframe={timeframe} />
-
+          {/* Sound & Optional Name */}
           <div className="grid grid-cols-2 gap-3">
             <Field label="Sound">
               <SoundPicker value={sound} onChange={setSound} />
             </Field>
             <Field label="Name (optional)">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Auto-generated" />
+              <Input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Auto-generated"
+                className="h-8 text-xs"
+              />
             </Field>
           </div>
 
+          {/* Notification toggles */}
           <Field label="Notification Destinations">
             <div className="flex items-center gap-4 py-1 text-xs">
               <label className="flex items-center gap-1.5 cursor-pointer">
@@ -621,11 +715,13 @@ export function CreateAlertDialog({
             </div>
           </Field>
 
+          {/* Optional Message */}
           <Field label="Message (optional) — {{symbol}} {{close}} {{value}} {{time}}">
             <Input
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="{{symbol}} crossed at {{close}}"
+              className="h-8 text-xs"
             />
           </Field>
 
@@ -637,7 +733,7 @@ export function CreateAlertDialog({
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={!canSave}>
-            {saving ? "Saving…" : editing ? "Save changes" : "Create alert"}
+            {saving ? "Saving..." : editing ? "Save changes" : "Create alert"}
           </Button>
         </DialogFooter>
       </DialogContent>

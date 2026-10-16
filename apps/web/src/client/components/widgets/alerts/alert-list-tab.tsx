@@ -20,6 +20,87 @@ const STATUS_STYLE: Record<AlertStatus, string> = {
   expired: "bg-destructive/15 text-destructive",
 };
 
+export function formatAlertFrequency(freq?: string): string {
+  switch (freq) {
+    case "once":
+      return "once";
+    case "once_per_minute":
+      return "1m";
+    case "once_per_hour":
+      return "1h";
+    case "once_per_bar":
+      return "1 bar";
+    case "once_per_day":
+      return "1 day";
+    case "end_of_day":
+      return "EOD";
+    default:
+      return freq ?? "once";
+  }
+}
+
+export function getAlertBadgeDetails(alert: Alert): {
+  type: "price" | "script";
+  badgeText: string;
+} {
+  const isPrice =
+    alert.alertType === "price" ||
+    alert.priceConfig !== undefined ||
+    alert.formula.startsWith("CROSSOVER(C,") ||
+    alert.formula.startsWith("CROSSUNDER(C,") ||
+    alert.formula.startsWith("CROSS(C,");
+
+  if (isPrice) {
+    let op = alert.priceConfig?.operator;
+    let target = alert.priceConfig?.targetPrice;
+
+    if (!op || target === undefined) {
+      const match = /(CROSSOVER|CROSSUNDER|CROSS)\s*\(\s*C\s*,\s*([0-9.]+)\s*\)/i.exec(alert.formula);
+      if (match) {
+        const rawOp = (match[1] ?? "").toUpperCase();
+        op = rawOp === "CROSSUNDER" ? "crossunder" : rawOp === "CROSS" ? "cross" : "crossover";
+        target = parseFloat(match[2] ?? "0");
+      }
+    }
+
+    const opLabel =
+      op === "crossunder"
+        ? "Crosses Below"
+        : op === "cross"
+          ? "Crosses"
+          : "Crosses Above";
+
+    const formattedPrice =
+      target !== undefined && !Number.isNaN(target)
+        ? `₹${target.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : "Price";
+
+    return {
+      type: "price",
+      badgeText: `${opLabel} ${formattedPrice}`,
+    };
+  }
+
+  // Script Alert: extract condition names from alertcondition calls
+  const titles: string[] = [];
+  const regex = /alertcondition\s*\([^,]+,\s*["']([^"']+)["']/g;
+  let match: RegExpExecArray | null = null;
+  while ((match = regex.exec(alert.formula)) !== null) {
+    const title = match[1];
+    if (title) titles.push(title);
+  }
+
+  let scriptTitle = titles.length > 0 ? titles.join(", ") : "";
+  if (!scriptTitle) {
+    scriptTitle = alert.name && alert.name !== "Auto-generated" ? alert.name : "Script Alert";
+  }
+
+  return {
+    type: "script",
+    badgeText: scriptTitle,
+  };
+}
+
 function fmtTime(iso?: string): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("en-IN", {
@@ -44,6 +125,7 @@ function AlertListRow({
   onEdit: (a: Alert) => void;
 }): React.ReactElement {
   const { bare, companyName, canonicalSymbol } = useSymbolMeta(alert.symbol);
+  const badgeDetails = getAlertBadgeDetails(alert);
 
   const handleRowClick = (): void => {
     if (alert.target === "symbol" && alert.symbol) {
@@ -66,10 +148,21 @@ function AlertListRow({
           {alert.errorReason ? "error" : alert.status}
         </span>
       </td>
-      <td className="max-w-[160px] truncate px-2 py-2 text-foreground font-medium" title={alert.name}>
+      <td className="px-2 py-2">
+        {badgeDetails.type === "price" ? (
+          <span className="inline-flex items-center rounded-full border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 text-[10px] font-medium text-blue-400 whitespace-nowrap">
+            {badgeDetails.badgeText}
+          </span>
+        ) : (
+          <span className="inline-flex items-center rounded-full border border-purple-500/30 bg-purple-500/15 px-2 py-0.5 text-[10px] font-medium text-purple-400 whitespace-nowrap">
+            {badgeDetails.badgeText}
+          </span>
+        )}
+      </td>
+      <td className="max-w-[150px] truncate px-2 py-2 text-foreground font-medium" title={alert.name}>
         {cleanAlertName(alert.name)}
       </td>
-      <td className="px-2 py-2 font-mono text-muted-foreground">
+      <td className="px-2 py-2 font-mono text-muted-foreground whitespace-nowrap">
         {alert.target === "symbol" && alert.symbol ? (
           <div className="flex items-center gap-1.5">
             <SymbolLogo symbol={alert.symbol} className="h-4 w-4" />
@@ -77,7 +170,7 @@ function AlertListRow({
               {bare}
             </span>
             {companyName ? (
-              <span className="truncate text-[10px] text-muted-foreground font-normal max-w-[130px]">
+              <span className="truncate text-[10px] text-muted-foreground font-normal max-w-[120px]">
                 {companyName}
               </span>
             ) : null}
@@ -86,7 +179,7 @@ function AlertListRow({
           `list:${alert.listId}`
         )}
       </td>
-      <td className="max-w-[220px] truncate px-2 py-2 font-mono text-muted-foreground" title={alert.formula}>
+      <td className="max-w-[200px] truncate px-2 py-2 font-mono text-muted-foreground" title={alert.formula}>
         <span>{alert.formula}</span>
         {alert.guardConditions && alert.guardConditions.length > 0 ? (
           <span className="ml-1 rounded bg-muted/60 px-1 py-0.5 text-[9px] font-sans text-muted-foreground">
@@ -94,10 +187,11 @@ function AlertListRow({
           </span>
         ) : null}
       </td>
-      <td className="px-2 py-2 text-muted-foreground">{alert.timeframe}</td>
-      <td className="px-2 py-2 text-muted-foreground">
+      <td className="px-2 py-2 text-muted-foreground whitespace-nowrap font-mono text-[11px]">{alert.timeframe}</td>
+      <td className="px-2 py-2 text-muted-foreground whitespace-nowrap font-mono text-[11px]">{formatAlertFrequency(alert.frequency)}</td>
+      <td className="px-2 py-2 text-muted-foreground whitespace-nowrap">
         {fmtTime(alert.lastTriggeredAt)}
-        {alert.triggerCount > 0 ? ` (${alert.triggerCount}×)` : ""}
+        {alert.triggerCount > 0 ? ` (${alert.triggerCount}x)` : ""}
       </td>
       <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>
         <div className="flex justify-end gap-0.5">
@@ -152,7 +246,7 @@ export function AlertListTab({ onEdit }: { onEdit: (a: Alert) => void }): React.
       {rows.length === 0 ? (
         <EmptyState
           title="No alerts"
-          body="Create an alert to get notified when a formula turns true."
+          body="Create an alert to get notified when a price cross or script condition fires."
           icon={<BellRing className="h-5 w-5" />}
         />
       ) : (
@@ -161,10 +255,12 @@ export function AlertListTab({ onEdit }: { onEdit: (a: Alert) => void }): React.
             <thead className="sticky top-0 bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
               <tr className="text-left">
                 <th className="px-2 py-1.5 font-medium">Status</th>
+                <th className="px-2 py-1.5 font-medium">Type</th>
                 <th className="px-2 py-1.5 font-medium">Name</th>
-                <th className="px-2 py-1.5 font-medium">Target</th>
-                <th className="px-2 py-1.5 font-medium">Formula</th>
+                <th className="px-2 py-1.5 font-medium">Symbol</th>
+                <th className="px-2 py-1.5 font-medium">Formula / Condition</th>
                 <th className="px-2 py-1.5 font-medium">TF</th>
+                <th className="px-2 py-1.5 font-medium">Freq</th>
                 <th className="px-2 py-1.5 font-medium">Last fired</th>
                 <th className="px-2 py-1.5" />
               </tr>

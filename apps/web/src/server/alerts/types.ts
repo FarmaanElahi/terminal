@@ -13,7 +13,16 @@ export type AlertFrequency =
   | "once_per_day"
   | "end_of_day";
 export type AlertSound = "none" | "glass" | "bell" | "chord" | "pulse";
-export type AlertTimeframe = "1D" | "1W" | "1M";
+export type AlertTimeframe =
+  | "1m"
+  | "5m"
+  | "15m"
+  | "30m"
+  | "1h"
+  | "4h"
+  | "1D"
+  | "1W"
+  | "1M";
 export type AlertTarget = "symbol" | "list";
 
 export interface AlertPriceConfig {
@@ -42,7 +51,17 @@ export const ALERT_FREQUENCIES: readonly AlertFrequency[] = [
   "once_per_day",
   "end_of_day",
 ];
-export const ALERT_TIMEFRAMES: readonly AlertTimeframe[] = ["1D", "1W", "1M"];
+export const ALERT_TIMEFRAMES: readonly AlertTimeframe[] = [
+  "1m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "4h",
+  "1D",
+  "1W",
+  "1M",
+];
 
 export interface Alert {
   readonly id: string;

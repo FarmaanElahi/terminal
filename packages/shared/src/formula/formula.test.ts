@@ -8,9 +8,35 @@
 import { describe, expect, test } from "vitest";
 
 import { FormulaError } from "./errors.js";
-import { evaluate, type OhlcvView } from "./evaluator.js";
+import {
+  evaluate,
+  evaluateScript,
+  evaluateLast,
+  type OhlcvView,
+} from "./evaluator.js";
 import { tokenize } from "./lexer.js";
-import { parse, type UserFuncDef } from "./parser.js";
+import {
+  parse,
+  validateScreenerFormula,
+  validateAlertFormula,
+  type UserFuncDef,
+} from "./parser.js";
+import {
+  str,
+  variable,
+  assign,
+  ternary,
+  alertCondition,
+  alertCall,
+  script,
+  num,
+  field,
+  shift,
+  binop,
+  func,
+} from "./ast.js";
+import { computeLookback } from "./lookback.js";
+import { getFunc, canonicalName } from "./functions.js";
 import { preprocess } from "./params.js";
 import {
   approxEqual,
@@ -95,10 +121,10 @@ describe("evaluation accuracy", () => {
   test("arithmetic element-wise", () => {
     const r = evaluate(parse("H - L"), small);
     const exp = new Float64Array([
-      small.high[0]! - small.low[0]!,
-      small.high[1]! - small.low[1]!,
-      small.high[2]! - small.low[2]!,
-      small.high[3]! - small.low[3]!,
+      (small.high[0] ?? 0) - (small.low[0] ?? 0),
+      (small.high[1] ?? 0) - (small.low[1] ?? 0),
+      (small.high[2] ?? 0) - (small.low[2] ?? 0),
+      (small.high[3] ?? 0) - (small.low[3] ?? 0),
     ]);
     const cmp = approxEqual(r.values as Float64Array, exp);
     expect(cmp.ok).toBe(true);
@@ -112,13 +138,13 @@ describe("evaluation accuracy", () => {
 
   test("C.1 first value NaN", () => {
     const r = evaluate(parse("C.1"), small);
-    expect(Number.isNaN(r.values[0]!)).toBe(true);
+    expect(Number.isNaN(r.values[0] ?? NaN)).toBe(true);
     expect(Array.from(r.values as Float64Array).slice(1)).toEqual([103, 108, 112]);
   });
 
   test("C / C.1 ratio", () => {
     const r = evaluate(parse("C / C.1"), small);
-    expect(Number.isNaN(r.values[0]!)).toBe(true);
+    expect(Number.isNaN(r.values[0] ?? NaN)).toBe(true);
     expect(r.values[1]).toBeCloseTo(108 / 103, 10);
   });
 
@@ -146,7 +172,7 @@ describe("evaluation accuracy", () => {
     const r = evaluate(parse("(H - L) / C * 100"), small);
     const exp = new Float64Array(4);
     for (let i = 0; i < 4; i++) {
-      exp[i] = ((small.high[i]! - small.low[i]!) / small.close[i]!) * 100;
+      exp[i] = (((small.high[i] ?? 0) - (small.low[i] ?? 0)) / (small.close[i] ?? 0)) * 100;
     }
     const cmp = approxEqual(r.values as Float64Array, exp);
     expect(cmp.ok).toBe(true);
@@ -155,7 +181,7 @@ describe("evaluation accuracy", () => {
   test("SMA of expression", () => {
     const r = evaluate(parse("SMA(H - L, 14)"), sample);
     const hl = new Float64Array(sample.length);
-    for (let i = 0; i < sample.length; i++) hl[i] = sample.high[i]! - sample.low[i]!;
+    for (let i = 0; i < sample.length; i++) hl[i] = (sample.high[i] ?? 0) - (sample.low[i] ?? 0);
     const cmp = approxEqual(r.values as Float64Array, refSMA(hl, 14));
     expect(cmp.ok).toBe(true);
   });
@@ -165,7 +191,7 @@ describe("evaluation accuracy", () => {
     const e12 = refEMA(sample.close, 12);
     const e26 = refEMA(sample.close, 26);
     const exp = new Float64Array(sample.length);
-    for (let i = 0; i < sample.length; i++) exp[i] = e12[i]! - e26[i]!;
+    for (let i = 0; i < sample.length; i++) exp[i] = (e12[i] ?? 0) - (e26[i] ?? 0);
     const cmp = approxEqual(r.values as Float64Array, exp);
     expect(cmp.ok).toBe(true);
   });
@@ -255,7 +281,7 @@ describe("edge cases", () => {
       volume: new Float64Array([1000, 1100, 1200, 1500]),
     };
     const r = evaluate(parse("H / C"), df);
-    expect(Number.isFinite(r.values[0]!)).toBe(false);
+    expect(Number.isFinite(r.values[0] ?? NaN)).toBe(false);
   });
 
   test("single-row OHLCV", () => {
@@ -311,9 +337,9 @@ describe("lexer", () => {
   test("basic tokens", () => {
     const toks = tokenize("C > 100");
     expect(toks.length).toBe(4);
-    expect(toks[0]!.value).toBe("C");
-    expect(toks[1]!.value).toBe(">");
-    expect(toks[2]!.value).toBe("100");
+    expect(toks[0]?.value).toBe("C");
+    expect(toks[1]?.value).toBe(">");
+    expect(toks[2]?.value).toBe("100");
   });
 
   test("two-char operators", () => {
@@ -416,7 +442,7 @@ describe("shifts on expressions", () => {
   test("(H - L).3", () => {
     const sample = sampleOhlcv();
     const hl = new Float64Array(sample.length);
-    for (let i = 0; i < sample.length; i++) hl[i] = sample.high[i]! - sample.low[i]!;
+    for (let i = 0; i < sample.length; i++) hl[i] = (sample.high[i] ?? 0) - (sample.low[i] ?? 0);
     const r = evaluate(parse("(H - L).3"), sample).values as Float64Array;
     expect(approxEqual(r, refShift(hl, 3)).ok).toBe(true);
   });
@@ -447,7 +473,7 @@ describe("derived fields", () => {
     const r = evaluate(parse("HLC3"), small).values as Float64Array;
     const exp = new Float64Array(4);
     for (let i = 0; i < 4; i++) {
-      exp[i] = (small.high[i]! + small.low[i]! + small.close[i]!) / 3;
+      exp[i] = ((small.high[i] ?? 0) + (small.low[i] ?? 0) + (small.close[i] ?? 0)) / 3;
     }
     expect(approxEqual(r, exp).ok).toBe(true);
   });
@@ -456,7 +482,7 @@ describe("derived fields", () => {
     const small = smallOhlcv();
     const r = evaluate(parse("HL2"), small).values as Float64Array;
     const exp = new Float64Array(4);
-    for (let i = 0; i < 4; i++) exp[i] = (small.high[i]! + small.low[i]!) / 2;
+    for (let i = 0; i < 4; i++) exp[i] = ((small.high[i] ?? 0) + (small.low[i] ?? 0)) / 2;
     expect(approxEqual(r, exp).ok).toBe(true);
   });
 
@@ -466,7 +492,7 @@ describe("derived fields", () => {
     const exp = new Float64Array(4);
     for (let i = 0; i < 4; i++) {
       exp[i] =
-        (small.open[i]! + small.high[i]! + small.low[i]! + small.close[i]!) / 4;
+        ((small.open[i] ?? 0) + (small.high[i] ?? 0) + (small.low[i] ?? 0) + (small.close[i] ?? 0)) / 4;
     }
     expect(approxEqual(r, exp).ok).toBe(true);
   });
@@ -475,7 +501,7 @@ describe("derived fields", () => {
     const sample = sampleOhlcv();
     const hlc3 = new Float64Array(sample.length);
     for (let i = 0; i < sample.length; i++) {
-      hlc3[i] = (sample.high[i]! + sample.low[i]! + sample.close[i]!) / 3;
+      hlc3[i] = ((sample.high[i] ?? 0) + (sample.low[i] ?? 0) + (sample.close[i] ?? 0)) / 3;
     }
     const r = evaluate(parse("HLC3.5"), sample).values as Float64Array;
     expect(approxEqual(r, refShift(hlc3, 5)).ok).toBe(true);
@@ -485,7 +511,7 @@ describe("derived fields", () => {
     const sample = sampleOhlcv();
     const hlc3 = new Float64Array(sample.length);
     for (let i = 0; i < sample.length; i++) {
-      hlc3[i] = (sample.high[i]! + sample.low[i]! + sample.close[i]!) / 3;
+      hlc3[i] = ((sample.high[i] ?? 0) + (sample.low[i] ?? 0) + (sample.close[i] ?? 0)) / 3;
     }
     const r = evaluate(parse("SMA(HLC3, 20)"), sample).values as Float64Array;
     expect(approxEqual(r, refSMA(hlc3, 20)).ok).toBe(true);
@@ -737,7 +763,7 @@ describe("alert primitives", () => {
     expect(out[0]).toBeNaN();
     expect(out[1]).toBeNaN();
     const tr = [2, 5, 2, 2, 2, 2];
-    const seed = (tr[0]! + tr[1]! + tr[2]!) / 3;
+    const seed = ((tr[0] ?? 0) + (tr[1] ?? 0) + (tr[2] ?? 0)) / 3;
     expect(out[2]).toBeCloseTo(seed, 10);
     expect(out[3]).toBeCloseTo((seed * 2 + 2) / 3, 10);
   });
@@ -747,3 +773,584 @@ describe("alert primitives", () => {
     expect(out[4]).toBe(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Phase 1: AST Constructors & Node Types
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: AST constructors", () => {
+  test("convenience constructor functions produce expected node shapes", () => {
+    expect(str("hello")).toEqual({ kind: "str", value: "hello" });
+    expect(variable("fast1")).toEqual({ kind: "var", name: "fast1" });
+    expect(assign("x", num(10))).toEqual({
+      kind: "assign",
+      name: "x",
+      expr: { kind: "num", value: 10 },
+    });
+    expect(assign("x", num(10), true)).toEqual({
+      kind: "assign",
+      name: "x",
+      expr: { kind: "num", value: 10 },
+      isReassign: true,
+    });
+    expect(ternary(field("C"), num(1), num(0))).toEqual({
+      kind: "ternary",
+      cond: { kind: "field", name: "C" },
+      trueExpr: { kind: "num", value: 1 },
+      falseExpr: { kind: "num", value: 0 },
+    });
+    expect(
+      alertCondition(binop(">", field("C"), num(100)), "Buy", "Close high", "once_per_bar"),
+    ).toEqual({
+      kind: "alertcondition",
+      condition: {
+        kind: "binop",
+        op: ">",
+        left: { kind: "field", name: "C" },
+        right: { kind: "num", value: 100 },
+      },
+      title: "Buy",
+      message: "Close high",
+      freq: "once_per_bar",
+    });
+    expect(alertCall("Take profit", "once_per_bar_close")).toEqual({
+      kind: "alert",
+      message: "Take profit",
+      freq: "once_per_bar_close",
+    });
+    expect(script([assign("x", num(1))], variable("x"))).toEqual({
+      kind: "script",
+      statements: [{ kind: "assign", name: "x", expr: { kind: "num", value: 1 } }],
+      returns: { kind: "var", name: "x" },
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Lexer Additions
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Lexer additions", () => {
+  test("skips single-line comments cleanly", () => {
+    const tokens = tokenize("// this is a comment\nC > 100 // trailing comment");
+    const types = tokens.map((t) => t.type);
+    expect(types).toContain("IDENT");
+    expect(types).toContain("OP_GT");
+    expect(types).toContain("NUMBER");
+  });
+
+  test("skips block comments cleanly", () => {
+    const tokens = tokenize("/* block comment */ C /* inside */ > 50");
+    const types = tokens.map((t) => t.type);
+    expect(types).toEqual(["IDENT", "OP_GT", "NUMBER", "EOF"]);
+  });
+
+  test("tokenizes string literals with escapes", () => {
+    const tokens = tokenize('"hello world" \'single quoted\' "line\\nbreak"');
+    expect(tokens[0]?.type).toBe("STRING");
+    expect(tokens[0]?.value).toBe("hello world");
+    expect(tokens[1]?.type).toBe("STRING");
+    expect(tokens[1]?.value).toBe("single quoted");
+    expect(tokens[2]?.type).toBe("STRING");
+    expect(tokens[2]?.value).toBe("line\nbreak");
+  });
+
+  test("tokenizes new operators: :=, =, [, ], ?, :, ;, \\n", () => {
+    const tokens = tokenize("x = 1;\ny := x ? [2] : 3");
+    const types = tokens.map((t) => t.type);
+    expect(types).toContain("OP_ASSIGN");
+    expect(types).toContain("SEMICOLON");
+    expect(types).toContain("NEWLINE");
+    expect(types).toContain("QUESTION");
+    expect(types).toContain("LBRACKET");
+    expect(types).toContain("RBRACKET");
+    expect(types).toContain("COLON");
+  });
+
+  test("tokenizes dotted identifiers as single words", () => {
+    const tokens = tokenize("ta.sma(C, 20) + math.round(C)");
+    expect(tokens[0]?.type).toBe("IDENT");
+    expect(tokens[0]?.value).toBe("TA.SMA");
+    expect(tokens[7]?.type).toBe("IDENT");
+    expect(tokens[7]?.value).toBe("MATH.ROUND");
+  });
+
+  test("consumes suffix shift C.1 as IDENT, DOT, NUMBER", () => {
+    const tokens = tokenize("C.1");
+    expect(tokens.map((t) => t.type)).toEqual(["IDENT", "DOT", "NUMBER", "EOF"]);
+    expect(tokens[0]?.value).toBe("C");
+    expect(tokens[1]?.value).toBe(".");
+    expect(tokens[2]?.value).toBe("1");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Shift Shorthand Rules
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Shift shorthand rules", () => {
+  test("C1, C21, O1, H1, L1, V1 exclusively shift key OHLCV fields", () => {
+    expect(parse("C1")).toEqual(shift(field("C"), 1));
+    expect(parse("C21")).toEqual(shift(field("C"), 21));
+    expect(parse("O1")).toEqual(shift(field("O"), 1));
+    expect(parse("H1")).toEqual(shift(field("H"), 1));
+    expect(parse("L1")).toEqual(shift(field("L"), 1));
+    expect(parse("V1")).toEqual(shift(field("V"), 1));
+  });
+
+  test("non-OHLCV identifiers with digits remain regular variable identifiers", () => {
+    const scriptAst = parse("fast1 = 10\nfast1 > 0");
+    expect(scriptAst.kind).toBe("script");
+    if (scriptAst.kind === "script") {
+      expect(scriptAst.statements[0]).toEqual(assign("FAST1", num(10)));
+      expect(scriptAst.returns).toEqual(binop(">", variable("FAST1"), num(0)));
+    }
+
+    const scriptAst2 = parse("len2 = 20\nlen2 == 20");
+    if (scriptAst2.kind === "script") {
+      expect(scriptAst2.statements[0]).toEqual(assign("LEN2", num(20)));
+      expect(scriptAst2.returns).toEqual(binop("==", variable("LEN2"), num(20)));
+    }
+  });
+
+  test("dot shift and bracket indexing work on expressions and variables", () => {
+    expect(parse("C.1")).toEqual(shift(field("C"), 1));
+    expect(parse("close[1]")).toEqual(shift(field("C"), 1));
+    expect(parse("(H - L).1")).toEqual(shift(binop("-", field("H"), field("L")), 1));
+    expect(parse("(H - L)[2]")).toEqual(shift(binop("-", field("H"), field("L")), 2));
+
+    const varShift = parse("myVar = C\nmyVar.1 > myVar[2]");
+    if (varShift.kind === "script") {
+      expect(varShift.statements[0]).toEqual(assign("MYVAR", field("C")));
+      expect(varShift.returns).toEqual(
+        binop(">", shift(variable("MYVAR"), 1), shift(variable("MYVAR"), 2)),
+      );
+    }
+  });
+
+  test("evaluates bracket shifts against sample OHLCV", () => {
+    const sample = sampleOhlcv();
+    const r1 = evaluate(parse("close[1]"), sample);
+    const r2 = evaluate(parse("C.1"), sample);
+    const r3 = evaluate(parse("C1"), sample);
+    expect(approxEqual(r1.values as Float64Array, r2.values as Float64Array).ok).toBe(true);
+    expect(approxEqual(r1.values as Float64Array, r3.values as Float64Array).ok).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Multi-line Statements & Series Variables
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Multi-line statements and series variables", () => {
+  test("parses multi-line statements separated by newline and semicolon", () => {
+    const f1 = "fast = EMA(C, 12)\nslow = EMA(C, 26)\nfast > slow";
+    const ast1 = parse(f1);
+    expect(ast1.kind).toBe("script");
+    if (ast1.kind === "script") {
+      expect(ast1.statements.length).toBe(2);
+      expect(ast1.returns).toBeDefined();
+    }
+
+    const f2 = "fast = EMA(C, 12); slow = EMA(C, 26); fast > slow";
+    const ast2 = parse(f2);
+    expect(ast2.kind).toBe("script");
+    if (ast2.kind === "script") {
+      expect(ast2.statements.length).toBe(2);
+      expect(ast2.returns).toBeDefined();
+    }
+  });
+
+  test("evaluates script with series variable environment over Float64Array", () => {
+    const sample = sampleOhlcv();
+    const formula = `
+      fast = EMA(C, 12)
+      slow = EMA(C, 26)
+      diff = fast - slow
+      diff > 0
+    `;
+    const { result } = evaluateScript(parse(formula), sample);
+    expect(result).toBeDefined();
+    expect(result?.dtype).toBe("bool");
+
+    const direct = evaluate(parse("EMA(C, 12) - EMA(C, 26) > 0"), sample);
+    expect(Array.from(result?.values ?? [])).toEqual(Array.from(direct.values));
+  });
+
+  test("reassignment := updates the series variable", () => {
+    const sample = sampleOhlcv();
+    const formula = `
+      x = C
+      x := x + 10
+      x
+    `;
+    const { result } = evaluateScript(parse(formula), sample);
+    expect(result).toBeDefined();
+    const expected = evaluate(parse("C + 10"), sample);
+    expect(approxEqual(result?.values as Float64Array, expected.values as Float64Array).ok).toBe(
+      true,
+    );
+  });
+
+  test("evaluateLast works on ScriptNode", () => {
+    const sample = sampleOhlcv();
+    const formula = `
+      fast = EMA(C, 10)
+      slow = EMA(C, 50)
+      fast > slow
+    `;
+    const val = evaluateLast(parse(formula), sample);
+    const directVal = evaluateLast(parse("EMA(C, 10) > EMA(C, 50)"), sample);
+    expect(val).toBe(directVal);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Ternary Operator
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Ternary operator", () => {
+  test("parses simple and chained ternaries", () => {
+    const ast = parse("C > O ? H : L");
+    expect(ast).toEqual(ternary(binop(">", field("C"), field("O")), field("H"), field("L")));
+
+    const chained = parse("C > O ? 1 : C < O ? -1 : 0");
+    expect(chained.kind).toBe("ternary");
+  });
+
+  test("evaluates ternary vectorised across bars", () => {
+    const sample = sampleOhlcv();
+    const r = evaluate(parse("C > O ? H : L"), sample);
+    expect(r.dtype).toBe("float");
+    const arr = r.values as Float64Array;
+    for (let i = 0; i < sample.length; i++) {
+      const c = sample.close[i] ?? 0;
+      const o = sample.open[i] ?? 0;
+      const h = sample.high[i] ?? 0;
+      const l = sample.low[i] ?? 0;
+      const expected = c > o ? h : l;
+      expect(arr[i]).toBeCloseTo(expected, 10);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Alert Handling & Validation
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Alert handling and validation", () => {
+  test("parses alertcondition and alert calls with positional and named args", () => {
+    const f1 = 'alertcondition(C > 100, "High Price", "Price above 100", "once_per_bar")';
+    const ast1 = parse(f1);
+    expect(ast1.kind).toBe("script");
+    if (ast1.kind === "script") {
+      const stmt = ast1.statements[0];
+      expect(stmt?.kind).toBe("alertcondition");
+      if (stmt?.kind === "alertcondition") {
+        expect(stmt.title).toBe("High Price");
+        expect(stmt.message).toBe("Price above 100");
+        expect(stmt.freq).toBe("once_per_bar");
+      }
+    }
+
+    const f2 = 'alert("Take Profit", "once_per_bar_close")';
+    const ast2 = parse(f2);
+    if (ast2.kind === "script") {
+      const stmt = ast2.statements[0];
+      expect(stmt?.kind).toBe("alert");
+      if (stmt?.kind === "alert") {
+        expect(stmt.message).toBe("Take Profit");
+        expect(stmt.freq).toBe("once_per_bar_close");
+      }
+    }
+  });
+
+  test("evaluateScript extracts fired alerts on latest bar", () => {
+    const sample = sampleOhlcv();
+    const formula = `
+      sig = C > 0
+      alertcondition(sig, "Always True", "This will fire")
+    `;
+    const { events } = evaluateScript(parse(formula), sample);
+    expect(events.length).toBe(1);
+    expect(events[0]?.title).toBe("Always True");
+    expect(events[0]?.message).toBe("This will fire");
+    expect(events[0]?.barIndex).toBe(sample.length - 1);
+  });
+
+  test("validateScreenerFormula rejects alertcondition and alert", () => {
+    expect(() =>
+      validateScreenerFormula('alertcondition(C > 100, "Title", "Msg")'),
+    ).toThrow(FormulaError);
+    expect(() =>
+      validateScreenerFormula('alertcondition(C > 100, "Title", "Msg")'),
+    ).toThrow(/^FormulaError: alertcondition\(\) and alert\(\) cannot be used in screener filters or columns/);
+
+    expect(() =>
+      validateScreenerFormula('alert("Alert message")'),
+    ).toThrow(/^FormulaError: alertcondition\(\) and alert\(\) cannot be used in screener filters or columns/);
+  });
+
+  test("validateScreenerFormula rejects script with only assignments and no return expression", () => {
+    expect(() => validateScreenerFormula("a = 1\nb = 2")).toThrow(FormulaError);
+  });
+
+  test("validateScreenerFormula succeeds on valid formula with return expression", () => {
+    const ast = validateScreenerFormula("a = EMA(C, 10)\nb = EMA(C, 20)\na > b");
+    expect(ast.kind).toBe("script");
+  });
+
+  test("validateAlertFormula extracts event definitions", () => {
+    const res = validateAlertFormula(`
+      buy = CROSSOVER(C, SMA(C, 20))
+      alertcondition(buy, "Buy Signal", "Close crossed above SMA 20")
+    `);
+    expect(res.events.length).toBe(1);
+    expect(res.events[0]?.title).toBe("Buy Signal");
+    expect(res.events[0]?.message).toBe("Close crossed above SMA 20");
+  });
+
+  test("validateAlertFormula throws if formula has only assignments and no condition", () => {
+    expect(() => validateAlertFormula("x = 10\ny = 20")).toThrow(FormulaError);
+    expect(() => validateAlertFormula("x = 10\ny = 20")).toThrow(
+      /^FormulaError: Alert formula has no condition to trigger on/,
+    );
+  });
+
+  test("validateAlertFormula succeeds on standalone condition", () => {
+    const res = validateAlertFormula("CROSSOVER(C, SMA(C, 20))");
+    expect(res.events.length).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Comprehensive TA Library & Prefix Stripping
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Comprehensive TA library & prefix stripping", () => {
+  const sample = sampleOhlcv();
+
+  test("strips TA. and MATH. prefixes", () => {
+    expect(canonicalName("TA.SMA")).toBe("SMA");
+    expect(canonicalName("MATH.ROUND")).toBe("ROUND");
+    expect(canonicalName("ta.rsi")).toBe("RSI");
+
+    const ast1 = parse("TA.SMA(C, 20)");
+    expect(ast1).toEqual(func("SMA", [field("C"), num(20)]));
+
+    const ast2 = parse("MATH.ROUND(C)");
+    expect(ast2).toEqual(func("ROUND", [field("C"), num(0)]));
+  });
+
+  test("flexible argument count: RSI(14) vs RSI(C, 14)", () => {
+    const r1 = evaluate(parse("RSI(14)"), sample);
+    const r2 = evaluate(parse("RSI(C, 14)"), sample);
+    expect(approxEqual(r1.values as Float64Array, r2.values as Float64Array).ok).toBe(true);
+  });
+
+  test("flexible argument count: PIVOTHIGH(5, 5) vs PIVOTHIGH(H, 5, 5)", () => {
+    const r1 = evaluate(parse("PIVOTHIGH(5, 5)"), sample);
+    const r2 = evaluate(parse("PIVOTHIGH(H, 5, 5)"), sample);
+    expect(approxEqual(r1.values as Float64Array, r2.values as Float64Array).ok).toBe(true);
+  });
+
+  test("flexible argument count: PIVOTLOW(5, 5) vs PIVOTLOW(L, 5, 5)", () => {
+    const r1 = evaluate(parse("PIVOTLOW(5, 5)"), sample);
+    const r2 = evaluate(parse("PIVOTLOW(L, 5, 5)"), sample);
+    expect(approxEqual(r1.values as Float64Array, r2.values as Float64Array).ok).toBe(true);
+  });
+
+  test("moving averages: RMA, WMA, VWMA, HMA, DEMA", () => {
+    for (const fn of ["RMA", "WMA", "VWMA", "HMA", "DEMA"]) {
+      const res = evaluate(parse(`${fn}(C, 10)`), sample);
+      expect(res.dtype).toBe("float");
+      const arr = res.values as Float64Array;
+      expect(arr.length).toBe(sample.length);
+      expect(Number.isNaN(arr[sample.length - 1])).toBe(false);
+    }
+  });
+
+  test("volatility and bands: STDEV, VARIANCE, TR, ATR, BB_UPPER, BB_LOWER, BBW, KC_UPPER, KC_LOWER, KCW", () => {
+    const stdevRes = evaluate(parse("STDEV(C, 20)"), sample);
+    const varRes = evaluate(parse("VARIANCE(C, 20)"), sample);
+    const trRes = evaluate(parse("TR"), sample);
+    const atrRes = evaluate(parse("ATR(14)"), sample);
+
+    expect(stdevRes.dtype).toBe("float");
+    expect(varRes.dtype).toBe("float");
+    expect(trRes.dtype).toBe("float");
+    expect(atrRes.dtype).toBe("float");
+
+    const bbU = evaluate(parse("BB_UPPER(C, 20, 2.0)"), sample);
+    const bbL = evaluate(parse("BB_LOWER(C, 20, 2.0)"), sample);
+    const bbw = evaluate(parse("BBW(C, 20, 2.0)"), sample);
+    expect(bbU.dtype).toBe("float");
+    expect(bbL.dtype).toBe("float");
+    expect(bbw.dtype).toBe("float");
+
+    const kcU = evaluate(parse("KC_UPPER(C, 20, 1.5)"), sample);
+    const kcL = evaluate(parse("KC_LOWER(C, 20, 1.5)"), sample);
+    const kcw = evaluate(parse("KCW(C, 20, 1.5)"), sample);
+    expect(kcU.dtype).toBe("float");
+    expect(kcL.dtype).toBe("float");
+    expect(kcw.dtype).toBe("float");
+  });
+
+  test("oscillators and momentum: STOCH, CCI, MOM, CMO", () => {
+    const stochRes = evaluate(parse("STOCH(14)"), sample);
+    const cciRes = evaluate(parse("CCI(20)"), sample);
+    const momRes = evaluate(parse("MOM(10)"), sample);
+    const cmoRes = evaluate(parse("CMO(14)"), sample);
+
+    expect(stochRes.dtype).toBe("float");
+    expect(cciRes.dtype).toBe("float");
+    expect(momRes.dtype).toBe("float");
+    expect(cmoRes.dtype).toBe("float");
+  });
+
+  test("MACD: MACD_LINE, MACD_SIGNAL, MACD_HIST", () => {
+    const line = evaluate(parse("MACD_LINE(12, 26)"), sample);
+    const signal = evaluate(parse("MACD_SIGNAL(12, 26, 9)"), sample);
+    const hist = evaluate(parse("MACD_HIST(12, 26, 9)"), sample);
+
+    expect(line.dtype).toBe("float");
+    expect(signal.dtype).toBe("float");
+    expect(hist.dtype).toBe("float");
+
+    const lineArr = line.values as Float64Array;
+    const sigArr = signal.values as Float64Array;
+    const histArr = hist.values as Float64Array;
+    const last = sample.length - 1;
+    expect(histArr[last]).toBeCloseTo((lineArr[last] ?? 0) - (sigArr[last] ?? 0), 10);
+  });
+
+  test("math and utility: CUM, ABS, SQRT, ROUND, NZ, NA, FIXNAN, IFF", () => {
+    const cumRes = evaluate(parse("CUM(1)"), sample);
+    const cumArr = cumRes.values as Float64Array;
+    expect(cumArr[0]).toBe(1);
+    expect(cumArr[sample.length - 1]).toBe(sample.length);
+
+    const absRes = evaluate(parse("ABS(-5)"), sample);
+    expect((absRes.values as Float64Array)[0]).toBe(5);
+
+    const sqrtRes = evaluate(parse("SQRT(16)"), sample);
+    expect((sqrtRes.values as Float64Array)[0]).toBe(4);
+
+    const roundRes = evaluate(parse("ROUND(3.14159, 2)"), sample);
+    expect((roundRes.values as Float64Array)[0]).toBe(3.14);
+
+    const nzRes = evaluate(parse("NZ(C.500, 42)"), sample);
+    expect((nzRes.values as Float64Array)[0]).toBe(42);
+
+    const naRes = evaluate(parse("NA()"), sample);
+    expect(Number.isNaN((naRes.values as Float64Array)[0])).toBe(true);
+
+    const iffRes = evaluate(parse("IFF(C > O, 100, 200)"), sample);
+    expect(iffRes.dtype).toBe("float");
+  });
+
+  test("bar-count models: zero timestamps or wall-clock dependencies", () => {
+    const barView: OhlcvView = {
+      length: 10,
+      open: new Float64Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+      high: new Float64Array([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+      low: new Float64Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+      close: new Float64Array([1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5, 10.5]),
+      volume: new Float64Array(10).fill(100),
+    };
+    const res = evaluate(parse("BARSSINCE(C > 5)"), barView);
+    const arr = res.values as Float64Array;
+    expect(Number.isNaN(arr[0])).toBe(true);
+    expect(arr[4]).toBe(0); // bar 4 is 5.5 > 5
+    expect(arr[5]).toBe(0); // bar 5 is 6.5 > 5
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Real-world TTM Squeeze and BOS Scripts
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Real-world TTM Squeeze and BOS scripts", () => {
+  const sample = sampleOhlcv(200);
+
+  test("evaluates full TTM Squeeze indicator script", () => {
+    const ttmScript = `
+      // TTM Squeeze indicator in Pine script series syntax
+      length = 20
+      multBB = 2.0
+      multKC = 1.5
+
+      upperBB = BB_UPPER(C, length, multBB)
+      lowerBB = BB_LOWER(C, length, multBB)
+      upperKC = KC_UPPER(C, length, multKC)
+      lowerKC = KC_LOWER(C, length, multKC)
+
+      // Bollinger Bands inside Keltner Channels
+      squeezeOn = (lowerBB > lowerKC) AND (upperBB < upperKC)
+      squeezeOff = (lowerBB < lowerKC) AND (upperBB > upperKC)
+
+      // Momentum oscillator
+      mom = MOM(C, 12)
+
+      squeezeOn
+    `;
+
+    const validated = validateScreenerFormula(ttmScript);
+    expect(validated.kind).toBe("script");
+
+    const evalResult = evaluate(validated, sample);
+    expect(evalResult.dtype).toBe("bool");
+    const arr = evalResult.values as Uint8Array;
+    expect(arr.length).toBe(200);
+    // Verified valid execution with bool values
+    expect([0, 1]).toContain(arr[199]);
+  });
+
+  test("evaluates Break of Structure (BOS) script with alertcondition", () => {
+    const bosScript = `
+      // Break of Structure (BOS) alert formula
+      leftBars = 5
+      rightBars = 5
+      ph = PIVOTHIGH(H, leftBars, rightBars)
+      pl = PIVOTLOW(L, leftBars, rightBars)
+
+      lastHigh = VALUEWHEN(NOT (ph == 0), ph, 0)
+      lastLow = VALUEWHEN(NOT (pl == 0), pl, 0)
+
+      bullishBOS = CROSSOVER(C, lastHigh)
+      bearishBOS = CROSSUNDER(C, lastLow)
+
+      alertcondition(bullishBOS, "Bullish BOS", "Price broke swing high structure")
+      alertcondition(bearishBOS, "Bearish BOS", "Price broke swing low structure")
+    `;
+
+    const validated = validateAlertFormula(bosScript);
+    expect(validated.events.length).toBe(2);
+    expect(validated.events[0]?.title).toBe("Bullish BOS");
+    expect(validated.events[1]?.title).toBe("Bearish BOS");
+
+    const { events } = evaluateScript(validated.ast, sample);
+    expect(Array.isArray(events)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase 1: Lookback Analysis
+// ---------------------------------------------------------------------------
+
+describe("Phase 1: Lookback analysis", () => {
+  test("computes lookback on new AST node types and scripts", () => {
+    expect(computeLookback(parse("C1"))).toBe(2);
+    expect(computeLookback(parse("close[5]"))).toBe(6);
+    expect(computeLookback(parse("C > O ? H : L"))).toBe(1);
+
+    const scriptAst = parse(`
+      fast = EMA(C, 20)
+      slow = EMA(C, 50)
+      fast > slow
+    `);
+    const lb = computeLookback(scriptAst);
+    expect(lb).toBeGreaterThanOrEqual(150);
+  });
+});
+

@@ -10,11 +10,19 @@ import { FormulaError } from "./errors.js";
 
 export type TokenType =
   | "NUMBER"
+  | "STRING"
   | "IDENT"
   | "DOT"
   | "LPAREN"
   | "RPAREN"
+  | "LBRACKET"
+  | "RBRACKET"
   | "COMMA"
+  | "QUESTION"
+  | "COLON"
+  | "SEMICOLON"
+  | "NEWLINE"
+  | "OP_ASSIGN"
   | "OP_ADD"
   | "OP_SUB"
   | "OP_MUL"
@@ -43,15 +51,13 @@ const KEYWORDS: Record<string, TokenType> = {
   NOT: "KW_NOT",
 };
 
-const SINGLE_CHAR_OPS: Record<string, TokenType> = {
+const OTHER_SINGLE_CHAR_OPS: Record<string, TokenType> = {
   "+": "OP_ADD",
   "-": "OP_SUB",
   "*": "OP_MUL",
   "/": "OP_DIV",
   ">": "OP_GT",
   "<": "OP_LT",
-  "(": "LPAREN",
-  ")": "RPAREN",
   ",": "COMMA",
   ".": "DOT",
   "#": "HASH",
@@ -73,25 +79,97 @@ export function tokenize(formula: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   const n = formula.length;
+  let parenDepth = 0;
 
   while (i < n) {
-    const ch = formula[i]!;
+    const ch = formula[i];
+    if (ch === undefined) break;
 
-    // Skip whitespace
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+    // Single-line comment: // ...
+    if (ch === "/" && i + 1 < n && formula[i + 1] === "/") {
+      i += 2;
+      while (i < n && formula[i] !== "\n") {
+        i++;
+      }
+      continue;
+    }
+
+    // Multi-line comment: /* ... */
+    if (ch === "/" && i + 1 < n && formula[i + 1] === "*") {
+      i += 2;
+      while (i + 1 < n && !(formula[i] === "*" && formula[i + 1] === "/")) {
+        i++;
+      }
+      if (i + 1 < n) {
+        i += 2;
+      } else {
+        i = n;
+      }
+      continue;
+    }
+
+    // Newlines: emit NEWLINE only outside parentheses / brackets
+    if (ch === "\n") {
+      if (parenDepth === 0) {
+        const lastTok = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
+        if (lastTok === undefined || lastTok.type !== "NEWLINE") {
+          tokens.push({ type: "NEWLINE", value: "\n", pos: i });
+        }
+      }
       i++;
+      continue;
+    }
+
+    // Skip horizontal whitespace and carriage return
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      i++;
+      continue;
+    }
+
+    // String literals: "..." and '...'
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      const start = i;
+      i++;
+      let val = "";
+      while (i < n && formula[i] !== quote) {
+        if (formula[i] === "\\") {
+          i++;
+          if (i >= n) {
+            throw new FormulaError("Unterminated escape sequence in string", {
+              formula,
+              position: i,
+            });
+          }
+          const esc = formula[i];
+          if (esc === "n") val += "\n";
+          else if (esc === "t") val += "\t";
+          else if (esc === "r") val += "\r";
+          else if (esc === "\\") val += "\\";
+          else if (esc === quote) val += quote;
+          else if (esc !== undefined) val += esc;
+          i++;
+        } else {
+          const char = formula[i];
+          if (char !== undefined) val += char;
+          i++;
+        }
+      }
+      if (i >= n) {
+        throw new FormulaError("Unterminated string literal", {
+          formula,
+          position: start,
+        });
+      }
+      i++; // consume closing quote
+      tokens.push({ type: "STRING", value: val, pos: start });
       continue;
     }
 
     // Two-character operators
     const two = formula.slice(i, i + 2);
-    if (two === ">=") {
-      tokens.push({ type: "OP_GE", value: ">=", pos: i });
-      i += 2;
-      continue;
-    }
-    if (two === "<=") {
-      tokens.push({ type: "OP_LE", value: "<=", pos: i });
+    if (two === ":=") {
+      tokens.push({ type: "OP_ASSIGN", value: ":=", pos: i });
       i += 2;
       continue;
     }
@@ -105,9 +183,65 @@ export function tokenize(formula: string): Token[] {
       i += 2;
       continue;
     }
+    if (two === ">=") {
+      tokens.push({ type: "OP_GE", value: ">=", pos: i });
+      i += 2;
+      continue;
+    }
+    if (two === "<=") {
+      tokens.push({ type: "OP_LE", value: "<=", pos: i });
+      i += 2;
+      continue;
+    }
+
+    // Single-character statement / structural operators
+    if (ch === "=") {
+      tokens.push({ type: "OP_ASSIGN", value: "=", pos: i });
+      i++;
+      continue;
+    }
+    if (ch === "?") {
+      tokens.push({ type: "QUESTION", value: "?", pos: i });
+      i++;
+      continue;
+    }
+    if (ch === ":") {
+      tokens.push({ type: "COLON", value: ":", pos: i });
+      i++;
+      continue;
+    }
+    if (ch === ";") {
+      tokens.push({ type: "SEMICOLON", value: ";", pos: i });
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      tokens.push({ type: "LBRACKET", value: "[", pos: i });
+      parenDepth++;
+      i++;
+      continue;
+    }
+    if (ch === "]") {
+      tokens.push({ type: "RBRACKET", value: "]", pos: i });
+      if (parenDepth > 0) parenDepth--;
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ type: "LPAREN", value: "(", pos: i });
+      parenDepth++;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ type: "RPAREN", value: ")", pos: i });
+      if (parenDepth > 0) parenDepth--;
+      i++;
+      continue;
+    }
 
     // Single-char operators / punctuation
-    const opType = SINGLE_CHAR_OPS[ch];
+    const opType = OTHER_SINGLE_CHAR_OPS[ch];
     if (opType !== undefined) {
       tokens.push({ type: opType, value: ch, pos: i });
       i++;
@@ -117,22 +251,59 @@ export function tokenize(formula: string): Token[] {
     // Numbers
     if (isDigit(ch)) {
       const start = i;
-      while (i < n && isDigit(formula[i]!)) i++;
-      if (i < n && formula[i] === ".") {
-        // Only consume the dot if it's followed by a digit (otherwise it's a shift).
-        if (i + 1 < n && isDigit(formula[i + 1]!)) {
+      while (i < n) {
+        const cur = formula[i];
+        if (cur !== undefined && isDigit(cur)) {
           i++;
-          while (i < n && isDigit(formula[i]!)) i++;
+        } else {
+          break;
+        }
+      }
+      if (i < n && formula[i] === ".") {
+        const nextChar = formula[i + 1];
+        if (nextChar !== undefined && isDigit(nextChar)) {
+          i++; // consume '.'
+          while (i < n) {
+            const cur = formula[i];
+            if (cur !== undefined && isDigit(cur)) {
+              i++;
+            } else {
+              break;
+            }
+          }
         }
       }
       tokens.push({ type: "NUMBER", value: formula.slice(start, i), pos: start });
       continue;
     }
 
-    // Identifiers / keywords
+    // Identifiers / keywords / dotted identifiers (ta.sma, math.round)
     if (isAlpha(ch)) {
       const start = i;
-      while (i < n && isAlphaNum(formula[i]!)) i++;
+      while (i < n) {
+        const cur = formula[i];
+        if (cur !== undefined && isAlphaNum(cur)) {
+          i++;
+        } else {
+          break;
+        }
+      }
+      while (i < n && formula[i] === ".") {
+        const nextChar = formula[i + 1];
+        if (nextChar !== undefined && isAlpha(nextChar)) {
+          i++; // consume '.'
+          while (i < n) {
+            const cur = formula[i];
+            if (cur !== undefined && isAlphaNum(cur)) {
+              i++;
+            } else {
+              break;
+            }
+          }
+        } else {
+          break;
+        }
+      }
       const word = formula.slice(start, i).toUpperCase();
       const kw = KEYWORDS[word];
       tokens.push({ type: kw ?? "IDENT", value: word, pos: start });

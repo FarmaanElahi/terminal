@@ -109,14 +109,19 @@ export function allFieldNames(): string[] {
 
 export function fieldHelp(): string {
   const parts: string[] = [];
+  const colNames = ["Open", "High", "Low", "Close", "Volume", "Timestamp"];
   for (const name of [...COLUMN_FIELDS.keys()].sort()) {
-    const cf = COLUMN_FIELDS.get(name)!;
-    const col = ["Open", "High", "Low", "Close", "Volume", "Timestamp"][cf.column]!;
-    parts.push(`${name} (${col})`);
+    const cf = COLUMN_FIELDS.get(name);
+    if (cf !== undefined) {
+      const col = colNames[cf.column] ?? "Unknown";
+      parts.push(`${name} (${col})`);
+    }
   }
   for (const name of [...DERIVED_FIELDS.keys()].sort()) {
-    const df = DERIVED_FIELDS.get(name)!;
-    parts.push(`${name} (${df.description || name})`);
+    const df = DERIVED_FIELDS.get(name);
+    if (df !== undefined) {
+      parts.push(`${name} (${df.description || name})`);
+    }
   }
   return parts.join(", ");
 }

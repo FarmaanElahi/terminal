@@ -25,12 +25,31 @@ export function computeLookback(node: Node): number {
 function lb(node: Node): number {
   switch (node.kind) {
     case "num":
+    case "str":
     case "field":
+    case "var":
+    case "alert":
       return 1;
     case "unary":
       return lb(node.operand);
     case "binop":
       return Math.max(lb(node.left), lb(node.right));
+    case "ternary":
+      return Math.max(lb(node.cond), lb(node.trueExpr), lb(node.falseExpr));
+    case "assign":
+      return lb(node.expr);
+    case "alertcondition":
+      return lb(node.condition);
+    case "script": {
+      let maxLb = 1;
+      for (const stmt of node.statements) {
+        maxLb = Math.max(maxLb, lb(stmt));
+      }
+      if (node.returns !== null) {
+        maxLb = Math.max(maxLb, lb(node.returns));
+      }
+      return maxLb;
+    }
     case "shift":
       return lb(node.expr) + node.periods;
     case "func":
@@ -48,26 +67,27 @@ function funcLb(node: Extract<Node, { kind: "func" }>): number {
   }
 
   if (funcDef.lookback !== null) {
-    // Source lookback = max over explicit series args (or 1 when all implicit).
     let sourceLb = 1;
     if (funcDef.seriesArgIndices.size > 0) {
       const lbs: number[] = [];
       for (const i of funcDef.seriesArgIndices) {
-        if (i < node.args.length) lbs.push(lb(node.args[i]!));
+        const arg = node.args[i];
+        if (arg !== undefined) lbs.push(lb(arg));
       }
       if (lbs.length > 0) sourceLb = Math.max(...lbs);
     }
     const periodArgs: number[] = [];
     for (let i = 0; i < node.args.length; i++) {
       if (funcDef.seriesArgIndices.has(i)) continue;
-      const v = literalInt(node.args[i]!);
+      const arg = node.args[i];
+      if (arg === undefined) continue;
+      const v = literalInt(arg);
       if (v === null) return FALLBACK;
       periodArgs.push(v);
     }
     return funcDef.lookback(sourceLb, periodArgs);
   }
 
-  // Fallback: biggest numeric arg × EMA multiplier.
   let biggest = 0;
   for (const arg of node.args) {
     const v = literalInt(arg);

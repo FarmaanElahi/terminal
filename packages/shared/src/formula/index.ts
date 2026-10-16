@@ -6,13 +6,36 @@ export type { FormulaErrorOptions } from "./errors.js";
 export type {
   Node,
   NumberLit,
+  StringLit,
   FieldRef,
+  VariableRef,
   Shift,
   Unary,
   BinOp,
   FuncCall,
+  Assignment,
+  Ternary,
+  AlertCondition,
+  AlertCall,
+  ScriptNode,
   UnaryOperator,
   BinaryOperator,
+} from "./ast.js";
+
+export {
+  num,
+  str,
+  field,
+  variable,
+  shift,
+  unary,
+  binop,
+  func,
+  assign,
+  ternary,
+  alertCondition,
+  alertCall,
+  script,
 } from "./ast.js";
 
 export { tokenize } from "./lexer.js";
@@ -26,14 +49,23 @@ export {
   resolve as resolveField,
 } from "./fields.js";
 
-export { registeredNames, hasFunc } from "./functions.js";
+export { registeredNames, hasFunc, getFunc, canonicalName } from "./functions.js";
 
-export { parse } from "./parser.js";
-export type { ParseOptions, UserFuncDef } from "./parser.js";
+export {
+  parse,
+  validateScreenerFormula,
+  validateAlertFormula,
+} from "./parser.js";
+export type {
+  ParseOptions,
+  UserFuncDef,
+  AlertEventDef,
+  ValidatedAlertFormula,
+} from "./parser.js";
 
 export { computeLookback } from "./lookback.js";
 
-export { evaluate, evaluateLast } from "./evaluator.js";
-export type { OhlcvView, EvalResult } from "./evaluator.js";
+export { evaluate, evaluateScript, evaluateLast } from "./evaluator.js";
+export type { OhlcvView, EvalResult, AlertEvent } from "./evaluator.js";
 
 export { preprocess } from "./params.js";

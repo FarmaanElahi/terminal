@@ -1,5 +1,5 @@
 /**
- * Test helpers: deterministic OHLCV fixtures + pandas-equivalent reference
+ * Test helpers: deterministic OHLCV fixtures + reference
  * implementations (SMA, EMA, rolling min/max, shift). Used only by *.test.ts.
  */
 
@@ -58,10 +58,10 @@ export function smallOhlcv(): OhlcvView {
 }
 
 // ---------------------------------------------------------------------------
-// Pandas-equivalent reference implementations (used only for test assertions).
+// Reference implementations (used only for test assertions).
 // ---------------------------------------------------------------------------
 
-/** pandas rolling(period).mean() — first period-1 values are NaN. */
+/** rolling(period).mean() — first period-1 values are NaN. */
 export function refSMA(src: Float64Array, period: number): Float64Array {
   const n = src.length;
   const out = new Float64Array(n);
@@ -73,7 +73,7 @@ export function refSMA(src: Float64Array, period: number): Float64Array {
     let sum = 0;
     let nan = false;
     for (let j = i - period + 1; j <= i; j++) {
-      const v = src[j]!;
+      const v = src[j] ?? NaN;
       if (Number.isNaN(v)) {
         nan = true;
         break;
@@ -85,31 +85,33 @@ export function refSMA(src: Float64Array, period: number): Float64Array {
   return out;
 }
 
-/** pandas ewm(span=p, adjust=False).mean() — no NaN for clean input. */
+/** ewm(span=p, adjust=False).mean() — no NaN for clean input. */
 export function refEMA(src: Float64Array, period: number): Float64Array {
   const alpha = 2 / (period + 1);
   const n = src.length;
   const out = new Float64Array(n);
   if (n === 0) return out;
-  out[0] = src[0]!;
+  out[0] = src[0] ?? NaN;
   for (let i = 1; i < n; i++) {
-    out[i] = alpha * src[i]! + (1 - alpha) * out[i - 1]!;
+    const s = src[i] ?? NaN;
+    const prev = out[i - 1] ?? NaN;
+    out[i] = alpha * s + (1 - alpha) * prev;
   }
   return out;
 }
 
-/** pandas Series.shift(N) — first N values become NaN. */
+/** Series.shift(N) — first N values become NaN. */
 export function refShift(src: Float64Array, periods: number): Float64Array {
   const n = src.length;
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const src_i = i - periods;
-    out[i] = src_i >= 0 && src_i < n ? src[src_i]! : NaN;
+    out[i] = src_i >= 0 && src_i < n ? (src[src_i] ?? NaN) : NaN;
   }
   return out;
 }
 
-/** pandas rolling(p).min() / rolling(p).max() */
+/** rolling(p).min() / rolling(p).max() */
 export function refRolling(
   src: Float64Array,
   period: number,
@@ -125,7 +127,7 @@ export function refRolling(
     let best = kind === "min" ? Infinity : -Infinity;
     let nan = false;
     for (let j = i - period + 1; j <= i; j++) {
-      const v = src[j]!;
+      const v = src[j] ?? NaN;
       if (Number.isNaN(v)) {
         nan = true;
         break;
@@ -138,7 +140,7 @@ export function refRolling(
 }
 
 // ---------------------------------------------------------------------------
-// assertion helpers — mimic np.testing.assert_allclose with equal_nan=True
+// assertion helpers
 // ---------------------------------------------------------------------------
 
 export function approxEqual(
@@ -151,8 +153,8 @@ export function approxEqual(
     return { ok: false, index: -1, a: a.length, b: b.length };
   }
   for (let i = 0; i < a.length; i++) {
-    const x = a[i]!;
-    const y = b[i]!;
+    const x = a[i] ?? NaN;
+    const y = b[i] ?? NaN;
     const bothNaN = Number.isNaN(x) && Number.isNaN(y);
     if (bothNaN) continue;
     if (Number.isNaN(x) || Number.isNaN(y)) {
@@ -176,7 +178,8 @@ export function boolsMatchFloats(
   }
   for (let i = 0; i < bools.length; i++) {
     const b = bools[i] === 1;
-    const e = Number.isNaN(expected[i]!) ? false : expected[i] !== 0;
+    const expVal = expected[i] ?? NaN;
+    const e = Number.isNaN(expVal) ? false : expVal !== 0;
     if (b !== e) return { ok: false, index: i };
   }
   return { ok: true };
@@ -191,8 +194,8 @@ export function cmpArray(
   const n = a.length;
   const out = new Float64Array(n);
   for (let i = 0; i < n; i++) {
-    const x = a[i]!;
-    const y = b[i]!;
+    const x = a[i] ?? NaN;
+    const y = b[i] ?? NaN;
     if (Number.isNaN(x) || Number.isNaN(y)) {
       out[i] = 0;
     } else {

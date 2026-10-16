@@ -4,6 +4,11 @@
  * Port of terminal-data/src/terminal/formula/parser.py
  *
  * Grammar (lowest → highest precedence):
+ *   script      = ( statement ( ( "\n" | ";" ) statement )* )?
+ *   statement   = assignment | alertcondition | alert | expr
+ *   assignment  = IDENT ( "=" | ":=" ) expr
+ *   expr        = ternary
+ *   ternary     = or_expr ( "?" expr ":" expr )?
  *   or_expr     = and_expr ( "OR"  and_expr )*
  *   and_expr    = not_expr ( "AND" not_expr )*
  *   not_expr    = "NOT" not_expr | comparison
@@ -12,19 +17,30 @@
  *   mul_expr    = unary    ( ( "*" | "/" ) unary )*
  *   unary       = "-" unary | atom
  *   atom        = NUMBER
+ *              | STRING
  *              | IDENT "(" args ")"     — function call
- *              | IDENT ( "." NUMBER )?  — field (with optional shift)
+ *              | IDENT ( "." NUMBER )?  — field / var (with optional shift)
  *              | FUNCFIELD_PERIOD       — shorthand e.g. SMAC126 → SMA(C,126)
- *              | "(" or_expr ")"
+ *              | "(" expr ")"
  */
 
 import {
+  alertCall,
+  alertCondition,
+  assign,
   binop,
   field as makeField,
   func as makeFunc,
   num,
+  script,
   shift as makeShift,
+  str,
+  ternary,
   unary as makeUnary,
+  variable,
+  type AlertCall,
+  type AlertCondition,
+  type Assignment,
   type BinaryOperator,
   type Node,
 } from "./ast.js";
@@ -50,20 +66,136 @@ export interface UserFuncDef {
 export interface ParseOptions {
   params?: Readonly<Record<string, number>>;
   userFunctions?: Readonly<Record<string, UserFuncDef>>;
+  variables?: ReadonlySet<string> | readonly string[];
 }
 
 export function parse(formula: string, options: ParseOptions = {}): Node {
   const tokens = tokenize(formula);
   const parser = new Parser(tokens, formula, options);
-  const node = parser.orExpr();
-  parser.expect("EOF");
-  return node;
+  return parser.parseTopLevel();
+}
+
+export interface AlertEventDef {
+  readonly title: string;
+  readonly message: string;
+  readonly freq?: string;
+}
+
+export interface ValidatedAlertFormula {
+  readonly ast: Node;
+  readonly events: readonly AlertEventDef[];
+}
+
+export function validateScreenerFormula(
+  formula: string,
+  options: ParseOptions = {},
+): Node {
+  const ast = parse(formula, options);
+
+  if (hasAlertNodes(ast)) {
+    throw new FormulaError(
+      "alertcondition() and alert() cannot be used in screener filters or columns",
+      { formula },
+    );
+  }
+
+  if (ast.kind === "script" && ast.returns === null) {
+    throw new FormulaError(
+      "Screener formula has no return expression (only assignments found)",
+      { formula },
+    );
+  }
+
+  return ast;
+}
+
+export function validateAlertFormula(
+  formula: string,
+  options: ParseOptions = {},
+): ValidatedAlertFormula {
+  const ast = parse(formula, options);
+
+  const events: AlertEventDef[] = [];
+  collectAlertEvents(ast, events);
+
+  if (events.length === 0) {
+    if (ast.kind === "script" && ast.returns === null) {
+      throw new FormulaError("Alert formula has no condition to trigger on", {
+        formula,
+      });
+    }
+    events.push({
+      title: "Alert",
+      message: "Alert condition triggered",
+    });
+  }
+
+  return { ast, events };
+}
+
+function hasAlertNodes(node: Node): boolean {
+  if (node.kind === "alertcondition" || node.kind === "alert") return true;
+  if (node.kind === "script") {
+    for (const stmt of node.statements) {
+      if (hasAlertNodes(stmt)) return true;
+    }
+    if (node.returns !== null && hasAlertNodes(node.returns)) return true;
+  }
+  if (node.kind === "assign") {
+    return hasAlertNodes(node.expr);
+  }
+  if (node.kind === "ternary") {
+    return (
+      hasAlertNodes(node.cond) ||
+      hasAlertNodes(node.trueExpr) ||
+      hasAlertNodes(node.falseExpr)
+    );
+  }
+  if (node.kind === "binop") {
+    return hasAlertNodes(node.left) || hasAlertNodes(node.right);
+  }
+  if (node.kind === "unary") {
+    return hasAlertNodes(node.operand);
+  }
+  if (node.kind === "shift") {
+    return hasAlertNodes(node.expr);
+  }
+  if (node.kind === "func") {
+    for (const arg of node.args) {
+      if (hasAlertNodes(arg)) return true;
+    }
+  }
+  return false;
+}
+
+function collectAlertEvents(node: Node, events: AlertEventDef[]): void {
+  if (node.kind === "alertcondition") {
+    events.push({
+      title: node.title,
+      message: node.message,
+      freq: node.freq,
+    });
+  } else if (node.kind === "alert") {
+    events.push({
+      title: "Alert",
+      message: node.message,
+      freq: node.freq,
+    });
+  } else if (node.kind === "script") {
+    for (const stmt of node.statements) {
+      collectAlertEvents(stmt, events);
+    }
+    if (node.returns !== null) {
+      collectAlertEvents(node.returns, events);
+    }
+  }
 }
 
 class Parser {
   private pos = 0;
   private readonly params: Record<string, number>;
   private readonly userFunctions: Record<string, UserFuncDef>;
+  private readonly declaredVariables = new Set<string>();
 
   constructor(
     private readonly tokens: Token[],
@@ -72,16 +204,49 @@ class Parser {
   ) {
     this.params = { ...(options.params ?? {}) };
     this.userFunctions = { ...(options.userFunctions ?? {}) };
+
+    if (options.variables) {
+      for (const v of options.variables) {
+        this.declaredVariables.add(v.toUpperCase());
+      }
+    }
+
+    // Pre-scan for assignment statements in tokens to identify variables in advance
+    for (let i = 0; i < tokens.length - 1; i++) {
+      const tok = tokens[i];
+      const next = tokens[i + 1];
+      if (
+        tok !== undefined &&
+        tok.type === "IDENT" &&
+        next !== undefined &&
+        next.type === "OP_ASSIGN"
+      ) {
+        this.declaredVariables.add(tok.value);
+      }
+    }
   }
 
   // --- helpers ---
 
   private peek(): Token {
-    return this.tokens[this.pos]!;
+    const tok = this.tokens[this.pos];
+    if (tok !== undefined) return tok;
+    return { type: "EOF", value: "", pos: this.formula.length };
   }
 
   private advance(): Token {
-    return this.tokens[this.pos++]!;
+    const tok = this.peek();
+    this.pos++;
+    return tok;
+  }
+
+  private lookahead(offset: number): Token {
+    const idx = this.pos + offset;
+    if (idx < this.tokens.length) {
+      const tok = this.tokens[idx];
+      if (tok !== undefined) return tok;
+    }
+    return { type: "EOF", value: "", pos: this.formula.length };
   }
 
   private match(...types: TokenType[]): Token | null {
@@ -104,11 +269,192 @@ class Parser {
     return this.advance();
   }
 
-  // --- grammar ---
+  private skipSeparators(): void {
+    while (this.match("NEWLINE", "SEMICOLON") !== null) {
+      // consume all separators
+    }
+  }
+
+  // --- top-level script parsing ---
+
+  parseTopLevel(): Node {
+    this.skipSeparators();
+    if (this.peek().type === "EOF") {
+      throw new FormulaError("Formula cannot be empty", {
+        formula: this.formula,
+        position: 0,
+      });
+    }
+
+    const statements: Node[] = [];
+    let returns: Node | null = null;
+
+    while (this.peek().type !== "EOF") {
+      this.skipSeparators();
+      if (this.peek().type === "EOF") break;
+
+      if (this.isAssignmentStart()) {
+        const stmt = this.parseAssignment();
+        statements.push(stmt);
+      } else if (this.isAlertConditionStart()) {
+        const stmt = this.parseAlertCondition();
+        statements.push(stmt);
+      } else if (this.isAlertStart()) {
+        const stmt = this.parseAlert();
+        statements.push(stmt);
+      } else {
+        const expr = this.parseExpression();
+        this.skipSeparators();
+        if (this.peek().type === "EOF") {
+          returns = expr;
+          break;
+        } else {
+          statements.push(expr);
+        }
+      }
+    }
+
+    // 100% backward compatibility: single expression with no statements returns the node directly
+    if (statements.length === 0 && returns !== null) {
+      return returns;
+    }
+
+    return script(statements, returns);
+  }
+
+  private isAssignmentStart(): boolean {
+    if (this.peek().type !== "IDENT") return false;
+    const next = this.lookahead(1);
+    return next.type === "OP_ASSIGN";
+  }
+
+  private parseAssignment(): Assignment {
+    const identTok = this.expect("IDENT");
+    const name = identTok.value;
+    this.declaredVariables.add(name);
+    const assignTok = this.expect("OP_ASSIGN");
+    const isReassign = assignTok.value === ":=";
+    const expr = this.parseExpression();
+    return assign(name, expr, isReassign);
+  }
+
+  private isAlertConditionStart(): boolean {
+    return (
+      this.peek().type === "IDENT" &&
+      this.peek().value === "ALERTCONDITION" &&
+      this.lookahead(1).type === "LPAREN"
+    );
+  }
+
+  private isAlertStart(): boolean {
+    return (
+      this.peek().type === "IDENT" &&
+      this.peek().value === "ALERT" &&
+      this.lookahead(1).type === "LPAREN"
+    );
+  }
+
+  private parseAlertCondition(): AlertCondition {
+    this.expect("IDENT"); // ALERTCONDITION
+    this.expect("LPAREN");
+
+    const condition = this.parseExpression();
+    let title = "Alert";
+    let message = "Condition triggered";
+    let freq: string | undefined = undefined;
+
+    let posArg = 1;
+    while (this.match("COMMA") !== null) {
+      if (
+        this.peek().type === "IDENT" &&
+        this.lookahead(1).type === "OP_ASSIGN"
+      ) {
+        const paramName = this.advance().value;
+        this.advance(); // consume =
+        const val = this.parseStringOrIdentValue();
+        if (paramName === "TITLE") title = val;
+        else if (paramName === "MESSAGE") message = val;
+        else if (paramName === "FREQ") freq = val;
+      } else {
+        const val = this.parseStringOrIdentValue();
+        if (posArg === 1) title = val;
+        else if (posArg === 2) message = val;
+        else if (posArg === 3) freq = val;
+        posArg++;
+      }
+    }
+
+    this.expect("RPAREN");
+    return alertCondition(condition, title, message, freq);
+  }
+
+  private parseAlert(): AlertCall {
+    this.expect("IDENT"); // ALERT
+    this.expect("LPAREN");
+
+    let message = "Alert triggered";
+    let freq: string | undefined = undefined;
+
+    let posArg = 0;
+    while (this.peek().type !== "RPAREN") {
+      if (
+        this.peek().type === "IDENT" &&
+        this.lookahead(1).type === "OP_ASSIGN"
+      ) {
+        const paramName = this.advance().value;
+        this.advance(); // consume =
+        const val = this.parseStringOrIdentValue();
+        if (paramName === "MESSAGE") message = val;
+        else if (paramName === "FREQ") freq = val;
+      } else {
+        const val = this.parseStringOrIdentValue();
+        if (posArg === 0) message = val;
+        else if (posArg === 1) freq = val;
+        posArg++;
+      }
+      if (this.match("COMMA") === null) break;
+    }
+
+    this.expect("RPAREN");
+    return alertCall(message, freq);
+  }
+
+  private parseStringOrIdentValue(): string {
+    const tok = this.peek();
+    if (tok.type === "STRING") {
+      this.advance();
+      return tok.value;
+    }
+    if (tok.type === "IDENT") {
+      this.advance();
+      return tok.value;
+    }
+    throw new FormulaError(
+      `Expected string literal but got ${JSON.stringify(tok.value)}`,
+      { formula: this.formula, position: tok.pos },
+    );
+  }
+
+  // --- expression grammar ---
+
+  parseExpression(): Node {
+    return this.ternary();
+  }
+
+  private ternary(): Node {
+    const cond = this.orExpr();
+    if (this.match("QUESTION") !== null) {
+      const trueExpr = this.parseExpression();
+      this.expect("COLON");
+      const falseExpr = this.parseExpression();
+      return ternary(cond, trueExpr, falseExpr);
+    }
+    return cond;
+  }
 
   orExpr(): Node {
     let left = this.andExpr();
-    while (this.match("KW_OR")) {
+    while (this.match("KW_OR") !== null) {
       left = binop("OR", left, this.andExpr());
     }
     return left;
@@ -116,14 +462,14 @@ class Parser {
 
   private andExpr(): Node {
     let left = this.notExpr();
-    while (this.match("KW_AND")) {
+    while (this.match("KW_AND") !== null) {
       left = binop("AND", left, this.notExpr());
     }
     return left;
   }
 
   private notExpr(): Node {
-    if (this.match("KW_NOT")) {
+    if (this.match("KW_NOT") !== null) {
       return makeUnary("NOT", this.notExpr());
     }
     return this.comparison();
@@ -172,7 +518,7 @@ class Parser {
   }
 
   private unary(): Node {
-    if (this.match("OP_SUB")) {
+    if (this.match("OP_SUB") !== null) {
       return makeUnary("-", this.unary());
     }
     return this.atom();
@@ -186,9 +532,24 @@ class Parser {
       return num(parseFloat(tok.value));
     }
 
+    if (tok.type === "STRING") {
+      this.advance();
+      return str(tok.value);
+    }
+
     if (tok.type === "IDENT") {
       this.advance();
       const name = tok.value;
+
+      // Special alert functions parsed as AST nodes
+      if (name === "ALERTCONDITION" && this.peek().type === "LPAREN") {
+        this.pos--; // restore IDENT for parseAlertCondition
+        return this.parseAlertCondition();
+      }
+      if (name === "ALERT" && this.peek().type === "LPAREN") {
+        this.pos--; // restore IDENT for parseAlert
+        return this.parseAlert();
+      }
 
       // Function call: IDENT "(" args ")"
       if (this.peek().type === "LPAREN") {
@@ -196,36 +557,65 @@ class Parser {
         return this.tryShift(node);
       }
 
-      // Known field reference
+      // 1. Single-char OHLCV field + integer: /^([COHLV])(\d+)$/ exclusively shifts key OHLCV fields
+      const ohlcvMatch = /^([COHLV])(\d+)$/.exec(name);
+      if (ohlcvMatch) {
+        const fieldChar = ohlcvMatch[1] ?? "";
+        const period = parseInt(ohlcvMatch[2] ?? "0", 10);
+        if (period === 0) {
+          throw new FormulaError(
+            `Shift of 0 means the current bar — just write ${fieldChar} instead of ${name}`,
+            { formula: this.formula, position: tok.pos },
+          );
+        }
+        const fieldNode = makeField(fieldChar);
+        return this.tryShift(makeShift(fieldNode, period));
+      }
+
+      // 2. Known field reference (C, CLOSE, HLC3, etc.)
       const canonical = resolveField(name);
       if (canonical !== undefined) {
         if (isDerivedField(canonical)) {
-          const builder = getDerivedBuilder(canonical)!;
-          return this.tryShift(builder());
+          const builder = getDerivedBuilder(canonical);
+          if (builder !== undefined) {
+            return this.tryShift(builder());
+          }
         }
         return this.parseField(canonical, tok.pos);
       }
 
-      // Shorthand: SMAC126 → SMA(C, 126)
+      // 3. Shorthand: SMAC126 → SMA(C, 126)
       const shorthand = this.tryParseShorthand(name, tok.pos);
       if (shorthand !== null) return this.tryShift(shorthand);
 
-      // User-defined param
+      // 4. User-defined param
       if (Object.prototype.hasOwnProperty.call(this.params, name)) {
-        return num(this.params[name]!);
+        const pVal = this.params[name] ?? 0;
+        return num(pVal);
       }
 
-      // User-defined function
+      // 5. User-defined function
       if (Object.prototype.hasOwnProperty.call(this.userFunctions, name)) {
         return this.tryShift(this.expandUserFunc(name, tok.pos));
       }
 
+      // 6. Registered 0-arg function (e.g. TR or NA) without parens
+      if (getFuncSafe(name)?.minArgs === 0) {
+        return this.tryShift(makeFunc(getFuncSafe(name)?.name ?? name, []));
+      }
+
+      // 7. Series variable defined in script or declared in options
+      if (this.declaredVariables.has(name)) {
+        return this.tryShift(variable(name));
+      }
+
+      // If not recognized, throw unknown field error
       return this.parseField(name, tok.pos);
     }
 
     if (tok.type === "LPAREN") {
       this.advance();
-      const inner = this.orExpr();
+      const inner = this.parseExpression();
       this.expect("RPAREN");
       return this.tryShift(inner);
     }
@@ -238,30 +628,59 @@ class Parser {
   }
 
   private tryShift(node: Node): Node {
-    if (this.peek().type !== "DOT") return node;
-    this.advance();
-    const numTok = this.peek();
-    if (numTok.type !== "NUMBER") {
-      throw new FormulaError(
-        'Shift value must be a positive integer after "."',
-        { formula: this.formula, position: numTok.pos },
-      );
+    for (;;) {
+      if (this.peek().type === "DOT") {
+        this.advance();
+        const numTok = this.peek();
+        if (numTok.type !== "NUMBER") {
+          throw new FormulaError(
+            'Shift value must be a positive integer after "."',
+            { formula: this.formula, position: numTok.pos },
+          );
+        }
+        this.advance();
+        const periods = Math.trunc(parseFloat(numTok.value));
+        if (periods === 0) {
+          throw new FormulaError(
+            "Shift of 0 means the current bar — remove the .0 suffix",
+            { formula: this.formula, position: numTok.pos },
+          );
+        }
+        if (periods < 0) {
+          throw new FormulaError("Shift value must be a positive integer.", {
+            formula: this.formula,
+            position: numTok.pos,
+          });
+        }
+        node = makeShift(node, periods);
+        continue;
+      }
+      if (this.peek().type === "LBRACKET") {
+        this.advance();
+        const numTok = this.peek();
+        if (numTok.type !== "NUMBER") {
+          throw new FormulaError(
+            'Shift index must be a non-negative integer inside "[]"',
+            { formula: this.formula, position: numTok.pos },
+          );
+        }
+        this.advance();
+        this.expect("RBRACKET");
+        const periods = Math.trunc(parseFloat(numTok.value));
+        if (periods < 0) {
+          throw new FormulaError("Shift index cannot be negative.", {
+            formula: this.formula,
+            position: numTok.pos,
+          });
+        }
+        if (periods > 0) {
+          node = makeShift(node, periods);
+        }
+        continue;
+      }
+      break;
     }
-    this.advance();
-    const periods = Math.trunc(parseFloat(numTok.value));
-    if (periods === 0) {
-      throw new FormulaError(
-        "Shift of 0 means the current bar — remove the .0 suffix",
-        { formula: this.formula, position: numTok.pos },
-      );
-    }
-    if (periods < 0) {
-      throw new FormulaError("Shift value must be a positive integer.", {
-        formula: this.formula,
-        position: numTok.pos,
-      });
-    }
-    return makeShift(node, periods);
+    return node;
   }
 
   private parseField(name: string, pos: number): Node {
@@ -297,6 +716,27 @@ class Parser {
         });
       }
       node = makeShift(node, periods);
+    } else if (this.peek().type === "LBRACKET") {
+      this.advance();
+      const numTok = this.peek();
+      if (numTok.type !== "NUMBER") {
+        throw new FormulaError(
+          'Shift index must be a non-negative integer inside "[]"',
+          { formula: this.formula, position: numTok.pos },
+        );
+      }
+      this.advance();
+      this.expect("RBRACKET");
+      const periods = Math.trunc(parseFloat(numTok.value));
+      if (periods < 0) {
+        throw new FormulaError("Shift index cannot be negative.", {
+          formula: this.formula,
+          position: numTok.pos,
+        });
+      }
+      if (periods > 0) {
+        node = makeShift(node, periods);
+      }
     }
     return node;
   }
@@ -306,34 +746,36 @@ class Parser {
     this.expect("LPAREN");
     const args: Node[] = [];
     if (this.peek().type !== "RPAREN") {
-      args.push(this.orExpr());
-      while (this.match("COMMA")) {
-        args.push(this.orExpr());
+      args.push(this.parseExpression());
+      while (this.match("COMMA") !== null) {
+        args.push(this.parseExpression());
       }
     }
     this.expect("RPAREN");
-    if (args.length !== funcDef.nArgs) {
-      const sig = `${name}(${Array.from({ length: funcDef.nArgs }, (_, i) => `arg${i + 1}`).join(", ")})`;
+
+    if (args.length < funcDef.minArgs || args.length > funcDef.maxArgs) {
+      const sig = `${funcDef.name}(${Array.from({ length: funcDef.nArgs }, (_, i) => `arg${i + 1}`).join(", ")})`;
       throw new FormulaError(
-        `${name} requires ${funcDef.nArgs} arguments. Expected ${sig}. Got ${args.length}.`,
+        `${funcDef.name} requires ${funcDef.nArgs} arguments. Expected ${sig}. Got ${args.length}.`,
         { formula: this.formula, position: pos },
       );
     }
-    return makeFunc(name.toUpperCase(), args);
+
+    const normalizedArgs = funcDef.normalizeArgs ? funcDef.normalizeArgs(args) : args;
+    return makeFunc(funcDef.name, normalizedArgs);
   }
 
   private tryParseShorthand(name: string, pos: number): Node | null {
     const funcNames = registeredNames();
     const shorthands = shorthandChars();
-    // Try longest match first so that e.g. HIGHEST vs H doesn't shadow a real HIGHEST() call.
-    // (Our registry doesn't have overlapping prefixes, but keep stable ordering — longest first.)
     const sorted = [...funcNames].sort((a, b) => b.length - a.length);
+
     for (const fn of sorted) {
       if (!name.startsWith(fn)) continue;
       const rest = name.slice(fn.length);
       if (rest.length === 0) continue;
-      const fieldChar = rest[0]!;
-      if (!shorthands.has(fieldChar)) continue;
+      const fieldChar = rest[0];
+      if (fieldChar === undefined || !shorthands.has(fieldChar)) continue;
       const periodStr = rest.slice(1);
       if (periodStr.length === 0) {
         throw new FormulaError(
@@ -354,14 +796,19 @@ class Parser {
         );
       }
       const funcDef = getFunc(fn, { formula: this.formula, position: pos });
-      if (funcDef.nArgs !== 2) continue;
+      if (funcDef.maxArgs !== 2) continue;
       return makeFunc(fn, [makeField(fieldChar), num(period)]);
     }
     return null;
   }
 
   private expandUserFunc(funcId: string, _pos: number): Node {
-    const udf = this.userFunctions[funcId]!;
+    const udf = this.userFunctions[funcId];
+    if (udf === undefined) {
+      throw new FormulaError(`User function "${funcId}" not found.`, {
+        formula: this.formula,
+      });
+    }
     const overrides: Record<string, number> = {};
 
     while (this.peek().type === "HASH") {
@@ -406,5 +853,13 @@ class Parser {
       params: merged,
       userFunctions: this.userFunctions,
     });
+  }
+}
+
+function getFuncSafe(name: string) {
+  try {
+    return getFunc(name);
+  } catch {
+    return undefined;
   }
 }

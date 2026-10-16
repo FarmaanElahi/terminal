@@ -24,7 +24,8 @@ export function preprocess(
   const lines = formula.split(/\r?\n/);
 
   for (let lineno = 0; lineno < lines.length; lineno++) {
-    const raw = lines[lineno]!;
+    const raw = lines[lineno];
+    if (raw === undefined) continue;
     const line = raw.trim();
     if (line === "") continue;
 
@@ -37,8 +38,8 @@ export function preprocess(
           { formula },
         );
       }
-      const name = m[1]!.toUpperCase();
-      const value = parseFloat(m[2]!);
+      const name = (m[1] ?? "").toUpperCase();
+      const value = parseFloat(m[2] ?? "0");
 
       if (RESERVED.has(name)) {
         throw new FormulaError(

@@ -330,4 +330,56 @@ describe("AlertEvaluator", () => {
     expect(res.fired[0]?.price).toBe(125);
     expect(res.fired[0]?.name).toBe("INFY Crossing Above 100.00");
   });
+
+  describe("combinedFormula", () => {
+    it("safely injects guards into alertcondition with nested commas in condition", () => {
+      const formula = 'alertcondition(CROSSOVER(C, 100), "Price Crossed Above 100", "Crossed at {{close}}", freq="once_per_bar")';
+      const combined = combinedFormula({
+        formula,
+        guardConditions: ["RSI(14) > 50", "V > 1000"],
+        guardOperator: "all",
+      });
+
+      expect(combined).toBe(
+        'alertcondition((CROSSOVER(C, 100)) AND ((RSI(14) > 50) AND (V > 1000)), "Price Crossed Above 100", "Crossed at {{close}}", freq="once_per_bar")',
+      );
+    });
+
+    it("injects guards into alertcondition in a multi-line script", () => {
+      const formula = `fast = EMA(C, 9)\nslow = EMA(C, 21)\nalertcondition(CROSSOVER(fast, slow), "EMA Cross", "Bullish")`;
+      const combined = combinedFormula({
+        formula,
+        guardConditions: ["V > 5000"],
+        guardOperator: "all",
+      });
+
+      expect(combined).toBe(
+        `fast = EMA(C, 9)\nslow = EMA(C, 21)\nalertcondition((CROSSOVER(fast, slow)) AND (V > 5000), "EMA Cross", "Bullish")`,
+      );
+    });
+
+    it("wraps final return expression on multi-line scripts without alertcondition", () => {
+      const formula = `fast = EMA(C, 9)\nslow = EMA(C, 21)\nCROSSOVER(fast, slow)`;
+      const combined = combinedFormula({
+        formula,
+        guardConditions: ["V > 5000"],
+        guardOperator: "all",
+      });
+
+      expect(combined).toBe(
+        `fast = EMA(C, 9)\nslow = EMA(C, 21)\n(CROSSOVER(fast, slow)) AND (V > 5000)`,
+      );
+    });
+
+    it("supports guardOperator 'any' (OR)", () => {
+      const formula = "C > 100";
+      const combined = combinedFormula({
+        formula,
+        guardConditions: ["RSI(14) < 30", "MOM(10) > 0"],
+        guardOperator: "any",
+      });
+
+      expect(combined).toBe("(C > 100) AND ((RSI(14) < 30) OR (MOM(10) > 0))");
+    });
+  });
 });

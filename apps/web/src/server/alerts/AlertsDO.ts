@@ -98,6 +98,7 @@ export class AlertsDO extends DurableObject<Env> {
     this.registry.load(loaded);
     this.isHydrated = true;
     this.evaluator = null;
+    await this.syncMarketSubscriptions();
   }
 
   private getEvaluator(): AlertEvaluator {

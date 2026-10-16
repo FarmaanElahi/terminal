@@ -49,32 +49,133 @@ export interface EvaluationOutcome {
   readonly changed: Alert[];
 }
 
+function findFirstTopLevelComma(str: string): number {
+  let depth = 0;
+  let inString: string | null = null;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inString !== null) {
+      if (ch === inString && str[i - 1] !== "\\") {
+        inString = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inString = ch;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth++;
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+    } else if (ch === "," && depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function injectGuardsIntoAlertconditions(formula: string, guardsCombined: string): string {
+  const target = "alertcondition";
+  let result = "";
+  let i = 0;
+
+  while (i < formula.length) {
+    const idx = formula.indexOf(target, i);
+    if (idx === -1) {
+      result += formula.slice(i);
+      break;
+    }
+
+    result += formula.slice(i, idx);
+    let pos = idx + target.length;
+
+    while (pos < formula.length && (formula[pos] === " " || formula[pos] === "\t")) {
+      pos++;
+    }
+
+    if (pos >= formula.length || formula[pos] !== "(") {
+      result += formula.slice(idx, pos);
+      i = pos;
+      continue;
+    }
+
+    let openParenIdx = pos;
+    let depth = 0;
+    let inString: string | null = null;
+    let closeParenIdx = -1;
+
+    for (let j = openParenIdx; j < formula.length; j++) {
+      const ch = formula[j];
+      if (inString !== null) {
+        if (ch === inString && formula[j - 1] !== "\\") {
+          inString = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inString = ch;
+        continue;
+      }
+      if (ch === "(") {
+        depth++;
+      } else if (ch === ")") {
+        depth--;
+        if (depth === 0) {
+          closeParenIdx = j;
+          break;
+        }
+      }
+    }
+
+    if (closeParenIdx === -1) {
+      result += formula.slice(idx);
+      break;
+    }
+
+    const inner = formula.slice(openParenIdx + 1, closeParenIdx);
+    const firstComma = findFirstTopLevelComma(inner);
+
+    if (firstComma > 0) {
+      const cond = inner.slice(0, firstComma).trim();
+      const rest = inner.slice(firstComma);
+      result += `alertcondition((${cond}) AND (${guardsCombined})${rest})`;
+    } else {
+      result += `alertcondition((${inner.trim()}) AND (${guardsCombined}))`;
+    }
+
+    i = closeParenIdx + 1;
+  }
+
+  return result;
+}
+
 export function combinedFormula(
   alert: Pick<Alert, "formula" | "guardConditions" | "guardOperator">,
 ): string {
   const guards = (alert.guardConditions ?? []).map((g) => g.trim()).filter(Boolean);
   if (guards.length === 0) return alert.formula;
   const op = alert.guardOperator === "any" ? " OR " : " AND ";
-  const guardsCombined = guards.length === 1 ? guards[0] : guards.map((g) => `(${g})`).join(op);
+  const guardsCombined =
+    guards.length === 1 ? (guards[0] ?? "") : guards.map((g) => `(${g})`).join(op);
 
-  // If formula is an alertcondition call, inject guard condition into the first argument
-  const alertCondMatch = alert.formula.match(/^\s*alertcondition\s*\((.*)\)\s*$/s);
-  if (alertCondMatch && alertCondMatch[1]) {
-    const inner = alertCondMatch[1];
-    const firstComma = inner.indexOf(",");
-    if (firstComma > 0) {
-      const cond = inner.slice(0, firstComma).trim();
-      const rest = inner.slice(firstComma);
-      return `alertcondition((${cond}) AND (${guardsCombined})${rest})`;
-    }
+  // If formula contains alertcondition(...) calls, inject guards into the first argument
+  if (alert.formula.includes("alertcondition")) {
+    return injectGuardsIntoAlertconditions(alert.formula, guardsCombined);
   }
 
-  // If formula contains assignments (multi-line script), append guards check at the end
-  if (alert.formula.includes("=") || alert.formula.includes("\n") || alert.formula.includes(";")) {
-    if (alert.formula.includes("alertcondition")) {
-      return alert.formula;
+  // If formula contains assignments (multi-line script), wrap the final return statement
+  if (alert.formula.includes("\n") || alert.formula.includes(";")) {
+    const lines = alert.formula.split("\n");
+    for (let j = lines.length - 1; j >= 0; j--) {
+      const line = lines[j]?.trim();
+      if (line && !line.startsWith("//") && !line.startsWith("/*") && !line.includes("=")) {
+        const hasSemi = line.endsWith(";");
+        const bareLine = hasSemi ? line.slice(0, -1).trim() : line;
+        lines[j] = `(${bareLine}) AND (${guardsCombined})${hasSemi ? ";" : ""}`;
+        return lines.join("\n");
+      }
     }
-    return `${alert.formula}\nAND (${guardsCombined})`;
   }
 
   return `(${alert.formula}) AND (${guardsCombined})`;

@@ -69,19 +69,23 @@ export class ChartConnector {
       }
     }
 
+    const isNewConnection = !this.ws || this.ws.readyState !== 1;
     let ws = this.ws;
-    if (!ws || ws.readyState !== 1) {
+    if (isNewConnection) {
       ws = await this.connect();
     }
 
     if (ws && ws.readyState === 1) {
-      for (const c of toAdd) {
+      const toSubscribe = isNewConnection ? Array.from(channels) : toAdd;
+      for (const c of toSubscribe) {
         const { ticker, timeframe } = this.parseChannel(c);
         ws.send(JSON.stringify({ type: "subscribe", ticker, timeframe }));
       }
-      for (const c of toRemove) {
-        const { ticker, timeframe } = this.parseChannel(c);
-        ws.send(JSON.stringify({ type: "unsubscribe", ticker, timeframe }));
+      if (!isNewConnection) {
+        for (const c of toRemove) {
+          const { ticker, timeframe } = this.parseChannel(c);
+          ws.send(JSON.stringify({ type: "unsubscribe", ticker, timeframe }));
+        }
       }
       this.activeSubscriptions = new Set(channels);
     }
@@ -169,5 +173,9 @@ export class ChartConnector {
       this.ws = null;
     }
     this.activeSubscriptions.clear();
+  }
+
+  getActiveSubscriptions(): ReadonlySet<string> {
+    return this.activeSubscriptions;
   }
 }

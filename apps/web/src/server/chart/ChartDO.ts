@@ -11,6 +11,7 @@ import { CandleBuilder } from "./candle-builder.js";
 import type { ClientChartMessage, ServerChartMessage } from "./protocol.js";
 import { parseTicker, UpstreamProviderRegistry } from "./providers/registry.js";
 import type {
+  BarRange,
   ExchangeCalendarInfo,
   OHLCV,
   SymbolDescriptor,
@@ -86,6 +87,34 @@ export class ChartDO extends DurableObject<Env> {
   async getCalendar(range?: { from?: number; to?: number }): Promise<ExchangeCalendarInfo[]> {
     await this.ensureInitialized();
     return this.registry.getAllCalendars(range);
+  }
+
+  async getBars(
+    ticker: string,
+    timeframe: string,
+    range?: BarRange,
+  ): Promise<OHLCV[]> {
+    await this.ensureInitialized();
+    const symbol = parseTicker(ticker);
+    const provider = this.registry.getProviderFor(symbol);
+
+    if (!provider) {
+      throw new Error(`No market data provider registered for exchange: ${symbol.exchange}`);
+    }
+
+    const bars = await provider.getBars(symbol, timeframe, range || {});
+
+    // Seed the latest bar into candle builder for seamless live continuity
+    // Only seed if this is a live query (range.to is unset or near current time), not a past historical backfill
+    const isHistoricalPast = typeof range?.to === "number" && range.to < Date.now() - 300_000;
+    if (!isHistoricalPast && bars.length > 0) {
+      const lastBar = bars[bars.length - 1];
+      if (lastBar) {
+        this.candleBuilder.seedLastBar(symbol.raw, timeframe, lastBar);
+      }
+    }
+
+    return bars;
   }
 
   // ─── HTTP / WebSocket Upgrade ──────────────────────────────────────────────
@@ -175,30 +204,10 @@ export class ChartDO extends DurableObject<Env> {
       timeframe: msg.timeframe,
       range: msg.range,
     });
-    const symbol = parseTicker(msg.ticker);
-    const provider = this.registry.getProviderFor(symbol);
-
-    if (!provider) {
-      this.send(ws, {
-        type: "error",
-        req_id: msg.req_id,
-        message: `No market data provider registered for exchange: ${symbol.exchange}`,
-      });
-      return;
-    }
 
     try {
-      const bars = await provider.getBars(symbol, msg.timeframe, msg.range || {});
-
-      // Seed the latest bar into candle builder for seamless live continuity
-      // Only seed if this is a live query (range.to is unset or near current time), not a past historical backfill
-      const isHistoricalPast = typeof msg.range?.to === "number" && msg.range.to < Date.now() - 300_000;
-      if (!isHistoricalPast && bars.length > 0) {
-        const lastBar = bars[bars.length - 1];
-        if (lastBar) {
-          this.candleBuilder.seedLastBar(symbol.raw, msg.timeframe, lastBar);
-        }
-      }
+      const bars = await this.getBars(msg.ticker, msg.timeframe, msg.range);
+      const symbol = parseTicker(msg.ticker);
 
       const firstBar = bars[0];
       const endBar = bars.length > 0 ? bars[bars.length - 1] : undefined;

@@ -56,4 +56,50 @@ chartRoute.get("/calendar", async (c) => {
   }
 });
 
+// ── GET /api/chart/bars ───────────────────────────────────────────────────────
+chartRoute.get("/bars", async (c) => {
+  try {
+    if (!c.env.CHART_DO) {
+      return c.json({ error: "CHART_DO binding not configured" }, 500);
+    }
+
+    const ticker = c.req.query("symbol") || c.req.query("ticker");
+    if (!ticker) {
+      return c.json({ error: "Missing required query parameter: symbol or ticker" }, 400);
+    }
+
+    const timeframe =
+      c.req.query("timeframe") ||
+      c.req.query("resolution") ||
+      c.req.query("interval") ||
+      "1D";
+
+    const fromStr = c.req.query("from");
+    const toStr = c.req.query("to");
+    const limitStr = c.req.query("limit");
+    const firstDataRequest = c.req.query("firstDataRequest") === "true";
+
+    const range = {
+      from: fromStr ? Number(fromStr) : undefined,
+      to: toStr ? Number(toStr) : undefined,
+      limit: limitStr ? Number(limitStr) : 500,
+      firstDataRequest,
+    };
+
+    const id = c.env.CHART_DO.idFromName("global");
+    const chartDO = c.env.CHART_DO.get(id);
+    const bars = await chartDO.getBars(ticker, timeframe, range);
+
+    return c.json(bars, 200, {
+      "Cache-Control": "no-cache",
+    });
+  } catch (err) {
+    console.error("[chart/bars] error:", err);
+    return c.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      500,
+    );
+  }
+});
+
 export default chartRoute;

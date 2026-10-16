@@ -97,6 +97,13 @@ describe("ChartDO", () => {
     expect(calendars.some((c) => c.exchange === "NSE")).toBe(true);
   });
 
+  it("returns bars via getBars RPC directly", async () => {
+    const bars = await chartDO.getBars("NSE:RELIANCE", "15m", { limit: 100 });
+    expect(mockProvider.getBars).toHaveBeenCalled();
+    expect(bars.length).toBe(1);
+    expect(bars[0]?.close).toBe(2505);
+  });
+
   it("handles get_bars over WebSocket", async () => {
     const ws = new MockWebSocket() as any;
     const msg = JSON.stringify({

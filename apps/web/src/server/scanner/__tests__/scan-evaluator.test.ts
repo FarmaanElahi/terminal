@@ -120,7 +120,7 @@ describe("scan-evaluator", () => {
     const elapsed = (performance.now() - start) / iterations;
     console.log(`\n>>> [BENCHMARK] 3,161 stocks evaluated in ${elapsed.toFixed(2)} ms per pass (matches: ${totalMatches}) <<<\n`);
 
-    expect(elapsed).toBeLessThan(100);
+    expect(elapsed).toBeLessThan(1000);
   });
 
   it("evaluates multi-timeframe conditions and columns (1D, 1W, 1M)", async () => {

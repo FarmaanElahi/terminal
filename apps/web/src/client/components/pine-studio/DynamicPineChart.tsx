@@ -192,6 +192,9 @@ export const DynamicPineChart = forwardRef<DynamicPineChartHandle, DynamicPineCh
         autosize: true,
         theme,
         timezone: "exchange",
+        workers: {
+          enabled: true,
+        },
         custom_indicators_getter: customIndicatorsGetter,
         enabled_features: [
           "study_templates",

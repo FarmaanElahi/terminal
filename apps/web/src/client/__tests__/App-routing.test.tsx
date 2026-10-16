@@ -10,13 +10,6 @@ vi.mock("../lib/auth-client.js", () => ({
   signOut: vi.fn(),
 }));
 
-vi.mock("@luxalgo/vela/workspace", () => ({
-  VelaWorkspace: class MockVelaWorkspace {
-    destroy = vi.fn();
-    setTheme = vi.fn();
-  },
-}));
-
 vi.mock("../lib/iframe-bridge.js", () => ({
   setupIframeBridge: vi.fn(() => () => {}),
 }));
@@ -81,7 +74,7 @@ describe("App Route Guard & Router", () => {
     expect(html).toContain("Terminal");
   });
 
-  it("renders pure VelaWorkspace on /charts route when authenticated", () => {
+  it("renders standalone TradingView ChartWidget on /charts route when authenticated", () => {
     vi.mocked(useSession).mockReturnValue({
       data: {
         user: { id: "user_123", email: "trader@terminal.local", name: "Trader" },
@@ -97,8 +90,9 @@ describe("App Route Guard & Router", () => {
       </MemoryRouter>,
     );
     expect(html).not.toContain("Verifying terminal credentials...");
-    // Renders Vela workspace container
-    expect(html).toContain('data-testid="vela-workspace-container"');
+    // Renders full-screen chart container
+    expect(html).toContain("w-screen h-screen");
+    expect(html).toContain("background:#0a0a0a");
     // Does NOT render standard dashboard header
     expect(html).not.toContain("Multi-layout switcher");
   });

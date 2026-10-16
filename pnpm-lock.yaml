@@ -215,12 +215,6 @@ importers:
       '@codemirror/theme-one-dark':
         specifier: ^6.1.3
         version: 6.1.3
-      '@luxalgo/vela':
-        specifier: ^0.8.4
-        version: 0.8.4
-      '@luxalgo/vela-pinets':
-        specifier: ^0.2.16
-        version: 0.2.16(@luxalgo/vela@0.8.4)(pinets@0.11.1)
       '@opus-aether-ai/pine-transpiler':
         specifier: ^0.4.11
         version: 0.4.11
@@ -269,9 +263,6 @@ importers:
       lucide-react:
         specifier: ^0.575.0
         version: 0.575.0(react@19.2.5)
-      pinets:
-        specifier: ^0.11.1
-        version: 0.11.1
       react:
         specifier: ^19.2.0
         version: 19.2.5
@@ -2083,15 +2074,6 @@ packages:
   '@lezer/lr@1.4.10':
     resolution: {integrity: sha512-rnCpTIBafOx4mRp43xOxDJbFipJm/c0cia/V5TiGlhmMa+wsSdoGmUN3w5Bqrks/09Q/D4tNAmWaT8p6NRi77A==}
 
-  '@luxalgo/vela-pinets@0.2.16':
-    resolution: {integrity: sha512-JIMrw4rZSt9Um1pFb3eQWpXe7slVyChLVDO0zmqEZ33t83+UUHgzwhyKkbFLg2HrvBknCXkFeub6hirSoSdC3A==}
-    peerDependencies:
-      '@luxalgo/vela': ^0.7.7 || ^0.8.0
-      pinets: '>=0.9.31'
-
-  '@luxalgo/vela@0.8.4':
-    resolution: {integrity: sha512-Wo9pIZcs2vnyzGfEFietJTSnDlgV5wiD81Vary2n0q1uws4jpEv6d4KAuMlhvfe2pSJbQF9XOlCuTDiBVlhYOg==}
-
   '@marijn/find-cluster-break@1.0.4':
     resolution: {integrity: sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==}
 
@@ -2901,60 +2883,6 @@ packages:
   '@webcomponents/custom-elements@1.6.0':
     resolution: {integrity: sha512-CqTpxOlUCPWRNUPZDxT5v2NnHXA4oox612iUGnmTUGQFhZ1Gkj8kirtl/2wcF6MqX7+PqqicZzOCBKKfIn0dww==}
 
-  '@zag-js/anatomy@1.46.0':
-    resolution: {integrity: sha512-geWPKs9FtZ3FihwOyW/swG3IlJxqGydiAEUHRjBq3q45IarxV4gJZfpvWGlv20mVjOhbWkNEG+CDPsUGw4ixow==}
-
-  '@zag-js/aria-hidden@1.46.0':
-    resolution: {integrity: sha512-TQRJxzT4wzXHMKX+mnnm4qWEU6ASpkYcpR6/h3oaJ/3g2AreUYzmThdsS1FwDl0SkdoQEsuCQXWrMpHXUdAmJg==}
-
-  '@zag-js/core@1.46.0':
-    resolution: {integrity: sha512-zwiTDz9iBi1a/CyzdaeI8TlBADmeLCDNONh930a7x32TpduN8LiY26X58zrgimvCowOu7YIFNzI/vqW7Wp1phA==}
-
-  '@zag-js/dialog@1.46.0':
-    resolution: {integrity: sha512-OCJl9WWOjoPRaX6mhIRGxZ0b28BOm3bRokMTuf+wDQ6uowgNGZRhRW3TIFRtGJBmpEEVOF7p92b4qpG6Q1YSDg==}
-
-  '@zag-js/dismissable@1.46.0':
-    resolution: {integrity: sha512-HramN58RwrpuSEdrN7XecL7g5wvwck3HJE81s7zli2qP/kIaVLodE5qbzR/PW4715daM1rO+Ptsd96dkeBzICQ==}
-
-  '@zag-js/dom-query@1.46.0':
-    resolution: {integrity: sha512-ibkO0VkQ2rLaclrO/O7kunvvwK8ZiW2L78arxsPYOEWmTqdNM6eQh721l9jGREUggh8nGsydNaoJH7lP3z1DUg==}
-
-  '@zag-js/focus-trap@1.46.0':
-    resolution: {integrity: sha512-c+CiVRGj4yGQeAwqJB5GGo0kERrpR5MxjohpKcZuIy7uaQSXsxY+TzSjP2+JRBSDHMMV2UuCdkV+G0RbWyzEjQ==}
-
-  '@zag-js/focus-visible@1.46.0':
-    resolution: {integrity: sha512-H/npFbU9yRLWhzPud/uuGKxwtsh/FcMaL5IisBJxo3txqotbfcgPNN9VvqQY2BuSbJi2gg01u9ngwBIZPVaUmQ==}
-
-  '@zag-js/interact-outside@1.46.0':
-    resolution: {integrity: sha512-gzOj8zNvZzrF8l7ikYcYmdOlhLXEBGm7Qsp++hE/in47Nhi1uHWlamW21orqYdNF8Y250qrK24vIr0ZW4xTPcw==}
-
-  '@zag-js/menu@1.46.0':
-    resolution: {integrity: sha512-oQZ0SUI4AWQP5CocSVyiP55SVQZUa6eHTl3Ia8W0ByH/LK6ShFHTpEr/7eDt6uoHT9pDMpAscIIoMF70LvunTg==}
-
-  '@zag-js/popper@1.46.0':
-    resolution: {integrity: sha512-tpTOiwWY8FRQHzKycKbj+aJbhMpjvTsH871XXQdB2H+56eJ7sgffECCJZTByq3qsC+d2g/WCJqAfLJqgtYagww==}
-
-  '@zag-js/rect-utils@1.46.0':
-    resolution: {integrity: sha512-w9USQ+fm2Ad9Z9loSdGic5pawCP2ALHW1p1IES3J6neXcbd4PyAX744qmUq3AckdVK+c88PSRL02i1ctCOFmYQ==}
-
-  '@zag-js/remove-scroll@1.46.0':
-    resolution: {integrity: sha512-i/GbBWtlmWBpA3YGCWxIBnzNhEtZ42o7rjRL9JrHb7xX6oyHzDB5sVT9oImrB3ih63V5/Y5YTbkkAAmL5D9G0w==}
-
-  '@zag-js/store@1.46.0':
-    resolution: {integrity: sha512-NXjE6pITQaORVDxSX5nriNMtIBJGpq92ni3YvcZ1f37CZO2qXumOnYzyWWJNSwDMpfqEmPh83cW0Nxse7AUILA==}
-
-  '@zag-js/tooltip@1.46.0':
-    resolution: {integrity: sha512-H0Ov0bDW8thYqRO/VI5RW4vVc/qOW8S8du9uI5mSisyyY25GiG5N2iuOiM0kaYXBo1wUTvMJFsBdfMwhi4z9oA==}
-
-  '@zag-js/types@1.46.0':
-    resolution: {integrity: sha512-HwIvuXCGx/wgCNNXYvKyCJ62e/QmIi02v9GsA0icFxDKxv6i7J2mZmAQ/vF5Nmh3q80Nj5CZ1DdQ7bXYt/Yzww==}
-
-  '@zag-js/utils@1.46.0':
-    resolution: {integrity: sha512-SOKa832hWCoXaYB2Pcdb0c+ZcyNSuAAPpL5YRnVHskuc0BEsHPWOhxSIxuGF1gvz4RsfBKiAHrDoFDl8JLSOEg==}
-
-  '@zag-js/vanilla@1.46.0':
-    resolution: {integrity: sha512-ykPAY7xIrUmTwumaoETbHaTjVLY7R8gafQvwQfESi7xKpQmXpImKXdBGttIY9Hl3hAD1k8kXjZdaB+HkP1ciVg==}
-
   acorn-walk@8.3.5:
     resolution: {integrity: sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==}
     engines: {node: '>=0.4.0'}
@@ -2978,10 +2906,6 @@ packages:
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
-
-  astring@1.9.0:
-    resolution: {integrity: sha512-LElXdjswlqjWrPpJFg1Fx4wpkOCxj1TDHlSV4PlaRxHGWko024xICaa97ZkMfs6DRKlCguiAI+rbXv5GWwXIkg==}
-    hasBin: true
 
   baseline-browser-mapping@2.10.21:
     resolution: {integrity: sha512-Q+rUQ7Uz8AHM7DEaNdwvfFCTq7a43lNTzuS94eiWqwyxfV/wJv+oUivef51T91mmRY4d4A1u9rcSvkeufCVXlA==}
@@ -3689,9 +3613,6 @@ packages:
     resolution: {integrity: sha512-QP88BAKvMam/3NxH6vj2o21R6MjxZUAd6nlwAS/pnGvN9IVLocLHxGYIzFhg6fUQ+5th6P4dv4eW9jX3DSIj7A==}
     engines: {node: '>=12'}
 
-  pinets@0.11.1:
-    resolution: {integrity: sha512-YH1MfMhNEMuRR4KcU+a7tAeBQLvld4UixrGp9AmJFHZgd0Vf3dAgFDh9XicWFGzTz2vA2cIkE2NlhNFI8o1nHg==}
-
   pkg-types@1.3.1:
     resolution: {integrity: sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==}
 
@@ -3701,9 +3622,6 @@ packages:
 
   printable-characters@1.0.42:
     resolution: {integrity: sha512-dKp+C4iXWK4vVYZmYSd0KBH5F/h1HoZRsbJ82AVKRO3PEo8L4lBS/vLwhVtpwwuYcoIsVY+1JYKR268yn480uQ==}
-
-  proxy-compare@3.0.1:
-    resolution: {integrity: sha512-V9plBAt3qjMlS1+nC8771KNf6oJ12gExvaxnNzN/9yVRLdTv/lc+oJlnSzrdYDAvBfTStPCoiaCOTmTs0adv7Q==}
 
   pvtsutils@1.3.6:
     resolution: {integrity: sha512-PLgQXQ6H2FWCaeRak8vvk1GW462lMxB5s3Jm673N82zI4vqtVUPuZdffdZbPDFRoU8kAhItWFtPCWiPpp4/EDg==}
@@ -5467,21 +5385,6 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.2
 
-  '@luxalgo/vela-pinets@0.2.16(@luxalgo/vela@0.8.4)(pinets@0.11.1)':
-    dependencies:
-      '@luxalgo/vela': 0.8.4
-      pinets: 0.11.1
-
-  '@luxalgo/vela@0.8.4':
-    dependencies:
-      '@zag-js/core': 1.46.0
-      '@zag-js/dialog': 1.46.0
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/menu': 1.46.0
-      '@zag-js/tooltip': 1.46.0
-      '@zag-js/types': 1.46.0
-      '@zag-js/vanilla': 1.46.0
-
   '@marijn/find-cluster-break@1.0.4': {}
 
   '@monaco-editor/loader@1.7.0':
@@ -6286,103 +6189,6 @@ snapshots:
 
   '@webcomponents/custom-elements@1.6.0': {}
 
-  '@zag-js/anatomy@1.46.0': {}
-
-  '@zag-js/aria-hidden@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-
-  '@zag-js/core@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/dialog@1.46.0':
-    dependencies:
-      '@zag-js/anatomy': 1.46.0
-      '@zag-js/aria-hidden': 1.46.0
-      '@zag-js/core': 1.46.0
-      '@zag-js/dismissable': 1.46.0
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/focus-trap': 1.46.0
-      '@zag-js/remove-scroll': 1.46.0
-      '@zag-js/types': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/dismissable@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/interact-outside': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/dom-query@1.46.0':
-    dependencies:
-      '@zag-js/types': 1.46.0
-
-  '@zag-js/focus-trap@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-
-  '@zag-js/focus-visible@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-
-  '@zag-js/interact-outside@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/menu@1.46.0':
-    dependencies:
-      '@zag-js/anatomy': 1.46.0
-      '@zag-js/core': 1.46.0
-      '@zag-js/dismissable': 1.46.0
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/focus-visible': 1.46.0
-      '@zag-js/popper': 1.46.0
-      '@zag-js/rect-utils': 1.46.0
-      '@zag-js/types': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/popper@1.46.0':
-    dependencies:
-      '@floating-ui/dom': 1.7.6
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/rect-utils@1.46.0': {}
-
-  '@zag-js/remove-scroll@1.46.0':
-    dependencies:
-      '@zag-js/dom-query': 1.46.0
-
-  '@zag-js/store@1.46.0':
-    dependencies:
-      proxy-compare: 3.0.1
-
-  '@zag-js/tooltip@1.46.0':
-    dependencies:
-      '@zag-js/anatomy': 1.46.0
-      '@zag-js/core': 1.46.0
-      '@zag-js/dom-query': 1.46.0
-      '@zag-js/focus-visible': 1.46.0
-      '@zag-js/popper': 1.46.0
-      '@zag-js/types': 1.46.0
-      '@zag-js/utils': 1.46.0
-
-  '@zag-js/types@1.46.0':
-    dependencies:
-      csstype: 3.2.3
-
-  '@zag-js/utils@1.46.0': {}
-
-  '@zag-js/vanilla@1.46.0':
-    dependencies:
-      '@zag-js/core': 1.46.0
-      '@zag-js/store': 1.46.0
-      '@zag-js/types': 1.46.0
-      '@zag-js/utils': 1.46.0
-
   acorn-walk@8.3.5:
     dependencies:
       acorn: 8.16.0
@@ -6404,8 +6210,6 @@ snapshots:
       tslib: 2.8.1
 
   assertion-error@2.0.1: {}
-
-  astring@1.9.0: {}
 
   baseline-browser-mapping@2.10.21: {}
 
@@ -7095,12 +6899,6 @@ snapshots:
 
   picomatch@4.0.4: {}
 
-  pinets@0.11.1:
-    dependencies:
-      acorn: 8.16.0
-      acorn-walk: 8.3.5
-      astring: 1.9.0
-
   pkg-types@1.3.1:
     dependencies:
       confbox: 0.1.8
@@ -7114,8 +6912,6 @@ snapshots:
       source-map-js: 1.2.1
 
   printable-characters@1.0.42: {}
-
-  proxy-compare@3.0.1: {}
 
   pvtsutils@1.3.6:
     dependencies:

@@ -782,8 +782,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const rangeFrom = range.from;
     const targetLimit = range.limit && range.limit > 0 ? range.limit : 500;
     const startOfTodayMs = getStartOfTodayIstMs();
-    // Only query live intraday / live today bar if rangeTo is unset or >= start of today IST
-    const isLiveQuery = rangeTo == null || rangeTo >= startOfTodayMs;
+    // Prioritize firstDataRequest if supplied by TradingView:
+    // Intraday API is ONLY called on firstDataRequest === true.
+    // When firstDataRequest is false (scrolling left / pagination), intraday API is NEVER hit.
+    const isLiveQuery = range.firstDataRequest !== undefined
+      ? range.firstDataRequest === true
+      : (rangeTo == null || rangeTo >= startOfTodayMs);
 
     const nominalToDate = rangeTo != null ? formatIstDate(new Date(rangeTo)) : formatIstDate(new Date());
     // Upstox V3 historical queries require to_date to be 1 calendar day ahead to prevent boundary session truncation.
@@ -793,11 +797,13 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const unit = plan.v3Unit;
     const interval = plan.v3Interval;
 
-    let fromDate: string;
+    // Lookback calculation prioritizes satisfying targetLimit over estimated timestamp hints
+    let fromDate = calculateLookbackDate(toDate, plan, targetLimit);
     if (rangeFrom != null) {
-      fromDate = formatIstDate(new Date(rangeFrom));
-    } else {
-      fromDate = calculateLookbackDate(toDate, plan, targetLimit);
+      const explicitFromDate = formatIstDate(new Date(rangeFrom));
+      if (explicitFromDate < fromDate) {
+        fromDate = explicitFromDate;
+      }
     }
 
     const effectiveBaseLimit = plan.multiplier && plan.multiplier > 1
@@ -903,7 +909,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     }
 
     // Actively fetch older chunks backwards until requested limit is filled or genesis is reached
-    if (range.limit != null && rangeFrom == null && bars.length < effectiveBaseLimit && !provenGenesis) {
+    if (range.limit != null && bars.length < effectiveBaseLimit && !provenGenesis) {
       let fillAttempts = 0;
       while (
         bars.length < effectiveBaseLimit &&
@@ -989,8 +995,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       }
     }
 
-    // Apply lower bound filter (rangeFrom) if requested
-    if (rangeFrom != null) {
+    // Apply lower bound filter (rangeFrom) only if explicit limit was not requested
+    if (rangeFrom != null && range.limit == null) {
       bars = bars.filter((b) => b.time >= rangeFrom);
     }
 

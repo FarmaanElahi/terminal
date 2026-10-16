@@ -1,8 +1,9 @@
 /**
  * Datafeed for TradingView Charting Library (Pine Studio).
- * Backed by the tv-realtime worker.
+ * Backed by ChartDO via TerminalDataProvider.
  */
-import { TvRealtimeDatafeed } from "../../chart/tv-realtime-datafeed";
+import { TerminalDatafeed } from "../../chart/terminal-datafeed.js";
+import { getSharedTerminalDataProvider } from "../../chart/terminal-provider.js";
 
-export const datafeed = new TvRealtimeDatafeed();
+export const datafeed = new TerminalDatafeed(getSharedTerminalDataProvider());
 export default datafeed;

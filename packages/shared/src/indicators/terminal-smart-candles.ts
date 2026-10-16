@@ -4,11 +4,6 @@ import type { CustomStudy, PineJSRuntime } from "./types.js";
  * Terminal Smart Candles — High-precision momentum, candle ratio & trend bar colorer.
  */
 export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomStudy {
-  const IDX_HIGH_CB = 0;
-  const IDX_LOW_CB = 1;
-  const IDX_DC2 = 2;
-  const IDX_DC = 3;
-
   return {
     name: "Terminal Smart Candles",
     metainfo: {
@@ -34,10 +29,10 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
             { name: "DC" },
           ],
           valToIndex: {
-            [IDX_HIGH_CB]: IDX_HIGH_CB,
-            [IDX_LOW_CB]: IDX_LOW_CB,
-            [IDX_DC2]: IDX_DC2,
-            [IDX_DC]: IDX_DC,
+            0: 0,
+            1: 1,
+            2: 2,
+            3: 3,
           },
         },
       },
@@ -137,6 +132,11 @@ export function createTerminalSmartCandlesStudy(PineJS: PineJSRuntime): CustomSt
           body > 0 &&
           openLowDiff <= body * (dcTolerancePct / 100) &&
           isBullish;
+
+        const IDX_HIGH_CB = 0;
+        const IDX_LOW_CB = 1;
+        const IDX_DC2 = 2;
+        const IDX_DC = 3;
 
         let barColor = NaN;
         if (isHighCB) {

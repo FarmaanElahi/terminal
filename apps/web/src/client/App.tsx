@@ -19,7 +19,7 @@ import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
 import { AlertToastStack } from "./components/widgets/alerts/alert-toast-stack.js";
 import { startAlertNotifier } from "./lib/alert-notifier.js";
-import { VelaWorkspacePage } from "./components/chart/VelaWorkspacePage.js";
+import { ChartWidget } from "./components/chart/ChartWidget.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -47,13 +47,21 @@ export function AppRoutes(): React.ReactElement {
   return (
     <Routes>
       <Route path="/" element={<DashboardView />} />
-      <Route path="/charts" element={<VelaWorkspacePage />} />
+      <Route
+        path="/charts"
+        element={
+          <div className="w-screen h-screen overflow-hidden bg-background">
+            <ChartWidget />
+          </div>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
 export function App(): React.ReactElement {
+  const inRouter = useInRouterContext();
   const theme = useLayoutStore((s) => s.theme);
   const { data: session, isPending } = useSession();
 
@@ -113,7 +121,6 @@ export function App(): React.ReactElement {
     return <AuthView />;
   }
 
-  const inRouter = useInRouterContext();
   if (inRouter) {
     return <AppRoutes />;
   }

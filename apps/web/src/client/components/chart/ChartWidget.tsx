@@ -11,7 +11,8 @@
 import { useEffect, useRef } from "react";
 import { ChartBridge } from "../../chart/bridge/chart-bridge.js";
 import { localSaveLoadAdapter } from "../../chart/storage/local-save-load-adapter.js";
-import { TvRealtimeDatafeed } from "../../chart/tv-realtime-datafeed.js";
+import { TerminalDatafeed } from "../../chart/terminal-datafeed.js";
+import { getSharedTerminalDataProvider } from "../../chart/terminal-provider.js";
 import { getCustomIndicators } from "@terminal/shared";
 import { useWidgetChannel } from "../../lib/widget-channel.js";
 import { useSymbolStore } from "../../stores/symbol-store.js";
@@ -111,20 +112,28 @@ export function ChartWidget({
   const readyRef = useRef(false);
   const bridgeRef = useRef<ChartBridge | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const datafeedRef = useRef<TvRealtimeDatafeed | null>(null);
+  const datafeedRef = useRef<TerminalDatafeed | null>(null);
 
   const { channel: _channel, selectedSymbol, setSelectedSymbol } = useWidgetChannel(
     instanceId ?? "",
   );
+
+  // Check URL query parameters for fallback when rendered standalone (e.g. /charts)
+  const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const urlSymbol = urlParams?.get("symbol") || undefined;
+  const urlResolution = urlParams?.get("interval") || urlParams?.get("resolution") || undefined;
+
   const activeSymbol =
     (instanceId && selectedSymbol ? selectedSymbol : undefined) ||
     symbol ||
     (typeof settings?.symbol === "string" ? settings.symbol : undefined) ||
+    urlSymbol ||
     "NSE:NIFTY";
   const activeResolution =
     (typeof settings?.interval === "string" ? settings.interval : undefined) ||
     (typeof settings?.resolution === "string" ? settings.resolution : undefined) ||
     resolution ||
+    urlResolution ||
     "15";
 
   const triggerSave = (reason = "manual"): void => {
@@ -213,7 +222,7 @@ export function ChartWidget({
         await Promise.all([useSymbolStore.getState().fetchSymbols(), loadTradingViewScript()]);
         if (unmounted || !containerRef.current || !window.TradingView) return;
 
-        const datafeed = new TvRealtimeDatafeed();
+        const datafeed = new TerminalDatafeed(getSharedTerminalDataProvider());
         datafeedRef.current = datafeed;
 
         const widget = new window.TradingView.widget({
@@ -229,6 +238,9 @@ export function ChartWidget({
           save_load_adapter: localSaveLoadAdapter,
           load_last_chart: true,
           auto_save_delay: 2,
+          workers: {
+            enabled: true,
+          },
           custom_indicators_getter: (PineJS: any) => {
             return getCustomIndicators(PineJS);
           },

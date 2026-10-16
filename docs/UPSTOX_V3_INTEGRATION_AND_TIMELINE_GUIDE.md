@@ -26,11 +26,10 @@ flowchart TD
         REST_LOGO["Public Reverse Proxy /proxy/tv/logo/*<br/>Serves TradingView CDN SVGs (No Auth)"]
     end
 
-    subgraph ClientLayer ["Client Application (Vela Charting Engine)"]
-        TDP["TerminalDataProvider (terminal-provider.ts)<br/>Conforms to @luxalgo/vela DataProvider"]
-        VWP["VelaWorkspacePage.tsx<br/>Registers single provider: 'terminal'"]
-        MST["Vela MarketStatusTracker<br/>Derives open / pre / closed / holiday"]
-        SL["Vela Statusline & Pickers<br/>Renders INFY symbol + NSE venue badge + SVG Logo"]
+    subgraph ClientLayer ["Client Application (TradingView Charting Engine)"]
+        TDP["TerminalDataProvider (terminal-provider.ts)<br/>Shared WebSocket Singleton (/ws/chart)"]
+        TDF["TerminalDatafeed (terminal-datafeed.ts)<br/>Implements TV IDatafeedChartApi"]
+        CW["ChartWidget.tsx / Standalone /charts Route<br/>TradingView Charting Library with save_load_adapter & PineJS"]
     end
 
     U_HIST --> UDP
@@ -45,15 +44,13 @@ flowchart TD
     UDP --> CDO
     UDP --> REST_CAL
     UDP --> REST_SYM
-    REST_LOGO --> SL
 
     CDO <-->|WebSocket JSON /ws/chart| TDP
     REST_CAL -->|REST fetch| TDP
     REST_SYM -->|REST fetch| TDP
 
-    TDP --> VWP
-    TDP --> MST
-    TDP --> SL
+    TDP --> TDF
+    TDF --> CW
 ```
 
 ### Core Architecture Principles
@@ -369,10 +366,12 @@ If `ticker` was returned as `"NSE:INFY"` while `prefix` was `"NSE"`:
 
 | Component | Test Suite | Pass Count | Status |
 | :--- | :--- | :--- | :--- |
+| **Client Datafeed** | `apps/web/src/client/chart/__tests__/terminal-datafeed.test.ts` | 7/7 | Verified |
 | **Client Provider** | `apps/web/src/client/chart/__tests__/terminal-provider.test.ts` | 8/8 | Verified |
 | **Server Provider** | `apps/web/src/server/chart/providers/__tests__/upstox-provider.test.ts` | 36/36 | Verified |
 | **Contract & Holidays** | `apps/web/src/server/chart/providers/__tests__/upstox-contract-holidays.test.ts` | 10/10 | Verified |
 | **Capacity & Limits** | `apps/web/src/server/chart/providers/__tests__/upstox-capacity-limits.test.ts` | 6/6 | Verified |
 | **Provider Registry** | `apps/web/src/server/chart/providers/__tests__/registry.test.ts` | 9/9 | Verified |
-| **Full Monorepo** | `pnpm test` | 422/422 | Verified |
+| **App Routing** | `apps/web/src/client/__tests__/App-routing.test.tsx` | 4/4 | Verified |
+| **Full Monorepo** | `pnpm test` | 425/425 | Verified |
 | **Type Check** | `pnpm typecheck` | 0 errors | Verified |

@@ -1,6 +1,5 @@
 /**
- * Terminal Unified Vela DataProvider.
- * Conforms to @luxalgo/vela DataProvider interface.
+ * Terminal Unified DataProvider.
  * Connects to the global ChartDO WebSocket (/ws/chart) for high-speed
  * streaming (getBars, subscribe) and queries /api/chart/* for catalog and calendar data.
  * Zero broker naming leaks (Upstox/Fyers/IBKR) in client code.
@@ -25,12 +24,36 @@ export interface DataRange {
   to?: number;   // Epoch ms
   limit?: number;
   session?: string;
+  firstDataRequest?: boolean;
 }
 
 export interface TerminalDataProviderOptions {
   wsUrl?: string;
   apiUrl?: string;
   defaultExchange?: string;
+}
+
+let sharedTerminalDataProvider: TerminalDataProvider | null = null;
+
+/**
+ * Returns the global shared TerminalDataProvider singleton.
+ * Ensures a single WebSocket connection across all chart widgets and datafeeds.
+ */
+export function getSharedTerminalDataProvider(opts?: TerminalDataProviderOptions): TerminalDataProvider {
+  if (!sharedTerminalDataProvider) {
+    sharedTerminalDataProvider = new TerminalDataProvider(opts);
+  }
+  return sharedTerminalDataProvider;
+}
+
+/**
+ * Resets the shared TerminalDataProvider (primarily for testing).
+ */
+export function resetSharedTerminalDataProvider(): void {
+  if (sharedTerminalDataProvider) {
+    sharedTerminalDataProvider.dispose();
+    sharedTerminalDataProvider = null;
+  }
 }
 
 interface InFlightRequest {
@@ -273,7 +296,7 @@ export class TerminalDataProvider {
     this.connect();
     const resolvedTicker = this.resolveTicker(ticker);
     console.log("[TerminalDataProvider:getBars] Called with:", { ticker: resolvedTicker, timeframe, range });
-    const key = `${resolvedTicker}:${timeframe}:${range?.from ?? ""}:${range?.to ?? ""}:${range?.limit ?? ""}`;
+    const key = `${resolvedTicker}:${timeframe}:${range?.from ?? ""}:${range?.to ?? ""}:${range?.limit ?? ""}:${range?.firstDataRequest ?? ""}`;
 
     const existing = this.inFlightByKey.get(key);
     if (existing) {

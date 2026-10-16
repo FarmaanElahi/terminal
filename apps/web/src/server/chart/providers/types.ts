@@ -29,6 +29,7 @@ export interface BarRange {
   readonly to?: number;    // Epoch ms
   readonly limit?: number; // Maximum number of bars requested
   readonly session?: string;
+  readonly firstDataRequest?: boolean; // TradingView initial viewport request vs pagination
 }
 
 export interface OHLCV {

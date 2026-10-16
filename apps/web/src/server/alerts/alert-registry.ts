@@ -37,10 +37,7 @@ export class AlertRegistry {
     if (prev) this.unindex(prev);
     this.alerts.set(alert.id, alert);
     if (alert.target === "symbol" && alert.symbol) {
-      const key = alert.symbol.toUpperCase();
-      let set = this.symbolIndex.get(key);
-      if (!set) this.symbolIndex.set(key, (set = new Set()));
-      set.add(alert.id);
+      this.indexSymbol(alert.symbol, alert.id);
     }
     // Editing the rule invalidates edge state.
     if (prev && (prev.formula !== alert.formula || prev.symbol !== alert.symbol)) {
@@ -70,9 +67,12 @@ export class AlertRegistry {
 
   getCandidatesForSymbol(symbol: string): Alert[] {
     const ids = this.symbolIndex.get(symbol.toUpperCase());
-    if (!ids) return [];
+    if (!ids || ids.size === 0) return [];
     const out: Alert[] = [];
+    const seen = new Set<string>();
     for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
       const a = this.alerts.get(id);
       if (a && a.status === "active") out.push(a);
     }
@@ -120,12 +120,37 @@ export class AlertRegistry {
     return set;
   }
 
+  private indexSymbol(sym: string, alertId: string): void {
+    const upper = sym.toUpperCase();
+    let set = this.symbolIndex.get(upper);
+    if (!set) this.symbolIndex.set(upper, (set = new Set()));
+    set.add(alertId);
+
+    if (upper.includes(":")) {
+      const bare = upper.split(":")[1] ?? "";
+      if (bare) {
+        let bSet = this.symbolIndex.get(bare);
+        if (!bSet) this.symbolIndex.set(bare, (bSet = new Set()));
+        bSet.add(alertId);
+      }
+    } else {
+      const nse = `NSE:${upper}`;
+      let nSet = this.symbolIndex.get(nse);
+      if (!nSet) this.symbolIndex.set(nse, (nSet = new Set()));
+      nSet.add(alertId);
+    }
+  }
+
   private unindex(alert: Alert): void {
     if (alert.target === "symbol" && alert.symbol) {
-      const key = alert.symbol.toUpperCase();
-      const set = this.symbolIndex.get(key);
-      set?.delete(alert.id);
-      if (set && set.size === 0) this.symbolIndex.delete(key);
+      const upper = alert.symbol.toUpperCase();
+      this.symbolIndex.get(upper)?.delete(alert.id);
+      if (upper.includes(":")) {
+        const bare = upper.split(":")[1] ?? "";
+        if (bare) this.symbolIndex.get(bare)?.delete(alert.id);
+      } else {
+        this.symbolIndex.get(`NSE:${upper}`)?.delete(alert.id);
+      }
     }
   }
 

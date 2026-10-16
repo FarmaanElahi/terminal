@@ -185,12 +185,6 @@ export class AlertsDO extends DurableObject<Env> {
   }
 
   private async syncMarketSubscriptions(): Promise<void> {
-    const hasSockets = this.ctx.getWebSockets().length > 0;
-    if (!hasSockets) {
-      this.chartConnector.disconnectAll();
-      return;
-    }
-
     const monitored = this.registry.getMonitoredChannels();
     for (const alert of this.registry.active()) {
       if (alert.target === "list" && alert.listId) {
@@ -378,17 +372,19 @@ export class AlertsDO extends DurableObject<Env> {
     return true;
   }
 
-  async simulateTick(symbol: string, price: number, userId?: string): Promise<{ fired: number }> {
+  async simulateTick(
+    symbol: string,
+    price: number,
+    userId?: string,
+  ): Promise<{ fired: number }> {
     if (userId) await this.ensureUserId(userId);
     if (!this.isHydrated) await this.hydrateAlerts();
 
     const cleanSym = symbol.toUpperCase();
-    const nowMs = Date.now();
-
-    // Patch active timeframe buffers in candleProvider
-    this.candleProvider.applyTick(cleanSym, "1m", price, nowMs);
-    this.candleProvider.applyTick(cleanSym, "5m", price, nowMs);
-    this.candleProvider.applyTick(cleanSym, "1D", price, nowMs);
+    const cachedView = this.candleProvider.getView(cleanSym, "1m");
+    if (cachedView && cachedView.length < 10) {
+      this.candleProvider.clear(cleanSym);
+    }
 
     const res = await this.getEvaluator().evaluateSymbol(cleanSym, price);
 

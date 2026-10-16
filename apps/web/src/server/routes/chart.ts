@@ -102,6 +102,43 @@ chartRoute.get("/bars", async (c) => {
   }
 });
 
+async function notifyAlertsForTick(
+  env: Env,
+  ticker: string,
+  price: number,
+): Promise<number> {
+  if (!env.DB || !env.ALERTS_DO) return 0;
+  let totalFired = 0;
+  try {
+    const upper = ticker.toUpperCase();
+    const bare = upper.includes(":") ? upper.split(":")[1] ?? upper : upper;
+    const nse = `NSE:${bare}`;
+    const bse = `BSE:${bare}`;
+
+    const rows = await env.DB.prepare(
+      "SELECT DISTINCT userId FROM user_alerts WHERE status = 'active' AND (symbol = ? OR symbol = ? OR symbol = ? OR symbol = ?)",
+    )
+      .bind(upper, bare, nse, bse)
+      .all<{ userId: string }>();
+
+    if (rows.results && rows.results.length > 0) {
+      for (const row of rows.results) {
+        if (!row.userId) continue;
+        try {
+          const stub = env.ALERTS_DO.get(env.ALERTS_DO.idFromName(`user:${row.userId}`));
+          const res = await stub.simulateTick(upper, price, row.userId);
+          totalFired += res.fired;
+        } catch (err) {
+          console.warn("[simulate-tick] Error notifying user AlertsDO:", row.userId, err);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[simulate-tick] Error querying user_alerts:", err);
+  }
+  return totalFired;
+}
+
 // ── POST /api/chart/simulate-tick ─────────────────────────────────────────────
 chartRoute.post("/simulate-tick", async (c) => {
   try {
@@ -126,8 +163,9 @@ chartRoute.post("/simulate-tick", async (c) => {
     const id = c.env.CHART_DO.idFromName("global");
     const chartDO = c.env.CHART_DO.get(id);
     const updatedBar = await chartDO.simulateTick(ticker, price, body.volume);
+    const alertsFired = await notifyAlertsForTick(c.env, ticker, price);
 
-    return c.json({ ok: true, ticker, price, bar: updatedBar });
+    return c.json({ ok: true, ticker, price, bar: updatedBar, alertsFired });
   } catch (err) {
     console.error("[chart/simulate-tick] error:", err);
     return c.json(
@@ -158,8 +196,9 @@ chartRoute.get("/simulate-tick", async (c) => {
     const id = c.env.CHART_DO.idFromName("global");
     const chartDO = c.env.CHART_DO.get(id);
     const updatedBar = await chartDO.simulateTick(ticker, price);
+    const alertsFired = await notifyAlertsForTick(c.env, ticker, price);
 
-    return c.json({ ok: true, ticker, price, bar: updatedBar });
+    return c.json({ ok: true, ticker, price, bar: updatedBar, alertsFired });
   } catch (err) {
     console.error("[chart/simulate-tick] error:", err);
     return c.json(

@@ -192,13 +192,14 @@ export class AlertEvaluator {
   ): Promise<{ fired: AlertFiredEvent[]; changed?: Alert }> {
     const { registry, store, candleProvider, triggerStore } = this.deps;
 
-    if (tickLtp !== undefined && tickLtp > 0) {
-      candleProvider.applyTick(symbol, alert.timeframe, tickLtp, nowMs);
-    }
-
-    const ohlcv = await candleProvider.getBars(symbol, alert.timeframe);
+    // Ensure historical bars are loaded into buffer before applying live tick
+    let ohlcv = await candleProvider.getBars(symbol, alert.timeframe);
     if (!ohlcv || ohlcv.length === 0) {
       return { fired: [] };
+    }
+
+    if (tickLtp !== undefined && tickLtp > 0) {
+      ohlcv = candleProvider.applyTick(symbol, alert.timeframe, tickLtp, nowMs);
     }
 
     const lastIdx = ohlcv.length - 1;
@@ -251,15 +252,14 @@ export class AlertEvaluator {
 
         const price =
           tickLtp !== undefined && tickLtp > 0 ? tickLtp : (ohlcv.close[lastIdx] ?? 0);
-        const message =
-          ev.message ||
-          renderMessage(alert.messageTemplate, {
-            symbol,
-            name: alert.name,
-            close: price,
-            value: null,
-            timeIso: nowIso,
-          });
+        const rawTemplate = ev.message || alert.messageTemplate;
+        const message = renderMessage(rawTemplate, {
+          symbol,
+          name: alert.name,
+          close: price,
+          value: null,
+          timeIso: nowIso,
+        });
 
         const log: AlertLog = {
           id: this.newId("log"),

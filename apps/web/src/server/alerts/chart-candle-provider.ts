@@ -22,6 +22,7 @@ export interface ChartBarsFetcher {
 
 interface CandleBuffer {
   count: number;
+  seeded: boolean;
   readonly open: Float64Array;
   readonly high: Float64Array;
   readonly low: Float64Array;
@@ -30,9 +31,10 @@ interface CandleBuffer {
   readonly timestamp: Float64Array;
 }
 
-function createBuffer(bars: readonly OHLCV[] = []): CandleBuffer {
+function createBuffer(bars: readonly OHLCV[] = [], seeded = false): CandleBuffer {
   const buf: CandleBuffer = {
     count: 0,
+    seeded,
     open: new Float64Array(MAX_BARS),
     high: new Float64Array(MAX_BARS),
     low: new Float64Array(MAX_BARS),
@@ -89,7 +91,7 @@ export class ChartCandleProvider {
   async getBars(symbol: string, timeframe: string): Promise<OhlcvView> {
     const key = this.channelKey(symbol, timeframe);
     const existing = this.buffers.get(key);
-    if (existing) {
+    if (existing && existing.seeded && existing.count > 0) {
       return toOhlcvView(existing);
     }
 
@@ -101,7 +103,19 @@ export class ChartCandleProvider {
     const promise = (async () => {
       try {
         const bars = await this.chartFetcher.getBars(symbol, timeframe, { limit: MAX_BARS });
-        const buf = createBuffer(bars);
+        const buf = createBuffer(bars, true);
+        if (existing && !existing.seeded && existing.count > 0) {
+          const lastIdx = existing.count - 1;
+          const tickPrice = existing.close[lastIdx];
+          const tickTime = existing.timestamp[lastIdx];
+          if (tickPrice !== undefined && tickTime !== undefined && buf.count > 0) {
+            const bufLastIdx = buf.count - 1;
+            const bufLastTime = buf.timestamp[bufLastIdx];
+            if (bufLastTime !== undefined && tickTime >= bufLastTime) {
+              buf.close[bufLastIdx] = tickPrice;
+            }
+          }
+        }
         this.buffers.set(key, buf);
         return toOhlcvView(buf);
       } finally {
@@ -127,7 +141,7 @@ export class ChartCandleProvider {
    */
   setBars(symbol: string, timeframe: string, bars: readonly OHLCV[]): OhlcvView {
     const key = this.channelKey(symbol, timeframe);
-    const buf = createBuffer(bars);
+    const buf = createBuffer(bars, true);
     this.buffers.set(key, buf);
     return toOhlcvView(buf);
   }
@@ -218,16 +232,19 @@ export class ChartCandleProvider {
     let buf = this.buffers.get(key);
 
     if (!buf) {
-      buf = createBuffer([
-        {
-          time: barTime,
-          open: price,
-          high: price,
-          low: price,
-          close: price,
-          volume: volume ?? 0,
-        },
-      ]);
+      buf = createBuffer(
+        [
+          {
+            time: barTime,
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: volume ?? 0,
+          },
+        ],
+        false,
+      );
       this.buffers.set(key, buf);
       return toOhlcvView(buf);
     }
@@ -281,8 +298,22 @@ export class ChartCandleProvider {
     this.buffers.delete(this.channelKey(symbol, timeframe));
   }
 
-  clear(): void {
-    this.buffers.clear();
-    this.inFlightFetches.clear();
+  clear(symbol?: string): void {
+    if (!symbol) {
+      this.buffers.clear();
+      this.inFlightFetches.clear();
+      return;
+    }
+    const upper = symbol.toUpperCase();
+    for (const key of this.buffers.keys()) {
+      if (key.startsWith(`${upper}:`)) {
+        this.buffers.delete(key);
+      }
+    }
+    for (const key of this.inFlightFetches.keys()) {
+      if (key.startsWith(`${upper}:`)) {
+        this.inFlightFetches.delete(key);
+      }
+    }
   }
 }

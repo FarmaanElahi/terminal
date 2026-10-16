@@ -217,6 +217,15 @@ export class ChartAlertLinesManager {
         .setModifyTooltip("Drag to adjust alert price")
         .setCancelTooltip("Cancel alert");
 
+      // Remove quantity display (default is 0)
+      line.setQuantity?.("");
+      line.setQuantityBorderColor?.("transparent");
+      line.setQuantityBackgroundColor?.("transparent");
+      line.setQuantityTextColor?.("transparent");
+
+      // Move drag handle and label to center of the chart pane
+      line.setLineLength?.(50, "percentage");
+
       line.onMoving(() => {
         this.draggingAlertIds.add(alert.id);
         line

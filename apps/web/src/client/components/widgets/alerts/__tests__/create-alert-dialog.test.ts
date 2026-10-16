@@ -463,4 +463,31 @@ describe("Prefill configuration", () => {
     expect(state.prefill?.timeframe).toBe("1m");
     useAlertDialog.getState().close();
   });
+
+  it("stores and delivers script alert prefill with targetPrice for automatic script opening", () => {
+    const prefill: AlertDialogPrefill = {
+      symbol: "NSE:FCL",
+      alertType: "script",
+      targetPrice: 1394,
+    };
+
+    useAlertDialog.getState().openCreate(prefill);
+    const state = useAlertDialog.getState();
+    expect(state.open).toBe(true);
+    expect(state.prefill?.alertType).toBe("script");
+    expect(state.prefill?.targetPrice).toBe(1394);
+    expect(state.prefill?.symbol).toBe("NSE:FCL");
+
+    // Test the generated script formula format for script prefill with targetPrice
+    const bareTicker = "FCL";
+    const generatedScript = `buy = CROSSOVER(C, ${prefill.targetPrice})\nalertcondition(buy, "Price Crossed Above ${prefill.targetPrice}", "${bareTicker} crossed above ${prefill.targetPrice} at {{close}}", freq="once_per_bar")`;
+
+    const validation = validateAlertFormula(generatedScript);
+    expect(validation.events.length).toBe(1);
+    expect(validation.events[0]?.title).toBe("Price Crossed Above 1394");
+    expect(validation.events[0]?.freq).toBe("once_per_bar");
+
+    useAlertDialog.getState().close();
+  });
 });
+

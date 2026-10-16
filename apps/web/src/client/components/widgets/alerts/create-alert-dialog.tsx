@@ -358,10 +358,21 @@ export function CreateAlertDialog({
       setFrequency("once_per_minute");
       setPriceOperator(prefill?.priceOperator ?? "crossover");
       setTargetPrice(prefill?.targetPrice !== undefined ? String(prefill.targetPrice) : "");
-      setScriptFormula(prefill?.formula ?? "");
+
+      const bareTicker = initialSymbol?.includes(":")
+        ? initialSymbol.split(":")[1] ?? initialSymbol
+        : initialSymbol ?? "Symbol";
+
+      const defaultScript =
+        prefill?.formula ??
+        (initialType === "script" && prefill?.targetPrice !== undefined
+          ? `buy = CROSSOVER(C, ${prefill.targetPrice})\nalertcondition(buy, "Price Crossed Above ${prefill.targetPrice}", "${bareTicker} crossed above ${prefill.targetPrice} at {{close}}", freq="once_per_bar")`
+          : "");
+
+      setScriptFormula(defaultScript);
       setValidationState(
-        prefill?.formula
-          ? validateScript(prefill.formula, "once_per_minute")
+        defaultScript
+          ? validateScript(defaultScript, "once_per_minute")
           : {
               isValid: false,
               message: "Enter an alert script...",
@@ -482,8 +493,8 @@ export function CreateAlertDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="max-h-[85vh] max-w-xl flex flex-col p-6 gap-3 overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
             {symbol ? (
               <SymbolLogo symbol={symbol} logoid={symbolMeta.logoid} className="h-5 w-5" />
@@ -508,7 +519,7 @@ export function CreateAlertDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-3.5 pt-1">
+        <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-3.5 pt-1 overscroll-contain">
           {/* Mode Switcher: Segmented toggle on create, locked badge on edit */}
           {editing ? (
             <div className="flex items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs">
@@ -650,11 +661,11 @@ export function CreateAlertDialog({
                 </Field>
               </div>
 
-              <Field label="Formula Script (CodeMirror with Autocomplete)">
+              <Field label="Formula Script (with autocomplete)">
                 <FormulaEditor
                   value={scriptFormula}
                   onChange={setScriptFormula}
-                  height="160px"
+                  height="130px"
                   placeholder='buy = CROSSOVER(C, SMA(C, 20))&#10;alertcondition(buy, "Buy Signal", "Price crossed above SMA 20", freq="once_per_bar")'
                 />
               </Field>
@@ -726,7 +737,7 @@ export function CreateAlertDialog({
           {error ? <div className="text-[11px] text-destructive">{error}</div> : null}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 pt-2 border-t border-border/40">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>

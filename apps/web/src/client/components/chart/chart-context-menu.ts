@@ -60,32 +60,13 @@ export function registerChartContextMenu(
           position: "top",
           text:
             roundedPrice !== null
-              ? `Add alert at current position (${roundedPrice.toFixed(2)})`
-              : "Add alert at current position",
-          click: () => {
-            if (roundedPrice !== null) {
-              useAlertDialog.getState().openCreate({
-                symbol: rawSym,
-                alertType: "price",
-                targetPrice: roundedPrice,
-                priceOperator: "crossover",
-              });
-            } else {
-              useAlertDialog.getState().openCreate({
-                symbol: rawSym,
-                alertType: "price",
-                priceOperator: "crossover",
-              });
-            }
-          },
-        },
-        {
-          position: "top",
-          text: "Add script alert",
+              ? `Add script alert on ${bare} @ ${roundedPrice.toFixed(2)}`
+              : `Add script alert on ${bare}`,
           click: () => {
             useAlertDialog.getState().openCreate({
               symbol: rawSym,
               alertType: "script",
+              targetPrice: roundedPrice ?? undefined,
             });
           },
         },

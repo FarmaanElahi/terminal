@@ -70,7 +70,7 @@ describe("chart-context-menu", () => {
     expect(ctx.widget.onContextMenu).toHaveBeenCalledTimes(1);
 
     const items = ctx.getItems(120.50);
-    expect(items).toHaveLength(4);
+    expect(items).toHaveLength(3);
 
     expect(items[0]).toEqual({
       position: "top",
@@ -80,17 +80,11 @@ describe("chart-context-menu", () => {
 
     expect(items[1]).toEqual({
       position: "top",
-      text: "Add alert at current position (120.50)",
+      text: "Add script alert on RELIANCE @ 120.50",
       click: expect.any(Function),
     });
 
     expect(items[2]).toEqual({
-      position: "top",
-      text: "Add script alert",
-      click: expect.any(Function),
-    });
-
-    expect(items[3]).toEqual({
       position: "top",
       text: "-",
     });
@@ -103,7 +97,7 @@ describe("chart-context-menu", () => {
     const items = ctx.getItems(3450.25);
 
     expect(items[0]?.text).toBe("Add alert on TCS @ 3450.25");
-    expect(items[1]?.text).toBe("Add alert at current position (3450.25)");
+    expect(items[1]?.text).toBe("Add script alert on TCS @ 3450.25");
 
     ctx.cleanup();
   });
@@ -113,15 +107,15 @@ describe("chart-context-menu", () => {
 
     const zeroPriceItems = ctx.getItems(0);
     expect(zeroPriceItems[0]?.text).toBe("Add alert on INFY");
-    expect(zeroPriceItems[1]?.text).toBe("Add alert at current position");
+    expect(zeroPriceItems[1]?.text).toBe("Add script alert on INFY");
 
     const negativePriceItems = ctx.getItems(-10);
     expect(negativePriceItems[0]?.text).toBe("Add alert on INFY");
-    expect(negativePriceItems[1]?.text).toBe("Add alert at current position");
+    expect(negativePriceItems[1]?.text).toBe("Add script alert on INFY");
 
     const nanPriceItems = ctx.getItems(Number.NaN);
     expect(nanPriceItems[0]?.text).toBe("Add alert on INFY");
-    expect(nanPriceItems[1]?.text).toBe("Add alert at current position");
+    expect(nanPriceItems[1]?.text).toBe("Add script alert on INFY");
 
     ctx.cleanup();
   });
@@ -161,7 +155,7 @@ describe("chart-context-menu", () => {
     ctx.cleanup();
   });
 
-  it("triggers openCreate with targetPrice on Item 2 click when price is valid", () => {
+  it("triggers openCreate with script alertType and targetPrice on Item 2 click when price is valid", () => {
     const ctx = setupContextMenu("NSE:RELIANCE");
     const items = ctx.getItems(120.50);
 
@@ -171,25 +165,25 @@ describe("chart-context-menu", () => {
     expect(state.open).toBe(true);
     expect(state.prefill).toEqual({
       symbol: "NSE:RELIANCE",
-      alertType: "price",
+      alertType: "script",
       targetPrice: 120.50,
-      priceOperator: "crossover",
     });
 
     ctx.cleanup();
   });
 
-  it("triggers openCreate with script alertType on Item 3 click", () => {
+  it("triggers openCreate with script alertType without targetPrice on Item 2 click when price is invalid", () => {
     const ctx = setupContextMenu("NSE:RELIANCE");
-    const items = ctx.getItems(120.50);
+    const items = ctx.getItems(0);
 
-    items[2]?.click?.();
+    items[1]?.click?.();
 
     const state = useAlertDialog.getState();
     expect(state.open).toBe(true);
     expect(state.prefill).toEqual({
       symbol: "NSE:RELIANCE",
       alertType: "script",
+      targetPrice: undefined,
     });
 
     ctx.cleanup();

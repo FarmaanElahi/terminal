@@ -17,6 +17,12 @@ function createMockOrderLine(initialPrice = 0) {
   let lineWidth = 0;
   let modifyTooltip = "";
   let cancelTooltip = "";
+  let quantity = "";
+  let quantityBorderColor = "";
+  let quantityBackgroundColor = "";
+  let quantityTextColor = "";
+  let lineLength = 0;
+  let lineLengthType = "";
   let movingCb: (() => void) | null = null;
   let moveCb: (() => Promise<void> | void) | null = null;
   let cancelCb: (() => Promise<void> | void) | null = null;
@@ -63,6 +69,32 @@ function createMockOrderLine(initialPrice = 0) {
       cancelTooltip = t;
       return line;
     }),
+    setQuantity: vi.fn((q: string) => {
+      quantity = q;
+      return line;
+    }),
+    setQuantityBorderColor: vi.fn((c: string) => {
+      quantityBorderColor = c;
+      return line;
+    }),
+    setQuantityBackgroundColor: vi.fn((c: string) => {
+      quantityBackgroundColor = c;
+      return line;
+    }),
+    setQuantityTextColor: vi.fn((c: string) => {
+      quantityTextColor = c;
+      return line;
+    }),
+    setLineLength: vi.fn((len: number, type: string) => {
+      lineLength = len;
+      lineLengthType = type;
+      return line;
+    }),
+    getQuantity: vi.fn(() => quantity),
+    getQuantityBorderColor: vi.fn(() => quantityBorderColor),
+    getQuantityBackgroundColor: vi.fn(() => quantityBackgroundColor),
+    getQuantityTextColor: vi.fn(() => quantityTextColor),
+    getLineLength: vi.fn(() => ({ length: lineLength, type: lineLengthType })),
     getPrice: vi.fn(() => price),
     getText: vi.fn(() => text),
     getLineColor: vi.fn(() => lineColor),
@@ -247,6 +279,11 @@ describe("ChartAlertLinesManager", () => {
     expect(line?.setLineWidth).toHaveBeenCalledWith(1);
     expect(line?.setModifyTooltip).toHaveBeenCalledWith("Drag to adjust alert price");
     expect(line?.setCancelTooltip).toHaveBeenCalledWith("Cancel alert");
+    expect(line?.setQuantity).toHaveBeenCalledWith("");
+    expect(line?.setQuantityBorderColor).toHaveBeenCalledWith("transparent");
+    expect(line?.setQuantityBackgroundColor).toHaveBeenCalledWith("transparent");
+    expect(line?.setQuantityTextColor).toHaveBeenCalledWith("transparent");
+    expect(line?.setLineLength).toHaveBeenCalledWith(50, "percentage");
 
     manager.dispose();
   });

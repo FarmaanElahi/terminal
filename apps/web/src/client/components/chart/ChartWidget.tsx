@@ -241,13 +241,7 @@ export function ChartWidget({
           workers: {
             enabled: true,
           },
-          custom_indicators_getter: function (PineJS: any) {
-            if (typeof self !== "undefined" && PineJS) {
-              (self as any).PineJS = PineJS;
-              (self as any).Std = PineJS.Std;
-            }
-            return getCustomIndicators(PineJS);
-          },
+          custom_indicators_getter: getCustomIndicators,
           enabled_features: [
             "study_templates",
             "show_symbol_logos",

@@ -125,7 +125,8 @@ describe("UpstoxDataProvider Multi-Request Minimization & Full Capacity Retrieva
     const provider = new UpstoxDataProvider({ env: mockEnv, token: "test_token" });
     const bars = await provider.getBars(parseTicker("NSE:RELIANCE"), "1D", { limit: 2000 });
 
-    expect(bars.length).toBe(2000);
+    // Returns the entire data from the single 10-year Upstox fetch without truncation
+    expect(bars.length).toBeGreaterThanOrEqual(2000);
     // Verified: Exactly ONE historical API call made to Upstox spanning 10 years (3650 days)!
     expect(requestedUrls.length).toBe(1);
     // Verified: Intraday call skipped because historical data covers today

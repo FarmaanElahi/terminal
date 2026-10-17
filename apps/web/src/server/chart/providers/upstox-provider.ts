@@ -224,6 +224,8 @@ export function getUpstoxV3MaxSpanDays(unit: string, interval: number): number {
   return 30;
 }
 
+
+
 /**
  * Calculates a lookback fromDate string in IST based on timeframe plan and target limit.
  * Accounts for weekends, Indian market holidays, and non-trading periods.
@@ -783,6 +785,7 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     const targetLimit = range.limit && range.limit > 0 ? range.limit : 500;
     const startOfTodayMs = getStartOfTodayIstMs();
     // Prioritize firstDataRequest if supplied by TradingView:
+
     // Intraday API is ONLY called on firstDataRequest === true.
     // When firstDataRequest is false (scrolling left / pagination), intraday API is NEVER hit.
     const isLiveQuery = range.firstDataRequest !== undefined
@@ -1039,8 +1042,12 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
       bars = aggregateToCustomInterval(bars, plan.aggregateIntervalMs);
     }
 
-    return this.applyLimit(bars, targetLimit);
+    // Return the entire data retrieved from the time span without artificial truncation
+    return bars;
   }
+
+
+
 
 
 
@@ -1365,12 +1372,8 @@ export class UpstoxDataProvider implements IUpstreamDataProvider {
     return result;
   }
 
-  private applyLimit(bars: OHLCV[], limit?: number): OHLCV[] {
-    if (typeof limit === "number" && limit > 0 && bars.length > limit) {
-      return bars.slice(bars.length - limit);
-    }
-    return bars;
-  }
+
+
 
   private calculateDefaultFromDate(toDateStr: string, plan: V3TimeframePlan): string {
     return calculateLookbackDate(toDateStr, plan, 500);

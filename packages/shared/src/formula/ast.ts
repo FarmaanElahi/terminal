@@ -15,7 +15,6 @@ export type Node =
   | FuncCall
   | Assignment
   | Ternary
-  | AlertCondition
   | AlertCall
   | ScriptNode;
 
@@ -95,19 +94,16 @@ export interface Ternary {
   readonly falseExpr: Node;
 }
 
-export interface AlertCondition {
-  readonly kind: "alertcondition";
-  readonly condition: Node;
-  readonly title: string;
+export interface AlertCall {
+  readonly kind: "alert";
+  readonly condition?: Node;
+  readonly title?: string;
   readonly message: string;
   readonly freq?: string;
 }
 
-export interface AlertCall {
-  readonly kind: "alert";
-  readonly message: string;
-  readonly freq?: string;
-}
+/** Backward-compatibility alias for AlertCall */
+export type AlertCondition = AlertCall;
 
 export interface ScriptNode {
   readonly kind: "script";
@@ -167,18 +163,32 @@ export const alertCondition = (
   title: string,
   message: string,
   freq?: string,
-): AlertCondition => ({
-  kind: "alertcondition",
+): AlertCall => ({
+  kind: "alert",
   condition,
   title,
   message,
   ...(freq !== undefined ? { freq } : {}),
 });
-export const alertCall = (message: string, freq?: string): AlertCall => ({
-  kind: "alert",
-  message,
-  ...(freq !== undefined ? { freq } : {}),
-});
+export const alertCall = (
+  messageOrCondition: string | Node,
+  messageOrFreq?: string,
+  freq?: string,
+): AlertCall => {
+  if (typeof messageOrCondition === "string") {
+    return {
+      kind: "alert",
+      message: messageOrCondition,
+      ...(messageOrFreq !== undefined ? { freq: messageOrFreq } : {}),
+    };
+  }
+  return {
+    kind: "alert",
+    condition: messageOrCondition,
+    message: messageOrFreq ?? "Alert condition triggered",
+    ...(freq !== undefined ? { freq } : {}),
+  };
+};
 export const script = (
   statements: readonly Node[],
   returns: Node | null = null,

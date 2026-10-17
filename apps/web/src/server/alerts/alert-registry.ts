@@ -39,7 +39,7 @@ export class AlertRegistry {
     const prev = this.alerts.get(alert.id);
     if (prev) this.unindex(prev);
     this.alerts.set(alert.id, alert);
-    if (alert.target === "symbol" && alert.symbol) {
+    if (alert.status === "active" && alert.target === "symbol" && alert.symbol) {
       this.indexSymbol(alert.symbol, alert.id);
     }
     // Editing the rule invalidates edge state.
@@ -54,6 +54,11 @@ export class AlertRegistry {
       for (const sym of existing) {
         this.unindexSymbol(sym, alertId);
       }
+    }
+    const alert = this.alerts.get(alertId);
+    if (!alert || alert.status !== "active") {
+      this.listAlertSymbols.delete(alertId);
+      return;
     }
     const newSet = new Set<string>();
     for (const sym of symbols) {
@@ -131,8 +136,17 @@ export class AlertRegistry {
   getMonitoredChannels(): Set<string> {
     const set = new Set<string>();
     for (const alert of this.alerts.values()) {
-      if (alert.status === "active" && alert.target === "symbol" && alert.symbol) {
-        set.add(`${alert.symbol.toUpperCase()}:${alert.timeframe}`);
+      if (alert.status !== "active") continue;
+      if (alert.target === "symbol" && alert.symbol) {
+        const tf = alert.alertType === "price" ? "T" : alert.timeframe;
+        set.add(`${alert.symbol.toUpperCase()}:${tf}`);
+      } else if (alert.target === "list") {
+        const listSymbols = this.listAlertSymbols.get(alert.id);
+        if (listSymbols) {
+          for (const sym of listSymbols) {
+            set.add(`${sym.toUpperCase()}:${alert.timeframe}`);
+          }
+        }
       }
     }
     return set;

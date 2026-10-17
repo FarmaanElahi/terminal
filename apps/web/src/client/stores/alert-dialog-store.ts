@@ -6,7 +6,13 @@
  */
 
 import { create } from "zustand";
-import type { Alert, AlertTarget, AlertTimeframe, AlertType } from "../../server/alerts/types.js";
+import type {
+  Alert,
+  AlertPlotConfig,
+  AlertTarget,
+  AlertTimeframe,
+  AlertType,
+} from "../../server/alerts/types.js";
 import type { PriceOperator } from "../components/widgets/alerts/create-alert-dialog.js";
 
 export interface AlertDialogPrefill {
@@ -18,6 +24,7 @@ export interface AlertDialogPrefill {
   alertType?: AlertType;
   targetPrice?: number;
   priceOperator?: PriceOperator;
+  plotConfig?: AlertPlotConfig;
   timeframe?: AlertTimeframe;
 }
 

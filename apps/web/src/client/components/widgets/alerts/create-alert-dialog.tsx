@@ -1,8 +1,13 @@
 /**
- * Create / edit alert modal with Price Alert and Script Alert modes.
+ * Create / edit alert modal with Price Alert, Plot Alert, and Script Alert modes.
  */
 
-import { preprocess, validateAlertFormula, type AlertEventDef } from "@terminal/shared";
+import {
+  preprocess,
+  validatePlotFormula,
+  validateScriptAlertFormula,
+  type AlertEventDef,
+} from "@terminal/shared";
 import { AlertCircle, Bell, CheckCircle2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useState } from "react";
@@ -10,9 +15,12 @@ import type {
   Alert,
   AlertFrequency,
   AlertInput,
+  AlertPlotConfig,
   AlertSound,
   AlertTimeframe,
   AlertType,
+  PlotAlertFrequency,
+  PriceAlertFrequency,
 } from "../../../../server/alerts/types";
 import { alertTransport } from "../../../lib/alert-transport";
 import { cleanSymbol, useSymbolMeta } from "../../../lib/symbol-format.js";
@@ -32,7 +40,6 @@ import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../ui/select";
 import { SymbolLogo } from "../symbol-logo.js";
-import { SymbolSearchPanel } from "../symbol-search-panel";
 import { FormulaEditor } from "./formula-editor";
 import { SoundPicker } from "./sound-picker";
 
@@ -47,11 +54,25 @@ export const TIMEFRAME_OPTIONS: Array<{ value: AlertTimeframe; label: string }> 
   { value: "1W", label: "1W" },
 ];
 
-export const FREQUENCY_OPTIONS: Array<{ value: AlertFrequency; label: string }> = [
+export const PRICE_FREQUENCY_OPTIONS: Array<{ value: PriceAlertFrequency; label: string }> = [
+  { value: "every_time", label: "Every time" },
   { value: "once", label: "Only once" },
+];
+
+export const PLOT_FREQUENCY_OPTIONS: Array<{ value: PlotAlertFrequency; label: string }> = [
+  { value: "once", label: "Only once" },
+  { value: "once_per_bar", label: "Once per bar" },
+  { value: "once_per_bar_close", label: "Once per bar close" },
+  { value: "once_per_minute", label: "Once per minute" },
+];
+
+export const FREQUENCY_OPTIONS: Array<{ value: AlertFrequency; label: string }> = [
+  { value: "every_time", label: "Every time" },
+  { value: "once", label: "Only once" },
+  { value: "once_per_bar", label: "Once per bar" },
+  { value: "once_per_bar_close", label: "Once per bar close" },
   { value: "once_per_minute", label: "Once per minute" },
   { value: "once_per_hour", label: "Once per hour" },
-  { value: "once_per_bar", label: "Once per bar" },
   { value: "once_per_day", label: "Once per day" },
 ];
 
@@ -65,7 +86,7 @@ export const PRICE_OPERATOR_OPTIONS: Array<{ value: PriceOperator; label: string
 
 /**
  * Two-way decompilation parser: splits fn(arg1, arg2) into LHS and RHS inputs
- * respecting nested parentheses. Also supports unwrapping alertcondition(...) calls.
+ * respecting nested parentheses.
  */
 export function parseEventFormula(formula: string): {
   operator: PriceOperator;
@@ -73,7 +94,7 @@ export function parseEventFormula(formula: string): {
   rhs: string;
 } | null {
   const trimmed = formula.trim();
-  const alertCondMatch = /^alertcondition\s*\(\s*([A-Za-z0-9_]+\s*\([\s\S]*?\))\s*,/i.exec(trimmed);
+  const alertCondMatch = /^alert(?:condition)?\s*\(\s*([A-Za-z0-9_]+\s*\([\s\S]*?\))\s*,/i.exec(trimmed);
   const targetStr = alertCondMatch ? alertCondMatch[1] ?? trimmed : trimmed;
 
   const match = /^(CROSSOVER|CROSSUNDER|CROSS)\s*\(([\s\S]*)\)$/i.exec(targetStr);
@@ -107,8 +128,7 @@ export function parseEventFormula(formula: string): {
 }
 
 /**
- * Auto-generates alertcondition formula behind the scenes for Price Alerts:
- * alertcondition(CROSSOVER(C, ${target}), "Price Crossed Above ${target}", "${symbol} crossed above ${target} at {{close}}", freq="${freq}")
+ * Auto-generates formula behind the scenes for Price Alerts.
  */
 export function generatePriceAlertFormula(options: {
   symbol: string;
@@ -122,24 +142,8 @@ export function generatePriceAlertFormula(options: {
       : options.operator === "cross"
         ? "CROSS"
         : "CROSSOVER";
-  const opLabel =
-    options.operator === "crossunder"
-      ? "Crossed Below"
-      : options.operator === "cross"
-        ? "Crossed"
-        : "Crossed Above";
-  const opText =
-    options.operator === "crossunder"
-      ? "crossed below"
-      : options.operator === "cross"
-        ? "crossed"
-        : "crossed above";
-
   const target = options.targetPrice;
-  const symbol = options.symbol;
-  const freq = options.frequency;
-
-  return `alertcondition(${opFunc}(C, ${target}), "Price ${opLabel} ${target}", "${symbol} ${opText} ${target} at {{close}}", freq="${freq}")`;
+  return `${opFunc}(C, ${target})`;
 }
 
 /**
@@ -160,7 +164,7 @@ export function formatPriceAlertPreview(options: {
       : options.operator === "crossunder"
         ? "crosses below"
         : "crosses";
-  const num = typeof options.targetPrice === "number" ? options.targetPrice : parseFloat(options.targetPrice);
+  const num = typeof options.targetPrice === "number" ? options.targetPrice : parseFloat(String(options.targetPrice));
   const formattedPrice = !Number.isNaN(num)
     ? num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : "0.00";
@@ -168,8 +172,35 @@ export function formatPriceAlertPreview(options: {
 }
 
 /**
+ * Formats a live human-readable preview for a Plot Alert.
+ * Example: "Trigger when RELIANCE RSI(14) crosses above 70.00 on 5m chart"
+ */
+export function formatPlotAlertPreview(options: {
+  symbol: string;
+  formula: string;
+  operator: PriceOperator;
+  targetValue: number | string;
+  timeframe?: string;
+}): string {
+  const rawSym = options.symbol || "Symbol";
+  const sym = rawSym.includes(":") ? rawSym.split(":")[1] ?? rawSym : rawSym;
+  const verb =
+    options.operator === "crossover"
+      ? "crosses above"
+      : options.operator === "crossunder"
+        ? "crosses below"
+        : "crosses";
+  const num = typeof options.targetValue === "number" ? options.targetValue : parseFloat(String(options.targetValue));
+  const formattedVal = !Number.isNaN(num)
+    ? num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : "0.00";
+  const tf = options.timeframe ? ` on ${options.timeframe} chart` : "";
+  const formulaLabel = options.formula.trim() || "plot";
+  return `Trigger when ${sym} ${formulaLabel} ${verb} ${formattedVal}${tf}`;
+}
+
+/**
  * Formats validation success banner text.
- * Example: "Valid script (2 conditions detected: 'TTM Squeeze Active' [once_per_bar], 'TTM Squeeze Fired' [once_per_minute])"
  */
 export function formatValidationSuccess(
   events: readonly AlertEventDef[],
@@ -184,7 +215,6 @@ export function formatValidationSuccess(
 
 /**
  * Formats formula validation error with exact line number.
- * Example: "Line 4: Alert script has no condition to evaluate. Either add alertcondition() or end with a condition."
  */
 export function formatFormulaError(err: unknown, formula: string): string {
   let message = err instanceof Error ? err.message : String(err);
@@ -198,10 +228,6 @@ export function formatFormulaError(err: unknown, formula: string): string {
 
   if (err && typeof err === "object" && "position" in err) {
     position = (err as { position?: number }).position;
-  }
-
-  if (message.includes("no condition to trigger on")) {
-    message = "Alert script has no condition to evaluate. Either add alertcondition() or end with a condition.";
   }
 
   let lineNum = 1;
@@ -221,18 +247,47 @@ export interface ScriptValidationResult {
   events?: readonly AlertEventDef[];
 }
 
-export function validateScript(formula: string, defaultFreq: string = "once_per_bar"): ScriptValidationResult {
+export interface PlotValidationResult {
+  isValid: boolean;
+  message: string;
+}
+
+export function validatePlot(formula: string): PlotValidationResult {
   const trimmed = formula.trim();
   if (!trimmed) {
     return {
       isValid: false,
-      message: "Script is empty. Enter an alert formula or script.",
+      message: "Plot indicator is empty. Enter a numeric expression (e.g. RSI(14)).",
     };
   }
 
   try {
     const { body, params } = preprocess(trimmed);
-    const res = validateAlertFormula(body, { params });
+    validatePlotFormula(body, { params });
+    return {
+      isValid: true,
+      message: "Valid plot indicator (returns numeric series)",
+    };
+  } catch (err) {
+    return {
+      isValid: false,
+      message: formatFormulaError(err, trimmed),
+    };
+  }
+}
+
+export function validateScript(formula: string, defaultFreq: string = "once_per_bar"): ScriptValidationResult {
+  const trimmed = formula.trim();
+  if (!trimmed) {
+    return {
+      isValid: false,
+      message: "Script is empty. Enter an alert script containing alert() calls.",
+    };
+  }
+
+  try {
+    const { body, params } = preprocess(trimmed);
+    const res = validateScriptAlertFormula(body, { params });
     return {
       isValid: true,
       message: formatValidationSuccess(res.events, defaultFreq),
@@ -248,16 +303,21 @@ export function validateScript(formula: string, defaultFreq: string = "once_per_
 
 /**
  * Determines immutable locked alertType when editing an existing alert.
- * Returns "price" or "script" based on alert metadata.
+ * The alertType stored on the alert is the sole authority — never infer from
+ * formula content, as a script formula may contain CROSSOVER() or other
+ * constructs that would incorrectly classify it as a price alert.
  */
 export function determineLockedAlertType(
-  editing?: Partial<Pick<Alert, "alertType" | "priceConfig" | "formula">>,
+  editing?: Partial<Pick<Alert, "alertType" | "priceConfig" | "plotConfig" | "formula">>,
   fallback: AlertType = "price",
 ): AlertType {
   if (!editing) return fallback;
-  if (editing.alertType === "price" || editing.priceConfig !== undefined) return "price";
+  if (editing.alertType === "plot") return "plot";
+  if (editing.alertType === "price") return "price";
   if (editing.alertType === "script") return "script";
-  if (editing.formula && parseEventFormula(editing.formula) !== null) return "price";
+  // No alertType field — fall back to presence of config objects only
+  if (editing.plotConfig !== undefined) return "plot";
+  if (editing.priceConfig !== undefined) return "price";
   return "script";
 }
 
@@ -284,17 +344,27 @@ export function CreateAlertDialog({
   const currentSymbol = useLayoutStore((s) => s.globalContext.symbol);
   const settings = usePrefsStore((s) => s.settings);
 
-  // Alert Type: "price" | "script"
+  // Alert Type: "price" | "plot" | "script"
   const [alertType, setAlertType] = useState<AlertType>("price");
 
   // Strictly symbol-tied
   const [symbol, setSymbol] = useState<string | undefined>(undefined);
   const [timeframe, setTimeframe] = useState<AlertTimeframe>("5m");
-  const [frequency, setFrequency] = useState<AlertFrequency>("once_per_minute");
 
   // Price Alert Form State
   const [priceOperator, setPriceOperator] = useState<PriceOperator>("crossover");
   const [targetPrice, setTargetPrice] = useState<string>("");
+  const [priceFrequency, setPriceFrequency] = useState<PriceAlertFrequency>("every_time");
+
+  // Plot Alert Form State
+  const [plotFormula, setPlotFormula] = useState<string>("RSI(14)");
+  const [plotOperator, setPlotOperator] = useState<PriceOperator>("crossover");
+  const [targetValue, setTargetValue] = useState<string>("70");
+  const [plotFrequency, setPlotFrequency] = useState<PlotAlertFrequency>("once_per_bar");
+  const [plotValidationState, setPlotValidationState] = useState<PlotValidationResult>({
+    isValid: true,
+    message: "Valid plot indicator (returns numeric series)",
+  });
 
   // Script Alert Form State
   const [scriptFormula, setScriptFormula] = useState<string>("");
@@ -323,12 +393,11 @@ export function CreateAlertDialog({
     if (editing) {
       const initialType = determineLockedAlertType(editing);
       setAlertType(initialType);
-      const isPrice = initialType === "price";
       setSymbol(editing.symbol);
       setTimeframe(editing.timeframe ?? "5m");
-      setFrequency(editing.frequency);
 
-      if (isPrice) {
+      if (initialType === "price") {
+        setPriceFrequency(editing.frequency === "once" ? "once" : "every_time");
         if (editing.priceConfig) {
           setPriceOperator(editing.priceConfig.operator);
           setTargetPrice(String(editing.priceConfig.targetPrice));
@@ -339,6 +408,14 @@ export function CreateAlertDialog({
             setTargetPrice(parsed.rhs);
           }
         }
+      } else if (initialType === "plot") {
+        const plc = editing.plotConfig;
+        const initialPlot = plc?.formula ?? editing.formula;
+        setPlotFormula(initialPlot);
+        setPlotOperator(plc?.operator ?? "crossover");
+        setTargetValue(String(plc?.targetValue ?? 0));
+        setPlotFrequency((editing.frequency as PlotAlertFrequency) ?? "once_per_bar");
+        setPlotValidationState(validatePlot(initialPlot));
       } else {
         setScriptFormula(editing.formula);
         setValidationState(validateScript(editing.formula, editing.frequency));
@@ -355,9 +432,16 @@ export function CreateAlertDialog({
       setAlertType(initialType);
       setSymbol(initialSymbol);
       setTimeframe(prefill?.timeframe ?? "1m");
-      setFrequency("once_per_minute");
+      setPriceFrequency("every_time");
       setPriceOperator(prefill?.priceOperator ?? "crossover");
       setTargetPrice(prefill?.targetPrice !== undefined ? String(prefill.targetPrice) : "");
+
+      const initialPlot = prefill?.plotConfig?.formula ?? "RSI(14)";
+      setPlotFormula(initialPlot);
+      setPlotOperator(prefill?.plotConfig?.operator ?? "crossover");
+      setTargetValue(prefill?.plotConfig?.targetValue !== undefined ? String(prefill.plotConfig.targetValue) : "70");
+      setPlotFrequency("once_per_bar");
+      setPlotValidationState(validatePlot(initialPlot));
 
       const bareTicker = initialSymbol?.includes(":")
         ? initialSymbol.split(":")[1] ?? initialSymbol
@@ -366,13 +450,13 @@ export function CreateAlertDialog({
       const defaultScript =
         prefill?.formula ??
         (initialType === "script" && prefill?.targetPrice !== undefined
-          ? `buy = CROSSOVER(C, ${prefill.targetPrice})\nalertcondition(buy, "Price Crossed Above ${prefill.targetPrice}", "${bareTicker} crossed above ${prefill.targetPrice} at {{close}}", freq="once_per_bar")`
+          ? `buy = CROSSOVER(C, ${prefill.targetPrice})\nalert(buy, "Price Crossed Above ${prefill.targetPrice}", freq="once_per_bar")`
           : "");
 
       setScriptFormula(defaultScript);
       setValidationState(
         defaultScript
-          ? validateScript(defaultScript, "once_per_minute")
+          ? validateScript(defaultScript, "once_per_bar")
           : {
               isValid: false,
               message: "Enter an alert script...",
@@ -390,22 +474,48 @@ export function CreateAlertDialog({
   useEffect(() => {
     if (alertType !== "script") return;
     const timer = setTimeout(() => {
-      setValidationState(validateScript(scriptFormula, frequency));
+      setValidationState(validateScript(scriptFormula, "once_per_bar"));
     }, 200);
 
     return () => clearTimeout(timer);
-  }, [scriptFormula, alertType, frequency]);
+  }, [scriptFormula, alertType]);
+
+  // Debounced live plot validation (200ms)
+  useEffect(() => {
+    if (alertType !== "plot") return;
+    const timer = setTimeout(() => {
+      setPlotValidationState(validatePlot(plotFormula));
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [plotFormula, alertType]);
 
   const numTargetPrice = parseFloat(targetPrice);
   const isTargetPriceValid = !Number.isNaN(numTargetPrice) && numTargetPrice > 0;
+
+  const numTargetValue = parseFloat(targetValue);
+  const isTargetValueValid = !Number.isNaN(numTargetValue);
 
   const canSave = useMemo(() => {
     if (saving || !symbol) return false;
     if (alertType === "price") {
       return isTargetPriceValid;
     }
+    if (alertType === "plot") {
+      return isTargetValueValid && plotValidationState.isValid && plotFormula.trim().length > 0;
+    }
     return validationState.isValid && scriptFormula.trim().length > 0;
-  }, [saving, symbol, alertType, isTargetPriceValid, validationState.isValid, scriptFormula]);
+  }, [
+    saving,
+    symbol,
+    alertType,
+    isTargetPriceValid,
+    isTargetValueValid,
+    plotValidationState.isValid,
+    plotFormula,
+    validationState.isValid,
+    scriptFormula,
+  ]);
 
   const pricePreviewText = useMemo(() => {
     return formatPriceAlertPreview({
@@ -415,6 +525,18 @@ export function CreateAlertDialog({
       timeframe,
     });
   }, [symbolMeta.bare, symbol, priceOperator, isTargetPriceValid, numTargetPrice, timeframe]);
+
+  const plotPreviewText = useMemo(() => {
+    return formatPlotAlertPreview({
+      symbol: symbolMeta.bare || symbol || "Symbol",
+      formula: plotFormula,
+      operator: plotOperator,
+      targetValue: isTargetValueValid ? numTargetValue : 0,
+      timeframe,
+    });
+  }, [symbolMeta.bare, symbol, plotFormula, plotOperator, isTargetValueValid, numTargetValue, timeframe]);
+
+  const displayTicker = symbolMeta.bare;
 
   const save = async (): Promise<void> => {
     if (!symbol) return;
@@ -428,7 +550,7 @@ export function CreateAlertDialog({
         symbol,
         operator: priceOperator,
         targetPrice: numTargetPrice,
-        frequency,
+        frequency: priceFrequency,
       });
 
       const opLabel =
@@ -449,9 +571,38 @@ export function CreateAlertDialog({
         },
         target: "symbol",
         symbol,
-        timeframe: timeframe ?? "1m",
+        timeframe: "1m",
         formula,
-        frequency,
+        frequency: priceFrequency,
+        sound,
+        notifyInApp,
+        notifyPush,
+        name: finalName,
+        ...(message.trim() ? { messageTemplate: message.trim() } : {}),
+      };
+    } else if (alertType === "plot") {
+      const opLabel =
+        plotOperator === "crossunder"
+          ? "Crossing Below"
+          : plotOperator === "cross"
+            ? "Crossing"
+            : "Crossing Above";
+      const fallbackTicker = displayTicker || (symbol.includes(":") ? symbol.split(":")[1] ?? symbol : symbol);
+      const defaultPlotName = `${fallbackTicker} ${plotFormula.trim()} ${opLabel} ${numTargetValue.toFixed(2)}`;
+      const finalName = name.trim() ? name.trim() : defaultPlotName;
+
+      input = {
+        alertType: "plot",
+        plotConfig: {
+          formula: plotFormula.trim(),
+          operator: plotOperator,
+          targetValue: numTargetValue,
+        },
+        target: "symbol",
+        symbol,
+        timeframe,
+        formula: plotFormula.trim(),
+        frequency: plotFrequency,
         sound,
         notifyInApp,
         notifyPush,
@@ -465,7 +616,7 @@ export function CreateAlertDialog({
         symbol,
         timeframe,
         formula: scriptFormula.trim(),
-        frequency,
+        frequency: "every_time",
         sound,
         notifyInApp,
         notifyPush,
@@ -488,9 +639,6 @@ export function CreateAlertDialog({
     }
   };
 
-  const displayTicker = symbolMeta.bare;
-  const companyName = symbolMeta.companyName;
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-xl flex flex-col p-6 gap-3 overflow-hidden">
@@ -505,17 +653,12 @@ export function CreateAlertDialog({
                 <>
                   <span className="text-muted-foreground font-normal">on</span>
                   <span className="font-mono text-primary font-semibold">{displayTicker}</span>
-                  {companyName ? (
-                    <span className="text-muted-foreground text-xs font-normal truncate max-w-[220px]" title={companyName}>
-                      ({companyName})
-                    </span>
-                  ) : null}
                 </>
               ) : null}
             </span>
           </DialogTitle>
-          <DialogDescription>
-            Configure price threshold alerts or custom script-based event triggers.
+          <DialogDescription className="sr-only">
+            Create or edit alert
           </DialogDescription>
         </DialogHeader>
 
@@ -527,6 +670,10 @@ export function CreateAlertDialog({
               {alertType === "price" ? (
                 <span className="px-2 py-0.5 text-xs font-semibold rounded bg-primary/20 text-primary">
                   Price Alert
+                </span>
+              ) : alertType === "plot" ? (
+                <span className="px-2 py-0.5 text-xs font-semibold rounded bg-emerald-500/20 text-emerald-400">
+                  Plot Alert
                 </span>
               ) : (
                 <span className="px-2 py-0.5 text-xs font-semibold rounded bg-purple-500/20 text-purple-400">
@@ -549,6 +696,17 @@ export function CreateAlertDialog({
               </button>
               <button
                 type="button"
+                onClick={() => setAlertType("plot")}
+                className={`flex-1 cursor-pointer rounded py-1.5 text-center font-medium transition-colors ${
+                  alertType === "plot"
+                    ? "bg-background text-foreground shadow-xs font-semibold"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Plot Alert
+              </button>
+              <button
+                type="button"
                 onClick={() => setAlertType("script")}
                 className={`flex-1 cursor-pointer rounded py-1.5 text-center font-medium transition-colors ${
                   alertType === "script"
@@ -561,14 +719,6 @@ export function CreateAlertDialog({
             </div>
           )}
 
-          {/* Strictly Symbol-tied Input */}
-          <Field label={`Symbol${displayTicker ? ` — ${displayTicker}` : ""}`}>
-            <SymbolSearchPanel
-              currentSymbols={symbol ? [symbol] : []}
-              onPick={(s) => setSymbol(s)}
-              placeholder="Search symbol to change..."
-            />
-          </Field>
 
           {/* Price Alert Form */}
           {alertType === "price" ? (
@@ -606,12 +756,15 @@ export function CreateAlertDialog({
               </div>
 
               <Field label="Frequency">
-                <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
+                <Select
+                  value={priceFrequency}
+                  onValueChange={(v) => setPriceFrequency(v as PriceAlertFrequency)}
+                >
                   <SelectTrigger className="h-8 text-xs font-medium">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {FREQUENCY_OPTIONS.map((f) => (
+                    {PRICE_FREQUENCY_OPTIONS.map((f) => (
                       <SelectItem key={f.value} value={f.value}>
                         {f.label}
                       </SelectItem>
@@ -626,8 +779,8 @@ export function CreateAlertDialog({
                 <span className="leading-snug">{pricePreviewText}</span>
               </div>
             </div>
-          ) : (
-            /* Script Alert Form */
+          ) : alertType === "plot" ? (
+            /* Plot Alert Form */
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Timeframe">
@@ -645,13 +798,16 @@ export function CreateAlertDialog({
                   </Select>
                 </Field>
 
-                <Field label="Default Frequency">
-                  <Select value={frequency} onValueChange={(v) => setFrequency(v as AlertFrequency)}>
+                <Field label="Frequency">
+                  <Select
+                    value={plotFrequency}
+                    onValueChange={(v) => setPlotFrequency(v as PlotAlertFrequency)}
+                  >
                     <SelectTrigger className="h-8 text-xs font-medium">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {FREQUENCY_OPTIONS.map((f) => (
+                      {PLOT_FREQUENCY_OPTIONS.map((f) => (
                         <SelectItem key={f.value} value={f.value}>
                           {f.label}
                         </SelectItem>
@@ -661,12 +817,89 @@ export function CreateAlertDialog({
                 </Field>
               </div>
 
+              <Field label="Plot Indicator Expression (must return numeric series)">
+                <Input
+                  value={plotFormula}
+                  onChange={(e) => setPlotFormula(e.target.value)}
+                  placeholder="e.g. RSI(14) or SMA(C, 20) or MACD_HIST()"
+                  className="font-mono text-xs h-8"
+                />
+              </Field>
+
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Event">
+                  <Select
+                    value={plotOperator}
+                    onValueChange={(v) => setPlotOperator(v as PriceOperator)}
+                  >
+                    <SelectTrigger className="h-8 text-xs font-medium">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRICE_OPERATOR_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field label="Target Value">
+                  <Input
+                    type="number"
+                    step="0.05"
+                    value={targetValue}
+                    onChange={(e) => setTargetValue(e.target.value)}
+                    placeholder="e.g. 70"
+                    className="font-mono text-xs h-8"
+                  />
+                </Field>
+              </div>
+
+              {/* Live Pre-Save Plot Validation Banner */}
+              {plotValidationState.isValid ? (
+                <div className="flex items-start gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-400">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="font-medium leading-relaxed">{plotValidationState.message}</span>
+                </div>
+              ) : (
+                <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                  <span className="font-medium leading-relaxed">{plotValidationState.message}</span>
+                </div>
+              )}
+
+              {/* Live Preview Card */}
+              <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-card/60 p-3 text-xs text-foreground/90 font-medium">
+                <Bell className="h-4 w-4 text-primary shrink-0" />
+                <span className="leading-snug">{plotPreviewText}</span>
+              </div>
+            </div>
+          ) : (
+            /* Script Alert Form */
+            <div className="flex flex-col gap-3">
+              <Field label="Timeframe">
+                <Select value={timeframe} onValueChange={(v) => setTimeframe(v as AlertTimeframe)}>
+                  <SelectTrigger className="h-8 text-xs font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TIMEFRAME_OPTIONS.map((tf) => (
+                      <SelectItem key={tf.value} value={tf.value}>
+                        {tf.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+
               <Field label="Formula Script (with autocomplete)">
                 <FormulaEditor
                   value={scriptFormula}
                   onChange={setScriptFormula}
                   height="130px"
-                  placeholder='buy = CROSSOVER(C, SMA(C, 20))&#10;alertcondition(buy, "Buy Signal", "Price crossed above SMA 20", freq="once_per_bar")'
+                  placeholder='buy = CROSSOVER(C, SMA(C, 20))&#10;alert(buy, "Buy Signal", freq="once_per_bar")'
                 />
               </Field>
 

@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { renderToString } from "react-dom/server";
 import { useAlertToastStore } from "../alert-toast-store.js";
-import { NoticeCard } from "../../components/widgets/alerts/alert-toast-stack.js";
+import {
+  NoticeCard,
+  ToastCard,
+} from "../../components/widgets/alerts/alert-toast-stack.js";
 
 describe("Alert Notice Toast System", () => {
   beforeEach(() => {
@@ -248,5 +251,55 @@ describe("Alert Notice Toast System", () => {
     };
     store.push(secondEvent);
     expect(useAlertToastStore.getState().toasts).toHaveLength(2);
+  });
+
+  it("renders price alert ToastCard without company name and without two-line footer block", () => {
+    const toast = {
+      id: "toast-price-1",
+      logId: "log-price-1",
+      alertType: "price" as const,
+      alertId: "alert-price-1",
+      symbol: "NSE:PCJEWELLER",
+      name: "PCJEWELLER Crossing Above 158.00",
+      message: "PCJEWELLER crossed above 158.00 at 158.20",
+      price: 158.20,
+      sound: "bell" as const,
+      timeframe: "1m",
+      timestamp: new Date().toISOString(),
+    };
+
+    const html = renderToString(React.createElement(ToastCard, { toast }));
+    expect(html).toContain("PCJEWELLER");
+    expect(html).toContain("PCJEWELLER crossed above 158.00 at 158.20");
+    expect(html).toContain("View Chart");
+    // No company name
+    expect(html).not.toContain("PC Jeweller Ltd");
+    // No two-line footer with timeframe "1m"
+    expect(html).not.toContain("· 1m");
+  });
+
+  it("renders other flow (script/plot alert) ToastCard with price and timeframe", () => {
+    const toast = {
+      id: "toast-script-1",
+      logId: "log-script-1",
+      alertType: "script" as const,
+      alertId: "alert-script-1",
+      symbol: "NSE:RELIANCE",
+      name: "TTM Squeeze Fired",
+      message: "TTM Squeeze Fired on 15m",
+      price: 2850.50,
+      sound: "bell" as const,
+      timeframe: "15m",
+      timestamp: new Date().toISOString(),
+    };
+
+    const html = renderToString(React.createElement(ToastCard, { toast }));
+    expect(html).toContain("RELIANCE");
+    expect(html).toContain("TTM Squeeze Fired on 15m");
+    expect(html).toContain("15m");
+    expect(html).toContain("2,850.5");
+    expect(html).toContain("View Chart");
+    // No company name
+    expect(html).not.toContain("Reliance Industries Limited");
   });
 });

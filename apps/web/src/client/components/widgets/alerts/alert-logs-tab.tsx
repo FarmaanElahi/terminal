@@ -28,7 +28,14 @@ function AlertLogRow({
   isUnread: boolean;
   onSelect: (symbol: string) => void;
 }): React.ReactElement {
-  const { bare, companyName, canonicalSymbol } = useSymbolMeta(log.symbol);
+  const { bare, canonicalSymbol } = useSymbolMeta(log.symbol);
+  const isPrice =
+    log.alertType === "price" ||
+    log.timeframe === "1m" ||
+    log.message.includes("crossed") ||
+    log.message.includes("Crossing") ||
+    log.name.includes("Crossing") ||
+    log.name.includes("crossed");
 
   return (
     <li>
@@ -36,7 +43,7 @@ function AlertLogRow({
         type="button"
         onClick={() => onSelect(canonicalSymbol)}
         className="group flex w-full cursor-pointer items-start gap-2.5 border-b border-border/50 px-2.5 py-2 text-left transition-colors hover:bg-muted/30"
-        title={`Focus ${bare}${companyName ? ` (${companyName})` : ""} in Chart`}
+        title={bare ? `Focus ${bare} in Chart` : undefined}
       >
         <span
           className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -51,11 +58,6 @@ function AlertLogRow({
                 {bare}
               </span>
             </div>
-            {companyName ? (
-              <span className="truncate text-[11px] text-muted-foreground font-normal max-w-[160px]">
-                {companyName}
-              </span>
-            ) : null}
             <span className="ml-auto font-mono text-xs font-medium text-foreground">
               {log.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
             </span>
@@ -68,11 +70,17 @@ function AlertLogRow({
             {log.message}
           </span>
 
-          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            <span className="truncate max-w-[240px]">{cleanAlertName(log.name)}</span>
-            <span>·</span>
-            <span className="font-mono">{log.timeframe}</span>
-          </div>
+          {!isPrice ? (
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+              <span className="truncate max-w-[240px]">{cleanAlertName(log.name)}</span>
+              {log.timeframe ? (
+                <>
+                  <span>·</span>
+                  <span className="font-mono">{log.timeframe}</span>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </button>
     </li>

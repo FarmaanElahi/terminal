@@ -19,6 +19,8 @@ import {
   parse,
   validateScreenerFormula,
   validateAlertFormula,
+  validateScriptAlertFormula,
+  validatePlotFormula,
   type UserFuncDef,
 } from "./parser.js";
 import {
@@ -802,7 +804,7 @@ describe("Phase 1: AST constructors", () => {
     expect(
       alertCondition(binop(">", field("C"), num(100)), "Buy", "Close high", "once_per_bar"),
     ).toEqual({
-      kind: "alertcondition",
+      kind: "alert",
       condition: {
         kind: "binop",
         op: ">",
@@ -1045,8 +1047,8 @@ describe("Phase 1: Alert handling and validation", () => {
     expect(ast1.kind).toBe("script");
     if (ast1.kind === "script") {
       const stmt = ast1.statements[0];
-      expect(stmt?.kind).toBe("alertcondition");
-      if (stmt?.kind === "alertcondition") {
+      expect(stmt?.kind).toBe("alert");
+      if (stmt?.kind === "alert") {
         expect(stmt.title).toBe("High Price");
         expect(stmt.message).toBe("Price above 100");
         expect(stmt.freq).toBe("once_per_bar");
@@ -1367,8 +1369,138 @@ describe("Phase 1: Lookback analysis", () => {
       expect(ast.statements.length).toBe(3);
       expect(ast.statements[0]?.kind).toBe("assign");
       expect(ast.statements[1]?.kind).toBe("assign");
-      expect(ast.statements[2]?.kind).toBe("alertcondition");
+      expect(ast.statements[2]?.kind).toBe("alert");
     }
   });
 });
+
+describe("Unified Alerts Architecture: Formula Engine Validation & Execution", () => {
+  describe("validatePlotFormula", () => {
+    test("accepts standard numeric indicator formulas", () => {
+      expect(() => validatePlotFormula("RSI(14)")).not.toThrow();
+      expect(() => validatePlotFormula("SMA(C, 20)")).not.toThrow();
+      expect(() => validatePlotFormula("EMA(C, 9) - EMA(C, 21)")).not.toThrow();
+      expect(() => validatePlotFormula("MACD_HIST(C, 12, 26, 9)")).not.toThrow();
+      expect(() => validatePlotFormula("ATR(14)")).not.toThrow();
+    });
+
+    test("accepts multi-line script returning numeric series", () => {
+      const script = `
+        fast = EMA(C, 12)
+        slow = EMA(C, 26)
+        fast - slow
+      `;
+      expect(() => validatePlotFormula(script)).not.toThrow();
+    });
+
+    test("rejects boolean condition expressions", () => {
+      expect(() => validatePlotFormula("C > 100")).toThrow(FormulaError);
+      expect(() => validatePlotFormula("C > 100")).toThrow(
+        /Plot formula must return a numeric value, not a boolean condition/,
+      );
+      expect(() => validatePlotFormula("CROSSOVER(EMA(C, 9), EMA(C, 21))")).toThrow(
+        /Plot formula must return a numeric value, not a boolean condition/,
+      );
+      expect(() => validatePlotFormula("RSI(14) > 70")).toThrow(
+        /Plot formula must return a numeric value, not a boolean condition/,
+      );
+    });
+
+    test("rejects scripts with alert() calls", () => {
+      expect(() => validatePlotFormula('alert("test")')).toThrow(FormulaError);
+      expect(() => validatePlotFormula('alert("test")')).toThrow(
+        /alert\(\) cannot be used in plot formula/,
+      );
+      expect(() => validatePlotFormula('alertcondition(C > 100, "T", "M")')).toThrow(
+        /alert\(\) cannot be used in plot formula/,
+      );
+    });
+
+    test("rejects scripts without return expressions", () => {
+      expect(() => validatePlotFormula("x = SMA(C, 20)\ny = EMA(C, 50)")).toThrow(
+        FormulaError,
+      );
+      expect(() => validatePlotFormula("x = SMA(C, 20)\ny = EMA(C, 50)")).toThrow(
+        /Plot formula has no return expression/,
+      );
+    });
+  });
+
+  describe("validateScriptAlertFormula", () => {
+    test("accepts script with alert(condition, message, freq)", () => {
+      const script = `
+        fast = EMA(C, 9)
+        slow = EMA(C, 21)
+        alert(CROSSOVER(fast, slow), "Bullish Cross", "once_per_bar")
+      `;
+      const res = validateScriptAlertFormula(script);
+      expect(res.events.length).toBe(1);
+      expect(res.events[0]?.message).toBe("Bullish Cross");
+      expect(res.events[0]?.freq).toBe("once_per_bar");
+    });
+
+    test("accepts script with multiple alert() calls", () => {
+      const script = `
+        alert(C > H1, "New High", freq="once_per_bar")
+        alert(C < L1, "New Low", freq="once_per_bar")
+      `;
+      const res = validateScriptAlertFormula(script);
+      expect(res.events.length).toBe(2);
+      expect(res.events[0]?.message).toBe("New High");
+      expect(res.events[1]?.message).toBe("New Low");
+    });
+
+    test("accepts legacy alertcondition() seamlessly as alert()", () => {
+      const script = `
+        alertcondition(CROSSOVER(C, 100), "Level 100", "Price crossed above 100", freq="once_per_bar")
+      `;
+      const res = validateScriptAlertFormula(script);
+      expect(res.events.length).toBe(1);
+      expect(res.events[0]?.title).toBe("Level 100");
+      expect(res.events[0]?.message).toBe("Price crossed above 100");
+    });
+
+    test("rejects scripts with zero alert() calls", () => {
+      expect(() => validateScriptAlertFormula("x = 10\ny = 20")).toThrow(FormulaError);
+      expect(() => validateScriptAlertFormula("x = 10\ny = 20")).toThrow(
+        /Script alert must contain at least one alert\(\) call/,
+      );
+      expect(() => validateScriptAlertFormula("CROSSOVER(C, 100)")).toThrow(
+        /Script alert must contain at least one alert\(\) call/,
+      );
+    });
+  });
+
+  describe("evaluateScript with alert() conditions", () => {
+    test("fires alert only when condition is true on latest bar", () => {
+      const sample = smallOhlcv(); // last bar: close is 115
+      const scriptTrue = `
+        alert(C > 100, "High Close", "once_per_bar")
+      `;
+      const resTrue = evaluateScript(parse(scriptTrue), sample);
+      expect(resTrue.events.length).toBe(1);
+      expect(resTrue.events[0]?.message).toBe("High Close");
+
+      const scriptFalse = `
+        alert(C > 500, "Impossible Close", "once_per_bar")
+      `;
+      const resFalse = evaluateScript(parse(scriptFalse), sample);
+      expect(resFalse.events.length).toBe(0);
+    });
+
+    test("supports multiple alerts with independent firing", () => {
+      const sample = smallOhlcv();
+      const script = `
+        alert(C > 100, "High Close", "once_per_bar")
+        alert(C > 500, "Impossible Close", "once_per_bar")
+        alert(V > 0, "Volume Active", "every_time")
+      `;
+      const res = evaluateScript(parse(script), sample);
+      expect(res.events.length).toBe(2);
+      expect(res.events[0]?.message).toBe("High Close");
+      expect(res.events[1]?.message).toBe("Volume Active");
+    });
+  });
+});
+
 

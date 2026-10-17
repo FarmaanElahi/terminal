@@ -5,7 +5,7 @@
  * alert cancellation from the chart, and symbol transition lifecycle.
  */
 
-import type { Alert } from "../../../server/alerts/types.js";
+import type { Alert, PriceAlertFrequency } from "../../../server/alerts/types.js";
 import { alertTransport } from "../../lib/alert-transport.js";
 import { cleanSymbol } from "../../lib/symbol-format.js";
 import { useAlertDialog } from "../../stores/alert-dialog-store.js";
@@ -15,11 +15,11 @@ import { generatePriceAlertFormula } from "../widgets/alerts/create-alert-dialog
 
 export const ALERT_LINE_COLOR = "#3b82f6";
 export const ALERT_LINE_COLOR_DRAG = "#94a3b8";
-export const ALERT_BADGE_BG = "#1e293b";
-export const ALERT_BADGE_BG_DRAG = "#334155";
-export const ALERT_BADGE_BORDER = "#3b82f6";
+export const ALERT_BADGE_BG = "#ffffff";
+export const ALERT_BADGE_BG_DRAG = "#ffffff";
+export const ALERT_BADGE_BORDER = "#000000";
 export const ALERT_BADGE_BORDER_DRAG = "#94a3b8";
-export const ALERT_BADGE_TEXT = "#ffffff";
+export const ALERT_BADGE_TEXT = "#000000";
 
 /**
  * Robust symbol matcher that prevents cross-exchange line leaks.
@@ -108,6 +108,11 @@ export class ChartAlertLinesManager {
           symChangedSub?.unsubscribe?.(null, onSymChanged);
         } catch {}
       };
+    }
+
+    const liveSym = typeof chart.symbol === "function" ? chart.symbol() : undefined;
+    if (liveSym) {
+      this.currentSymbol = liveSym;
     }
 
     this.isReady = true;
@@ -214,7 +219,11 @@ export class ChartAlertLinesManager {
       }
 
       // Guard against race conditions when symbol changes or manager is disposed
-      if (seq !== this.symbolSeq || !this.isDataLoaded || !this.creatingAlertIds.has(alert.id)) {
+      if (
+        seq !== this.symbolSeq ||
+        !this.isDataLoaded ||
+        !this.creatingAlertIds.has(alert.id)
+      ) {
         try {
           line.remove?.();
         } catch {}
@@ -261,6 +270,13 @@ export class ChartAlertLinesManager {
           .setBodyBorderColor(ALERT_BADGE_BORDER_DRAG)
           .setBodyTextColor(ALERT_BADGE_TEXT)
           .setBodyBackgroundColor(ALERT_BADGE_BG_DRAG);
+
+        const moveRaw =
+          typeof line.getPrice === "function" ? line.getPrice() : 0;
+        if (moveRaw > 0) {
+          const movePrice = Math.round(moveRaw * 100) / 100;
+          line.setText?.(`Alert: ${opLabel} ${movePrice.toFixed(2)}`);
+        }
       });
 
       line.onMove(async () => {
@@ -270,11 +286,12 @@ export class ChartAlertLinesManager {
           .setBodyTextColor(ALERT_BADGE_TEXT)
           .setBodyBackgroundColor(ALERT_BADGE_BG_DRAG);
 
-        const rawPrice = typeof line.getPrice === "function" ? line.getPrice() : 0;
+        const rawPrice =
+          typeof line.getPrice === "function" ? line.getPrice() : 0;
         const newPrice = Math.round(rawPrice * 100) / 100;
         const oldPrice = alert.priceConfig?.targetPrice ?? 0;
 
-        if (newPrice === oldPrice) {
+        if (newPrice === oldPrice || newPrice <= 0) {
           line
             .setLineColor(ALERT_LINE_COLOR)
             .setBodyBorderColor(ALERT_BADGE_BORDER)
@@ -284,24 +301,40 @@ export class ChartAlertLinesManager {
           return;
         }
 
+        const validFreq: PriceAlertFrequency =
+          alert.frequency === "once" ? "once" : "every_time";
+
         const newFormula = generatePriceAlertFormula({
           symbol: alert.symbol ?? "",
           operator,
           targetPrice: newPrice,
-          frequency: alert.frequency ?? "once",
+          frequency: validFreq,
         });
-        const newName = `${bare} ${opLabel} ${newPrice.toFixed(2)}`;
+
+        const oldDefaultName = `${bare} ${opLabel} ${oldPrice.toFixed(2)}`;
+        const newDefaultName = `${bare} ${opLabel} ${newPrice.toFixed(2)}`;
+        const defaultNamePattern = new RegExp(
+          `^(${bare}|${alert.symbol}|NSE:${bare}|BSE:${bare})?\\s*(${opLabel}|Crossing Above|Crossing Below|Crossing)\\s*\\d+(\\.\\d+)?$`,
+          "i",
+        );
+        const isDefaultName =
+          !alert.name ||
+          alert.name === oldDefaultName ||
+          defaultNamePattern.test(alert.name);
+        const newName = isDefaultName ? newDefaultName : alert.name;
 
         try {
           await alertTransport.updateAlert(alert.id, {
             priceConfig: { operator, targetPrice: newPrice },
             formula: newFormula,
             name: newName,
+            frequency: validFreq,
           });
 
           alert.priceConfig = { operator, targetPrice: newPrice };
           alert.formula = newFormula;
           alert.name = newName;
+          alert.frequency = validFreq;
 
           line
             .setLineColor(ALERT_LINE_COLOR)
@@ -321,18 +354,20 @@ export class ChartAlertLinesManager {
                   symbol: alert.symbol ?? "",
                   operator,
                   targetPrice: oldPrice,
-                  frequency: alert.frequency ?? "once",
+                  frequency: validFreq,
                 });
-                const revertName = `${bare} ${opLabel} ${oldPrice.toFixed(2)}`;
+                const revertName = isDefaultName ? oldDefaultName : alert.name;
                 await alertTransport.updateAlert(alert.id, {
                   priceConfig: { operator, targetPrice: oldPrice },
                   formula: revertFormula,
                   name: revertName,
+                  frequency: validFreq,
                 });
 
                 alert.priceConfig = { operator, targetPrice: oldPrice };
                 alert.formula = revertFormula;
                 alert.name = revertName;
+                alert.frequency = validFreq;
 
                 const currentLine = this.activeLines.get(alert.id);
                 if (currentLine) {

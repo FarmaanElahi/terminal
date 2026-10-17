@@ -94,6 +94,10 @@ export class ChartDO extends DurableObject<Env> {
     timeframe: string,
     range?: BarRange,
   ): Promise<OHLCV[]> {
+    if (timeframe === "T") {
+      throw new Error("Historical bars are not supported for tick timeframe 'T'");
+    }
+
     await this.ensureInitialized();
     const symbol = parseTicker(ticker);
     const provider = this.registry.getProviderFor(symbol);
@@ -299,15 +303,17 @@ export class ChartDO extends DurableObject<Env> {
       }
     }
 
-    // Immediately send current forming bar if available
-    const currentBar = this.candleBuilder.getCurrentBar(symbol.raw, msg.timeframe);
-    if (currentBar) {
-      this.send(ws, {
-        type: "bar_update",
-        ticker: symbol.raw,
-        timeframe: msg.timeframe,
-        bar: currentBar,
-      });
+    // Immediately send current forming bar if available (not applicable for tick timeframe T)
+    if (msg.timeframe !== "T") {
+      const currentBar = this.candleBuilder.getCurrentBar(symbol.raw, msg.timeframe);
+      if (currentBar) {
+        this.send(ws, {
+          type: "bar_update",
+          ticker: symbol.raw,
+          timeframe: msg.timeframe,
+          bar: currentBar,
+        });
+      }
     }
   }
 
@@ -394,7 +400,17 @@ export class ChartDO extends DurableObject<Env> {
       const channel = `${rawSymbol}:${timeframe}`;
       const clients = this.channelClients.get(channel);
 
-      const updatedBar: OHLCV = this.candleBuilder.processTick(rawSymbol, timeframe, tick);
+      const updatedBar: OHLCV =
+        timeframe === "T"
+          ? {
+              time: tick.time,
+              open: tick.price,
+              high: tick.price,
+              low: tick.price,
+              close: tick.price,
+              volume: tick.volume ?? 0,
+            }
+          : this.candleBuilder.processTick(rawSymbol, timeframe, tick);
 
       if (clients && clients.size > 0) {
         const updateMsg: ServerChartMessage = {

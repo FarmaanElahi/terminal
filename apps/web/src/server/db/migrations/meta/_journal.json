@@ -43,6 +43,20 @@
       "when": 1791889257567,
       "tag": "0005_tearful_darkstar",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1792177709006,
+      "tag": "0006_flawless_shinobi_shaw",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1792181912570,
+      "tag": "0007_mean_goliath",
+      "breakpoints": true
     }
   ]
 }

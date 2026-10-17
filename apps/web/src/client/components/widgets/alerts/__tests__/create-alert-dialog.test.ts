@@ -8,10 +8,12 @@ import {
 import {
   determineLockedAlertType,
   formatFormulaError,
+  formatPlotAlertPreview,
   formatPriceAlertPreview,
   formatValidationSuccess,
   generatePriceAlertFormula,
   parseEventFormula,
+  validatePlot,
   validateScript,
 } from "../create-alert-dialog.js";
 import {
@@ -78,43 +80,29 @@ describe("parseEventFormula", () => {
 });
 
 describe("Price Alert Auto-Formula Generation", () => {
-  it("generates Crossing Above (crossover) formula with correct alertcondition structure", () => {
+  it("generates Crossing Above (crossover) formula with correct structure", () => {
     const formula = generatePriceAlertFormula({
       symbol: "NSE:RELIANCE",
       operator: "crossover",
       targetPrice: 2850,
-      frequency: "once_per_bar",
+      frequency: "every_time",
     });
 
-    expect(formula).toBe(
-      'alertcondition(CROSSOVER(C, 2850), "Price Crossed Above 2850", "NSE:RELIANCE crossed above 2850 at {{close}}", freq="once_per_bar")',
-    );
-
-    const validation = validateAlertFormula(formula);
-    expect(validation.events.length).toBe(1);
-    expect(validation.events[0]?.title).toBe("Price Crossed Above 2850");
-    expect(validation.events[0]?.freq).toBe("once_per_bar");
+    expect(formula).toBe("CROSSOVER(C, 2850)");
   });
 
-  it("generates Crossing Below (crossunder) formula with correct alertcondition structure", () => {
+  it("generates Crossing Below (crossunder) formula with correct structure", () => {
     const formula = generatePriceAlertFormula({
       symbol: "NSE:TCS",
       operator: "crossunder",
       targetPrice: 2500,
-      frequency: "once_per_minute",
+      frequency: "once",
     });
 
-    expect(formula).toBe(
-      'alertcondition(CROSSUNDER(C, 2500), "Price Crossed Below 2500", "NSE:TCS crossed below 2500 at {{close}}", freq="once_per_minute")',
-    );
-
-    const validation = validateAlertFormula(formula);
-    expect(validation.events.length).toBe(1);
-    expect(validation.events[0]?.title).toBe("Price Crossed Below 2500");
-    expect(validation.events[0]?.freq).toBe("once_per_minute");
+    expect(formula).toBe("CROSSUNDER(C, 2500)");
   });
 
-  it("generates Crossing (cross) formula with correct alertcondition structure", () => {
+  it("generates Crossing (cross) formula with correct structure", () => {
     const formula = generatePriceAlertFormula({
       symbol: "INFY",
       operator: "cross",
@@ -122,14 +110,7 @@ describe("Price Alert Auto-Formula Generation", () => {
       frequency: "once",
     });
 
-    expect(formula).toBe(
-      'alertcondition(CROSS(C, 1500.5), "Price Crossed 1500.5", "INFY crossed 1500.5 at {{close}}", freq="once")',
-    );
-
-    const validation = validateAlertFormula(formula);
-    expect(validation.events.length).toBe(1);
-    expect(validation.events[0]?.title).toBe("Price Crossed 1500.5");
-    expect(validation.events[0]?.freq).toBe("once");
+    expect(formula).toBe("CROSS(C, 1500.5)");
   });
 
   it("formats live preview card matching English spec", () => {
@@ -205,7 +186,7 @@ describe("Script Alert Validation Banner", () => {
     const result = validateScript(script);
     expect(result.isValid).toBe(false);
     expect(result.message).toBe(
-      "Line 4: Alert script has no condition to evaluate. Either add alertcondition() or end with a condition.",
+      "Line 4: Script alert must contain at least one alert() call",
     );
   });
 
@@ -219,7 +200,7 @@ describe("Script Alert Validation Banner", () => {
   it("reports empty script error", () => {
     const result = validateScript("   ");
     expect(result.isValid).toBe(false);
-    expect(result.message).toBe("Script is empty. Enter an alert formula or script.");
+    expect(result.message).toBe("Script is empty. Enter an alert script containing alert() calls.");
   });
 
   it("formatValidationSuccess utility handles custom frequencies", () => {
@@ -239,6 +220,33 @@ describe("Script Alert Validation Banner", () => {
     const err = new Error("Unexpected token");
     const formatted = formatFormulaError(err, "line 1\nline 2\nline 3");
     expect(formatted).toBe("Line 3: Unexpected token");
+  });
+});
+
+describe("Plot Alert Validation and Preview", () => {
+  it("validates numeric indicator expression as valid plot formula", () => {
+    const res = validatePlot("RSI(14)");
+    expect(res.isValid).toBe(true);
+    expect(res.message).toBe("Valid plot indicator (returns numeric series)");
+  });
+
+  it("rejects boolean expressions for plot alerts", () => {
+    const res = validatePlot("CROSSOVER(C, 100)");
+    expect(res.isValid).toBe(false);
+    expect(res.message).toContain("Plot formula must return a numeric value, not a boolean condition");
+  });
+
+  it("formats plot alert preview text correctly without currency symbol", () => {
+    const preview = formatPlotAlertPreview({
+      symbol: "NSE:RELIANCE",
+      formula: "RSI(14)",
+      operator: "crossover",
+      targetValue: 70,
+      timeframe: "5m",
+    });
+    expect(preview).toBe("Trigger when RELIANCE RSI(14) crosses above 70.00 on 5m chart");
+    expect(preview).not.toContain("₹");
+    expect(preview).not.toContain("$");
   });
 });
 
@@ -267,14 +275,15 @@ describe("Edit Mode Locking alertType", () => {
     expect(lockedType).toBe("script");
   });
 
-  it("infers 'price' alert type when formula contains simple CROSSOVER and priceConfig is absent", () => {
+  it("does not infer 'price' from formula content when alertType and priceConfig are absent", () => {
     const editingAlert = {
       formula: "CROSSOVER(C, 2850)",
     };
 
     const lockedType = determineLockedAlertType(editingAlert);
-    expect(lockedType).toBe("price");
+    expect(lockedType).toBe("script");
   });
+
 
   it("falls back to default alertType when not editing (create mode)", () => {
     expect(determineLockedAlertType(undefined, "price")).toBe("price");
@@ -291,7 +300,7 @@ describe("Formula Editor Autocomplete Completions", () => {
       "HIGHESTBARS", "LOWESTBARS", "CROSSOVER", "CROSSUNDER", "CROSS", "CHANGE",
       "ROC", "RSI", "STOCH", "CCI", "MOM", "CMO", "MACD_LINE", "MACD_SIGNAL",
       "MACD_HIST", "ABS", "SQRT", "ROUND", "NZ", "NA", "FIXNAN", "IFF",
-      "alertcondition", "alert",
+      "alert",
     ];
 
     expect(TA_FUNCTION_COMPLETIONS.length).toBe(requiredFunctions.length);
@@ -321,11 +330,12 @@ describe("Formula Editor Autocomplete Completions", () => {
     }
   });
 
-  it("contains the 3 required snippets", () => {
+  it("contains the required snippets without alertcondition", () => {
     expect(SNIPPET_COMPLETIONS.length).toBe(3);
 
     const labels = SNIPPET_COMPLETIONS.map((s) => s.label);
-    expect(labels).toContain("alertcondition");
+    expect(labels).toContain("alert");
+    expect(labels).not.toContain("alertcondition");
     expect(labels).toContain("CROSSOVER");
     expect(labels).toContain("PIVOTHIGH");
   });
@@ -349,7 +359,7 @@ describe("AlertListTab Badges & Frequency Formatting", () => {
       symbol: "NSE:RELIANCE",
       timeframe: "5m",
       formula: 'alertcondition(CROSSOVER(C, 2850), "Price Crossed Above 2850", "")',
-      frequency: "once_per_bar",
+      frequency: "every_time",
       triggerCount: 0,
       sound: "glass",
     };

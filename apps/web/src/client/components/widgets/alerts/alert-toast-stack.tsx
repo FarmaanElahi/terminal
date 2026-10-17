@@ -14,6 +14,7 @@ import {
   type AlertNotice,
   type AlertToast,
 } from "../../../stores/alert-toast-store.js";
+import { useAlertsStore } from "../../../stores/alerts-store.js";
 import { useLayoutStore } from "../../../stores/layout-store";
 import { SymbolLogo } from "../symbol-logo.js";
 
@@ -157,7 +158,7 @@ function timeAgo(iso: string, now: number): string {
 
 export function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement {
   const dismiss = useAlertToastStore((s) => s.dismiss);
-  const { bare, companyName, canonicalSymbol } = useSymbolMeta(toast.symbol);
+  const { bare, canonicalSymbol } = useSymbolMeta(toast.symbol);
   const [visible, setVisible] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -188,6 +189,11 @@ export function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement 
     dismiss(toast.id);
   };
 
+  const isPrice =
+    toast.alertType === "price" ||
+    useAlertsStore.getState().alerts.find((a) => a.id === toast.alertId)?.alertType === "price" ||
+    toast.name.includes("Crossing");
+
   return (
     <div
       role="alert"
@@ -211,11 +217,6 @@ export function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement 
               {bare}
             </span>
           </div>
-          {companyName ? (
-            <span className="truncate text-[10px] text-muted-foreground max-w-[110px]" title={companyName}>
-              {companyName}
-            </span>
-          ) : null}
           {toast.test ? (
             <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">TEST</span>
           ) : null}
@@ -232,24 +233,37 @@ export function ToastCard({ toast }: { toast: AlertToast }): React.ReactElement 
 
         <div className="text-xs font-medium leading-snug text-foreground">{toast.message}</div>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex flex-col">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {cleanAlertName(toast.name)} · {toast.timeframe}
-            </span>
-            <span className="font-mono text-sm font-semibold text-foreground">
-              {toast.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-            </span>
+        {isPrice ? (
+          <div className="flex items-center justify-end pt-0.5">
+            <button
+              type="button"
+              onClick={viewChart}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+            >
+              <LineChart className="h-3.5 w-3.5" />
+              View Chart
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={viewChart}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-          >
-            <LineChart className="h-3.5 w-3.5" />
-            View Chart
-          </button>
-        </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-col">
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                {cleanAlertName(toast.name)} · {toast.timeframe}
+              </span>
+              <span className="font-mono text-sm font-semibold text-foreground">
+                {toast.price.toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={viewChart}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+            >
+              <LineChart className="h-3.5 w-3.5" />
+              View Chart
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

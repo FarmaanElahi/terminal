@@ -40,6 +40,7 @@ import type {
   AlertLog,
   AlertPatch,
   AlertServerMessage,
+  AlertType,
 } from "./types.js";
 
 const THROTTLE_WINDOW_MS = 750;
@@ -117,8 +118,23 @@ export class AlertsDO extends DurableObject<Env> {
   // ─── Real-Time DO-to-DO Bar Pipeline ───────────────────────────────────────
 
   private handleIncomingBar(ticker: string, timeframe: string, bar: OHLCV): void {
+    if (timeframe === "T") {
+      // Incoming tick channel for price alerts
+      this.handleIncomingTick(ticker, bar.close);
+      return;
+    }
+
+    const prevView = this.candleProvider.getView(ticker, timeframe);
+    const lastBarTime =
+      prevView && prevView.length > 0 && prevView.timestamp
+        ? prevView.timestamp[prevView.length - 1]
+        : undefined;
+    const isNewBar = lastBarTime !== undefined && bar.time > lastBarTime;
+
     this.candleProvider.applyBar(ticker, timeframe, bar);
-    this.handleIncomingTick(ticker, bar.close);
+
+    // Evaluate timeframe-based Script/Plot alerts on alive forming candles as well as bar rollovers
+    void this.executeTickEvaluation(ticker, bar.close, isNewBar, { timeframe });
   }
 
   private handleIncomingTick(symbol: string, ltp: number): void {
@@ -129,7 +145,7 @@ export class AlertsDO extends DurableObject<Env> {
 
     if (elapsed >= THROTTLE_WINDOW_MS) {
       this.lastEvalTs.set(sym, now);
-      void this.executeTickEvaluation(sym, ltp);
+      void this.executeTickEvaluation(sym, ltp, false, { alertType: "price" });
     } else {
       this.pendingTicks.set(sym, ltp);
       if (!this.throttleTimers.has(sym)) {
@@ -140,7 +156,7 @@ export class AlertsDO extends DurableObject<Env> {
           this.pendingTicks.delete(sym);
           if (pendingPrice !== undefined) {
             this.lastEvalTs.set(sym, Date.now());
-            void this.executeTickEvaluation(sym, pendingPrice);
+            void this.executeTickEvaluation(sym, pendingPrice, false, { alertType: "price" });
           }
         }, remaining);
         this.throttleTimers.set(sym, timer);
@@ -148,9 +164,19 @@ export class AlertsDO extends DurableObject<Env> {
     }
   }
 
-  private async executeTickEvaluation(symbol: string, ltp: number): Promise<void> {
+  private async executeTickEvaluation(
+    symbol: string,
+    ltp: number,
+    isBarClosed = false,
+    options?: { alertType?: AlertType; timeframe?: string },
+  ): Promise<void> {
     try {
-      const { fired, changed } = await this.getEvaluator().evaluateSymbol(symbol, ltp);
+      const { fired, changed } = await this.getEvaluator().evaluateSymbol(
+        symbol,
+        ltp,
+        isBarClosed,
+        options,
+      );
 
       if (changed.length > 0) {
         this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });
@@ -259,6 +285,7 @@ export class AlertsDO extends DurableObject<Env> {
     this.registry.remove(id);
     await this.store.deleteAlert(id, this.userId);
     await this.triggerStore.deleteForAlert(id);
+    this.evaluator?.clearAlert(id);
     await this.syncMarketSubscriptions();
     this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });
     return true;
@@ -318,7 +345,29 @@ export class AlertsDO extends DurableObject<Env> {
     }
 
     const nowIso = new Date().toISOString();
-    const message = `[Test] ${renderMessage(a.messageTemplate, {
+    let testTpl = a.messageTemplate;
+    if (!testTpl) {
+      if (a.alertType === "price" && a.priceConfig) {
+        const opLabel =
+          a.priceConfig.operator === "crossunder"
+            ? "crossed below"
+            : a.priceConfig.operator === "cross"
+              ? "crossed"
+              : "crossed above";
+        const cleanSym = symbol.includes(":") ? symbol.split(":")[1] ?? symbol : symbol;
+        testTpl = `${cleanSym} ${opLabel} ${a.priceConfig.targetPrice.toFixed(2)}`;
+      } else if (a.alertType === "plot" && a.plotConfig) {
+        const opLabel =
+          a.plotConfig.operator === "crossunder"
+            ? "crossed below"
+            : a.plotConfig.operator === "cross"
+              ? "crossed"
+              : "crossed above";
+        testTpl = `${a.plotConfig.formula} ${opLabel} ${a.plotConfig.targetValue.toFixed(2)}`;
+      }
+    }
+
+    const message = `[Test] ${renderMessage(testTpl, {
       symbol,
       name: a.name,
       close: price > 0 ? price : null,
@@ -329,6 +378,7 @@ export class AlertsDO extends DurableObject<Env> {
     const log: AlertLog = {
       id: `log_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`,
       alertId: a.id,
+      alertType: a.alertType,
       name: a.name,
       symbol,
       price,
@@ -341,6 +391,7 @@ export class AlertsDO extends DurableObject<Env> {
     await this.store.appendLog(log, this.userId);
     const ev: AlertFiredEvent = {
       type: "alert_fired",
+      alertType: a.alertType,
       alertId: a.id,
       logId: log.id,
       name: a.name,
@@ -380,6 +431,7 @@ export class AlertsDO extends DurableObject<Env> {
     symbol: string,
     price: number,
     userId?: string,
+    timeframe?: string,
   ): Promise<{ fired: number }> {
     if (userId) await this.ensureUserId(userId);
     if (!this.isHydrated) await this.hydrateAlerts();
@@ -390,7 +442,14 @@ export class AlertsDO extends DurableObject<Env> {
       this.candleProvider.clear(cleanSym);
     }
 
-    const res = await this.getEvaluator().evaluateSymbol(cleanSym, price);
+    const options =
+      timeframe === "T"
+        ? { alertType: "price" as const }
+        : timeframe
+          ? { timeframe }
+          : undefined;
+
+    const res = await this.getEvaluator().evaluateSymbol(cleanSym, price, false, options);
 
     if (res.changed.length > 0) {
       this.broadcast({ type: "alerts_updated", alerts: this.registry.all() });

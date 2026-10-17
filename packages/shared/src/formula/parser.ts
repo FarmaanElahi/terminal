@@ -55,6 +55,7 @@ import {
 } from "./fields.js";
 import { getFunc, registeredNames } from "./functions.js";
 import { type Token, type TokenType, tokenize } from "./lexer.js";
+import { evaluate, type OhlcvView } from "./evaluator.js";
 
 export interface UserFuncDef {
   /** Expression body (no param lines). */
@@ -133,8 +134,126 @@ export function validateAlertFormula(
   return { ast, events };
 }
 
+export function validateScriptAlertFormula(
+  formula: string,
+  options: ParseOptions = {},
+): ValidatedAlertFormula {
+  const ast = parse(formula, options);
+
+  const events: AlertEventDef[] = [];
+  collectAlertEvents(ast, events);
+
+  if (events.length === 0) {
+    throw new FormulaError("Script alert must contain at least one alert() call", {
+      formula,
+    });
+  }
+
+  return { ast, events };
+}
+
+export function validatePlotFormula(
+  formula: string,
+  options: ParseOptions = {},
+): Node {
+  const ast = parse(formula, options);
+
+  if (hasAlertNodes(ast)) {
+    throw new FormulaError("alert() cannot be used in plot formula", {
+      formula,
+    });
+  }
+
+  if (ast.kind === "script" && ast.returns === null) {
+    throw new FormulaError(
+      "Plot formula has no return expression (only assignments found)",
+      { formula },
+    );
+  }
+
+  // Create synthetic 50-bar OHLCV buffer to verify return type is numeric
+  const len = 50;
+  const open = new Float64Array(len);
+  const high = new Float64Array(len);
+  const low = new Float64Array(len);
+  const close = new Float64Array(len);
+  const volume = new Float64Array(len);
+  const timestamp = new Float64Array(len);
+  const baseTime = 1700000000000;
+
+  for (let i = 0; i < len; i++) {
+    const p = 100 + i * 0.5 + Math.sin(i / 5) * 2;
+    open[i] = p - 0.2;
+    high[i] = p + 1.0;
+    low[i] = p - 1.0;
+    close[i] = p;
+    volume[i] = 1000 + i * 10;
+    timestamp[i] = baseTime + i * 60000;
+  }
+
+  const dummyOhlcv: OhlcvView = {
+    length: len,
+    open,
+    high,
+    low,
+    close,
+    volume,
+    timestamp,
+  };
+
+  function isBooleanExpression(node: Node): boolean {
+    if (node.kind === "binop") {
+      const op = node.op;
+      if (
+        op === ">" ||
+        op === "<" ||
+        op === ">=" ||
+        op === "<=" ||
+        op === "==" ||
+        op === "!=" ||
+        op === "AND" ||
+        op === "OR"
+      ) {
+        return true;
+      }
+    }
+    if (node.kind === "unary" && node.op === "NOT") {
+      return true;
+    }
+    if (node.kind === "func") {
+      const name = node.name.toUpperCase();
+      if (name === "CROSSOVER" || name === "CROSSUNDER" || name === "CROSS") {
+        return true;
+      }
+    }
+    if (node.kind === "script") {
+      if (node.returns !== null) {
+        return isBooleanExpression(node.returns);
+      }
+    }
+    return false;
+  }
+
+  if (isBooleanExpression(ast)) {
+    throw new FormulaError(
+      "Plot formula must return a numeric value, not a boolean condition",
+      { formula },
+    );
+  }
+
+  const evalResult = evaluate(ast, dummyOhlcv);
+  if (evalResult.dtype === "bool") {
+    throw new FormulaError(
+      "Plot formula must return a numeric value, not a boolean condition",
+      { formula },
+    );
+  }
+
+  return ast;
+}
+
 function hasAlertNodes(node: Node): boolean {
-  if (node.kind === "alertcondition" || node.kind === "alert") return true;
+  if (node.kind === "alert") return true;
   if (node.kind === "script") {
     for (const stmt of node.statements) {
       if (hasAlertNodes(stmt)) return true;
@@ -169,15 +288,9 @@ function hasAlertNodes(node: Node): boolean {
 }
 
 function collectAlertEvents(node: Node, events: AlertEventDef[]): void {
-  if (node.kind === "alertcondition") {
+  if (node.kind === "alert") {
     events.push({
-      title: node.title,
-      message: node.message,
-      freq: node.freq,
-    });
-  } else if (node.kind === "alert") {
-    events.push({
-      title: "Alert",
+      title: node.title ?? "Alert",
       message: node.message,
       freq: node.freq,
     });
@@ -354,7 +467,7 @@ class Parser {
     );
   }
 
-  private parseAlertCondition(): AlertCondition {
+  private parseAlertCondition(): AlertCall {
     this.expect("IDENT"); // ALERTCONDITION
     this.expect("LPAREN");
 
@@ -392,31 +505,97 @@ class Parser {
     this.expect("IDENT"); // ALERT
     this.expect("LPAREN");
 
-    let message = "Alert triggered";
+    let condition: Node | undefined = undefined;
+    let message: string | undefined = undefined;
     let freq: string | undefined = undefined;
 
-    let posArg = 0;
-    while (this.peek().type !== "RPAREN") {
-      if (
-        this.peek().type === "IDENT" &&
-        this.lookahead(1).type === "OP_ASSIGN"
-      ) {
+    // Check if the first argument is a named parameter: e.g. message=, condition=, freq=
+    if (
+      this.peek().type === "IDENT" &&
+      (this.lookahead(1).type === "OP_ASSIGN" || this.lookahead(1).value === "=")
+    ) {
+      while (this.peek().type !== "RPAREN") {
         const paramName = this.advance().value;
         this.advance(); // consume =
-        const val = this.parseStringOrIdentValue();
-        if (paramName === "MESSAGE") message = val;
-        else if (paramName === "FREQ") freq = val;
-      } else {
-        const val = this.parseStringOrIdentValue();
-        if (posArg === 0) message = val;
-        else if (posArg === 1) freq = val;
-        posArg++;
+        if (paramName === "CONDITION") {
+          condition = this.parseExpression();
+        } else if (paramName === "MESSAGE") {
+          message = this.parseStringOrIdentValue();
+        } else if (paramName === "FREQ") {
+          freq = this.parseStringOrIdentValue();
+        } else {
+          this.parseExpression();
+        }
+        if (this.match("COMMA") === null) break;
       }
-      if (this.match("COMMA") === null) break;
+    } else {
+      // Positional arguments:
+      // If first token is STRING: alert("Message", [freq])
+      if (this.peek().type === "STRING") {
+        message = this.advance().value;
+        if (this.match("COMMA") !== null) {
+          if (
+            this.peek().type === "IDENT" &&
+            (this.lookahead(1).type === "OP_ASSIGN" || this.lookahead(1).value === "=")
+          ) {
+            const pName = this.advance().value;
+            this.advance();
+            const val = this.parseStringOrIdentValue();
+            if (pName === "FREQ") freq = val;
+          } else if (this.peek().type !== "RPAREN") {
+            freq = this.parseStringOrIdentValue();
+          }
+        }
+      } else if (this.peek().type !== "RPAREN") {
+        // First argument is condition expression: alert(condition, [message], [freq])
+        condition = this.parseExpression();
+        if (this.match("COMMA") !== null) {
+          if (
+            this.peek().type === "IDENT" &&
+            (this.lookahead(1).type === "OP_ASSIGN" || this.lookahead(1).value === "=")
+          ) {
+            while (this.peek().type !== "RPAREN") {
+              const pName = this.advance().value;
+              this.advance();
+              const val = this.parseStringOrIdentValue();
+              if (pName === "MESSAGE") message = val;
+              else if (pName === "FREQ") freq = val;
+              if (this.match("COMMA") === null) break;
+            }
+          } else if (this.peek().type === "STRING") {
+            message = this.advance().value;
+            if (this.match("COMMA") !== null) {
+              if (
+                this.peek().type === "IDENT" &&
+                (this.lookahead(1).type === "OP_ASSIGN" || this.lookahead(1).value === "=")
+              ) {
+                const pName = this.advance().value;
+                this.advance();
+                const val = this.parseStringOrIdentValue();
+                if (pName === "FREQ") freq = val;
+              } else if (this.peek().type !== "RPAREN") {
+                freq = this.parseStringOrIdentValue();
+              }
+            }
+          } else if (this.peek().type !== "RPAREN") {
+            // Could be freq directly: alert(cond, "once_per_bar")
+            const val = this.parseStringOrIdentValue();
+            if (val === "once" || val.startsWith("once_") || val === "every_time") {
+              freq = val;
+            } else {
+              message = val;
+            }
+          }
+        }
+      }
     }
 
     this.expect("RPAREN");
-    return alertCall(message, freq);
+
+    if (condition !== undefined) {
+      return alertCall(condition, message ?? "Alert condition triggered", freq);
+    }
+    return alertCall(message ?? "Alert triggered", freq);
   }
 
   private parseStringOrIdentValue(): string {

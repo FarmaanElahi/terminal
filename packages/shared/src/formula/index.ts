@@ -55,6 +55,8 @@ export {
   parse,
   validateScreenerFormula,
   validateAlertFormula,
+  validateScriptAlertFormula,
+  validatePlotFormula,
 } from "./parser.js";
 export type {
   ParseOptions,

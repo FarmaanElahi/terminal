@@ -1,10 +1,14 @@
 /**
  * AlertEvaluator — real-time evaluation passes over a user's active alerts.
  *
- * Decoupled from ScannerDO and ScreenerGateway. Evaluates multi-line formulas
- * and extracted alertconditions directly against typed Float64Array OhlcvViews in <1ms.
- * State persistence and cooldown tracking are managed by AlertTriggerStore.
- * Zero non-null assertions (!).
+ * Implements the Unified Alerts Architecture:
+ * 1. Price Alerts: Fast-path O(1) evaluation comparing ticks against targetPrice with
+ *    crossover, crossunder, and cross operators, cold-start hydration guard, and candidate de-indexing.
+ * 2. Plot Alerts: Indicators returning numeric series with value-crossing operators,
+ *    supporting once, once_per_bar, once_per_bar_close, and once_per_minute frequencies.
+ * 3. Script Alerts: Multi-line custom formula language evaluating alert(...) condition calls.
+ *
+ * Zero non-null assertions (!). Zero emojis. Zero currency symbols.
  */
 
 import {
@@ -29,6 +33,10 @@ import type {
   AlertLog,
   AlertStore,
   AlertTriggerState,
+  AlertType,
+  PlotAlert,
+  PriceAlert,
+  ScriptAlert,
 } from "./types.js";
 
 export interface EvaluatorDeps {
@@ -47,6 +55,34 @@ export interface EvaluationOutcome {
   readonly fired: AlertFiredEvent[];
   /** Alerts whose persisted state changed (status / counters). */
   readonly changed: Alert[];
+}
+
+/**
+ * Pure value crossing evaluator for Price and Plot alerts.
+ * Supports:
+ * - crossover: prev <= target && curr > target
+ * - crossunder: prev >= target && curr < target
+ * - cross: crossover || crossunder
+ */
+export function checkValueCrossing(
+  prev: number,
+  curr: number,
+  target: number,
+  operator: "crossover" | "crossunder" | "cross",
+): boolean {
+  if (!Number.isFinite(prev) || !Number.isFinite(curr) || !Number.isFinite(target)) {
+    return false;
+  }
+  if (operator === "crossover") {
+    return prev <= target && curr > target;
+  }
+  if (operator === "crossunder") {
+    return prev >= target && curr < target;
+  }
+  if (operator === "cross") {
+    return (prev <= target && curr > target) || (prev >= target && curr < target);
+  }
+  return false;
 }
 
 function findFirstTopLevelComma(str: string): number {
@@ -75,8 +111,7 @@ function findFirstTopLevelComma(str: string): number {
   return -1;
 }
 
-function injectGuardsIntoAlertconditions(formula: string, guardsCombined: string): string {
-  const target = "alertcondition";
+function injectGuardsIntoAlertCalls(formula: string, guardsCombined: string, target = "alert"): string {
   let result = "";
   let i = 0;
 
@@ -100,7 +135,7 @@ function injectGuardsIntoAlertconditions(formula: string, guardsCombined: string
       continue;
     }
 
-    let openParenIdx = pos;
+    const openParenIdx = pos;
     let depth = 0;
     let inString: string | null = null;
     let closeParenIdx = -1;
@@ -119,7 +154,7 @@ function injectGuardsIntoAlertconditions(formula: string, guardsCombined: string
       }
       if (ch === "(") {
         depth++;
-      } else if (ch === ")") {
+      } else if (ch === ")" || ch === "]" || ch === "}") {
         depth--;
         if (depth === 0) {
           closeParenIdx = j;
@@ -139,9 +174,9 @@ function injectGuardsIntoAlertconditions(formula: string, guardsCombined: string
     if (firstComma > 0) {
       const cond = inner.slice(0, firstComma).trim();
       const rest = inner.slice(firstComma);
-      result += `alertcondition((${cond}) AND (${guardsCombined})${rest})`;
+      result += `${target}((${cond}) AND (${guardsCombined})${rest})`;
     } else {
-      result += `alertcondition((${inner.trim()}) AND (${guardsCombined}))`;
+      result += `${target}((${inner.trim()}) AND (${guardsCombined}))`;
     }
 
     i = closeParenIdx + 1;
@@ -159,12 +194,13 @@ export function combinedFormula(
   const guardsCombined =
     guards.length === 1 ? (guards[0] ?? "") : guards.map((g) => `(${g})`).join(op);
 
-  // If formula contains alertcondition(...) calls, inject guards into the first argument
   if (alert.formula.includes("alertcondition")) {
-    return injectGuardsIntoAlertconditions(alert.formula, guardsCombined);
+    return injectGuardsIntoAlertCalls(alert.formula, guardsCombined, "alertcondition");
+  }
+  if (alert.formula.includes("alert(") || alert.formula.includes("alert (")) {
+    return injectGuardsIntoAlertCalls(alert.formula, guardsCombined, "alert");
   }
 
-  // If formula contains assignments (multi-line script), wrap the final return statement
   if (alert.formula.includes("\n") || alert.formula.includes(";")) {
     const lines = alert.formula.split("\n");
     for (let j = lines.length - 1; j >= 0; j--) {
@@ -191,6 +227,7 @@ export class AlertEvaluator {
   private readonly now: () => number;
   private readonly newId: (prefix: string) => string;
   private readonly astCache = new Map<string, Node>();
+  readonly lastPlotValueByAlert = new Map<string, number>();
 
   constructor(private readonly deps: EvaluatorDeps) {
     this.now = deps.now ?? Date.now;
@@ -199,13 +236,39 @@ export class AlertEvaluator {
       ((p) => `${p}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`);
   }
 
+  clearAlert(alertId: string): void {
+    const prefix = `${alertId}|`;
+    for (const key of this.lastPlotValueByAlert.keys()) {
+      if (key.startsWith(prefix)) {
+        this.lastPlotValueByAlert.delete(key);
+      }
+    }
+  }
+
   /**
    * Focused evaluation for a specific symbol triggered by an incoming market tick.
    * Runs in sub-millisecond SLA directly against cached OhlcvView buffers.
    */
-  async evaluateSymbol(symbol: string, tickLtp?: number): Promise<EvaluationOutcome> {
+  async evaluateSymbol(
+    symbol: string,
+    tickLtp?: number,
+    isBarClosed = false,
+    options?: {
+      alertType?: AlertType;
+      timeframe?: string;
+    },
+  ): Promise<EvaluationOutcome> {
     const { registry, store } = this.deps;
-    const candidates = registry.getCandidatesForSymbol(symbol);
+    let candidates = registry.getCandidatesForSymbol(symbol);
+
+    if (options?.alertType !== undefined) {
+      candidates = candidates.filter((a) => a.alertType === options.alertType);
+    } else if (options?.timeframe !== undefined) {
+      candidates = candidates.filter(
+        (a) => a.alertType !== "price" && a.timeframe === options.timeframe,
+      );
+    }
+
     if (candidates.length === 0) {
       return { fired: [], changed: [] };
     }
@@ -232,6 +295,7 @@ export class AlertEvaluator {
           nowIso,
           session,
           tickLtp,
+          isBarClosed,
         );
         if (outcome.fired.length > 0) {
           fired.push(...outcome.fired);
@@ -250,7 +314,7 @@ export class AlertEvaluator {
   /**
    * Full evaluation pass across all active alerts (for list alerts or on-demand sweeps).
    */
-  async evaluate(): Promise<EvaluationOutcome> {
+  async evaluate(isBarClosed = false): Promise<EvaluationOutcome> {
     const { registry, store } = this.deps;
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -283,6 +347,8 @@ export class AlertEvaluator {
             nowMs,
             nowIso,
             session,
+            undefined,
+            isBarClosed,
           );
           if (outcome.fired.length > 0) {
             fired.push(...outcome.fired);
@@ -319,10 +385,386 @@ export class AlertEvaluator {
     nowIso: string,
     session: string,
     tickLtp?: number,
+    isBarClosed = false,
+  ): Promise<{ fired: AlertFiredEvent[]; changed?: Alert }> {
+    if (alert.status !== "active") {
+      return { fired: [] };
+    }
+
+    if (alert.alertType === "price" && alert.priceConfig) {
+      return this.evaluatePriceAlert(
+        alert as PriceAlert,
+        symbol,
+        nowMs,
+        nowIso,
+        session,
+        tickLtp,
+      );
+    }
+
+    if (alert.alertType === "plot" && alert.plotConfig) {
+      return this.evaluatePlotAlert(
+        alert as PlotAlert,
+        symbol,
+        nowMs,
+        nowIso,
+        session,
+        tickLtp,
+        isBarClosed,
+      );
+    }
+
+    // Default: Script Alert
+    return this.evaluateScriptAlert(
+      alert,
+      symbol,
+      nowMs,
+      nowIso,
+      session,
+      tickLtp,
+      isBarClosed,
+    );
+  }
+
+  /**
+   * Fast-path O(1) evaluation for Price Alerts.
+   * Compares market price (close of tick) against targetPrice.
+   * No lastPrice is stored in the Durable Object, preventing misfires and wrong alerts.
+   * Guarantees single addition to alert_logs.
+   */
+  private async evaluatePriceAlert(
+    alert: PriceAlert,
+    symbol: string,
+    nowMs: number,
+    nowIso: string,
+    session: string,
+    tickLtp?: number,
+  ): Promise<{ fired: AlertFiredEvent[]; changed?: Alert }> {
+    const { store, registry } = this.deps;
+    const price = tickLtp;
+    if (price === undefined || !Number.isFinite(price) || price <= 0) {
+      return { fired: [] };
+    }
+
+    if (alert.status !== "active") {
+      return { fired: [] };
+    }
+
+    const { operator, targetPrice } = alert.priceConfig;
+    const prevTriggerVal =
+      typeof alert.lastTriggerValue === "number"
+        ? alert.lastTriggerValue
+        : undefined;
+
+    let isTriggered = false;
+
+    if (operator === "crossover") {
+      if (price >= targetPrice) {
+        // Trigger if we haven't already fired on or above target
+        if (prevTriggerVal === undefined || prevTriggerVal < targetPrice) {
+          isTriggered = true;
+        }
+      } else {
+        // Price dropped below target: re-arm if previously fired above
+        if (prevTriggerVal !== undefined && prevTriggerVal >= targetPrice) {
+          const rearmed: Alert = {
+            ...alert,
+            lastTriggerValue: price,
+            updatedAt: nowIso,
+          };
+          registry.addOrUpdate(rearmed);
+          await store.saveAlert(rearmed);
+          return { fired: [], changed: rearmed };
+        }
+      }
+    } else if (operator === "crossunder") {
+      if (price <= targetPrice) {
+        // Trigger if we haven't already fired on or below target
+        if (prevTriggerVal === undefined || prevTriggerVal > targetPrice) {
+          isTriggered = true;
+        }
+      } else {
+        // Price rose above target: re-arm if previously fired below
+        if (prevTriggerVal !== undefined && prevTriggerVal <= targetPrice) {
+          const rearmed: Alert = {
+            ...alert,
+            lastTriggerValue: price,
+            updatedAt: nowIso,
+          };
+          registry.addOrUpdate(rearmed);
+          await store.saveAlert(rearmed);
+          return { fired: [], changed: rearmed };
+        }
+      }
+    } else if (operator === "cross") {
+      if (prevTriggerVal === undefined) {
+        if (price === targetPrice) {
+          isTriggered = true;
+        } else {
+          const seeded: Alert = {
+            ...alert,
+            lastTriggerValue: price,
+            updatedAt: nowIso,
+          };
+          registry.addOrUpdate(seeded);
+          await store.saveAlert(seeded);
+          return { fired: [], changed: seeded };
+        }
+      } else {
+        const wasAbove = prevTriggerVal > targetPrice;
+        const wasBelow = prevTriggerVal < targetPrice;
+        const isNowAbove = price > targetPrice;
+        const isNowBelow = price < targetPrice;
+
+        if ((wasAbove && isNowBelow) || (wasBelow && isNowAbove) || price === targetPrice) {
+          isTriggered = true;
+        }
+      }
+    }
+
+    if (!isTriggered) {
+      return { fired: [] };
+    }
+
+    const opLabel =
+      operator === "crossunder"
+        ? "crossed below"
+        : operator === "cross"
+          ? "crossed"
+          : "crossed above";
+    const cleanSym = symbol.includes(":") ? symbol.split(":")[1] ?? symbol : symbol;
+    const defaultMsg = `${cleanSym} ${opLabel} ${targetPrice.toFixed(2)} at ${price.toFixed(2)}`;
+
+    const message = renderMessage(alert.messageTemplate || defaultMsg, {
+      symbol,
+      name: alert.name,
+      close: price,
+      value: price,
+      timeIso: nowIso,
+    });
+
+    const log: AlertLog = {
+      id: this.newId("log"),
+      alertId: alert.id,
+      alertType: "price",
+      name: alert.name,
+      symbol,
+      price,
+      message,
+      sound: alert.sound,
+      timeframe: alert.timeframe ?? "1m",
+      timestamp: nowIso,
+    };
+    await store.appendLog(log, alert.userId);
+
+    const next: Alert = {
+      ...alert,
+      triggerCount: alert.triggerCount + 1,
+      lastTriggeredAt: nowIso,
+      lastTriggerValue: price,
+      lastSessionDate: session,
+      updatedAt: nowIso,
+      status: alert.frequency === "once" ? "triggered" : alert.status,
+    };
+    delete (next as { errorReason?: string }).errorReason;
+
+    // Automatic Deactivation: addOrUpdate unindexes triggered alert immediately
+    registry.addOrUpdate(next);
+    await store.saveAlert(next);
+
+    const fired: AlertFiredEvent = {
+      type: "alert_fired",
+      alertType: "price",
+      alertId: alert.id,
+      logId: log.id,
+      name: alert.name,
+      symbol,
+      price,
+      message,
+      sound: alert.sound,
+      timeframe: alert.timeframe ?? "1m",
+      timestamp: nowIso,
+    };
+
+    return { fired: [fired], changed: next };
+  }
+
+  /**
+   * Plot Alert evaluation on numeric indicator series.
+   * Compares the latest indicator series value against targetValue.
+   */
+  private async evaluatePlotAlert(
+    alert: PlotAlert,
+    symbol: string,
+    nowMs: number,
+    nowIso: string,
+    session: string,
+    tickLtp?: number,
+    isBarClosed = false,
+  ): Promise<{ fired: AlertFiredEvent[]; changed?: Alert }> {
+    if (alert.frequency === "once_per_bar_close" && !isBarClosed) {
+      return { fired: [] };
+    }
+
+    const { store, registry, candleProvider, triggerStore } = this.deps;
+
+    let ohlcv = await candleProvider.getBars(symbol, alert.timeframe);
+    if (!ohlcv || ohlcv.length === 0) {
+      return { fired: [] };
+    }
+
+    if (tickLtp !== undefined && tickLtp > 0) {
+      ohlcv = candleProvider.applyTick(symbol, alert.timeframe, tickLtp, nowMs);
+    }
+
+    const lastIdx = ohlcv.length - 1;
+    const ast = this.parseAst(alert.plotConfig.formula);
+    if (!ast) {
+      return { fired: [] };
+    }
+
+    let evalOutput: { result: EvalResult | null; events: AlertEvent[] };
+    try {
+      evalOutput = evaluateScript(ast, ohlcv);
+    } catch {
+      return { fired: [] };
+    }
+
+    const { result } = evalOutput;
+    if (!result || result.dtype !== "float") {
+      return { fired: [] };
+    }
+
+    const currValue = result.values[lastIdx];
+    if (currValue === undefined || Number.isNaN(currValue)) {
+      return { fired: [] };
+    }
+
+    const plotKey = `${alert.id}|${symbol}`;
+    if (!this.lastPlotValueByAlert.has(plotKey)) {
+      // Cold-start hydration guard: seed the initial plot value and never dispatch an alert!
+      this.lastPlotValueByAlert.set(plotKey, currValue);
+      return { fired: [] };
+    }
+
+    const prevValue = this.lastPlotValueByAlert.get(plotKey) ?? currValue;
+    this.lastPlotValueByAlert.set(plotKey, currValue);
+
+    if (prevValue === currValue) {
+      return { fired: [] };
+    }
+
+    const isCrossed = checkValueCrossing(
+      prevValue,
+      currValue,
+      alert.plotConfig.targetValue,
+      alert.plotConfig.operator,
+    );
+
+    if (!isCrossed) {
+      return { fired: [] };
+    }
+
+    const conditionId = alert.target === "list" ? symbol : "default";
+    const state = triggerStore.getState(alert.id, conditionId);
+    const barTime = ohlcv.timestamp?.[lastIdx] ?? nowMs;
+
+    if (!triggerStore.isCooldownExpired(state, alert.frequency, nowMs, session, barTime, isBarClosed)) {
+      return { fired: [] };
+    }
+
+    const nextState: AlertTriggerState = {
+      alertId: alert.id,
+      conditionId,
+      startedAtMs: state?.startedAtMs ?? nowMs,
+      lastFiredMs: nowMs,
+      lastBarTime: barTime,
+      lastBarIndex: lastIdx,
+      lastSessionDate: session,
+      fireCount: (state?.fireCount ?? 0) + 1,
+      isTriggered: true,
+      updatedAtMs: nowMs,
+    };
+    await triggerStore.saveState(nextState);
+
+    const price =
+      tickLtp !== undefined && tickLtp > 0 ? tickLtp : (ohlcv.close[lastIdx] ?? 0);
+    const cleanSym = symbol.includes(":") ? symbol.split(":")[1] ?? symbol : symbol;
+    const opLabel =
+      alert.plotConfig.operator === "crossunder"
+        ? "crossed below"
+        : alert.plotConfig.operator === "cross"
+          ? "crossed"
+          : "crossed above";
+    const defaultMsg = `${cleanSym} ${alert.plotConfig.formula} ${opLabel} ${alert.plotConfig.targetValue.toFixed(2)} (value: ${currValue.toFixed(2)})`;
+
+    const message = renderMessage(alert.messageTemplate || defaultMsg, {
+      symbol,
+      name: alert.name,
+      close: price,
+      value: currValue,
+      timeIso: nowIso,
+    });
+
+    const log: AlertLog = {
+      id: this.newId("log"),
+      alertId: alert.id,
+      alertType: "plot",
+      name: alert.name,
+      symbol,
+      price,
+      message,
+      sound: alert.sound,
+      timeframe: alert.timeframe,
+      timestamp: nowIso,
+    };
+    await store.appendLog(log, alert.userId);
+
+    const next: Alert = {
+      ...alert,
+      triggerCount: alert.triggerCount + 1,
+      lastTriggeredAt: nowIso,
+      lastTriggerValue: currValue,
+      lastSessionDate: session,
+      updatedAt: nowIso,
+      status: alert.frequency === "once" ? "triggered" : alert.status,
+    };
+    delete (next as { errorReason?: string }).errorReason;
+
+    registry.addOrUpdate(next);
+    await store.saveAlert(next);
+
+    const fired: AlertFiredEvent = {
+      type: "alert_fired",
+      alertType: "plot",
+      alertId: alert.id,
+      logId: log.id,
+      name: alert.name,
+      symbol,
+      price,
+      message,
+      sound: alert.sound,
+      timeframe: alert.timeframe,
+      timestamp: nowIso,
+    };
+
+    return { fired: [fired], changed: next };
+  }
+
+  /**
+   * Script Alert evaluation for custom formula scripts containing alert(...) calls.
+   */
+  private async evaluateScriptAlert(
+    alert: ScriptAlert | Alert,
+    symbol: string,
+    nowMs: number,
+    nowIso: string,
+    session: string,
+    tickLtp?: number,
+    isBarClosed = false,
   ): Promise<{ fired: AlertFiredEvent[]; changed?: Alert }> {
     const { registry, store, candleProvider, triggerStore } = this.deps;
 
-    // Ensure historical bars are loaded into buffer before applying live tick
     let ohlcv = await candleProvider.getBars(symbol, alert.timeframe);
     if (!ohlcv || ohlcv.length === 0) {
       return { fired: [] };
@@ -351,20 +793,20 @@ export class AlertEvaluator {
     let updatedAlert: Alert | undefined;
 
     if (events.length > 0) {
-      // Script-based alertcondition evaluation on the latest bar
       for (const ev of events) {
+        const condKey = ev.title || ev.message;
         const conditionId =
           alert.target === "list"
-            ? ev.title
-              ? `${symbol}:${ev.title}`
+            ? condKey
+              ? `${symbol}:${condKey}`
               : symbol
-            : (ev.title ?? ev.message ?? "default");
+            : (condKey || "default");
 
         const state = triggerStore.getState(alert.id, conditionId);
         const freq = (ev.freq as AlertFrequency) ?? alert.frequency;
         const barTime = ohlcv.timestamp?.[ev.barIndex] ?? ohlcv.timestamp?.[lastIdx] ?? 0;
 
-        if (!triggerStore.isCooldownExpired(state, freq, nowMs, session, barTime)) {
+        if (!triggerStore.isCooldownExpired(state, freq, nowMs, session, barTime, isBarClosed)) {
           continue;
         }
 
@@ -396,6 +838,7 @@ export class AlertEvaluator {
         const log: AlertLog = {
           id: this.newId("log"),
           alertId: alert.id,
+          alertType: "script",
           name: alert.name,
           symbol,
           price,
@@ -413,7 +856,7 @@ export class AlertEvaluator {
           lastTriggerValue: price,
           lastSessionDate: session,
           updatedAt: nowIso,
-          status: freq === "once" ? "triggered" : alert.status,
+          status: alert.status,
         };
         delete (next as { errorReason?: string }).errorReason;
         registry.addOrUpdate(next);
@@ -424,9 +867,11 @@ export class AlertEvaluator {
         });
         await store.saveAlert(next);
         updatedAlert = next;
+        alert = next;
 
         fired.push({
           type: "alert_fired",
+          alertType: "script",
           alertId: alert.id,
           logId: log.id,
           name: alert.name,
@@ -439,7 +884,7 @@ export class AlertEvaluator {
         });
       }
     } else if (result !== null) {
-      // Value-based formula evaluation on the latest bar with change detection
+      // Legacy value-based formula fallback (if no alert() calls were found)
       let rawVal: number | boolean | undefined;
       if (result.dtype === "bool") {
         rawVal = result.values[lastIdx] === 1;
@@ -458,10 +903,9 @@ export class AlertEvaluator {
 
       const conditionId = alert.target === "list" ? symbol : "default";
       const state = triggerStore.getState(alert.id, conditionId);
-
       const barTime = ohlcv.timestamp?.[lastIdx] ?? 0;
 
-      if (!triggerStore.isCooldownExpired(state, alert.frequency, nowMs, session, barTime)) {
+      if (!triggerStore.isCooldownExpired(state, alert.frequency, nowMs, session, barTime, isBarClosed)) {
         return { fired: [] };
       }
 
@@ -493,6 +937,7 @@ export class AlertEvaluator {
       const log: AlertLog = {
         id: this.newId("log"),
         alertId: alert.id,
+        alertType: "script",
         name: alert.name,
         symbol,
         price,
@@ -520,10 +965,10 @@ export class AlertEvaluator {
         sessionDate: session,
       });
       await store.saveAlert(next);
-      updatedAlert = next;
 
       fired.push({
         type: "alert_fired",
+        alertType: "script",
         alertId: alert.id,
         logId: log.id,
         name: alert.name,
@@ -534,6 +979,7 @@ export class AlertEvaluator {
         timeframe: alert.timeframe,
         timestamp: nowIso,
       });
+      updatedAlert = next;
     }
 
     return { fired, changed: updatedAlert };

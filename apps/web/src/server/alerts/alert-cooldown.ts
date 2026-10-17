@@ -20,6 +20,8 @@ export function isCooldownExpired(
   switch (state.frequency) {
     case "once":
       return state.triggerCount === 0;
+    case "every_time":
+      return true;
     case "once_per_minute": {
       if (state.lastTriggeredAt === undefined) return true;
       const elapsed = nowMs - Date.parse(state.lastTriggeredAt);
@@ -31,6 +33,7 @@ export function isCooldownExpired(
       return !Number.isFinite(elapsed) || elapsed >= 3_600_000;
     }
     case "once_per_bar":
+    case "once_per_bar_close":
     case "once_per_day":
     case "end_of_day":
       return state.lastSessionDate !== currentSessionDate;

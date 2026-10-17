@@ -106,6 +106,7 @@ async function notifyAlertsForTick(
   env: Env,
   ticker: string,
   price: number,
+  timeframe?: string,
 ): Promise<number> {
   if (!env.DB || !env.ALERTS_DO) return 0;
   let totalFired = 0;
@@ -126,7 +127,7 @@ async function notifyAlertsForTick(
         if (!row.userId) continue;
         try {
           const stub = env.ALERTS_DO.get(env.ALERTS_DO.idFromName(`user:${row.userId}`));
-          const res = await stub.simulateTick(upper, price, row.userId);
+          const res = await stub.simulateTick(upper, price, row.userId, timeframe);
           totalFired += res.fired;
         } catch (err) {
           console.warn("[simulate-tick] Error notifying user AlertsDO:", row.userId, err);
@@ -151,10 +152,12 @@ chartRoute.post("/simulate-tick", async (c) => {
       symbol?: string;
       price: number;
       volume?: number;
+      timeframe?: string;
     }>();
 
     const ticker = body.ticker || body.symbol || c.req.query("symbol") || c.req.query("ticker");
     const price = body.price ?? Number(c.req.query("price"));
+    const timeframe = body.timeframe || c.req.query("timeframe");
 
     if (!ticker || typeof price !== "number" || Number.isNaN(price)) {
       return c.json({ error: "Missing required fields: ticker (or symbol) and price" }, 400);
@@ -163,7 +166,7 @@ chartRoute.post("/simulate-tick", async (c) => {
     const id = c.env.CHART_DO.idFromName("global");
     const chartDO = c.env.CHART_DO.get(id);
     const updatedBar = await chartDO.simulateTick(ticker, price, body.volume);
-    const alertsFired = await notifyAlertsForTick(c.env, ticker, price);
+    const alertsFired = await notifyAlertsForTick(c.env, ticker, price, timeframe);
 
     return c.json({ ok: true, ticker, price, bar: updatedBar, alertsFired });
   } catch (err) {
@@ -185,6 +188,7 @@ chartRoute.get("/simulate-tick", async (c) => {
     const ticker = c.req.query("symbol") || c.req.query("ticker");
     const priceStr = c.req.query("price");
     const price = priceStr ? Number(priceStr) : NaN;
+    const timeframe = c.req.query("timeframe");
 
     if (!ticker || Number.isNaN(price)) {
       return c.json(
@@ -196,7 +200,7 @@ chartRoute.get("/simulate-tick", async (c) => {
     const id = c.env.CHART_DO.idFromName("global");
     const chartDO = c.env.CHART_DO.get(id);
     const updatedBar = await chartDO.simulateTick(ticker, price);
-    const alertsFired = await notifyAlertsForTick(c.env, ticker, price);
+    const alertsFired = await notifyAlertsForTick(c.env, ticker, price, timeframe);
 
     return c.json({ ok: true, ticker, price, bar: updatedBar, alertsFired });
   } catch (err) {

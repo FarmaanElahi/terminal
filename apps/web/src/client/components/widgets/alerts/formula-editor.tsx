@@ -66,8 +66,7 @@ export const TA_FUNCTION_COMPLETIONS: readonly FormulaCompletionItem[] = [
   { label: "NA", type: "function", detail: "()", info: "Returns NaN / null value." },
   { label: "FIXNAN", type: "function", detail: "(source)", info: "Replaces NaN values with previous non-NaN value." },
   { label: "IFF", type: "function", detail: "(condition, thenVal, elseVal)", info: "If condition is true returns thenVal, else elseVal." },
-  { label: "alertcondition", type: "function", detail: '(condition, title, message, freq="once_per_bar")', info: "Defines a named alert condition event." },
-  { label: "alert", type: "function", detail: '(message, freq="once_per_bar")', info: "Emits a dynamic alert trigger with a message." },
+  { label: "alert", type: "function", detail: '(condition, message, freq="once_per_bar")', info: "Emits a dynamic alert trigger with condition, message, and frequency." },
 ];
 
 export const FIELD_COMPLETIONS: readonly FormulaCompletionItem[] = [
@@ -89,12 +88,12 @@ export const FIELD_COMPLETIONS: readonly FormulaCompletionItem[] = [
 ];
 
 export const SNIPPET_COMPLETIONS: readonly Completion[] = [
-  snippetCompletion('alertcondition(${condition}, "${Title}", "${Message}", freq="once_per_bar")', {
-    label: "alertcondition",
+  snippetCompletion('alert(${condition}, "${Message}", freq="once_per_bar")', {
+    label: "alert",
     detail: "snippet",
     type: "snippet",
-    info: 'alertcondition(condition, "Title", "Message", freq="once_per_bar")',
-    boost: 2,
+    info: 'alert(condition, "Message", freq="once_per_bar")',
+    boost: 3,
   }),
   snippetCompletion("CROSSOVER(${source1}, ${source2})", {
     label: "CROSSOVER",
@@ -181,7 +180,7 @@ export function FormulaEditor({
         minHeight={minHeight}
         maxHeight={maxHeight}
         theme={oneDark}
-        placeholder={placeholder ?? "// Enter formula or alertcondition script..."}
+        placeholder={placeholder ?? "// Enter formula or alert() script..."}
         readOnly={readOnly}
         onChange={onChange}
         onBlur={onBlur}

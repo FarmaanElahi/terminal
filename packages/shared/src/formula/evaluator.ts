@@ -76,19 +76,15 @@ export function evaluateScript(
       if (stmt.kind === "assign") {
         const res = evalInner(stmt.expr, ohlcv, env);
         env.set(stmt.name, res);
-      } else if (stmt.kind === "alertcondition") {
-        const condRes = toBool(evalInner(stmt.condition, ohlcv, env));
-        if (lastIdx >= 0 && condRes[lastIdx] === 1) {
+      } else if (stmt.kind === "alert") {
+        let shouldFire = true;
+        if (stmt.condition !== undefined) {
+          const condRes = toBool(evalInner(stmt.condition, ohlcv, env));
+          shouldFire = lastIdx >= 0 && condRes[lastIdx] === 1;
+        }
+        if (shouldFire && lastIdx >= 0) {
           events.push({
             title: stmt.title,
-            message: stmt.message,
-            freq: stmt.freq,
-            barIndex: lastIdx,
-          });
-        }
-      } else if (stmt.kind === "alert") {
-        if (lastIdx >= 0) {
-          events.push({
             message: stmt.message,
             freq: stmt.freq,
             barIndex: lastIdx,
@@ -223,7 +219,6 @@ function evalInner(
       return res;
     }
 
-    case "alertcondition":
     case "alert":
       return { dtype: "float", values: filled(n, 0) };
 

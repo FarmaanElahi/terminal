@@ -4,14 +4,24 @@
  */
 
 export type AlertStatus = "active" | "paused" | "triggered" | "expired";
-export type AlertType = "price" | "script";
-export type AlertFrequency =
+export type AlertType = "price" | "plot" | "script";
+
+export type PriceAlertFrequency = "once" | "every_time";
+export type PlotAlertFrequency =
   | "once"
-  | "once_per_minute"
-  | "once_per_hour"
   | "once_per_bar"
+  | "once_per_bar_close"
+  | "once_per_minute";
+export type ScriptAlertFrequency = "every_time";
+
+export type AlertFrequency =
+  | PriceAlertFrequency
+  | PlotAlertFrequency
+  | ScriptAlertFrequency
+  | "once_per_hour"
   | "once_per_day"
   | "end_of_day";
+
 export type AlertSound = "none" | "glass" | "bell" | "chord" | "pulse";
 export type AlertTimeframe =
   | "1m"
@@ -30,6 +40,12 @@ export interface AlertPriceConfig {
   targetPrice: number;
 }
 
+export interface AlertPlotConfig {
+  formula: string; // strictly numeric indicator expression
+  operator: "crossover" | "crossunder" | "cross";
+  targetValue: number;
+}
+
 export interface AlertTriggerState {
   alertId: string;
   conditionId: string;
@@ -46,9 +62,11 @@ export interface AlertTriggerState {
 export const ALERT_SOUNDS: readonly AlertSound[] = ["none", "glass", "bell", "chord", "pulse"];
 export const ALERT_FREQUENCIES: readonly AlertFrequency[] = [
   "once",
+  "every_time",
   "once_per_minute",
   "once_per_hour",
   "once_per_bar",
+  "once_per_bar_close",
   "once_per_day",
   "end_of_day",
 ];
@@ -64,7 +82,7 @@ export const ALERT_TIMEFRAMES: readonly AlertTimeframe[] = [
   "1M",
 ];
 
-export interface Alert {
+export interface BaseAlert {
   readonly id: string;
   readonly userId: string;
   name: string;
@@ -73,33 +91,60 @@ export interface Alert {
   updatedAt: string;
   status: AlertStatus;
   expiresAt?: string;
-
-  alertType: AlertType;
-  priceConfig?: AlertPriceConfig;
-
-  target: AlertTarget;
-  /** Required when target === "symbol", e.g. "NSE:RELIANCE". */
-  symbol?: string;
-  /** Required when target === "list". */
-  listId?: string;
-  timeframe: AlertTimeframe;
-
-  formula: string;
-  guardConditions?: string[];
-  guardOperator?: "all" | "any";
-
-  frequency: AlertFrequency;
   lastTriggeredAt?: string;
   triggerCount: number;
   lastTriggerValue?: number | null;
   lastSessionDate?: string;
   errorReason?: string;
-
   sound: AlertSound;
   notifyInApp?: boolean;
   notifyPush?: boolean;
   messageTemplate?: string;
 }
+
+export interface PriceAlert extends BaseAlert {
+  alertType: "price";
+  target: "symbol";
+  symbol: string;
+  priceConfig: AlertPriceConfig;
+  plotConfig?: undefined;
+  frequency: PriceAlertFrequency;
+  timeframe: AlertTimeframe;
+  formula: string;
+  guardConditions?: string[];
+  guardOperator?: "all" | "any";
+  listId?: undefined;
+}
+
+export interface PlotAlert extends BaseAlert {
+  alertType: "plot";
+  target: AlertTarget;
+  symbol?: string;
+  listId?: string;
+  timeframe: AlertTimeframe;
+  plotConfig: AlertPlotConfig;
+  priceConfig?: undefined;
+  frequency: PlotAlertFrequency;
+  formula: string;
+  guardConditions?: string[];
+  guardOperator?: "all" | "any";
+}
+
+export interface ScriptAlert extends BaseAlert {
+  alertType: "script";
+  target: AlertTarget;
+  symbol?: string;
+  listId?: string;
+  timeframe: AlertTimeframe;
+  formula: string;
+  frequency: ScriptAlertFrequency | AlertFrequency;
+  priceConfig?: AlertPriceConfig;
+  plotConfig?: AlertPlotConfig;
+  guardConditions?: string[];
+  guardOperator?: "all" | "any";
+}
+
+export type Alert = PriceAlert | PlotAlert | ScriptAlert;
 
 /** Client-supplied fields when creating an alert. */
 export interface AlertInput {
@@ -108,11 +153,12 @@ export interface AlertInput {
   expiresAt?: string;
   alertType?: AlertType;
   priceConfig?: AlertPriceConfig;
-  target: AlertTarget;
+  plotConfig?: AlertPlotConfig;
+  target?: AlertTarget;
   symbol?: string;
   listId?: string;
   timeframe?: AlertTimeframe;
-  formula: string;
+  formula?: string;
   guardConditions?: string[];
   guardOperator?: "all" | "any";
   frequency?: AlertFrequency;
@@ -122,11 +168,12 @@ export interface AlertInput {
   messageTemplate?: string;
 }
 
-export type AlertPatch = Partial<AlertInput>;
+export type AlertPatch = Partial<AlertInput> & { status?: AlertStatus };
 
 export interface AlertLog {
   readonly id: string;
   readonly alertId: string;
+  readonly alertType?: AlertType;
   readonly name: string;
   readonly symbol: string;
   readonly price: number;
@@ -140,6 +187,7 @@ export interface AlertLog {
 
 export interface AlertFiredEvent {
   type: "alert_fired";
+  alertType?: AlertType;
   alertId: string;
   logId: string;
   name: string;

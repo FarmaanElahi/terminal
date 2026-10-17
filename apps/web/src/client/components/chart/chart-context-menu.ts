@@ -58,6 +58,16 @@ export function registerChartContextMenu(
         },
         {
           position: "top",
+          text: `Add plot alert on ${bare}`,
+          click: () => {
+            useAlertDialog.getState().openCreate({
+              symbol: rawSym,
+              alertType: "plot",
+            });
+          },
+        },
+        {
+          position: "top",
           text:
             roundedPrice !== null
               ? `Add script alert on ${bare} @ ${roundedPrice.toFixed(2)}`

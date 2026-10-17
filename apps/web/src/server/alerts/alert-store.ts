@@ -5,7 +5,17 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import { alertLogs, userAlerts } from "../db/schema.js";
-import type { Alert, AlertLog, AlertStore as IAlertStore, AlertType } from "./types.js";
+import type {
+  Alert,
+  AlertLog,
+  AlertPlotConfig,
+  AlertPriceConfig,
+  AlertStore as IAlertStore,
+  AlertType,
+  PlotAlert,
+  PriceAlert,
+  ScriptAlert,
+} from "./types.js";
 
 const MAX_LOGS_PER_USER = 500;
 
@@ -34,6 +44,9 @@ export class AlertStore implements IAlertStore {
       name: a.name,
       description: a.description ?? null,
       status: a.status,
+      alertType: a.alertType,
+      priceConfig: a.priceConfig ? JSON.stringify(a.priceConfig) : null,
+      plotConfig: a.plotConfig ? JSON.stringify(a.plotConfig) : null,
       target: a.target,
       symbol: a.symbol ?? null,
       listId: a.listId ?? null,
@@ -67,6 +80,9 @@ export class AlertStore implements IAlertStore {
           name: values.name,
           description: values.description,
           status: values.status,
+          alertType: values.alertType,
+          priceConfig: values.priceConfig,
+          plotConfig: values.plotConfig,
           target: values.target,
           symbol: values.symbol,
           listId: values.listId,
@@ -174,16 +190,92 @@ export class AlertStore implements IAlertStore {
       }
     }
 
-    return {
+    let priceConfig: AlertPriceConfig | undefined;
+    if (r.priceConfig) {
+      try {
+        const parsed = JSON.parse(r.priceConfig);
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed.operator === "crossover" ||
+            parsed.operator === "crossunder" ||
+            parsed.operator === "cross") &&
+          typeof parsed.targetPrice === "number" &&
+          Number.isFinite(parsed.targetPrice)
+        ) {
+          priceConfig = {
+            operator: parsed.operator,
+            targetPrice: parsed.targetPrice,
+          };
+        }
+      } catch {
+        priceConfig = undefined;
+      }
+    }
+
+    // Heuristic recovery for legacy price alerts where priceConfig was not explicitly persisted.
+    // Only runs when the DB column explicitly says 'price' — never for 'script' or 'plot' rows,
+    // because a script formula may contain CROSSOVER() as part of a larger expression.
+    const rawAlertType = (r as { alertType?: AlertType }).alertType;
+    if (!priceConfig && r.formula && rawAlertType === "price") {
+      const match = r.formula.match(
+        /(?:alert(?:condition)?\s*\(\s*)?(CROSSOVER|CROSSUNDER|CROSS)\s*\(\s*C\s*,\s*([0-9.]+)\s*\)/i,
+      );
+      if (match) {
+        const rawOp = match[1]?.toLowerCase();
+        const op: AlertPriceConfig["operator"] =
+          rawOp === "crossunder" ? "crossunder" : rawOp === "cross" ? "cross" : "crossover";
+        const targetPrice = parseFloat(match[2] ?? "0");
+        if (Number.isFinite(targetPrice) && targetPrice > 0) {
+          priceConfig = {
+            operator: op,
+            targetPrice,
+          };
+        }
+      }
+    }
+
+    let plotConfig: AlertPlotConfig | undefined;
+    if (r.plotConfig) {
+      try {
+        const parsed = JSON.parse(r.plotConfig);
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          typeof parsed.formula === "string" &&
+          (parsed.operator === "crossover" ||
+            parsed.operator === "crossunder" ||
+            parsed.operator === "cross") &&
+          typeof parsed.targetValue === "number" &&
+          Number.isFinite(parsed.targetValue)
+        ) {
+          plotConfig = {
+            formula: parsed.formula,
+            operator: parsed.operator,
+            targetValue: parsed.targetValue,
+          };
+        }
+      } catch {
+        plotConfig = undefined;
+      }
+    }
+
+    // DB column is the authoritative source for alertType.
+    // The heuristic (priceConfig recovered from formula) only applies for legacy rows
+    // where alertType='price' but priceConfig JSON was not yet stored — handled above.
+    let alertType: AlertType = "script";
+    if (rawAlertType === "price") {
+      alertType = "price";
+    } else if (rawAlertType === "plot") {
+      alertType = "plot";
+    }
+
+
+    const base = {
       id: r.id,
       userId: r.userId,
       name: r.name,
       status: r.status as Alert["status"],
-      alertType: (r as { alertType?: AlertType }).alertType ?? "script",
-      target: r.target as Alert["target"],
-      timeframe: r.timeframe as Alert["timeframe"],
-      formula: r.formula,
-      frequency: r.frequency as Alert["frequency"],
       sound: r.sound as Alert["sound"],
       notifyInApp: Boolean(r.notifyInApp),
       notifyPush: Boolean(r.notifyPush),
@@ -191,8 +283,6 @@ export class AlertStore implements IAlertStore {
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       ...(r.description ? { description: r.description } : {}),
-      ...(r.symbol ? { symbol: r.symbol } : {}),
-      ...(r.listId ? { listId: r.listId } : {}),
       ...(guards ? { guardConditions: guards } : {}),
       ...(guardOperator ? { guardOperator } : {}),
       ...(r.messageTemplate ? { messageTemplate: r.messageTemplate } : {}),
@@ -203,6 +293,59 @@ export class AlertStore implements IAlertStore {
         : {}),
       ...(r.lastSessionDate ? { lastSessionDate: r.lastSessionDate } : {}),
       ...(r.errorReason ? { errorReason: r.errorReason } : {}),
+    };
+
+    if (alertType === "price") {
+      const validPriceFreq: PriceAlert["frequency"] =
+        r.frequency === "once" ? "once" : "every_time";
+      return {
+        ...base,
+        alertType: "price",
+        target: "symbol",
+        symbol: r.symbol ?? "",
+        timeframe: (r.timeframe as Alert["timeframe"]) ?? "1m",
+        formula: r.formula,
+        frequency: validPriceFreq,
+        priceConfig: priceConfig ?? { operator: "crossover", targetPrice: 0 },
+      };
+    }
+
+    if (alertType === "plot") {
+      const validPlotFreq: PlotAlert["frequency"] =
+        r.frequency === "once" ||
+        r.frequency === "once_per_bar" ||
+        r.frequency === "once_per_bar_close" ||
+        r.frequency === "once_per_minute"
+          ? (r.frequency as PlotAlert["frequency"])
+          : "once_per_bar";
+      return {
+        ...base,
+        alertType: "plot",
+        target: (r.target as Alert["target"]) ?? "symbol",
+        ...(r.symbol ? { symbol: r.symbol } : {}),
+        ...(r.listId ? { listId: r.listId } : {}),
+        timeframe: (r.timeframe as Alert["timeframe"]) ?? "1D",
+        formula: r.formula,
+        frequency: validPlotFreq,
+        plotConfig: plotConfig ?? {
+          formula: r.formula,
+          operator: "crossover",
+          targetValue: 0,
+        },
+      };
+    }
+
+    return {
+      ...base,
+      alertType: "script",
+      target: (r.target as Alert["target"]) ?? "symbol",
+      ...(r.symbol ? { symbol: r.symbol } : {}),
+      ...(r.listId ? { listId: r.listId } : {}),
+      timeframe: (r.timeframe as Alert["timeframe"]) ?? "1D",
+      formula: r.formula,
+      frequency: (r.frequency as ScriptAlert["frequency"]) ?? "every_time",
+      ...(priceConfig !== undefined ? { priceConfig } : {}),
+      ...(plotConfig !== undefined ? { plotConfig } : {}),
     };
   }
 }

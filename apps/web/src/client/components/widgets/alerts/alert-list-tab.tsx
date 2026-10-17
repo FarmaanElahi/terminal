@@ -24,12 +24,16 @@ export function formatAlertFrequency(freq?: string): string {
   switch (freq) {
     case "once":
       return "once";
+    case "every_time":
+      return "every time";
     case "once_per_minute":
       return "1m";
     case "once_per_hour":
       return "1h";
     case "once_per_bar":
       return "1 bar";
+    case "once_per_bar_close":
+      return "1 bar close";
     case "once_per_day":
       return "1 day";
     case "end_of_day":
@@ -40,31 +44,37 @@ export function formatAlertFrequency(freq?: string): string {
 }
 
 export function getAlertBadgeDetails(alert: Alert): {
-  type: "price" | "script";
+  type: "price" | "plot" | "script";
   badgeText: string;
 } {
-  const isPrice =
-    alert.alertType === "price" ||
-    alert.priceConfig !== undefined ||
-    alert.formula.startsWith("CROSSOVER(C,") ||
-    alert.formula.startsWith("CROSSUNDER(C,") ||
-    alert.formula.startsWith("CROSS(C,") ||
-    alert.formula.includes("CROSSOVER(C,") ||
-    alert.formula.includes("CROSSUNDER(C,") ||
-    alert.formula.includes("CROSS(C,");
+  // Trust alertType as the sole authority — never scan formula content to infer type.
+  const isPlot = alert.alertType === "plot";
+  if (isPlot) {
+    const plc = alert.plotConfig;
+    const formula = plc?.formula ?? alert.formula;
+    const op = plc?.operator ?? "crossover";
+    const target = plc?.targetValue;
+    const opLabel =
+      op === "crossunder"
+        ? "Crossing Below"
+        : op === "cross"
+          ? "Crossing"
+          : "Crossing Above";
+    const formattedTarget =
+      target !== undefined && !Number.isNaN(target)
+        ? target.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : "0.00";
+    return {
+      type: "plot",
+      badgeText: `${formula} ${opLabel} ${formattedTarget}`,
+    };
+  }
+
+  const isPrice = alert.alertType === "price";
 
   if (isPrice) {
-    let op = alert.priceConfig?.operator;
-    let target = alert.priceConfig?.targetPrice;
-
-    if (!op || target === undefined) {
-      const match = /(CROSSOVER|CROSSUNDER|CROSS)\s*\(\s*C\s*,\s*([0-9.]+)\s*\)/i.exec(alert.formula);
-      if (match) {
-        const rawOp = (match[1] ?? "").toUpperCase();
-        op = rawOp === "CROSSUNDER" ? "crossunder" : rawOp === "CROSS" ? "cross" : "crossover";
-        target = parseFloat(match[2] ?? "0");
-      }
-    }
+    const op = alert.priceConfig?.operator;
+    const target = alert.priceConfig?.targetPrice;
 
     const opLabel =
       op === "crossunder"
@@ -84,9 +94,9 @@ export function getAlertBadgeDetails(alert: Alert): {
     };
   }
 
-  // Script Alert: extract condition names from alertcondition calls
+  // Script Alert: extract condition names from alert() calls
   const titles: string[] = [];
-  const regex = /alertcondition\s*\([^,]+,\s*["']([^"']+)["']/g;
+  const regex = /alert(?:condition)?\s*\(\s*(?:[^,)]*,\s*)?["']([^"']+)["']/g;
   let match: RegExpExecArray | null = null;
   while ((match = regex.exec(alert.formula)) !== null) {
     const title = match[1];
@@ -129,7 +139,9 @@ function AlertListRow({
 }): React.ReactElement {
   const { bare, canonicalSymbol } = useSymbolMeta(alert.symbol);
   const badgeDetails = getAlertBadgeDetails(alert);
-  const isPrice = alert.alertType === "price" || badgeDetails.type === "price";
+  const isPrice = alert.alertType === "price";
+  const isPlot = alert.alertType === "plot";
+
 
   const handleRowClick = (): void => {
     if (alert.target === "symbol" && alert.symbol) {
@@ -154,7 +166,7 @@ function AlertListRow({
       </td>
       <td className="px-2 py-2">
         <span className="text-xs text-muted-foreground whitespace-nowrap">
-          {isPrice ? "Price Alert" : "Script Alert"}
+          {isPrice ? "Price Alert" : isPlot ? "Plot Alert" : "Script Alert"}
         </span>
       </td>
       <td className="max-w-[150px] truncate px-2 py-2 text-foreground font-medium" title={alert.name}>
@@ -174,9 +186,9 @@ function AlertListRow({
       </td>
       <td
         className="max-w-[200px] truncate px-2 py-2 font-mono text-muted-foreground"
-        title={isPrice ? badgeDetails.badgeText : alert.formula}
+        title={isPrice || isPlot ? badgeDetails.badgeText : alert.formula}
       >
-        <span>{isPrice ? badgeDetails.badgeText : alert.formula}</span>
+        <span>{isPrice || isPlot ? badgeDetails.badgeText : alert.formula}</span>
         {alert.guardConditions && alert.guardConditions.length > 0 ? (
           <span className="ml-1 rounded bg-muted/60 px-1 py-0.5 text-[9px] font-sans text-muted-foreground">
             +{alert.guardConditions.length} guard{alert.guardConditions.length > 1 ? "s" : ""}

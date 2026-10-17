@@ -26,7 +26,17 @@ export function renderMessage(template: string | undefined, v: MessageVars): str
     value: fmt(v.value),
     time: v.timeIso,
   };
-  return (template && template.trim() ? template : DEFAULT_MESSAGE_TEMPLATE).replace(
+
+  let tpl = template && template.trim() ? template : "";
+  if (!tpl) {
+    if (v.name && v.name.toLowerCase().includes(ticker.toLowerCase())) {
+      tpl = "{{name}}";
+    } else {
+      tpl = DEFAULT_MESSAGE_TEMPLATE;
+    }
+  }
+
+  return tpl.replace(
     /\{\{\s*(\w+)\s*\}\}/g,
     (m, key: string) => map[key] ?? m,
   );

@@ -6,6 +6,7 @@ import { useAlertsStore } from "../../../stores/alerts-store.js";
 import { useAlertToastStore } from "../../../stores/alert-toast-store.js";
 import {
   ALERT_BADGE_BG,
+  ALERT_BADGE_BG_DRAG,
   ALERT_BADGE_BORDER,
   ALERT_BADGE_BORDER_DRAG,
   ALERT_BADGE_TEXT,
@@ -129,7 +130,10 @@ function createMockOrderLine(initialPrice = 0) {
     remove: vi.fn(() => {
       removed = true;
     }),
-    triggerMoving: () => movingCb?.(),
+    triggerMoving: (newP?: number) => {
+      if (newP !== undefined) price = newP;
+      movingCb?.();
+    },
     triggerMove: async (newP?: number) => {
       if (newP !== undefined) price = newP;
       await moveCb?.();
@@ -297,7 +301,7 @@ describe("ChartAlertLinesManager", () => {
     manager.dispose();
   });
 
-  it("sets line color to dragging style during onMoving", async () => {
+  it("sets line color to dragging style and updates text during onMoving", async () => {
     const chart = createMockChart("NSE:RELIANCE");
     const widget = createMockWidget(chart);
     const manager = new ChartAlertLinesManager(widget, "NSE:RELIANCE");
@@ -306,11 +310,13 @@ describe("ChartAlertLinesManager", () => {
     await Promise.resolve();
 
     const line = chart.getCreatedLines()[0];
-    line?.triggerMoving();
+    line?.triggerMoving(130.00);
 
     expect(line?.setLineColor).toHaveBeenLastCalledWith(ALERT_LINE_COLOR_DRAG);
     expect(line?.setBodyBorderColor).toHaveBeenLastCalledWith(ALERT_BADGE_BORDER_DRAG);
     expect(line?.setBodyTextColor).toHaveBeenLastCalledWith(ALERT_BADGE_TEXT);
+    expect(line?.setBodyBackgroundColor).toHaveBeenLastCalledWith(ALERT_BADGE_BG_DRAG);
+    expect(line?.setText).toHaveBeenLastCalledWith("Alert: Crossing Above 130.00");
 
     manager.dispose();
   });

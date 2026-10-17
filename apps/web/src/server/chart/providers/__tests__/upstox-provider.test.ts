@@ -312,8 +312,10 @@ describe("UpstoxDataProvider V3 Integration", () => {
   });
 
   it("fetches V3 historical and V3 intraday and merges them for 15m timeframe", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-03-01T15:00:00+05:30"));
     const historicalBars = [
-      ["2024-03-01T09:15:00+05:30", 2490, 2500, 2485, 2500, 150, 0],
+      ["2024-02-29T09:15:00+05:30", 2490, 2500, 2485, 2500, 150, 0],
     ];
     const intradayBars = [
       ["2024-03-01T09:30:00+05:30", 2500, 2515, 2495, 2510, 200, 0],
@@ -349,9 +351,12 @@ describe("UpstoxDataProvider V3 Integration", () => {
     expect(calls.some((u) => u.includes("/v3/historical-candle/intraday/NSE_EQ%7CINE002A01018/minutes/15"))).toBe(true);
 
     fetchSpy.mockRestore();
+    vi.useRealTimers();
   });
 
   it("handles weekly timeframe by fetching native weekly bars and merging today's live daily candle", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-11T15:00:00+05:30"));
     // Upstox native weekly bar for this week (covering Monday-Tuesday)
     const histWeekly = [
       ["2026-03-09T00:00:00+05:30", 100, 110, 95, 108, 2500, 0],
@@ -394,11 +399,14 @@ describe("UpstoxDataProvider V3 Integration", () => {
     expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/weeks/1"))).toBe(true);
 
     fetchSpy.mockRestore();
+    vi.useRealTimers();
   });
 
   it("supports arbitrary non-standard timeframes (e.g. 7m) with zero timeframe limits", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-03-01T15:00:00+05:30"));
     const historicalBars = [
-      ["2024-03-01T09:15:00+05:30", 100, 102, 99, 101, 100, 0],
+      ["2024-02-29T09:15:00+05:30", 100, 102, 99, 101, 100, 0],
     ];
     const intradayBars = [
       ["2024-03-01T09:22:00+05:30", 101, 105, 101, 104, 150, 0],
@@ -429,6 +437,7 @@ describe("UpstoxDataProvider V3 Integration", () => {
     expect(calls.some((u) => u.includes("/v3/historical-candle/NSE_EQ%7CINE002A01018/minutes/7"))).toBe(true);
 
     fetchSpy.mockRestore();
+    vi.useRealTimers();
   });
 
   it("calculates lookback dates dynamically based on target limit and timeframe", () => {

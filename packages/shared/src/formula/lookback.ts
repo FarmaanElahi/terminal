@@ -28,7 +28,9 @@ function lb(node: Node): number {
     case "str":
     case "field":
     case "var":
+      return 1;
     case "alert":
+      if (node.condition !== undefined) return lb(node.condition);
       return 1;
     case "unary":
       return lb(node.operand);
@@ -38,8 +40,6 @@ function lb(node: Node): number {
       return Math.max(lb(node.cond), lb(node.trueExpr), lb(node.falseExpr));
     case "assign":
       return lb(node.expr);
-    case "alertcondition":
-      return lb(node.condition);
     case "script": {
       let maxLb = 1;
       for (const stmt of node.statements) {

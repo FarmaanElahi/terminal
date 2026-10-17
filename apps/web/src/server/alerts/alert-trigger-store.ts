@@ -75,8 +75,16 @@ export class AlertTriggerStore {
     nowMs: number,
     sessionDate: string,
     currentBarTime: number,
+    isBarClosed = false,
   ): boolean {
+    if (frequency === "every_time") {
+      return true;
+    }
+
     if (state === undefined) {
+      if (frequency === "once_per_bar_close") {
+        return isBarClosed;
+      }
       return true;
     }
 
@@ -91,6 +99,13 @@ export class AlertTriggerStore {
         return nowMs - (state.lastFiredMs ?? 0) >= 3_600_000;
 
       case "once_per_bar":
+        if (state.lastBarTime !== undefined) {
+          return currentBarTime > state.lastBarTime;
+        }
+        return currentBarTime > (state.lastBarIndex ?? -1);
+
+      case "once_per_bar_close":
+        if (!isBarClosed) return false;
         if (state.lastBarTime !== undefined) {
           return currentBarTime > state.lastBarTime;
         }

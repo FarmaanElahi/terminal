@@ -80,6 +80,7 @@ pnpm --filter @terminal/tv-realtime test       # vitest (Cloudflare workers pool
 - **No new runtime deps in the worker** without a clear reason — the Worker bundle stays small.
 - **No emojis** in source/docs unless the user asks.
 - **Worker name:** the Cloudflare Worker name is `tv-realtime` and must stay that way — the extension's hardcoded production URL depends on it.
+- **Cloudflare Quirks & Architecture**: Review [docs/CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md](docs/CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md) and [AGENTS.md](AGENTS.md) before designing or modifying Workers, Durable Objects, or Wrangler configurations. Zero non-null assertions (`!`) allowed.
 
 ## Adding a new capability that crosses the boundary
 

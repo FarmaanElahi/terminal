@@ -1500,6 +1500,19 @@ describe("Unified Alerts Architecture: Formula Engine Validation & Execution", (
       expect(res.events[0]?.message).toBe("High Close");
       expect(res.events[1]?.message).toBe("Volume Active");
     });
+
+    test("handles multiline formula with line-continuing operators (AND/OR)", () => {
+      const formula = `C/C.1 > 1.03 AND
+V / EMAV20 > 1.5 AND 
+EMAV30 > 15000 AND
+C > 10 AND
+(
+    EMA(HLC3,20) * SMAV20 > 100000000 OR
+    HLC3 * V > 100000000
+)`;
+      const parsed = parse(formula);
+      expect(parsed).toBeDefined();
+    });
   });
 });
 

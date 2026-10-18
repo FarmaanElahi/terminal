@@ -54,6 +54,14 @@
     {
       "tag": "v5",
       "new_sqlite_classes": ["ChartDO"]
+    },
+    {
+      "tag": "v6",
+      "new_sqlite_classes": ["ScannerGatewayDO", "ScannerWorkerDO"]
+    },
+    {
+      "tag": "v7",
+      "deleted_classes": ["ScannerGatewayDO", "ScannerWorkerDO"]
     }
   ],
   "r2_buckets": [
@@ -124,6 +132,10 @@
           {
             "name": "ALERTS_DO",
             "class_name": "AlertsDO"
+          },
+          {
+            "name": "CHART_DO",
+            "class_name": "ChartDO"
           }
         ]
       },

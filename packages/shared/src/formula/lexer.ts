@@ -63,6 +63,28 @@ const OTHER_SINGLE_CHAR_OPS: Record<string, TokenType> = {
   "#": "HASH",
 };
 
+const LINE_CONTINUATION_TYPES = new Set<TokenType>([
+  "KW_AND",
+  "KW_OR",
+  "KW_NOT",
+  "OP_ADD",
+  "OP_SUB",
+  "OP_MUL",
+  "OP_DIV",
+  "OP_GT",
+  "OP_LT",
+  "OP_GE",
+  "OP_LE",
+  "OP_EQ",
+  "OP_NE",
+  "OP_ASSIGN",
+  "COMMA",
+  "QUESTION",
+  "COLON",
+  "LPAREN",
+  "LBRACKET",
+]);
+
 const isDigit = (ch: string): boolean => ch >= "0" && ch <= "9";
 const isAlpha = (ch: string): boolean =>
   (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_";
@@ -108,11 +130,15 @@ export function tokenize(formula: string): Token[] {
       continue;
     }
 
-    // Newlines: emit NEWLINE only outside parentheses / brackets
+    // Newlines: emit NEWLINE only outside parentheses / brackets and when not trailing an operator
     if (ch === "\n") {
       if (parenDepth === 0) {
         const lastTok = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
-        if (lastTok === undefined || lastTok.type !== "NEWLINE") {
+        if (
+          lastTok !== undefined &&
+          lastTok.type !== "NEWLINE" &&
+          !LINE_CONTINUATION_TYPES.has(lastTok.type)
+        ) {
           tokens.push({ type: "NEWLINE", value: "\n", pos: i });
         }
       }

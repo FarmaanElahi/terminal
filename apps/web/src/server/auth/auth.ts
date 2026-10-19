@@ -34,7 +34,7 @@ export function getAuth(env: Env, request?: Request) {
     );
   }
 
-  const { origin, rpID, isSecure } = resolveAuthNetworkConfig(env, request);
+  const { origin, rpID, isSecure, crossSite } = resolveAuthNetworkConfig(env, request);
   const db = getDb(env);
   const registrationService = new PasskeyRegistrationService(db);
   const secondaryStorage = new AuthKvStorage(env.CACHE);
@@ -65,13 +65,16 @@ export function getAuth(env: Env, request?: Request) {
       storeInDatabase: true, // Always persist verification challenge tokens to D1
     },
     advanced: {
+      // The cookie *name* prefix follows useSecureCookies; keep it tied to real
+      // HTTPS so existing localhost sessions keep their unprefixed names.
       useSecureCookies: isSecure,
       crossSubDomainCookies: { enabled: false }, // Avoid setting invalid Domain=localhost on cookies
       defaultCookieAttributes: {
-        secure: isSecure,
+        secure: crossSite,
         httpOnly: true,
-        sameSite: isSecure ? "none" : "lax",
-        partitioned: isSecure, // Partitioned requires secure HTTPS
+        // Cross-site (extension iframe) requests drop SameSite=Lax cookies.
+        sameSite: crossSite ? "none" : "lax",
+        partitioned: isSecure, // CHIPS requires real HTTPS; local dev uses sameSite=none
       },
     },
     secondaryStorage,

@@ -207,5 +207,5 @@ To eliminate request header spoofing, proxy header ambiguity, and unexpected URL
    - Local Development (`.dev.vars`): `BETTER_AUTH_URL=http://localhost:5173`
    - Production Worker runtime: `BETTER_AUTH_URL=https://terminal.example.com`
 3. **Cookie Attributes Adaptation:**
-   - **Localhost (`http://localhost:*`):** Cookies are issued with `SameSite: "lax"`, `Secure: false`, and no `Domain` attribute (satisfying RFC 6265bis requirements so Chrome/Safari never drop local challenge cookies).
+   - **Localhost (`http://localhost:*`):** Cookies are issued with `SameSite: "lax"`, `Secure: false`, and no `Domain` attribute (satisfying RFC 6265bis requirements so Chrome/Safari never drop local challenge cookies). Because `SameSite=Lax` cookies are withheld from a cross-site iframe, a locally-served app embedded in the extension side panel appears logged out; set `AUTH_CROSS_SITE_COOKIES=true` (e.g. in `wrangler.local.jsonc`) to emit `SameSite: "none"`, `Secure: true` cookies on loopback instead. Chrome accepts `Secure` cookies over `http://localhost`; Safari users should leave the flag unset.
    - **Production (`https://*`):** Cookies are issued with `SameSite: "none"`, `Secure: true`, and `Partitioned: true` for cross-origin iframe security.

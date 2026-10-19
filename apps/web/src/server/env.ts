@@ -16,6 +16,14 @@ export interface Env {
   CACHE: KVNamespace;
   BETTER_AUTH_SECRET?: string;
   BETTER_AUTH_URL?: string;
+  /** Overrides the TradingView proxy WebSocket URL. Local dev only. */
+  TV_REALTIME_WS?: string;
+  /**
+   * Emits `SameSite=None; Secure` auth cookies on plain-HTTP loopback.
+   * Needed when the app is embedded in the extension side panel (a
+   * cross-site iframe drops `SameSite=Lax` cookies). Local dev only.
+   */
+  AUTH_CROSS_SITE_COOKIES?: string;
   UPSTOX_SECRET?: string | { get(): Promise<string> };
   BROKER_ENCRYPTION_SECRET?: string;
   VAPID_PUBLIC_KEY?: string | { get(): Promise<string> };

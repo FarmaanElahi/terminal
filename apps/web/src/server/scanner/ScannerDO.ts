@@ -62,7 +62,7 @@ export class ScannerDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.wsDownloader = new TvWsDownloader();
+    this.wsDownloader = new TvWsDownloader(env.TV_REALTIME_WS);
     this.bootstrapQueue = new BootstrapQueue(this.matrix, this.wsDownloader);
 
     this.storageService = new MatrixStorageService(env, this.matrix);

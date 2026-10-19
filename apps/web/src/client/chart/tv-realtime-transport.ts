@@ -24,7 +24,9 @@
 /** [timestamp_sec, open, high, low, close, volume] */
 export type TvBar = [number, number, number, number, number, number];
 
-const TV_REALTIME_WS_URL = "wss://tv-realtime.devfarmaan.workers.dev/ws";
+const TV_REALTIME_WS_URL =
+  (import.meta.env.VITE_TV_REALTIME_WS as string | undefined) ??
+  "wss://tv-realtime.devfarmaan.workers.dev/ws";
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;

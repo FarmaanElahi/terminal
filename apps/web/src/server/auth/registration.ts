@@ -1,6 +1,14 @@
 /**
  * apps/web — Passkey registration resolver & user lifecycle service.
  * Handles Master Admin zero-user bootstrap, invitation verification, and user creation.
+ *
+ * Authorization invariant:
+ * A passkey may only be bound to an account that already exists when the request
+ * proves authority over it. Better Auth resolves the signed-in user itself and
+ * never calls this resolver while a session is present, so every path below is
+ * unauthenticated. A matching email address is never proof of ownership: it is
+ * public knowledge, so treating it as authority lets anyone attach their own
+ * authenticator to an existing account.
  */
 import { eq, and, isNull } from "drizzle-orm";
 import { schema, type AppDb } from "../db/client";
@@ -22,8 +30,34 @@ export interface RegistrationUserResult {
   updatedAt: Date;
 }
 
+export interface PasskeyRegistrationOptions {
+  /**
+   * Break-glass recovery for a locked-out deployment (user rows remain, all
+   * passkeys deleted). Off unless the operator opts in via
+   * `ALLOW_PASSKEY_RECOVERY`, because enabling it lets an unauthenticated
+   * registrant claim a matching existing account.
+   */
+  allowRecovery?: boolean;
+}
+
+/**
+ * Thrown when a registration request is refused by policy. The auth boundary
+ * maps it to HTTP 403 so the client sees the reason instead of an opaque 500.
+ */
+export class RegistrationDeniedError extends Error {
+  readonly code = "REGISTRATION_DENIED";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "RegistrationDeniedError";
+  }
+}
+
 export class PasskeyRegistrationService {
-  constructor(private readonly db: AppDb) {}
+  constructor(
+    private readonly db: AppDb,
+    private readonly options: PasskeyRegistrationOptions = {},
+  ) {}
 
   /**
    * Resolves or provisions a user record during WebAuthn passkey registration.
@@ -37,7 +71,7 @@ export class PasskeyRegistrationService {
     const name = payload.name?.trim() || email?.split("@")[0] || "Trader";
 
     if (!email) {
-      throw new Error("Email is required for passkey registration");
+      throw new RegistrationDeniedError("Email is required for passkey registration");
     }
 
     const [allPasskeys, allUsers] = await Promise.all([
@@ -45,22 +79,51 @@ export class PasskeyRegistrationService {
       this.db.select().from(schema.user).all(),
     ]);
 
-    const isFirstPasskey = allPasskeys.length === 0;
+    const hasPasskeys = allPasskeys.length > 0;
     const existingUser = allUsers.find((u: typeof schema.user.$inferSelect) => u.email.toLowerCase() === email);
 
-    // 1. Zero-User Bootstrap: First passkey registrant is promoted/created as Master Admin
-    if (isFirstPasskey) {
-      return this.handleMasterAdminBootstrap(email, name, existingUser);
+    // 1. Cold start: a genuinely empty deployment promotes its first registrant
+    //    to Master Admin. Both tables must be empty; a user row without a
+    //    passkey is a locked-out account, not an unclaimed one.
+    if (!hasPasskeys && allUsers.length === 0) {
+      return this.handleMasterAdminBootstrap(email, name);
     }
 
-    // 2. Existing user adding another passkey credential
+    // 2. Locked out: user rows remain but every passkey is gone, so nobody can
+    //    sign in to issue an invitation. Claiming the account here would hand it
+    //    to whoever knows the email, so recovery is a deliberate operator action.
+    if (!hasPasskeys && allUsers.length > 0) {
+      if (this.options.allowRecovery && existingUser) {
+        return this.handleMasterAdminBootstrap(email, name, existingUser);
+      }
+      throw new RegistrationDeniedError(
+        "This deployment has no registered passkeys. Recover access by enabling ALLOW_PASSKEY_RECOVERY and registering with the email of an existing account.",
+      );
+    }
+
+    // 3. Invitation-gated registration. An invitation is mandatory to attach to
+    //    an account that already exists, and to create any account while public
+    //    registration is disabled.
+    const isPublicRegistration = await this.isPublicRegistrationAllowed();
+    const requiresInvitation = Boolean(existingUser) || !isPublicRegistration;
+
+    let invitationRole: string | null = null;
+    if (requiresInvitation) {
+      if (!payload.inviteToken) {
+        throw new RegistrationDeniedError(
+          existingUser
+            ? "An account with this email already exists. Sign in with an existing passkey, or ask an administrator for an invitation token."
+            : "Registration is invite-only. A valid invitation token is required.",
+        );
+      }
+      invitationRole = await this.consumeInvitation(payload.inviteToken, email);
+    }
+
     if (existingUser) {
       return existingUser;
     }
 
-    // 3. New user registration: check invitation vs public access
-    const role = await this.resolveRoleForNewUser(payload.inviteToken, email);
-    return this.createNewUser(email, name, role);
+    return this.createNewUser(email, name, invitationRole || "user");
   }
 
   /**
@@ -127,18 +190,11 @@ export class PasskeyRegistrationService {
   }
 
   /**
-   * Determines the user role, verifying single-use invitation token if public registration is disabled.
+   * Verifies a single-use invitation token and marks it consumed.
+   * The token is the only artifact that authorizes attaching a credential to an
+   * account the caller does not already control.
    */
-  private async resolveRoleForNewUser(inviteToken: string | undefined, email: string): Promise<string> {
-    const isPublic = await this.isPublicRegistrationAllowed();
-    if (isPublic) {
-      return "user";
-    }
-
-    if (!inviteToken) {
-      throw new Error("Registration is invite-only. A valid invitation token is required.");
-    }
-
+  private async consumeInvitation(inviteToken: string, email: string): Promise<string> {
     const invitation = await this.db
       .select()
       .from(schema.invitations)
@@ -151,15 +207,15 @@ export class PasskeyRegistrationService {
       .get();
 
     if (!invitation) {
-      throw new Error("Invalid or expired invitation token.");
+      throw new RegistrationDeniedError("Invalid or already used invitation token.");
     }
 
     if (invitation.expiresAt < new Date()) {
-      throw new Error("Invitation token has expired.");
+      throw new RegistrationDeniedError("Invitation token has expired.");
     }
 
     if (invitation.email && invitation.email.toLowerCase() !== email) {
-      throw new Error(`Invitation is designated for ${invitation.email}`);
+      throw new RegistrationDeniedError(`Invitation is designated for ${invitation.email}`);
     }
 
     // Mark invitation token as consumed

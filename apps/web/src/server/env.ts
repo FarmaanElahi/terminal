@@ -25,6 +25,13 @@ export interface Env {
    */
   AUTH_CROSS_SITE_COOKIES?: string;
   UPSTOX_SECRET?: string | { get(): Promise<string> };
+  /**
+   * Operator-only escape hatch for a locked-out deployment: user rows exist but
+   * every passkey was deleted, so no session can be created to issue an
+   * invitation. While set to "true", an unauthenticated registrant whose email
+   * matches an existing user reclaims that account as Master Admin. Leave unset.
+   */
+  ALLOW_PASSKEY_RECOVERY?: string;
   BROKER_ENCRYPTION_SECRET?: string;
   VAPID_PUBLIC_KEY?: string | { get(): Promise<string> };
   VAPID_PRIVATE_KEY?: string | { get(): Promise<string> };

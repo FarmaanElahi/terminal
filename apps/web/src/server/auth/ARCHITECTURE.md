@@ -19,9 +19,10 @@
 2. **Chrome MV3 Sidepanel Iframe Compatibility:** Overcomes the major barrier of cross-origin iframes in browser extensions by using Partitioned `HttpOnly; Secure; SameSite=None` cookies (CHIPS standard) alongside Bearer token support.
 3. **KV-First Session Verification (0ms D1 Reads):** Session validations on high-frequency API endpoints (`/scan`, `/api/symbols`) and WebSocket connections (`/feed`) query KV first, completely eliminating D1 read round-trips and database quota burn.
 4. **Adaptive Bootstrap & Invite-Only Registration:**
-   - **Bootstrap Mode (0 users):** Automatically prompts the master administrator to register the primary passkey.
+   - **Bootstrap Mode (0 users, 0 passkeys):** Automatically prompts the master administrator to register the primary passkey.
    - **Invite-Only Mode (Normal):** Public self-registration is closed. Only administrators can issue invite tokens.
    - **Dynamic Override:** The Admin Dashboard includes a real-time toggle to open or close public registration on demand.
+   - **Email Is Not Identity:** Registration never binds a credential to an existing account on the strength of a matching email; see §5.4.
 5. **Universal Endpoint Protection:** Secures all REST endpoints and interceptively validates the WebSocket upgrade handshake before any connection reaches Durable Objects (`FeedDO`).
 
 ---
@@ -179,6 +180,38 @@ sequenceDiagram
    - If invalid/expired: Immediately rejects with `401 Unauthorized`.
    - If valid: Forwards connection directly to `FeedDO` Durable Object.
 
+### 5.4 Passkey Registration Authorization
+
+A passkey binds a credential to a `users.id`. The only place that decision is made is
+`PasskeyRegistrationService.resolveUser` in `registration.ts`, reached from Better Auth's
+`GET /api/auth/passkey/generate-register-options`. Verified registration
+(`POST /api/auth/passkey/verify-registration`) does not re-resolve the identity: it replays the
+`userId` captured in the challenge record, which is stored in D1 and read back through a signed,
+single-use challenge cookie.
+
+Better Auth calls the resolver **only when the request carries no session**. With a valid session
+it binds the credential to `session.user.id` and rejects any mismatch at verification, so a
+signed-in trader cannot target another account.
+
+Because the resolver is reachable unauthenticated, an email address is explicitly *not* treated as
+proof of ownership: it is public knowledge, and honouring it let anyone attach their own
+authenticator to an existing account. A credential may only be bound to a pre-existing account
+through one of these paths:
+
+| Path | Authorization |
+|---|---|
+| Signed-in trader adds a credential | Session cookie (resolved by Better Auth, resolver not called) |
+| Cold start, no users and no passkeys | Empty deployment; first registrant becomes Master Admin |
+| Invitation token | Single-use, unexpired token issued by an admin; required for every new account while public registration is off, and for any account that already exists |
+| Public registration enabled | New accounts only; an existing account still needs an invitation |
+
+A deployment that still has user rows but no passkeys left is locked out by design, since nobody can
+sign in to issue an invitation. Recovery is an explicit operator action: set
+`ALLOW_PASSKEY_RECOVERY=true` (a secret, never a committed `var`), register, then remove it.
+
+Refusals throw `RegistrationDeniedError`, which `auth.ts` maps to a `403` with the reason in the
+body. Better Auth otherwise collapses thrown resolver errors into an empty `500`.
+
 ---
 
 ## 6. Chrome MV3 Sidepanel Iframe Compatibility
@@ -207,5 +240,5 @@ To eliminate request header spoofing, proxy header ambiguity, and unexpected URL
    - Local Development (`.dev.vars`): `BETTER_AUTH_URL=http://localhost:5173`
    - Production Worker runtime: `BETTER_AUTH_URL=https://terminal.example.com`
 3. **Cookie Attributes Adaptation:**
-   - **Localhost (`http://localhost:*`):** Cookies are issued with `SameSite: "lax"`, `Secure: false`, and no `Domain` attribute (satisfying RFC 6265bis requirements so Chrome/Safari never drop local challenge cookies). Because `SameSite=Lax` cookies are withheld from a cross-site iframe, a locally-served app embedded in the extension side panel appears logged out; set `AUTH_CROSS_SITE_COOKIES=true` (e.g. in `wrangler.local.jsonc`) to emit `SameSite: "none"`, `Secure: true` cookies on loopback instead. Chrome accepts `Secure` cookies over `http://localhost`; Safari users should leave the flag unset.
+   - **Localhost (`http://localhost:*`):** Cookies are issued with `SameSite: "lax"`, `Secure: false`, and no `Domain` attribute (satisfying RFC 6265bis requirements so Chrome/Safari never drop local challenge cookies). Chrome withholds a `SameSite=Lax` cookie from a cross-site iframe, so requests from the extension side panel arrive without the session cookie. Set `AUTH_CROSS_SITE_COOKIES=true` (for example in `wrangler.local.jsonc`) to issue `SameSite: "none"`, `Secure: true` cookies on loopback instead. Chrome accepts a `Secure` cookie over `http://localhost`; leave the flag unset for Safari.
    - **Production (`https://*`):** Cookies are issued with `SameSite: "none"`, `Secure: true`, and `Partitioned: true` for cross-origin iframe security.

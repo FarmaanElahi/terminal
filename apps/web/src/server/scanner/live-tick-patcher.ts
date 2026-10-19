@@ -67,6 +67,7 @@ export class LiveTickPatcher {
     isNewTrade: boolean,
   ): void {
     const fieldBytes = barCount * 4;
+    const o = new Float32Array(buf, subOffset, barCount);
     const h = new Float32Array(buf, subOffset + fieldBytes, barCount);
     const l = new Float32Array(buf, subOffset + fieldBytes * 2, barCount);
     const c = new Float32Array(buf, subOffset + fieldBytes * 3, barCount);
@@ -74,6 +75,11 @@ export class LiveTickPatcher {
 
     const last = barCount - 1;
     c[last] = tick.ltp;
+
+    const curO = o[last];
+    if (curO === undefined || Number.isNaN(curO)) {
+      o[last] = tick.ltp;
+    }
 
     const curH = h[last];
     if (curH === undefined || Number.isNaN(curH) || tick.ltp > curH) {

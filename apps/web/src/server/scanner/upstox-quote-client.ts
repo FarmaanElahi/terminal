@@ -42,7 +42,7 @@ export class UpstoxRateLimitError extends Error {
   }
 }
 
-const UPSTOX_V3_URL = "https://api.upstox.com/v3/market-quote/ltp";
+const UPSTOX_V3_URL = "https://api.upstox.com/v3/market-quote/quotes";
 const BATCH_SIZE = 500; // Upstox max limit
 
 /**

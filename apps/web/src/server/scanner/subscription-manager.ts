@@ -57,8 +57,17 @@ export class SubscriptionManager {
 
   /**
    * Handles client subscription request: creates or updates Scanner instance.
+   *
+   * `deferInitialEvaluation` is used when restoring hibernated sockets: the
+   * scanner registers without evaluating or sending until real data arrives.
    */
-  async subscribe(ws: WebSocket, req: ScanRequest, subId = "default", id?: string): Promise<void> {
+  async subscribe(
+    ws: WebSocket,
+    req: ScanRequest,
+    subId = "default",
+    id?: string,
+    opts?: { deferInitialEvaluation?: boolean },
+  ): Promise<void> {
     const existing = this.scanners.get(subId);
     if (existing && existing.belongsTo(ws)) {
       existing.updateRequest(req, id);
@@ -78,10 +87,23 @@ export class SubscriptionManager {
       getCandleVersion: () => this.snapshotCache.version,
       getSource: this.getSource,
       initialId: id,
+      ...(opts?.deferInitialEvaluation === true ? { deferInitialEvaluation: true } : {}),
     });
 
     this.scanners.set(subId, scanner);
     await scanner.start();
+  }
+
+  /**
+   * Restores a subscription after a hibernation wake without emitting a
+   * redundant update. Returns true when a subscription was registered.
+   */
+  async restore(ws: WebSocket, req: ScanRequest, subId: string): Promise<boolean> {
+    const existing = this.scanners.get(subId);
+    if (existing) return false;
+
+    await this.subscribe(ws, req, subId, undefined, { deferInitialEvaluation: true });
+    return true;
   }
 
   /**

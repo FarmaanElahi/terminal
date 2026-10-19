@@ -53,6 +53,7 @@ describe("Scanner Container", () => {
     filterIntervalMs?: number;
     broadcastIntervalMs?: number;
     getSource?: () => "upstox" | "tradingview";
+    deferInitialEvaluation?: boolean;
   }): Scanner {
     return new Scanner({
       subId: opts.subId,
@@ -70,6 +71,7 @@ describe("Scanner Container", () => {
         ? { broadcastIntervalMs: opts.broadcastIntervalMs }
         : {}),
       ...(opts.getSource !== undefined ? { getSource: opts.getSource } : {}),
+      ...(opts.deferInitialEvaluation === true ? { deferInitialEvaluation: true } : {}),
     });
   }
 
@@ -384,6 +386,29 @@ describe("Scanner Container", () => {
     expect(fallbackUpdate.updateType).toBe("full");
     expect(fallbackUpdate.source).toBe("tradingview");
     expect(fallbackUpdate.rows.length).toBe(2);
+
+    scanner.dispose();
+  });
+
+  it("defers the initial evaluation when restoring a hibernated socket", async () => {
+    const scanner = makeScanner({
+      subId: "test-deferred",
+      req: { conditions: [{ formula: "close > 2000" }] },
+      broadcastIntervalMs: 2000,
+      deferInitialEvaluation: true,
+    });
+
+    // start() must not evaluate or send: the client keeps its cached view.
+    await scanner.start();
+    expect(mockWs.send).not.toHaveBeenCalled();
+
+    // The first genuine flush produces a full update, not a diff.
+    scanner.markDirty();
+    clock += 2_000;
+    scanner.flush();
+    expect(mockWs.send).toHaveBeenCalledTimes(1);
+    expect(sentAt(0).updateType).toBe("full");
+    expect(sentAt(0).rows.length).toBe(2);
 
     scanner.dispose();
   });

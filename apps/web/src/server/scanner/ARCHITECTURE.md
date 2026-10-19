@@ -92,45 +92,40 @@ To provide true real-time, zero-delay equity quotes during active market hours, 
 
 ---
 
-## 4. Market Session-Aware Keep-Alive Alarm Engine (15-Second Heartbeat)
+## 4. Tick-Driven Alarm Engine with Client-Demand Gating
 
-To keep `ScannerDO` warm in memory during active market trading while avoiding idle GB-second duration billing overnight and on weekends, `ScannerDO` implements a dynamic market session alarm (`market-session.ts`):
+To keep `ScannerDO` warm during active trading while avoiding idle GB-second billing overnight and on weekends, the feed lifecycle is driven by **client demand** and a **single 30-second safety alarm** — never a timer:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> CheckSession
-    CheckSession --> MarketOpen: 09:00–16:05 IST
-    CheckSession --> MarketClosed: Off-Hours or Weekend
+    [*] --> CheckSessionAndDemand
+    CheckSessionAndDemand --> Active: Market open AND (subscribers + tick listeners) > 0
+    CheckSessionAndDemand --> IdleGrace: Market open AND demand == 0 within 30s grace
+    CheckSessionAndDemand --> DisposeFeed: Market closed OR demand idle past grace
 
-    state MarketOpen {
-        CheckToken: Upstox Token Available?
-        FetchUpstox: 7s Upstox V3 Bulk Quotes (~7 batches of 450)
-        FetchTVFallback: 7s TV Delta Snapshot (> watermark)
-        UpdateMatrix: Patch Bar 499 in RAM & Bump Version
-        BroadcastUpdate: Push scan_update to Connected WebSockets
-        ScheduleNext7s: Alarm in +7 Seconds
+    state Active {
+        RefreshQuotes: Upstox V3 bulk quotes (or TV delta fallback)
+        UpdateMatrix: Patch bar 499 in RAM & bump version
+        BroadcastUpdate: Flush dirty scanners -> scan_update
+        LogTelemetry: Periodic telemetry if 60s elapsed
+        Reschedule: Alarm +30s (only while ticks keep arriving)
 
-        CheckToken --> FetchUpstox: Yes
-        CheckToken --> FetchTVFallback: No / Error
-        FetchUpstox --> UpdateMatrix: Quotes Received (source = upstox)
-        FetchTVFallback --> UpdateMatrix: Deltas Received (source = tradingview)
-        UpdateMatrix --> BroadcastUpdate --> ScheduleNext7s
-        ScheduleNext7s --> CheckToken
+        RefreshQuotes --> UpdateMatrix --> BroadcastUpdate --> LogTelemetry --> Reschedule
     }
 
-    state MarketClosed {
-        CheckEOD: Is Weekday & EOD Not Run Today?
-        RunEOD: Sync Symbols, Full TV Bootstrap & Save Matrix to R2
-        CalculateNextOpen: Compute nextOpenMs (e.g. Next Mon 09:00 IST)
-        HibernateDO: Schedule Alarm for nextOpenMs & Hibernate
-
-        CheckEOD --> RunEOD: Yes (Market just closed at 16:05 IST)
-        CheckEOD --> CalculateNextOpen: No (Already completed)
-        RunEOD --> CalculateNextOpen
-        CalculateNextOpen --> HibernateDO
+    state IdleGrace {
+        KeepWarm: Hold feed briefly to absorb tab switches
+        Reschedule: Alarm +30s
+        KeepWarm --> Reschedule
     }
 
-    HibernateDO --> [*]
+    state DisposeFeed {
+        TearDown: Close Upstox WS, drop in-memory feed
+        Hibernate: Do not reschedule -> DO can hibernate
+        TearDown --> Hibernate
+    }
+
+    Hibernate --> [*]
 ```
 
 ### 4.1 Indian Market Trading Window
@@ -139,22 +134,20 @@ stateDiagram-v2
 
 ### 4.2 Dynamic Alarm Cycle
 1. **Market Open (`session.isOpen === true`)**:
-   - `ScannerDO` sets an alarm every **7 seconds** (providing ~1–3s live quote freshness while staying strictly within Upstox's 2,000 req / 30 min rate limit).
+   - A valid trade tick arms a single **30-second safety alarm** (`ensureAlarmScheduled()`), coalescing many ticks into one timer.
    - On alarm:
-     - Ingests real-time quotes via Upstox V3 (or TradingView delta fallback).
-     - **If updates exist:** Patches bar index `499` in-place in `MatrixStore`, bumps `candleVersion`, re-evaluates active queries, and broadcasts `scan_update` to connected clients.
-     - Reschedules alarm for `Date.now() + 7_000 ms`.
-2. **Market Closed (`session.isOpen === false`)**:
-   - Detects market close and checks if EOD routine has run today (`lastEodDate !== todayDateStr`).
-   - If not yet run on a trading day:
-     - Automatically syncs symbols to R2 (`syncSymbolsToR2`).
-     - Bootstraps full 500-day historical bars from TradingView across the universe.
-     - Prunes delisted stocks from `MatrixStore` in-memory.
-     - Saves the clean binary snapshot (`matrix.bin` and `symbols.json`) directly to R2.
-     - Updates `lastEodDate` in DO storage.
-   - Computes `session.nextOpenMs`, automatically skipping evening hours, Saturday, and Sunday.
-   - Sets the alarm for the opening bell (e.g., `Monday 09:00:00 IST`).
-   - The DO unloads from memory, incurring **zero duration billing** until the next market session starts.
+     - Refreshes quotes via Upstox V3 (or TradingView delta fallback) and flushes any dirty scanners.
+     - Reschedules only while the market is active; if ticks stop for 60s the alarm loop terminates so the DO can hibernate.
+2. **Demand Gating (`feed-demand.ts`)**:
+   - Demand = active screener subscriptions **plus** live tick subscriptions.
+   - When demand drops to zero, `releaseFeed()` records `idleSince` and arms the alarm to enforce a **30-second grace period**.
+   - If demand does not return within the grace window, the feed is disposed and the DO is left free to hibernate.
+3. **Market Closed (`session.isOpen === false`)**:
+   - The alarm disposes the live feed immediately.
+   - It checks if the EOD routine has run today (`lastEodDate !== todayDateStr`).
+   - If not yet run on a trading day: syncs symbols to R2, bootstraps full 500-day history from TradingView, prunes delisted stocks, saves the binary snapshot (`matrix.bin`, `symbols.json`) to R2, and records `lastEodDate`.
+   - Computes `session.nextOpenMs` (skipping evenings, Saturday, Sunday) and sets the alarm for the opening bell.
+   - The DO unloads from memory, incurring **zero duration billing** until the next session.
 
 ---
 
@@ -162,13 +155,21 @@ stateDiagram-v2
 
 ### 5.1 Cloudflare WebSocket Hibernation API
 `ScannerDO` implements the Cloudflare Hibernation API:
-* HTTP requests with `Upgrade: websocket` are accepted via `ctx.acceptWebSocket(ws)`.
+* HTTP requests with `Upgrade: websocket` are accepted via `ctx.acceptWebSocket(ws)`. The socket handshake alone does **not** start the feed.
 * When idle, the DO unloads from memory while the edge maintains open TCP/TLS connections with the client.
-* Client subscriptions are stored in the socket attachment:
+* Per-socket subscriptions are mirrored into the socket attachment (`socket-attachment.ts`):
   ```ts
-  ws.serializeAttachment({ req: msg.req });
+  // { subs: Record<subId, ScanRequest>, tickSymbols: string[] }
+  writeAttachment(ws, upsertSubscription(readAttachment(ws), subId, req));
   ```
-  This ensures query state survives hibernation cycles without any disk storage writes.
+  This ensures query and tick state survive hibernation cycles without any disk storage writes.
+* On cold wake the constructor re-hydrates the matrix from R2 and calls
+  `restoreSocketSubscriptions()`, rebuilding scanners and tick subscriptions from
+  `deserializeAttachment()`. Restoration is **silent** (`deferInitialEvaluation`):
+  the client keeps its cached view until the first genuine data flush emits a
+  `full` update, so a ping wake does not trigger a redundant universe evaluation.
+* The feed itself only starts on the first `subscribe`/`subscribe_tick` (demand),
+  so a hibernated DO with no listeners never reopens the Upstox WebSocket.
 
 ### 5.2 Multi-Query Subscription Multiplexing (`subId`)
 
@@ -185,7 +186,7 @@ Client                                                         ScannerDO
   |    (Stores attachment.subs['pane-2'] & runs instant scan)      |
   |<-- {"type":"scan_update","subId":"pane-2","id":"2", rows: [...]} |
   |                                                                |
-  |    [1-Minute Market Alarm Triggers]                            |
+  |    [Trade tick -> dirty flush / 30s safety alarm]               |
   |<-- {"type":"scan_update","subId":"pane-1", rows: [...]} (push)-|
   |<-- {"type":"scan_update","subId":"pane-2", rows: [...]} (push)-|
   |                                                                |
@@ -195,8 +196,8 @@ Client                                                         ScannerDO
   |<-- {"type":"unsubscribed","subId":"pane-1"} -------------------|
 ```
 
-* **`subscribe`**: Attaches a named query `[subId]: ScanRequest` to the socket attachment, evaluates immediately, and subscribes the `subId` stream to live 1-minute alarm broadcasts.
-* **`unsubscribe`**: Removes the specific `subId` from `attachment.subs`. Other open widgets remain active. When all `subId`s are removed, the DO pauses scans for that socket during alarm cycles.
+* **`subscribe`**: Attaches a named query `[subId]: ScanRequest` to the socket attachment, evaluates immediately, and subscribes the `subId` stream to tick-driven broadcasts.
+* **`unsubscribe`**: Removes the specific `subId` from `attachment.subs`. Other open widgets remain active. When demand drops to zero, the feed is released after a 30-second grace period.
 * **`scan`**: One-shot AST scan evaluating query and returning `scan_result` with matching `id` and `subId`.
 * **`ping` / `pong`**: Heartbeat every 25 seconds keeping intermediary NAT/proxies alive.
 * **`error`**: Structured error payload (`{ type: "error", message, id? }`).
@@ -333,7 +334,7 @@ apps/web/src/
     └── scanner/
         ├── ARCHITECTURE.md        # This canonical architecture reference
         ├── market-session.ts      # Trading hours calculator (09:00–16:05 IST, nextOpenMs)
-        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & 7s Alarms
+        ├── ScannerDO.ts           # Durable Object orchestrator with R2, WebSocket, & tick-driven alarms
         ├── matrix-store.ts        # Contiguous ArrayBuffer manager, R2 export & hydration
         ├── upstox-instrument-mapper.ts # ISIN validation, prefix extraction, and R2 instruments.json
         ├── upstox-quote-client.ts # Upstox V3 Market Quote client with bisection error isolation

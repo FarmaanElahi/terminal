@@ -1,6 +1,6 @@
 # Removing `setInterval` from Durable Objects — Implementation Plan
 
-**Status:** Draft for review
+**Status:** Implemented (commit 1: timers/flush; commit 2: feed demand lifecycle)
 **Scope:** `apps/web/src/server` (ScannerDO and its services)
 **Date:** 2026-10-19
 **Related:** `AGENTS.md` Rule 3, `docs/CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md` §3
@@ -617,24 +617,27 @@ make a single REST refresh. They must not open a persistent feed.
 
 #### 5.8.3 Implementation
 
-`SubscriptionManager` gains a count-change callback:
+Demand is recomputed from both subscription surfaces, because a tick-only
+listener (live chart ticks) also needs the market feed. `ScannerDO` owns a single
+`refreshFeedDemand()` and calls it after every subscribe/unsubscribe/socket-close
+and on cold wake:
 
 ```ts
-export interface SubscriptionManagerOptions {
-  // ...existing fields
-  onCountChanged?: (count: number) => void;
-}
+private refreshFeedDemand(): void {
+  const count =
+    this.subscriptionManager.size + this.liveTickService.activeSubscriptionCount;
+  this.subscriberCount = count;
 
-private notifyCount(): void {
-  this.opts.onCountChanged?.(this.scanners.size);
+  if (count > 0) this.acquireFeed();
+  else this.releaseFeed();
 }
 ```
 
-Call `notifyCount()` after a successful `subscribe()` and after `unsubscribe()`,
-`removeSocket()`, and `disposeAll()`. Record the previous size so a replace of the
-same `subId` does not look like a 0 → 1 transition.
+A callback on `SubscriptionManager` was considered but rejected: tick
+subscriptions live in `LiveTickService`, so a screener-only callback would miss
+them. A single recompute in `ScannerDO` keeps both surfaces authoritative.
 
-`ScannerDO` gains demand state:
+`ScannerDO` gains demand state and the acquire/release pair:
 
 ```ts
 private subscriberCount = 0;
@@ -651,6 +654,7 @@ private acquireFeed(): void {
 
 private releaseFeed(): void {
   if (this.subscriberCount > 0) return;
+  if (this.idleSince !== null) return; // do not reset the grace clock
 
   this.idleSince = Date.now();
   // Ensures the grace period is enforced even if no ticks are flowing.
@@ -658,40 +662,36 @@ private releaseFeed(): void {
 }
 ```
 
-Wire it in the constructor:
+The decision itself is a pure, unit-tested function in `feed-demand.ts`:
+`decideFeedAction({ isMarketOpen, subscriberCount, idleSince, now, idleGraceMs })`
+returns `"active" | "idle" | "dispose"`.
 
-```ts
-this.subscriptionManager = new SubscriptionManager({
-  // ...existing options
-  onCountChanged: (count) => {
-    this.subscriberCount = count;
-    if (count > 0) this.acquireFeed();
-    else this.releaseFeed();
-  },
-});
-```
-
-`alarm()` gains the demand/session check **before** the quote refresh and quiet
-logic:
+`alarm()` evaluates that decision **before** the quote refresh and quiet logic:
 
 ```ts
 const now = Date.now();
+const isMarketOpen = getMarketSession(this.market).isOpen;
+const action = decideFeedAction({
+  isMarketOpen,
+  subscriberCount: this.subscriberCount,
+  idleSince: this.idleSince,
+  now,
+  idleGraceMs: DEFAULT_IDLE_GRACE_MS,
+});
 
-if (!getMarketSession(this.market).isOpen) {
+if (action === "dispose") {
   this.subscriptionManager.flush(now, true);
-  this.feedService.dispose();
+  if (this.feedService.initialized) this.feedService.dispose();
+  this.idleSince = null;
   return;
 }
 
-if (this.subscriberCount === 0) {
-  if (this.idleSince === null || now - this.idleSince >= IDLE_GRACE_MS) {
-    this.subscriptionManager.flush(now, true);
-    this.feedService.dispose();
-    return;
-  }
+if (action === "idle") {
+  this.subscriptionManager.flush(now, true);
   this.ensureAlarmScheduled();
   return;
 }
+// action === "active" -> existing refresh + flush + reschedule path
 ```
 
 `dispose()` on `LiveMarketFeedService` already sets `wantsConnection = false` and
@@ -734,10 +734,10 @@ hibernate **while client sockets remain open**. On hibernation the isolate is
 evicted; `ctx.getWebSockets()` survives, but the in-memory `SubscriptionManager`
 and `LiveTickService` maps do not.
 
-`ARCHITECTURE.md` §5.1 claims subscriptions are stored with
-`ws.serializeAttachment({ req: msg.req })`, but no code in the repository calls
-`serializeAttachment()` or `deserializeAttachment()`. Today this is masked
-because the feed and alarm keep the DO resident.
+`ARCHITECTURE.md` §5.1 historically claimed subscriptions were stored with
+`ws.serializeAttachment({ req: msg.req })`, but no code called `serializeAttachment()`
+or `deserializeAttachment()`. This change implements it. (The doc has since been
+corrected to match.)
 
 Without a fix, the sequence is:
 
@@ -748,9 +748,7 @@ Without a fix, the sequence is:
 5. The socket never closed, so `ScannerTransport` never resubscribes.
 6. The screener silently freezes until the page is reloaded.
 
-Fix, required in the same change:
-
-- Define a per-socket attachment:
+Fix, implemented in `socket-attachment.ts` (pure, unit-tested helpers):
 
 ```ts
 interface SocketAttachment {
@@ -759,14 +757,29 @@ interface SocketAttachment {
 }
 ```
 
-- Write it on every `subscribe` / `unsubscribe` / `subscribe_ticks` /
-  `unsubscribe_ticks` using `ws.serializeAttachment(...)`.
-- On cold wake, after R2 hydration, iterate `this.ctx.getWebSockets()`, read
-  `ws.deserializeAttachment()`, and rebuild the corresponding scanners and tick
-  subscriptions before handling messages.
-- Add a test that constructs a second DO instance with mocked `getWebSockets()`
-  returning sockets carrying attachments and asserts that a broadcast reaches the
-  restored scanners.
+- `readAttachment(ws)` / `writeAttachment(ws, attachment)` wrap
+  `deserializeAttachment()` / `serializeAttachment()`, degrade safely on sockets
+  without the API, and normalize untrusted/legacy payloads.
+- `upsertSubscription` / `removeSubscription` / `addTickSymbols` /
+  `removeTickSymbols` / `clearTickSymbols` are pure and never mutate their input.
+- `ScannerDO` writes the attachment on every `subscribe` / `unsubscribe` /
+  `subscribe_ticks` / `unsubscribe_ticks`.
+- On cold wake, after R2 hydration, `restoreSocketSubscriptions()` iterates
+  `this.ctx.getWebSockets()`, reads each attachment, and rebuilds scanners and
+  tick subscriptions.
+
+Restoration is **silent**. `SubscriptionManager.restore()` uses the new
+`deferInitialEvaluation` scanner option: `start()` seeds the cadence timestamps
+and marks an initial evaluation pending, but does not run the universe filter or
+send. The first genuine flush (next tick or alarm flush) performs a full
+evaluation and emits a `full` update. This avoids running an expensive universe
+evaluation on every 25 s ping wake, at the cost of the client showing its cached
+view until the next tick — which is correct, because the matrix was re-hydrated
+to the same snapshot.
+
+Tests: `socket-attachment.test.ts` covers the pure helpers and safe degradation;
+`scanner.test.ts` covers the deferred initial evaluation ("first flush emits
+`full`, not a diff").
 
 Rejected alternative: close sockets on every wake and rely on the client to
 resubscribe. `ScannerTransport.scheduleReconnect()` retries unconditionally every

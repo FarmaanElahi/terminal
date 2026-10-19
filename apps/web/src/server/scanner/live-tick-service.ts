@@ -24,6 +24,18 @@ export class LiveTickService {
   }
 
   /**
+   * Total symbol subscriptions across all sockets. Used as part of the feed
+   * demand check: a tick-only listener still needs the market feed running.
+   */
+  get activeSubscriptionCount(): number {
+    let total = 0;
+    for (const symbols of this.socketSubscriptions.values()) {
+      total += symbols.size;
+    }
+    return total;
+  }
+
+  /**
    * Subscribes a client WebSocket to real-time ticks for a symbol.
    */
   subscribe(ws: WebSocket, symbol: string, subId = "default"): void {

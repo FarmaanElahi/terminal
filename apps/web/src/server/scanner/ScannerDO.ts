@@ -17,13 +17,24 @@ import type { Env } from "../env.js";
 import type { FormulaEvalItem, FormulaEvalResult } from "../gateway/types.js";
 import { BootstrapQueue, type BootstrapProgress, type BootstrapStats } from "./bootstrap-queue.js";
 import { compileExecutionPlan } from "./cse-compiler.js";
+import { DEFAULT_IDLE_GRACE_MS, decideFeedAction } from "./feed-demand.js";
 import { LiveTickService } from "./live-tick-service.js";
 import { LiveMarketFeedService } from "./live-market-feed.js";
+import { getMarketSession } from "./market-session.js";
 import { MarketScheduleService } from "./market-routines.js";
 import { MatrixStorageService } from "./matrix-storage.js";
 import { MatrixStore } from "./matrix-store.js";
 import { ScanEvaluator } from "./scan-evaluator.js";
 import { SnapshotCache } from "./snapshot-cache.js";
+import {
+  addTickSymbols,
+  clearTickSymbols,
+  readAttachment,
+  removeSubscription,
+  removeTickSymbols,
+  upsertSubscription,
+  writeAttachment,
+} from "./socket-attachment.js";
 import { sortAndPaginate } from "./sort-paginator.js";
 import { SubscriptionManager } from "./subscription-manager.js";
 import { fetchTradingViewSnapshot } from "./tv-snapshot-client.js";
@@ -46,6 +57,8 @@ export class ScannerDO extends DurableObject<Env> {
   private readonly liveTickService: LiveTickService;
   private lastValidTradeTs = 0;
   private isAlarmScheduled = false;
+  private subscriberCount = 0;
+  private idleSince: number | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -88,6 +101,10 @@ export class ScannerDO extends DurableObject<Env> {
       onTeardownLive: () => {
         this.feedService.dispose();
         this.subscriptionManager.disposeAll();
+        for (const ws of this.ctx.getWebSockets()) {
+          this.liveTickService.removeSocket(ws);
+        }
+        this.refreshFeedDemand();
       },
       onResetTelemetry: () => this.feedService.resetDailyTelemetry(),
     });
@@ -98,7 +115,9 @@ export class ScannerDO extends DurableObject<Env> {
       if (res.instruments) {
         this.feedService.setInstrumentMappings(res.instruments);
       }
-      await this.initializeLiveDataPipeline();
+      // Restore any sockets that survived hibernation before serving messages.
+      await this.restoreSocketSubscriptions();
+      this.refreshFeedDemand();
     });
   }
 
@@ -111,9 +130,7 @@ export class ScannerDO extends DurableObject<Env> {
     if (req.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const { 0: client, 1: server } = new WebSocketPair();
       this.ctx.acceptWebSocket(server);
-      if (!this.feedService.initialized) {
-        void this.initializeLiveDataPipeline();
-      }
+      // The feed starts on the first subscribe, not on the socket handshake.
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -193,12 +210,10 @@ export class ScannerDO extends DurableObject<Env> {
     const market = req.market ?? "india";
     this.market = market;
 
-    // 1. Ensure live pipeline is running or live snapshot in RAM is fresh
-    if (!this.feedService.initialized) {
-      await this.initializeLiveDataPipeline();
-    }
+    // 1. Refresh the in-memory matrix for one-shot scans without opening or
+    //    holding a persistent market feed (that is driven purely by demand).
+    await this.ensureFreshForOneShotScan();
     // Scan runs purely in-memory against matrix buffer (0 subrequests).
-    // Quote freshness is maintained by the tick-driven alarm loop.
 
     // 2. Resolve candidate symbols
     let candidateSymbols = req.symbols;
@@ -403,8 +418,37 @@ export class ScannerDO extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     this.isAlarmScheduled = false;
 
-    // Check market cooldown: has any valid trade tick arrived in the last 60 seconds?
     const now = Date.now();
+    const isMarketOpen = getMarketSession(this.market).isOpen;
+    const action = decideFeedAction({
+      isMarketOpen,
+      subscriberCount: this.subscriberCount,
+      idleSince: this.idleSince,
+      now,
+      idleGraceMs: DEFAULT_IDLE_GRACE_MS,
+    });
+
+    // No demand (or market closed): tear the feed down so the DO can hibernate.
+    if (action === "dispose") {
+      this.subscriptionManager.flush(now, true);
+      if (this.feedService.initialized) {
+        console.log(
+          `[ScannerDO] Feed demand ended (marketOpen=${isMarketOpen}, subscribers=${this.subscriberCount}). Disposing live feed to allow hibernation.`,
+        );
+        this.feedService.dispose();
+      }
+      this.idleSince = null;
+      return;
+    }
+
+    // Inside the grace window: keep the feed briefly, but stay on the alarm clock.
+    if (action === "idle") {
+      this.subscriptionManager.flush(now, true);
+      this.ensureAlarmScheduled();
+      return;
+    }
+
+    // Check market cooldown: has any valid trade tick arrived in the last 60 seconds?
     const isMarketActive = this.lastValidTradeTs > 0 && now - this.lastValidTradeTs < 60_000;
 
     if (!isMarketActive) {
@@ -449,6 +493,101 @@ export class ScannerDO extends DurableObject<Env> {
     await this.feedService.initialize(token);
   }
 
+  // ─── Feed Demand Lifecycle (client-gated, timer-free) ────────────────────────
+
+  /**
+   * Recomputes demand from screener subscriptions plus live tick subscriptions.
+   * A tick-only listener still needs the market feed, so both count.
+   */
+  private refreshFeedDemand(): void {
+    const count =
+      this.subscriptionManager.size + this.liveTickService.activeSubscriptionCount;
+    this.subscriberCount = count;
+
+    if (count > 0) {
+      this.acquireFeed();
+    } else {
+      this.releaseFeed();
+    }
+  }
+
+  private acquireFeed(): void {
+    this.idleSince = null;
+    if (this.feedService.initialized) return;
+    if (!getMarketSession(this.market).isOpen) return;
+    void this.initializeLiveDataPipeline();
+  }
+
+  private releaseFeed(): void {
+    if (this.subscriberCount > 0) return;
+    if (this.idleSince !== null) return;
+    this.idleSince = Date.now();
+    // Only arm the grace alarm when there is actually a feed to tear down.
+    // Otherwise the DO should hibernate immediately with its sockets.
+    if (this.feedService.initialized) {
+      this.ensureAlarmScheduled();
+    }
+  }
+
+  /**
+   * One-shot scans must be fresh but must not leave the persistent feed open.
+   * Refreshes quotes over REST (throttled) and lets the matrix stay hot.
+   */
+  private async ensureFreshForOneShotScan(): Promise<void> {
+    if (!getMarketSession(this.market).isOpen) return;
+
+    const now = Date.now();
+    const lastFetch = this.feedService.lastFetchTs;
+    if (lastFetch !== null && now - lastFetch < 15_000) return;
+
+    const token = await getUpstoxToken(this.env);
+    await this.feedService.refreshLiveQuotes(this.market, token);
+  }
+
+  // ─── Hibernation Attachments ──────────────────────────────────────────────────
+
+  /**
+   * Rebuilds in-memory subscriptions for sockets that outlived a hibernation
+   * eviction. Restoration is silent: the client keeps its cached view until the
+   * first genuine data flush produces a full update.
+   */
+  private async restoreSocketSubscriptions(): Promise<void> {
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = readAttachment(ws);
+      for (const [subId, req] of Object.entries(attachment.subs)) {
+        await this.subscriptionManager.restore(ws, req, subId);
+      }
+      for (const symbol of attachment.tickSymbols) {
+        this.liveTickService.subscribe(ws, symbol, symbol);
+      }
+    }
+  }
+
+  private persistSubscription(ws: WebSocket, subId: string, req: ScanRequest): void {
+    writeAttachment(ws, upsertSubscription(readAttachment(ws), subId, req));
+  }
+
+  private forgetSubscription(ws: WebSocket, subId?: string): void {
+    const current = readAttachment(ws);
+    if (subId === undefined) {
+      writeAttachment(ws, { subs: {}, tickSymbols: current.tickSymbols });
+      return;
+    }
+    writeAttachment(ws, removeSubscription(current, subId));
+  }
+
+  private persistTickSymbols(ws: WebSocket, symbols: readonly string[]): void {
+    writeAttachment(ws, addTickSymbols(readAttachment(ws), symbols));
+  }
+
+  private forgetTickSymbols(ws: WebSocket, symbols: readonly string[]): void {
+    writeAttachment(ws, removeTickSymbols(readAttachment(ws), symbols));
+  }
+
+  private forgetAllTickSymbols(ws: WebSocket): void {
+    writeAttachment(ws, clearTickSymbols(readAttachment(ws)));
+  }
+
   // ─── WebSocket Streaming Protocol ────────────────────────────────────────────
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -473,12 +612,17 @@ export class ScannerDO extends DurableObject<Env> {
       }
 
       if (msg.type === "subscribe" && msg.req) {
-        await this.subscriptionManager.subscribe(ws, msg.req, msg.subId, msg.id);
+        const subId = msg.subId ?? "default";
+        await this.subscriptionManager.subscribe(ws, msg.req, subId, msg.id);
+        this.persistSubscription(ws, subId, msg.req);
+        this.refreshFeedDemand();
         return;
       }
 
       if (msg.type === "unsubscribe") {
         this.subscriptionManager.unsubscribe(ws, msg.subId);
+        this.forgetSubscription(ws, msg.subId);
+        this.refreshFeedDemand();
         ws.send(JSON.stringify({ type: "unsubscribed", id: msg.id, subId: msg.subId }));
         return;
       }
@@ -493,32 +637,47 @@ export class ScannerDO extends DurableObject<Env> {
       };
 
       if (rawMsg.type === "subscribe_ticks" && Array.isArray(rawMsg.symbols)) {
-        for (const sym of rawMsg.symbols) {
-          if (typeof sym === "string" && sym.length > 0) {
-            this.liveTickService.subscribe(ws, sym, rawMsg.subId ?? sym);
-          }
+        const symbols = rawMsg.symbols.filter(
+          (sym): sym is string => typeof sym === "string" && sym.length > 0,
+        );
+        for (const sym of symbols) {
+          this.liveTickService.subscribe(ws, sym, rawMsg.subId ?? sym);
+        }
+        if (symbols.length > 0) {
+          this.persistTickSymbols(ws, symbols);
+          this.refreshFeedDemand();
         }
         return;
       }
 
       if (rawMsg.type === "subscribe_tick" && typeof rawMsg.symbol === "string") {
         this.liveTickService.subscribe(ws, rawMsg.symbol, rawMsg.subId ?? rawMsg.symbol);
+        this.persistTickSymbols(ws, [rawMsg.symbol]);
+        this.refreshFeedDemand();
         return;
       }
 
       if (rawMsg.type === "unsubscribe_ticks") {
         if (Array.isArray(rawMsg.symbols)) {
-          for (const sym of rawMsg.symbols) {
+          const symbols = rawMsg.symbols.filter(
+            (sym): sym is string => typeof sym === "string" && sym.length > 0,
+          );
+          for (const sym of symbols) {
             this.liveTickService.unsubscribe(ws, sym);
           }
+          this.forgetTickSymbols(ws, symbols);
         } else {
           this.liveTickService.unsubscribe(ws);
+          this.forgetAllTickSymbols(ws);
         }
+        this.refreshFeedDemand();
         return;
       }
 
       if (rawMsg.type === "unsubscribe_tick" && typeof rawMsg.symbol === "string") {
         this.liveTickService.unsubscribe(ws, rawMsg.symbol, rawMsg.subId);
+        this.forgetTickSymbols(ws, [rawMsg.symbol]);
+        this.refreshFeedDemand();
         return;
       }
     } catch (err) {
@@ -534,6 +693,7 @@ export class ScannerDO extends DurableObject<Env> {
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     this.subscriptionManager.removeSocket(ws);
     this.liveTickService.removeSocket(ws);
+    this.refreshFeedDemand();
     ws.close(code, reason);
   }
 
@@ -541,5 +701,6 @@ export class ScannerDO extends DurableObject<Env> {
     console.error("[ScannerDO] WebSocket error:", error);
     this.subscriptionManager.removeSocket(ws);
     this.liveTickService.removeSocket(ws);
+    this.refreshFeedDemand();
   }
 }

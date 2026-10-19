@@ -30,6 +30,12 @@ export interface ScannerOptions {
   initialId?: string;
   /** Optional clock injection for deterministic tests. Defaults to Date.now. */
   now?: () => number;
+  /**
+   * Skip the initial evaluation/send in start(). Used when restoring a
+   * hibernated socket, where the client already holds a cached view and the
+   * first genuine data flush will send a full update.
+   */
+  deferInitialEvaluation?: boolean;
 }
 
 export class Scanner {
@@ -44,6 +50,8 @@ export class Scanner {
   private readonly filterIntervalMs: number;
   private readonly broadcastIntervalMs: number;
   private readonly now: () => number;
+  private readonly deferInitialEvaluation: boolean;
+  private pendingInitialEvaluation: boolean;
   private lastFilterTs = 0;
   private lastBroadcastTs = 0;
 
@@ -61,6 +69,8 @@ export class Scanner {
     this.filterIntervalMs = opts.filterIntervalMs ?? 5_000;
     this.broadcastIntervalMs = opts.broadcastIntervalMs ?? opts.intervalMs ?? 2_000;
     this.now = opts.now ?? Date.now;
+    this.deferInitialEvaluation = opts.deferInitialEvaluation === true;
+    this.pendingInitialEvaluation = this.deferInitialEvaluation;
   }
 
   get isLiveFilter(): boolean {
@@ -82,13 +92,18 @@ export class Scanner {
   async start(): Promise<void> {
     if (this.disposed) return;
 
-    this.runFilterCycle();
-    this.runBroadcastCycle(this.initialId, "full");
-    this.state.commitBroadcast();
-
     const now = this.now();
     this.lastFilterTs = now;
     this.lastBroadcastTs = now;
+
+    if (this.deferInitialEvaluation) {
+      // Restored socket: leave the initial evaluation pending until real data arrives.
+      return;
+    }
+
+    this.runFilterCycle();
+    this.runBroadcastCycle(this.initialId, "full");
+    this.state.commitBroadcast();
   }
 
   /**
@@ -114,6 +129,7 @@ export class Scanner {
     if (this.disposed) return;
     this.req = req;
     this.state.reset(req.liveFilter ?? false);
+    this.pendingInitialEvaluation = false;
 
     this.runFilterCycle();
     this.runBroadcastCycle(id, "full");
@@ -133,6 +149,16 @@ export class Scanner {
    */
   flush(now = this.now(), force = false): void {
     if (this.disposed) return;
+
+    if (this.pendingInitialEvaluation) {
+      this.pendingInitialEvaluation = false;
+      this.runFilterCycle();
+      this.runBroadcastCycle(undefined, "full");
+      this.state.commitBroadcast();
+      this.lastFilterTs = now;
+      this.lastBroadcastTs = now;
+      return;
+    }
 
     const filterDue = force || now - this.lastFilterTs >= this.filterIntervalMs;
     if (filterDue && this.state.shouldRunFilter()) {

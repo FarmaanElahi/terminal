@@ -65,6 +65,44 @@ When using the Cloudflare WebSocket Hibernation API (`this.ctx.acceptWebSocket(w
 1. **Never use `setInterval` for periodic jobs inside Durable Objects**.
 2. If there are no connected clients, the DO should be allowed to hibernate.
 3. For scheduled tasks (e.g. premarket matrix rolls, midnight EOD backups), use **Durable Object Alarms** (`this.ctx.storage.setAlarm()`).
+4. Bounded, event-armed `setTimeout` calls (throttle windows, retry delays) are acceptable. An unbounded reconnect loop is not: it defeats hibernation just like `setInterval`.
+
+### Pattern: Dirty-Driven Flush (ScannerDO)
+
+Periodic work should be coalesced on the data events that make it necessary,
+with an alarm as the safety net — never a timer:
+
+```ts
+// Scanner: plain timestamp arithmetic, no timer objects.
+flush(now = Date.now(), force = false): void {
+  if ((force || now - this.lastFilterTs >= this.filterIntervalMs) && state.shouldRunFilter()) {
+    this.tickFilter();
+    this.lastFilterTs = now;
+  }
+  if ((force || now - this.lastBroadcastTs >= this.broadcastIntervalMs) && state.shouldRunBroadcast()) {
+    this.tickBroadcast();
+    this.lastBroadcastTs = now;
+  }
+}
+
+// ScannerDO: run due work when data actually changes.
+onTickDirty: (sym, tick) => {
+  this.subscriptionManager.onDataChanged(sym); // mark dirty + flush if due
+  if (sym && tick) this.liveTickService.dispatchTick(sym, tick);
+},
+
+// Alarm: drain any trailing dirty state and stop rescheduling when idle.
+override async alarm(): Promise<void> {
+  this.subscriptionManager.flush(Date.now(), true);
+  // ...refresh, then reschedule only while the market is active...
+}
+```
+
+Timestamps only advance when a cycle actually ran, so a no-op flush does not
+delay the next update. The alarm provides a bounded worst-case flush latency
+(30 s in ScannerDO) when the feed goes silent with dirty state pending.
+
+See `docs/DO_TIMER_REMOVAL_PLAN.md` for the full audit and migration plan.
 
 ---
 
@@ -225,7 +263,8 @@ The lexer tracks `LINE_CONTINUATION_TYPES`:
 
 - [ ] **DO Count Check**: Does this architecture require multiple DOs? If on Free Tier, will total active instances $\times$ time exceed 13,000 GB-seconds?
 - [ ] **RPC Rate Check**: Will this feature make DO-to-DO RPC calls in a high-frequency loop (>10/sec)? If so, consolidate to a single DO or debounce heavily.
-- [ ] **No `setInterval` in DO**: Are all intervals and polling loops removed from Durable Objects to allow sleep/hibernation?
+- [ ] **No `setInterval` in DO**: Are all intervals and polling loops removed from Durable Objects to allow sleep/hibernation? (`apps/web/src/server/__tests__/no-do-intervals.test.ts` enforces this.)
+- [ ] **Bounded timeouts only**: Does every remaining `setTimeout` arm once per event and avoid re-arming itself indefinitely?
 - [ ] **Alarm Overwrite Guard**: If setting a DO alarm, does it preserve other scheduled routines?
 - [ ] **Wrangler Bindings Parity**: Did you update both top-level and `env.prod` bindings in `wrangler.jsonc`?
 - [ ] **Wrangler Migration Immutability**: If removing a DO class, did you write a new migration with `deleted_classes` instead of modifying/deleting existing migration tags?

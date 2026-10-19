@@ -21,12 +21,14 @@ export interface LiveMarketFeedOptions {
   matrix: MatrixStore;
   snapshotCache: SnapshotCache;
   onTickDirty: (symbol?: string, tick?: LtpcTick) => void;
+  onValidTradeTick?: (sym: string, tick: LtpcTick) => void;
 }
 
 export class LiveMarketFeedService {
   private readonly matrix: MatrixStore;
   private readonly snapshotCache: SnapshotCache;
   private readonly onTickDirty: (symbol?: string, tick?: LtpcTick) => void;
+  private readonly onValidTradeTick?: (sym: string, tick: LtpcTick) => void;
 
   private readonly circuitBreaker = new CircuitBreaker(5 * 60 * 1000);
   private readonly telemetry = new FeedTelemetryTracker();
@@ -36,17 +38,15 @@ export class LiveMarketFeedService {
   private lastRestFetchTs: number | null = null;
   private lastTickTs: number | null = null;
   private isInitialized = false;
-  private currentToken: string | null = null;
-  private pollingInterval: ReturnType<typeof setInterval> | null = null;
 
   private readonly symbolToInstrumentKey = new Map<string, string>();
   private readonly instrumentKeyToSymbol = new Map<string, string>();
-  private telemetryInterval: ReturnType<typeof setInterval> | null = null;
 
   constructor(opts: LiveMarketFeedOptions) {
     this.matrix = opts.matrix;
     this.snapshotCache = opts.snapshotCache;
     this.onTickDirty = opts.onTickDirty;
+    this.onValidTradeTick = opts.onValidTradeTick;
   }
 
   get source(): "upstox" | "tradingview" {
@@ -119,6 +119,15 @@ export class LiveMarketFeedService {
   }
 
   /**
+   * Emits the telemetry summary when the 60s window has elapsed. Called from
+   * tick ingestion and from the ScannerDO alarm, so observability does not
+   * depend on a background timer.
+   */
+  logTelemetryIfDue(now = Date.now()): void {
+    this.telemetry.logTelemetryIfDue(now, this.symbolToInstrumentKey.size);
+  }
+
+  /**
    * Initializes the live market data pipeline:
    * 1. Prefetches all symbols via Upstox REST to establish full OHLCV baseline
    * 2. Connects Upstox WebSocket in ltpc mode for real-time tick streaming
@@ -175,52 +184,26 @@ export class LiveMarketFeedService {
     });
     this.upstoxWsFeed.setToken(token);
     this.upstoxWsFeed.subscribe(keys);
-    this.currentToken = token;
     this.isInitialized = true;
 
-    // Start 30-second live polling strictly during open market hours
-    this.startPolling(token);
-
-    if (!this.telemetryInterval) {
-      this.telemetryInterval = setInterval(() => {
-        this.telemetry.logTelemetryIfDue(Date.now(), this.symbolToInstrumentKey.size);
-      }, 60_000);
-    }
-  }
-
-  startPolling(token?: string | null): void {
-    if (token) this.currentToken = token;
-    if (this.pollingInterval !== null) return;
-    this.pollingInterval = setInterval(() => {
-      const session = getMarketSession("india");
-      if (!session.isOpen) {
-        // Polling is completely turned off outside market hours
-        return;
-      }
-      void this.refreshLiveQuotes("india", this.currentToken);
-    }, 30_000);
-  }
-
-  private stopPolling(): void {
-    if (this.pollingInterval !== null) {
-      clearInterval(this.pollingInterval);
-      this.pollingInterval = null;
-    }
+    // Quote refresh is managed strictly by ScannerDO alarms triggered by valid trade ticks.
   }
 
   /**
    * Refreshes live quotes with 15-second minimum interval:
    * Prefers Upstox V3 REST, automatically falling back to TradingView snapshot on error or cooldown.
    */
-  async refreshLiveQuotes(market: string, token: string | null): Promise<number> {
+  async refreshLiveQuotes(market: string, token: string | null, force = false): Promise<number> {
     const now = Date.now();
-    if (this.lastRestFetchTs !== null && now - this.lastRestFetchTs < 15_000) {
+    if (!force && this.lastRestFetchTs !== null && now - this.lastRestFetchTs < 15_000) {
       return this.snapshotCache.version;
     }
 
-    const session = getMarketSession(market);
-    if (!session.isOpen) {
-      return this.snapshotCache.version;
+    if (!force) {
+      const session = getMarketSession(market);
+      if (!session.isOpen) {
+        return this.snapshotCache.version;
+      }
     }
 
     let updatedQuotes = 0;
@@ -295,14 +278,15 @@ export class LiveMarketFeedService {
     this.lastTickTs = Date.now();
 
     this.onTickDirty(sym, tick);
+
+    // If this is a valid trade tick (actual trade with quantity > 0 and price > 0),
+    // notify the alarm orchestrator that the market is actively trading.
+    if (tick.ltq > 0 && tick.ltp > 0) {
+      this.onValidTradeTick?.(sym, tick);
+    }
   }
 
   dispose(): void {
-    this.stopPolling();
-    if (this.telemetryInterval !== null) {
-      clearInterval(this.telemetryInterval);
-      this.telemetryInterval = null;
-    }
     if (this.upstoxWsFeed !== null) {
       this.upstoxWsFeed.dispose();
       this.upstoxWsFeed = null;

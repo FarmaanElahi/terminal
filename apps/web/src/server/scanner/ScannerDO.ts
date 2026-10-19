@@ -44,6 +44,8 @@ export class ScannerDO extends DurableObject<Env> {
   private readonly scheduleService: MarketScheduleService;
   private readonly subscriptionManager: SubscriptionManager;
   private readonly liveTickService: LiveTickService;
+  private lastValidTradeTs = 0;
+  private isAlarmScheduled = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -65,10 +67,14 @@ export class ScannerDO extends DurableObject<Env> {
       matrix: this.matrix,
       snapshotCache: this.snapshotCache,
       onTickDirty: (sym, tick) => {
-        this.subscriptionManager.broadcastTick(sym);
+        this.subscriptionManager.onDataChanged(sym);
         if (sym && tick) {
           this.liveTickService.dispatchTick(sym, tick);
         }
+      },
+      onValidTradeTick: () => {
+        this.lastValidTradeTs = Date.now();
+        this.ensureAlarmScheduled();
       },
     });
 
@@ -191,13 +197,8 @@ export class ScannerDO extends DurableObject<Env> {
     if (!this.feedService.initialized) {
       await this.initializeLiveDataPipeline();
     }
-    const token = await getUpstoxToken(this.env);
-    this.feedService.startPolling(token);
-
-    const lastFetch = this.feedService.lastFetchTs;
-    if (lastFetch === null || Date.now() - lastFetch >= 30_000) {
-      await this.feedService.refreshLiveQuotes(market, token);
-    }
+    // Scan runs purely in-memory against matrix buffer (0 subrequests).
+    // Quote freshness is maintained by the tick-driven alarm loop.
 
     // 2. Resolve candidate symbols
     let candidateSymbols = req.symbols;
@@ -387,10 +388,59 @@ export class ScannerDO extends DurableObject<Env> {
     return { ok: res.ok, stockCount: res.stockCount, market };
   }
 
+
+  // ─── Tick-Driven Alarm Lifecycle (Independent Context, Fresh 50 Subrequests) ─
+
+  private ensureAlarmScheduled(): void {
+    if (this.isAlarmScheduled) return;
+    this.isAlarmScheduled = true;
+    this.ctx.storage.setAlarm(Date.now() + 30_000).catch((err) => {
+      console.warn("[ScannerDO] Failed to set tick alarm:", err);
+      this.isAlarmScheduled = false;
+    });
+  }
+
+  override async alarm(): Promise<void> {
+    this.isAlarmScheduled = false;
+
+    // Check market cooldown: has any valid trade tick arrived in the last 60 seconds?
+    const now = Date.now();
+    const isMarketActive = this.lastValidTradeTs > 0 && now - this.lastValidTradeTs < 60_000;
+
+    if (!isMarketActive) {
+      // Flush any trailing dirty state before allowing hibernation.
+      this.subscriptionManager.flush(now, true);
+      console.log(
+        `[ScannerDO] Market quiet (idle ${Math.round((now - this.lastValidTradeTs) / 1000)}s). Terminating 30s alarm loop to allow hibernation.`,
+      );
+      return;
+    }
+
+    try {
+      const token = await getUpstoxToken(this.env);
+      if (token) {
+        // Runs in isolated alarm invocation: receives full fresh 50-subrequest budget!
+        // Uses exactly 7 subrequests for 3,190 stocks.
+        await this.feedService.refreshLiveQuotes(this.market, token, true);
+      }
+    } catch (err) {
+      console.warn("[ScannerDO] Alarm refreshLiveQuotes error:", err);
+    }
+
+    // Preserve periodic observability even if the tick feed goes silent.
+    this.feedService.logTelemetryIfDue(now);
+
+    // refreshLiveQuotes triggers a non-forced flush; force a final flush to
+    // catch dirty state raised after the last tick.
+    this.subscriptionManager.flush(Date.now(), true);
+
+    // Schedule next alarm in 30s as long as market remains active
+    this.ensureAlarmScheduled();
+  }
+
   async refreshQuotes(market = "india"): Promise<{ ok: boolean; version: number }> {
     const token = await getUpstoxToken(this.env);
-    this.feedService.startPolling(token);
-    const ver = await this.feedService.refreshLiveQuotes(market, token);
+    const ver = await this.feedService.refreshLiveQuotes(market, token, true);
     return { ok: true, version: ver };
   }
 

@@ -36,12 +36,22 @@ export class SubscriptionManager {
   }
 
   /**
-   * Broadcasts a dirty market data event across all active client subscriptions.
-   * If a symbol is provided, records single tick dirty; if omitted, marks full dirty.
+   * Marks dirty market data on every active client subscription and runs any
+   * flush cycles that are due. Computes the clock once per data event.
    */
-  broadcastTick(sym?: string): void {
+  onDataChanged(sym?: string, now = Date.now()): void {
     for (const scanner of this.scanners.values()) {
       scanner.markDirty(sym);
+      scanner.flush(now);
+    }
+  }
+
+  /**
+   * Safety-net flush used by the ScannerDO alarm to drain trailing dirty state.
+   */
+  flush(now = Date.now(), force = false): void {
+    for (const scanner of this.scanners.values()) {
+      scanner.flush(now, force);
     }
   }
 

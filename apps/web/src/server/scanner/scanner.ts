@@ -5,15 +5,14 @@
  * Composes:
  * - ScannerState: Pure state machine for symbol membership and dirty tracking.
  * - ScannerEngine: Stateless worker for AST compilation and vector evaluation.
- * - ScannerScheduler: Decoupled interval timers (5s filter, 2s broadcast).
+ * - Timestamp-gated flush: 5s filter and 2s broadcast, driven by data changes.
  *
- * Zero non-null assertions (!).
+ * Zero timers. Zero non-null assertions (!).
  */
 
 import type { MatrixStore } from "./matrix-store.js";
 import type { ScanEvaluator } from "./scan-evaluator.js";
 import { ScannerEngine } from "./scanner-engine.js";
-import { ScannerScheduler } from "./scanner-scheduler.js";
 import { ScannerState } from "./scanner-state.js";
 import type { ScanRequest, ScanResponse } from "./types.js";
 
@@ -29,6 +28,8 @@ export interface ScannerOptions {
   filterIntervalMs?: number;
   broadcastIntervalMs?: number;
   initialId?: string;
+  /** Optional clock injection for deterministic tests. Defaults to Date.now. */
+  now?: () => number;
 }
 
 export class Scanner {
@@ -39,7 +40,12 @@ export class Scanner {
 
   private readonly state: ScannerState;
   private readonly engine: ScannerEngine;
-  private readonly scheduler: ScannerScheduler;
+
+  private readonly filterIntervalMs: number;
+  private readonly broadcastIntervalMs: number;
+  private readonly now: () => number;
+  private lastFilterTs = 0;
+  private lastBroadcastTs = 0;
 
   private totalCandidateCount = 0;
   private disposed = false;
@@ -52,10 +58,9 @@ export class Scanner {
 
     this.state = new ScannerState(opts.req.liveFilter ?? false);
     this.engine = new ScannerEngine(opts.matrix, opts.evaluator, opts.getSource);
-    this.scheduler = new ScannerScheduler({
-      filterIntervalMs: opts.filterIntervalMs ?? 5_000,
-      broadcastIntervalMs: opts.broadcastIntervalMs ?? opts.intervalMs ?? 2_000,
-    });
+    this.filterIntervalMs = opts.filterIntervalMs ?? 5_000;
+    this.broadcastIntervalMs = opts.broadcastIntervalMs ?? opts.intervalMs ?? 2_000;
+    this.now = opts.now ?? Date.now;
   }
 
   get isLiveFilter(): boolean {
@@ -72,7 +77,7 @@ export class Scanner {
 
   /**
    * Start the scanner: establishes initial membership, pushes the initial scan
-   * result immediately, and arms decoupled interval timers for filtering and broadcasting.
+   * result immediately, and seeds the filter/broadcast cadence timestamps.
    */
   async start(): Promise<void> {
     if (this.disposed) return;
@@ -81,10 +86,9 @@ export class Scanner {
     this.runBroadcastCycle(this.initialId, "full");
     this.state.commitBroadcast();
 
-    this.scheduler.start(
-      () => this.tickFilter(),
-      () => this.tickBroadcast(),
-    );
+    const now = this.now();
+    this.lastFilterTs = now;
+    this.lastBroadcastTs = now;
   }
 
   /**
@@ -114,6 +118,33 @@ export class Scanner {
     this.runFilterCycle();
     this.runBroadcastCycle(id, "full");
     this.state.commitBroadcast();
+
+    const now = this.now();
+    this.lastFilterTs = now;
+    this.lastBroadcastTs = now;
+  }
+
+  /**
+   * Runs any due filter/broadcast cycles. Called on every data change and by the
+   * ScannerDO alarm as a safety net. Never schedules a timer.
+   *
+   * Timestamps only advance when a cycle actually ran, so a "not dirty" flush
+   * does not delay the next real update.
+   */
+  flush(now = this.now(), force = false): void {
+    if (this.disposed) return;
+
+    const filterDue = force || now - this.lastFilterTs >= this.filterIntervalMs;
+    if (filterDue && this.state.shouldRunFilter()) {
+      this.tickFilter();
+      this.lastFilterTs = now;
+    }
+
+    const broadcastDue = force || now - this.lastBroadcastTs >= this.broadcastIntervalMs;
+    if (broadcastDue && this.state.shouldRunBroadcast()) {
+      this.tickBroadcast();
+      this.lastBroadcastTs = now;
+    }
   }
 
   /**
@@ -218,7 +249,6 @@ export class Scanner {
 
   dispose(): void {
     this.disposed = true;
-    this.scheduler.stop();
     this.state.reset();
   }
 }

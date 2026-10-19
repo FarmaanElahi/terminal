@@ -173,5 +173,12 @@
     background: var(--muted);
     border-radius: 3px;
   }
+  /* Scrollable but with no visible track (e.g. compact header strips). */
+  .scrollbar-hidden {
+    scrollbar-width: none;
+  }
+  .scrollbar-hidden::-webkit-scrollbar {
+    display: none;
+  }
 }
 

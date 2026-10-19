@@ -36,7 +36,7 @@ export function AppHeader(): React.ReactElement {
           <div className="h-3.5 w-px bg-border/60 shrink-0" />
 
           {/* Multi-layout switcher */}
-          <div className="min-w-0 flex-1 overflow-x-auto">
+          <div className="scrollbar-hidden min-w-0 flex-1 overflow-x-auto">
             <LayoutTabsList />
           </div>
         </div>

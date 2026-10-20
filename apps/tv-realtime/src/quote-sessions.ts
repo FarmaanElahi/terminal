@@ -129,6 +129,19 @@ export class QuoteSessionPool {
     this.graceTimers.clear();
   }
 
+  /**
+   * Drop all session state. Used when the last client disconnects and the
+   * upstream is closed: no client is watching, so nothing should be
+   * re-subscribed on the next upstream connection.
+   */
+  reset(): void {
+    this.flushGraceTimers();
+    this.refCounts.clear();
+    this.symbolToSession.clear();
+    this.sessions.clear();
+    this.upstreamReady = false;
+  }
+
   // --- internal ---
 
   private scheduleGrace(sym: string): void {

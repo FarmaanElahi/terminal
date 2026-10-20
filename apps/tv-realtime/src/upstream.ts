@@ -40,12 +40,16 @@ export class UpstreamClient {
 
   /**
    * Resolve once the upstream is ready (or reject after timeoutMs).
-   * Triggers a lazy connect if the client is idle.
+   * Triggers a lazy connect if the client is idle, and revives a client that
+   * was closed during an idle shutdown.
    */
   waitUntilReady(timeoutMs: number): Promise<void> {
     if (this.state === "ready") return Promise.resolve();
-    if (this.stopped) return Promise.reject(new Error("upstream_stopped"));
-    this.connect();
+    if (this.stopped) {
+      this.reopen();
+    } else {
+      this.connect();
+    }
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         const i = this.readyWaiters.indexOf(onReady);
@@ -134,6 +138,22 @@ export class UpstreamClient {
       this.ws = null;
     }
     this.state = "closed";
+  }
+
+  /**
+   * Revives a client that was shut down while idle. Safe to call when the
+   * client is already running. Without this, `close()` is one-way and the
+   * upstream could never be re-established for the next browser session.
+   */
+  reopen(): void {
+    if (!this.stopped) {
+      this.connect();
+      return;
+    }
+    this.stopped = false;
+    this.state = "idle";
+    this.reconnectAttempt = 0;
+    this.connect();
   }
 
   private rawSend(wire: string): void {

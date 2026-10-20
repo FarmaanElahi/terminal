@@ -191,6 +191,28 @@ describe("ChartDO", () => {
     expect(mockUnsub).toHaveBeenCalledTimes(1);
   });
 
+  it("releases upstream providers when the last client disconnects", async () => {
+    const ws = new MockWebSocket() as any;
+
+    await chartDO.webSocketMessage(
+      ws,
+      JSON.stringify({
+        type: "subscribe",
+        ticker: "NSE:RELIANCE",
+        timeframe: "1m",
+      }),
+    );
+    expect(mockProvider.subscribe).toHaveBeenCalledTimes(1);
+    expect(mockProvider.dispose).not.toHaveBeenCalled();
+
+    await chartDO.webSocketClose(ws);
+
+    // No subscribers left: upstream unsubscribed and the provider feed released
+    // so the Durable Object can hibernate.
+    expect(mockUnsub).toHaveBeenCalledTimes(1);
+    expect(mockProvider.dispose).toHaveBeenCalledTimes(1);
+  });
+
   it("processes simulated ticks via simulateTick and updates forming candle", async () => {
     const ws = new MockWebSocket();
     await chartDO.webSocketMessage(

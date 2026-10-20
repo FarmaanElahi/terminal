@@ -141,4 +141,23 @@ describe("QuoteSessionPool", () => {
     ]);
     expect(pool.stats().sessions).toEqual([]);
   });
+
+  it("reset() clears every session so nothing is re-subscribed on the next upstream", () => {
+    const cfg = mkCfg({ maxSessionSymbols: 5 });
+    const { fn, sent } = captureSender();
+    const pool = new QuoteSessionPool(cfg, fn);
+    pool.onUpstreamReady();
+
+    pool.subscribe(["A", "B"]);
+    expect(pool.allSubscribedSymbols()).toEqual(["A", "B"]);
+
+    pool.reset();
+    expect(pool.stats().sessions).toEqual([]);
+    expect(pool.allSubscribedSymbols()).toEqual([]);
+
+    // A later upstream connect must not resurrect the old symbols.
+    sent.length = 0;
+    pool.onUpstreamReady();
+    expect(sent).toEqual([]);
+  });
 });

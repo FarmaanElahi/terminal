@@ -212,6 +212,15 @@ export class AlertsDO extends DurableObject<Env> {
   }
 
   private async syncMarketSubscriptions(): Promise<void> {
+    // Demand gate: alerts only consume market data while a client is actually
+    // attached. Hydration also runs on cold boot and on every write-through RPC
+    // (create/update/delete), which used to open a live ChartDO socket with no
+    // user connected — pinning both AlertsDO and ChartDO in memory all day.
+    if (this.ctx.getWebSockets().length === 0) {
+      this.chartConnector.disconnectAll();
+      return;
+    }
+
     const monitored = this.registry.getMonitoredChannels();
     for (const alert of this.registry.active()) {
       if (alert.target === "list" && alert.listId) {

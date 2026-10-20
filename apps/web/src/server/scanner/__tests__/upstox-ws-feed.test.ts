@@ -153,4 +153,74 @@ describe("UpstoxWsFeed", () => {
     feed.clearToken();
     expect(feed.isConnected).toBe(false);
   });
+
+  // ─── Demand gating (an accepted socket pins the owning Durable Object) ────
+
+  it("closes the socket when the last instrument is released", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: "success",
+        data: { authorized_redirect_uri: "wss://feed.upstox.com/v3" },
+      }),
+    });
+
+    const feed = new UpstoxWsFeed({ onTick: () => {} });
+    feed.setToken("fake-token");
+    feed.subscribe(["NSE_EQ|INE002A01018"]);
+
+    await vi.runAllTimersAsync();
+    const ws = MockWebSocket.instances[0]!;
+    expect(feed.isConnected).toBe(true);
+
+    // Releasing every instrument must tear the socket down, not just clear the
+    // key list. Otherwise ChartDO/ScannerDO stay resident after the last client
+    // disconnects and bill their 128 MB floor indefinitely.
+    feed.subscribe([]);
+
+    expect(ws.readyState).toBe(MockWebSocket.CLOSED);
+    expect(feed.isConnected).toBe(false);
+  });
+
+  it("does not reconnect after the subscription set is emptied", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: "success",
+        data: { authorized_redirect_uri: "wss://feed.upstox.com/v3" },
+      }),
+    });
+
+    const feed = new UpstoxWsFeed({ onTick: () => {} });
+    feed.setToken("fake-token");
+    feed.subscribe(["NSE_EQ|INE002A01018"]);
+    await vi.runAllTimersAsync();
+
+    feed.subscribe([]);
+    await vi.runAllTimersAsync();
+
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it("revives after an idle teardown when a new subscription arrives", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: "success",
+        data: { authorized_redirect_uri: "wss://feed.upstox.com/v3" },
+      }),
+    });
+
+    const feed = new UpstoxWsFeed({ onTick: () => {} });
+    feed.setToken("fake-token");
+    feed.subscribe(["NSE_EQ|INE002A01018"]);
+    await vi.runAllTimersAsync();
+    feed.subscribe([]);
+
+    feed.subscribe(["NSE_EQ|INE002A01018"]);
+    await vi.runAllTimersAsync();
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+    expect(feed.isConnected).toBe(true);
+  });
 });

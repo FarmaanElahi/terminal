@@ -61,7 +61,15 @@ export class UpstoxWsFeed {
 
   subscribe(instrumentKeys: readonly string[]): void {
     this.instrumentKeys = Array.from(instrumentKeys);
-    if (this.instrumentKeys.length === 0) return;
+    if (this.instrumentKeys.length === 0) {
+      // Last instrument released: tear the socket down instead of holding an
+      // idle connection. An accepted socket pins the owning Durable Object in
+      // memory and bills its 128 MB floor for as long as it stays open, which
+      // is exactly how ChartDO/ScannerDO were kept resident after every client
+      // had gone away.
+      this.dispose();
+      return;
+    }
 
     if (this.ws !== null && this.ws.readyState === WebSocket.OPEN) {
       this.batchSendSubscription(this.instrumentKeys);

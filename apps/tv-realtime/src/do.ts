@@ -97,10 +97,25 @@ export class TradingViewProxyDO {
 
   webSocketClose(ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): void {
     this.cleanupClient(ws);
+    this.shutdownIfIdle(ws);
   }
 
   webSocketError(ws: WebSocket, _err: unknown): void {
     this.cleanupClient(ws);
+    this.shutdownIfIdle(ws);
+  }
+
+  /**
+   * Demand gate: once the last browser client is gone, drop the TradingView
+   * upstream and its reconnect loop. Keeping it open pinned this Durable
+   * Object in memory for hours after the chart was closed, billing the 128 MB
+   * floor with nobody reading the data.
+   */
+  private shutdownIfIdle(closing: WebSocket): void {
+    const remaining = this.state.getWebSockets().filter((ws) => ws !== closing);
+    if (remaining.length > 0) return;
+    this.quotes.reset();
+    this.upstream.close();
   }
 
   // --- WS upgrade ---
@@ -114,7 +129,7 @@ export class TradingViewProxyDO {
     this.wsClientIds.set(server, clientId);
     this.wsFields.set(server, null);
     this.saveAttachment(server, { clientId, fields: null, symbols: [] });
-    this.upstream.connect();
+    this.upstream.reopen();
     this.sendToClient(server, {
       type: "welcome",
       client_id: clientId,

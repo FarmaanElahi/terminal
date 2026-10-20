@@ -359,6 +359,35 @@ export class ChartDO extends DurableObject<Env> {
     if (channels) {
       channels.delete(channel);
     }
+
+    // Demand gate: with no channels and no sockets left there is nothing to
+    // stream, so release every upstream provider. Holding an accepted market
+    // WebSocket here pins the Durable Object in memory and bills its 128 MB
+    // floor indefinitely, which is what kept ChartDO resident all day.
+    if (this.channelClients.size === 0 && this.symbolSubscriberCounts.size === 0) {
+      this.releaseUpstreamProviders();
+    }
+  }
+
+  private releaseUpstreamProviders(): void {
+    for (const [symbol, unsub] of this.upstreamSubscriptions) {
+      try {
+        unsub();
+      } catch (err) {
+        console.warn(`[ChartDO] Upstream unsubscribe error for ${symbol}:`, err);
+      }
+    }
+    this.upstreamSubscriptions.clear();
+    this.symbolSubscriberCounts.clear();
+    for (const provider of this.registry.listProviders()) {
+      if (typeof provider.dispose === "function") {
+        try {
+          provider.dispose();
+        } catch (err) {
+          console.warn(`[ChartDO] Provider dispose error for ${provider.id}:`, err);
+        }
+      }
+    }
   }
 
   private cleanupClient(ws: WebSocket): void {

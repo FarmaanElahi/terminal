@@ -100,6 +100,7 @@ export class ScannerDO extends DurableObject<Env> {
       env,
       onTeardownLive: () => {
         this.feedService.dispose();
+        this.wsDownloader.close();
         this.subscriptionManager.disposeAll();
         for (const ws of this.ctx.getWebSockets()) {
           this.liveTickService.removeSocket(ws);
@@ -311,7 +312,14 @@ export class ScannerDO extends DurableObject<Env> {
       targetSymbols = Array.from(snapshot.keys());
 
       // 1. Run full bootstrap across discovered active universe
-      const stats = await this.bootstrapQueue.run(targetSymbols);
+      let stats: BootstrapStats;
+      try {
+        stats = await this.bootstrapQueue.run(targetSymbols);
+      } finally {
+        // One-shot cron bootstrap: release the tv-realtime socket so the DO can
+        // hibernate once the download finishes instead of idling all night.
+        this.wsDownloader.close();
+      }
 
       // 2. Identify and prune any delisted tickers
       const activeSet = new Set(targetSymbols);
@@ -350,7 +358,12 @@ export class ScannerDO extends DurableObject<Env> {
       };
     }
 
-    const stats = await this.bootstrapQueue.run(targetSymbols);
+    let stats: BootstrapStats;
+    try {
+      stats = await this.bootstrapQueue.run(targetSymbols);
+    } finally {
+      this.wsDownloader.close();
+    }
     this.snapshotCache.resetWatermark();
     this.snapshotCache.bumpVersion();
     await this.storageService.saveSnapshotToR2(market);

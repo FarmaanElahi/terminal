@@ -13,13 +13,9 @@ import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
 import { setupIframeBridge } from "./lib/iframe-bridge.js";
 import { KiteOrderDialog } from "./components/widgets/kite/kite-order-dialog.js";
-import { GlobalAlertDialog } from "./components/widgets/alerts/create-alert-dialog.js";
 import { Toaster } from "./components/ui/toast.js";
 import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
-import { AlertToastStack } from "./components/widgets/alerts/alert-toast-stack.js";
-import { startAlertNotifier } from "./lib/alert-notifier.js";
-import { ChartWidget } from "./components/chart/ChartWidget.js";
 
 // Ensure all widgets are registered before render
 registerAllWidgets();
@@ -34,9 +30,7 @@ function DashboardView(): React.ReactElement {
             <LayoutEngine />
           </div>
           <KiteOrderDialog />
-          <GlobalAlertDialog />
           <Toaster />
-          <AlertToastStack />
         </div>
       </WidgetPortalProvider>
     </DndProvider>
@@ -47,14 +41,6 @@ export function AppRoutes(): React.ReactElement {
   return (
     <Routes>
       <Route path="/" element={<DashboardView />} />
-      <Route
-        path="/charts"
-        element={
-          <div className="w-screen h-screen overflow-hidden bg-background">
-            <ChartWidget />
-          </div>
-        }
-      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -69,7 +55,6 @@ export function App(): React.ReactElement {
     if (!session?.user) return;
 
     const teardownBridge = setupIframeBridge();
-    const teardownAlerts = startAlertNotifier();
     void useSymbolStore.getState().fetchSymbols();
     void loadPreferences().then((p) => {
       usePrefsStore.getState().initialize(p);
@@ -90,7 +75,6 @@ export function App(): React.ReactElement {
 
     return () => {
       teardownBridge();
-      teardownAlerts();
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         navigator.serviceWorker.removeEventListener("message", handleSwMessage);
       }

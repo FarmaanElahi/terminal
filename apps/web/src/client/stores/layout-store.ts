@@ -249,7 +249,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
       syncSet((state) => {
         const layout = state.layouts.find((l) => l.id === state.activeLayoutId);
         if (layout === undefined) return {};
-        const newPane = createPane(widgetType ?? "chart");
+        const newPane = createPane(widgetType ?? "watchlist");
         const newRoot = mutateNode(layout.root, paneId, (node) => {
           const split: SplitNode = {
             type: "split",
@@ -299,7 +299,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         if (newTabs.length === 0) {
           const newRoot = removeNode(layout.root, paneId);
           return mutateActiveLayout(state, () => ({
-            root: newRoot ?? createPane("chart"),
+            root: newRoot ?? createPane("watchlist"),
           }));
         }
         const newRoot = mutateNode(layout.root, paneId, (node) => {
@@ -381,7 +381,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         let newRoot = layout.root;
         const remainingTabs = fromPane.tabs.filter((t) => t.id !== tabId);
         if (remainingTabs.length === 0) {
-          newRoot = removeNode(newRoot, fromPaneId) ?? createPane("chart");
+          newRoot = removeNode(newRoot, fromPaneId) ?? createPane("watchlist");
         } else {
           newRoot = mutateNode(newRoot, fromPaneId, (node) => {
             if (node.type !== "pane") return node;
@@ -468,7 +468,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
 
         const newRoot = removeNode(layout.root, paneId);
         return mutateActiveLayout(state, () => ({
-          root: newRoot ?? createPane("chart"),
+          root: newRoot ?? createPane("watchlist"),
         }));
       });
     },
@@ -561,7 +561,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         };
         const newRoot = removeNode(layout.root, paneId);
         return mutateActiveLayout(state, () => ({
-          root: newRoot ?? createPane("chart"),
+          root: newRoot ?? createPane("watchlist"),
           floatingWindows: [...layout.floatingWindows, floating],
         }));
       });
@@ -644,7 +644,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         const newLayout: LayoutTab = {
           id: uid(),
           name: `Layout ${nextNum}`,
-          root: createPane("chart"),
+          root: createPane("watchlist"),
           floatingWindows: [],
         };
         return {

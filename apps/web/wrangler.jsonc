@@ -23,14 +23,6 @@
       {
         "name": "SCANNER_DO",
         "class_name": "ScannerDO"
-      },
-      {
-        "name": "ALERTS_DO",
-        "class_name": "AlertsDO"
-      },
-      {
-        "name": "CHART_DO",
-        "class_name": "ChartDO"
       }
     ]
   },
@@ -128,14 +120,6 @@
           {
             "name": "SCANNER_DO",
             "class_name": "ScannerDO"
-          },
-          {
-            "name": "ALERTS_DO",
-            "class_name": "AlertsDO"
-          },
-          {
-            "name": "CHART_DO",
-            "class_name": "ChartDO"
           }
         ]
       },

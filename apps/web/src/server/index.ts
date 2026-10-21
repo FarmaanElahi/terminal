@@ -12,12 +12,10 @@ import symbolsRoute from "./routes/symbols";
 import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
-import alertsRoute from "./routes/alerts";
 import userDataRoute from "./routes/user-data";
 import brokerRoute from "./routes/broker";
 import journalRoute from "./routes/journal";
 import earningsRoute from "./routes/earnings";
-import chartRoute from "./routes/chart";
 import { getAuth } from "./auth/auth";
 import { authRoutes, adminRoutes } from "./auth/routes";
 import { requireAuth } from "./auth/middleware";
@@ -93,8 +91,7 @@ app.route("/api/admin", adminRoutes);
 app.use("/api/*", async (c, next) => {
   if (
     c.req.path === "/api/health" ||
-    c.req.path.startsWith("/api/auth") ||
-    c.req.path.startsWith("/api/chart")
+    c.req.path.startsWith("/api/auth")
   ) {
     return next();
   }
@@ -104,26 +101,12 @@ app.use("/api/*", async (c, next) => {
 app.use("/scan", (c, next) => requireAuth(c as any, next));
 app.use("/scan/*", (c, next) => requireAuth(c as any, next));
 
-// ─── Real-Time Chart WebSocket Gateway ────────────────────────────────────────
-const handleChartWs = async (c: import("hono").Context<{ Bindings: Env }>) => {
-  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
-    return c.text("Expected WebSocket", 426);
-  }
-  if (!c.env.CHART_DO) {
-    return c.text("CHART_DO binding not configured", 500);
-  }
-  const stub = c.env.CHART_DO.get(c.env.CHART_DO.idFromName("global"));
-  return stub.fetch(c.req.raw);
-};
-
-app.get("/ws/chart", handleChartWs);
-app.get("/api/chart/ws", handleChartWs);
-
 // ─── API routes ────────────────────────────────────────────────────────────────
-app.route("/api/chart", chartRoute);
+// Charts and alerts are disabled for now (see docs/SCANNER_MIGRATION.md Phase 0).
+// Their route modules and Durable Object classes remain in the repo so the
+// features can be rebuilt without a rewrite, but nothing is mounted here.
 app.route("/api/symbols", symbolsRoute);
 app.route("/api/screener", screenerRoute);
-app.route("/api/alerts", alertsRoute);
 app.route("/api/scan", screenerRoute);
 app.route("/scan", screenerRoute);
 app.route("/api/kite", kiteRoute);

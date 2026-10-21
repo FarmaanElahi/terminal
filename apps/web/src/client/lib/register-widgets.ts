@@ -1,8 +1,5 @@
-import { ChartWidget } from "../components/chart/ChartWidget.js";
-import { MiniChartWidget } from "../components/widgets/mini-chart/mini-chart-widget.js";
 import { ScreenerWidget } from "../components/widgets/screener/screener-widget.js";
 import { DomWidget } from "../components/widgets/dom-widget.js";
-import { AlertsWidget } from "../components/widgets/alerts/alerts-widget.js";
 import { KitePositionsWidget } from "../components/widgets/kite/kite-positions-widget.js";
 import { KiteHoldingsWidget } from "../components/widgets/kite/kite-holdings-widget.js";
 import { KiteOrdersWidget } from "../components/widgets/kite/kite-orders-widget.js";
@@ -18,30 +15,8 @@ export function registerAllWidgets(): void {
   if (registered) return;
   registered = true;
 
-  // Primary TradingView Chart widget
-  registerWidget({
-    type: "chart",
-    title: "Chart",
-    icon: "CandlestickChart",
-    component: ChartWidget,
-    defaultSettings: {
-      symbol: "NSE:NIFTY",
-      interval: "15",
-    },
-  });
-
-  // Mini Charts widget — grid of lightweight-charts candlestick tiles
-  registerWidget({
-    type: "mini-charts",
-    title: "Mini Charts",
-    icon: "LayoutGrid",
-    component: MiniChartWidget,
-    defaultSettings: {
-      symbols: ["NSE:NIFTY", "NSE:BANKNIFTY", "NSE:FINNIFTY", "NSE:RELIANCE"],
-      resolution: "15",
-      columns: 2,
-    },
-  });
+  // Charts are disabled for now (Phase 0). Chart and mini-chart widgets are
+  // intentionally not registered, so persisted layouts render a placeholder.
 
   // Watchlist widget (powered by unified screener engine)
   registerWidget({
@@ -70,23 +45,8 @@ export function registerAllWidgets(): void {
     defaultSettings: {},
   });
 
-  // Realtime Alerts
-  registerWidget({
-    type: "alerts",
-    title: "Alerts",
-    icon: "Bell",
-    component: AlertsWidget,
-    defaultSettings: {},
-  });
-
-  // Dedicated Alert Logs
-  registerWidget({
-    type: "alert-logs",
-    title: "Alert Logs",
-    icon: "History",
-    component: AlertsWidget,
-    defaultSettings: { defaultTab: "logs" },
-  });
+  // Alerts are disabled for now (Phase 0). The AlertsDO binding is removed and
+  // the transports are not started, so no alert socket can open.
 
   // Earnings Calendar — exchange-filed board-meeting results dates
   registerWidget({

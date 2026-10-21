@@ -8,18 +8,16 @@ describe("Widget Registry", () => {
     registerAllWidgets();
   });
 
-  it("registers chart and watchlist widgets", () => {
+  it("registers the watchlist widget and not the disabled chart/alert widgets", () => {
     const widgets = getAllWidgets();
     expect(widgets.length).toBeGreaterThanOrEqual(2);
-
-    const chartWidget = getWidget("chart");
-    expect(chartWidget).toBeDefined();
-    expect(chartWidget?.type).toBe("chart");
-    expect(chartWidget?.title).toBe("Chart");
 
     const watchlistWidget = getWidget("watchlist");
     expect(watchlistWidget).toBeDefined();
     expect(watchlistWidget?.type).toBe("watchlist");
+
+    expect(getWidget("chart")).toBeUndefined();
+    expect(getWidget("alerts")).toBeUndefined();
   });
 });
 
@@ -29,7 +27,7 @@ describe("Layout Store", () => {
     useLayoutStore.getState().resetToDefaultLayout();
   });
 
-  it("initializes with single pane chart layout", () => {
+  it("initializes with single pane watchlist layout", () => {
     const activeLayout = useLayoutStore.getState().getActiveLayout();
     expect(activeLayout).not.toBeNull();
     if (!activeLayout) return;
@@ -39,8 +37,8 @@ describe("Layout Store", () => {
     if (activeLayout.root.type === "pane") {
       expect(activeLayout.root.tabs.length).toBe(1);
       const tab = activeLayout.root.tabs[0];
-      expect(tab?.widgetType).toBe("chart");
-      expect(tab?.title).toBe("Chart");
+      expect(tab?.widgetType).toBe("watchlist");
+      expect(tab?.title).toBe("Watchlist");
     }
   });
 

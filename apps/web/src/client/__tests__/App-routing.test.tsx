@@ -74,7 +74,7 @@ describe("App Route Guard & Router", () => {
     expect(html).toContain("Terminal");
   });
 
-  it("renders standalone TradingView ChartWidget on /charts route when authenticated", () => {
+  it("no longer serves the standalone chart route", () => {
     vi.mocked(useSession).mockReturnValue({
       data: {
         user: { id: "user_123", email: "trader@terminal.local", name: "Trader" },
@@ -89,11 +89,8 @@ describe("App Route Guard & Router", () => {
         <App />
       </MemoryRouter>,
     );
-    expect(html).not.toContain("Verifying terminal credentials...");
-    // Renders full-screen chart container
-    expect(html).toContain("w-screen h-screen");
-    expect(html).toContain("background:#0a0a0a");
-    // Does NOT render standard dashboard header
-    expect(html).not.toContain("Multi-layout switcher");
+    // The /charts route was removed (charts disabled); it falls through to the
+    // catch-all redirect instead of rendering the full-screen chart container.
+    expect(html).not.toContain("w-screen h-screen");
   });
 });

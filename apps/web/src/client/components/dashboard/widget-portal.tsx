@@ -83,7 +83,18 @@ const StableWidget = memo(
       [instanceId],
     );
 
-    if (Component === undefined) return null;
+    if (Component === undefined) {
+      return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-4 text-center">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            Widget disabled
+          </span>
+          <span className="font-mono text-[10px] text-muted-foreground/60">
+            {widgetType}
+          </span>
+        </div>
+      );
+    }
     return (
       <Component
         instanceId={instanceId}

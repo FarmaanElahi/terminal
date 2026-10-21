@@ -81,7 +81,7 @@ export function createDefaultLayout(): LayoutTab {
   return {
     id: uid(),
     name: "Layout 1",
-    root: createPane("chart", { symbol: "NSE:NIFTY", interval: "15" }),
+    root: createPane("watchlist"),
     floatingWindows: [],
   };
 }

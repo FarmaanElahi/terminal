@@ -1,0 +1,31 @@
+{
+  "name": "@terminal/charts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas chart engine: framework-free scales, data, studies, drawings, and layered Canvas 2D rendering",
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts",
+    "./browser": "./src/browser.ts",
+    "./render": "./src/render/renderer.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "demo:build": "node scripts/build.mjs",
+    "demo:verify": "node scripts/verify.mjs",
+    "demo:check": "pnpm run demo:build && pnpm run demo:verify",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run demo:check",
+    "serve": "python3 -m http.server 8125"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.64.1",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

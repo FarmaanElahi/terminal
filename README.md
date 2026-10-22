@@ -10,14 +10,16 @@ apps/
 
 packages/
   shared/         Pure TypeScript: formula engine, OHLCV ring buffer, screener, domain types
+  charts/         Atlas chart engine: headless core, Canvas renderer, reference shell
 ```
 
 ## Develop
 
 ```bash
 pnpm install
-pnpm test               # run the shared formula-engine vitest suite
+pnpm test               # run all workspace test suites
 pnpm --filter @terminal/extension dev
+pnpm --filter @terminal/charts check   # chart engine typecheck, unit tests, demo build + browser verify
 ```
 
 Then load `apps/extension/dist` as an unpacked extension in Chrome.

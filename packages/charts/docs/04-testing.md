@@ -1,0 +1,496 @@
+# Test strategy and matrix
+
+**Rule:** a capability is not shipped until its behavior, edge cases, and failure modes have an automated test or a documented, owner-approved manual check. Visual snapshots are evidence, not a substitute for behavioral assertions.
+
+---
+
+## 1. Test pyramid
+
+| Layer | Tool | Scope | Speed |
+| --- | --- | --- | --- |
+| Pure unit | Vitest | scales, math, normalization, resampling, indicators, geometry, serialization, commands | < 5s total |
+| Property | fast-check + Vitest | coordinate round trips, invariants, fuzz, integer/fractional ranges | < 30s |
+| Component | Vitest + jsdom/happy-dom only where needed | controller state machine, event wiring, input mapping | < 30s |
+| Renderer contract | Vitest + mock ctx / headless canvas | paint calls, primitive counts, clipping, labels | < 60s |
+| Browser integration | Playwright | mount, data, pan/zoom, drawings, studies, replay, themes | 2–5 min |
+| Visual regression | Playwright + pixelmatch | chart types, studies, drawings, themes, DPR, widths | 5–10 min |
+| Performance | Playwright + `performance.now` / traces | frame budgets, long tasks, memory, worker throughput | 5–15 min, nightly |
+| Accessibility | axe-core + Playwright + manual | landmarks, labels, focus, keyboard, announcements | 1–2 min + manual |
+| E2E product | Playwright | host adapter, persistence, alerts, import/export | 10–20 min |
+
+CI split:
+
+- **PR fast lane:** typecheck, lint, unit, property, component, renderer contract. Target < 3 minutes.
+- **PR visual lane:** a focused subset of goldens for touched packages; full suite on merge.
+- **Nightly:** full visual matrix, performance, cross-browser, fuzz/soak.
+- **Pre-release:** canary E2E against staging, migration dry runs, rollback drill.
+
+---
+
+## 2. Determinism rules
+
+- Fixed `TZ=America/New_York` for session tests; separate UTC tests for raw timestamps.
+- Fixed fixture seeds and explicit bar arrays; never call `Date.now()` in snapshots.
+- Fixed DPR (`deviceScaleFactor: 1` or `2`), viewport size, font stack, and locale.
+- Disable animations, transitions, blinking cursors, and time-based toasts in visual tests.
+- Paint a known background before screenshots; no transparent edges.
+- Use stable IDs, not generated timestamps, in serialized snapshots.
+- Retry only for environment failures; every retry is visible in CI and quarantined after repeated flakes.
+- Golden diffs include a per-pixel threshold and max-diff ratio; layout shifts fail regardless of color threshold.
+
+---
+
+## 3. Current package tests (implemented)
+
+Commands (from the repository root):
+
+```bash
+pnpm --filter @terminal/charts check       # all of the below, in order
+pnpm --filter @terminal/charts typecheck
+pnpm --filter @terminal/charts test
+pnpm --filter @terminal/charts demo:build
+pnpm --filter @terminal/charts demo:verify
+```
+
+`check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
+
+### 3.1 Unit tests: 35 passing
+
+#### `tests/scale.test.ts` — 12 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| S-01 | Linear price mapping | `toY(max)=top`, `toY(min)=bottom`, `fromY` round trips |
+| S-02 | Price padding | 10% padding expands both ends and keeps data inside |
+| S-03 | Percent mode | Anchored at base 100; 120 → 20%; 50% y → 110; label format |
+| S-04 | Log mode | Equal ratios produce equal pixel distances |
+| S-05 | Flat range | No NaN; scale collapses to a finite non-zero range |
+| S-06 | Nice ticks | Ticks inside domain; step is 1/2/2.5/5×10ⁿ |
+| S-07 | Time x/index round trip | Fractional index and x invert exactly |
+| S-08 | Zoom anchor | Bar under cursor stays under cursor after 1.8× zoom |
+| S-09 | Zoom clamps | Bar spacing clamps at 2 and 42 |
+| S-10 | Pan + clamp | Pixel delta maps to bars; edges clamp with 4-bar margin |
+| S-11 | Scroll to latest | Spacing and first bar match, `isAtRight` true |
+| S-12 | Time ticks | All ticks inside the plot |
+
+#### `tests/data.test.ts` — 8 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| D-01 | Synthetic OHLC invariants | High/low bracket body; positive volume; strictly increasing time |
+| D-02 | Determinism + distinct symbols | Same seed equals itself; different symbol differs |
+| D-03 | Weekly resample | First bar open, max high, min low, last close, summed volume |
+| D-04 | Monthly resample | Calendar-month grouping and aggregation |
+| D-05 | Daily passthrough | `1D` returns the same array |
+| D-06 | Store cap + prepend | Keeps the newest 5; prepend adds older bars when room |
+| D-07 | Timestamp lookup | Exact, nearest, before, after, first/last |
+| D-08 | `updateLast` | Merges patch; earlier bar identity preserved |
+
+#### `tests/indicators.test.ts` — 9 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| I-01 | SMA warm-up/window | `[null, null, 2, 3, 4]` for period 3 |
+| I-02 | SMA gap reset | Null clears the rolling window |
+| I-03 | EMA seed/smoothing | Seed = SMA; correct recursive values |
+| I-04 | EMA flat/descending | Shared values; known descending sequence |
+| I-05 | RSI monotonic up/down | 100 / 0 after warm-up |
+| I-06 | RSI flat | 50 |
+| I-07 | Bollinger symmetry | Middle = SMA; equal band distances; positive deviation |
+| I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
+| I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
+
+#### `tests/drawings.test.ts` — 6 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| G-01 | Horizontal hit | Full-width hit within tolerance; outside fails |
+| G-02 | Trend hit | Segment distance, not bounding box |
+| G-03 | Rectangle hit | Inside and near left edge; outside fails |
+| G-04 | IDs/points | Unique IDs; point data copied |
+| G-05 | Command stack | Run/undo/redo; new command clears redo; observer called |
+| G-06 | Empty stack | Undo/redo no-op |
+
+### 3.2 Browser verification
+
+`scripts/verify.mjs` runs headless Chromium against the built page and asserts:
+
+- no console errors or page errors;
+- 4 canvases present;
+- initial 2,000 bars, SMA/RSI/volume active;
+- pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
+- trend line creation adds a drawing; undo removes it; redo restores it;
+- Bollinger toggle flips state and repaints;
+- weekly switch produces 401 bars and clears keyed drawings as designed;
+- light theme applies;
+- responsive smoke at 768/390/320 widths has no horizontal overflow;
+- screenshots written for initial/drawing/popover/BB/light/tablet/mobile/small.
+
+This is a smoke/integration test, not a replacement for the production Playwright suite. It intentionally exposes `window.__chart` for the harness; the production bundle should expose a typed test hook only under a test flag.
+
+---
+
+## 4. Production test matrix by component
+
+### 4.1 Core model and data
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| CORE-001 | Bar invariants: high ≥ max(o,c), low ≤ min(o,c) | property | P1 |
+| CORE-002 | Reject/repair NaN, Infinity, negative volume with warning | unit | P1 |
+| CORE-003 | Strict time ordering; out-of-order input sorted or rejected explicitly | unit/property | P1 |
+| CORE-004 | Deduplicate identical timestamps by feed policy | unit | P1 |
+| CORE-005 | Cap 50k: evicts correct end; viewport rebase preserves visible bars | property | P1 |
+| CORE-006 | Prepend older data rebases indices and drawing anchors | property | P1 |
+| CORE-007 | `indexForTime` exact/nearest/edge; binary search correctness | property | P1 |
+| CORE-008 | Resample weekly/monthly across year boundaries | unit | P1 |
+| CORE-009 | Resample intraday anchored to session open | unit | P1/P4 |
+| CORE-010 | DST spring/fall, half-day, holiday, missing bars | unit | P4 |
+| CORE-011 | Tick/volume/range bars preserve remainder and ordering | unit | P4 |
+| CORE-012 | Range cache dedupes in-flight and returns cached window | unit | P1 |
+| CORE-013 | Stale response token cannot apply | integration | P1 |
+| CORE-014 | Feed reconnection/backoff and stale marker | integration | P5 |
+| CORE-015 | CSV/JSON import handles decimal comma, timezone, duplicates, bad rows | unit/E2E | P5 |
+
+### 4.2 Scales and viewport
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| SCALE-001 | Linear/log/percent round trips | property | P1 |
+| SCALE-002 | Log rejects/handles zero/negative explicitly | property | P1 |
+| SCALE-003 | Percent base changes rebase correctly | unit | P1 |
+| SCALE-004 | Flat/one-bar/tiny/enormous ranges are finite | property | P1 |
+| SCALE-005 | Zoom anchor at arbitrary x/spacing/width | property | P1 |
+| SCALE-006 | Zoom clamps and never inverts spacing | property | P1 |
+| SCALE-007 | Pan clamps with right offset; no blank beyond edges | property | P1 |
+| SCALE-008 | Fit content across 1..50k bars | unit | P1 |
+| SCALE-009 | Axis tick density and collision at 240..3840px widths | unit/visual | P2 |
+| SCALE-010 | Precision from price span and symbol metadata | unit | P1/P2 |
+| SCALE-011 | Percent compare normalization is stable across pan | property | P4 |
+| SCALE-012 | Per-pane scales are independent | integration | P4 |
+
+### 4.3 Renderer
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| REN-001 | Layer stack creates 4/6 canvases with correct DPR sizes | unit | P1 |
+| REN-002 | Resize recomputes layout and preserves pane proportions | unit | P1 |
+| REN-003 | DPR 1/1.5/2/3 no clipping, no blurry axes | visual | P2 |
+| REN-004 | Dirty channels repaint only expected layers | instrumentation | P2 |
+| REN-005 | Candle body/wick geometry across spacings 0.3..42 | unit/golden | P2 |
+| REN-006 | All 20 chart types transform fixtures correctly | unit/golden | P2 |
+| REN-007 | Heikin Ashi seed/recurrence and legend semantics | unit | P2 |
+| REN-008 | Renko brick/reversal and partial brick policy | unit | P2 |
+| REN-009 | Line break 3-line rule | unit | P2 |
+| REN-010 | Kagi reversal/thickness | unit | P2 |
+| REN-011 | Point & figure box/reversal/columns | unit | P2 |
+| REN-012 | Gap handling: break vs connect for line/area/studies | unit/golden | P2 |
+| REN-013 | Volume max percentile vs full max | unit | P2 |
+| REN-014 | Axis label collision avoidance | unit | P2 |
+| REN-015 | Last-price chip clamps inside pane | unit/visual | P2 |
+| REN-016 | Theme switch invalidates all caches | unit/visual | P2 |
+| REN-017 | High-contrast tokens meet 4.5:1 for text | unit | P2 |
+| REN-018 | Empty/one-bar/NaN series renders empty state, no exceptions | unit | P2 |
+| REN-019 | Cull: only visible bars painted (instrument call count) | unit | P2 |
+| REN-020 | No shadows/blur in hot path (static grep + trace) | audit | P6 |
+
+### 4.4 Interaction
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| INT-001 | Mouse drag pans exactly by dx/spacing | unit/E2E | P3 |
+| INT-002 | Click without drag does not pan | E2E | P3 |
+| INT-003 | Wheel zoom anchor under cursor | property/E2E | P3 |
+| INT-004 | Trackpad horizontal scroll pans; ctrl+wheel zooms | E2E | P3 |
+| INT-005 | Pinch midpoint/scale | component | P3 |
+| INT-006 | Touch pan/pinch/long-press context menu | E2E | P5 |
+| INT-007 | Pointer capture lost → drag cancels | E2E | P3 |
+| INT-008 | Crosshair snaps to nearest bar; horizontal line pane-local | E2E | P3 |
+| INT-009 | Crosshair leave restores last values | E2E | P3 |
+| INT-010 | Magnet candidates within radius; Alt disables | unit/E2E | P3 |
+| INT-011 | Drag axis changes manual scale; double-click autoscale | E2E | P3 |
+| INT-012 | Splitter drag/keyboard resize | E2E | P4 |
+| INT-013 | Keyboard pan/zoom/home/end | E2E | P3 |
+| INT-014 | Shortcut guard in inputs | E2E | P3 |
+| INT-015 | Escape cancels drawing/selection/drag | E2E | P3 |
+| INT-016 | Right-click/context menu actions | E2E | P3 |
+| INT-017 | Route change/destroy removes listeners and timers | integration | P1/P6 |
+
+### 4.5 Drawings
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| DRW-001 | Every tool creates with correct anchor count | unit/E2E | P3 |
+| DRW-002 | Multi-click completion/cancel rules | unit/E2E | P3 |
+| DRW-003 | Hit test per tool: inside/outside/tolerance/degenerate | property | P3 |
+| DRW-004 | Handles only when selected and unlocked | E2E | P3 |
+| DRW-005 | Move anchor updates data-space anchors | E2E | P3 |
+| DRW-006 | Lock/hide exclude from hit-test/render | unit | P3 |
+| DRW-007 | Undo/redo one command per drag | unit/E2E | P3 |
+| DRW-008 | Serialize/deserialize round trip, schema version | property | P3 |
+| DRW-009 | Import unknown type preserves opaque record | unit | P5 |
+| DRW-010 | Zoom/pan keeps anchors attached to time/price | property | P3 |
+| DRW-011 | Drawing outside visible range clips safely | unit/visual | P3 |
+| DRW-012 | 500 drawings pan < 8ms | perf | P3 |
+| DRW-013 | Fuzz random anchors/widths/patterns no crash/NaN | fuzz | P6 |
+| DRW-014 | Text wrap, max width, pane clamp | unit/visual | P3 |
+| DRW-015 | Pattern validation (XABCD/Elliott) rejects invalid sequences | unit | P3 |
+
+### 4.6 Studies
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| STU-001 | Every study returns aligned series length | unit | P4 |
+| STU-002 | Warm-up length and first valid value | unit | P4 |
+| STU-003 | Reference values on fixed fixture (per study) | unit | P4 |
+| STU-004 | NaN/gap behavior: nulls vs connect | unit | P4 |
+| STU-005 | Zero division/constant series defined output | property | P4 |
+| STU-006 | Incremental tail equals full recompute | property | P4 |
+| STU-007 | Study graph order and dependencies | unit | P4 |
+| STU-008 | One throwing study doesn't kill others | component | P4 |
+| STU-009 | Pane scale ranges (RSI 0–100, MACD symmetric) | unit | P4 |
+| STU-010 | Legend values match crosshair bar | E2E | P4 |
+| STU-011 | Input changes invalidate correctly | E2E | P4 |
+| STU-012 | VPVR/VPFR/SVP bins, POC, value area | unit | P4 |
+| STU-013 | Session resets (VWAP/AVWAP) | unit | P4 |
+| STU-014 | Ichimoku displacement beyond last bar | unit/visual | P4 |
+| STU-015 | Worker result equals in-process result | integration | P4 |
+| STU-016 | 50k bars + 5 studies within budget | perf | P4 |
+| STU-017 | Runtime seam runs a fixture runtime | integration | P4 |
+
+### 4.7 Replay, alerts, compare, persistence
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| REP-001 | Replay hides future bars/studies/legend | E2E | P4 |
+| REP-002 | Step forward/back deterministic | unit/E2E | P4 |
+| REP-003 | Speed/pause/resume no drift | unit | P4 |
+| REP-004 | No look-ahead in any study | property | P4 |
+| REP-005 | Session-boundary replay | unit | P4 |
+| ALR-001 | Price/indicator/drawing conditions trigger once | unit | P5 |
+| ALR-002 | Replay-time evaluation uses cursor clock | unit | P5 |
+| ALR-003 | Trigger dedupe/idempotency | unit | P5 |
+| ALR-004 | Delivery failure retries and surfaces state | integration | P5 |
+| CMP-001 | Normalization modes and axis labels | unit/visual | P4 |
+| CMP-002 | Missing bars/session mismatch | unit | P4 |
+| PER-001 | Document save/load round trip | property | P5 |
+| PER-002 | Legacy schema migration with dry-run | unit/E2E | P5 |
+| PER-003 | Corrupt document doesn’t destroy current chart | unit | P5 |
+| IMP-001 | CSV/JSON dry-run report | E2E | P5 |
+| IMP-002 | Unknown drawing/study preserved or reported | unit | P5 |
+
+### 4.8 UI, accessibility, responsiveness
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| UI-001 | Top bar, toolrail, legend, status at 1440/1280/768/390 | visual | P2/P5 |
+| UI-002 | Dark/light/high-contrast tokens | visual | P2 |
+| UI-003 | Popover positioning/clamping/focus | E2E | P3/P5 |
+| UI-004 | Modal focus trap/restore | E2E | P3 |
+| UI-005 | Toast lifecycle/no duplicate spam | unit | P5 |
+| A11Y-001 | Canvas aria-label includes symbol/timeframe/price | E2E | P3 |
+| A11Y-002 | Keyboard-only: chart focus, crosshair, read bar, place drawing, undo | E2E | P3 |
+| A11Y-003 | axe-core clean on main flows | E2E | P5 |
+| A11Y-004 | `aria-live` announcements are concise | manual | P5 |
+| A11Y-005 | Contrast/color-blind test | unit | P2 |
+| A11Y-006 | Reduced motion disables animations | E2E | P5 |
+| RES-001 | No clipping at 320/390 widths; toolbar wraps/collapses | visual | P5 |
+| RES-002 | Safe-area insets on mobile | visual | P5 |
+
+### 4.9 Performance and reliability
+
+| ID | Test | Type | Phase |
+| --- | --- | --- | --- |
+| PERF-001 | 10k candle pan p95 < 8ms | perf | P2/P6 |
+| PERF-002 | 50k candle pan p95 < 16.7ms | perf | P2/P6 |
+| PERF-003 | Crosshair overlay < 2ms | perf | P2 |
+| PERF-004 | 500 drawings < 8ms | perf | P3 |
+| PERF-005 | Study recalc budget; worker vs sync | perf | P4 |
+| PERF-006 | Memory < 150MB at 50k + 10 studies | perf | P6 |
+| PERF-007 | 24h soak, no leak/long-task growth | soak | P6 |
+| REL-001 | Fuzz malformed bars no crash | fuzz | P6 |
+| REL-002 | Abort/reconnect/slow network | integration | P6 |
+| REL-003 | Monitor move/DPR change | E2E | P6 |
+| REL-004 | Tab background/foreground | E2E | P6 |
+| REL-005 | Rollback drill restores legacy data | manual/E2E | P6 |
+
+---
+
+## 5. Test cases by phase gate
+
+### P0 gate tests
+
+- Matrix completeness: every launch item has an ID, spec, owner, test mapping.
+- Spike unit suite (35) + verify script green.
+- Visual review of the five screenshots; no console errors.
+- Clean-room asset scan: no proprietary files in the repo.
+- Baseline performance numbers recorded.
+
+### P1 gate tests
+
+- CORE-001..008, 012..014.
+- SCALE-001..008, 010.
+- REN-001, 002, 018 (skeleton).
+- INT-017 (lifecycle).
+- Adapter contract tests against the host mock.
+- First paint at 50k within budget; memory baseline.
+
+### P2 gate tests
+
+- All REN tests except worker/soak.
+- 20 chart types × 3 densities × dark/light = 120 goldens (can group into a contact sheet for review, but per-type failures must be attributable).
+- SCALE-009/010.
+- Theme contrast.
+- DPR 1/2/3 resize and monitor-move simulation.
+
+### P3 gate tests
+
+- All INT tests for mouse/trackpad/keyboard, touch smoke.
+- All DRW tests for shipping tools; one full visual per category + per-tool behavioral test.
+- 500-drawing performance.
+- Undo/redo fuzz (10k operations).
+- Keyboard-only drawing placement.
+- No stuck state after pointercancel/blur/route change.
+
+### P4 gate tests
+
+- All 41 studies: reference values, warm-up, gaps, config changes.
+- Multi-pane, compare, sessions/DST, replay foundation.
+- Worker parity and cancellation.
+- Study runtime seam fixture.
+- Profile performance.
+- No look-ahead property.
+
+### P5 gate tests
+
+- Replay/alerts/templates/persistence/import/export E2E.
+- Plugin capability/sandbox negative tests.
+- Mobile/responsive visual matrix.
+- axe + screen-reader walkthrough.
+- Telemetry privacy checks.
+
+### P6 gate tests
+
+- Performance, soak, fuzz, cross-browser.
+- Canary comparison vs baseline.
+- Rollback drill.
+- Full visual suite with zero unapproved diffs.
+- Legal/clean-room audit.
+
+---
+
+## 6. Fixtures
+
+| Fixture | Contents | Used by |
+| --- | --- | --- |
+| `bars-2000-nvda` | deterministic daily, 2k | unit, spike, visual |
+| `bars-50000` | 50k daily-ish with gaps, spikes | perf, culling, memory |
+| `bars-empty` | [] | empty state |
+| `bars-one` | one doji | layout/scale edge |
+| `bars-flat` | constant close | log/scale/studies |
+| `bars-gaps` | random missing days/weeks | line/area/study gaps |
+| `bars-dst` | intraday spanning DST + holidays | sessions, resample |
+| `bars-negative` | includes zero/negative | scale/validation |
+| `drawings-core` | one of each core tool | golden/undo |
+| `drawings-fuzz` | seeded random 500 | perf/fuzz |
+| `studies-reference` | hand-computed values per study | numerical |
+| `replay-script` | cursor/speed sequence | replay |
+| `alerts-script` | trigger sequences | alerts |
+| `legacy-document` | pre-migration export | migration |
+
+Fixtures are immutable and versioned. When a fixture changes, goldens and reference values must be reviewed in the same PR.
+
+---
+
+## 7. Golden-image policy
+
+- One screenshot per scenario; crop to the chart or UI region under test.
+- Store full-page screenshots for layout tests, cropped canvases for series tests.
+- Use a per-pixel color threshold (typically 1–2%) and a max-diff ratio (typically 0.1–0.5%), tuned per suite.
+- Fail on bounding-box shifts larger than 1px for axes/legends.
+- Never auto-update goldens in CI. Updates require a human-reviewed diff and a written reason in the PR.
+- Annotate known anti-aliasing-only diffs; do not silently widen thresholds.
+- Keep golden artifacts small (WebP/PNG optimized) and prune obsolete ones.
+
+---
+
+## 8. Performance test harness
+
+```ts
+// pseudo-code
+const chart = await mountAtlas({ fixture: bars50k, width: 1440, height: 900 });
+await chart.ready();
+
+const samples: number[] = [];
+for (let i = 0; i < 200; i += 1) {
+  const t0 = performance.now();
+  chart.setViewport({ firstBar: base + i * 10 });
+  await chart.nextFrame();
+  samples.push(performance.now() - t0);
+}
+expect(p95(samples)).toBeLessThan(16.7);
+```
+
+Rules:
+
+- Warm up for 20 frames, then measure 200.
+- Run with CPU throttling (4×) nightly.
+- Record p50/p95/p99 and long tasks, not only averages.
+- Use production builds with source maps for traces.
+- Compare against a stored baseline; regressions >15% fail or require an approved waiver.
+- Track memory before/after mount and after 1 hour of streaming.
+
+---
+
+## 9. Accessibility testing
+
+- Automated: axe-core on the shell, popovers, modals, and chart focus state.
+- Keyboard walkthrough: focus order, visible focus, no traps, shortcuts don’t fire in inputs, Escape behavior.
+- Screen reader: VoiceOver (macOS) and NVDA (Windows) scripts:
+  - enter chart, hear summary;
+  - arrow to a bar, hear date/O/H/L/C/volume;
+  - toggle a study, hear state;
+  - place a trend line with the keyboard, hear confirmation;
+  - undo, hear confirmation.
+- Contrast: text roles ≥ 4.5:1, large text ≥ 3:1, non-text indicators ≥ 3:1 where meaningful.
+- Reduced motion: no animation for autoscale, crosshair, toasts.
+- Touch targets ≥ 44×44 CSS px on mobile.
+
+---
+
+## 10. Fuzz and invariant testing
+
+Use fast-check for pure code and a seeded random walker for stateful code.
+
+Invariants:
+
+- `xToIndex(indexToX(i)) ≈ i` for all valid i/spacing/width.
+- `yToPrice(priceToY(p)) ≈ p` for all valid prices/modes.
+- Pan then inverse pan restores the viewport within floating tolerance.
+- Zoom in then reciprocal zoom restores spacing (clamped case excepted).
+- Any sequence of commands followed by undo-all returns to the initial serialized document.
+- Re-serializing a document is idempotent (`serialize(parse(x)) === x` modulo version fields).
+- Study incremental tail equals full recompute for random append/update sequences.
+- Replay cursor never reveals a bar index > cursor.
+- Drawing hit-test is stable under uniform translation/zoom.
+- No NaN/Infinity reaches canvas coordinates for valid inputs.
+
+---
+
+## 11. Test data and privacy
+
+- All fixtures are synthetic or anonymized; no customer data in git.
+- Performance traces and screenshots from production require a privacy review and must not contain account identifiers.
+- Error reporting hashes symbols/IDs where required; no raw tokens or query strings with credentials.
+- Test accounts for E2E are dedicated and least-privilege.
+
+---
+
+## 12. Exit criteria for the test workstream
+
+- Every phase gate has automated evidence plus a manual review where judgment is required.
+- No critical path (coordinates, data, undo, replay, persistence) is covered only by screenshots.
+- Flake rate < 1% per suite, with quarantine ownership.
+- Goldens are reviewed, versioned, and explainable.
+- Performance and accessibility are regression-tested, not one-off audits.
+- The suite runs in CI within the agreed time budget and scales by sharding, not by skipping.

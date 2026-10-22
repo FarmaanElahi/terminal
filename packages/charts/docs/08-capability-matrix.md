@@ -1,0 +1,313 @@
+# Capability and parity matrix
+
+This is the working parity checklist. It distinguishes **observed inventory** (scope), **spike coverage** (already exercised in the reference implementation), and **production status** (planned, in progress, done). A checked box requires a behavior spec and a test, not just a menu item.
+
+Legend: `●` implemented in spike · `○` planned · `—` not applicable / deferred · `?` unknown detail requiring validation.
+
+---
+
+## 1. Chart types (20 observed)
+
+| # | Chart type | Spike | Production | Notes / test focus |
+| --- | --- | --- | --- | --- |
+| 1 | Candle | ● | ○ | Body/wick geometry, hollow/doji, density fallback |
+| 2 | CandleVolume | ○ | ○ | Candle + volume, no duplicate volume study |
+| 3 | Hollow candles | ○ | ○ | Hollow rising, filled falling, 1px border |
+| 4 | OHLC bars | ○ | ○ | Open/close ticks, high-low range |
+| 5 | HLC | ○ | ○ | Close tick only |
+| 6 | Classic HLC | ○ | ○ | Prior-close dash semantics (?) |
+| 7 | Line | ○ | ○ | Gaps, width, line style, last point |
+| 8 | Line with markers | ○ | ○ | Marker shapes, collision, signals |
+| 9 | Step line | ○ | ○ | Before/after step, extension |
+| 10 | Area | ○ | ○ | Baseline, gradient, clipping |
+| 11 | HLC area | ○ | ○ | High-low envelope + fill |
+| 12 | Columns | ○ | ○ | Body vs wick, color series |
+| 13 | High-low | ○ | ○ | Range line, optional shade |
+| 14 | Heikin Ashi | ○ | ○ | Transform seed/recurrence, raw vs HA legend |
+| 15 | Baseline | ○ | ○ | Baseline source, two-tone fill, percent mode |
+| 16 | Drawdowns | ○ | ○ | Peak anchor, percent scale, history window |
+| 17 | Renko | ○ | ○ | Brick size/ATR, reversal, partial bricks |
+| 18 | Line break | ○ | ○ | 3-line rule, reverse/continuation |
+| 19 | Kagi | ○ | ○ | Reversal amount, thickness, time mapping |
+| 20 | Point & figure | ○ | ○ | Box/reversal, X/O glyphs, column time |
+
+**Gate:** all 20 have transform tests, edge fixtures, legend semantics, and goldens at three densities.
+
+---
+
+## 2. Built-in studies (41 observed)
+
+### 2.1 Trend / averages (9)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| SMA | ● | ○ | Warm-up, gaps, source input |
+| EMA | ● (function) | ○ | Seed, smoothing, gaps |
+| WMA | ○ | ○ | Linear weights |
+| VWMA | ○ | ○ | Volume weighting, zero volume |
+| DEMA | ○ | ○ | Double smoothing, warm-up |
+| TEMA | ○ | ○ | Triple smoothing, warm-up |
+| HMA | ○ | ○ | WMA composition, rounding |
+| ALMA | ○ | ○ | Offset/sigma, window |
+| GMMA | ○ | ○ | 12/24 EMAs group, colors |
+
+### 2.2 Bands / volatility / trend (6)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| Bollinger Bands | ● | ○ | Period, std dev, basis, fill |
+| BBW | ○ | ○ | Width formula, zero basis |
+| BBP | ○ | ○ | Band position/percent, zero-width band |
+| Keltner Channels | ○ | ○ | ATR/EMA, multiplier |
+| SuperTrend | ○ | ○ | ATR period/multiplier, flip state |
+| Parabolic SAR | ○ | ○ | Step/max, initialization |
+
+### 2.3 Volume / price (6)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| Volume | ● | ○ | Overlay/pane, max/percentile |
+| VWAP | ○ | ○ | Session reset, typical price, volume source |
+| AVWAP | ○ | ○ | Anchor resolution, reset policy |
+| VPVR | ○ | ○ | Visible range, row size, value area, POC |
+| VPFR | ○ | ○ | Fixed range/profile boundary |
+| SVP | ○ | ○ | Session profile, split sessions |
+
+### 2.4 Price structure / breadth (5)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| HighLow52 | ○ | ○ | 52-week window, session calendar |
+| Levels | ○ | ○ | Pivot/round levels, axis style |
+| OBV | ○ | ○ | Direction, equal close, cumulative |
+| CMF | ○ | ○ | Money flow volume, zero range |
+| CHO | ○ | ○ | EMA fast/slow, accumulation/distribution |
+
+### 2.5 Ichimoku / sessions (4)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| Ichimoku | ○ | ○ | Tenkan/Kijun/Senkou spans, displacement, future |
+| Pivots | ○ | ○ | Classic/Fibonacci/Camarilla, session boundary |
+| ORB | ○ | ○ | Opening range duration, session, breakouts |
+| BASES | ○ | ○ | Base detection rules (?) |
+
+### 2.6 Momentum / oscillators (11)
+
+| Study | Spike | Production | Key semantics |
+| --- | --- | --- | --- |
+| RSI | ● | ○ | Wilder smoothing, warm-up, flat series |
+| MACD | ○ | ○ | Fast/slow/signal, histogram |
+| Stochastic | ○ | ○ | %K/%D smoothing, range zero |
+| StochRSI | ○ | ○ | RSI of RSI, bounded 0–1/0–100 |
+| CCI | ○ | ○ | Typical price, mean deviation, zero dev |
+| ATR | ○ | ○ | True range, Wilder smoothing |
+| DMI | ○ | ○ | +DI/-DI/ADX, warm-up |
+| TSI | ○ | ○ | Double EMA of momentum, normalization |
+| ROC | ○ | ○ | Lookback, percent/absolute |
+| CRSI | ○ | ○ | Composite RSI/streak/percent-rank |
+| WPR | ○ | ○ | Williams %R, inverted scale |
+
+**Total: 41.** The spike also has an internal EMA calculation used by tests; only SMA/BB/RSI/Volume are wired into the demo UI.
+
+**Gate:** each study gets:
+- a formula spec with inputs/defaults;
+- a warm-up and gap policy;
+- hand-computed/reference fixtures with documented tolerance;
+- a pane/scale and legend definition;
+- one golden for the study family;
+- incremental-tail equivalence on append/update.
+
+---
+
+## 3. Drawing tools (~97 observed across 12 categories)
+
+The exact tool names come from the observed toolbar/export inventory. The production matrix must contain one row per tool. This table is the working category map and delivery wave.
+
+| Category | Approx. count | Representative tools | Wave | Test focus |
+| --- | --- | --- | --- | --- |
+| Lines | 8–10 | Trend, ray, extended, horizontal, vertical, cross, parallel channel | 1 | Anchor count, extension semantics, hit tolerance |
+| Shapes | 10–14 | Rectangle, ellipse, triangle, polyline, arc, arrow, marker | 1 | Geometry, fill/stroke, handles |
+| Text/annotation | 5–7 | Text, callout, note, price note, comment | 1 | Wrapping, clamping, editing |
+| Fibonacci | 8–10 | Retracement, extension, fan, arcs, time zones, channel | 2 | Ratio levels, labels, inversion |
+| Gann | 5–7 | Fan, box, square, angles | 2 | Scale/ratio semantics, geometry |
+| Pitchfork | 5–7 | Standard, Schiff, modified Schiff, inside | 3 | Anchor order, parallel lines, extensions |
+| Patterns | 12–15 | XABCD, Elliott waves, head & shoulders, triangles, three drives | 3 | Sequence validation, labels, completion |
+| Position/forecast | 6–8 | Long/short position, forecast, projection, risk/reward | 3 | Reward/risk math, account size |
+| Measurement | 5–7 | Date/price range, measure, projected range | 3 | Units, percent, time span |
+| Brushes | 4–6 | Highlighter, freehand, arrow marker | 4 | Simplification, smoothing, hit stroke |
+| Alerts | 2–4 | Price alert line, drawing alert | 4 | Trigger semantics, persistence |
+| Long tail | remainder | Observed tools not in the above families | 4 | One spec/test each; no stubs |
+
+**Working total:** ~97. The exact taxonomy is a P0 deliverable; do not ship a guessed tool name or a visual-only stub.
+
+### Drawing requirements (every tool)
+
+- Create state machine (clicks/anchors, preview, cancel).
+- Edit/move/resize with constraints.
+- Selection handles and hit-testing.
+- Style defaults and overrides.
+- Undo/redo as one command per drag.
+- Serialize/deserialize with schema version.
+- Keyboard path and accessible name.
+- Visual snapshot in at least one theme.
+- Behavior test for degenerate data (zero range, anchors off-screen, huge coordinates).
+
+---
+
+## 4. Plugin classes (45 observed)
+
+The observed bundle exports roughly 45 plugin classes. Atlas defines an independent SDK rather than recreating those classes.
+
+| Plugin family | Observed count (approx.) | Atlas SDK |
+| --- | --- | --- |
+| Custom series/chart renderers | tbd | `ChartTypePlugin` with prepare/paint/legend |
+| Study definitions | tbd | `StudyPlugin` with inputs/plots/calculate |
+| Drawing tools | tbd | `DrawingToolPlugin` with anchors/hit/geometry |
+| Data transforms | tbd | `DataTransformPlugin` |
+| Renderers/overlays | tbd | `OverlayPlugin` with pane/scale hooks |
+| Alerts/annotations | tbd | `AlertPlugin` (capability-gated) |
+
+**Gate:**
+- [ ] Exact export inventory mapped and classified.
+- [ ] Manifest with ID/version/capabilities.
+- [ ] Worker isolation for untrusted plugins; no network/storage unless declared.
+- [ ] Timeout/size limits.
+- [ ] Registration/unregistration without leaks.
+- [ ] Compatibility test with a sample plugin.
+- [ ] Docs and examples.
+
+---
+
+## 5. Product capabilities
+
+| Capability | Spike | Production | Gate |
+| --- | --- | --- | --- |
+| Symbol search/switch | ● basic dropdown | ○ full | Recent/favorites, keyboard, metadata |
+| Timeframes | ● 1D/1W/1M | ○ full | Intraday/custom, tokenized requests |
+| Price scales | ● linear (log/percent implemented) | ○ all modes + manual | Axis drag, autoscale, precision |
+| Pan/zoom | ● mouse/wheel | ○ full | Trackpad, pinch, keyboard, axis zoom |
+| Crosshair | ● | ○ multi-pane | Snap, labels, touch, accessibility |
+| Legend | ● | ○ full | Hover values, studies, compare, collapse |
+| Studies | ● 4 + volume | ○ 41 | Parameters, panes, reorder, errors |
+| Multi-pane | ○ RSI pane | ○ arbitrary | Splitters, scales, keyboard |
+| Drawings | ● 3 | ○ ~97 | Waves, style editor, persistence |
+| Undo/redo | ● | ○ full | Coalescing, fuzz, persistence |
+| Themes | ● dark/light | ○ + high contrast | Token injection, contrast |
+| Compare | — | ○ | Normalization, missing bars |
+| Sessions/timezones | — | ○ | DST, holidays, extended hours |
+| Replay | — | ○ | Hide future, step/speed, no look-ahead |
+| Alerts | — | ○ | Conditions, dedupe, delivery, history |
+| Templates/layouts | — | ○ | Versioned docs, sharing |
+| Persistence | — | ○ | Migration, autosave, restore |
+| Import/export | — | ○ | CSV/JSON/vendor, dry-run |
+| Watchlists/workspaces | — | ○ | Host integration |
+| Plugins | — | ○ | SDK + sandbox |
+| Scripting runtime | — | — | Deferred; seam only |
+| Keyboard | ● basic | ○ full | Shortcuts, focus, aria-live |
+| Accessibility | partial | ○ full | Semantic mirror, screen reader |
+| Responsive/mobile | partial | ○ | Touch, sheets, safe areas |
+| Localization | — | ○ | Numbers/dates, RTL |
+| Telemetry | partial | ○ | Performance/errors, privacy |
+| Documentation | partial | ○ | API, migration, ops |
+
+---
+
+## 6. Observed behavior checklist
+
+Use this during parity review. Each item should become a spec/test, not a vague “looks right.”
+
+### Data and scales
+
+- [ ] Bar timestamp units and timezone.
+- [ ] Adjustment/split/dividend policy.
+- [ ] Session handling and extended hours.
+- [ ] 50k cap behavior at the left edge.
+- [ ] “Load older” behavior and gaps.
+- [ ] Streaming last-bar updates and finalization.
+- [ ] Price precision/rounding per symbol.
+- [ ] Linear/log/percent scale behavior.
+- [ ] Autoscale padding and manual scale.
+- [ ] Time-axis label cadence and year changes.
+- [ ] Compare normalization.
+
+### Chart rendering
+
+- [ ] Body/wick width and color rules.
+- [ ] Hollow/doji edge cases.
+- [ ] Gap policy for line/area/studies.
+- [ ] Volume overlay height/scale.
+- [ ] Study fills and z-order.
+- [ ] Last-price line/chip placement.
+- [ ] Watermark.
+- [ ] Panes/separators.
+- [ ] Theme contrast and alerts.
+
+### Interaction
+
+- [ ] Pan direction and clamping.
+- [ ] Wheel vs trackpad behavior.
+- [ ] Zoom anchor and min/max spacing.
+- [ ] Crosshair snap and leave behavior.
+- [ ] Magnet candidates/radius/toggle.
+- [ ] Selection handles and z-order.
+- [ ] Undo/redo grouping.
+- [ ] Keyboard shortcuts/guards.
+- [ ] Touch gestures.
+- [ ] Route/destroy cleanup.
+
+### Studies/drawings
+
+- [ ] Study warm-up and displayed values.
+- [ ] Legend hover vs last.
+- [ ] Pane assignment and scale.
+- [ ] Study config persistence.
+- [ ] Drawing creation sequences.
+- [ ] Constraint/extension behavior.
+- [ ] Hit tolerance and handles.
+- [ ] Lock/hide/delete/undo.
+- [ ] Serialization round trip.
+- [ ] Unknown tool/study migration.
+
+### Product
+
+- [ ] Replay time/speed/look-ahead.
+- [ ] Alert trigger/dedupe/delivery.
+- [ ] Template save/load/share.
+- [ ] Import/export error reporting.
+- [ ] Plugin capabilities.
+- [ ] Accessibility announcements.
+- [ ] Mobile layout/touch targets.
+- [ ] Telemetry and privacy.
+
+---
+
+## 7. Coverage accounting
+
+Track coverage as data, not prose:
+
+```json
+{
+  "chartTypes": { "observed": 20, "specified": 20, "implemented": 0, "tested": 0 },
+  "studies": { "observed": 41, "specified": 41, "implemented": 0, "numericallyVerified": 0 },
+  "drawings": { "observed": 97, "specified": 0, "implemented": 0, "tested": 0 },
+  "plugins": { "observed": 45, "mapped": 0, "sdkVerified": 0 },
+  "product": { "observed": 30, "implemented": 0, "tested": 0 }
+}
+```
+
+Update this manifest per PR; the phase gate reads it. A percentage without a test ID is not coverage.
+
+---
+
+## 8. Definition of parity
+
+For each capability:
+
+- **Specified:** observed behavior + inputs/defaults + edge cases + confidence.
+- **Implemented:** production code path, no stubs.
+- **Tested:** unit/behavior + integration + visual/accessibility where applicable.
+- **Migrated:** legacy state imports without loss, with a report.
+- **Observable:** telemetry shows it is working in canary.
+
+Only then is the capability checked in this matrix. “The toolbar has a button” does not count.

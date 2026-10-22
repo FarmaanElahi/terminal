@@ -1,10 +1,12 @@
 import { clamp, formatAxisDate, formatCrosshairDate, formatPercent, formatPrice, roundRect } from "../core/utils.js";
 import { timeTicks } from "../core/scale.js";
+import { paintPriceSeries } from "./price-series.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type {
   Bar,
   ChartLayout,
   ChartTheme,
+  ChartType,
   Drawing,
   HoverState,
   PaneRect,
@@ -15,6 +17,9 @@ import type {
   Timeframe,
   VisibleRange,
 } from "../core/types.js";
+
+export { PRICE_SERIES_PAINTERS, paintPriceSeries } from "./price-series.js";
+export type { PriceSeriesPaintContext, PriceSeriesPainter } from "./price-series.js";
 
 export const FONT_STACK = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
 
@@ -37,6 +42,8 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
     accent: "#D7A45F",
     accentSoft: "rgba(215,164,95,0.14)",
     accentText: "#181006",
+    series: "#7CC8D8",
+    seriesSoft: "rgba(124,200,216,0.16)",
     crosshair: "#8FA1AC",
     crosshairBg: "#26323B",
     sma20: "#D7A45F",
@@ -67,6 +74,8 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
     accent: "#A56A25",
     accentSoft: "rgba(165,106,37,0.12)",
     accentText: "#FFF9EE",
+    series: "#1B7A8A",
+    seriesSoft: "rgba(27,122,138,0.12)",
     crosshair: "#5D6C74",
     crosshairBg: "#E6DFD2",
     sma20: "#A56A25",
@@ -89,6 +98,8 @@ export interface RenderState {
   priceScale: PriceScale;
   timeScale: TimeScale;
   bars: readonly Bar[];
+  paintBars: readonly Bar[];
+  chartType: ChartType;
   visible: VisibleRange;
   studies: StudiesData;
   show: StudiesFlags;
@@ -352,7 +363,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 }
 
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, priceScale, timeScale, bars, visible, studies, show } = state;
+  const { layout, theme, priceScale, timeScale, paintBars, chartType, visible, studies, show } = state;
   const { plotRight, main, rsi } = layout;
   ctx.clearRect(0, 0, layout.width, layout.height);
 
@@ -364,17 +375,17 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   const xFor = (index: number): number => timeScale.xForIndex(index);
   const yFor = (price: number): number => priceScale.toY(price);
 
-  // Volume histogram sits behind candles.
+  // Volume histogram sits behind the price series.
   if (show.volume) {
     let maxVolume = 0;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = bars[i];
+      const bar = paintBars[i];
       if (bar) maxVolume = Math.max(maxVolume, bar.v);
     }
     const volumeTop = main.bottom - layout.volumeHeight;
     const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = bars[i];
+      const bar = paintBars[i];
       if (!bar) continue;
       const x = xFor(i);
       if (x < -12 || x > plotRight + 12) continue;
@@ -389,33 +400,19 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.stroke();
   }
 
-  // Candles.
-  const bodyWidth = Math.max(1, Math.min(13, timeScale.barSpacing * 0.66));
-  for (let i = visible.from; i <= visible.to; i += 1) {
-    const bar = bars[i];
-    if (!bar) continue;
-    const x = xFor(i);
-    if (x < -14 || x > plotRight + 14) continue;
-    const rising = bar.c >= bar.o;
-    const color = rising ? theme.up : theme.down;
-    const yHigh = yFor(bar.h);
-    const yLow = yFor(bar.l);
-    const yOpen = yFor(bar.o);
-    const yClose = yFor(bar.c);
-
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    const wickX = Math.round(x) + 0.5;
-    ctx.moveTo(wickX, yHigh);
-    ctx.lineTo(wickX, yLow);
-    ctx.stroke();
-
-    const top = Math.min(yOpen, yClose);
-    const height = Math.max(1, Math.abs(yClose - yOpen));
-    ctx.fillStyle = color;
-    ctx.fillRect(Math.round(x - bodyWidth / 2), Math.round(top), Math.max(1, Math.round(bodyWidth)), Math.max(1, Math.round(height)));
-  }
+  paintPriceSeries({
+    ctx,
+    chartType,
+    bars: paintBars,
+    visible,
+    xFor,
+    yFor,
+    theme,
+    barSpacing: timeScale.barSpacing,
+    plotRight,
+    paneTop: main.top,
+    paneBottom: main.bottom,
+  });
 
   // Bollinger band.
   if (show.bb) {

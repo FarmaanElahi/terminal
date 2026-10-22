@@ -8,22 +8,24 @@ Legend: `●` implemented in spike · `○` planned · `—` not applicable / de
 
 ## 1. Chart types (20 observed)
 
+Current spike coverage: **9 of 20** chart types. The first wave uses a shared painter registry and a deterministic Heikin Ashi transform; transform-heavy types remain specified-but-unbuilt.
+
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
 | 1 | Candle | ● | ○ | Body/wick geometry, hollow/doji, density fallback |
-| 2 | CandleVolume | ○ | ○ | Candle + volume, no duplicate volume study |
-| 3 | Hollow candles | ○ | ○ | Hollow rising, filled falling, 1px border |
-| 4 | OHLC bars | ○ | ○ | Open/close ticks, high-low range |
-| 5 | HLC | ○ | ○ | Close tick only |
+| 2 | CandleVolume | ○ | ○ | Covered by candle + volume study; separate selector deferred |
+| 3 | Hollow candles | ● | ○ | Hollow rising, filled falling, 1px border |
+| 4 | OHLC bars | ● | ○ | Open/close ticks, high-low range |
+| 5 | HLC | ● | ○ | Close tick only; direction derived from previous close |
 | 6 | Classic HLC | ○ | ○ | Prior-close dash semantics (?) |
-| 7 | Line | ○ | ○ | Gaps, width, line style, last point |
+| 7 | Line | ● | ○ | Close path, gaps, width, last point |
 | 8 | Line with markers | ○ | ○ | Marker shapes, collision, signals |
-| 9 | Step line | ○ | ○ | Before/after step, extension |
-| 10 | Area | ○ | ○ | Baseline, gradient, clipping |
+| 9 | Step line | ● | ○ | After-step path, extension |
+| 10 | Area | ● | ○ | Close baseline, gradient, clipping |
 | 11 | HLC area | ○ | ○ | High-low envelope + fill |
 | 12 | Columns | ○ | ○ | Body vs wick, color series |
-| 13 | High-low | ○ | ○ | Range line, optional shade |
-| 14 | Heikin Ashi | ○ | ○ | Transform seed/recurrence, raw vs HA legend |
+| 13 | High-low | ● | ○ | Range line; direction from previous close, no shade yet |
+| 14 | Heikin Ashi | ● | ○ | Transform seed/recurrence; raw OHLC legend |
 | 15 | Baseline | ○ | ○ | Baseline source, two-tone fill, percent mode |
 | 16 | Drawdowns | ○ | ○ | Peak anchor, percent scale, history window |
 | 17 | Renko | ○ | ○ | Brick size/ATR, reversal, partial bricks |

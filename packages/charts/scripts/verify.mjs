@@ -36,7 +36,9 @@ const state = async () =>
     return {
       symbol: chart.symbol,
       timeframe: chart.timeframe,
+      chartType: chart.chartType,
       bars: chart.store.length,
+      paintBars: chart.paintBars.length,
       studies: chart.studies,
       scaleMode: chart.scaleMode,
       drawings: chart.drawings.map((drawing) => drawing.type),
@@ -45,6 +47,7 @@ const state = async () =>
       theme: chart.themeName,
       frameMs: chart.stats.frameMs,
       legend: document.querySelector("#lg-c")?.textContent,
+      legendType: document.querySelector("#legend-type")?.textContent,
       status: document.querySelector("#status-bars")?.textContent,
     };
   });
@@ -106,6 +109,18 @@ await page.locator("#close-indicators").click();
 await page.waitForTimeout(120);
 report.afterBB = await state();
 await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: false });
+
+// Chart type wave: every implemented painter should render without errors and
+// keep the legend label in sync. Heikin Ashi also exercises the transform path.
+report.chartTypes = [];
+for (const chartType of ["hollow", "ohlc", "hlc", "high-low", "line", "step", "area", "heikin-ashi"]) {
+  await page.locator("#chart-type-select").selectOption(chartType);
+  await page.waitForTimeout(90);
+  report.chartTypes.push({ chartType, state: await state() });
+}
+await page.screenshot({ path: path.join(root, "dist/shot-heikin-ashi.png"), fullPage: false });
+await page.locator("#chart-type-select").selectOption("candle");
+await page.waitForTimeout(90);
 
 // Switch timeframe (async loading path).
 await page.locator('[data-timeframe="1W"]').click();

@@ -1,6 +1,11 @@
 import { DataStore, MockFeed } from "./core/data.js";
 import { PriceScale, TimeScale } from "./core/scale.js";
 import { computeStudies } from "./core/indicators.js";
+import {
+  barsForChartType,
+  isChartType,
+  isCloseOnlyChartType,
+} from "./core/chart-types.js";
 import { CommandStack, createDrawing, hitTest, screenPoints } from "./core/drawings.js";
 import { clamp } from "./core/utils.js";
 import {
@@ -19,6 +24,7 @@ import type {
   ChartPoint,
   ChartTheme,
   ChartTool,
+  ChartType,
   DataPoint,
   Drawing,
   DrawingAnchor,
@@ -51,6 +57,7 @@ export interface ChartFeed {
 export interface LegendPayload {
   symbol: string;
   timeframe: Timeframe;
+  chartType: ChartType;
   index: number;
   total: number;
   bar: Bar;
@@ -70,6 +77,7 @@ export interface LegendPayload {
 export interface StatusPayload {
   symbol: string;
   timeframe: Timeframe;
+  chartType: ChartType;
   bars: number;
   frameMs: number;
   scaleMode: PriceScaleMode;
@@ -98,6 +106,7 @@ export interface SelectionPayload {
 
 export type AtlasChartEventName =
   | "symbol"
+  | "chartType"
   | "studies"
   | "loading"
   | "error"
@@ -112,12 +121,14 @@ export interface AtlasChartOptions {
   feed?: ChartFeed;
   symbol?: string;
   timeframe?: Timeframe;
+  chartType?: ChartType;
   theme?: ThemeName;
   studies?: Partial<StudiesFlags>;
   onLegend?: (payload: LegendPayload) => void;
   onStatus?: (payload: StatusPayload) => void;
   onLoading?: (payload: LoadingPayload) => void;
   onSymbol?: (payload: SymbolPayload) => void;
+  onChartType?: (chartType: ChartType) => void;
   onStudies?: (payload: StudiesFlags) => void;
   onHistory?: (payload: HistoryPayload) => void;
   onSelection?: (payload: SelectionPayload) => void;
@@ -146,12 +157,14 @@ export class AtlasChart {
   readonly feed: ChartFeed;
   symbol: string;
   timeframe: Timeframe;
+  chartType: ChartType;
   themeName: ThemeName;
   theme: ChartTheme;
   scaleMode: PriceScaleMode = "linear";
   studies: StudiesFlags;
 
   readonly store = new DataStore();
+  paintBars: readonly Bar[] = [];
   studiesData: StudiesData | null = null;
   readonly priceScale = new PriceScale();
   readonly timeScale = new TimeScale();
@@ -193,6 +206,7 @@ export class AtlasChart {
     this.feed = options.feed ?? new MockFeed();
     this.symbol = options.symbol ?? "NVDA";
     this.timeframe = options.timeframe ?? "1D";
+    this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.themeName = options.theme ?? "dark";
     this.theme = THEMES[this.themeName] ?? THEMES.dark;
     this.studies = {
@@ -218,11 +232,13 @@ export class AtlasChart {
     const snapshot = this.feed.snapshot?.(this.symbol, this.timeframe);
     if (snapshot?.length) {
       this.store.setBars(snapshot);
+      this._refreshPaintBars();
       this.studiesData = computeStudies(snapshot);
       this.resize();
       this.timeScale.scrollToLatest(this.store.length, this._defaultVisibleBars());
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
+      this.emit("chartType", this.chartType);
       this.emit("studies", { ...this.studies });
       requestAnimationFrame(() => this.invalidate("full"));
     } else {
@@ -232,6 +248,10 @@ export class AtlasChart {
 
   private _defaultVisibleBars(): number {
     return this.timeframe === "1D" ? 150 : this.timeframe === "1W" ? 105 : 64;
+  }
+
+  private _refreshPaintBars(): void {
+    this.paintBars = barsForChartType(this.store.bars, this.chartType);
   }
 
   key(): string {
@@ -271,6 +291,7 @@ export class AtlasChart {
       const bars = await this.feed.load(this.symbol, this.timeframe);
       if (token !== this.loadToken || this.destroyed) return;
       this.store.setBars(bars);
+      this._refreshPaintBars();
       this.studiesData = computeStudies(bars);
       this.selectedId = null;
       this.pending = null;
@@ -280,6 +301,7 @@ export class AtlasChart {
       this.timeScale.scrollToLatest(this.store.length, this._defaultVisibleBars());
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
+      this.emit("chartType", this.chartType);
       this.emit("studies", { ...this.studies });
       this._setLoading(false);
       this._updateLegend();
@@ -349,13 +371,20 @@ export class AtlasChart {
     if (!this.layout || !this.store.length) return;
     const visible = this._visibleBounds();
     this.visible = visible;
+    const paintBars = this.paintBars.length === this.store.length ? this.paintBars : this.store.bars;
+    const closeOnly = isCloseOnlyChartType(this.chartType);
     let low = Infinity;
     let high = -Infinity;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = this.store.at(i);
+      const bar = paintBars[i];
       if (!bar) continue;
-      low = Math.min(low, bar.l);
-      high = Math.max(high, bar.h);
+      if (closeOnly) {
+        low = Math.min(low, bar.c);
+        high = Math.max(high, bar.c);
+      } else {
+        low = Math.min(low, bar.l);
+        high = Math.max(high, bar.h);
+      }
     }
     if (this.studies.bb && this.studiesData) {
       const { upper, lower } = this.studiesData.bb;
@@ -368,7 +397,7 @@ export class AtlasChart {
     }
     if (!Number.isFinite(low) || !Number.isFinite(high)) return;
     const baseIndex = clamp(Math.round(this.timeScale.firstBar), 0, this.store.length - 1);
-    const baseBar = this.store.at(baseIndex);
+    const baseBar = paintBars[baseIndex] ?? this.store.at(baseIndex);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     this.priceScale.setMode(this.scaleMode, baseBar?.c ?? 1);
     this.priceScale.setPriceRange(low, high, 0.08);
@@ -416,6 +445,8 @@ export class AtlasChart {
       priceScale: this.priceScale,
       timeScale: this.timeScale,
       bars: this.store.bars,
+      paintBars: this.paintBars,
+      chartType: this.chartType,
       visible: this.visible,
       studies: this.studiesData,
       show: this.studies,
@@ -447,12 +478,13 @@ export class AtlasChart {
     const change = bar.c - previous.c;
     const changePct = previous.c ? (change / previous.c) * 100 : 0;
     const active = Object.entries(this.studies).filter(([, on]) => on).map(([key]) => key).join(",");
-    const key = [this.symbol, this.timeframe, idx, active, this.scaleMode, bar.c].join("|");
+    const key = [this.symbol, this.timeframe, this.chartType, idx, active, this.scaleMode, bar.c].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;
     this.emit("legend", {
       symbol: this.symbol,
       timeframe: this.timeframe,
+      chartType: this.chartType,
       index: idx,
       total: this.store.length,
       bar,
@@ -477,6 +509,7 @@ export class AtlasChart {
     this.emit("status", {
       symbol: this.symbol,
       timeframe: this.timeframe,
+      chartType: this.chartType,
       bars: this.store.length,
       frameMs: this.stats.frameMs,
       scaleMode: this.scaleMode,
@@ -770,6 +803,16 @@ export class AtlasChart {
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
     this.emit("studies", { ...this.studies });
+  }
+
+  setChartType(chartType: ChartType): void {
+    if (!isChartType(chartType) || chartType === this.chartType) return;
+    this.chartType = chartType;
+    this._refreshPaintBars();
+    this.invalidate("full");
+    this._legendKey = "";
+    this._updateLegend(this.hover?.index ?? null);
+    this.emit("chartType", this.chartType);
   }
 
   private _relayout(): void {

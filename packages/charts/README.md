@@ -28,7 +28,12 @@ The migrated reference slice covers:
 
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
   resampling.
-- Candlesticks, volume, SMA 20, SMA 50, Bollinger Bands, and RSI 14.
+- Candles, hollow candles, OHLC bars, HLC bars, high-low, line, step line,
+  area, and Heikin Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and
+  RSI 14.
+- A shared price-series painter registry with close-only scaling for line,
+  step, and area, plus a deterministic Heikin Ashi transform (the legend keeps
+  reporting raw OHLC).
 - Linear, logarithmic, and percent price scales.
 - Pan, wheel zoom, crosshair, light OHLC-value magnet, keyboard navigation,
   and reset-to-latest.
@@ -80,8 +85,9 @@ artifact with the bundled engine, shell, and CSS. It opens directly from
 
 `demo:verify` drives the built artifact with Playwright and checks the initial
 paint, pan, zoom, crosshair, drawing creation, undo/redo, study toggles,
-timeframe loading, theme switching, and responsive layouts. It fails on console
-or page errors. Set `CHROMIUM_PATH` if Chromium is not discoverable.
+chart-type switching, timeframe loading, theme switching, and responsive
+layouts. It fails on console or page errors. Set `CHROMIUM_PATH` if Chromium is
+not discoverable.
 
 The full local gate is:
 

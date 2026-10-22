@@ -5,6 +5,16 @@ export type Timeframe = "1D" | "1W" | "1M";
 export type PriceScaleMode = "linear" | "log" | "percent";
 export type ChartTool = "cursor" | "trendline" | "hline" | "rect";
 export type DrawingType = Exclude<ChartTool, "cursor">;
+export type ChartType =
+  | "candle"
+  | "hollow"
+  | "ohlc"
+  | "hlc"
+  | "high-low"
+  | "line"
+  | "step"
+  | "area"
+  | "heikin-ashi";
 
 export interface Bar {
   /** Bar open time, UTC epoch milliseconds. */
@@ -150,6 +160,8 @@ export interface ChartTheme {
   accent: string;
   accentSoft: string;
   accentText: string;
+  series: string;
+  seriesSoft: string;
   crosshair: string;
   crosshairBg: string;
   sma20: string;

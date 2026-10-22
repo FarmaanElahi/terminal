@@ -1,3 +1,4 @@
+export * from "./chart-types.js";
 export * from "./data.js";
 export * from "./drawings.js";
 export * from "./indicators.js";

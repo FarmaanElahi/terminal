@@ -54,7 +54,7 @@ pnpm --filter @terminal/charts demo:verify
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 35 passing
+### 3.1 Unit tests: 43 passing
 
 #### `tests/scale.test.ts` — 12 tests
 
@@ -100,6 +100,19 @@ pnpm --filter @terminal/charts demo:verify
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
 | I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
 
+#### `tests/chart-types.test.ts` — 8 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| CT-01 | Option registry | IDs are unique and every option resolves back to itself |
+| CT-02 | Runtime validation | Known IDs pass; unknown, null, and non-string values fail |
+| CT-03 | Scaling policy | Line/step/area are close-only; candle and Heikin Ashi use high/low |
+| CT-04 | Heikin Ashi seed | First bar uses `(open + close) / 2` for open and the four-price mean for close |
+| CT-05 | Heikin Ashi recurrence | Recursive open, high/low envelope, timestamps, and volume are preserved |
+| CT-06 | Display-series contract | Raw charts retain the input reference; Heikin Ashi returns a transformed copy |
+| CT-07 | Painter coverage | Exactly one registered price painter per chart-type option |
+| CT-08 | Empty input | Transform and display-series helpers return an empty array |
+
 #### `tests/drawings.test.ts` — 6 tests
 
 | # | Case | Assertion |
@@ -121,10 +134,11 @@ pnpm --filter @terminal/charts demo:verify
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;
+- all nine chart-type painters switch without errors and keep the legend label in sync;
 - weekly switch produces 401 bars and clears keyed drawings as designed;
 - light theme applies;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;
-- screenshots written for initial/drawing/popover/BB/light/tablet/mobile/small.
+- screenshots written for initial/drawing/popover/BB/chart types/light/tablet/mobile/small.
 
 This is a smoke/integration test, not a replacement for the production Playwright suite. It intentionally exposes `window.__chart` for the harness; the production bundle should expose a typed test hook only under a test flag.
 
@@ -321,7 +335,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Spike unit suite (35) + verify script green.
+- Spike unit suite (43) + verify script green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

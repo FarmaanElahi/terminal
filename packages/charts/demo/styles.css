@@ -196,6 +196,37 @@ button { -webkit-tap-highlight-color: transparent; }
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
+.chart-type-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 6px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  flex: 0 0 auto;
+}
+.chart-type-control__select {
+  appearance: none;
+  width: 92px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chart-type-control__select option { background: var(--panel); color: var(--text); }
+.chart-type-control__chev {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -362,6 +393,10 @@ button { -webkit-tap-highlight-color: transparent; }
   color: var(--muted);
   font-size: 10px;
   font-weight: 600;
+}
+.legend__type {
+  color: var(--muted);
+  font-size: 10.5px;
 }
 .legend__venue { color: var(--faint); font-size: 10.5px; }
 .legend__sim {
@@ -658,6 +693,7 @@ kbd {
 }
 @media (max-width: 640px) {
   .topbar__rule, .legend__sim { display: none; }
+  .chart-type-control { display: none; }
   .brand__name { font-size: 16px; }
   .legend { left: 8px; top: 8px; padding: 7px 9px; max-width: calc(100% - 74px); }
   .legend__row { gap: 6px 8px; }

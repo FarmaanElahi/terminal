@@ -2,7 +2,7 @@
 
 **Scope:** how Atlas turns a viewport + data + studies + drawings into pixels. This document is the contract for the renderer and the source of the golden-image test plan.
 
-The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, candle/volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
+The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a price-series painter registry (candle, hollow, OHLC/HLC, high-low, line, step, area, Heikin Ashi), volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
 
 ---
 
@@ -357,7 +357,7 @@ interface ChartTypeRenderer {
 }
 ```
 
-`prepare` is pure and cacheable. `paint` must not mutate data. The legend and hit-testing use the same prepared series, so a Heikin Ashi chart never reports raw candle values accidentally.
+`prepare` is pure and cacheable. `paint` must not mutate data. The current wave labels the chart type in the legend and keeps the legend on raw OHLC; a later renderer contract can expose prepared-series legend rows without silently mixing raw and transformed values.
 
 ---
 

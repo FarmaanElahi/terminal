@@ -1,4 +1,5 @@
 import { AtlasChart } from "../../src/chart.js";
+import { CHART_TYPE_OPTIONS } from "../../src/core/chart-types.js";
 import { SYMBOLS, TIMEFRAMES } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
@@ -23,6 +24,10 @@ function price(value) {
 
 function scaleLabel(mode) {
   return mode === "log" ? "Log" : mode === "percent" ? "Percent" : "Linear";
+}
+
+function chartTypeLabel(chartType) {
+  return CHART_TYPE_OPTIONS.find((option) => option.id === chartType)?.label ?? "Candles";
 }
 
 export function mountApp(root) {
@@ -59,6 +64,13 @@ export function mountApp(root) {
         ${TIMEFRAMES.map((tf) => `<button type="button" data-timeframe="${tf}" class="${tf === "1D" ? "is-active" : ""}">${tf}</button>`).join("")}
       </div>
 
+      <div class="chart-type-control">
+        <select id="chart-type-select" class="chart-type-control__select" aria-label="Chart type">
+          ${CHART_TYPE_OPTIONS.map((option) => `<option value="${option.id}">${option.label}</option>`).join("")}
+        </select>
+        <span class="chart-type-control__chev" aria-hidden="true">${icon("chevron", 14)}</span>
+      </div>
+
       <div class="topbar__spacer"></div>
 
       <div class="topbar__actions">
@@ -92,6 +104,7 @@ export function mountApp(root) {
           <div class="legend__head">
             <span class="legend__symbol" id="legend-symbol">NVDA</span>
             <span class="legend__tf" id="legend-tf">1D</span>
+            <span class="legend__type" id="legend-type">Candles</span>
             <span class="legend__venue">NASDAQ</span>
             <span class="legend__sim">SIM</span>
           </div>
@@ -197,6 +210,7 @@ export function mountApp(root) {
   const legendNodes = {
     symbol: $("legend-symbol"),
     timeframe: $("legend-tf"),
+    type: $("legend-type"),
     o: $("lg-o"),
     h: $("lg-h"),
     l: $("lg-l"),
@@ -218,6 +232,7 @@ export function mountApp(root) {
   const helpModal = $("help-modal");
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
+  const chartTypeSelect = $("chart-type-select");
   const timeframeButtons = [...app.querySelectorAll("[data-timeframe]")];
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
   const studyInputs = [...app.querySelectorAll("[data-study]")];
@@ -229,6 +244,7 @@ export function mountApp(root) {
   function updateLegend(data) {
     legendNodes.symbol.textContent = data.symbol;
     legendNodes.timeframe.textContent = data.timeframe;
+    legendNodes.type.textContent = chartTypeLabel(data.chartType);
     legendNodes.o.textContent = price(data.bar.o);
     legendNodes.h.textContent = price(data.bar.h);
     legendNodes.l.textContent = price(data.bar.l);
@@ -359,6 +375,10 @@ export function mountApp(root) {
       $("status-bars").textContent = `${symbol} · ${timeframe}`;
       legendSignature = "";
     },
+    onChartType: (chartType) => {
+      chartTypeSelect.value = chartType;
+      legendNodes.type.textContent = chartTypeLabel(chartType);
+    },
     onError: () => toast("Could not load data"),
   });
 
@@ -366,6 +386,7 @@ export function mountApp(root) {
   scaleBtn.textContent = scaleLabel("linear");
 
   symbolSelect.addEventListener("change", () => chart.setSymbol(symbolSelect.value));
+  chartTypeSelect.addEventListener("change", () => chart.setChartType(chartTypeSelect.value));
   timeframeButtons.forEach((button) => {
     button.addEventListener("click", () => {
       timeframeButtons.forEach((item) => item.classList.toggle("is-active", item === button));

@@ -6,6 +6,24 @@ This is the delivery plan for replacing the observed charting bundle with Atlas.
 
 ---
 
+## Current progress snapshot
+
+Last updated: 2026-10-22 · branch `charts` · code baseline `2755391`.
+
+> **Scope note:** this repository is the P0 reference spike, not the production host integration. A checked item means the slice exists and has evidence in this package; it does **not** mean the production phase or its exit gate is signed off. The host app is still untouched.
+
+| Phase | Status | What exists | What remains for the phase |
+| --- | --- | --- | --- |
+| **P0** | Reference spike complete; sign-off open | 19 chart types, 5 study/overlay toggles, 3 drawings, responsive Meridian shell, 53 tests, browser verification | Signed scope/specs, host adapter, CI + visual/a11y harness, clean-room/legal sign-off |
+| **P1** | Core slice complete; exit gate open | DataStore/MockFeed/resampling, linear/log/percent scales, 4-layer renderer, main + RSI layout, `AtlasChart` lifecycle | React shell, host adapter v0, 50k/perf budgets, property/race tests, package CI |
+| **P2** | 19 of 20 chart types; exit gate open | `ChartTypeRenderer` contract, prepared-series mappings, axes/last-price chip, overlay volume, dark/light themes, P&F density fallback | Drawdowns, prepared-series cache, golden-image matrix, axis collision, separate volume pane, high-contrast/color-blind themes |
+| **P3** | Basic interaction/drawing slice | Pan, wheel zoom, crosshair, reset, trend line/horizontal/rectangle, selection/preview/handles, undo/redo/delete | Full gesture matrix, ~94 remaining drawing tools, versioned persistence, touch/pinch/axis drag, full a11y, stress/fuzz |
+| **P4** | Early study/pane slice | SMA20/50, Bollinger, RSI, volume toggle, EMA calculation, RSI pane | Study framework, remaining built-ins, multi-pane/splitters, compare, sessions, replay, worker, runtime seam |
+| **P5** | Not started | — | Product surface: replay UX, alerts, templates, import/export, plugins, mobile, localization |
+| **P6** | Not started | — | Hardening, performance soak, cross-browser regression, canary/cutover |
+
+---
+
 ## 0. How to read a phase
 
 Every phase has:
@@ -25,8 +43,15 @@ A phase can end with known non-blocking polish, but it cannot end with an unfroz
 # P0 — Evidence, contract, spike, and guardrails
 
 **Duration:** 2–4 weeks.
-**Status in this folder:** substantially complete as a reference prototype and plan, pending team review and host-app contract validation.
+**Status in this folder:** reference spike complete; production sign-off, host adapter, CI/visual/a11y harness, and legal review remain open.
 **Goal:** make the undecidable parts explicit, prove the visual interaction quality, and establish a clean-room/test-first workflow.
+
+**Completed in this repo:**
+- [x] Runnable Meridian reference spike: 19 chart types, volume/SMA/Bollinger/RSI toggles, 3 drawing tools, pan/zoom/crosshair, themes, responsive shell.
+- [x] Draft parity inventory and behavioral/rendering/testing docs for the implemented slice.
+- [x] Deterministic synthetic feed with daily/weekly/monthly resampling.
+- [x] Local Vitest + headless Chromium gate; 53 unit tests and browser verification with no console/page errors.
+- [ ] Signed scope/specs, host adapter contract, CI/visual/a11y harness, and clean-room/legal sign-off.
 
 ## P0 outcomes
 
@@ -49,6 +74,7 @@ A phase can end with known non-blocking polish, but it cannot end with an unfroz
 
 **Deliverable:** `capability-matrix` data + signed scope.
 **Test:** matrix completeness check; every launch item has an owner, spec, and test ID.
+**Status:** partial — inventory and matrix draft exist; ownership/sign-off is open.
 
 ### P0-02: Behavioral specifications
 
@@ -65,6 +91,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 
 **Deliverable:** specs in the team wiki/`specs/` folder, reviewed by product and QA.
 **Test:** spec review sign-off; ambiguous items have a validation task, not a guess.
+**Status:** partial — chart-type, rendering, testing, UI, and capability docs exist for the implemented slice; the full launch inventory is not reviewed.
 
 ### P0-03: Reference spike
 
@@ -73,8 +100,9 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - Measure first paint and interaction frame times on a mid-range laptop.
 - Use it for stakeholder review and as a visual north star for P1/P2.
 
-**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 35 tests.
+**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 53 tests.
 **Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light, drawing, popover, weekly.
+**Status:** complete in this repo — the spike and local verification are done; the formal performance baseline remains part of the P0 gate.
 
 ### P0-04: Test harness and CI skeleton
 
@@ -85,6 +113,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 
 **Deliverable:** CI green on the spike; artifacts for screenshots/traces.
 **Test:** a deliberately broken test fails the pipeline; a flaky test is quarantined, not ignored.
+**Status:** partial — Vitest + headless Chromium verification and screenshots exist; CI, fast-check, pixelmatch, and axe-core are not wired.
 
 ### P0-05: Host integration contract
 
@@ -95,6 +124,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 
 **Deliverable:** adapter RFC + integration test plan.
 **Test:** contract tests against mocked host calls; no direct dependency on the old bundle in new code.
+**Status:** not started — the package is intentionally standalone; `apps/web` is untouched.
 
 ### P0-06: Clean-room and legal guardrails
 
@@ -105,13 +135,14 @@ The spec is the contract used by implementation and tests. It must not quote pro
 
 **Deliverable:** signed clean-room policy and provenance log.
 **Test:** audit sample of code/specs for provenance; asset scan for forbidden files.
+**Status:** partial — clean-room intent and risk notes are documented; policy/provenance log and asset audit are open.
 
 ## P0 exit gate
 
 - [ ] Scope and parity matrix approved; launch vs. later items explicit.
 - [ ] Specs exist for all launch items; unknown list has validation owners.
-- [ ] Spike demonstrates the interaction and aesthetic bar; no console errors.
-- [ ] 35+ unit tests and browser verification pass in CI.
+- [x] Spike demonstrates the interaction and aesthetic bar; no console errors.
+- [ ] 35+ unit tests and browser verification pass in CI. *(53 tests pass locally; CI is pending.)*
 - [ ] Host adapter contract and rollout/fallback plan approved.
 - [ ] Clean-room policy signed; no proprietary code/assets in the repo.
 - [ ] Performance baseline recorded (first paint, pan/zoom, memory).
@@ -125,7 +156,16 @@ Nothing in production. The host app gets an integration spike behind a local fla
 # P1 — Core model, scales, layout, data adapters, render skeleton
 
 **Duration:** 4–5 weeks.
+**Status in this folder:** core slice complete; the production exit gate is open.
 **Goal:** a headless, deterministic engine that can load data, lay out a chart, and render a correct candlestick chart with axes from the host adapter. This is the foundation every later phase depends on.
+
+**Completed in this repo:**
+- [x] One strict-TypeScript package with `core` / `browser` / `render` subpaths; `core` has no DOM dependency.
+- [x] `DataStore`, `MockFeed`, daily/weekly/monthly resampling, cap/prepend, timestamp lookup.
+- [x] `TimeScale` and `PriceScale` with linear/log/percent modes, autoscale, ticks, pan/zoom anchoring.
+- [x] Four-canvas DPR layer stack, main + RSI layout, grid/axes/candles/volume/crosshair, dark/light themes.
+- [x] `AtlasChart` create/destroy, ResizeObserver, symbol/timeframe loading with a stale-request token guard.
+- [ ] React shell, host adapter v0, 50k/perf budgets, property/race tests, package CI.
 
 ## P1 outcomes
 
@@ -146,6 +186,8 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Bundle-size budget for the core + renderer; no accidental React/DOM imports into core.
 - Add license headers and provenance comments where specs are referenced.
 
+**Status:** partial — package/subpaths/strict TS are in place; lint boundaries, bundle budget, and license/provenance headers are open.
+
 ### P1-02: Data model and normalization
 
 - `Bar`, `SeriesKey`, `SymbolInfo`, `Timeframe`, session metadata.
@@ -154,6 +196,8 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Range cache + in-flight dedupe + stale request tokens.
 - Mock feed with deterministic 2k/50k fixtures and a streaming tick generator.
 
+**Status:** partial — windowed store, resampling, cap/prepend, and a deterministic mock feed exist; range cache/in-flight dedupe, 50k fixtures, streaming ticks, symbol info, and session metadata are open.
+
 ### P1-03: Scales and viewport
 
 - Time scale: index ↔ x, zoom anchor, pan, clamp, visible count, right offset, fit content.
@@ -161,12 +205,16 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Per-pane scales (interface now; used in P4).
 - Edge cases: flat series, one bar, zero/negative prices in log mode, enormous ranges, tiny ranges, fractional prices.
 
+**Status:** partial — time/price transforms, linear/log/percent scales, ticks, autoscale, and pan/zoom anchoring are implemented and unit-tested; per-pane scales, manual range, and property tests are open.
+
 ### P1-04: Layout and coordinate transforms
 
 - Compute pane rectangles, axis boxes, price-axis width from label metrics, time-axis height.
 - Container resize + DPR handling.
 - Central `CoordinateSpace` used by renderers and hit-testing.
 - Baseline mini-layout for RSI pane (even before real studies) to validate the pane split.
+
+**Status:** partial — main + RSI pane rectangles, DPR resize, and hit-test transforms exist; a central `CoordinateSpace`, manual range handling, and metric-driven axis boxes are open.
 
 ### P1-05: Renderer skeleton
 
@@ -176,6 +224,8 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Theme resolution and dark/light.
 - A simple legend DOM shell driven by throttled chart state.
 
+**Status:** complete in this repo — four-canvas DPR layer stack, grid/axes/candles/volume/crosshair, watermark, themes, and legend are implemented.
+
 ### P1-06: Lifecycle and React shell
 
 - `AtlasChart` create/ready/destroy; ResizeObserver; visibility handling.
@@ -183,12 +233,16 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Mount/unmount stress test; no detached canvases or timers.
 - Error boundary for chart failures; fallback to a safe empty state.
 
+**Status:** partial — vanilla `AtlasChart` create/destroy, ResizeObserver, and stale-request loading exist; the React shell, mount/unmount stress test, and error boundary are open.
+
 ### P1-07: Host adapter v0
 
 - Legacy-compatible `setSymbol`, `setResolution`, `setTheme`, event subscriptions.
 - Translate the host’s feed into `Datafeed`; map old bar payloads.
 - Feature flag: `atlas.enabled`; if false, initialize the old chart.
 - Instrument adapter calls and errors.
+
+**Status:** not started — the package remains standalone and does not reference the host feed or feature flags.
 
 ## P1 deliverables
 
@@ -219,7 +273,15 @@ Nothing in production. The host app gets an integration spike behind a local fla
 # P2 — Renderer breadth: all 20 chart types, axes, themes, quality
 
 **Duration:** 5–6 weeks.
+**Status in this folder:** renderer-breadth slice implemented for 19 of 20 types; the production exit gate is open.
 **Goal:** complete the visual engine. Every chart type renders correctly and consistently, axes are production-grade, and visual regression is enforced.
+
+**Completed in this repo:**
+- [x] `ChartTypeRenderer` `prepare`/`paint` contract with per-type options and prepared-series source mappings.
+- [x] 19 of 20 chart types, including the non-time sequence path (Renko, line break, Kagi, point & figure).
+- [x] Basic price/time axes, last-price chip, crosshair chips, overlay volume, RSI pane, dark/light themes.
+- [x] Chart-type switching with right-pinned viewport rebase; point & figure density fallback.
+- [ ] Drawdowns, prepared-series cache, legend/hit-test contract, golden-image matrix, axis collision, separate volume pane, high-contrast/color-blind themes, performance budgets.
 
 ## P2 outcomes
 
@@ -241,6 +303,8 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Empty/one-bar/doji/flat/negative-price behavior.
 - Chart-type switch animation (optional, off in tests).
 
+**Status:** partial — `prepare`/`paint`, per-type options, and display-source mappings exist; prepared-series cache, legend/hit-test contract, edge-case coverage, and optional switch animation are open.
+
 ### P2-02: The 20 types (three waves)
 
 **Wave A — base:** candle, hollow candles, OHLC, HLC, classic HLC, candlevolume, line, line with markers, step line.
@@ -255,6 +319,8 @@ Each type ships with:
 - legend semantics;
 - hit-test/time mapping (where applicable).
 
+**Status:** 19/20 — all types except Drawdowns are implemented; sequence-type transforms have unit tests. Three-density fixtures, golden images, legend semantics, and hit-test mapping are open.
+
 ### P2-03: Axes and labels
 
 - Price tick selection and collision avoidance; last-price chip; precision rules.
@@ -263,12 +329,16 @@ Each type ships with:
 - Axis drag-to-scale and double-click autoscale hooks (full interaction in P3).
 - Crosshair chips on both axes; clamp behavior.
 
+**Status:** partial — basic price/time ticks, labels, last-price chip, and crosshair chips exist; collision avoidance, calendar/session separators, font-metric axis sizing, and axis drag hooks are open.
+
 ### P2-04: Volume and pane split
 
 - Overlay volume with stable max/percentile scaling.
 - Separate volume pane with independent scale and resizable split.
 - Volume colors and opacity per theme.
 - Pane separators and titles.
+
+**Status:** partial — overlay volume and an RSI pane exist; a separate volume pane, independent scale, resizable split, and pane titles/separators are open.
 
 ### P2-05: Theme system
 
@@ -278,6 +348,8 @@ Each type ships with:
 - Theme switch transaction; no stale colors in caches.
 - Optional brand token injection via host.
 
+**Status:** partial — dark/light theme resolution is implemented; high-contrast/color-blind palettes, CSS variable export, contrast validation, and host token injection are open.
+
 ### P2-06: Visual regression and renderer performance
 
 - Golden fixtures and screenshot harness.
@@ -285,6 +357,8 @@ Each type ships with:
 - Instrument draw phases: base, series, drawings, overlay; log p95.
 - Add density fallbacks for sub-pixel bars.
 - Bundle-size check.
+
+**Status:** partial — headless-browser screenshots and frame-time logging exist; golden fixtures, DPR/width matrix, density budgets, p95 instrumentation, and bundle-size checks are open.
 
 ## P2 exit gate
 
@@ -308,7 +382,15 @@ Each type ships with:
 # P3 — Interaction, drawing engine, undo/redo, keyboard
 
 **Duration:** 5–7 weeks (drawing long tail may extend into P4).
+**Status in this folder:** basic interaction and drawing slice implemented; the production exit gate is open.
 **Goal:** make the chart feel like a tool, not a picture: pan/zoom, crosshair, a full drawings system, reversible editing, and keyboard access.
+
+**Completed in this repo:**
+- [x] Pan, wheel zoom, crosshair, reset-to-latest, and arrow-key pan.
+- [x] Trend line, horizontal line, and rectangle with hit-testing, selection, preview, and handles.
+- [x] Command stack with undo/redo/delete; drawings are held per symbol/timeframe in memory.
+- [x] Tool rail, help/shortcut modal, and basic keyboard handling.
+- [ ] Full gesture matrix, remaining drawing inventory, versioned persistence/reload, style/context menus, keyboard crosshair/aria-live, and stress/fuzz coverage.
 
 ## P3 outcomes
 
@@ -329,12 +411,16 @@ Each type ships with:
 - Crosshair lock/snap, leave behavior, touch long-press, pointercancel cleanup.
 - Cursor states and hover feedback.
 
+**Status:** partial — pan, wheel zoom, crosshair, reset-to-latest, and arrow-key pan exist; pinch, keyboard zoom, axis drag, splitter resize, touch long-press, and pointer-cancel cleanup are open.
+
 ### P3-02: Command and selection model
 
 - Command stack, transactions, coalescing, labels, keyboard undo/redo.
 - Selection model (single/multi), z-order, lock/hide, delete, copy/paste (internal).
 - Drawing edit preview vs. commit; escape restores; no orphan commands.
 - Serialization round trip and schema version.
+
+**Status:** partial — command stack, undo/redo, selection, preview/commit, and delete exist; transactions/coalescing, multi-select/z-order/lock, copy/paste, and versioned serialization are open.
 
 ### P3-03: Drawing tools — core + waves
 
@@ -353,6 +439,8 @@ For each tool:
 - visual snapshot;
 - accessibility label.
 
+**Status:** 3 of ~97 — trend line, horizontal line, and rectangle are implemented; the rest of Wave 1 and Waves 2–4 are open.
+
 ### P3-04: Tool UI
 
 - Tool rail grouping, flyouts, active state, keyboard shortcuts.
@@ -361,12 +449,16 @@ For each tool:
 - Drawing style popover; anchored to the selection without covering handles.
 - Help/shortcut modal.
 
+**Status:** partial — tool rail with active state/shortcut tips, help modal, and Escape-to-close exist; flyouts/grouping, context menu, style popover, and color/width presets are open.
+
 ### P3-05: Interaction accessibility
 
 - Focus chart, arrow-key crosshair, Enter announces OHLC/study values via aria-live.
 - Keyboard shortcuts for pan/zoom/tools/undo/redo, with an input guard.
 - Visible focus rings; no keyboard traps in popovers.
 - Reduced-motion path; no animated selection jitter.
+
+**Status:** partial — arrow-key pan and keyboard tool shortcuts exist; a focusable chart, arrow-key crosshair, aria-live values, focus-ring audit, no-trap tests, and reduced-motion path are open.
 
 ### P3-06: E2E and stress
 
@@ -375,6 +467,8 @@ For each tool:
 - Pointercancel/blur/route-change cleanup tests.
 - Undo/redo fuzzing (random command sequences must round-trip).
 - Visual snapshots for drawing states (selected, locked, preview).
+
+**Status:** partial — a headless-browser smoke loop captures screenshots and exercises chart types; full gesture Playwright coverage, 500-drawing benchmark, pointercancel/blur/route cleanup, undo fuzz, and drawing-state snapshots are open.
 
 ## P3 exit gate
 
@@ -398,7 +492,12 @@ For each tool:
 # P4 — Studies, panes, compare, sessions, replay foundation, runtime seam
 
 **Duration:** 5–7 weeks.
+**Status in this folder:** early study/pane slice only; the production phase has not started.
 **Goal:** complete the analytical surface: all 41 built-ins, multi-pane layout, compare, session-aware calendars, replay foundation, and a stable study-runtime interface.
+
+**Completed in this repo:**
+- [x] SMA20/SMA50, Bollinger Bands, RSI, and volume toggle; EMA calculation helper; RSI pane.
+- [ ] Study framework/registry, remaining built-ins, multi-pane/splitters, compare, sessions/calendars, replay, runtime seam, and worker offload.
 
 ## P4 outcomes
 
@@ -422,6 +521,8 @@ For each tool:
 - Study registry, IDs, versioning, default inputs.
 - Error isolation and legend badges.
 
+**Status:** not started — the spike computes a fixed set of series in `computeStudies`; there is no definition schema, registry, graph, or incremental evaluation.
+
 ### P4-02: The 41 built-ins in families
 
 1. **Trend/averages:** SMA, EMA, WMA, VWMA, DEMA, TEMA, HMA, ALMA, GMMA.
@@ -433,12 +534,16 @@ For each tool:
 
 Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden values, painter tests, legend rows, and config UI schema.
 
+**Status:** partial — SMA (two instances), Bollinger Bands, RSI, and volume are wired into the demo; an EMA helper exists but is not exposed. The remaining built-ins, fixtures, golden values, and config schemas are open.
+
 ### P4-03: Multi-pane and profiles
 
 - Pane model, arbitrary study panes, splitters, collapse/expand.
 - Independent axes and scales; pane titles/legends.
 - Volume profile renderers (VPVR/VPFR/SVP) with row binning, value area, POC, caching.
 - Performance budgets for profiles on 50k bars.
+
+**Status:** partial — a fixed RSI pane validates the split and independent scale; a pane model, arbitrary study panes, splitters, and volume-profile renderers are open.
 
 ### P4-04: Compare
 
@@ -447,12 +552,16 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Alignment by time; missing bars; session differences.
 - Compare on both linear and log/percent scales.
 
+**Status:** not started.
+
 ### P4-05: Sessions, timezones, calendars
 
 - Exchange calendar abstraction, holidays/half-days, DST-safe conversions.
 - Session-aware resampling and axis separators.
 - Session resets for VWAP/AVWAP, pivots, ORB.
 - Extended-hours mode and data labeling.
+
+**Status:** not started — resampling uses fixed UTC buckets; no exchange calendar or session model exists.
 
 ### P4-06: Replay foundation
 
@@ -462,6 +571,8 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Charts/alerts/drawings respect replay time.
 - Replay UI controls and status.
 
+**Status:** not started.
+
 ### P4-07: Study runtime seam
 
 - `StudyRuntime` interface: inputs, series, plots, drawings, alerts, errors, cancellation, sandbox metadata.
@@ -469,12 +580,16 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Evaluate external runtimes behind a feature flag later; do not bundle one now.
 - Document semantic compatibility requirements and the decision gate (see `07-study-runtime.md`).
 
+**Status:** not started — the runtime decision remains deferred and no interface is frozen.
+
 ### P4-08: Worker offload
 
 - Worker protocol with revisions and cancellation.
 - Study batch, resampling, profile, replay computations.
 - In-process fallback and parity tests.
 - Main-thread tail computation for visible updates.
+
+**Status:** not started.
 
 ## P4 exit gate
 
@@ -499,6 +614,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 # P5 — Product surface: replay, alerts, templates, persistence, import/export, plugins, mobile
 
 **Duration:** 5–6 weeks.
+**Status in this folder:** not started.
 **Goal:** reach feature-complete parity for day-to-day use and make the chart portable and durable.
 
 ## P5 outcomes
@@ -547,6 +663,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 # P6 — Hardening, performance, migration, cutover
 
 **Duration:** 4–6 weeks, with work starting during P3.
+**Status in this folder:** not started.
 **Goal:** prove the engine under real conditions, remove the old path, and make rollback safe.
 
 ## P6 workstreams

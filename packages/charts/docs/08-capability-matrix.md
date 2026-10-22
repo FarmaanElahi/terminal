@@ -8,7 +8,7 @@ Legend: `●` implemented in spike · `○` planned · `—` not applicable / de
 
 ## 1. Chart types (20 observed)
 
-Current spike coverage: **9 of 20** chart types. The first wave uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types can return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path. Transform-heavy types remain specified-but-unbuilt; footprint and session profile are separate overlay/study families, not chart types.
+Current spike coverage: **12 of 20** chart types. The first wave uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types can return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path; Renko proves the sequence path, including display-based studies (`studySource: "display"`). `ChartTypeOptions` currently exposes `renkoBrickSize` and `baselinePrice`. Transform-heavy types remain specified-but-unbuilt; footprint and session profile are separate overlay/study families, not chart types.
 
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
@@ -23,12 +23,12 @@ Current spike coverage: **9 of 20** chart types. The first wave uses a shared `C
 | 9 | Step line | ● | ○ | After-step path, extension |
 | 10 | Area | ● | ○ | Close baseline, gradient, clipping |
 | 11 | HLC area | ○ | ○ | High-low envelope + fill |
-| 12 | Columns | ○ | ○ | Body vs wick, color series |
+| 12 | Columns | ● | ○ | Filled body + high-low wick; full-range scaling |
 | 13 | High-low | ● | ○ | Range line; direction from previous close, no shade yet |
 | 14 | Heikin Ashi | ● | ○ | Transform seed/recurrence; raw OHLC legend |
-| 15 | Baseline | ○ | ○ | Baseline source, two-tone fill, percent mode |
+| 15 | Baseline | ● | ○ | First-visible/user baseline, clipped two-tone fill; absolute scale |
 | 16 | Drawdowns | ○ | ○ | Peak anchor, percent scale, history window |
-| 17 | Renko | ○ | ○ | Brick size/ATR, reversal, partial bricks |
+| 17 | Renko | ● | ○ | Close-based bricks, absolute/1% size, source map, display-based studies; ATR and reversal count pending |
 | 18 | Line break | ○ | ○ | 3-line rule, reverse/continuation |
 | 19 | Kagi | ○ | ○ | Reversal amount, thickness, time mapping |
 | 20 | Point & figure | ○ | ○ | Box/reversal, X/O glyphs, column time |
@@ -290,7 +290,7 @@ Track coverage as data, not prose:
 
 ```json
 {
-  "chartTypes": { "observed": 20, "specified": 20, "implemented": 0, "tested": 0 },
+  "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 12, "spikeTested": 12, "implemented": 0, "tested": 0 },
   "studies": { "observed": 41, "specified": 41, "implemented": 0, "numericallyVerified": 0 },
   "drawings": { "observed": 97, "specified": 0, "implemented": 0, "tested": 0 },
   "plugins": { "observed": 45, "mapped": 0, "sdkVerified": 0 },
@@ -298,7 +298,7 @@ Track coverage as data, not prose:
 }
 ```
 
-Update this manifest per PR; the phase gate reads it. A percentage without a test ID is not coverage.
+`spikeImplemented` is the reference-shell subset; `implemented` and `tested` remain production counts. Update this manifest per PR; the phase gate reads it. A percentage without a test ID is not coverage.
 
 ---
 

@@ -28,14 +28,17 @@ The migrated reference slice covers:
 
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
   resampling.
-- Candles, hollow candles, OHLC bars, HLC bars, high-low, line, step line,
-  area, and Heikin Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and
-  RSI 14.
+- Twelve chart types: candles, hollow candles, OHLC bars, HLC bars, high-low,
+  line, step line, area, columns, baseline, Renko, and Heikin Ashi, with volume,
+  SMA 20, SMA 50, Bollinger Bands, and RSI 14.
 - A shared `ChartTypeRenderer` registry with a prepared-series contract:
   bar-aligned types use an identity source mapping, sequence-based types can
   supply display-to-source indices, and close-only scaling covers line, step,
-  and area. Heikin Ashi uses the transformed-series path while the legend keeps
-  reporting raw OHLC.
+  area, and baseline. Heikin Ashi uses the transformed-series path; Renko uses
+  derived bricks and opts studies into brick closes (`studySource: "display"`).
+  The legend keeps reporting raw OHLC for both.
+- Per-chart-type options through `chartTypeOptions` / `setChartTypeOptions`:
+  `renkoBrickSize` and `baselinePrice` in this wave, with deterministic defaults.
 - Linear, logarithmic, and percent price scales.
 - Pan, wheel zoom, crosshair, light OHLC-value magnet, keyboard navigation,
   and reset-to-latest.
@@ -44,9 +47,10 @@ The migrated reference slice covers:
 - Dark and light themes, DPR-aware four-layer rendering, dirty-channel frame
   coalescing, and a responsive reference shell.
 
-This is the first package slice, not the full parity target. The complete
-target remains 20 chart types, 41 studies, ~97 drawings, and 45 plugin classes.
-See `docs/08-capability-matrix.md` for the inventory and current coverage.
+This is the first package slice, not the full parity target. The spike currently
+covers 12 of 20 chart types; the complete target remains 20 chart types,
+41 studies, ~97 drawings, and 45 plugin classes. See
+`docs/08-capability-matrix.md` for the inventory and current coverage.
 Scripting/indicator execution is still an open decision; PineTS is a leading
 candidate but has not been selected.
 

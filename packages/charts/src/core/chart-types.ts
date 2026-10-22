@@ -8,6 +8,14 @@ export interface ChartTypeOption {
   closeOnly: boolean;
 }
 
+/** Per-chart-type inputs; all are optional and have deterministic defaults. */
+export interface ChartTypeOptions {
+  /** Renko brick size in price units. Defaults to 1% of the first close. */
+  renkoBrickSize?: number;
+  /** Baseline price. Defaults to the first visible close. */
+  baselinePrice?: number;
+}
+
 const DEFAULT_CHART_TYPE: ChartTypeOption = {
   id: "candle",
   label: "Candles",
@@ -15,9 +23,9 @@ const DEFAULT_CHART_TYPE: ChartTypeOption = {
 };
 
 /**
- * The chart types implemented by this wave. Transform-heavy or ambiguous
- * types (Renko, Kagi, P&F, columns, baseline, and the HLC-area variants) are
- * intentionally absent until their semantics are specified and tested.
+ * The chart types implemented by this wave. Sequence types such as Kagi,
+ * line break, and point & figure remain specified-but-unbuilt; they can join
+ * this registry without changing the chart controller.
  */
 export const CHART_TYPE_OPTIONS: readonly ChartTypeOption[] = [
   DEFAULT_CHART_TYPE,
@@ -28,6 +36,9 @@ export const CHART_TYPE_OPTIONS: readonly ChartTypeOption[] = [
   { id: "line", label: "Line", closeOnly: true },
   { id: "step", label: "Step line", closeOnly: true },
   { id: "area", label: "Area", closeOnly: true },
+  { id: "columns", label: "Columns", closeOnly: false },
+  { id: "baseline", label: "Baseline", closeOnly: true },
+  { id: "renko", label: "Renko", closeOnly: false },
   { id: "heikin-ashi", label: "Heikin Ashi", closeOnly: false },
 ];
 
@@ -95,8 +106,15 @@ export interface PreparedSeries {
    * A sequence renderer must provide one entry per display bar.
    */
   readonly sourceIndex: readonly number[] | null;
+  /**
+   * Which series studies should be evaluated against. Most types use the raw
+   * source bars; non-time sequence types such as Renko use their display bars.
+   */
+  readonly studySource: "source" | "display";
   /** Source bar index for a display index, clamped to the series bounds. */
   sourceIndexAt(displayIndex: number): number;
+  /** Index into the study arrays for a display index. */
+  studyIndexAt(displayIndex: number): number;
   /** Display index nearest a source timestamp, or -1 for an empty series. */
   displayIndexForTime(time: UnixMs): number;
   /** Source timestamp represented by a display index. */
@@ -132,6 +150,7 @@ function nearestIndexForTime(bars: readonly Bar[], time: UnixMs): number {
 export function createPreparedSeries(
   bars: readonly Bar[],
   sourceIndex: readonly number[] | null = null,
+  studySource: "source" | "display" = "source",
 ): PreparedSeries {
   if (sourceIndex && sourceIndex.length !== bars.length) {
     throw new Error(
@@ -145,10 +164,16 @@ export function createPreparedSeries(
     bars,
     barAligned: mapping === null,
     sourceIndex: mapping,
+    studySource,
     sourceIndexAt(displayIndex: number): number {
       if (!bars.length) return -1;
       const index = clamp(Math.trunc(displayIndex), 0, bars.length - 1);
       return mapping?.[index] ?? index;
+    },
+    studyIndexAt(displayIndex: number): number {
+      if (!bars.length) return -1;
+      const index = clamp(Math.trunc(displayIndex), 0, bars.length - 1);
+      return studySource === "display" ? index : (mapping?.[index] ?? index);
     },
     displayIndexForTime(time: UnixMs): number {
       return nearestIndexForTime(bars, time);
@@ -161,18 +186,96 @@ export function createPreparedSeries(
   };
 }
 
+const MAX_RENKO_BRICKS = 50_000;
+
+function renkoBrickSize(bars: readonly Bar[], options: ChartTypeOptions): number {
+  const requested = options.renkoBrickSize;
+  if (requested != null && Number.isFinite(requested) && requested > 0) return requested;
+  const first = bars[0];
+  return Math.max(0.01, Math.abs(first?.c ?? 1) * 0.01);
+}
+
+interface RenkoSeries {
+  bricks: Bar[];
+  sourceIndex: number[];
+}
+
 /**
- * Prepare the display series for a chart type. Every type in the current wave
- * is bar-aligned; sequence types will supply a source mapping here.
+ * Close-based Renko. The first close is the initial anchor; a brick is emitted
+ * whenever the close moves at least one brick size. The source index of the
+ * bar that confirmed each brick is retained for hover, legends, and anchors.
+ * Volume is split evenly when one source bar confirms several bricks.
  */
-export function prepareChartSeries(bars: readonly Bar[], chartType: ChartType): PreparedSeries {
+function buildRenko(bars: readonly Bar[], brickSize: number): RenkoSeries {
+  const bricks: Bar[] = [];
+  const sourceIndex: number[] = [];
+  if (!bars.length || !(brickSize > 0)) return { bricks, sourceIndex };
+
+  const first = bars[0];
+  let anchor = first?.c ?? 0;
+
+  for (let index = 0; index < bars.length; index += 1) {
+    const source = bars[index];
+    if (!source) continue;
+    let generated = 0;
+
+    while (source.c >= anchor + brickSize && bricks.length < MAX_RENKO_BRICKS) {
+      const open = anchor;
+      const close = anchor + brickSize;
+      bricks.push({ t: source.t, o: open, h: close, l: open, c: close, v: 0 });
+      sourceIndex.push(index);
+      anchor = close;
+      generated += 1;
+    }
+
+    while (source.c <= anchor - brickSize && bricks.length < MAX_RENKO_BRICKS) {
+      const open = anchor;
+      const close = anchor - brickSize;
+      bricks.push({ t: source.t, o: open, h: open, l: close, c: close, v: 0 });
+      sourceIndex.push(index);
+      anchor = close;
+      generated += 1;
+    }
+
+    if (generated) {
+      const volume = source.v / generated;
+      for (let brickIndex = bricks.length - generated; brickIndex < bricks.length; brickIndex += 1) {
+        const brick = bricks[brickIndex];
+        if (brick) brick.v = volume;
+      }
+    }
+
+    if (bricks.length >= MAX_RENKO_BRICKS) break;
+  }
+
+  return { bricks, sourceIndex };
+}
+
+/**
+ * Prepare the display series for a chart type. Bar-aligned types keep the
+ * source indices; Renko returns a brick sequence with an explicit mapping back
+ * to the source bar that confirmed each brick.
+ */
+export function prepareChartSeries(
+  bars: readonly Bar[],
+  chartType: ChartType,
+  options: ChartTypeOptions = {},
+): PreparedSeries {
+  if (chartType === "renko") {
+    const renko = buildRenko(bars, renkoBrickSize(bars, options));
+    return createPreparedSeries(renko.bricks, renko.sourceIndex, "display");
+  }
   return createPreparedSeries(chartType === "heikin-ashi" ? toHeikinAshi(bars) : bars);
 }
 
 /**
- * The series a painter should consume. Every chart type currently paints the
- * raw bars except Heikin Ashi, which paints a deterministic transformed copy.
+ * The series a painter should consume. Every chart type paints raw bars except
+ * Heikin Ashi (transformed copy) and Renko (derived brick sequence).
  */
-export function barsForChartType(bars: readonly Bar[], chartType: ChartType): readonly Bar[] {
-  return prepareChartSeries(bars, chartType).bars;
+export function barsForChartType(
+  bars: readonly Bar[],
+  chartType: ChartType,
+  options: ChartTypeOptions = {},
+): readonly Bar[] {
+  return prepareChartSeries(bars, chartType, options).bars;
 }

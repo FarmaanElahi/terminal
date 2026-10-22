@@ -115,12 +115,29 @@ await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: fal
 // Chart type wave: every implemented painter should render without errors and
 // keep the legend label in sync. Heikin Ashi also exercises the transform path.
 report.chartTypes = [];
-for (const chartType of ["hollow", "ohlc", "hlc", "high-low", "line", "step", "area", "heikin-ashi"]) {
+for (const chartType of ["hollow", "ohlc", "hlc", "high-low", "line", "step", "area", "columns", "baseline", "renko", "heikin-ashi"]) {
   await page.locator("#chart-type-select").selectOption(chartType);
   await page.waitForTimeout(90);
   report.chartTypes.push({ chartType, state: await state() });
 }
 await page.screenshot({ path: path.join(root, "dist/shot-heikin-ashi.png"), fullPage: false });
+
+// Per-type options: a larger brick size must reduce the Renko display length.
+await page.locator("#chart-type-select").selectOption("renko");
+await page.waitForTimeout(90);
+const defaultRenko = await state();
+await page.evaluate(() => window.__chart.setChartTypeOptions({ renkoBrickSize: 2 }));
+await page.waitForTimeout(120);
+const coarseRenko = await state();
+report.renkoOptions = { default: defaultRenko, coarse: coarseRenko };
+if (defaultRenko.barAligned || coarseRenko.barAligned) {
+  throw new Error("Renko must report a non-aligned prepared series.");
+}
+if (coarseRenko.displayBars >= defaultRenko.displayBars) {
+  throw new Error("A larger renkoBrickSize must reduce the display bar count.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-renko.png"), fullPage: false });
+await page.evaluate(() => window.__chart.setChartTypeOptions({ renkoBrickSize: undefined }));
 await page.locator("#chart-type-select").selectOption("candle");
 await page.waitForTimeout(90);
 

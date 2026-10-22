@@ -14,6 +14,9 @@ export type ChartType =
   | "line"
   | "step"
   | "area"
+  | "columns"
+  | "baseline"
+  | "renko"
   | "heikin-ashi";
 
 export interface Bar {

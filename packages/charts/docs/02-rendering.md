@@ -2,7 +2,7 @@
 
 **Scope:** how Atlas turns a viewport + data + studies + drawings into pixels. This document is the contract for the renderer and the source of the golden-image test plan.
 
-The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a `ChartTypeRenderer` registry with a prepared-series contract (candle, hollow, OHLC/HLC, high-low, line, step, area, Heikin Ashi), volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
+The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a `ChartTypeRenderer` registry with a prepared-series contract (candle, hollow, OHLC/HLC, high-low, line, step, area, columns, baseline, Renko, Heikin Ashi), per-chart-type options, volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
 
 ---
 
@@ -282,6 +282,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 - Vertical column from open to close, with high-low wicks optionally hidden.
 - Column width uses the same body-width rule as candles.
 - Color by direction or by a supplied color series (e.g. volume delta).
+- **Current spike:** filled body plus a 1px high-low wick, colored by `close >= open`; full high/low drives autoscaling.
 
 ### 7.13 High-low
 
@@ -310,6 +311,7 @@ HA.low   = min(low, HA.open, HA.close)
 - Fill above the baseline with up color and below with down color.
 - The price scale remains absolute by default; a percent scale can be enabled.
 - Handle equal-to-baseline with a 1px neutral line.
+- **Current spike:** close line + clipped two-tone fill; baseline defaults to the first visible close and can be overridden through `chartTypeOptions.baselinePrice`. The scale is absolute, and baseline normalization/percent mode remains a production target.
 
 ### 7.16 Drawdowns
 
@@ -319,10 +321,11 @@ HA.low   = min(low, HA.open, HA.close)
 
 ### 7.17 Renko
 
-- Brick size in price or ATR multiples. Build bricks from close (or high/low) with the standard two-brick reversal rule.
-- Bricks are index-spaced, not time-spaced; time labels reflect the source bar time of each brick.
+- **Current spike:** close-based bricks with a one-brick reversal. The first close is the initial anchor; each confirmed move of `renkoBrickSize` emits a brick. The default is 1% of the first close, capped at 50,000 bricks. Volume is split evenly when one source bar confirms several bricks.
+- `renkoBrickSize` is an absolute price amount supplied through `chartTypeOptions`; ATR/percent sizing, configurable reversal counts, and intrabar high/low brick construction remain production targets.
+- Bricks are index-spaced, not time-spaced; each brick carries the timestamp of the source bar that confirmed it. A display-to-source index mapping is retained for hover, legends, drawings, and time labels.
 - Partial bricks are not drawn until confirmed.
-- Store the brick series and a mapping to source indices for crosshair/time labels.
+- Renko studies evaluate on brick closes (`studySource: "display"`); the legend continues to report the raw source OHLC because the current legend contract is source-based.
 
 ### 7.18 Line break
 
@@ -348,11 +351,18 @@ HA.low   = min(low, HA.open, HA.close)
 ### Shared chart-type contract
 
 ```ts
+interface ChartTypeOptions {
+  renkoBrickSize?: number;  // absolute price units; default 1% of first close
+  baselinePrice?: number;   // default first visible close
+}
+
 interface PreparedSeries {
   bars: readonly Bar[];                 // display order
   barAligned: boolean;                  // display index === source index
   sourceIndex: readonly number[] | null; // display -> source
+  studySource: "source" | "display";    // raw bars or prepared display bars
   sourceIndexAt(displayIndex: number): number;
+  studyIndexAt(displayIndex: number): number;
   displayIndexForTime(time: UnixMs): number;
   timeAt(displayIndex: number): UnixMs;
 }
@@ -361,14 +371,16 @@ interface ChartTypeRenderer {
   id: ChartType;
   label: string;
   closeOnly: boolean;
-  prepare(source: readonly Bar[]): PreparedSeries;
+  prepare(source: readonly Bar[], options?: ChartTypeOptions): PreparedSeries;
   paint(context: PriceSeriesPaintContext): void;
 }
 ```
 
-`prepare` is pure and cacheable; `paint` must not mutate data. `createPreparedSeries` builds the identity mapping used by bar-aligned types, while sequence types pass one source index per display bar. The chart controller uses `preparedSeries.bars.length` for the time scale and visible range, `sourceIndexAt` for raw legend/study lookup, and `displayIndexForTime` for drawing anchors and hit tests. This is why Renko, Kagi, P&F, and line break do not require a separate rendering path.
+`prepare` is pure and cacheable; `paint` must not mutate data. `createPreparedSeries` builds the identity mapping used by bar-aligned types, while sequence types pass one source index per display bar. The chart controller uses `preparedSeries.bars.length` for the time scale and visible range, `sourceIndexAt` for raw legend lookup, `studyIndexAt` for study arrays, and `displayIndexForTime` for drawing anchors and hit tests. This is why Renko, Kagi, P&F, and line break do not require a separate rendering path.
 
-The current wave labels the chart type in the legend and keeps the legend on raw OHLC. `LegendPayload.index` is the source index; `displayIndex` identifies the prepared display bar. That keeps raw and transformed values explicit. Studies currently compute on source OHLCV and map results through `sourceIndexAt`; a later study contract can opt into display-series inputs when a chart type needs it.
+`ChartTypeOptions` is part of the `AtlasChartOptions` surface and can be replaced at runtime with `setChartTypeOptions(patch)`. The controller recomputes the prepared series and resets the legend key; changing the display length rebases the viewport only when the chart was pinned to the right edge.
+
+The current wave labels the chart type in the legend and keeps the legend on raw OHLC. `LegendPayload.index` is the source index; `displayIndex` identifies the prepared display bar. That keeps raw and transformed values explicit. Bar-aligned types evaluate studies on source OHLCV and map them through `studyIndexAt`; Renko sets `studySource: "display"` so SMA/BB/RSI evaluate on brick closes. A later study contract can replace this boolean with explicit input declarations (source, display, compare, or transformed series).
 
 ---
 
@@ -604,7 +616,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Capability | Spike | Production target |
 | --- | --- | --- |
 | Layers | 4 canvases | 6 canvases / cached sublayers |
-| Chart types | Candles + volume | All 20 |
+| Chart types | 12 of 20 + volume | All 20 |
 | Studies | SMA, EMA (function), BB, RSI, volume | All 41 + custom |
 | Drawings | Trend line, horizontal, rectangle | ~97 |
 | Pan/zoom | Wheel + drag, cursor anchor | Wheel, trackpad, pinch, keyboard, axis zoom |
@@ -615,7 +627,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Workers | None | Studies/profiles/replay |
 | Replay | None | Full |
 | Accessibility | Labels + keyboard basics | Full semantic mirror + screen reader |
-| Tests | 35 unit + Playwright pass | Full pyramid + goldens + perf |
+| Tests | 50 unit + Playwright pass | Full pyramid + goldens + perf |
 
 The renderer’s public painter contract is stable enough that adding chart types and studies does not require touching the layer pipeline.
 

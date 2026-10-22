@@ -20,7 +20,11 @@ export {
   prepareChartSeries,
   toHeikinAshi,
 } from "./core/chart-types.js";
-export type { ChartTypeOption, PreparedSeries } from "./core/chart-types.js";
+export type {
+  ChartTypeOption,
+  ChartTypeOptions,
+  PreparedSeries,
+} from "./core/chart-types.js";
 export type { ChartType } from "./core/types.js";
 export {
   CHART_TYPE_RENDERERS,

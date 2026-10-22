@@ -2,7 +2,11 @@ import {
   chartTypeOption,
   prepareChartSeries,
 } from "../core/chart-types.js";
-import type { ChartTypeOption, PreparedSeries } from "../core/chart-types.js";
+import type {
+  ChartTypeOption,
+  ChartTypeOptions,
+  PreparedSeries,
+} from "../core/chart-types.js";
 import type { Bar, ChartTheme, ChartType, VisibleRange } from "../core/types.js";
 
 export interface PriceSeriesPaintContext {
@@ -12,6 +16,8 @@ export interface PriceSeriesPaintContext {
   bars: readonly Bar[];
   /** Prepared series plus its source-index and time mappings. */
   series: PreparedSeries;
+  /** Per-chart-type inputs used by the painter. */
+  options: ChartTypeOptions;
   visible: VisibleRange;
   xFor: (index: number) => number;
   yFor: (price: number) => number;
@@ -82,6 +88,33 @@ function paintCandles(context: PriceSeriesPaintContext, hollow: boolean): void {
       ctx.fillStyle = color;
       ctx.fillRect(left, top, fillWidth, body);
     }
+  }
+}
+
+function paintColumns(context: PriceSeriesPaintContext): void {
+  const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
+  const width = Math.max(1, Math.round(bodyWidth(barSpacing)));
+
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const x = xFor(index);
+    if (!inHorizontalRange(x, plotRight)) continue;
+
+    const color = bar.c >= bar.o ? theme.up : theme.down;
+    const wickX = Math.round(x) + 0.5;
+    const top = Math.round(Math.min(yFor(bar.o), yFor(bar.c)));
+    const height = Math.max(1, Math.round(Math.abs(yFor(bar.c) - yFor(bar.o))));
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(wickX, yFor(bar.h));
+    ctx.lineTo(wickX, yFor(bar.l));
+    ctx.stroke();
+
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x - width / 2), top, width, height);
   }
 }
 
@@ -204,6 +237,56 @@ function strokeCloseLine(
   ctx.restore();
 }
 
+function paintBaseline(context: PriceSeriesPaintContext): void {
+  const points = closePoints(context);
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return;
+
+  const { ctx, bars, visible, theme, plotRight, paneTop, paneBottom, options } = context;
+  const firstVisible = bars[visible.from] ?? bars[0];
+  const baselinePrice = options.baselinePrice ?? firstVisible?.c ?? first.y;
+  const baselineY = Math.max(paneTop, Math.min(paneBottom, context.yFor(baselinePrice)));
+
+  const fillToBaseline = (): void => {
+    ctx.beginPath();
+    ctx.moveTo(first.x, baselineY);
+    for (const point of points) ctx.lineTo(point.x, point.y);
+    ctx.lineTo(last.x, baselineY);
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, paneTop, plotRight, Math.max(0, baselineY - paneTop));
+  ctx.clip();
+  fillToBaseline();
+  ctx.fillStyle = theme.upSoft;
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, baselineY, plotRight, Math.max(0, paneBottom - baselineY));
+  ctx.clip();
+  fillToBaseline();
+  ctx.fillStyle = theme.downSoft;
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = theme.muted;
+  ctx.globalAlpha = 0.55;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, Math.round(baselineY) + 0.5);
+  ctx.lineTo(plotRight, Math.round(baselineY) + 0.5);
+  ctx.stroke();
+  ctx.restore();
+
+  strokeCloseLine(ctx, points, false, theme.series);
+}
+
 function paintLine(context: PriceSeriesPaintContext): void {
   strokeCloseLine(context.ctx, closePoints(context), false, context.theme.series);
 }
@@ -250,6 +333,9 @@ export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {
   line: paintLine,
   step: paintStep,
   area: paintArea,
+  columns: paintColumns,
+  baseline: paintBaseline,
+  renko: (context) => paintCandles(context, false),
   "heikin-ashi": (context) => paintCandles(context, false),
 };
 
@@ -261,14 +347,14 @@ export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {
  * cases.
  */
 export interface ChartTypeRenderer extends ChartTypeOption {
-  prepare(bars: readonly Bar[]): PreparedSeries;
+  prepare(bars: readonly Bar[], options?: ChartTypeOptions): PreparedSeries;
   paint(context: PriceSeriesPaintContext): void;
 }
 
 function makeRenderer(id: ChartType): ChartTypeRenderer {
   return {
     ...chartTypeOption(id),
-    prepare: (bars) => prepareChartSeries(bars, id),
+    prepare: (bars, options) => prepareChartSeries(bars, id, options),
     paint: (context) => PRICE_SERIES_PAINTERS[id](context),
   };
 }
@@ -282,6 +368,9 @@ export const CHART_TYPE_RENDERERS: Record<ChartType, ChartTypeRenderer> = {
   line: makeRenderer("line"),
   step: makeRenderer("step"),
   area: makeRenderer("area"),
+  columns: makeRenderer("columns"),
+  baseline: makeRenderer("baseline"),
+  renko: makeRenderer("renko"),
   "heikin-ashi": makeRenderer("heikin-ashi"),
 };
 

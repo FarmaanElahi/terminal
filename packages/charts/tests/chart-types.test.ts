@@ -34,6 +34,9 @@ describe("chart types", () => {
     expect(ids).toContain("candle");
     expect(ids).toContain("heikin-ashi");
     expect(ids).toContain("area");
+    expect(ids).toContain("columns");
+    expect(ids).toContain("baseline");
+    expect(ids).toContain("renko");
     for (const id of ids) {
       expect(chartTypeOption(id).id).toBe(id);
     }
@@ -41,15 +44,19 @@ describe("chart types", () => {
 
   it("validates chart type identifiers at the runtime boundary", () => {
     expect(isChartType("candle")).toBe(true);
-    expect(isChartType("renko")).toBe(false);
+    expect(isChartType("renko")).toBe(true);
+    expect(isChartType("footprint")).toBe(false);
     expect(isChartType(null)).toBe(false);
     expect(isChartType(12)).toBe(false);
   });
 
-  it("uses close-only scaling for line, step, and area", () => {
+  it("uses close-only scaling for line, step, area, and baseline", () => {
     expect(isCloseOnlyChartType("line")).toBe(true);
     expect(isCloseOnlyChartType("step")).toBe(true);
     expect(isCloseOnlyChartType("area")).toBe(true);
+    expect(isCloseOnlyChartType("baseline")).toBe(true);
+    expect(isCloseOnlyChartType("columns")).toBe(false);
+    expect(isCloseOnlyChartType("renko")).toBe(false);
     expect(isCloseOnlyChartType("candle")).toBe(false);
     expect(isCloseOnlyChartType("heikin-ashi")).toBe(false);
   });
@@ -105,6 +112,8 @@ describe("chart types", () => {
     expect(prepared.bars).toBe(sample);
     expect(prepared.barAligned).toBe(true);
     expect(prepared.sourceIndex).toBeNull();
+    expect(prepared.studySource).toBe("source");
+    expect(prepared.studyIndexAt(1)).toBe(1);
     expect(prepared.sourceIndexAt(0)).toBe(0);
     expect(prepared.sourceIndexAt(2)).toBe(2);
     expect(prepared.sourceIndexAt(-4)).toBe(0);
@@ -125,6 +134,36 @@ describe("chart types", () => {
     expect(prepared.displayIndexForTime(1)).toBe(0);
   });
 
+  it("prepares close-based Renko bricks with a source mapping", () => {
+    const prepared = prepareChartSeries(sample, "renko", { renkoBrickSize: 1 });
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.studySource).toBe("display");
+    expect(prepared.studyIndexAt(2)).toBe(2);
+    expect(prepared.bars).toHaveLength(7);
+    expect(prepared.sourceIndex).toEqual([1, 1, 2, 2, 2, 2, 2]);
+    expect(prepared.bars.map((bar) => [bar.o, bar.c])).toEqual([
+      [12, 13],
+      [13, 14],
+      [14, 13],
+      [13, 12],
+      [12, 11],
+      [11, 10],
+      [10, 9],
+    ]);
+    expect(prepared.bars.map((bar) => bar.t)).toEqual([2, 2, 3, 3, 3, 3, 3]);
+    expect(prepared.bars.map((bar) => bar.v)).toEqual([100, 100, 60, 60, 60, 60, 60]);
+    expect(prepared.sourceIndexAt(2)).toBe(2);
+    expect(prepared.sourceIndexAt(99)).toBe(2);
+    expect(prepared.timeAt(2)).toBe(3);
+  });
+
+  it("uses a deterministic default Renko brick size", () => {
+    const prepared = prepareChartSeries(sample, "renko");
+    expect(prepared.bars.length).toBeGreaterThan(0);
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.sourceIndexAt(0)).toBeGreaterThan(0);
+  });
+
   it("allows sequence chart types to map display bars to source bars", () => {
     const brickA = sample[0];
     const brickB = sample[2];
@@ -132,6 +171,8 @@ describe("chart types", () => {
     const prepared = createPreparedSeries([brickA, brickB], [0, 2]);
     expect(prepared.barAligned).toBe(false);
     expect(prepared.sourceIndex).toEqual([0, 2]);
+    expect(prepared.studySource).toBe("source");
+    expect(prepared.studyIndexAt(1)).toBe(2);
     expect(prepared.sourceIndexAt(0)).toBe(0);
     expect(prepared.sourceIndexAt(1)).toBe(2);
     expect(prepared.sourceIndexAt(99)).toBe(2);
@@ -150,7 +191,7 @@ describe("chart types", () => {
       const renderer = CHART_TYPE_RENDERERS[option.id];
       expect(renderer.id).toBe(option.id);
       expect(renderer.closeOnly).toBe(option.closeOnly);
-      expect(renderer.prepare(sample).bars.length).toBe(sample.length);
+      expect(Array.isArray(renderer.prepare(sample).bars)).toBe(true);
     }
   });
 
@@ -166,7 +207,9 @@ describe("chart types", () => {
     const prepared = prepareChartSeries([], "candle");
     expect(prepared.bars).toEqual([]);
     expect(prepared.sourceIndexAt(0)).toBe(-1);
+    expect(prepared.studyIndexAt(0)).toBe(-1);
     expect(prepared.displayIndexForTime(1)).toBe(-1);
     expect(prepared.timeAt(0)).toBe(0);
+    expect(prepareChartSeries([], "renko").bars).toEqual([]);
   });
 });

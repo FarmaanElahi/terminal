@@ -2,7 +2,7 @@ import { DataStore, MockFeed } from "./core/data.js";
 import { PriceScale, TimeScale } from "./core/scale.js";
 import { computeStudies } from "./core/indicators.js";
 import { isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
-import type { PreparedSeries } from "./core/chart-types.js";
+import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { CommandStack, createDrawing, hitTest, screenPoints } from "./core/drawings.js";
 import { clamp } from "./core/utils.js";
 import {
@@ -123,6 +123,7 @@ export interface AtlasChartOptions {
   symbol?: string;
   timeframe?: Timeframe;
   chartType?: ChartType;
+  chartTypeOptions?: ChartTypeOptions;
   theme?: ThemeName;
   studies?: Partial<StudiesFlags>;
   onLegend?: (payload: LegendPayload) => void;
@@ -163,6 +164,7 @@ export class AtlasChart {
   theme: ChartTheme;
   scaleMode: PriceScaleMode = "linear";
   studies: StudiesFlags;
+  chartTypeOptions: ChartTypeOptions;
 
   readonly store = new DataStore();
   preparedSeries: PreparedSeries = CHART_TYPE_RENDERERS.candle.prepare([]);
@@ -212,6 +214,7 @@ export class AtlasChart {
     this.symbol = options.symbol ?? "NVDA";
     this.timeframe = options.timeframe ?? "1D";
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
+    this.chartTypeOptions = { ...(options.chartTypeOptions ?? {}) };
     this.themeName = options.theme ?? "dark";
     this.theme = THEMES[this.themeName] ?? THEMES.dark;
     this.studies = {
@@ -238,7 +241,6 @@ export class AtlasChart {
     if (snapshot?.length) {
       this.store.setBars(snapshot);
       this._prepareSeries();
-      this.studiesData = computeStudies(snapshot);
       this.resize();
       this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
       this.invalidate("full");
@@ -256,7 +258,15 @@ export class AtlasChart {
   }
 
   private _prepareSeries(): void {
-    this.preparedSeries = CHART_TYPE_RENDERERS[this.chartType].prepare(this.store.bars);
+    this.preparedSeries = CHART_TYPE_RENDERERS[this.chartType].prepare(
+      this.store.bars,
+      this.chartTypeOptions,
+    );
+    const studyBars =
+      this.preparedSeries.studySource === "display"
+        ? this.preparedSeries.bars
+        : this.store.bars;
+    this.studiesData = computeStudies(studyBars);
   }
 
   private _seriesLength(): number {
@@ -301,7 +311,6 @@ export class AtlasChart {
       if (token !== this.loadToken || this.destroyed) return;
       this.store.setBars(bars);
       this._prepareSeries();
-      this.studiesData = computeStudies(bars);
       this.selectedId = null;
       this.pending = null;
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
@@ -401,9 +410,9 @@ export class AtlasChart {
     if (this.studies.bb && this.studiesData) {
       const { upper, lower } = this.studiesData.bb;
       for (let i = visible.from; i <= visible.to; i += 1) {
-        const sourceIndex = this.preparedSeries.sourceIndexAt(i);
-        const upperValue = upper[sourceIndex];
-        const lowerValue = lower[sourceIndex];
+        const studyIndex = this.preparedSeries.studyIndexAt(i);
+        const upperValue = upper[studyIndex];
+        const lowerValue = lower[studyIndex];
         if (upperValue != null) high = Math.max(high, upperValue);
         if (lowerValue != null) low = Math.min(low, lowerValue);
       }
@@ -459,6 +468,7 @@ export class AtlasChart {
       timeScale: this.timeScale,
       bars: this.preparedSeries.bars,
       series: this.preparedSeries,
+      options: this.chartTypeOptions,
       chartType: this.chartType,
       visible: this.visible,
       studies: this.studiesData,
@@ -487,6 +497,7 @@ export class AtlasChart {
     if (!this._seriesLength() || !this.studiesData) return;
     const displayIndex = clamp(index ?? this._defaultLegendIndex(), 0, this._seriesLength() - 1);
     const sourceIndex = this.preparedSeries.sourceIndexAt(displayIndex);
+    const studyIndex = this.preparedSeries.studyIndexAt(displayIndex);
     const bar = this.store.at(sourceIndex);
     if (!bar) return;
     const previous = this.store.at(sourceIndex - 1) ?? bar;
@@ -508,11 +519,11 @@ export class AtlasChart {
       change,
       changePct,
       studies: {
-        sma20: this.studiesData.sma20[sourceIndex],
-        sma50: this.studiesData.sma50[sourceIndex],
-        bbUpper: this.studiesData.bb.upper[sourceIndex],
-        bbLower: this.studiesData.bb.lower[sourceIndex],
-        rsi: this.studiesData.rsi[sourceIndex],
+        sma20: this.studiesData.sma20[studyIndex],
+        sma50: this.studiesData.sma50[studyIndex],
+        bbUpper: this.studiesData.bb.upper[studyIndex],
+        bbLower: this.studiesData.bb.lower[studyIndex],
+        rsi: this.studiesData.rsi[studyIndex],
       },
       active: { ...this.studies },
     });
@@ -844,6 +855,26 @@ export class AtlasChart {
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
     this.emit("chartType", this.chartType);
+  }
+
+  setChartTypeOptions(patch: Partial<ChartTypeOptions>): void {
+    const previousLength = this._seriesLength();
+    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+    this.chartTypeOptions = { ...this.chartTypeOptions, ...patch };
+    this._prepareSeries();
+    const length = this._seriesLength();
+    if (this.hover) {
+      this.hover = length
+        ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) }
+        : null;
+    }
+    if (this.layout && length !== previousLength) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      this.timeScale.clampToData(length);
+    }
+    this.invalidate("full");
+    this._legendKey = "";
+    this._updateLegend(this.hover?.index ?? null);
   }
 
   private _relayout(): void {

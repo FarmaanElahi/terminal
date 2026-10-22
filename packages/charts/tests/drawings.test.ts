@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   CommandStack,
+  DRAWING_TOOLS,
+  DRAWING_TOOL_DEFS,
   createDrawing,
   distanceToSegment,
+  drawingBounds,
   hitTest,
+  parseDrawingDocument,
   screenPoints,
+  serializeDrawingDocument,
 } from "../src/core/drawings.js";
-import type { Command, Drawing, ScreenPoint } from "../src/core/types.js";
+import type { Command, Drawing, DrawingType, ScreenPoint } from "../src/core/types.js";
 
 const timeScale = { xForIndex: (index: number): number => index * 10 + 5 };
 const priceScale = { toY: (price: number): number => 200 - price };
@@ -57,6 +62,159 @@ describe("drawings", () => {
     expect(a.id).not.toBe(b.id);
     point.price = 99;
     expect(a.points[0]?.price).toBe(20);
+  });
+
+  it("exposes the 14-tool core drawing set with unique shortcuts", () => {
+    expect(DRAWING_TOOLS).toHaveLength(14);
+    const types = DRAWING_TOOLS.map((tool) => tool.type);
+    expect(new Set(types).size).toBe(14);
+    const shortcuts = DRAWING_TOOLS.map((tool) => tool.shortcut);
+    expect(new Set(shortcuts).size).toBe(14);
+    for (const type of types) {
+      expect(DRAWING_TOOL_DEFS[type].type).toBe(type);
+      expect(DRAWING_TOOL_DEFS[type].label.length).toBeGreaterThan(0);
+    }
+    expect(DRAWING_TOOLS.map((tool) => tool.type)).toEqual([
+      "trendline", "ray", "hline", "vline", "cross", "channel", "rect",
+      "ellipse", "triangle", "arc", "polyline", "arrow", "text", "callout",
+    ]);
+  });
+
+  it("hit-tests every core drawing type", () => {
+    const anchors = [
+      { t: 100, price: 50 },
+      { t: 400, price: 100 },
+      { t: 300, price: 20 },
+    ];
+    const pointsFor = (type: DrawingType): ScreenPoint[] => {
+      const count = DRAWING_TOOL_DEFS[type].anchors;
+      const drawing = createDrawing(type, anchors.slice(0, count));
+      return screens(drawing);
+    };
+    const clickFor: Record<DrawingType, ScreenPoint> = {
+      trendline: { x: 30, y: 125 },
+      ray: { x: 80, y: 42 },
+      hline: { x: 300, y: 150 },
+      vline: { x: 15, y: 20 },
+      cross: { x: 15, y: 150 },
+      channel: { x: 30, y: 125 },
+      rect: { x: 35, y: 130 },
+      ellipse: { x: 30, y: 130 },
+      triangle: { x: 30, y: 140 },
+      arc: { x: 15, y: 150 },
+      polyline: { x: 30, y: 125 },
+      arrow: { x: 30, y: 125 },
+      text: { x: 20, y: 150 },
+      callout: { x: 60, y: 85 },
+    };
+    const misses: DrawingType[] = [];
+    for (const type of DRAWING_TOOLS.map((tool) => tool.type)) {
+      const drawing = createDrawing(type, anchors.slice(0, DRAWING_TOOL_DEFS[type].anchors), {
+        text: type === "text" || type === "callout" ? "Note" : undefined,
+      });
+      const points = screens(drawing);
+      expect(drawingBounds(points)).not.toBeNull();
+      if (!hitTest(drawing, points, clickFor[type].x, clickFor[type].y, 12)) misses.push(type);
+    }
+    expect(misses).toEqual([]);
+  });
+
+  it("round-trips the versioned drawing document and rejects bad input", () => {
+    const drawing = createDrawing("channel", [
+      { t: 100, price: 50 },
+      { t: 400, price: 100 },
+      { t: 300, price: 20 },
+    ], { color: "#abcdef", width: 2, text: "channel" });
+    const raw = serializeDrawingDocument(new Map([["NVDA|1D", [drawing]]]));
+    const parsed = parseDrawingDocument(raw);
+    expect(parsed?.version).toBe(1);
+    expect(parsed?.byKey["NVDA|1D"]?.[0]).toMatchObject({
+      id: drawing.id,
+      type: "channel",
+      color: "#abcdef",
+      width: 2,
+      text: "channel",
+    });
+    expect(parsed?.byKey["NVDA|1D"]?.[0]?.points).toEqual(drawing.points);
+    expect(parseDrawingDocument("not json")).toBeNull();
+    expect(parseDrawingDocument(JSON.stringify({ version: 2, byKey: {} }))).toBeNull();
+    expect(parseDrawingDocument(JSON.stringify({ version: 1, byKey: { a: [{ type: "unknown" }] } }))).toEqual({
+      version: 1,
+      byKey: {},
+    });
+  });
+
+  it("survives randomized anchors without throwing", () => {
+    const types = DRAWING_TOOLS.map((tool) => tool.type);
+    for (let iteration = 0; iteration < 500; iteration += 1) {
+      const type = types[iteration % types.length];
+      if (!type) throw new Error("missing type");
+      const count = DRAWING_TOOL_DEFS[type].anchors;
+      const anchors = Array.from({ length: count }, (_, index) => ({
+        t: iteration * 10 + index,
+        price: (iteration * 37 + index * 11) % 500 - 250,
+      }));
+      const drawing = createDrawing(type, anchors);
+      const points = screens(drawing);
+      expect(() => hitTest(drawing, points, iteration % 800, iteration % 400, 6)).not.toThrow();
+      expect(() => drawingBounds(points)).not.toThrow();
+    }
+  });
+
+  it("keeps undo/redo state consistent across 10k randomized operations", () => {
+    const stack = new CommandStack();
+    let value = 0;
+    let expected = 0;
+    const undoDeltas: number[] = [];
+    let redoDeltas: number[] = [];
+    let seed = 19;
+    const random = (): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < 10_000; i += 1) {
+      const roll = random();
+      if (roll < 0.45) {
+        const delta = Math.floor(random() * 21) - 10;
+        stack.run({
+          do: () => { value += delta; },
+          undo: () => { value -= delta; },
+        });
+        expected += delta;
+        undoDeltas.push(delta);
+        redoDeltas = [];
+      } else if (roll < 0.75) {
+        const canUndo = undoDeltas.length > 0;
+        expect(stack.undo()).toBe(canUndo);
+        if (canUndo) {
+          const delta = undoDeltas.pop();
+          if (delta === undefined) throw new Error("missing undo delta");
+          expected -= delta;
+          redoDeltas.push(delta);
+        }
+      } else {
+        const canRedo = redoDeltas.length > 0;
+        expect(stack.redo()).toBe(canRedo);
+        if (canRedo) {
+          const delta = redoDeltas.pop();
+          if (delta === undefined) throw new Error("missing redo delta");
+          expected += delta;
+          undoDeltas.push(delta);
+        }
+      }
+      expect(value).toBe(expected);
+    }
+    // Clear any redo branch so the final drain is a pure round trip.
+    stack.run({ do: () => {}, undo: () => {} });
+    const finalValue = value;
+    while (stack.undo()) {
+      // Drain the stack.
+    }
+    expect(value).toBe(0);
+    while (stack.redo()) {
+      // Restore the final state.
+    }
+    expect(value).toBe(finalValue);
   });
 
   it("runs, undoes, redoes, and invalidates redo on a new action", () => {

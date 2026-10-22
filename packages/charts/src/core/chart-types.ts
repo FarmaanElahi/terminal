@@ -6,6 +6,8 @@ export interface ChartTypeOption {
   label: string;
   /** Price scaling only needs close values, not the full high/low range. */
   closeOnly: boolean;
+  /** How the price-axis labels are formatted. */
+  axisFormat: "price" | "percent";
 }
 
 /** Per-chart-type inputs; all are optional and have deterministic defaults. */
@@ -28,33 +30,35 @@ const DEFAULT_CHART_TYPE: ChartTypeOption = {
   id: "candle",
   label: "Candles",
   closeOnly: false,
+  axisFormat: "price",
 };
 
 /**
- * The chart types implemented by this wave. Drawdowns is the remaining type
- * and waits on the percent-scale/pane contract; it can join this registry
- * without changing the chart controller.
+ * The chart types implemented by this wave. Drawdowns uses a percent-valued
+ * display series; its axis is labelled in percent while the raw legend values
+ * continue to come from the source bars.
  */
 export const CHART_TYPE_OPTIONS: readonly ChartTypeOption[] = [
   DEFAULT_CHART_TYPE,
-  { id: "candle-volume", label: "CandleVolume", closeOnly: false },
-  { id: "hollow", label: "Hollow candles", closeOnly: false },
-  { id: "ohlc", label: "OHLC bars", closeOnly: false },
-  { id: "hlc", label: "HLC bars", closeOnly: false },
-  { id: "classic-hlc", label: "Classic HLC", closeOnly: false },
-  { id: "high-low", label: "High-low", closeOnly: false },
-  { id: "line", label: "Line", closeOnly: true },
-  { id: "line-markers", label: "Line with markers", closeOnly: true },
-  { id: "step", label: "Step line", closeOnly: true },
-  { id: "area", label: "Area", closeOnly: true },
-  { id: "hlc-area", label: "HLC area", closeOnly: false },
-  { id: "columns", label: "Columns", closeOnly: false },
-  { id: "baseline", label: "Baseline", closeOnly: true },
-  { id: "renko", label: "Renko", closeOnly: false },
-  { id: "line-break", label: "Line break", closeOnly: false },
-  { id: "kagi", label: "Kagi", closeOnly: false },
-  { id: "point-figure", label: "Point & figure", closeOnly: false },
-  { id: "heikin-ashi", label: "Heikin Ashi", closeOnly: false },
+  { id: "candle-volume", label: "CandleVolume", closeOnly: false, axisFormat: "price" },
+  { id: "hollow", label: "Hollow candles", closeOnly: false, axisFormat: "price" },
+  { id: "ohlc", label: "OHLC bars", closeOnly: false, axisFormat: "price" },
+  { id: "hlc", label: "HLC bars", closeOnly: false, axisFormat: "price" },
+  { id: "classic-hlc", label: "Classic HLC", closeOnly: false, axisFormat: "price" },
+  { id: "high-low", label: "High-low", closeOnly: false, axisFormat: "price" },
+  { id: "line", label: "Line", closeOnly: true, axisFormat: "price" },
+  { id: "line-markers", label: "Line with markers", closeOnly: true, axisFormat: "price" },
+  { id: "step", label: "Step line", closeOnly: true, axisFormat: "price" },
+  { id: "area", label: "Area", closeOnly: true, axisFormat: "price" },
+  { id: "hlc-area", label: "HLC area", closeOnly: false, axisFormat: "price" },
+  { id: "columns", label: "Columns", closeOnly: false, axisFormat: "price" },
+  { id: "baseline", label: "Baseline", closeOnly: true, axisFormat: "price" },
+  { id: "drawdown", label: "Drawdowns", closeOnly: true, axisFormat: "percent" },
+  { id: "renko", label: "Renko", closeOnly: false, axisFormat: "price" },
+  { id: "line-break", label: "Line break", closeOnly: false, axisFormat: "price" },
+  { id: "kagi", label: "Kagi", closeOnly: false, axisFormat: "price" },
+  { id: "point-figure", label: "Point & figure", closeOnly: false, axisFormat: "price" },
+  { id: "heikin-ashi", label: "Heikin Ashi", closeOnly: false, axisFormat: "price" },
 ];
 
 export function isChartType(value: unknown): value is ChartType {
@@ -516,6 +520,32 @@ function buildPointFigure(
 }
 
 /**
+ * Drawdown display series. Values are percent below the running close peak
+ * (0 at a new high, negative below it). The synthetic OHLC fields let the
+ * shared scale and painter infrastructure work without a second series type;
+ * the legend still reads OHLC from the source bars.
+ */
+export function toDrawdown(bars: readonly Bar[]): Bar[] {
+  const result: Bar[] = [];
+  let peak = -Infinity;
+  let previous = 0;
+  for (const bar of bars) {
+    peak = Math.max(peak, bar.c);
+    const value = peak > 0 ? (bar.c / peak - 1) * 100 : 0;
+    result.push({
+      t: bar.t,
+      o: previous,
+      h: Math.max(previous, value),
+      l: Math.min(previous, value),
+      c: value,
+      v: bar.v,
+    });
+    previous = value;
+  }
+  return result;
+}
+
+/**
  * Prepare the display series for a chart type. Bar-aligned types keep the
  * source indices; sequence types return display bars with an explicit mapping
  * back to the source bar that confirmed each display bar.
@@ -525,6 +555,9 @@ export function prepareChartSeries(
   chartType: ChartType,
   options: ChartTypeOptions = {},
 ): PreparedSeries {
+  if (chartType === "drawdown") {
+    return createPreparedSeries(toDrawdown(bars));
+  }
   if (chartType === "renko") {
     const renko = buildRenko(bars, absolutePriceUnit(bars, options.renkoBrickSize));
     return createPreparedSeries(renko.bars, renko.sourceIndex, "display");

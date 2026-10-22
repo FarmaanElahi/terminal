@@ -324,6 +324,28 @@ function paintLine(context: PriceSeriesPaintContext): void {
   strokeCloseLine(context.ctx, closePoints(context), false, context.theme.series);
 }
 
+/** Percent drawdown from the running peak, filled down to the zero line. */
+function paintDrawdown(context: PriceSeriesPaintContext): void {
+  const points = closePoints(context);
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return;
+  const { ctx, theme } = context;
+  const zeroY = context.yFor(0);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(first.x, zeroY);
+  for (const point of points) ctx.lineTo(point.x, point.y);
+  ctx.lineTo(last.x, zeroY);
+  ctx.closePath();
+  ctx.fillStyle = theme.downSoft;
+  ctx.fill();
+  ctx.restore();
+
+  strokeCloseLine(ctx, points, false, theme.down);
+}
+
 function paintLineMarkers(context: PriceSeriesPaintContext): void {
   paintLine(context);
   const { ctx, theme, barSpacing, plotRight } = context;
@@ -522,6 +544,7 @@ export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {
   "hlc-area": paintHlcArea,
   columns: paintColumns,
   baseline: paintBaseline,
+  drawdown: paintDrawdown,
   renko: (context) => paintCandles(context, false),
   "line-break": paintColumns,
   kagi: paintKagi,
@@ -564,6 +587,7 @@ export const CHART_TYPE_RENDERERS: Record<ChartType, ChartTypeRenderer> = {
   "hlc-area": makeRenderer("hlc-area"),
   columns: makeRenderer("columns"),
   baseline: makeRenderer("baseline"),
+  drawdown: makeRenderer("drawdown"),
   renko: makeRenderer("renko"),
   "line-break": makeRenderer("line-break"),
   kagi: makeRenderer("kagi"),

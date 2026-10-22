@@ -3,12 +3,14 @@ export type {
   AtlasChartEventName,
   AtlasChartOptions,
   ChartFeed,
+  DrawingPatch,
   HistoryPayload,
   LegendPayload,
   LoadingPayload,
   SelectionPayload,
   StatusPayload,
   SymbolPayload,
+  ViewportSnapshot,
 } from "./chart.js";
 export {
   CHART_TYPE_OPTIONS,
@@ -32,6 +34,7 @@ export {
   LayerStack,
   PRICE_SERIES_PAINTERS,
   THEMES,
+  THEME_NAMES,
   computeLayout,
   drawData,
   drawDrawings,

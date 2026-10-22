@@ -94,20 +94,41 @@ export function formatClock(ts = Date.now()): string {
   return `${timeFmt.format(new Date(ts))} UTC`;
 }
 
-export function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius = 3,
-): void {
-  const r = Math.min(radius, width / 2, height / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + width, y, x + width, y + height, r);
-  ctx.arcTo(x + width, y + height, x, y + height, r);
-  ctx.arcTo(x, y + height, x, y, r);
-  ctx.arcTo(x, y, x + width, y, r);
-  ctx.closePath();
+function parseHex(color: string): [number, number, number] | null {
+  const value = color.trim();
+  if (!value.startsWith("#")) return null;
+  const hex = value.slice(1);
+  if (hex.length === 3) {
+    return [
+      Number.parseInt(hex.charAt(0).repeat(2), 16),
+      Number.parseInt(hex.charAt(1).repeat(2), 16),
+      Number.parseInt(hex.charAt(2).repeat(2), 16),
+    ];
+  }
+  if (hex.length !== 6) return null;
+  return [
+    Number.parseInt(hex.slice(0, 2), 16),
+    Number.parseInt(hex.slice(2, 4), 16),
+    Number.parseInt(hex.slice(4, 6), 16),
+  ];
+}
+
+function channelLuminance(channel: number): number {
+  const value = channel / 255;
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+export function relativeLuminance(color: string): number {
+  const rgb = parseHex(color);
+  if (!rgb) return 0;
+  return 0.2126 * channelLuminance(rgb[0]) + 0.7152 * channelLuminance(rgb[1]) + 0.0722 * channelLuminance(rgb[2]);
+}
+
+/** WCAG contrast ratio for two solid hex colors. */
+export function contrastRatio(foreground: string, background: string): number {
+  const a = relativeLuminance(foreground);
+  const b = relativeLuminance(background);
+  const lighter = Math.max(a, b);
+  const darker = Math.min(a, b);
+  return (lighter + 0.05) / (darker + 0.05);
 }

@@ -11,7 +11,7 @@
 
 - Faithful recreation of the observed charting workflows while remaining a clean-room implementation.
 - One engine that supports all chart types, studies, drawings, pane arrangements, replay, compare, alerts, and themes.
-- Framework-agnostic core with a React shell. The core must run in a Web Worker, a test runner, or a browser without React.
+- Framework-agnostic core with a browser shell. The core must run in a Web Worker, a test runner, or a browser without React. The current Meridian reference shell is plain ESM; a production React wrapper is a later host-side concern.
 - Smooth interaction on a 50,000-bar window; no per-bar DOM or React updates.
 - Deterministic geometry and tests. A screenshot should be reproducible on CI.
 - A documented seam for a future scripting runtime, without committing to one now.
@@ -531,7 +531,7 @@ pane-resize: pointer move → update pane height; pointer up → persist layout
 price-scale drag: pointer move → manual range; double-click → autoscale
 ```
 
-The spike implements a subset: pan, wheel zoom, crosshair, creation of three tools, selection, magnet, undo/redo, keyboard escape/delete/tool shortcuts. The production state machine expands this without changing the coordinate contract.
+The Phase 3 slice now implements pan, wheel/pinch zoom, crosshair, all 14 Wave-1 drawing tools, selection/handle edits, magnet, undo/redo, axis drag, and keyboard placement. Pane resizing and the Wave 2–4 tools expand this without changing the coordinate contract.
 
 ### 9.2 Coordinate transforms
 
@@ -813,10 +813,10 @@ Decision threshold: move a calculation to the worker when it exceeds ~2ms on a p
 
 ## 18. Accessibility
 
-- The canvas has `role="img"` and an `aria-label` summarizing symbol, timeframe, last price, visible range, and active studies.
-- A parallel, visually hidden table or list exposes the visible OHLC bars and study values (virtualized; updated at a throttled rate).
+- The chart host is focusable (`role="application"`) and has a descriptive `aria-label`; canvas layers stay `aria-hidden`. A visually hidden live region announces symbol, timeframe, chart type, OHLC, change, and derived values.
+- A parallel, visually hidden table or list exposes the visible OHLC bars and study values (virtualized; updated at a throttled rate). The current slice exposes the live crosshair value; the full table remains production work.
 - All toolbar/popover/status controls are real buttons/inputs with labels.
-- Keyboard: focus enters the chart, arrows move the crosshair, `Enter` reads the current bar via an `aria-live` region, and shortcuts match the documented list.
+- Keyboard: focus enters the chart, `Shift`+arrows move the crosshair, `Enter` reads the current bar via the live region, `Space` places drawing anchors, and shortcuts match the documented list.
 - Color is never the only signal: rising/falling also uses hollow/filled bodies in the appropriate chart type; alerts have icons/text; focus rings are visible.
 - Reduced motion: disable animated autoscale, fades, and replay easing.
 - Test with axe-core and a manual screen-reader pass (VoiceOver on macOS, NVDA on Windows).

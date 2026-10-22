@@ -627,18 +627,18 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Capability | Spike | Production target |
 | --- | --- | --- |
 | Layers | 4 canvases | 6 canvases / cached sublayers |
-| Chart types | 19 of 20 + volume | All 20 |
+| Chart types | All 20 + volume | All 20 |
 | Studies | SMA, EMA (function), BB, RSI, volume | All 41 + custom |
-| Drawings | Trend line, horizontal, rectangle | ~97 |
-| Pan/zoom | Wheel + drag, cursor anchor | Wheel, trackpad, pinch, keyboard, axis zoom |
-| Crosshair | Lines + chips + legend | Multi-pane, locked, touch |
-| Panes | RSI pane | Arbitrary study panes, splitters, profiles |
+| Drawings | 14 Wave-1 tools | ~97 |
+| Pan/zoom | Wheel + drag, cursor anchor, pinch, keyboard, price-axis drag | Wheel, trackpad, pinch, keyboard, axis zoom |
+| Crosshair | Lines + chips + legend + keyboard/aria-live | Multi-pane, locked, touch |
+| Panes | Volume + RSI panes | Arbitrary study panes, splitters, profiles |
 | DPI | 1/2 cap | 1–3, runtime changes |
-| Themes | Dark + light | + high contrast, custom tokens |
+| Themes | Dark, light, high contrast, color-blind | + custom tokens |
 | Workers | None | Studies/profiles/replay |
 | Replay | None | Full |
-| Accessibility | Labels + keyboard basics | Full semantic mirror + screen reader |
-| Tests | 53 unit + Playwright pass | Full pyramid + goldens + perf |
+| Accessibility | Focus, keyboard crosshair, live OHLC values | Full semantic mirror + screen reader |
+| Tests | 73 unit + browser matrix + stress/fuzz | Full pyramid + pixel goldens + perf |
 
 The renderer’s public painter contract is stable enough that adding chart types and studies does not require touching the layer pipeline.
 

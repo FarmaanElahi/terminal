@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { DataStore, SYMBOLS, generateDailyBars, resampleBars } from "../src/core/data.js";
+import {
+  BarRangeCache,
+  DataStore,
+  FeedRequestManager,
+  MockFeed,
+  SESSION_INFO,
+  SYMBOLS,
+  SYMBOL_INFO,
+  generateDailyBars,
+  nextStreamingBar,
+  normalizeBars,
+  resampleBars,
+} from "../src/core/data.js";
 import type { Bar } from "../src/core/types.js";
 
 function bar(t: number, c: number, patch: Partial<Bar> = {}): Bar {
@@ -116,5 +128,91 @@ describe("data", () => {
     store.updateLast({ c: 25, v: 3 });
     expect(store.at(0)).toBe(first);
     expect(store.last()).toEqual(bar(2, 20, { o: 20, h: 21, l: 19, c: 25, v: 3 }));
+  });
+
+  it("normalizes, sorts, dedupes, and repairs OHLC envelopes", () => {
+    const normalized = normalizeBars([
+      { t: 3, o: 10, h: 9, l: 12, c: 11, v: -4 },
+      { t: 1, o: 5, h: 6, l: 4, c: 5, v: 10 },
+      { t: 3, o: 20, h: 19, l: 22, c: 21, v: Number.NaN },
+      { t: Number.NaN, o: 1, h: 1, l: 1, c: 1, v: 1 },
+    ]);
+    expect(normalized.map((item) => item.t)).toEqual([1, 3]);
+    expect(normalized[1]).toEqual({ t: 3, o: 20, h: 21, l: 20, c: 21, v: 0 });
+  });
+
+  it("generates and resamples a 50k fixture deterministically", () => {
+    const bars = generateDailyBars("NVDA", 50_000);
+    expect(bars).toHaveLength(50_000);
+    expect(bars[0]?.t).toBeLessThan(bars[49_999]?.t ?? 0);
+    const feed = new MockFeed({ count: 50_000, delay: 0 });
+    expect(feed.snapshot("NVDA", "1D")).toBe(feed.snapshot("NVDA", "1D"));
+    expect(feed.snapshot("NVDA", "1W").length).toBeLessThan(50_000);
+    expect(feed.snapshot("NVDA", "1M").length).toBeLessThan(feed.snapshot("NVDA", "1W").length);
+  });
+
+  it("bounds the range cache and keeps recently used entries", () => {
+    const cache = new BarRangeCache<number>({ maxEntries: 2 });
+    cache.set("a", 1);
+    cache.set("b", 2);
+    expect(cache.get("a")).toBe(1);
+    cache.set("c", 3);
+    expect(cache.size).toBe(2);
+    expect(cache.get("b")).toBeUndefined();
+    expect(cache.get("a")).toBe(1);
+    expect(cache.get("c")).toBe(3);
+    cache.clear();
+    expect(cache.size).toBe(0);
+  });
+
+  it("coalesces concurrent requests with the same key", async () => {
+    const manager = new FeedRequestManager<number>();
+    let calls = 0;
+    const load = async (): Promise<number> => {
+      calls += 1;
+      await Promise.resolve();
+      return 7;
+    };
+    const first = manager.run("NVDA|1D|0-100", load);
+    const second = manager.run("NVDA|1D|0-100", load);
+    expect(first).toBe(second);
+    await expect(first).resolves.toBe(7);
+    expect(calls).toBe(1);
+    expect(manager.size).toBe(0);
+    await manager.run("NVDA|1D|0-100", load);
+    expect(calls).toBe(2);
+  });
+
+  it("appends and upserts streaming bars without duplicating timestamps", () => {
+    const store = new DataStore({ maxBars: 3 });
+    store.setBars([bar(1, 10), bar(2, 20)]);
+    const revision = store.revision;
+    store.append(bar(3, 30));
+    store.append(bar(4, 40));
+    expect(store.length).toBe(3);
+    expect(store.first()?.t).toBe(2);
+    store.upsertLast(bar(4, 45));
+    expect(store.last()?.c).toBe(45);
+    expect(store.revision).toBeGreaterThan(revision);
+    store.upsertLast(bar(5, 50));
+    expect(store.last()?.t).toBe(5);
+    expect(store.upsertLast(bar(1, 1)));
+    expect(store.last()?.t).toBe(5);
+  });
+
+  it("produces finite streaming ticks and symbol/session metadata", () => {
+    const previous = bar(1_000, 100, { v: 1000 });
+    let seed = 7;
+    const random = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const next = nextStreamingBar(previous, random);
+    expect(next.t).toBeGreaterThan(previous.t);
+    expect(next.h).toBeGreaterThanOrEqual(Math.max(next.o, next.c));
+    expect(next.l).toBeLessThanOrEqual(Math.min(next.o, next.c));
+    expect(next.v).toBeGreaterThan(0);
+    expect(SYMBOL_INFO.NVDA?.exchange).toBe("NASDAQ");
+    expect(SESSION_INFO.weekdays).toEqual([1, 2, 3, 4, 5]);
   });
 });

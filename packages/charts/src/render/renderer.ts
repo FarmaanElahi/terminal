@@ -1,4 +1,5 @@
-import { clamp, formatAxisDate, formatCrosshairDate, formatPercent, formatPrice, roundRect } from "../core/utils.js";
+import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
+import { roundRect } from "./canvas.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
@@ -9,6 +10,7 @@ import type {
   ChartTheme,
   ChartType,
   Drawing,
+  DrawingType,
   HoverState,
   PaneRect,
   PendingPreview,
@@ -32,7 +34,9 @@ export type {
 
 export const FONT_STACK = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
 
-export type ThemeName = "dark" | "light";
+export type ThemeName = "dark" | "light" | "high-contrast" | "colorblind";
+
+export const THEME_NAMES: readonly ThemeName[] = ["dark", "light", "high-contrast", "colorblind"];
 
 export const THEMES: Record<ThemeName, ChartTheme> = {
   dark: {
@@ -99,6 +103,71 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
     chip: "#E6DFD2",
     chipText: "#20272C",
   },
+  "high-contrast": {
+    bg: "#000000",
+    pane: "#080A0D",
+    axis: "#040506",
+    grid: "#2B3038",
+    separator: "#6B7280",
+    text: "#FFFFFF",
+    muted: "#C8D0D8",
+    faint: "#8B97A3",
+    up: "#4DFFB8",
+    down: "#FF6B6B",
+    upSoft: "rgba(77,255,184,0.24)",
+    downSoft: "rgba(255,107,107,0.24)",
+    accent: "#FFD166",
+    accentSoft: "rgba(255,209,102,0.18)",
+    accentText: "#000000",
+    series: "#7DE3FF",
+    seriesSoft: "rgba(125,227,255,0.18)",
+    crosshair: "#FFFFFF",
+    crosshairBg: "#26323B",
+    sma20: "#FFD166",
+    sma50: "#9BB8FF",
+    bbLine: "rgba(155,184,255,0.75)",
+    bbFill: "rgba(155,184,255,0.10)",
+    rsi: "#E5B8FF",
+    rsiFill: "rgba(229,184,255,0.12)",
+    selection: "rgba(255,209,102,0.55)",
+    drawing: "#FFD166",
+    drawingAlt: "#7DE3FF",
+    chip: "#26323B",
+    chipText: "#FFFFFF",
+    rsiBand: "rgba(229,184,255,0.06)",
+  },
+  colorblind: {
+    bg: "#0B1014",
+    pane: "#101820",
+    axis: "#080D11",
+    grid: "#22303A",
+    separator: "#3A4A56",
+    text: "#E8EEF2",
+    muted: "#8FA4B2",
+    faint: "#617887",
+    up: "#56B4E9",
+    down: "#E69F00",
+    upSoft: "rgba(86,180,233,0.22)",
+    downSoft: "rgba(230,159,0,0.22)",
+    accent: "#F0E442",
+    accentSoft: "rgba(240,228,66,0.14)",
+    accentText: "#11150A",
+    series: "#56B4E9",
+    seriesSoft: "rgba(86,180,233,0.16)",
+    crosshair: "#A9B8C2",
+    crosshairBg: "#26323B",
+    sma20: "#F0E442",
+    sma50: "#CC79A7",
+    bbLine: "rgba(204,121,167,0.65)",
+    bbFill: "rgba(204,121,167,0.09)",
+    rsi: "#009E73",
+    rsiFill: "rgba(0,158,115,0.10)",
+    selection: "rgba(240,228,66,0.40)",
+    drawing: "#F0E442",
+    drawingAlt: "#56B4E9",
+    chip: "#26323B",
+    chipText: "#E8EEF2",
+  },
 };
 
 export interface RenderState {
@@ -128,15 +197,26 @@ export interface RenderState {
   screenFor: (drawing: Drawing) => ScreenPoint[];
 }
 
-export function computeLayout(width: number, height: number, hasRsi: boolean): ChartLayout {
+export function computeLayout(width: number, height: number, hasRsi: boolean, hasVolumePane = false): ChartLayout {
   const priceAxisW = width < 720 ? 56 : 64;
   const timeAxisH = 28;
   const top = 8;
   const plotRight = Math.max(80, width - priceAxisW);
   const plotBottom = Math.max(80, height - timeAxisH);
-  const rsiHeight = hasRsi ? clamp((plotBottom - top) * 0.23, 76, 126) : 0;
-  const gap = hasRsi ? 10 : 0;
-  const mainBottom = Math.max(top + 90, plotBottom - rsiHeight - gap);
+  const contentHeight = plotBottom - top;
+  const rsiHeight = hasRsi ? clamp(contentHeight * 0.20, 72, 118) : 0;
+  const rsiGap = hasRsi ? 10 : 0;
+  const volumeHeight = hasVolumePane ? clamp(contentHeight * 0.15, 44, 84) : 0;
+  const volumeGap = hasVolumePane ? 10 : 0;
+  const mainBottom = Math.max(
+    top + 90,
+    plotBottom - rsiHeight - rsiGap - volumeHeight - volumeGap,
+  );
+  const volumeTop = mainBottom + volumeGap;
+  const volume = hasVolumePane
+    ? { top: volumeTop, bottom: volumeTop + volumeHeight, height: volumeHeight }
+    : null;
+  const rsiTop = (volume?.bottom ?? mainBottom) + rsiGap;
   return {
     width,
     height,
@@ -148,7 +228,10 @@ export function computeLayout(width: number, height: number, hasRsi: boolean): C
     priceAxisW,
     timeAxisH,
     main: { top, bottom: mainBottom, height: mainBottom - top },
-    rsi: hasRsi ? { top: mainBottom + gap, bottom: plotBottom, height: rsiHeight } : null,
+    volume,
+    rsi: hasRsi
+      ? { top: rsiTop, bottom: plotBottom, height: Math.max(1, plotBottom - rsiTop) }
+      : null,
     volumeHeight: clamp((mainBottom - top) * 0.14, 26, 84),
   };
 }
@@ -220,8 +303,7 @@ export function rsiValueAt(y: number, pane: PaneRect): number {
 }
 
 function priceLabel(scale: PriceScale, price: number): string {
-  if (scale.mode === "percent") return formatPercent(scale.project(price), 2);
-  return formatPrice(price, scale.priceSpan());
+  return scale.label(scale.project(price));
 }
 
 function strokeSeries(
@@ -262,7 +344,8 @@ function strokeSeries(
 
 export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, visible, timeframe, symbol } = state;
-  const { width, height, plotRight, plotBottom, main, rsi, priceAxisW } = layout;
+  const { width, height, plotRight, plotBottom, main, rsi, volume, priceAxisW } = layout;
+  const lowestBottom = rsi?.bottom ?? volume?.bottom ?? plotBottom;
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = theme.bg;
@@ -275,6 +358,20 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   if (rsi) {
     ctx.fillStyle = theme.pane;
     ctx.fillRect(0, rsi.top, plotRight, rsi.height);
+  }
+  if (volume) {
+    ctx.fillStyle = theme.pane;
+    ctx.fillRect(0, volume.top, plotRight, volume.height);
+    ctx.strokeStyle = theme.separator;
+    ctx.beginPath();
+    ctx.moveTo(0, volume.top + 0.5);
+    ctx.lineTo(width, volume.top + 0.5);
+    ctx.stroke();
+    ctx.fillStyle = theme.muted;
+    ctx.textAlign = "left";
+    ctx.font = `600 10px ${FONT_STACK}`;
+    ctx.fillText("VOL", 10, volume.top + 12);
+    ctx.font = `11px ${FONT_STACK}`;
   }
 
   // Watermark.
@@ -292,6 +389,10 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   ctx.lineWidth = 1;
 
   // Horizontal price grid + axis labels.
+  const lastPriceY =
+    state.showCurrentPrice && state.lastBar
+      ? clamp(priceScale.toY(state.lastBar.c), main.top + 8, main.bottom - 8)
+      : null;
   const priceTicks = priceScale.ticks(Math.max(3, Math.floor(main.height / 48)));
   for (const tick of priceTicks) {
     if (tick.y < main.top + 8 || tick.y > main.bottom - 8) continue;
@@ -301,9 +402,25 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.moveTo(0, y);
     ctx.lineTo(plotRight, y);
     ctx.stroke();
+    // Leave room for the current-price chip so the axis does not double-label.
+    if (lastPriceY != null && Math.abs(tick.y - lastPriceY) < 12) continue;
     ctx.fillStyle = theme.muted;
     ctx.textAlign = "left";
     ctx.fillText(tick.label, plotRight + 8, tick.y);
+  }
+
+  if (state.chartType === "drawdown") {
+    const zeroY = Math.round(priceScale.toY(0)) + 0.5;
+    if (zeroY >= main.top && zeroY <= main.bottom) {
+      ctx.save();
+      ctx.strokeStyle = theme.separator;
+      ctx.setLineDash([2, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, zeroY);
+      ctx.lineTo(plotRight, zeroY);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   // RSI guides.
@@ -351,7 +468,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 
     const x = Math.round(tick.x) + 0.5;
     const top = main.top;
-    const bottom = rsi ? rsi.bottom : plotBottom;
+    const bottom = lowestBottom;
     ctx.strokeStyle = theme.grid;
     ctx.beginPath();
     ctx.moveTo(x, top);
@@ -378,7 +495,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, series, options, chartType, visible, studies, show } = state;
-  const { plotRight, main, rsi } = layout;
+  const { plotRight, main, rsi, volume } = layout;
   ctx.clearRect(0, 0, layout.width, layout.height);
 
   ctx.save();
@@ -389,16 +506,19 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   const xFor = (index: number): number => timeScale.xForIndex(index);
   const yFor = (price: number): number => priceScale.toY(price);
 
-  // Volume histogram sits behind the price series. CandleVolume forces it on;
-  // point & figure stores box counts in `v`, so it never renders volume.
+  // Volume histogram sits behind the price series unless a dedicated pane is
+  // available. CandleVolume forces it on; point & figure stores box counts in
+  // `v`, so it never renders volume.
   const showVolume =
     chartType === "candle-volume" || (show.volume && chartType !== "point-figure");
+  let maxVolume = 0;
   if (showVolume) {
-    let maxVolume = 0;
     for (let i = visible.from; i <= visible.to; i += 1) {
       const bar = bars[i];
       if (bar) maxVolume = Math.max(maxVolume, bar.v);
     }
+  }
+  if (showVolume && !volume) {
     const volumeTop = main.bottom - layout.volumeHeight;
     const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
     for (let i = visible.from; i <= visible.to; i += 1) {
@@ -433,8 +553,11 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     paneBottom: main.bottom,
   });
 
+  // Price studies do not share a value domain with the drawdown series.
+  const showPriceStudies = chartType !== "drawdown";
+
   // Bollinger band.
-  if (show.bb) {
+  if (show.bb && showPriceStudies) {
     const { upper, lower, middle } = studies.bb;
     ctx.save();
     ctx.beginPath();
@@ -461,14 +584,34 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     strokeSeries(ctx, middle, visible, xFor, yFor, theme.bbLine, 1, series.studyIndexAt);
   }
 
-  if (show.sma20) {
+  if (show.sma20 && showPriceStudies) {
     strokeSeries(ctx, studies.sma20, visible, xFor, yFor, theme.sma20, 1.6, series.studyIndexAt);
   }
-  if (show.sma50) {
+  if (show.sma50 && showPriceStudies) {
     strokeSeries(ctx, studies.sma50, visible, xFor, yFor, theme.sma50, 1.6, series.studyIndexAt);
   }
 
   ctx.restore();
+
+  // Dedicated volume pane with an independent visible-range maximum.
+  if (showVolume && volume) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, volume.top, plotRight, volume.height);
+    ctx.clip();
+    const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
+    const innerHeight = Math.max(8, volume.height - 18);
+    for (let i = visible.from; i <= visible.to; i += 1) {
+      const bar = bars[i];
+      if (!bar) continue;
+      const x = xFor(i);
+      if (x < -12 || x > plotRight + 12) continue;
+      const height = (bar.v / Math.max(1, maxVolume)) * innerHeight;
+      ctx.fillStyle = bar.c >= bar.o ? theme.upSoft : theme.downSoft;
+      ctx.fillRect(x - barWidth / 2, volume.bottom - height, barWidth, height);
+    }
+    ctx.restore();
+  }
 
   // RSI pane.
   if (show.rsi && rsi) {
@@ -503,6 +646,235 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   }
 }
 
+function drawDrawingShape(
+  ctx: CanvasRenderingContext2D,
+  type: DrawingType,
+  points: readonly ScreenPoint[],
+  plotRight: number,
+  plotBottom: number,
+): void {
+  const first = points[0];
+  if (!first) return;
+  ctx.beginPath();
+
+  if (type === "hline") {
+    ctx.moveTo(0, first.y);
+    ctx.lineTo(plotRight, first.y);
+    return;
+  }
+  if (type === "vline") {
+    ctx.moveTo(first.x, 0);
+    ctx.lineTo(first.x, plotBottom);
+    return;
+  }
+  if (type === "cross") {
+    ctx.moveTo(0, first.y);
+    ctx.lineTo(plotRight, first.y);
+    ctx.moveTo(first.x, 0);
+    ctx.lineTo(first.x, plotBottom);
+    return;
+  }
+  if (type === "trendline" || type === "arrow") {
+    const second = points[1];
+    if (!second) return;
+    ctx.moveTo(first.x, first.y);
+    ctx.lineTo(second.x, second.y);
+    return;
+  }
+  if (type === "ray") {
+    const second = points[1];
+    if (!second) return;
+    const dx = second.x - first.x;
+    const dy = second.y - first.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const reach = Math.max(plotRight, plotBottom) * 2;
+    ctx.moveTo(first.x, first.y);
+    ctx.lineTo(first.x + (dx / length) * reach, first.y + (dy / length) * reach);
+    return;
+  }
+  if (type === "channel") {
+    const [a, b, c] = points;
+    if (!a || !b || !c) return;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const nx = -dy / length;
+    const ny = dx / length;
+    const offset = (c.x - a.x) * nx + (c.y - a.y) * ny;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.moveTo(a.x + nx * offset, a.y + ny * offset);
+    ctx.lineTo(b.x + nx * offset, b.y + ny * offset);
+    return;
+  }
+  if (type === "rect") {
+    const second = points[1];
+    if (!second) return;
+    ctx.rect(
+      Math.min(first.x, second.x),
+      Math.min(first.y, second.y),
+      Math.abs(second.x - first.x),
+      Math.abs(second.y - first.y),
+    );
+    return;
+  }
+  if (type === "ellipse") {
+    const second = points[1];
+    if (!second) return;
+    ctx.ellipse(
+      (first.x + second.x) / 2,
+      (first.y + second.y) / 2,
+      Math.max(1, Math.abs(second.x - first.x) / 2),
+      Math.max(1, Math.abs(second.y - first.y) / 2),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    return;
+  }
+  if (type === "triangle") {
+    const [a, b, c] = points;
+    if (!a || !b || !c) return;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.closePath();
+    return;
+  }
+  if (type === "arc") {
+    const [a, b, c] = points;
+    if (!a || !b || !c) return;
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
+    return;
+  }
+  if (type === "polyline") {
+    for (let index = 0; index < points.length; index += 1) {
+      const point = points[index];
+      if (!point) continue;
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    }
+    return;
+  }
+  if (type === "callout") {
+    const second = points[1] ?? first;
+    ctx.moveTo(first.x, first.y);
+    ctx.lineTo(second.x, second.y);
+    return;
+  }
+}
+
+function fillDrawingShape(
+  ctx: CanvasRenderingContext2D,
+  type: DrawingType,
+  points: readonly ScreenPoint[],
+  theme: ChartTheme,
+): void {
+  const first = points[0];
+  if (!first) return;
+  const fill = type === "triangle" || type === "ellipse" ? theme.accentSoft : theme.seriesSoft;
+  ctx.save();
+  ctx.globalAlpha = type === "channel" ? 0.06 : 0.10;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  if (type === "rect" || type === "ellipse") {
+    const second = points[1];
+    if (!second) {
+      ctx.restore();
+      return;
+    }
+    if (type === "rect") {
+      ctx.rect(
+        Math.min(first.x, second.x),
+        Math.min(first.y, second.y),
+        Math.abs(second.x - first.x),
+        Math.abs(second.y - first.y),
+      );
+    } else {
+      ctx.ellipse(
+        (first.x + second.x) / 2,
+        (first.y + second.y) / 2,
+        Math.max(1, Math.abs(second.x - first.x) / 2),
+        Math.max(1, Math.abs(second.y - first.y) / 2),
+        0,
+        0,
+        Math.PI * 2,
+      );
+    }
+  } else if (type === "triangle") {
+    const [a, b, c] = points;
+    if (!a || !b || !c) {
+      ctx.restore();
+      return;
+    }
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.closePath();
+  } else if (type === "channel") {
+    const [a, b, c] = points;
+    if (!a || !b || !c) {
+      ctx.restore();
+      return;
+    }
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const nx = -dy / length;
+    const ny = dx / length;
+    const offset = (c.x - a.x) * nx + (c.y - a.y) * ny;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(b.x + nx * offset, b.y + ny * offset);
+    ctx.lineTo(a.x + nx * offset, a.y + ny * offset);
+    ctx.closePath();
+  } else {
+    ctx.restore();
+    return;
+  }
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawArrowHead(ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenPoint): void {
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const size = 8;
+  ctx.beginPath();
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(angle - 0.45) * size, b.y - Math.sin(angle - 0.45) * size);
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(angle + 0.45) * size, b.y - Math.sin(angle + 0.45) * size);
+  ctx.stroke();
+}
+
+function drawTextLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  anchor: ScreenPoint,
+  theme: ChartTheme,
+  offsetX = 0,
+  offsetY = 0,
+): void {
+  ctx.save();
+  ctx.font = `11px ${FONT_STACK}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const width = Math.max(44, ctx.measureText(text).width + 16);
+  const height = 22;
+  const left = anchor.x + offsetX;
+  const top = anchor.y + offsetY - height / 2;
+  roundRect(ctx, left, top, width, height, 3);
+  ctx.fillStyle = theme.chip;
+  ctx.fill();
+  ctx.strokeStyle = theme.drawing;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = theme.chipText;
+  ctx.fillText(text, left + 8, top + height / 2);
+  ctx.restore();
+}
+
 export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, screenFor, drawings, selectedId, pending } = state;
   ctx.clearRect(0, 0, layout.width, layout.height);
@@ -519,59 +891,36 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   ctx.lineCap = "round";
 
   for (const drawing of drawings) {
+    if (drawing.hidden) continue;
     const points = screenFor(drawing);
     const first = points[0];
     if (!first) continue;
     const selected = drawing.id === selectedId;
-    const color = drawing.color ?? (drawing.type === "hline" ? theme.drawingAlt : theme.drawing);
+    const color = drawing.color ?? (drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing);
 
     if (selected) {
       ctx.save();
       ctx.strokeStyle = theme.selection;
       ctx.lineWidth = 7;
-      ctx.beginPath();
-      if (drawing.type === "hline") {
-        ctx.moveTo(0, first.y);
-        ctx.lineTo(layout.plotRight, first.y);
-      } else if (drawing.type === "trendline" && points[1]) {
-        ctx.moveTo(first.x, first.y);
-        ctx.lineTo(points[1].x, points[1].y);
-      } else if (drawing.type === "rect" && points[1]) {
-        ctx.rect(
-          Math.min(first.x, points[1].x),
-          Math.min(first.y, points[1].y),
-          Math.abs(points[1].x - first.x),
-          Math.abs(points[1].y - first.y),
-        );
-      }
+      drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
       ctx.stroke();
       ctx.restore();
     }
 
+    fillDrawingShape(ctx, drawing.type, points, theme);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = drawing.width;
+    drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
+    ctx.stroke();
 
-    if (drawing.type === "hline") {
-      ctx.beginPath();
-      ctx.moveTo(0, first.y);
-      ctx.lineTo(layout.plotRight, first.y);
-      ctx.stroke();
-    } else if (drawing.type === "trendline" && points[1]) {
-      ctx.beginPath();
-      ctx.moveTo(first.x, first.y);
-      ctx.lineTo(points[1].x, points[1].y);
-      ctx.stroke();
-    } else if (drawing.type === "rect" && points[1]) {
-      const left = Math.min(first.x, points[1].x);
-      const top = Math.min(first.y, points[1].y);
-      const width = Math.abs(points[1].x - first.x);
-      const height = Math.abs(points[1].y - first.y);
-      ctx.save();
-      ctx.globalAlpha = 0.10;
-      ctx.fillRect(left, top, width, height);
-      ctx.restore();
-      ctx.strokeRect(left, top, width, height);
+    if (drawing.type === "arrow" && points[1]) {
+      drawArrowHead(ctx, first, points[1]);
+    }
+    if (drawing.type === "text") {
+      drawTextLabel(ctx, drawing.text ?? "Text", first, theme, 6, 0);
+    } else if (drawing.type === "callout" && points[1]) {
+      drawTextLabel(ctx, drawing.text ?? "Note", points[1], theme, 8, -8);
     }
 
     if (selected) {
@@ -592,24 +941,10 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
     ctx.strokeStyle = theme.accent;
     ctx.setLineDash([5, 4]);
     ctx.lineWidth = 1.5;
-    const [a, b] = pending.preview;
-    if (pending.type === "hline") {
-      ctx.beginPath();
-      ctx.moveTo(0, a.y);
-      ctx.lineTo(layout.plotRight, a.y);
-      ctx.stroke();
-    } else if (pending.type === "trendline") {
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-    } else if (pending.type === "rect") {
-      ctx.strokeRect(
-        Math.min(a.x, b.x),
-        Math.min(a.y, b.y),
-        Math.abs(b.x - a.x),
-        Math.abs(b.y - a.y),
-      );
+    drawDrawingShape(ctx, pending.type, pending.points, layout.plotRight, bottom);
+    ctx.stroke();
+    if (pending.type === "arrow" && pending.points[1]) {
+      drawArrowHead(ctx, pending.points[0] ?? pending.points[1], pending.points[1]);
     }
     ctx.restore();
   }
@@ -629,8 +964,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   ctx.lineWidth = 1;
 
   // Current price line.
+  const currentY = priceScale.toY(lastBar.c);
+  const hoverNearCurrent =
+    !!hover && hover.y >= main.top && hover.y <= main.bottom && Math.abs(hover.y - currentY) < 22;
   if (state.showCurrentPrice) {
-    const y = clamp(priceScale.toY(lastBar.c), main.top + 8, main.bottom - 8);
+    const y = clamp(currentY, main.top + 8, main.bottom - 8);
     ctx.strokeStyle = theme.accent;
     ctx.globalAlpha = 0.6;
     ctx.setLineDash([4, 4]);
@@ -641,17 +979,19 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
 
-    const label = priceLabel(priceScale, lastBar.c);
-    const chipW = Math.max(46, priceAxisW - 10);
-    const chipH = 18;
-    roundRect(ctx, plotRight + 5, y - chipH / 2, chipW, chipH, 3);
-    ctx.fillStyle = theme.accent;
-    ctx.fill();
-    ctx.fillStyle = theme.accentText;
-    ctx.textAlign = "center";
-    ctx.font = `600 10.5px ${FONT_STACK}`;
-    ctx.fillText(label, plotRight + 5 + chipW / 2, y);
-    ctx.font = `11px ${FONT_STACK}`;
+    if (!hoverNearCurrent) {
+      const label = priceLabel(priceScale, lastBar.c);
+      const chipW = Math.max(46, priceAxisW - 10);
+      const chipH = 18;
+      roundRect(ctx, plotRight + 5, y - chipH / 2, chipW, chipH, 3);
+      ctx.fillStyle = theme.accent;
+      ctx.fill();
+      ctx.fillStyle = theme.accentText;
+      ctx.textAlign = "center";
+      ctx.font = `600 10.5px ${FONT_STACK}`;
+      ctx.fillText(label, plotRight + 5 + chipW / 2, y);
+      ctx.font = `11px ${FONT_STACK}`;
+    }
   }
 
   if (hover) {

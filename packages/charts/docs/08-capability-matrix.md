@@ -8,7 +8,7 @@ Legend: `●` implemented in spike · `○` planned · `—` not applicable / de
 
 ## 1. Chart types (20 observed)
 
-Current spike coverage: **19 of 20** chart types; only Drawdowns remains. It depends on the percent-scale/pane contract rather than a price-series transform. The implementation uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path; Renko, line break, Kagi, and point & figure prove the sequence path, including display-based studies (`studySource: "display"`). `ChartTypeOptions` currently exposes `renkoBrickSize`, `baselinePrice`, `lineBreakLines`, `kagiReversal`, `pointFigureBoxSize`, and `pointFigureReversal`. Footprint and session profile remain separate overlay/study families, not chart types.
+Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-valued display series and percent-labelled axis; the legend still reports raw OHLC. The implementation uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path; Renko, line break, Kagi, and point & figure prove the sequence path, including display-based studies (`studySource: "display"`). `ChartTypeOptions` currently exposes `renkoBrickSize`, `baselinePrice`, `lineBreakLines`, `kagiReversal`, `pointFigureBoxSize`, and `pointFigureReversal`. Footprint and session profile remain separate overlay/study families, not chart types.
 
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ Current spike coverage: **19 of 20** chart types; only Drawdowns remains. It dep
 | 13 | High-low | ● | ○ | Range line; direction from previous close, no shade yet |
 | 14 | Heikin Ashi | ● | ○ | Transform seed/recurrence; raw OHLC legend |
 | 15 | Baseline | ● | ○ | First-visible/user baseline, clipped two-tone fill; absolute scale |
-| 16 | Drawdowns | ○ | ○ | Peak anchor, percent scale, history window |
+| 16 | Drawdowns | ● | ○ | Running-peak percent display, zero line, percent axis, raw legend, price-study suppression |
 | 17 | Renko | ● | ○ | Close-based bricks, absolute/1% size, source map, display-based studies; ATR and reversal count pending |
 | 18 | Line break | ● | ○ | N-line close-break, source map, display studies; intrabar rule pending |
 | 19 | Kagi | ● | ○ | Absolute reversal, yang/yin stroke weight, source map; percent/ATR pending |
@@ -143,6 +143,8 @@ The exact tool names come from the observed toolbar/export inventory. The produc
 
 **Working total:** ~97. The exact taxonomy is a P0 deliverable; do not ship a guessed tool name or a visual-only stub.
 
+**Phase 3 spike:** Wave 1 is implemented end-to-end: trend line, ray, horizontal, vertical, cross, parallel channel, rectangle, ellipse, triangle, arc, polyline, arrow, text, and callout. Each tool has a creation state machine, generic hit testing, handles, command integration, versioned serialization, and browser coverage. Waves 2–4 remain.
+
 ### Drawing requirements (every tool)
 
 - Create state machine (clicks/anchors, preview, cancel).
@@ -187,15 +189,15 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | --- | --- | --- | --- |
 | Symbol search/switch | ● basic dropdown | ○ full | Recent/favorites, keyboard, metadata |
 | Timeframes | ● 1D/1W/1M | ○ full | Intraday/custom, tokenized requests |
-| Price scales | ● linear (log/percent implemented) | ○ all modes + manual | Axis drag, autoscale, precision |
-| Pan/zoom | ● mouse/wheel | ○ full | Trackpad, pinch, keyboard, axis zoom |
-| Crosshair | ● | ○ multi-pane | Snap, labels, touch, accessibility |
+| Price scales | ● linear/log/percent + manual | ○ production | Axis drag, autoscale, precision |
+| Pan/zoom | ● mouse/wheel/pinch/axis drag | ○ full | Trackpad, touch, keyboard |
+| Crosshair | ● + keyboard | ○ multi-pane | Snap, labels, touch, accessibility |
 | Legend | ● | ○ full | Hover values, studies, compare, collapse |
 | Studies | ● 4 + volume | ○ 41 | Parameters, panes, reorder, errors |
-| Multi-pane | ○ RSI pane | ○ arbitrary | Splitters, scales, keyboard |
-| Drawings | ● 3 | ○ ~97 | Waves, style editor, persistence |
-| Undo/redo | ● | ○ full | Coalescing, fuzz, persistence |
-| Themes | ● dark/light | ○ + high contrast | Token injection, contrast |
+| Multi-pane | ● volume + RSI | ○ arbitrary | Splitters, scales, keyboard |
+| Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
+| Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |
+| Themes | ● dark/light/high-contrast/color-blind | ○ custom tokens | Token injection, formal contrast sign-off |
 | Compare | — | ○ | Normalization, missing bars |
 | Sessions/timezones | — | ○ | DST, holidays, extended hours |
 | Replay | — | ○ | Hide future, step/speed, no look-ahead |
@@ -290,9 +292,9 @@ Track coverage as data, not prose:
 
 ```json
 {
-  "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 19, "spikeTested": 19, "implemented": 0, "tested": 0 },
+  "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 20, "spikeTested": 20, "implemented": 0, "tested": 0 },
   "studies": { "observed": 41, "specified": 41, "implemented": 0, "numericallyVerified": 0 },
-  "drawings": { "observed": 97, "specified": 0, "implemented": 0, "tested": 0 },
+  "drawings": { "observed": 97, "specified": 14, "implemented": 14, "tested": 14 },
   "plugins": { "observed": 45, "mapped": 0, "sdkVerified": 0 },
   "product": { "observed": 30, "implemented": 0, "tested": 0 }
 }

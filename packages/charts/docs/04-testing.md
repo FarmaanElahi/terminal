@@ -48,15 +48,14 @@ Commands (from the repository root):
 pnpm --filter @terminal/charts check       # all of the below, in order
 pnpm --filter @terminal/charts typecheck
 pnpm --filter @terminal/charts test
-pnpm --filter @terminal/charts demo:build
-pnpm --filter @terminal/charts demo:verify
+pnpm --filter @terminal/charts demo:check
 ```
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 53 passing
+### 3.1 Unit tests: 73 passing
 
-#### `tests/scale.test.ts` — 12 tests
+#### `tests/scale.test.ts` — 15 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -72,8 +71,11 @@ pnpm --filter @terminal/charts demo:verify
 | S-10 | Pan + clamp | Pixel delta maps to bars; edges clamp with 4-bar margin |
 | S-11 | Scroll to latest | Spacing and first bar match, `isAtRight` true |
 | S-12 | Time ticks | All ticks inside the plot |
+| S-13 | Manual range | Drag range persists until autoscale/clear |
+| S-14 | Raw percent labels | Drawdown-valued linear scale labels with `%` |
+| S-15 | Coordinate space | Shared x/y/index/price transforms and pane bounds |
 
-#### `tests/data.test.ts` — 8 tests
+#### `tests/data.test.ts` — 13 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -85,6 +87,12 @@ pnpm --filter @terminal/charts demo:verify
 | D-06 | Store cap + prepend | Keeps the newest 5; prepend adds older bars when room |
 | D-07 | Timestamp lookup | Exact, nearest, before, after, first/last |
 | D-08 | `updateLast` | Merges patch; earlier bar identity preserved |
+| D-09 | 50k fixture | Deterministic 50k generation and resampling snapshots |
+| D-10 | Range cache | LRU-style bound and refresh on access |
+| D-11 | In-flight dedupe | Same key shares one request; cleanup after settle |
+| D-12 | Streaming store | Append cap, last-bar upsert, monotonic timestamps |
+| D-13 | Streaming tick | OHLC invariants, time advance, symbol/session metadata |
+| D-14 | Normalization | Sort/dedupe/repair OHLC envelope; drop invalid rows |
 
 #### `tests/indicators.test.ts` — 9 tests
 
@@ -100,13 +108,13 @@ pnpm --filter @terminal/charts demo:verify
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
 | I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
 
-#### `tests/chart-types.test.ts` — 18 tests
+#### `tests/chart-types.test.ts` — 20 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
-| CT-01 | Option registry | IDs are unique and every option resolves back to itself |
+| CT-01 | Option registry | Exactly 20 unique IDs; every option resolves back to itself |
 | CT-02 | Runtime validation | Known IDs pass; `footprint`, `drawdowns`, null, and non-string values fail |
-| CT-03 | Scaling policy | Line-family/baseline are close-only; the remaining types use high/low |
+| CT-03 | Scaling policy | Line-family/baseline/drawdowns are close-only; the remaining types use high/low |
 | CT-04 | Heikin Ashi seed | First bar uses `(open + close) / 2` for open and the four-price mean for close |
 | CT-05 | Heikin Ashi recurrence | Recursive open, high/low envelope, timestamps, and volume are preserved |
 | CT-06 | Display-series contract | Raw charts retain the input reference; Heikin Ashi returns a transformed copy |
@@ -122,8 +130,10 @@ pnpm --filter @terminal/charts demo:verify
 | CT-16 | Renderer coverage | Exactly one renderer per chart-type option |
 | CT-17 | Painter coverage | Exactly one registered price painter per chart-type option |
 | CT-18 | Empty input | Transform, prepared-series, and display helpers handle empty input |
+| CT-19 | Drawdown transform | Running-peak percent series, mapping, and synthetic OHLC |
+| CT-20 | Drawdown option | Percent axis format and close-only policy |
 
-#### `tests/drawings.test.ts` — 6 tests
+#### `tests/drawings.test.ts` — 11 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -133,6 +143,20 @@ pnpm --filter @terminal/charts demo:verify
 | G-04 | IDs/points | Unique IDs; point data copied |
 | G-05 | Command stack | Run/undo/redo; new command clears redo; observer called |
 | G-06 | Empty stack | Undo/redo no-op |
+| G-07 | Tool registry | 14 unique tools and shortcuts |
+| G-08 | All-tool hit testing | Every Wave-1 shape has a valid hit result |
+| G-09 | Document round trip | Versioned serialize/parse preserves anchors/styles; bad input rejected |
+| G-10 | Random shapes | 500 random anchors never throw |
+| G-11 | Undo/redo fuzz | 10k mixed operations stay synchronized and round-trip |
+
+#### `tests/render.test.ts` — 4 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| R-01 | Theme contrast | Text/pane/chip pairs meet WCAG AA |
+| R-02 | High-contrast/color-blind | Text contrast and distinct up/down tokens |
+| R-03 | Pane stacking | Main, volume, and RSI panes do not overlap |
+| R-04 | Layout matrix | Pane combinations at 390/768/1440 widths stay bounded |
 
 ### 3.2 Browser verification
 
@@ -144,13 +168,19 @@ pnpm --filter @terminal/charts demo:verify
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;
-- all nineteen chart-type painters switch without errors and keep the legend label in sync;
+- all twenty chart-type painters switch without errors and keep the legend label in sync;
+- Drawdowns switches to the percent-labelled display series and exposes the derived DD legend value;
 - Renko, line break, Kagi, and point & figure switch to derived display sequences, map display bars back to source bars, and evaluate studies on the display series;
 - a larger `renkoBrickSize` reduces the Renko display length and rebases the right-pinned viewport;
-- weekly switch produces 401 bars and clears keyed drawings as designed;
-- light theme applies;
+- weekly switch produces 401 bars and keeps keyed drawings isolated;
+- all four themes apply, including high-contrast and color-blind-safe palettes;
+- the separate volume pane reserves non-overlapping layout rectangles;
+- price-axis drag enters manual scale mode and double-click clears it;
+- all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
+- keyboard-only trend-line placement and undo; drawings survive reload;
+- 500 drawings load and render within the reference frame budget;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;
-- screenshots written for initial/drawing/popover/BB/chart types/light/tablet/mobile/small.
+- screenshots are written for every chart type, theme, volume pane, all-tool state, and responsive breakpoints.
 
 This is a smoke/integration test, not a replacement for the production Playwright suite. It intentionally exposes `window.__chart` for the harness; the production bundle should expose a typed test hook only under a test flag.
 
@@ -347,7 +377,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Spike unit suite (53) + verify script green.
+- Spike unit suite (73) + browser matrix + stress/fuzz green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

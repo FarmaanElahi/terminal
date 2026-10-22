@@ -8,6 +8,7 @@ import {
   isChartType,
   isCloseOnlyChartType,
   prepareChartSeries,
+  toDrawdown,
   toHeikinAshi,
 } from "../src/core/chart-types.js";
 import {
@@ -47,6 +48,34 @@ describe("chart types", () => {
     for (const id of ids) {
       expect(chartTypeOption(id).id).toBe(id);
     }
+  });
+
+  it("has exactly 20 chart types and marks drawdowns as percent-valued", () => {
+    expect(CHART_TYPE_OPTIONS).toHaveLength(20);
+    const drawdown = chartTypeOption("drawdown");
+    expect(drawdown.label).toBe("Drawdowns");
+    expect(drawdown.axisFormat).toBe("percent");
+    expect(drawdown.closeOnly).toBe(true);
+    expect(isCloseOnlyChartType("drawdown")).toBe(true);
+    expect(CHART_TYPE_OPTIONS.filter((option) => option.axisFormat === "percent").map((option) => option.id)).toEqual([
+      "drawdown",
+    ]);
+  });
+
+  it("computes drawdowns from the running close peak", () => {
+    const drawdowns = toDrawdown(sample);
+    expect(drawdowns).toHaveLength(sample.length);
+    closeTo(drawdowns[0]?.c, 0);
+    closeTo(drawdowns[1]?.c, 0);
+    closeTo(drawdowns[2]?.c, (9 / 14 - 1) * 100);
+    expect(drawdowns[2]?.h).toBe(0);
+    expect(drawdowns[2]?.l).toBeCloseTo((9 / 14 - 1) * 100);
+
+    const prepared = prepareChartSeries(sample, "drawdown");
+    expect(prepared.barAligned).toBe(true);
+    expect(prepared.studySource).toBe("source");
+    expect(prepared.sourceIndexAt(2)).toBe(2);
+    expect(prepared.bars[2]?.t).toBe(3);
   });
 
   it("validates chart type identifiers at the runtime boundary", () => {

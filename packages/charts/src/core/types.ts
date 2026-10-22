@@ -3,7 +3,22 @@
 export type UnixMs = number;
 export type Timeframe = "1D" | "1W" | "1M";
 export type PriceScaleMode = "linear" | "log" | "percent";
-export type ChartTool = "cursor" | "trendline" | "hline" | "rect";
+export type ChartTool =
+  | "cursor"
+  | "trendline"
+  | "ray"
+  | "hline"
+  | "vline"
+  | "cross"
+  | "channel"
+  | "rect"
+  | "ellipse"
+  | "triangle"
+  | "arc"
+  | "polyline"
+  | "arrow"
+  | "text"
+  | "callout";
 export type DrawingType = Exclude<ChartTool, "cursor">;
 export type ChartType =
   | "candle"
@@ -20,6 +35,7 @@ export type ChartType =
   | "hlc-area"
   | "columns"
   | "baseline"
+  | "drawdown"
   | "renko"
   | "heikin-ashi"
   | "line-break"
@@ -39,6 +55,8 @@ export interface Bar {
 export interface DrawingAnchor {
   t: UnixMs;
   price: number;
+  /** Pane identity for future multi-pane drawings; omitted in the single-pane slice. */
+  paneId?: string;
 }
 
 export interface DataPoint extends DrawingAnchor {
@@ -51,6 +69,10 @@ export interface Drawing {
   points: DrawingAnchor[];
   color: string | null;
   width: number;
+  /** Optional label for the text/callout tools. */
+  text?: string;
+  locked?: boolean;
+  hidden?: boolean;
 }
 
 export interface ScreenPoint {
@@ -69,12 +91,12 @@ export interface HoverState extends ChartPoint {
 
 export interface PendingDrawing {
   type: DrawingType;
-  point: DataPoint;
+  points: DataPoint[];
 }
 
 export interface PendingPreview {
   type: DrawingType;
-  preview: [ScreenPoint, ScreenPoint];
+  points: ScreenPoint[];
 }
 
 export interface VisibleRange {
@@ -99,6 +121,7 @@ export interface ChartLayout {
   priceAxisW: number;
   timeAxisH: number;
   main: PaneRect;
+  volume: PaneRect | null;
   rsi: PaneRect | null;
   volumeHeight: number;
 }

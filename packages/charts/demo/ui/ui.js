@@ -1,5 +1,6 @@
 import { AtlasChart } from "../../src/chart.js";
-import { CHART_TYPE_OPTIONS } from "../../src/core/chart-types.js";
+import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.js";
+import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { SYMBOLS, TIMEFRAMES } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
@@ -13,10 +14,16 @@ const STUDY_META = [
 
 const TOOL_META = [
   { id: "cursor", label: "Cursor", shortcut: "V" },
-  { id: "trendline", label: "Trend line", shortcut: "T" },
-  { id: "hline", label: "Horizontal line", shortcut: "H" },
-  { id: "rect", label: "Rectangle", shortcut: "R" },
+  ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut })),
 ];
+
+const THEME_ORDER = ["dark", "light", "high-contrast", "colorblind"];
+const THEME_LABELS = {
+  dark: "Dark",
+  light: "Light",
+  "high-contrast": "High contrast",
+  colorblind: "Color-blind safe",
+};
 
 function price(value) {
   return value == null || !Number.isFinite(value) ? "—" : formatPrice(value, 10);
@@ -93,12 +100,18 @@ export function mountApp(root) {
         <button type="button" class="tool" id="undo-btn" aria-label="Undo" data-tip="Undo (⌘Z)" disabled>${icon("undo", 18)}</button>
         <button type="button" class="tool" id="redo-btn" aria-label="Redo" data-tip="Redo (⇧⌘Z)" disabled>${icon("redo", 18)}</button>
         <button type="button" class="tool" id="delete-btn" aria-label="Delete selection" data-tip="Delete selection (⌫)" disabled>${icon("trash", 18)}</button>
+        <div class="toolrail__rule" role="presentation"></div>
+        <button type="button" class="tool" id="import-btn" aria-label="Import drawings" data-tip="Import drawings">${icon("upload", 18)}</button>
+        <button type="button" class="tool" id="export-btn" aria-label="Export drawings" data-tip="Export drawings">${icon("download", 18)}</button>
         <div class="toolrail__spacer"></div>
-        <button type="button" class="tool" id="reset-btn" aria-label="Reset view" data-tip="Reset view">${icon("fit", 18)}</button>
+        <button type="button" class="tool" id="fit-btn" aria-label="Fit all bars" data-tip="Fit all bars (F)">${icon("fit", 18)}</button>
+        <button type="button" class="tool" id="reset-btn" aria-label="Scroll to latest" data-tip="Scroll to latest (0)">${icon("latest", 18)}</button>
+        <input type="file" id="drawings-file" accept="application/json,.json" hidden>
       </aside>
 
       <section class="chart-shell" aria-label="Chart">
         <div class="chart-host" id="chart-host"></div>
+        <div class="tool-hint" id="tool-hint" hidden>Click to place · Esc to cancel</div>
 
         <div class="legend" id="legend" aria-live="polite">
           <div class="legend__head">
@@ -113,6 +126,7 @@ export function mountApp(root) {
             <span class="ohlc"><i>H</i><b id="lg-h">—</b></span>
             <span class="ohlc"><i>L</i><b id="lg-l">—</b></span>
             <span class="ohlc"><i>C</i><b id="lg-c">—</b></span>
+            <span class="ohlc ohlc--derived" id="lg-derived" hidden><i>DD</i><b>—</b></span>
             <span class="legend__change" id="lg-change">—</span>
             <span class="legend__vol">Vol <b id="lg-vol">—</b></span>
           </div>
@@ -171,6 +185,14 @@ export function mountApp(root) {
             <span class="switch__track" aria-hidden="true"></span>
           </span>
         </label>
+        <label class="study-row">
+          <span class="study-row__dot" style="background:var(--line)"></span>
+          <span class="study-row__name">Separate volume pane</span>
+          <span class="switch">
+            <input type="checkbox" data-volume-pane>
+            <span class="switch__track" aria-hidden="true"></span>
+          </span>
+        </label>
       </div>
       <div class="popover__foot">Native study calculations power this build. The scripting runtime is a separate decision, deferred until the chart foundation is signed off.</div>
     </div>
@@ -187,17 +209,22 @@ export function mountApp(root) {
         </div>
         <div class="shortcut-grid">
           <span>Pan</span><kbd>drag</kbd>
-          <span>Zoom</span><kbd>scroll</kbd>
+          <span>Zoom</span><kbd>scroll / pinch</kbd>
+          <span>Price axis scale</span><kbd>drag axis</kbd>
+          <span>Inspect bars</span><kbd>⇧ + arrows</kbd>
+          <span>Place anchor</span><kbd>Space</kbd>
+          <span>Announce values</span><kbd>Enter</kbd>
+          <span>Fit all bars</span><kbd>F</kbd>
+          <span>Scroll to latest</span><kbd>0</kbd>
+          <span>Finish polyline</span><kbd>Enter / double-click</kbd>
+          ${TOOL_META.filter((tool) => tool.id !== "cursor").map((tool) => `<span>${tool.label}</span><kbd>${tool.shortcut}</kbd>`).join("")}
           <span>Cursor</span><kbd>V</kbd>
-          <span>Trend line</span><kbd>T</kbd>
-          <span>Horizontal line</span><kbd>H</kbd>
-          <span>Rectangle</span><kbd>R</kbd>
           <span>Undo</span><kbd>⌘Z</kbd>
           <span>Redo</span><kbd>⇧⌘Z</kbd>
           <span>Delete selection</span><kbd>⌫</kbd>
-          <span>Reset view</span><kbd>double-click</kbd>
+          <span>Cancel</span><kbd>Esc</kbd>
         </div>
-        <p class="modal__note">Synthetic data, main-thread Canvas 2D, five layers in the production target. This slice keeps four: grid, data, drawings, overlay.</p>
+        <p class="modal__note">Synthetic data, main-thread Canvas 2D, four layers: grid, data, drawings, overlay. Drawings persist locally per symbol and timeframe; export/import uses the versioned Atlas document.</p>
       </div>
     </div>
 
@@ -215,6 +242,8 @@ export function mountApp(root) {
     h: $("lg-h"),
     l: $("lg-l"),
     c: $("lg-c"),
+    derived: $("lg-derived"),
+    derivedValue: $("lg-derived")?.querySelector("b"),
     change: $("lg-change"),
     volume: $("lg-vol"),
     studies: $("lg-studies"),
@@ -229,6 +258,10 @@ export function mountApp(root) {
   const undoBtn = $("undo-btn");
   const redoBtn = $("redo-btn");
   const deleteBtn = $("delete-btn");
+  const toolHint = $("tool-hint");
+  const importBtn = $("import-btn");
+  const exportBtn = $("export-btn");
+  const drawingsFile = $("drawings-file");
   const helpModal = $("help-modal");
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
@@ -236,10 +269,20 @@ export function mountApp(root) {
   const timeframeButtons = [...app.querySelectorAll("[data-timeframe]")];
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
   const studyInputs = [...app.querySelectorAll("[data-study]")];
+  const volumePaneInput = app.querySelector("[data-volume-pane]");
 
   let legendSignature = "";
   const legendStudyNodes = new Map();
   let chart = null;
+
+  function updateScaleButton(mode) {
+    const percentChart = chart?.chartType === "drawdown";
+    scaleBtn.disabled = percentChart;
+    scaleBtn.title = percentChart ? "Drawdowns use a percent-valued axis" : "Price scale: linear, log or percent";
+    const label = percentChart ? "Percent" : scaleLabel(mode);
+    scaleBtn.textContent = label;
+    $("status-scale").textContent = label;
+  }
 
   function updateLegend(data) {
     legendNodes.symbol.textContent = data.symbol;
@@ -249,19 +292,25 @@ export function mountApp(root) {
     legendNodes.h.textContent = price(data.bar.h);
     legendNodes.l.textContent = price(data.bar.l);
     legendNodes.c.textContent = price(data.bar.c);
+    const showDerived = chartTypeOption(data.chartType).axisFormat === "percent";
+    if (legendNodes.derived && legendNodes.derivedValue) {
+      legendNodes.derived.hidden = !showDerived;
+      legendNodes.derivedValue.textContent = data.chartValueLabel ?? "—";
+    }
     const up = data.change >= 0;
     legendNodes.change.textContent = `${up ? "+" : ""}${data.change.toFixed(2)} (${formatPercent(data.changePct)})`;
     legendNodes.change.classList.toggle("is-up", up);
     legendNodes.change.classList.toggle("is-down", !up);
     legendNodes.volume.textContent = formatCompact(data.bar.v);
 
-    const signature = `${data.symbol}|${data.timeframe}|${Object.entries(data.active).filter(([, on]) => on).map(([key]) => key).join(",")}`;
+    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${Object.entries(data.active).filter(([, on]) => on).map(([key]) => key).join(",")}`;
     if (signature !== legendSignature) {
       legendSignature = signature;
       legendNodes.studies.innerHTML = "";
       legendStudyNodes.clear();
       for (const study of STUDY_META) {
         if (!data.active[study.key]) continue;
+        if (data.chartType === "drawdown" && study.key !== "rsi") continue;
         const node = document.createElement("span");
         node.className = "legend__study";
         node.innerHTML = `<span class="legend__study-dot" style="background:${study.color}"></span>${study.label} <b></b>`;
@@ -289,12 +338,16 @@ export function mountApp(root) {
     }  }
 
   function setTheme(theme) {
-    app.dataset.theme = theme;
-    document.documentElement.style.colorScheme = theme;
-    themeBtn.innerHTML = icon(theme === "dark" ? "sun" : "moon", 17);
-    themeBtn.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
-    safeStorageSet("meridian:theme", theme);
-    chart?.setTheme(theme);
+    const safeTheme = THEME_ORDER.includes(theme) ? theme : "dark";
+    app.dataset.theme = safeTheme;
+    document.documentElement.style.colorScheme = safeTheme === "light" ? "light" : "dark";
+    const themeIcon =
+      safeTheme === "dark" ? "sun" : safeTheme === "light" ? "moon" : safeTheme === "high-contrast" ? "contrast" : "sliders";
+    themeBtn.innerHTML = icon(themeIcon, 17);
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(safeTheme) + 1) % THEME_ORDER.length];
+    themeBtn.setAttribute("aria-label", `Theme: ${THEME_LABELS[safeTheme]}. Switch to ${THEME_LABELS[next]}`);
+    safeStorageSet("meridian:theme", safeTheme);
+    chart?.setTheme(safeTheme);
   }
 
   function toast(message) {
@@ -343,6 +396,12 @@ export function mountApp(root) {
 
   chart = new AtlasChart(chartHost, {
     theme: savedTheme,
+    storageKey: "meridian:drawings:v1",
+    onTextRequest: (tool) => {
+      const fallback = tool === "text" ? "Text" : "Note";
+      if (typeof window.prompt !== "function") return fallback;
+      return window.prompt(tool === "text" ? "Text label" : "Callout label", fallback);
+    },
     onLegend: updateLegend,
     onStatus: updateStatus,
     onLoading: ({ loading: isLoading, symbol, timeframe }) => {
@@ -358,6 +417,17 @@ export function mountApp(root) {
     },
     onTool: (tool) => {
       toolButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.tool === tool));
+      const definition = TOOL_META.find((item) => item.id === tool);
+      const isCursor = tool === "cursor";
+      toolHint.hidden = isCursor;
+      if (!isCursor) {
+        toolHint.textContent =
+          tool === "polyline"
+            ? `${definition?.label ?? "Polyline"}: click points · Enter or double-click to finish · Esc to cancel`
+            : tool === "text" || tool === "callout"
+              ? `${definition?.label ?? "Text"}: click to place · Esc to cancel`
+              : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
+      }
     },
     onStudies: (studies) => {
       for (const input of studyInputs) input.checked = !!studies[input.dataset.study];
@@ -366,8 +436,7 @@ export function mountApp(root) {
       studyCount.hidden = count === 0;
     },
     onScale: (mode) => {
-      scaleBtn.textContent = scaleLabel(mode);
-      $("status-scale").textContent = scaleLabel(mode);
+      updateScaleButton(mode);
     },
     onSymbol: ({ symbol, timeframe }) => {
       symbolSelect.value = symbol;
@@ -378,12 +447,13 @@ export function mountApp(root) {
     onChartType: (chartType) => {
       chartTypeSelect.value = chartType;
       legendNodes.type.textContent = chartTypeLabel(chartType);
+      updateScaleButton(chart?.scaleMode ?? "linear");
     },
     onError: () => toast("Could not load data"),
   });
 
   setTheme(savedTheme);
-  scaleBtn.textContent = scaleLabel("linear");
+  updateScaleButton("linear");
 
   symbolSelect.addEventListener("change", () => chart.setSymbol(symbolSelect.value));
   chartTypeSelect.addEventListener("change", () => chart.setChartType(chartTypeSelect.value));
@@ -399,17 +469,44 @@ export function mountApp(root) {
   undoBtn.addEventListener("click", () => chart.undo());
   redoBtn.addEventListener("click", () => chart.redo());
   deleteBtn.addEventListener("click", () => chart.deleteSelected());
+  $("fit-btn").addEventListener("click", () => {
+    chart.fitContent();
+    toast("Fit all bars");
+  });
   $("reset-btn").addEventListener("click", () => {
     chart.resetView();
-    toast("View reset to the latest bars");
+    toast("Scrolled to the latest bars");
   });
   scaleBtn.addEventListener("click", () => {
+    if (chart.chartType === "drawdown") return;
     const order = ["linear", "log", "percent"];
     const next = order[(order.indexOf(chart.scaleMode) + 1) % order.length];
     chart.setScaleMode(next);
   });
   themeBtn.addEventListener("click", () => {
-    setTheme(app.dataset.theme === "dark" ? "light" : "dark");
+    const current = app.dataset.theme || "dark";
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(current) + 1) % THEME_ORDER.length];
+    setTheme(next);
+    toast(`Theme: ${THEME_LABELS[next]}`);
+  });
+  importBtn.addEventListener("click", () => drawingsFile.click());
+  drawingsFile.addEventListener("change", async () => {
+    const file = drawingsFile.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const imported = chart.importDrawings(text);
+    toast(imported ? "Drawings imported" : "That file is not a valid Atlas drawing document");
+    drawingsFile.value = "";
+  });
+  exportBtn.addEventListener("click", () => {
+    const blob = new Blob([chart.exportDrawings()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `meridian-drawings-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast("Drawings exported");
   });
   indicatorsBtn.addEventListener("click", () => {
     if (popover.hidden) openIndicators();
@@ -419,6 +516,7 @@ export function mountApp(root) {
   studyInputs.forEach((input) => {
     input.addEventListener("change", () => chart.setStudy(input.dataset.study, input.checked));
   });
+  volumePaneInput?.addEventListener("change", () => chart.setVolumePane(volumePaneInput.checked));
   $("help-btn").addEventListener("click", openHelp);
   $("close-help").addEventListener("click", closeHelp);
   helpModal.querySelector("[data-close-modal]").addEventListener("click", closeHelp);

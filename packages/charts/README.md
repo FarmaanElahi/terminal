@@ -27,36 +27,44 @@ The package currently exports TypeScript source, following the
 The migrated reference slice covers:
 
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
-  resampling.
-- Nineteen chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
+  resampling, a bounded range cache, coalesced range requests, 50k-bar fixtures,
+  and a streaming-tick helper.
+- All twenty chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
   bars, classic HLC, high-low, line, line with markers, step line, area, HLC
-  area, columns, baseline, Renko, line break, Kagi, point & figure, and Heikin
-  Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and RSI 14.
+  area, columns, baseline, Drawdowns, Renko, line break, Kagi, point & figure,
+  and Heikin Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and RSI 14.
 - A shared `ChartTypeRenderer` registry with a prepared-series contract:
   bar-aligned types use an identity source mapping, sequence-based types can
   supply display-to-source indices, and close-only scaling covers line, line
-  with markers, step, area, and baseline. Heikin Ashi uses the transformed-series
-  path; Renko, line break, Kagi, and point & figure use derived display
-  sequences and opt studies into display values (`studySource: "display"`).
-  The legend keeps reporting raw OHLC for all types.
+  with markers, step, area, baseline, and Drawdowns. Heikin Ashi uses the
+  transformed-series path; Renko, line break, Kagi, and point & figure use
+  derived display sequences and opt studies into display values
+  (`studySource: "display"`). Drawdowns uses a percent-valued display series and
+  a percent-labelled axis while the legend keeps raw OHLC.
 - Per-chart-type options through `chartTypeOptions` / `setChartTypeOptions`:
   `renkoBrickSize`, `baselinePrice`, `lineBreakLines`, `kagiReversal`,
   `pointFigureBoxSize`, and `pointFigureReversal`, with deterministic defaults.
-- Linear, logarithmic, and percent price scales.
-- Pan, wheel zoom, crosshair, light OHLC-value magnet, keyboard navigation,
-  and reset-to-latest.
-- Trend line, horizontal line, and rectangle drawings with hit testing,
-  selection, preview, undo, redo, and delete.
-- Dark and light themes, DPR-aware four-layer rendering, dirty-channel frame
-  coalescing, and a responsive reference shell.
+- Linear, logarithmic, and percent price scales, manual range from axis drag,
+  metric-aware last-price chip collision avoidance, and a shared
+  `CoordinateSpace`.
+- Pan, wheel zoom, pinch zoom, crosshair, light OHLC-value magnet, keyboard
+  navigation/zoom/pan, fit-content, reset-to-latest, and axis drag-to-scale.
+- The fourteen-tool Phase 3 drawing set: trend line, ray, horizontal, vertical,
+  cross, parallel channel, rectangle, ellipse, triangle, arc, polyline, arrow,
+  text, and callout, with generic hit testing, selection, handles, previews,
+  undo/redo/delete, versioned serialization, local persistence, and import/export.
+- Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
+  rendering, dirty-channel frame coalescing, a separate volume pane, an RSI
+  pane, and a responsive reference shell.
+- A focusable chart with `aria-live` values, keyboard-only drawing placement,
+  10k-operation undo/redo fuzzing, 500-drawing stress verification, and CI.
 
-This is the first package slice, not the full parity target. The spike currently
-covers 19 of 20 chart types; only Drawdowns remains, and it depends on the
-percent-scale/pane contract. The complete target remains 20 chart types,
-41 studies, ~97 drawings, and 45 plugin classes. See
-`docs/08-capability-matrix.md` for the inventory and current coverage.
-Scripting/indicator execution is still an open decision; PineTS is a leading
-candidate but has not been selected.
+The Phase 0–3 reference slice is complete in this package. The remaining work is
+explicitly the long tail: 41 studies, Waves 2–4 of the drawing inventory, plugin
+classes, host-app integration, and production sign-off. See
+`docs/08-capability-matrix.md` and `docs/03-phases.md` for the inventory and
+status. Scripting/indicator execution is still an open decision; PineTS is a
+leading candidate but has not been selected.
 
 ## Layout
 
@@ -83,10 +91,15 @@ From the repository root:
 
 ```bash
 pnpm install
+pnpm --filter @terminal/charts check
+```
+
+Or run the pieces:
+
+```bash
 pnpm --filter @terminal/charts typecheck
 pnpm --filter @terminal/charts test
-pnpm --filter @terminal/charts demo:build
-pnpm --filter @terminal/charts demo:verify
+pnpm --filter @terminal/charts demo:check
 ```
 
 `demo:build` writes `packages/charts/dist/atlas-chart.html`, a self-contained
@@ -94,10 +107,11 @@ artifact with the bundled engine, shell, and CSS. It opens directly from
 `file://`; no development server is required.
 
 `demo:verify` drives the built artifact with Playwright and checks the initial
-paint, pan, zoom, crosshair, drawing creation, undo/redo, study toggles,
-chart-type switching, timeframe loading, theme switching, and responsive
-layouts. It fails on console or page errors. Set `CHROMIUM_PATH` if Chromium is
-not discoverable.
+paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,
+undo/redo, study toggles, all twenty chart types, axis drag-to-scale, theme
+switching, the volume pane, persistence across reload, the 500-drawing stress
+case, and responsive layouts. It fails on console or page errors. Set
+`CHROMIUM_PATH` if Chromium is not discoverable.
 
 The full local gate is:
 

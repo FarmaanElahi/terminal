@@ -1,5 +1,6 @@
 import { clamp, formatPrice, formatPercent, niceTicks } from "./utils.js";
 import type {
+  ChartLayout,
   PriceScaleMode,
   PriceScaleTick,
   TimeTick,
@@ -22,6 +23,10 @@ export class PriceScale {
   max = 1;
   mode: PriceScaleMode = "linear";
   base: number | null = null;
+  /** Format labels as prices or percentages independently of the transform. */
+  labelMode: "price" | "percent" = "price";
+  /** True after a user drag-to-scale operation. */
+  manual = false;
 
   setBounds(top: number, height: number): void {
     this.top = top;
@@ -68,6 +73,17 @@ export class PriceScale {
     const pad = (hi - lo) * padding;
     this.min = lo - pad;
     this.max = hi + pad;
+    this.manual = false;
+  }
+
+  /** User-driven vertical zoom or pan; survives autoscale until cleared. */
+  setManualRange(minPrice: number, maxPrice: number, padding = 0): void {
+    this.setPriceRange(minPrice, maxPrice, padding);
+    this.manual = true;
+  }
+
+  clearManualRange(): void {
+    this.manual = false;
   }
 
   toY(price: number): number {
@@ -86,7 +102,9 @@ export class PriceScale {
   }
 
   label(value: number): string {
-    if (this.mode === "percent") return formatPercent(value, 2);
+    if (this.mode === "percent" || this.labelMode === "percent") {
+      return formatPercent(value, 2);
+    }
     return formatPrice(this.unproject(value), this.priceSpan());
   }
 
@@ -166,6 +184,64 @@ export class TimeScale {
 
   isAtRight(length: number): boolean {
     return this.firstBar + this.visibleCount >= length - 0.5;
+  }
+}
+
+/** One transform surface shared by renderers, hit-testing, and gestures. */
+export class CoordinateSpace {
+  readonly layout: ChartLayout;
+  readonly timeScale: TimeScale;
+  readonly priceScale: PriceScale;
+
+  constructor(layout: ChartLayout, timeScale: TimeScale, priceScale: PriceScale) {
+    this.layout = layout;
+    this.timeScale = timeScale;
+    this.priceScale = priceScale;
+  }
+
+  pointFor(index: number, price: number): { x: number; y: number } {
+    return { x: this.timeScale.xForIndex(index), y: this.priceScale.toY(price) };
+  }
+
+  /** Chart-space (index, price) ↔ screen-space (x, y). */
+  chartToScreen(index: number, price: number): { x: number; y: number } {
+    return this.pointFor(index, price);
+  }
+
+  screenToChart(x: number, y: number): { index: number; price: number } {
+    return { index: this.indexAtX(x), price: this.priceAtY(y) };
+  }
+
+  indexAtX(x: number): number {
+    return this.timeScale.indexForX(x);
+  }
+
+  priceAtY(y: number): number {
+    return this.priceScale.fromY(y);
+  }
+
+  xToIndex(x: number): number {
+    return this.indexAtX(x);
+  }
+
+  indexToX(index: number): number {
+    return this.timeScale.xForIndex(index);
+  }
+
+  yToPrice(y: number): number {
+    return this.priceAtY(y);
+  }
+
+  priceToY(price: number): number {
+    return this.priceScale.toY(price);
+  }
+
+  isInMain(x: number, y: number): boolean {
+    return x >= 0 && x <= this.layout.plotRight && y >= this.layout.main.top && y <= this.layout.main.bottom;
+  }
+
+  isInPlot(x: number, y: number): boolean {
+    return x >= 0 && x <= this.layout.plotRight && y >= this.layout.main.top && y <= this.layout.plotBottom;
   }
 }
 

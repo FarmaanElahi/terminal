@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "demo:build": "node scripts/build.mjs",
     "demo:verify": "node scripts/verify.mjs",
-    "demo:check": "pnpm run demo:build && pnpm run demo:verify",
+    "demo:size": "node scripts/check-size.mjs",
+    "demo:check": "pnpm run demo:build && pnpm run demo:verify && pnpm run demo:size",
     "check": "pnpm run typecheck && pnpm run test && pnpm run demo:check",
     "serve": "python3 -m http.server 8125"
   },

@@ -28,6 +28,11 @@ page.on("console", (message) => {
 page.on("pageerror", (error) => consoleErrors.push(error.stack ?? error.message));
 
 await page.goto(url, { waitUntil: "networkidle" });
+await page.evaluate(() => {
+  localStorage.removeItem("meridian:drawings:v1");
+  localStorage.removeItem("meridian:theme");
+});
+await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(250);
 
 const state = async () =>
@@ -48,7 +53,17 @@ const state = async () =>
       barSpacing: chart.timeScale.barSpacing,
       theme: chart.themeName,
       frameMs: chart.stats.frameMs,
+      scaleMode: chart.scaleMode,
+      labelMode: chart.priceScale.labelMode,
+      manualScale: chart.priceScale.manual,
+      layout: {
+        main: chart.layout?.main ?? null,
+        volume: chart.layout?.volume ?? null,
+        rsi: chart.layout?.rsi ?? null,
+      },
+      a11y: document.querySelector("#chart-host [aria-live]")?.textContent ?? "",
       legend: document.querySelector("#lg-c")?.textContent,
+      derived: document.querySelector("#lg-derived")?.hidden ? null : document.querySelector("#lg-derived")?.innerText,
       legendType: document.querySelector("#legend-type")?.textContent,
       status: document.querySelector("#status-bars")?.textContent,
     };
@@ -115,10 +130,21 @@ await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: fal
 // Chart type wave: every implemented painter should render without errors and
 // keep the legend label in sync. Heikin Ashi also exercises the transform path.
 report.chartTypes = [];
-for (const chartType of ["candle-volume", "hollow", "ohlc", "hlc", "classic-hlc", "high-low", "line", "line-markers", "step", "area", "hlc-area", "columns", "baseline", "renko", "line-break", "kagi", "point-figure", "heikin-ashi"]) {
+for (const chartType of [
+  "candle", "candle-volume", "hollow", "ohlc", "hlc", "classic-hlc", "high-low",
+  "line", "line-markers", "step", "area", "hlc-area", "columns", "baseline",
+  "drawdown", "renko", "line-break", "kagi", "point-figure", "heikin-ashi",
+]) {
   await page.locator("#chart-type-select").selectOption(chartType);
   await page.waitForTimeout(90);
-  report.chartTypes.push({ chartType, state: await state() });
+  const chartTypeState = await state();
+  report.chartTypes.push({ chartType, state: chartTypeState });
+  if (chartType === "drawdown") {
+    if (chartTypeState.labelMode !== "percent" || !chartTypeState.derived?.includes("%")) {
+      throw new Error("Drawdowns did not expose its percent axis and derived value.");
+    }
+    await page.screenshot({ path: path.join(root, "dist/shot-drawdown.png"), fullPage: false });
+  }
 }
 await page.screenshot({ path: path.join(root, "dist/shot-heikin-ashi.png"), fullPage: false });
 
@@ -141,16 +167,176 @@ await page.evaluate(() => window.__chart.setChartTypeOptions({ renkoBrickSize: u
 await page.locator("#chart-type-select").selectOption("candle");
 await page.waitForTimeout(90);
 
+// Separate volume pane.
+await page.locator("#indicators-btn").click();
+await page.locator("[data-volume-pane]").check({ force: true });
+await page.waitForTimeout(160);
+report.volumePane = await state();
+if (!report.volumePane.layout.volume || !report.volumePane.layout.rsi) {
+  throw new Error("Separate volume pane did not reserve layout space.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-volume-pane.png"), fullPage: false });
+await page.locator("[data-volume-pane]").uncheck({ force: true });
+await page.locator("#close-indicators").click();
+await page.waitForTimeout(100);
+
+// Drag-to-scale on the price axis, then double-click autoscale.
+const priceAxisX = chartBox.x + chartBox.width - 18;
+await page.mouse.move(priceAxisX, chartBox.y + chartBox.height * 0.45);
+await page.mouse.down();
+await page.mouse.move(priceAxisX, chartBox.y + chartBox.height * 0.58, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(100);
+report.axisDrag = await state();
+if (!report.axisDrag.manualScale) throw new Error("Price-axis drag did not enter manual scale mode.");
+await page.mouse.dblclick(chartBox.x + chartBox.width * 0.55, chartBox.y + chartBox.height * 0.45);
+await page.waitForTimeout(100);
+report.afterAutoscale = await state();
+if (report.afterAutoscale.manualScale) throw new Error("Double-click did not clear manual scale mode.");
+
 // Switch timeframe (async loading path).
 await page.locator('[data-timeframe="1W"]').click();
 await page.waitForTimeout(450);
 report.afterWeekly = await state();
 
-// Light theme.
-await page.locator("#theme-btn").click();
-await page.waitForTimeout(150);
-report.afterTheme = await state();
-await page.screenshot({ path: path.join(root, "dist/shot-light.png"), fullPage: false });
+// Theme matrix.
+report.themes = [];
+for (const theme of ["light", "high-contrast", "colorblind", "dark"]) {
+  await page.locator("#theme-btn").click();
+  await page.waitForTimeout(140);
+  const current = await state();
+  report.themes.push({ expected: theme, theme: current.theme });
+  if (current.theme !== theme) throw new Error(`Theme cycle expected ${theme}, got ${current.theme}`);
+  await page.screenshot({ path: path.join(root, `dist/shot-theme-${theme}.png`), fullPage: false });
+}
+
+// Every Wave-1 drawing tool must commit through the same state machine.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+});
+page.on("dialog", async (dialog) => {
+  await dialog.accept("Note");
+});
+const point = (rx, ry) => ({
+  x: chartBox.x + chartBox.width * rx,
+  y: chartBox.y + chartBox.height * ry,
+});
+const toolAnchors = {
+  trendline: [point(0.3, 0.6), point(0.65, 0.35)],
+  ray: [point(0.32, 0.62), point(0.58, 0.42)],
+  hline: [point(0.5, 0.5)],
+  vline: [point(0.46, 0.5)],
+  cross: [point(0.48, 0.45)],
+  channel: [point(0.28, 0.62), point(0.55, 0.38), point(0.3, 0.4)],
+  rect: [point(0.36, 0.62), point(0.6, 0.4)],
+  ellipse: [point(0.4, 0.62), point(0.62, 0.4)],
+  triangle: [point(0.36, 0.64), point(0.5, 0.34), point(0.62, 0.62)],
+  arc: [point(0.35, 0.58), point(0.62, 0.58), point(0.48, 0.32)],
+  polyline: [point(0.3, 0.62), point(0.4, 0.45), point(0.52, 0.55)],
+  arrow: [point(0.34, 0.62), point(0.62, 0.34)],
+  text: [point(0.45, 0.52)],
+  callout: [point(0.36, 0.62), point(0.54, 0.43)],
+};
+report.tools = [];
+for (const [tool, anchors] of Object.entries(toolAnchors)) {
+  await page.locator(`[data-tool="${tool}"]`).click();
+  for (const anchor of anchors) {
+    await page.mouse.click(anchor.x, anchor.y);
+    await page.waitForTimeout(30);
+  }
+  if (tool === "polyline") await page.keyboard.press("Enter");
+  await page.waitForTimeout(80);
+  const current = await state();
+  report.tools.push({ tool, drawings: current.drawings });
+  if (!current.drawings.includes(tool)) throw new Error(`Drawing tool ${tool} did not commit a drawing.`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-all-tools.png"), fullPage: false });
+
+// Keyboard-only placement and undo.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+});
+await page.locator("#chart-host").focus();
+await page.keyboard.press("t");
+await page.keyboard.press("Space");
+await page.keyboard.press("Shift+ArrowRight");
+await page.keyboard.press("Space");
+await page.waitForTimeout(100);
+report.keyboardDrawing = await state();
+if (!report.keyboardDrawing.drawings.includes("trendline")) {
+  throw new Error("Keyboard-only trend-line placement failed.");
+}
+await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await page.waitForTimeout(100);
+report.keyboardUndo = await state();
+if (report.keyboardUndo.drawings.length !== 0) throw new Error("Keyboard undo did not remove the drawing.");
+
+// Persistence across a reload.
+await page.keyboard.press("t");
+await page.keyboard.press("Space");
+await page.keyboard.press("Shift+ArrowRight");
+await page.keyboard.press("Space");
+await page.waitForTimeout(120);
+const beforeReload = await state();
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(300);
+await page.locator('[data-timeframe="1W"]').click();
+await page.waitForTimeout(450);
+const afterReload = await state();
+report.persistence = { beforeReload, afterReload };
+if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
+  throw new Error("Drawings did not survive reload.");
+}
+
+// Public drawing facade: add → update → remove is one command each.
+const drawingApi = await page.evaluate(() => {
+  const chart = window.__chart;
+  const start = chart.drawings.length;
+  const first = chart.store.at(0)?.t ?? 0;
+  const id = chart.addDrawing({
+    id: "api-drawing",
+    type: "trendline",
+    points: [{ t: first, price: 40 }, { t: chart.store.last()?.t ?? first, price: 60 }],
+    color: null,
+    width: 1.5,
+  });
+  const afterAdd = chart.drawings.length;
+  chart.updateDrawing(id, { color: "#ff0000" });
+  const updated = chart.drawings.find((drawing) => drawing.id === id)?.color;
+  chart.removeDrawing(id);
+  return { start, afterAdd, updated, afterRemove: chart.drawings.length };
+});
+report.drawingApi = drawingApi;
+if (drawingApi.afterAdd !== drawingApi.start + 1 || drawingApi.afterRemove !== drawingApi.start || drawingApi.updated !== "#ff0000") {
+  throw new Error("Public drawing facade add/update/remove failed.");
+}
+
+// 500-drawing frame budget (recorded, not a hard hardware assertion).
+const stress = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const key = chart.key();
+  const drawings = Array.from({ length: 500 }, (_, index) => ({
+    id: `stress-${index}`,
+    type: index % 2 === 0 ? "trendline" : "hline",
+    points: index % 2 === 0
+      ? [
+          { t: chart.store.at(0)?.t ?? 0, price: 40 + (index % 20) },
+          { t: chart.store.last()?.t ?? 0, price: 60 + (index % 20) },
+        ]
+      : [{ t: chart.store.at(0)?.t ?? 0, price: 50 + (index % 10) }],
+    color: null,
+    width: 1.5,
+  }));
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: { [key]: drawings } }));
+  chart.fitContent();
+  chart.invalidate("full");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return { drawings: chart.drawings.length, frameMs: chart.stats.frameMs };
+});
+report.stress = stress;
+if (stress.drawings !== 500) throw new Error("Stress document did not load 500 drawings.");
 
 report.finalErrors = consoleErrors;
 console.log(JSON.stringify(report, null, 2));

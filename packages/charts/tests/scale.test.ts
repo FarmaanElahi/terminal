@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PriceScale, TimeScale, timeTicks } from "../src/core/scale.js";
+import { CoordinateSpace, PriceScale, TimeScale, timeTicks } from "../src/core/scale.js";
 import { niceStep, niceTicks } from "../src/core/utils.js";
 
 const closeTo = (actual: number, expected: number, epsilon = 1e-8): void => {
@@ -142,5 +142,68 @@ describe("scale", () => {
     const ticks = timeTicks(scale, { from: 0, to: 200 });
     expect(ticks.length).toBeGreaterThan(0);
     expect(ticks.every((tick) => tick.x >= 0 && tick.x <= 600)).toBe(true);
+  });
+
+  it("tracks manual ranges until autoscale is requested", () => {
+    const scale = new PriceScale();
+    scale.setBounds(0, 100);
+    scale.setPriceRange(100, 200, 0);
+    expect(scale.manual).toBe(false);
+    scale.setManualRange(120, 180);
+    expect(scale.manual).toBe(true);
+    closeTo(scale.fromY(100), 120);
+    closeTo(scale.fromY(0), 180);
+    scale.setPriceRange(100, 200, 0);
+    expect(scale.manual).toBe(false);
+    scale.setManualRange(120, 180);
+    scale.clearManualRange();
+    expect(scale.manual).toBe(false);
+  });
+
+  it("formats raw percent-valued series without changing their transform", () => {
+    const scale = new PriceScale();
+    scale.setBounds(0, 100);
+    scale.labelMode = "percent";
+    scale.setPriceRange(-25, 0, 0);
+    expect(scale.mode).toBe("linear");
+    expect(scale.label(-12.345)).toBe("-12.35%");
+    expect(scale.toY(-12.345)).toBeGreaterThan(0);
+  });
+
+  it("exposes a shared coordinate space for renderers and hit-testing", () => {
+    const time = new TimeScale();
+    time.setBounds(0, 500);
+    time.barSpacing = 10;
+    time.firstBar = 5;
+    const price = new PriceScale();
+    price.setBounds(10, 200);
+    price.setPriceRange(100, 200, 0);
+    const layout = {
+      width: 560,
+      height: 240,
+      top: 8,
+      plotLeft: 0,
+      plotRight: 500,
+      plotWidth: 500,
+      plotBottom: 210,
+      priceAxisW: 60,
+      timeAxisH: 30,
+      main: { top: 10, bottom: 200, height: 190 },
+      volume: null,
+      rsi: null,
+      volumeHeight: 30,
+    };
+    const space = new CoordinateSpace(layout, time, price);
+    const point = space.pointFor(10, 150);
+    closeTo(point.x, 55);
+    closeTo(space.indexAtX(point.x), 10);
+    closeTo(space.priceAtY(point.y), 150);
+    expect(space.isInMain(55, 50)).toBe(true);
+    expect(space.isInMain(520, 50)).toBe(false);
+    expect(space.isInPlot(55, 205)).toBe(true);
+    expect(space.chartToScreen(10, 150)).toEqual(point);
+    const chart = space.screenToChart(point.x, point.y);
+    closeTo(chart.index, 10);
+    closeTo(chart.price, 150);
   });
 });

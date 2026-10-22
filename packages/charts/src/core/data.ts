@@ -2,12 +2,27 @@
 
 import type { Bar, Timeframe } from "./types.js";
 
-interface SymbolSpec {
+export interface SymbolSpec {
   seed: number;
   start: number;
   drift: number;
   vol: number;
   baseVolume: number;
+}
+
+export interface SymbolInfo {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  type: "equity" | "etf";
+}
+
+export interface SessionInfo {
+  timezone: string;
+  open: string;
+  close: string;
+  weekdays: number[];
 }
 
 const NVDA_SPEC: SymbolSpec = { seed: 41, start: 42, drift: 0.0010, vol: 0.026, baseVolume: 42e6 };
@@ -20,6 +35,50 @@ const SYMBOL_SPECS: Record<string, SymbolSpec> = {
 };
 
 export const SYMBOLS = Object.keys(SYMBOL_SPECS);
+
+export const SYMBOL_INFO: Record<string, SymbolInfo> = {
+  NVDA: { symbol: "NVDA", name: "NVIDIA Corp.", exchange: "NASDAQ", currency: "USD", type: "equity" },
+  AAPL: { symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", currency: "USD", type: "equity" },
+  MSFT: { symbol: "MSFT", name: "Microsoft Corp.", exchange: "NASDAQ", currency: "USD", type: "equity" },
+  SPY: { symbol: "SPY", name: "SPDR S&P 500 ETF", exchange: "NYSE Arca", currency: "USD", type: "etf" },
+};
+
+export const SESSION_INFO: SessionInfo = {
+  timezone: "America/New_York",
+  open: "09:30",
+  close: "16:00",
+  weekdays: [1, 2, 3, 4, 5],
+};
+
+/**
+ * Validate/sort bars and repair the OHLC envelope. Duplicate timestamps keep
+ * the last supplied bar. Invalid rows are dropped rather than silently painted.
+ */
+export function normalizeBars(bars: readonly Bar[]): Bar[] {
+  const byTime = new Map<number, Bar>();
+  for (const bar of bars) {
+    if (
+      !Number.isFinite(bar.t) ||
+      !Number.isFinite(bar.o) ||
+      !Number.isFinite(bar.h) ||
+      !Number.isFinite(bar.l) ||
+      !Number.isFinite(bar.c)
+    ) {
+      continue;
+    }
+    const high = Math.max(bar.o, bar.h, bar.c);
+    const low = Math.min(bar.o, bar.l, bar.c);
+    byTime.set(bar.t, {
+      t: bar.t,
+      o: bar.o,
+      h: high,
+      l: low,
+      c: bar.c,
+      v: Number.isFinite(bar.v) ? Math.max(0, bar.v) : 0,
+    });
+  }
+  return [...byTime.values()].sort((a, b) => a.t - b.t);
+}
 
 export const TIMEFRAMES: Timeframe[] = ["1D", "1W", "1M"];
 
@@ -132,28 +191,115 @@ export function resampleBars(bars: readonly Bar[], timeframe: Timeframe): Bar[] 
 
 export class MockFeed {
   readonly delay: number;
+  readonly count: number;
   private readonly daily = new Map<string, Bar[]>();
+  private readonly snapshots = new Map<string, Bar[]>();
 
-  constructor({ delay = 170 }: { delay?: number } = {}) {
+  constructor({ delay = 170, count = 2000 }: { delay?: number; count?: number } = {}) {
     this.delay = delay;
+    this.count = count;
   }
 
   dailyFor(symbol: string): Bar[] {
     let bars = this.daily.get(symbol);
     if (!bars) {
-      bars = generateDailyBars(symbol);
+      bars = generateDailyBars(symbol, this.count);
       this.daily.set(symbol, bars);
     }
     return bars;
   }
 
   snapshot(symbol: string, timeframe: Timeframe): Bar[] {
-    return resampleBars(this.dailyFor(symbol), timeframe);
+    const key = `${symbol}|${timeframe}|${this.count}`;
+    let bars = this.snapshots.get(key);
+    if (!bars) {
+      bars = resampleBars(this.dailyFor(symbol), timeframe);
+      this.snapshots.set(key, bars);
+    }
+    return bars;
   }
 
   async load(symbol: string, timeframe: Timeframe): Promise<Bar[]> {
     await new Promise((resolve) => setTimeout(resolve, this.delay));
     return this.snapshot(symbol, timeframe);
+  }
+}
+
+/**
+ * Small bounded cache for historical range requests. Keys are supplied by the
+ * adapter (symbol/timeframe/range) so this stays independent of a feed vendor.
+ */
+export class BarRangeCache<T> {
+  readonly maxEntries: number;
+  private readonly entries = new Map<string, T>();
+
+  constructor({ maxEntries = 128 }: { maxEntries?: number } = {}) {
+    this.maxEntries = Math.max(1, maxEntries);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: string): T | undefined {
+    const value = this.entries.get(key);
+    if (value !== undefined) {
+      this.entries.delete(key);
+      this.entries.set(key, value);
+    }
+    return value;
+  }
+
+  set(key: string, value: T): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, value);
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+/** One deterministic synthetic tick, used by the append/streaming path. */
+export function nextStreamingBar(previous: Bar, random: () => number = Math.random): Bar {
+  const spread = Math.max(0.01, previous.c * 0.0008);
+  const close = Math.max(0.01, previous.c + (random() - 0.5) * spread * 2);
+  const open = previous.c;
+  return {
+    t: previous.t + 60_000,
+    o: open,
+    h: Math.max(open, close) + random() * spread,
+    l: Math.min(open, close) - random() * spread,
+    c: close,
+    v: Math.max(1, Math.round(previous.v * (0.2 + random() * 0.3))),
+  };
+}
+
+/** Coalesces concurrent range loads with the same key. */
+export class FeedRequestManager<T> {
+  private readonly inflight = new Map<string, Promise<T>>();
+
+  get size(): number {
+    return this.inflight.size;
+  }
+
+  run(key: string, load: () => Promise<T>): Promise<T> {
+    const existing = this.inflight.get(key);
+    if (existing) return existing;
+    const request = load().finally(() => {
+      if (this.inflight.get(key) === request) this.inflight.delete(key);
+    });
+    this.inflight.set(key, request);
+    return request;
+  }
+
+  clear(): void {
+    this.inflight.clear();
   }
 }
 
@@ -164,6 +310,7 @@ export class MockFeed {
 export class DataStore {
   readonly maxBars: number;
   bars: Bar[] = [];
+  revision = 0;
 
   constructor({ maxBars = 50000 }: { maxBars?: number } = {}) {
     this.maxBars = maxBars;
@@ -175,6 +322,28 @@ export class DataStore {
 
   setBars(bars: readonly Bar[]): void {
     this.bars = bars.slice(-this.maxBars);
+    this.revision += 1;
+  }
+
+  append(bar: Bar): void {
+    if (this.bars.length >= this.maxBars) this.bars.shift();
+    this.bars.push(bar);
+    this.revision += 1;
+  }
+
+  upsertLast(bar: Bar): void {
+    const last = this.bars[this.bars.length - 1];
+    if (!last) {
+      this.append(bar);
+      return;
+    }
+    if (bar.t === last.t) {
+      this.bars[this.bars.length - 1] = bar;
+    } else if (bar.t > last.t) {
+      this.append(bar);
+      return;
+    }
+    this.revision += 1;
   }
 
   prepend(bars: readonly Bar[]): number {
@@ -184,11 +353,16 @@ export class DataStore {
     const older = bars.filter((bar) => bar.t < firstTime);
     if (!older.length) return 0;
     this.bars = [...older, ...this.bars].slice(-this.maxBars);
+    this.revision += 1;
     return older.length;
   }
 
   at(index: number): Bar | null {
     return this.bars[index] ?? null;
+  }
+
+  first(): Bar | null {
+    return this.bars[0] ?? null;
   }
 
   last(): Bar | null {

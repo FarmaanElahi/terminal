@@ -2,7 +2,7 @@
 
 **Scope:** how Atlas turns a viewport + data + studies + drawings into pixels. This document is the contract for the renderer and the source of the golden-image test plan.
 
-The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a `ChartTypeRenderer` registry with a prepared-series contract (candle, hollow, OHLC/HLC, high-low, line, step, area, columns, baseline, Renko, Heikin Ashi), per-chart-type options, volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
+The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a `ChartTypeRenderer` registry with a prepared-series contract (candle, CandleVolume, hollow, OHLC/HLC, classic HLC, high-low, line, line with markers, step, area, HLC area, columns, baseline, Renko, line break, Kagi, point & figure, Heikin Ashi), per-chart-type options, volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
 
 ---
 
@@ -227,6 +227,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 - Candle geometry plus a volume histogram anchored at the pane bottom.
 - Color the volume by candle direction; cap height to the overlay region.
 - If a volume study is separately enabled, avoid duplicate histograms.
+- **Current spike:** the candle painter reuses the main volume overlay, which is forced on for this chart type. The volume study toggle does not create a second histogram.
 
 ### 7.3 Hollow candles
 
@@ -248,6 +249,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 
 - High-low line with a close tick on the right; a small horizontal dash for the prior close (if provided).
 - Ensure the prior-close marker does not overlap the current bar at high density.
+- **Current spike:** the prior-close dash is drawn in the muted theme color; direction is derived from the previous close, with the bar body as the fallback for the first bar.
 
 ### 7.7 Line
 
@@ -260,6 +262,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 - Line plus a marker at each bar or at selected events (signals, alerts).
 - Marker shapes: circle, square, diamond, arrow up/down. Size in screen px, not data units.
 - Collision rule: skip markers when spacing is below a threshold unless `alwaysShow` is set.
+- **Current spike:** a filled circle is drawn at every close when `barSpacing >= 6`; the signal/event input and alternate marker shapes remain production targets.
 
 ### 7.9 Step line
 
@@ -276,6 +279,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 
 - Area from the close line to the low line, with the high-low envelope rendered as a thin line.
 - Avoid double-filling the baseline.
+- **Current spike:** close-to-low fill plus separate faint high and low paths; the close line is painted last. The fill is clipped to the pane.
 
 ### 7.12 Columns
 
@@ -332,6 +336,7 @@ HA.low   = min(low, HA.open, HA.close)
 - Three-line break by default: a new line only when the close breaks the previous N lines’ extremes.
 - Each line is a vertical box/line at the next index; color by direction.
 - Define the reversal rule and “new line” price explicitly; tests cover continuations and reversals.
+- **Current spike:** `lineBreakLines` defaults to 3 (clamped to 1–100). The first bar seeds a close-to-close line; later closes add a line only above the highest high or below the lowest low of the previous N display lines. The new line opens at the prior line’s close, carries the confirming source index/time, and is capped at 50,000 lines. Studies evaluate on line closes (`studySource: "display"`), and volume is copied from the confirming source bar.
 
 ### 7.19 Kagi
 
@@ -339,6 +344,7 @@ HA.low   = min(low, HA.open, HA.close)
 - Line thickness changes at reversals; optional color change.
 - The time axis uses source times for the vertices; the x-spacing is index-based unless time mode is enabled.
 - Handle the initial line and insufficient data without dividing by zero.
+- **Current spike:** `kagiReversal` is an absolute price amount (default 1% of the first close). A line extends to new close extremes; a reversal finalizes it at the prior extreme and opens the next line there. Yang lines use a heavier stroke than yin lines, the confirming source index/time is retained, and studies evaluate on line closes. Percent/ATR sizing and shoulder/waist labels remain production targets.
 
 ### 7.20 Point & Figure
 
@@ -347,13 +353,18 @@ HA.low   = min(low, HA.open, HA.close)
 - X/O glyphs are drawn with strokes, not fonts, to keep pixel scaling crisp.
 - Time labels at column starts; crosshair maps a column to its source time range.
 - Large price ranges require culling glyphs outside the pane.
+- **Current spike:** `pointFigureBoxSize` is an absolute price amount (default 1% of the first close) and `pointFigureReversal` defaults to 3 boxes. Closes are mapped to floor box levels; columns are index-spaced and mapped back to the bar that last extended or reversed them. `v` stores the box count so the painter can draw X/O strokes without a second column type. The volume overlay is suppressed because `v` is not volume and volume plays no role in the P&F transform. Studies evaluate on the column series.
 
 ### Shared chart-type contract
 
 ```ts
 interface ChartTypeOptions {
-  renkoBrickSize?: number;  // absolute price units; default 1% of first close
-  baselinePrice?: number;   // default first visible close
+  renkoBrickSize?: number;       // absolute price units; default 1% of first close
+  baselinePrice?: number;        // default first visible close
+  lineBreakLines?: number;       // default 3
+  kagiReversal?: number;         // absolute price units; default 1% of first close
+  pointFigureBoxSize?: number;   // absolute price units; default 1% of first close
+  pointFigureReversal?: number;  // boxes; default 3
 }
 
 interface PreparedSeries {
@@ -616,7 +627,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Capability | Spike | Production target |
 | --- | --- | --- |
 | Layers | 4 canvases | 6 canvases / cached sublayers |
-| Chart types | 12 of 20 + volume | All 20 |
+| Chart types | 19 of 20 + volume | All 20 |
 | Studies | SMA, EMA (function), BB, RSI, volume | All 41 + custom |
 | Drawings | Trend line, horizontal, rectangle | ~97 |
 | Pan/zoom | Wheel + drag, cursor anchor | Wheel, trackpad, pinch, keyboard, axis zoom |
@@ -627,7 +638,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Workers | None | Studies/profiles/replay |
 | Replay | None | Full |
 | Accessibility | Labels + keyboard basics | Full semantic mirror + screen reader |
-| Tests | 50 unit + Playwright pass | Full pyramid + goldens + perf |
+| Tests | 53 unit + Playwright pass | Full pyramid + goldens + perf |
 
 The renderer’s public painter contract is stable enough that adding chart types and studies does not require touching the layer pipeline.
 

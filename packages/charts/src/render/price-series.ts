@@ -167,6 +167,39 @@ function paintHlc(context: PriceSeriesPaintContext): void {
   }
 }
 
+function paintClassicHlc(context: PriceSeriesPaintContext): void {
+  const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
+  const tick = Math.max(2, Math.min(5, barSpacing * 0.34));
+
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const x = xFor(index);
+    if (!inHorizontalRange(x, plotRight)) continue;
+    const wickX = Math.round(x) + 0.5;
+    const yClose = yFor(bar.c);
+    const previous = index > 0 ? bars[index - 1] : undefined;
+
+    ctx.strokeStyle = closeIsRising(bars, index, bar) ? theme.up : theme.down;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(wickX, yFor(bar.h));
+    ctx.lineTo(wickX, yFor(bar.l));
+    ctx.moveTo(wickX, yClose);
+    ctx.lineTo(wickX + tick, yClose);
+    ctx.stroke();
+
+    if (previous) {
+      const yPrevious = yFor(previous.c);
+      ctx.strokeStyle = theme.faint;
+      ctx.beginPath();
+      ctx.moveTo(wickX - tick, yPrevious);
+      ctx.lineTo(wickX, yPrevious);
+      ctx.stroke();
+    }
+  }
+}
+
 function paintHighLow(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, plotRight } = context;
 
@@ -291,6 +324,27 @@ function paintLine(context: PriceSeriesPaintContext): void {
   strokeCloseLine(context.ctx, closePoints(context), false, context.theme.series);
 }
 
+function paintLineMarkers(context: PriceSeriesPaintContext): void {
+  paintLine(context);
+  const { ctx, theme, barSpacing, plotRight } = context;
+  if (barSpacing < 6) return;
+
+  const radius = Math.min(3.2, Math.max(1.8, barSpacing * 0.2));
+  const points = closePoints(context);
+  ctx.save();
+  ctx.fillStyle = theme.series;
+  ctx.strokeStyle = theme.pane;
+  ctx.lineWidth = 1.2;
+  for (const point of points) {
+    if (point.x < -12 || point.x > plotRight + 12) continue;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function paintStep(context: PriceSeriesPaintContext): void {
   strokeCloseLine(context.ctx, closePoints(context), true, context.theme.series);
 }
@@ -324,18 +378,154 @@ function paintArea(context: PriceSeriesPaintContext): void {
   strokeCloseLine(ctx, points, false, theme.series);
 }
 
+function paintHlcArea(context: PriceSeriesPaintContext): void {
+  const { ctx, bars, visible, xFor, yFor, theme, plotRight, paneTop, paneBottom } = context;
+  const points = closePoints(context);
+  if (!points.length) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, paneTop, plotRight, Math.max(0, paneBottom - paneTop));
+  ctx.clip();
+
+  let started = false;
+  ctx.beginPath();
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const x = xFor(index);
+    if (!started) {
+      ctx.moveTo(x, yFor(bar.c));
+      started = true;
+    } else {
+      ctx.lineTo(x, yFor(bar.c));
+    }
+  }
+  for (let index = visible.to; index >= visible.from; index -= 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    ctx.lineTo(xFor(index), yFor(bar.l));
+  }
+  if (started) {
+    ctx.closePath();
+    ctx.fillStyle = theme.seriesSoft;
+    ctx.fill();
+  }
+
+  // High/low envelope.
+  ctx.strokeStyle = theme.faint;
+  ctx.lineWidth = 1;
+  for (const field of ["h", "l"] as const) {
+    ctx.beginPath();
+    let drawing = false;
+    for (let index = visible.from; index <= visible.to; index += 1) {
+      const bar = bars[index];
+      if (!bar) continue;
+      const x = xFor(index);
+      const y = yFor(bar[field]);
+      if (!drawing) {
+        ctx.moveTo(x, y);
+        drawing = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    if (drawing) ctx.stroke();
+  }
+
+  strokeCloseLine(ctx, points, false, theme.series);
+  ctx.restore();
+}
+
+/**
+ * Kagi lines are vertical strokes; yang (rising) lines are heavier than yin
+ * lines, matching the traditional weight change at a reversal.
+ */
+function paintKagi(context: PriceSeriesPaintContext): void {
+  const { ctx, bars, visible, xFor, yFor, theme, plotRight } = context;
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const x = xFor(index);
+    if (!inHorizontalRange(x, plotRight)) continue;
+    const rising = bar.c >= bar.o;
+    ctx.strokeStyle = rising ? theme.up : theme.down;
+    ctx.lineWidth = rising ? 2.2 : 1.3;
+    ctx.beginPath();
+    const lineX = Math.round(x) + 0.5;
+    ctx.moveTo(lineX, yFor(bar.o));
+    ctx.lineTo(lineX, yFor(bar.c));
+    ctx.stroke();
+  }
+}
+
+function paintPointFigure(context: PriceSeriesPaintContext): void {
+  const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
+
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const x = xFor(index);
+    if (!inHorizontalRange(x, plotRight)) continue;
+
+    const boxes = Math.max(1, Math.round(bar.v));
+    const boxHeight = Math.abs(yFor(bar.c) - yFor(bar.o)) / boxes;
+    const radius = Math.min(barSpacing * 0.32, boxHeight * 0.34, 7);
+    const rising = bar.c >= bar.o;
+
+    // At low zoom, fall back to one crisp column per P&F column instead of
+    // drawing unreadable sub-pixel glyphs.
+    if (barSpacing < 1.2 || radius < 0.8) {
+      ctx.strokeStyle = rising ? theme.up : theme.down;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const columnX = Math.round(x) + 0.5;
+      ctx.moveTo(columnX, yFor(bar.h));
+      ctx.lineTo(columnX, yFor(bar.l));
+      ctx.stroke();
+      continue;
+    }
+
+    const lowPrice = Math.min(bar.o, bar.c);
+    const boxSize = Math.abs(bar.c - bar.o) / boxes;
+    ctx.strokeStyle = rising ? theme.up : theme.down;
+    ctx.lineWidth = Math.max(1, Math.min(2, radius * 0.6));
+    for (let box = 0; box < boxes; box += 1) {
+      const price = lowPrice + (box + 0.5) * boxSize;
+      const y = yFor(price);
+      ctx.beginPath();
+      if (rising) {
+        ctx.moveTo(x - radius, y - radius);
+        ctx.lineTo(x + radius, y + radius);
+        ctx.moveTo(x - radius, y + radius);
+        ctx.lineTo(x + radius, y - radius);
+      } else {
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+      }
+      ctx.stroke();
+    }
+  }
+}
+
 export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {
   candle: (context) => paintCandles(context, false),
+  "candle-volume": (context) => paintCandles(context, false),
   hollow: (context) => paintCandles(context, true),
   ohlc: paintOhlc,
   hlc: paintHlc,
+  "classic-hlc": paintClassicHlc,
   "high-low": paintHighLow,
   line: paintLine,
+  "line-markers": paintLineMarkers,
   step: paintStep,
   area: paintArea,
+  "hlc-area": paintHlcArea,
   columns: paintColumns,
   baseline: paintBaseline,
   renko: (context) => paintCandles(context, false),
+  "line-break": paintColumns,
+  kagi: paintKagi,
+  "point-figure": paintPointFigure,
   "heikin-ashi": (context) => paintCandles(context, false),
 };
 
@@ -361,16 +551,23 @@ function makeRenderer(id: ChartType): ChartTypeRenderer {
 
 export const CHART_TYPE_RENDERERS: Record<ChartType, ChartTypeRenderer> = {
   candle: makeRenderer("candle"),
+  "candle-volume": makeRenderer("candle-volume"),
   hollow: makeRenderer("hollow"),
   ohlc: makeRenderer("ohlc"),
   hlc: makeRenderer("hlc"),
+  "classic-hlc": makeRenderer("classic-hlc"),
   "high-low": makeRenderer("high-low"),
   line: makeRenderer("line"),
+  "line-markers": makeRenderer("line-markers"),
   step: makeRenderer("step"),
   area: makeRenderer("area"),
+  "hlc-area": makeRenderer("hlc-area"),
   columns: makeRenderer("columns"),
   baseline: makeRenderer("baseline"),
   renko: makeRenderer("renko"),
+  "line-break": makeRenderer("line-break"),
+  kagi: makeRenderer("kagi"),
+  "point-figure": makeRenderer("point-figure"),
   "heikin-ashi": makeRenderer("heikin-ashi"),
 };
 

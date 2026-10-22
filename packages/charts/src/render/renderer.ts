@@ -389,8 +389,11 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   const xFor = (index: number): number => timeScale.xForIndex(index);
   const yFor = (price: number): number => priceScale.toY(price);
 
-  // Volume histogram sits behind the price series.
-  if (show.volume) {
+  // Volume histogram sits behind the price series. CandleVolume forces it on;
+  // point & figure stores box counts in `v`, so it never renders volume.
+  const showVolume =
+    chartType === "candle-volume" || (show.volume && chartType !== "point-figure");
+  if (showVolume) {
     let maxVolume = 0;
     for (let i = visible.from; i <= visible.to; i += 1) {
       const bar = bars[i];

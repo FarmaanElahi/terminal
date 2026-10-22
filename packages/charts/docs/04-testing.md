@@ -54,7 +54,7 @@ pnpm --filter @terminal/charts demo:verify
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 50 passing
+### 3.1 Unit tests: 53 passing
 
 #### `tests/scale.test.ts` — 12 tests
 
@@ -100,13 +100,13 @@ pnpm --filter @terminal/charts demo:verify
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
 | I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
 
-#### `tests/chart-types.test.ts` — 15 tests
+#### `tests/chart-types.test.ts` — 18 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
 | CT-01 | Option registry | IDs are unique and every option resolves back to itself |
-| CT-02 | Runtime validation | Known IDs pass; `footprint`, null, and non-string values fail |
-| CT-03 | Scaling policy | Line/step/area/baseline are close-only; columns/Renko/candle/Heikin Ashi use high/low |
+| CT-02 | Runtime validation | Known IDs pass; `footprint`, `drawdowns`, null, and non-string values fail |
+| CT-03 | Scaling policy | Line-family/baseline are close-only; the remaining types use high/low |
 | CT-04 | Heikin Ashi seed | First bar uses `(open + close) / 2` for open and the four-price mean for close |
 | CT-05 | Heikin Ashi recurrence | Recursive open, high/low envelope, timestamps, and volume are preserved |
 | CT-06 | Display-series contract | Raw charts retain the input reference; Heikin Ashi returns a transformed copy |
@@ -114,11 +114,14 @@ pnpm --filter @terminal/charts demo:verify
 | CT-08 | Heikin Ashi mapping | Display bars remain mapped to their raw source bars |
 | CT-09 | Renko bricks | Close-based brick sequence, source indices, timestamps, and split volume |
 | CT-10 | Renko default | Default brick size produces a non-empty sequence with a source map |
-| CT-11 | Sequence mapping | Display bars can map to non-identity source indices |
-| CT-12 | Mapping validation | A mismatched display-to-source mapping is rejected |
-| CT-13 | Renderer coverage | Exactly one renderer per chart-type option |
-| CT-14 | Painter coverage | Exactly one registered price painter per chart-type option |
-| CT-15 | Empty input | Transform, prepared-series, and display helpers handle empty input |
+| CT-11 | Line break | N-line close-break sequence, source indices, times, and display studies |
+| CT-12 | Kagi | Reversal amount changes direction at the prior extreme; delayed reversal fixture |
+| CT-13 | Point & figure | Box levels, reversal columns, box counts in `v`, and source mapping |
+| CT-14 | Sequence mapping | Display bars can map to non-identity source indices |
+| CT-15 | Mapping validation | A mismatched display-to-source mapping is rejected |
+| CT-16 | Renderer coverage | Exactly one renderer per chart-type option |
+| CT-17 | Painter coverage | Exactly one registered price painter per chart-type option |
+| CT-18 | Empty input | Transform, prepared-series, and display helpers handle empty input |
 
 #### `tests/drawings.test.ts` — 6 tests
 
@@ -141,8 +144,9 @@ pnpm --filter @terminal/charts demo:verify
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;
-- all twelve chart-type painters switch without errors and keep the legend label in sync;
-- Renko switches to a derived brick sequence, maps the display bars back to source bars, and evaluates studies on the display series;
+- all nineteen chart-type painters switch without errors and keep the legend label in sync;
+- Renko, line break, Kagi, and point & figure switch to derived display sequences, map display bars back to source bars, and evaluate studies on the display series;
+- a larger `renkoBrickSize` reduces the Renko display length and rebases the right-pinned viewport;
 - weekly switch produces 401 bars and clears keyed drawings as designed;
 - light theme applies;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;
@@ -343,7 +347,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Spike unit suite (50) + verify script green.
+- Spike unit suite (53) + verify script green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

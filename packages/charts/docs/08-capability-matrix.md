@@ -8,30 +8,30 @@ Legend: `●` implemented in spike · `○` planned · `—` not applicable / de
 
 ## 1. Chart types (20 observed)
 
-Current spike coverage: **12 of 20** chart types. The first wave uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types can return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path; Renko proves the sequence path, including display-based studies (`studySource: "display"`). `ChartTypeOptions` currently exposes `renkoBrickSize` and `baselinePrice`. Transform-heavy types remain specified-but-unbuilt; footprint and session profile are separate overlay/study families, not chart types.
+Current spike coverage: **19 of 20** chart types; only Drawdowns remains. It depends on the percent-scale/pane contract rather than a price-series transform. The implementation uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path; Renko, line break, Kagi, and point & figure prove the sequence path, including display-based studies (`studySource: "display"`). `ChartTypeOptions` currently exposes `renkoBrickSize`, `baselinePrice`, `lineBreakLines`, `kagiReversal`, `pointFigureBoxSize`, and `pointFigureReversal`. Footprint and session profile remain separate overlay/study families, not chart types.
 
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
 | 1 | Candle | ● | ○ | Body/wick geometry, hollow/doji, density fallback |
-| 2 | CandleVolume | ○ | ○ | Covered by candle + volume study; separate selector deferred |
+| 2 | CandleVolume | ● | ○ | Candle painter + forced volume overlay; no duplicate study histogram |
 | 3 | Hollow candles | ● | ○ | Hollow rising, filled falling, 1px border |
 | 4 | OHLC bars | ● | ○ | Open/close ticks, high-low range |
 | 5 | HLC | ● | ○ | Close tick only; direction derived from previous close |
-| 6 | Classic HLC | ○ | ○ | Prior-close dash semantics (?) |
+| 6 | Classic HLC | ● | ○ | Close tick + muted prior-close dash; dense-overlap rule pending |
 | 7 | Line | ● | ○ | Close path, gaps, width, last point |
-| 8 | Line with markers | ○ | ○ | Marker shapes, collision, signals |
+| 8 | Line with markers | ● | ○ | Circle at every close above the spacing threshold; signals/shapes pending |
 | 9 | Step line | ● | ○ | After-step path, extension |
 | 10 | Area | ● | ○ | Close baseline, gradient, clipping |
-| 11 | HLC area | ○ | ○ | High-low envelope + fill |
+| 11 | HLC area | ● | ○ | Close-to-low clipped fill + faint high/low envelope |
 | 12 | Columns | ● | ○ | Filled body + high-low wick; full-range scaling |
 | 13 | High-low | ● | ○ | Range line; direction from previous close, no shade yet |
 | 14 | Heikin Ashi | ● | ○ | Transform seed/recurrence; raw OHLC legend |
 | 15 | Baseline | ● | ○ | First-visible/user baseline, clipped two-tone fill; absolute scale |
 | 16 | Drawdowns | ○ | ○ | Peak anchor, percent scale, history window |
 | 17 | Renko | ● | ○ | Close-based bricks, absolute/1% size, source map, display-based studies; ATR and reversal count pending |
-| 18 | Line break | ○ | ○ | 3-line rule, reverse/continuation |
-| 19 | Kagi | ○ | ○ | Reversal amount, thickness, time mapping |
-| 20 | Point & figure | ○ | ○ | Box/reversal, X/O glyphs, column time |
+| 18 | Line break | ● | ○ | N-line close-break, source map, display studies; intrabar rule pending |
+| 19 | Kagi | ● | ○ | Absolute reversal, yang/yin stroke weight, source map; percent/ATR pending |
+| 20 | Point & figure | ● | ○ | Box/reversal, stroked X/O, box count in `v`, volume suppressed |
 
 **Gate:** all 20 have transform tests, edge fixtures, legend semantics, and goldens at three densities.
 
@@ -290,7 +290,7 @@ Track coverage as data, not prose:
 
 ```json
 {
-  "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 12, "spikeTested": 12, "implemented": 0, "tested": 0 },
+  "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 19, "spikeTested": 19, "implemented": 0, "tested": 0 },
   "studies": { "observed": 41, "specified": 41, "implemented": 0, "numericallyVerified": 0 },
   "drawings": { "observed": 97, "specified": 0, "implemented": 0, "tested": 0 },
   "plugins": { "observed": 45, "mapped": 0, "sdkVerified": 0 },

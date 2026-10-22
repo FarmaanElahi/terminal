@@ -37,6 +37,13 @@ describe("chart types", () => {
     expect(ids).toContain("columns");
     expect(ids).toContain("baseline");
     expect(ids).toContain("renko");
+    expect(ids).toContain("candle-volume");
+    expect(ids).toContain("classic-hlc");
+    expect(ids).toContain("hlc-area");
+    expect(ids).toContain("line-markers");
+    expect(ids).toContain("line-break");
+    expect(ids).toContain("kagi");
+    expect(ids).toContain("point-figure");
     for (const id of ids) {
       expect(chartTypeOption(id).id).toBe(id);
     }
@@ -45,18 +52,27 @@ describe("chart types", () => {
   it("validates chart type identifiers at the runtime boundary", () => {
     expect(isChartType("candle")).toBe(true);
     expect(isChartType("renko")).toBe(true);
+    expect(isChartType("point-figure")).toBe(true);
     expect(isChartType("footprint")).toBe(false);
+    expect(isChartType("drawdowns")).toBe(false);
     expect(isChartType(null)).toBe(false);
     expect(isChartType(12)).toBe(false);
   });
 
-  it("uses close-only scaling for line, step, area, and baseline", () => {
+  it("uses close-only scaling for line-family chart types", () => {
     expect(isCloseOnlyChartType("line")).toBe(true);
+    expect(isCloseOnlyChartType("line-markers")).toBe(true);
     expect(isCloseOnlyChartType("step")).toBe(true);
     expect(isCloseOnlyChartType("area")).toBe(true);
     expect(isCloseOnlyChartType("baseline")).toBe(true);
     expect(isCloseOnlyChartType("columns")).toBe(false);
     expect(isCloseOnlyChartType("renko")).toBe(false);
+    expect(isCloseOnlyChartType("candle-volume")).toBe(false);
+    expect(isCloseOnlyChartType("classic-hlc")).toBe(false);
+    expect(isCloseOnlyChartType("hlc-area")).toBe(false);
+    expect(isCloseOnlyChartType("line-break")).toBe(false);
+    expect(isCloseOnlyChartType("kagi")).toBe(false);
+    expect(isCloseOnlyChartType("point-figure")).toBe(false);
     expect(isCloseOnlyChartType("candle")).toBe(false);
     expect(isCloseOnlyChartType("heikin-ashi")).toBe(false);
   });
@@ -102,6 +118,10 @@ describe("chart types", () => {
   it("returns only a transformed series for Heikin Ashi", () => {
     expect(barsForChartType(sample, "candle")).toBe(sample);
     expect(barsForChartType(sample, "line")).toBe(sample);
+    expect(barsForChartType(sample, "candle-volume")).toBe(sample);
+    expect(barsForChartType(sample, "classic-hlc")).toBe(sample);
+    expect(barsForChartType(sample, "hlc-area")).toBe(sample);
+    expect(barsForChartType(sample, "line-markers")).toBe(sample);
     const transformed = barsForChartType(sample, "heikin-ashi");
     expect(transformed).not.toBe(sample);
     expect(transformed).toEqual(toHeikinAshi(sample));
@@ -164,6 +184,54 @@ describe("chart types", () => {
     expect(prepared.sourceIndexAt(0)).toBeGreaterThan(0);
   });
 
+  it("prepares N-line break lines with a source mapping", () => {
+    const prepared = prepareChartSeries(sample, "line-break");
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.studySource).toBe("display");
+    expect(prepared.bars).toHaveLength(3);
+    expect(prepared.sourceIndex).toEqual([0, 1, 2]);
+    expect(prepared.bars.map((bar) => [bar.o, bar.c])).toEqual([
+      [10, 12],
+      [12, 14],
+      [14, 9],
+    ]);
+    expect(prepared.bars.map((bar) => bar.t)).toEqual([1, 2, 3]);
+    expect(prepared.sourceIndexAt(1)).toBe(1);
+    expect(prepared.timeAt(2)).toBe(3);
+  });
+
+  it("prepares Kagi lines and changes direction at the reversal amount", () => {
+    const prepared = prepareChartSeries(sample, "kagi", { kagiReversal: 1 });
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.studySource).toBe("display");
+    expect(prepared.bars).toHaveLength(2);
+    expect(prepared.sourceIndex).toEqual([1, 2]);
+    expect(prepared.bars.map((bar) => [bar.o, bar.c, bar.h, bar.l])).toEqual([
+      [12, 14, 14, 12],
+      [14, 9, 14, 9],
+    ]);
+
+    const delayed = prepareChartSeries(sample, "kagi", { kagiReversal: 3 });
+    expect(delayed.bars).toHaveLength(1);
+    expect(delayed.bars.map((bar) => [bar.o, bar.c])).toEqual([[12, 9]]);
+  });
+
+  it("prepares point & figure columns with box counts and reversal logic", () => {
+    const prepared = prepareChartSeries(sample, "point-figure", {
+      pointFigureBoxSize: 1,
+      pointFigureReversal: 3,
+    });
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.studySource).toBe("display");
+    expect(prepared.bars).toHaveLength(2);
+    expect(prepared.sourceIndex).toEqual([1, 2]);
+    expect(prepared.bars.map((bar) => [bar.o, bar.c, bar.h, bar.l, bar.v])).toEqual([
+      [12, 15, 15, 12, 3],
+      [14, 9, 14, 9, 5],
+    ]);
+    expect(prepared.bars.map((bar) => bar.t)).toEqual([2, 3]);
+  });
+
   it("allows sequence chart types to map display bars to source bars", () => {
     const brickA = sample[0];
     const brickB = sample[2];
@@ -211,5 +279,8 @@ describe("chart types", () => {
     expect(prepared.displayIndexForTime(1)).toBe(-1);
     expect(prepared.timeAt(0)).toBe(0);
     expect(prepareChartSeries([], "renko").bars).toEqual([]);
+    expect(prepareChartSeries([], "line-break").bars).toEqual([]);
+    expect(prepareChartSeries([], "kagi").bars).toEqual([]);
+    expect(prepareChartSeries([], "point-figure").bars).toEqual([]);
   });
 });

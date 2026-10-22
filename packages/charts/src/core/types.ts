@@ -7,17 +7,24 @@ export type ChartTool = "cursor" | "trendline" | "hline" | "rect";
 export type DrawingType = Exclude<ChartTool, "cursor">;
 export type ChartType =
   | "candle"
+  | "candle-volume"
   | "hollow"
   | "ohlc"
   | "hlc"
+  | "classic-hlc"
   | "high-low"
   | "line"
+  | "line-markers"
   | "step"
   | "area"
+  | "hlc-area"
   | "columns"
   | "baseline"
   | "renko"
-  | "heikin-ashi";
+  | "heikin-ashi"
+  | "line-break"
+  | "kagi"
+  | "point-figure";
 
 export interface Bar {
   /** Bar open time, UTC epoch milliseconds. */

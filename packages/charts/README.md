@@ -28,17 +28,20 @@ The migrated reference slice covers:
 
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
   resampling.
-- Twelve chart types: candles, hollow candles, OHLC bars, HLC bars, high-low,
-  line, step line, area, columns, baseline, Renko, and Heikin Ashi, with volume,
-  SMA 20, SMA 50, Bollinger Bands, and RSI 14.
+- Nineteen chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
+  bars, classic HLC, high-low, line, line with markers, step line, area, HLC
+  area, columns, baseline, Renko, line break, Kagi, point & figure, and Heikin
+  Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and RSI 14.
 - A shared `ChartTypeRenderer` registry with a prepared-series contract:
   bar-aligned types use an identity source mapping, sequence-based types can
-  supply display-to-source indices, and close-only scaling covers line, step,
-  area, and baseline. Heikin Ashi uses the transformed-series path; Renko uses
-  derived bricks and opts studies into brick closes (`studySource: "display"`).
-  The legend keeps reporting raw OHLC for both.
+  supply display-to-source indices, and close-only scaling covers line, line
+  with markers, step, area, and baseline. Heikin Ashi uses the transformed-series
+  path; Renko, line break, Kagi, and point & figure use derived display
+  sequences and opt studies into display values (`studySource: "display"`).
+  The legend keeps reporting raw OHLC for all types.
 - Per-chart-type options through `chartTypeOptions` / `setChartTypeOptions`:
-  `renkoBrickSize` and `baselinePrice` in this wave, with deterministic defaults.
+  `renkoBrickSize`, `baselinePrice`, `lineBreakLines`, `kagiReversal`,
+  `pointFigureBoxSize`, and `pointFigureReversal`, with deterministic defaults.
 - Linear, logarithmic, and percent price scales.
 - Pan, wheel zoom, crosshair, light OHLC-value magnet, keyboard navigation,
   and reset-to-latest.
@@ -48,7 +51,8 @@ The migrated reference slice covers:
   coalescing, and a responsive reference shell.
 
 This is the first package slice, not the full parity target. The spike currently
-covers 12 of 20 chart types; the complete target remains 20 chart types,
+covers 19 of 20 chart types; only Drawdowns remains, and it depends on the
+percent-scale/pane contract. The complete target remains 20 chart types,
 41 studies, ~97 drawings, and 45 plugin classes. See
 `docs/08-capability-matrix.md` for the inventory and current coverage.
 Scripting/indicator execution is still an open decision; PineTS is a leading

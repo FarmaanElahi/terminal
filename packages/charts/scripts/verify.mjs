@@ -115,7 +115,7 @@ await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: fal
 // Chart type wave: every implemented painter should render without errors and
 // keep the legend label in sync. Heikin Ashi also exercises the transform path.
 report.chartTypes = [];
-for (const chartType of ["hollow", "ohlc", "hlc", "high-low", "line", "step", "area", "columns", "baseline", "renko", "heikin-ashi"]) {
+for (const chartType of ["candle-volume", "hollow", "ohlc", "hlc", "classic-hlc", "high-low", "line", "line-markers", "step", "area", "hlc-area", "columns", "baseline", "renko", "line-break", "kagi", "point-figure", "heikin-ashi"]) {
   await page.locator("#chart-type-select").selectOption(chartType);
   await page.waitForTimeout(90);
   report.chartTypes.push({ chartType, state: await state() });

@@ -14,6 +14,14 @@ export interface ChartTypeOptions {
   renkoBrickSize?: number;
   /** Baseline price. Defaults to the first visible close. */
   baselinePrice?: number;
+  /** Number of prior lines a close must break to add a line-break line. Default 3. */
+  lineBreakLines?: number;
+  /** Kagi reversal amount in price units. Defaults to 1% of the first close. */
+  kagiReversal?: number;
+  /** Point & figure box size in price units. Defaults to 1% of the first close. */
+  pointFigureBoxSize?: number;
+  /** Point & figure reversal distance in boxes. Default 3. */
+  pointFigureReversal?: number;
 }
 
 const DEFAULT_CHART_TYPE: ChartTypeOption = {
@@ -23,22 +31,29 @@ const DEFAULT_CHART_TYPE: ChartTypeOption = {
 };
 
 /**
- * The chart types implemented by this wave. Sequence types such as Kagi,
- * line break, and point & figure remain specified-but-unbuilt; they can join
- * this registry without changing the chart controller.
+ * The chart types implemented by this wave. Drawdowns is the remaining type
+ * and waits on the percent-scale/pane contract; it can join this registry
+ * without changing the chart controller.
  */
 export const CHART_TYPE_OPTIONS: readonly ChartTypeOption[] = [
   DEFAULT_CHART_TYPE,
+  { id: "candle-volume", label: "CandleVolume", closeOnly: false },
   { id: "hollow", label: "Hollow candles", closeOnly: false },
   { id: "ohlc", label: "OHLC bars", closeOnly: false },
   { id: "hlc", label: "HLC bars", closeOnly: false },
+  { id: "classic-hlc", label: "Classic HLC", closeOnly: false },
   { id: "high-low", label: "High-low", closeOnly: false },
   { id: "line", label: "Line", closeOnly: true },
+  { id: "line-markers", label: "Line with markers", closeOnly: true },
   { id: "step", label: "Step line", closeOnly: true },
   { id: "area", label: "Area", closeOnly: true },
+  { id: "hlc-area", label: "HLC area", closeOnly: false },
   { id: "columns", label: "Columns", closeOnly: false },
   { id: "baseline", label: "Baseline", closeOnly: true },
   { id: "renko", label: "Renko", closeOnly: false },
+  { id: "line-break", label: "Line break", closeOnly: false },
+  { id: "kagi", label: "Kagi", closeOnly: false },
+  { id: "point-figure", label: "Point & figure", closeOnly: false },
   { id: "heikin-ashi", label: "Heikin Ashi", closeOnly: false },
 ];
 
@@ -186,17 +201,20 @@ export function createPreparedSeries(
   };
 }
 
-const MAX_RENKO_BRICKS = 50_000;
+const MAX_SEQUENCE_BARS = 50_000;
 
-function renkoBrickSize(bars: readonly Bar[], options: ChartTypeOptions): number {
-  const requested = options.renkoBrickSize;
+function absolutePriceUnit(
+  bars: readonly Bar[],
+  requested: number | undefined,
+  fallbackPercent = 0.01,
+): number {
   if (requested != null && Number.isFinite(requested) && requested > 0) return requested;
   const first = bars[0];
-  return Math.max(0.01, Math.abs(first?.c ?? 1) * 0.01);
+  return Math.max(0.01, Math.abs(first?.c ?? 1) * fallbackPercent);
 }
 
-interface RenkoSeries {
-  bricks: Bar[];
+interface SequenceSeries {
+  bars: Bar[];
   sourceIndex: number[];
 }
 
@@ -206,10 +224,10 @@ interface RenkoSeries {
  * bar that confirmed each brick is retained for hover, legends, and anchors.
  * Volume is split evenly when one source bar confirms several bricks.
  */
-function buildRenko(bars: readonly Bar[], brickSize: number): RenkoSeries {
+function buildRenko(bars: readonly Bar[], brickSize: number): SequenceSeries {
   const bricks: Bar[] = [];
   const sourceIndex: number[] = [];
-  if (!bars.length || !(brickSize > 0)) return { bricks, sourceIndex };
+  if (!bars.length || !(brickSize > 0)) return { bars: bricks, sourceIndex };
 
   const first = bars[0];
   let anchor = first?.c ?? 0;
@@ -219,7 +237,7 @@ function buildRenko(bars: readonly Bar[], brickSize: number): RenkoSeries {
     if (!source) continue;
     let generated = 0;
 
-    while (source.c >= anchor + brickSize && bricks.length < MAX_RENKO_BRICKS) {
+    while (source.c >= anchor + brickSize && bricks.length < MAX_SEQUENCE_BARS) {
       const open = anchor;
       const close = anchor + brickSize;
       bricks.push({ t: source.t, o: open, h: close, l: open, c: close, v: 0 });
@@ -228,7 +246,7 @@ function buildRenko(bars: readonly Bar[], brickSize: number): RenkoSeries {
       generated += 1;
     }
 
-    while (source.c <= anchor - brickSize && bricks.length < MAX_RENKO_BRICKS) {
+    while (source.c <= anchor - brickSize && bricks.length < MAX_SEQUENCE_BARS) {
       const open = anchor;
       const close = anchor - brickSize;
       bricks.push({ t: source.t, o: open, h: open, l: close, c: close, v: 0 });
@@ -245,16 +263,262 @@ function buildRenko(bars: readonly Bar[], brickSize: number): RenkoSeries {
       }
     }
 
-    if (bricks.length >= MAX_RENKO_BRICKS) break;
+    if (bricks.length >= MAX_SEQUENCE_BARS) break;
   }
 
-  return { bricks, sourceIndex };
+  return { bars: bricks, sourceIndex };
+}
+
+/**
+ * N-line break. The first line seeds the sequence; a later close adds a line
+ * only when it clears the high or low of the previous N lines. Lines use
+ * close-to-close bodies, and the confirming source index is retained.
+ */
+function buildLineBreak(bars: readonly Bar[], lineCount: number): SequenceSeries {
+  const lines: Bar[] = [];
+  const sourceIndex: number[] = [];
+  const first = bars[0];
+  if (!first) return { bars: lines, sourceIndex };
+
+  const count = clamp(Math.trunc(Number.isFinite(lineCount) ? lineCount : 3), 1, 100);
+  const firstOpen = first.o;
+  const firstClose = first.c;
+  lines.push({
+    t: first.t,
+    o: firstOpen,
+    h: Math.max(firstOpen, firstClose),
+    l: Math.min(firstOpen, firstClose),
+    c: firstClose,
+    v: first.v,
+  });
+  sourceIndex.push(0);
+
+  for (let index = 1; index < bars.length; index += 1) {
+    const bar = bars[index];
+    const last = lines[lines.length - 1];
+    if (!bar || !last) continue;
+
+    let highest = -Infinity;
+    let lowest = Infinity;
+    for (let cursor = Math.max(0, lines.length - count); cursor < lines.length; cursor += 1) {
+      const line = lines[cursor];
+      if (!line) continue;
+      highest = Math.max(highest, line.h);
+      lowest = Math.min(lowest, line.l);
+    }
+
+    if (bar.c > highest) {
+      lines.push({
+        t: bar.t,
+        o: last.c,
+        h: Math.max(last.c, bar.c),
+        l: Math.min(last.c, bar.c),
+        c: bar.c,
+        v: bar.v,
+      });
+      sourceIndex.push(index);
+    } else if (bar.c < lowest) {
+      lines.push({
+        t: bar.t,
+        o: last.c,
+        h: Math.max(last.c, bar.c),
+        l: Math.min(last.c, bar.c),
+        c: bar.c,
+        v: bar.v,
+      });
+      sourceIndex.push(index);
+    }
+
+    if (lines.length >= MAX_SEQUENCE_BARS) break;
+  }
+
+  return { bars: lines, sourceIndex };
+}
+
+/**
+ * Close-based Kagi. A line extends while price makes new extremes, then a
+ * reversal of the configured amount starts the next line at the prior extreme.
+ */
+function buildKagi(bars: readonly Bar[], reversal: number): SequenceSeries {
+  const lines: Bar[] = [];
+  const sourceIndex: number[] = [];
+  const first = bars[0];
+  if (!first || !(reversal > 0)) return { bars: lines, sourceIndex };
+
+  let direction: 1 | -1 | 0 = 0;
+  let line: Bar | null = null;
+  let lastSource = 0;
+
+  for (let index = 0; index < bars.length; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const price = bar.c;
+
+    if (direction === 0) {
+      if (price >= first.c + reversal) {
+        direction = 1;
+        line = { t: bar.t, o: first.c, h: price, l: first.c, c: price, v: bar.v };
+        lastSource = index;
+      } else if (price <= first.c - reversal) {
+        direction = -1;
+        line = { t: bar.t, o: first.c, h: first.c, l: price, c: price, v: bar.v };
+        lastSource = index;
+      }
+      continue;
+    }
+
+    if (!line) continue;
+
+    if (direction === 1) {
+      if (price > line.h) {
+        line.h = price;
+        line.c = price;
+        line.t = bar.t;
+        line.v = bar.v;
+        lastSource = index;
+      } else if (price <= line.h - reversal) {
+        line.c = line.h;
+        lines.push(line);
+        sourceIndex.push(lastSource);
+        direction = -1;
+        line = { t: bar.t, o: line.h, h: line.h, l: price, c: price, v: bar.v };
+        lastSource = index;
+      }
+    } else if (price < line.l) {
+      line.l = price;
+      line.c = price;
+      line.t = bar.t;
+      line.v = bar.v;
+      lastSource = index;
+    } else if (price >= line.l + reversal) {
+      line.c = line.l;
+      lines.push(line);
+      sourceIndex.push(lastSource);
+      direction = 1;
+      line = { t: bar.t, o: line.l, h: price, l: line.l, c: price, v: bar.v };
+      lastSource = index;
+    }
+
+    if (lines.length >= MAX_SEQUENCE_BARS) break;
+  }
+
+  if (line && direction !== 0 && lines.length < MAX_SEQUENCE_BARS) {
+    lines.push(line);
+    sourceIndex.push(lastSource);
+  }
+
+  return { bars: lines, sourceIndex };
+}
+
+interface PointFigureColumn {
+  direction: 1 | -1;
+  highLevel: number;
+  lowLevel: number;
+  sourceIndex: number;
+  time: UnixMs;
+}
+
+/**
+ * Close-based point & figure. Columns are box ranges; an X column rises and an
+ * O column falls. A new column requires `reversal` boxes against the current
+ * extreme and starts one box inside it. Box count is stored in `v` so the
+ * painter can render glyphs without a second display-series type.
+ */
+function buildPointFigure(
+  bars: readonly Bar[],
+  boxSize: number,
+  reversal: number,
+): SequenceSeries {
+  const result: Bar[] = [];
+  const sourceIndex: number[] = [];
+  const first = bars[0];
+  if (!first || !(boxSize > 0)) return { bars: result, sourceIndex };
+
+  const reversalCount = clamp(Math.trunc(Number.isFinite(reversal) ? reversal : 3), 1, 100);
+  const firstLevel = Math.floor(first.c / boxSize);
+  let direction: 1 | -1 | 0 = 0;
+  let highLevel = firstLevel;
+  let lowLevel = firstLevel;
+  let lastSource = 0;
+  const columns: PointFigureColumn[] = [];
+
+  const finalize = (): void => {
+    if (direction === 0) return;
+    columns.push({
+      direction,
+      highLevel,
+      lowLevel,
+      sourceIndex: lastSource,
+      time: bars[lastSource]?.t ?? first.t,
+    });
+  };
+
+  for (let index = 0; index < bars.length; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const level = Math.floor(bar.c / boxSize);
+
+    if (direction === 0) {
+      if (level >= firstLevel + 1) {
+        direction = 1;
+        highLevel = level;
+        lowLevel = firstLevel;
+        lastSource = index;
+      } else if (level <= firstLevel - 1) {
+        direction = -1;
+        highLevel = firstLevel;
+        lowLevel = level;
+        lastSource = index;
+      }
+    } else if (direction === 1) {
+      if (level > highLevel) {
+        highLevel = level;
+        lastSource = index;
+      } else if (level <= highLevel - reversalCount) {
+        finalize();
+        direction = -1;
+        highLevel -= 1;
+        lowLevel = level;
+        lastSource = index;
+      }
+    } else if (level < lowLevel) {
+      lowLevel = level;
+      lastSource = index;
+    } else if (level >= lowLevel + reversalCount) {
+      finalize();
+      direction = 1;
+      lowLevel += 1;
+      highLevel = level;
+      lastSource = index;
+    }
+
+    if (columns.length >= MAX_SEQUENCE_BARS) break;
+  }
+
+  finalize();
+
+  for (const column of columns) {
+    const lowPrice = column.lowLevel * boxSize;
+    const highPrice = (column.highLevel + 1) * boxSize;
+    const rising = column.direction === 1;
+    result.push({
+      t: column.time,
+      o: rising ? lowPrice : highPrice,
+      h: highPrice,
+      l: lowPrice,
+      c: rising ? highPrice : lowPrice,
+      v: column.highLevel - column.lowLevel + 1,
+    });
+    sourceIndex.push(column.sourceIndex);
+  }
+
+  return { bars: result, sourceIndex };
 }
 
 /**
  * Prepare the display series for a chart type. Bar-aligned types keep the
- * source indices; Renko returns a brick sequence with an explicit mapping back
- * to the source bar that confirmed each brick.
+ * source indices; sequence types return display bars with an explicit mapping
+ * back to the source bar that confirmed each display bar.
  */
 export function prepareChartSeries(
   bars: readonly Bar[],
@@ -262,15 +526,32 @@ export function prepareChartSeries(
   options: ChartTypeOptions = {},
 ): PreparedSeries {
   if (chartType === "renko") {
-    const renko = buildRenko(bars, renkoBrickSize(bars, options));
-    return createPreparedSeries(renko.bricks, renko.sourceIndex, "display");
+    const renko = buildRenko(bars, absolutePriceUnit(bars, options.renkoBrickSize));
+    return createPreparedSeries(renko.bars, renko.sourceIndex, "display");
+  }
+  if (chartType === "line-break") {
+    const sequence = buildLineBreak(bars, options.lineBreakLines ?? 3);
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
+  }
+  if (chartType === "kagi") {
+    const sequence = buildKagi(bars, absolutePriceUnit(bars, options.kagiReversal));
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
+  }
+  if (chartType === "point-figure") {
+    const sequence = buildPointFigure(
+      bars,
+      absolutePriceUnit(bars, options.pointFigureBoxSize),
+      options.pointFigureReversal ?? 3,
+    );
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
   }
   return createPreparedSeries(chartType === "heikin-ashi" ? toHeikinAshi(bars) : bars);
 }
 
 /**
- * The series a painter should consume. Every chart type paints raw bars except
- * Heikin Ashi (transformed copy) and Renko (derived brick sequence).
+ * The series a painter should consume. Bar-aligned types paint raw bars except
+ * Heikin Ashi, which paints a transformed copy. Renko, line break, Kagi, and
+ * point & figure paint derived display sequences.
  */
 export function barsForChartType(
   bars: readonly Bar[],

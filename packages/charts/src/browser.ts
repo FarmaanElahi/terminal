@@ -14,13 +14,16 @@ export {
   CHART_TYPE_OPTIONS,
   barsForChartType,
   chartTypeOption,
+  createPreparedSeries,
   isChartType,
   isCloseOnlyChartType,
+  prepareChartSeries,
   toHeikinAshi,
 } from "./core/chart-types.js";
-export type { ChartTypeOption } from "./core/chart-types.js";
+export type { ChartTypeOption, PreparedSeries } from "./core/chart-types.js";
 export type { ChartType } from "./core/types.js";
 export {
+  CHART_TYPE_RENDERERS,
   FONT_STACK,
   LayerStack,
   PRICE_SERIES_PAINTERS,
@@ -35,6 +38,7 @@ export {
   rsiY,
 } from "./render/renderer.js";
 export type {
+  ChartTypeRenderer,
   LayerName,
   PriceSeriesPaintContext,
   PriceSeriesPainter,

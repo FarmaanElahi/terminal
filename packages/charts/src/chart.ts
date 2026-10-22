@@ -1,14 +1,12 @@
 import { DataStore, MockFeed } from "./core/data.js";
 import { PriceScale, TimeScale } from "./core/scale.js";
 import { computeStudies } from "./core/indicators.js";
-import {
-  barsForChartType,
-  isChartType,
-  isCloseOnlyChartType,
-} from "./core/chart-types.js";
+import { isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
+import type { PreparedSeries } from "./core/chart-types.js";
 import { CommandStack, createDrawing, hitTest, screenPoints } from "./core/drawings.js";
 import { clamp } from "./core/utils.js";
 import {
+  CHART_TYPE_RENDERERS,
   THEMES,
   LayerStack,
   computeLayout,
@@ -58,7 +56,10 @@ export interface LegendPayload {
   symbol: string;
   timeframe: Timeframe;
   chartType: ChartType;
+  /** Source-bar index for the raw OHLC/study values. */
   index: number;
+  /** Display index under the cursor; differs for sequence chart types. */
+  displayIndex: number;
   total: number;
   bar: Bar;
   previousClose: number;
@@ -164,7 +165,11 @@ export class AtlasChart {
   studies: StudiesFlags;
 
   readonly store = new DataStore();
-  paintBars: readonly Bar[] = [];
+  preparedSeries: PreparedSeries = CHART_TYPE_RENDERERS.candle.prepare([]);
+  /** Display bars currently painted. Derived from `preparedSeries`. */
+  get paintBars(): readonly Bar[] {
+    return this.preparedSeries.bars;
+  }
   studiesData: StudiesData | null = null;
   readonly priceScale = new PriceScale();
   readonly timeScale = new TimeScale();
@@ -232,10 +237,10 @@ export class AtlasChart {
     const snapshot = this.feed.snapshot?.(this.symbol, this.timeframe);
     if (snapshot?.length) {
       this.store.setBars(snapshot);
-      this._refreshPaintBars();
+      this._prepareSeries();
       this.studiesData = computeStudies(snapshot);
       this.resize();
-      this.timeScale.scrollToLatest(this.store.length, this._defaultVisibleBars());
+      this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
@@ -250,8 +255,12 @@ export class AtlasChart {
     return this.timeframe === "1D" ? 150 : this.timeframe === "1W" ? 105 : 64;
   }
 
-  private _refreshPaintBars(): void {
-    this.paintBars = barsForChartType(this.store.bars, this.chartType);
+  private _prepareSeries(): void {
+    this.preparedSeries = CHART_TYPE_RENDERERS[this.chartType].prepare(this.store.bars);
+  }
+
+  private _seriesLength(): number {
+    return this.preparedSeries.bars.length;
   }
 
   key(): string {
@@ -291,14 +300,14 @@ export class AtlasChart {
       const bars = await this.feed.load(this.symbol, this.timeframe);
       if (token !== this.loadToken || this.destroyed) return;
       this.store.setBars(bars);
-      this._refreshPaintBars();
+      this._prepareSeries();
       this.studiesData = computeStudies(bars);
       this.selectedId = null;
       this.pending = null;
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
       this.history.clear();
       if (!this.layout) this.resize();
-      this.timeScale.scrollToLatest(this.store.length, this._defaultVisibleBars());
+      this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
@@ -323,15 +332,16 @@ export class AtlasChart {
     const width = Math.max(220, Math.floor(rect.width));
     const height = Math.max(240, Math.floor(rect.height));
     if (!width || !height) return;
-    const wasAtRight = this.store.length ? this.timeScale.isAtRight(this.store.length) : true;
+    const length = this._seriesLength();
+    const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.layers.resize(width, height, dpr);
     this.layout = computeLayout(width, height, this.studies.rsi);
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
-    if (this.store.length) {
-      if (wasAtRight) this.timeScale.firstBar = this.store.length - this.timeScale.visibleCount + 4;
-      this.timeScale.clampToData(this.store.length);
+    if (length) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      this.timeScale.clampToData(length);
     }
     this.invalidate("full");
   }
@@ -361,22 +371,24 @@ export class AtlasChart {
   }
 
   private _visibleBounds(): VisibleRange {
-    if (!this.store.length) return { from: 0, to: -1 };
+    const length = this._seriesLength();
+    if (!length) return { from: 0, to: -1 };
     const from = Math.max(0, Math.floor(this.timeScale.firstBar) - 1);
-    const to = Math.min(this.store.length - 1, Math.ceil(this.timeScale.firstBar + this.timeScale.visibleCount) + 1);
+    const to = Math.min(length - 1, Math.ceil(this.timeScale.firstBar + this.timeScale.visibleCount) + 1);
     return { from, to };
   }
 
   private _updateScales(): void {
-    if (!this.layout || !this.store.length) return;
+    if (!this.layout) return;
+    const bars = this.preparedSeries.bars;
+    if (!bars.length) return;
     const visible = this._visibleBounds();
     this.visible = visible;
-    const paintBars = this.paintBars.length === this.store.length ? this.paintBars : this.store.bars;
     const closeOnly = isCloseOnlyChartType(this.chartType);
     let low = Infinity;
     let high = -Infinity;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = paintBars[i];
+      const bar = bars[i];
       if (!bar) continue;
       if (closeOnly) {
         low = Math.min(low, bar.c);
@@ -389,22 +401,23 @@ export class AtlasChart {
     if (this.studies.bb && this.studiesData) {
       const { upper, lower } = this.studiesData.bb;
       for (let i = visible.from; i <= visible.to; i += 1) {
-        const upperValue = upper[i];
-        const lowerValue = lower[i];
+        const sourceIndex = this.preparedSeries.sourceIndexAt(i);
+        const upperValue = upper[sourceIndex];
+        const lowerValue = lower[sourceIndex];
         if (upperValue != null) high = Math.max(high, upperValue);
         if (lowerValue != null) low = Math.min(low, lowerValue);
       }
     }
     if (!Number.isFinite(low) || !Number.isFinite(high)) return;
-    const baseIndex = clamp(Math.round(this.timeScale.firstBar), 0, this.store.length - 1);
-    const baseBar = paintBars[baseIndex] ?? this.store.at(baseIndex);
+    const baseIndex = clamp(Math.round(this.timeScale.firstBar), 0, bars.length - 1);
+    const baseBar = bars[baseIndex];
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     this.priceScale.setMode(this.scaleMode, baseBar?.c ?? 1);
     this.priceScale.setPriceRange(low, high, 0.08);
   }
 
   private _frame(): void {
-    if (!this.layout || !this.store.length || !this.studiesData) return;
+    if (!this.layout || !this._seriesLength() || !this.studiesData) return;
     const start = performance.now();
     const { grid, data, drawings, overlay } = this.dirty;
     if (grid || data) this._updateScales();
@@ -423,7 +436,7 @@ export class AtlasChart {
   }
 
   private _screenForPoint(point: DrawingAnchor): ChartPoint {
-    const index = this.store.indexForTime(point.t);
+    const index = this.preparedSeries.displayIndexForTime(point.t);
     return { x: this.timeScale.xForIndex(index), y: this.priceScale.toY(point.price) };
   }
 
@@ -444,8 +457,8 @@ export class AtlasChart {
       theme: this.theme,
       priceScale: this.priceScale,
       timeScale: this.timeScale,
-      bars: this.store.bars,
-      paintBars: this.paintBars,
+      bars: this.preparedSeries.bars,
+      series: this.preparedSeries,
       chartType: this.chartType,
       visible: this.visible,
       studies: this.studiesData,
@@ -460,43 +473,46 @@ export class AtlasChart {
       showCurrentPrice: true,
       rsiLabel: "RSI 14",
       screenFor: (drawing) =>
-        screenPoints(drawing, this.timeScale, this.priceScale, (t) => this.store.indexForTime(t)),
+        screenPoints(drawing, this.timeScale, this.priceScale, (t) => this.preparedSeries.displayIndexForTime(t)),
     };
   }
 
   private _defaultLegendIndex(): number {
-    if (!this.store.length) return -1;
-    return clamp(Math.ceil(this.timeScale.firstBar + this.timeScale.visibleCount) - 1, 0, this.store.length - 1);
+    const length = this._seriesLength();
+    if (!length) return -1;
+    return clamp(Math.ceil(this.timeScale.firstBar + this.timeScale.visibleCount) - 1, 0, length - 1);
   }
 
   private _updateLegend(index: number | null = null): void {
-    if (!this.store.length || !this.studiesData) return;
-    const idx = clamp(index ?? this._defaultLegendIndex(), 0, this.store.length - 1);
-    const bar = this.store.at(idx);
+    if (!this._seriesLength() || !this.studiesData) return;
+    const displayIndex = clamp(index ?? this._defaultLegendIndex(), 0, this._seriesLength() - 1);
+    const sourceIndex = this.preparedSeries.sourceIndexAt(displayIndex);
+    const bar = this.store.at(sourceIndex);
     if (!bar) return;
-    const previous = this.store.at(idx - 1) ?? bar;
+    const previous = this.store.at(sourceIndex - 1) ?? bar;
     const change = bar.c - previous.c;
     const changePct = previous.c ? (change / previous.c) * 100 : 0;
     const active = Object.entries(this.studies).filter(([, on]) => on).map(([key]) => key).join(",");
-    const key = [this.symbol, this.timeframe, this.chartType, idx, active, this.scaleMode, bar.c].join("|");
+    const key = [this.symbol, this.timeframe, this.chartType, displayIndex, active, this.scaleMode, bar.c].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;
     this.emit("legend", {
       symbol: this.symbol,
       timeframe: this.timeframe,
       chartType: this.chartType,
-      index: idx,
+      index: sourceIndex,
+      displayIndex,
       total: this.store.length,
       bar,
       previousClose: previous.c,
       change,
       changePct,
       studies: {
-        sma20: this.studiesData.sma20[idx],
-        sma50: this.studiesData.sma50[idx],
-        bbUpper: this.studiesData.bb.upper[idx],
-        bbLower: this.studiesData.bb.lower[idx],
-        rsi: this.studiesData.rsi[idx],
+        sma20: this.studiesData.sma20[sourceIndex],
+        sma50: this.studiesData.sma50[sourceIndex],
+        bbUpper: this.studiesData.bb.upper[sourceIndex],
+        bbLower: this.studiesData.bb.lower[sourceIndex],
+        rsi: this.studiesData.rsi[sourceIndex],
       },
       active: { ...this.studies },
     });
@@ -547,8 +563,11 @@ export class AtlasChart {
   }
 
   private _dataPointAt(point: ChartPoint): DataPoint | null {
-    const index = clamp(Math.round(this.timeScale.indexForX(point.x)), 0, this.store.length - 1);
-    const bar = this.store.at(index);
+    const length = this._seriesLength();
+    if (!length) return null;
+    const index = clamp(Math.round(this.timeScale.indexForX(point.x)), 0, length - 1);
+    const sourceIndex = this.preparedSeries.sourceIndexAt(index);
+    const bar = this.store.at(sourceIndex);
     if (!bar) return null;
     let price = this.priceScale.fromY(point.y);
     // Light magnet: snap to the closest OHLC value when the pointer is near it.
@@ -564,7 +583,7 @@ export class AtlasChart {
   }
 
   private _handlePointerDown(event: PointerEvent): void {
-    if (event.button !== 0 || !this.layout || !this.store.length) return;
+    if (event.button !== 0 || !this.layout || !this._seriesLength()) return;
     const point = this._point(event);
     if (!this._insidePlot(point)) return;
     this.layers.overlayCanvas.setPointerCapture(event.pointerId);
@@ -596,7 +615,7 @@ export class AtlasChart {
   }
 
   private _handlePointerMove(event: PointerEvent): void {
-    if (!this.layout || !this.store.length) return;
+    if (!this.layout || !this._seriesLength()) return;
     const point = this._point(event);
     this.pointer = point;
 
@@ -604,7 +623,7 @@ export class AtlasChart {
       const dx = point.x - this.panning.x;
       if (Math.abs(dx) > 0) {
         this.timeScale.panByPixels(dx);
-        this.timeScale.clampToData(this.store.length);
+        this.timeScale.clampToData(this._seriesLength());
         this.panning.x = point.x;
         this.panning.moved = this.panning.moved || Math.abs(point.x - this.panning.startX) > 2;
         this.invalidate("data");
@@ -620,7 +639,7 @@ export class AtlasChart {
       return;
     }
 
-    const index = clamp(Math.round(this.timeScale.indexForX(point.x)), 0, this.store.length - 1);
+    const index = clamp(Math.round(this.timeScale.indexForX(point.x)), 0, this._seriesLength() - 1);
     this.hover = { x: point.x, y: point.y, index };
     this._updateLegend(index);
     this.invalidate("overlay");
@@ -649,12 +668,12 @@ export class AtlasChart {
   }
 
   private _handleWheel(event: WheelEvent): void {
-    if (!this.layout || !this.store.length) return;
+    if (!this.layout || !this._seriesLength()) return;
     const point = this._point(event);
     if (!this._insidePlot(point)) return;
     event.preventDefault();
     const factor = Math.exp(-event.deltaY * 0.0013);
-    if (this.timeScale.zoomAt(factor, clamp(point.x, 0, this.layout.plotRight), this.store.length)) {
+    if (this.timeScale.zoomAt(factor, clamp(point.x, 0, this.layout.plotRight), this._seriesLength())) {
       this.invalidate("data");
     }
   }
@@ -668,7 +687,7 @@ export class AtlasChart {
     const target = event.target;
     const tag = target instanceof HTMLElement ? target.tagName : "";
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || (target instanceof HTMLElement && target.isContentEditable)) return;
-    if (!this.layout || !this.store.length) return;
+    if (!this.layout || !this._seriesLength()) return;
     const mod = event.metaKey || event.ctrlKey;
 
     if (mod && event.key.toLowerCase() === "z") {
@@ -697,7 +716,7 @@ export class AtlasChart {
       event.preventDefault();
       const delta = event.key === "ArrowLeft" ? 52 : -52;
       this.timeScale.panByPixels(delta);
-      this.timeScale.clampToData(this.store.length);
+      this.timeScale.clampToData(this._seriesLength());
       this.invalidate("data");
       return;
     }
@@ -807,8 +826,20 @@ export class AtlasChart {
 
   setChartType(chartType: ChartType): void {
     if (!isChartType(chartType) || chartType === this.chartType) return;
+    const previousLength = this._seriesLength();
+    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
     this.chartType = chartType;
-    this._refreshPaintBars();
+    this._prepareSeries();
+    const length = this._seriesLength();
+    if (this.hover) {
+      this.hover = length
+        ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) }
+        : null;
+    }
+    if (this.layout && length && length !== previousLength) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      this.timeScale.clampToData(length);
+    }
     this.invalidate("full");
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
@@ -817,13 +848,14 @@ export class AtlasChart {
 
   private _relayout(): void {
     if (!this.layout) return;
-    const wasAtRight = this.store.length ? this.timeScale.isAtRight(this.store.length) : true;
+    const length = this._seriesLength();
+    const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
     this.layout = computeLayout(this.layout.width, this.layout.height, this.studies.rsi);
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
-    if (this.store.length) {
-      if (wasAtRight) this.timeScale.firstBar = this.store.length - this.timeScale.visibleCount + 4;
-      this.timeScale.clampToData(this.store.length);
+    if (length) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      this.timeScale.clampToData(this._seriesLength());
     }
   }
 
@@ -856,14 +888,14 @@ export class AtlasChart {
   }
 
   resetView(): void {
-    if (!this.store.length) return;
-    this.timeScale.scrollToLatest(this.store.length, this._defaultVisibleBars());
+    if (!this._seriesLength()) return;
+    this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this.invalidate("full");
   }
 
   zoom(factor: number): void {
-    if (!this.layout || !this.store.length) return;
-    if (this.timeScale.zoomAt(factor, this.layout.plotWidth / 2, this.store.length)) {
+    if (!this.layout || !this._seriesLength()) return;
+    if (this.timeScale.zoomAt(factor, this.layout.plotWidth / 2, this._seriesLength())) {
       this.invalidate("data");
     }
   }

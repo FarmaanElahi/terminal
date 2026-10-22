@@ -1,9 +1,17 @@
+import {
+  chartTypeOption,
+  prepareChartSeries,
+} from "../core/chart-types.js";
+import type { ChartTypeOption, PreparedSeries } from "../core/chart-types.js";
 import type { Bar, ChartTheme, ChartType, VisibleRange } from "../core/types.js";
 
 export interface PriceSeriesPaintContext {
   ctx: CanvasRenderingContext2D;
   chartType: ChartType;
+  /** Display bars to paint. Always equal to `series.bars`. */
   bars: readonly Bar[];
+  /** Prepared series plus its source-index and time mappings. */
+  series: PreparedSeries;
   visible: VisibleRange;
   xFor: (index: number) => number;
   yFor: (price: number) => number;
@@ -245,8 +253,40 @@ export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {
   "heikin-ashi": (context) => paintCandles(context, false),
 };
 
+/**
+ * A complete chart-type renderer. New base chart types are added by providing
+ * a `prepare` function (pure source-series transform) and a `paint` function
+ * (pixel-space drawing). The chart controller only needs the prepared series,
+ * so sequence types can return a different display length without special
+ * cases.
+ */
+export interface ChartTypeRenderer extends ChartTypeOption {
+  prepare(bars: readonly Bar[]): PreparedSeries;
+  paint(context: PriceSeriesPaintContext): void;
+}
+
+function makeRenderer(id: ChartType): ChartTypeRenderer {
+  return {
+    ...chartTypeOption(id),
+    prepare: (bars) => prepareChartSeries(bars, id),
+    paint: (context) => PRICE_SERIES_PAINTERS[id](context),
+  };
+}
+
+export const CHART_TYPE_RENDERERS: Record<ChartType, ChartTypeRenderer> = {
+  candle: makeRenderer("candle"),
+  hollow: makeRenderer("hollow"),
+  ohlc: makeRenderer("ohlc"),
+  hlc: makeRenderer("hlc"),
+  "high-low": makeRenderer("high-low"),
+  line: makeRenderer("line"),
+  step: makeRenderer("step"),
+  area: makeRenderer("area"),
+  "heikin-ashi": makeRenderer("heikin-ashi"),
+};
+
 export function paintPriceSeries(context: PriceSeriesPaintContext): void {
-  PRICE_SERIES_PAINTERS[context.chartType](context);
+  CHART_TYPE_RENDERERS[context.chartType].paint(context);
 }
 
 export type { PriceSeriesPainter };

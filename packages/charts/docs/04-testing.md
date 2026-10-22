@@ -54,7 +54,7 @@ pnpm --filter @terminal/charts demo:verify
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 43 passing
+### 3.1 Unit tests: 48 passing
 
 #### `tests/scale.test.ts` — 12 tests
 
@@ -100,7 +100,7 @@ pnpm --filter @terminal/charts demo:verify
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
 | I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
 
-#### `tests/chart-types.test.ts` — 8 tests
+#### `tests/chart-types.test.ts` — 13 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -110,8 +110,13 @@ pnpm --filter @terminal/charts demo:verify
 | CT-04 | Heikin Ashi seed | First bar uses `(open + close) / 2` for open and the four-price mean for close |
 | CT-05 | Heikin Ashi recurrence | Recursive open, high/low envelope, timestamps, and volume are preserved |
 | CT-06 | Display-series contract | Raw charts retain the input reference; Heikin Ashi returns a transformed copy |
-| CT-07 | Painter coverage | Exactly one registered price painter per chart-type option |
-| CT-08 | Empty input | Transform and display-series helpers return an empty array |
+| CT-07 | Aligned prepared series | Identity source/time mapping and clamped index lookups |
+| CT-08 | Heikin Ashi mapping | Display bars remain mapped to their raw source bars |
+| CT-09 | Sequence mapping | Display bars can map to non-identity source indices |
+| CT-10 | Mapping validation | A mismatched display-to-source mapping is rejected |
+| CT-11 | Renderer coverage | Exactly one renderer per chart-type option |
+| CT-12 | Painter coverage | Exactly one registered price painter per chart-type option |
+| CT-13 | Empty input | Transform, prepared-series, and display helpers handle empty input |
 
 #### `tests/drawings.test.ts` — 6 tests
 

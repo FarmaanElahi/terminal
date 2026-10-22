@@ -2,7 +2,7 @@
 
 **Scope:** how Atlas turns a viewport + data + studies + drawings into pixels. This document is the contract for the renderer and the source of the golden-image test plan.
 
-The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a price-series painter registry (candle, hollow, OHLC/HLC, high-low, line, step, area, Heikin Ashi), volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
+The reference spike already implements the core of this design: four stacked canvases, DPR-aware resize, dirty-channel coalescing, a `ChartTypeRenderer` registry with a prepared-series contract (candle, hollow, OHLC/HLC, high-low, line, step, area, Heikin Ashi), volume/SMA/Bollinger/RSI painting, axes, crosshair chips, drawing previews, selection handles, themes, and a watermark. Production extends the same model; it does not replace it with a scene graph or per-bar DOM.
 
 ---
 
@@ -348,16 +348,27 @@ HA.low   = min(low, HA.open, HA.close)
 ### Shared chart-type contract
 
 ```ts
+interface PreparedSeries {
+  bars: readonly Bar[];                 // display order
+  barAligned: boolean;                  // display index === source index
+  sourceIndex: readonly number[] | null; // display -> source
+  sourceIndexAt(displayIndex: number): number;
+  displayIndexForTime(time: UnixMs): number;
+  timeAt(displayIndex: number): UnixMs;
+}
+
 interface ChartTypeRenderer {
   id: ChartType;
-  prepare(source: Bar[], options: ChartTypeOptions): PreparedSeries;
-  paint(ctx: CanvasRenderingContext2D, s: SeriesPaintState): void;
-  legend(prepared: PreparedSeries, index: number): LegendRow;
-  hitTest?(prepared: PreparedSeries, x: number, y: number): BarHit | null;
+  label: string;
+  closeOnly: boolean;
+  prepare(source: readonly Bar[]): PreparedSeries;
+  paint(context: PriceSeriesPaintContext): void;
 }
 ```
 
-`prepare` is pure and cacheable. `paint` must not mutate data. The current wave labels the chart type in the legend and keeps the legend on raw OHLC; a later renderer contract can expose prepared-series legend rows without silently mixing raw and transformed values.
+`prepare` is pure and cacheable; `paint` must not mutate data. `createPreparedSeries` builds the identity mapping used by bar-aligned types, while sequence types pass one source index per display bar. The chart controller uses `preparedSeries.bars.length` for the time scale and visible range, `sourceIndexAt` for raw legend/study lookup, and `displayIndexForTime` for drawing anchors and hit tests. This is why Renko, Kagi, P&F, and line break do not require a separate rendering path.
+
+The current wave labels the chart type in the legend and keeps the legend on raw OHLC. `LegendPayload.index` is the source index; `displayIndex` identifies the prepared display bar. That keeps raw and transformed values explicit. Studies currently compute on source OHLCV and map results through `sourceIndexAt`; a later study contract can opt into display-series inputs when a chart type needs it.
 
 ---
 

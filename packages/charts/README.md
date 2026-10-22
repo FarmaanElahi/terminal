@@ -31,9 +31,11 @@ The migrated reference slice covers:
 - Candles, hollow candles, OHLC bars, HLC bars, high-low, line, step line,
   area, and Heikin Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and
   RSI 14.
-- A shared price-series painter registry with close-only scaling for line,
-  step, and area, plus a deterministic Heikin Ashi transform (the legend keeps
-  reporting raw OHLC).
+- A shared `ChartTypeRenderer` registry with a prepared-series contract:
+  bar-aligned types use an identity source mapping, sequence-based types can
+  supply display-to-source indices, and close-only scaling covers line, step,
+  and area. Heikin Ashi uses the transformed-series path while the legend keeps
+  reporting raw OHLC.
 - Linear, logarithmic, and percent price scales.
 - Pan, wheel zoom, crosshair, light OHLC-value magnet, keyboard navigation,
   and reset-to-latest.

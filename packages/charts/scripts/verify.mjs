@@ -39,6 +39,8 @@ const state = async () =>
       chartType: chart.chartType,
       bars: chart.store.length,
       paintBars: chart.paintBars.length,
+      displayBars: chart.preparedSeries.bars.length,
+      barAligned: chart.preparedSeries.barAligned,
       studies: chart.studies,
       scaleMode: chart.scaleMode,
       drawings: chart.drawings.map((drawing) => drawing.type),

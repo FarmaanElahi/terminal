@@ -8,7 +8,7 @@ Legend: `●` implemented in spike · `○` planned · `—` not applicable / de
 
 ## 1. Chart types (20 observed)
 
-Current spike coverage: **9 of 20** chart types. The first wave uses a shared painter registry and a deterministic Heikin Ashi transform; transform-heavy types remain specified-but-unbuilt.
+Current spike coverage: **9 of 20** chart types. The first wave uses a shared `ChartTypeRenderer` registry with a prepared-series contract: bar-aligned types use an identity source mapping, and sequence types can return display bars with an explicit display-to-source index map. Heikin Ashi proves the transformed-series path. Transform-heavy types remain specified-but-unbuilt; footprint and session profile are separate overlay/study families, not chart types.
 
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
@@ -163,7 +163,7 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 
 | Plugin family | Observed count (approx.) | Atlas SDK |
 | --- | --- | --- |
-| Custom series/chart renderers | tbd | `ChartTypePlugin` with prepare/paint/legend |
+| Custom series/chart renderers | tbd | `ChartTypeRenderer` with prepared-series mapping; plugin wrapper later |
 | Study definitions | tbd | `StudyPlugin` with inputs/plots/calculate |
 | Drawing tools | tbd | `DrawingToolPlugin` with anchors/hit/geometry |
 | Data transforms | tbd | `DataTransformPlugin` |

@@ -4,11 +4,16 @@ import {
   CHART_TYPE_OPTIONS,
   barsForChartType,
   chartTypeOption,
+  createPreparedSeries,
   isChartType,
   isCloseOnlyChartType,
+  prepareChartSeries,
   toHeikinAshi,
 } from "../src/core/chart-types.js";
-import { PRICE_SERIES_PAINTERS } from "../src/render/price-series.js";
+import {
+  CHART_TYPE_RENDERERS,
+  PRICE_SERIES_PAINTERS,
+} from "../src/render/price-series.js";
 import type { Bar } from "../src/core/types.js";
 
 const sample: Bar[] = [
@@ -95,6 +100,60 @@ describe("chart types", () => {
     expect(transformed).toEqual(toHeikinAshi(sample));
   });
 
+  it("prepares a bar-aligned series with identity index and time mapping", () => {
+    const prepared = prepareChartSeries(sample, "candle");
+    expect(prepared.bars).toBe(sample);
+    expect(prepared.barAligned).toBe(true);
+    expect(prepared.sourceIndex).toBeNull();
+    expect(prepared.sourceIndexAt(0)).toBe(0);
+    expect(prepared.sourceIndexAt(2)).toBe(2);
+    expect(prepared.sourceIndexAt(-4)).toBe(0);
+    expect(prepared.sourceIndexAt(99)).toBe(2);
+    expect(prepared.displayIndexForTime(2)).toBe(1);
+    expect(prepared.displayIndexForTime(3)).toBe(2);
+    expect(prepared.timeAt(1)).toBe(2);
+    expect(prepared.timeAt(99)).toBe(3);
+  });
+
+  it("keeps Heikin Ashi display bars mapped to their source bars", () => {
+    const prepared = prepareChartSeries(sample, "heikin-ashi");
+    expect(prepared.bars).not.toBe(sample);
+    expect(prepared.bars).toEqual(toHeikinAshi(sample));
+    expect(prepared.barAligned).toBe(true);
+    expect(prepared.sourceIndexAt(1)).toBe(1);
+    expect(prepared.timeAt(1)).toBe(2);
+    expect(prepared.displayIndexForTime(1)).toBe(0);
+  });
+
+  it("allows sequence chart types to map display bars to source bars", () => {
+    const brickA = sample[0];
+    const brickB = sample[2];
+    if (!brickA || !brickB) throw new Error("sample is incomplete");
+    const prepared = createPreparedSeries([brickA, brickB], [0, 2]);
+    expect(prepared.barAligned).toBe(false);
+    expect(prepared.sourceIndex).toEqual([0, 2]);
+    expect(prepared.sourceIndexAt(0)).toBe(0);
+    expect(prepared.sourceIndexAt(1)).toBe(2);
+    expect(prepared.sourceIndexAt(99)).toBe(2);
+    expect(prepared.displayIndexForTime(3)).toBe(1);
+  });
+
+  it("rejects a prepared-series mapping with the wrong length", () => {
+    expect(() => createPreparedSeries(sample, [0, 1])).toThrow(/mapping length/i);
+  });
+
+  it("has exactly one renderer registered for every option", () => {
+    const optionIds = CHART_TYPE_OPTIONS.map((option) => option.id).sort();
+    const rendererIds = Object.keys(CHART_TYPE_RENDERERS).sort();
+    expect(rendererIds).toEqual(optionIds);
+    for (const option of CHART_TYPE_OPTIONS) {
+      const renderer = CHART_TYPE_RENDERERS[option.id];
+      expect(renderer.id).toBe(option.id);
+      expect(renderer.closeOnly).toBe(option.closeOnly);
+      expect(renderer.prepare(sample).bars.length).toBe(sample.length);
+    }
+  });
+
   it("has exactly one painter registered for every option", () => {
     const optionIds = CHART_TYPE_OPTIONS.map((option) => option.id).sort();
     const painterIds = Object.keys(PRICE_SERIES_PAINTERS).sort();
@@ -104,5 +163,10 @@ describe("chart types", () => {
   it("handles an empty bar array", () => {
     expect(toHeikinAshi([])).toEqual([]);
     expect(barsForChartType([], "heikin-ashi")).toEqual([]);
+    const prepared = prepareChartSeries([], "candle");
+    expect(prepared.bars).toEqual([]);
+    expect(prepared.sourceIndexAt(0)).toBe(-1);
+    expect(prepared.displayIndexForTime(1)).toBe(-1);
+    expect(prepared.timeAt(0)).toBe(0);
   });
 });

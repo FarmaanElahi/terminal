@@ -1,6 +1,7 @@
 import { clamp, formatAxisDate, formatCrosshairDate, formatPercent, formatPrice, roundRect } from "../core/utils.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
+import type { PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type {
   Bar,
@@ -18,8 +19,16 @@ import type {
   VisibleRange,
 } from "../core/types.js";
 
-export { PRICE_SERIES_PAINTERS, paintPriceSeries } from "./price-series.js";
-export type { PriceSeriesPaintContext, PriceSeriesPainter } from "./price-series.js";
+export {
+  CHART_TYPE_RENDERERS,
+  PRICE_SERIES_PAINTERS,
+  paintPriceSeries,
+} from "./price-series.js";
+export type {
+  ChartTypeRenderer,
+  PriceSeriesPaintContext,
+  PriceSeriesPainter,
+} from "./price-series.js";
 
 export const FONT_STACK = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
 
@@ -97,8 +106,10 @@ export interface RenderState {
   theme: ChartTheme;
   priceScale: PriceScale;
   timeScale: TimeScale;
+  /** Display bars (equal to `series.bars`). */
   bars: readonly Bar[];
-  paintBars: readonly Bar[];
+  /** Prepared display series with source/time mappings. */
+  series: PreparedSeries;
   chartType: ChartType;
   visible: VisibleRange;
   studies: StudiesData;
@@ -219,6 +230,7 @@ function strokeSeries(
   yFor: (value: number) => number,
   color: string,
   width = 1.5,
+  sourceIndexAt?: (index: number) => number,
 ): void {
   ctx.save();
   ctx.beginPath();
@@ -228,7 +240,7 @@ function strokeSeries(
   ctx.lineCap = "round";
   let drawing = false;
   for (let i = visible.from; i <= visible.to; i += 1) {
-    const value = values[i];
+    const value = values[sourceIndexAt ? sourceIndexAt(i) : i];
     if (value == null || !Number.isFinite(value)) {
       drawing = false;
       continue;
@@ -363,7 +375,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 }
 
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, priceScale, timeScale, paintBars, chartType, visible, studies, show } = state;
+  const { layout, theme, priceScale, timeScale, bars, series, chartType, visible, studies, show } = state;
   const { plotRight, main, rsi } = layout;
   ctx.clearRect(0, 0, layout.width, layout.height);
 
@@ -379,13 +391,13 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   if (show.volume) {
     let maxVolume = 0;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = paintBars[i];
+      const bar = bars[i];
       if (bar) maxVolume = Math.max(maxVolume, bar.v);
     }
     const volumeTop = main.bottom - layout.volumeHeight;
     const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = paintBars[i];
+      const bar = bars[i];
       if (!bar) continue;
       const x = xFor(i);
       if (x < -12 || x > plotRight + 12) continue;
@@ -403,7 +415,8 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   paintPriceSeries({
     ctx,
     chartType,
-    bars: paintBars,
+    bars,
+    series,
     visible,
     xFor,
     yFor,
@@ -421,14 +434,14 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.beginPath();
     let started = false;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const value = upper[i];
+      const value = upper[series.sourceIndexAt(i)];
       if (value == null) continue;
       const x = xFor(i);
       if (!started) { ctx.moveTo(x, yFor(value)); started = true; }
       else ctx.lineTo(x, yFor(value));
     }
     for (let i = visible.to; i >= visible.from; i -= 1) {
-      const value = lower[i];
+      const value = lower[series.sourceIndexAt(i)];
       if (value == null) continue;
       ctx.lineTo(xFor(i), yFor(value));
     }
@@ -439,11 +452,15 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
-    strokeSeries(ctx, middle, visible, xFor, yFor, theme.bbLine, 1);
+    strokeSeries(ctx, middle, visible, xFor, yFor, theme.bbLine, 1, series.sourceIndexAt);
   }
 
-  if (show.sma20) strokeSeries(ctx, studies.sma20, visible, xFor, yFor, theme.sma20, 1.6);
-  if (show.sma50) strokeSeries(ctx, studies.sma50, visible, xFor, yFor, theme.sma50, 1.6);
+  if (show.sma20) {
+    strokeSeries(ctx, studies.sma20, visible, xFor, yFor, theme.sma20, 1.6, series.sourceIndexAt);
+  }
+  if (show.sma50) {
+    strokeSeries(ctx, studies.sma50, visible, xFor, yFor, theme.sma50, 1.6, series.sourceIndexAt);
+  }
 
   ctx.restore();
 
@@ -460,7 +477,7 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.beginPath();
     let started = false;
     for (let i = visible.from; i <= visible.to; i += 1) {
-      const value = values[i];
+      const value = values[series.sourceIndexAt(i)];
       if (value == null) continue;
       const x = xFor(i);
       const y = rsiYFor(value);
@@ -475,7 +492,7 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
       ctx.fill();
     }
 
-    strokeSeries(ctx, values, visible, xFor, rsiYFor, theme.rsi, 1.5);
+    strokeSeries(ctx, values, visible, xFor, rsiYFor, theme.rsi, 1.5, series.sourceIndexAt);
     ctx.restore();
   }
 }

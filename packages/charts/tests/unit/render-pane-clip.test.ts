@@ -58,8 +58,8 @@ describe("pane scale clipping", () => {
           main: true,
           studyIds: [],
           scales: [
-            { id: "main-right", side: "right", mode: "price", min: null, max: null },
-            { id: "main-left", side: "left", mode: "price", min: null, max: null },
+            { id: "main-right", side: "right", mode: "price", log: false, min: null, max: null },
+            { id: "main-left", side: "left", mode: "price", log: false, min: null, max: null },
           ],
         },
         {
@@ -68,7 +68,7 @@ describe("pane scale clipping", () => {
           collapsed: false,
           main: false,
           studyIds: ["ema"],
-          scales: [{ id: "pane-right", side: "right", mode: "price", min: null, max: null }],
+          scales: [{ id: "pane-right", side: "right", mode: "price", log: false, min: null, max: null }],
         },
       ],
     };

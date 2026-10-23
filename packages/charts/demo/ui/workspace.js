@@ -995,6 +995,7 @@ export function mountWorkspace(options) {
       paneLayout: chart.getPaneLayout(),
       layout: chart.layout,
       maximizedPaneId: chart.maximizedPaneId,
+      scaleControls: chart.getPaneScaleControls(),
     });
     const toolbar = createChartToolbar({ cellId: cell.id, chart });
     host.appendChild(toolbar.element);

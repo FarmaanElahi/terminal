@@ -7,6 +7,7 @@ import {
   createEmptyPaneLayout,
   reconcilePaneLayout,
   setPaneCollapsed,
+  setPaneScaleLog,
   setPaneScaleRange,
 } from "../../src/core/pane-layout.js";
 import type { PaneLayoutState } from "../../src/core/pane-layout.js";
@@ -53,6 +54,7 @@ function persistedLayout(): { layout: PaneLayoutState; studies: StudyInstance[] 
   layout = setPaneCollapsed(result.layout, created.paneId, true);
   const pane = layout.panes.find((item) => item.id === created.paneId)!;
   const scale = pane.scales[0]!;
+  layout = setPaneScaleLog(layout, created.paneId, scale.id, true);
   layout = setPaneScaleRange(layout, created.paneId, scale.id, 12.5, 34.5);
   return { layout, studies: result.studies };
 }
@@ -73,7 +75,7 @@ describe("pane persistence and migration", () => {
     expect(parsed?.paneLayout?.panes.map((pane) => pane.id)).toEqual(layout.panes.map((pane) => pane.id));
     const emaPane = parsed?.paneLayout?.panes.find((pane) => pane.studyIds.includes("ema-1"));
     expect(emaPane?.collapsed).toBe(true);
-    expect(emaPane?.scales[0]).toMatchObject({ min: 12.5, max: 34.5, side: "right", mode: "price" });
+    expect(emaPane?.scales[0]).toMatchObject({ min: 12.5, max: 34.5, side: "right", mode: "price", log: true });
     const ema = parsed?.studies.find((study) => study.id === "ema-1");
     expect(ema?.paneId).toBe(emaPane?.id);
     expect(ema?.scaleId).toBe(emaPane?.scales[0]?.id);
@@ -130,6 +132,7 @@ describe("pane persistence and migration", () => {
     const two = restored?.cells.find((cell) => cell.id === "cell-2")?.paneLayout;
     expect(one?.panes.map((pane) => pane.id)).toEqual(layout.panes.map((pane) => pane.id));
     expect(one?.panes.find((pane) => pane.id !== MAIN_PANE_ID)?.collapsed).toBe(true);
+    expect(one?.panes.find((pane) => pane.id !== MAIN_PANE_ID)?.scales[0]?.log).toBe(true);
     expect(two).toBeNull();
   });
 });

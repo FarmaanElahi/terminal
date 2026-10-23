@@ -311,6 +311,7 @@ export function computePaneLayout(
       id: scale.id,
       side: scale.side,
       mode: scale.mode,
+      log: scale.log,
       min: scale.min,
       max: scale.max,
       top: paneTop,

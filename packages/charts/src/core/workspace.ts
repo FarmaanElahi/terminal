@@ -667,6 +667,7 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
                             scale.mode === "percent" || scale.mode === "bounded" || scale.mode === "volume"
                               ? scale.mode
                               : ("price" as const),
+                          log: scale.log === true,
                           min: typeof scale.min === "number" && Number.isFinite(scale.min) ? scale.min : null,
                           max: typeof scale.max === "number" && Number.isFinite(scale.max) ? scale.max : null,
                         }))

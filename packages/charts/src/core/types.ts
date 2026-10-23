@@ -193,6 +193,7 @@ export interface PaneScaleRect extends PaneRect {
   id: string;
   side: PaneScaleSide;
   mode: PaneScaleMode;
+  log: boolean;
   min: number | null;
   max: number | null;
 }

@@ -19,6 +19,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Multi-pane layout and left/right pane scales | `src/render/renderer.ts` (`computePaneLayout`), `src/chart.ts` | `tests/unit/pane-layout-render.test.ts`, browser pane/scale coverage |
 | Pane chrome, splitters, stack scroll | `demo/ui/pane-chrome.js`, `demo/styles/workspace.css`, chart pane APIs | browser header/splitter/maximize/unlimited-pane checks |
 | Pane backgrounds and scale clipping | `render/renderer.ts` (shared `theme.bg`, opaque per-pane axis segments, clipped labels/grid/last-price chips) | `tests/unit/render-pane-clip.test.ts`, browser pane-background/gutter pixels |
+| Per-pane A/L scale controls | `chart.ts` (`getPaneScaleControls`, `togglePaneAutoScale`, `togglePaneLogScale`), `demo/ui/pane-chrome.js`, `workspace.css` | browser per-pane auto/manual/log isolation and bounded-pane L suppression; pane persistence log round-trip |
 | Move-to adjacency validity | `demo/ui/context-menu.js`, `chart.moveStudyToAdjacentPane` | browser top/middle/bottom edge and post-move menu checks |
 | Pane-owned indicator rows | `core/study-legend.ts` (`paneId`/`band`), `demo/ui/pane-chrome.js`, chart legend payload | browser row ownership/move/hide/delete, 2×2 cell-isolation checks |
 | Exact-instance indicator menu | `demo/ui/context-menu.js`, `chart.duplicateStudy` | browser chart-vs-indicator menu, row right-click/ellipsis, target checks |
@@ -55,7 +56,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Compare normalization and overlay | `src/core/compare.ts`, `src/chart.ts`, `src/render/renderer.ts` | `tests/unit/compare.test.ts`, browser compare check |
 | Session/DST helpers | `src/core/session.ts`, section 3 studies | `tests/unit/runtime.test.ts` |
 | Replay foundation | `src/core/replay.ts`, `src/chart.ts`, shell controls | `tests/unit/runtime.test.ts`, browser replay check |
-| Alerts | `src/core/alerts.ts`, `src/chart.ts`, shell panel | `tests/unit/runtime.test.ts`, browser alert tick check |
+| Alerts | `@terminal/alerts-core`, `@terminal/alerts-server`, `src/core/study-alert.ts`, chart provider cache, shell alert panel | alerts-core/server tests, browser price/plot/stale/shared-provider alert checks |
 | Plugin capability gate | `src/core/plugins.ts` | `tests/unit/platform.test.ts` |
 | Locale formatting | `src/core/locale.ts` | `tests/unit/platform.test.ts` |
 | Telemetry hook | `src/core/telemetry.ts`, `src/chart.ts` | `tests/unit/platform.test.ts` |

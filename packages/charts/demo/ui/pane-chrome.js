@@ -14,6 +14,18 @@ function button(action, label, iconName, extra = "") {
   return node;
 }
 
+function scaleButton(action, label, text) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.className = "pane-chrome__scale-button";
+  node.dataset.paneScaleAction = action;
+  node.textContent = text;
+  node.setAttribute("aria-label", label);
+  node.setAttribute("aria-pressed", "false");
+  node.title = label;
+  return node;
+}
+
 export function createPaneChrome(options) {
   const {
     cellId,
@@ -77,14 +89,20 @@ export function createPaneChrome(options) {
       });
       header.addEventListener("pointerdown", (event) => event.stopPropagation());
       wrapper.appendChild(header);
+      const scaleControls = document.createElement("div");
+      scaleControls.className = "pane-chrome__scale-controls";
+      const auto = scaleButton("auto", "Auto scale", "A");
+      const log = scaleButton("log", "Logarithmic", "L");
+      scaleControls.append(auto, log);
+      wrapper.appendChild(scaleControls);
       root.appendChild(wrapper);
-      entry = { wrapper, header, indicators, up, down, collapse, maximize, remove };
+      entry = { wrapper, header, indicators, scaleControls, auto, log, up, down, collapse, maximize, remove };
       paneNodes.set(pane.id, entry);
     }
     return entry;
   }
 
-  function updatePane(pane, index, panes, maximizedPaneId) {
+  function updatePane(pane, index, panes, maximizedPaneId, scaleControl = null) {
     const entry = paneElement(pane);
     entry.wrapper.style.top = `${pane.top}px`;
     entry.wrapper.style.height = `${Math.max(1, pane.height)}px`;
@@ -107,6 +125,25 @@ export function createPaneChrome(options) {
     entry.remove.hidden = pane.main || !hasStudies;
     entry.remove.disabled = pane.main || !hasStudies;
     entry.indicators.hidden = pane.collapsed;
+    entry.scaleControls.hidden = pane.collapsed;
+    const scaleId = scaleControl?.scaleId ?? null;
+    const autoOn = !!scaleControl?.auto;
+    const logOn = !!scaleControl?.log;
+    const canLog = !!scaleControl?.canLog;
+    entry.scaleControls.dataset.paneScaleControlPane = pane.id;
+    entry.auto.disabled = !scaleId;
+    entry.auto.classList.toggle("is-active", autoOn);
+    entry.auto.setAttribute("aria-pressed", String(autoOn));
+    entry.auto.title = "Auto scale";
+    entry.auto.setAttribute("aria-label", "Auto scale");
+    entry.log.hidden = !canLog;
+    entry.log.disabled = !scaleId || !canLog;
+    entry.log.classList.toggle("is-active", logOn);
+    entry.log.setAttribute("aria-pressed", String(logOn));
+    entry.log.title = canLog
+      ? "Logarithmic"
+      : "Logarithmic scale is not available for this pane";
+    entry.log.setAttribute("aria-label", entry.log.title);
     const mainOffset = pane.main && statusElement ? statusElement.getBoundingClientRect().height + 7 : 6;
     entry.indicators.style.top = `${Math.max(4, Math.min(pane.height - 24, mainOffset))}px`;
     entry.wrapper.dataset.paneMain = pane.main ? "true" : "false";
@@ -430,7 +467,15 @@ export function createPaneChrome(options) {
         paneNodes.delete(id);
       }
     }
-    panes.forEach((pane, index) => updatePane(pane, index, panes, next.maximizedPaneId));
+    const controls = Array.isArray(next.scaleControls)
+      ? next.scaleControls
+      : chart.getPaneScaleControls();
+    const scaleControls = new Map(
+      controls.map((control) => [control.paneId, control]),
+    );
+    panes.forEach((pane, index) =>
+      updatePane(pane, index, panes, next.maximizedPaneId, scaleControls.get(pane.id) ?? null),
+    );
     renderSplitters(panes);
     renderScrollbar(next);
     renderStudies(currentStudies);
@@ -439,7 +484,20 @@ export function createPaneChrome(options) {
   }
 
   root.addEventListener("click", (event) => {
-    const buttonNode = event.target instanceof Element ? event.target.closest("[data-pane-action]") : null;
+    const target = event.target instanceof Element ? event.target : null;
+    const scaleNode = target?.closest("[data-pane-scale-action]") ?? null;
+    if (scaleNode) {
+      const paneNode = scaleNode.closest(".pane-chrome__pane");
+      if (!paneNode?.dataset.paneId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const paneId = paneNode.dataset.paneId;
+      const action = scaleNode.dataset.paneScaleAction;
+      if (action === "auto") chart.togglePaneAutoScale(paneId);
+      else if (action === "log") chart.togglePaneLogScale(paneId);
+      return;
+    }
+    const buttonNode = target?.closest("[data-pane-action]") ?? null;
     const paneNode = buttonNode?.closest(".pane-chrome__pane");
     if (!buttonNode || !paneNode?.dataset.paneId) return;
     event.preventDefault();

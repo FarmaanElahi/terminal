@@ -16,8 +16,10 @@ This document describes the frozen pane/scale contract implemented in `packages/
 
 ## Scale model
 
-- Each pane owns `PaneScale[]` with an internal id, `side` (`left`/`right`) and `mode` (`price`, `percent`, `bounded`, `volume`). Manual `min`/`max` and vertical zoom are persisted on the scale.
+- Each pane owns `PaneScale[]` with an internal id, `side` (`left`/`right`), `mode` (`price`, `percent`, `bounded`, `volume`), and a `log` projection flag. Manual `min`/`max` and vertical zoom are persisted on the scale.
 - The main price series uses the main pane's right price scale. A study may be pinned to an existing compatible scale, share it with other studies, create a new left/right scale, or use No scale.
+- Every visible pane exposes `A` and `L` at its bottom-right. `A` toggles autoscale for the pane's primary right scale: turning it off captures the current visible range as the manual range, and turning it on clears that range. Dragging or wheeling that axis switches `A` off automatically. `L` toggles logarithmic projection for the same scale and clears a manual range so it cannot be reinterpreted under a different transform.
+- The main pane's `L` updates the chart-level linear/log scale mode; it does not alter another pane's `log` flag. A study pane's `L` is local to that pane. Bounded and volume panes hide `L` because a log projection is invalid there.
 - Compatibility is exact: price/percent/bounded/volume scales do not silently absorb a study of another mode. Incompatible unpinned assignments create a compatible pane scale. Explicit `pinStudyScale` rejects an incompatible target.
 - No scale (`StudyInstance.scaleId = null`, plus `noScale` for an explicit choice) paints no indicator labels and normalizes each study's visible values to the pane rect. It participates in no pane scale. The explicit flag distinguishes this from the volume band's private `scaleId: null`.
 - Pane scales are updated per frame from the visible plots of their assigned studies. A manual range/zoom is not overwritten by autoscale until the scale is reset.
@@ -48,7 +50,7 @@ This document describes the frozen pane/scale contract implemented in `packages/
 
 ## Persistence and migration
 
-- `ChartDocumentV1.paneLayout` and `WorkspaceCellState.paneLayout` persist pane order, height hints, collapse, study ids and scale side/mode/manual range. Maximize is deliberately omitted.
+- `ChartDocumentV1.paneLayout` and `WorkspaceCellState.paneLayout` persist pane order, height hints, collapse, study ids and scale side/mode/log/manual range. Maximize is deliberately omitted.
 - Documents without `paneLayout` parse to `null`; `reconcilePaneLayout()` migrates legacy study `pane`/`scale` placement on load.
 - Pane layout is per cell and is not synchronized across workspace cells. Symbol/timeframe changes leave the pane stack intact.
 - Drawings remain anchored to the main price pane's time/price coordinate space. They move with the main pane when it is reordered, are hidden while another pane is maximized and are hidden when the main pane is collapsed. Drawings are not reassigned to study panes.
@@ -56,6 +58,7 @@ This document describes the frozen pane/scale contract implemented in `packages/
 ## Known limitations
 
 - Gutter widths are shared per cell rather than independently sized per pane. Multiple same-side scales in one pane can produce crowded labels.
+- The pane-level A/L controls target the pane's primary right scale. A second left/right scale in the same pane is still controlled by its own axis interaction, not a separate button pair.
 - Drawings are supported only on the main price pane; moving drawings to study panes is intentionally deferred.
 - Canvas settings remain global to the chart; there are no per-pane backgrounds or grid overrides.
 - Pane layout is not synchronized between workspace cells.
@@ -65,6 +68,6 @@ This document describes the frozen pane/scale contract implemented in `packages/
 
 - `tests/unit/pane-layout.test.ts` — creation, relative moves, hidden-study ownership, auto-remove, reorder/delete, normalization/scroll, scale compatibility/No scale, persistence round-trip.
 - `tests/unit/pane-layout-render.test.ts` — multi-pane layout, left/right gutters, collapsed/maximized stacks, overflow scrolling.
-- `tests/unit/pane-persistence.test.ts` — chart-document and workspace per-cell persistence/migration.
+- `tests/unit/pane-persistence.test.ts` — chart-document and workspace per-cell persistence/migration, including the log flag.
 - `tests/unit/render-pane-clip.test.ts` — left/right scale labels are clipped to their pane gutter segment.
-- `scripts/verify.mjs` — pixel checks that pane bodies and empty margins match `theme.bg`, scale gutters match opaque `theme.axis`, all Move-to edge/middle cases and post-move refreshes, pane-owned indicator rows and movement, exact-instance row/ellipsis menus, double-click settings, chart-vs-indicator menu separation, hover-scoped pane controls, hidden-row restore, last-row pane removal, duplicate, scale pinning, volume band↔pane, splitters, maximize/Escape, symbol/timeframe stability, 2×2 cell isolation/persistence and responsive overflow.
+- `scripts/verify.mjs` — pixel checks that pane bodies and empty margins match `theme.bg`, scale gutters match opaque `theme.axis`, per-pane A/L autoscale and log isolation, bounded-pane L suppression, all Move-to edge/middle cases and post-move refreshes, pane-owned indicator rows and movement, exact-instance row/ellipsis menus, double-click settings, chart-vs-indicator menu separation, hover-scoped pane controls, hidden-row restore, last-row pane removal, duplicate, scale pinning, volume band↔pane, splitters, maximize/Escape, symbol/timeframe stability, 2×2 cell isolation/persistence and responsive overflow.

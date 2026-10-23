@@ -559,6 +559,47 @@
 }
 .pane-indicator__menu:hover { background: var(--panel-2); }
 .pane-indicator__fallback { margin-left: auto; padding-right: 2px; }
+.pane-chrome__scale-controls {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+.pane-chrome__scale-controls[hidden] { display: none; }
+.pane-chrome__scale-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--legend-bg) 88%, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.pane-chrome__scale-button:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+}
+.pane-chrome__scale-button.is-active {
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--line));
+  background: color-mix(in srgb, var(--accent) 46%, var(--panel-2));
+  color: var(--text);
+}
+.pane-chrome__scale-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
 .pane-chrome__button {
   display: grid;
   place-items: center;

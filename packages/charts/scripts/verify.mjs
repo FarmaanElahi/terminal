@@ -2887,6 +2887,159 @@ if (scaleAfterAxisReset?.min != null || scaleAfterAxisReset?.max != null) {
   throw new Error("Double-clicking a pane axis did not reset only that scale.");
 }
 
+// Pane-level A/L controls: auto-scale and log are independent per pane.
+const paneControlIds = await panePage.evaluate((emaId) => {
+  const chart = window.__chart;
+  const panes = chart.getPaneLayout().panes;
+  return {
+    main: panes.find((pane) => pane.main)?.id ?? null,
+    ema: panes.find((pane) => pane.studyIds.includes(emaId))?.id ?? null,
+    controls: chart.getPaneScaleControls(),
+  };
+}, paneEmaId);
+if (!paneControlIds.main || !paneControlIds.ema) {
+  throw new Error(`Pane A/L controls could not resolve panes: ${JSON.stringify(paneControlIds)}`);
+}
+const emaAutoButton = panePage.locator(
+  `.pane-chrome__pane[data-pane-id="${paneControlIds.ema}"] [data-pane-scale-action="auto"]`,
+);
+const emaLogButton = panePage.locator(
+  `.pane-chrome__pane[data-pane-id="${paneControlIds.ema}"] [data-pane-scale-action="log"]`,
+);
+const mainLogButton = panePage.locator(
+  `.pane-chrome__pane[data-pane-id="${paneControlIds.main}"] [data-pane-scale-action="log"]`,
+);
+const initialPaneControls = await panePage.evaluate((emaId) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.studyIds.includes(emaId));
+  return {
+    auto: pane?.scales[0]?.min == null && pane?.scales[0]?.max == null,
+    log: pane?.scales[0]?.log ?? null,
+    mainMode: chart.scaleMode,
+    autoPressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${pane?.id}"] [data-pane-scale-action="auto"]`,
+    )?.getAttribute("aria-pressed"),
+    logPressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${pane?.id}"] [data-pane-scale-action="log"]`,
+    )?.getAttribute("aria-pressed"),
+  };
+}, paneEmaId);
+if (!initialPaneControls.auto || initialPaneControls.log !== false ||
+    initialPaneControls.mainMode !== "linear" ||
+    initialPaneControls.autoPressed !== "true" || initialPaneControls.logPressed !== "false") {
+  throw new Error(`Initial pane A/L state is wrong: ${JSON.stringify(initialPaneControls)}`);
+}
+
+await emaAutoButton.click();
+await panePage.waitForTimeout(180);
+const emaManual = await panePage.evaluate(({ emaId, paneId }) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.id === paneId);
+  const scale = pane?.scales[0];
+  return {
+    min: scale?.min ?? null,
+    max: scale?.max ?? null,
+    control: chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null,
+    pressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="auto"]`,
+    )?.getAttribute("aria-pressed"),
+    emaPane: chart.getStudyEvaluations().find((item) => item.instance.id === emaId)?.instance.paneId ?? null,
+  };
+}, { emaId: paneEmaId, paneId: paneControlIds.ema });
+if (emaManual.min == null || emaManual.max == null || emaManual.control?.auto !== false || emaManual.pressed !== "false") {
+  throw new Error(`Pane A did not switch to manual scale: ${JSON.stringify(emaManual)}`);
+}
+await emaAutoButton.click();
+await panePage.waitForTimeout(180);
+const emaAuto = await panePage.evaluate((paneId) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.id === paneId);
+  return {
+    min: pane?.scales[0]?.min ?? null,
+    max: pane?.scales[0]?.max ?? null,
+    control: chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null,
+    pressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="auto"]`,
+    )?.getAttribute("aria-pressed"),
+  };
+}, paneControlIds.ema);
+if (emaAuto.min != null || emaAuto.max != null || emaAuto.control?.auto !== true || emaAuto.pressed !== "true") {
+  throw new Error(`Pane A did not return to automatic scale: ${JSON.stringify(emaAuto)}`);
+}
+
+await panePage.mouse.move(paneAxis.x, paneAxis.y);
+await panePage.mouse.wheel(0, -120);
+await panePage.waitForTimeout(180);
+const autoAfterManualWheel = await panePage.evaluate((paneId) => ({
+  control: window.__chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null,
+  pressed: document.querySelector(
+    `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="auto"]`,
+  )?.getAttribute("aria-pressed"),
+}), paneControlIds.ema);
+if (autoAfterManualWheel.control?.auto !== false || autoAfterManualWheel.pressed !== "false") {
+  throw new Error(`Manual pane zoom did not switch A off: ${JSON.stringify(autoAfterManualWheel)}`);
+}
+await panePage.mouse.dblclick(paneAxis.x, paneAxis.y);
+await panePage.waitForTimeout(180);
+const autoAfterAxisResetAgain = await panePage.evaluate((paneId) => ({
+  control: window.__chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null,
+  pressed: document.querySelector(
+    `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="auto"]`,
+  )?.getAttribute("aria-pressed"),
+}), paneControlIds.ema);
+if (autoAfterAxisResetAgain.control?.auto !== true || autoAfterAxisResetAgain.pressed !== "true") {
+  throw new Error(`Pane-axis reset did not switch A on: ${JSON.stringify(autoAfterAxisResetAgain)}`);
+}
+report.paneAutoManualWheel = { autoAfterManualWheel, autoAfterAxisResetAgain };
+
+await emaLogButton.click();
+await panePage.waitForTimeout(180);
+const emaLog = await panePage.evaluate(({ emaId, paneId }) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.id === paneId);
+  return {
+    log: pane?.scales[0]?.log ?? null,
+    mode: chart.paneScales.get(pane?.scales[0]?.id)?.mode ?? null,
+    control: chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null,
+    mainMode: chart.scaleMode,
+    pressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="log"]`,
+    )?.getAttribute("aria-pressed"),
+    emaPane: chart.getStudyEvaluations().find((item) => item.instance.id === emaId)?.instance.paneId ?? null,
+  };
+}, { emaId: paneEmaId, paneId: paneControlIds.ema });
+if (emaLog.log !== true || emaLog.mode !== "log" || emaLog.control?.log !== true ||
+    emaLog.mainMode !== "linear" || emaLog.pressed !== "true") {
+  throw new Error(`Pane L was not isolated to its pane: ${JSON.stringify(emaLog)}`);
+}
+await emaLogButton.click();
+await panePage.waitForTimeout(160);
+
+await mainLogButton.click();
+await panePage.waitForTimeout(180);
+const mainLog = await panePage.evaluate(({ emaPaneId, mainPaneId }) => {
+  const chart = window.__chart;
+  const emaPane = chart.getPaneLayout().panes.find((item) => item.id === emaPaneId);
+  return {
+    mainMode: chart.scaleMode,
+    settingsMode: chart.getSettings().scales.mode,
+    mainControl: chart.getPaneScaleControls().find((item) => item.paneId === mainPaneId) ?? null,
+    emaControl: chart.getPaneScaleControls().find((item) => item.paneId === emaPaneId) ?? null,
+    emaLog: emaPane?.scales[0]?.log ?? null,
+    pressed: document.querySelector(
+      `.pane-chrome__pane[data-pane-id="${mainPaneId}"] [data-pane-scale-action="log"]`,
+    )?.getAttribute("aria-pressed"),
+  };
+}, { emaPaneId: paneControlIds.ema, mainPaneId: paneControlIds.main });
+if (mainLog.mainMode !== "log" || mainLog.settingsMode !== "log" ||
+    mainLog.mainControl?.log !== true || mainLog.emaControl?.log !== false ||
+    mainLog.emaLog !== false || mainLog.pressed !== "true") {
+  throw new Error(`Main pane L was not isolated from the study pane: ${JSON.stringify(mainLog)}`);
+}
+await mainLogButton.click();
+await panePage.waitForTimeout(160);
+report.paneScaleControls = { initialPaneControls, emaManual, emaAuto, emaLog, mainLog };
+
 await openStudySettings("Exponential Moving Average");
 await panePage.locator('[data-study-scale-pin]').selectOption("new-left");
 await applyStudySettings();
@@ -2968,6 +3121,23 @@ await panePage.waitForTimeout(260);
 const paneRsiPaneId = await panePage.evaluate((id) => {
   return window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.paneId ?? null;
 }, paneRsiId);
+if (!paneRsiPaneId) throw new Error("RSI pane did not resolve for A/L coverage.");
+const rsiScaleControl = await panePage.evaluate((paneId) => {
+  const chart = window.__chart;
+  const control = chart.getPaneScaleControls().find((item) => item.paneId === paneId) ?? null;
+  const log = document.querySelector(
+    `.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-scale-action="log"]`,
+  );
+  return {
+    control,
+    hidden: log?.hidden ?? null,
+    disabled: log?.disabled ?? null,
+  };
+}, paneRsiPaneId);
+if (rsiScaleControl.control?.canLog !== false || rsiScaleControl.hidden !== true || rsiScaleControl.disabled !== true) {
+  throw new Error(`Bounded RSI pane exposed an invalid log control: ${JSON.stringify(rsiScaleControl)}`);
+}
+report.rsiScaleControl = rsiScaleControl;
 await openStudySettings("Exponential Moving Average");
 await panePage.locator('[data-study-move]').selectOption("existing-below");
 await applyStudySettings();

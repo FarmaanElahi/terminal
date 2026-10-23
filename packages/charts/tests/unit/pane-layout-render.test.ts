@@ -31,16 +31,16 @@ describe("pane layout renderer", () => {
         height: 420,
         studyIds: ["volume"],
         scales: [
-          { id: "main-right-price", side: "right", mode: "price", min: null, max: null },
-          { id: "main-left-percent", side: "left", mode: "percent", min: null, max: null },
+          { id: "main-right-price", side: "right", mode: "price", log: false, min: null, max: null },
+          { id: "main-left-percent", side: "left", mode: "percent", log: false, min: null, max: null },
         ],
       }),
       pane("pane-1", {
         height: 240,
         studyIds: ["ema"],
         scales: [
-          { id: "pane-1-right", side: "right", mode: "price", min: 10, max: 20 },
-          { id: "pane-1-left", side: "left", mode: "percent", min: null, max: null },
+          { id: "pane-1-right", side: "right", mode: "price", log: false, min: 10, max: 20 },
+          { id: "pane-1-left", side: "left", mode: "percent", log: false, min: null, max: null },
         ],
       }),
     ]);
@@ -67,13 +67,13 @@ describe("pane layout renderer", () => {
       pane("main", {
         main: true,
         height: 300,
-        scales: [{ id: "main-right", side: "right", mode: "price", min: null, max: null }],
+        scales: [{ id: "main-right", side: "right", mode: "price", log: false, min: null, max: null }],
       }),
       pane("pane-1", {
         height: 160,
         collapsed: true,
         studyIds: ["ema"],
-        scales: [{ id: "pane-1-right", side: "right", mode: "price", min: null, max: null }],
+        scales: [{ id: "pane-1-right", side: "right", mode: "price", log: false, min: null, max: null }],
       }),
     ]);
     const collapsed = computePaneLayout(900, 600, state);
@@ -91,7 +91,7 @@ describe("pane layout renderer", () => {
         main: index === 0,
         height: PANE_MIN_HEIGHT,
         studyIds: [`study-${index}`],
-        scales: [{ id: `scale-${index}`, side: "right", mode: "price", min: null, max: null }],
+        scales: [{ id: `scale-${index}`, side: "right", mode: "price", log: false, min: null, max: null }],
       }),
     );
     const overflow = computePaneLayout(900, 600, layout(many));

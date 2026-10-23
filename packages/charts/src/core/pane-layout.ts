@@ -15,6 +15,8 @@ export interface PaneScaleState {
   id: string;
   side: PaneScaleSide;
   mode: PaneScaleMode;
+  /** Use logarithmic projection for price/percent scales. */
+  log: boolean;
   /** Manual range in projected scale units. Null means autoscale. */
   min: number | null;
   max: number | null;
@@ -81,7 +83,7 @@ function uniqueScaleId(layout: PaneLayoutState, prefix: string): string {
 }
 
 function createScale(layout: PaneLayoutState, prefix: string, side: PaneScaleSide, mode: PaneScaleMode): PaneScaleState {
-  return { id: uniqueScaleId(layout, prefix), side, mode, min: null, max: null };
+  return { id: uniqueScaleId(layout, prefix), side, mode, log: false, min: null, max: null };
 }
 
 export function createMainPane(): PaneState {
@@ -91,7 +93,7 @@ export function createMainPane(): PaneState {
     collapsed: false,
     main: true,
     studyIds: [],
-    scales: [{ id: "scale-main-price", side: "right", mode: "price", min: null, max: null }],
+    scales: [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null }],
   };
 }
 
@@ -246,7 +248,7 @@ export function reconcilePaneLayout(
       scales: pane.main
         ? pane.scales.length
           ? pane.scales
-          : [{ id: "scale-main-price", side: "right", mode: "price", min: null, max: null }]
+          : [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null }]
         : pane.scales,
     })),
   };
@@ -465,6 +467,30 @@ export function resetPaneScaleRange(
   return setPaneScaleRange(layout, paneId, scaleId, null, null);
 }
 
+/** Change a pane scale projection. A projection change invalidates manual ranges. */
+export function setPaneScaleLog(
+  layout: PaneLayoutState,
+  paneId: string,
+  scaleId: string,
+  log: boolean,
+): PaneLayoutState {
+  return {
+    ...layout,
+    panes: layout.panes.map((pane) =>
+      pane.id === paneId
+        ? {
+            ...pane,
+            scales: pane.scales.map((scale) =>
+              scale.id === scaleId
+                ? { ...scale, log: log === true, min: null, max: null }
+                : scale,
+            ),
+          }
+        : pane,
+    ),
+  };
+}
+
 /**
  * Normalize persisted height hints against the current cell. Collapsed panes
  * keep a header-only height. If the minimum stack does not fit, heights remain
@@ -550,6 +576,7 @@ export function parsePaneLayout(
           id: rawScale.id,
           side,
           mode,
+          log: rawScale.log === true,
           min: typeof rawScale.min === "number" && Number.isFinite(rawScale.min) ? rawScale.min : null,
           max: typeof rawScale.max === "number" && Number.isFinite(rawScale.max) ? rawScale.max : null,
         });

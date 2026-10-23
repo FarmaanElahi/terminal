@@ -72,6 +72,9 @@ const chart = new AtlasChart(hostElement, {
 | `StudyLegendRow.paneId` / `.band` | Authoritative pane ownership and main-band flag for pane-owned indicator rows. |
 | `hitTestStudy(point)` | Resolve the topmost study plot/price label at chart-local pixel coordinates. |
 | `getPaneLayout()` / `setPaneLayout(layout)` | Read or replace the ordered pane/scale state. Pane ids are internal and never rendered as names. |
+| `getPaneScaleControls()` | Per-pane `{ paneId, scaleId, auto, log, canLog }` snapshot for the bottom-right A/L controls. |
+| `togglePaneAutoScale(paneId)` | Toggle autoscale/manual range for the pane's primary scale. |
+| `togglePaneLogScale(paneId)` | Toggle logarithmic/linear projection for the pane's primary price or percent scale. |
 | `moveStudyToPane(id, paneId)` | Move one study into an existing pane; empty non-main panes disappear. |
 | `moveStudyToNewPane(id, "above" \| "below", referencePaneId?)` | Create a pane relative to the current/reference pane and move the study. |
 | `moveStudyToAdjacentPane(id, "above" \| "below")` | Merge into the existing adjacent pane. |
@@ -174,7 +177,7 @@ visibility, and fill color/opacity where applicable.
 
 `symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings` · `paneLayout`
 
-`paneLayout` carries `{ paneLayout, layout, maximizedPaneId }` for pane-chrome and host overlays. The chart also dispatches an `atlas:pane-layout` DOM event on its host with the same detail.
+`paneLayout` carries `{ paneLayout, layout, maximizedPaneId, scaleControls }` for pane-chrome and host overlays. The chart also dispatches an `atlas:pane-layout` DOM event on its host with the same detail.
 
 `LegendPayload` carries source OHLC, previous close, change, display-derived value, and generic study rows. Generic rows expose `precision`, `labelsOnPriceScale`, `valuesInStatusLine`, `inputsInStatusLine`, and per-plot render types for shell/status consumers. There is no legacy study-flag payload.
 

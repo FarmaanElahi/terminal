@@ -14,6 +14,8 @@ export type {
   StudyAlertDescriptor,
   LegendPayload,
   LoadingPayload,
+  PaneLayoutPayload,
+  PaneScaleControl,
   SelectionPayload,
   StatusPayload,
   SymbolPayload,

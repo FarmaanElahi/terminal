@@ -2,6 +2,8 @@
 
 **Rule:** a capability is not shipped until its behavior, edge cases, and failure modes have an automated test or a documented, owner-approved manual check. Visual snapshots are evidence, not a substitute for behavioral assertions.
 
+**Separate review rule:** tests are inputs to an independent review, not the review itself. Every phase must pass a fresh-context functional and architecture review under `14-independent-review.md`, with a written record in `docs/reviews/phase-N.md`. A green suite cannot close a phase on its own.
+
 ---
 
 ## 1. Test pyramid

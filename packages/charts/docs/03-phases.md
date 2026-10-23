@@ -22,6 +22,8 @@ Last updated: 2026-10-23 · branch `charts` · code baseline `04411ef` plus the 
 | **P5** | Product-surface slice implemented; host delivery open | Replay controls, price alerts/history, chart templates + state import/export, plugin capability gate, localized formatters, telemetry hook, responsive shell | Host integration, replay alerts, template sharing, CSV/vendor import, plugin execution sandbox, full localization/RTL |
 | **P6** | Hardening slice started | Unit/integration split, fuzz/stress suites, bundle budget, browser matrix, lifecycle cleanup, docs map | 24h soak, cross-browser/visual goldens, canary/cutover, legal sign-off |
 
+**Independent review status:** no phase has yet passed the separate fresh-context functional/architecture review. These are tracked as mandatory exit-gate items and are not implied by the test counts above. See `14-independent-review.md` and `reviews/TEMPLATE.md`.
+
 ---
 
 ## Architecture conformance snapshot (P0–P3)
@@ -43,10 +45,11 @@ Every phase has:
 - **Deliverables:** code, documents, fixtures, instrumentation.
 - **Exit gate:** binary criteria; no “mostly done.”
 - **Primary tests:** the minimum test evidence for the gate (full matrix in `04-testing.md`).
+- **Independent review gate:** a fresh-context reviewer, separate from the author and separate from test execution, must compare the delivered behavior and architecture against the requirement contract and record findings. Tests alone do not satisfy this gate. See `14-independent-review.md`.
 - **What changes:** how this phase touches the existing application.
 - **Risks/unknowns:** what to de-risk before moving on.
 
-A phase can end with known non-blocking polish, but it cannot end with an unfrozen public contract or an untested critical path.
+A phase can end with known non-blocking polish, but it cannot end with an unfrozen public contract, an untested critical path, or an independent review that has not been completed.
 
 ---
 
@@ -148,6 +151,13 @@ The spec is the contract used by implementation and tests. It must not quote pro
 **Status:** partial — clean-room intent and risk notes are documented; policy/provenance log and asset audit are open.
 
 ## P0 exit gate
+
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P0 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-0.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
 
 - [ ] Scope and parity matrix approved; launch vs. later items explicit.
 - [ ] Specs exist for all launch items; unknown list has validation owners.
@@ -264,6 +274,13 @@ Nothing in production. The host app gets an integration spike behind a local fla
 
 ## P1 exit gate
 
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P1 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-1.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
+
 - [ ] A headless core test renders the same scene description as the browser for the candle fixture.
 - [ ] Pan/zoom anchor math passes property tests at arbitrary widths/spacings.
 - [ ] Symbol/timeframe race tests pass (slow old request cannot overwrite new data).
@@ -372,6 +389,13 @@ Each type ships with:
 **Status:** partial — headless-browser screenshots for each chart type/theme, frame-time logging, the 500-drawing stress check, and a demo bundle budget exist; pixel-diff goldens and the full DPR/width matrix remain open.
 
 ## P2 exit gate
+
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P2 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-2.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
 
 - [ ] All 20 chart types pass transform and golden tests.
 - [ ] No label overlaps the last-price chip or another label at tested widths.
@@ -485,6 +509,13 @@ For each tool:
 **Status:** partial — browser coverage exercises all 14 tools, every theme, keyboard-only placement, persistence, axis drag, pointer cancellation, and 500 drawings; 10k undo/redo fuzzing and unit drawing fuzzing exist. Pixel snapshots for selected/locked/preview states remain open.
 
 ## P3 exit gate
+
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P3 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-3.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
 
 - [x] Pan/zoom/crosshair/touch/keyboard pass the gesture matrix for the reference shell (pinch uses the pointer-distance path; splitter resize is P4).
 - [x] The core drawing set creates, edits, selects, undoes, redoes, persists, and survives reload.
@@ -613,6 +644,13 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 
 ## P4 exit gate
 
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P4 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-4.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
+
 - [ ] All 41 built-ins pass numerical fixtures (tolerance documented per study).
 - [ ] Warm-up, null gaps, zero division, and config changes are tested per study.
 - [ ] Multi-pane layout survives resize/theme/study changes; splitters are keyboard-accessible.
@@ -660,6 +698,13 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - **P5-09 Telemetry:** chart lifecycle, errors, interaction funnels, performance marks; privacy review.
 
 ## P5 exit gate
+
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P5 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-5.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
 
 - [ ] Replay/alerts/templates/persistence match the signed product workflows.
 - [ ] A legacy workspace imports with a complete report; rollback restores it byte-for-byte.
@@ -735,6 +780,13 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 **Status:** partial — architecture, requirement/implementation map, testing, UI, migration, runtime, and capability docs exist; embedding/plugin API reference and operational runbooks remain open.
 
 ## P6 exit gate
+
+**Independent review gate (required):**
+
+- [ ] A fresh-context reviewer who did not implement P6 or author its primary tests has reviewed the phase.
+- [ ] `docs/reviews/phase-6.md` records functional, architecture, integration, persistence, test-adequacy, UX/a11y, performance, documentation, and gap findings.
+- [ ] Every blocker and unowned high finding is resolved, or explicitly accepted as non-blocking with an owner and target phase.
+- [ ] The requirement/architecture traceability matrix has no missing or stale rows for this phase.
 
 - [ ] All performance budgets hold at p95 on reference hardware and under 4× CPU throttle.
 - [ ] 24-hour soak has no leaks, runaway queues, or frame degradation.

@@ -19,6 +19,8 @@ Internal codenames used by older documents are historical labels only. The canon
 | `11-public-api.md` | Facade, events, core contracts, and test commands for future integration. |
 | `12-alignment-audit.md` | Phase/architecture alignment audit covering drawings, settings, gestures, indicators, and remaining gaps. |
 | `13-workspace.md` | Multi-chart layouts, flush grid, splitter tracks, per-cell ownership, directional sync semantics, persistence, responsive behavior, and verification. |
+| `14-independent-review.md` | Mandatory fresh-context phase review gate: functional behavior, architecture conformance, test adequacy, evidence, findings, and sign-off. |
+| `reviews/TEMPLATE.md` | Per-phase independent review record template. |
 
 ## Test layout
 

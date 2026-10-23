@@ -69,6 +69,16 @@ const chart = new AtlasChart(hostElement, {
 | `getStudyWarnings(id)` | Configuration warnings for one instance. |
 | `getStudyPriceLabels()` | Positioned indicator price-axis labels currently painted. |
 | `hitTestStudy(point)` | Resolve the topmost study plot/price label at chart-local pixel coordinates. |
+| `getPaneLayout()` / `setPaneLayout(layout)` | Read or replace the ordered pane/scale state. Pane ids are internal and never rendered as names. |
+| `moveStudyToPane(id, paneId)` | Move one study into an existing pane; empty non-main panes disappear. |
+| `moveStudyToNewPane(id, "above" \| "below", referencePaneId?)` | Create a pane relative to the current/reference pane and move the study. |
+| `moveStudyToAdjacentPane(id, "above" \| "below")` | Merge into the existing adjacent pane. |
+| `pinStudyScale(id, scaleId \| null)` | Pin to a compatible existing scale, or use No scale (`null`). Incompatible targets are rejected. |
+| `createStudyScale(id, "left" \| "right", mode)` | Create and pin a new independent pane scale. |
+| `reorderPane(id, "up" \| "down")` / `togglePaneCollapsed(id)` | Pane header actions; the main pane can reorder but not delete. |
+| `toggleMaximizePane(id)` | Transient maximize/restore. Escape restores; maximize is not persisted. |
+| `deletePane(id)` | Remove a non-main pane and all of its studies immediately. |
+| `resizePaneBoundary(index, delta)` / `setPaneScroll(offset)` | Splitter and pane-stack scroll seams used by the shell. |
 
 ### Drawings
 
@@ -111,7 +121,8 @@ applicable settings tabs. Hovered anchors are exposed to the renderer through
 
 `StudyInstance` precedence is instance → definition → theme. Every built-in
 exposes inputs and plot schemas; the reference shell generates Inputs, Style,
-Visibility, Pane, and Scale sections from them.
+Visibility, Pane, and Scale sections from them. Instances also carry internal
+`paneId` and `scaleId` fields (`scaleId: null` means No scale).
 
 - `pane: "auto"` follows the definition's placement. Built-ins declare
   `main` for price overlays and the volume band, and `separate` for
@@ -159,7 +170,9 @@ visibility, and fill color/opacity where applicable.
 
 `AtlasChartOptions` accepts `on<Event>` callbacks for:
 
-`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings`
+`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings` · `paneLayout`
+
+`paneLayout` carries `{ paneLayout, layout, maximizedPaneId }` for pane-chrome and host overlays. The chart also dispatches an `atlas:pane-layout` DOM event on its host with the same detail.
 
 `LegendPayload` carries source OHLC, previous close, change, display-derived value, and generic study rows. Generic rows expose `precision`, `labelsOnPriceScale`, `valuesInStatusLine`, `inputsInStatusLine`, and per-plot render types for shell/status consumers. There is no legacy study-flag payload.
 
@@ -229,14 +242,18 @@ details.
 the settings dialog uses when a field is cleared. `resetSettings()` clears
 chart-type inputs, returns the scale mode to linear, and restores every group.
 - `StudyDefinition { id, name, inputs, plots, fills, pane, scale, band?, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, warmup, calculate }`
-- `StudyInstance { id, type, inputs, visible?, pane?, scale?, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, plots? }`
+- `PaneLayoutState { version: 1, panes: PaneState[] }`
+- `PaneState { id, height, collapsed, main, studyIds, scales: PaneScaleState[] }`
+- `PaneScaleState { id, side: "left" | "right", mode: "price" | "percent" | "bounded" | "volume", min, max }`
+- `StudyInstance { id, type, inputs, visible?, pane?, scale?, paneId?, scaleId?: string | null, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, plots? }`
 - `StudyPlotStyleOverride { type?, color?, width?, dash?, visible?, opacity?, fillColor?, fillOpacity? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)
 - `DrawingDocument { version: 2, byKey }` (v1 documents are migrated on parse)
 - `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`
 - `DrawingEditSession` coalesces previews into one before/after snapshot
-- `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare }`
+- `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare, settings, paneLayout }`
 - `WorkspaceState { version, layout, cells, activeCellId, sync, tracks }`
+- `WorkspaceCellState` persists its own `paneLayout` per cell; pane layout is not synchronized across cells.
 - `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`
 - `shouldRevealChartToolbar(point, bounds, options)` / `normalizeLegendCollapsed(value)` — pure per-cell chrome helpers in `core/chart-chrome`.

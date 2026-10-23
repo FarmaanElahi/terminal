@@ -6,6 +6,9 @@ import { formatTimeframe, parseTimeframe } from "./timeframe.js";
 import type { ChartSettings } from "./chart-settings.js";
 import { DEFAULT_CHART_SETTINGS, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
 import type { StudyInputValue, StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
+import type { PaneLayoutState } from "./pane-layout.js";
+import { parsePaneLayout } from "./pane-layout.js";
+import { studyRegistry } from "./study-definitions.js";
 
 export interface CompareDocument {
   id: string;
@@ -24,6 +27,7 @@ export interface ChartDocumentV1 {
   drawings: Record<string, Drawing[]>;
   compare: CompareDocument[];
   settings: ChartSettings;
+  paneLayout: PaneLayoutState | null;
   createdAt: number;
 }
 
@@ -36,6 +40,7 @@ export interface ChartDocumentInput {
   drawings?: Record<string, readonly Drawing[]>;
   compare?: readonly CompareDocument[];
   settings?: ChartSettings;
+  paneLayout?: PaneLayoutState | null;
   createdAt?: number;
 }
 
@@ -70,6 +75,16 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
     drawings,
     compare: (input.compare ?? []).map((item) => ({ ...item })),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, input.settings ?? {}),
+    paneLayout: input.paneLayout
+      ? {
+          version: 1,
+          panes: input.paneLayout.panes.map((pane) => ({
+            ...pane,
+            studyIds: [...pane.studyIds],
+            scales: pane.scales.map((scale) => ({ ...scale })),
+          })),
+        }
+      : null,
     createdAt: input.createdAt ?? Date.now(),
   };
 }
@@ -95,6 +110,10 @@ function parseStudy(value: unknown): StudyInstance | null {
     ...(value.pane === "main" || value.pane === "separate" || value.pane === "auto" ? { pane: value.pane } : {}),
     ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
       ? { scale: value.scale }
+      : {}),
+    ...(typeof value.paneId === "string" && value.paneId.length <= 80 ? { paneId: value.paneId } : {}),
+    ...(value.scaleId === null || (typeof value.scaleId === "string" && value.scaleId.length <= 80)
+      ? { scaleId: value.scaleId as string | null }
       : {}),
     ...(value.precision === null || (typeof value.precision === "number" && Number.isFinite(value.precision))
       ? { precision: value.precision }
@@ -168,6 +187,9 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         drawings,
         compare,
         settings: parseSettings(parsed.settings),
+        paneLayout: isRecord(parsed.paneLayout)
+          ? parsePaneLayout(parsed.paneLayout, studies, (type) => studyRegistry.get(type))
+          : null,
         createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
       };
     }
@@ -188,6 +210,7 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         drawings,
         compare: [],
         settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
+        paneLayout: null,
         createdAt: Date.now(),
       };
     }

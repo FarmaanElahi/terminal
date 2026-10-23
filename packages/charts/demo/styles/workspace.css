@@ -478,3 +478,99 @@
   .topbar { gap: 4px; padding: 0 7px; }
   .workspace { grid-template-columns: 36px minmax(0, 1fr); }
 }
+
+/* ---------- pane chrome ---------- */
+.pane-chrome {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+}
+.pane-chrome__pane {
+  position: absolute;
+  pointer-events: none;
+}
+.pane-chrome__header {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--line-soft);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--legend-bg) 94%, transparent);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
+}
+.pane-chrome.is-hovered .pane-chrome__header,
+.pane-chrome__header:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pane-chrome__button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+}
+.pane-chrome__button:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+}
+.pane-chrome__button:disabled { opacity: 0.3; cursor: default; }
+.pane-chrome__button--up svg { transform: rotate(180deg); }
+.pane-chrome__splitters {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pane-chrome__splitter {
+  position: absolute;
+  height: 9px;
+  transform: translateY(-50%);
+  pointer-events: auto;
+  cursor: row-resize;
+  outline: none;
+  touch-action: none;
+}
+.pane-chrome__splitter::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--line-soft);
+}
+.pane-chrome__splitter:hover::after,
+.pane-chrome__splitter:focus-visible::after {
+  height: 2px;
+  background: var(--accent);
+}
+.pane-chrome__scrollbar {
+  position: absolute;
+  right: 2px;
+  width: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  pointer-events: auto;
+  touch-action: none;
+}
+.pane-chrome__thumb {
+  width: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--muted) 65%, transparent);
+  cursor: grab;
+}
+.pane-chrome__thumb:active { cursor: grabbing; }

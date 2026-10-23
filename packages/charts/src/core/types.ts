@@ -186,6 +186,28 @@ export interface StudyPaneRect extends PaneRect {
   title: string;
 }
 
+export type PaneScaleSide = "left" | "right";
+export type PaneScaleMode = "price" | "percent" | "bounded" | "volume";
+
+export interface PaneScaleRect extends PaneRect {
+  id: string;
+  side: PaneScaleSide;
+  mode: PaneScaleMode;
+  min: number | null;
+  max: number | null;
+}
+
+export interface PaneLayoutRect extends PaneRect {
+  id: string;
+  main: boolean;
+  collapsed: boolean;
+  visible: boolean;
+  studyIds: string[];
+  scales: PaneScaleRect[];
+  plotLeft: number;
+  plotRight: number;
+}
+
 export interface ChartLayout {
   width: number;
   height: number;
@@ -195,11 +217,16 @@ export interface ChartLayout {
   plotWidth: number;
   plotBottom: number;
   priceAxisW: number;
+  leftAxisW?: number;
+  rightAxisW?: number;
   timeAxisH: number;
   main: PaneRect;
   studyPanes: StudyPaneRect[];
+  panes?: PaneLayoutRect[];
   /** Height of the indicator volume band inside the main pane. */
   volumeHeight: number;
+  scrollExtent?: number;
+  paneScrollTop?: number;
 }
 
 export interface Series {

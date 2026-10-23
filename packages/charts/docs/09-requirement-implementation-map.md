@@ -15,6 +15,9 @@ This map is the handoff surface for future work. It records the requirement, whe
 | 20 chart types + prepared-series mappings | `src/core/chart-types.ts`, `src/render/price-series.ts` | `tests/unit/chart-types.test.ts`, all-type browser matrix |
 | Prepared-series cache | `src/chart.ts` | browser matrix, type-switch checks |
 | Layered renderer, axes, crosshair, generic study panes, volume band | `src/render/renderer.ts`, `study-renderer.ts` | `tests/unit/render.test.ts`, browser matrix |
+| DOM-free ordered pane/scale contract | `src/core/pane-layout.ts` | `tests/unit/pane-layout.test.ts`, `tests/unit/pane-persistence.test.ts` |
+| Multi-pane layout and left/right pane scales | `src/render/renderer.ts` (`computePaneLayout`), `src/chart.ts` | `tests/unit/pane-layout-render.test.ts`, browser pane/scale coverage |
+| Pane chrome, splitters, stack scroll | `demo/ui/pane-chrome.js`, `demo/styles/workspace.css`, chart pane APIs | browser header/splitter/maximize/unlimited-pane checks |
 | Themes and contrast | `src/render/renderer.ts` | `tests/unit/render.test.ts`, theme screenshots |
 | Last-price/axis collision handling | `src/render/renderer.ts` | browser screenshots, visual inspection |
 
@@ -62,7 +65,8 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Active-cell routing | controller active id; shell toolbar/settings/drawing/study actions read the active chart | browser active-cell and topbar symbol check |
 | Directional loop-safe sync | `planWorkspaceSync`, `WorkspaceSyncRouter`, active-origin event wrappers | unit sync/loop tests, browser symbol/interval/type/crosshair/time/viewport checks |
 | Scoped drawings sync | same `symbol / timeframe` bucket only | unit drawings-scope test, browser mixed-timeframe check |
-| Workspace persistence/restore/reset | versioned `meridian:workspace:v1` document plus per-cell Atlas storage | unit/integration persistence tests, browser reload/reset check |
+| Workspace persistence/restore/reset | versioned `meridian:workspace:v1` document plus per-cell Atlas storage; per-cell `paneLayout` | unit/integration persistence tests, browser reload/reset and 2×2 pane persistence checks |
+| Per-cell pane/scale isolation | pane layout stored on each `WorkspaceCellState`, never in sync flags | browser 2×2 pane persistence/isolation check |
 | Responsive grid and panel | `demo/styles/workspace.css`, flush grid, 2-column/1-column collapse and drawer | browser 1440/768/390/320 overflow checks |
 | Flicker-free chart resize | `ResizeObserver` rAF coalescing, resize-key dedupe, `LayerStack.resize` no-op dedupe, synchronous repaint | browser per-frame canvas sampling, resize count/no-op and viewport-preservation checks |
 | Resizable splitter tracks | `WorkspaceTracks` helpers in `src/core/workspace.ts`, splitter overlay in `demo/ui/workspace.js` | unit normalization/clamp/reset/persistence, browser drag/keyboard/double-click/reload checks |

@@ -20,6 +20,7 @@ Internal codenames used by older documents are historical labels only. The canon
 | `12-alignment-audit.md` | Phase/architecture alignment audit covering drawings, settings, gestures, indicators, and remaining gaps. |
 | `13-workspace.md` | Multi-chart layouts, flush grid, splitter tracks, per-cell ownership, directional sync semantics, persistence, responsive behavior, and verification. |
 | `14-independent-review.md` | Mandatory fresh-context phase review gate: functional behavior, architecture conformance, test adequacy, evidence, findings, and sign-off. |
+| `15-panes-scales.md` | Frozen pane/scale contract: internal pane ids, arbitrary left/right pane scales, No scale, volume band↔pane, interactions, persistence, limitations, and evidence. |
 | `reviews/TEMPLATE.md` | Per-phase independent review record template. |
 
 ## Test layout

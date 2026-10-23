@@ -1450,7 +1450,7 @@ if (!duplicateSettings.open || duplicateSettings.title !== "Exponential Moving A
 await page.locator("#cancel-study-settings").click();
 await page.evaluate((id) => window.__chart.removeStudy(id), duplicateEmaId);
 
-// Empty-chart double-click still resets the viewport.
+// Double-clicking empty pane space maximizes that pane; Escape restores it.
 await page.evaluate(() => {
   const chart = window.__chart;
   chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
@@ -1465,21 +1465,38 @@ const emptyPoint = await page.evaluate(() => {
     const x = layout.plotRight * 0.9;
     const y = layout.main.top + layout.main.height * ratio;
     if (!chart.hitTestStudy({ x, y })) {
-      return { x: rect.left + x, y: rect.top + y, firstBar: chart.timeScale.firstBar };
+      const pane = chart.layout.panes?.find((item) => item.visible && y >= item.top && y <= item.bottom);
+      return { x: rect.left + x, y: rect.top + y, firstBar: chart.timeScale.firstBar, paneId: pane?.id ?? null };
     }
   }
   return null;
 });
-if (!emptyPoint) throw new Error("Could not find an empty chart point for reset.");
+if (!emptyPoint) throw new Error("Could not find an empty chart point for pane maximize.");
 await page.mouse.dblclick(emptyPoint.x, emptyPoint.y);
 await page.waitForTimeout(160);
-const resetAfterDoubleClick = await page.evaluate(() => window.__chart.timeScale.firstBar);
-if (resetAfterDoubleClick <= emptyPoint.firstBar + 1) {
-  throw new Error(`Empty double-click did not reset view: ${JSON.stringify({ before: emptyPoint.firstBar, after: resetAfterDoubleClick })}`);
+const maximizeAfterDoubleClick = await page.evaluate(() => ({
+  maximizedPaneId: window.__chart.maximizedPaneId,
+  visiblePanes: window.__chart.layout?.panes?.filter((pane) => pane.visible).map((pane) => pane.id) ?? [],
+  firstBar: window.__chart.timeScale.firstBar,
+}));
+if (!emptyPoint.paneId || maximizeAfterDoubleClick.maximizedPaneId !== emptyPoint.paneId ||
+    maximizeAfterDoubleClick.visiblePanes.length !== 1 ||
+    maximizeAfterDoubleClick.visiblePanes[0] !== emptyPoint.paneId) {
+  throw new Error(`Empty double-click did not maximize the pane: ${JSON.stringify({ point: emptyPoint, state: maximizeAfterDoubleClick })}`);
+}
+await page.evaluate(() => window.__chart.host.focus());
+await page.keyboard.press("Escape");
+await page.waitForTimeout(120);
+const restoredAfterEscape = await page.evaluate(() => ({
+  maximizedPaneId: window.__chart.maximizedPaneId,
+  paneCount: window.__chart.layout?.panes?.filter((pane) => pane.visible).length ?? 0,
+}));
+if (restoredAfterEscape.maximizedPaneId !== null || restoredAfterEscape.paneCount < 2) {
+  throw new Error(`Escape did not restore the pane stack: ${JSON.stringify(restoredAfterEscape)}`);
 }
 report.doubleClickPrecedence = precedence;
 report.duplicateDoubleClick = duplicateSettings;
-report.emptyDoubleClickReset = { before: emptyPoint.firstBar, after: resetAfterDoubleClick };
+report.paneMaximize = { point: emptyPoint, maximized: maximizeAfterDoubleClick, restored: restoredAfterEscape };
 
 // Profile study pane and POC/value-area output.
 report.profileStudy = await page.evaluate(async () => {
@@ -1579,7 +1596,7 @@ if (!report.stateRoundtrip.imported || report.stateRoundtrip.bars === 0) {
   throw new Error("Chart document round trip failed.");
 }
 
-// Drag-to-scale on the price axis, then double-click autoscale.
+// Drag-to-scale on the price axis, then double-click that axis to reset it.
 const priceAxisX = chartBox.x + chartBox.width - 18;
 await page.mouse.move(priceAxisX, chartBox.y + chartBox.height * 0.45);
 await page.mouse.down();
@@ -1588,25 +1605,22 @@ await page.mouse.up();
 await page.waitForTimeout(100);
 report.axisDrag = await state();
 if (!report.axisDrag.manualScale) throw new Error("Price-axis drag did not enter manual scale mode.");
-await page.evaluate(() => window.__chart.importDrawings(JSON.stringify({ version: 1, byKey: {} })));
 const autoscalePoint = await page.evaluate(() => {
   const chart = window.__chart;
   const layout = chart.layout;
   const rect = chart.host.getBoundingClientRect();
-  for (let yRatio = 0.05; yRatio < 0.95; yRatio += 0.05) {
-    for (let xRatio = 0.1; xRatio < 0.9; xRatio += 0.1) {
-      const x = layout.plotRight * xRatio;
-      const y = layout.main.top + layout.main.height * yRatio;
-      if (!chart.hitTestStudy({ x, y })) return { x: rect.left + x, y: rect.top + y };
-    }
-  }
-  return null;
+  const pane = layout.panes?.find((item) => item.main && item.visible);
+  if (!pane) return null;
+  return {
+    x: rect.left + layout.plotRight + Math.max(10, (layout.rightAxisW ?? layout.priceAxisW) / 2),
+    y: rect.top + pane.top + pane.height * 0.5,
+  };
 });
-if (!autoscalePoint) throw new Error("Could not find an empty point for autoscale reset.");
+if (!autoscalePoint) throw new Error("Could not find the main price axis for autoscale reset.");
 await page.mouse.dblclick(autoscalePoint.x, autoscalePoint.y);
 await page.waitForTimeout(100);
 report.afterAutoscale = await state();
-if (report.afterAutoscale.manualScale) throw new Error("Double-click did not clear manual scale mode.");
+if (report.afterAutoscale.manualScale) throw new Error("Double-click on the price axis did not clear manual scale mode.");
 
 // Switch timeframe (async loading path).
 await page.locator("#timeframe-select").selectOption("1W");
@@ -2235,6 +2249,425 @@ const stress = await page.evaluate(async () => {
 report.stress = stress;
 if (stress.drawings !== 500) throw new Error("Stress document did not load 500 drawings.");
 
+
+// Pane/scale contract: pane headers, splitters, maximize, move/pin menus,
+// independent scale axes, volume band/pane conversion, and stack scrolling.
+const paneContext = await browser.newContext({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1 });
+const panePage = await paneContext.newPage();
+const paneErrors = [];
+panePage.on("console", (message) => {
+  if (message.type() === "error") paneErrors.push(message.text());
+});
+panePage.on("pageerror", (error) => paneErrors.push(error.stack ?? error.message));
+await panePage.goto(url, { waitUntil: "networkidle" });
+await panePage.evaluate(() => localStorage.clear());
+await panePage.reload({ waitUntil: "networkidle" });
+await panePage.waitForTimeout(300);
+
+async function openIndicatorPopover() {
+  if (await panePage.locator("#indicator-popover").isHidden()) {
+    await panePage.locator("#indicators-btn").click();
+    await panePage.waitForTimeout(80);
+  }
+}
+async function addStudyViaUi(type) {
+  await openIndicatorPopover();
+  await panePage.locator("#study-select").selectOption(type);
+  await panePage.locator("#add-study-btn").click();
+  await panePage.waitForTimeout(240);
+  return panePage.evaluate((studyType) => {
+    const evaluations = window.__chart.getStudyEvaluations().filter((item) => item.instance.type === studyType);
+    return evaluations.at(-1)?.instance.id ?? null;
+  }, type);
+}
+async function paneHeaderButton(paneId, action) {
+  const position = await panePage.evaluate((id) => {
+    const chart = window.__chart;
+    const pane = chart.layout?.panes?.find((item) => item.id === id);
+    const rect = chart.host.getBoundingClientRect();
+    if (!pane) return null;
+    return { x: rect.left + pane.plotRight - 56, y: rect.top + pane.top + 10 };
+  }, paneId);
+  if (!position) throw new Error(`Pane header ${paneId} is missing.`);
+  await panePage.mouse.move(position.x, position.y);
+  await panePage.waitForTimeout(90);
+  return panePage.locator(`.pane-chrome__pane[data-pane-id="${paneId}"] [data-pane-action="${action}"]`);
+}
+async function openStudySettings(label) {
+  await openIndicatorPopover();
+  await panePage.locator(`[aria-label="Settings for ${label}"]`).last().click();
+  await panePage.waitForTimeout(100);
+}
+async function applyStudySettings() {
+  await panePage.locator("#apply-study-settings").click();
+  await panePage.waitForTimeout(280);
+}
+
+const paneEmaId = await addStudyViaUi("ema");
+if (!paneEmaId) throw new Error("Could not add EMA for pane coverage.");
+await panePage.evaluate((id) => window.__chart.updateStudyConfig(id, { pane: "separate", scale: "price" }), paneEmaId);
+await panePage.waitForTimeout(280);
+let paneEmaPaneId = await panePage.evaluate((id) => {
+  return window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.paneId ?? null;
+}, paneEmaId);
+if (!paneEmaPaneId || paneEmaPaneId === "main") throw new Error("EMA did not create a separate pane.");
+report.paneInitial = await panePage.evaluate(() => ({
+  panes: window.__chart.getPaneLayout().panes.map((pane) => ({
+    id: pane.id,
+    main: pane.main,
+    height: pane.height,
+    collapsed: pane.collapsed,
+    studyIds: pane.studyIds,
+    scales: pane.scales.map((scale) => ({ side: scale.side, mode: scale.mode })),
+  })),
+  headers: document.querySelectorAll(".pane-chrome__pane").length,
+  visibleText: document.querySelector(".pane-chrome")?.innerText.trim() ?? "",
+  mainDeleteHidden: document.querySelector('.pane-chrome__pane[data-pane-main="true"] [data-pane-action="delete"]')?.hidden ?? null,
+}));
+if (report.paneInitial.panes.length !== 2 || report.paneInitial.headers !== 2 || report.paneInitial.visibleText !== "" ||
+    report.paneInitial.mainDeleteHidden !== true) {
+  throw new Error(`Pane chrome did not expose internal-only pane controls: ${JSON.stringify(report.paneInitial)}`);
+}
+
+await (await paneHeaderButton(paneEmaPaneId, "up")).click();
+await panePage.waitForTimeout(220);
+let paneOrder = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => pane.id));
+if (paneOrder[0] !== paneEmaPaneId) throw new Error(`Pane up did not reorder the stack: ${JSON.stringify(paneOrder)}`);
+await (await paneHeaderButton(paneEmaPaneId, "down")).click();
+await panePage.waitForTimeout(220);
+paneOrder = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => pane.id));
+if (paneOrder.at(-1) !== paneEmaPaneId) throw new Error(`Pane down did not reorder the stack: ${JSON.stringify(paneOrder)}`);
+
+const paneHeightBeforeCollapse = await panePage.evaluate((id) => {
+  return window.__chart.getPaneLayout().panes.find((pane) => pane.studyIds.includes(id))?.height ?? 0;
+}, paneEmaId);
+await (await paneHeaderButton(paneEmaPaneId, "collapse")).click();
+await panePage.waitForTimeout(220);
+let collapsedState = await panePage.evaluate((id) => {
+  const pane = window.__chart.getPaneLayout().panes.find((item) => item.studyIds.includes(id));
+  return {
+    collapsed: pane?.collapsed ?? null,
+    header: document.querySelectorAll(`.pane-chrome__pane[data-pane-id="${pane?.id}"]`).length,
+    visible: window.__chart.layout?.panes?.find((item) => item.id === pane?.id)?.visible ?? null,
+  };
+}, paneEmaId);
+if (!collapsedState.collapsed || collapsedState.header !== 1 || collapsedState.visible !== false) {
+  throw new Error(`Collapsed pane header did not remain available: ${JSON.stringify(collapsedState)}`);
+}
+await (await paneHeaderButton(paneEmaPaneId, "collapse")).click();
+await panePage.waitForTimeout(220);
+const paneHeightAfterExpand = await panePage.evaluate((id) => {
+  return window.__chart.getPaneLayout().panes.find((pane) => pane.studyIds.includes(id))?.height ?? 0;
+}, paneEmaId);
+if (paneHeightAfterExpand < 72 || Math.abs(paneHeightAfterExpand - paneHeightBeforeCollapse) > 2) {
+  throw new Error(`Pane expand did not restore its height: ${JSON.stringify({ before: paneHeightBeforeCollapse, after: paneHeightAfterExpand })}`);
+}
+
+const splitter = panePage.locator(".pane-chrome__splitter").first();
+const splitterBox = await splitter.boundingBox();
+if (!splitterBox) throw new Error("Pane splitter is missing.");
+const splitBefore = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => pane.height));
+await panePage.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2);
+await panePage.mouse.down();
+await panePage.mouse.move(splitterBox.x + splitterBox.width / 2, splitterBox.y + splitterBox.height / 2 - 44, { steps: 6 });
+await panePage.mouse.up();
+await panePage.waitForTimeout(260);
+const splitAfter = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => pane.height));
+if (Math.abs(splitAfter[0] - splitBefore[0]) < 20 || Math.abs(splitAfter[1] - splitBefore[1]) < 20) {
+  throw new Error(`Pane splitter did not resize heights: ${JSON.stringify({ splitBefore, splitAfter })}`);
+}
+
+const paneIdentityBefore = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => ({
+  id: pane.id,
+  main: pane.main,
+  height: pane.height,
+  collapsed: pane.collapsed,
+  studyIds: pane.studyIds,
+  scales: pane.scales.map((scale) => ({ side: scale.side, mode: scale.mode })),
+})));
+await panePage.evaluate(() => window.__chart.setSymbol("AAPL"));
+await panePage.waitForFunction(() => window.__chart.symbol === "AAPL");
+await panePage.waitForTimeout(350);
+await panePage.evaluate(() => window.__chart.setTimeframe("1W"));
+await panePage.waitForFunction(() => window.__chart.timeframe === "1W");
+await panePage.waitForTimeout(450);
+const paneIdentityAfter = await panePage.evaluate(() => window.__chart.getPaneLayout().panes.map((pane) => ({
+  id: pane.id,
+  main: pane.main,
+  height: pane.height,
+  collapsed: pane.collapsed,
+  studyIds: pane.studyIds,
+  scales: pane.scales.map((scale) => ({ side: scale.side, mode: scale.mode })),
+})));
+if (JSON.stringify(paneIdentityAfter) !== JSON.stringify(paneIdentityBefore)) {
+  throw new Error(`Pane order/heights/studies/scales changed across symbol/timeframe: ${JSON.stringify({ before: paneIdentityBefore, after: paneIdentityAfter })}`);
+}
+
+await (await paneHeaderButton(paneEmaPaneId, "maximize")).click();
+await panePage.waitForTimeout(220);
+const maximized = await panePage.evaluate(() => ({
+  id: window.__chart.maximizedPaneId,
+  visible: window.__chart.layout?.panes?.filter((pane) => pane.visible).map((pane) => pane.id) ?? [],
+}));
+if (maximized.id !== paneEmaPaneId || maximized.visible.length !== 1 || maximized.visible[0] !== paneEmaPaneId) {
+  throw new Error(`Pane header maximize did not isolate the pane: ${JSON.stringify(maximized)}`);
+}
+await panePage.evaluate(() => window.__chart.host.focus());
+await panePage.keyboard.press("Escape");
+await panePage.waitForTimeout(200);
+const restoredPaneStack = await panePage.evaluate(() => ({
+  maximized: window.__chart.maximizedPaneId,
+  panes: window.__chart.layout?.panes?.filter((pane) => pane.visible).length ?? 0,
+}));
+if (restoredPaneStack.maximized !== null || restoredPaneStack.panes < 2) {
+  throw new Error(`Escape did not restore the pane stack: ${JSON.stringify(restoredPaneStack)}`);
+}
+
+const emaScaleId = await panePage.evaluate((id) => {
+  return window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.scaleId ?? null;
+}, paneEmaId);
+if (!emaScaleId) throw new Error("EMA pane did not expose a pane scale.");
+const paneAxis = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const pane = chart.layout?.panes?.find((item) => item.studyIds.includes(id));
+  const rect = chart.host.getBoundingClientRect();
+  if (!pane) return null;
+  return {
+    x: rect.left + chart.layout.plotRight + Math.max(12, (chart.layout.rightAxisW ?? 0) / 2),
+    y: rect.top + pane.top + pane.height / 2,
+  };
+}, paneEmaId);
+if (!paneAxis) throw new Error("EMA pane axis is missing.");
+await panePage.mouse.move(paneAxis.x, paneAxis.y);
+await panePage.mouse.wheel(0, -120);
+await panePage.waitForTimeout(160);
+const scaleAfterWheel = await panePage.evaluate(({ id, scaleId }) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.studyIds.includes(id));
+  const scale = pane?.scales.find((item) => item.id === scaleId);
+  const runtime = chart.paneScales.get(scaleId);
+  return { state: scale, manual: runtime?.manual ?? null };
+}, { id: paneEmaId, scaleId: emaScaleId });
+if (scaleAfterWheel.state?.min == null || scaleAfterWheel.state?.max == null || !scaleAfterWheel.manual) {
+  throw new Error(`Wheel over a pane axis did not zoom that scale: ${JSON.stringify(scaleAfterWheel)}`);
+}
+await panePage.mouse.move(paneAxis.x, paneAxis.y);
+await panePage.mouse.down();
+await panePage.mouse.move(paneAxis.x, paneAxis.y + 36, { steps: 5 });
+await panePage.mouse.up();
+await panePage.waitForTimeout(160);
+const scaleAfterDrag = await panePage.evaluate(({ id, scaleId }) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.studyIds.includes(id));
+  return pane?.scales.find((item) => item.id === scaleId) ?? null;
+}, { id: paneEmaId, scaleId: emaScaleId });
+if (scaleAfterDrag?.min == null || scaleAfterDrag?.max == null) {
+  throw new Error("Dragging a pane axis did not set its manual range.");
+}
+await panePage.mouse.dblclick(paneAxis.x, paneAxis.y);
+await panePage.waitForTimeout(160);
+const scaleAfterAxisReset = await panePage.evaluate(({ id, scaleId }) => {
+  const chart = window.__chart;
+  const pane = chart.getPaneLayout().panes.find((item) => item.studyIds.includes(id));
+  return pane?.scales.find((item) => item.id === scaleId) ?? null;
+}, { id: paneEmaId, scaleId: emaScaleId });
+if (scaleAfterAxisReset?.min != null || scaleAfterAxisReset?.max != null) {
+  throw new Error("Double-clicking a pane axis did not reset only that scale.");
+}
+
+await openStudySettings("Exponential Moving Average");
+await panePage.locator('[data-study-scale-pin]').selectOption("new-left");
+await applyStudySettings();
+const pinnedLeft = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const pane = chart.getPaneLayout().panes.find((item) => item.id === evaluation?.instance.paneId);
+  return {
+    instance: evaluation?.instance,
+    scales: pane?.scales ?? [],
+    leftAxisW: chart.layout?.leftAxisW ?? 0,
+    rightAxisW: chart.layout?.rightAxisW ?? 0,
+  };
+}, paneEmaId);
+if (pinnedLeft.instance?.scaleId == null || !pinnedLeft.scales.some((scale) => scale.id === pinnedLeft.instance.scaleId && scale.side === "left") ||
+    pinnedLeft.leftAxisW <= 0 || pinnedLeft.rightAxisW <= 0) {
+  throw new Error(`New left scale was not pinned/rendered: ${JSON.stringify(pinnedLeft)}`);
+}
+
+await openStudySettings("Exponential Moving Average");
+await panePage.locator('[data-study-scale-pin]').selectOption("no-scale");
+await applyStudySettings();
+const pinnedNoScale = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return { scaleId: evaluation?.instance.scaleId ?? null, hasHit: !!chart.hitTestStudy({ x: 120, y: chart.layout.main.top + 20 }) };
+}, paneEmaId);
+if (pinnedNoScale.scaleId !== null) {
+  throw new Error(`No-scale pinning did not clear the scale assignment: ${JSON.stringify(pinnedNoScale)}`);
+}
+
+await openStudySettings("Exponential Moving Average");
+await panePage.locator('[data-study-move]').selectOption("new-below");
+await applyStudySettings();
+const movedBelow = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    paneId: evaluation?.instance.paneId ?? null,
+    panes: chart.getPaneLayout().panes.map((pane) => ({ id: pane.id, studyIds: pane.studyIds })),
+  };
+}, paneEmaId);
+if (!movedBelow.paneId || movedBelow.paneId === paneEmaPaneId || !movedBelow.panes.some((pane) => pane.studyIds.includes(paneEmaId))) {
+  throw new Error(`Move to new pane below failed: ${JSON.stringify(movedBelow)}`);
+}
+paneEmaPaneId = movedBelow.paneId;
+
+const paneRsiId = await addStudyViaUi("rsi");
+if (!paneRsiId) throw new Error("Could not add RSI for relative pane move coverage.");
+await panePage.evaluate((id) => window.__chart.updateStudyConfig(id, { pane: "separate", scale: "bounded" }), paneRsiId);
+await panePage.waitForTimeout(260);
+const paneRsiPaneId = await panePage.evaluate((id) => {
+  return window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.paneId ?? null;
+}, paneRsiId);
+await openStudySettings("Exponential Moving Average");
+await panePage.locator('[data-study-move]').selectOption("existing-below");
+await applyStudySettings();
+const movedExisting = await panePage.evaluate(({ id, targetId }) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const target = chart.getStudyEvaluations().find((item) => item.instance.id === targetId);
+  return {
+    paneId: evaluation?.instance.paneId ?? null,
+    targetPaneId: target?.instance.paneId ?? null,
+    panes: chart.getPaneLayout().panes.map((pane) => ({ id: pane.id, studyIds: pane.studyIds })),
+  };
+}, { id: paneEmaId, targetId: paneRsiId });
+if (!movedExisting.paneId || movedExisting.paneId !== movedExisting.targetPaneId ||
+    movedExisting.panes.filter((pane) => pane.studyIds.includes(paneEmaId)).length !== 1 ||
+    movedExisting.panes.some((pane) => pane.id === paneEmaPaneId)) {
+  throw new Error(`Move to existing pane below did not merge/auto-remove: ${JSON.stringify(movedExisting)}`);
+}
+
+const contextPoint = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const pane = chart.layout?.panes?.find((item) => item.id === evaluation?.instance.paneId);
+  const rect = chart.host.getBoundingClientRect();
+  if (!pane) return null;
+  for (let y = pane.top + 3; y < pane.bottom - 3; y += 3) {
+    for (let x = chart.layout.plotLeft + 4; x < chart.layout.plotRight - 4; x += 6) {
+      if (chart.hitTestStudy({ x, y })?.studyId === id) {
+        return { x: rect.left + x, y: rect.top + y };
+      }
+    }
+  }
+  return null;
+}, paneEmaId);
+if (!contextPoint) throw new Error("Could not find an EMA point for the pane context menu.");
+await panePage.mouse.click(contextPoint.x, contextPoint.y, { button: "right" });
+await panePage.waitForTimeout(160);
+const paneMenuText = await panePage.evaluate(() => document.querySelector(".context-menu")?.innerText ?? "");
+if (!paneMenuText.includes("Move to") || !paneMenuText.includes("Pin to scale")) {
+  throw new Error(`Study context menu did not expose relative pane/scale actions: ${JSON.stringify(paneMenuText)}`);
+}
+await panePage.keyboard.press("Escape");
+await panePage.waitForTimeout(80);
+
+const sharedPaneId = movedExisting.targetPaneId;
+await (await paneHeaderButton(sharedPaneId, "delete")).click();
+await panePage.waitForTimeout(260);
+const deletedPane = await panePage.evaluate(({ emaId, rsiId }) => ({
+  paneIds: window.__chart.getPaneLayout().panes.map((pane) => pane.id),
+  studyIds: window.__chart.getStudyEvaluations().map((item) => item.instance.id),
+  emaStillThere: window.__chart.getStudyEvaluations().some((item) => item.instance.id === emaId),
+  rsiStillThere: window.__chart.getStudyEvaluations().some((item) => item.instance.id === rsiId),
+}), { emaId: paneEmaId, rsiId: paneRsiId });
+if (deletedPane.paneIds.includes(sharedPaneId) || deletedPane.emaStillThere || deletedPane.rsiStillThere) {
+  throw new Error(`Deleting a pane did not remove its indicators: ${JSON.stringify(deletedPane)}`);
+}
+
+report.volumePaneConversion = await panePage.evaluate(async () => {
+  const chart = window.__chart;
+  const volume = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+  if (!volume) return null;
+  chart.updateStudyConfig(volume.instance.id, { pane: "separate", scale: "volume" });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const separate = chart.getStudyEvaluations().find((item) => item.instance.id === volume.instance.id);
+  const separateInstance = separate?.instance ? { ...separate.instance } : null;
+  const separatePane = chart.getPaneLayout().panes.find((pane) => pane.id === separate?.instance.paneId);
+  const separateScale = separatePane?.scales.find((scale) => scale.id === separate?.instance.scaleId);
+  const separateVolumeHeight = chart.layout?.volumeHeight ?? null;
+  const back = chart.moveStudyToPane(volume.instance.id, "main");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const restored = chart.getStudyEvaluations().find((item) => item.instance.id === volume.instance.id);
+  return {
+    separate: {
+      instance: separateInstance,
+      pane: separatePane,
+      scale: separateScale,
+      volumeHeight: separateVolumeHeight,
+    },
+    back: {
+      moved: back,
+      instance: restored?.instance,
+      volumeHeight: chart.layout?.volumeHeight ?? null,
+      volumePane: chart.getPaneLayout().panes.some((pane) => !pane.main && pane.studyIds.includes(volume.instance.id)),
+    },
+  };
+});
+if (!report.volumePaneConversion?.separate.pane || report.volumePaneConversion.separate.scale?.mode !== "volume" ||
+    report.volumePaneConversion.separate.volumeHeight !== 0 ||
+    !report.volumePaneConversion.back.moved || report.volumePaneConversion.back.volumeHeight <= 0 ||
+    report.volumePaneConversion.back.volumePane) {
+  throw new Error(`Volume band/pane conversion failed: ${JSON.stringify(report.volumePaneConversion)}`);
+}
+
+const manyPaneIds = await panePage.evaluate(async () => {
+  const chart = window.__chart;
+  const ids = [];
+  for (let index = 0; index < 12; index += 1) {
+    const id = chart.addStudy("ema", { length: 8 + index });
+    chart.updateStudyConfig(id, { pane: "separate", scale: "price" });
+    ids.push(id);
+  }
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return ids;
+});
+await panePage.waitForTimeout(260);
+const paneOverflow = await panePage.evaluate(() => ({
+  scrollExtent: window.__chart.layout?.scrollExtent ?? 0,
+  paneCount: window.__chart.getPaneLayout().panes.length,
+  scrollbarHidden: document.querySelector(".pane-chrome__scrollbar")?.hidden ?? null,
+  firstTop: window.__chart.layout?.panes?.[0]?.top ?? null,
+}));
+if (paneOverflow.paneCount < 12 || paneOverflow.scrollExtent <= 0 || paneOverflow.scrollbarHidden !== false) {
+  throw new Error(`Pane stack did not expose vertical scrolling: ${JSON.stringify(paneOverflow)}`);
+}
+await panePage.evaluate(() => window.__chart.setPaneScroll(72));
+await panePage.waitForTimeout(180);
+const paneScrolled = await panePage.evaluate(() => ({
+  scrollTop: window.__chart.paneScrollTop,
+  firstTop: window.__chart.layout?.panes?.[0]?.top ?? null,
+  thumbTransform: document.querySelector(".pane-chrome__thumb")?.style.transform ?? "",
+}));
+if (paneScrolled.scrollTop <= 0 || paneScrolled.firstTop == null || paneScrolled.firstTop >= paneOverflow.firstTop || !paneScrolled.thumbTransform) {
+  throw new Error(`Pane stack did not scroll inside the cell: ${JSON.stringify(paneScrolled)}`);
+}
+report.paneCoverage = {
+  initial: report.paneInitial,
+  split: { before: splitBefore, after: splitAfter },
+  maximize: maximized,
+  restored: restoredPaneStack,
+  pinnedLeft,
+  noScale: pinnedNoScale,
+  movedBelow,
+  movedExisting,
+  deletedPane,
+  overflow: paneOverflow,
+  scrolled: paneScrolled,
+};
+if (paneErrors.length) throw new Error(`Pane coverage emitted page errors: ${JSON.stringify(paneErrors.slice(0, 5))}`);
+await paneContext.close();
 
 // Multi-chart workspace: layout, active cell, directional sync, scoped
 // drawings, pan/zoom, crosshair, time alignment, and reload persistence.
@@ -3156,6 +3589,18 @@ await page.mouse.up();
 await page.waitForTimeout(350);
 
 
+const workspacePaneSeed = await page.evaluate(async () => {
+  const chart = window.__workspace.getChart("cell-1");
+  const id = chart.addStudy("ema", { length: 13 });
+  chart.updateStudyConfig(id, { pane: "separate", scale: "price" });
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const paneId = evaluation?.instance.paneId ?? null;
+  if (paneId) chart.createStudyScale(id, "left", "price");
+  if (paneId) chart.togglePaneCollapsed(paneId);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return { id, paneId, layout: chart.getPaneLayout() };
+});
+await page.waitForTimeout(260);
 await page.evaluate(() => window.__workspace.saveNow());
 const workspaceBeforeReload = await page.evaluate(() => ({
   layout: window.__workspace.state.layout,
@@ -3171,6 +3616,7 @@ const workspaceBeforeReload = await page.evaluate(() => ({
     barSpacing: cell.chart.timeScale.barSpacing,
     drawings: cell.chart.drawings.length,
     legendCollapsed: cell.legend?.isCollapsed() ?? null,
+    paneLayout: cell.chart.getPaneLayout(),
   })),
 }));
 await page.reload({ waitUntil: "networkidle" });
@@ -3199,6 +3645,7 @@ report.workspacePersistence = {
       width: cell.element?.getBoundingClientRect().width ?? null,
       height: cell.element?.getBoundingClientRect().height ?? null,
       legendCollapsed: cell.legend?.isCollapsed() ?? null,
+      paneLayout: cell.chart.getPaneLayout(),
     })),
   })),
 };
@@ -3219,6 +3666,28 @@ for (const axis of ["columns", "rows"]) {
     throw new Error(`Workspace ${axis} tracks did not survive reload: ${JSON.stringify({ before, after })}`);
   }
 }
+const panePersistBefore = workspaceBeforeReload.cells.find((cell) => cell.id === "cell-1")?.paneLayout;
+const panePersistAfter = restored.cells.find((cell) => cell.id === "cell-1")?.paneLayout;
+const paneOtherAfter = restored.cells.find((cell) => cell.id === "cell-2")?.paneLayout;
+const paneShape = (layout) => layout?.panes?.map((pane) => ({
+  id: pane.id,
+  main: pane.main,
+  collapsed: pane.collapsed,
+  height: Math.round(pane.height * 100) / 100,
+  studyIds: pane.studyIds,
+  scales: pane.scales.map((scale) => ({ id: scale.id, side: scale.side, mode: scale.mode, min: scale.min, max: scale.max })),
+}));
+if (!panePersistBefore || JSON.stringify(paneShape(panePersistBefore)) !== JSON.stringify(paneShape(panePersistAfter))) {
+  throw new Error(`Per-cell pane layout did not survive reload: ${JSON.stringify({ before: panePersistBefore, after: panePersistAfter })}`);
+}
+if (!panePersistBefore.panes.some((pane) => pane.collapsed && pane.studyIds.includes(workspacePaneSeed.id)) ||
+    !panePersistBefore.panes.some((pane) => pane.studyIds.includes(workspacePaneSeed.id) && pane.scales.some((scale) => scale.side === "left"))) {
+  throw new Error(`Pane collapse/scale seed was not persisted: ${JSON.stringify(panePersistBefore)}`);
+}
+if ((paneOtherAfter?.panes?.length ?? 0) !== 1) {
+  throw new Error(`Pane layout leaked into another workspace cell: ${JSON.stringify(paneOtherAfter)}`);
+}
+report.workspacePanePersistence = { seed: workspacePaneSeed, before: panePersistBefore, after: panePersistAfter };
 for (const before of workspaceBeforeReload.cells) {
   const after = restored.cells.find((cell) => cell.id === before.id);
   if (!after || after.symbol !== before.symbol || after.timeframe !== before.timeframe || after.chartType !== before.chartType || after.drawings !== before.drawings || after.legendCollapsed !== before.legendCollapsed) {

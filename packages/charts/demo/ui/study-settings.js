@@ -235,7 +235,7 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
  * Render all five sections for an instance. `useDefaults` drives Reset without
  * mutating the live instance.
  */
-export function buildStudySettingsForm({ container, instance, definition, theme, useDefaults = false }) {
+export function buildStudySettingsForm({ container, instance, definition, theme, useDefaults = false, paneLayout = null }) {
   container.innerHTML = "";
   const source = useDefaults
     ? {
@@ -329,6 +329,25 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   }
   paneSelect.value = source.pane ?? definition.pane;
   pane.appendChild(row("Placement", paneSelect));
+  const moveSelect = document.createElement("select");
+  moveSelect.dataset.studyMove = "true";
+  for (const [value, label] of [
+    ["stay", "Keep current pane"],
+    ["new-above", "New pane above"],
+    ["existing-above", "Existing pane above"],
+    ["existing-below", "Existing pane below"],
+    ["new-below", "New pane below"],
+  ]) {
+    const item = document.createElement("option");
+    item.value = value;
+    item.textContent = label;
+    moveSelect.appendChild(item);
+  }
+  pane.appendChild(row("Move to", moveSelect));
+  const moveNote = document.createElement("p");
+  moveNote.className = "settings-section__hint";
+  moveNote.textContent = "Relative placement only; pane names are intentionally hidden.";
+  pane.appendChild(moveNote);
   container.appendChild(pane);
 
   const scale = section(
@@ -353,6 +372,41 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
     scale.appendChild(bandNote);
   }
   scale.appendChild(row("Type", scaleSelect));
+  const pinSelect = document.createElement("select");
+  pinSelect.dataset.studyScalePin = "true";
+  const pinAuto = document.createElement("option");
+  pinAuto.value = "auto";
+  pinAuto.textContent = "Auto (current scale)";
+  pinSelect.appendChild(pinAuto);
+  const pinNone = document.createElement("option");
+  pinNone.value = "no-scale";
+  pinNone.textContent = "No scale (fullscreen)";
+  pinSelect.appendChild(pinNone);
+  const currentPane = paneLayout?.panes?.find((item) => item.id === source.paneId) ?? null;
+  const scaleCounts = new Map();
+  for (const scale of currentPane?.scales ?? []) {
+    const key = `${scale.side}-${scale.mode}`;
+    const ordinal = (scaleCounts.get(key) ?? 0) + 1;
+    scaleCounts.set(key, ordinal);
+    const item = document.createElement("option");
+    item.value = scale.id;
+    item.textContent = `${scale.side === "left" ? "Left" : "Right"} ${scale.mode} scale${ordinal > 1 ? ` ${ordinal}` : ""}`;
+    pinSelect.appendChild(item);
+  }
+  const pinLeft = document.createElement("option");
+  pinLeft.value = "new-left";
+  pinLeft.textContent = "New left scale";
+  pinSelect.appendChild(pinLeft);
+  const pinRight = document.createElement("option");
+  pinRight.value = "new-right";
+  pinRight.textContent = "New right scale";
+  pinSelect.appendChild(pinRight);
+  pinSelect.value = source.scaleId === null ? "no-scale" : source.scaleId ?? "auto";
+  scale.appendChild(row("Pin to scale", pinSelect));
+  if (definition.band) {
+    pinSelect.value = "no-scale";
+    pinSelect.disabled = true;
+  }
 
   const warning = document.createElement("p");
   warning.className = "settings-section__warning";
@@ -436,6 +490,8 @@ export function readStudySettingsForm(container) {
     visible: container.querySelector("[data-study-visible]")?.checked ?? true,
     pane: container.querySelector("[data-study-pane]")?.value ?? "auto",
     scale: container.querySelector("[data-study-scale]")?.value ?? "price",
+    moveTarget: container.querySelector("[data-study-move]")?.value ?? "stay",
+    pinScale: container.querySelector("[data-study-scale-pin]")?.value ?? "auto",
     labelsOnPriceScale: container.querySelector("[data-study-labels-on-price-scale]")?.checked ?? false,
     valuesInStatusLine: container.querySelector("[data-study-values-in-status-line]")?.checked ?? true,
     inputsInStatusLine: container.querySelector("[data-study-inputs-in-status-line]")?.checked ?? false,

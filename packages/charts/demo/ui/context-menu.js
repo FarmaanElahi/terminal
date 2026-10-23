@@ -80,6 +80,7 @@ export function createContextMenu(options) {
     const evaluations = chart.getStudyEvaluations();
     const activeEvaluation = evaluations[evaluations.length - 1] ?? null;
     let activeStudy = null;
+    let paneScales = [];
     if (activeEvaluation) {
       const config = effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition);
       activeStudy = {
@@ -88,6 +89,8 @@ export function createContextMenu(options) {
         visible: config.visible,
         pane: config.pane,
       };
+      const pane = chart.getPaneLayout().panes.find((item) => item.id === activeEvaluation.instance.paneId);
+      paneScales = pane?.scales ?? [];
     }
     return {
       hasData: chart.store.length > 0,
@@ -110,6 +113,7 @@ export function createContextMenu(options) {
       studies: {
         active: activeStudy,
         options: STUDY_DEFINITIONS.map((study) => ({ id: study.id, name: study.name })),
+        paneScales,
       },
       alerts: {
         count: chart.getAlerts().length,
@@ -332,6 +336,57 @@ export function createContextMenu(options) {
     }
     const state = menuState(chart);
     const groups = drawingId ? buildDrawingMenu(state) : buildChartMenu(state);
+    if (!drawingId && state.studies.active) {
+      const scales = state.studies.paneScales ?? [];
+      const currentRight = scales.find((scale) => scale.side === "right");
+      const scaleSubmenu = [
+        ...(currentRight ? [{ id: "study.scale.current", group: "scale", label: "Current right scale", enabled: true, icon: "scale" }] : []),
+        ...scales.filter((scale) => scale.side === "left").map((scale, index) => ({
+          id: `study.scale.${scale.id}`,
+          group: "scale",
+          label: `Left ${scale.mode} scale${index > 0 ? ` ${index + 1}` : ""}`,
+          enabled: true,
+          icon: "scale",
+        })),
+        ...scales.filter((scale) => scale.side === "right").map((scale, index) => ({
+          id: `study.scale.${scale.id}`,
+          group: "scale",
+          label: `Right ${scale.mode} scale${index > 0 ? ` ${index + 1}` : ""}`,
+          enabled: true,
+          icon: "scale",
+        })),
+        { id: "study.scale.new-left", group: "scale", label: "New left scale", enabled: true, icon: "plus" },
+        { id: "study.scale.new-right", group: "scale", label: "New right scale", enabled: true, icon: "plus" },
+        { id: "study.scale.none", group: "scale", label: "No scale (fullscreen)", enabled: true, icon: "fit" },
+      ];
+      groups.splice(Math.min(2, groups.length), 0, {
+        id: "study-pane",
+        label: "Indicator pane",
+        items: [
+          {
+            id: "study.move",
+            group: "study-pane",
+            label: "Move to",
+            enabled: true,
+            icon: "fit",
+            submenu: [
+              { id: "study.move.new-above", group: "move", label: "New pane above", enabled: true, icon: "chevron" },
+              { id: "study.move.existing-above", group: "move", label: "Existing pane above", enabled: true, icon: "chevron" },
+              { id: "study.move.existing-below", group: "move", label: "Existing pane below", enabled: true, icon: "chevron" },
+              { id: "study.move.new-below", group: "move", label: "New pane below", enabled: true, icon: "chevron" },
+            ],
+          },
+          {
+            id: "study.scale",
+            group: "study-pane",
+            label: "Pin to scale",
+            enabled: true,
+            icon: "scale",
+            submenu: scaleSubmenu,
+          },
+        ],
+      });
+    }
     if (!groups.length) return;
 
     const panel = makePanel(drawingId ? "Drawing actions" : "Chart actions");
@@ -707,6 +762,26 @@ export function createContextMenu(options) {
       }
     } else if (id === "studies.settings") {
       if (activeEvaluation) openStudySettings(activeEvaluation.instance.id);
+    } else if (id.startsWith("study.move.") && activeEvaluation) {
+      const target = id.slice("study.move.".length);
+      if (target === "new-above") chart.moveStudyToNewPane(activeEvaluation.instance.id, "above");
+      else if (target === "new-below") chart.moveStudyToNewPane(activeEvaluation.instance.id, "below");
+      else if (target === "existing-above") chart.moveStudyToAdjacentPane(activeEvaluation.instance.id, "above");
+      else if (target === "existing-below") chart.moveStudyToAdjacentPane(activeEvaluation.instance.id, "below");
+      onStudiesChanged();
+      toast("Indicator moved");
+    } else if (id.startsWith("study.scale.") && activeEvaluation) {
+      const target = id.slice("study.scale.".length);
+      if (target === "none") chart.pinStudyScale(activeEvaluation.instance.id, null);
+      else if (target === "new-left") chart.createStudyScale(activeEvaluation.instance.id, "left", effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition).scale);
+      else if (target === "new-right") chart.createStudyScale(activeEvaluation.instance.id, "right", effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition).scale);
+      else if (target === "current") {
+        const pane = chart.getPaneLayout().panes.find((item) => item.id === activeEvaluation.instance.paneId);
+        const right = pane?.scales.find((scale) => scale.side === "right");
+        if (right) chart.pinStudyScale(activeEvaluation.instance.id, right.id);
+      } else chart.pinStudyScale(activeEvaluation.instance.id, target);
+      onStudiesChanged();
+      toast("Scale updated");
     } else if (id === "studies.remove") {
       if (activeEvaluation) {
         chart.removeStudy(activeEvaluation.instance.id);

@@ -4,7 +4,7 @@ import { effectiveStudyConfig } from "../core/study-types.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { RenderState } from "./renderer.js";
 import { resolvedStudyPriceLabels } from "./renderer.js";
-import { createStudyScale, studyBandRect } from "./study-renderer.js";
+import { createStudyScale, normalizedStudyScale, studyBandRect } from "./study-renderer.js";
 import { barSlotWidth, fullBarSlotWidth } from "./bar-width.js";
 import { studyAreaSegments, studyPlotGlyphs, studyPlotPath } from "./study-plot-path.js";
 
@@ -78,6 +78,7 @@ function hitPriceLabel(state: RenderState, point: Point): StudyPlotHit | null {
       };
     }
   }
+
   return null;
 }
 
@@ -90,6 +91,8 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
   if (label) return label;
 
   const { layout, theme, priceScale, timeScale, series, visible } = state;
+  const plotLeft = layout.plotLeft ?? 0;
+  const mainPane = layout.panes?.find((pane) => pane.main && pane.visible) ?? null;
   const xFor = (offset: number): number => timeScale.xForIndex(visible.from + offset);
 
   // Main-pane bands are painted before the price series; ordinary main and
@@ -107,18 +110,24 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
     if (!config.visible) continue;
 
     const band = config.band;
-    const separate = !band && config.pane === "separate";
     const pane = band
       ? studyBandRect(layout)
-      : separate
-        ? layout.studyPanes.find((item) => item.id === evaluation.instance.id) ?? null
-        : layout.main;
+      : layout.panes?.find((item) => item.id === evaluation.instance.paneId && item.visible) ??
+        (config.pane === "main"
+          ? layout.main
+          : layout.studyPanes.find((item) => item.id === evaluation.instance.id) ?? null);
     if (!pane) continue;
-    if (point.x < 0 || point.x > layout.plotRight || point.y < pane.top || point.y > pane.bottom) continue;
+    if (point.x < plotLeft || point.x > layout.plotRight || point.y < pane.top || point.y > pane.bottom) continue;
 
-    const scale = separate
-      ? createStudyScale(evaluation, pane, visible, series)
-      : priceScale;
+    const isMainPane = pane === mainPane || pane === layout.main;
+    const scale =
+      evaluation.instance.scaleId === null
+        ? normalizedStudyScale(evaluation, pane, visible, series)
+        : evaluation.instance.scaleId
+          ? state.paneScales?.get(evaluation.instance.scaleId) ?? createStudyScale(evaluation, pane, visible, series)
+          : isMainPane
+            ? priceScale
+            : createStudyScale(evaluation, pane, visible, series);
     let max = 1;
     if (band) {
       for (const plot of evaluation.definition.plots) {
@@ -194,6 +203,32 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
           }
         }
       }
+    }
+  }
+
+  // Volume-band fallback: the band is a compact overlay and its columns can be
+  // narrower than the hit-test step at high zoom. A double-click anywhere in a
+  // visible band belongs to that band study before it can reach pane maximize.
+  const bandPane = studyBandRect(layout);
+  if (
+    point.x >= plotLeft &&
+    point.x <= layout.plotRight &&
+    point.y >= bandPane.top &&
+    point.y <= bandPane.bottom
+  ) {
+    for (const evaluation of [...state.studyEvaluations].reverse()) {
+      if (evaluation.error) continue;
+      const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+      if (!config.visible || !config.band) continue;
+      const plot = evaluation.definition.plots.find((item) => config.plots[item.id]?.visible !== false);
+      if (!plot) continue;
+      return {
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId: plot.id,
+        plotType: config.plots[plot.id]?.type ?? plot.type,
+        kind: "plot",
+      };
     }
   }
   return null;

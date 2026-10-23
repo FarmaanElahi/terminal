@@ -104,10 +104,12 @@ The shell stores one versioned workspace document under
   tracks;
 - all seven sync flags;
 - symbol, timeframe, chart type, theme, scale mode, chart-type options,
-  study instances, settings, the last viewport and status-line collapse state per
-  cell. Newly created cells seed a visible generic volume study in the main-pane
-  band. Legacy saved volume studies using the old separate-pane default are
-  migrated to the band on restore.
+  study instances, settings, the last viewport, the ordered pane/scale layout
+  and status-line collapse state per cell. Newly created cells seed a visible
+  generic volume study in the main-pane band. Legacy saved volume studies using
+  the old separate-pane default are migrated to the band on restore. Pane
+  order/height/collapse and pane scales are per cell and are intentionally not
+  synchronized across cells.
 
 Each cell's chart document (including drawings and settings) remains owned by
 `AtlasChart` under `meridian:drawings:v1` for the first cell and
@@ -152,9 +154,9 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   resize-coalescing/count checks, viewport preservation, double-click/Home/End
   resets, splitter reload persistence, per-cell inline status lines/toolbars,
   toolbar proximity/focus and viewport actions, status-line collapse persistence,
-  active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
-  sync, same-scope drawing copy, layout transitions, reset and
-  320/390/768/1440 overflow checks.
+  per-cell pane/scale persistence, active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
+  sync, same-scope drawing copy, layout transitions, reset,
+  per-cell pane/scale persistence and 320/390/768/1440 overflow checks.
 
 Resize pipeline: `ResizeObserver` callbacks are coalesced to one rAF,
 integer CSS size + DPR keys dedupe no-ops, `LayerStack.resize` avoids redundant
@@ -165,8 +167,9 @@ during splitter drags.
 
 Known limits: splitter sizes are normalized fractions, so switching to a
 preset with a different axis count preserves leading ratios but not per-preset
-size memory. The shell theme remains app-wide; drawings copy the whole bucket
-rather than per-annotation merges; there is no cross-tab or cross-window
+size memory. Pane layout and pane scales are per cell and are not included in
+workspace sync. The shell theme remains app-wide; drawings copy the whole
+bucket rather than per-annotation merges; there is no cross-tab or cross-window
 synchronization; and only the Chromium verification target is exercised.
 Per-cell status-line/toolbar chrome belongs to the reference workspace shell, not
 the bare `AtlasChart` export. Legend collapse is stored in the workspace

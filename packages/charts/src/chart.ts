@@ -22,7 +22,25 @@ import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolve
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
-import { studyPaneDescriptors } from "./render/study-renderer.js";
+import {
+  addPaneRelative,
+  MAIN_PANE_ID,
+  addPaneScale,
+  createEmptyPaneLayout,
+  deletePane,
+  moveStudyRelative,
+  moveStudyToPane,
+  reconcilePaneLayout,
+  reorderPane,
+  resetPaneScaleRange,
+  resizePaneBoundary,
+  scaleModeCompatible,
+  setPaneCollapsed,
+  setPaneHeight,
+  setPaneScaleRange,
+  visiblePaneIds,
+} from "./core/pane-layout.js";
+import type { PaneLayoutState } from "./core/pane-layout.js";
 import type { StudyPriceLabel } from "./render/study-renderer.js";
 import { hitTestStudyPlot } from "./render/study-hit-test.js";
 import type { StudyPlotHit } from "./render/study-hit-test.js";
@@ -56,6 +74,7 @@ import {
   THEMES,
   LayerStack,
   computeLayout,
+  computePaneLayout,
   drawData,
   drawDrawings,
   drawGrid,
@@ -76,6 +95,8 @@ import type {
   DrawingHandleHover,
   DrawingType,
   HoverState,
+  PaneLayoutRect,
+  PaneScaleSide,
   PendingDrawing,
   PendingPreview,
   PriceScaleMode,
@@ -179,6 +200,12 @@ export interface ViewportPayload extends ViewportSnapshot {
   toTime: number;
 }
 
+export interface PaneLayoutPayload {
+  paneLayout: PaneLayoutState;
+  layout: ChartLayout | null;
+  maximizedPaneId: string | null;
+}
+
 export interface DrawingsPayload {
   /** `symbol|timeframe` bucket that changed. */
   key: string;
@@ -235,7 +262,8 @@ export type AtlasChartEventName =
   | "drawings"
   | "drawingSettings"
   | "studySettings"
-  | "timeframeConfig";
+  | "timeframeConfig"
+  | "paneLayout";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -247,6 +275,8 @@ export interface AtlasChartOptions {
   settings?: ChartSettingsPatch;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
+  /** Persisted pane order/heights/collapse/scales. */
+  paneLayout?: PaneLayoutState | null;
   /** Time-aligned comparison overlays. */
   compare?: CompareSeries[];
   /** Optional shell prompt for text/callout drawings. Return null to cancel. */
@@ -274,6 +304,7 @@ export interface AtlasChartOptions {
   onCrosshair?: (payload: CrosshairPayload | null) => void;
   onViewport?: (payload: ViewportPayload) => void;
   onDrawings?: (payload: DrawingsPayload) => void;
+  onPaneLayout?: (payload: PaneLayoutPayload) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -312,6 +343,9 @@ interface AxisDrag {
   min: number;
   max: number;
   spacing: number;
+  scale?: PriceScale;
+  paneId?: string;
+  scaleId?: string;
 }
 
 interface PinchState {
@@ -339,6 +373,10 @@ export class AtlasChart {
   readonly studyEngine = new StudyEngine();
   studyInstances: StudyInstance[];
   studyEvaluations: StudyEvaluation[] = [];
+  paneLayout: PaneLayoutState = createEmptyPaneLayout();
+  readonly paneScales = new Map<string, PriceScale>();
+  maximizedPaneId: string | null = null;
+  paneScrollTop = 0;
   compareSeries: CompareSeries[];
   compareOverlays: CompareOverlay[] = [];
   replay: ReplayController | null = null;
@@ -453,6 +491,8 @@ export class AtlasChart {
     this.layers = new LayerStack(host);
     this._installAccessibility();
     this._loadStoredState();
+    if (options.paneLayout) this.paneLayout = options.paneLayout;
+    this._syncPaneLayout();
     this._refreshFeedTimeframeConfig(false);
     this._loadStoredDrawings();
     this._applyViewportSettings();
@@ -549,6 +589,7 @@ export class AtlasChart {
       inputs: { ...instance.inputs },
       ...(instance.plots ? { plots: { ...instance.plots } } : {}),
     }));
+    if (document.paneLayout) this.paneLayout = document.paneLayout;
     this.chartType = isChartType(document.chartType) ? document.chartType : this.chartType;
   }
 
@@ -599,6 +640,7 @@ export class AtlasChart {
       studies: this.studyInstances,
       drawings,
       settings: this.settings,
+      paneLayout: this.getPaneLayout(),
       compare: this.compareSeries.map((series) => ({
         id: series.id,
         symbol: series.symbol,
@@ -622,6 +664,8 @@ export class AtlasChart {
     this.drawingsByKey.clear();
     for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
     this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
+    this.paneLayout = document.paneLayout ?? createEmptyPaneLayout();
+    this._syncPaneLayout();
     this.settings = document.settings;
     this.chartTypeOptions = copyChartTypeOptions(document.settings.symbol.chartTypeOptions);
     this.scaleMode = document.settings.scales.mode;
@@ -883,8 +927,74 @@ export class AtlasChart {
     return this.replay ? this.replay.bars : this.store.bars;
   }
 
-  private _studyPaneDescriptors(): { id: string; title: string }[] {
-    return studyPaneDescriptors(this.studyEvaluations);
+  private _syncPaneLayout(): void {
+    const result = reconcilePaneLayout(
+      this.paneLayout,
+      this.studyInstances,
+      (type) => studyRegistry.get(type),
+    );
+    this.paneLayout = result.layout;
+    this.studyInstances = result.studies;
+  }
+
+  private _computeLayout(width: number, height: number): ChartLayout {
+    return computePaneLayout(
+      width,
+      height,
+      this.paneLayout,
+      this.maximizedPaneId,
+      this.paneScrollTop,
+    );
+  }
+
+  private _applyLayout(layout: ChartLayout): void {
+    if (layout.panes?.length) {
+      const evaluations = new Map(this.studyEvaluations.map((evaluation) => [evaluation.instance.id, evaluation]));
+      const hasMainBand = this.studyEvaluations.some((evaluation) => {
+        if (evaluation.error) return false;
+        const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+        return config.visible && config.band;
+      });
+      if (!hasMainBand) layout.volumeHeight = 0;
+      layout.studyPanes = layout.panes
+        .filter((pane) => !pane.main && pane.visible)
+        .map((pane) => {
+          const firstId = pane.studyIds[0] ?? pane.id;
+          return {
+            id: firstId,
+            title: evaluations.get(firstId)?.definition.shortName ?? "",
+            top: pane.top,
+            bottom: pane.bottom,
+            height: pane.height,
+          };
+        });
+    }
+    this.layout = layout;
+    this.paneScrollTop = layout.paneScrollTop ?? 0;
+    if (!this.maximizedPaneId && layout.panes?.length && !layout.panes.some((pane) => pane.collapsed)) {
+      const heights = new Map(
+        layout.panes.filter((pane) => !pane.collapsed).map((pane) => [pane.id, pane.height]),
+      );
+      this.paneLayout = {
+        ...this.paneLayout,
+        panes: this.paneLayout.panes.map((pane) => ({
+          ...pane,
+          height: pane.collapsed ? pane.height : heights.get(pane.id) ?? pane.height,
+        })),
+      };
+    }
+    this.timeScale.setBounds(layout.plotLeft, layout.plotWidth);
+    this.priceScale.setBounds(layout.main.top, layout.main.height);
+    this._updatePaneScales();
+    const payload = {
+      paneLayout: this.getPaneLayout(),
+      layout,
+      maximizedPaneId: this.maximizedPaneId,
+    };
+    this.emit("paneLayout", payload);
+    if (typeof CustomEvent === "function") {
+      this.host.dispatchEvent(new CustomEvent("atlas:pane-layout", { detail: payload }));
+    }
   }
 
   private _evaluateStudies(force = false): void {
@@ -896,7 +1006,7 @@ export class AtlasChart {
       this.replay?.cursor ?? "",
       visible.from,
       visible.to,
-      this.studyInstances.map((instance) => `${instance.id}:${instance.type}:${JSON.stringify(instance.inputs)}:${instance.visible ?? true}:${instance.pane ?? ""}:${instance.scale ?? ""}:${JSON.stringify(instance.plots ?? {})}`).join(","),
+      this.studyInstances.map((instance) => `${instance.id}:${instance.type}:${JSON.stringify(instance.inputs)}:${instance.visible ?? true}:${instance.pane ?? ""}:${instance.scale ?? ""}:${instance.paneId ?? ""}:${instance.scaleId === null ? "no-scale" : instance.scaleId ?? ""}:${JSON.stringify(instance.plots ?? {})}`).join(","),
     ].join("|");
     if (!force && key === this._studyVisibleKey) return;
     this._studyVisibleKey = key;
@@ -916,13 +1026,7 @@ export class AtlasChart {
     };
     this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
     if (this.layout) {
-      this.layout = computeLayout(
-        this.layout.width,
-        this.layout.height,
-        this._studyPaneDescriptors(),
-      );
-      this.timeScale.setBounds(0, this.layout.plotWidth);
-      this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+      this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
     }
   }
 
@@ -1054,9 +1158,7 @@ export class AtlasChart {
       const length = this._seriesLength();
       const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
       this.layers.resize(width, height, dpr);
-      this.layout = computeLayout(width, height, this._studyPaneDescriptors());
-      this.timeScale.setBounds(0, this.layout.plotWidth);
-      this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+      this._applyLayout(this._computeLayout(width, height));
       if (length) {
         // Keep the current zoom/first bar; only follow-latest cells stay
         // pinned to the right edge when the plot width changes.
@@ -1113,6 +1215,59 @@ export class AtlasChart {
     return { from, to };
   }
 
+  private _updatePaneScales(): void {
+    this.paneScales.clear();
+    if (!this.layout) return;
+    const panes = this.layout.panes ?? [];
+    const mainPane = panes.find((pane) => pane.main && pane.visible);
+    const mainStatePane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainStatePane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainScale) this.paneScales.set(mainScale.id, this.priceScale);
+    const evaluations = new Map(this.studyEvaluations.map((evaluation) => [evaluation.instance.id, evaluation]));
+    for (const pane of panes) {
+      if (!pane.visible) continue;
+      const statePane = this.paneLayout.panes.find((item) => item.id === pane.id);
+      for (const scaleRect of pane.scales) {
+        const scaleState = statePane?.scales.find((scale) => scale.id === scaleRect.id) ?? scaleRect;
+        if (mainScale && scaleState.id === mainScale.id) continue;
+        let scale = this.paneScales.get(scaleState.id);
+        if (!scale) {
+          scale = new PriceScale();
+          this.paneScales.set(scaleState.id, scale);
+        }
+        scale.setBounds(pane.top, pane.height);
+        scale.mode = "linear";
+        scale.labelMode =
+          scaleState.mode === "volume" ? "volume" : scaleState.mode === "percent" ? "percent" : "price";
+        if (scaleState.min != null && scaleState.max != null && scaleState.max > scaleState.min) {
+          scale.min = scaleState.min;
+          scale.max = scaleState.max;
+          scale.manual = true;
+          continue;
+        }
+        const values: number[] = [];
+        for (const studyId of pane.studyIds) {
+          const evaluation = evaluations.get(studyId);
+          if (!evaluation || evaluation.error) continue;
+          if (evaluation.instance.scaleId !== scaleState.id) continue;
+          if (evaluation.result.profile?.bins.length) {
+            for (const bin of evaluation.result.profile.bins) values.push(bin.price);
+          }
+          for (let index = this.visible.from; index <= this.visible.to; index += 1) {
+            const studyIndex = this.preparedSeries.studyIndexAt(index);
+            for (const plot of Object.values(evaluation.result.plots)) {
+              const value = plot.values[studyIndex];
+              if (value != null && Number.isFinite(value)) values.push(value);
+            }
+          }
+        }
+        if (scaleState.mode === "bounded") scale.setPriceRange(0, 100, 0.04);
+        else if (values.length) scale.setPriceRange(Math.min(...values), Math.max(...values), 0.08);
+        else scale.setPriceRange(0, 1, 0.04);
+      }
+    }
+  }
+
   private _updateScales(): void {
     if (!this.layout) return;
     const bars = this.preparedSeries.bars;
@@ -1143,8 +1298,14 @@ export class AtlasChart {
       low = Math.min(low, 0);
       high = Math.max(high, 0);
     }
+    const mainPane = this.layout.panes?.find((pane) => pane.main && pane.visible);
+    const mainScaleState = this.paneLayout.panes
+      .find((pane) => pane.main)
+      ?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
     for (const evaluation of this.studyEvaluations) {
       if (!studyContributesToMainAutoscale(evaluation)) continue;
+      if (evaluation.instance.paneId !== MAIN_PANE_ID) continue;
+      if (!mainScaleState || evaluation.instance.scaleId !== mainScaleState.id) continue;
       const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
       for (const plot of evaluation.definition.plots) {
         if (config.plots[plot.id]?.visible === false) continue;
@@ -1164,7 +1325,11 @@ export class AtlasChart {
     const baseBar = bars[baseIndex];
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     this.priceScale.setMode(this.chartType === "drawdown" ? "linear" : this.scaleMode, baseBar?.c ?? 1);
-    if (this._manualRange) {
+    if (mainScaleState?.min != null && mainScaleState.max != null && mainScaleState.max > mainScaleState.min) {
+      this.priceScale.min = mainScaleState.min;
+      this.priceScale.max = mainScaleState.max;
+      this.priceScale.manual = true;
+    } else if (this._manualRange) {
       this.priceScale.setManualRange(this._manualRange.min, this._manualRange.max);
     } else {
       this.priceScale.setPriceRangeWithMargins(
@@ -1181,7 +1346,10 @@ export class AtlasChart {
     this._advanceInertia(performance.now());
     const start = performance.now();
     const { grid, data, drawings, overlay } = this.dirty;
-    if (grid || data) this._updateScales();
+    if (grid || data) {
+      this._updateScales();
+      this._updatePaneScales();
+    }
 
     const state = this._renderState();
     if (grid) drawGrid(this.layers.layers.grid.ctx, state);
@@ -1238,6 +1406,7 @@ export class AtlasChart {
       pending,
       alerts: this.alertEngine.list(),
       showCurrentPrice: true,
+      paneScales: this.paneScales,
       screenFor: (drawing) =>
         screenPoints(drawing, this.timeScale, this.priceScale, (t) => this.preparedSeries.displayIndexForTime(t)),
     };
@@ -1426,12 +1595,50 @@ export class AtlasChart {
 
   private _insidePlot(point: ChartPoint): boolean {
     if (!this.layout) return false;
-    return point.x >= 0 && point.x <= this.layout.plotRight && point.y >= this.layout.top && point.y <= this.layout.plotBottom;
+    const plotLeft = this.layout.plotLeft ?? 0;
+    if (point.x < plotLeft || point.x > this.layout.plotRight) return false;
+    if (point.y < this.layout.top || point.y > this.layout.plotBottom) return false;
+    return (this.layout.panes ?? []).some((pane) => pane.visible && point.y >= pane.top && point.y <= pane.bottom);
   }
 
   private _insideMain(point: ChartPoint): boolean {
-    if (!this.layout) return false;
-    return point.x >= 0 && point.x <= this.layout.plotRight && point.y >= this.layout.main.top && point.y <= this.layout.main.bottom;
+    if (!this.layout || this.layout.main.height <= 0) return false;
+    const plotLeft = this.layout.plotLeft ?? 0;
+    return point.x >= plotLeft && point.x <= this.layout.plotRight && point.y >= this.layout.main.top && point.y <= this.layout.main.bottom;
+  }
+
+  private _paneAt(point: ChartPoint): PaneLayoutRect | null {
+    if (!this.layout) return null;
+    return (this.layout.panes ?? []).find(
+      (pane) => pane.visible && point.y >= pane.top && point.y <= pane.bottom,
+    ) ?? null;
+  }
+
+  private _scaleAt(point: ChartPoint): { paneId: string; scaleId: string; scale: PriceScale; side: PaneScaleSide } | null {
+    if (!this.layout) return null;
+    const plotLeft = this.layout.plotLeft ?? 0;
+    const plotRight = this.layout.plotRight;
+    const side: PaneScaleSide | null =
+      point.x < plotLeft && plotLeft > 0 ? "left" : point.x > plotRight && point.x <= this.layout.width ? "right" : null;
+    if (!side) return null;
+    const pane = (this.layout.panes ?? []).find(
+      (item) => item.visible && point.y >= item.top && point.y <= item.bottom,
+    );
+    if (!pane) return null;
+    const scaleRect = pane.scales.find((scale) => scale.side === side);
+    if (!scaleRect) return null;
+    const scale = this.paneScales.get(scaleRect.id) ?? (pane.main && side === "right" ? this.priceScale : null);
+    if (!scale) return null;
+    return { paneId: pane.id, scaleId: scaleRect.id, scale, side };
+  }
+
+  private _persistPaneScale(scale: PriceScale, paneId?: string, scaleId?: string): void {
+    if (!paneId || !scaleId) {
+      this._manualRange = { min: scale.min, max: scale.max };
+      return;
+    }
+    this.paneLayout = setPaneScaleRange(this.paneLayout, paneId, scaleId, scale.min, scale.max);
+    this._persistStateSoon();
   }
 
   private _rawDataPointAt(point: ChartPoint): DataPoint | null {
@@ -1468,9 +1675,13 @@ export class AtlasChart {
     this._stopInertia();
     const point = this._point(event);
     const inPlot = this._insidePlot(point);
-    const inPriceAxis = point.x > this.layout.plotRight && point.x <= this.layout.width && point.y <= this.layout.plotBottom;
-    const inTimeAxis = point.y > this.layout.plotBottom && point.y <= this.layout.height && point.x <= this.layout.plotRight;
-    if (!inPlot && !inPriceAxis && !inTimeAxis) return;
+    const scaleHit = this._scaleAt(point);
+    const inTimeAxis =
+      point.y > this.layout.plotBottom &&
+      point.y <= this.layout.height &&
+      point.x >= (this.layout.plotLeft ?? 0) &&
+      point.x <= this.layout.plotRight;
+    if (!inPlot && !scaleHit && !inTimeAxis) return;
 
     this.host.focus({ preventScroll: true });
     if (this._drawingEdit) this.commitDrawingEdit();
@@ -1497,16 +1708,18 @@ export class AtlasChart {
       return;
     }
 
-    if (inPriceAxis || inTimeAxis) {
+    if (scaleHit || inTimeAxis) {
       this.panning = null;
       this._clearDrawingHover();
+      const scale = scaleHit?.scale ?? this.priceScale;
       this._axisDrag = {
-        kind: inPriceAxis ? "price" : "time",
+        kind: scaleHit ? "price" : "time",
         startX: point.x,
         startY: point.y,
-        min: this.priceScale.min,
-        max: this.priceScale.max,
+        min: scale.min,
+        max: scale.max,
         spacing: this.timeScale.barSpacing,
+        ...(scaleHit ? { scale, paneId: scaleHit.paneId, scaleId: scaleHit.scaleId } : {}),
       };
       this._updateCursor();
       return;
@@ -1771,6 +1984,23 @@ export class AtlasChart {
     if (!this.layout || !this._seriesLength()) return;
     this._hostRect = this.host.getBoundingClientRect();
     const point = this._point(event);
+    const scaleHit = this._scaleAt(point);
+    if (scaleHit) {
+      event.preventDefault();
+      this._stopInertia();
+      const factor = clamp(Math.exp(-event.deltaY * 0.0015), 0.2, 5);
+      const range = scaleHit.scale.max - scaleHit.scale.min;
+      if (!Number.isFinite(range) || range <= 0 || Math.abs(factor - 1) < 0.001) return;
+      const anchor = scaleHit.scale.project(scaleHit.scale.fromY(point.y));
+      const ratio = 1 - (point.y - scaleHit.scale.top) / Math.max(1, scaleHit.scale.height);
+      const nextRange = range / factor;
+      scaleHit.scale.min = anchor - ratio * nextRange;
+      scaleHit.scale.max = scaleHit.scale.min + nextRange;
+      scaleHit.scale.manual = true;
+      this._persistPaneScale(scaleHit.scale, scaleHit.paneId, scaleHit.scaleId);
+      this.invalidate("full");
+      return;
+    }
     if (!this._insidePlot(point)) return;
     event.preventDefault();
     this._stopInertia();
@@ -1801,7 +2031,8 @@ export class AtlasChart {
     const point = this._point(event);
     const insidePlot = this._insidePlot(point);
     const studyHit = this.hitTestStudy(point);
-    if (!insidePlot && !studyHit) return;
+    const scaleHit = this._scaleAt(point);
+    if (!insidePlot && !studyHit && !scaleHit) return;
     this._stopInertia();
     if (insidePlot) {
       const drawing = this._drawingAt(point);
@@ -1828,6 +2059,20 @@ export class AtlasChart {
         plotType: studyHit.plotType,
         kind: studyHit.kind,
       });
+      return;
+    }
+    if (scaleHit) {
+      this.paneLayout = resetPaneScaleRange(this.paneLayout, scaleHit.paneId, scaleHit.scaleId);
+      scaleHit.scale.manual = false;
+      if (scaleHit.paneId === MAIN_PANE_ID) this._manualRange = null;
+      this._relayout();
+      this.invalidate("full");
+      this._persistStateSoon();
+      return;
+    }
+    const pane = this._paneAt(point);
+    if (pane) {
+      this.toggleMaximizePane(pane.id);
       return;
     }
     if (!insidePlot) return;
@@ -1973,6 +2218,12 @@ export class AtlasChart {
       min: this.priceScale.unproject(this.priceScale.min),
       max: this.priceScale.unproject(this.priceScale.max),
     };
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainPane && mainScale) {
+      this.paneLayout = setPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id, this.priceScale.min, this.priceScale.max);
+      this._persistStateSoon();
+    }
   }
 
   private _startInertia(velocity: number): void {
@@ -2011,15 +2262,13 @@ export class AtlasChart {
   private _updateAxisDrag(point: ChartPoint): void {
     if (!this._axisDrag || !this.layout) return;
     if (this._axisDrag.kind === "price") {
+      const scale = this._axisDrag.scale ?? this.priceScale;
       const center = (this._axisDrag.min + this._axisDrag.max) / 2;
       const half = ((this._axisDrag.max - this._axisDrag.min) / 2) * Math.exp((point.y - this._axisDrag.startY) * 0.006);
-      this.priceScale.min = center - half;
-      this.priceScale.max = center + half;
-      this.priceScale.manual = true;
-      this._manualRange = {
-        min: this.priceScale.unproject(this.priceScale.min),
-        max: this.priceScale.unproject(this.priceScale.max),
-      };
+      scale.min = center - half;
+      scale.max = center + half;
+      scale.manual = true;
+      this._persistPaneScale(scale, this._axisDrag.paneId, this._axisDrag.scaleId);
       this.invalidate("full");
       return;
     }
@@ -2086,6 +2335,10 @@ export class AtlasChart {
         this.selectedId = null;
         this.invalidate("drawings");
         this.emit("selection", { hasSelection: false });
+      } else if (this.maximizedPaneId) {
+        this.maximizedPaneId = null;
+        this._relayout();
+        this.invalidate("full");
       }
       return;
     }
@@ -2204,6 +2457,170 @@ export class AtlasChart {
     });
     this.setTool("cursor");
     this.emit("selection", { hasSelection: true });
+  }
+
+  getPaneLayout(): PaneLayoutState {
+    return {
+      version: 1,
+      panes: this.paneLayout.panes.map((pane) => ({
+        ...pane,
+        studyIds: [...pane.studyIds],
+        scales: pane.scales.map((scale) => ({ ...scale })),
+      })),
+    };
+  }
+
+  setPaneLayout(layout: PaneLayoutState): void {
+    this.paneLayout = layout;
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+  }
+
+  moveStudyToPane(studyId: string, paneId: string): boolean {
+    const study = this.studyInstances.find((instance) => instance.id === studyId);
+    const pane = this.paneLayout.panes.find((item) => item.id === paneId);
+    if (!study || !pane) return false;
+    study.paneId = paneId;
+    study.pane = pane.main ? "main" : "separate";
+    this.paneLayout = moveStudyToPane(this.paneLayout, studyId, paneId);
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  moveStudyToNewPane(studyId: string, position: "above" | "below", referencePaneId?: string): boolean {
+    const study = this.studyInstances.find((instance) => instance.id === studyId);
+    if (!study) return false;
+    const reference = referencePaneId ?? study.paneId ?? MAIN_PANE_ID;
+    const moved = moveStudyRelative(this.paneLayout, studyId, reference, position);
+    study.paneId = moved.paneId;
+    study.pane = "separate";
+    this.paneLayout = moved.layout;
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  moveStudyToAdjacentPane(studyId: string, direction: "above" | "below"): boolean {
+    const study = this.studyInstances.find((instance) => instance.id === studyId);
+    if (!study?.paneId) return false;
+    const index = this.paneLayout.panes.findIndex((pane) => pane.id === study.paneId);
+    const target = this.paneLayout.panes[direction === "above" ? index - 1 : index + 1];
+    if (!target) return false;
+    return this.moveStudyToPane(studyId, target.id);
+  }
+
+  pinStudyScale(studyId: string, scaleId: string | null): boolean {
+    const study = this.studyInstances.find((instance) => instance.id === studyId);
+    if (!study?.paneId) return false;
+    if (scaleId === null) {
+      study.scaleId = null;
+      this._syncPaneLayout();
+      this._evaluateStudies(true);
+      this._relayout();
+      this.invalidate("full");
+      this._persistStateSoon();
+      return true;
+    }
+    const pane = this.paneLayout.panes.find((item) => item.id === study.paneId);
+    const scale = pane?.scales.find((item) => item.id === scaleId);
+    if (!pane || !scale) return false;
+    const requestedMode = study.scale ?? "price";
+    if (!scaleModeCompatible(scale.mode, requestedMode)) return false;
+    study.scaleId = scaleId;
+    study.scale = scale.mode;
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  createStudyScale(studyId: string, side: PaneScaleSide, mode: "price" | "percent" | "bounded" | "volume"): boolean {
+    const study = this.studyInstances.find((instance) => instance.id === studyId);
+    if (!study?.paneId) return false;
+    const created = addPaneScale(this.paneLayout, study.paneId, side, mode);
+    if (!created.scaleId) return false;
+    this.paneLayout = created.layout;
+    study.scaleId = created.scaleId;
+    study.scale = mode;
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  reorderPane(paneId: string, direction: "up" | "down"): boolean {
+    const next = reorderPane(this.paneLayout, paneId, direction);
+    if (next === this.paneLayout) return false;
+    this.paneLayout = next;
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  togglePaneCollapsed(paneId: string): boolean {
+    const pane = this.paneLayout.panes.find((item) => item.id === paneId);
+    if (!pane) return false;
+    this.paneLayout = setPaneCollapsed(this.paneLayout, paneId, !pane.collapsed);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  toggleMaximizePane(paneId: string): boolean {
+    const pane = this.paneLayout.panes.find((item) => item.id === paneId);
+    if (!pane) return false;
+    this.maximizedPaneId = this.maximizedPaneId === paneId ? null : paneId;
+    this._relayout();
+    this.invalidate("full");
+    return true;
+  }
+
+  deletePane(paneId: string): boolean {
+    const removed = deletePane(this.paneLayout, paneId);
+    if (!removed.removedStudyIds.length && removed.layout === this.paneLayout) return false;
+    const removedIds = new Set(removed.removedStudyIds);
+    this.paneLayout = removed.layout;
+    this.studyInstances = this.studyInstances.filter((study) => !removedIds.has(study.id));
+    this._syncPaneLayout();
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  resizePaneBoundary(boundaryIndex: number, delta: number): boolean {
+    const next = resizePaneBoundary(this.paneLayout, boundaryIndex, delta);
+    if (next === this.paneLayout) return false;
+    this.paneLayout = next;
+    this._relayout();
+    this.invalidate("full");
+    this._persistStateSoon();
+    return true;
+  }
+
+  setPaneScroll(offset: number): void {
+    if (!this.layout) return;
+    const extent = this.layout.scrollExtent ?? 0;
+    this.paneScrollTop = clamp(offset, 0, extent);
+    this._relayout();
+    this.invalidate("full");
   }
 
   getViewport(): ViewportSnapshot {
@@ -2500,6 +2917,12 @@ export class AtlasChart {
   autoScale(): void {
     this._manualRange = null;
     this.priceScale.clearManualRange();
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainPane && mainScale) {
+      this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
+      this._persistStateSoon();
+    }
     this.invalidate("full");
   }
 
@@ -2596,6 +3019,7 @@ export class AtlasChart {
       inputs: { ...instance.inputs },
       ...(instance.plots ? { plots: { ...instance.plots } } : {}),
     }));
+    this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
@@ -2614,6 +3038,7 @@ export class AtlasChart {
       this.telemetry.record("study.warning", { detail: warning.message });
     }
     this.studyInstances.push(normalized.instance);
+    this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
@@ -2658,6 +3083,7 @@ export class AtlasChart {
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });
     }
+    this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
@@ -2667,6 +3093,7 @@ export class AtlasChart {
 
   removeStudy(id: string): void {
     this.studyInstances = this.studyInstances.filter((instance) => instance.id !== id);
+    this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
@@ -2748,9 +3175,7 @@ export class AtlasChart {
     if (!this.layout) return;
     const length = this._seriesLength();
     const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
-    this.layout = computeLayout(this.layout.width, this.layout.height, this._studyPaneDescriptors());
-    this.timeScale.setBounds(0, this.layout.plotWidth);
-    this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+    this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
     if (length) {
       if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       this.timeScale.clampToData(this._seriesLength());
@@ -2763,6 +3188,9 @@ export class AtlasChart {
     this.settings.scales.mode = mode;
     this._manualRange = null;
     this.priceScale.clearManualRange();
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
     this.invalidate("full");
     this.emit("scale", mode);
     this.emit("settings", this.getSettings());
@@ -2922,6 +3350,9 @@ export class AtlasChart {
     this._stopInertia();
     this._manualRange = null;
     this.priceScale.clearManualRange();
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
     this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this.invalidate("full");
   }
@@ -2936,6 +3367,9 @@ export class AtlasChart {
     this.timeScale.clampToData(length);
     this._manualRange = null;
     this.priceScale.clearManualRange();
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
     this.invalidate("full");
   }
 

@@ -1,4 +1,4 @@
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
@@ -28,7 +28,8 @@ try {
 } catch {
   // Optional feature styles directory.
 }
-const css = baseCss + featureCss;
+const cssSource = baseCss + featureCss;
+const css = (await transform(cssSource, { loader: "css", minify: true, target: ["es2020"] })).code;
 
 const html = `<!doctype html>
 <html lang="en">

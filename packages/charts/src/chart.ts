@@ -1158,7 +1158,7 @@ export class AtlasChart {
     else if (this.tool !== "cursor") canvas.style.cursor = "crosshair";
     else if (this.hoveredHandle) canvas.style.cursor = "default";
     else if (this._hoveredDrawingId) canvas.style.cursor = "move";
-    else canvas.style.cursor = "grab";
+    else canvas.style.cursor = "crosshair";
   }
 
   /** Resolve selected-anchor-first hover state and refresh the cursor. */

@@ -1,5 +1,5 @@
 const paths = {
-  cursor: '<path d="M5 3.5 19 11l-6.2 1.8L10 19z" fill="currentColor" stroke="none"/>',
+  cursor: '<path d="M12 3v5M12 16v5M3 12h5M16 12h5"/><circle cx="12" cy="12" r="3"/>',
   trendline:
     '<circle cx="5.5" cy="18" r="1.7"/><circle cx="18.5" cy="6" r="1.7"/><path d="M6.9 16.7 17.2 7.3"/>',
   ray: '<path d="M4 19 20 5"/><path d="m15.5 5.5 4.5-.5-.5 4.5"/><circle cx="4" cy="19" r="1.5" fill="currentColor" stroke="none"/>',

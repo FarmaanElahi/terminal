@@ -347,8 +347,8 @@ const emptyHover = await page.evaluate(() => ({
   handle: window.__chart.hoveredHandle,
   cursor: getComputedStyle(document.querySelector(".atlas-canvas--overlay")).cursor,
 }));
-if (emptyHover.handle !== null || emptyHover.cursor !== "grab") {
-  throw new Error("Empty-chart hover did not clear the anchor and restore the grab cursor.");
+if (emptyHover.handle !== null || emptyHover.cursor !== "crosshair") {
+  throw new Error("Empty-chart hover did not clear the anchor and restore the crosshair cursor.");
 }
 
 const handleBox = await page.locator("#dtb-handle").boundingBox();

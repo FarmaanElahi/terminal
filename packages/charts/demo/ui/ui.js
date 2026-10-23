@@ -26,7 +26,7 @@ const STUDY_META = [
 ];
 
 const TOOL_META = [
-  { id: "cursor", label: "Cursor", shortcut: "V" },
+  { id: "cursor", label: "Crosshair", shortcut: "V" },
   ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut })),
 ];
 

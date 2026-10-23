@@ -43,6 +43,7 @@ const chart = new AtlasChart(hostElement, {
 | `setCrosshairAt(index, y?)` / `clearCrosshair()` | Position or clear the crosshair without emitting a `crosshair` event. |
 | `resetView()` / `scrollToRealtime()` | Return to the latest bars. |
 | `fitContent()` | Fit all loaded/display bars. |
+| `panByBars(bars)` / `panByPixels(pixels)` | Pan the visible window by bars or screen pixels. |
 | `zoom(factor)` / `zoomIn()` / `zoomOut()` | Zoom around the plot center. |
 
 ### Chart types, themes, and studies
@@ -191,6 +192,7 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `WorkspaceState { version, layout, cells, activeCellId, sync }`
 - `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`
+- `shouldRevealChartToolbar(point, bounds, options)` / `normalizeLegendCollapsed(value)` — pure per-cell chrome helpers in `core/chart-chrome`.
 
 ## Test commands
 

@@ -77,6 +77,8 @@ export interface WorkspaceCellState {
   studyInstances: StudyInstance[];
   settings: ChartSettings;
   viewport: WorkspaceViewport | null;
+  /** Per-cell inline legend collapse state, persisted with the workspace. */
+  legendCollapsed: boolean;
 }
 
 export interface WorkspaceState {
@@ -222,6 +224,7 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     studyInstances: [],
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
     viewport: null,
+    legendCollapsed: false,
   };
   const studies = overrides.studyInstances !== undefined ? overrides.studyInstances : DEFAULT_WORKSPACE_STUDIES;
   return {
@@ -231,6 +234,7 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     studyInstances: studies.map(cloneStudy),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, overrides.settings ?? {}),
     viewport: overrides.viewport ? { ...overrides.viewport } : null,
+    legendCollapsed: overrides.legendCollapsed === true,
   };
 }
 
@@ -424,6 +428,7 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
     ...(studyInstances !== undefined ? { studyInstances } : {}),
     settings,
     viewport: parseViewport(value.viewport),
+    legendCollapsed: value.legendCollapsed === true,
   };
 }
 

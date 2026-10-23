@@ -1,5 +1,6 @@
 import { AtlasChart } from "../../src/chart.js";
 import { chartTypeOption } from "../../src/core/chart-types.js";
+import { normalizeLegendCollapsed } from "../../src/core/chart-chrome.js";
 import {
   WORKSPACE_LAYOUTS,
   WorkspaceSyncRouter,
@@ -10,8 +11,10 @@ import {
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
+  updateWorkspaceCell,
   workspaceLayout,
 } from "../../src/core/workspace.js";
+import { createChartLegend, createChartToolbar } from "./chart-chrome.js";
 
 export const WORKSPACE_STORAGE_KEY = "meridian:workspace:v1";
 const PANEL_STORAGE_KEY = "meridian:workspace:panel";
@@ -120,6 +123,7 @@ export function mountWorkspace(options) {
   let syncReady = false;
   const charts = new Map();
   const elements = new Map();
+  const pendingLegend = new Map();
   const router = new WorkspaceSyncRouter();
   router.setActive(state.activeCellId);
 
@@ -146,7 +150,14 @@ export function mountWorkspace(options) {
   function getCell(id) {
     const cell = cellState(id);
     if (!cell) return null;
-    return { ...cell, chart: chartFor(id), element: elements.get(id)?.el ?? null };
+    const record = elements.get(id);
+    return {
+      ...cell,
+      chart: chartFor(id),
+      element: record?.el ?? null,
+      legend: record?.legend ?? null,
+      toolbar: record?.toolbar ?? null,
+    };
   }
 
   function getActiveCell() {
@@ -219,12 +230,18 @@ export function mountWorkspace(options) {
     if (!cell || !record) return;
     const chart = charts.get(cellId);
     const label = cellLabel(cell, chart);
-    record.title.textContent = label.title;
-    record.detail.textContent = label.detail;
+    // Symbol and timeframe live in the inline legend; the bar stays as a
+    // compact cell gutter instead of repeating the same identity.
+    record.title.textContent = label.detail;
+    record.detail.textContent = "";
     record.label.title = label.full;
     record.el.dataset.cellSymbol = chart?.symbol ?? cell.symbol;
     record.el.dataset.cellTimeframe = chart?.timeframe ?? cell.timeframe;
     record.el.dataset.cellChartType = chart?.chartType ?? cell.chartType;
+    if (chart) {
+      record.legend?.setIdentity(chart);
+      record.toolbar?.setIdentity(chart);
+    }
   }
 
   function renderCellList() {
@@ -245,10 +262,7 @@ export function mountWorkspace(options) {
       const text = document.createElement("span");
       text.className = "workspace-cell-row__text";
       text.textContent = label.full;
-      const stateNode = document.createElement("span");
-      stateNode.className = "workspace-cell-row__state";
-      stateNode.textContent = cell.id === state.activeCellId ? "Active" : "";
-      button.append(number, text, stateNode);
+      button.append(number, text);
       cellListEl.appendChild(button);
     });
   }
@@ -269,10 +283,7 @@ export function mountWorkspace(options) {
     const cellNode = document.createElement("span");
     cellNode.className = "workspace-active__cell";
     cellNode.textContent = `Cell ${String(index).padStart(2, "0")}`;
-    const badge = document.createElement("span");
-    badge.className = "workspace-active__badge";
-    badge.textContent = "Active";
-    head.append(cellNode, badge);
+    head.append(cellNode);
     const title = document.createElement("div");
     title.className = "workspace-active__title";
     title.textContent = label.title;
@@ -360,12 +371,20 @@ export function mountWorkspace(options) {
       const active = id === state.activeCellId;
       record.el.classList.toggle("is-active", active);
       record.el.setAttribute("aria-current", active ? "true" : "false");
-      record.badge.hidden = !active;
       record.bar.classList.toggle("is-active", active);
     }
     if (grid) grid.dataset.activeCell = state.activeCellId;
     renderActiveSummary();
     renderCellList();
+  }
+
+  function refreshLegends() {
+    for (const [id, record] of elements) {
+      const chart = charts.get(id);
+      if (!chart) continue;
+      record.legend?.setIdentity(chart);
+      record.legend?.applyStatus(chart.getSettings());
+    }
   }
 
   function publishActive() {
@@ -393,6 +412,7 @@ export function mountWorkspace(options) {
       cell.symbol = payload.symbol;
       cell.timeframe = payload.timeframe;
       updateBar(cell.id);
+      elements.get(cell.id)?.legend?.setIdentity(chart, { resetValues: true });
       renderPanel();
       if (payload.symbol !== previousSymbol) {
         applyChange(cell, { kind: "symbol", symbol: payload.symbol });
@@ -413,7 +433,12 @@ export function mountWorkspace(options) {
       scheduleSave();
     } else if (event === "settings") {
       cell.settings = cloneSettings(chart.getSettings());
+      elements.get(cell.id)?.legend?.applyStatus(chart.getSettings());
       scheduleSave();
+    } else if (event === "legend") {
+      const record = elements.get(cell.id);
+      if (record) record.legend?.render(payload);
+      else pendingLegend.set(cell.id, payload);
     } else if (event === "scale") {
       cell.scaleMode = chart.scaleMode;
       scheduleSave();
@@ -623,10 +648,7 @@ export function mountWorkspace(options) {
     const label = document.createElement("span");
     label.className = "chart-cell__label";
     label.append(title, detail);
-    const badge = document.createElement("span");
-    badge.className = "chart-cell__active";
-    badge.textContent = "Active";
-    bar.append(number, label, badge);
+    bar.append(number, label);
     const host = document.createElement("div");
     host.className = "chart-host";
     host.dataset.chartHost = cell.id;
@@ -639,8 +661,27 @@ export function mountWorkspace(options) {
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     charts.set(cell.id, chart);
-    elements.set(cell.id, { el, bar, host, title, detail, label, badge });
+    const legend = createChartLegend({
+      cellId: cell.id,
+      chart,
+      legacyIds: cell.id === "cell-1",
+      collapsed: normalizeLegendCollapsed(cell.legendCollapsed),
+      onCollapse: (collapsed) => {
+        state = updateWorkspaceCell(state, cell.id, { legendCollapsed: collapsed });
+        scheduleSave();
+      },
+    });
+    host.appendChild(legend.element);
+    const toolbar = createChartToolbar({ cellId: cell.id, chart });
+    host.appendChild(toolbar.element);
+    elements.set(cell.id, { el, bar, host, title, detail, label, legend, toolbar });
     updateBar(cell.id);
+    legend.applyStatus(chart.getSettings());
+    const pending = pendingLegend.get(cell.id);
+    if (pending) {
+      legend.render(pending);
+      pendingLegend.delete(cell.id);
+    }
 
     if (cell.scaleMode && chart.scaleMode !== cell.scaleMode) chart.setScaleMode(cell.scaleMode);
     if (cell.viewport) scheduleViewportRestore(cell.id, chart, cell.viewport);
@@ -674,9 +715,12 @@ export function mountWorkspace(options) {
   function destroyCell(id) {
     const chart = charts.get(id);
     const record = elements.get(id);
+    record?.legend?.destroy();
+    record?.toolbar?.destroy();
     if (chart) chart.destroy();
     charts.delete(id);
     elements.delete(id);
+    pendingLegend.delete(id);
     record?.el.remove();
   }
 
@@ -856,6 +900,7 @@ export function mountWorkspace(options) {
     reset,
     saveNow,
     scheduleSave,
+    refreshLegends,
     destroy,
     captureState,
   };

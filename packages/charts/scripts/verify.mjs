@@ -1731,6 +1731,274 @@ if (new Set(report.workspaceLayout.cells.map((cell) => cell.symbol)).size < 2) {
 if (report.workspaceLayout.cells.some((cell) => cell.volumePane !== "main" || cell.volumeScale !== "volume" || cell.hasVolumePane || !cell.bandInsideMain)) {
   throw new Error(`2x2 cells lost the main-pane volume band: ${JSON.stringify(report.workspaceLayout.cells)}`);
 }
+
+// Per-cell chrome: one inline legend and one hidden hover toolbar in every cell.
+await page.mouse.move(10, 10);
+await page.waitForTimeout(850);
+report.workspaceChrome = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll(".chart-cell")];
+  const legendRoots = [...document.querySelectorAll("[data-cell-legend]")];
+  const toolbars = [...document.querySelectorAll("[data-cell-toolbar]")];
+  return {
+    cells: cells.length,
+    legends: legendRoots.length,
+    toolbars: toolbars.length,
+    floatingLegends: document.querySelectorAll(".chart-shell > .legend").length,
+    legacyInCell: document.querySelector("#legend")?.closest(".chart-cell")?.dataset.cellId ?? null,
+    visibleToolbars: toolbars.filter((node) => getComputedStyle(node).visibility !== "hidden").length,
+    legendDetails: legendRoots.map((legend) => {
+      const cell = legend.closest(".chart-cell");
+      const style = getComputedStyle(legend);
+      const values = legend.querySelector(".chart-legend__values")?.innerText ?? "";
+      return {
+        cellId: cell?.dataset.cellId ?? null,
+        insideCell: !!cell && cell.contains(legend),
+        symbol: legend.querySelector(".chart-legend__symbol")?.textContent ?? null,
+        timeframe: legend.querySelector(".chart-legend__timeframe")?.textContent ?? null,
+        chartSymbol: cell ? window.__workspace.getChart(cell.dataset.cellId)?.symbol ?? null : null,
+        values,
+        studies: legend.querySelectorAll(".chart-legend__study").length,
+        toggle: !!legend.querySelector(".chart-legend__toggle"),
+        transparent: style.backgroundColor === "rgba(0, 0, 0, 0)" && style.boxShadow === "none" && style.borderTopWidth === "0px",
+      };
+    }),
+    toolbarDetails: toolbars.map((toolbar) => {
+      const cell = toolbar.closest(".chart-cell");
+      return {
+        cellId: cell?.dataset.cellId ?? null,
+        insideCell: !!cell && cell.contains(toolbar),
+        hidden: getComputedStyle(toolbar).visibility === "hidden",
+        pointerEvents: getComputedStyle(toolbar).pointerEvents,
+        buttons: [...toolbar.querySelectorAll("button")].map((button) => ({
+          action: button.dataset.chartAction,
+          label: button.getAttribute("aria-label"),
+          title: button.title,
+        })),
+      };
+    }),
+  };
+});
+if (report.workspaceChrome.legends !== 4 || report.workspaceChrome.toolbars !== 4 || report.workspaceChrome.cells !== 4) {
+  throw new Error(`2x2 workspace did not create per-cell chrome: ${JSON.stringify(report.workspaceChrome)}`);
+}
+if (report.workspaceChrome.floatingLegends !== 0 || report.workspaceChrome.legacyInCell !== "cell-1") {
+  throw new Error("A floating or detached legend is still present.");
+}
+if (report.workspaceChrome.visibleToolbars !== 0 || report.workspaceChrome.toolbarDetails.some((toolbar) => !toolbar.hidden)) {
+  throw new Error("Workspace toolbars must be hidden by default.");
+}
+for (const legend of report.workspaceChrome.legendDetails) {
+  if (!legend.insideCell || legend.symbol !== legend.chartSymbol || !legend.toggle || !legend.transparent) {
+    throw new Error(`Cell ${legend.cellId} legend is not independent inline chrome: ${JSON.stringify(legend)}`);
+  }
+  if (!legend.values.includes("$V") || !legend.values.includes("Chg%")) {
+    throw new Error(`Cell ${legend.cellId} legend is missing value fields.`);
+  }
+}
+for (const toolbar of report.workspaceChrome.toolbarDetails) {
+  if (!toolbar.insideCell || toolbar.buttons.length !== 6 || toolbar.pointerEvents !== "none") {
+    throw new Error(`Cell ${toolbar.cellId} toolbar is not correctly scoped.`);
+  }
+  if (toolbar.buttons.some((button) => !button.label || !button.title || !button.action)) {
+    throw new Error(`Cell ${toolbar.cellId} toolbar button lacks an accessible label/title.`);
+  }
+}
+
+// Status-line settings still drive the inline study rows.
+await page.evaluate(() =>
+  window.__workspace.getChart("cell-1").setSettings({
+    statusLine: {
+      indicatorTitles: false,
+      indicatorInputs: true,
+      indicatorValues: false,
+      indicatorBackground: true,
+    },
+  }),
+);
+await page.waitForTimeout(160);
+report.legendStatusSettings = await page.evaluate(() => {
+  const legend = document.querySelector('[data-cell-legend="cell-1"]');
+  const inputs = legend?.querySelector(".chart-legend__study-inputs");
+  const label = legend?.querySelector(".chart-legend__study-label");
+  const value = legend?.querySelector(".chart-legend__study-value");
+  const study = legend?.querySelector(".chart-legend__study");
+  return {
+    hideTitles: legend?.classList.contains("chart-legend--hide-study-titles") ?? false,
+    hideInputs: legend?.classList.contains("chart-legend--hide-study-inputs") ?? true,
+    hideValues: legend?.classList.contains("chart-legend--hide-study-values") ?? false,
+    studyBackground: legend?.classList.contains("chart-legend--study-background") ?? false,
+    inputDisplay: inputs ? getComputedStyle(inputs).display : null,
+    labelDisplay: label ? getComputedStyle(label).display : null,
+    valueDisplay: value ? getComputedStyle(value).display : null,
+    rowBackground: study ? getComputedStyle(study).backgroundColor : null,
+  };
+});
+if (
+  !report.legendStatusSettings.hideTitles ||
+  report.legendStatusSettings.hideInputs ||
+  !report.legendStatusSettings.hideValues ||
+  !report.legendStatusSettings.studyBackground ||
+  report.legendStatusSettings.labelDisplay !== "none" ||
+  report.legendStatusSettings.valueDisplay !== "none" ||
+  report.legendStatusSettings.inputDisplay === "none" ||
+  report.legendStatusSettings.rowBackground === "rgba(0, 0, 0, 0)"
+) {
+  throw new Error(`Status-line legend settings did not apply: ${JSON.stringify(report.legendStatusSettings)}`);
+}
+await page.evaluate(() => window.__workspace.getChart("cell-1").resetSettings());
+await page.waitForTimeout(140);
+
+// Keyboard focus also reveals the toolbar.
+await page.mouse.move(10, 10);
+await page.waitForTimeout(800);
+await page.locator("#chart-host").focus();
+await page.keyboard.press("Tab");
+await page.waitForTimeout(140);
+report.workspaceToolbarKeyboard = await page.evaluate(() => ({
+  visible: [...document.querySelectorAll("[data-cell-toolbar]")]
+    .filter((node) => getComputedStyle(node).visibility !== "hidden")
+    .map((node) => node.dataset.cellToolbar),
+  focus: document.activeElement?.className ?? null,
+}));
+if (JSON.stringify(report.workspaceToolbarKeyboard.visible) !== JSON.stringify(["cell-1"])) {
+  throw new Error(`Keyboard focus did not reveal the cell toolbar: ${JSON.stringify(report.workspaceToolbarKeyboard)}`);
+}
+await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+await page.mouse.move(10, 10);
+await page.waitForTimeout(900);
+
+// The same chrome survives all requested workspace layouts.
+report.workspaceChromeLayouts = [];
+for (const [layout, count] of [["1x4", 4], ["2x3", 6], ["2x2", 4]]) {
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await page.evaluate((nextLayout) => window.__workspace.setLayout(nextLayout), layout);
+  await page.waitForFunction(
+    (expected) =>
+      document.querySelectorAll(".chart-cell").length === expected &&
+      window.__workspace.cells.every((cell) => cell.chart?.preparedSeries.bars.length > 0),
+    count,
+    { timeout: 5000 },
+  );
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(160);
+  const chrome = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll(".chart-cell")];
+    return {
+      cells: cells.length,
+      legends: document.querySelectorAll("[data-cell-legend]").length,
+      toolbars: document.querySelectorAll("[data-cell-toolbar]").length,
+      inside: cells.every((cell) => cell.querySelector("[data-cell-legend]") && cell.querySelector("[data-cell-toolbar]")),
+      visibleToolbars: [...document.querySelectorAll("[data-cell-toolbar]")].filter((node) => getComputedStyle(node).visibility !== "hidden").length,
+    };
+  });
+  report.workspaceChromeLayouts.push({ layout, ...chrome });
+  if (chrome.cells !== count || chrome.legends !== count || chrome.toolbars !== count || !chrome.inside || chrome.visibleToolbars !== 0) {
+    throw new Error(`Per-cell chrome did not survive the ${layout} layout: ${JSON.stringify(chrome)}`);
+  }
+  const lastCellId = await page.evaluate(() => window.__workspace.cells.at(-1)?.id ?? null);
+  const lastHost = await page.locator(`.chart-cell[data-cell-id="${lastCellId}"] .chart-host`).boundingBox();
+  await page.mouse.move(lastHost.x + lastHost.width / 2, lastHost.y + lastHost.height - 14);
+  await page.waitForTimeout(180);
+  const hovered = await page.evaluate(() =>
+    [...document.querySelectorAll("[data-cell-toolbar]")]
+      .filter((node) => getComputedStyle(node).visibility !== "hidden")
+      .map((node) => node.dataset.cellToolbar),
+  );
+  if (JSON.stringify(hovered) !== JSON.stringify([lastCellId])) {
+    throw new Error(`${layout} proximity revealed the wrong toolbar: ${JSON.stringify(hovered)}`);
+  }
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(350);
+}
+
+// Hover near cell 2's bottom center reveals only its toolbar, and its buttons
+// operate only on that cell.
+await page.mouse.move(10, 10);
+await page.waitForTimeout(500);
+const cellTwoHost = await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-host').boundingBox();
+await page.mouse.move(cellTwoHost.x + cellTwoHost.width / 2, cellTwoHost.y + cellTwoHost.height - 16);
+await page.waitForTimeout(220);
+report.workspaceToolbarHover = await page.evaluate(() => {
+  const visible = [...document.querySelectorAll("[data-cell-toolbar]")]
+    .filter((node) => getComputedStyle(node).visibility !== "hidden")
+    .map((node) => node.dataset.cellToolbar);
+  const toolbar = document.querySelector('[data-cell-toolbar="cell-2"]');
+  const cell = toolbar?.closest(".chart-cell");
+  const rect = toolbar?.getBoundingClientRect();
+  const cellRect = cell?.getBoundingClientRect();
+  return {
+    visible,
+    insideCell: !!rect && !!cellRect &&
+      rect.left >= cellRect.left && rect.right <= cellRect.right &&
+      rect.top >= cellRect.top && rect.bottom <= cellRect.bottom,
+    pointerEvents: toolbar ? getComputedStyle(toolbar).pointerEvents : null,
+  };
+});
+if (JSON.stringify(report.workspaceToolbarHover.visible) !== JSON.stringify(["cell-2"]) || !report.workspaceToolbarHover.insideCell) {
+  throw new Error(`Bottom-center proximity did not reveal only cell 2's toolbar: ${JSON.stringify(report.workspaceToolbarHover)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-workspace-toolbar.png"), fullPage: false });
+const viewportBeforeToolbar = await page.evaluate(() => ({
+  one: window.__workspace.getChart("cell-1").getViewport(),
+  two: window.__workspace.getChart("cell-2").getViewport(),
+}));
+await page.locator('[data-cell-toolbar="cell-2"] [data-chart-action="zoom-in"]').click();
+await page.waitForTimeout(140);
+const viewportAfterZoom = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  one: window.__workspace.getChart("cell-1").getViewport(),
+  two: window.__workspace.getChart("cell-2").getViewport(),
+}));
+if (viewportAfterZoom.two.barSpacing <= viewportBeforeToolbar.two.barSpacing || viewportAfterZoom.one.barSpacing !== viewportBeforeToolbar.one.barSpacing) {
+  throw new Error(`Toolbar zoom did not target cell 2 only: ${JSON.stringify({ viewportBeforeToolbar, viewportAfterZoom })}`);
+}
+await page.locator('[data-cell-toolbar="cell-2"] [data-chart-action="pan-left"]').click();
+await page.waitForTimeout(120);
+const viewportAfterPan = await page.evaluate(() => ({
+  one: window.__workspace.getChart("cell-1").getViewport(),
+  two: window.__workspace.getChart("cell-2").getViewport(),
+}));
+if (viewportAfterPan.two.firstBar >= viewportAfterZoom.two.firstBar || viewportAfterPan.one.firstBar !== viewportBeforeToolbar.one.firstBar) {
+  throw new Error("Toolbar pan-left did not target cell 2 only.");
+}
+await page.locator('[data-cell-toolbar="cell-2"] [data-chart-action="latest"]').click();
+await page.waitForTimeout(120);
+const viewportAfterLatest = await page.evaluate(() => window.__workspace.getChart("cell-2").getViewport());
+if (viewportAfterLatest.rightOffset > 1.5) throw new Error("Toolbar reset did not scroll cell 2 to the latest bars.");
+report.workspaceToolbarAction = { viewportBeforeToolbar, viewportAfterZoom, viewportAfterPan, viewportAfterLatest };
+
+await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+await page.mouse.move(10, 10);
+await page.waitForTimeout(900);
+report.workspaceToolbarHidden = await page.evaluate(() =>
+  [...document.querySelectorAll("[data-cell-toolbar]")].every((node) => getComputedStyle(node).visibility === "hidden"),
+);
+if (!report.workspaceToolbarHidden) throw new Error("Toolbar did not hide after pointer leave/timeout.");
+
+// Collapse cell 3 only; persistence is checked after the existing reload test.
+await page.locator('[data-cell-legend="cell-3"] .chart-legend__toggle').click();
+await page.waitForTimeout(120);
+report.workspaceLegendCollapse = await page.evaluate(() => ({
+  states: [...document.querySelectorAll("[data-cell-legend]")].map((legend) => ({
+    cellId: legend.dataset.cellLegend,
+    collapsed: legend.classList.contains("is-collapsed"),
+    values: getComputedStyle(legend.querySelector(".chart-legend__values")).display,
+    studies: getComputedStyle(legend.querySelector(".chart-legend__studies")).display,
+    symbol: legend.querySelector(".chart-legend__symbol")?.textContent ?? null,
+  })),
+  stored: window.__workspace.getCell("cell-3")?.legendCollapsed ?? null,
+}));
+if (
+  report.workspaceLegendCollapse.states.filter((state) => state.collapsed).length !== 1 ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.values !== "none" ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.symbol !== "AAPL" ||
+  report.workspaceLegendCollapse.stored !== true
+) {
+  throw new Error(`Legend collapse was not scoped and persisted: ${JSON.stringify(report.workspaceLegendCollapse)}`);
+}
+await page.evaluate(() => window.__workspace.saveNow());
+await page.mouse.move(10, 10);
+await page.waitForTimeout(120);
 await page.screenshot({ path: path.join(root, "dist/shot-workspace-2x2.png"), fullPage: false });
 
 await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
@@ -1895,6 +2163,7 @@ const workspaceBeforeReload = await page.evaluate(() => ({
     firstBar: cell.chart.timeScale.firstBar,
     barSpacing: cell.chart.timeScale.barSpacing,
     drawings: cell.chart.drawings.length,
+    legendCollapsed: cell.legend?.isCollapsed() ?? null,
   })),
 }));
 await page.reload({ waitUntil: "networkidle" });
@@ -1906,6 +2175,11 @@ report.workspacePersistence = {
     active: window.__workspace.activeCellId,
     sync: window.__workspace.state.sync,
     activeChartMatches: window.__chart === window.__workspace.getChart(window.__workspace.activeCellId),
+    chrome: {
+      legends: document.querySelectorAll("[data-cell-legend]").length,
+      toolbars: document.querySelectorAll("[data-cell-toolbar]").length,
+      collapsed: [...document.querySelectorAll("[data-cell-legend].is-collapsed")].map((node) => node.dataset.cellLegend),
+    },
     cells: window.__workspace.cells.map((cell) => ({
       id: cell.id,
       symbol: cell.chart.symbol,
@@ -1914,6 +2188,7 @@ report.workspacePersistence = {
       firstBar: cell.chart.timeScale.firstBar,
       barSpacing: cell.chart.timeScale.barSpacing,
       drawings: cell.chart.drawings.length,
+      legendCollapsed: cell.legend?.isCollapsed() ?? null,
     })),
   })),
 };
@@ -1921,12 +2196,15 @@ const restored = report.workspacePersistence.after;
 if (restored.layout !== workspaceBeforeReload.layout || restored.active !== workspaceBeforeReload.active || !restored.activeChartMatches) {
   throw new Error("Workspace layout or active cell did not survive reload.");
 }
+if (restored.chrome.legends !== 4 || restored.chrome.toolbars !== 4 || JSON.stringify(restored.chrome.collapsed) !== JSON.stringify(["cell-3"])) {
+  throw new Error(`Per-cell chrome or collapse state did not survive reload: ${JSON.stringify(restored.chrome)}`);
+}
 if (JSON.stringify(restored.sync) !== JSON.stringify(workspaceBeforeReload.sync)) {
   throw new Error("Workspace sync flags did not survive reload.");
 }
 for (const before of workspaceBeforeReload.cells) {
   const after = restored.cells.find((cell) => cell.id === before.id);
-  if (!after || after.symbol !== before.symbol || after.timeframe !== before.timeframe || after.chartType !== before.chartType || after.drawings !== before.drawings) {
+  if (!after || after.symbol !== before.symbol || after.timeframe !== before.timeframe || after.chartType !== before.chartType || after.drawings !== before.drawings || after.legendCollapsed !== before.legendCollapsed) {
     throw new Error(`Workspace cell ${before.id} did not restore its independent state.`);
   }
   if (after.id === "cell-1" || after.id === "cell-2") {
@@ -2063,12 +2341,27 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   const workspaceLayout = await page.evaluate(() => {
     const grid = document.querySelector("#workspace-grid");
     const cells = [...document.querySelectorAll(".chart-cell")];
+    const chromeInside = cells.every((cell) => {
+      const cellRect = cell.getBoundingClientRect();
+      const legend = cell.querySelector("[data-cell-legend]");
+      const toolbar = cell.querySelector("[data-cell-toolbar]");
+      if (!legend || !toolbar) return false;
+      const legendRect = legend.getBoundingClientRect();
+      const toolbarRect = toolbar.getBoundingClientRect();
+      return legendRect.left >= cellRect.left - 0.5 && legendRect.right <= cellRect.right + 0.5
+        && legendRect.top >= cellRect.top - 0.5 && legendRect.bottom <= cellRect.bottom + 0.5
+        && toolbarRect.left >= cellRect.left - 0.5 && toolbarRect.right <= cellRect.right + 0.5
+        && toolbarRect.top >= cellRect.top - 0.5 && toolbarRect.bottom <= cellRect.bottom + 0.5;
+    });
     return {
       scrollWidth: document.documentElement.scrollWidth,
       viewportWidth: innerWidth,
       gridScrollWidth: grid?.scrollWidth ?? 0,
       gridClientWidth: grid?.clientWidth ?? 0,
       cells: cells.length,
+      legends: document.querySelectorAll("[data-cell-legend]").length,
+      toolbars: document.querySelectorAll("[data-cell-toolbar]").length,
+      chromeInside,
       minCellWidth: Math.min(...cells.map((cell) => cell.getBoundingClientRect().width)),
       minCellHeight: Math.min(...cells.map((cell) => cell.getBoundingClientRect().height)),
       maxCellRight: Math.max(...cells.map((cell) => cell.getBoundingClientRect().right)),
@@ -2080,6 +2373,9 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   }
   if (workspaceLayout.cells !== 4 || workspaceLayout.minCellWidth < 200 || workspaceLayout.minCellHeight < 265 || workspaceLayout.maxCellRight > workspaceLayout.viewportWidth + 0.5) {
     throw new Error(`${name} workspace cells did not fit the viewport or minimum chart size.`);
+  }
+  if (workspaceLayout.legends !== 4 || workspaceLayout.toolbars !== 4 || !workspaceLayout.chromeInside) {
+    throw new Error(`${name} per-cell legend/toolbar escaped its chart cell.`);
   }
   await page.screenshot({ path: path.join(root, `dist/shot-${name}.png`), fullPage: false });
   console.log(JSON.stringify({ [name]: { layout, workspaceLayout, errors } }, null, 2));

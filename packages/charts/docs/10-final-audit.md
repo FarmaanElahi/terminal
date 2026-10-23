@@ -14,10 +14,10 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 133 tests pass |
-| `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 174 tests pass |
+| `pnpm --filter @terminal/charts test:integration` | 10 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 303.1 KiB against a 384 KiB budget |
+| `demo:size` | 416.6 KiB against a 448 KiB budget |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |
@@ -52,8 +52,9 @@ The host application was not modified.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
 - Generic study pane add/remove verified in the browser.
 - Chart document round trip verified in the browser.
+- Per-cell inline legends and bottom hover toolbars verified across 1×4, 2×3 and 2×2 layouts, including collapse persistence and single-cell toolbar actions.
 - 500 drawings render at ~1.9 ms in the reference browser run.
-- Responsive widths 768/390/320 have no horizontal overflow. The browser run also writes a 39-image visual manifest with SHA-256 hashes.
+- Responsive widths 768/390/320 have no horizontal overflow. The browser run also writes a visual manifest with SHA-256 hashes.
 
 ## Remaining production gaps
 

@@ -19,7 +19,7 @@ The engine is credible as an engine. It is not yet comparable to a mature charti
 | **P0** | Spike, 20 types, 14 tools, 4 themes, browser matrix, 50k fixture, CI, bundle budget | Signed scope, host contract, clean-room/legal policy, formal performance baseline, pixel/a11y sign-off | **Partial (production gate open)** |
 | **P1** | Core/data/scales/layout/renderer/lifecycle, 50k data, cache, coordinate space, CI | Multi-package split, lint boundaries, license headers, React shell, host adapter, headless-scene parity, property/race expansion, metric axis widths | **Partial (host deferred)** |
 | **P2** | 20/20 types, Drawdowns, prepared cache, panes, four themes, chip collision | Pixel-diff goldens, session separators, chart-type legend/hit contract, switch animation, production perf soak | **Partial** |
-| **P3** | 14 Wave-1 tools, selection, handles, undo/redo, persistence, keyboard, stress | Drawings cannot be moved as a body; no style/config UI; gesture controller incomplete; no multi-select/z-order/transactions/coalescing; Waves 2–4 | **Partial (core, not product-complete)** |
+| **P3** | 14 Wave-1 tools, selection, handles, body movement, selection toolbar/settings, coalesced undo/redo, persistence, keyboard, stress | Multi-select/copy-paste and Waves 2–4 remain; preset/style libraries and richer text layout are future work | **Partial (product UX now present)** |
 | **P4** | 41 studies, registry/runtime/graph, generic study panes, profiles, compare, sessions helpers, replay, alerts | Per-instance settings ignored; splitters/collapse; holiday calendars; session-aware resampling; incremental tail; bundled worker | **Partial** |
 | **P5** | Replay UI, alerts/history, templates, JSON/CSV import/export, plugin gate, locale, telemetry, responsive shell | Host delivery, watchlists/deep links, vendor adapters, plugin sandbox, RTL/full a11y, autosave/cross-device | **Partial** |
 | **P6** | Unit/integration split, fuzz/stress, 500-drawing check, screenshot hashes, CI | 100k/4× throttle/1-hour soak, memory/worker queues, cross-browser, axe, canary/cutover, legal sign-off | **Partial** |
@@ -164,10 +164,10 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | Gap | Status | What changed |
 | --- | --- | --- |
 | D1 body movement | **Fixed** | Selected drawings translate from body drag; one command per completed drag. |
-| D2 style configuration | **Mostly fixed** | Flat style extended with dash/fill/opacity/text/arrow; style popover wired for stroke, width, line dash, fill, opacity, text color/size, lock. Arrow-size UI and per-tool presets remain. |
-| D3 hidden/locked selection | **Fixed** | Hidden drawings are excluded from hit-testing; locked drawings can be selected but not moved/deleted. |
-| D4 text/callout edit | **Fixed** | Double-click opens the shell text prompt and updates the drawing as a command. |
-| D5 multi-select/z-order/context menu | **Open** | Still single-selection; no z-order/context menu/copy-paste. |
+| D2 style configuration | **Fixed** | Flat style extended with dash/fill/opacity/text/background/arrow/extend/endpoint/stats; a draggable per-tool toolbar and a four-tab settings dialog expose live previews that coalesce into one command. Per-tool preset libraries remain future work. |
+| D3 hidden/locked selection | **Fixed** | Hidden drawings are excluded from hit-testing; locked drawings can be selected but not edited, moved, reordered, or deleted. |
+| D4 text/callout edit | **Fixed** | Double-click opens the shell text prompt; the settings dialog also edits content, size, weight, alignment, color, and background. |
+| D5 multi-select/context menu | **Open** | Still single-selection and no copy/paste; z-order is now exposed through bring-forward/send-backward in the toolbar. |
 | D6 per-tool geometry quality | **Open** | Arc/callout approximations and per-tool visual assertions remain. |
 | S1 settings model/API | **Fixed** | `ChartSettings`, `getSettings`, `setSettings`, `resetSettings`, settings event. |
 | S2 candle colors | **Fixed** | Candle body/wick overrides resolve into the canvas theme. |

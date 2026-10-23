@@ -310,6 +310,12 @@ interface AtlasChart {
   setTool(tool: DrawingTool | null): void;
   addDrawing(drawing: DrawingInstance): string;
   updateDrawing(id: string, patch: DrawingPatch): void;
+  beginDrawingEdit(id: string): boolean;
+  previewDrawing(id: string, patch: DrawingPatch): boolean;
+  commitDrawingEdit(): boolean;
+  cancelDrawingEdit(): boolean;
+  bringDrawingForward(id: string): boolean;
+  sendDrawingBackward(id: string): boolean;
   removeDrawing(id: string): void;
   selectDrawing(id: string | null): void;
   undo(): void;

@@ -2,13 +2,23 @@ import { describe, expect, it } from "vitest";
 
 import {
   CommandStack,
+  DEFAULT_DRAWING_STYLE,
   DRAWING_TOOLS,
   DRAWING_TOOL_DEFS,
+  DrawingEditSession,
   createDrawing,
   distanceToSegment,
   drawingBounds,
+  drawingCapabilities,
+  drawingTimeInputValue,
+  drawingsEqual,
+  effectiveDrawingStyle,
   hitTest,
+  isDrawingVisibleForTimeframe,
+  mergeDrawingPatch,
   parseDrawingDocument,
+  parseDrawingTimeInput,
+  reorderDrawing,
   screenPoints,
   serializeDrawingDocument,
 } from "../../src/core/drawings.js";
@@ -119,7 +129,7 @@ describe("drawings", () => {
     expect(misses).toEqual([]);
   });
 
-  it("round-trips the versioned drawing document and rejects bad input", () => {
+  it("round-trips the v2 drawing document, migrates v1, and rejects bad input", () => {
     const drawing = createDrawing("channel", [
       { t: 100, price: 50 },
       { t: 400, price: 100 },
@@ -128,26 +138,133 @@ describe("drawings", () => {
       color: "#abcdef",
       width: 2,
       text: "channel",
-      style: { dash: "dashed", fillColor: "#123456", fillOpacity: 0.4, textSize: 14 },
+      timeframes: ["1D", "1W"],
+      style: {
+        dash: "dashed",
+        fillColor: "#123456",
+        fillOpacity: 0.4,
+        textSize: 14,
+        bold: true,
+        italic: true,
+        textAlign: "center",
+        textBackground: "#102030",
+        extendLeft: true,
+        endpointEnd: "arrow",
+        showMiddlePoint: true,
+        showPriceLabels: true,
+        showPriceRange: true,
+        showPercentChange: true,
+      },
     });
     const raw = serializeDrawingDocument(new Map([["NVDA|1D", [drawing]]]));
     const parsed = parseDrawingDocument(raw);
-    expect(parsed?.version).toBe(1);
+    expect(parsed?.version).toBe(2);
     expect(parsed?.byKey["NVDA|1D"]?.[0]).toMatchObject({
       id: drawing.id,
       type: "channel",
       color: "#abcdef",
       width: 2,
       text: "channel",
-      style: { dash: "dashed", fillColor: "#123456", fillOpacity: 0.4, textSize: 14 },
+      timeframes: ["1D", "1W"],
+      style: {
+        dash: "dashed",
+        fillColor: "#123456",
+        fillOpacity: 0.4,
+        textSize: 14,
+        bold: true,
+        italic: true,
+        textAlign: "center",
+        textBackground: "#102030",
+        extendLeft: true,
+        endpointEnd: "arrow",
+        showMiddlePoint: true,
+        showPriceLabels: true,
+        showPriceRange: true,
+        showPercentChange: true,
+      },
     });
     expect(parsed?.byKey["NVDA|1D"]?.[0]?.points).toEqual(drawing.points);
-    expect(parseDrawingDocument("not json")).toBeNull();
-    expect(parseDrawingDocument(JSON.stringify({ version: 2, byKey: {} }))).toBeNull();
-    expect(parseDrawingDocument(JSON.stringify({ version: 1, byKey: { a: [{ type: "unknown" }] } }))).toEqual({
+    const migrated = parseDrawingDocument(JSON.stringify({
       version: 1,
+      byKey: { "NVDA|1D": [{ id: "old", type: "trendline", points: [{ t: 1, price: 2 }], color: "#fff", width: 1 }] },
+    }));
+    expect(migrated?.version).toBe(2);
+    expect(migrated?.byKey["NVDA|1D"]?.[0]?.color).toBe("#fff");
+    expect(parseDrawingDocument("not json")).toBeNull();
+    expect(parseDrawingDocument(JSON.stringify({ version: 3, byKey: {} }))).toBeNull();
+    expect(parseDrawingDocument(JSON.stringify({ version: 2, byKey: { a: [{ type: "unknown" }] } }))).toEqual({
+      version: 2,
       byKey: {},
     });
+  });
+
+  it("defaults every new style field and merges overrides without losing nested values", () => {
+    const drawing = createDrawing("trendline", [
+      { t: 100, price: 50 },
+      { t: 400, price: 100 },
+    ], { color: "#111111", width: 2 });
+    const style = effectiveDrawingStyle(drawing);
+    const { color: defaultColor, width: defaultWidth, ...defaults } = DEFAULT_DRAWING_STYLE;
+    expect(defaultColor).toBeNull();
+    expect(defaultWidth).toBe(1.5);
+    expect(style).toMatchObject(defaults);
+    expect(style.color).toBe("#111111");
+    expect(style.width).toBe(2);
+    const merged = mergeDrawingPatch(drawing, {
+      style: { dash: "dotted", bold: true, extendRight: true },
+      text: "note",
+      timeframes: ["1D"],
+    });
+    expect(merged).not.toBe(drawing);
+    expect(merged.style).toMatchObject({ dash: "dotted", bold: true, extendRight: true });
+    expect(effectiveDrawingStyle(merged)).toMatchObject({ color: "#111111", width: 2, dash: "dotted" });
+    expect(merged.text).toBe("note");
+    expect(merged.timeframes).toEqual(["1D"]);
+    expect(drawing.style).toBeUndefined();
+    expect(drawingsEqual(drawing, merged)).toBe(false);
+  });
+
+  it("coalesces live patches into one edit snapshot", () => {
+    const drawing = createDrawing("rect", [
+      { t: 100, price: 50 },
+      { t: 400, price: 100 },
+    ]);
+    const session = new DrawingEditSession(drawing);
+    expect(session.changed).toBe(false);
+    session.apply({ style: { color: "#ff0000" } });
+    session.apply({ style: { width: 3 } });
+    session.apply({ points: [{ t: 200, price: 60 }, { t: 500, price: 120 }] });
+    expect(session.changed).toBe(true);
+    expect(session.current.style).toMatchObject({ color: "#ff0000", width: 3 });
+    const change = session.commit();
+    expect(change?.before.points).toEqual(drawing.points);
+    expect(change?.after.points).toEqual([{ t: 200, price: 60 }, { t: 500, price: 120 }]);
+    expect(session.apply({ style: { dash: "dashed" } })).toBeDefined();
+    expect(session.cancel().style?.dash).toBeUndefined();
+    expect(new DrawingEditSession(drawing).commit()).toBeNull();
+  });
+
+  it("exposes per-tool capabilities, timeframe visibility, ordering, and coordinate helpers", () => {
+    expect(drawingCapabilities("rect").fill).toBe(true);
+    expect(drawingCapabilities("text").text).toBe(true);
+    expect(drawingCapabilities("arrow").arrow).toBe(true);
+    expect(drawingCapabilities("trendline").extend).toBe(true);
+    expect(drawingCapabilities("hline").stats).toBe(false);
+    const drawing = createDrawing("hline", [{ t: 0, price: 1 }]);
+    expect(isDrawingVisibleForTimeframe(drawing, "1D")).toBe(true);
+    const weekly = createDrawing("hline", [{ t: 0, price: 1 }], { timeframes: ["1W"] });
+    expect(isDrawingVisibleForTimeframe(weekly, "1D")).toBe(false);
+    expect(isDrawingVisibleForTimeframe(weekly, "1W")).toBe(true);
+    const a = createDrawing("hline", [{ t: 1, price: 2 }]);
+    const b = createDrawing("hline", [{ t: 2, price: 3 }]);
+    const c = createDrawing("hline", [{ t: 3, price: 4 }]);
+    expect(reorderDrawing([a, b, c], b.id, 1).map((item) => item.id)).toEqual([a.id, c.id, b.id]);
+    expect(reorderDrawing([a, b, c], b.id, -1).map((item) => item.id)).toEqual([b.id, a.id, c.id]);
+    const time = Date.UTC(2026, 9, 23, 9, 30);
+    expect(parseDrawingTimeInput(drawingTimeInputValue(time))).toBe(time);
+    expect(parseDrawingTimeInput("2026-10-23T09:30:15")).toBe(time + 15_000);
+    expect(parseDrawingTimeInput("")).toBeNull();
+    expect(parseDrawingTimeInput("not-a-date")).toBeNull();
   });
 
   it("survives randomized anchors without throwing", () => {

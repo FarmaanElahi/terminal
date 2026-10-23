@@ -191,38 +191,165 @@ await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Cont
 await page.waitForTimeout(80);
 report.drawingMove = { beforeMove, afterMove, moveUndo };
 
-// Drawing style panel updates stroke color/width.
+// Selected drawing toolbar: floating, adaptive, and draggable.
 await page.evaluate(() => {
   const chart = window.__chart;
   chart.selectDrawing(chart.drawings[0]?.id ?? null);
 });
-await page.locator("#style-color").evaluate((input) => {
+await page.waitForTimeout(120);
+const toolbarBox = await page.locator("#drawing-toolbar").boundingBox();
+if (!toolbarBox) throw new Error("Selected drawing toolbar is not visible.");
+if (
+  toolbarBox.x < chartBox.x - 1 ||
+  toolbarBox.y < chartBox.y - 1 ||
+  toolbarBox.x + toolbarBox.width > chartBox.x + chartBox.width + 1 ||
+  toolbarBox.y + toolbarBox.height > chartBox.y + chartBox.height + 1
+) {
+  throw new Error("Drawing toolbar escaped the chart viewport.");
+}
+report.toolbar = await page.evaluate(() => {
+  const ids = ["dtb-handle", "dtb-color", "dtb-width", "dtb-dash", "dtb-send-back", "dtb-bring-forward", "dtb-settings", "dtb-hide", "dtb-lock", "dtb-more", "dtb-delete"];
+  return {
+    controls: Object.fromEntries(ids.map((id) => [id, !!document.getElementById(id)])),
+    textHidden: document.getElementById("dtb-text-size").getClientRects().length === 0,
+    fillHidden: document.getElementById("dtb-fill").getClientRects().length === 0,
+    arrowHidden: document.getElementById("dtb-arrow-size").getClientRects().length === 0,
+  };
+});
+if (Object.values(report.toolbar.controls).some((present) => !present)) {
+  throw new Error("Drawing toolbar is missing required controls.");
+}
+if (report.toolbar.textHidden !== true || report.toolbar.fillHidden !== true || report.toolbar.arrowHidden !== true) {
+  throw new Error("Drawing toolbar did not adapt to the trend-line tool.");
+}
+const handleBox = await page.locator("#dtb-handle").boundingBox();
+await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+await page.mouse.down();
+await page.mouse.move(handleBox.x + handleBox.width / 2 + 54, handleBox.y + handleBox.height / 2 + 36, { steps: 5 });
+await page.mouse.up();
+await page.waitForTimeout(80);
+const draggedToolbarBox = await page.locator("#drawing-toolbar").boundingBox();
+if (!draggedToolbarBox) throw new Error("Drawing toolbar disappeared after dragging.");
+if (Math.abs(draggedToolbarBox.x - toolbarBox.x) < 20 && Math.abs(draggedToolbarBox.y - toolbarBox.y) < 20) {
+  throw new Error("Drawing toolbar did not move when dragged by its handle.");
+}
+if (draggedToolbarBox.x < chartBox.x - 1 || draggedToolbarBox.y < chartBox.y - 1) {
+  throw new Error("Dragged drawing toolbar left the chart viewport.");
+}
+report.toolbarDrag = { before: toolbarBox, after: draggedToolbarBox };
+
+// Toolbar style controls update live and coalesce to single commands.
+await page.locator("#dtb-color").evaluate((input) => {
   input.value = "#ff0000";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));
 });
-await page.locator("#style-width").evaluate((input) => {
-  input.value = "3";
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-});
+await page.locator("#dtb-width").selectOption("3");
 await page.waitForTimeout(100);
 report.drawingStyle = await page.evaluate(() => {
   const chart = window.__chart;
   const drawing = chart.drawings[0];
-  return { style: drawing?.style ?? null, width: drawing?.width ?? null };
+  return { style: drawing?.style ?? null, width: drawing?.style?.width ?? drawing?.width ?? null };
 });
-if (report.drawingStyle.style?.color !== "#ff0000" || report.drawingStyle.style?.width !== 3) {
-  throw new Error("Drawing style controls did not persist style overrides.");
+if (report.drawingStyle.style?.color !== "#ff0000" || report.drawingStyle.width !== 3) {
+  throw new Error("Drawing toolbar style controls did not persist overrides.");
 }
+await page.locator("#chart-host").focus();
+await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await page.waitForTimeout(80);
+const widthUndo = await page.evaluate(() => window.__chart.drawings[0]?.style?.width ?? window.__chart.drawings[0]?.width ?? null);
+if (widthUndo === 3) throw new Error("A toolbar style change did not undo as one command.");
+await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
+await page.waitForTimeout(80);
+
+// Expanded settings dialog: four tabs, live coordinate preview, one undo.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.selectDrawing(chart.drawings[0]?.id ?? null);
+});
+await page.locator("#dtb-settings").click();
+await page.waitForTimeout(100);
+const tabCount = await page.locator("#drawing-settings-dialog [data-dtab]").count();
+if (tabCount !== 4) throw new Error(`Drawing settings dialog has ${tabCount} tabs, expected 4.`);
+await page.locator('[data-dtab="coordinates"]').click();
+const coordinateBefore = await page.evaluate(() => {
+  const drawing = window.__chart.drawings[0];
+  return { t: drawing.points[0].t, price: drawing.points[0].price };
+});
+const nextTime = new Date(coordinateBefore.t + 86_400_000).toISOString().slice(0, 16);
+await page.locator('[data-anchor-time="0"]').fill(nextTime);
+await page.locator('[data-anchor-price="0"]').fill(String(coordinateBefore.price + 5));
+await page.waitForTimeout(120);
+const coordinatePreview = await page.evaluate(() => {
+  const drawing = window.__chart.drawings[0];
+  return { t: drawing.points[0].t, price: drawing.points[0].price };
+});
+if (coordinatePreview.t === coordinateBefore.t || coordinatePreview.price === coordinateBefore.price) {
+  throw new Error("Coordinate edits did not preview before commit.");
+}
+await page.locator("#ds-done").click();
+await page.waitForTimeout(100);
+const coordinateCommitted = await page.evaluate(() => {
+  const drawing = window.__chart.drawings[0];
+  return { t: drawing.points[0].t, price: drawing.points[0].price };
+});
+if (coordinateCommitted.t !== Date.parse(`${nextTime}:00Z`) || coordinateCommitted.price !== coordinateBefore.price + 5) {
+  throw new Error("Coordinate edits did not commit to the drawing.");
+}
+await page.locator("#chart-host").focus();
+await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await page.waitForTimeout(100);
+const coordinateUndo = await page.evaluate(() => {
+  const drawing = window.__chart.drawings[0];
+  return { t: drawing.points[0].t, price: drawing.points[0].price };
+});
+if (coordinateUndo.t !== coordinateBefore.t || coordinateUndo.price !== coordinateBefore.price) {
+  throw new Error("Coordinate edits did not undo as one coalesced command.");
+}
+await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
+await page.waitForTimeout(100);
+
+// Locked drawings cannot be edited or deleted from the toolbar.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.selectDrawing(chart.drawings[0]?.id ?? null);
+});
+await page.locator("#dtb-lock").click();
+await page.waitForTimeout(80);
 report.lockedDrawing = await page.evaluate(() => {
   const chart = window.__chart;
   const id = chart.drawings[0]?.id;
-  chart.updateDrawing(id, { locked: true });
+  const drawing = chart.drawings[0];
+  const editRejected = chart.previewDrawing(id, { style: { width: 6 } }) === false;
   chart.deleteSelected();
-  const stillThere = chart.drawings.some((drawing) => drawing.id === id);
-  chart.updateDrawing(id, { locked: false });
-  return { stillThere };
+  const stillThere = chart.drawings.some((item) => item.id === id);
+  return { locked: drawing.locked === true, editRejected, stillThere, deleteDisabled: document.getElementById("dtb-delete")?.disabled };
 });
-if (!report.lockedDrawing.stillThere) throw new Error("Locked drawing was deleted.");
+if (!report.lockedDrawing.locked || !report.lockedDrawing.editRejected || !report.lockedDrawing.stillThere || !report.lockedDrawing.deleteDisabled) {
+  throw new Error("Locked drawing could be edited or deleted.");
+}
+await page.locator("#dtb-lock").click();
+await page.waitForTimeout(80);
+
+// Hidden drawings are skipped by canvas hit testing.
+await page.locator("#dtb-hide").click();
+await page.waitForTimeout(80);
+report.hiddenDrawing = await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings[0];
+  const point = chart._screenForPoint(drawing.points[0]);
+  chart.selectDrawing(null);
+  return { hidden: drawing.hidden === true, point };
+});
+if (!report.hiddenDrawing.hidden) throw new Error("Drawing toolbar did not hide the drawing.");
+await page.mouse.click(chartBox.x + report.hiddenDrawing.point.x, chartBox.y + report.hiddenDrawing.point.y);
+await page.waitForTimeout(100);
+const hiddenSelection = await page.evaluate(() => window.__chart.selectedId);
+if (hiddenSelection !== null) throw new Error("A hidden drawing was hit-testable.");
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.updateDrawing(chart.drawings[0].id, { hidden: false });
+});
 
 // Indicators popover + Bollinger Bands.
 await page.locator("#indicators-btn").click();
@@ -559,6 +686,32 @@ for (const [tool, anchors] of Object.entries(toolAnchors)) {
   if (!current.drawings.includes(tool)) throw new Error(`Drawing tool ${tool} did not commit a drawing.`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-all-tools.png"), fullPage: false });
+
+// Toolbar controls adapt to text, shape, and arrow tools.
+report.toolbarAdaptive = await page.evaluate(() => {
+  const chart = window.__chart;
+  const visible = (id) => document.getElementById(id)?.getClientRects().length > 0;
+  const read = () => ({
+    text: visible("dtb-text-size"),
+    fill: visible("dtb-fill"),
+    arrow: visible("dtb-arrow-size"),
+  });
+  const select = (type) => {
+    const drawing = chart.drawings.find((item) => item.type === type);
+    chart.selectDrawing(drawing?.id ?? null);
+    return read();
+  };
+  return { text: select("text"), rect: select("rect"), arrow: select("arrow") };
+});
+if (
+  !report.toolbarAdaptive.text.text ||
+  report.toolbarAdaptive.text.fill ||
+  !report.toolbarAdaptive.rect.fill ||
+  report.toolbarAdaptive.rect.text ||
+  !report.toolbarAdaptive.arrow.arrow
+) {
+  throw new Error("Drawing toolbar capabilities did not adapt per tool.");
+}
 
 // Keyboard-only placement and undo.
 await page.evaluate(() => {

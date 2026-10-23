@@ -68,12 +68,18 @@ const chart = new AtlasChart(hostElement, {
 | --- | --- |
 | `setTool(tool)` | Cursor or one of the 14 drawing tools. |
 | `addDrawing(drawing)` | Add a drawing as one undoable command. |
-| `updateDrawing(id, patch)` | Update points/style/text/lock/hide as one command. |
-| `removeDrawing(id)` | Remove by id. |
+| `updateDrawing(id, patch)` | Update points/style/text/lock/hide/timeframes as one command. Locked drawings reject edits; state-only patches (lock/hide/timeframes) remain allowed. |
+| `beginDrawingEdit(id)` | Start a coalesced live-edit session. |
+| `previewDrawing(id, patch)` | Preview a patch without adding a history entry. |
+| `commitDrawingEdit()` | Commit the active preview as exactly one undo command. |
+| `cancelDrawingEdit()` | Discard the active preview. |
+| `getSelectionBounds()` | Selected drawing anchor bounds in chart coordinates, used by the floating toolbar. |
+| `bringDrawingForward(id)` / `sendDrawingBackward(id)` | Change paint/hit order as one command. |
+| `removeDrawing(id)` | Remove by id (locked drawings are protected). |
 | `selectDrawing(id)` | Select or clear. |
 | `deleteSelected()` | Delete the selection (locked drawings are protected). |
 | `undo()` / `redo()` | Command history. |
-| `exportDrawings()` / `importDrawings(raw)` | Versioned drawing document. |
+| `exportDrawings()` / `importDrawings(raw)` | Versioned v2 drawing document; v1 imports are migrated. |
 
 ### Compare, replay, alerts, and documents
 
@@ -106,7 +112,9 @@ const chart = new AtlasChart(hostElement, {
 - `StudyDefinition { id, name, inputs, plots, fills, pane, scale, warmup, calculate }`
 - `StudyInstance { id, type, inputs, visible?, pane?, scale?, plots? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)
-- `DrawingDocument { version, byKey }`
+- `DrawingDocument { version: 2, byKey }` (v1 documents are migrated on parse)
+- `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`
+- `DrawingEditSession` coalesces previews into one before/after snapshot
 - `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare }`
 - `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`

@@ -5,10 +5,18 @@ import type {
   Drawing,
   DrawingAnchor,
   DrawingBounds,
+  DrawingDash,
+  DrawingEndpoint,
   DrawingStyle,
+  DrawingTextAlign,
   DrawingType,
   ScreenPoint,
+  Timeframe,
 } from "./types.js";
+
+export type DrawingPatch = Partial<
+  Pick<Drawing, "points" | "color" | "width" | "style" | "text" | "locked" | "hidden" | "timeframes">
+>;
 
 let drawingCounter = 0;
 
@@ -66,7 +74,62 @@ export const DEFAULT_DRAWING_STYLE: DrawingStyle = {
   textColor: null,
   textSize: 11,
   arrowSize: 8,
+  bold: false,
+  italic: false,
+  textAlign: "left",
+  textBackground: null,
+  extendLeft: false,
+  extendRight: false,
+  endpointStart: "none",
+  endpointEnd: "none",
+  showMiddlePoint: false,
+  showPriceLabels: false,
+  showPriceRange: false,
+  showPercentChange: false,
 };
+
+export interface DrawingCapabilities {
+  /** The tool paints a line/outline that can be colored and weighted. */
+  line: boolean;
+  /** A closed region can be filled. */
+  fill: boolean;
+  /** Text appearance controls apply. */
+  text: boolean;
+  /** Arrowhead controls apply. */
+  arrow: boolean;
+  /** Extend-left/right controls apply. */
+  extend: boolean;
+  /** Start/end endpoint decorations apply. */
+  endpoints: boolean;
+  /** Price/percent/midpoint statistics apply. */
+  stats: boolean;
+}
+
+const ALL_CAPABILITIES: DrawingCapabilities = {
+  line: true,
+  fill: false,
+  text: false,
+  arrow: false,
+  extend: false,
+  endpoints: false,
+  stats: true,
+};
+
+/** Capability matrix shared by the toolbar, settings dialog, and renderer. */
+export function drawingCapabilities(type: DrawingType): DrawingCapabilities {
+  if (type === "text") return { ...ALL_CAPABILITIES, line: false, text: true, stats: false };
+  if (type === "callout") return { ...ALL_CAPABILITIES, text: true };
+  if (type === "arrow") return { ...ALL_CAPABILITIES, arrow: true };
+  if (type === "rect" || type === "ellipse" || type === "triangle" || type === "channel") {
+    return { ...ALL_CAPABILITIES, fill: true };
+  }
+  if (type === "trendline") return { ...ALL_CAPABILITIES, extend: true, endpoints: true };
+  if (type === "ray") return { ...ALL_CAPABILITIES, extend: true, endpoints: true };
+  if (type === "hline" || type === "vline" || type === "cross") {
+    return { ...ALL_CAPABILITIES, stats: false };
+  }
+  return { ...ALL_CAPABILITIES };
+}
 
 export function effectiveDrawingStyle(drawing: Drawing): DrawingStyle {
   return {
@@ -77,10 +140,150 @@ export function effectiveDrawingStyle(drawing: Drawing): DrawingStyle {
   };
 }
 
+export function isDrawingVisibleForTimeframe(drawing: Drawing, timeframe: Timeframe): boolean {
+  return !drawing.timeframes || drawing.timeframes.length === 0 || drawing.timeframes.includes(timeframe);
+}
+
+export function copyDrawing(drawing: Drawing): Drawing {
+  return {
+    ...drawing,
+    style: drawing.style ? { ...drawing.style } : undefined,
+    points: drawing.points.map((point) => ({
+      t: point.t,
+      price: point.price,
+      ...(point.paneId !== undefined ? { paneId: point.paneId } : {}),
+    })),
+    ...(drawing.timeframes ? { timeframes: [...drawing.timeframes] } : {}),
+  };
+}
+
+function samePoints(a: readonly DrawingAnchor[], b: readonly DrawingAnchor[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((point, index) => {
+      const other = b[index];
+      return !!other && point.t === other.t && point.price === other.price && point.paneId === other.paneId;
+    })
+  );
+}
+
+export function drawingsEqual(a: Drawing, b: Drawing): boolean {
+  return (
+    a.id === b.id &&
+    a.type === b.type &&
+    a.color === b.color &&
+    a.width === b.width &&
+    a.text === b.text &&
+    !!a.locked === !!b.locked &&
+    !!a.hidden === !!b.hidden &&
+    samePoints(a.points, b.points) &&
+    JSON.stringify(effectiveDrawingStyle(a)) === JSON.stringify(effectiveDrawingStyle(b)) &&
+    JSON.stringify(a.timeframes ?? null) === JSON.stringify(b.timeframes ?? null)
+  );
+}
+
+/** Merge a patch into a copy of the drawing without touching the original. */
+export function mergeDrawingPatch(drawing: Drawing, patch: DrawingPatch): Drawing {
+  const next = copyDrawing(drawing);
+  if (patch.points !== undefined) {
+    next.points = patch.points.map((point) => ({
+      t: point.t,
+      price: point.price,
+      ...(point.paneId !== undefined ? { paneId: point.paneId } : {}),
+    }));
+  }
+  if (patch.color !== undefined) next.color = patch.color;
+  if (patch.width !== undefined) next.width = patch.width;
+  if (patch.text !== undefined) next.text = patch.text;
+  if (patch.locked !== undefined) next.locked = patch.locked;
+  if (patch.hidden !== undefined) next.hidden = patch.hidden;
+  if (patch.timeframes !== undefined) next.timeframes = [...patch.timeframes];
+  if (patch.style) {
+    const style: Partial<DrawingStyle> = { ...(next.style ?? {}) };
+    for (const [key, value] of Object.entries(patch.style)) {
+      if (value !== undefined) (style as Record<string, unknown>)[key] = value;
+    }
+    next.style = style;
+  }
+  return next;
+}
+
+/**
+ * Coalesces live preview patches into a single before/after pair so the shell
+ * can commit one undo command per editing gesture.
+ */
+export class DrawingEditSession {
+  private readonly original: Drawing;
+  private working: Drawing;
+
+  constructor(drawing: Drawing) {
+    this.original = copyDrawing(drawing);
+    this.working = copyDrawing(drawing);
+  }
+
+  get before(): Drawing {
+    return copyDrawing(this.original);
+  }
+
+  get current(): Drawing {
+    return copyDrawing(this.working);
+  }
+
+  get changed(): boolean {
+    return !drawingsEqual(this.original, this.working);
+  }
+
+  apply(patch: DrawingPatch): Drawing {
+    this.working = mergeDrawingPatch(this.working, patch);
+    return this.current;
+  }
+
+  cancel(): Drawing {
+    this.working = copyDrawing(this.original);
+    return this.current;
+  }
+
+  commit(): { before: Drawing; after: Drawing } | null {
+    if (!this.changed) return null;
+    return { before: this.before, after: this.current };
+  }
+}
+
+/** Move a drawing one slot in paint/hit order without mutating the input. */
+export function reorderDrawing(drawings: readonly Drawing[], id: string, delta: -1 | 1): Drawing[] {
+  const next = [...drawings];
+  const index = next.findIndex((drawing) => drawing.id === id);
+  if (index < 0) return next;
+  const target = Math.max(0, Math.min(next.length - 1, index + delta));
+  if (target === index) return next;
+  const [drawing] = next.splice(index, 1);
+  if (drawing) next.splice(target, 0, drawing);
+  return next;
+}
+
+/** `datetime-local` value in UTC, suitable for the coordinates editor. */
+export function drawingTimeInputValue(t: number): string {
+  return new Date(t).toISOString().slice(0, 16);
+}
+
+/** Parse a `datetime-local` value as UTC. Returns null for incomplete input. */
+export function parseDrawingTimeInput(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value)) return null;
+  const time = Date.parse(`${value.length === 16 ? `${value}:00` : value}Z`);
+  return Number.isFinite(time) ? time : null;
+}
+
 export function createDrawing(
   type: DrawingType,
   points: readonly DrawingAnchor[],
-  options: { color?: string | null; width?: number; text?: string; locked?: boolean; style?: Partial<DrawingStyle> } = {},
+  options: {
+    color?: string | null;
+    width?: number;
+    text?: string;
+    locked?: boolean;
+    style?: Partial<DrawingStyle>;
+    timeframes?: Timeframe[];
+  } = {},
 ): Drawing {
   drawingCounter += 1;
   return {
@@ -96,6 +299,7 @@ export function createDrawing(
     ...(options.style ? { style: { ...options.style } } : {}),
     ...(options.text !== undefined ? { text: options.text } : {}),
     ...(options.locked ? { locked: true } : {}),
+    ...(options.timeframes ? { timeframes: [...options.timeframes] } : {}),
   };
 }
 
@@ -233,11 +437,30 @@ export function hitTest(
   if (drawing.type === "trendline") {
     const second = points[1];
     if (!second) return Math.hypot(x - first.x, y - first.y) <= tolerance;
+    const style = effectiveDrawingStyle(drawing);
+    if (style.extendLeft || style.extendRight) {
+      const dx = second.x - first.x;
+      const dy = second.y - first.y;
+      const length = Math.hypot(dx, dy) || 1;
+      const reach = 1e6;
+      const startX = style.extendLeft ? first.x - (dx / length) * reach : first.x;
+      const startY = style.extendLeft ? first.y - (dy / length) * reach : first.y;
+      const endX = style.extendRight ? second.x + (dx / length) * reach : second.x;
+      const endY = style.extendRight ? second.y + (dy / length) * reach : second.y;
+      return distanceToSegment(x, y, startX, startY, endX, endY) <= tolerance;
+    }
     return distanceToSegment(x, y, first.x, first.y, second.x, second.y) <= tolerance;
   }
   if (drawing.type === "ray") {
     const second = points[1];
     if (!second) return Math.hypot(x - first.x, y - first.y) <= tolerance;
+    const style = effectiveDrawingStyle(drawing);
+    if (style.extendLeft) {
+      const dx = second.x - first.x;
+      const dy = second.y - first.y;
+      const length = Math.hypot(dx, dy) || 1;
+      return distanceToSegment(x, y, first.x - (dx / length) * 1e6, first.y - (dy / length) * 1e6, second.x, second.y) <= tolerance;
+    }
     return distanceToRay(x, y, first.x, first.y, second.x, second.y) <= tolerance;
   }
   if (drawing.type === "channel") {
@@ -275,8 +498,9 @@ export function hitTest(
   if (drawing.type === "text" || drawing.type === "callout") {
     const bounds = drawingBounds(points);
     if (!bounds) return false;
-    const width = Math.max(54, (drawing.text?.length ?? 4) * 7 + 16);
-    const height = 22;
+    const style = effectiveDrawingStyle(drawing);
+    const width = Math.max(44, (drawing.text?.length ?? 4) * style.textSize * 0.62 + 16);
+    const height = Math.max(22, style.textSize + 11);
     const last = points[points.length - 1] ?? first;
     const left = drawing.type === "callout" ? last.x + 8 : bounds.left;
     const top = (drawing.type === "callout" ? last.y - height - 8 : bounds.top) - tolerance;
@@ -297,14 +521,21 @@ export function drawingBounds(points: readonly ScreenPoint[]): DrawingBounds | n
   };
 }
 
+export const DRAWING_DOCUMENT_VERSION = 2 as const;
+
 export interface DrawingDocument {
-  version: 1;
+  version: typeof DRAWING_DOCUMENT_VERSION;
   byKey: Record<string, Drawing[]>;
 }
 
+const TIMEFRAMES = new Set<Timeframe>(["1D", "1W", "1M"]);
+const DASHES = new Set<DrawingDash>(["solid", "dashed", "dotted"]);
+const ALIGNS = new Set<DrawingTextAlign>(["left", "center", "right"]);
+const ENDPOINTS = new Set<DrawingEndpoint>(["none", "arrow", "circle", "square"]);
+
 /** Serialize all per-symbol/timeframe drawing buckets into a versioned document. */
 export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>): string {
-  const document: DrawingDocument = { version: 1, byKey: {} };
+  const document: DrawingDocument = { version: DRAWING_DOCUMENT_VERSION, byKey: {} };
   for (const [key, drawings] of byKey) {
     document.byKey[key] = drawings.map((drawing) => ({
       id: drawing.id,
@@ -320,6 +551,7 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
       ...(drawing.text !== undefined ? { text: drawing.text } : {}),
       ...(drawing.locked ? { locked: true } : {}),
       ...(drawing.hidden ? { hidden: true } : {}),
+      ...(drawing.timeframes ? { timeframes: [...drawing.timeframes] } : {}),
     }));
   }
   return JSON.stringify(document);
@@ -329,17 +561,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function finiteNumber(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : undefined;
+}
+
 function parseStyle(value: unknown): Partial<DrawingStyle> | undefined {
   if (!isRecord(value)) return undefined;
   const style: Partial<DrawingStyle> = {};
+  const width = finiteNumber(value.width, 0.5, 12);
+  const fillOpacity = finiteNumber(value.fillOpacity, 0, 1);
+  const textSize = finiteNumber(value.textSize, 6, 72);
+  const arrowSize = finiteNumber(value.arrowSize, 4, 40);
   if (typeof value.color === "string" || value.color === null) style.color = value.color;
-  if (typeof value.width === "number" && value.width > 0) style.width = value.width;
-  if (value.dash === "solid" || value.dash === "dashed" || value.dash === "dotted") style.dash = value.dash;
+  if (width !== undefined) style.width = width;
+  if (typeof value.dash === "string" && DASHES.has(value.dash as DrawingDash)) style.dash = value.dash as DrawingDash;
   if (typeof value.fillColor === "string" || value.fillColor === null) style.fillColor = value.fillColor;
-  if (typeof value.fillOpacity === "number") style.fillOpacity = Math.max(0, Math.min(1, value.fillOpacity));
+  if (fillOpacity !== undefined) style.fillOpacity = fillOpacity;
   if (typeof value.textColor === "string" || value.textColor === null) style.textColor = value.textColor;
-  if (typeof value.textSize === "number" && value.textSize > 0) style.textSize = value.textSize;
-  if (typeof value.arrowSize === "number" && value.arrowSize > 0) style.arrowSize = value.arrowSize;
+  if (textSize !== undefined) style.textSize = textSize;
+  if (arrowSize !== undefined) style.arrowSize = arrowSize;
+  if (typeof value.bold === "boolean") style.bold = value.bold;
+  if (typeof value.italic === "boolean") style.italic = value.italic;
+  if (typeof value.textAlign === "string" && ALIGNS.has(value.textAlign as DrawingTextAlign)) {
+    style.textAlign = value.textAlign as DrawingTextAlign;
+  }
+  if (typeof value.textBackground === "string" || value.textBackground === null) {
+    style.textBackground = value.textBackground;
+  }
+  if (typeof value.extendLeft === "boolean") style.extendLeft = value.extendLeft;
+  if (typeof value.extendRight === "boolean") style.extendRight = value.extendRight;
+  if (typeof value.endpointStart === "string" && ENDPOINTS.has(value.endpointStart as DrawingEndpoint)) {
+    style.endpointStart = value.endpointStart as DrawingEndpoint;
+  }
+  if (typeof value.endpointEnd === "string" && ENDPOINTS.has(value.endpointEnd as DrawingEndpoint)) {
+    style.endpointEnd = value.endpointEnd as DrawingEndpoint;
+  }
+  if (typeof value.showMiddlePoint === "boolean") style.showMiddlePoint = value.showMiddlePoint;
+  if (typeof value.showPriceLabels === "boolean") style.showPriceLabels = value.showPriceLabels;
+  if (typeof value.showPriceRange === "boolean") style.showPriceRange = value.showPriceRange;
+  if (typeof value.showPercentChange === "boolean") style.showPercentChange = value.showPercentChange;
   return Object.keys(style).length ? style : undefined;
 }
 
@@ -358,32 +618,39 @@ function parseDrawing(value: unknown): Drawing | null {
     });
   }
   if (!points.length) return null;
+  const style = parseStyle(value.style);
+  const timeframes = Array.isArray(value.timeframes)
+    ? [...new Set(value.timeframes.filter((item): item is Timeframe => typeof item === "string" && TIMEFRAMES.has(item as Timeframe)))]
+    : [];
   return {
     id: value.id,
     type: value.type,
     points,
     color: typeof value.color === "string" ? value.color : null,
-    width: typeof value.width === "number" && value.width > 0 ? value.width : 1.5,
-    ...(parseStyle(value.style) ? { style: parseStyle(value.style) } : {}),
+    width: typeof value.width === "number" && value.width > 0 ? finiteNumber(value.width, 0.5, 12) ?? 1.5 : 1.5,
+    ...(style ? { style } : {}),
     ...(typeof value.text === "string" ? { text: value.text } : {}),
     ...(value.locked === true ? { locked: true } : {}),
     ...(value.hidden === true ? { hidden: true } : {}),
+    ...(timeframes.length ? { timeframes } : {}),
   };
 }
 
-/** Parse and validate a drawing document. Unknown entries are ignored. */
+/** Parse and validate a v1/v2 drawing document. Unknown entries are ignored. */
 export function parseDrawingDocument(raw: string | null): DrawingDocument | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.byKey)) return null;
+    if (!isRecord(parsed) || (parsed.version !== 1 && parsed.version !== DRAWING_DOCUMENT_VERSION) || !isRecord(parsed.byKey)) {
+      return null;
+    }
     const byKey: Record<string, Drawing[]> = {};
     for (const [key, value] of Object.entries(parsed.byKey)) {
       if (!Array.isArray(value)) continue;
       const drawings = value.map(parseDrawing).filter((drawing): drawing is Drawing => drawing !== null);
       if (drawings.length) byKey[key] = drawings;
     }
-    return { version: 1, byKey };
+    return { version: DRAWING_DOCUMENT_VERSION, byKey };
   } catch {
     return null;
   }

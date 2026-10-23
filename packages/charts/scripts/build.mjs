@@ -12,6 +12,8 @@ const result = await build({
   write: false,
   sourcemap: false,
   minify: false,
+  // Keep the self-contained reference artifact small without renaming symbols.
+  minifyWhitespace: true,
   legalComments: "none",
 });
 

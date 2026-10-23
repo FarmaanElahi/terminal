@@ -25,13 +25,20 @@ import { studyPaneDescriptors } from "./render/study-renderer.js";
 import {
   CommandStack,
   DRAWING_TOOLS,
+  DrawingEditSession,
+  copyDrawing,
   createDrawing,
+  drawingBounds,
   drawingTool,
   hitTest,
+  isDrawingVisibleForTimeframe,
+  mergeDrawingPatch,
   parseDrawingDocument,
+  reorderDrawing,
   screenPoints,
   serializeDrawingDocument,
 } from "./core/drawings.js";
+import type { DrawingPatch } from "./core/drawings.js";
 import { clamp, formatPercent } from "./core/utils.js";
 import {
   CHART_TYPE_RENDERERS,
@@ -66,18 +73,6 @@ import type {
 } from "./core/types.js";
 
 const TOOLS = new Set<ChartTool>(["cursor", ...DRAWING_TOOLS.map((tool) => tool.type)]);
-
-function copyDrawing(drawing: Drawing): Drawing {
-  return {
-    ...drawing,
-    ...(drawing.style ? { style: { ...drawing.style } } : {}),
-    points: drawing.points.map((point) => ({
-      t: point.t,
-      price: point.price,
-      ...(point.paneId !== undefined ? { paneId: point.paneId } : {}),
-    })),
-  };
-}
 
 function sameAnchor(a: DrawingAnchor, b: DrawingAnchor): boolean {
   return a.t === b.t && Math.abs(a.price - b.price) < 1e-9;
@@ -265,7 +260,7 @@ interface PinchState {
   startSpacing: number;
 }
 
-export type DrawingPatch = Partial<Pick<Drawing, "points" | "color" | "width" | "style" | "text" | "locked" | "hidden">>;
+export type { DrawingPatch } from "./core/drawings.js";
 
 export class AtlasChart {
   readonly host: HTMLElement;
@@ -326,6 +321,7 @@ export class AtlasChart {
   private _studyVisibleKey = "";
   private _manualRange: { min: number; max: number } | null = null;
   private _handleDrag: HandleDrag | null = null;
+  private _drawingEdit: { id: string; session: DrawingEditSession } | null = null;
   private _axisDrag: AxisDrag | null = null;
   private _pointers = new Map<number, ChartPoint>();
   private _pinch: PinchState | null = null;
@@ -550,6 +546,7 @@ export class AtlasChart {
     }
     this._manualRange = null;
     this.priceScale.clearManualRange();
+    this._drawingEdit = null;
     this.selectedId = null;
     this.pending = null;
     this.history.clear();
@@ -573,6 +570,7 @@ export class AtlasChart {
   importDrawings(raw: string): boolean {
     const document = parseDrawingDocument(raw);
     if (!document) return false;
+    this._drawingEdit = null;
     this.drawingsByKey.clear();
     for (const [key, drawings] of Object.entries(document.byKey)) {
       this.drawingsByKey.set(key, drawings);
@@ -1172,6 +1170,7 @@ export class AtlasChart {
     if (!inPlot && !inPriceAxis && !inTimeAxis) return;
 
     this.host.focus({ preventScroll: true });
+    if (this._drawingEdit) this.commitDrawingEdit();
     this.layers.overlayCanvas.setPointerCapture(event.pointerId);
     this.pointer = point;
     this._pointers.set(event.pointerId, point);
@@ -1568,7 +1567,7 @@ export class AtlasChart {
   private _selectedHandleAt(point: ChartPoint): { drawing: Drawing; index: number } | null {
     if (!this.selectedId) return null;
     const drawing = this.drawings.find((item) => item.id === this.selectedId);
-    if (!drawing || drawing.locked || drawing.hidden) return null;
+    if (!drawing || drawing.locked || drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) return null;
     const points = screenPoints(drawing, this.timeScale, this.priceScale, (t) =>
       this.preparedSeries.displayIndexForTime(t),
     );
@@ -1803,7 +1802,7 @@ export class AtlasChart {
   private _drawingAt(point: ChartPoint, tolerance = 6): Drawing | null {
     for (let index = this.drawings.length - 1; index >= 0; index -= 1) {
       const drawing = this.drawings[index];
-      if (!drawing || drawing.hidden) continue;
+      if (!drawing || drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) continue;
       const points = screenPoints(drawing, this.timeScale, this.priceScale, (t) =>
         this.preparedSeries.displayIndexForTime(t),
       );
@@ -1908,6 +1907,7 @@ export class AtlasChart {
   selectDrawing(id: string | null): void {
     const next = id && this.drawings.some((drawing) => drawing.id === id) ? id : null;
     if (next === this.selectedId) return;
+    if (this._drawingEdit) this.commitDrawingEdit();
     this.selectedId = next;
     this.invalidate("drawings");
     this.emit("selection", { hasSelection: next !== null });
@@ -1936,22 +1936,112 @@ export class AtlasChart {
     return copy.id;
   }
 
+  /** Start a coalesced edit session; repeated previews commit as one command. */
+  beginDrawingEdit(id: string): boolean {
+    const drawing = this.drawings.find((item) => item.id === id);
+    if (!drawing || drawing.locked) return false;
+    if (this._drawingEdit?.id === id) return true;
+    if (this._drawingEdit) this.commitDrawingEdit();
+    this._drawingEdit = { id, session: new DrawingEditSession(drawing) };
+    return true;
+  }
+
+  /** Apply a live preview without adding a history entry. */
+  previewDrawing(id: string, patch: DrawingPatch): boolean {
+    const drawing = this.drawings.find((item) => item.id === id);
+    if (!drawing || drawing.locked) return false;
+    if (!this._drawingEdit || this._drawingEdit.id !== id) {
+      if (!this.beginDrawingEdit(id)) return false;
+    }
+    const next = this._drawingEdit?.session.apply(patch);
+    if (!next) return false;
+    const index = this.drawings.findIndex((item) => item.id === id);
+    if (index >= 0) this.drawings[index] = next;
+    this.invalidate("drawings");
+    return true;
+  }
+
+  /** Commit the active preview as exactly one undoable command. */
+  commitDrawingEdit(): boolean {
+    const edit = this._drawingEdit;
+    this._drawingEdit = null;
+    if (!edit) return false;
+    const change = edit.session.commit();
+    if (!change) return false;
+    const { before, after } = change;
+    this.history.run({
+      do: () => {
+        const index = this.drawings.findIndex((item) => item.id === after.id);
+        if (index >= 0) this.drawings[index] = copyDrawing(after);
+        this.invalidate("drawings");
+      },
+      undo: () => {
+        const index = this.drawings.findIndex((item) => item.id === before.id);
+        if (index >= 0) this.drawings[index] = copyDrawing(before);
+        this.invalidate("drawings");
+      },
+    });
+    return true;
+  }
+
+  /** Discard an active preview and restore the drawing. */
+  cancelDrawingEdit(): boolean {
+    const edit = this._drawingEdit;
+    this._drawingEdit = null;
+    if (!edit) return false;
+    const restored = edit.session.cancel();
+    const index = this.drawings.findIndex((item) => item.id === restored.id);
+    if (index >= 0) this.drawings[index] = restored;
+    this.invalidate("drawings");
+    return true;
+  }
+
+  /** Screen-space bounds of the selected drawing anchors, in chart coordinates. */
+  getSelectionBounds(): { left: number; right: number; top: number; bottom: number } | null {
+    const drawing = this.drawings.find((item) => item.id === this.selectedId);
+    if (!drawing || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) return null;
+    const points = screenPoints(drawing, this.timeScale, this.priceScale, (t) =>
+      this.preparedSeries.displayIndexForTime(t),
+    );
+    return drawingBounds(points);
+  }
+
+  moveDrawingOrder(id: string, delta: -1 | 1): boolean {
+    if (this._drawingEdit) this.commitDrawingEdit();
+    const drawing = this.drawings.find((item) => item.id === id);
+    if (!drawing || drawing.locked) return false;
+    const before = [...this.drawings];
+    const after = reorderDrawing(this.drawings, id, delta);
+    if (before.every((item, index) => item.id === after[index]?.id)) return false;
+    this.history.run({
+      do: () => {
+        this.drawings = [...after];
+        this.invalidate("drawings");
+      },
+      undo: () => {
+        this.drawings = [...before];
+        this.invalidate("drawings");
+      },
+    });
+    return true;
+  }
+
+  bringDrawingForward(id: string): boolean {
+    return this.moveDrawingOrder(id, 1);
+  }
+
+  sendDrawingBackward(id: string): boolean {
+    return this.moveDrawingOrder(id, -1);
+  }
+
   updateDrawing(id: string, patch: DrawingPatch): void {
+    if (this._drawingEdit?.id === id) this.commitDrawingEdit();
     const drawing = this.drawings.find((item) => item.id === id);
     if (!drawing) return;
+    const stateOnly = Object.keys(patch).every((key) => key === "locked" || key === "hidden" || key === "timeframes");
+    if (drawing.locked && !stateOnly) return;
     const before = copyDrawing(drawing);
-    const after = copyDrawing({
-      ...drawing,
-      ...patch,
-      ...(patch.style ? { style: { ...drawing.style, ...patch.style } } : {}),
-      points: patch.points
-        ? patch.points.map((point) => ({
-            t: point.t,
-            price: point.price,
-            ...(point.paneId !== undefined ? { paneId: point.paneId } : {}),
-          }))
-        : drawing.points,
-    });
+    const after = mergeDrawingPatch(drawing, patch);
     this.history.run({
       do: () => {
         const index = this.drawings.findIndex((item) => item.id === id);
@@ -1968,7 +2058,8 @@ export class AtlasChart {
 
   removeDrawing(id: string): void {
     const drawing = this.drawings.find((item) => item.id === id);
-    if (!drawing) return;
+    if (!drawing || drawing.locked) return;
+    if (this._drawingEdit?.id === id) this.cancelDrawingEdit();
     const index = this.drawings.indexOf(drawing);
     this.history.run({
       do: () => {
@@ -1988,6 +2079,7 @@ export class AtlasChart {
   deleteSelected(): void {
     const drawing = this.drawings.find((item) => item.id === this.selectedId);
     if (!drawing || drawing.locked) return;
+    if (this._drawingEdit) this.cancelDrawingEdit();
     const index = this.drawings.indexOf(drawing);
     this.history.run({
       do: () => {
@@ -2023,6 +2115,7 @@ export class AtlasChart {
 
   setTool(tool: ChartTool): void {
     if (!TOOLS.has(tool)) return;
+    if (this._drawingEdit) this.commitDrawingEdit();
     this.tool = tool;
     this.pending = null;
     this._updateCursor();
@@ -2217,24 +2310,28 @@ export class AtlasChart {
 
   setSymbol(symbol: string): void {
     if (!symbol || symbol === this.symbol) return;
+    if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     this.replay = null;
     this.symbol = symbol;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
+    this.emit("selection", { hasSelection: false });
     this.telemetry.record("chart.symbol", { symbol, timeframe: this.timeframe });
     void this.loadData();
   }
 
   setTimeframe(timeframe: Timeframe): void {
     if (!timeframe || timeframe === this.timeframe) return;
+    if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     this.replay = null;
     this.timeframe = timeframe;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
+    this.emit("selection", { hasSelection: false });
     this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe });
     void this.loadData();
   }
@@ -2283,6 +2380,7 @@ export class AtlasChart {
   }
 
   destroy(): void {
+    if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     if (this._persistTimer) clearTimeout(this._persistTimer);
     this._persistTimer = null;

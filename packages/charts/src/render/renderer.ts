@@ -1,6 +1,6 @@
 import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
-import { effectiveDrawingStyle } from "../core/drawings.js";
+import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
 import { drawStudyEvaluations } from "./study-renderer.js";
@@ -952,6 +952,74 @@ function drawArrowHead(ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenP
   ctx.stroke();
 }
 
+function extendedSegment(
+  points: readonly ScreenPoint[],
+  style: ReturnType<typeof effectiveDrawingStyle>,
+  plotRight: number,
+  plotBottom: number,
+): ScreenPoint[] {
+  const [first, second] = points;
+  if (!first || !second) return [...points];
+  const dx = second.x - first.x;
+  const dy = second.y - first.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const reach = Math.max(plotRight, plotBottom) * 3;
+  const start = style.extendLeft
+    ? { x: first.x - (dx / length) * reach, y: first.y - (dy / length) * reach }
+    : first;
+  const end = style.extendRight
+    ? { x: second.x + (dx / length) * reach, y: second.y + (dy / length) * reach }
+    : second;
+  return [start, end, ...points.slice(2)];
+}
+
+function drawEndpoint(
+  ctx: CanvasRenderingContext2D,
+  point: ScreenPoint,
+  other: ScreenPoint,
+  kind: "none" | "arrow" | "circle" | "square",
+  color: string,
+  size: number,
+): void {
+  if (kind === "none") return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.5;
+  if (kind === "arrow") {
+    drawArrowHead(ctx, other, point, size);
+  } else if (kind === "circle") {
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, Math.max(2.5, size * 0.38), 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    const half = Math.max(2.5, size * 0.34);
+    ctx.fillRect(point.x - half, point.y - half, half * 2, half * 2);
+  }
+  ctx.restore();
+}
+
+function drawStatsChip(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  theme: ChartTheme,
+  align: "left" | "right" = "left",
+): void {
+  ctx.save();
+  ctx.font = `600 9.5px ${FONT_STACK}`;
+  ctx.textBaseline = "middle";
+  const width = ctx.measureText(text).width + 10;
+  const left = align === "right" ? x - width : x;
+  roundRect(ctx, left, y - 8, width, 16, 3);
+  ctx.fillStyle = theme.chip;
+  ctx.fill();
+  ctx.fillStyle = theme.chipText;
+  ctx.fillText(text, left + 5, y + 0.5);
+  ctx.restore();
+}
+
 function drawTextLabel(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -962,26 +1030,34 @@ function drawTextLabel(
   offsetY = 0,
 ): void {
   ctx.save();
-  ctx.font = `${style.textSize}px ${FONT_STACK}`;
-  ctx.textAlign = "left";
+  const weight = style.bold ? "700" : "500";
+  const italic = style.italic ? "italic " : "";
+  ctx.font = `${italic}${weight} ${style.textSize}px ${FONT_STACK}`;
   ctx.textBaseline = "middle";
   const width = Math.max(44, ctx.measureText(text).width + 16);
   const height = Math.max(22, style.textSize + 11);
-  const left = anchor.x + offsetX;
+  const left =
+    style.textAlign === "center"
+      ? anchor.x - width / 2 + offsetX
+      : style.textAlign === "right"
+        ? anchor.x - width + offsetX
+        : anchor.x + offsetX;
   const top = anchor.y + offsetY - height / 2;
   roundRect(ctx, left, top, width, height, 3);
-  ctx.fillStyle = theme.chip;
+  ctx.fillStyle = style.textBackground ?? theme.chip;
   ctx.fill();
   ctx.strokeStyle = style.color ?? theme.drawing;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.fillStyle = style.textColor ?? theme.chipText;
-  ctx.fillText(text, left + 8, top + height / 2);
+  ctx.textAlign = style.textAlign;
+  const textX = style.textAlign === "center" ? left + width / 2 : style.textAlign === "right" ? left + width - 8 : left + 8;
+  ctx.fillText(text, textX, top + height / 2);
   ctx.restore();
 }
 
 export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, screenFor, drawings, selectedId, pending } = state;
+  const { layout, theme, screenFor, drawings, selectedId, pending, priceScale, timeframe } = state;
   ctx.clearRect(0, 0, layout.width, layout.height);
   if (!drawings.length && !pending) return;
 
@@ -996,20 +1072,25 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   ctx.lineCap = "round";
 
   for (const drawing of drawings) {
-    if (drawing.hidden) continue;
+    if (drawing.hidden || !isDrawingVisibleForTimeframe(drawing, timeframe)) continue;
     const points = screenFor(drawing);
     const first = points[0];
     if (!first) continue;
     const selected = drawing.id === selectedId;
     const style = effectiveDrawingStyle(drawing);
+    const capabilities = drawingCapabilities(drawing.type);
     const color = style.color ?? (drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing);
     const dash = style.dash === "dashed" ? [7, 5] : style.dash === "dotted" ? [2, 4] : [];
+    const shapePoints =
+      drawing.type === "trendline" || drawing.type === "ray"
+        ? extendedSegment(points, style, layout.plotRight, bottom)
+        : points;
 
     if (selected) {
       ctx.save();
       ctx.strokeStyle = theme.selection;
       ctx.lineWidth = Math.max(7, style.width + 4);
-      drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
+      drawDrawingShape(ctx, drawing.type, shapePoints, layout.plotRight, bottom);
       ctx.stroke();
       ctx.restore();
     }
@@ -1020,17 +1101,61 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = style.width;
-    drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
+    drawDrawingShape(ctx, drawing.type, shapePoints, layout.plotRight, bottom);
     ctx.stroke();
     ctx.restore();
 
     if (drawing.type === "arrow" && points[1]) {
       drawArrowHead(ctx, first, points[1], style.arrowSize);
     }
+    if (capabilities.endpoints && points.length >= 2) {
+      const last = points[points.length - 1];
+      const previous = points[points.length - 2];
+      if (last && previous) {
+        drawEndpoint(ctx, first, points[1] ?? first, style.endpointStart, color, style.arrowSize);
+        if (drawing.type !== "arrow") {
+          drawEndpoint(ctx, last, previous, style.endpointEnd, color, style.arrowSize);
+        }
+      }
+    }
+    if (capabilities.stats && style.showMiddlePoint && points.length >= 2) {
+      ctx.save();
+      ctx.fillStyle = color;
+      for (let index = 1; index < points.length; index += 1) {
+        const a = points[index - 1];
+        const b = points[index];
+        if (!a || !b) continue;
+        ctx.beginPath();
+        ctx.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     if (drawing.type === "text") {
       drawTextLabel(ctx, drawing.text ?? "Text", first, theme, style, 6, 0);
     } else if (drawing.type === "callout" && points[1]) {
       drawTextLabel(ctx, drawing.text ?? "Note", points[1], theme, style, 8, -8);
+    }
+    if (capabilities.stats) {
+      const prices = drawing.points.map((point) => point.price);
+      if (style.showPriceLabels) {
+        for (let index = 0; index < points.length; index += 1) {
+          const point = points[index];
+          if (!point) continue;
+          drawStatsChip(ctx, priceLabel(priceScale, drawing.points[index]?.price ?? 0), point.x + 7, point.y - 11, theme);
+        }
+      }
+      if (style.showPriceRange && prices.length) {
+        const low = Math.min(...prices);
+        const high = Math.max(...prices);
+        drawStatsChip(ctx, `${priceLabel(priceScale, low)} – ${priceLabel(priceScale, high)}`, (points.at(-1)?.x ?? first.x) + 7, (points.at(-1)?.y ?? first.y) + 16, theme);
+      }
+      if (style.showPercentChange && prices.length >= 2) {
+        const startPrice = prices[0] ?? 0;
+        const endPrice = prices[prices.length - 1] ?? startPrice;
+        const change = startPrice ? ((endPrice - startPrice) / startPrice) * 100 : 0;
+        drawStatsChip(ctx, `${change >= 0 ? "+" : ""}${change.toFixed(2)}%`, (points.at(-1)?.x ?? first.x) + 7, (points.at(-1)?.y ?? first.y) + 34, theme);
+      }
     }
 
     if (selected) {

@@ -1,7 +1,7 @@
 import { AtlasChart } from "../../src/chart.js";
 import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
-import { effectiveDrawingStyle } from "../../src/core/drawings.js";
+import { DrawingSettingsPanel } from "./drawing-settings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
 import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
@@ -124,25 +124,6 @@ export function mountApp(root) {
       <section class="chart-shell" aria-label="Chart">
         <div class="chart-host" id="chart-host"></div>
         <div class="tool-hint" id="tool-hint" hidden>Click to place · Esc to cancel</div>
-        <div class="drawing-style" id="drawing-style" hidden>
-          <div class="drawing-style__head">
-            <span class="drawing-style__title">Drawing</span>
-            <button type="button" class="icon-btn icon-btn--small" id="close-style" aria-label="Close drawing settings">${icon("close", 13)}</button>
-          </div>
-          <div class="drawing-style__grid">
-            <label>Stroke <input type="color" id="style-color"></label>
-            <label>Width <input type="range" id="style-width" min="0.5" max="6" step="0.5"></label>
-            <label>Line <select id="style-dash"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
-            <label>Fill <input type="color" id="style-fill"></label>
-            <label>Opacity <input type="range" id="style-opacity" min="0" max="1" step="0.05"></label>
-            <label class="style-text-field">Text color <input type="color" id="style-text"></label>
-            <label class="style-text-field">Text size <input type="range" id="style-text-size" min="8" max="28" step="1"></label>
-          </div>
-          <div class="drawing-style__actions">
-            <label class="style-lock"><input type="checkbox" id="style-locked"> Lock</label>
-            <button type="button" class="btn btn--ghost" id="style-delete">Delete</button>
-          </div>
-        </div>
         <div class="replay-bar" id="replay-bar" hidden>
           <button type="button" class="tool" id="replay-back" aria-label="Step back" data-tip="Step back">‹</button>
           <button type="button" class="replay-play" id="replay-play" aria-label="Play replay">Play</button>
@@ -454,20 +435,11 @@ export function mountApp(root) {
   const studySettingsModal = $("study-settings");
   const studySettingsBody = $("study-settings-body");
   const studySettingsTitle = $("study-settings-title");
-  const drawingStyle = $("drawing-style");
-  const styleColor = $("style-color");
-  const styleWidth = $("style-width");
-  const styleDash = $("style-dash");
-  const styleFill = $("style-fill");
-  const styleOpacity = $("style-opacity");
-  const styleText = $("style-text");
-  const styleTextSize = $("style-text-size");
-  const styleLocked = $("style-locked");
-  const styleTextFields = [...app.querySelectorAll(".style-text-field")];
 
   let legendSignature = "";
   const legendStudyNodes = new Map();
   let chart = null;
+  let drawingSettings = null;
 
   function updateScaleButton(mode) {
     const percentChart = chart?.chartType === "drawdown";
@@ -793,54 +765,6 @@ export function mountApp(root) {
     if (!editingStudyId) return;
     const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === editingStudyId);
     if (evaluation) buildStudySettings(evaluation.instance, evaluation.definition, true);
-  }
-
-  function selectedDrawing() {
-    if (!chart?.selectedId) return null;
-    return chart.drawings.find((drawing) => drawing.id === chart.selectedId) ?? null;
-  }
-
-  function renderDrawingStyle() {
-    const drawing = selectedDrawing();
-    if (!drawing) {
-      drawingStyle.hidden = true;
-      return;
-    }
-    const style = effectiveDrawingStyle(drawing);
-    drawingStyle.hidden = false;
-    styleColor.value = style.color?.startsWith("#") ? style.color : "#d7a45f";
-    styleWidth.value = String(style.width);
-    styleDash.value = style.dash;
-    styleFill.value = style.fillColor?.startsWith("#") ? style.fillColor : "#7cc8d8";
-    styleOpacity.value = String(style.fillOpacity);
-    styleText.value = style.textColor?.startsWith("#") ? style.textColor : "#dce4e8";
-    styleTextSize.value = String(style.textSize);
-    styleLocked.checked = !!drawing.locked;
-    const showText = drawing.type === "text" || drawing.type === "callout";
-    for (const field of styleTextFields) field.hidden = !showText;
-  }
-
-  function applyDrawingStyle(patch) {
-    const drawing = selectedDrawing();
-    if (!drawing) return;
-    chart.updateDrawing(drawing.id, patch);
-    renderDrawingStyle();
-  }
-
-  function handleStyleInput() {
-    const drawing = selectedDrawing();
-    if (!drawing) return;
-    applyDrawingStyle({
-      style: {
-        color: styleColor.value,
-        width: Number(styleWidth.value),
-        dash: styleDash.value,
-        fillColor: styleFill.value,
-        fillOpacity: Number(styleOpacity.value),
-        textColor: styleText.value,
-        textSize: Number(styleTextSize.value),
-      },
-    });
   }
 
   function updateLegend(data) {
@@ -1174,7 +1098,7 @@ export function mountApp(root) {
     },
     onSelection: ({ hasSelection }) => {
       deleteBtn.disabled = !hasSelection;
-      renderDrawingStyle();
+      drawingSettings?.render();
     },
     onTool: (tool) => {
       toolButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.tool === tool));
@@ -1189,6 +1113,7 @@ export function mountApp(root) {
               ? `${definition?.label ?? "Text"}: click to place · Esc to cancel`
               : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
       }
+      drawingSettings?.render();
     },
     onStudies: (studies) => {
       const volumeInput = studyInputs.find((input) => input.dataset.study === "volume");
@@ -1217,6 +1142,13 @@ export function mountApp(root) {
     onError: () => toast("Could not load data"),
   });
 
+  drawingSettings = new DrawingSettingsPanel({
+    app,
+    shell: app.querySelector(".chart-shell"),
+    chart,
+    notify: toast,
+  });
+
   setTheme(savedTheme);
   updateScaleButton("linear");
   hydrateQuickStudies();
@@ -1226,7 +1158,7 @@ export function mountApp(root) {
   renderActiveStudies();
   renderAlerts();
   renderCompare();
-  renderDrawingStyle();
+  drawingSettings.render();
   renderAppearance();
 
   symbolSelect.addEventListener("change", () => {
@@ -1246,17 +1178,9 @@ export function mountApp(root) {
   });
   undoBtn.addEventListener("click", () => chart.undo());
   redoBtn.addEventListener("click", () => chart.redo());
-  deleteBtn.addEventListener("click", () => chart.deleteSelected());
-  for (const input of [styleColor, styleWidth, styleDash, styleFill, styleOpacity, styleText, styleTextSize]) {
-    input.addEventListener("change", handleStyleInput);
-  }
-  styleLocked.addEventListener("change", () => applyDrawingStyle({ locked: styleLocked.checked }));
-  $("style-delete").addEventListener("click", () => {
+  deleteBtn.addEventListener("click", () => {
     chart.deleteSelected();
-    renderDrawingStyle();
-  });
-  $("close-style").addEventListener("click", () => {
-    drawingStyle.hidden = true;
+    drawingSettings.render();
   });
   $("fit-btn").addEventListener("click", () => {
     chart.fitContent();

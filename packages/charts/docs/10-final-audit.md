@@ -14,10 +14,10 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 113 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 116 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 347.1 KiB against a 384 KiB budget |
+| `demo:size` | 316.5 KiB against a 384 KiB budget (demo artifact is whitespace-minified) |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |
@@ -46,7 +46,7 @@ The host application was not modified.
 
 - 20/20 chart types, including Drawdowns.
 - 41/41 native study definitions with registry, runtime, graph ordering, defaults, and error isolation.
-- 14/14 Wave-1 drawing tools with hit tests, previews, handles, persistence, and import/export.
+- 14/14 Wave-1 drawing tools with hit tests, previews, handles, body movement, a draggable selection toolbar, a four-tab settings dialog, coalesced undo, persistence, and import/export.
 - Four themes, separate volume pane, arbitrary study panes, compare overlays.
 - Replay starts behind the latest bar, steps, exits, and recomputes studies from the truncated source.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
@@ -62,11 +62,11 @@ These are recorded rather than hidden:
 1. Host adapter, host React wrapper, feature flags, and production route lifecycle.
 2. Resizable pane splitters, full exchange holiday calendars, session separators.
 3. Incremental study tail evaluation and a bundled worker scheduler with revision/cancellation.
-4. Waves 2–4 of the drawing inventory and legacy drawing import reports.
+4. Multi-select/copy-paste, drawing preset libraries, Waves 2–4 of the drawing inventory, and legacy drawing import reports.
 5. CSV/vendor adapters, template sharing, alert delivery sinks, plugin sandbox execution.
 6. Pixel-diff goldens, cross-browser visual runs, axe automation, 24-hour soak, canary/cutover.
 7. Clean-room/legal sign-off, production telemetry/privacy review, and the external scripting-runtime decision.
 
 ## Audit conclusion
 
-The core contracts are sound. The largest product risks are the missing configuration layers (drawing styles/movement, chart appearance settings, gesture quality, per-study settings) plus the deliberately deferred host/runtime integration and long-tail drawing/session work. See `12-alignment-audit.md` for the detailed gap matrix and implementation order.
+The core contracts are sound. Drawing selection/style, chart appearance, gesture quality, and per-study settings now have documented configuration layers; remaining product risks are multi-select/copy-paste, preset libraries, the deliberately deferred host/runtime integration, and long-tail drawing/session work. See `12-alignment-audit.md` for the detailed gap matrix and implementation order.

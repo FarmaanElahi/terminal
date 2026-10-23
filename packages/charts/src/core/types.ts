@@ -78,15 +78,31 @@ export interface DataPoint extends DrawingAnchor {
   index: number;
 }
 
+export type DrawingDash = "solid" | "dashed" | "dotted";
+export type DrawingTextAlign = "left" | "center" | "right";
+export type DrawingEndpoint = "none" | "arrow" | "circle" | "square";
+
 export interface DrawingStyle {
   color: string | null;
   width: number;
-  dash: "solid" | "dashed" | "dotted";
+  dash: DrawingDash;
   fillColor: string | null;
   fillOpacity: number;
   textColor: string | null;
   textSize: number;
   arrowSize: number;
+  bold: boolean;
+  italic: boolean;
+  textAlign: DrawingTextAlign;
+  textBackground: string | null;
+  extendLeft: boolean;
+  extendRight: boolean;
+  endpointStart: DrawingEndpoint;
+  endpointEnd: DrawingEndpoint;
+  showMiddlePoint: boolean;
+  showPriceLabels: boolean;
+  showPriceRange: boolean;
+  showPercentChange: boolean;
 }
 
 export interface Drawing {
@@ -101,6 +117,8 @@ export interface Drawing {
   text?: string;
   locked?: boolean;
   hidden?: boolean;
+  /** Timeframes this drawing is painted on; omitted means every timeframe. */
+  timeframes?: Timeframe[];
 }
 
 export interface ScreenPoint {

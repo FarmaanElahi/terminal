@@ -51,8 +51,10 @@ The migrated reference slice covers:
   pinch midpoint translate, crosshair, keyboard navigation/zoom, fit-content,
   reset-to-latest, and price-axis drag.
 - The fourteen-tool Phase 3 drawing set with body movement, anchor editing,
-  text editing, style overrides (stroke/width/dash/fill/opacity/text), lock/hide,
-  undo/redo, versioned persistence, and import/export.
+  text editing, a draggable per-tool selection toolbar, a tabbed settings dialog
+  (style, text, coordinates, visibility), coalesced preview/commit editing,
+  z-order, lock/hide enforcement, undo/redo, v2 persistence with v1 migration,
+  and import/export.
 - A chart appearance settings panel for background, pane/axis/grid, candle body
   and wick colors, volume, crosshair, last-price chip, watermark, grid style,
   wheel mode, and momentum.

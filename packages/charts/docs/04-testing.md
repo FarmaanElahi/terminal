@@ -135,7 +135,7 @@ pnpm --filter @terminal/charts demo:check
 | CT-19 | Drawdown transform | Running-peak percent series, mapping, and synthetic OHLC |
 | CT-20 | Drawdown option | Percent axis format and close-only policy |
 
-#### `tests/unit/drawings.test.ts` — 11 tests
+#### `tests/unit/drawings.test.ts` — 14 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -256,6 +256,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - a price alert fires on a pushed simulated tick and records history;
 - price-axis drag enters manual scale mode and double-click clears it;
 - all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
+- the floating toolbar adapts per tool, drags within the viewport, previews style, opens the four-tab settings dialog, commits coordinate edits as one undo command, and enforces lock/hide;
 - keyboard-only trend-line placement and undo; drawings survive reload;
 - 500 drawings load and render within the reference frame budget;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;

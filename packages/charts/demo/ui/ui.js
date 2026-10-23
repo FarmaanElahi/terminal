@@ -1,15 +1,19 @@
 import { mountWorkspace } from "./workspace.js";
+import { getSharedLocalAlertProvider } from "@terminal/alerts-core/local";
 import { CHART_TYPE_OPTIONS } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
+import { createStudyPlotResolver } from "../../src/core/study-alert.js";
 import { SYMBOLS, nextStreamingBar } from "../../src/core/data.js";
+import { MockFeed } from "../../src/core/data.js";
 import {
   formatTimeframe,
   parseTimeframe,
   timeframeLabel,
   timeframeOptionLabel,
+  timeframeStepMs,
 } from "../../src/core/timeframe.js";
 import { formatClock } from "../../src/core/utils.js";
 import { formatShortcut, groupShortcuts, isTypingTarget, matchShortcut } from "../../src/core/shortcuts.js";
@@ -321,31 +325,75 @@ export function mountApp(root) {
       <div class="popover__foot">Native study calculations power this build. The scripting runtime is a separate decision, deferred until the chart foundation is signed off.</div>
     </div>
 
-    <div class="popover" id="alert-popover" role="dialog" aria-label="Price alerts" hidden>
+    <div class="popover alert-popover" id="alert-popover" role="dialog" aria-label="Alerts" hidden>
       <div class="popover__head">
         <div>
-          <div class="popover__title">Price alerts</div>
-          <div class="popover__sub">Evaluated when a new bar is pushed</div>
+          <div class="popover__title">Alerts</div>
+          <div class="popover__sub">Host-level · shared by every chart and widget</div>
         </div>
         <button type="button" class="icon-btn icon-btn--small" id="close-alerts" aria-label="Close">${icon("close", 15)}</button>
       </div>
       <div class="popover__body">
-        <div class="alert-form">
-          <input id="alert-price" type="number" step="0.01" inputmode="decimal" placeholder="Price" aria-label="Alert price">
-          <select id="alert-comparison" aria-label="Alert condition">
-            <option value="crosses-above">Crosses above</option>
-            <option value="crosses-below">Crosses below</option>
-            <option value="above">At or above</option>
-            <option value="below">At or below</option>
-          </select>
-          <input id="alert-label" type="text" maxlength="40" placeholder="Label" aria-label="Alert label">
-          <button type="button" class="btn btn--ghost" id="add-alert-btn">Add</button>
+        <div class="alert-toolbar">
+          <button type="button" class="btn btn--ghost" id="new-price-alert-btn">Price alert…</button>
+          <button type="button" class="btn btn--ghost" id="new-plot-alert-btn">Indicator alert…</button>
         </div>
+        <div class="alert-list" id="active-alerts"></div>
+        <div class="alert-history" id="alert-history"></div>
         <div class="alert-actions">
           <button type="button" class="btn btn--ghost" id="tick-btn">Push simulated tick</button>
         </div>
-        <div class="active-alerts" id="active-alerts"></div>
-        <div class="alert-history" id="alert-history"></div>
+      </div>
+    </div>
+
+    <div class="modal" id="alert-dialog" role="dialog" aria-modal="true" aria-labelledby="alert-dialog-title" hidden>
+      <div class="modal__scrim" data-close-alert-dialog></div>
+      <div class="modal__card alert-dialog__card">
+        <div class="modal__head">
+          <div>
+            <div class="modal__eyebrow">Host alert</div>
+            <h2 id="alert-dialog-title">Create price alert</h2>
+          </div>
+          <button type="button" class="icon-btn" id="close-alert-dialog" aria-label="Close">${icon("close", 17)}</button>
+        </div>
+        <div class="alert-dialog__body">
+          <label class="alert-field">Name <input id="alert-name" type="text" maxlength="60" placeholder="Alert name"></label>
+          <div class="alert-dialog__scope" id="alert-dialog-scope"></div>
+          <div class="alert-dialog__grid">
+            <label class="alert-field">Condition
+              <select id="alert-operator">
+                <option value="crossesAbove">Crosses above</option>
+                <option value="crossesBelow">Crosses below</option>
+                <option value="crosses">Crosses either way</option>
+              </select>
+            </label>
+            <label class="alert-field" id="alert-rhs-row">Compare to
+              <select id="alert-rhs-mode">
+                <option value="price">Live price</option>
+                <option value="constant">Price level</option>
+              </select>
+            </label>
+            <label class="alert-field" id="alert-threshold-row">Price
+              <input id="alert-price" type="number" step="0.01" inputmode="decimal" placeholder="Price">
+            </label>
+            <label class="alert-field">Trigger
+              <select id="alert-trigger">
+                <option value="once">Once</option>
+                <option value="oncePerBar">Once per bar</option>
+                <option value="oncePerBarClose">Once per bar close</option>
+                <option value="oncePerMinute">Once per minute</option>
+              </select>
+            </label>
+            <label class="alert-field">Expires
+              <input id="alert-expire" type="datetime-local">
+            </label>
+          </div>
+          <p class="alert-dialog__error" id="alert-dialog-error" hidden></p>
+        </div>
+        <div class="alert-dialog__actions">
+          <button type="button" class="btn btn--ghost" id="cancel-alert-dialog">Cancel</button>
+          <button type="button" class="btn btn--primary" id="save-alert-dialog">Create alert</button>
+        </div>
       </div>
     </div>
 
@@ -428,11 +476,21 @@ export function mountApp(root) {
   const alertsBtn = $("alerts-btn");
   const alertPopover = $("alert-popover");
   const alertCount = $("alert-count");
-  const alertPrice = $("alert-price");
-  const alertComparison = $("alert-comparison");
-  const alertLabel = $("alert-label");
   const activeAlerts = $("active-alerts");
   const alertHistory = $("alert-history");
+  const alertDialog = $("alert-dialog");
+  const alertDialogTitle = $("alert-dialog-title");
+  const alertDialogScope = $("alert-dialog-scope");
+  const alertNameInput = $("alert-name");
+  const alertOperatorSelect = $("alert-operator");
+  const alertRhsModeSelect = $("alert-rhs-mode");
+  const alertRhsRow = $("alert-rhs-row");
+  const alertThresholdRow = $("alert-threshold-row");
+  const alertPriceInput = $("alert-price");
+  const alertTriggerSelect = $("alert-trigger");
+  const alertExpireInput = $("alert-expire");
+  const alertDialogError = $("alert-dialog-error");
+  const saveAlertButton = $("save-alert-dialog");
   const appearanceBtn = $("appearance-btn");
   const appearancePopover = $("appearance-popover");
   const appearanceInputs = [...app.querySelectorAll("[data-setting]")];
@@ -471,6 +529,22 @@ export function mountApp(root) {
   let workspace = null;
   let drawingSettings = null;
   let chartSettings = null;
+  let alertProvider = null;
+  let alertDialogState = null;
+  const alertFeed = new MockFeed({ delay: 0 });
+  const liveAlertBars = new Map();
+  const alertDataSource = {
+    async load(symbol, timeframe) {
+      const parsed = parseTimeframe(timeframe);
+      if (!parsed) return [];
+      const key = `${symbol}|${formatTimeframe(parsed)}`;
+      const base = alertFeed.snapshot(symbol, parsed);
+      const live = liveAlertBars.get(key) ?? [];
+      const merged = new Map(base.map((bar) => [bar.t, bar]));
+      for (const bar of live) merged.set(bar.t, bar);
+      return [...merged.values()].sort((left, right) => left.t - right.t);
+    },
+  };
   const cellUi = new Map();
   const overlayNodes = [toolHint, drawingStyle, replayBar, loading];
 
@@ -653,6 +727,7 @@ export function mountApp(root) {
       activeStudies.appendChild(row);
     }
     updateStudyCount();
+    syncStudyAlertBindings();
   }
 
   let compareSeries = [];
@@ -920,57 +995,146 @@ export function mountApp(root) {
     syncReplay(null);
   }
 
+  function operatorLabel(operator) {
+    if (operator === "crossesAbove") return "crosses above";
+    if (operator === "crossesBelow") return "crosses below";
+    return "crosses";
+  }
+
+  function triggerLabel(trigger) {
+    if (trigger === "oncePerBar") return "once per bar";
+    if (trigger === "oncePerBarClose") return "once per bar close";
+    if (trigger === "oncePerMinute") return "once per minute";
+    return "once";
+  }
+
+  function operandText(operand) {
+    if (!operand) return "—";
+    if (operand.kind === "price") return "price";
+    if (operand.kind === "constant") return Number(operand.value).toFixed(2);
+    return `${operand.studyName} · ${operand.plotId}`;
+  }
+
+  function alertStatus(definition) {
+    if (definition.stale) return "stale";
+    if (!definition.enabled) return "disabled";
+    if (definition.expireAt != null && definition.expireAt <= Date.now()) return "expired";
+    if (definition.trigger === "once" && definition.lastTriggeredAt != null) return "triggered";
+    return "armed";
+  }
+
+  function activeAlertCount() {
+    if (!alertProvider) return 0;
+    return alertProvider.list().filter((definition) => {
+      const status = alertStatus(definition);
+      return status === "armed";
+    }).length;
+  }
+
   function renderAlerts() {
     if (!activeAlerts) return;
-    const alerts = chart.getAlerts();
-    const history = chart.getAlertHistory();
-    alertCount.textContent = String(alerts.filter((alert) => alert.triggeredAt == null).length);
+    const definitions = alertProvider?.list() ?? [];
+    const history = alertProvider?.history() ?? [];
+    alertCount.textContent = String(activeAlertCount());
     activeAlerts.innerHTML = "";
-    for (const alert of alerts) {
+    if (!definitions.length) {
+      const empty = document.createElement("p");
+      empty.className = "alert-empty";
+      empty.textContent = "No alerts yet. Create a price alert or right-click an indicator.";
+      activeAlerts.appendChild(empty);
+    }
+    for (const definition of definitions) {
+      const status = alertStatus(definition);
       const row = document.createElement("div");
       row.className = "alert-row";
-      if (alert.triggeredAt != null) row.classList.add("is-triggered");
+      row.dataset.alertId = definition.id;
+      row.dataset.alertStatus = status;
+      if (status !== "armed") row.classList.add(`is-${status}`);
+      const body = document.createElement("div");
+      body.className = "alert-row__body";
       const name = document.createElement("span");
       name.className = "alert-row__name";
-      name.textContent = alert.label;
+      name.textContent = definition.name;
+      const meta = document.createElement("span");
+      meta.className = "alert-row__meta";
+      const scope = definition.alertType === "price"
+        ? definition.symbol
+        : `${definition.symbol} · ${definition.timeframe ?? "—"}`;
+      meta.textContent = `${scope} · ${definition.alertType === "price" ? "price line" : "marker"} · ${triggerLabel(definition.trigger)}`;
       const condition = document.createElement("span");
       condition.className = "alert-row__condition";
-      condition.textContent = `${alert.comparison.replace("-", " ")} ${alert.price}`;
+      condition.textContent = `${operandText(definition.lhs)} ${operatorLabel(definition.operator)} ${operandText(definition.rhs)}`;
+      body.append(name, meta, condition);
+      if (definition.error) {
+        const error = document.createElement("span");
+        error.className = "alert-row__error";
+        error.textContent = definition.error;
+        body.appendChild(error);
+      }
+      const stateBadge = document.createElement("span");
+      stateBadge.className = "alert-row__state";
+      stateBadge.textContent = status;
+      const actions = document.createElement("div");
+      actions.className = "alert-row__actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "btn btn--ghost alert-edit";
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => openEditAlert(definition));
+      actions.appendChild(edit);
+      if (status === "triggered" || status === "disabled" || status === "stale") {
+        const rearm = document.createElement("button");
+        rearm.type = "button";
+        rearm.className = "btn btn--ghost alert-rearm";
+        rearm.textContent = "Re-arm";
+        rearm.addEventListener("click", async () => {
+          await alertProvider?.rearm?.(definition.id);
+          renderAlerts();
+        });
+        actions.appendChild(rearm);
+      }
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.className = "icon-btn icon-btn--small";
-      remove.setAttribute("aria-label", `Remove ${alert.label}`);
+      remove.className = "icon-btn icon-btn--small alert-delete";
+      remove.setAttribute("aria-label", `Delete ${definition.name}`);
       remove.textContent = "×";
-      remove.addEventListener("click", () => {
-        chart.removeAlert(alert.id);
+      remove.addEventListener("click", async () => {
+        await alertProvider?.delete(definition.id);
         renderAlerts();
       });
-      row.append(name, condition, remove);
+      actions.appendChild(remove);
+      row.append(body, stateBadge, actions);
       activeAlerts.appendChild(row);
     }
     alertHistory.innerHTML = "";
-    for (const event of history.slice(-5).reverse()) {
+    if (history.length) {
+      const heading = document.createElement("div");
+      heading.className = "alert-history__title";
+      heading.textContent = "Recent triggers";
+      alertHistory.appendChild(heading);
+    }
+    for (const event of history.slice(-8).reverse()) {
       const item = document.createElement("div");
       item.className = "alert-history__item";
-      item.textContent = `${new Date(event.time).toISOString().slice(0, 10)} · ${event.message}`;
+      item.dataset.alertEventId = event.id;
+      item.textContent = `${new Date(event.triggeredAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · ${event.message}`;
       alertHistory.appendChild(item);
     }
   }
 
   function positionPopover(popover, trigger) {
     const rect = trigger.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 24);
+    const width = Math.min(360, window.innerWidth - 24);
     popover.style.width = `${width}px`;
     popover.style.left = `${Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))}px`;
     popover.style.top = `${rect.bottom + 8}px`;
   }
 
-  function openAlerts(prefill) {
+  function openAlertManager() {
+    if (!alertProvider) return;
     positionPopover(alertPopover, alertsBtn);
     alertPopover.hidden = false;
     alertsBtn.setAttribute("aria-expanded", "true");
-    const priceValue = prefill?.price != null ? prefill.price : chart.store.last()?.c;
-    alertPrice.value = priceValue != null ? String(Number(priceValue).toFixed(2)) : "";
     renderAlerts();
     document.addEventListener("pointerdown", onAlertOutside, true);
   }
@@ -984,6 +1148,257 @@ export function mountApp(root) {
   function onAlertOutside(event) {
     if (alertPopover.contains(event.target) || alertsBtn.contains(event.target)) return;
     closeAlerts();
+  }
+
+  function toLocalDateTime(timestamp) {
+    if (timestamp == null || !Number.isFinite(timestamp)) return "";
+    const date = new Date(timestamp);
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  function fromLocalDateTime(value) {
+    if (!value) return null;
+    const parsed = new Date(value).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function showAlertDialogError(message) {
+    alertDialogError.textContent = message ?? "";
+    alertDialogError.hidden = !message;
+  }
+
+  function syncAlertDialogFields() {
+    if (!alertDialogState) return;
+    const isPlot = alertDialogState.alertType === "plot";
+    alertRhsRow.hidden = !isPlot;
+    alertThresholdRow.hidden = isPlot && alertDialogState.rhsMode === "price";
+    alertRhsModeSelect.value = alertDialogState.rhsMode ?? "constant";
+    alertDialogScope.textContent = isPlot
+      ? `${alertDialogState.symbol} · ${alertDialogState.timeframe} · ${alertDialogState.studyLabel}`
+      : `${alertDialogState.symbol} · price-only (shared across intervals)`;
+  }
+
+  function openAlertDialog(config) {
+    alertDialogState = config;
+    showAlertDialogError("");
+    alertDialogTitle.textContent = config.mode === "edit" ? "Edit alert" : config.alertType === "plot" ? "Create indicator alert" : "Create price alert";
+    saveAlertButton.textContent = config.mode === "edit" ? "Update alert" : "Create alert";
+    alertNameInput.value = config.name ?? "";
+    alertOperatorSelect.value = config.operator ?? "crossesAbove";
+    alertTriggerSelect.value = config.trigger ?? "once";
+    alertPriceInput.value = config.price != null && Number.isFinite(config.price)
+      ? String(Number(Number(config.price).toFixed(6)))
+      : "";
+    alertExpireInput.value = toLocalDateTime(config.expireAt);
+    syncAlertDialogFields();
+    alertDialog.hidden = false;
+    requestAnimationFrame(() => alertNameInput.focus());
+  }
+
+  function openPriceAlertDialog(prefill = {}) {
+    if (!alertProvider || !chart) return;
+    const price = prefill.price != null && Number.isFinite(prefill.price)
+      ? prefill.price
+      : chart.store.last()?.c ?? 0;
+    openAlertDialog({
+      mode: "create",
+      alertType: "price",
+      symbol: prefill.symbol ?? chart.symbol,
+      name: prefill.name ?? `${prefill.symbol ?? chart.symbol} price alert`,
+      price,
+      operator: prefill.operator ?? "crossesAbove",
+      trigger: prefill.trigger ?? "once",
+    });
+  }
+
+  function openPlotAlertDialog(prefill = {}) {
+    if (!alertProvider || !chart) return;
+    let descriptor = null;
+    if (prefill.studyInstanceId) {
+      descriptor = chart.getStudyAlertDescriptor(prefill.studyInstanceId);
+    } else {
+      const evaluation = chart.getStudyEvaluations()[0];
+      if (evaluation) descriptor = chart.getStudyAlertDescriptor(evaluation.instance.id);
+    }
+    if (!descriptor) {
+      toast("Add an indicator before creating a plot alert");
+      return;
+    }
+    const plotId = prefill.plotId
+      ?? descriptor.plots.find((plot) => plot.visible)?.id
+      ?? descriptor.plots[0]?.id
+      ?? null;
+    const operand = plotId ? chart.createStudyPlotOperand(descriptor.instanceId, plotId) : null;
+    if (!operand) {
+      toast("That indicator plot is unavailable");
+      return;
+    }
+    openAlertDialog({
+      mode: "create",
+      alertType: "plot",
+      symbol: chart.symbol,
+      timeframe: formatTimeframe(chart.timeframe),
+      studyInstanceId: descriptor.instanceId,
+      studyLabel: descriptor.studyName,
+      operand,
+      name: `${descriptor.studyName} alert`,
+      price: chart.store.last()?.c ?? 0,
+      rhsMode: "price",
+      operator: "crossesAbove",
+      trigger: "once",
+    });
+  }
+
+  function openEditAlert(definition) {
+    if (!alertProvider) return;
+    const isPlot = definition.alertType === "plot";
+    const operand = definition.lhs.kind === "studyPlot"
+      ? definition.lhs
+      : definition.rhs.kind === "studyPlot"
+        ? definition.rhs
+        : null;
+    openAlertDialog({
+      mode: "edit",
+      id: definition.id,
+      alertType: definition.alertType,
+      symbol: definition.symbol,
+      timeframe: definition.timeframe,
+      studyLabel: operand?.studyName ?? definition.name,
+      operand,
+      name: definition.name,
+      operator: definition.operator,
+      trigger: definition.trigger,
+      price: definition.rhs.kind === "constant"
+        ? definition.rhs.value
+        : definition.lhs.kind === "constant"
+          ? definition.lhs.value
+          : chart?.store.last()?.c ?? 0,
+      rhsMode: isPlot
+        ? definition.rhs.kind === "price" ? "price" : "constant"
+        : "constant",
+      expireAt: definition.expireAt,
+      definition,
+    });
+  }
+
+  async function saveAlertDialog() {
+    if (!alertProvider || !alertDialogState) return;
+    const state = alertDialogState;
+    const name = alertNameInput.value.trim();
+    if (!name) {
+      showAlertDialogError("Enter an alert name.");
+      return;
+    }
+    const operator = alertOperatorSelect.value;
+    const trigger = alertTriggerSelect.value;
+    const expireAt = fromLocalDateTime(alertExpireInput.value);
+    const price = Number(alertPriceInput.value);
+    try {
+      if (state.alertType === "price") {
+        if (!Number.isFinite(price)) {
+          showAlertDialogError("Enter a valid price level.");
+          return;
+        }
+        const input = {
+          name,
+          symbol: state.symbol,
+          alertType: "price",
+          display: "priceLine",
+          lhs: { kind: "price" },
+          rhs: { kind: "constant", value: price },
+          operator,
+          trigger,
+          enabled: true,
+          ...(expireAt != null ? { expireAt } : {}),
+        };
+        if (state.mode === "edit" && state.id) await alertProvider.update(state.id, input);
+        else await alertProvider.create(input);
+      } else {
+        const rhsMode = alertRhsModeSelect.value;
+        if (rhsMode === "constant" && !Number.isFinite(price)) {
+          showAlertDialogError("Enter a valid price level.");
+          return;
+        }
+        const input = {
+          name,
+          symbol: state.symbol,
+          timeframe: state.timeframe,
+          alertType: "plot",
+          display: "marker",
+          lhs: state.operand,
+          rhs: rhsMode === "price" ? { kind: "price" } : { kind: "constant", value: price },
+          operator,
+          trigger,
+          enabled: true,
+          ...(expireAt != null ? { expireAt } : {}),
+        };
+        if (state.mode === "edit" && state.id) await alertProvider.update(state.id, input);
+        else await alertProvider.create(input);
+      }
+      alertDialog.hidden = true;
+      alertDialogState = null;
+      renderAlerts();
+      toast(state.mode === "edit" ? "Alert updated" : "Alert created");
+    } catch (error) {
+      showAlertDialogError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function closeAlertDialog() {
+    alertDialog.hidden = true;
+    alertDialogState = null;
+    showAlertDialogError("");
+  }
+
+  function pushAlertTick({ symbol = chart?.symbol, timeframe = chart ? formatTimeframe(chart.timeframe) : "1m", close = null } = {}) {
+    const parsed = parseTimeframe(timeframe);
+    if (!parsed || !symbol) return null;
+    const key = `${symbol}|${formatTimeframe(parsed)}`;
+    const live = liveAlertBars.get(key) ?? [];
+    const base = alertFeed.snapshot(symbol, parsed);
+    const last = live[live.length - 1] ?? base[base.length - 1];
+    if (!last) return null;
+    const next = nextStreamingBar(last);
+    const closeValue = Number.isFinite(close) ? close : next.c;
+    const step = timeframeStepMs(parsed) ?? 86_400_000;
+    const bar = {
+      ...next,
+      t: last.t + step,
+      c: closeValue,
+      h: Math.max(next.o, closeValue) + Math.abs(next.o) * 0.0005,
+      l: Math.min(next.o, closeValue) - Math.abs(next.o) * 0.0005,
+    };
+    liveAlertBars.set(key, [...live, bar]);
+    if (
+      chart &&
+      chart.symbol === symbol &&
+      formatTimeframe(chart.timeframe) === formatTimeframe(parsed)
+    ) {
+      chart.pushBar(bar);
+    }
+    return bar;
+  }
+
+  async function pushSimulatedAlertTick() {
+    if (!alertProvider) return;
+    const timeframe = chart ? formatTimeframe(chart.timeframe) : "1m";
+    pushAlertTick({ timeframe });
+    if (timeframe !== "1m") pushAlertTick({ timeframe: "1m" });
+    await alertProvider.evaluateNow();
+    renderAlerts();
+    toast("Simulated tick pushed");
+  }
+
+  function syncStudyAlertBindings() {
+    if (!alertProvider || !workspace) return;
+    const bindings = [];
+    for (const cell of workspace.cells) {
+      const cellChart = cell.chart;
+      if (!cellChart) continue;
+      bindings.push(...cellChart.getStudyAlertBindings());
+    }
+    void alertProvider.reconcileStudies(bindings);
   }
 
   function appearanceColor(key) {
@@ -1240,6 +1655,7 @@ export function mountApp(root) {
       settings: cell.settings,
       studyInstances: cell.studyInstances,
       paneLayout: cell.paneLayout,
+      alertProvider,
       storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
       onTextRequest: (tool) => {
         const fallback = tool === "text" ? "Text" : "Note";
@@ -1286,17 +1702,13 @@ export function mountApp(root) {
         cellUiFor(cell).scaleMode = mode;
         if (isActiveCell(cell)) updateScaleButton(mode);
       },
-      onAlert: (events) => {
-        if (!isActiveCell(cell)) return;
-        for (const event of events) toast(`Alert: ${event.message}`);
-        renderAlerts();
-      },
       onSymbol: ({ symbol, timeframe }) => {
         if (!isActiveCell(cell)) return;
         symbolSelect.value = symbol;
         renderTimeframeOptions(chart);
         setTimeframeSelect(timeframe);
         $("status-bars").textContent = `${symbol} · ${timeframeLabel(timeframe)}`;
+        syncStudyAlertBindings();
       },
       onTimeframeConfig: ({ symbol, timeframe, reason }) => {
         if (!isActiveCell(cell)) return;
@@ -1305,6 +1717,7 @@ export function mountApp(root) {
         if (reason) toast(reason);
         drawingSettings?.render();
         $("status-bars").textContent = `${symbol} · ${timeframeLabel(timeframe)}`;
+        syncStudyAlertBindings();
       },
       onChartType: (chartType) => {
         if (!isActiveCell(cell)) return;
@@ -1318,6 +1731,41 @@ export function mountApp(root) {
       },
     };
   }
+
+  alertProvider = getSharedLocalAlertProvider({
+    dataSource: alertDataSource,
+    resolveStudyPlot: createStudyPlotResolver(),
+    pollMs: 1_500,
+    priceTimeframe: "1m",
+  });
+  alertProvider.subscribe(() => {
+    renderAlerts();
+    alertCount.textContent = String(activeAlertCount());
+  });
+  alertProvider.subscribeEvents((event) => {
+    toast(`Alert: ${event.message}`);
+    renderAlerts();
+  });
+  window.__alertProvider = alertProvider;
+  window.__alerts = {
+    provider: alertProvider,
+    list: () => alertProvider.list(),
+    history: () => alertProvider.history(),
+    evaluate: () => alertProvider.evaluateNow(),
+    pushTick: async (options = {}) => {
+      const bar = pushAlertTick(options);
+      await alertProvider.evaluateNow();
+      renderAlerts();
+      return bar;
+    },
+    openCreatePrice: () => openPriceAlertDialog(),
+    openCreatePlot: (studyInstanceId, plotId) => openPlotAlertDialog({ studyInstanceId, plotId }),
+    syncStudies: () => syncStudyAlertBindings(),
+    last: async (symbol, timeframe) => {
+      const bars = await alertDataSource.load(symbol, timeframe);
+      return bars[bars.length - 1] ?? null;
+    },
+  };
 
   workspace = mountWorkspace({
     grid: workspaceGrid,
@@ -1339,10 +1787,10 @@ export function mountApp(root) {
       chartType: "candle",
     },
     chartOptions: chartOptionsForCell,
-    onIndicatorMenu: (cellId, studyId, point) => {
+    onIndicatorMenu: (cellId, studyId, point, plotId = null) => {
       if (workspace.activeCellId !== cellId) workspace.activate(cellId);
       if (!workspace.getChart(cellId)) return;
-      contextMenu?.openIndicatorAt({ x: point.x, y: point.y, studyId, anchor: point.anchor });
+      contextMenu?.openIndicatorAt({ x: point.x, y: point.y, studyId, plotId, anchor: point.anchor });
     },
     onIndicatorSettings: (cellId, studyId) => {
       if (workspace.activeCellId !== cellId) workspace.activate(cellId);
@@ -1438,7 +1886,9 @@ export function mountApp(root) {
     toast,
     openChartSettings: () => chartSettings?.open(),
     openStudySettings,
-    openAlerts,
+    openPriceAlert: openPriceAlertDialog,
+    openPlotAlert: openPlotAlertDialog,
+    openAlertManager,
     openDrawingStyle: (id) => {
       chart.selectDrawing(id);
       drawingSettings?.render();
@@ -1464,7 +1914,7 @@ export function mountApp(root) {
     }
     event.preventDefault();
     chart?.host.focus({ preventScroll: true });
-    contextMenu.openAtClientPoint(event.clientX, event.clientY);
+    contextMenu.openAtClientPoint(event.clientX, event.clientY, event.target);
   });
 
   workspaceCount.textContent = String(workspace.state.cells.length);
@@ -1620,27 +2070,32 @@ export function mountApp(root) {
   });
   $("replay-exit").addEventListener("click", exitReplay);
   alertsBtn.addEventListener("click", () => {
-    if (alertPopover.hidden) openAlerts();
+    if (alertPopover.hidden) openAlertManager();
     else closeAlerts();
   });
   $("close-alerts").addEventListener("click", closeAlerts);
-  $("add-alert-btn").addEventListener("click", () => {
-    const price = Number(alertPrice.value);
-    if (!Number.isFinite(price)) {
-      toast("Enter a valid alert price");
-      return;
+  $("new-price-alert-btn").addEventListener("click", () => openPriceAlertDialog());
+  $("new-plot-alert-btn").addEventListener("click", () => openPlotAlertDialog());
+  alertRhsModeSelect.addEventListener("change", () => {
+    if (alertDialogState) alertDialogState.rhsMode = alertRhsModeSelect.value;
+    syncAlertDialogFields();
+  });
+  $("close-alert-dialog").addEventListener("click", closeAlertDialog);
+  $("cancel-alert-dialog").addEventListener("click", closeAlertDialog);
+  for (const node of alertDialog.querySelectorAll("[data-close-alert-dialog]")) {
+    node.addEventListener("click", closeAlertDialog);
+  }
+  saveAlertButton.addEventListener("click", () => void saveAlertDialog());
+  alertDialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAlertDialog();
+    } else if (event.key === "Enter" && !(event.target instanceof HTMLSelectElement)) {
+      event.preventDefault();
+      void saveAlertDialog();
     }
-    chart.addAlert(price, alertComparison.value, alertLabel.value.trim() || "Price alert");
-    alertLabel.value = "";
-    renderAlerts();
-    toast("Alert added");
   });
-  $("tick-btn").addEventListener("click", () => {
-    const last = chart.store.last();
-    if (!last) return;
-    chart.pushBar(nextStreamingBar(last));
-    renderAlerts();
-  });
+  $("tick-btn").addEventListener("click", () => void pushSimulatedAlertTick());
   appearanceBtn.addEventListener("click", () => {
     if (!chartSettings) return;
     if (chartSettings.isOpen) chartSettings.close();
@@ -1758,6 +2213,9 @@ export function mountApp(root) {
     } else if (event.key === "Escape" && chartSettings?.isOpen) {
       event.stopPropagation();
       chartSettings.close();
+    } else if (event.key === "Escape" && !alertDialog.hidden) {
+      event.stopPropagation();
+      closeAlertDialog();
     } else if (event.key === "Escape" && !alertPopover.hidden) {
       event.stopPropagation();
       closeAlerts();

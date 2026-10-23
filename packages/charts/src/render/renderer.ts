@@ -10,7 +10,8 @@ import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
-import type { AlertDefinition } from "../core/alerts.js";
+import { alertConstantLevel } from "@terminal/alerts-core";
+import type { AlertDefinition } from "@terminal/alerts-core";
 import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
@@ -181,6 +182,16 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
   },
 };
 
+export interface AlertMarker {
+  id: string;
+  alertId: string;
+  label: string;
+  time: number;
+  value: number;
+  paneId?: string;
+  scaleId?: string | null;
+}
+
 export interface RenderState {
   layout: ChartLayout;
   theme: ChartTheme;
@@ -210,6 +221,7 @@ export interface RenderState {
   hoveredHandle: DrawingHandleHover | null;
   pending: PendingPreview | null;
   alerts: readonly AlertDefinition[];
+  alertMarkers: readonly AlertMarker[];
   showCurrentPrice: boolean;
   paneScales?: ReadonlyMap<string, PriceScale>;
   screenFor: (drawing: Drawing) => ScreenPoint[];
@@ -1228,12 +1240,15 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
     ctx.font = `11px ${FONT_STACK}`;
   }
 
-  // Price alert levels are painted from the live alert engine.
+  // Price alert levels come from the host provider and are painted here only.
   if (mainVisible && theme.alertLinesVisible !== false) {
     const alertDash =
       theme.alertLineStyle === "solid" ? [] : theme.alertLineStyle === "dotted" ? [1, 3] : [5, 4];
     for (const alert of state.alerts) {
-      const y = priceScale.toY(alert.price);
+      if (alert.display !== "priceLine") continue;
+      const level = alertConstantLevel(alert);
+      if (level == null) continue;
+      const y = priceScale.toY(level);
       if (y < main.top + 8 || y > main.bottom - 8) continue;
       ctx.save();
       ctx.strokeStyle = theme.alertLineColor ?? theme.accent;
@@ -1246,7 +1261,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.restore();
 
       if (theme.alertLabelsVisible !== false) {
-        const text = alert.label.length > 32 ? `${alert.label.slice(0, 31)}…` : alert.label;
+        const text = alert.name.length > 32 ? `${alert.name.slice(0, 31)}…` : alert.name;
         ctx.save();
         ctx.font = `600 10px ${FONT_STACK}`;
         const textWidth = ctx.measureText(text).width;
@@ -1263,6 +1278,49 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         ctx.fillText(text, chipX + 8, chipY + 7);
         ctx.restore();
       }
+    }
+  }
+
+  // Plot alert trigger markers are painted from provider-owned history.
+  if (theme.alertLinesVisible !== false) {
+    for (const marker of state.alertMarkers) {
+      let pane: { top: number; bottom: number } | null = null;
+      let scale: PriceScale | null = null;
+      if (marker.paneId) {
+        const paneRect = layout.panes?.find((item) => item.id === marker.paneId);
+        if (!paneRect || !paneRect.visible) continue;
+        pane = paneRect;
+        scale = marker.scaleId
+          ? state.paneScales?.get(marker.scaleId) ?? null
+          : paneRect.main
+            ? priceScale
+            : null;
+      } else {
+        pane = layout.main;
+        scale = marker.scaleId ? state.paneScales?.get(marker.scaleId) ?? null : priceScale;
+      }
+      if (!pane || !scale) continue;
+      const displayIndex = state.series.displayIndexForTime(marker.time);
+      if (displayIndex < 0) continue;
+      const x = timeScale.xForIndex(displayIndex);
+      if (x < plotLeft - 6 || x > plotRight + 6) continue;
+      const y = scale.toY(marker.value);
+      if (y < pane.top + 2 || y > Math.min(pane.bottom, plotBottom) - 2) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.lineTo(5, 0);
+      ctx.lineTo(0, 5);
+      ctx.lineTo(-5, 0);
+      ctx.closePath();
+      ctx.fillStyle = theme.accent;
+      ctx.globalAlpha = 0.95;
+      ctx.fill();
+      ctx.strokeStyle = theme.chip;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
     }
   }
 

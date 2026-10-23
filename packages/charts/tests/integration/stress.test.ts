@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { AlertEngine } from "../../src/core/alerts.js";
 import { buildCompareOverlay } from "../../src/core/compare.js";
 import { generateDailyBars, normalizeBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import { parseChartDocument } from "../../src/core/document.js";
@@ -57,17 +56,6 @@ describe("stress and fuzz", () => {
     }
     const overlay = buildCompareOverlay(replay.bars, { id: "spy", symbol: "SPY", bars }, 100);
     expect(overlay.points.length).toBe(replay.bars.length);
-  });
-
-  it("does not duplicate alert events after a trigger", () => {
-    const engine = new AlertEngine();
-    engine.add({ id: "a", label: "A", price: 50, comparison: "above", enabled: true });
-    let fired = 0;
-    for (const bar of bars.slice(0, 500)) {
-      fired += engine.evaluate(bar).length;
-    }
-    expect(fired).toBe(1);
-    expect(engine.history()).toHaveLength(1);
   });
 
   it("rejects malformed documents and leaves valid ones parseable", () => {

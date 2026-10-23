@@ -118,6 +118,7 @@ function state(evaluations: StudyEvaluation[]): RenderState {
     hoveredHandle: null,
     pending: null,
     alerts: [],
+    alertMarkers: [],
     showCurrentPrice: true,
     screenFor: () => [],
   };

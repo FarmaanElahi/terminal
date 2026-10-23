@@ -39,6 +39,10 @@ await page.evaluate(() => {
   localStorage.removeItem("meridian:workspace:v1");
   localStorage.removeItem("meridian:workspace:panel");
   localStorage.removeItem("meridian:theme");
+  localStorage.removeItem("terminal.alerts.v1:definitions");
+  localStorage.removeItem("terminal.alerts.v1:events");
+  localStorage.removeItem("terminal.alerts.v1:states");
+  localStorage.removeItem("terminal.alerts.v1:leader");
 });
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(250);
@@ -1561,28 +1565,217 @@ await page.locator("#clear-compare-btn").click();
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(80);
 
-// Alert definition, tick evaluation, and history.
+// Alerts are host-level: provider CRUD, one price-line render cache per chart,
+// explicit trigger delivery, and an event-only crossing evaluator.
+await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
+const alertScope = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const timeframe = document.querySelector("#timeframe-select")?.value || "1D";
+  const last = await window.__alerts.last(chart.symbol, "1m");
+  return { symbol: chart.symbol, timeframe, close: last?.c ?? chart.store.last()?.c ?? 100 };
+});
 await page.locator("#alerts-btn").click();
-await page.locator("#alert-price").fill("0");
-await page.locator("#alert-comparison").selectOption("above");
-await page.locator("#alert-label").fill("Always on");
-await page.locator("#add-alert-btn").click();
-await page.waitForTimeout(80);
-await page.locator("#tick-btn").click();
-await page.waitForTimeout(120);
-report.alerts = await page.evaluate(() => {
+await page.locator("#new-price-alert-btn").click();
+await page.locator("#alert-name").fill("Price cross");
+await page.locator("#alert-price").fill((alertScope.close + 1).toFixed(2));
+await page.locator("#alert-operator").selectOption("crossesAbove");
+await page.locator("#alert-trigger").selectOption("once");
+await page.locator("#save-alert-dialog").click();
+await page.waitForTimeout(250);
+const createdPrice = await page.evaluate(() => {
+  const definition = window.__alertProvider.list()[0];
   const chart = window.__chart;
   return {
-    alerts: chart.getAlerts().length,
-    history: chart.getAlertHistory().length,
-    active: chart.getAlerts().filter((alert) => alert.triggeredAt == null).length,
+    count: window.__alertProvider.list().length,
+    name: definition?.name,
+    display: definition?.display,
+    alertType: definition?.alertType,
+    chartAlerts: chart.getAlerts().length,
+    chartDisplay: chart.getAlerts()[0]?.display,
+    id: definition?.id,
   };
 });
-if (report.alerts.alerts !== 1 || report.alerts.history < 1) {
-  throw new Error("Alert evaluation did not fire on a pushed tick.");
+if (createdPrice.count !== 1 || createdPrice.chartAlerts !== 1 ||
+    createdPrice.display !== "priceLine" || createdPrice.chartDisplay !== "priceLine") {
+  throw new Error(`Price alert creation did not reach the chart cache: ${JSON.stringify(createdPrice)}`);
 }
-await page.locator(".alert-row .icon-btn").first().click();
-await page.locator("#close-alerts").click();
+if (await page.locator("#alert-popover").isHidden()) await page.locator("#alerts-btn").click();
+await page.locator(`.alert-row[data-alert-id="${createdPrice.id}"] .alert-edit`).click();
+await page.locator("#alert-name").fill("Price cross edited");
+await page.locator("#alert-price").fill((alertScope.close + 2).toFixed(2));
+await page.locator("#save-alert-dialog").click();
+await page.waitForTimeout(180);
+const editedPrice = await page.evaluate((id) => window.__alertProvider.get(id), createdPrice.id);
+if (editedPrice?.name !== "Price cross edited" || editedPrice?.rhs.value !== Number((alertScope.close + 2).toFixed(2))) {
+  throw new Error(`Price alert edit did not persist: ${JSON.stringify(editedPrice)}`);
+}
+if (await page.locator("#alert-popover").isHidden()) await page.locator("#alerts-btn").click();
+await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
+await page.evaluate(async ({ symbol, close }) => {
+  await window.__alerts.pushTick({ symbol, timeframe: "1m", close: close + 6 });
+}, alertScope);
+await page.waitForTimeout(300);
+report.alerts = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const definition = window.__alertProvider.get(id);
+  const history = window.__alertProvider.history();
+  return {
+    alerts: chart.getAlerts().length,
+    history: history.length,
+    chartHistory: chart.getAlertHistory().length,
+    triggeredName: history.at(-1)?.alertName,
+    direction: history.at(-1)?.direction,
+    toast: [...document.querySelectorAll("#toasts .toast")].map((node) => node.textContent).join(" | "),
+    status: document.querySelector(`.alert-row[data-alert-id="${id}"]`)?.dataset.alertStatus ?? null,
+    historyRows: document.querySelectorAll("#alert-history .alert-history__item").length,
+    lastTriggeredAt: definition?.lastTriggeredAt ?? null,
+  };
+}, createdPrice.id);
+if (report.alerts.history !== 1 || report.alerts.chartHistory !== 1 ||
+    report.alerts.direction !== "above" || !report.alerts.toast.includes("Alert:") ||
+    report.alerts.historyRows < 1 || report.alerts.lastTriggeredAt == null) {
+  throw new Error(`Price alert crossing did not deliver exactly once: ${JSON.stringify(report.alerts)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-alert-price.png"), fullPage: false });
+
+// Plot alert from an indicator row context menu. The marker must render from
+// provider history, not from a chart-owned evaluator.
+const plotSetup = await page.evaluate(async () => {
+  const chart = window.__chart;
+  let evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "ema");
+  if (!evaluation) {
+    chart.addStudy("ema", { length: 20, source: "close" });
+    evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "ema");
+  }
+  if (!evaluation) return null;
+  const values = evaluation.result.plots.ema?.values ?? [];
+  const emaValue = values[values.length - 1];
+  const close = chart.store.last()?.c;
+  const timeframe = document.querySelector("#timeframe-select")?.value || "1D";
+  if (emaValue == null || close == null) return null;
+  return {
+    instanceId: evaluation.instance.id,
+    emaValue,
+    close,
+    timeframe,
+    symbol: chart.symbol,
+    operator: emaValue < close ? "crossesAbove" : "crossesBelow",
+    extreme: emaValue < close ? close * 0.1 : close * 10,
+  };
+});
+if (!plotSetup) throw new Error("Could not resolve an EMA study for the plot alert.");
+const emaStudyId = plotSetup.instanceId;
+await page.evaluate((studyId) => {
+  const row = document.querySelector(`.chart-legend__study[data-study-id="${studyId}"]`);
+  if (!row) throw new Error("EMA legend row is missing");
+  const rect = row.getBoundingClientRect();
+  row.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    button: 2,
+    clientX: rect.left + rect.width / 2,
+    clientY: rect.top + rect.height / 2,
+  }));
+}, emaStudyId);
+await page.waitForTimeout(120);
+await page.getByRole("menuitem", { name: /Create alert for/ }).click();
+await page.locator("#alert-name").fill("EMA price cross");
+await page.locator("#alert-operator").selectOption(plotSetup.operator);
+await page.locator("#alert-trigger").selectOption("once");
+await page.locator("#save-alert-dialog").click();
+await page.waitForTimeout(220);
+const createdPlot = await page.evaluate(() => {
+  const definition = window.__alertProvider.list().find((item) => item.alertType === "plot");
+  return definition
+    ? {
+        id: definition.id,
+        alertType: definition.alertType,
+        display: definition.display,
+        timeframe: definition.timeframe,
+        studyType: definition.lhs.kind === "studyPlot" ? definition.lhs.studyType : null,
+        studyName: definition.lhs.kind === "studyPlot" ? definition.lhs.studyName : null,
+      }
+    : null;
+});
+if (!createdPlot || createdPlot.alertType !== "plot" || createdPlot.display !== "marker" ||
+    createdPlot.timeframe !== plotSetup.timeframe || createdPlot.studyType !== "ema") {
+  throw new Error(`Plot alert context creation was not explicit: ${JSON.stringify(createdPlot)}`);
+}
+await page.evaluate(async (setup) => {
+  await window.__alerts.pushTick({ symbol: setup.symbol, timeframe: setup.timeframe, close: setup.extreme });
+}, plotSetup);
+await page.waitForTimeout(320);
+report.plotAlert = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const definition = window.__alertProvider.get(id);
+  const event = window.__alertProvider.history({ alertId: id }).at(-1);
+  return {
+    enabled: definition?.enabled,
+    markers: chart.getAlertMarkers().filter((marker) => marker.alertId === id).length,
+    chartHistory: chart.getAlertHistory().filter((item) => item.alertId === id).length,
+    eventValue: event?.value ?? null,
+    eventMarkerPrice: event?.markerPrice ?? null,
+    timeframe: definition?.timeframe,
+  };
+}, createdPlot.id);
+if (report.plotAlert.markers < 1 || report.plotAlert.chartHistory !== 1 || report.plotAlert.eventValue == null) {
+  throw new Error(`Plot alert did not render a marker from provider history: ${JSON.stringify(report.plotAlert)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-alert-marker.png"), fullPage: false });
+
+// Stale indicator inputs disable evaluation instead of using different math.
+const rsiSetup = await page.evaluate(() => {
+  const chart = window.__chart;
+  let evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "rsi");
+  if (!evaluation) {
+    chart.addStudy("rsi", { length: 14, source: "close" });
+    evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "rsi");
+  }
+  return evaluation ? { instanceId: evaluation.instance.id } : null;
+});
+if (!rsiSetup) throw new Error("Could not resolve an RSI study for the stale alert test.");
+await page.evaluate((instanceId) => window.__alerts.openCreatePlot(instanceId, "rsi"), rsiSetup.instanceId);
+await page.locator("#alert-name").fill("RSI stale test");
+await page.locator("#alert-rhs-mode").selectOption("constant");
+await page.locator("#alert-price").fill("30");
+await page.locator("#save-alert-dialog").click();
+await page.waitForTimeout(180);
+const staleId = await page.evaluate(() => window.__alertProvider.list().find((item) => item.name === "RSI stale test")?.id ?? null);
+if (!staleId) throw new Error("RSI plot alert was not created.");
+await page.evaluate((instanceId) => {
+  window.__chart.updateStudy(instanceId, { length: 21 });
+  window.__alerts.syncStudies();
+}, rsiSetup.instanceId);
+await page.waitForTimeout(180);
+report.staleAlert = await page.evaluate((id) => {
+  const definition = window.__alertProvider.get(id);
+  return {
+    stale: definition?.stale ?? false,
+    enabled: definition?.enabled ?? true,
+    error: definition?.error ?? null,
+    rowStatus: document.querySelector(`.alert-row[data-alert-id="${id}"]`)?.dataset.alertStatus ?? null,
+  };
+}, staleId);
+if (!report.staleAlert.stale || report.staleAlert.enabled || !report.staleAlert.error) {
+  throw new Error(`Stale study inputs did not disable the alert: ${JSON.stringify(report.staleAlert)}`);
+}
+
+// Deleting through the provider removes chart lines/markers.
+await page.evaluate(async ({ priceId, plotId, stale }) => {
+  await window.__alertProvider.delete(priceId);
+  await window.__alertProvider.delete(plotId);
+  await window.__alertProvider.delete(stale);
+}, { priceId: createdPrice.id, plotId: createdPlot.id, stale: staleId });
+await page.waitForTimeout(120);
+report.alertDelete = await page.evaluate(() => ({
+  definitions: window.__alertProvider.list().length,
+  chartAlerts: window.__chart.getAlerts().length,
+  chartMarkers: window.__chart.getAlertMarkers().length,
+}));
+if (report.alertDelete.definitions !== 0 || report.alertDelete.chartAlerts !== 0 || report.alertDelete.chartMarkers !== 0) {
+  throw new Error(`Deleting alerts did not clear provider/chart rendering: ${JSON.stringify(report.alertDelete)}`);
+}
+if (!(await page.locator("#alert-popover").isHidden())) await page.locator("#close-alerts").click();
 await page.waitForTimeout(80);
 
 report.stateRoundtrip = await page.evaluate(() => {
@@ -2153,10 +2346,34 @@ await page.evaluate(() => window.__chart.setSettings({
   appearance: { background: "#101820" },
   statusLine: { title: false, titleMode: "description", volume: false },
 }));
+const persistedAlert = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const definition = await window.__alertProvider.create({
+    name: "Persisted alert",
+    symbol: chart.symbol,
+    alertType: "price",
+    display: "priceLine",
+    lhs: { kind: "price" },
+    rhs: { kind: "constant", value: 999_999 },
+    operator: "crossesAbove",
+    trigger: "once",
+  });
+  return { id: definition.id, symbol: definition.symbol };
+});
 await page.waitForTimeout(260);
 const beforeReload = await state();
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(300);
+const persistedAfterReload = await page.evaluate((id) => ({
+  definitions: window.__alertProvider.list().length,
+  definition: window.__alertProvider.get(id),
+  chartAlerts: window.__chart.getAlerts().some((definition) => definition.id === id),
+}), persistedAlert.id);
+if (!persistedAfterReload.definition || persistedAfterReload.definition.name !== "Persisted alert" ||
+    !persistedAfterReload.chartAlerts) {
+  throw new Error(`Alerts did not survive reload: ${JSON.stringify(persistedAfterReload)}`);
+}
+await page.evaluate((id) => window.__alertProvider.delete(id), persistedAlert.id);
 await page.locator("#timeframe-select").selectOption("1W");
 await page.waitForFunction(() => window.__chart.timeframe === "1W" && window.__chart.store.length > 0);
 await page.waitForTimeout(250);
@@ -2715,7 +2932,10 @@ const ellipsisMenu = await panePage.evaluate(() => {
   };
 });
 if (ellipsisMenu.label !== "Indicator actions" || ellipsisMenu.group !== "Exponential Moving Average" ||
-    !menuButtonBox || !ellipsisMenu.rect || ellipsisMenu.rect.top < menuButtonBox.y) {
+    !menuButtonBox || !ellipsisMenu.rect ||
+    Math.abs(ellipsisMenu.rect.left - menuButtonBox.x) > 2 ||
+    ellipsisMenu.rect.top < 0 ||
+    ellipsisMenu.rect.bottom > 953) {
   throw new Error(`Indicator ellipsis did not open its anchored menu: ${JSON.stringify({ menuButtonBox, ellipsisMenu })}`);
 }
 await panePage.keyboard.press("Escape");
@@ -3011,6 +3231,60 @@ for (const cell of report.workspaceLayout.cells) {
     throw new Error(`New workspace cell ${cell.id} did not seed the clean default set: ${cell.studyTypes.join(",")}`);
   }
 }
+
+// One host provider for every cell: a single definition is shared, an alert
+// fires once, and each chart only renders definitions in its own scope.
+const sharedAlert = await page.evaluate(async () => {
+  const workspace = window.__workspace;
+  const active = workspace.activeCell?.chart;
+  const last = await window.__alerts.last(active.symbol, "1m");
+  const definition = await window.__alertProvider.create({
+    name: "Shared workspace alert",
+    symbol: active.symbol,
+    alertType: "price",
+    display: "priceLine",
+    lhs: { kind: "price" },
+    rhs: { kind: "constant", value: (last?.c ?? active.store.last().c) + 1 },
+    operator: "crossesAbove",
+    trigger: "once",
+  });
+  await window.__alertProvider.evaluateNow();
+  document.querySelector("#toasts")?.replaceChildren();
+  await window.__alerts.pushTick({ symbol: active.symbol, timeframe: "1m", close: (last?.c ?? active.store.last().c) + 5 });
+  return {
+    id: definition.id,
+    symbol: active.symbol,
+    sameProvider: workspace.cells.every((cell) => cell.chart.getAlertProvider() === window.__alertProvider),
+    scoped: workspace.cells.map((cell) => ({
+      id: cell.id,
+      symbol: cell.chart.symbol,
+      alerts: cell.chart.getAlerts().length,
+    })),
+  };
+});
+await page.waitForTimeout(250);
+report.workspaceAlerts = await page.evaluate((id) => {
+  const workspace = window.__workspace;
+  return {
+    history: window.__alertProvider.history({ alertId: id }).length,
+    chartHistories: workspace.cells.map((cell) => cell.chart.getAlertHistory().filter((event) => event.alertId === id).length),
+    toastCount: [...document.querySelectorAll("#toasts .toast")].filter((node) => node.textContent?.includes("Alert:")).length,
+    definitions: window.__alertProvider.list().length,
+  };
+}, sharedAlert.id);
+if (!sharedAlert.sameProvider) throw new Error("Workspace cells do not share one host alert provider.");
+if (sharedAlert.scoped.some((cell) => (cell.symbol === sharedAlert.symbol) && cell.alerts < 1)) {
+  throw new Error(`Alert did not reach matching charts: ${JSON.stringify(sharedAlert.scoped)}`);
+}
+if (report.workspaceAlerts.history !== 1 || report.workspaceAlerts.toastCount > 1) {
+  throw new Error(`One shared alert fired more than once: ${JSON.stringify(report.workspaceAlerts)}`);
+}
+if (report.workspaceAlerts.chartHistories.some((count) => count > 1)) {
+  throw new Error(`A chart cache duplicated the shared alert event: ${JSON.stringify(report.workspaceAlerts.chartHistories)}`);
+}
+await page.evaluate(async (id) => {
+  await window.__alertProvider.delete(id);
+}, sharedAlert.id);
 
 // Per-cell chrome: one inline legend and one hidden hover toolbar in every cell.
 await page.mouse.move(10, 10);

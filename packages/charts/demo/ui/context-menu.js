@@ -39,7 +39,9 @@ export function createContextMenu(options) {
     toast = () => {},
     openChartSettings = () => {},
     openStudySettings = () => {},
-    openAlerts = () => {},
+    openPriceAlert = () => {},
+    openPlotAlert = () => {},
+    openAlertManager = () => {},
     openDrawingStyle = () => {},
     saveTemplate = () => {},
     loadTemplate = () => {},
@@ -52,6 +54,8 @@ export function createContextMenu(options) {
   let panels = [];
   let trigger = null;
   let indicatorTargetId = null;
+  let indicatorPlotId = null;
+  let contextPrice = null;
   let menuMode = "chart";
   let coordinateDialog = null;
   let closeCoordinateDialog = null;
@@ -386,6 +390,13 @@ export function createContextMenu(options) {
             icon: "gear",
           },
           {
+            id: "indicator.alert",
+            group: "indicator",
+            label: `Create alert for ${evaluation.definition.name}…`,
+            enabled: true,
+            icon: "bell",
+          },
+          {
             id: "indicator.duplicate",
             group: "indicator",
             label: `Duplicate ${evaluation.definition.name}`,
@@ -453,7 +464,7 @@ export function createContextMenu(options) {
     focusButton(panelButtons(panel)[0] ?? null);
   }
 
-  function openIndicatorAt({ x, y, studyId }) {
+  function openIndicatorAt({ x, y, studyId, plotId = null }) {
     const chart = getChart();
     if (!chart) return false;
     const groups = indicatorMenuGroups(chart, studyId);
@@ -461,15 +472,18 @@ export function createContextMenu(options) {
     close({ restoreFocus: false });
     menuMode = "indicator";
     indicatorTargetId = studyId;
+    indicatorPlotId = plotId;
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     showGroups(groups, x, y, "Indicator actions");
     return true;
   }
 
-  function openAt({ x, y, drawingId = null }) {
+  function openAt({ x, y, drawingId = null, pointPrice = null }) {
     close({ restoreFocus: false });
     menuMode = drawingId ? "drawing" : "chart";
     indicatorTargetId = null;
+    indicatorPlotId = null;
+    contextPrice = Number.isFinite(pointPrice) ? pointPrice : null;
     const chart = getChart();
     if (!chart) return;
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -486,8 +500,18 @@ export function createContextMenu(options) {
 
   function openAtClientPoint(x, y) {
     const chart = getChart();
-    const drawing = chart?.drawingAtClientPoint?.(x, y) ?? null;
-    openAt({ x, y, drawingId: drawing?.id ?? null });
+    if (!chart) return;
+    const drawing = chart.drawingAtClientPoint?.(x, y) ?? null;
+    let pointPrice = null;
+    if (!drawing && chart.layout) {
+      const rect = chart.host.getBoundingClientRect();
+      const localY = y - rect.top;
+      if (localY >= chart.layout.main.top && localY <= chart.layout.main.bottom) {
+        const price = chart.priceScale.fromY(localY);
+        if (Number.isFinite(price)) pointPrice = price;
+      }
+    }
+    openAt({ x, y, drawingId: drawing?.id ?? null, pointPrice });
   }
 
   function openForSelection() {
@@ -764,6 +788,8 @@ export function createContextMenu(options) {
       toast(`${evaluation.definition.name} ${config.visible ? "hidden" : "shown"}`);
     } else if (action === "settings") {
       openStudySettings(targetId);
+    } else if (action === "alert") {
+      openPlotAlert({ studyInstanceId: targetId, plotId: indicatorPlotId });
     } else if (action === "duplicate") {
       const duplicate = chart.duplicateStudy(targetId);
       onStudiesChanged();
@@ -863,9 +889,14 @@ export function createContextMenu(options) {
     } else if (id.startsWith("indicator.")) {
       runIndicatorAction(id, chart);
     } else if (id === "alerts.create") {
-      openAlerts({ price: selected?.points[0]?.price });
+      openPriceAlert({
+        price: selected?.points[0]?.price ?? contextPrice ?? chart.store.last()?.c,
+        symbol: chart.symbol,
+      });
+    } else if (id === "alerts.createPlot") {
+      openPlotAlert({ studyInstanceId: indicatorTargetId, plotId: indicatorPlotId });
     } else if (id === "alerts.manage") {
-      openAlerts();
+      openAlertManager();
     } else if (id.startsWith("workspace.")) {
       const bridge = typeof window !== "undefined" ? window.__atlasWorkspace : null;
       if (typeof bridge?.runCommand === "function") {

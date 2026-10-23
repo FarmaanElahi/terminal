@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { AlertEngine } from "../../src/core/alerts.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "../../src/core/document.js";
 import { DEFAULT_CHART_SETTINGS, mergeChartSettings } from "../../src/core/chart-settings.js";
 import { ReplayController } from "../../src/core/replay.js";
@@ -38,32 +37,6 @@ describe("replay", () => {
     expect(replay.snapshot().playing).toBe(false);
     expect(replay.setSpeed(0).speed).toBe(0.1);
     expect(replay.setSpeed(100).speed).toBe(16);
-  });
-});
-
-describe("alerts", () => {
-  it("fires above/below and crossing conditions once", () => {
-    const engine = new AlertEngine();
-    engine.add({ id: "above", label: "Above", price: 12, comparison: "above", enabled: true });
-    engine.add({ id: "cross", label: "Cross", price: 12, comparison: "crosses-above", enabled: true });
-    expect(engine.evaluate(bar(1, 11))).toEqual([]);
-    const fired = engine.evaluate(bar(2, 12));
-    expect(fired.map((event) => event.alertId)).toEqual(["above", "cross"]);
-    expect(engine.evaluate(bar(3, 13))).toEqual([]);
-    expect(engine.history()).toHaveLength(2);
-  });
-
-  it("supports update/remove/reset and disabled alerts", () => {
-    const engine = new AlertEngine();
-    engine.add({ id: "a", label: "A", price: 10, comparison: "below", enabled: true });
-    engine.update("a", { enabled: false });
-    expect(engine.evaluate(bar(1, 9))).toEqual([]);
-    engine.update("a", { enabled: true });
-    expect(engine.evaluate(bar(2, 9))).toHaveLength(1);
-    expect(engine.remove("a")).toBe(true);
-    expect(engine.list()).toHaveLength(0);
-    engine.reset();
-    expect(engine.history()).toHaveLength(0);
   });
 });
 

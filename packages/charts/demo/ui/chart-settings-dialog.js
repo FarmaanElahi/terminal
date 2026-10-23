@@ -717,9 +717,9 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
   function renderAlerts() {
     const current = chart();
     content.replaceChildren(
-      sectionIntro("Alerts", "Alert levels come from the chart alert engine and are painted by the overlay layer. Alert creation stays in the Alerts menu."),
+      sectionIntro("Alerts", "Alert levels come from the host alert provider and are painted by the overlay layer. Alert creation and management live in the Alerts panel."),
     );
-    const visual = group("Alert lines", `${current.getAlerts().length} active alert${current.getAlerts().length === 1 ? "" : "s"} in this chart.`);
+    const visual = group("Alert lines", `${current.getAlerts().length} alert${current.getAlerts().length === 1 ? "" : "s"} in this chart's scope.`);
     visual.append(
       checkboxField("alerts.showAlertLines", "Show alert lines"),
       checkboxField("alerts.showAlertLabels", "Show alert labels"),

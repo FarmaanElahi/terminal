@@ -1,0 +1,26 @@
+{
+  "name": "@terminal/alerts-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Durable server alert runtime contract and scaffold. Never imported by the client.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./reference": "./src/reference.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "@terminal/alerts-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

@@ -137,7 +137,7 @@ export function createPaneChrome(options) {
     row.append(dot, label, inputs, fallback, menu);
     const entry = { row, dot, label, inputs, fallback, menu, plots: new Map(), studyId: study.id };
 
-    const openMenu = (point) => onIndicatorMenu(study.id, point);
+    const openMenu = (point, plotId = null) => onIndicatorMenu(study.id, point, plotId);
     menu.addEventListener("pointerdown", (event) => event.stopPropagation());
     menu.addEventListener("click", (event) => {
       event.preventDefault();
@@ -158,7 +158,11 @@ export function createPaneChrome(options) {
       event.stopPropagation();
       row.focus({ preventScroll: true });
       const rect = row.getBoundingClientRect();
-      openMenu({ x: event.clientX, y: event.clientY, anchor: rect, source: "context" });
+      const plot = event.target instanceof Element ? event.target.closest("[data-alert-plot-id]") : null;
+      openMenu(
+        { x: event.clientX, y: event.clientY, anchor: rect, source: "context" },
+        plot?.dataset.alertPlotId ?? null,
+      );
     });
     row.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -217,6 +221,8 @@ export function createPaneChrome(options) {
         if (!plotEntry) {
           const node = document.createElement("span");
           node.className = "chart-legend__study-value legend__study-plot";
+          node.dataset.alertPlotId = plot.id;
+          node.dataset.studyId = study.id;
           const title = document.createElement("i");
           title.className = "chart-legend__study-title";
           const value = document.createElement("b");

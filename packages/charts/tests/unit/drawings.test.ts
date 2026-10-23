@@ -10,6 +10,7 @@ import {
   distanceToSegment,
   drawingBounds,
   drawingCapabilities,
+  drawingSettingsTabs,
   drawingTimeInputValue,
   drawingsEqual,
   effectiveDrawingStyle,
@@ -244,12 +245,30 @@ describe("drawings", () => {
     expect(new DrawingEditSession(drawing).commit()).toBeNull();
   });
 
-  it("exposes per-tool capabilities, timeframe visibility, ordering, and coordinate helpers", () => {
+  it("exposes per-tool capabilities, tab visibility, timeframe visibility, ordering, and coordinate helpers", () => {
     expect(drawingCapabilities("rect").fill).toBe(true);
-    expect(drawingCapabilities("text").text).toBe(true);
     expect(drawingCapabilities("arrow").arrow).toBe(true);
     expect(drawingCapabilities("trendline").extend).toBe(true);
     expect(drawingCapabilities("hline").stats).toBe(false);
+    expect(drawingCapabilities("text")).toMatchObject({
+      line: false,
+      strokeColor: true,
+      strokeWidth: false,
+      dash: false,
+      fill: false,
+      text: true,
+      arrow: false,
+      stats: false,
+    });
+    expect(drawingSettingsTabs("text")).toEqual(["style", "text", "coordinates", "visibility"]);
+    expect(drawingSettingsTabs("trendline")).toEqual(["style", "coordinates", "visibility"]);
+    for (const definition of DRAWING_TOOLS) {
+      const tabs = drawingSettingsTabs(definition.type);
+      expect(tabs).toContain("style");
+      expect(tabs).toContain("coordinates");
+      expect(tabs).toContain("visibility");
+      expect(tabs.includes("text")).toBe(drawingCapabilities(definition.type).text);
+    }
     const drawing = createDrawing("hline", [{ t: 0, price: 1 }]);
     expect(isDrawingVisibleForTimeframe(drawing, "1D")).toBe(true);
     const weekly = createDrawing("hline", [{ t: 0, price: 1 }], { timeframes: ["1W"] });

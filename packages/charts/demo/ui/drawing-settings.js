@@ -2,6 +2,7 @@ import {
   DEFAULT_DRAWING_STYLE,
   DRAWING_TOOL_DEFS,
   drawingCapabilities,
+  drawingSettingsTabs,
   drawingTimeInputValue,
   effectiveDrawingStyle,
   parseDrawingTimeInput,
@@ -45,11 +46,11 @@ function toolbarMarkup() {
     <button type="button" class="dtb__grip" id="dtb-handle" aria-label="Drag drawing toolbar" title="Drag toolbar">${icon("grip", 16)}</button>
     <span class="dtb__title" id="dtb-title">Drawing</span>
     <span class="dtb__sep"></span>
-    <label class="dtb__swatch" title="Line color"><input id="dtb-color" type="color" aria-label="Line color"></label>
-    <select id="dtb-width" class="dtb__select" aria-label="Line width" title="Line width">
+    <label class="dtb__swatch" data-cap="strokeColor" title="Line color"><input id="dtb-color" type="color" aria-label="Line color"></label>
+    <select id="dtb-width" data-cap="strokeWidth" class="dtb__select" aria-label="Line width" title="Line width">
       ${options(WIDTHS, 1.5).replace(/<option value="([^"]+)"/g, '<option value="$1"')}
     </select>
-    <button type="button" class="dtb__btn" id="dtb-dash" data-action="dash" aria-label="Line style" title="Line style">${icon("dash", 17)}</button>
+    <button type="button" class="dtb__btn" data-cap="dash" id="dtb-dash" data-action="dash" aria-label="Line style" title="Line style">${icon("dash", 17)}</button>
     <span class="dtb__sep" data-cap="fill"></span>
     <label class="dtb__swatch" data-cap="fill" title="Fill color"><input id="dtb-fill" type="color" aria-label="Fill color"></label>
     <input id="dtb-fill-opacity" data-cap="fill" class="dtb__range" type="range" min="0" max="1" step="0.05" aria-label="Fill opacity" title="Fill opacity">
@@ -98,9 +99,9 @@ function dialogMarkup() {
         <div class="drawing-settings__body">
           <section class="drawing-panel" data-dpanel="style">
             <div class="ds-grid">
-              <label class="ds-field">Line color<input id="ds-color" type="color"></label>
-              <label class="ds-field">Line width <output id="ds-width-out">1.5</output><input id="ds-width" type="range" min="0.5" max="6" step="0.5"></label>
-              <label class="ds-field">Line style<select id="ds-dash">
+              <label class="ds-field" data-cap="strokeColor">Line color<input id="ds-color" type="color"></label>
+              <label class="ds-field" data-cap="strokeWidth">Line width <output id="ds-width-out">1.5</output><input id="ds-width" type="range" min="0.5" max="6" step="0.5"></label>
+              <label class="ds-field" data-cap="dash">Line style<select id="ds-dash">
                 <option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option>
               </select></label>
               <label class="ds-field" data-cap="fill">Fill color<input id="ds-fill" type="color"></label>
@@ -122,7 +123,6 @@ function dialogMarkup() {
             </div>
           </section>
           <section class="drawing-panel" data-dpanel="text" hidden>
-            <p class="ds-note" id="ds-text-note" hidden>This tool has no text label. Its text settings are unused.</p>
             <label class="ds-field">Content<textarea id="ds-text" rows="3" maxlength="240"></textarea></label>
             <div class="ds-grid">
               <label class="ds-field">Font size <output id="ds-text-size-out">11</output><input id="ds-text-size" type="range" min="8" max="32" step="1"></label>
@@ -176,13 +176,15 @@ export class DrawingSettingsPanel {
     this.notify = notify;
     this.currentId = null;
     this.renderedType = null;
-    this.offset = { x: 0, y: 0 };
+    this.placed = false;
+    this.lastHidden = null;
     this.drag = null;
     this.timer = null;
-    this.raf = 0;
     this.dialogOpen = false;
     this.activeTab = "style";
     this.coordinateCount = 0;
+    this.resizeObserver = null;
+    this.onResize = () => this.clampToShell();
 
     shell.insertAdjacentHTML("beforeend", `<div class="dtoolbar" id="drawing-toolbar" role="toolbar" aria-label="Selected drawing" hidden>${toolbarMarkup()}</div>`);
     shell.insertAdjacentHTML(
@@ -200,6 +202,11 @@ export class DrawingSettingsPanel {
     this.dialog = app.querySelector("#drawing-settings-dialog");
     this.$ = (selector) => this.toolbar.querySelector(selector);
     this.bind();
+    window.addEventListener("resize", this.onResize);
+    if (typeof ResizeObserver === "function") {
+      this.resizeObserver = new ResizeObserver(this.onResize);
+      this.resizeObserver.observe(shell);
+    }
   }
 
   selected() {
@@ -213,21 +220,22 @@ export class DrawingSettingsPanel {
       event.preventDefault();
       const handle = this.$("#dtb-handle");
       handle.setPointerCapture?.(event.pointerId);
+      const rect = this.toolbar.getBoundingClientRect();
+      const shellRect = this.shell.getBoundingClientRect();
       this.drag = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        offsetX: this.offset.x,
-        offsetY: this.offset.y,
+        left: rect.left - shellRect.left,
+        top: rect.top - shellRect.top,
       };
     });
     this.toolbar.addEventListener("pointermove", (event) => {
       if (!this.drag || event.pointerId !== this.drag.pointerId) return;
-      this.offset = {
-        x: this.drag.offsetX + (event.clientX - this.drag.startX),
-        y: this.drag.offsetY + (event.clientY - this.drag.startY),
-      };
-      this.position();
+      this.setToolbarPosition(
+        this.drag.left + (event.clientX - this.drag.startX),
+        this.drag.top + (event.clientY - this.drag.startY),
+      );
     });
     const endDrag = (event) => {
       if (!this.drag || event.pointerId !== this.drag.pointerId) return;
@@ -429,6 +437,8 @@ export class DrawingSettingsPanel {
     this.chart.updateDrawing(drawing.id, patch);
     this.syncToolbar();
     this.syncDialog();
+    const next = this.selected();
+    if (next) this.syncPlacement(next);
   }
 
   toggleLock() {
@@ -495,14 +505,26 @@ export class DrawingSettingsPanel {
     this.menu.style.top = `${Math.round(rect.bottom - shellRect.top + 6)}px`;
   }
 
+  /** Select a drawing (if needed) and open its settings dialog. */
+  open(id, tab = "style") {
+    if (!this.chart.drawings.some((drawing) => drawing.id === id)) return;
+    if (this.chart.selectedId !== id) this.chart.selectDrawing(id);
+    this.render();
+    const drawing = this.selected();
+    if (!drawing) return;
+    const tabs = drawingSettingsTabs(drawing.type);
+    this.openDialog(tabs.includes(tab) ? tab : "style");
+  }
+
   openDialog(tab = "style") {
     const drawing = this.selected();
     if (!drawing) return;
+    const tabs = drawingSettingsTabs(drawing.type);
     this.menu.hidden = true;
     this.chart.beginDrawingEdit(drawing.id);
     this.dialogOpen = true;
     this.dialog.hidden = false;
-    this.setTab(tab);
+    this.setTab(tabs.includes(tab) ? tab : "style");
     this.syncDialog();
     document.addEventListener("keydown", this.keyHandler, true);
   }
@@ -531,19 +553,26 @@ export class DrawingSettingsPanel {
 
   render() {
     const drawing = this.selected();
-    if (!drawing || this.chart.tool !== "cursor") {
+    if (!drawing) {
       this.toolbar.hidden = true;
       this.menu.hidden = true;
-      this.stopPositioning();
       if (this.dialogOpen) this.closeDialog(true);
       this.currentId = null;
       this.renderedType = null;
+      this.placed = false;
+      this.lastHidden = null;
+      return;
+    }
+    if (this.chart.tool !== "cursor") {
+      this.toolbar.hidden = true;
+      this.menu.hidden = true;
+      if (this.dialogOpen) this.closeDialog(true);
       return;
     }
     if (this.currentId !== drawing.id) {
       this.flush();
-      this.offset = { x: 0, y: 0 };
       this.currentId = drawing.id;
+      this.placed = false;
     }
     if (this.renderedType !== drawing.type) {
       this.toolbar.innerHTML = toolbarMarkup();
@@ -552,8 +581,7 @@ export class DrawingSettingsPanel {
     this.toolbar.hidden = false;
     this.syncToolbar();
     this.syncDialog();
-    this.position();
-    this.startPositioning();
+    this.syncPlacement(drawing);
   }
 
   syncToolbar() {
@@ -622,10 +650,15 @@ export class DrawingSettingsPanel {
     if (!drawing) return;
     const style = effectiveDrawingStyle(drawing);
     const caps = drawingCapabilities(drawing.type);
+    const tabs = new Set(drawingSettingsTabs(drawing.type));
     const locked = !!drawing.locked;
     const byId = (id) => this.dialog.querySelector(`#${id}`);
     const title = byId("drawing-settings-title");
     if (title) title.textContent = DRAWING_TOOL_DEFS[drawing.type]?.label ?? "Drawing";
+    for (const button of this.dialog.querySelectorAll("[data-dtab]")) {
+      button.hidden = !tabs.has(button.dataset.dtab);
+    }
+    if (!tabs.has(this.activeTab)) this.setTab("style");
     const set = (id, props) => {
       const node = byId(id);
       if (!node) return;
@@ -667,10 +700,8 @@ export class DrawingSettingsPanel {
     for (const node of this.dialog.querySelectorAll("[data-cap]")) {
       node.hidden = !caps[node.dataset.cap];
     }
-    const textNote = byId("ds-text-note");
-    if (textNote) textNote.hidden = caps.text;
-    for (const node of this.dialog.querySelectorAll("[data-dpanel='text'] .ds-field, [data-dpanel='text'] .ds-checks")) {
-      node.hidden = !caps.text;
+    for (const group of this.dialog.querySelectorAll("[data-dpanel='style'] .ds-checks:not([data-cap])")) {
+      group.hidden = [...group.children].every((child) => child.hidden);
     }
     const selectedFrames = drawing.timeframes?.length ? drawing.timeframes : TIMEFRAMES;
     for (const node of this.dialog.querySelectorAll("[data-dtf]")) {
@@ -736,39 +767,43 @@ export class DrawingSettingsPanel {
     this.syncDialog();
   }
 
-  position() {
-    if (this.toolbar.hidden) return;
-    const bounds = this.chart.getSelectionBounds();
-    if (!bounds) {
-      this.toolbar.hidden = true;
-      return;
-    }
+  setToolbarPosition(left, top) {
     const width = this.toolbar.offsetWidth || 360;
     const height = this.toolbar.offsetHeight || 36;
     const shellWidth = this.shell.clientWidth;
     const shellHeight = this.shell.clientHeight;
-    let left = (bounds.left + bounds.right) / 2 - width / 2 + this.offset.x;
-    let top = bounds.top - height - 10 + this.offset.y;
-    if (top < 8) top = bounds.bottom + 10 + this.offset.y;
-    left = clamp(left, 8, Math.max(8, shellWidth - width - 8));
-    top = clamp(top, 8, Math.max(8, shellHeight - height - 8));
-    this.toolbar.style.left = `${Math.round(left)}px`;
-    this.toolbar.style.top = `${Math.round(top)}px`;
+    const nextLeft = clamp(left, 8, Math.max(8, shellWidth - width - 8));
+    const nextTop = clamp(top, 8, Math.max(8, shellHeight - height - 8));
+    this.toolbar.style.left = `${Math.round(nextLeft)}px`;
+    this.toolbar.style.top = `${Math.round(nextTop)}px`;
   }
 
-  startPositioning() {
-    if (this.raf) return;
-    const tick = () => {
-      this.raf = 0;
-      if (this.toolbar.hidden) return;
-      this.position();
-      this.raf = requestAnimationFrame(tick);
-    };
-    this.raf = requestAnimationFrame(tick);
+  placeNearSelection() {
+    const bounds = this.chart.getSelectionBounds();
+    if (!bounds) return false;
+    const width = this.toolbar.offsetWidth || 360;
+    const height = this.toolbar.offsetHeight || 36;
+    let left = (bounds.left + bounds.right) / 2 - width / 2;
+    let top = bounds.top - height - 10;
+    if (top < 8) top = bounds.bottom + 10;
+    this.setToolbarPosition(left, top);
+    this.placed = true;
+    return true;
   }
 
-  stopPositioning() {
-    if (this.raf) cancelAnimationFrame(this.raf);
-    this.raf = 0;
+  clampToShell() {
+    if (this.toolbar.hidden || !this.toolbar.style.left || !this.toolbar.style.top) return;
+    const left = Number.parseFloat(this.toolbar.style.left);
+    const top = Number.parseFloat(this.toolbar.style.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+    this.setToolbarPosition(left, top);
+  }
+
+  syncPlacement(drawing) {
+    const hidden = !!drawing.hidden;
+    if (this.lastHidden === true && !hidden) this.placed = false;
+    this.lastHidden = hidden;
+    if (!this.placed && this.placeNearSelection()) return;
+    this.clampToShell();
   }
 }

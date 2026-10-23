@@ -15,6 +15,7 @@ import type {
   ChartTheme,
   ChartType,
   Drawing,
+  DrawingHandleHover,
   DrawingType,
   HoverState,
   PaneRect,
@@ -200,6 +201,7 @@ export interface RenderState {
   lastBar: Bar | null;
   drawings: Drawing[];
   selectedId: string | null;
+  hoveredHandle: DrawingHandleHover | null;
   pending: PendingPreview | null;
   alerts: readonly AlertDefinition[];
   showCurrentPrice: boolean;
@@ -1063,7 +1065,7 @@ function drawTextLabel(
 }
 
 export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, screenFor, drawings, selectedId, pending, priceScale, timeframe } = state;
+  const { layout, theme, screenFor, drawings, selectedId, hoveredHandle, pending, priceScale, timeframe } = state;
   ctx.clearRect(0, 0, layout.width, layout.height);
   if (!drawings.length && !pending) return;
 
@@ -1165,13 +1167,24 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
     }
 
     if (selected) {
-      for (const point of points) {
+      for (let index = 0; index < points.length; index += 1) {
+        const point = points[index];
+        if (!point) continue;
+        const hovered = hoveredHandle?.drawingId === drawing.id && hoveredHandle.index === index;
+        const radius = hovered ? 6.5 : 5;
+        if (hovered) {
+          ctx.beginPath();
+          ctx.arc(point.x, point.y, radius + 3, 0, Math.PI * 2);
+          ctx.strokeStyle = theme.selection;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
         ctx.beginPath();
-        ctx.arc(point.x, point.y, 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = theme.bg;
+        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+        ctx.fillStyle = hovered ? theme.accent : theme.bg;
         ctx.fill();
-        ctx.strokeStyle = theme.accent;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = hovered ? theme.text : theme.accent;
+        ctx.lineWidth = hovered ? 2 : 1.5;
         ctx.stroke();
       }
     }

@@ -89,8 +89,14 @@ export const DEFAULT_DRAWING_STYLE: DrawingStyle = {
 };
 
 export interface DrawingCapabilities {
-  /** The tool paints a line/outline that can be colored and weighted. */
+  /** The tool paints a line/leader/outline geometry. */
   line: boolean;
+  /** A color control applies to the stroke or text-callout border. */
+  strokeColor: boolean;
+  /** Line width applies. */
+  strokeWidth: boolean;
+  /** Dashed/dotted line style applies. */
+  dash: boolean;
   /** A closed region can be filled. */
   fill: boolean;
   /** Text appearance controls apply. */
@@ -107,6 +113,9 @@ export interface DrawingCapabilities {
 
 const ALL_CAPABILITIES: DrawingCapabilities = {
   line: true,
+  strokeColor: true,
+  strokeWidth: true,
+  dash: true,
   fill: false,
   text: false,
   arrow: false,
@@ -117,18 +126,38 @@ const ALL_CAPABILITIES: DrawingCapabilities = {
 
 /** Capability matrix shared by the toolbar, settings dialog, and renderer. */
 export function drawingCapabilities(type: DrawingType): DrawingCapabilities {
-  if (type === "text") return { ...ALL_CAPABILITIES, line: false, text: true, stats: false };
+  if (type === "text") {
+    return {
+      ...ALL_CAPABILITIES,
+      line: false,
+      strokeWidth: false,
+      dash: false,
+      text: true,
+      stats: false,
+    };
+  }
   if (type === "callout") return { ...ALL_CAPABILITIES, text: true };
   if (type === "arrow") return { ...ALL_CAPABILITIES, arrow: true };
   if (type === "rect" || type === "ellipse" || type === "triangle" || type === "channel") {
     return { ...ALL_CAPABILITIES, fill: true };
   }
-  if (type === "trendline") return { ...ALL_CAPABILITIES, extend: true, endpoints: true };
-  if (type === "ray") return { ...ALL_CAPABILITIES, extend: true, endpoints: true };
+  if (type === "trendline" || type === "ray") {
+    return { ...ALL_CAPABILITIES, extend: true, endpoints: true };
+  }
   if (type === "hline" || type === "vline" || type === "cross") {
     return { ...ALL_CAPABILITIES, stats: false };
   }
   return { ...ALL_CAPABILITIES };
+}
+
+export type DrawingSettingsTab = "style" | "text" | "coordinates" | "visibility";
+
+/** Tabs with at least one applicable control for this tool. */
+export function drawingSettingsTabs(type: DrawingType): DrawingSettingsTab[] {
+  const tabs: DrawingSettingsTab[] = ["style"];
+  if (drawingCapabilities(type).text) tabs.push("text");
+  tabs.push("coordinates", "visibility");
+  return tabs;
 }
 
 export function effectiveDrawingStyle(drawing: Drawing): DrawingStyle {

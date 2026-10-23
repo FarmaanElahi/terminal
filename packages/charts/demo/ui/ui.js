@@ -968,6 +968,9 @@ export function mountApp(root) {
       deleteBtn.disabled = !hasSelection;
       drawingSettings?.render();
     },
+    onDrawingSettings: ({ id, type }) => {
+      drawingSettings?.open(id, type === "text" || type === "callout" ? "text" : "style");
+    },
     onTool: (tool) => {
       toolButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.tool === tool));
       const definition = TOOL_META.find((item) => item.id === tool);

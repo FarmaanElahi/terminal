@@ -17,7 +17,7 @@ The host application was not modified.
 | `pnpm --filter @terminal/charts test:unit` | 133 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 300.2 KiB against a 384 KiB budget |
+| `demo:size` | 303.1 KiB against a 384 KiB budget |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |
@@ -46,7 +46,7 @@ The host application was not modified.
 
 - 20/20 chart types, including Drawdowns.
 - 41/41 native study definitions with registry, runtime, graph ordering, defaults, and error isolation.
-- 14/14 Wave-1 drawing tools with hit tests, previews, handles, body movement, a draggable selection toolbar, a four-tab settings dialog, coalesced undo, persistence, and import/export.
+- 14/14 Wave-1 drawing tools with hit tests, previews, larger hover-aware handles, body movement, a stationary draggable toolbar, capability-filtered settings tabs, double-click-to-settings, coalesced undo, persistence, and import/export.
 - Four themes, separate volume pane, arbitrary study panes, compare overlays.
 - Replay starts behind the latest bar, steps, exits, and recomputes studies from the truncated source.
 - Alerts fire on a pushed tick, record history, and stop after trigger.

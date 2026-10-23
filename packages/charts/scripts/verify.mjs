@@ -241,6 +241,81 @@ if (Object.values(report.toolbar.controls).some((present) => !present)) {
 if (report.toolbar.textHidden !== true || report.toolbar.fillHidden !== true || report.toolbar.arrowHidden !== true) {
   throw new Error("Drawing toolbar did not adapt to the trend-line tool.");
 }
+
+// The toolbar is placed once; moving the drawing must not drag it along.
+const toolbarPositionBeforeMove = await page.locator("#drawing-toolbar").boundingBox();
+const bodyMidpoint = await page.evaluate(() => {
+  const chart = window.__chart;
+  const points = chart.drawings[0]?.points ?? [];
+  const a = points[0] ? chart._screenForPoint(points[0]) : { x: 0, y: 0 };
+  const b = points[1] ? chart._screenForPoint(points[1]) : a;
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+});
+await page.mouse.move(chartBox.x + bodyMidpoint.x, chartBox.y + bodyMidpoint.y);
+await page.mouse.down();
+await page.mouse.move(chartBox.x + bodyMidpoint.x + 48, chartBox.y + bodyMidpoint.y + 30, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(140);
+const toolbarPositionAfterMove = await page.locator("#drawing-toolbar").boundingBox();
+if (
+  Math.abs(toolbarPositionAfterMove.x - toolbarPositionBeforeMove.x) > 0.5 ||
+  Math.abs(toolbarPositionAfterMove.y - toolbarPositionBeforeMove.y) > 0.5
+) {
+  throw new Error("Drawing toolbar followed the drawing body instead of staying put.");
+}
+report.toolbarIndependence = { before: toolbarPositionBeforeMove, after: toolbarPositionAfterMove };
+
+// Canvas anchor hover: cursor, hit state, and painted highlight.
+const hoverAnchor = await page.evaluate(() => {
+  const chart = window.__chart;
+  const point = chart.drawings[0]?.points[0];
+  return point ? chart._screenForPoint(point) : null;
+});
+if (!hoverAnchor) throw new Error("Missing drawing anchor for hover verification.");
+const handlePixel = async (x, y) =>
+  page.evaluate(({ x, y }) => {
+    const chart = window.__chart;
+    const canvas = document.querySelector(".atlas-canvas--drawings");
+    const dpr = canvas.width / Math.max(1, chart.layout.width);
+    const data = canvas.getContext("2d").getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+    return [...data];
+  }, { x, y });
+await page.mouse.move(chartBox.x + chartBox.width * 0.08, chartBox.y + chartBox.height * 0.12);
+await page.waitForTimeout(100);
+const normalHandlePixel = await handlePixel(hoverAnchor.x, hoverAnchor.y);
+await page.mouse.move(chartBox.x + hoverAnchor.x, chartBox.y + hoverAnchor.y);
+await page.waitForTimeout(120);
+report.handleHover = await page.evaluate(() => ({
+  hovered: window.__chart.hoveredHandle,
+  cursor: getComputedStyle(document.querySelector(".atlas-canvas--overlay")).cursor,
+}));
+const hoveredHandlePixel = await handlePixel(hoverAnchor.x, hoverAnchor.y);
+const pixelEnergy = (pixel) => (pixel?.[0] ?? 0) + (pixel?.[1] ?? 0) + (pixel?.[2] ?? 0);
+if (!report.handleHover.hovered || report.handleHover.hovered.index !== 0) {
+  throw new Error("Selected anchor was not hit-tested for hover.");
+}
+if (report.handleHover.cursor !== "default") {
+  throw new Error(`Anchor hover cursor was ${report.handleHover.cursor}, expected default.`);
+}
+if (pixelEnergy(hoveredHandlePixel) <= pixelEnergy(normalHandlePixel) + 80) {
+  throw new Error("Hovered anchor did not paint a distinct highlight.");
+}
+report.handleHover.normalPixel = normalHandlePixel;
+report.handleHover.hoveredPixel = hoveredHandlePixel;
+await page.mouse.move(chartBox.x + bodyMidpoint.x + 48, chartBox.y + bodyMidpoint.y + 30);
+await page.waitForTimeout(80);
+const bodyCursor = await page.evaluate(() => getComputedStyle(document.querySelector(".atlas-canvas--overlay")).cursor);
+if (bodyCursor !== "move") throw new Error(`Drawing body cursor was ${bodyCursor}, expected move.`);
+await page.mouse.move(chartBox.x + chartBox.width * 0.08, chartBox.y + chartBox.height * 0.12);
+await page.waitForTimeout(80);
+const emptyHover = await page.evaluate(() => ({
+  handle: window.__chart.hoveredHandle,
+  cursor: getComputedStyle(document.querySelector(".atlas-canvas--overlay")).cursor,
+}));
+if (emptyHover.handle !== null || emptyHover.cursor !== "grab") {
+  throw new Error("Empty-chart hover did not clear the anchor and restore the grab cursor.");
+}
+
 const handleBox = await page.locator("#dtb-handle").boundingBox();
 await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
 await page.mouse.down();
@@ -281,15 +356,33 @@ if (widthUndo === 3) throw new Error("A toolbar style change did not undo as one
 await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
 await page.waitForTimeout(80);
 
-// Expanded settings dialog: four tabs, live coordinate preview, one undo.
+// Expanded settings dialog: applicable tabs only, live coordinate preview, one undo.
 await page.evaluate(() => {
   const chart = window.__chart;
   chart.selectDrawing(chart.drawings[0]?.id ?? null);
 });
 await page.locator("#dtb-settings").click();
 await page.waitForTimeout(100);
-const tabCount = await page.locator("#drawing-settings-dialog [data-dtab]").count();
-if (tabCount !== 4) throw new Error(`Drawing settings dialog has ${tabCount} tabs, expected 4.`);
+report.trendlineTabs = await page.evaluate(() => ({
+  visible: [...document.querySelectorAll("#drawing-settings-dialog [data-dtab]")]
+    .filter((button) => button.getClientRects().length > 0)
+    .map((button) => button.dataset.dtab),
+  textHidden: document.querySelector('[data-dtab="text"]')?.hidden,
+  fillHidden: document.getElementById("ds-fill")?.getClientRects().length === 0,
+  arrowHidden: document.getElementById("ds-arrow")?.getClientRects().length === 0,
+  statsVisible: (document.querySelector("#ds-middle")?.getClientRects().length ?? 0) > 0,
+  endpointsVisible: (document.querySelector("#ds-endpoint-start")?.getClientRects().length ?? 0) > 0,
+}));
+if (
+  report.trendlineTabs.textHidden !== true ||
+  report.trendlineTabs.visible.join(",") !== "style,coordinates,visibility" ||
+  !report.trendlineTabs.fillHidden ||
+  !report.trendlineTabs.arrowHidden ||
+  !report.trendlineTabs.statsVisible ||
+  !report.trendlineTabs.endpointsVisible
+) {
+  throw new Error("Trend-line settings exposed irrelevant tabs or fields.");
+}
 await page.locator('[data-dtab="coordinates"]').click();
 const coordinateBefore = await page.evaluate(() => {
   const drawing = window.__chart.drawings[0];
@@ -1109,6 +1202,8 @@ report.toolbarAdaptive = await page.evaluate(() => {
   const visible = (id) => document.getElementById(id)?.getClientRects().length > 0;
   const read = () => ({
     text: visible("dtb-text-size"),
+    width: visible("dtb-width"),
+    dash: visible("dtb-dash"),
     fill: visible("dtb-fill"),
     arrow: visible("dtb-arrow-size"),
   });
@@ -1121,6 +1216,8 @@ report.toolbarAdaptive = await page.evaluate(() => {
 });
 if (
   !report.toolbarAdaptive.text.text ||
+  report.toolbarAdaptive.text.width ||
+  report.toolbarAdaptive.text.dash ||
   report.toolbarAdaptive.text.fill ||
   !report.toolbarAdaptive.rect.fill ||
   report.toolbarAdaptive.rect.text ||
@@ -1128,6 +1225,166 @@ if (
 ) {
   throw new Error("Drawing toolbar capabilities did not adapt per tool.");
 }
+
+// Settings tabs and fields follow the same capability metadata.
+const openDrawingSettings = async (type) => {
+  await page.evaluate((drawingType) => {
+    const chart = window.__chart;
+    const drawing = chart.drawings.find((item) => item.type === drawingType);
+    chart.selectDrawing(drawing?.id ?? null);
+  }, type);
+  await page.locator("#dtb-settings").click();
+  await page.waitForTimeout(80);
+  if (type === "text") {
+    await page.locator('[data-dtab="text"]').click();
+    await page.waitForTimeout(40);
+  }
+  const result = await page.evaluate(() => {
+    const visible = (id) => document.getElementById(id)?.getClientRects().length > 0;
+    const tabs = [...document.querySelectorAll("#drawing-settings-dialog [data-dtab]")]
+      .filter((button) => button.getClientRects().length > 0)
+      .map((button) => button.dataset.dtab);
+    return {
+      tabs,
+      width: visible("ds-width"),
+      dash: visible("ds-dash"),
+      fill: visible("ds-fill"),
+      arrow: visible("ds-arrow"),
+      stats: visible("ds-middle"),
+      endpoints: visible("ds-endpoint-start"),
+      text: visible("ds-text"),
+    };
+  });
+  await page.locator("#ds-cancel").click();
+  await page.waitForTimeout(70);
+  return result;
+};
+report.settingsVisibility = {
+  text: await openDrawingSettings("text"),
+  trendline: await openDrawingSettings("trendline"),
+  rect: await openDrawingSettings("rect"),
+  arrow: await openDrawingSettings("arrow"),
+  hline: await openDrawingSettings("hline"),
+};
+if (
+  report.settingsVisibility.text.tabs.join(",") !== "style,text,coordinates,visibility" ||
+  report.settingsVisibility.text.width ||
+  report.settingsVisibility.text.dash ||
+  report.settingsVisibility.text.stats ||
+  !report.settingsVisibility.text.text ||
+  report.settingsVisibility.trendline.tabs.includes("text") ||
+  !report.settingsVisibility.trendline.stats ||
+  !report.settingsVisibility.trendline.endpoints ||
+  report.settingsVisibility.rect.tabs.includes("text") ||
+  !report.settingsVisibility.rect.fill ||
+  !report.settingsVisibility.arrow.arrow ||
+  report.settingsVisibility.hline.stats
+) {
+  throw new Error("Drawing settings did not hide irrelevant tabs or fields.");
+}
+
+// An unavailable active tab falls back to Style when the selection changes.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings.find((item) => item.type === "text");
+  chart.selectDrawing(drawing?.id ?? null);
+});
+await page.locator("#dtb-settings").click();
+await page.waitForTimeout(80);
+await page.locator('[data-dtab="text"]').click();
+await page.waitForTimeout(40);
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings.find((item) => item.type === "trendline");
+  chart.selectDrawing(drawing?.id ?? null);
+});
+await page.waitForTimeout(100);
+report.tabFallback = await page.evaluate(() => document.querySelector("[data-dtab].is-active")?.dataset.dtab);
+if (report.tabFallback !== "style") {
+  throw new Error(`Unavailable active tab did not fall back to Style (got ${report.tabFallback}).`);
+}
+await page.locator("#ds-cancel").click();
+await page.waitForTimeout(70);
+
+// Double-click any drawing opens the expanded settings dialog.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const bars = chart.store.bars;
+  const first = Math.min(bars.length - 1, Math.max(0, Math.round(chart.timeScale.firstBar) + 20));
+  const second = Math.min(bars.length - 1, first + 90);
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+  chart.addDrawing({
+    id: "double-click-line",
+    type: "trendline",
+    points: [
+      { t: bars[first].t, price: bars[first].c },
+      { t: bars[second].t, price: bars[second].c },
+    ],
+    color: null,
+    width: 1.5,
+  });
+  chart.selectDrawing(null);
+});
+const lineDoubleClickPoint = await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings[0];
+  const a = chart._screenForPoint(drawing.points[0]);
+  const b = chart._screenForPoint(drawing.points[1]);
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+});
+await page.mouse.dblclick(chartBox.x + lineDoubleClickPoint.x, chartBox.y + lineDoubleClickPoint.y);
+await page.waitForTimeout(120);
+report.doubleClickLine = await page.evaluate(() => ({
+  open: !document.getElementById("drawing-settings-dialog").hidden,
+  active: document.querySelector("[data-dtab].is-active")?.dataset.dtab,
+  selected: window.__chart.drawings.find((item) => item.id === window.__chart.selectedId)?.type,
+}));
+if (!report.doubleClickLine.open || report.doubleClickLine.active !== "style" || report.doubleClickLine.selected !== "trendline") {
+  throw new Error("Double-clicking a line did not open its settings dialog.");
+}
+await page.locator("#ds-cancel").click();
+await page.waitForTimeout(80);
+
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const bars = chart.store.bars;
+  const index = Math.min(bars.length - 1, Math.max(0, Math.round(chart.timeScale.firstBar) + 40));
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+  chart.addDrawing({
+    id: "double-click-text",
+    type: "text",
+    points: [{ t: bars[index].t, price: bars[index].c }],
+    color: null,
+    width: 1.5,
+    text: "Hello",
+  });
+  chart.selectDrawing(null);
+});
+const textDoubleClickPoint = await page.evaluate(() => {
+  const chart = window.__chart;
+  const point = chart._screenForPoint(chart.drawings[0].points[0]);
+  return { x: point.x + 20, y: point.y };
+});
+await page.mouse.dblclick(chartBox.x + textDoubleClickPoint.x, chartBox.y + textDoubleClickPoint.y);
+await page.waitForTimeout(120);
+report.doubleClickText = await page.evaluate(() => ({
+  open: !document.getElementById("drawing-settings-dialog").hidden,
+  active: document.querySelector("[data-dtab].is-active")?.dataset.dtab,
+  textVisible: (document.getElementById("ds-text")?.getClientRects().length ?? 0) > 0,
+  textValue: document.getElementById("ds-text")?.value,
+  selected: window.__chart.drawings.find((item) => item.id === window.__chart.selectedId)?.type,
+}));
+if (
+  !report.doubleClickText.open ||
+  report.doubleClickText.active !== "text" ||
+  !report.doubleClickText.textVisible ||
+  report.doubleClickText.textValue !== "Hello" ||
+  report.doubleClickText.selected !== "text"
+) {
+  throw new Error("Double-clicking a text drawing did not open its text settings.");
+}
+await page.locator("#ds-cancel").click();
+await page.waitForTimeout(80);
 
 // Keyboard-only placement and undo.
 await page.evaluate(() => {
@@ -1137,7 +1394,7 @@ await page.evaluate(() => {
 await page.locator("#chart-host").focus();
 await page.keyboard.press("t");
 await page.keyboard.press("Space");
-await page.keyboard.press("Shift+ArrowRight");
+await page.keyboard.press("Shift+ArrowLeft");
 await page.keyboard.press("Space");
 await page.waitForTimeout(100);
 report.keyboardDrawing = await state();
@@ -1152,7 +1409,7 @@ if (report.keyboardUndo.drawings.length !== 0) throw new Error("Keyboard undo di
 // Persistence across a reload.
 await page.keyboard.press("t");
 await page.keyboard.press("Space");
-await page.keyboard.press("Shift+ArrowRight");
+await page.keyboard.press("Shift+ArrowLeft");
 await page.keyboard.press("Space");
 await page.waitForTimeout(120);
 const studyConfigOf = () =>

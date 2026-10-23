@@ -50,11 +50,11 @@ The migrated reference slice covers:
 - Pan, thresholded swipe/momentum, horizontal and vertical pan, wheel classifier,
   pinch midpoint translate, crosshair, keyboard navigation/zoom, fit-content,
   reset-to-latest, and price-axis drag.
-- The fourteen-tool Phase 3 drawing set with body movement, anchor editing,
-  text editing, a draggable per-tool selection toolbar, a tabbed settings dialog
-  (style, text, coordinates, visibility), coalesced preview/commit editing,
-  z-order, lock/hide enforcement, undo/redo, v2 persistence with v1 migration,
-  and import/export.
+- The fourteen-tool Phase 3 drawing set with body movement, larger canvas
+  anchor handles with hover feedback, a stationary draggable per-tool toolbar,
+  a capability-filtered settings dialog (style, text, coordinates, visibility),
+  double-click-to-settings, coalesced preview/commit editing, z-order, lock/hide
+  enforcement, undo/redo, v2 persistence with v1 migration, and import/export.
 - A chart settings modal organized by active chart type, with Symbol, Status
   line, Scales and lines, Canvas, Trading, Alerts, and Events sections;
   chart-type presets, staged apply/cancel, reset, a template menu, document

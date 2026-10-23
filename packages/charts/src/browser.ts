@@ -4,6 +4,7 @@ export type {
   AtlasChartOptions,
   ChartFeed,
   DrawingPatch,
+  DrawingSettingsPayload,
   HistoryPayload,
   LegendPayload,
   LoadingPayload,

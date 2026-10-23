@@ -463,7 +463,7 @@ For each tool:
 - Drawing style popover; anchored to the selection without covering handles.
 - Help/shortcut modal.
 
-**Status:** partial — tool rail with active state/shortcut tips, contextual guidance, help modal, draggable per-tool selection toolbar (stroke/width/dash/fill/text/arrow, z-order, lock/hide, delete), four-tab drawing settings dialog, theme/volume controls, and import/export exist; flyouts/grouping, multi-select, copy/paste, and preset libraries remain open.
+**Status:** partial — tool rail with active state/shortcut tips, contextual guidance, help modal, stationary draggable per-tool selection toolbar (stroke/width/dash/fill/text/arrow, z-order, lock/hide, delete), hover-aware canvas handles, double-click-to-settings, capability-filtered drawing settings tabs, theme/volume controls, and import/export exist; flyouts/grouping, multi-select, copy/paste, and preset libraries remain open.
 
 ### P3-05: Interaction accessibility
 

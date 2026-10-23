@@ -260,6 +260,8 @@ export function createChartLegend(options) {
         const row = document.createElement("span");
         row.className = "legend__study chart-legend__study";
         row.dataset.studyId = study.id;
+        row.dataset.studyType = study.type;
+        row.dataset.studyLabel = study.label;
         row.dataset.valuesInStatusLine = String(visibility.values);
         row.dataset.inputsInStatusLine = String(visibility.inputs);
         row.dataset.titlesInStatusLine = String(visibility.titles);
@@ -292,6 +294,8 @@ export function createChartLegend(options) {
           if (study.valuesInStatusLine === false) continue;
           const plotNode = document.createElement("span");
           plotNode.className = "chart-legend__study-value legend__study-plot";
+          plotNode.dataset.alertPlotId = plot.id;
+          plotNode.dataset.studyId = study.id;
           plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
           if (!plot.visible) plotNode.classList.add("is-hidden");
           if (study.plots.length > 1 && visibility.titles) {

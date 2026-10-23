@@ -305,7 +305,7 @@ function alertsGroup(state: MenuState): MenuGroup {
         ...(canCreate ? {} : { reason: state.hasData ? "Alert creation is unavailable" : "No bars are loaded" }),
       }),
       entry("alerts.manage", "alerts", `Alert manager (${state.alerts.count})`, true, {
-        icon: "alerts",
+        icon: "bell",
       }),
       entry("trading.buy", "alerts", "Buy\u2026", false, {
         icon: "plus",

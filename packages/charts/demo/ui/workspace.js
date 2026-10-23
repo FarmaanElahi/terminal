@@ -44,6 +44,7 @@ const CHART_EVENTS = [
   "tool",
   "error",
   "alert",
+  "alerts",
   "crosshair",
   "viewport",
   "drawings",

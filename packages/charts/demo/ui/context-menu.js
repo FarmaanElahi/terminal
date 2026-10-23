@@ -39,7 +39,9 @@ export function createContextMenu(options) {
     toast = () => {},
     openChartSettings = () => {},
     openStudySettings = () => {},
-    openAlerts = () => {},
+    openPriceAlert = () => {},
+    openPlotAlert = () => {},
+    openAlertManager = () => {},
     openDrawingStyle = () => {},
     saveTemplate = () => {},
     loadTemplate = () => {},
@@ -55,6 +57,8 @@ export function createContextMenu(options) {
   let closeCoordinateDialog = null;
   let coordinatePreviousFocus = null;
   let closing = false;
+  let studyAlertContext = null;
+  let contextPrice = null;
 
   function hasClipboard() {
     return !!drawingClipboard;
@@ -323,10 +327,12 @@ export function createContextMenu(options) {
     focusButton(panelButtons(panel)[0] ?? null);
   }
 
-  function openAt({ x, y, drawingId = null }) {
+  function openAt({ x, y, drawingId = null, studyAlert = null, pointPrice = null }) {
     close({ restoreFocus: false });
     const chart = getChart();
     if (!chart) return;
+    studyAlertContext = studyAlert;
+    contextPrice = Number.isFinite(pointPrice) ? pointPrice : null;
     trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     let selectedId = drawingId;
     if (selectedId) {
@@ -336,6 +342,21 @@ export function createContextMenu(options) {
     }
     const state = menuState(chart);
     const groups = drawingId ? buildDrawingMenu(state) : buildChartMenu(state);
+    if (!drawingId && studyAlert) {
+      groups.splice(Math.min(2, groups.length), 0, {
+        id: "study-alert",
+        label: "Indicator alert",
+        items: [
+          {
+            id: "alerts.createPlot",
+            group: "study-alert",
+            label: `Create alert for ${studyAlert.label ?? "this indicator"}…`,
+            enabled: true,
+            icon: "bell",
+          },
+        ],
+      });
+    }
     if (!drawingId && state.studies.active) {
       const scales = state.studies.paneScales ?? [];
       const currentRight = scales.find((scale) => scale.side === "right");
@@ -413,10 +434,34 @@ export function createContextMenu(options) {
     focusButton(panelButtons(panel)[0] ?? null);
   }
 
-  function openAtClientPoint(x, y) {
+  function openAtClientPoint(x, y, target = null) {
     const chart = getChart();
-    const drawing = chart?.drawingAtClientPoint?.(x, y) ?? null;
-    openAt({ x, y, drawingId: drawing?.id ?? null });
+    const element = target instanceof Element ? target : null;
+    const row = element?.closest?.(".chart-legend__study") ?? null;
+    const drawing = row ? null : chart?.drawingAtClientPoint?.(x, y) ?? null;
+    let studyAlert = null;
+    if (!drawing && row) {
+      const studyId = row.dataset.studyId ?? null;
+      const plotNode = element?.closest?.("[data-alert-plot-id]") ?? row.querySelector("[data-alert-plot-id]");
+      if (studyId) {
+        studyAlert = {
+          studyId,
+          plotId: plotNode?.dataset.alertPlotId ?? null,
+          label: row.dataset.studyLabel ?? row.textContent?.trim() ?? "Indicator",
+        };
+      }
+    }
+    contextPrice = null;
+    let pointPrice = null;
+    if (chart?.layout) {
+      const rect = chart.host.getBoundingClientRect();
+      const localY = y - rect.top;
+      if (localY >= chart.layout.main.top && localY <= chart.layout.main.bottom) {
+        const price = chart.priceScale.fromY(localY);
+        if (Number.isFinite(price)) pointPrice = price;
+      }
+    }
+    openAt({ x, y, drawingId: drawing?.id ?? null, studyAlert, pointPrice });
   }
 
   function openForSelection() {
@@ -796,9 +841,19 @@ export function createContextMenu(options) {
         toast(`Moved ${activeEvaluation.definition.name} to the ${pane} pane`);
       }
     } else if (id === "alerts.create") {
-      openAlerts({ price: selected?.points[0]?.price });
+      openPriceAlert({
+        price: selected?.points[0]?.price ?? contextPrice ?? chart.store.last()?.c,
+        symbol: chart.symbol,
+      });
+    } else if (id === "alerts.createPlot") {
+      if (studyAlertContext?.studyId) {
+        openPlotAlert({
+          studyInstanceId: studyAlertContext.studyId,
+          plotId: studyAlertContext.plotId,
+        });
+      }
     } else if (id === "alerts.manage") {
-      openAlerts();
+      openAlertManager();
     } else if (id.startsWith("workspace.")) {
       const bridge = typeof window !== "undefined" ? window.__atlasWorkspace : null;
       if (typeof bridge?.runCommand === "function") {

@@ -1,4 +1,23 @@
-export * from "./alerts.js";
+export type {
+  AlertCreateInput,
+  AlertDefinition,
+  AlertDefinitionPatch,
+  AlertDirection,
+  AlertDisplay,
+  AlertEvent,
+  AlertHistoryQuery,
+  AlertOperand,
+  AlertOperator,
+  AlertProvider,
+  AlertProviderChange,
+  AlertQuery,
+  AlertState,
+  AlertStatus,
+  AlertStudyInputs,
+  AlertStudyPlotOperand,
+  AlertTrigger,
+  AlertType,
+} from "@terminal/alerts-core";
 export * from "./chart-types.js";
 export * from "./chart-settings.js";
 export * from "./chart-chrome.js";
@@ -18,6 +37,7 @@ export * from "./scale.js";
 export * from "./session.js";
 export * from "./shortcuts.js";
 export * from "./study-definitions.js";
+export * from "./study-alert.js";
 export * from "./study-engine.js";
 export * from "./study-legend.js";
 export * from "./study-math.js";

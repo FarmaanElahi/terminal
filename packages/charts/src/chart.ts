@@ -2,8 +2,16 @@ import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js"
 import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
 import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
-import { AlertEngine } from "./core/alerts.js";
-import type { AlertComparison, AlertDefinition, AlertEvent } from "./core/alerts.js";
+import { alertMatchesChart } from "@terminal/alerts-core";
+import type {
+  AlertCreateInput,
+  AlertDefinition,
+  AlertDefinitionPatch,
+  AlertEvent,
+  AlertProvider,
+  AlertProviderChange,
+  AlertStudyPlotOperand,
+} from "@terminal/alerts-core";
 import { classifyWheel, decayVelocity, panDistanceForVelocity, shouldStartPan, velocityFromSamples } from "./core/gestures.js";
 import type { PanSample } from "./core/gestures.js";
 import { Telemetry } from "./core/telemetry.js";
@@ -12,6 +20,7 @@ import { ReplayController } from "./core/replay.js";
 import type { ReplaySnapshot } from "./core/replay.js";
 import { StudyEngine } from "./core/study-engine.js";
 import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
+import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
 import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema } from "./core/study-types.js";
 import { effectiveStudyConfig, normalizeStudyConfig, studyContributesToMainAutoscale } from "./core/study-types.js";
 import type { StudyLegendRow } from "./core/study-legend.js";
@@ -244,6 +253,29 @@ export interface ViewportSnapshot {
   rightOffset: number;
 }
 
+export interface AlertsPayload {
+  definitions: readonly AlertDefinition[];
+}
+
+/** Screen-space marker supplied by the chart cache to the overlay renderer. */
+export interface AlertMarker {
+  id: string;
+  alertId: string;
+  label: string;
+  time: number;
+  value: number;
+  paneId?: string;
+  scaleId?: string | null;
+}
+
+export interface StudyAlertDescriptor {
+  instanceId: string;
+  studyType: string;
+  studyName: string;
+  plots: { id: string; title: string; visible: boolean }[];
+  inputsHash: string;
+}
+
 export type AtlasChartEventName =
   | "symbol"
   | "chartType"
@@ -256,6 +288,7 @@ export type AtlasChartEventName =
   | "tool"
   | "scale"
   | "alert"
+  | "alerts"
   | "settings"
   | "crosshair"
   | "viewport"
@@ -275,6 +308,8 @@ export interface AtlasChartOptions {
   settings?: ChartSettingsPatch;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
+  /** Host-level alert provider. The chart renders it but never evaluates it. */
+  alertProvider?: AlertProvider | null;
   /** Persisted pane order/heights/collapse/scales. */
   paneLayout?: PaneLayoutState | null;
   /** Time-aligned comparison overlays. */
@@ -300,6 +335,8 @@ export interface AtlasChartOptions {
   onStudySettings?: (payload: StudySettingsPayload) => void;
   onScale?: (mode: PriceScaleMode) => void;
   onAlert?: (events: AlertEvent[]) => void;
+  /** Provider-backed alert definitions were created/updated/deleted. */
+  onAlerts?: (payload: AlertsPayload) => void;
   onSettings?: (settings: ChartSettings) => void;
   onCrosshair?: (payload: CrosshairPayload | null) => void;
   onViewport?: (payload: ViewportPayload) => void;
@@ -380,7 +417,10 @@ export class AtlasChart {
   compareSeries: CompareSeries[];
   compareOverlays: CompareOverlay[] = [];
   replay: ReplayController | null = null;
-  readonly alertEngine = new AlertEngine();
+  readonly alertProvider: AlertProvider | null;
+  private _alertDefinitions: AlertDefinition[] = [];
+  private _alertEvents: AlertEvent[] = [];
+  private readonly _alertUnsubs: (() => void)[] = [];
   readonly telemetry: Telemetry;
 
   readonly store = new DataStore();
@@ -471,6 +511,7 @@ export class AtlasChart {
     this.studyInstances = [...(options.studyInstances ?? [])];
     this.compareSeries = [...(options.compare ?? [])];
     this.telemetry = new Telemetry(options.telemetry ?? null);
+    this.alertProvider = options.alertProvider ?? null;
     this.themeName = options.theme ?? "dark";
     this.settings = mergeChartSettings(DEFAULT_CHART_SETTINGS, options.settings ?? {});
     this.chartTypeOptions = copyChartTypeOptions({
@@ -490,7 +531,9 @@ export class AtlasChart {
 
     this.layers = new LayerStack(host);
     this._installAccessibility();
+    this._initAlerts();
     this._loadStoredState();
+    this._syncAlertCache();
     if (options.paneLayout) this.paneLayout = options.paneLayout;
     this._syncPaneLayout();
     this._refreshFeedTimeframeConfig(false);
@@ -688,6 +731,7 @@ export class AtlasChart {
     this.symbol = document.symbol;
     this._feedTimeframeConfig = nextConfig;
     this.timeframe = validation.timeframe;
+    this._syncAlertCache();
     if (configChanged) {
       this.emit("timeframeConfig", {
         symbol: this.symbol,
@@ -786,25 +830,186 @@ export class AtlasChart {
     return this.replay?.snapshot() ?? null;
   }
 
-  addAlert(price: number, comparison: AlertComparison = "crosses-above", label = "Price alert"): string {
-    const id = `alert-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-    this.alertEngine.add({ id, label, price, comparison, enabled: true });
-    this.invalidate("overlay");
-    return id;
+  private _initAlerts(): void {
+    if (!this.alertProvider) return;
+    this._alertUnsubs.push(
+      this.alertProvider.subscribe((change) => this._handleAlertProviderChange(change)),
+      this.alertProvider.subscribeEvents((event) => this._handleAlertEvent(event)),
+    );
+    this._syncAlertCache();
   }
 
-  removeAlert(id: string): boolean {
-    const removed = this.alertEngine.remove(id);
-    if (removed) this.invalidate("overlay");
-    return removed;
+  private _handleAlertProviderChange(change: AlertProviderChange): void {
+    void change;
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    this.emit("alerts", { definitions: this.getAlerts() });
+  }
+
+  private _handleAlertEvent(event: AlertEvent): void {
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    const timeframe = formatTimeframe(this.timeframe);
+    if (
+      event.symbol === this.symbol &&
+      (event.alertType === "price" || event.timeframe === timeframe)
+    ) {
+      this.emit("alert", [event]);
+    }
+  }
+
+  /** Provider definitions are the source of truth; this is a render cache. */
+  private _syncAlertCache(): void {
+    if (!this.alertProvider) {
+      this._alertDefinitions = [];
+      this._alertEvents = [];
+      return;
+    }
+    const timeframe = formatTimeframe(this.timeframe);
+    this._alertDefinitions = this.alertProvider
+      .list({ symbol: this.symbol })
+      .filter((definition) => alertMatchesChart(definition, this.symbol, timeframe));
+    this._alertEvents = this.alertProvider
+      .history({ symbol: this.symbol })
+      .filter((event) => event.alertType === "price" || event.timeframe === timeframe)
+      .slice(-50);
   }
 
   getAlerts(): AlertDefinition[] {
-    return this.alertEngine.list();
+    return this._alertDefinitions.map((definition) => ({ ...definition }));
   }
 
   getAlertHistory(): readonly AlertEvent[] {
-    return this.alertEngine.history();
+    return this._alertEvents;
+  }
+
+  /** Render-ready plot trigger markers (also used by browser verification). */
+  getAlertMarkers(): AlertMarker[] {
+    return this._alertMarkers();
+  }
+
+  getAlertProvider(): AlertProvider | null {
+    return this.alertProvider;
+  }
+
+  async createAlert(input: AlertCreateInput): Promise<AlertDefinition | null> {
+    if (!this.alertProvider) return null;
+    const definition = await this.alertProvider.create(input);
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    return definition;
+  }
+
+  async updateAlert(id: string, patch: AlertDefinitionPatch): Promise<AlertDefinition | null> {
+    if (!this.alertProvider) return null;
+    const definition = await this.alertProvider.update(id, patch);
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    return definition;
+  }
+
+  async deleteAlert(id: string): Promise<boolean> {
+    if (!this.alertProvider) return false;
+    const removed = await this.alertProvider.delete(id);
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    return removed;
+  }
+
+  async rearmAlert(id: string): Promise<AlertDefinition | null> {
+    if (!this.alertProvider?.rearm) return null;
+    const definition = await this.alertProvider.rearm(id);
+    this._syncAlertCache();
+    this.invalidate("overlay");
+    return definition;
+  }
+
+  getStudyAlertDescriptor(studyInstanceId: string): StudyAlertDescriptor | null {
+    const evaluation = this.studyEvaluations.find((item) => item.instance.id === studyInstanceId);
+    if (!evaluation) return null;
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const row = rows.find((item) => item.id === studyInstanceId);
+    return {
+      instanceId: studyInstanceId,
+      studyType: evaluation.instance.type,
+      studyName: row?.label ?? evaluation.definition.shortName,
+      plots: evaluation.definition.plots.map((plot) => ({
+        id: plot.id,
+        title: plot.title,
+        visible: evaluation.instance.plots?.[plot.id]?.visible !== false,
+      })),
+      inputsHash: studyInputsHash(evaluation.definition, evaluation.instance),
+    };
+  }
+
+  createStudyPlotOperand(studyInstanceId: string, plotId: string): AlertStudyPlotOperand | null {
+    const evaluation = this.studyEvaluations.find((item) => item.instance.id === studyInstanceId);
+    if (!evaluation) return null;
+    const descriptor = this.getStudyAlertDescriptor(studyInstanceId);
+    if (!descriptor) return null;
+    return createStudyPlotOperand(evaluation, plotId, descriptor.studyName);
+  }
+
+  /** Live study inputs for host-side stale detection. */
+  getStudyAlertBindings(): {
+    symbol: string;
+    timeframe: string;
+    instanceId: string;
+    studyType: string;
+    studyName: string;
+    inputsHash: string;
+  }[] {
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const timeframe = formatTimeframe(this.timeframe);
+    return this.studyEvaluations.map((evaluation) => ({
+      symbol: this.symbol,
+      timeframe,
+      instanceId: evaluation.instance.id,
+      studyType: evaluation.instance.type,
+      studyName: rows.find((row) => row.id === evaluation.instance.id)?.label
+        ?? evaluation.definition.shortName,
+      inputsHash: studyInputsHash(evaluation.definition, evaluation.instance),
+    }));
+  }
+
+  private _alertMarkers(): AlertMarker[] {
+    if (!this.alertProvider || !this._alertEvents.length) return [];
+    const timeframe = formatTimeframe(this.timeframe);
+    const definitions = new Map(this._alertDefinitions.map((definition) => [definition.id, definition]));
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const markers: AlertMarker[] = [];
+    for (const event of this._alertEvents) {
+      const definition = definitions.get(event.alertId);
+      if (!definition || definition.alertType !== "plot" || definition.display !== "marker") continue;
+      if (definition.stale) continue;
+      if (!alertMatchesChart(definition, this.symbol, timeframe)) continue;
+      const operand = definition.lhs.kind === "studyPlot"
+        ? definition.lhs
+        : definition.rhs.kind === "studyPlot"
+          ? definition.rhs
+          : null;
+      if (!operand) continue;
+      const row = rows.find((item) =>
+        item.type === operand.studyType && item.label === operand.studyName
+      );
+      const evaluation = operand.studyId
+        ? this.studyEvaluations.find((item) => item.instance.id === operand.studyId)
+        : row
+          ? this.studyEvaluations.find((item) => item.instance.id === row.id)
+          : this.studyEvaluations.find((item) => item.instance.type === operand.studyType);
+      if (!evaluation) continue;
+      const value = definition.lhs.kind === "studyPlot" ? event.value : event.rhs;
+      markers.push({
+        id: event.id,
+        alertId: event.alertId,
+        label: definition.name,
+        time: event.time,
+        value: Number.isFinite(value) ? value : event.markerPrice,
+        paneId: evaluation.instance.paneId,
+        scaleId: evaluation.instance.scaleId ?? null,
+      });
+    }
+    return markers;
   }
 
   /** Current normalized feed capabilities for this chart's symbol. */
@@ -1404,7 +1609,8 @@ export class AtlasChart {
       selectedId: this.selectedId,
       hoveredHandle: this.hoveredHandle,
       pending,
-      alerts: this.alertEngine.list(),
+      alerts: this.getAlerts().filter((alert) => alert.display === "priceLine" && !alert.stale),
+      alertMarkers: this._alertMarkers(),
       showCurrentPrice: true,
       paneScales: this.paneScales,
       screenFor: (drawing) =>
@@ -3301,6 +3507,7 @@ export class AtlasChart {
     this.replay = null;
     this.symbol = symbol;
     this._refreshFeedTimeframeConfig(true);
+    this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
@@ -3320,6 +3527,7 @@ export class AtlasChart {
     this._persistDrawings();
     this.replay = null;
     this.timeframe = validation.timeframe;
+    this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
@@ -3333,11 +3541,6 @@ export class AtlasChart {
   /** Replace or append the most recent bar for streaming feeds. */
   pushBar(bar: Bar): void {
     this.store.upsertLast(bar);
-    const fired = this.alertEngine.evaluate(bar);
-    if (fired.length) {
-      this.emit("alert", fired);
-      this.telemetry.record("alert.triggered", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe), detail: fired.map((event) => event.message).join("; ") });
-    }
     this._prepareSeries();
     this._updateScales();
     this.invalidate("full");
@@ -3404,6 +3607,8 @@ export class AtlasChart {
     this._persistStateNow();
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
+    for (const unsubscribe of this._alertUnsubs) unsubscribe();
+    this._alertUnsubs.length = 0;
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this._resizeFrame);
     this._resizeFrame = 0;

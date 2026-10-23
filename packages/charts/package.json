@@ -24,6 +24,9 @@
     "check": "pnpm run typecheck && pnpm run test && pnpm run demo:check",
     "serve": "python3 -m http.server 8125"
   },
+  "dependencies": {
+    "@terminal/alerts-core": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^22.10.5",
     "esbuild": "^0.28.2",

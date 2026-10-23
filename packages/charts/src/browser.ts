@@ -1,5 +1,7 @@
 export { AtlasChart } from "./chart.js";
 export type {
+  AlertsPayload,
+  AlertMarker,
   AtlasChartEventName,
   AtlasChartOptions,
   ChartFeed,
@@ -9,6 +11,7 @@ export type {
   DrawingSettingsPayload,
   HistoryPayload,
   StudySettingsPayload,
+  StudyAlertDescriptor,
   LegendPayload,
   LoadingPayload,
   SelectionPayload,
@@ -18,7 +21,26 @@ export type {
   ViewportPayload,
   ViewportSnapshot,
 } from "./chart.js";
-export type { AlertDefinition, AlertEvent } from "./core/alerts.js";
+export type {
+  AlertCreateInput,
+  AlertDefinition,
+  AlertDefinitionPatch,
+  AlertDirection,
+  AlertDisplay,
+  AlertEvent,
+  AlertHistoryQuery,
+  AlertOperand,
+  AlertOperator,
+  AlertProvider,
+  AlertProviderChange,
+  AlertQuery,
+  AlertState,
+  AlertStatus,
+  AlertStudyInputs,
+  AlertStudyPlotOperand,
+  AlertTrigger,
+  AlertType,
+} from "@terminal/alerts-core";
 export {
   DEFAULT_CHART_SETTINGS,
   applyChartSymbolPreset,

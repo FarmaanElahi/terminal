@@ -120,7 +120,7 @@ describe("study framework", () => {
     expect(config.visible).toBe(false);
     expect(config.pane).toBe("separate");
     expect(config.scale).toBe("percent");
-    expect(config.plots.ema).toEqual({ color: "#ff0000", width: 3, dash: "dashed", visible: true, opacity: 1 });
+    expect(config.plots.ema).toEqual({ type: "line", color: "#ff0000", width: 3, dash: "dashed", visible: true, opacity: 1 });
     const defaults = effectiveStudyConfig({ id: "x", type: "ema", inputs: {} }, definition);
     expect(defaults.visible).toBe(true);
     expect(defaults.pane).toBe(definition.pane);

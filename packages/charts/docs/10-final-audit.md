@@ -51,6 +51,7 @@ The host application was not modified.
 - Replay starts behind the latest bar, steps, exits, and recomputes studies from the truncated source.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
 - Generic study pane add/remove verified in the browser.
+- Generic plots expose explicit renderers (line/breaks/step/histogram/columns/area/cross/circles), indicator-level labels/status/precision, and double-click-to-settings for plots and price labels.
 - The legacy indicator pipeline is removed: no `StudiesFlags`, `computeStudies`, legacy study arrays, `setStudy`, `setVolumePane`, built-in RSI pane, or hard-coded SMA/BB/RSI overlays remain.
 - Chart document round trip verified in the browser.
 - Per-cell inline legends and bottom hover toolbars verified across 1×4, 2×3 and 2×2 layouts, including collapse persistence and single-cell toolbar actions.

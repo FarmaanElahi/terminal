@@ -1,6 +1,7 @@
 /** Declarative study contracts shared by native calculations, renderers, and the runtime seam. */
 
 import type { Bar, SessionInfo, SymbolInfo, Timeframe, VisibleRange } from "./types.js";
+import { formatCompact } from "./utils.js";
 
 export type StudyCategory =
   | "trend"
@@ -14,7 +15,23 @@ export type StudyCategory =
 
 export type StudyPane = "main" | "separate" | "auto";
 export type StudyScale = "price" | "percent" | "bounded" | "volume";
-export type StudyPlotType = "line" | "histogram" | "columns" | "area" | "band" | "steps" | "markers";
+/** Explicit plot renderers. `band`/`steps`/`markers` are legacy aliases. */
+export type StudyPlotType =
+  | "line"
+  | "line-breaks"
+  | "step"
+  | "step-breaks"
+  | "step-diamonds"
+  | "histogram"
+  | "cross"
+  | "area"
+  | "area-breaks"
+  | "columns"
+  | "circles"
+  | "band"
+  | "steps"
+  | "markers";
+export type NormalizedStudyPlotType = Exclude<StudyPlotType, "band" | "steps" | "markers">;
 export type StudyInputValue = number | string | boolean | null;
 export type StudyInputs = Record<string, StudyInputValue>;
 
@@ -113,6 +130,11 @@ export interface StudyDefinition {
   scale: StudyScale;
   /** Main-pane band study with its own 0..max normalization (volume). */
   band?: boolean;
+  /** Indicator-level defaults; instance settings take precedence. */
+  precision?: number | null;
+  labelsOnPriceScale?: boolean;
+  valuesInStatusLine?: boolean;
+  inputsInStatusLine?: boolean;
   /** Minimum bars required before the first non-null output can appear. */
   warmup: number;
   /** Built-in dependency hints for the graph/legend. */
@@ -121,6 +143,8 @@ export interface StudyDefinition {
 }
 
 export interface StudyPlotStyleOverride {
+  /** Per-instance renderer override, e.g. turn an EMA line into columns. */
+  type?: StudyPlotType;
   color?: string;
   width?: number;
   dash?: "solid" | "dashed" | "dotted";
@@ -145,6 +169,11 @@ export interface StudyInstance {
   visible?: boolean;
   pane?: StudyPane;
   scale?: StudyScale;
+  /** Indicator-level output/status settings apply to every plot. */
+  precision?: number | null;
+  labelsOnPriceScale?: boolean;
+  valuesInStatusLine?: boolean;
+  inputsInStatusLine?: boolean;
   plots?: Record<string, StudyPlotStyleOverride>;
 }
 
@@ -165,6 +194,7 @@ export interface StudyEvaluation {
 }
 
 export interface EffectiveStudyPlotStyle {
+  type: NormalizedStudyPlotType;
   color: string;
   width: number;
   dash: "solid" | "dashed" | "dotted";
@@ -172,6 +202,59 @@ export interface EffectiveStudyPlotStyle {
   opacity: number;
   fillColor?: string;
   fillOpacity?: number;
+}
+
+const LEGACY_PLOT_TYPES: Record<"band" | "steps" | "markers", NormalizedStudyPlotType> = {
+  band: "area",
+  steps: "step",
+  markers: "circles",
+};
+
+export function normalizeStudyPlotType(type: StudyPlotType | string | undefined): NormalizedStudyPlotType {
+  if (type === "band" || type === "steps" || type === "markers") return LEGACY_PLOT_TYPES[type];
+  switch (type) {
+    case "line":
+    case "line-breaks":
+    case "step":
+    case "step-breaks":
+    case "step-diamonds":
+    case "histogram":
+    case "cross":
+    case "area":
+    case "area-breaks":
+    case "columns":
+    case "circles":
+      return type;
+    default:
+      return "line";
+  }
+}
+
+function precisionOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(4, Math.round(value)))
+    : null;
+}
+
+/** Scale-aware value formatting shared by labels, legend/status rows, and tests. */
+export function formatStudyValue(value: number | null, scale: StudyScale, precision: number | null = null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  if (precision != null) {
+    const digits = Math.max(0, Math.min(4, Math.round(precision)));
+    if (scale === "percent") return `${value.toFixed(digits)}%`;
+    if (scale === "volume") return formatCompact(value);
+    return value.toFixed(digits);
+  }
+  switch (scale) {
+    case "percent":
+      return `${value.toFixed(2)}%`;
+    case "bounded":
+      return value.toFixed(1);
+    case "volume":
+      return formatCompact(value);
+    default:
+      return value.toFixed(2);
+  }
 }
 
 export interface EffectiveStudyConfig {
@@ -184,6 +267,11 @@ export interface EffectiveStudyConfig {
    * band has its own 0..max normalization and never uses the price scale.
    */
   band: boolean;
+  /** Indicator-level output/status settings, shared by all plots. */
+  precision: number | null;
+  labelsOnPriceScale: boolean;
+  valuesInStatusLine: boolean;
+  inputsInStatusLine: boolean;
   plots: Record<string, EffectiveStudyPlotStyle>;
   warnings: StudyConfigWarning[];
 }
@@ -204,6 +292,7 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
     const override = instance.plots?.[plot.id];
     const fill = definition.fills?.find((item) => item.from === plot.id);
     plots[plot.id] = {
+      type: normalizeStudyPlotType(override?.type ?? plot.type),
       color: override?.color ?? plot.color,
       width: override?.width ?? plot.width ?? 1.5,
       dash: override?.dash ?? "solid",
@@ -243,6 +332,10 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
     pane,
     scale,
     band,
+    precision: precisionOrNull(instance.precision ?? definition.precision),
+    labelsOnPriceScale: instance.labelsOnPriceScale ?? definition.labelsOnPriceScale ?? false,
+    valuesInStatusLine: instance.valuesInStatusLine ?? definition.valuesInStatusLine ?? true,
+    inputsInStatusLine: instance.inputsInStatusLine ?? definition.inputsInStatusLine ?? false,
     plots,
     warnings,
   };

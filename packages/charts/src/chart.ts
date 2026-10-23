@@ -23,6 +23,9 @@ import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
 import { studyPaneDescriptors } from "./render/study-renderer.js";
+import type { StudyPriceLabel } from "./render/study-renderer.js";
+import { hitTestStudyPlot } from "./render/study-hit-test.js";
+import type { StudyPlotHit } from "./render/study-hit-test.js";
 import {
   CommandStack,
   DRAWING_TOOLS,
@@ -50,6 +53,7 @@ import {
   drawDrawings,
   drawGrid,
   drawOverlay,
+  resolvedStudyPriceLabels,
 } from "./render/renderer.js";
 import type { ThemeName, RenderState } from "./render/renderer.js";
 import type {
@@ -173,6 +177,16 @@ export interface DrawingSettingsPayload {
   type: DrawingType;
 }
 
+export interface StudySettingsPayload {
+  /** Exact study instance id, not the type alone. */
+  id: string;
+  /** Study type, e.g. "ema". */
+  type: string;
+  plotId: string;
+  plotType: string;
+  kind: "plot" | "price-label";
+}
+
 export interface ViewportSnapshot {
   from: number;
   to: number;
@@ -197,7 +211,8 @@ export type AtlasChartEventName =
   | "crosshair"
   | "viewport"
   | "drawings"
-  | "drawingSettings";
+  | "drawingSettings"
+  | "studySettings";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -227,6 +242,8 @@ export interface AtlasChartOptions {
   onTool?: (tool: ChartTool) => void;
   /** Fired when a drawing requests the expanded settings UI (double-click). */
   onDrawingSettings?: (payload: DrawingSettingsPayload) => void;
+  /** Fired when a study plot or indicator price label is double-clicked. */
+  onStudySettings?: (payload: StudySettingsPayload) => void;
   onScale?: (mode: PriceScaleMode) => void;
   onAlert?: (events: AlertEvent[]) => void;
   onSettings?: (settings: ChartSettings) => void;
@@ -1608,24 +1625,45 @@ export class AtlasChart {
 
   private _handleDoubleClick(event: MouseEvent): void {
     const point = this._point(event);
-    if (!this._insidePlot(point)) return;
+    const insidePlot = this._insidePlot(point);
+    const studyHit = this.hitTestStudy(point);
+    if (!insidePlot && !studyHit) return;
     this._stopInertia();
-    const drawing = this._drawingAt(point);
-    if (drawing) {
-      if (this.selectedId !== drawing.id) {
-        this.selectedId = drawing.id;
-        this.invalidate("drawings");
-        this.emit("selection", { hasSelection: true });
+    if (insidePlot) {
+      const drawing = this._drawingAt(point);
+      if (drawing) {
+        if (this.selectedId !== drawing.id) {
+          this.selectedId = drawing.id;
+          this.invalidate("drawings");
+          this.emit("selection", { hasSelection: true });
+        }
+        this._updateHover(point);
+        this.emit("drawingSettings", { id: drawing.id, type: drawing.type });
+        return;
       }
-      this._updateHover(point);
-      this.emit("drawingSettings", { id: drawing.id, type: drawing.type });
-      return;
     }
     if (this.pending?.type === "polyline") {
       this._finishPending();
       return;
     }
+    if (studyHit) {
+      this.emit("studySettings", {
+        id: studyHit.studyId,
+        type: studyHit.type,
+        plotId: studyHit.plotId,
+        plotType: studyHit.plotType,
+        kind: studyHit.kind,
+      });
+      return;
+    }
+    if (!insidePlot) return;
     this.resetView();
+  }
+
+  /** Public hit-test seam for hosts and verification harnesses. */
+  hitTestStudy(point: ChartPoint): StudyPlotHit | null {
+    if (!this.layout) return null;
+    return hitTestStudyPlot(this._renderState(), point);
   }
 
   private _continueDrawing(event: PointerEvent, point: ChartPoint): void {
@@ -2370,7 +2408,7 @@ export class AtlasChart {
   addStudy(
     type: string,
     inputs: Record<string, string | number | boolean | null> = {},
-    config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots">> = {},
+    config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">> = {},
   ): string {
     const definition = studyRegistry.get(type);
     if (!definition) throw new Error(`Unknown study ${type}`);
@@ -2401,7 +2439,7 @@ export class AtlasChart {
   /** Returns non-fatal configuration warnings (for example pane/scale conflicts). */
   updateStudyConfig(
     id: string,
-    patch: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots">>,
+    patch: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">>,
   ): string[] {
     const instance = this.studyInstances.find((item) => item.id === id);
     if (!instance) return [];
@@ -2417,6 +2455,10 @@ export class AtlasChart {
       instance.scale = normalized.instance.scale;
     }
     if (patch.plots !== undefined) instance.plots = normalized.instance.plots;
+    if (patch.precision !== undefined) instance.precision = normalized.instance.precision;
+    if (patch.labelsOnPriceScale !== undefined) instance.labelsOnPriceScale = normalized.instance.labelsOnPriceScale;
+    if (patch.valuesInStatusLine !== undefined) instance.valuesInStatusLine = normalized.instance.valuesInStatusLine;
+    if (patch.inputsInStatusLine !== undefined) instance.inputsInStatusLine = normalized.instance.inputsInStatusLine;
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });
     }
@@ -2437,6 +2479,12 @@ export class AtlasChart {
 
   getStudyEvaluations(): readonly StudyEvaluation[] {
     return this.studyEvaluations;
+  }
+
+  /** Indicator-level price-axis labels currently eligible for painting. */
+  getStudyPriceLabels(): StudyPriceLabel[] {
+    if (!this.layout) return [];
+    return resolvedStudyPriceLabels(this._renderState());
   }
 
   getStudyWarnings(id: string): string[] {

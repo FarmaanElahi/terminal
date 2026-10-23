@@ -21,6 +21,20 @@ const SCALE_OPTIONS = [
   { value: "bounded", label: "Bounded 0–100" },
   { value: "volume", label: "Volume" },
 ];
+const PLOT_TYPE_OPTIONS = [
+  { value: "line", label: "─  Line" },
+  { value: "line-breaks", label: "┄  Line with breaks" },
+  { value: "step", label: "┐  Step line" },
+  { value: "step-breaks", label: "┐  Step line with breaks" },
+  { value: "step-diamonds", label: "┐◆ Step line with diamonds" },
+  { value: "histogram", label: "▥  Histogram" },
+  { value: "cross", label: "×  Cross" },
+  { value: "area", label: "◭  Area" },
+  { value: "area-breaks", label: "◭  Area with breaks" },
+  { value: "columns", label: "▮  Columns" },
+  { value: "circles", label: "●  Circles" },
+];
+const FILL_TYPES = new Set(["area", "area-breaks", "band"]);
 
 function section(title, name, hint) {
   const node = document.createElement("div");
@@ -112,6 +126,25 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
   show.append(visible, document.createTextNode("Show"));
   head.append(name, show);
 
+  const typeRow = document.createElement("label");
+  typeRow.className = "plot-settings__type";
+  const typeLabel = document.createElement("span");
+  typeLabel.textContent = "Render type";
+  const type = document.createElement("select");
+  type.dataset.plotType = plot.id;
+  for (const option of PLOT_TYPE_OPTIONS) {
+    const item = document.createElement("option");
+    item.value = option.value;
+    item.textContent = option.label;
+    type.appendChild(item);
+  }
+  type.value = current.type;
+  typeRow.append(typeLabel, type);
+
+  const output = document.createElement("div");
+  output.className = "plot-settings__subhead";
+  output.textContent = "Output values";
+
   const grid = document.createElement("div");
   grid.className = "plot-settings__grid";
 
@@ -163,30 +196,38 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
   grid.append(colorLabel, widthLabel, dashLabel, opacityLabel);
 
   const fill = definition.fills?.find((item) => item.from === plot.id);
-  if (fill) {
-    const fillLabel = document.createElement("label");
-    fillLabel.append(document.createTextNode("Fill"));
-    const fillColor = document.createElement("input");
-    fillColor.type = "color";
-    fillColor.dataset.plotFillColor = plot.id;
-    fillColor.value = colorValue(theme, current.fillColor ?? fill.color, "#7cc8d8");
-    fillLabel.appendChild(fillColor);
+  const fillLabel = document.createElement("label");
+  fillLabel.append(document.createTextNode("Fill"));
+  const fillColor = document.createElement("input");
+  fillColor.type = "color";
+  fillColor.dataset.plotFillColor = plot.id;
+  fillColor.value = colorValue(theme, current.fillColor ?? fill?.color ?? "seriesSoft", "#7cc8d8");
+  fillLabel.appendChild(fillColor);
 
-    const opacityLabel = document.createElement("label");
-    opacityLabel.append(document.createTextNode("Opacity"));
-    const fillOpacity = document.createElement("input");
-    fillOpacity.type = "number";
-    fillOpacity.min = "0";
-    fillOpacity.max = "1";
-    fillOpacity.step = "0.05";
-    fillOpacity.dataset.plotFillOpacity = plot.id;
-    fillOpacity.value = String(current.fillOpacity ?? fill.opacity ?? 1);
-    opacityLabel.appendChild(fillOpacity);
+  const fillOpacityLabel = document.createElement("label");
+  fillOpacityLabel.append(document.createTextNode("Fill opacity"));
+  const fillOpacity = document.createElement("input");
+  fillOpacity.type = "number";
+  fillOpacity.min = "0";
+  fillOpacity.max = "1";
+  fillOpacity.step = "0.05";
+  fillOpacity.dataset.plotFillOpacity = plot.id;
+  fillOpacity.value = String(current.fillOpacity ?? fill?.opacity ?? 0.7);
+  fillOpacityLabel.appendChild(fillOpacity);
 
-    grid.append(fillLabel, opacityLabel);
+  function syncFillVisibility() {
+    const applicable = FILL_TYPES.has(type.value) || !!fill;
+    rowNode.dataset.fillApplicable = applicable ? "true" : "false";
+    if (applicable && !fillLabel.isConnected) grid.append(fillLabel, fillOpacityLabel);
+    if (!applicable && fillLabel.isConnected) {
+      fillLabel.remove();
+      fillOpacityLabel.remove();
+    }
   }
+  type.addEventListener("change", syncFillVisibility);
+  syncFillVisibility();
 
-  rowNode.append(head, grid);
+  rowNode.append(head, typeRow, output, grid);
   return rowNode;
 }
 
@@ -224,6 +265,46 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
     style.appendChild(plotRow(definition, plot, effective.plots[plot.id], theme, override?.color !== undefined));
   }
   container.appendChild(style);
+
+  const output = section(
+    "Output / status",
+    "output",
+    "These indicator-level settings apply to every plot in this study.",
+  );
+  const labels = document.createElement("input");
+  labels.type = "checkbox";
+  labels.dataset.studyLabelsOnPriceScale = "true";
+  labels.checked = source.labelsOnPriceScale ?? definition.labelsOnPriceScale ?? false;
+  output.appendChild(row("Labels on price scale", labels));
+
+  const values = document.createElement("input");
+  values.type = "checkbox";
+  values.dataset.studyValuesInStatusLine = "true";
+  values.checked = source.valuesInStatusLine ?? definition.valuesInStatusLine ?? true;
+  output.appendChild(row("Values in status line", values));
+
+  const inputsToggle = document.createElement("input");
+  inputsToggle.type = "checkbox";
+  inputsToggle.dataset.studyInputsInStatusLine = "true";
+  inputsToggle.checked = source.inputsInStatusLine ?? definition.inputsInStatusLine ?? false;
+  output.appendChild(row("Inputs in status line", inputsToggle));
+
+  const precision = document.createElement("select");
+  precision.dataset.studyPrecision = "true";
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = "Default";
+  precision.appendChild(auto);
+  for (let digits = 0; digits <= 4; digits += 1) {
+    const option = document.createElement("option");
+    option.value = String(digits);
+    option.textContent = String(digits);
+    precision.appendChild(option);
+  }
+  const precisionValue = source.precision ?? definition.precision ?? null;
+  precision.value = precisionValue == null ? "" : String(precisionValue);
+  output.appendChild(row("Precision", precision));
+  container.appendChild(output);
 
   const visibility = section("Visibility", "visibility");
   const show = document.createElement("input");
@@ -333,24 +414,32 @@ export function readStudySettingsForm(container) {
     const dash = plot.querySelector("[data-plot-dash]")?.value;
     const visible = plot.querySelector("[data-plot-visible]")?.checked;
     const opacity = Number(plot.querySelector("[data-plot-opacity]")?.value ?? 1);
-    const patch = { width, dash, visible, opacity };
+    const type = plot.querySelector("[data-plot-type]")?.value;
+    const patch = { width, dash, visible, opacity, ...(type ? { type } : {}) };
     if (colorInput) {
       const changed = colorInput.value !== colorInput.dataset.initialColor;
       if (changed || colorInput.dataset.colorOverride === "true") patch.color = colorInput.value;
     }
-    const fillColor = plot.querySelector("[data-plot-fill-color]")?.value;
-    const fillOpacity = plot.querySelector("[data-plot-fill-opacity]")?.value;
-    if (fillColor) patch.fillColor = fillColor;
-    if (fillOpacity !== undefined && fillOpacity !== "") patch.fillOpacity = Number(fillOpacity);
+    if (plot.dataset.fillApplicable === "true") {
+      const fillColor = plot.querySelector("[data-plot-fill-color]")?.value;
+      const fillOpacity = plot.querySelector("[data-plot-fill-opacity]")?.value;
+      if (fillColor) patch.fillColor = fillColor;
+      if (fillOpacity !== undefined && fillOpacity !== "") patch.fillOpacity = Number(fillOpacity);
+    }
     plots[id] = patch;
   }
 
+  const precisionText = container.querySelector("[data-study-precision]")?.value ?? "";
   return {
     inputs,
     plots,
     visible: container.querySelector("[data-study-visible]")?.checked ?? true,
     pane: container.querySelector("[data-study-pane]")?.value ?? "auto",
     scale: container.querySelector("[data-study-scale]")?.value ?? "price",
+    labelsOnPriceScale: container.querySelector("[data-study-labels-on-price-scale]")?.checked ?? false,
+    valuesInStatusLine: container.querySelector("[data-study-values-in-status-line]")?.checked ?? true,
+    inputsInStatusLine: container.querySelector("[data-study-inputs-in-status-line]")?.checked ?? false,
+    precision: precisionText === "" ? null : Number(precisionText),
     errors,
   };
 }

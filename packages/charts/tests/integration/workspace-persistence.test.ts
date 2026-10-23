@@ -161,7 +161,11 @@ describe("workspace persistence integration", () => {
                       ...study,
                       inputs: { colorByDirection: false },
                       visible: false,
-                      plots: { volume: { color: "#ff0000", opacity: 0.4 } },
+                      precision: 3,
+                      labelsOnPriceScale: true,
+                      valuesInStatusLine: false,
+                      inputsInStatusLine: true,
+                      plots: { volume: { type: "columns", color: "#ff0000", opacity: 0.4 } },
                     }
                   : study,
               ),
@@ -179,7 +183,11 @@ describe("workspace persistence integration", () => {
       visible: false,
       pane: "main",
       scale: "volume",
-      plots: { volume: { color: "#ff0000", opacity: 0.4 } },
+      precision: 3,
+      labelsOnPriceScale: true,
+      valuesInStatusLine: false,
+      inputsInStatusLine: true,
+      plots: { volume: { type: "columns", color: "#ff0000", opacity: 0.4 } },
     });
   });
 

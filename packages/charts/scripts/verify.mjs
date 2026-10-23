@@ -700,6 +700,7 @@ await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
 if (await page.locator('[data-settings-section="inputs"]').count() !== 1 ||
     await page.locator('[data-settings-section="style"]').count() !== 1 ||
+    await page.locator('[data-settings-section="output"]').count() !== 1 ||
     await page.locator('[data-settings-section="visibility"]').count() !== 1 ||
     await page.locator('[data-settings-section="pane"]').count() !== 1 ||
     await page.locator('[data-settings-section="scale"]').count() !== 1) {
@@ -912,6 +913,9 @@ await page.locator('[data-plot-color="histogram"]').evaluate((input) => {
   input.value = "#ff0000";
 });
 await page.locator('[data-plot-width="histogram"]').fill("3");
+await page.locator('[data-plot-type="macd"]').selectOption("columns");
+await page.locator('[data-plot-type="signal"]').selectOption("line-breaks");
+await page.locator('[data-plot-type="histogram"]').selectOption("columns");
 await page.locator("[data-study-visible]").evaluate((input) => {
   input.checked = false;
 });
@@ -924,12 +928,20 @@ report.studySettings = await page.evaluate((macdId) => {
     fast: evaluation?.instance.inputs.fast,
     color: evaluation?.instance.plots?.histogram?.color,
     width: evaluation?.instance.plots?.histogram?.width,
+    types: {
+      macd: evaluation?.instance.plots?.macd?.type,
+      signal: evaluation?.instance.plots?.signal?.type,
+      histogram: evaluation?.instance.plots?.histogram?.type,
+    },
     visible: evaluation?.instance.visible,
     panes: chart.layout?.studyPanes.length ?? 0,
   };
 }, report.genericStudy.macdId);
-if (report.studySettings.fast !== 8 || report.studySettings.color !== "#ff0000" || report.studySettings.width !== 3 || report.studySettings.visible !== false || report.studySettings.panes !== report.genericStudy.panes.length - 1) {
-  throw new Error("Study settings did not apply to inputs/style/visibility.");
+if (report.studySettings.fast !== 8 || report.studySettings.color !== "#ff0000" || report.studySettings.width !== 3 ||
+    report.studySettings.types.macd !== "columns" || report.studySettings.types.signal !== "line-breaks" ||
+    report.studySettings.types.histogram !== "columns" ||
+    report.studySettings.visible !== false || report.studySettings.panes !== report.genericStudy.panes.length - 1) {
+  throw new Error(`Study settings did not apply to inputs/style/visibility/types: ${JSON.stringify(report.studySettings)}`);
 }
 await page.locator("#indicators-btn").click();
 await page.waitForTimeout(80);
@@ -941,6 +953,8 @@ await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(180);
 const studyPaneCount = await page.evaluate(() => window.__chart.layout?.studyPanes.length ?? 0);
 if (studyPaneCount !== report.genericStudy.panes.length) throw new Error("Re-enabling a study did not restore its pane.");
+await expectStudySettingsAt(await studyPoint(report.genericStudy.macdId, "pane"), "MACD");
+report.macdDoubleClick = true;
 await page.locator("#indicators-btn").click();
 await page.waitForTimeout(80);
 await page.locator('[aria-label="Remove MACD"]').click();
@@ -1001,7 +1015,7 @@ for (const type of ["sma", "bollinger", "rsi", "macd", "volume", "vpvr", "vwap"]
       expectedFills: evaluation?.definition.fills?.length ?? 0,
     };
   }, id);
-  if (coverage.sections.join(",") !== "inputs,style,visibility,pane,scale" ||
+  if (coverage.sections.join(",") !== "inputs,style,output,visibility,pane,scale" ||
       coverage.inputs !== coverage.expectedInputs ||
       coverage.plots !== coverage.expectedPlots ||
       coverage.fillControls !== coverage.expectedFills) {
@@ -1016,6 +1030,315 @@ for (const type of ["sma", "bollinger", "rsi", "macd", "volume", "vpvr", "vwap"]
   await page.locator("#close-indicators").click();
   await page.waitForTimeout(60);
 }
+
+// Explicit per-plot renderer contract: one EMA plot cycles through every
+// user-facing type while the indicator-level output settings stay shared.
+await page.locator("#indicators-btn").click();
+await page.locator("#study-select").selectOption("ema");
+await page.locator("#add-study-btn").click();
+await page.waitForTimeout(140);
+const emaId = await page.evaluate(() => {
+  const chart = window.__chart;
+  return chart.getStudyEvaluations().find((item) => item.instance.type === "ema")?.instance.id ?? null;
+});
+if (!emaId) throw new Error("Could not add EMA for plot renderer coverage.");
+
+async function studyPoint(id, region = "auto") {
+  return page.evaluate(({ studyId, region: area }) => {
+    const chart = window.__chart;
+    const layout = chart.layout;
+    if (!layout) return null;
+    const rect = chart.host.getBoundingClientRect();
+    const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === studyId);
+    if (!evaluation) return null;
+    const local = (x, y) => ({
+      x: rect.left + x,
+      y: rect.top + y,
+      localX: x,
+      localY: y,
+      hit: chart.hitTestStudy({ x, y }),
+    });
+    if (area === "axis") {
+      const label = chart.getStudyPriceLabels().find((item) => item.studyId === studyId);
+      if (!label) return null;
+      return local(Math.min(layout.plotRight + 18, layout.width - 8), label.y);
+    }
+    if (area === "pane" || area === "band") {
+      const pane = area === "pane"
+        ? layout.studyPanes.find((item) => item.id === studyId)
+        : { top: layout.main.bottom - layout.volumeHeight, bottom: layout.main.bottom };
+      if (!pane) return null;
+      for (let y = pane.top + 2; y <= pane.bottom - 2; y += 2) {
+        for (let x = 4; x <= layout.plotRight - 4; x += 6) {
+          const point = local(x, y);
+          if (point.hit?.studyId === studyId) return point;
+        }
+      }
+      return null;
+    }
+    const plot = evaluation.definition.plots[0];
+    if (!plot || evaluation.error) return null;
+    const values = evaluation.result.plots[plot.id]?.values ?? [];
+    let index = Math.max(0, Math.floor((chart.visible.from + chart.visible.to) / 2));
+    let value = values[chart.preparedSeries.studyIndexAt(index)] ?? null;
+    while (value == null && index > chart.visible.from) {
+      index -= 1;
+      value = values[chart.preparedSeries.studyIndexAt(index)] ?? null;
+    }
+    if (value == null) return null;
+    const x = chart.timeScale.xForIndex(index);
+    const y = plot.type === "columns" || plot.type === "histogram"
+      ? (chart.priceScale.toY(value) + chart.priceScale.toY(0)) / 2
+      : chart.priceScale.toY(value);
+    return local(x, y);
+  }, { studyId: id, region });
+}
+
+async function expectStudySettingsAt(point, expectedTitle) {
+  if (!point?.hit) throw new Error(`No study hit point for ${expectedTitle}`);
+  await page.mouse.dblclick(point.x, point.y);
+  await page.waitForTimeout(160);
+  const state = await page.evaluate(() => ({
+    open: !document.querySelector("#study-settings")?.hidden,
+    title: document.querySelector("#study-settings-title")?.textContent ?? "",
+  }));
+  if (!state.open || state.title !== expectedTitle) {
+    throw new Error(`Double-click did not open ${expectedTitle} settings: ${JSON.stringify(state)}`);
+  }
+  await page.locator("#cancel-study-settings").click();
+  await page.waitForTimeout(80);
+}
+
+// Baseline double-click: EMA line, RSI separate pane, and volume band.
+const emaLinePoint = await studyPoint(emaId, "auto");
+if (emaLinePoint?.hit?.plotId !== "ema") {
+  throw new Error(`EMA line hit-test missed: ${JSON.stringify(emaLinePoint?.hit ?? null)}`);
+}
+await expectStudySettingsAt(emaLinePoint, "Exponential Moving Average");
+report.doubleClick = { ema: emaLinePoint.hit };
+const rsiId = await page.evaluate(() =>
+  window.__chart.getStudyEvaluations().find((item) => item.instance.type === "rsi")?.instance.id ?? null,
+);
+await expectStudySettingsAt(await studyPoint(rsiId, "pane"), "Relative Strength Index");
+const volumeId = await page.evaluate(() =>
+  window.__chart.getStudyEvaluations().find((item) => item.instance.type === "volume")?.instance.id ?? null,
+);
+await expectStudySettingsAt(await studyPoint(volumeId, "band"), "Volume");
+// A single click must not open study settings.
+const singlePoint = await studyPoint(emaId, "auto");
+await page.mouse.click(singlePoint.x, singlePoint.y);
+await page.waitForTimeout(80);
+if (await page.locator("#study-settings").isVisible()) {
+  throw new Error("Single click opened study settings.");
+}
+
+report.plotTypes = [];
+for (const plotType of ["histogram", "columns", "cross", "circles", "area", "area-breaks", "step", "line-breaks", "step-breaks", "step-diamonds"]) {
+  await page.locator("#indicators-btn").click();
+  await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+  await page.locator(`[data-plot-type="ema"]`).selectOption(plotType);
+  await page.locator("#apply-study-settings").click();
+  await page.waitForTimeout(120);
+  const current = await page.evaluate((id) => {
+    const chart = window.__chart;
+    const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+    return {
+      type: evaluation?.instance.plots?.ema?.type,
+      errors: chart.getStudyEvaluations().filter((item) => item.error).length,
+      frameMs: chart.stats.frameMs,
+    };
+  }, emaId);
+  report.plotTypes.push({ plotType, ...current });
+  if (current.type !== plotType || current.errors !== 0) {
+    throw new Error(`Plot type ${plotType} did not apply cleanly: ${JSON.stringify(current)}`);
+  }
+  await page.screenshot({ path: path.join(root, `dist/shot-plot-${plotType}.png`), fullPage: false });
+}
+
+// Indicator-level output settings: one area plot, labels, precision, and
+// status-line values/inputs. These are not repeated per plot.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await page.locator(`[data-plot-type="ema"]`).selectOption("area");
+await page.locator("[data-study-labels-on-price-scale]").check({ force: true });
+await page.locator("[data-study-values-in-status-line]").check({ force: true });
+await page.locator("[data-study-inputs-in-status-line]").check({ force: true });
+await page.locator("[data-study-precision]").selectOption("2");
+report.emaOutputSettings = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    plotType: evaluation?.instance.plots?.ema?.type,
+    precision: evaluation?.instance.precision,
+    labelsOnPriceScale: evaluation?.instance.labelsOnPriceScale,
+    valuesInStatusLine: evaluation?.instance.valuesInStatusLine,
+    inputsInStatusLine: evaluation?.instance.inputsInStatusLine,
+    perPlotPrecision: evaluation?.instance.plots?.ema?.precision,
+    perPlotLabels: evaluation?.instance.plots?.ema?.labelsOnPriceScale,
+    priceLabels: chart.getStudyPriceLabels().filter((label) => label.studyId === id).map((label) => label.text),
+  };
+}, emaId);
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(180);
+report.emaOutputSettings.priceLabels = await page.evaluate((id) =>
+  window.__chart.getStudyPriceLabels().filter((label) => label.studyId === id).map((label) => label.text),
+  emaId,
+);
+report.emaLegend = await page.evaluate((id) => {
+  const row = document.querySelector(`#lg-studies .legend__study[data-study-id="${id}"]`);
+  return {
+    text: row?.innerText ?? "",
+    inputs: row?.querySelector(".legend__study-inputs")?.textContent ?? null,
+    values: row?.querySelectorAll(".legend__study-plot").length ?? 0,
+  };
+}, emaId);
+const emaConfig = await page.evaluate((id) => {
+  const evaluation = window.__chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    precision: evaluation?.instance.precision,
+    labelsOnPriceScale: evaluation?.instance.labelsOnPriceScale,
+    valuesInStatusLine: evaluation?.instance.valuesInStatusLine,
+    inputsInStatusLine: evaluation?.instance.inputsInStatusLine,
+    perPlotPrecision: evaluation?.instance.plots?.ema?.precision,
+    perPlotLabels: evaluation?.instance.plots?.ema?.labelsOnPriceScale,
+    perPlotValues: evaluation?.instance.plots?.ema?.valuesInStatusLine,
+    perPlotInputs: evaluation?.instance.plots?.ema?.inputsInStatusLine,
+  };
+}, emaId);
+report.emaOutputSettings = { ...emaConfig, priceLabels: report.emaOutputSettings.priceLabels };
+if (emaConfig.perPlotPrecision !== undefined || emaConfig.perPlotLabels !== undefined ||
+    emaConfig.perPlotValues !== undefined || emaConfig.perPlotInputs !== undefined) {
+  throw new Error(`Indicator-level output settings leaked into plot overrides: ${JSON.stringify(emaConfig)}`);
+}
+if (emaConfig.precision !== 2 || emaConfig.labelsOnPriceScale !== true ||
+    emaConfig.valuesInStatusLine !== true || emaConfig.inputsInStatusLine !== true) {
+  throw new Error(`Indicator output settings did not apply: ${JSON.stringify(emaConfig)}`);
+}
+if (!report.emaOutputSettings.priceLabels.length || !/^\d+\.\d{2}$/.test(report.emaOutputSettings.priceLabels[0])) {
+  throw new Error(`Indicator price labels did not appear with precision: ${JSON.stringify(report.emaOutputSettings.priceLabels)}`);
+}
+if (!report.emaLegend.inputs?.includes("20") || report.emaLegend.values < 1) {
+  throw new Error(`Indicator status-line values/inputs did not appear: ${JSON.stringify(report.emaLegend)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-plot-price-labels.png"), fullPage: false });
+
+// Turning values/inputs off at indicator level hides them without hiding the row.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await page.locator("[data-study-values-in-status-line]").uncheck({ force: true });
+await page.locator("[data-study-inputs-in-status-line]").uncheck({ force: true });
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+const emaHiddenStatus = await page.evaluate((id) => {
+  const row = document.querySelector(`#lg-studies .legend__study[data-study-id="${id}"]`);
+  return {
+    text: row?.innerText ?? "",
+    inputs: row?.querySelector(".legend__study-inputs")?.textContent ?? null,
+    values: row?.querySelectorAll(".legend__study-plot").length ?? 0,
+  };
+}, emaId);
+if (emaHiddenStatus.inputs !== null || emaHiddenStatus.values !== 0) {
+  throw new Error(`Status-line flags did not hide indicator values/inputs: ${JSON.stringify(emaHiddenStatus)}`);
+}
+// Restore values/inputs for the reload check below.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await page.locator("[data-study-values-in-status-line]").check({ force: true });
+await page.locator("[data-study-inputs-in-status-line]").check({ force: true });
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+
+// Indicator price label resolves to its owning study.
+await expectStudySettingsAt(await studyPoint(emaId, "axis"), "Exponential Moving Average");
+
+// Drawing hit-testing wins over a study plot underneath it.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings[0];
+  if (drawing) chart.removeDrawing(drawing.id);
+});
+const drawingPrecedencePoint = await studyPoint(emaId, "auto");
+if (!drawingPrecedencePoint) throw new Error("EMA point missing for drawing precedence.");
+await page.evaluate((point) => {
+  const chart = window.__chart;
+  const y = point.localY;
+  const price = chart.priceScale.fromY(y);
+  const first = chart.store.at(chart.visible.from)?.t ?? 0;
+  chart.addDrawing({
+    id: "double-click-precedence",
+    type: "hline",
+    points: [{ t: first, price }],
+    color: null,
+    width: 1,
+  });
+}, drawingPrecedencePoint);
+await page.mouse.dblclick(drawingPrecedencePoint.x, drawingPrecedencePoint.y);
+await page.waitForTimeout(150);
+const precedence = await page.evaluate(() => ({
+  drawingSettings: !document.querySelector("#drawing-settings-dialog")?.hidden,
+  studySettings: !document.querySelector("#study-settings")?.hidden,
+}));
+if (!precedence.drawingSettings || precedence.studySettings) {
+  throw new Error(`Drawing did not take precedence on double-click: ${JSON.stringify(precedence)}`);
+}
+await page.locator("#ds-close").click();
+await page.waitForTimeout(60);
+await page.evaluate(() => window.__chart.removeDrawing("double-click-precedence"));
+
+// Duplicate instances resolve to the exact instance id, not the last settings target.
+const duplicateEmaId = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const id = chart.addStudy("ema", { length: 30 });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return id;
+});
+const duplicatePoint = await studyPoint(duplicateEmaId, "auto");
+if (duplicatePoint?.hit?.studyId !== duplicateEmaId) {
+  throw new Error(`Duplicate EMA hit resolved the wrong instance: ${JSON.stringify(duplicatePoint?.hit ?? null)}`);
+}
+await page.mouse.dblclick(duplicatePoint.x, duplicatePoint.y);
+await page.waitForTimeout(150);
+const duplicateSettings = await page.evaluate(() => ({
+  open: !document.querySelector("#study-settings")?.hidden,
+  title: document.querySelector("#study-settings-title")?.textContent ?? "",
+  length: document.querySelector('[data-study-input="length"]')?.value ?? null,
+}));
+if (!duplicateSettings.open || duplicateSettings.title !== "Exponential Moving Average" || duplicateSettings.length !== "30") {
+  throw new Error(`Duplicate instance settings did not target the exact id: ${JSON.stringify(duplicateSettings)}`);
+}
+await page.locator("#cancel-study-settings").click();
+await page.evaluate((id) => window.__chart.removeStudy(id), duplicateEmaId);
+
+// Empty-chart double-click still resets the viewport.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+  chart.setViewport({ firstBar: 200, barSpacing: 8 });
+});
+await page.waitForTimeout(100);
+const emptyPoint = await page.evaluate(() => {
+  const chart = window.__chart;
+  const layout = chart.layout;
+  const rect = chart.host.getBoundingClientRect();
+  for (const ratio of [0.05, 0.1, 0.15]) {
+    const x = layout.plotRight * 0.9;
+    const y = layout.main.top + layout.main.height * ratio;
+    if (!chart.hitTestStudy({ x, y })) {
+      return { x: rect.left + x, y: rect.top + y, firstBar: chart.timeScale.firstBar };
+    }
+  }
+  return null;
+});
+if (!emptyPoint) throw new Error("Could not find an empty chart point for reset.");
+await page.mouse.dblclick(emptyPoint.x, emptyPoint.y);
+await page.waitForTimeout(160);
+const resetAfterDoubleClick = await page.evaluate(() => window.__chart.timeScale.firstBar);
+if (resetAfterDoubleClick <= emptyPoint.firstBar + 1) {
+  throw new Error(`Empty double-click did not reset view: ${JSON.stringify({ before: emptyPoint.firstBar, after: resetAfterDoubleClick })}`);
+}
+report.doubleClickPrecedence = precedence;
+report.duplicateDoubleClick = duplicateSettings;
+report.emptyDoubleClickReset = { before: emptyPoint.firstBar, after: resetAfterDoubleClick };
 
 // Profile study pane and POC/value-area output.
 report.profileStudy = await page.evaluate(async () => {
@@ -1124,7 +1447,22 @@ await page.mouse.up();
 await page.waitForTimeout(100);
 report.axisDrag = await state();
 if (!report.axisDrag.manualScale) throw new Error("Price-axis drag did not enter manual scale mode.");
-await page.mouse.dblclick(chartBox.x + chartBox.width * 0.55, chartBox.y + chartBox.height * 0.45);
+await page.evaluate(() => window.__chart.importDrawings(JSON.stringify({ version: 1, byKey: {} })));
+const autoscalePoint = await page.evaluate(() => {
+  const chart = window.__chart;
+  const layout = chart.layout;
+  const rect = chart.host.getBoundingClientRect();
+  for (let yRatio = 0.05; yRatio < 0.95; yRatio += 0.05) {
+    for (let xRatio = 0.1; xRatio < 0.9; xRatio += 0.1) {
+      const x = layout.plotRight * xRatio;
+      const y = layout.main.top + layout.main.height * yRatio;
+      if (!chart.hitTestStudy({ x, y })) return { x: rect.left + x, y: rect.top + y };
+    }
+  }
+  return null;
+});
+if (!autoscalePoint) throw new Error("Could not find an empty point for autoscale reset.");
+await page.mouse.dblclick(autoscalePoint.x, autoscalePoint.y);
 await page.waitForTimeout(100);
 report.afterAutoscale = await state();
 if (report.afterAutoscale.manualScale) throw new Error("Double-click did not clear manual scale mode.");
@@ -1625,6 +1963,10 @@ const studyConfigOf = () =>
       visible: evaluation.instance.visible ?? true,
       pane: evaluation.instance.pane ?? evaluation.definition.pane,
       scale: evaluation.instance.scale ?? evaluation.definition.scale,
+      precision: evaluation.instance.precision ?? null,
+      labelsOnPriceScale: evaluation.instance.labelsOnPriceScale ?? false,
+      valuesInStatusLine: evaluation.instance.valuesInStatusLine ?? true,
+      inputsInStatusLine: evaluation.instance.inputsInStatusLine ?? false,
       plots: evaluation.instance.plots ?? {},
     })),
   );
@@ -1658,6 +2000,12 @@ if (!afterStudyConfig.some((study) => study.type === "volume" && study.pane === 
 }
 if (JSON.stringify(afterStudyConfig) !== JSON.stringify(beforeStudyConfig)) {
   throw new Error("Study instance config did not survive reload.");
+}
+const reloadedEma = afterStudyConfig.find((study) => study.type === "ema");
+if (!reloadedEma || reloadedEma.plots?.ema?.type !== "area" ||
+    reloadedEma.precision !== 2 || reloadedEma.labelsOnPriceScale !== true ||
+    reloadedEma.valuesInStatusLine !== true || reloadedEma.inputsInStatusLine !== true) {
+  throw new Error(`Indicator output settings did not survive reload: ${JSON.stringify(reloadedEma)}`);
 }
 if (JSON.stringify(afterReload.quickChecks) !== JSON.stringify(beforeReload.quickChecks)) {
   throw new Error("Quick study toggles drifted after reload.");

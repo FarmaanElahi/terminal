@@ -825,6 +825,10 @@ export function mountApp(root) {
       pane: form.pane,
       scale: form.scale,
       plots: form.plots,
+      precision: form.precision,
+      labelsOnPriceScale: form.labelsOnPriceScale,
+      valuesInStatusLine: form.valuesInStatusLine,
+      inputsInStatusLine: form.inputsInStatusLine,
     });
     renderActiveStudies();
     workspace?.scheduleSave();
@@ -1346,6 +1350,10 @@ export function mountApp(root) {
       onDrawingSettings: ({ id, type }) => {
         if (!isActiveCell(cell)) return;
         drawingSettings?.open(id, type === "text" || type === "callout" ? "text" : "style");
+      },
+      onStudySettings: ({ id }) => {
+        if (!isActiveCell(cell)) return;
+        openStudySettings(id);
       },
       onTool: (tool) => {
         cellUiFor(cell).tool = tool;

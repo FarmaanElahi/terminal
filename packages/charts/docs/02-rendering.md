@@ -406,6 +406,7 @@ The current wave labels the chart type in the legend and keeps the legend on raw
 - Colors: up/down soft; use a separate “volume” color for neutral/unknown direction.
 - A subtle separator line marks the top of the volume region; it must not look like a price grid line.
 - If the price scale is tight, volume bars may overlap wicks; that is accepted in band mode.
+- **Plot renderers:** studies choose an explicit renderer per plot: line, line with breaks, step, step with breaks, step with diamonds, histogram, cross, area, area with breaks, columns, or circles. Break variants stop at nulls; step variants use true horizontal/vertical geometry; cross/circles are point glyphs. Indicator-level price labels are drawn as distinct axis chips.
 - **Clarified contract:** the generic `volume` study renders in this main-pane lower band by default. It shares the time axis and chart width but keeps a private 0..max volume normalization; volume never enters the price scale or its autoscale. Per-instance color/width/opacity/visibility live on the study. An explicit separate-pane placement remains available for other studies and as an opt-in for volume. The old `show.volume` overlay and dedicated volume-pane layout are removed.
 
 ### 8.2 Pane mode

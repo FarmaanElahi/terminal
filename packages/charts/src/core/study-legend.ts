@@ -1,14 +1,14 @@
 /** Pure legend rows for generic studies. Shared by the engine payload and the shell. */
 
 import { resolveStudyColor } from "./study-definitions.js";
-import type { StudyEvaluation } from "./study-types.js";
-import { effectiveStudyConfig } from "./study-types.js";
+import type { NormalizedStudyPlotType, StudyEvaluation } from "./study-types.js";
+import { effectiveStudyConfig, formatStudyValue } from "./study-types.js";
 import type { ChartTheme } from "./types.js";
-import { formatCompact } from "./utils.js";
 
 export interface StudyLegendPlot {
   id: string;
   title: string;
+  type: NormalizedStudyPlotType;
   value: string;
   color: string;
   visible: boolean;
@@ -27,23 +27,13 @@ export interface StudyLegendRow {
   scale: string;
   /** Compact input summary for titles/legend, e.g. "20, close". */
   inputsLabel?: string;
+  precision: number | null;
+  labelsOnPriceScale: boolean;
+  valuesInStatusLine: boolean;
+  inputsInStatusLine: boolean;
   plots: StudyLegendPlot[];
   error?: string;
   warning?: string;
-}
-
-function formatValue(value: number | null, scale: string): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  switch (scale) {
-    case "percent":
-      return `${value.toFixed(2)}%`;
-    case "bounded":
-      return value.toFixed(1);
-    case "volume":
-      return formatCompact(value);
-    default:
-      return value.toFixed(2);
-  }
 }
 
 /**
@@ -88,7 +78,8 @@ export function studyLegendRows(
       return {
         id: plot.id,
         title: plot.title,
-        value: formatValue(raw, valueScale),
+        type: style?.type ?? "line",
+        value: formatStudyValue(raw, valueScale, config.precision),
         color: resolveStudyColor(theme, style?.color ?? plot.color),
         visible: style?.visible !== false,
       };
@@ -97,17 +88,19 @@ export function studyLegendRows(
     const profileValue = profile?.pointOfControl != null ? `POC ${profile.pointOfControl.toFixed(2)}` : null;
     const color = primary?.color
       ?? (profile ? theme.accent : theme.muted);
-    const inputsLabel = evaluation.definition.inputs
-      .map((input) => {
-        const value = evaluation.instance.inputs[input.id] ?? input.default;
-        if (value == null || value === "") return null;
-        if (input.type === "color") return null;
-        if (input.type === "boolean") return value ? input.label : null;
-        return String(value);
-      })
-      .filter((value): value is string => value !== null)
-      .slice(0, 4)
-      .join(", ");
+    const inputsLabel = config.inputsInStatusLine
+      ? evaluation.definition.inputs
+          .map((input) => {
+            const value = evaluation.instance.inputs[input.id] ?? input.default;
+            if (value == null || value === "") return null;
+            if (input.type === "color") return null;
+            if (input.type === "boolean") return value ? input.label : null;
+            return String(value);
+          })
+          .filter((value): value is string => value !== null)
+          .slice(0, 4)
+          .join(", ")
+      : "";
     return {
       id: evaluation.instance.id,
       type: evaluation.instance.type,
@@ -117,6 +110,10 @@ export function studyLegendRows(
       visible: config.visible,
       pane: config.pane,
       scale: config.scale,
+      precision: config.precision,
+      labelsOnPriceScale: config.labelsOnPriceScale,
+      valuesInStatusLine: config.valuesInStatusLine,
+      inputsInStatusLine: config.inputsInStatusLine,
       ...(inputsLabel ? { inputsLabel } : {}),
       plots,
       ...(evaluation.error ? { error: evaluation.error.message } : {}),

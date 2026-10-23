@@ -240,7 +240,7 @@ export function createChartLegend(options) {
 
   function renderStudyRows(generic) {
     const signature = generic
-      .map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}:${plot.visible}`).join("/")}`)
+      .map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.precision ?? ""}:${study.valuesInStatusLine}:${study.inputsInStatusLine}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}:${plot.visible}`).join("/")}`)
       .join(",");
     if (signature !== studySignature) {
       studySignature = signature;
@@ -273,6 +273,7 @@ export function createChartLegend(options) {
         }
         const plotRows = new Map();
         for (const plot of study.plots) {
+          if (study.valuesInStatusLine === false) continue;
           const plotNode = document.createElement("span");
           plotNode.className = "chart-legend__study-value legend__study-plot";
           plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
@@ -289,7 +290,7 @@ export function createChartLegend(options) {
           row.appendChild(plotNode);
           plotRows.set(plot.id, { node: plotNode, value });
         }
-        if (!study.plots.length) {
+        if (!study.plots.length && study.valuesInStatusLine !== false) {
           const value = document.createElement("b");
           value.className = "chart-legend__study-value legend__study-value";
           value.textContent = study.error ? "!" : study.warning ? "!" : study.value;

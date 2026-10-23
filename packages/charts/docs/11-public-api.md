@@ -62,6 +62,8 @@ const chart = new AtlasChart(hostElement, {
 | `removeStudy(id)` | Remove a study and its pane. |
 | `getStudyEvaluations()` | Current study results, typed errors, and non-fatal warnings. |
 | `getStudyWarnings(id)` | Configuration warnings for one instance. |
+| `getStudyPriceLabels()` | Positioned indicator price-axis labels currently painted. |
+| `hitTestStudy(point)` | Resolve the topmost study plot/price label at chart-local pixel coordinates. |
 
 ### Drawings
 
@@ -127,13 +129,39 @@ Visibility, Pane, and Scale sections from them.
   arrays, `setStudy`, `setVolumePane`, built-in RSI pane, and hard-coded
   SMA/BB/RSI overlays) is removed. Add/remove/configure generic studies instead.
 
+### Plot render contract
+
+`StudyPlotSchema.type` and the per-instance `StudyPlotStyleOverride.type` use
+explicit renderers: `line`, `line-breaks`, `step`, `step-breaks`,
+`step-diamonds`, `histogram`, `cross`, `area`, `area-breaks`, `columns`, and
+`circles`. Legacy `band`, `steps`, and `markers` normalize to `area`, `step`,
+and `circles`. Break variants stop at null/gap values; plain variants bridge
+gaps. Histogram/columns use the shared bar-slot width contract; volume keeps
+full-slot bars. Cross/circles are point glyphs.
+
+Indicator-level output settings live on `StudyInstance` and
+`EffectiveStudyConfig`, not on individual plot overrides:
+
+- `precision`: null (scale-aware) or 0–4;
+- `labelsOnPriceScale`: colored main-axis labels for visible main-pane plots;
+- `valuesInStatusLine`: all plot values in legend/status;
+- `inputsInStatusLine`: the indicator input summary in legend/status.
+
+Per-plot overrides are limited to render type, color, width, dash, opacity,
+visibility, and fill color/opacity where applicable.
+
 ## Events
 
 `AtlasChartOptions` accepts `on<Event>` callbacks for:
 
-`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings`
+`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings`
 
-`LegendPayload` carries source OHLC, previous close, change, display-derived value, and generic study rows. There is no legacy study-flag payload.
+`LegendPayload` carries source OHLC, previous close, change, display-derived value, and generic study rows. Generic rows expose `precision`, `labelsOnPriceScale`, `valuesInStatusLine`, `inputsInStatusLine`, and per-plot render types for shell/status consumers. There is no legacy study-flag payload.
+
+`onStudySettings`/`studySettings` fires when a double-click resolves to a study
+plot or indicator price label, carrying the exact instance id, study type,
+target plot id, renderer type, and hit kind. Drawing settings take precedence
+when a drawing is under the pointer.
 `DrawingSettingsPayload` carries `{ id, type }` and fires when a double-click requests the expanded drawing settings UI.
 
 `CrosshairPayload` carries the hovered display index, timestamp, price, pixel
@@ -189,8 +217,9 @@ details.
 `setSettings({ symbol: { chartTypeOptions } })` replaces the map, which is what
 the settings dialog uses when a field is cleared. `resetSettings()` clears
 chart-type inputs, returns the scale mode to linear, and restores every group.
-- `StudyDefinition { id, name, inputs, plots, fills, pane, scale, warmup, calculate }`
-- `StudyInstance { id, type, inputs, visible?, pane?, scale?, plots? }`
+- `StudyDefinition { id, name, inputs, plots, fills, pane, scale, band?, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, warmup, calculate }`
+- `StudyInstance { id, type, inputs, visible?, pane?, scale?, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, plots? }`
+- `StudyPlotStyleOverride { type?, color?, width?, dash?, visible?, opacity?, fillColor?, fillOpacity? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)
 - `DrawingDocument { version: 2, byKey }` (v1 documents are migrated on parse)
 - `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`

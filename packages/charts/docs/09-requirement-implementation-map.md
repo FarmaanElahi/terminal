@@ -53,6 +53,19 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Locale formatting | `src/core/locale.ts` | `tests/unit/platform.test.ts` |
 | Telemetry hook | `src/core/telemetry.ts`, `src/chart.ts` | `tests/unit/platform.test.ts` |
 
+## Multi-chart workspace
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| 1–9 cells with fixed and flexible presets | `src/core/workspace.ts` (`WORKSPACE_LAYOUTS`), shell Workspace panel | `tests/unit/workspace.test.ts`, browser 2×2/2×4/3×3 checks |
+| Independent chart per cell | `demo/ui/workspace.js` mounts one `AtlasChart` per cell | browser independent symbol/timeframe/type check |
+| Active-cell routing | controller active id; shell toolbar/settings/drawing/study actions read the active chart | browser active-cell and topbar symbol check |
+| Directional loop-safe sync | `planWorkspaceSync`, `WorkspaceSyncRouter`, active-origin event wrappers | unit sync/loop tests, browser symbol/interval/type/crosshair/time/viewport checks |
+| Scoped drawings sync | same `symbol / timeframe` bucket only | unit drawings-scope test, browser mixed-timeframe check |
+| Workspace persistence/restore/reset | versioned `meridian:workspace:v1` document plus per-cell Atlas storage | unit/integration persistence tests, browser reload/reset check |
+| Responsive grid and panel | `demo/styles/workspace.css`, 2-column/1-column collapse and drawer | browser 1440/768/390/320 overflow checks |
+| Active cell chrome | cell bar, Active badge, outline, panel active card/list | browser active-cell check |
+
 ## Documents and templates
 
 | Requirement | Implementation | Evidence |

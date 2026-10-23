@@ -153,6 +153,31 @@ export interface SymbolPayload {
   timeframe: Timeframe;
 }
 
+export interface CrosshairPayload {
+  index: number;
+  time: number;
+  price: number;
+  x: number;
+  y: number;
+  /** Vertical position within the main pane, 0 at the top and 1 at the bottom. */
+  yRatio: number;
+}
+
+export interface ViewportPayload extends ViewportSnapshot {
+  symbol: string;
+  timeframe: Timeframe;
+  /** Timestamp at the first visible display bar. */
+  fromTime: number;
+  /** Timestamp at the last visible display bar. */
+  toTime: number;
+}
+
+export interface DrawingsPayload {
+  /** `symbol|timeframe` bucket that changed. */
+  key: string;
+  drawings: readonly Drawing[];
+}
+
 export interface HistoryPayload {
   canUndo: boolean;
   canRedo: boolean;
@@ -183,7 +208,10 @@ export type AtlasChartEventName =
   | "tool"
   | "scale"
   | "alert"
-  | "settings";
+  | "settings"
+  | "crosshair"
+  | "viewport"
+  | "drawings";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -218,6 +246,9 @@ export interface AtlasChartOptions {
   onScale?: (mode: PriceScaleMode) => void;
   onAlert?: (events: AlertEvent[]) => void;
   onSettings?: (settings: ChartSettings) => void;
+  onCrosshair?: (payload: CrosshairPayload | null) => void;
+  onViewport?: (payload: ViewportPayload) => void;
+  onDrawings?: (payload: DrawingsPayload) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -318,6 +349,8 @@ export class AtlasChart {
   readonly stats = { frameMs: 0 };
   readonly storageKey: string;
   private _legendKey = "";
+  private _viewportKey = "";
+  private _crosshairKey = "";
   private _lastStatusAt = -Infinity;
   private _loading = false;
   private resizeObserver: ResizeObserver | null = null;
@@ -511,6 +544,7 @@ export class AtlasChart {
       // Storage can be disabled or full; drawing remains usable in memory.
     }
     this._persistStateSoon();
+    this.emit("drawings", { key: this.key(), drawings: this.drawings });
   }
 
   exportDrawings(): string {
@@ -974,6 +1008,8 @@ export class AtlasChart {
     const elapsed = performance.now() - start;
     this.stats.frameMs = elapsed;
     this._updateLegend(this.hover?.index ?? null);
+    this._emitCrosshairIfChanged();
+    this._emitViewportIfChanged();
     this._emitStatus();
   }
 
@@ -1089,6 +1125,60 @@ export class AtlasChart {
     this._announce(
       `${this.symbol} ${this.timeframe} ${option.label}, ${valueText}. Open ${bar.o.toFixed(2)}, high ${bar.h.toFixed(2)}, low ${bar.l.toFixed(2)}, close ${bar.c.toFixed(2)}.`,
     );
+  }
+
+  private _currentViewportKey(): string {
+    const viewport = this.getViewport();
+    return [
+      viewport.firstBar.toFixed(4),
+      viewport.barSpacing.toFixed(4),
+      viewport.rightOffset.toFixed(3),
+    ].join("|");
+  }
+
+  private _emitViewportIfChanged(): void {
+    if (!this.layout || !this._seriesLength()) return;
+    const key = this._currentViewportKey();
+    if (key === this._viewportKey) return;
+    this._viewportKey = key;
+    const bars = this.preparedSeries.bars;
+    const fromIndex = clamp(Math.floor(this.timeScale.firstBar), 0, bars.length - 1);
+    const toIndex = clamp(
+      Math.ceil(this.timeScale.firstBar + this.timeScale.visibleCount),
+      0,
+      bars.length - 1,
+    );
+    this.emit("viewport", {
+      ...this.getViewport(),
+      symbol: this.symbol,
+      timeframe: this.timeframe,
+      fromTime: bars[fromIndex]?.t ?? 0,
+      toTime: bars[toIndex]?.t ?? 0,
+    });
+  }
+
+  private _emitCrosshairIfChanged(): void {
+    let payload: CrosshairPayload | null = null;
+    if (this.layout && this.hover) {
+      const bar = this.preparedSeries.bars[this.hover.index];
+      if (bar) {
+        const mainHeight = Math.max(1, this.layout.main.height);
+        payload = {
+          index: this.hover.index,
+          time: bar.t,
+          price: this.priceScale.fromY(this.hover.y),
+          x: this.hover.x,
+          y: this.hover.y,
+          yRatio: clamp((this.hover.y - this.layout.main.top) / mainHeight, 0, 1),
+        };
+      }
+    }
+    const key = payload
+      ? `${payload.index}|${payload.time}|${payload.y.toFixed(1)}|${payload.price.toFixed(4)}`
+      : "";
+    if (key === this._crosshairKey) return;
+    this._crosshairKey = key;
+    this.emit("crosshair", payload);
   }
 
   private _emitStatus(): void {
@@ -1876,7 +1966,7 @@ export class AtlasChart {
     };
   }
 
-  setViewport(patch: Partial<ViewportSnapshot>): void {
+  setViewport(patch: Partial<ViewportSnapshot>, silent = false): void {
     if (!this.layout || !this._seriesLength()) return;
     if (patch.barSpacing != null && Number.isFinite(patch.barSpacing)) {
       this.timeScale.barSpacing = clamp(patch.barSpacing, 2, 42);
@@ -1888,6 +1978,33 @@ export class AtlasChart {
     }
     this.timeScale.clampToData(this._seriesLength());
     this.invalidate("full");
+    if (silent) this._viewportKey = this._currentViewportKey();
+  }
+
+  /**
+   * Position the crosshair programmatically. Used by workspace crosshair sync;
+   * it never emits `crosshair`, so a synced target cannot feed back.
+   */
+  setCrosshairAt(index: number, y?: number): void {
+    if (!this.layout || !this._seriesLength()) return;
+    const length = this._seriesLength();
+    const displayIndex = clamp(Math.trunc(index), 0, length - 1);
+    const pixelX = clamp(this.timeScale.xForIndex(displayIndex), 0, this.layout.plotRight);
+    const pixelY = clamp(
+      y ?? (this.layout.main.top + this.layout.main.bottom) / 2,
+      this.layout.main.top,
+      this.layout.main.bottom,
+    );
+    this.hover = { x: pixelX, y: pixelY, index: displayIndex };
+    this._legendKey = "";
+    this._updateLegend(displayIndex);
+    this.invalidate("overlay");
+  }
+
+  clearCrosshair(): void {
+    if (!this.hover) return;
+    this.hover = null;
+    this.invalidate("overlay");
   }
 
   scrollToRealtime(): void {

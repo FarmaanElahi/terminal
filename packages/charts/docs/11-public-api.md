@@ -40,7 +40,8 @@ const chart = new AtlasChart(hostElement, {
 | Method | Purpose |
 | --- | --- |
 | `getViewport()` | Visible indices, spacing, first bar, right offset. |
-| `setViewport(patch)` | Set spacing/first bar/right offset. |
+| `setViewport(patch, silent?)` | Set spacing/first bar/right offset. `silent` suppresses the next `viewport` event for sync targets. |
+| `setCrosshairAt(index, y?)` / `clearCrosshair()` | Position or clear the crosshair without emitting a `crosshair` event. |
 | `resetView()` / `scrollToRealtime()` | Return to the latest bars. |
 | `fitContent()` | Fit all loaded/display bars. |
 | `zoom(factor)` / `zoomIn()` / `zoomOut()` | Zoom around the plot center. |
@@ -119,9 +120,34 @@ Visibility, Pane, and Scale sections from them.
 
 `AtlasChartOptions` accepts `on<Event>` callbacks for:
 
-`symbol` · `chartType` · `studies` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert`
+`symbol` · `chartType` · `studies` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings`
 
 `LegendPayload` carries source OHLC, previous close, change, display-derived value, study values, and active study flags.
+
+`CrosshairPayload` carries the hovered display index, timestamp, price, pixel
+position and main-pane `yRatio`. `ViewportPayload` adds symbol, timeframe and
+the first/last visible timestamps. `DrawingsPayload` identifies the changed
+`symbol|timeframe` bucket.
+
+## Workspace contracts
+
+`src/core/workspace.ts` is DOM-free and can back a host-level multi-chart
+workspace:
+
+| Symbol | Purpose |
+| --- | --- |
+| `WORKSPACE_LAYOUTS` / `workspaceLayout(id)` | `1x1`, `1x2`, `1x3`, `2x2`, `2x3`, `1x4`, `2x4`, and flexible `3x3` with 5–9 cells. |
+| `createWorkspaceState()` / `resizeWorkspace()` | Create a valid workspace; preserve existing cells and create/remove only the minimum tail when switching layouts. |
+| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, volume pane, options, studies, settings and viewport. |
+| `DEFAULT_WORKSPACE_SYNC` / `setWorkspaceSyncFlag()` | Independent symbol, interval, chartType, crosshair, time, viewport and drawings flags. |
+| `planWorkspaceSync()` | Pure directional sync plan. Returns no actions unless the origin is the active cell; drawings only match the same `symbol / timeframe` key. |
+| `WorkspaceSyncRouter` | Synchronous re-entrancy guard for loop-free application. |
+| `parseWorkspaceState()` / `serializeWorkspaceState()` | Versioned, defensive localStorage document. |
+
+The reference controller lives in `demo/ui/workspace.js` and stores the
+workspace under `meridian:workspace:v1`. See
+[`13-workspace.md`](13-workspace.md) for the sync matrix and persistence
+details.
 
 ## Core contracts
 
@@ -151,6 +177,7 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`
 - `DrawingEditSession` coalesces previews into one before/after snapshot
 - `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare }`
+- `WorkspaceState { version, layout, cells, activeCellId, sync }`
 - `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`
 

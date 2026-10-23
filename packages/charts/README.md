@@ -76,6 +76,11 @@ The migrated reference slice covers:
 - Compare overlays, DST-safe session helpers, replay cursor/hide-future,
   price alerts and history, versioned chart templates, plugin capability gates,
   localized formatters, and an opt-in telemetry hook.
+- A multi-chart workspace with 1–9 cells: fixed presets plus a flexible 3×3
+  grid, independent `AtlasChart` per cell, active-cell toolbar routing,
+  directional symbol/interval/type/crosshair/time/pan-zoom/drawings sync,
+  symbol+interval-scoped drawing copy, safe localStorage restore, reset, and a
+  responsive Workspace panel.
 - A focusable chart with `aria-live` values, keyboard-only drawing placement,
   10k-operation undo/redo fuzzing, 500-drawing stress verification, and CI.
 
@@ -133,7 +138,8 @@ from `file://`; no development server is required.
 paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,
 undo/redo, study toggles, all twenty chart types, axis drag-to-scale, theme
 switching, the volume pane, persistence across reload, the 500-drawing stress
-case, and responsive layouts. It fails on console or page errors. Set
+case, multi-chart layouts and sync, and responsive layouts including a 2×2 grid
+at 320/390/768/1440. It fails on console or page errors. Set
 `CHROMIUM_PATH` if Chromium is not discoverable.
 
 The full local gate is:
@@ -159,6 +165,7 @@ engine.
 - [Clean-room and migration risks](docs/06-migration-cleanroom-risks.md)
 - [Study runtime decision](docs/07-study-runtime.md)
 - [Capability matrix](docs/08-capability-matrix.md)
+- [Multi-chart workspace](docs/13-workspace.md)
 
 ## Next split (when needed)
 

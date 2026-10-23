@@ -163,6 +163,7 @@ describe("study instances and persistence", () => {
     expect(volume.warmup).toBe(0);
     expect(volume.inputs.map((input) => input.id)).toEqual(["colorByDirection"]);
     expect(volume.plots[0]?.type).toBe("columns");
+    expect(volume.plots[0]?.slotWidth).toBe(true);
     const evaluation = engine.evaluateOne(studyRegistry.create("volume"), context);
     expect(evaluation.error).toBeNull();
     expect(evaluation.warning).toBeNull();

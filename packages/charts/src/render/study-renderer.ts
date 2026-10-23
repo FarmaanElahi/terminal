@@ -2,7 +2,7 @@
 
 import { clamp } from "../core/utils.js";
 import { resolveStudyColor } from "../core/study-definitions.js";
-import { barSlotWidth } from "./bar-width.js";
+import { barSlotWidth, fullBarSlotWidth } from "./bar-width.js";
 import { PriceScale } from "../core/scale.js";
 import type { PreparedSeries } from "../core/chart-types.js";
 import type { StudyEvaluation, StudyPlotSchema } from "../core/study-types.js";
@@ -245,7 +245,9 @@ function drawStudy(
     const color = resolveStudyColor(theme, style?.color ?? plot.color);
     if (plot.type === "columns" || plot.type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
-      const width = barSlotWidth(state.timeScale.barSpacing, widthScale);
+      const width = plot.slotWidth
+        ? fullBarSlotWidth(state.timeScale.barSpacing)
+        : barSlotWidth(state.timeScale.barSpacing, widthScale);
       const colorByDirection =
         plot.colorByDirection === true &&
         evaluation.instance.inputs.colorByDirection !== false &&
@@ -387,7 +389,9 @@ function drawBandStudy(
     const opacity = clamp(style?.opacity ?? 1, 0, 1);
     if (plot.type === "columns" || plot.type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
-      const width = barSlotWidth(state.timeScale.barSpacing, widthScale);
+      const width = plot.slotWidth
+        ? fullBarSlotWidth(state.timeScale.barSpacing)
+        : barSlotWidth(state.timeScale.barSpacing, widthScale);
       ctx.globalAlpha = opacity;
       for (let index = state.visible.from; index <= state.visible.to; index += 1) {
         const value = valueAt(evaluation, plot.id, index, state.series);

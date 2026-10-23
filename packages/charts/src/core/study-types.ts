@@ -42,6 +42,8 @@ export interface StudyPlotSchema {
   aligned?: boolean;
   /** Color columns/histograms per bar direction unless the instance overrides the plot color. */
   colorByDirection?: boolean;
+  /** Fill the full bar slot so adjacent columns touch (for volume-style histograms). */
+  slotWidth?: boolean;
 }
 
 export interface StudyFillSchema {

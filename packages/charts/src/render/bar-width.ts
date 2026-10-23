@@ -13,3 +13,12 @@ export function barSlotWidth(barSpacing: number, scale = 1): number {
   const factor = Number.isFinite(scale) && scale > 0 ? scale : 1;
   return Math.max(1, Math.min(MAX_BAR_WIDTH, barSpacing * BAR_WIDTH_RATIO * factor));
 }
+
+/**
+ * Width for studies that intentionally fill their bar slot, such as volume.
+ * Rounding up avoids sub-pixel seams between adjacent semi-transparent bars.
+ */
+export function fullBarSlotWidth(barSpacing: number): number {
+  if (!Number.isFinite(barSpacing) || barSpacing <= 0) return 1;
+  return Math.max(1, barSpacing);
+}

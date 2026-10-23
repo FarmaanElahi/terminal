@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BAR_WIDTH_RATIO, MAX_BAR_WIDTH, barSlotWidth } from "../../src/render/bar-width.js";
+import { BAR_WIDTH_RATIO, MAX_BAR_WIDTH, barSlotWidth, fullBarSlotWidth } from "../../src/render/bar-width.js";
 
 describe("shared bar-slot width", () => {
   it("keeps candle bodies and column studies on the same width contract", () => {
@@ -20,5 +20,11 @@ describe("shared bar-slot width", () => {
     expect(barSlotWidth(5, 2)).toBeCloseTo(5 * BAR_WIDTH_RATIO * 2);
     expect(barSlotWidth(10, 0)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
     expect(barSlotWidth(10, Number.POSITIVE_INFINITY)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
+  });
+
+  it("fills the full slot for volume-style columns so neighbours touch", () => {
+    expect(fullBarSlotWidth(8)).toBe(8);
+    expect(fullBarSlotWidth(8.4)).toBe(8.4);
+    expect(fullBarSlotWidth(0.4)).toBe(1);
   });
 });

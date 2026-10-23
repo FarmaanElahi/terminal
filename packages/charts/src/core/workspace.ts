@@ -58,6 +58,18 @@ export interface WorkspaceLayoutPreset {
   counts?: readonly number[];
 }
 
+export interface WorkspaceTracks {
+  /** Normalized column weights (sum to 1). */
+  columns: number[];
+  /** Normalized row weights (sum to 1). */
+  rows: number[];
+}
+
+export interface WorkspaceGridShape {
+  columns: number;
+  rows: number;
+}
+
 export interface WorkspaceViewport {
   firstBar: number;
   barSpacing: number;
@@ -85,6 +97,7 @@ export interface WorkspaceState {
   cells: WorkspaceCellState[];
   activeCellId: string;
   sync: WorkspaceSyncFlags;
+  tracks: WorkspaceTracks;
 }
 
 export interface CreateWorkspaceOptions {
@@ -93,6 +106,7 @@ export interface CreateWorkspaceOptions {
 }
 
 export const WORKSPACE_STORAGE_VERSION = 1 as const;
+export const WORKSPACE_TRACK_MINIMUM = 0.05;
 
 export const WORKSPACE_LAYOUTS: readonly WorkspaceLayoutPreset[] = [
   { id: "1x1", label: "1 × 1", shortLabel: "Single", columns: 1, rows: 1, cells: 1 },
@@ -206,6 +220,157 @@ export function isWorkspaceLayout(id: unknown): id is WorkspaceLayoutId {
   return typeof id === "string" && WORKSPACE_LAYOUTS.some((layout) => layout.id === id);
 }
 
+/** Visual grid shape for a layout and actual cell count. */
+export function workspaceGridShape(layoutId: WorkspaceLayoutId, cellCount: number): WorkspaceGridShape {
+  const layout = workspaceLayout(layoutId);
+  const count = Math.max(1, Math.round(cellCount));
+  return {
+    columns: Math.max(1, layout.columns),
+    rows: layout.flexible ? Math.max(1, Math.ceil(count / layout.columns)) : Math.max(1, layout.rows),
+  };
+}
+
+export function equalTrackSizes(count: number): number[] {
+  const length = Math.max(1, Math.round(count));
+  return Array.from({ length }, () => 1 / length);
+}
+
+/**
+ * Normalize arbitrary positive weights to fractions summing to one and enforce
+ * a minimum fraction per track. When the minimum cannot fit all tracks, an
+ * equal distribution is the only valid result.
+ */
+export function normalizeTrackSizes(
+  sizes: readonly number[],
+  count: number,
+  minimum = WORKSPACE_TRACK_MINIMUM,
+): number[] {
+  const length = Math.max(1, Math.round(count));
+  if (length === 1) return [1];
+  const min = clamp(minimum, 0, 0.49);
+  let result = Array.from({ length }, (_, index) => {
+    const value = sizes[index];
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 1;
+  });
+  const total = result.reduce((sum, value) => sum + value, 0);
+  result = result.map((value) => value / total);
+  if (min <= 0) return result;
+  if (min * length >= 1 - 1e-9) return equalTrackSizes(length);
+
+  for (let iteration = 0; iteration < 6; iteration += 1) {
+    let deficit = 0;
+    let freeTotal = 0;
+    const below: number[] = [];
+    for (let index = 0; index < length; index += 1) {
+      const value = result[index] ?? 0;
+      if (value < min - 1e-9) below.push(index);
+      else freeTotal += value;
+    }
+    if (!below.length) break;
+    for (const index of below) {
+      deficit += min - (result[index] ?? 0);
+      result[index] = min;
+    }
+    if (freeTotal <= deficit || freeTotal <= 1e-9) return equalTrackSizes(length);
+    for (let index = 0; index < length; index += 1) {
+      if (below.includes(index)) continue;
+      result[index] = (result[index] ?? 0) * (1 - deficit / freeTotal);
+    }
+  }
+  const sum = result.reduce((value, item) => value + item, 0);
+  return sum > 0 ? result.map((value) => value / sum) : equalTrackSizes(length);
+}
+
+/**
+ * Resize a track list while preserving leading weights (and their relative
+ * ratios). Missing tracks inherit the average existing weight.
+ */
+export function reconcileTrackSizes(
+  sizes: readonly number[] | null | undefined,
+  count: number,
+  minimum = WORKSPACE_TRACK_MINIMUM,
+): number[] {
+  const length = Math.max(1, Math.round(count));
+  const source = Array.isArray(sizes) ? sizes : [];
+  const weights = Array.from({ length }, (_, index) => {
+    const value = source[index];
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  });
+  const present = weights.filter((value): value is number => value != null);
+  if (!present.length) return equalTrackSizes(length);
+  const average = present.reduce((sum, value) => sum + value, 0) / present.length;
+  return normalizeTrackSizes(
+    weights.map((value) => value ?? average),
+    length,
+    minimum,
+  );
+}
+
+/** Move one divider by a fraction of the available axis space. */
+export function moveTrackBoundary(
+  sizes: readonly number[],
+  boundaryIndex: number,
+  delta: number,
+  minimum = WORKSPACE_TRACK_MINIMUM,
+): number[] {
+  const normalized = normalizeTrackSizes(sizes, sizes.length, minimum);
+  if (!Number.isInteger(boundaryIndex) || boundaryIndex < 0 || boundaryIndex >= normalized.length - 1) {
+    return normalized;
+  }
+  const min = clamp(minimum, 0, 0.49);
+  const pair = (normalized[boundaryIndex] ?? 0) + (normalized[boundaryIndex + 1] ?? 0);
+  if (pair <= min * 2 + 1e-9) return normalized;
+  const next = [...normalized];
+  const left = clamp((normalized[boundaryIndex] ?? 0) + (Number.isFinite(delta) ? delta : 0), min, pair - min);
+  next[boundaryIndex] = left;
+  next[boundaryIndex + 1] = pair - left;
+  return next;
+}
+
+/** Reset only the two tracks around a divider to equal size. */
+export function equalizeTrackBoundary(
+  sizes: readonly number[],
+  boundaryIndex: number,
+  minimum = WORKSPACE_TRACK_MINIMUM,
+): number[] {
+  const normalized = normalizeTrackSizes(sizes, sizes.length, minimum);
+  if (!Number.isInteger(boundaryIndex) || boundaryIndex < 0 || boundaryIndex >= normalized.length - 1) {
+    return normalized;
+  }
+  const next = [...normalized];
+  const pair = (normalized[boundaryIndex] ?? 0) + (normalized[boundaryIndex + 1] ?? 0);
+  next[boundaryIndex] = pair / 2;
+  next[boundaryIndex + 1] = pair / 2;
+  return next;
+}
+
+export function setWorkspaceTrackSizes(
+  state: WorkspaceState,
+  axis: keyof WorkspaceTracks,
+  sizes: readonly number[],
+): WorkspaceState {
+  const shape = workspaceGridShape(state.layout, state.cells.length);
+  const count = axis === "columns" ? shape.columns : shape.rows;
+  return {
+    ...state,
+    tracks: {
+      ...state.tracks,
+      [axis]: normalizeTrackSizes(sizes, count, WORKSPACE_TRACK_MINIMUM),
+    },
+  };
+}
+
+export function resetWorkspaceTrackSizes(state: WorkspaceState): WorkspaceState {
+  const shape = workspaceGridShape(state.layout, state.cells.length);
+  return {
+    ...state,
+    tracks: {
+      columns: equalTrackSizes(shape.columns),
+      rows: equalTrackSizes(shape.rows),
+    },
+  };
+}
+
 export function createCellState(index: number, overrides: Partial<WorkspaceCellState> = {}): WorkspaceCellState {
   const position = Math.max(0, index);
   const symbol = DEFAULT_SYMBOLS[position % DEFAULT_SYMBOLS.length] ?? "NVDA";
@@ -247,12 +412,17 @@ export function createWorkspaceState(options: CreateWorkspaceOptions = {}): Work
             : count === 6 ? "2x3"
               : count === 8 ? "2x4"
                 : "3x3";
+  const shape = workspaceGridShape(layout, cells.length);
   return {
     version: WORKSPACE_STORAGE_VERSION,
     layout,
     cells,
     activeCellId: cells[0]?.id ?? "cell-1",
     sync: { ...DEFAULT_WORKSPACE_SYNC },
+    tracks: {
+      columns: equalTrackSizes(shape.columns),
+      rows: equalTrackSizes(shape.rows),
+    },
   };
 }
 
@@ -283,11 +453,16 @@ export function resizeWorkspace(
     cells.push(createCellState(index));
   }
   const activeStillPresent = cells.some((cell) => cell.id === state.activeCellId);
+  const shape = workspaceGridShape(layout.id, cells.length);
   return {
     ...state,
     layout: layout.id,
     cells,
     activeCellId: activeStillPresent ? state.activeCellId : (cells[0]?.id ?? "cell-1"),
+    tracks: {
+      columns: reconcileTrackSizes(state.tracks?.columns, shape.columns),
+      rows: reconcileTrackSizes(state.tracks?.rows, shape.rows),
+    },
   };
 }
 
@@ -427,6 +602,16 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
   };
 }
 
+function parseTracks(value: unknown, shape: WorkspaceGridShape): WorkspaceTracks {
+  const record = isRecord(value) ? value : {};
+  const columnWeights = Array.isArray(record.columns) ? record.columns.filter((item): item is number => typeof item === "number") : [];
+  const rowWeights = Array.isArray(record.rows) ? record.rows.filter((item): item is number => typeof item === "number") : [];
+  return {
+    columns: reconcileTrackSizes(columnWeights, shape.columns),
+    rows: reconcileTrackSizes(rowWeights, shape.rows),
+  };
+}
+
 /**
  * Safe restore. Invalid JSON, unknown versions, malformed cells and extra
  * values are ignored; the layout's minimum cells are recreated instead.
@@ -458,12 +643,14 @@ export function parseWorkspaceState(raw: string | null): WorkspaceState | null {
     typeof parsed.activeCellId === "string" && cells.some((cell) => cell.id === parsed.activeCellId)
       ? parsed.activeCellId
       : (cells[0]?.id ?? "cell-1");
+  const shape = workspaceGridShape(layout.id, cells.length);
   return {
     version: WORKSPACE_STORAGE_VERSION,
     layout: layout.id,
     cells,
     activeCellId,
     sync: parseSync(parsed.sync),
+    tracks: parseTracks(parsed.tracks, shape),
   };
 }
 

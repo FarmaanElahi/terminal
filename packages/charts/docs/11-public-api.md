@@ -148,13 +148,17 @@ workspace:
 | `WORKSPACE_LAYOUTS` / `workspaceLayout(id)` | `1x1`, `1x2`, `1x3`, `2x2`, `2x3`, `1x4`, `2x4`, and flexible `3x3` with 5–9 cells. |
 | `createWorkspaceState()` / `resizeWorkspace()` | Create a valid workspace; preserve existing cells and create/remove only the minimum tail when switching layouts. |
 | `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed the generic main-pane volume study. |
+| `WorkspaceTracks` / `workspaceGridShape()` | Normalized splitter weights per axis and the visual row/column shape for the current layout and cell count. |
+| `normalizeTrackSizes()` / `reconcileTrackSizes()` | Clamp/normalize track weights and preserve leading ratios across layouts. |
+| `moveTrackBoundary()` / `equalizeTrackBoundary()` / `setWorkspaceTrackSizes()` / `resetWorkspaceTrackSizes()` | Pure splitter drag, pair reset, persisted update and full-axis reset helpers. |
 | `DEFAULT_WORKSPACE_SYNC` / `setWorkspaceSyncFlag()` | Independent symbol, interval, chartType, crosshair, time, viewport and drawings flags. |
 | `planWorkspaceSync()` | Pure directional sync plan. Returns no actions unless the origin is the active cell; drawings only match the same `symbol / timeframe` key. |
 | `WorkspaceSyncRouter` | Synchronous re-entrancy guard for loop-free application. |
 | `parseWorkspaceState()` / `serializeWorkspaceState()` | Versioned, defensive localStorage document. |
 
 The reference controller lives in `demo/ui/workspace.js` and stores the
-workspace under `meridian:workspace:v1`. See
+workspace under `meridian:workspace:v1`. The shell renders a flush grid with
+pointer/keyboard/double-click splitters and subtle circular active markers. See
 [`13-workspace.md`](13-workspace.md) for the sync matrix and persistence
 details.
 
@@ -188,7 +192,7 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`
 - `DrawingEditSession` coalesces previews into one before/after snapshot
 - `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare }`
-- `WorkspaceState { version, layout, cells, activeCellId, sync }`
+- `WorkspaceState { version, layout, cells, activeCellId, sync, tracks }`
 - `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`
 

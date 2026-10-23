@@ -13,6 +13,7 @@ import {
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
+  setWorkspaceTrackSizes,
 } from "../../src/core/workspace.js";
 
 class MemoryStorage {
@@ -51,6 +52,8 @@ describe("workspace persistence integration", () => {
     state = setWorkspaceActive(state, "cell-5");
     state = setWorkspaceSyncFlag(state, "interval", true);
     state = setWorkspaceSyncFlag(state, "viewport", true);
+    state = setWorkspaceTrackSizes(state, "columns", [0.5, 0.3, 0.2]);
+    state = setWorkspaceTrackSizes(state, "rows", [0.44, 0.56]);
     state = {
       ...state,
       cells: state.cells.map((cell, index) =>
@@ -103,6 +106,10 @@ describe("workspace persistence integration", () => {
     expect(restored?.activeCellId).toBe("cell-5");
     expect(restored?.sync.interval).toBe(true);
     expect(restored?.sync.viewport).toBe(true);
+    expect(restored?.tracks.columns[0]).toBeCloseTo(0.5, 9);
+    expect(restored?.tracks.columns[1]).toBeCloseTo(0.3, 9);
+    expect(restored?.tracks.columns[2]).toBeCloseTo(0.2, 9);
+    expect(restored?.tracks.rows[0]).toBeCloseTo(0.44, 9);
     expect(restored?.cells[4]?.symbol).toBe("MSFT");
     expect(restored?.cells[4]?.timeframe).toBe("1M");
     expect(restored?.cells[4]?.viewport?.barSpacing).toBe(5.5);
@@ -114,6 +121,9 @@ describe("workspace persistence integration", () => {
     // the minimum sixth chart required by 2x3.
     const six = resizeWorkspace(restored!, "2x3");
     expect(six.cells[4]).toBe(restored?.cells[4]);
+    expect(six.tracks.columns).toHaveLength(3);
+    expect(six.tracks.columns[0]).toBeCloseTo(0.5, 9);
+    expect(six.tracks.columns[1]).toBeCloseTo(0.3, 9);
     const two = resizeWorkspace(six, "1x2");
     expect(two.cells).toHaveLength(2);
     expect(two.activeCellId).toBe("cell-1");

@@ -4,18 +4,27 @@ import {
   WORKSPACE_LAYOUTS,
   WorkspaceSyncRouter,
   createWorkspaceState,
+  equalTrackSizes,
+  equalizeTrackBoundary,
+  moveTrackBoundary,
   parseWorkspaceState,
   planWorkspaceSync,
+  resetWorkspaceTrackSizes,
   resizeWorkspace,
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
+  setWorkspaceTrackSizes,
+  workspaceGridShape,
   workspaceLayout,
 } from "../../src/core/workspace.js";
 
 export const WORKSPACE_STORAGE_KEY = "meridian:workspace:v1";
 const PANEL_STORAGE_KEY = "meridian:workspace:panel";
 const SAVE_DELAY = 260;
+const MIN_CELL_PX = 220;
+const CELL_BAR_PX = 25;
+const SPLITTER_HIT_PX = 9;
 
 const CHART_EVENTS = [
   "symbol",
@@ -40,7 +49,7 @@ const SYNC_META = [
   { key: "symbol", label: "Symbol", description: "Load the same ticker on every linked chart" },
   { key: "interval", label: "Interval", description: "Mirror 1D, 1W and 1M selections" },
   { key: "chartType", label: "Chart type", description: "Use the same painter across linked cells" },
-  { key: "crosshair", label: "Crosshair", description: "Track the active chart's hovered bar and price level" },
+  { key: "crosshair", label: "Crosshair", description: "Track the source chart's hovered bar and price level" },
   { key: "time", label: "Time", description: "Align the visible time window by timestamp; exact pan/zoom wins" },
   { key: "viewport", label: "Pan and zoom", description: "Mirror first bar, spacing and right offset exactly" },
   { key: "drawings", label: "Drawings", description: "Copy annotations inside the same symbol + interval scope" },
@@ -134,6 +143,14 @@ export function mountWorkspace(options) {
   const cellListEl = options.cellList;
   const toggleButton = options.toggleButton;
   const countEl = options.count;
+  const splitterLayer = document.createElement("div");
+  splitterLayer.className = "workspace-splitters";
+  grid.appendChild(splitterLayer);
+  let splitterNodes = [];
+  let splitterKey = "";
+  let chartResizeFrame = 0;
+  let trackFrame = 0;
+  let pendingTrackUpdate = null;
 
   function cellState(id) {
     return state.cells.find((cell) => cell.id === id) ?? null;
@@ -222,6 +239,8 @@ export function mountWorkspace(options) {
     record.title.textContent = label.title;
     record.detail.textContent = label.detail;
     record.label.title = label.full;
+    record.el.setAttribute("aria-label", `Chart ${label.full}`);
+    record.host.setAttribute("aria-label", `Chart ${label.full}`);
     record.el.dataset.cellSymbol = chart?.symbol ?? cell.symbol;
     record.el.dataset.cellTimeframe = chart?.timeframe ?? cell.timeframe;
     record.el.dataset.cellChartType = chart?.chartType ?? cell.chartType;
@@ -230,7 +249,7 @@ export function mountWorkspace(options) {
   function renderCellList() {
     if (!cellListEl) return;
     cellListEl.innerHTML = "";
-    state.cells.forEach((cell, index) => {
+    state.cells.forEach((cell) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "workspace-cell-row";
@@ -239,16 +258,13 @@ export function mountWorkspace(options) {
       button.setAttribute("aria-pressed", cell.id === state.activeCellId ? "true" : "false");
       const chart = charts.get(cell.id);
       const label = cellLabel(cell, chart);
-      const number = document.createElement("span");
-      number.className = "workspace-cell-row__index";
-      number.textContent = String(index + 1).padStart(2, "0");
+      const dot = document.createElement("span");
+      dot.className = "workspace-cell-row__dot";
+      dot.setAttribute("aria-hidden", "true");
       const text = document.createElement("span");
       text.className = "workspace-cell-row__text";
       text.textContent = label.full;
-      const stateNode = document.createElement("span");
-      stateNode.className = "workspace-cell-row__state";
-      stateNode.textContent = cell.id === state.activeCellId ? "Active" : "";
-      button.append(number, text, stateNode);
+      button.append(dot, text);
       cellListEl.appendChild(button);
     });
   }
@@ -262,20 +278,16 @@ export function mountWorkspace(options) {
       return;
     }
     const label = cellLabel(cell, chart);
-    const index = state.cells.findIndex((item) => item.id === state.activeCellId) + 1;
     activeEl.innerHTML = "";
     const head = document.createElement("div");
     head.className = "workspace-active__head";
-    const cellNode = document.createElement("span");
-    cellNode.className = "workspace-active__cell";
-    cellNode.textContent = `Cell ${String(index).padStart(2, "0")}`;
-    const badge = document.createElement("span");
-    badge.className = "workspace-active__badge";
-    badge.textContent = "Active";
-    head.append(cellNode, badge);
+    const dot = document.createElement("span");
+    dot.className = "workspace-active__dot";
+    dot.setAttribute("aria-hidden", "true");
     const title = document.createElement("div");
     title.className = "workspace-active__title";
     title.textContent = label.title;
+    head.append(dot, title);
     const meta = document.createElement("div");
     meta.className = "workspace-active__meta";
     const volumeStudy = chart?.studyInstances?.find(
@@ -283,7 +295,7 @@ export function mountWorkspace(options) {
     );
     const hasVolumeBand = !!volumeStudy && !chart?.layout?.studyPanes.some((pane) => pane.id === volumeStudy.id);
     meta.textContent = `${label.detail} · ${hasVolumeBand ? "volume band" : "price"}`;
-    activeEl.append(head, title, meta);
+    activeEl.append(head, meta);
   }
 
   function renderPanel() {
@@ -292,11 +304,10 @@ export function mountWorkspace(options) {
         const count = layout.flexible
           ? `${layout.cells}–${layout.counts?.[layout.counts.length - 1] ?? layout.cells}`
           : String(layout.cells);
-        const shortLabel = layout.flexible ? "Flex" : layout.id.replace("x", "×");
         return `
           <button type="button" class="layout-option ${layout.id === state.layout ? "is-active" : ""}" data-workspace-layout="${layout.id}" aria-label="${layout.label}: ${count} charts" aria-pressed="${layout.id === state.layout}" title="${layout.label} · ${count} charts">
             ${previewMarkup(layout)}
-            <span class="layout-option__label"><span>${shortLabel}</span><b>${count}</b></span>
+            <span class="layout-option__dot" aria-hidden="true"></span>
           </button>`;
       }).join("");
     }
@@ -343,16 +354,320 @@ export function mountWorkspace(options) {
     if (cellListEl) cellListEl.dataset.activeCell = state.activeCellId;
   }
 
+  function gridShape() {
+    return workspaceGridShape(state.layout, state.cells.length);
+  }
+
+  function splitterAvailability() {
+    const shape = gridShape();
+    if (shape.columns <= 1 && shape.rows <= 1) return false;
+    if (typeof window.matchMedia === "function") {
+      if (window.matchMedia("(max-width: 720px)").matches) return false;
+      if (window.matchMedia("(max-width: 1280px)").matches && workspaceLayout(state.layout).columns >= 3) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function axisLength(axis) {
+    const rect = grid.getBoundingClientRect();
+    return axis === "columns" ? rect.width : rect.height;
+  }
+
+  function minTrackFraction(axis) {
+    const minimum = axis === "rows" ? MIN_CELL_PX + CELL_BAR_PX : MIN_CELL_PX;
+    return Math.min(0.45, Math.max(0.02, minimum / Math.max(1, axisLength(axis))));
+  }
+
+  function applyGridTracks() {
+    if (!grid) return;
+    const shape = gridShape();
+    const columns = state.tracks?.columns?.length === shape.columns
+      ? state.tracks.columns
+      : equalTrackSizes(shape.columns);
+    const rows = state.tracks?.rows?.length === shape.rows
+      ? state.tracks.rows
+      : equalTrackSizes(shape.rows);
+    grid.style.setProperty("--workspace-columns", String(shape.columns));
+    grid.style.setProperty("--workspace-rows", String(shape.rows));
+    grid.style.setProperty("--workspace-column-tracks", columns.map((value) => `${value}fr`).join(" "));
+    grid.style.setProperty("--workspace-row-tracks", rows.map((value) => `${value}fr`).join(" "));
+    grid.style.setProperty("--splitter-hit", `${SPLITTER_HIT_PX}px`);
+    grid.dataset.columns = String(shape.columns);
+    grid.dataset.rows = String(shape.rows);
+    grid.dataset.count = String(state.cells.length);
+  }
+
+  function resolveTrackSizes(axis, sizes) {
+    const shape = gridShape();
+    return sizes.length === (axis === "columns" ? shape.columns : shape.rows)
+      ? sizes
+      : equalTrackSizes(axis === "columns" ? shape.columns : shape.rows);
+  }
+
+  function applyTrackSizes(axis, sizes) {
+    state = setWorkspaceTrackSizes(state, axis, resolveTrackSizes(axis, sizes));
+    applyGrid();
+    resizeChartsSoon();
+    scheduleSave();
+    options.onStateChange?.(captureState());
+  }
+
+  function applyPendingTracks() {
+    trackFrame = 0;
+    const pending = pendingTrackUpdate;
+    pendingTrackUpdate = null;
+    if (!pending) return;
+    state = setWorkspaceTrackSizes(state, pending.axis, resolveTrackSizes(pending.axis, pending.sizes));
+    applyGrid();
+    resizeChartsSoon();
+  }
+
+  function flushTrackUpdate() {
+    if (trackFrame) {
+      cancelAnimationFrame(trackFrame);
+      trackFrame = 0;
+    }
+    applyPendingTracks();
+    scheduleSave();
+  }
+
+  function resizeChartsSoon() {
+    if (chartResizeFrame) return;
+    chartResizeFrame = requestAnimationFrame(() => {
+      chartResizeFrame = 0;
+      for (const chart of charts.values()) chart.resize();
+      positionSplitters();
+    });
+  }
+
+  function positionSplitters() {
+    if (!splitterNodes.length) return;
+    const firstRow = state.tracks.rows[0] ?? 1;
+    const firstColumn = state.tracks.columns[0] ?? 1;
+    for (const { axis, index, node, primary } of splitterNodes) {
+      const sizes = axis === "columns" ? state.tracks.columns : state.tracks.rows;
+      const offset = sizes.slice(0, index + 1).reduce((sum, value) => sum + value, 0);
+      const current = sizes[index] ?? 0;
+      const next = sizes[index + 1] ?? 0;
+      if (axis === "columns") {
+        node.style.left = `${offset * 100}%`;
+        node.style.top = "0";
+        if (primary) {
+          node.style.height = `${firstRow * 100}%`;
+        } else {
+          node.style.height = "100%";
+        }
+      } else {
+        node.style.top = `${offset * 100}%`;
+        node.style.left = "0";
+        if (primary) {
+          node.style.width = `${firstColumn * 100}%`;
+        } else {
+          node.style.width = "100%";
+        }
+      }
+      if (!primary) continue;
+      node.setAttribute("aria-valuenow", String(Math.round(offset * 100)));
+      node.setAttribute(
+        "aria-valuetext",
+        `${axis === "columns" ? "Column" : "Row"} ${index + 1}: ${Math.round(current * 100)}%, ${axis === "columns" ? "column" : "row"} ${index + 2}: ${Math.round(next * 100)}%`,
+      );
+    }
+  }
+
+  function crossingSplitter(clientX, clientY, axis) {
+    for (const candidate of splitterNodes) {
+      if (candidate.axis === axis) continue;
+      const rect = candidate.node.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  function splitterTitle(axis, index) {
+    return axis === "columns"
+      ? `Resize columns ${index + 1} and ${index + 2}. Arrow keys resize, Home resets this axis, End resets the grid, double-click resets the pair.`
+      : `Resize rows ${index + 1} and ${index + 2}. Arrow keys resize, Home resets this axis, End resets the grid, double-click resets the pair.`;
+  }
+
+  function resetSplitterPair(axis, index, node, clientX, clientY) {
+    if (crossingSplitter(clientX, clientY, axis)) {
+      state = resetWorkspaceTrackSizes(state);
+      applyGrid();
+      resizeChartsSoon();
+      scheduleSave();
+      options.onStateChange?.(captureState());
+      node.focus({ preventScroll: true });
+      return;
+    }
+    const sizes = axis === "columns" ? state.tracks.columns : state.tracks.rows;
+    applyTrackSizes(axis, equalizeTrackBoundary(sizes, index, minTrackFraction(axis)));
+    node.focus({ preventScroll: true });
+  }
+
+  function handleSplitterKey(event, axis, index, node) {
+    const sizes = axis === "columns" ? state.tracks.columns : state.tracks.rows;
+    const step = event.shiftKey ? 0.05 : 0.02;
+    let delta = 0;
+    if (axis === "columns") {
+      if (event.key === "ArrowLeft") delta = -step;
+      else if (event.key === "ArrowRight") delta = step;
+    } else if (event.key === "ArrowUp") delta = -step;
+    else if (event.key === "ArrowDown") delta = step;
+    if (delta !== 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      applyTrackSizes(axis, moveTrackBoundary(sizes, index, delta, minTrackFraction(axis)));
+      node.focus({ preventScroll: true });
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      event.stopPropagation();
+      applyTrackSizes(axis, equalTrackSizes(sizes.length));
+      node.focus({ preventScroll: true });
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      state = resetWorkspaceTrackSizes(state);
+      applyGrid();
+      resizeChartsSoon();
+      scheduleSave();
+      options.onStateChange?.(captureState());
+      node.focus({ preventScroll: true });
+    }
+  }
+
+  function startSplitterDrag(event, initialAxis, initialIndex, node) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const crossing = crossingSplitter(event.clientX, event.clientY, initialAxis);
+    let axis = initialAxis;
+    let index = initialIndex;
+    let total = axisLength(axis);
+    let start = axis === "columns" ? event.clientX : event.clientY;
+    let startSizes = [...(axis === "columns" ? state.tracks.columns : state.tracks.rows)];
+    let minimum = minTrackFraction(axis);
+    let axisSelected = !crossing;
+    if (total <= 0) return;
+    let finished = false;
+    node.focus({ preventScroll: true });
+    node.setPointerCapture?.(event.pointerId);
+    const selectAxis = (moveEvent) => {
+      if (axisSelected) return;
+      const dx = Math.abs(moveEvent.clientX - event.clientX);
+      const dy = Math.abs(moveEvent.clientY - event.clientY);
+      if (Math.max(dx, dy) < 3) return;
+      if (dx > dy && crossing.axis === "columns") {
+        axis = "columns";
+        index = crossing.index;
+      } else if (dy > dx && crossing.axis === "rows") {
+        axis = "rows";
+        index = crossing.index;
+      }
+      total = axisLength(axis);
+      start = axis === "columns" ? event.clientX : event.clientY;
+      startSizes = [...(axis === "columns" ? state.tracks.columns : state.tracks.rows)];
+      minimum = minTrackFraction(axis);
+      axisSelected = true;
+    };
+    const move = (moveEvent) => {
+      if (finished || moveEvent.pointerId !== event.pointerId) return;
+      moveEvent.preventDefault();
+      selectAxis(moveEvent);
+      if (!axisSelected) return;
+      const current = axis === "columns" ? moveEvent.clientX : moveEvent.clientY;
+      pendingTrackUpdate = {
+        axis,
+        sizes: moveTrackBoundary(startSizes, index, (current - start) / total, minimum),
+      };
+      if (!trackFrame) trackFrame = requestAnimationFrame(applyPendingTracks);
+    };
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      node.removeEventListener("pointermove", move);
+      node.removeEventListener("pointerup", finish);
+      node.removeEventListener("pointercancel", finish);
+      node.removeEventListener("lostpointercapture", finish);
+      if (node.hasPointerCapture?.(event.pointerId)) node.releasePointerCapture(event.pointerId);
+      flushTrackUpdate();
+      saveNow();
+      node.focus({ preventScroll: true });
+    };
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", finish);
+    node.addEventListener("pointercancel", finish);
+    node.addEventListener("lostpointercapture", finish);
+  }
+
+  function createSplitterElement(axis, index, primary) {
+    const orientation = axis === "columns" ? "vertical" : "horizontal";
+    const node = document.createElement("div");
+    node.className = primary
+      ? `workspace-splitter workspace-splitter--${orientation}`
+      : `workspace-splitter-track workspace-splitter-track--${orientation}`;
+    if (primary) {
+      node.dataset.splitterAxis = axis;
+      node.dataset.splitterIndex = String(index);
+      node.tabIndex = 0;
+      node.setAttribute("role", "separator");
+      node.setAttribute("aria-label", axis === "columns" ? `Resize column divider ${index + 1}` : `Resize row divider ${index + 1}`);
+      node.setAttribute("aria-orientation", orientation);
+      node.setAttribute("aria-valuemin", "0");
+      node.setAttribute("aria-valuemax", "100");
+      node.title = splitterTitle(axis, index);
+    } else {
+      node.dataset.splitterTrack = axis;
+      node.setAttribute("aria-hidden", "true");
+    }
+    node.addEventListener("pointerdown", (event) => startSplitterDrag(event, axis, index, node));
+    node.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      resetSplitterPair(axis, index, node, event.clientX, event.clientY);
+    });
+    node.addEventListener("contextmenu", (event) => event.preventDefault());
+    if (primary) node.addEventListener("keydown", (event) => handleSplitterKey(event, axis, index, node));
+    splitterLayer.appendChild(node);
+    splitterNodes.push({ axis, index, node, primary });
+  }
+
+  function createSplitter(axis, index) {
+    createSplitterElement(axis, index, false);
+    createSplitterElement(axis, index, true);
+  }
+
+  function renderSplitters(force = false) {
+    if (!grid) return;
+    const enabled = splitterAvailability();
+    const shape = gridShape();
+    const key = `${enabled ? "on" : "off"}:${shape.columns}:${shape.rows}`;
+    if (force || key !== splitterKey) {
+      splitterLayer.innerHTML = "";
+      splitterNodes = [];
+      splitterKey = key;
+      if (enabled) {
+        for (let index = 0; index < shape.columns - 1; index += 1) createSplitter("columns", index);
+        for (let index = 0; index < shape.rows - 1; index += 1) createSplitter("rows", index);
+      }
+    }
+    splitterLayer.hidden = !enabled;
+    grid.dataset.splitters = enabled ? "on" : "off";
+    positionSplitters();
+  }
+
   function applyGrid() {
     if (!grid) return;
-    const layout = workspaceLayout(state.layout);
-    const count = state.cells.length;
-    const rows = layout.flexible ? Math.ceil(count / layout.columns) : layout.rows;
-    grid.style.setProperty("--workspace-columns", String(layout.columns));
-    grid.style.setProperty("--workspace-rows", String(Math.max(1, rows)));
-    grid.dataset.columns = String(layout.columns);
-    grid.dataset.rows = String(Math.max(1, rows));
-    grid.dataset.count = String(count);
+    applyGridTracks();
+    renderSplitters();
   }
 
   function updateActiveVisuals() {
@@ -360,7 +675,6 @@ export function mountWorkspace(options) {
       const active = id === state.activeCellId;
       record.el.classList.toggle("is-active", active);
       record.el.setAttribute("aria-current", active ? "true" : "false");
-      record.badge.hidden = !active;
       record.bar.classList.toggle("is-active", active);
     }
     if (grid) grid.dataset.activeCell = state.activeCellId;
@@ -605,17 +919,13 @@ export function mountWorkspace(options) {
   }
 
   function mountCell(cell) {
-    const index = state.cells.findIndex((item) => item.id === cell.id);
     const el = document.createElement("article");
     el.className = "chart-cell";
     el.dataset.cellId = cell.id;
     el.setAttribute("role", "group");
-    el.setAttribute("aria-label", `Chart cell ${index + 1}`);
+    el.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
     const bar = document.createElement("div");
     bar.className = "chart-cell__bar";
-    const number = document.createElement("span");
-    number.className = "chart-cell__number";
-    number.textContent = String(index + 1).padStart(2, "0");
     const title = document.createElement("span");
     title.className = "chart-cell__title";
     const detail = document.createElement("span");
@@ -623,14 +933,14 @@ export function mountWorkspace(options) {
     const label = document.createElement("span");
     label.className = "chart-cell__label";
     label.append(title, detail);
-    const badge = document.createElement("span");
-    badge.className = "chart-cell__active";
-    badge.textContent = "Active";
-    bar.append(number, label, badge);
+    const dot = document.createElement("span");
+    dot.className = "chart-cell__active-dot";
+    dot.setAttribute("aria-hidden", "true");
+    bar.append(label, dot);
     const host = document.createElement("div");
     host.className = "chart-host";
     host.dataset.chartHost = cell.id;
-    host.setAttribute("aria-label", `Chart ${index + 1}: ${cell.symbol} ${cell.timeframe}`);
+    host.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
     if (cell.id === "cell-1") host.id = "chart-host";
     el.append(bar, host);
     grid.appendChild(el);
@@ -639,7 +949,7 @@ export function mountWorkspace(options) {
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     charts.set(cell.id, chart);
-    elements.set(cell.id, { el, bar, host, title, detail, label, badge });
+    elements.set(cell.id, { el, bar, host, title, detail, label, dot });
     updateBar(cell.id);
 
     if (cell.scaleMode && chart.scaleMode !== cell.scaleMode) chart.setScaleMode(cell.scaleMode);
@@ -778,11 +1088,25 @@ export function mountWorkspace(options) {
     return state;
   }
 
+  let windowResizeFrame = 0;
+  function handleWindowResize() {
+    if (windowResizeFrame) return;
+    windowResizeFrame = requestAnimationFrame(() => {
+      windowResizeFrame = 0;
+      applyGrid();
+      for (const chart of charts.values()) chart.resize();
+    });
+  }
+
   function destroy() {
     destroyed = true;
     if (saveTimer) clearTimeout(saveTimer);
+    if (chartResizeFrame) cancelAnimationFrame(chartResizeFrame);
+    if (trackFrame) cancelAnimationFrame(trackFrame);
+    if (windowResizeFrame) cancelAnimationFrame(windowResizeFrame);
     for (const id of [...charts.keys()]) destroyCell(id);
     window.removeEventListener("beforeunload", saveNow);
+    window.removeEventListener("resize", handleWindowResize);
   }
 
   // Panel event delegation.
@@ -823,6 +1147,7 @@ export function mountWorkspace(options) {
   })();
   setPanelOpen(savedPanel == null ? window.innerWidth >= 1120 : savedPanel === "1");
   window.addEventListener("beforeunload", saveNow);
+  window.addEventListener("resize", handleWindowResize);
   markSyncReady();
 
   return {

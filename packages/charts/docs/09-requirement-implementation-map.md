@@ -63,8 +63,9 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Directional loop-safe sync | `planWorkspaceSync`, `WorkspaceSyncRouter`, active-origin event wrappers | unit sync/loop tests, browser symbol/interval/type/crosshair/time/viewport checks |
 | Scoped drawings sync | same `symbol / timeframe` bucket only | unit drawings-scope test, browser mixed-timeframe check |
 | Workspace persistence/restore/reset | versioned `meridian:workspace:v1` document plus per-cell Atlas storage | unit/integration persistence tests, browser reload/reset check |
-| Responsive grid and panel | `demo/styles/workspace.css`, 2-column/1-column collapse and drawer | browser 1440/768/390/320 overflow checks |
-| Active cell chrome | cell bar, Active badge, outline, panel active card/list | browser active-cell check |
+| Responsive grid and panel | `demo/styles/workspace.css`, flush grid, 2-column/1-column collapse and drawer | browser 1440/768/390/320 overflow checks |
+| Resizable splitter tracks | `WorkspaceTracks` helpers in `src/core/workspace.ts`, splitter overlay in `demo/ui/workspace.js` | unit normalization/clamp/reset/persistence, browser drag/keyboard/double-click/reload checks |
+| Active cell chrome | circular dot in cell bar/list, subtle outline, panel summary without numeric or Active labels | browser active-cell and label-absence checks |
 
 ## Documents and templates
 

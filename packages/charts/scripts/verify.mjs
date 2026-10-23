@@ -1699,10 +1699,24 @@ await page.waitForFunction(() =>
 await page.waitForTimeout(250);
 report.workspaceLayout = await page.evaluate(() => {
   const workspace = window.__workspace;
+  const grid = document.querySelector("#workspace-grid");
+  const gridStyle = getComputedStyle(grid);
+  const lastHost = document.querySelector('.chart-cell[data-cell-id="cell-4"] .chart-host');
+  const lastRect = lastHost?.getBoundingClientRect();
+  const centerHit = lastRect ? document.elementFromPoint(lastRect.left + lastRect.width / 2, lastRect.top + lastRect.height / 2) : null;
   return {
     layout: workspace.state.layout,
     active: workspace.activeCellId,
     activeCells: document.querySelectorAll(".chart-cell.is-active").length,
+    gridGap: gridStyle.gap,
+    gridPadding: gridStyle.padding,
+    cellRadius: getComputedStyle(document.querySelector(".chart-cell")).borderRadius,
+    splitterCount: document.querySelectorAll(".workspace-splitter").length,
+    hasCellNumbers: !!document.querySelector(".chart-cell__number, .workspace-cell-row__index"),
+    cellChromeText: [...document.querySelectorAll(".chart-cell__bar")].map((node) => node.innerText),
+    listText: [...document.querySelectorAll(".workspace-cell-row")].map((node) => node.innerText),
+    layoutOptionText: [...document.querySelectorAll("[data-workspace-layout]")].map((node) => node.innerText),
+    centerTargetIsChart: !!centerHit?.closest?.(".chart-host"),
     cells: workspace.cells.map((cell) => {
       const volume = cell.chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
       const main = cell.chart.layout?.main;
@@ -1725,6 +1739,27 @@ report.workspaceLayout = await page.evaluate(() => {
 if (report.workspaceLayout.cells.length !== 4 || report.workspaceLayout.activeCells !== 1) {
   throw new Error("2x2 workspace did not create four cells with one active cell.");
 }
+if (report.workspaceLayout.gridGap !== "0px" || report.workspaceLayout.gridPadding !== "0px" || report.workspaceLayout.cellRadius !== "0px") {
+  throw new Error(`Workspace grid is not flush/square: gap=${report.workspaceLayout.gridGap} padding=${report.workspaceLayout.gridPadding} radius=${report.workspaceLayout.cellRadius}`);
+}
+if (report.workspaceLayout.splitterCount !== 2) {
+  throw new Error(`2x2 layout should expose two splitters, got ${report.workspaceLayout.splitterCount}.`);
+}
+if (report.workspaceLayout.hasCellNumbers) {
+  throw new Error("Workspace still renders numeric cell labels.");
+}
+if (report.workspaceLayout.cellChromeText.some((text) => /^\s*\d/.test(text) || /\bActive\b/i.test(text))) {
+  throw new Error("Chart cell chrome still renders numbering or an Active label.");
+}
+if (report.workspaceLayout.listText.some((text) => /^\s*\d/.test(text) || /\bActive\b/i.test(text))) {
+  throw new Error("Workspace cell list still renders numbering or an Active label.");
+}
+if (report.workspaceLayout.layoutOptionText.some((text) => text.trim().length > 0)) {
+  throw new Error(`Layout picker still prints labels: ${JSON.stringify(report.workspaceLayout.layoutOptionText)}`);
+}
+if (!report.workspaceLayout.centerTargetIsChart) {
+  throw new Error("Splitter overlay stole pointer events inside a chart cell.");
+}
 if (new Set(report.workspaceLayout.cells.map((cell) => cell.symbol)).size < 2) {
   throw new Error("Workspace cells did not keep independent symbols.");
 }
@@ -1733,18 +1768,66 @@ if (report.workspaceLayout.cells.some((cell) => cell.volumePane !== "main" || ce
 }
 await page.screenshot({ path: path.join(root, "dist/shot-workspace-2x2.png"), fullPage: false });
 
+// Right-click targets the cell under the pointer, not always the first chart.
+const cellTwoHost = await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-host').boundingBox();
+await page.mouse.click(cellTwoHost.x + cellTwoHost.width * 0.6, cellTwoHost.y + cellTwoHost.height * 0.4, { button: "right" });
+await page.waitForTimeout(180);
+report.workspaceContextMenu = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  chartMatches: window.__chart === window.__workspace.getChart("cell-2"),
+  symbol: window.__chart.symbol,
+  open: !!document.querySelector(".context-menu"),
+  summary: document.querySelector("#workspace-active")?.innerText ?? "",
+  summaryHasActiveText: /\bActive\b/i.test(document.querySelector("#workspace-active")?.innerText ?? ""),
+}));
+if (report.workspaceContextMenu.active !== "cell-2" || !report.workspaceContextMenu.chartMatches) {
+  throw new Error("Right-clicking cell 2 did not activate its chart.");
+}
+if (!report.workspaceContextMenu.open || report.workspaceContextMenu.summaryHasActiveText) {
+  throw new Error("Right-click cell menu did not open or the panel still prints an Active label.");
+}
+await page.locator('[data-menu-id="chart.settings"]').click();
+await page.waitForTimeout(180);
+report.workspaceContextSettings = await page.evaluate(() => ({
+  dialogOpen: !document.querySelector("#chart-settings")?.hidden,
+  active: window.__workspace.activeCellId,
+  chartMatches: window.__chart === window.__workspace.getChart("cell-2"),
+  symbol: window.__chart.symbol,
+}));
+if (!report.workspaceContextSettings.dialogOpen || report.workspaceContextSettings.active !== "cell-2" || !report.workspaceContextSettings.chartMatches) {
+  throw new Error("Chart settings opened from cell 2 context menu targeted the wrong chart.");
+}
+await page.locator("#close-chart-settings").click();
+await page.waitForTimeout(120);
+
+// A second non-first cell proves the context menu routing is generic.
+const cellFourHost = await page.locator('.chart-cell[data-cell-id="cell-4"] .chart-host').boundingBox();
+await page.mouse.click(cellFourHost.x + cellFourHost.width * 0.5, cellFourHost.y + cellFourHost.height * 0.5, { button: "right" });
+await page.waitForTimeout(160);
+report.workspaceContextCellFour = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  chartMatches: window.__chart === window.__workspace.getChart("cell-4"),
+  open: !!document.querySelector(".context-menu"),
+}));
+if (report.workspaceContextCellFour.active !== "cell-4" || !report.workspaceContextCellFour.chartMatches || !report.workspaceContextCellFour.open) {
+  throw new Error("Right-clicking cell 4 did not open its chart menu.");
+}
+await page.keyboard.press("Escape");
+await page.waitForTimeout(100);
+
 await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
 await page.waitForTimeout(150);
 report.workspaceActiveCell = await page.evaluate(() => ({
   active: window.__workspace.activeCellId,
   chartMatches: window.__chart === window.__workspace.getChart("cell-2"),
   summary: document.querySelector("#workspace-active")?.innerText ?? "",
+  activeText: /\bActive\b/i.test(document.querySelector("#workspace-active")?.innerText ?? ""),
 }));
 if (report.workspaceActiveCell.active !== "cell-2" || !report.workspaceActiveCell.chartMatches) {
   throw new Error("Clicking a cell did not make it the active chart.");
 }
-if (!/cell\s*02/i.test(report.workspaceActiveCell.summary)) {
-  throw new Error("Workspace panel did not show the active cell.");
+if (!report.workspaceActiveCell.summary.includes("SPY · 1D") || report.workspaceActiveCell.activeText) {
+  throw new Error(`Workspace panel did not show the active cell title without an Active label: ${JSON.stringify(report.workspaceActiveCell)}`);
 }
 
 const cell3Host = await page.locator('.chart-cell[data-cell-id="cell-3"] .chart-host').boundingBox();
@@ -1882,11 +1965,115 @@ if (!drawingThree || drawingThree.drawings !== 0) {
   throw new Error("Drawings sync leaked into a different symbol/timeframe bucket.");
 }
 
+const initialCells = await page.evaluate(() => [...document.querySelectorAll(".chart-cell")].map((cell) => ({
+  id: cell.dataset.cellId,
+  width: cell.getBoundingClientRect().width,
+  height: cell.getBoundingClientRect().height,
+})));
+const initialWidth = initialCells.find((cell) => cell.id === "cell-1")?.width ?? 0;
+const initialHeight = initialCells.find((cell) => cell.id === "cell-1")?.height ?? 0;
+
+let verticalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="columns"]').boundingBox();
+await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2, verticalSplitter.y + 60);
+await page.mouse.down();
+await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2 + 72, verticalSplitter.y + 60, { steps: 8 });
+await page.mouse.up();
+await page.waitForTimeout(450);
+report.workspaceVerticalSplit = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll(".chart-cell")].map((cell) => {
+    const chart = window.__workspace.getChart(cell.dataset.cellId);
+    return {
+      id: cell.dataset.cellId,
+      width: cell.getBoundingClientRect().width,
+      chartWidth: cell.querySelector(".chart-host").getBoundingClientRect().width,
+      layoutWidth: chart?.layout?.width ?? 0,
+    };
+  });
+  return { cells, tracks: window.__workspace.state.tracks };
+});
+const verticalOne = report.workspaceVerticalSplit.cells.find((cell) => cell.id === "cell-1");
+if (!verticalOne || verticalOne.width < initialWidth + 35) {
+  throw new Error(`Vertical splitter did not widen cell 1: ${JSON.stringify({ initialWidth, verticalOne })}`);
+}
+if (Math.abs(verticalOne.width - verticalOne.chartWidth) > 1 || Math.abs(verticalOne.chartWidth - verticalOne.layoutWidth) > 1) {
+  throw new Error(`Chart did not resize with the vertical splitter: ${JSON.stringify(verticalOne)}`);
+}
+
+let horizontalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="rows"]').boundingBox();
+await page.mouse.move(horizontalSplitter.x + 90, horizontalSplitter.y + horizontalSplitter.height / 2);
+await page.mouse.down();
+await page.mouse.move(horizontalSplitter.x + 90, horizontalSplitter.y + horizontalSplitter.height / 2 - 54, { steps: 8 });
+await page.mouse.up();
+await page.waitForTimeout(450);
+report.workspaceHorizontalSplit = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll(".chart-cell")].map((cell) => {
+    const chart = window.__workspace.getChart(cell.dataset.cellId);
+    return {
+      id: cell.dataset.cellId,
+      height: cell.getBoundingClientRect().height,
+      chartHeight: cell.querySelector(".chart-host").getBoundingClientRect().height,
+      layoutHeight: chart?.layout?.height ?? 0,
+    };
+  });
+  return { cells, tracks: window.__workspace.state.tracks };
+});
+const horizontalOne = report.workspaceHorizontalSplit.cells.find((cell) => cell.id === "cell-1");
+if (!horizontalOne || horizontalOne.height > initialHeight - 20) {
+  throw new Error(`Horizontal splitter did not shrink the top row: ${JSON.stringify({ initialHeight, horizontalOne })}`);
+}
+if (Math.abs(horizontalOne.height - horizontalOne.chartHeight - 25) > 1 || Math.abs(horizontalOne.chartHeight - horizontalOne.layoutHeight) > 1) {
+  throw new Error(`Chart did not resize with the horizontal splitter: ${JSON.stringify(horizontalOne)}`);
+}
+
+await page.locator('.workspace-splitter[data-splitter-axis="columns"]').dblclick();
+await page.waitForTimeout(350);
+report.workspaceSplitReset = await page.evaluate(() => ({
+  tracks: window.__workspace.state.tracks,
+  widths: [...document.querySelectorAll(".chart-cell")].slice(0, 2).map((cell) => cell.getBoundingClientRect().width),
+}));
+if (Math.abs(report.workspaceSplitReset.tracks.columns[0] - 0.5) > 0.001 || Math.abs(report.workspaceSplitReset.widths[0] - report.workspaceSplitReset.widths[1]) > 1.5) {
+  throw new Error(`Double-click splitter reset failed: ${JSON.stringify(report.workspaceSplitReset)}`);
+}
+
+await page.locator('.workspace-splitter[data-splitter-axis="columns"]').focus();
+await page.keyboard.press("ArrowRight");
+await page.waitForTimeout(350);
+const keyboardSplit = await page.evaluate(() => window.__workspace.state.tracks.columns);
+if (keyboardSplit[0] <= 0.5) throw new Error(`Arrow-key splitter resize failed: ${JSON.stringify(keyboardSplit)}`);
+await page.keyboard.press("Home");
+await page.waitForTimeout(300);
+report.workspaceSplitHome = await page.evaluate(() => window.__workspace.state.tracks);
+if (Math.abs(report.workspaceSplitHome.columns[0] - 0.5) > 0.001) {
+  throw new Error(`Home did not reset the column tracks: ${JSON.stringify(report.workspaceSplitHome.columns)}`);
+}
+await page.keyboard.press("End");
+await page.waitForTimeout(300);
+report.workspaceSplitEnd = await page.evaluate(() => window.__workspace.state.tracks);
+if (Math.abs(report.workspaceSplitEnd.rows[0] - 0.5) > 0.001 || Math.abs(report.workspaceSplitEnd.columns[0] - 0.5) > 0.001) {
+  throw new Error(`End did not reset the grid tracks: ${JSON.stringify(report.workspaceSplitEnd)}`);
+}
+
+// Leave non-equal tracks on disk so the reload assertion is meaningful.
+verticalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="columns"]').boundingBox();
+await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2, verticalSplitter.y + 60);
+await page.mouse.down();
+await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2 + 64, verticalSplitter.y + 60, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(300);
+horizontalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="rows"]').boundingBox();
+await page.mouse.move(horizontalSplitter.x + 90, horizontalSplitter.y + horizontalSplitter.height / 2);
+await page.mouse.down();
+await page.mouse.move(horizontalSplitter.x + 90, horizontalSplitter.y + horizontalSplitter.height / 2 - 38, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(350);
+
+
 await page.evaluate(() => window.__workspace.saveNow());
 const workspaceBeforeReload = await page.evaluate(() => ({
   layout: window.__workspace.state.layout,
   active: window.__workspace.activeCellId,
   sync: window.__workspace.state.sync,
+  tracks: window.__workspace.state.tracks,
   cells: window.__workspace.cells.map((cell) => ({
     id: cell.id,
     symbol: cell.chart.symbol,
@@ -1905,6 +2092,7 @@ report.workspacePersistence = {
     layout: window.__workspace.state.layout,
     active: window.__workspace.activeCellId,
     sync: window.__workspace.state.sync,
+    tracks: window.__workspace.state.tracks,
     activeChartMatches: window.__chart === window.__workspace.getChart(window.__workspace.activeCellId),
     cells: window.__workspace.cells.map((cell) => ({
       id: cell.id,
@@ -1914,6 +2102,8 @@ report.workspacePersistence = {
       firstBar: cell.chart.timeScale.firstBar,
       barSpacing: cell.chart.timeScale.barSpacing,
       drawings: cell.chart.drawings.length,
+      width: cell.element?.getBoundingClientRect().width ?? null,
+      height: cell.element?.getBoundingClientRect().height ?? null,
     })),
   })),
 };
@@ -1924,6 +2114,13 @@ if (restored.layout !== workspaceBeforeReload.layout || restored.active !== work
 if (JSON.stringify(restored.sync) !== JSON.stringify(workspaceBeforeReload.sync)) {
   throw new Error("Workspace sync flags did not survive reload.");
 }
+for (const axis of ["columns", "rows"]) {
+  const before = workspaceBeforeReload.tracks[axis];
+  const after = restored.tracks[axis];
+  if (!Array.isArray(after) || after.length !== before.length || after.some((value, index) => Math.abs(value - before[index]) > 0.001)) {
+    throw new Error(`Workspace ${axis} tracks did not survive reload: ${JSON.stringify({ before, after })}`);
+  }
+}
 for (const before of workspaceBeforeReload.cells) {
   const after = restored.cells.find((cell) => cell.id === before.id);
   if (!after || after.symbol !== before.symbol || after.timeframe !== before.timeframe || after.chartType !== before.chartType || after.drawings !== before.drawings) {
@@ -1933,6 +2130,12 @@ for (const before of workspaceBeforeReload.cells) {
     if (Math.abs(after.firstBar - before.firstBar) > 0.5 || Math.abs(after.barSpacing - before.barSpacing) > 0.1) {
       throw new Error(`Workspace cell ${before.id} viewport did not restore: ${JSON.stringify({ before, after })}`);
     }
+  }
+  if (before.width != null && after.width != null && Math.abs(after.width - before.width) > 1.5) {
+    throw new Error(`Workspace cell ${before.id} width did not survive reload: ${JSON.stringify({ before, after })}`);
+  }
+  if (before.height != null && after.height != null && Math.abs(after.height - before.height) > 1.5) {
+    throw new Error(`Workspace cell ${before.id} height did not survive reload: ${JSON.stringify({ before, after })}`);
   }
 }
 
@@ -1974,6 +2177,7 @@ for (const [layout, count] of [["1x1", undefined], ["2x4", undefined], ["3x3", 5
     layout: window.__workspace.state.layout,
     cells: window.__workspace.cells.length,
     domCells: document.querySelectorAll(".chart-cell").length,
+    splitters: document.querySelectorAll(".workspace-splitter").length,
     active: window.__workspace.activeCellId,
     preserved: window.__workspace.getChart("cell-1")?.__preserved ?? null,
     volumeMissing: window.__workspace.cells.filter(
@@ -1997,8 +2201,14 @@ for (const [layout, count] of [["1x1", undefined], ["2x4", undefined], ["3x3", 5
 if (report.workspaceTransitions.find((item) => item.requested === "2x4")?.snapshot.cells !== 8) {
   throw new Error("2x4 layout did not create eight cells.");
 }
+if (report.workspaceTransitions.find((item) => item.requested === "2x4")?.snapshot.splitters !== 4) {
+  throw new Error("2x4 layout did not expose four splitters.");
+}
 if (report.workspaceTransitions.filter((item) => item.requested === "3x3").some((item) => item.snapshot.cells !== item.count)) {
   throw new Error("Flexible 3x3 layout did not honor its cell count.");
+}
+if (report.workspaceTransitions.find((item) => item.requested === "1x1")?.snapshot.splitters !== 0) {
+  throw new Error("1x1 layout should not expose splitters.");
 }
 await page.screenshot({ path: path.join(root, "dist/shot-workspace-final.png"), fullPage: false });
 
@@ -2068,6 +2278,10 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
       viewportWidth: innerWidth,
       gridScrollWidth: grid?.scrollWidth ?? 0,
       gridClientWidth: grid?.clientWidth ?? 0,
+      gridGap: grid ? getComputedStyle(grid).gap : null,
+      gridPadding: grid ? getComputedStyle(grid).padding : null,
+      splitters: document.querySelectorAll(".workspace-splitter").length,
+      splittersHidden: !!document.querySelector(".workspace-splitters")?.hidden,
       cells: cells.length,
       minCellWidth: Math.min(...cells.map((cell) => cell.getBoundingClientRect().width)),
       minCellHeight: Math.min(...cells.map((cell) => cell.getBoundingClientRect().height)),
@@ -2080,6 +2294,15 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   }
   if (workspaceLayout.cells !== 4 || workspaceLayout.minCellWidth < 200 || workspaceLayout.minCellHeight < 265 || workspaceLayout.maxCellRight > workspaceLayout.viewportWidth + 0.5) {
     throw new Error(`${name} workspace cells did not fit the viewport or minimum chart size.`);
+  }
+  if (workspaceLayout.gridGap !== "0px" || workspaceLayout.gridPadding !== "0px") {
+    throw new Error(`${name} workspace grid is not flush: gap=${workspaceLayout.gridGap} padding=${workspaceLayout.gridPadding}`);
+  }
+  if (width <= 720 && (!workspaceLayout.splittersHidden || workspaceLayout.splitters !== 0)) {
+    throw new Error(`${name} should hide splitters in the single-column layout.`);
+  }
+  if (width > 720 && (workspaceLayout.splittersHidden || workspaceLayout.splitters !== 2)) {
+    throw new Error(`${name} should expose both 2x2 splitters.`);
   }
   await page.screenshot({ path: path.join(root, `dist/shot-${name}.png`), fullPage: false });
   console.log(JSON.stringify({ [name]: { layout, workspaceLayout, errors } }, null, 2));

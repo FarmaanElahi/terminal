@@ -1752,20 +1752,26 @@ report.workspaceLayout = await page.evaluate(() => {
     gridPadding: gridStyle.padding,
     cellRadius: getComputedStyle(document.querySelector(".chart-cell")).borderRadius,
     splitterCount: document.querySelectorAll(".workspace-splitter").length,
+    cellBars: document.querySelectorAll(".chart-cell__bar").length,
     hasCellNumbers: !!document.querySelector(".chart-cell__number, .workspace-cell-row__index"),
-    cellChromeText: [...document.querySelectorAll(".chart-cell__bar")].map((node) => node.innerText),
     listText: [...document.querySelectorAll(".workspace-cell-row")].map((node) => node.innerText),
     layoutOptionText: [...document.querySelectorAll("[data-workspace-layout]")].map((node) => node.innerText),
     centerTargetIsChart: !!centerHit?.closest?.(".chart-host"),
     cells: workspace.cells.map((cell) => {
       const volume = cell.chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
       const main = cell.chart.layout?.main;
+      const host = cell.element?.querySelector(".chart-host");
+      const cellRect = cell.element?.getBoundingClientRect();
+      const hostRect = host?.getBoundingClientRect();
       return {
         id: cell.id,
         symbol: cell.chart.symbol,
         timeframe: cell.chart.timeframe,
         chartType: cell.chart.chartType,
         bars: cell.chart.store.length,
+        cellHeight: cellRect?.height ?? null,
+        hostHeight: hostRect?.height ?? null,
+        fillsCell: !!cellRect && !!hostRect && Math.abs(cellRect.height - hostRect.height) <= 1,
         studyTypes: cell.chart.getStudyEvaluations().map((item) => item.instance.type),
         rsiPane: cell.chart.layout?.studyPanes.some((pane) => pane.title === "RSI") ?? false,
         volumePlacement: volume?.instance.pane ?? volume?.definition.pane ?? null,
@@ -1787,11 +1793,11 @@ if (report.workspaceLayout.gridGap !== "0px" || report.workspaceLayout.gridPaddi
 if (report.workspaceLayout.splitterCount !== 2) {
   throw new Error(`2x2 layout should expose two splitters, got ${report.workspaceLayout.splitterCount}.`);
 }
-if (report.workspaceLayout.hasCellNumbers) {
-  throw new Error("Workspace still renders numeric cell labels.");
+if (report.workspaceLayout.hasCellNumbers || report.workspaceLayout.cellBars !== 0) {
+  throw new Error(`Workspace still renders cell chrome: bars=${report.workspaceLayout.cellBars}`);
 }
-if (report.workspaceLayout.cellChromeText.some((text) => /^\s*\d/.test(text) || /\bActive\b/i.test(text))) {
-  throw new Error("Chart cell chrome still renders numbering or an Active label.");
+if (report.workspaceLayout.cells.some((cell) => !cell.fillsCell)) {
+  throw new Error(`Chart host does not fill its cell: ${JSON.stringify(report.workspaceLayout.cells.map((cell) => ({ id: cell.id, cellHeight: cell.cellHeight, hostHeight: cell.hostHeight })))}`);
 }
 if (report.workspaceLayout.listText.some((text) => /^\s*\d/.test(text) || /\bActive\b/i.test(text))) {
   throw new Error("Workspace cell list still renders numbering or an Active label.");
@@ -2136,7 +2142,8 @@ if (report.workspaceContextCellFour.active !== "cell-4" || !report.workspaceCont
 await page.keyboard.press("Escape");
 await page.waitForTimeout(100);
 
-await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
+const cellTwoActivateHost = await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-host').boundingBox();
+await page.mouse.click(cellTwoActivateHost.x + cellTwoActivateHost.width * 0.82, cellTwoActivateHost.y + cellTwoActivateHost.height * 0.22);
 await page.waitForTimeout(150);
 report.workspaceActiveCell = await page.evaluate(() => ({
   active: window.__workspace.activeCellId,
@@ -2169,7 +2176,8 @@ if (!report.workspaceContext.labels.includes("Chart settings…")) {
 }
 await page.keyboard.press("Escape");
 await page.waitForTimeout(80);
-await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
+const cellTwoReturnHost = await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-host').boundingBox();
+await page.mouse.click(cellTwoReturnHost.x + cellTwoReturnHost.width * 0.82, cellTwoReturnHost.y + cellTwoReturnHost.height * 0.22);
 await page.waitForTimeout(100);
 
 await page.locator('[data-workspace-sync="symbol"]').check({ force: true });
@@ -2294,12 +2302,140 @@ const initialCells = await page.evaluate(() => [...document.querySelectorAll(".c
 const initialWidth = initialCells.find((cell) => cell.id === "cell-1")?.width ?? 0;
 const initialHeight = initialCells.find((cell) => cell.id === "cell-1")?.height ?? 0;
 
+// Redundant public resize calls must be idempotent, preserve the viewport and
+// leave canvas backing stores untouched.
+if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
+await page.locator('[data-workspace-sync="time"]').uncheck({ force: true });
+await page.locator('[data-workspace-sync="viewport"]').uncheck({ force: true });
+await page.evaluate(() => {
+  const chart = window.__workspace.getChart("cell-1");
+  chart.setViewport({ firstBar: 800, barSpacing: 7 });
+});
+await page.waitForTimeout(120);
+report.workspaceResizeDedupe = await page.evaluate(() => {
+  const chart = window.__workspace.getChart("cell-1");
+  const canvasDims = () => [...chart.host.querySelectorAll("canvas")].map((canvas) => `${canvas.width}x${canvas.height}`);
+  const gridLayer = chart.layers.layers.grid;
+  const alphaBefore = gridLayer.ctx.getImageData(0, 0, 1, 1).data[3];
+  const before = {
+    firstBar: chart.timeScale.firstBar,
+    barSpacing: chart.timeScale.barSpacing,
+    resizeCount: chart.stats.resizeCount,
+    resizeSkipped: chart.stats.resizeSkipped,
+    canvases: canvasDims(),
+    gridAlpha: alphaBefore,
+  };
+  chart.resize();
+  chart.resize();
+  chart.layers.resize(chart.layout.width, chart.layout.height, Math.min(2, window.devicePixelRatio || 1));
+  return {
+    before,
+    after: {
+      firstBar: chart.timeScale.firstBar,
+      barSpacing: chart.timeScale.barSpacing,
+      resizeCount: chart.stats.resizeCount,
+      resizeSkipped: chart.stats.resizeSkipped,
+      canvases: canvasDims(),
+      gridAlpha: gridLayer.ctx.getImageData(0, 0, 1, 1).data[3],
+    },
+  };
+});
+if (report.workspaceResizeDedupe.after.resizeCount !== report.workspaceResizeDedupe.before.resizeCount) {
+  throw new Error("Redundant chart.resize() calls were not deduped.");
+}
+if (report.workspaceResizeDedupe.after.resizeSkipped < report.workspaceResizeDedupe.before.resizeSkipped + 2) {
+  throw new Error("Redundant chart.resize() calls did not record no-op skips.");
+}
+if (Math.abs(report.workspaceResizeDedupe.after.firstBar - 800) > 0.01 || Math.abs(report.workspaceResizeDedupe.after.barSpacing - 7) > 0.01) {
+  throw new Error(`Redundant chart.resize() reset the viewport: ${JSON.stringify(report.workspaceResizeDedupe)}`);
+}
+if (JSON.stringify(report.workspaceResizeDedupe.after.canvases) !== JSON.stringify(report.workspaceResizeDedupe.before.canvases)) {
+  throw new Error("Redundant chart.resize() changed canvas backing stores.");
+}
+if (report.workspaceResizeDedupe.before.gridAlpha < 200 || report.workspaceResizeDedupe.after.gridAlpha < 200) {
+  throw new Error(`Redundant LayerStack.resize cleared painted pixels: ${JSON.stringify(report.workspaceResizeDedupe)}`);
+}
+
+// Sample every chart's grid/data canvases on every animation frame while the
+// splitter is dragged. A cleared backing store would show up as an alpha gap.
+await page.evaluate(() => {
+  const cells = [...document.querySelectorAll(".chart-cell")];
+  window.__resizeSamples = [];
+  window.__resizeSampling = true;
+  const sampleCanvas = (canvas) => {
+    if (!canvas) return 0;
+    const output = document.createElement("canvas");
+    output.width = 40;
+    output.height = 30;
+    const ctx = output.getContext("2d");
+    if (!ctx) return 0;
+    ctx.drawImage(canvas, 0, 0, output.width, output.height);
+    const pixels = ctx.getImageData(0, 0, output.width, output.height).data;
+    let nonBlank = 0;
+    for (let index = 3; index < pixels.length; index += 4) if (pixels[index] > 0) nonBlank += 1;
+    return nonBlank;
+  };
+  const sample = () => {
+    if (!window.__resizeSampling) return;
+    window.__resizeSamples.push(cells.map((cell) => ({
+      id: cell.dataset.cellId,
+      grid: sampleCanvas(cell.querySelector(".atlas-canvas--grid")),
+      data: sampleCanvas(cell.querySelector(".atlas-canvas--data")),
+    })));
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+});
+const resizeStatsBefore = await page.evaluate(() => window.__workspace.cells.map((cell) => ({
+  id: cell.id,
+  count: cell.chart.stats.resizeCount,
+  paints: cell.chart.stats.resizePaintCount,
+  scheduled: cell.chart.stats.resizeScheduled,
+})));
+
 let verticalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="columns"]').boundingBox();
-await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2, verticalSplitter.y + 60);
+const splitterY = verticalSplitter.y + 60;
+const splitterX = verticalSplitter.x + verticalSplitter.width / 2;
+await page.mouse.move(splitterX, splitterY);
 await page.mouse.down();
-await page.mouse.move(verticalSplitter.x + verticalSplitter.width / 2 + 72, verticalSplitter.y + 60, { steps: 8 });
+for (let step = 1; step <= 8; step += 1) {
+  await page.mouse.move(splitterX + step * 9, splitterY);
+  await page.waitForTimeout(35);
+}
 await page.mouse.up();
-await page.waitForTimeout(450);
+await page.waitForTimeout(280);
+report.workspaceResizeDrag = await page.evaluate((before) => {
+  window.__resizeSampling = false;
+  const stats = window.__workspace.cells.map((cell) => {
+    const previous = before.find((item) => item.id === cell.id) ?? { count: 0, paints: 0, scheduled: 0 };
+    return {
+      id: cell.id,
+      count: cell.chart.stats.resizeCount - previous.count,
+      paints: cell.chart.stats.resizePaintCount - previous.paints,
+      scheduled: cell.chart.stats.resizeScheduled - previous.scheduled,
+    };
+  });
+  return { samples: window.__resizeSamples, stats };
+}, resizeStatsBefore);
+if (report.workspaceResizeDrag.samples.length < 5) {
+  throw new Error("Splitter drag sampler did not collect enough animation frames.");
+}
+const blankSamples = report.workspaceResizeDrag.samples.flatMap((frame, frameIndex) => frame
+  .filter((cell) => cell.grid < 900 || cell.data < 5)
+  .map((cell) => ({ frameIndex, ...cell })));
+if (blankSamples.length) {
+  throw new Error(`Chart canvases were blank during splitter drag: ${JSON.stringify(blankSamples.slice(0, 6))}`);
+}
+for (const stat of report.workspaceResizeDrag.stats) {
+  if (stat.count < 1) throw new Error(`Splitter drag did not resize ${stat.id}.`);
+  if (stat.paints !== stat.count) throw new Error(`Resize did not paint synchronously for ${stat.id}: ${JSON.stringify(stat)}`);
+  if (stat.count > 10 || stat.scheduled > 10) {
+    throw new Error(`Resize occurred more than once per drag step for ${stat.id}: ${JSON.stringify(stat)}`);
+  }
+  if (stat.scheduled > report.workspaceResizeDrag.samples.length + 2) {
+    throw new Error(`Resize scheduling was not coalesced for ${stat.id}: ${JSON.stringify(stat)}`);
+  }
+}
 report.workspaceVerticalSplit = await page.evaluate(() => {
   const cells = [...document.querySelectorAll(".chart-cell")].map((cell) => {
     const chart = window.__workspace.getChart(cell.dataset.cellId);
@@ -2308,6 +2444,8 @@ report.workspaceVerticalSplit = await page.evaluate(() => {
       width: cell.getBoundingClientRect().width,
       chartWidth: cell.querySelector(".chart-host").getBoundingClientRect().width,
       layoutWidth: chart?.layout?.width ?? 0,
+      firstBar: chart?.timeScale.firstBar ?? null,
+      barSpacing: chart?.timeScale.barSpacing ?? null,
     };
   });
   return { cells, tracks: window.__workspace.state.tracks };
@@ -2318,6 +2456,9 @@ if (!verticalOne || verticalOne.width < initialWidth + 35) {
 }
 if (Math.abs(verticalOne.width - verticalOne.chartWidth) > 1 || Math.abs(verticalOne.chartWidth - verticalOne.layoutWidth) > 1) {
   throw new Error(`Chart did not resize with the vertical splitter: ${JSON.stringify(verticalOne)}`);
+}
+if (Math.abs(verticalOne.firstBar - 800) > 0.01 || Math.abs(verticalOne.barSpacing - 7) > 0.01) {
+  throw new Error(`Splitter resize reset the chart viewport: ${JSON.stringify(verticalOne)}`);
 }
 
 let horizontalSplitter = await page.locator('.workspace-splitter[data-splitter-axis="rows"]').boundingBox();
@@ -2342,8 +2483,8 @@ const horizontalOne = report.workspaceHorizontalSplit.cells.find((cell) => cell.
 if (!horizontalOne || horizontalOne.height > initialHeight - 20) {
   throw new Error(`Horizontal splitter did not shrink the top row: ${JSON.stringify({ initialHeight, horizontalOne })}`);
 }
-if (Math.abs(horizontalOne.height - horizontalOne.chartHeight - 25) > 1 || Math.abs(horizontalOne.chartHeight - horizontalOne.layoutHeight) > 1) {
-  throw new Error(`Chart did not resize with the horizontal splitter: ${JSON.stringify(horizontalOne)}`);
+if (Math.abs(horizontalOne.height - horizontalOne.chartHeight) > 1 || Math.abs(horizontalOne.chartHeight - horizontalOne.layoutHeight) > 1) {
+  throw new Error(`Chart did not fill and resize with the horizontal splitter: ${JSON.stringify(horizontalOne)}`);
 }
 
 await page.locator('.workspace-splitter[data-splitter-axis="columns"]').dblclick();

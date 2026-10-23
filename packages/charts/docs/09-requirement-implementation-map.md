@@ -64,8 +64,9 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Scoped drawings sync | same `symbol / timeframe` bucket only | unit drawings-scope test, browser mixed-timeframe check |
 | Workspace persistence/restore/reset | versioned `meridian:workspace:v1` document plus per-cell Atlas storage | unit/integration persistence tests, browser reload/reset check |
 | Responsive grid and panel | `demo/styles/workspace.css`, flush grid, 2-column/1-column collapse and drawer | browser 1440/768/390/320 overflow checks |
+| Flicker-free chart resize | `ResizeObserver` rAF coalescing, resize-key dedupe, `LayerStack.resize` no-op dedupe, synchronous repaint | browser per-frame canvas sampling, resize count/no-op and viewport-preservation checks |
 | Resizable splitter tracks | `WorkspaceTracks` helpers in `src/core/workspace.ts`, splitter overlay in `demo/ui/workspace.js` | unit normalization/clamp/reset/persistence, browser drag/keyboard/double-click/reload checks |
-| Active cell chrome | circular dot in cell bar/list, subtle outline, panel summary without numeric or Active labels | browser active-cell and label-absence checks |
+| Active cell chrome | subtle outline, no per-chart title bar, panel summary/list without numeric or Active labels | browser host-fill, bar-absence and active-cell checks |
 
 ## Documents and templates
 

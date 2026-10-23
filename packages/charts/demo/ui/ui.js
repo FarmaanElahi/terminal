@@ -1192,7 +1192,7 @@ export function mountApp(root) {
     alertExpireInput.value = toLocalDateTime(config.expireAt);
     syncAlertDialogFields();
     alertDialog.hidden = false;
-    requestAnimationFrame(() => alertNameInput.focus());
+    alertNameInput.focus();
   }
 
   function openPriceAlertDialog(prefill = {}) {

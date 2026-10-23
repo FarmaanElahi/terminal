@@ -8,6 +8,7 @@ import type {
   PreparedSeries,
 } from "../core/chart-types.js";
 import type { Bar, ChartTheme, ChartType, VisibleRange } from "../core/types.js";
+import { barSlotWidth } from "./bar-width.js";
 
 export interface PriceSeriesPaintContext {
   ctx: CanvasRenderingContext2D;
@@ -72,7 +73,7 @@ interface ClosePoint {
 }
 
 function bodyWidth(barSpacing: number): number {
-  return Math.max(1, Math.min(13, barSpacing * 0.66));
+  return barSlotWidth(barSpacing);
 }
 
 function inHorizontalRange(x: number, plotRight: number): boolean {

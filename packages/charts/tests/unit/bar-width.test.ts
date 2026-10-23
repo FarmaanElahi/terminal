@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+
+import { BAR_WIDTH_RATIO, MAX_BAR_WIDTH, barSlotWidth } from "../../src/render/bar-width.js";
+
+describe("shared bar-slot width", () => {
+  it("keeps candle bodies and column studies on the same width contract", () => {
+    expect(barSlotWidth(10)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
+    expect(barSlotWidth(10, 1)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
+    expect(barSlotWidth(10)).toBe(barSlotWidth(10, 1));
+  });
+
+  it("caps very wide spacing and never collapses below one pixel", () => {
+    expect(barSlotWidth(100)).toBe(MAX_BAR_WIDTH);
+    expect(barSlotWidth(0.1)).toBe(1);
+    expect(barSlotWidth(0)).toBe(1);
+    expect(barSlotWidth(Number.NaN)).toBe(1);
+  });
+
+  it("applies an explicit multiplier consistently", () => {
+    expect(barSlotWidth(5, 2)).toBeCloseTo(5 * BAR_WIDTH_RATIO * 2);
+    expect(barSlotWidth(10, 0)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
+    expect(barSlotWidth(10, Number.POSITIVE_INFINITY)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
+  });
+});

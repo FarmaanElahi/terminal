@@ -14,9 +14,9 @@ Last updated: 2026-10-23 · branch `charts` · code baseline `04411ef` plus the 
 
 | Phase | Status | What exists | What remains for the phase |
 | --- | --- | --- | --- |
-| **P0** | Reference spike complete; production sign-off open | 20 chart types, 5 study/overlay toggles, 14 drawing tools, four themes, responsive Meridian shell, 133 unit + 7 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
-| **P1** | Core slice complete; host integration deferred | DataStore/MockFeed/resampling, range cache, in-flight dedupe, 50k fixtures, streaming helper, linear/log/percent scales, manual range, 4-layer renderer, main + volume + RSI panes, `AtlasChart` lifecycle, CI | React shell, host adapter v0, production property/race test expansion |
-| **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, separate volume pane, dark/light/high-contrast/color-blind themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
+| **P0** | Reference spike complete; production sign-off open | 20 chart types, generic study library, 14 drawing tools, four themes, responsive Meridian shell, 170 unit + 10 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
+| **P1** | Core slice complete; host integration deferred | DataStore/MockFeed/resampling, range cache, in-flight dedupe, 50k fixtures, streaming helper, linear/log/percent scales, manual range, 4-layer renderer, main pane with generic study panes, `AtlasChart` lifecycle, CI | React shell, host adapter v0, production property/race test expansion |
+| **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, main-pane volume band, dark/light/high-contrast/color-blind themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
 | **P3** | Phase 3 core slice complete; long-tail tools open | Pan/wheel/pinch/axis drag/keyboard crosshair, 14-tool Wave 1, selection/handles/undo/redo, versioned persistence + import/export, focus/aria-live, 10k undo fuzz, 500-drawing stress | Wave 2–4 drawing tools, multi-select/z-order/transactions, legacy drawing import |
 | **P4** | Study/runtime core complete; production sign-off open | 41 native studies with schema/registry/runtime, generic study panes, compare overlays, session helpers, replay foundation, alerts, plugin/runtime seams | Splitters/resizable panes, worker execution, full exchange calendar, profile UX, compare scale controls, production golden/perf sign-off |
 | **P5** | Product-surface slice implemented; host delivery open | Replay controls, price alerts/history, chart templates + state import/export, plugin capability gate, localized formatters, telemetry hook, responsive shell | Host integration, replay alerts, template sharing, CSV/vendor import, plugin execution sandbox, full localization/RTL |
@@ -57,10 +57,10 @@ A phase can end with known non-blocking polish, but it cannot end with an unfroz
 **Goal:** make the undecidable parts explicit, prove the visual interaction quality, and establish a clean-room/test-first workflow.
 
 **Completed in this repo:**
-- [x] Runnable Meridian reference shell: 20 chart types, volume/SMA/Bollinger/RSI toggles, 14 drawing tools, pan/zoom/crosshair/pinch/axis drag, four themes, persistence, responsive shell.
+- [x] Runnable Meridian reference shell: 20 chart types, generic SMA/Bollinger/RSI/volume studies, 14 drawing tools, pan/zoom/crosshair/pinch/axis drag, four themes, persistence, responsive shell.
 - [x] Draft parity inventory and behavioral/rendering/testing docs for the implemented slice.
 - [x] Deterministic synthetic feed with daily/weekly/monthly resampling, 50k fixtures, range cache, and streaming ticks.
-- [x] Local Vitest + headless Chromium gate; 133 unit + 7 integration tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
+- [x] Local Vitest + headless Chromium gate; 170 unit + 10 integration tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
 - [ ] Signed scope/specs, host adapter contract, clean-room/legal sign-off, and production visual/a11y sign-off.
 
 ## P0 outcomes
@@ -110,7 +110,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - Measure first paint and interaction frame times on a mid-range laptop.
 - Use it for stakeholder review and as a visual north star for P1/P2.
 
-**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 133 unit + 7 integration tests.
+**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 170 unit + 10 integration tests.
 **Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light/high-contrast/color-blind, drawings, popover, weekly.
 **Status:** complete in this repo — the spike and local verification are done; the formal performance baseline remains part of the P0 gate.
 
@@ -152,7 +152,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - [ ] Scope and parity matrix approved; launch vs. later items explicit.
 - [ ] Specs exist for all launch items; unknown list has validation owners.
 - [x] Spike demonstrates the interaction and aesthetic bar; no console errors.
-- [x] 35+ unit tests and browser verification pass in CI. *(133 unit + 7 integration tests; CI workflow added.)*
+- [x] 35+ unit tests and browser verification pass in CI. *(170 unit + 10 integration tests; CI workflow added.)*
 - [ ] Host adapter contract and rollout/fallback plan approved.
 - [ ] Clean-room policy signed; no proprietary code/assets in the repo.
 - [ ] Performance baseline recorded (first paint, pan/zoom, memory).
@@ -173,7 +173,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - [x] One strict-TypeScript package with `core` / `browser` / `render` subpaths; `core` has no DOM dependency.
 - [x] `DataStore`, `MockFeed`, daily/weekly/monthly resampling, cap/prepend, timestamp lookup, append/upsert, range cache, in-flight dedupe, 50k fixtures, and streaming ticks.
 - [x] `TimeScale` and `PriceScale` with linear/log/percent modes, autoscale, manual range, ticks, pan/zoom anchoring, and a shared `CoordinateSpace`.
-- [x] Four-canvas DPR layer stack, main + volume + RSI layout, grid/axes/candles/volume/crosshair, and four themes.
+- [x] Four-canvas DPR layer stack, main pane plus generic study panes, grid/axes/candles/volume-band/crosshair, and four themes.
 - [x] `AtlasChart` create/destroy, ResizeObserver, symbol/timeframe loading with a stale-request token guard, and a prepared-series cache.
 - [x] Package CI workflow and demo bundle budget.
 - [ ] React shell, host adapter v0, and production property/race expansion (host app deliberately untouched).
@@ -223,9 +223,9 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Compute pane rectangles, axis boxes, price-axis width from label metrics, time-axis height.
 - Container resize + DPR handling.
 - Central `CoordinateSpace` used by renderers and hit-testing.
-- Baseline mini-layout for RSI pane (even before real studies) to validate the pane split.
+- Generic study pane layout (RSI is a normal study instance) to validate the pane split.
 
-**Status:** partial — main + volume + RSI pane rectangles, DPR resize, hit-test transforms, and `CoordinateSpace` exist; metric-driven axis widths and arbitrary per-study panes remain open.
+**Status:** partial — main pane plus generic study-pane rectangles, DPR resize, hit-test transforms, and `CoordinateSpace` exist; metric-driven axis widths and arbitrary per-study panes remain open.
 
 ### P1-05: Renderer skeleton
 
@@ -290,7 +290,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 **Completed in this repo:**
 - [x] `ChartTypeRenderer` `prepare`/`paint` contract with per-type options and prepared-series source mappings.
 - [x] 20 of 20 chart types, including Drawdowns and the non-time sequence path (Renko, line break, Kagi, point & figure).
-- [x] Prepared-series cache; basic price/time axes; last-price chip collision avoidance; crosshair chips; overlay and separate-pane volume; RSI pane; dark/light/high-contrast/color-blind themes.
+- [x] Prepared-series cache; basic price/time axes; last-price chip collision avoidance; crosshair chips; generic main-pane volume band and generic RSI study pane; dark/light/high-contrast/color-blind themes.
 - [x] Chart-type switching with right-pinned viewport rebase; point & figure density fallback.
 - [ ] Pixel-diff golden matrix, session separators, production performance soak, and formal contrast sign-off.
 
@@ -345,11 +345,11 @@ Each type ships with:
 ### P2-04: Volume and pane split
 
 - Overlay volume with stable max/percentile scaling.
-- Separate volume pane with independent scale and resizable split.
+- Generic separate study panes with independent scales; resizable splits remain open.
 - Volume colors and opacity per theme.
 - Pane separators and titles.
 
-**Status:** complete in this package — overlay volume with stable visible max, separate volume pane, independent visible-range scaling, pane separators/titles, and a fixed RSI pane exist; resizable splitters remain part of the P4 pane model.
+**Status:** complete in this package — the generic volume band with stable visible max, generic study panes with independent ranges, and pane separators/titles exist; resizable splitters remain part of the P4 pane model.
 
 ### P2-05: Theme system
 
@@ -402,7 +402,7 @@ Each type ships with:
 - [x] All 14 Wave-1 drawing tools with generic hit testing, selection, previews, handles, text/callout labels, and pressure-free editing.
 - [x] Command stack with undo/redo/delete; drawings are held per symbol/timeframe, persisted as a versioned document, and exportable/importable.
 - [x] Focusable chart, `aria-live` OHLC values, keyboard-only drawing placement, focus ring, and input guard.
-- [x] Tool rail, tool guidance, help/shortcut modal, theme matrix, separate volume pane, and short-cut hints.
+- [x] Tool rail, tool guidance, help/shortcut modal, theme matrix, generic study panes, and short-cut hints.
 - [x] 10k undo/redo fuzz, 500-drawing stress check, pointer-cancel/blur cleanup, and browser coverage for every tool and theme.
 - [ ] Wave 2–4 drawing tools, multi-select/z-order/transactions/coalescing, and legacy drawing import.
 

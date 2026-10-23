@@ -51,6 +51,7 @@ The host application was not modified.
 - Replay starts behind the latest bar, steps, exits, and recomputes studies from the truncated source.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
 - Generic study pane add/remove verified in the browser.
+- The legacy indicator pipeline is removed: no `StudiesFlags`, `computeStudies`, legacy study arrays, `setStudy`, `setVolumePane`, built-in RSI pane, or hard-coded SMA/BB/RSI overlays remain.
 - Chart document round trip verified in the browser.
 - 500 drawings render at ~1.9 ms in the reference browser run.
 - Responsive widths 768/390/320 have no horizontal overflow. The browser run also writes a 39-image visual manifest with SHA-256 hashes.

@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { bollinger, computeStudies, ema, sma, stdev } from "../../src/core/indicators.js";
-import type { Bar } from "../../src/core/types.js";
+import { bollinger, ema, rsi, sma, stdev } from "../../src/core/indicators.js";
 
 const closeTo = (actual: number | null | undefined, expected: number, epsilon = 1e-9): void => {
   if (actual == null) throw new Error("expected a number, received null");
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(epsilon);
 };
-
-const bar = (c: number): Bar => ({ t: c, o: c, h: c, l: c, c, v: 1 });
 
 describe("indicators", () => {
   it("leaves SMA warm-up nulls and averages the window", () => {
@@ -41,16 +38,16 @@ describe("indicators", () => {
   it("returns RSI 100 for a monotonic rise and 0 for a monotonic fall", () => {
     const rising = Array.from({ length: 20 }, (_, i) => 100 + i);
     const falling = Array.from({ length: 20 }, (_, i) => 100 - i);
-    const up = computeStudies(rising.map((c) => bar(c))).rsi;
-    const down = computeStudies(falling.map((c) => bar(c))).rsi;
+    const up = rsi(rising, 14);
+    const down = rsi(falling, 14);
     expect(up[13]).toBeNull();
     expect(up[14]).toBe(100);
     expect(down[14]).toBe(0);
   });
 
   it("returns RSI 50 for a flat series", () => {
-    const flat = Array.from({ length: 20 }, (_, i) => bar(50 + i * 0));
-    const out = computeStudies(flat).rsi;
+    const flat = Array.from({ length: 20 }, (_, i) => 50 + i * 0);
+    const out = rsi(flat, 14);
     expect(out[14]).toBe(50);
   });
 
@@ -80,14 +77,11 @@ describe("indicators", () => {
     closeTo(out[2], Math.sqrt(2 / 3));
   });
 
-  it("aligns every computed study series to the bar length", () => {
-    const bars = Array.from({ length: 80 }, (_, i) => bar(100 + i * 0.5));
-    const studies = computeStudies(bars);
-    expect(studies.sma20.length).toBe(bars.length);
-    expect(studies.sma50.length).toBe(bars.length);
-    expect(studies.rsi.length).toBe(bars.length);
-    expect(studies.bb.upper.length).toBe(bars.length);
-    expect(studies.sma20[19]).toBe(100 + (0 + 19) * 0.25);
-    expect(studies.sma20[18]).toBeNull();
+  it("keeps the pure math helpers aligned for generic study definitions", () => {
+    const values = Array.from({ length: 80 }, (_, i) => 100 + i * 0.5);
+    expect(rsi(values, 14)).toHaveLength(values.length);
+    expect(bollinger(values, 20, 2).upper).toHaveLength(values.length);
+    expect(sma(values, 20)[19]).toBe(100 + (0 + 19) * 0.25);
+    expect(sma(values, 20)[18]).toBeNull();
   });
 });

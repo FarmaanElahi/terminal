@@ -227,7 +227,7 @@ The chart type transforms a source bar series into drawable primitives. All are 
 - Candle geometry plus a volume histogram anchored at the pane bottom.
 - Color the volume by candle direction; cap height to the overlay region.
 - If a generic volume study is enabled, avoid duplicate histograms.
-- **Current spike:** the candle painter reuses the legacy overlay, which is forced on for this chart type. Generic volume-band studies are skipped on CandleVolume so only one histogram is painted.
+- **Current implementation:** CandleVolume uses the normal candle painter plus the generic main-pane volume-band study. There is no separate forced overlay path; if no volume study exists, no histogram is invented.
 
 ### 7.3 Hollow candles
 
@@ -406,7 +406,7 @@ The current wave labels the chart type in the legend and keeps the legend on raw
 - Colors: up/down soft; use a separate “volume” color for neutral/unknown direction.
 - A subtle separator line marks the top of the volume region; it must not look like a price grid line.
 - If the price scale is tight, volume bars may overlap wicks; that is accepted in band mode.
-- **Clarified contract:** the generic `volume` study renders in this main-pane lower band by default. It shares the time axis and chart width but keeps a private 0..max volume normalization; volume never enters the price scale or its autoscale. Per-instance color/width/opacity/visibility live on the study. An explicit separate-pane placement remains available for other studies and as an opt-in for volume.
+- **Clarified contract:** the generic `volume` study renders in this main-pane lower band by default. It shares the time axis and chart width but keeps a private 0..max volume normalization; volume never enters the price scale or its autoscale. Per-instance color/width/opacity/visibility live on the study. An explicit separate-pane placement remains available for other studies and as an opt-in for volume. The old `show.volume` overlay and dedicated volume-pane layout are removed.
 
 ### 8.2 Pane mode
 

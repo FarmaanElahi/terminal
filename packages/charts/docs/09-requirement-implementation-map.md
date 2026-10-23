@@ -14,7 +14,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Shared coordinate contract | `src/core/scale.ts` (`CoordinateSpace`) | `tests/unit/scale.test.ts` |
 | 20 chart types + prepared-series mappings | `src/core/chart-types.ts`, `src/render/price-series.ts` | `tests/unit/chart-types.test.ts`, all-type browser matrix |
 | Prepared-series cache | `src/chart.ts` | browser matrix, type-switch checks |
-| Layered renderer, axes, crosshair, volume and RSI panes | `src/render/renderer.ts` | `tests/unit/render.test.ts`, browser matrix |
+| Layered renderer, axes, crosshair, generic study panes, volume band | `src/render/renderer.ts`, `study-renderer.ts` | `tests/unit/render.test.ts`, browser matrix |
 | Themes and contrast | `src/render/renderer.ts` | `tests/unit/render.test.ts`, theme screenshots |
 | Last-price/axis collision handling | `src/render/renderer.ts` | browser screenshots, visual inspection |
 

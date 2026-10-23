@@ -187,8 +187,6 @@ describe("study instances and persistence", () => {
       priceAxisW: 64,
       timeAxisH: 28,
       main,
-      volume: null,
-      rsi: null,
       studyPanes: [],
       volumeHeight: 56,
     });

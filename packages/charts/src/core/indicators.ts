@@ -1,6 +1,6 @@
 /** Series indicators. All return arrays aligned to the input, with null warm-up. */
 
-import type { Bar, BollingerBands, StudiesData } from "./types.js";
+import type { BollingerBands } from "./types.js";
 
 export function sma(values: readonly (number | null)[], period: number): (number | null)[] {
   const out: (number | null)[] = new Array(values.length).fill(null);
@@ -137,19 +137,4 @@ export function rsi(values: readonly (number | null)[], period = 14): (number | 
     out[i] = rsiFromAverages(avgGain, avgLoss);
   }
   return out;
-}
-
-export function closeSeries(bars: readonly Bar[]): number[] {
-  return bars.map((bar) => bar.c);
-}
-
-/** Compute everything the reference chart can display, once per data set. */
-export function computeStudies(bars: readonly Bar[]): StudiesData {
-  const close = closeSeries(bars);
-  return {
-    sma20: sma(close, 20),
-    sma50: sma(close, 50),
-    bb: bollinger(close, 20, 2),
-    rsi: rsi(close, 14),
-  };
 }

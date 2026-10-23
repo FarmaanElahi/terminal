@@ -189,8 +189,6 @@ describe("scale", () => {
       priceAxisW: 60,
       timeAxisH: 30,
       main: { top: 10, bottom: 200, height: 190 },
-      volume: null,
-      rsi: null,
       studyPanes: [],
       volumeHeight: 30,
     };

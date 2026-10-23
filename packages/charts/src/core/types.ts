@@ -177,9 +177,8 @@ export interface ChartLayout {
   priceAxisW: number;
   timeAxisH: number;
   main: PaneRect;
-  volume: PaneRect | null;
-  rsi: PaneRect | null;
   studyPanes: StudyPaneRect[];
+  /** Height of the indicator volume band inside the main pane. */
   volumeHeight: number;
 }
 
@@ -193,21 +192,6 @@ export interface BollingerBands {
   upper: (number | null)[];
   lower: (number | null)[];
   deviation: (number | null)[];
-}
-
-export interface StudiesData {
-  sma20: (number | null)[];
-  sma50: (number | null)[];
-  bb: BollingerBands;
-  rsi: (number | null)[];
-}
-
-export interface StudiesFlags {
-  sma20: boolean;
-  sma50: boolean;
-  bb: boolean;
-  rsi: boolean;
-  volume: boolean;
 }
 
 export interface PriceScaleTick {
@@ -265,7 +249,6 @@ export interface ChartTheme {
   drawingAlt: string;
   chip: string;
   chipText: string;
-  rsiBand?: string;
   candleUp?: string;
   candleDown?: string;
   wickUp?: string;

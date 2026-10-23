@@ -131,21 +131,28 @@ describe("workspace layout state", () => {
 
 describe("workspace default studies", () => {
   const volumeOf = (cell: WorkspaceCellState) => cell.studyInstances.find((study) => study.type === "volume");
+  const typesOf = (cell: WorkspaceCellState) => cell.studyInstances.map((study) => study.type);
 
-  it("seeds every cell with a visible main-pane volume band study", () => {
+  it("seeds every cell with generic SMA20, SMA50, RSI, and volume instances", () => {
     const state = resizeWorkspace(createWorkspaceState(), "2x2");
     for (const cell of state.cells) {
+      expect(typesOf(cell), cell.id).toEqual(["sma", "sma", "rsi", "volume"]);
+      expect(cell.studyInstances.filter((study) => study.type === "sma").map((study) => study.inputs.length)).toEqual([20, 50]);
+      const rsi = cell.studyInstances.find((study) => study.type === "rsi");
+      expect(rsi?.pane).toBe("separate");
+      expect(rsi?.scale).toBe("bounded");
       const volume = volumeOf(cell);
       expect(volume, cell.id).toBeDefined();
       expect(volume?.pane).toBe("main");
       expect(volume?.scale).toBe("volume");
       expect(volume?.visible).toBe(true);
+      expect(cell.studyInstances.every((study) => study.visible !== false)).toBe(true);
     }
   });
 
-  it("seeds volume on newly added cells and respects an explicit empty study list", () => {
+  it("seeds the full generic set on newly added cells and respects an explicit empty study list", () => {
     const state = resizeWorkspace(createWorkspaceState(), "1x2");
-    expect(volumeOf(state.cells[1]!)).toBeDefined();
+    expect(typesOf(state.cells[1]!)).toEqual(["sma", "sma", "rsi", "volume"]);
     const cleared = {
       ...state,
       cells: state.cells.map((cell) => ({ ...cell, studyInstances: [] })),
@@ -153,8 +160,8 @@ describe("workspace default studies", () => {
     const restored = parseWorkspaceState(serializeWorkspaceState(cleared));
     expect(restored?.cells.every((cell) => cell.studyInstances.length === 0)).toBe(true);
     const grown = resizeWorkspace(restored!, "2x2");
-    expect(volumeOf(grown.cells[0]!)).toBeUndefined();
-    expect(volumeOf(grown.cells[2]!)).toBeDefined();
+    expect(grown.cells[0]!.studyInstances).toHaveLength(0);
+    expect(typesOf(grown.cells[2]!)).toEqual(["sma", "sma", "rsi", "volume"]);
   });
 
   it("migrates the old separate-pane volume default to the main band", () => {

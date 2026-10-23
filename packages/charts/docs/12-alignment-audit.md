@@ -36,7 +36,7 @@ The engine is credible as an engine. It is not yet comparable to a mature charti
 | Lifecycle/stale requests | **Partial** | Token guard and cleanup exist; race/property tests are limited. |
 | Time model/sessions | **Partial** | Index viewport and resampling exist; sessions are helpers only; no session-aware resampling/separators/holidays. |
 | Price model | **Partial** | Linear/log/percent/manual, ticks, autoscale. Axis width is fixed, not metric-driven. |
-| Layout/panes | **Partial** | Main/volume/RSI/study panes exist; no `PaneLayout` model, splitters, collapse, keyboard resize. |
+| Layout/panes | **Partial** | Main pane plus generic study panes and volume band exist; no `PaneLayout` model, splitters, collapse, keyboard resize. |
 | Interaction/gestures | **Partial** | Pan/zoom/pinch/axis drag exist. No velocity/inertia, wheel classifier, vertical price pan, gesture threshold, pinch midpoint translation, overscroll, long-press. |
 | Coordinate transforms | **Partial** | `CoordinateSpace` exists, but chart/gesture code still calls scales directly; not the single path everywhere. |
 | Datafeed contract | **Partial** | `ChartFeed.snapshot/load` plus append/update. No subscribe/loadOlder/datafeed swap/reconnect policy. |
@@ -99,8 +99,8 @@ The engine is credible as an engine. It is not yet comparable to a mature charti
 | I2 | Plot colors/widths are definition-level; fills ignore `opacity`/`fillColor`; dash support absent. | `study-types.ts:39-49`; `study-renderer.ts:202-208,213,253`. | **High** |
 | I3 | No indicator settings UI: no gear/dialog, no input controls, no style/visibility/pane controls. | `ui.js:221` only add select; `385-414` active list remove only. | **High** |
 | I4 | Generic studies are not autosaved/restored on reload; only explicit template save persists them. | `chart.ts` storage loads drawings only; `document.ts` not wired to autosave. | **High** |
-| I5 | Legacy SMA/BB/RSI/volume toggles use hard-coded periods/colors and duplicate the generic study definitions. | `indicators.ts:146-155`; `renderer.ts:658-671,720-724`; `ui.js:194-210`. | **High** |
-| I6 | Generic studies do not appear in the chart legend; study errors are silently skipped. | `ui.js:474-492` only legacy `STUDY_META`; `study-renderer.ts:303-304` skips errors. | **Medium** |
+| I5 | Legacy SMA/BB/RSI/volume toggles used hard-coded periods/colors and duplicated the generic study definitions. | Removed: `StudiesFlags`, `computeStudies`, legacy study arrays, `setStudy`, `setVolumePane`, built-in RSI pane, and hard-coded overlays. | **Fixed** |
+| I6 | Generic studies did not appear in the chart legend; study errors were silently skipped. | Historical gap; the shell now renders generic legend rows and the legacy compact rows are removed. | **Fixed** |
 | I7 | Per-study scale override/axis labels, incremental tail evaluation, worker execution, numerical fixtures per study are missing. | Docs/phase gaps; `study-engine` full evaluation. | **Medium–High** |
 
 ## 4. Broader pending items
@@ -188,7 +188,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | I2 plot color/width/dash/visibility/fill | **Fixed** | Per-plot color/width/dash/visibility and fill color/opacity across renderer and dialog; hidden fills follow their plots. |
 | I3 study settings UI | **Fixed** | Schema-generated Inputs, Style, Visibility, Pane, and Scale sections with apply/cancel/reset and inline incompatibility warning. |
 | I4 study persistence | **Fixed** | Debounced state autosave, document/template round trip, and reload hydration; defaults only seed on a fresh chart. |
-| I5 legacy toggle duplication | **Fixed in shell** | Volume is a removable default generic study; old volume toggle/pane controls are gone. SMA/BB/RSI quick toggles create/remove generic instances and stay in sync after reload. |
+| I5 legacy toggle duplication | **Fixed (engine + shell)** | The legacy indicator pipeline is deleted, not just hidden. Volume, SMA20, SMA50, and RSI are ordinary generic instances; quick toggles create/remove them and new workspace cells seed the same set. |
 | I6 generic legend/errors | **Fixed** | Generic rows carry per-plot values, duplicate-instance labels, hidden/visible state, errors, and warnings. |
 | I7 incremental/worker | **Open** | Full evaluation and worker protocol only. |
 | I8 scale isolation/policy | **Fixed** | Separate panes use fresh isolated scales; volume uses a main-pane band with private 0..max normalization and never joins main autoscale; bounded/percent `main` requests warn and normalize to an isolated pane. Chart settings no longer own volume tokens. |

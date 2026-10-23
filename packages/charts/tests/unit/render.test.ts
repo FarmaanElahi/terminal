@@ -27,31 +27,38 @@ describe("themes and layout", () => {
     expect(colorblind.down.length).toBeGreaterThan(0);
   });
 
-  it("stacks the main, volume, and RSI panes without overlap", () => {
-    const layout = computeLayout(1200, 800, true, true);
+  it("stacks generic study panes without overlap", () => {
+    const layout = computeLayout(1200, 800, [
+      { id: "rsi-1", title: "RSI" },
+      { id: "macd-1", title: "MACD" },
+    ]);
     expect(layout.main.height).toBeGreaterThan(90);
-    expect(layout.volume).not.toBeNull();
-    expect(layout.rsi).not.toBeNull();
-    if (!layout.volume || !layout.rsi) throw new Error("expected panes");
-    expect(layout.volume.top).toBeGreaterThanOrEqual(layout.main.bottom);
-    expect(layout.rsi.top).toBeGreaterThanOrEqual(layout.volume.bottom);
-    expect(layout.rsi.bottom).toBeLessThanOrEqual(layout.plotBottom);
-    expect(layout.volume.height).toBeGreaterThan(0);
-    expect(layout.rsi.height).toBeGreaterThan(0);
+    expect(layout.studyPanes).toHaveLength(2);
+    const [rsi, macd] = layout.studyPanes;
+    if (!rsi || !macd) throw new Error("expected generic study panes");
+    expect(rsi.top).toBeGreaterThanOrEqual(layout.main.bottom);
+    expect(macd.top).toBeGreaterThanOrEqual(rsi.bottom);
+    expect(macd.bottom).toBeLessThanOrEqual(layout.plotBottom);
+    expect(rsi.height).toBeGreaterThan(0);
+    expect(macd.height).toBeGreaterThan(0);
+    expect(layout.volumeHeight).toBeGreaterThan(0);
   });
 
-  it("supports every pane combination at compact and wide sizes", () => {
+  it("supports zero, one, and two generic study panes at compact and wide sizes", () => {
     for (const width of [390, 768, 1440]) {
-      for (const rsi of [false, true]) {
-        for (const volume of [false, true]) {
-          const layout = computeLayout(width, 640, rsi, volume);
-          expect(layout.main.height).toBeGreaterThanOrEqual(90);
-          expect(layout.plotRight).toBeLessThanOrEqual(width);
-          expect(layout.plotBottom).toBeLessThanOrEqual(640);
-          if (volume) expect(layout.volume).not.toBeNull();
-          else expect(layout.volume).toBeNull();
-          if (rsi) expect(layout.rsi).not.toBeNull();
-          else expect(layout.rsi).toBeNull();
+      for (const count of [0, 1, 2]) {
+        const descriptors = Array.from({ length: count }, (_, index) => ({
+          id: `study-${index}`,
+          title: `STUDY ${index + 1}`,
+        }));
+        const layout = computeLayout(width, 640, descriptors);
+        expect(layout.main.height).toBeGreaterThanOrEqual(90);
+        expect(layout.plotRight).toBeLessThanOrEqual(width);
+        expect(layout.plotBottom).toBeLessThanOrEqual(640);
+        expect(layout.studyPanes).toHaveLength(count);
+        for (const pane of layout.studyPanes) {
+          expect(pane.top).toBeGreaterThanOrEqual(layout.main.bottom);
+          expect(pane.bottom).toBeLessThanOrEqual(layout.plotBottom);
         }
       }
     }

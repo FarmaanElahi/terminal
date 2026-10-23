@@ -54,7 +54,6 @@ const state = async () =>
       paintBars: chart.paintBars.length,
       displayBars: chart.preparedSeries.bars.length,
       barAligned: chart.preparedSeries.barAligned,
-      studies: chart.studies,
       scaleMode: chart.scaleMode,
       drawings: chart.drawings.map((drawing) => drawing.type),
       firstBar: chart.timeScale.firstBar,
@@ -67,10 +66,14 @@ const state = async () =>
       replay: chart.getReplay(),
       genericStudies: chart.getStudyEvaluations().map((evaluation) => evaluation.instance.type),
       compareOverlays: chart.compareOverlays.map((overlay) => overlay.symbol),
+      legacyApi: {
+        setStudy: typeof chart.setStudy,
+        setVolumePane: typeof chart.setVolumePane,
+        studies: "studies" in chart ? typeof chart.studies : "missing",
+        studiesData: "studiesData" in chart ? typeof chart.studiesData : "missing",
+      },
       layout: {
         main: chart.layout?.main ?? null,
-        volume: chart.layout?.volume ?? null,
-        rsi: chart.layout?.rsi ?? null,
         studyPanes: chart.layout?.studyPanes ?? [],
         volumeBand: chart.layout
           ? {
@@ -98,11 +101,24 @@ const state = async () =>
   });
 
 const report = { initial: await state(), errors: consoleErrors };
-if (!report.initial.genericStudies.includes("volume")) {
-  throw new Error("The default chart did not include volume as a generic study.");
+for (const type of ["sma", "rsi", "volume"]) {
+  if (!report.initial.genericStudies.includes(type)) {
+    throw new Error(`The default chart did not include the generic ${type} study.`);
+  }
 }
-if (report.initial.layout.studyPanes.some((pane) => pane.title === "VOL") || report.initial.layout.volume) {
+if (report.initial.genericStudies.filter((type) => type === "sma").length !== 2) {
+  throw new Error("The default chart did not include both generic SMA instances.");
+}
+if (!report.initial.layout.studyPanes.some((pane) => pane.title === "RSI")) {
+  throw new Error("The generic RSI study did not reserve a separate pane.");
+}
+if (report.initial.layout.studyPanes.some((pane) => pane.title === "VOL")) {
   throw new Error("The default volume study incorrectly reserved a separate pane.");
+}
+for (const [name, value] of Object.entries(report.initial.legacyApi)) {
+  if (value !== "undefined" && value !== "missing") {
+    throw new Error(`Legacy indicator API still exists: ${name}=${value}`);
+  }
 }
 if (!report.initial.layout.volumeBand || report.initial.layout.volumeBand.bottom !== report.initial.layout.main.bottom) {
   throw new Error("The default volume study did not resolve to a main-pane band.");
@@ -112,6 +128,9 @@ if (report.initial.appearanceVolumeKeys.length) {
 }
 if (!report.initial.legendStudies.some((row) => row.text.includes("VOL"))) {
   throw new Error("The generic volume study is missing from the legend.");
+}
+if (report.initial.legendStudies.length !== 4) {
+  throw new Error(`The default legend has duplicate or missing indicator rows: ${JSON.stringify(report.initial.legendStudies)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-initial.png"), fullPage: false });
 
@@ -543,6 +562,29 @@ await page.waitForTimeout(120);
 report.afterBB = await state();
 await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: false });
 
+// Quick toggles are ordinary generic study instances: off removes, on adds.
+await page.locator("#indicators-btn").click();
+await page.locator('[data-study="bb"]').uncheck({ force: true });
+await page.waitForTimeout(160);
+const afterQuickOff = await page.evaluate(() => ({
+  bollinger: window.__chart.getStudyEvaluations().filter((item) => item.instance.type === "bollinger").length,
+  legacyStudies: "studies" in window.__chart ? typeof window.__chart.studies : "missing",
+}));
+await page.locator('[data-study="bb"]').check({ force: true });
+await page.waitForTimeout(160);
+const afterQuickOn = await page.evaluate(() => ({
+  bollinger: window.__chart.getStudyEvaluations().filter((item) => item.instance.type === "bollinger").length,
+  rows: [...document.querySelectorAll("#lg-studies .legend__study")]
+    .filter((node) => node.innerText.includes("BB")).length,
+}));
+report.quickToggle = { afterQuickOff, afterQuickOn };
+if (afterQuickOff.bollinger !== 0 || afterQuickOff.legacyStudies !== "missing" ||
+    afterQuickOn.bollinger !== 1 || afterQuickOn.rows !== 1) {
+  throw new Error(`Generic quick toggle did not remove/add exactly one study: ${JSON.stringify(report.quickToggle)}`);
+}
+await page.locator("#close-indicators").click();
+await page.waitForTimeout(80);
+
 // Bollinger fill overrides are per plot and survive apply.
 await page.locator("#indicators-btn").click();
 await page.locator('[aria-label="Settings for Bollinger Bands"]').click();
@@ -635,7 +677,6 @@ report.volumeStudy = await page.evaluate(() => {
     bandDefinition: evaluation?.definition.band ?? false,
     inputs: evaluation?.instance.inputs ?? null,
     hasStudyPane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
-    legacyPane: chart.layout?.volume ?? null,
     band: main && chart.layout
       ? {
           top: main.bottom - chart.layout.volumeHeight,
@@ -648,7 +689,7 @@ report.volumeStudy = await page.evaluate(() => {
   };
 });
 if (!report.volumeStudy.id || report.volumeStudy.pane !== "main" || report.volumeStudy.scale !== "volume" ||
-    !report.volumeStudy.bandDefinition || report.volumeStudy.hasStudyPane || report.volumeStudy.legacyPane) {
+    !report.volumeStudy.bandDefinition || report.volumeStudy.hasStudyPane) {
   throw new Error(`Volume did not resolve to the main chart band: ${JSON.stringify(report.volumeStudy)}`);
 }
 if (!report.volumeStudy.band || report.volumeStudy.band.top <= report.volumeStudy.band.mainTop ||
@@ -725,11 +766,10 @@ const separateVolume = await page.evaluate((id) => {
   const chart = window.__chart;
   return {
     hasPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
-    legacyPane: chart.layout?.volume ?? null,
     bandHeight: chart.layout?.volumeHeight ?? 0,
   };
 }, report.volumeStudy.id);
-if (!separateVolume.hasPane || separateVolume.legacyPane) {
+if (!separateVolume.hasPane) {
   throw new Error("Explicit separate volume placement did not create a generic study pane.");
 }
 await page.locator("#indicators-btn").click();
@@ -1712,7 +1752,9 @@ report.workspaceLayout = await page.evaluate(() => {
         timeframe: cell.chart.timeframe,
         chartType: cell.chart.chartType,
         bars: cell.chart.store.length,
-        volumePane: volume?.instance.pane ?? volume?.definition.pane ?? null,
+        studyTypes: cell.chart.getStudyEvaluations().map((item) => item.instance.type),
+        rsiPane: cell.chart.layout?.studyPanes.some((pane) => pane.title === "RSI") ?? false,
+        volumePlacement: volume?.instance.pane ?? volume?.definition.pane ?? null,
         volumeScale: volume?.instance.scale ?? volume?.definition.scale ?? null,
         hasVolumePane: volume ? cell.chart.layout?.studyPanes.some((pane) => pane.id === volume.instance.id) ?? false : false,
         bandInsideMain: !!main && !!cell.chart.layout &&
@@ -1728,8 +1770,19 @@ if (report.workspaceLayout.cells.length !== 4 || report.workspaceLayout.activeCe
 if (new Set(report.workspaceLayout.cells.map((cell) => cell.symbol)).size < 2) {
   throw new Error("Workspace cells did not keep independent symbols.");
 }
-if (report.workspaceLayout.cells.some((cell) => cell.volumePane !== "main" || cell.volumeScale !== "volume" || cell.hasVolumePane || !cell.bandInsideMain)) {
+if (report.workspaceLayout.cells.some((cell) => cell.volumePlacement !== "main" || cell.volumeScale !== "volume" || cell.hasVolumePane || !cell.bandInsideMain)) {
   throw new Error(`2x2 cells lost the main-pane volume band: ${JSON.stringify(report.workspaceLayout.cells)}`);
+}
+for (const cell of report.workspaceLayout.cells) {
+  for (const type of ["sma", "rsi", "volume"]) {
+    if (!cell.studyTypes.includes(type)) {
+      throw new Error(`Workspace cell ${cell.id} is missing generic ${type}`);
+    }
+  }
+  if (!cell.rsiPane) throw new Error(`Workspace cell ${cell.id} is missing its generic RSI pane`);
+  if (cell.id !== "cell-1" && cell.studyTypes.join(",") !== "sma,sma,rsi,volume") {
+    throw new Error(`New workspace cell ${cell.id} did not seed the generic default set: ${cell.studyTypes.join(",")}`);
+  }
 }
 await page.screenshot({ path: path.join(root, "dist/shot-workspace-2x2.png"), fullPage: false });
 

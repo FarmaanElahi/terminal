@@ -1,6 +1,7 @@
 /** Study evaluation, validation, graph ordering, and worker transport seam. */
 
 import type { StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
+import { effectiveStudyConfig } from "./study-types.js";
 import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
 
 function validateInputs(definition: StudyDefinition, instance: StudyInstance): string | null {
@@ -45,16 +46,22 @@ export class StudyEngine {
         definition: placeholderDefinition(instance.type),
         result: { plots: {} },
         error: { studyId: instance.id, code: "not-found", message: `Unknown study type ${instance.type}` },
+        warning: null,
         durationMs: 0,
       };
     }
-    const validation = validateInputs(definition, instance);
+    const defaults: Record<string, StudyInstance["inputs"][string]> = {};
+    for (const schema of definition.inputs) defaults[schema.id] = schema.default;
+    const inputs = { ...defaults, ...instance.inputs };
+    const normalizedInstance = { ...instance, inputs };
+    const validation = validateInputs(definition, normalizedInstance);
     if (validation) {
       return {
         instance,
         definition,
         result: { plots: {} },
         error: { studyId: instance.id, code: "invalid-input", message: validation },
+        warning: null,
         durationMs: 0,
       };
     }
@@ -64,7 +71,7 @@ export class StudyEngine {
       timeframe: context.timeframe,
       session: context.session,
       visible: context.visible,
-      inputs: instance.inputs,
+      inputs,
     };
     const start = performance.now();
     try {
@@ -74,6 +81,7 @@ export class StudyEngine {
         definition,
         result: normalizeResult(executed.result, context.bars.length),
         error: null,
+        warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: executed.meta.durationMs,
       };
     } catch (error) {
@@ -83,6 +91,7 @@ export class StudyEngine {
         definition,
         result: { plots: {} },
         error: { studyId: instance.id, code: "calculate", message },
+        warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: performance.now() - start,
       };
     }
@@ -200,20 +209,24 @@ export class StudyWorkerClient {
     return new Promise((resolve) => {
       this.pending.set(requestId, (response) => {
         this.pending.delete(requestId);
+        const definition = this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type);
+        const warning = effectiveStudyConfig(instance, definition).warnings[0] ?? null;
         if (response.result) {
           resolve({
             instance,
-            definition: this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type),
+            definition,
             result: response.result.result,
             error: null,
+            warning,
             durationMs: response.result.meta.durationMs,
           });
         } else {
           resolve({
             instance,
-            definition: this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type),
+            definition,
             result: { plots: {} },
             error: response.error ?? { studyId: instance.id, code: "calculate", message: "Worker failed" },
+            warning,
             durationMs: 0,
           });
         }

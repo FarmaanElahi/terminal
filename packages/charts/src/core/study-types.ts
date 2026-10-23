@@ -40,6 +40,8 @@ export interface StudyPlotSchema {
   fillColor?: string;
   /** A profile or level series that is not aligned one-to-one with bars. */
   aligned?: boolean;
+  /** Color columns/histograms per bar direction unless the instance overrides the plot color. */
+  colorByDirection?: boolean;
 }
 
 export interface StudyFillSchema {
@@ -119,6 +121,14 @@ export interface StudyPlotStyleOverride {
   width?: number;
   dash?: "solid" | "dashed" | "dotted";
   visible?: boolean;
+  /** Fill overrides apply to the plot that starts a declared fill. */
+  fillColor?: string;
+  fillOpacity?: number;
+}
+
+export interface StudyConfigWarning {
+  code: "pane-scale" | "unknown-plot";
+  message: string;
 }
 
 export interface StudyInstance {
@@ -143,32 +153,107 @@ export interface StudyEvaluation {
   definition: StudyDefinition;
   result: StudyResult;
   error: StudyError | null;
+  /** Non-fatal configuration problem; the study remains rendered with a safe placement. */
+  warning: StudyConfigWarning | null;
   durationMs: number;
+}
+
+export interface EffectiveStudyPlotStyle {
+  color: string;
+  width: number;
+  dash: "solid" | "dashed" | "dotted";
+  visible: boolean;
+  fillColor?: string;
+  fillOpacity?: number;
 }
 
 export interface EffectiveStudyConfig {
   visible: boolean;
-  pane: StudyPane;
+  /** Resolved placement. `auto` is never returned to render/layout code. */
+  pane: "main" | "separate";
   scale: StudyScale;
-  plots: Record<string, Required<Omit<StudyPlotStyleOverride, "color">> & { color: string }>;
+  plots: Record<string, EffectiveStudyPlotStyle>;
+  warnings: StudyConfigWarning[];
 }
 
 export function effectiveStudyConfig(instance: StudyInstance, definition: StudyDefinition): EffectiveStudyConfig {
   const plots: EffectiveStudyConfig["plots"] = {};
+  const warnings: StudyConfigWarning[] = [];
+  const knownPlots = new Set(definition.plots.map((plot) => plot.id));
+  for (const id of Object.keys(instance.plots ?? {})) {
+    if (!knownPlots.has(id)) {
+      warnings.push({
+        code: "unknown-plot",
+        message: `${definition.shortName} has no plot named "${id}".`,
+      });
+    }
+  }
   for (const plot of definition.plots) {
     const override = instance.plots?.[plot.id];
+    const fill = definition.fills?.find((item) => item.from === plot.id);
     plots[plot.id] = {
       color: override?.color ?? plot.color,
       width: override?.width ?? plot.width ?? 1.5,
       dash: override?.dash ?? "solid",
       visible: override?.visible ?? true,
+      ...(override?.fillColor !== undefined || fill?.color !== undefined
+        ? { fillColor: override?.fillColor ?? fill?.color }
+        : {}),
+      ...(override?.fillOpacity !== undefined || fill?.opacity !== undefined
+        ? { fillOpacity: override?.fillOpacity ?? fill?.opacity }
+        : {}),
     };
   }
+
+  const requestedPane = instance.pane ?? definition.pane;
+  const scale = instance.scale ?? definition.scale;
+  let pane: "main" | "separate";
+  if (requestedPane === "auto") {
+    const fallback = definition.pane === "auto"
+      ? (scale === "price" ? "main" : "separate")
+      : definition.pane;
+    pane = fallback;
+  } else {
+    pane = requestedPane;
+  }
+  if (pane === "main" && scale !== "price") {
+    warnings.push({
+      code: "pane-scale",
+      message: `${definition.shortName} uses a ${scale} scale and cannot share the main price scale. It is rendered in an isolated pane.`,
+    });
+    pane = "separate";
+  }
+
   return {
     visible: instance.visible ?? true,
-    pane: instance.pane ?? definition.pane,
-    scale: instance.scale ?? definition.scale,
+    pane,
+    scale,
     plots,
+    warnings,
+  };
+}
+
+/**
+ * Main-pane studies participate in the main price autoscale only when they
+ * share the price scale. Bounded/percent/volume studies never distort it.
+ */
+export function studyContributesToMainAutoscale(evaluation: StudyEvaluation): boolean {
+  if (evaluation.error) return false;
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  return config.visible && config.pane === "main" && config.scale === "price";
+}
+
+export function normalizeStudyConfig(
+  instance: StudyInstance,
+  definition: StudyDefinition,
+): { instance: StudyInstance; warnings: StudyConfigWarning[] } {
+  const config = effectiveStudyConfig(instance, definition);
+  if (!config.warnings.some((warning) => warning.code === "pane-scale")) {
+    return { instance, warnings: config.warnings };
+  }
+  return {
+    instance: { ...instance, pane: config.pane },
+    warnings: config.warnings,
   };
 }
 

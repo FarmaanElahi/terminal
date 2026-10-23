@@ -15,6 +15,7 @@ export * from "./scale.js";
 export * from "./session.js";
 export * from "./study-definitions.js";
 export * from "./study-engine.js";
+export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";
 export * from "./telemetry.js";

@@ -1,0 +1,330 @@
+/**
+ * Schema-generated indicator settings form.
+ *
+ * The form is a pure DOM builder/reader so the shell owns modal lifecycle,
+ * while the engine remains the source of truth for inputs and plot schemas.
+ */
+
+import { SYMBOLS, TIMEFRAMES } from "../../src/core/data.js";
+import { resolveStudyColor } from "../../src/core/study-definitions.js";
+import { effectiveStudyConfig } from "../../src/core/study-types.js";
+
+const SOURCE_OPTIONS = ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4"];
+const PANE_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "main", label: "Same as price" },
+  { value: "separate", label: "Separate pane" },
+];
+const SCALE_OPTIONS = [
+  { value: "price", label: "Price" },
+  { value: "percent", label: "Percent" },
+  { value: "bounded", label: "Bounded 0–100" },
+  { value: "volume", label: "Volume" },
+];
+
+function section(title, name, hint) {
+  const node = document.createElement("div");
+  node.className = "settings-section";
+  node.dataset.settingsSection = name;
+  const heading = document.createElement("div");
+  heading.className = "settings-section__title";
+  heading.textContent = title;
+  node.appendChild(heading);
+  if (hint) {
+    const note = document.createElement("p");
+    note.className = "settings-section__hint";
+    note.textContent = hint;
+    node.appendChild(note);
+  }
+  return node;
+}
+
+function row(labelText, control) {
+  const label = document.createElement("label");
+  label.className = "settings-row";
+  const text = document.createElement("span");
+  text.textContent = labelText;
+  label.append(text, control);
+  return label;
+}
+
+function colorValue(theme, color, fallback) {
+  const resolved = resolveStudyColor(theme, color);
+  return resolved.startsWith("#") ? resolved : fallback;
+}
+
+function optionsFor(schema) {
+  if (schema.type === "source") return SOURCE_OPTIONS;
+  if (schema.type === "symbol") return SYMBOLS;
+  if (schema.type === "timeframe") return TIMEFRAMES;
+  return schema.options ?? [];
+}
+
+function makeInputControl(schema, value) {
+  let control;
+  if (schema.type === "number") {
+    control = document.createElement("input");
+    control.type = "number";
+    control.step = String(schema.step ?? 1);
+    if (schema.min != null) control.min = String(schema.min);
+    if (schema.max != null) control.max = String(schema.max);
+    control.value = String(value ?? schema.default ?? 0);
+  } else if (schema.type === "boolean") {
+    control = document.createElement("input");
+    control.type = "checkbox";
+    control.checked = !!value;
+  } else if (schema.type === "color") {
+    control = document.createElement("input");
+    control.type = "color";
+    control.value = typeof value === "string" && value.startsWith("#") ? value : "#d7a45f";
+  } else {
+    control = document.createElement("select");
+    const options = optionsFor(schema);
+    for (const option of options) {
+      const item = document.createElement("option");
+      item.value = option;
+      item.textContent = option;
+      control.appendChild(item);
+    }
+    control.value = String(value ?? schema.default ?? options[0] ?? "");
+  }
+  control.dataset.studyInput = schema.id;
+  control.dataset.inputType = schema.type;
+  return control;
+}
+
+function plotRow(definition, plot, current, theme) {
+  const rowNode = document.createElement("div");
+  rowNode.className = "plot-settings";
+  rowNode.dataset.plotId = plot.id;
+
+  const head = document.createElement("div");
+  head.className = "plot-settings__head";
+  const name = document.createElement("span");
+  name.className = "plot-settings__name";
+  name.textContent = plot.title;
+  const show = document.createElement("label");
+  show.className = "plot-settings__show";
+  const visible = document.createElement("input");
+  visible.type = "checkbox";
+  visible.dataset.plotVisible = plot.id;
+  visible.checked = current.visible !== false;
+  show.append(visible, document.createTextNode("Show"));
+  head.append(name, show);
+
+  const grid = document.createElement("div");
+  grid.className = "plot-settings__grid";
+
+  const colorLabel = document.createElement("label");
+  colorLabel.append(document.createTextNode("Color"));
+  const color = document.createElement("input");
+  color.type = "color";
+  color.dataset.plotColor = plot.id;
+  color.value = colorValue(theme, current.color ?? plot.color, "#7cc8d8");
+  colorLabel.appendChild(color);
+
+  const widthLabel = document.createElement("label");
+  widthLabel.append(document.createTextNode("Width"));
+  const width = document.createElement("input");
+  width.type = "number";
+  width.min = "0.5";
+  width.max = "6";
+  width.step = "0.5";
+  width.dataset.plotWidth = plot.id;
+  width.value = String(current.width ?? 1.5);
+  widthLabel.appendChild(width);
+
+  const dashLabel = document.createElement("label");
+  dashLabel.append(document.createTextNode("Line"));
+  const dash = document.createElement("select");
+  dash.dataset.plotDash = plot.id;
+  for (const value of ["solid", "dashed", "dotted"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    dash.appendChild(option);
+  }
+  dash.value = current.dash ?? "solid";
+  dashLabel.appendChild(dash);
+
+  grid.append(colorLabel, widthLabel, dashLabel);
+
+  const fill = definition.fills?.find((item) => item.from === plot.id);
+  if (fill) {
+    const fillLabel = document.createElement("label");
+    fillLabel.append(document.createTextNode("Fill"));
+    const fillColor = document.createElement("input");
+    fillColor.type = "color";
+    fillColor.dataset.plotFillColor = plot.id;
+    fillColor.value = colorValue(theme, current.fillColor ?? fill.color, "#7cc8d8");
+    fillLabel.appendChild(fillColor);
+
+    const opacityLabel = document.createElement("label");
+    opacityLabel.append(document.createTextNode("Opacity"));
+    const fillOpacity = document.createElement("input");
+    fillOpacity.type = "number";
+    fillOpacity.min = "0";
+    fillOpacity.max = "1";
+    fillOpacity.step = "0.05";
+    fillOpacity.dataset.plotFillOpacity = plot.id;
+    fillOpacity.value = String(current.fillOpacity ?? fill.opacity ?? 1);
+    opacityLabel.appendChild(fillOpacity);
+
+    grid.append(fillLabel, opacityLabel);
+  }
+
+  rowNode.append(head, grid);
+  return rowNode;
+}
+
+/**
+ * Render all five sections for an instance. `useDefaults` drives Reset without
+ * mutating the live instance.
+ */
+export function buildStudySettingsForm({ container, instance, definition, theme, useDefaults = false }) {
+  container.innerHTML = "";
+  const source = useDefaults
+    ? {
+        ...instance,
+        inputs: Object.fromEntries(definition.inputs.map((input) => [input.id, input.default])),
+        visible: true,
+        pane: definition.pane,
+        scale: definition.scale,
+        plots: {},
+      }
+    : instance;
+  const effective = effectiveStudyConfig(source, definition);
+
+  const inputs = section("Inputs", "inputs", definition.inputs.length ? null : "This study has no inputs.");
+  for (const schema of definition.inputs) {
+    inputs.appendChild(row(schema.label, makeInputControl(schema, source.inputs[schema.id])));
+  }
+  container.appendChild(inputs);
+
+  const style = section(
+    "Style",
+    "style",
+    definition.plots.length ? "Colors, widths, dashes, visibility, and fill overrides are per plot." : "This study renders a profile rather than individual plots.",
+  );
+  for (const plot of definition.plots) {
+    style.appendChild(plotRow(definition, plot, effective.plots[plot.id], theme));
+  }
+  container.appendChild(style);
+
+  const visibility = section("Visibility", "visibility");
+  const show = document.createElement("input");
+  show.type = "checkbox";
+  show.dataset.studyVisible = "true";
+  show.checked = source.visible !== false;
+  visibility.appendChild(row("Show on chart", show));
+  container.appendChild(visibility);
+
+  const pane = section(
+    "Pane",
+    "pane",
+    "Auto follows the study default. Main only works with the price scale; other scales are isolated automatically.",
+  );
+  const paneSelect = document.createElement("select");
+  paneSelect.dataset.studyPane = "true";
+  for (const option of PANE_OPTIONS) {
+    const item = document.createElement("option");
+    item.value = option.value;
+    item.textContent = option.label;
+    paneSelect.appendChild(item);
+  }
+  paneSelect.value = source.pane ?? definition.pane;
+  pane.appendChild(row("Placement", paneSelect));
+  container.appendChild(pane);
+
+  const scale = section(
+    "Scale",
+    "scale",
+    "Separate panes get their own scale. Bounded, percent, and volume scales never participate in the main price autoscale.",
+  );
+  const scaleSelect = document.createElement("select");
+  scaleSelect.dataset.studyScale = "true";
+  for (const option of SCALE_OPTIONS) {
+    const item = document.createElement("option");
+    item.value = option.value;
+    item.textContent = option.label;
+    scaleSelect.appendChild(item);
+  }
+  scaleSelect.value = source.scale ?? definition.scale;
+  scale.appendChild(row("Type", scaleSelect));
+
+  const warning = document.createElement("p");
+  warning.className = "settings-section__warning";
+  warning.dataset.studyWarning = "true";
+  warning.hidden = true;
+  scale.appendChild(warning);
+  container.appendChild(scale);
+
+  function syncWarning() {
+    const probe = {
+      ...source,
+      pane: paneSelect.value,
+      scale: scaleSelect.value,
+    };
+    const warnings = effectiveStudyConfig(probe, definition).warnings;
+    const message = warnings.find((item) => item.code === "pane-scale")?.message;
+    warning.textContent = message ?? "";
+    warning.hidden = !message;
+    paneSelect.dataset.incompatible = message ? "true" : "false";
+    scaleSelect.dataset.incompatible = message ? "true" : "false";
+  }
+  paneSelect.addEventListener("change", syncWarning);
+  scaleSelect.addEventListener("change", syncWarning);
+  syncWarning();
+  return container;
+}
+
+/** Read the form as a study config patch plus validation errors. */
+export function readStudySettingsForm(container) {
+  const inputs = {};
+  const errors = [];
+  for (const control of container.querySelectorAll("[data-study-input]")) {
+    const key = control.dataset.studyInput;
+    if (!key) continue;
+    if (control.type === "checkbox") {
+      inputs[key] = control.checked;
+    } else if (control.type === "number") {
+      const value = Number(control.value);
+      if (!Number.isFinite(value)) {
+        errors.push(`${control.closest(".settings-row")?.querySelector("span")?.textContent ?? key} must be a finite number.`);
+        continue;
+      }
+      const min = control.min === "" ? null : Number(control.min);
+      const max = control.max === "" ? null : Number(control.max);
+      if (min != null && value < min) errors.push(`${key} must be at least ${min}.`);
+      if (max != null && value > max) errors.push(`${key} must be at most ${max}.`);
+      inputs[key] = value;
+    } else {
+      inputs[key] = control.value;
+    }
+  }
+
+  const plots = {};
+  for (const plot of container.querySelectorAll("[data-plot-id]")) {
+    const id = plot.dataset.plotId;
+    if (!id) continue;
+    const color = plot.querySelector("[data-plot-color]")?.value;
+    const width = Number(plot.querySelector("[data-plot-width]")?.value);
+    const dash = plot.querySelector("[data-plot-dash]")?.value;
+    const visible = plot.querySelector("[data-plot-visible]")?.checked;
+    const patch = { color, width, dash, visible };
+    const fillColor = plot.querySelector("[data-plot-fill-color]")?.value;
+    const fillOpacity = plot.querySelector("[data-plot-fill-opacity]")?.value;
+    if (fillColor) patch.fillColor = fillColor;
+    if (fillOpacity !== undefined && fillOpacity !== "") patch.fillOpacity = Number(fillOpacity);
+    plots[id] = patch;
+  }
+
+  return {
+    inputs,
+    plots,
+    visible: container.querySelector("[data-study-visible]")?.checked ?? true,
+    pane: container.querySelector("[data-study-pane]")?.value ?? "auto",
+    scale: container.querySelector("[data-study-scale]")?.value ?? "price",
+    errors,
+  };
+}

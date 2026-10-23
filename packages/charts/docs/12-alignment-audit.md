@@ -184,13 +184,14 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | G6 overscroll/follow-live | **Open** | Hard clamp remains; no rubber-band/spring. |
 | G7 event/rect performance | **Fixed** | Cached host rect; hover legend updates in the render frame. |
 | G8 splitters/long press | **Open** | No pane splitters or touch long-press. |
-| I1 instance visibility/pane/scale/plots | **Fixed** | Effective study config is used by layout/renderer; config API added. |
-| I2 plot color/width/dash/visibility/fill | **Mostly fixed** | Per-plot color/width/dash/visibility and fill color/opacity in renderer. Fill opacity is still definition-level in the settings UI. |
-| I3 study settings UI | **Fixed** | Schema-generated inputs/style/visibility/pane/scale dialog with apply/cancel/reset. |
-| I4 study persistence | **Fixed** | Debounced state autosave and chart document/template round trip. |
-| I5 legacy toggle duplication | **Fixed in shell** | Quick toggles now create/remove generic study instances; legacy flags are disabled in the shell. |
-| I6 generic legend/errors | **Mostly fixed** | Generic legend rows and visibility/error state are emitted; active-list errors remain. |
+| I1 instance visibility/pane/scale/plots | **Fixed** | Effective study config resolves `auto`, isolates incompatible scale requests, and drives layout, autoscale, renderer, and settings. |
+| I2 plot color/width/dash/visibility/fill | **Fixed** | Per-plot color/width/dash/visibility and fill color/opacity across renderer and dialog; hidden fills follow their plots. |
+| I3 study settings UI | **Fixed** | Schema-generated Inputs, Style, Visibility, Pane, and Scale sections with apply/cancel/reset and inline incompatibility warning. |
+| I4 study persistence | **Fixed** | Debounced state autosave, document/template round trip, and reload hydration; defaults only seed on a fresh chart. |
+| I5 legacy toggle duplication | **Fixed in shell** | Volume is a removable default generic study; old volume toggle/pane controls are gone. SMA/BB/RSI quick toggles create/remove generic instances and stay in sync after reload. |
+| I6 generic legend/errors | **Fixed** | Generic rows carry per-plot values, duplicate-instance labels, hidden/visible state, errors, and warnings. |
 | I7 incremental/worker | **Open** | Full evaluation and worker protocol only. |
+| I8 scale isolation/policy | **Fixed** | Separate panes use fresh isolated scales; bounded/percent/volume cannot join main autoscale; incompatible `main` requests warn and normalize to an isolated pane. |
 
 ## 8. Explicitly not in the first settings pass
 

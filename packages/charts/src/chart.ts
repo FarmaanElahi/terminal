@@ -14,7 +14,9 @@ import type { ReplaySnapshot } from "./core/replay.js";
 import { StudyEngine } from "./core/study-engine.js";
 import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
 import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema } from "./core/study-types.js";
-import { effectiveStudyConfig } from "./core/study-types.js";
+import { effectiveStudyConfig, normalizeStudyConfig, studyContributesToMainAutoscale } from "./core/study-types.js";
+import type { StudyLegendRow } from "./core/study-legend.js";
+import { studyLegendRows } from "./core/study-legend.js";
 import { buildCompareOverlay } from "./core/compare.js";
 import type { CompareOverlay, CompareSeries } from "./core/compare.js";
 import { DEFAULT_CHART_SETTINGS, mergeChartSettings, resolveChartTheme } from "./core/chart-settings.js";
@@ -83,7 +85,8 @@ const DEFAULT_STUDIES: StudiesFlags = {
   sma50: true,
   bb: false,
   rsi: true,
-  volume: true,
+  // Volume is a generic study instance. The legacy overlay flag is opt-in.
+  volume: false,
 };
 
 export interface ChartFeed {
@@ -107,15 +110,7 @@ export interface LegendPayload {
   /** Display-series close (e.g. drawdown percent) when it differs from the source bar. */
   chartValue?: number | null;
   chartValueLabel?: string;
-  genericStudies?: Array<{
-    id: string;
-    type: string;
-    label: string;
-    color: string;
-    value: string;
-    visible: boolean;
-    error?: string;
-  }>;
+  genericStudies?: StudyLegendRow[];
   studies: {
     sma20: number | null | undefined;
     sma50: number | null | undefined;
@@ -912,9 +907,8 @@ export class AtlasChart {
       }
     }
     for (const evaluation of this.studyEvaluations) {
-      if (evaluation.error) continue;
+      if (!studyContributesToMainAutoscale(evaluation)) continue;
       const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-      if (!config.visible || config.pane === "separate" || config.scale !== "price") continue;
       for (const plot of evaluation.definition.plots) {
         if (config.plots[plot.id]?.visible === false) continue;
         const values = evaluation.result.plots[plot.id]?.values;
@@ -1028,30 +1022,18 @@ export class AtlasChart {
       chartValue != null && option.axisFormat === "percent"
         ? formatPercent(chartValue, 2)
         : null;
-    const genericStudies = this.studyEvaluations.map((evaluation) => {
-      const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-      const plot = evaluation.definition.plots[0];
-      const raw = plot ? evaluation.result.plots[plot.id]?.values[studyIndex] ?? null : null;
-      const value = raw == null
-        ? "—"
-        : config.scale === "percent"
-          ? `${raw.toFixed(2)}%`
-          : config.scale === "bounded"
-            ? raw.toFixed(1)
-            : config.scale === "volume"
-              ? Math.round(raw).toLocaleString("en-US")
-              : raw.toFixed(2);
-      return {
-        id: evaluation.instance.id,
-        type: evaluation.instance.type,
-        label: evaluation.definition.shortName,
-        color: plot ? resolveStudyColor(this.theme, config.plots[plot.id]?.color ?? plot.color) : this.theme.muted,
-        value,
-        visible: config.visible,
-        ...(evaluation.error ? { error: evaluation.error.message } : {}),
-      };
-    });
-    const key = [this.symbol, this.timeframe, this.chartType, displayIndex, active, this.scaleMode, bar.c, chartValue, genericStudies.map((study) => `${study.id}:${study.value}`).join(",")].join("|");
+    const genericStudies = studyLegendRows(this.studyEvaluations, this.theme, studyIndex);
+    const key = [
+      this.symbol,
+      this.timeframe,
+      this.chartType,
+      displayIndex,
+      active,
+      this.scaleMode,
+      bar.c,
+      chartValue,
+      genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.scale}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}`).join(",")}`).join(";"),
+    ].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;
     this.emit("legend", {
@@ -2134,6 +2116,7 @@ export class AtlasChart {
     this._persistStateSoon();
   }
 
+  /** @deprecated Volume is a generic study (`volume`) with pane/scale config. */
   setVolumePane(enabled: boolean): void {
     if (this.volumePane === !!enabled) return;
     this.volumePane = !!enabled;
@@ -2157,14 +2140,20 @@ export class AtlasChart {
     inputs: Record<string, string | number | boolean | null> = {},
     config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots">> = {},
   ): string {
-    const instance = { ...studyRegistry.create(type, inputs), ...config };
-    this.studyInstances.push(instance);
+    const definition = studyRegistry.get(type);
+    if (!definition) throw new Error(`Unknown study ${type}`);
+    const candidate: StudyInstance = { ...studyRegistry.create(type, inputs), ...config };
+    const normalized = normalizeStudyConfig(candidate, definition);
+    for (const warning of normalized.warnings) {
+      this.telemetry.record("study.warning", { detail: warning.message });
+    }
+    this.studyInstances.push(normalized.instance);
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
     this.telemetry.record("study.add", { detail: type });
     this._persistStateSoon();
-    return instance.id;
+    return normalized.instance.id;
   }
 
   updateStudy(id: string, inputs: Record<string, string | number | boolean | null>): void {
@@ -2177,20 +2166,31 @@ export class AtlasChart {
     this._persistStateSoon();
   }
 
+  /** Returns non-fatal configuration warnings (for example pane/scale conflicts). */
   updateStudyConfig(
     id: string,
     patch: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots">>,
-  ): void {
+  ): string[] {
     const instance = this.studyInstances.find((item) => item.id === id);
-    if (!instance) return;
-    if (patch.visible !== undefined) instance.visible = patch.visible;
-    if (patch.pane !== undefined) instance.pane = patch.pane;
+    if (!instance) return [];
+    const candidate: StudyInstance = { ...instance, ...patch };
+    if (patch.plots !== undefined) candidate.plots = { ...instance.plots, ...patch.plots };
+    const definition = studyRegistry.get(instance.type);
+    const normalized = definition ? normalizeStudyConfig(candidate, definition) : { instance: candidate, warnings: [] };
+    if (patch.visible !== undefined) instance.visible = normalized.instance.visible;
+    if (patch.pane !== undefined || (patch.scale !== undefined && normalized.instance.pane !== instance.pane)) {
+      instance.pane = normalized.instance.pane;
+    }
     if (patch.scale !== undefined) instance.scale = patch.scale;
-    if (patch.plots !== undefined) instance.plots = { ...instance.plots, ...patch.plots };
+    if (patch.plots !== undefined) instance.plots = normalized.instance.plots;
+    for (const warning of normalized.warnings) {
+      this.telemetry.record("study.warning", { detail: warning.message });
+    }
     this._evaluateStudies(true);
     this._relayout();
     this.invalidate("full");
     this._persistStateSoon();
+    return normalized.warnings.map((warning) => warning.message);
   }
 
   removeStudy(id: string): void {
@@ -2203,6 +2203,16 @@ export class AtlasChart {
 
   getStudyEvaluations(): readonly StudyEvaluation[] {
     return this.studyEvaluations;
+  }
+
+  getStudyWarnings(id: string): string[] {
+    const evaluation = this.studyEvaluations.find((item) => item.instance.id === id);
+    if (!evaluation) return [];
+    const warnings = effectiveStudyConfig(evaluation.instance, evaluation.definition).warnings;
+    if (evaluation.warning && !warnings.some((warning) => warning.message === evaluation.warning?.message)) {
+      warnings.push(evaluation.warning);
+    }
+    return warnings.map((warning) => warning.message);
   }
 
   setChartType(chartType: ChartType): void {

@@ -450,8 +450,10 @@ const definitions: StudyDefinition[] = [
     name: "Volume",
     shortName: "VOL",
     category: "volume",
-    inputs: [],
-    plots: [columns("volume", "Volume", "series")],
+    inputs: [
+      { id: "colorByDirection", label: "Color by direction", type: "boolean", default: true },
+    ],
+    plots: [{ ...columns("volume", "Volume", "series"), colorByDirection: true }],
     pane: "separate",
     scale: "volume",
     warmup: 0,
@@ -926,6 +928,8 @@ const definitions: StudyDefinition[] = [
 
 export const STUDY_DEFINITIONS: readonly StudyDefinition[] = definitions;
 
+let instanceSequence = 0;
+
 export class StudyRegistry {
   private readonly map = new Map<string, StudyDefinition>();
 
@@ -951,7 +955,14 @@ export class StudyRegistry {
     if (!definition) throw new Error(`Unknown study ${type}`);
     const defaults: StudyInputs = {};
     for (const input of definition.inputs) defaults[input.id] = input.default;
-    return { id: `${type}-${Date.now().toString(36)}`, type, inputs: { ...defaults, ...inputs } };
+    // Multiple instances of one type are a first-class case: never derive the
+    // id from time alone, or two adds in the same millisecond collide.
+    instanceSequence += 1;
+    return {
+      id: `${type}-${Date.now().toString(36)}-${instanceSequence.toString(36)}`,
+      type,
+      inputs: { ...defaults, ...inputs },
+    };
   }
 }
 

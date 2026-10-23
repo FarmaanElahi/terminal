@@ -64,7 +64,13 @@ The migrated reference slice covers:
 - A declarative study framework with 41 native calculators, registry, runtime
   seam, error isolation, graph ordering, generic line/area/histogram/band
   painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
-  a schema-generated settings dialog, and debounced autosave.
+  a schema-generated settings dialog, and debounced autosave. Volume is a
+  generic, removable study instance (separate pane, isolated volume scale) in
+  the reference shell; the former overlay toggle remains only as a deprecated
+  engine flag for compatibility.
+- Explicit study scale policy: separate panes own isolated price/percent/
+  bounded/volume scales, main-pane price studies join the main autoscale, and
+  incompatible main-pane scale requests are isolated with a surfaced warning.
 - Compare overlays, DST-safe session helpers, replay cursor/hide-future,
   price alerts and history, versioned chart templates, plugin capability gates,
   localized formatters, and an opt-in telemetry hook.

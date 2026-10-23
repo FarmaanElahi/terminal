@@ -4,7 +4,15 @@ import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
-import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
+import { SYMBOLS, nextStreamingBar } from "../../src/core/data.js";
+import {
+  CUSTOM_TIMEFRAME_PRESETS,
+  TIMEFRAME_GROUPS,
+  formatTimeframe,
+  parseTimeframe,
+  timeframeLabel,
+  timeframeOptionLabel,
+} from "../../src/core/timeframe.js";
 import { formatClock } from "../../src/core/utils.js";
 import { formatShortcut, groupShortcuts, isTypingTarget, matchShortcut } from "../../src/core/shortcuts.js";
 import { DrawingSettingsPanel } from "./drawing-settings.js";
@@ -65,8 +73,18 @@ export function mountApp(root) {
         <span class="symbol-control__chev" aria-hidden="true">${icon("chevron", 14)}</span>
       </div>
 
-      <div class="segmented" role="group" aria-label="Timeframe">
-        ${TIMEFRAMES.map((tf) => `<button type="button" data-timeframe="${tf}" class="${tf === "1D" ? "is-active" : ""}">${tf}</button>`).join("")}
+      <div class="timeframe-control">
+        <select id="timeframe-select" class="timeframe-control__select" aria-label="Timeframe">
+          ${TIMEFRAME_GROUPS.map((group) => `
+            <optgroup label="${group.label}">
+              ${group.timeframes.map((tf) => `<option value="${tf}"${tf === "1D" ? " selected" : ""}>${tf}</option>`).join("")}
+            </optgroup>`).join("")}
+          <optgroup label="Custom bars">
+            ${CUSTOM_TIMEFRAME_PRESETS.map((tf) => `<option value="${formatTimeframe(tf)}">${timeframeOptionLabel(tf)}</option>`).join("")}
+            <option value="__custom__">Custom…</option>
+          </optgroup>
+        </select>
+        <span class="timeframe-control__chev" aria-hidden="true">${icon("chevron", 14)}</span>
       </div>
 
       <div class="chart-type-control">
@@ -436,7 +454,7 @@ export function mountApp(root) {
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
   const chartTypeSelect = $("chart-type-select");
-  const timeframeButtons = [...app.querySelectorAll("[data-timeframe]")];
+  const timeframeSelect = $("timeframe-select");
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
   const studySelect = $("study-select");
   const addStudyBtn = $("add-study-btn");
@@ -465,6 +483,36 @@ export function mountApp(root) {
   let chartSettings = null;
   const cellUi = new Map();
   const overlayNodes = [toolHint, drawingStyle, replayBar, loading];
+
+  function setTimeframeSelect(value) {
+    const parsed = parseTimeframe(value);
+    if (!parsed || !timeframeSelect) return;
+    const key = formatTimeframe(parsed);
+    if (![...timeframeSelect.options].some((option) => option.value === key)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = timeframeLabel(parsed);
+      const custom = timeframeSelect.querySelector('option[value="__custom__"]');
+      timeframeSelect.insertBefore(option, custom ?? null);
+    }
+    timeframeSelect.value = key;
+  }
+
+  function readTimeframeSelect() {
+    if (timeframeSelect.value === "__custom__") {
+      const raw = typeof window.prompt === "function"
+        ? window.prompt("Custom timeframe — tick:100, volume:100000 or range:0.5", "tick:100")
+        : null;
+      const parsed = parseTimeframe(raw);
+      if (!parsed) {
+        toast("Enter a custom timeframe like tick:100, volume:100000 or range:0.5");
+        setTimeframeSelect(chart?.timeframe ?? "1D");
+        return null;
+      }
+      return parsed;
+    }
+    return parseTimeframe(timeframeSelect.value);
+  }
 
   function updateScaleButton(mode) {
     const percentChart = chart?.chartType === "drawdown";
@@ -845,7 +893,7 @@ export function mountApp(root) {
     $("status-frame").textContent = data.frameMs < 1 ? "<1 ms" : `${data.frameMs.toFixed(1)} ms`;
     $("status-scale").textContent = scaleLabel(data.scaleMode);
     if (data.symbol) {
-      $("status-bars").textContent = `${data.symbol} · ${data.timeframe} · ${data.bars.toLocaleString("en-US")} bars`;
+      $("status-bars").textContent = `${data.symbol} · ${timeframeLabel(data.timeframe)} · ${data.bars.toLocaleString("en-US")} bars`;
     }
     syncReplay(data.replay ?? null);
   }
@@ -1227,7 +1275,7 @@ export function mountApp(root) {
       for (const node of overlayNodes) cell.element.appendChild(node);
     }
     symbolSelect.value = chart.symbol;
-    timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === chart.timeframe));
+    setTimeframeSelect(chart.timeframe);
     chartTypeSelect.value = chart.chartType;
     updateScaleButton(chart.scaleMode);
     renderActiveStudies();
@@ -1240,13 +1288,13 @@ export function mountApp(root) {
     redoBtn.disabled = !chart.history.canRedo;
     deleteBtn.disabled = !chart.selectedId;
     applyToolUi(chart.tool);
-    loadingLabel.textContent = `Loading ${chart.symbol} · ${chart.timeframe}`;
+    loadingLabel.textContent = `Loading ${chart.symbol} · ${timeframeLabel(chart.timeframe)}`;
     loading.classList.toggle("is-hidden", !cellUiFor(cell).loading);
     renderAlerts();
     stopReplayTimer();
     replayPlaying = false;
     syncReplay(chart.getReplay());
-    $("status-bars").textContent = `${chart.symbol} · ${chart.timeframe} · ${chart.store.length.toLocaleString("en-US")} bars`;
+    $("status-bars").textContent = `${chart.symbol} · ${timeframeLabel(chart.timeframe)} · ${chart.store.length.toLocaleString("en-US")} bars`;
     if (!studySettingsModal.hidden) studySettingsModal.hidden = true;
   }
 
@@ -1272,7 +1320,7 @@ export function mountApp(root) {
       onLoading: ({ loading: isLoading, symbol, timeframe }) => {
         cellUiFor(cell).loading = isLoading;
         if (!isActiveCell(cell)) return;
-        loadingLabel.textContent = `Loading ${symbol} · ${timeframe}`;
+        loadingLabel.textContent = `Loading ${symbol} · ${timeframeLabel(timeframe)}`;
         loading.classList.toggle("is-hidden", !isLoading);
       },
       onHistory: ({ canUndo, canRedo }) => {
@@ -1313,8 +1361,8 @@ export function mountApp(root) {
       onSymbol: ({ symbol, timeframe }) => {
         if (!isActiveCell(cell)) return;
         symbolSelect.value = symbol;
-        timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === timeframe));
-        $("status-bars").textContent = `${symbol} · ${timeframe}`;
+        setTimeframeSelect(timeframe);
+        $("status-bars").textContent = `${symbol} · ${timeframeLabel(timeframe)}`;
       },
       onChartType: (chartType) => {
         if (!isActiveCell(cell)) return;
@@ -1474,12 +1522,12 @@ export function mountApp(root) {
     chart.setSymbol(symbolSelect.value);
   });
   chartTypeSelect.addEventListener("change", () => chart.setChartType(chartTypeSelect.value));
-  timeframeButtons.forEach((button) => {
-    button.addEventListener("click", () => {
-      timeframeButtons.forEach((item) => item.classList.toggle("is-active", item === button));
-      clearCompare();
-      chart.setTimeframe(button.dataset.timeframe);
-    });
+  timeframeSelect.addEventListener("change", () => {
+    const timeframe = readTimeframeSelect();
+    if (!timeframe) return;
+    setTimeframeSelect(timeframe);
+    clearCompare();
+    chart.setTimeframe(timeframe);
   });
   toolButtons.forEach((button) => {
     button.addEventListener("click", () => chart.setTool(button.dataset.tool));

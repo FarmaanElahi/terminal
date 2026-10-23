@@ -1,7 +1,22 @@
 /** Shared, DOM-free data and geometry contracts for the Atlas chart engine. */
 
 export type UnixMs = number;
-export type Timeframe = "1D" | "1W" | "1M";
+export type TimeframeUnit = "s" | "m" | "h" | "D" | "W" | "M";
+export type TimeframeString =
+  | "1s" | "5s" | "15s" | "30s"
+  | "1m" | "3m" | "5m" | "15m" | "30m"
+  | "1h" | "2h" | "4h"
+  | "1D" | "1W" | "1M" | "3M" | "12M";
+export type TimeframeKind = "tick" | "volume" | "range";
+export interface TimeframeDefinition {
+  type: TimeframeKind;
+  /** Bar size: trade count, volume threshold or price range. */
+  value: number;
+}
+/** Canonical string form, including custom definitions such as `tick:100`. */
+export type TimeframeId = TimeframeString | `${TimeframeKind}:${number}`;
+/** Built-in IDs, canonical custom IDs, or object definitions. */
+export type Timeframe = TimeframeId | TimeframeDefinition;
 export type PriceScaleMode = "linear" | "log" | "percent";
 export type ChartTool =
   | "cursor"
@@ -60,6 +75,10 @@ export interface SymbolInfo {
   exchangeShort?: string;
   currency: string;
   type: "equity" | "etf";
+  /** Exchange timezone used for session-aware resampling and labels. */
+  timezone?: string;
+  /** Session used for intraday buckets and session-aware studies. */
+  session?: SessionInfo;
 }
 
 export interface SessionInfo {
@@ -206,7 +225,13 @@ export interface PriceScaleTick {
 export interface TimeTick {
   index: number;
   x: number;
+  /** Calendar-aware label chosen with the grid interval. */
+  label?: string;
+  /** Granularity used to produce the label. */
+  granularity?: TimeTickGranularity;
 }
+
+export type TimeTickGranularity = "time" | "time-seconds" | "date" | "date-year" | "month" | "year";
 
 export interface DrawingBounds {
   left: number;

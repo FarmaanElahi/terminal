@@ -246,6 +246,41 @@ describe("chart settings", () => {
     expect(normalized.alerts.alertLineStyle).toBe("dashed");
   });
 
+  it("normalizes margins and reset-on-symbol-change settings", () => {
+    const normalized = normalizeChartSettings({
+      margins: { topPercent: 200, bottomPercent: -5, leftBars: -3, rightBars: 1 },
+      viewport: { resetOnSymbolChange: false },
+    });
+    expect(normalized.margins).toEqual({
+      topPercent: 100,
+      bottomPercent: 0,
+      leftBars: 0,
+      rightBars: 5,
+    });
+    expect(normalized.viewport.resetOnSymbolChange).toBe(false);
+
+    const merged = mergeChartSettings(DEFAULT_CHART_SETTINGS, {
+      margins: { topPercent: 25, rightBars: 12 },
+      viewport: { resetOnSymbolChange: false },
+    });
+    expect(merged.margins.topPercent).toBe(25);
+    expect(merged.margins.bottomPercent).toBe(20);
+    expect(merged.margins.rightBars).toBe(12);
+    expect(merged.viewport.resetOnSymbolChange).toBe(false);
+
+    const document = createChartDocument({
+      symbol: "NVDA",
+      timeframe: "1D",
+      chartType: "candle",
+      theme: "dark",
+      settings: merged,
+      createdAt: 1,
+    });
+    const parsed = parseChartDocument(serializeChartDocument(document));
+    expect(parsed?.settings.margins).toEqual(merged.margins);
+    expect(parsed?.settings.viewport.resetOnSymbolChange).toBe(false);
+  });
+
   it("persists chart-type-specific settings through the chart document", () => {
     const settings = mergeChartSettings(DEFAULT_CHART_SETTINGS, {
       appearance: { background: "#101820", watermarkOpacity: 0.08 },

@@ -77,6 +77,23 @@ export interface ChartScalesSettings {
   lockPriceToBarRatio: boolean;
 }
 
+/** Bar-space and price-space breathing room around the data. */
+export interface ChartMarginsSettings {
+  /** Extra percentage of the price range above the visible high. */
+  topPercent: number;
+  /** Extra percentage of the price range below the visible low. */
+  bottomPercent: number;
+  /** Empty bars available to the left of the first data bar. */
+  leftBars: number;
+  /** Empty bars available to the right of the last data bar (minimum 5). */
+  rightBars: number;
+}
+
+export interface ChartViewportSettings {
+  /** Reset to the default latest view when the symbol changes. */
+  resetOnSymbolChange: boolean;
+}
+
 export interface ChartAppearanceSettings {
   background: string | null;
   paneBackground: string | null;
@@ -136,6 +153,8 @@ export interface ChartSettingsPatch {
   symbol?: Partial<ChartSymbolSettings>;
   statusLine?: Partial<ChartStatusLineSettings>;
   scales?: Partial<ChartScalesSettings>;
+  margins?: Partial<ChartMarginsSettings>;
+  viewport?: Partial<ChartViewportSettings>;
   trading?: Partial<ChartTradingSettings>;
   alerts?: Partial<ChartAlertsSettings>;
   events?: Partial<ChartEventsSettings>;
@@ -147,6 +166,8 @@ export interface ChartSettings {
   symbol: ChartSymbolSettings;
   statusLine: ChartStatusLineSettings;
   scales: ChartScalesSettings;
+  margins: ChartMarginsSettings;
+  viewport: ChartViewportSettings;
   trading: ChartTradingSettings;
   alerts: ChartAlertsSettings;
   events: ChartEventsSettings;
@@ -232,6 +253,15 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     sessionBreaks: false,
     lockPriceToBarRatio: false,
   },
+  margins: {
+    topPercent: 20,
+    bottomPercent: 20,
+    leftBars: 5,
+    rightBars: 5,
+  },
+  viewport: {
+    resetOnSymbolChange: true,
+  },
   trading: {
     showPositions: false,
     showOrders: false,
@@ -262,6 +292,8 @@ export function cloneChartSettings(settings: ChartSettings): ChartSettings {
     },
     statusLine: { ...settings.statusLine },
     scales: { ...settings.scales },
+    margins: { ...settings.margins },
+    viewport: { ...settings.viewport },
     trading: { ...settings.trading },
     alerts: { ...settings.alerts },
     events: { ...settings.events },
@@ -283,6 +315,8 @@ export function mergeChartSettings(base: ChartSettings, patch: ChartSettingsPatc
     },
     statusLine: { ...base.statusLine, ...(patch.statusLine ?? {}) },
     scales: { ...base.scales, ...(patch.scales ?? {}) },
+    margins: { ...base.margins, ...(patch.margins ?? {}) },
+    viewport: { ...base.viewport, ...(patch.viewport ?? {}) },
     trading: { ...base.trading, ...(patch.trading ?? {}) },
     alerts: { ...base.alerts, ...(patch.alerts ?? {}) },
     events: { ...base.events, ...(patch.events ?? {}) },
@@ -295,6 +329,10 @@ function colorOr<T extends string>(override: string | null, fallback: T): string
 
 function clamp01(value: number): number {
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 export function resolveChartTheme(base: ChartTheme, settings: ChartSettings): ChartTheme {
@@ -598,6 +636,8 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
   const symbol = isRecord(root.symbol) ? root.symbol : {};
   const statusLine = isRecord(root.statusLine) ? root.statusLine : {};
   const scales = isRecord(root.scales) ? root.scales : {};
+  const margins = isRecord(root.margins) ? root.margins : {};
+  const viewport = isRecord(root.viewport) ? root.viewport : {};
   const trading = isRecord(root.trading) ? root.trading : {};
   const alerts = isRecord(root.alerts) ? root.alerts : {};
   const events = isRecord(root.events) ? root.events : {};
@@ -682,6 +722,26 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
       countdown: booleanOr(scales.countdown, defaults.scales.countdown),
       sessionBreaks: booleanOr(scales.sessionBreaks, defaults.scales.sessionBreaks),
       lockPriceToBarRatio: booleanOr(scales.lockPriceToBarRatio, defaults.scales.lockPriceToBarRatio),
+    },
+    margins: {
+      topPercent: clamp(
+        numberOr(margins.topPercent, defaults.margins.topPercent),
+        0,
+        100,
+      ),
+      bottomPercent: clamp(
+        numberOr(margins.bottomPercent, defaults.margins.bottomPercent),
+        0,
+        100,
+      ),
+      leftBars: Math.max(0, Math.round(numberOr(margins.leftBars, defaults.margins.leftBars))),
+      rightBars: Math.max(5, Math.round(numberOr(margins.rightBars, defaults.margins.rightBars))),
+    },
+    viewport: {
+      resetOnSymbolChange: booleanOr(
+        viewport.resetOnSymbolChange,
+        defaults.viewport.resetOnSymbolChange,
+      ),
     },
     trading: {
       showPositions: booleanOr(trading.showPositions, defaults.trading.showPositions),

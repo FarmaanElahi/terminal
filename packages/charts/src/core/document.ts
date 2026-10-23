@@ -2,6 +2,7 @@
 
 import type { ChartType, Drawing, Timeframe } from "./types.js";
 import { isChartType } from "./chart-types.js";
+import { formatTimeframe, parseTimeframe } from "./timeframe.js";
 import type { ChartSettings } from "./chart-settings.js";
 import { DEFAULT_CHART_SETTINGS, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
 import type { StudyInputValue, StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
@@ -58,7 +59,7 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
   return {
     version: 1,
     symbol: input.symbol,
-    timeframe: input.timeframe,
+    timeframe: formatTimeframe(input.timeframe),
     chartType: input.chartType,
     theme: input.theme,
     studies: (input.studies ?? []).map((instance) => ({
@@ -124,10 +125,11 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return null;
     if (parsed.version === 1) {
-      if (typeof parsed.symbol !== "string" || typeof parsed.timeframe !== "string" || typeof parsed.chartType !== "string") {
+      if (typeof parsed.symbol !== "string" || typeof parsed.chartType !== "string") {
         return null;
       }
-      if (parsed.timeframe !== "1D" && parsed.timeframe !== "1W" && parsed.timeframe !== "1M") return null;
+      const timeframe = parseTimeframe(parsed.timeframe);
+      if (!timeframe) return null;
       if (!isChartType(parsed.chartType)) return null;
       const studies = Array.isArray(parsed.studies)
         ? parsed.studies.map(parseStudy).filter((study): study is StudyInstance => study !== null)
@@ -159,7 +161,7 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
       return {
         version: 1,
         symbol: parsed.symbol,
-        timeframe: parsed.timeframe as Timeframe,
+        timeframe,
         chartType: parsed.chartType as ChartType,
         theme: typeof parsed.theme === "string" ? parsed.theme : "dark",
         studies,
@@ -179,7 +181,7 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
       return {
         version: 1,
         symbol: typeof parsed.symbol === "string" ? parsed.symbol : "NVDA",
-        timeframe: parsed.timeframe === "1W" || parsed.timeframe === "1M" ? parsed.timeframe : "1D",
+        timeframe: parseTimeframe(parsed.timeframe) ?? "1D",
         chartType: typeof parsed.chartType === "string" ? (parsed.chartType as ChartType) : "candle",
         theme: typeof parsed.theme === "string" ? parsed.theme : "dark",
         studies: [],

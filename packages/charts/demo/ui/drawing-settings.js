@@ -8,6 +8,13 @@ import {
   parseDrawingTimeInput,
 } from "../../src/core/drawings.js";
 import { icon } from "./icons.js";
+import {
+  CUSTOM_TIMEFRAME_PRESETS,
+  TIMEFRAME_IDS,
+  formatTimeframe,
+  parseTimeframe,
+  timeframeOptionLabel,
+} from "../../src/core/timeframe.js";
 
 const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 6];
 const TEXT_SIZES = [9, 10, 11, 12, 14, 16, 20, 24, 32];
@@ -16,7 +23,7 @@ const DASH_CYCLE = ["solid", "dashed", "dotted"];
 const ALIGN_CYCLE = ["left", "center", "right"];
 const ALIGN_ICON = { left: "align-left", center: "align-center", right: "align-right" };
 const DASH_LABEL = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
-const TIMEFRAMES = ["1D", "1W", "1M"];
+const DRAWING_TIMEFRAMES = [...TIMEFRAME_IDS, ...CUSTOM_TIMEFRAME_PRESETS];
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const number = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -147,7 +154,10 @@ function dialogMarkup() {
             </div>
             <div class="ds-section-title">Visible timeframes</div>
             <div class="ds-checks">
-              ${TIMEFRAMES.map((timeframe) => `<label><input type="checkbox" data-dtf="${timeframe}"> ${timeframe}</label>`).join("")}
+              ${DRAWING_TIMEFRAMES.map((timeframe) => {
+                const value = formatTimeframe(timeframe);
+                return `<label><input type="checkbox" data-dtf="${value}"> ${timeframeOptionLabel(timeframe)}</label>`;
+              }).join("")}
             </div>
             <p class="ds-note">A drawing belongs to one symbol/timeframe bucket; these flags let shared documents hide it on other periods.</p>
           </section>
@@ -703,7 +713,9 @@ export class DrawingSettingsPanel {
     for (const group of this.dialog.querySelectorAll("[data-dpanel='style'] .ds-checks:not([data-cap])")) {
       group.hidden = [...group.children].every((child) => child.hidden);
     }
-    const selectedFrames = drawing.timeframes?.length ? drawing.timeframes : TIMEFRAMES;
+    const selectedFrames = drawing.timeframes?.length
+      ? drawing.timeframes.map(formatTimeframe)
+      : DRAWING_TIMEFRAMES.map(formatTimeframe);
     for (const node of this.dialog.querySelectorAll("[data-dtf]")) {
       node.checked = selectedFrames.includes(node.dataset.dtf);
     }
@@ -760,9 +772,14 @@ export class DrawingSettingsPanel {
   updateTimeframes() {
     const drawing = this.selected();
     if (!drawing) return;
-    const selected = [...this.dialog.querySelectorAll("[data-dtf]")].filter((node) => node.checked).map((node) => node.dataset.dtf);
+    const selected = [...this.dialog.querySelectorAll("[data-dtf]")]
+      .filter((node) => node.checked)
+      .map((node) => parseTimeframe(node.dataset.dtf))
+      .filter((timeframe) => timeframe != null);
     this.flush();
-    this.chart.updateDrawing(drawing.id, { timeframes: selected.length === TIMEFRAMES.length ? [] : selected });
+    this.chart.updateDrawing(drawing.id, {
+      timeframes: selected.length === DRAWING_TIMEFRAMES.length ? [] : selected,
+    });
     this.syncToolbar();
     this.syncDialog();
   }

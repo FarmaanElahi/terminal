@@ -3,6 +3,7 @@
 import type { StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
 import { effectiveStudyConfig } from "./study-types.js";
 import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
+import { formatTimeframe } from "./timeframe.js";
 
 function validateInputs(definition: StudyDefinition, instance: StudyInstance): string | null {
   for (const schema of definition.inputs) {
@@ -237,7 +238,7 @@ export class StudyWorkerClient {
         inputs: instance.inputs,
         context: {
           symbol: context.symbol.symbol,
-          timeframe: context.timeframe,
+          timeframe: formatTimeframe(context.timeframe),
           session: context.session,
           visible: context.visible,
           bars: [...context.bars],

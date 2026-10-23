@@ -1,4 +1,5 @@
-import type { Timeframe } from "./types.js";
+import type { Timeframe, TimeTickGranularity } from "./types.js";
+import { isIntradayTimeframe, isMonthOrLongerTimeframe, isSecondsTimeframe } from "./timeframe.js";
 
 export const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
@@ -71,23 +72,111 @@ export function formatCompact(value: number): string {
   return value.toLocaleString("en-US");
 }
 
-const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
-const dateYearFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
-const monthFmt = new Intl.DateTimeFormat("en-US", { month: "short" });
-const monthYearFmt = new Intl.DateTimeFormat("en-US", { month: "short", year: "2-digit" });
 const timeFmt = new Intl.DateTimeFormat("en-US", {
   hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
 });
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
-export function formatAxisDate(ts: number, timeframe: Timeframe, withYear = false): string {
-  const d = new Date(ts);
-  if (timeframe === "1M") return monthYearFmt.format(d);
-  if (timeframe === "1W") return withYear ? dateYearFmt.format(d) : dateFmt.format(d);
-  return withYear ? dateYearFmt.format(d) : dateFmt.format(d);
+function zonedFormatter(
+  key: string,
+  options: Intl.DateTimeFormatOptions,
+  timeZone: string,
+): Intl.DateTimeFormat {
+  const cacheKey = `${key}|${timeZone}`;
+  let formatter = formatterCache.get(cacheKey);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    formatterCache.set(cacheKey, formatter);
+  }
+  return formatter;
 }
 
-export function formatCrosshairDate(ts: number): string {
-  return dateYearFmt.format(new Date(ts));
+function axisDate(ts: number, withYear: boolean, timeZone: string): string {
+  return zonedFormatter(
+    withYear ? "dateYear" : "date",
+    withYear ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" },
+    timeZone,
+  ).format(new Date(ts));
+}
+
+export function formatAxisDate(
+  ts: number,
+  timeframe: Timeframe,
+  withYear = false,
+  timeZone = "UTC",
+): string {
+  if (isMonthOrLongerTimeframe(timeframe)) {
+    return zonedFormatter("monthYear", { month: "short", year: "2-digit" }, timeZone).format(new Date(ts));
+  }
+  if (isSecondsTimeframe(timeframe)) {
+    return zonedFormatter(
+      "timeSeconds",
+      { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false },
+      timeZone,
+    ).format(new Date(ts));
+  }
+  if (isIntradayTimeframe(timeframe)) {
+    return zonedFormatter(
+      "time",
+      { hour: "2-digit", minute: "2-digit", hour12: false },
+      timeZone,
+    ).format(new Date(ts));
+  }
+  return axisDate(ts, withYear, timeZone);
+}
+
+export function formatCrosshairDate(
+  ts: number,
+  timeframe: Timeframe = "1D",
+  timeZone = "UTC",
+): string {
+  if (isIntradayTimeframe(timeframe)) {
+    return zonedFormatter(
+      isSecondsTimeframe(timeframe) ? "dateTimeSeconds" : "dateTime",
+      {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        ...(isSecondsTimeframe(timeframe) ? { second: "2-digit" } : {}),
+        hour12: false,
+      },
+      timeZone,
+    ).format(new Date(ts));
+  }
+  return axisDate(ts, true, timeZone);
+}
+
+/** Label matching the calendar grid interval chosen by `timeTicks`. */
+export function formatTimeTickLabel(
+  ts: number,
+  granularity: TimeTickGranularity,
+  timeZone = "UTC",
+): string {
+  if (granularity === "year") {
+    return zonedFormatter("year", { year: "numeric" }, timeZone).format(new Date(ts));
+  }
+  if (granularity === "month") {
+    return zonedFormatter("monthYear", { month: "short", year: "2-digit" }, timeZone).format(new Date(ts));
+  }
+  if (granularity === "date") {
+    return axisDate(ts, false, timeZone);
+  }
+  if (granularity === "date-year") {
+    return axisDate(ts, true, timeZone);
+  }
+  if (granularity === "time-seconds") {
+    return zonedFormatter(
+      "timeSeconds",
+      { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false },
+      timeZone,
+    ).format(new Date(ts));
+  }
+  return zonedFormatter(
+    "time",
+    { hour: "2-digit", minute: "2-digit", hour12: false },
+    timeZone,
+  ).format(new Date(ts));
 }
 
 export function formatClock(ts = Date.now()): string {

@@ -9,6 +9,7 @@ import {
   statusLineIdentity,
 } from "../../src/core/chart-chrome.js";
 import { formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
+import { timeframeLabel } from "../../src/core/timeframe.js";
 import { icon } from "./icons.js";
 
 function price(value) {
@@ -171,7 +172,7 @@ export function createChartLegend(options) {
     const meta = SYMBOL_INFO[identitySymbol] ?? null;
     const identity = statusLineIdentity({
       symbol: identitySymbol,
-      timeframe: identityTimeframe,
+      timeframe: timeframeLabel(identityTimeframe),
       meta,
       titleMode: status.titleMode === "description" ? "description" : "symbol",
       titleVisible: status.title !== false,
@@ -384,7 +385,7 @@ export function createChartToolbar(options) {
   root.className = "chart-toolbar";
   root.dataset.cellToolbar = cellId;
   root.setAttribute("role", "toolbar");
-  root.setAttribute("aria-label", `${chart.symbol} ${chart.timeframe} chart controls`);
+  root.setAttribute("aria-label", `${chart.symbol} ${timeframeLabel(chart.timeframe)} chart controls`);
   root.setAttribute("aria-hidden", "true");
 
   let visible = false;
@@ -499,7 +500,7 @@ export function createChartToolbar(options) {
   root.addEventListener("pointerleave", onPointerLeaveToolbar);
 
   function setIdentity(source) {
-    root.setAttribute("aria-label", `${source.symbol} ${source.timeframe} chart controls`);
+    root.setAttribute("aria-label", `${source.symbol} ${timeframeLabel(source.timeframe)} chart controls`);
   }
 
   return {

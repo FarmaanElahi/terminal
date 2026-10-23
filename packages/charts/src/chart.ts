@@ -1,5 +1,5 @@
-import { DataStore, MockFeed, SESSION_INFO, SYMBOL_INFO } from "./core/data.js";
-import { PriceScale, TimeScale } from "./core/scale.js";
+import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js";
+import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
 import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { AlertEngine } from "./core/alerts.js";
@@ -44,6 +44,7 @@ import {
 } from "./core/drawings.js";
 import type { DrawingPatch } from "./core/drawings.js";
 import { clamp, formatPercent } from "./core/utils.js";
+import { defaultVisibleBars, formatTimeframe, timeframeEquals } from "./core/timeframe.js";
 import {
   CHART_TYPE_RENDERERS,
   THEMES,
@@ -73,6 +74,7 @@ import type {
   PendingPreview,
   PriceScaleMode,
   Timeframe,
+  TimeTick,
   VisibleRange,
 } from "./core/types.js";
 
@@ -373,6 +375,8 @@ export class AtlasChart {
   private _stateStorageKey: string;
   private _persistTimer: ReturnType<typeof setTimeout> | null = null;
   private _a11y: HTMLElement | null = null;
+  private readonly _explicitSymbol: boolean;
+  private readonly _explicitTimeframe: boolean;
 
   readonly history: CommandStack;
 
@@ -394,6 +398,8 @@ export class AtlasChart {
     this.feed = options.feed ?? new MockFeed();
     this.symbol = options.symbol ?? "NVDA";
     this.timeframe = options.timeframe ?? "1D";
+    this._explicitSymbol = options.symbol !== undefined;
+    this._explicitTimeframe = options.timeframe !== undefined;
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.studyInstances = [...(options.studyInstances ?? [])];
@@ -418,8 +424,9 @@ export class AtlasChart {
 
     this.layers = new LayerStack(host);
     this._installAccessibility();
-    this._loadStoredDrawings();
     this._loadStoredState();
+    this._loadStoredDrawings();
+    this._applyViewportSettings();
 
     this.history = new CommandStack(() => {
       this._emitHistory();
@@ -457,7 +464,7 @@ export class AtlasChart {
     } else {
       void this.loadData();
     }
-    this.telemetry.record("chart.ready", { symbol: this.symbol, timeframe: this.timeframe });
+    this.telemetry.record("chart.ready", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
   }
 
   private _installAccessibility(): void {
@@ -499,6 +506,8 @@ export class AtlasChart {
     const raw = this._storage?.getItem(this._stateStorageKey);
     const document = parseChartDocument(raw ?? null);
     if (!document) return;
+    if (!this._explicitSymbol && document.symbol) this.symbol = document.symbol;
+    if (!this._explicitTimeframe) this.timeframe = document.timeframe;
     if (THEMES[document.theme as ThemeName]) {
       this.themeName = document.theme as ThemeName;
     }
@@ -583,6 +592,7 @@ export class AtlasChart {
     this.settings = document.settings;
     this.chartTypeOptions = copyChartTypeOptions(document.settings.symbol.chartTypeOptions);
     this.scaleMode = document.settings.scales.mode;
+    this._applyViewportSettings();
     this.chartType = isChartType(document.chartType) ? document.chartType : "candle";
     if (THEMES[document.theme as ThemeName]) {
       this.themeName = document.theme as ThemeName;
@@ -596,7 +606,8 @@ export class AtlasChart {
     this.selectedId = null;
     this.pending = null;
     this.history.clear();
-    const requiresLoad = document.symbol !== this.symbol || document.timeframe !== this.timeframe;
+    const requiresLoad =
+      document.symbol !== this.symbol || !timeframeEquals(document.timeframe, this.timeframe);
     this.symbol = document.symbol;
     this.timeframe = document.timeframe;
     if (requiresLoad) {
@@ -710,8 +721,33 @@ export class AtlasChart {
     return this.alertEngine.history();
   }
 
+  private _applyViewportSettings(): void {
+    const defaults = DEFAULT_CHART_SETTINGS.margins;
+    const margins = this.settings.margins;
+    margins.topPercent = clamp(
+      Number.isFinite(margins.topPercent) ? margins.topPercent : defaults.topPercent,
+      0,
+      100,
+    );
+    margins.bottomPercent = clamp(
+      Number.isFinite(margins.bottomPercent) ? margins.bottomPercent : defaults.bottomPercent,
+      0,
+      100,
+    );
+    margins.leftBars = Math.max(
+      0,
+      Math.round(Number.isFinite(margins.leftBars) ? margins.leftBars : defaults.leftBars),
+    );
+    margins.rightBars = Math.max(
+      5,
+      Math.round(Number.isFinite(margins.rightBars) ? margins.rightBars : defaults.rightBars),
+    );
+    this.timeScale.marginLeft = margins.leftBars;
+    this.timeScale.marginRight = margins.rightBars;
+  }
+
   private _defaultVisibleBars(): number {
-    return this.timeframe === "1D" ? 150 : this.timeframe === "1W" ? 105 : 64;
+    return defaultVisibleBars(this.timeframe);
   }
 
   private _prepareSeries(): void {
@@ -773,7 +809,7 @@ export class AtlasChart {
       bars: this._sourceBars(),
       symbol,
       timeframe: this.timeframe,
-      session: SESSION_INFO,
+      session: symbolSession(this.symbol),
       visible,
     };
     this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
@@ -789,7 +825,7 @@ export class AtlasChart {
   }
 
   key(): string {
-    return `${this.symbol}|${this.timeframe}`;
+    return `${this.symbol}|${formatTimeframe(this.timeframe)}`;
   }
 
   emit(name: AtlasChartEventName, payload: unknown): void {
@@ -831,7 +867,15 @@ export class AtlasChart {
     this.stats.resizeScheduled += 1;
   }
 
-  async loadData({ quiet = false } = {}): Promise<void> {
+  async loadData({
+    quiet = false,
+    resetViewport = true,
+    viewport = null,
+  }: {
+    quiet?: boolean;
+    resetViewport?: boolean;
+    viewport?: ViewportSnapshot | null;
+  } = {}): Promise<void> {
     const token = ++this.loadToken;
     if (!quiet) this._setLoading(true);
     try {
@@ -847,7 +891,11 @@ export class AtlasChart {
       this.priceScale.clearManualRange();
       this.history.clear();
       if (!this.layout) this.resize();
-      this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+      if (!resetViewport && viewport) {
+        this._restoreViewportAfterLoad(viewport);
+      } else {
+        this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+      }
       this._evaluateStudies(true);
       this._buildCompareOverlays();
       this.invalidate("full");
@@ -855,7 +903,7 @@ export class AtlasChart {
       this.emit("chartType", this.chartType);
       this._setLoading(false);
       this._updateLegend();
-      this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: this.timeframe });
+      this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     } catch (error) {
       console.error(error);
       this._setLoading(false);
@@ -867,6 +915,17 @@ export class AtlasChart {
   private _setLoading(loading: boolean): void {
     this._loading = loading;
     this.emit("loading", { loading, symbol: this.symbol, timeframe: this.timeframe });
+  }
+
+  private _restoreViewportAfterLoad(viewport: ViewportSnapshot): void {
+    const length = this._seriesLength();
+    if (!length) return;
+    this.timeScale.barSpacing = clamp(viewport.barSpacing, 2, 42);
+    const rightOffset = Number.isFinite(viewport.rightOffset)
+      ? viewport.rightOffset
+      : viewport.firstBar + this.timeScale.visibleCount - length;
+    this.timeScale.firstBar = length - this.timeScale.visibleCount + rightOffset;
+    this.timeScale.clampToData(length);
   }
 
   resize(): void {
@@ -893,7 +952,7 @@ export class AtlasChart {
       if (length) {
         // Keep the current zoom/first bar; only follow-latest cells stay
         // pinned to the right edge when the plot width changes.
-        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
         this.timeScale.clampToData(length);
       }
       this._resizeKey = key;
@@ -1000,7 +1059,12 @@ export class AtlasChart {
     if (this._manualRange) {
       this.priceScale.setManualRange(this._manualRange.min, this._manualRange.max);
     } else {
-      this.priceScale.setPriceRange(low, high, 0.08);
+      this.priceScale.setPriceRangeWithMargins(
+        low,
+        high,
+        this.settings.margins.topPercent,
+        this.settings.margins.bottomPercent,
+      );
     }
   }
 
@@ -1055,6 +1119,8 @@ export class AtlasChart {
       studyEvaluations: this.studyEvaluations,
       compareOverlays: this.compareOverlays,
       timeframe: this.timeframe,
+      timezone: symbolSession(this.symbol).timezone,
+      session: symbolSession(this.symbol),
       symbol: this.symbol,
       hover: this.hover,
       lastBar: lastDisplayBar,
@@ -2039,8 +2105,20 @@ export class AtlasChart {
       to: visible.to,
       barSpacing: this.timeScale.barSpacing,
       firstBar: this.timeScale.firstBar,
-      rightOffset: Math.max(0, this._seriesLength() - this.timeScale.firstBar - this.timeScale.visibleCount),
+      // Positive means empty bars after the last data bar; negative means the
+      // viewport has been panned into older history.
+      rightOffset: this.timeScale.firstBar + this.timeScale.visibleCount - this._seriesLength(),
     };
+  }
+
+  /** Calendar-aware time ticks currently used by the grid and axis. */
+  getTimeTicks(): TimeTick[] {
+    if (!this.layout) return [];
+    return timeTicks(this.timeScale, this._visibleBounds(), 96, {
+      bars: this.preparedSeries.bars,
+      timeframe: this.timeframe,
+      session: symbolSession(this.symbol),
+    });
   }
 
   setViewport(patch: Partial<ViewportSnapshot>, silent = false): void {
@@ -2522,14 +2600,14 @@ export class AtlasChart {
         : null;
     }
     if (this.layout && length && length !== previousLength) {
-      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       this.timeScale.clampToData(length);
     }
     this.invalidate("full");
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
     this.emit("chartType", this.chartType);
-    this.telemetry.record("chart.type", { symbol: this.symbol, timeframe: this.timeframe, detail: this.chartType });
+    this.telemetry.record("chart.type", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe), detail: this.chartType });
     this._persistStateSoon();
   }
 
@@ -2548,7 +2626,7 @@ export class AtlasChart {
         : null;
     }
     if (this.layout && length !== previousLength) {
-      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       this.timeScale.clampToData(length);
     }
     this.invalidate("full");
@@ -2566,7 +2644,7 @@ export class AtlasChart {
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     if (length) {
-      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       this.timeScale.clampToData(this._seriesLength());
     }
   }
@@ -2611,6 +2689,7 @@ export class AtlasChart {
       this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
     }
     if (requestedMode !== undefined) this.scaleMode = this.settings.scales.mode;
+    this._applyViewportSettings();
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
 
     if (optionsChanged) {
@@ -2626,7 +2705,7 @@ export class AtlasChart {
           : null;
       }
       if (this.layout && length !== previousLength) {
-        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
         this.timeScale.clampToData(length);
       }
       this._legendKey = "";
@@ -2636,6 +2715,13 @@ export class AtlasChart {
       this._manualRange = null;
       this.priceScale.clearManualRange();
       this.emit("scale", this.scaleMode);
+    }
+    if (this.layout && this._seriesLength()) {
+      const length = this._seriesLength();
+      if (this.timeScale.isAtRight(length)) {
+        this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
+      }
+      this.timeScale.clampToData(length);
     }
 
     this.invalidate("full");
@@ -2649,6 +2735,7 @@ export class AtlasChart {
     this.settings = cloneChartSettings(DEFAULT_CHART_SETTINGS);
     this.chartTypeOptions = {};
     this.settings.symbol.chartTypeOptions = {};
+    this._applyViewportSettings();
     const modeChanged = this.scaleMode !== this.settings.scales.mode;
     this.scaleMode = this.settings.scales.mode;
     this._manualRange = null;
@@ -2658,8 +2745,8 @@ export class AtlasChart {
     if (this.hover) {
       this.hover = length ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) } : null;
     }
-    if (this.layout && length !== previousLength) {
-      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+    if (this.layout && length) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       this.timeScale.clampToData(length);
     }
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
@@ -2673,18 +2760,20 @@ export class AtlasChart {
     if (!symbol || symbol === this.symbol) return;
     if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
+    const resetViewport = this.settings.viewport.resetOnSymbolChange;
+    const viewport = !resetViewport && this._seriesLength() ? this.getViewport() : null;
     this.replay = null;
     this.symbol = symbol;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
     this.emit("selection", { hasSelection: false });
-    this.telemetry.record("chart.symbol", { symbol, timeframe: this.timeframe });
-    void this.loadData();
+    this.telemetry.record("chart.symbol", { symbol, timeframe: formatTimeframe(this.timeframe) });
+    void this.loadData({ resetViewport, viewport });
   }
 
   setTimeframe(timeframe: Timeframe): void {
-    if (!timeframe || timeframe === this.timeframe) return;
+    if (!timeframe || timeframeEquals(timeframe, this.timeframe)) return;
     if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     this.replay = null;
@@ -2693,7 +2782,9 @@ export class AtlasChart {
     this.selectedId = null;
     this._manualRange = null;
     this.emit("selection", { hasSelection: false });
-    this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe });
+    this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe: formatTimeframe(timeframe) });
+    // The reset-on-symbol-change toggle applies to symbol switches only.
+    // Timeframe switches keep the normal latest-view load behavior.
     void this.loadData();
   }
 
@@ -2703,7 +2794,7 @@ export class AtlasChart {
     const fired = this.alertEngine.evaluate(bar);
     if (fired.length) {
       this.emit("alert", fired);
-      this.telemetry.record("alert.triggered", { symbol: this.symbol, timeframe: this.timeframe, detail: fired.map((event) => event.message).join("; ") });
+      this.telemetry.record("alert.triggered", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe), detail: fired.map((event) => event.message).join("; ") });
     }
     this._prepareSeries();
     this._updateScales();
@@ -2721,12 +2812,13 @@ export class AtlasChart {
     this.invalidate("full");
   }
 
-  /** Fit every bar into the plot, including after large range loads. */
+  /** Fit every bar into the plot, including the configured empty margins. */
   fitContent(): void {
     if (!this.layout || !this._seriesLength()) return;
     const length = this._seriesLength();
-    this.timeScale.barSpacing = clamp(this.layout.plotWidth / Math.max(1, length), 2, 24);
-    this.timeScale.firstBar = 0;
+    const span = length + this.timeScale.marginLeft + this.timeScale.marginRight;
+    this.timeScale.barSpacing = clamp(this.layout.plotWidth / Math.max(1, span), 2, 24);
+    this.timeScale.firstBar = -this.timeScale.marginLeft;
     this.timeScale.clampToData(length);
     this._manualRange = null;
     this.priceScale.clearManualRange();
@@ -2762,7 +2854,7 @@ export class AtlasChart {
     if (this._persistTimer) clearTimeout(this._persistTimer);
     this._persistTimer = null;
     this._persistStateNow();
-    this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: this.timeframe });
+    this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this._resizeFrame);

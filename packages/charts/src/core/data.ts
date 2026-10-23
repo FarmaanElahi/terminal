@@ -1,8 +1,21 @@
 /** Deterministic synthetic market data + the data-store contract used by the chart. */
 
 import type { Bar, SessionInfo, SymbolInfo, Timeframe } from "./types.js";
+import { zonedParts, zonedTimeToUtc } from "./session.js";
+import { buildTradeBars, resampleBars } from "./resample.js";
+import type { Trade } from "./resample.js";
+import {
+  formatTimeframe,
+  isCustomTimeframe,
+  isIntradayTimeframe,
+  isSecondsTimeframe,
+  parseTimeframe,
+} from "./timeframe.js";
 
 export type { SessionInfo, SymbolInfo } from "./types.js";
+export { TIMEFRAMES } from "./timeframe.js";
+export { buildTradeBars, resampleBars } from "./resample.js";
+export type { ResampleOptions, Trade } from "./resample.js";
 
 interface SymbolSpec {
   seed: number;
@@ -23,19 +36,68 @@ const SYMBOL_SPECS: Record<string, SymbolSpec> = {
 
 export const SYMBOLS = Object.keys(SYMBOL_SPECS);
 
-export const SYMBOL_INFO: Record<string, SymbolInfo> = {
-  NVDA: { symbol: "NVDA", name: "NVIDIA Corp.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
-  AAPL: { symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
-  MSFT: { symbol: "MSFT", name: "Microsoft Corp.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
-  SPY: { symbol: "SPY", name: "SPDR S&P 500 ETF", exchange: "NYSE Arca", exchangeShort: "NYSE", currency: "USD", type: "etf" },
-};
-
 export const SESSION_INFO: SessionInfo = {
   timezone: "America/New_York",
   open: "09:30",
   close: "16:00",
   weekdays: [1, 2, 3, 4, 5],
 };
+
+export const SYMBOL_INFO: Record<string, SymbolInfo> = {
+  NVDA: {
+    symbol: "NVDA",
+    name: "NVIDIA Corp.",
+    exchange: "NASDAQ",
+    exchangeShort: "NASDAQ",
+    currency: "USD",
+    type: "equity",
+    timezone: SESSION_INFO.timezone,
+    session: SESSION_INFO,
+  },
+  AAPL: {
+    symbol: "AAPL",
+    name: "Apple Inc.",
+    exchange: "NASDAQ",
+    exchangeShort: "NASDAQ",
+    currency: "USD",
+    type: "equity",
+    timezone: SESSION_INFO.timezone,
+    session: SESSION_INFO,
+  },
+  MSFT: {
+    symbol: "MSFT",
+    name: "Microsoft Corp.",
+    exchange: "NASDAQ",
+    exchangeShort: "NASDAQ",
+    currency: "USD",
+    type: "equity",
+    timezone: SESSION_INFO.timezone,
+    session: SESSION_INFO,
+  },
+  SPY: {
+    symbol: "SPY",
+    name: "SPDR S&P 500 ETF",
+    exchange: "NYSE Arca",
+    exchangeShort: "NYSE",
+    currency: "USD",
+    type: "etf",
+    timezone: SESSION_INFO.timezone,
+    session: SESSION_INFO,
+  },
+};
+
+/** Consistent symbol metadata for resampling, studies and labels. */
+export function symbolSession(symbol: string): SessionInfo {
+  return SYMBOL_INFO[symbol]?.session ?? SESSION_INFO;
+}
+
+export function symbolTimezone(symbol: string): string {
+  return SYMBOL_INFO[symbol]?.timezone ?? SESSION_INFO.timezone;
+}
+
+export function symbolExchange(symbol: string): string {
+  return SYMBOL_INFO[symbol]?.exchange ?? "SIM";
+}
 
 /**
  * Validate/sort bars and repair the OHLC envelope. Duplicate timestamps keep
@@ -67,8 +129,6 @@ export function normalizeBars(bars: readonly Bar[]): Bar[] {
   return [...byTime.values()].sort((a, b) => a.t - b.t);
 }
 
-export const TIMEFRAMES: Timeframe[] = ["1D", "1W", "1M"];
-
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function random(): number {
@@ -82,6 +142,23 @@ function mulberry32(seed: number): () => number {
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function makeBar(t: number, o: number, h: number, l: number, c: number, v: number): Bar {
+  const open = round2(o);
+  const close = round2(c);
+  return {
+    t,
+    o: open,
+    h: round2(Math.max(open, close, h)),
+    l: round2(Math.min(open, close, l)),
+    c: close,
+    v: Math.max(0, Math.round(v)),
+  };
 }
 
 /** Daily bars on weekdays, seeded per symbol. */
@@ -121,66 +198,172 @@ export function generateDailyBars(symbol = "NVDA", count = 2000): Bar[] {
   return bars;
 }
 
-function bucketKey(ts: number, timeframe: Timeframe): number {
-  const date = new Date(ts);
-  if (timeframe === "1W") {
-    const offset = (date.getUTCDay() + 6) % 7; // Monday = 0
-    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - offset);
-  }
-  if (timeframe === "1M") {
-    return date.getUTCFullYear() * 100 + date.getUTCMonth();
-  }
-  return ts;
-}
+const MINUTES_PER_SESSION = 390;
+const SECOND_SOURCE_BARS = 7200;
+const TRADES_PER_MINUTE = 8;
+const MAX_MINUTE_SOURCE = 5000;
 
-function aggregate(group: readonly Bar[]): Bar {
-  let high = -Infinity;
-  let low = Infinity;
-  let volume = 0;
-  for (const bar of group) {
-    high = Math.max(high, bar.h);
-    low = Math.min(low, bar.l);
-    volume += bar.v;
+/**
+ * Deterministic 1-minute bars, subdividing the supplied daily bars (or the
+ * generated daily series) so the intraday and daily feeds stay coherent.
+ * Timestamps are anchored to the exchange session open in New York time.
+ */
+export function generateIntradayBars(
+  symbol = "NVDA",
+  count = 2000,
+  dailySource?: readonly Bar[],
+): Bar[] {
+  const spec = SYMBOL_SPECS[symbol] ?? NVDA_SPEC;
+  const total = Math.max(1, Math.floor(count));
+  const sessionsNeeded = Math.max(1, Math.ceil(total / MINUTES_PER_SESSION));
+  let daily = (dailySource?.length ? dailySource : generateDailyBars(symbol, sessionsNeeded + 1)).slice(
+    -sessionsNeeded,
+  );
+  if (daily.length < sessionsNeeded) {
+    daily = generateDailyBars(symbol, sessionsNeeded + 1).slice(-sessionsNeeded);
   }
-  const first = group[0];
-  const last = group[group.length - 1];
-  if (!first || !last) {
-    throw new Error("Cannot aggregate an empty bar group");
-  }
-  return {
-    t: first.t,
-    o: first.o,
-    h: high,
-    l: low,
-    c: last.c,
-    v: volume,
-  };
-}
+  const random = mulberry32(spec.seed + 0x51ed);
+  const bars: Bar[] = [];
 
-export function resampleBars(bars: readonly Bar[], timeframe: Timeframe): Bar[] {
-  if (timeframe === "1D" || bars.length === 0) return bars.slice();
-  const out: Bar[] = [];
-  let key: number | null = null;
-  let group: Bar[] = [];
-  for (const bar of bars) {
-    const nextKey = bucketKey(bar.t, timeframe);
-    if (key === null) key = nextKey;
-    if (nextKey !== key) {
-      out.push(aggregate(group));
-      group = [];
-      key = nextKey;
+  for (const day of daily) {
+    const parts = zonedParts(day.t, SESSION_INFO.timezone);
+    const openTs = zonedTimeToUtc(
+      Date.UTC(parts.year, parts.month - 1, parts.day, 9, 30),
+      SESSION_INFO.timezone,
+    );
+    const dayRange = Math.max(0.01, day.h - day.l);
+    let price = day.o;
+    for (let minute = 0; minute < MINUTES_PER_SESSION; minute += 1) {
+      const progress = (minute + 1) / MINUTES_PER_SESSION;
+      const target = day.o + (day.c - day.o) * progress;
+      const noise = (random() - 0.5) * dayRange * 0.35;
+      const close =
+        minute === MINUTES_PER_SESSION - 1
+          ? day.c
+          : clamp(target + noise, day.l, day.h);
+      const open = price;
+      const high = Math.min(day.h, Math.max(open, close) + random() * dayRange * 0.12);
+      const low = Math.max(day.l, Math.min(open, close) - random() * dayRange * 0.12);
+      const volume = (day.v / MINUTES_PER_SESSION) * (0.55 + random() * 0.9);
+      bars.push(makeBar(openTs + minute * 60_000, open, high, low, close, volume));
+      price = close;
     }
-    group.push(bar);
   }
-  if (group.length) out.push(aggregate(group));
-  return out;
+  return bars.slice(-total);
+}
+
+/** Deterministic 1-second bars derived from the 1-minute source. */
+export function generateSecondBars(
+  symbol = "NVDA",
+  count = SECOND_SOURCE_BARS,
+  minuteSource?: readonly Bar[],
+): Bar[] {
+  const spec = SYMBOL_SPECS[symbol] ?? NVDA_SPEC;
+  const total = Math.max(1, Math.floor(count));
+  const minutesNeeded = Math.max(1, Math.ceil(total / 60));
+  let minutes = (minuteSource?.length
+    ? minuteSource
+    : generateIntradayBars(symbol, minutesNeeded + 1)
+  ).slice(-minutesNeeded);
+  if (minutes.length < minutesNeeded) {
+    minutes = generateIntradayBars(symbol, minutesNeeded + 1).slice(-minutesNeeded);
+  }
+  const random = mulberry32(spec.seed + 0x9e37);
+  const bars: Bar[] = [];
+
+  for (const minute of minutes) {
+    const range = Math.max(0.01, minute.h - minute.l);
+    let price = minute.o;
+    for (let second = 0; second < 60; second += 1) {
+      const progress = (second + 1) / 60;
+      const target = minute.o + (minute.c - minute.o) * progress;
+      const noise = (random() - 0.5) * range * 0.3;
+      const close = second === 59 ? minute.c : clamp(target + noise, minute.l, minute.h);
+      const open = price;
+      const high = Math.min(minute.h, Math.max(open, close) + random() * range * 0.1);
+      const low = Math.max(minute.l, Math.min(open, close) - random() * range * 0.1);
+      const volume = (minute.v / 60) * (0.5 + random());
+      bars.push(makeBar(minute.t + second * 1000, open, high, low, close, volume));
+      price = close;
+    }
+  }
+  return bars.slice(-total);
+}
+
+/**
+ * Deterministic synthetic trade stream derived from the 1-minute source. Each
+ * minute is split into a small OHLC path so tick/volume/range bars have a
+ * realistic intra-minute range while remaining reproducible.
+ */
+export function generateTradeStream(
+  symbol = "NVDA",
+  count = 16_000,
+  minuteSource?: readonly Bar[],
+): Trade[] {
+  const spec = SYMBOL_SPECS[symbol] ?? NVDA_SPEC;
+  const total = Math.max(1, Math.floor(count));
+  const minutesNeeded = Math.max(1, Math.ceil(total / TRADES_PER_MINUTE));
+  let minutes = (minuteSource?.length
+    ? minuteSource
+    : generateIntradayBars(symbol, minutesNeeded + 1)
+  ).slice(-minutesNeeded);
+  if (minutes.length < minutesNeeded) {
+    minutes = generateIntradayBars(symbol, minutesNeeded + 1).slice(-minutesNeeded);
+  }
+  const random = mulberry32(spec.seed + 0x1d2f);
+  const trades: Trade[] = [];
+
+  for (const minute of minutes) {
+    const range = Math.max(0.01, minute.h - minute.l);
+    const path = [
+      minute.o,
+      minute.o + (minute.h - minute.o) * 0.6,
+      minute.h,
+      minute.h - range * 0.35,
+      minute.l + range * 0.2,
+      minute.l,
+      minute.c + (minute.h - minute.c) * 0.4,
+      minute.c,
+    ];
+    const weights = path.map(() => 0.4 + random());
+    const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+    for (let index = 0; index < TRADES_PER_MINUTE; index += 1) {
+      const price = round2(clamp(path[index] ?? minute.c, minute.l, minute.h));
+      const volume = Math.max(1, Math.round((minute.v * (weights[index] ?? 1)) / weightSum));
+      trades.push({
+        t: minute.t + Math.floor((index * 60_000) / TRADES_PER_MINUTE),
+        price,
+        volume,
+      });
+    }
+  }
+  return trades.slice(-total);
+}
+
+/** One deterministic synthetic tick, used by the append/streaming path. */
+export function nextStreamingBar(previous: Bar, random: () => number = Math.random): Bar {
+  const spread = Math.max(0.01, previous.c * 0.0008);
+  const close = Math.max(0.01, previous.c + (random() - 0.5) * spread * 2);
+  const open = previous.c;
+  return {
+    t: previous.t + 60_000,
+    o: open,
+    h: Math.max(open, close) + random() * spread,
+    l: Math.min(open, close) - random() * spread,
+    c: close,
+    v: Math.max(1, Math.round(previous.v * (0.2 + random() * 0.3))),
+  };
 }
 
 export class MockFeed {
   readonly delay: number;
   readonly count: number;
   private readonly daily = new Map<string, Bar[]>();
+  private readonly minutes = new Map<string, Bar[]>();
+  private readonly seconds = new Map<string, Bar[]>();
+  private readonly trades = new Map<string, Trade[]>();
   private readonly snapshots = new Map<string, Bar[]>();
+  private readonly inflight = new Map<string, Promise<Bar[]>>();
 
   constructor({ delay = 170, count = 2000 }: { delay?: number; count?: number } = {}) {
     this.delay = delay;
@@ -196,19 +379,72 @@ export class MockFeed {
     return bars;
   }
 
+  minuteFor(symbol: string): Bar[] {
+    let bars = this.minutes.get(symbol);
+    if (!bars) {
+      const count = Math.min(MAX_MINUTE_SOURCE, Math.max(MINUTES_PER_SESSION, Math.floor(this.count)));
+      bars = generateIntradayBars(symbol, count, this.dailyFor(symbol));
+      this.minutes.set(symbol, bars);
+    }
+    return bars;
+  }
+
+  secondFor(symbol: string): Bar[] {
+    let bars = this.seconds.get(symbol);
+    if (!bars) {
+      bars = generateSecondBars(symbol, SECOND_SOURCE_BARS, this.minuteFor(symbol));
+      this.seconds.set(symbol, bars);
+    }
+    return bars;
+  }
+
+  tradesFor(symbol: string): Trade[] {
+    let trades = this.trades.get(symbol);
+    if (!trades) {
+      const minutes = this.minuteFor(symbol);
+      trades = generateTradeStream(symbol, minutes.length * TRADES_PER_MINUTE, minutes);
+      this.trades.set(symbol, trades);
+    }
+    return trades;
+  }
+
   snapshot(symbol: string, timeframe: Timeframe): Bar[] {
-    const key = `${symbol}|${timeframe}|${this.count}`;
+    const parsed = parseTimeframe(timeframe);
+    if (!parsed) return [];
+    const key = `${symbol}|${formatTimeframe(parsed)}|${this.count}`;
     let bars = this.snapshots.get(key);
     if (!bars) {
-      bars = resampleBars(this.dailyFor(symbol), timeframe);
+      const session = symbolSession(symbol);
+      if (isCustomTimeframe(parsed)) {
+        bars = buildTradeBars(this.tradesFor(symbol), parsed);
+      } else if (isSecondsTimeframe(parsed)) {
+        bars = resampleBars(this.secondFor(symbol), parsed, { session });
+      } else if (isIntradayTimeframe(parsed)) {
+        bars = resampleBars(this.minuteFor(symbol), parsed, { session });
+      } else {
+        bars = resampleBars(this.dailyFor(symbol), parsed, { session });
+      }
       this.snapshots.set(key, bars);
     }
     return bars;
   }
 
   async load(symbol: string, timeframe: Timeframe): Promise<Bar[]> {
-    await new Promise((resolve) => setTimeout(resolve, this.delay));
-    return this.snapshot(symbol, timeframe);
+    const parsed = parseTimeframe(timeframe);
+    if (!parsed) return [];
+    const key = `${symbol}|${formatTimeframe(parsed)}|${this.count}`;
+    const existing = this.inflight.get(key);
+    if (existing) return existing;
+    const request = (async () => {
+      if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
+      return this.snapshot(symbol, parsed);
+    })();
+    this.inflight.set(key, request);
+    try {
+      return await request;
+    } finally {
+      if (this.inflight.get(key) === request) this.inflight.delete(key);
+    }
   }
 }
 
@@ -250,21 +486,6 @@ export class BarRangeCache<T> {
   clear(): void {
     this.entries.clear();
   }
-}
-
-/** One deterministic synthetic tick, used by the append/streaming path. */
-export function nextStreamingBar(previous: Bar, random: () => number = Math.random): Bar {
-  const spread = Math.max(0.01, previous.c * 0.0008);
-  const close = Math.max(0.01, previous.c + (random() - 0.5) * spread * 2);
-  const open = previous.c;
-  return {
-    t: previous.t + 60_000,
-    o: open,
-    h: Math.max(open, close) + random() * spread,
-    l: Math.min(open, close) - random() * spread,
-    c: close,
-    v: Math.max(1, Math.round(previous.v * (0.2 + random() * 0.3))),
-  };
 }
 
 /** Coalesces concurrent range loads with the same key. */

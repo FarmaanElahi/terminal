@@ -22,6 +22,28 @@ export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";
 export * from "./telemetry.js";
+export {
+  CUSTOM_TIMEFRAME_PRESETS,
+  TIMEFRAME_GROUPS,
+  TIMEFRAME_IDS,
+  defaultVisibleBars,
+  formatTimeframe,
+  isBuiltinTimeframe,
+  isCustomTimeframe,
+  isIntradayTimeframe,
+  isMonthOrLongerTimeframe,
+  isSecondsTimeframe,
+  isTimeframe,
+  normalizeTimeframe,
+  normalizeTimeframeList,
+  parseTimeframe,
+  timeframeEquals,
+  timeframeLabel,
+  timeframeOptionLabel,
+  timeframeStepMs,
+  timeframeUnit,
+} from "./timeframe.js";
+export type { TimeframeGroup } from "./timeframe.js";
 export * from "./types.js";
 export * from "./utils.js";
 export * from "./workspace.js";

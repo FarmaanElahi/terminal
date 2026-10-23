@@ -29,7 +29,6 @@ const SPLITTER_HIT_PX = 9;
 const CHART_EVENTS = [
   "symbol",
   "chartType",
-  "studies",
   "settings",
   "scale",
   "legend",
@@ -723,8 +722,6 @@ export function mountWorkspace(options) {
       if (payload !== previousChartType) {
         applyChange(cell, { kind: "chartType", chartType: payload });
       }
-    } else if (event === "studies") {
-      scheduleSave();
     } else if (event === "settings") {
       cell.settings = cloneSettings(chart.getSettings());
       scheduleSave();

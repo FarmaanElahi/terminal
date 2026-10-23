@@ -190,8 +190,35 @@ function cloneStudy(instance: StudyInstance): StudyInstance {
   };
 }
 
-/** Every new chart cell starts with the removable volume band indicator. */
+/**
+ * Every new chart cell starts with the full generic indicator set. These are
+ * ordinary study instances: no legacy StudiesFlags path exists.
+ */
 export const DEFAULT_WORKSPACE_STUDIES: readonly StudyInstance[] = [
+  {
+    id: "sma20-default",
+    type: "sma",
+    inputs: { length: 20 },
+    visible: true,
+    pane: "main",
+    scale: "price",
+  },
+  {
+    id: "sma50-default",
+    type: "sma",
+    inputs: { length: 50 },
+    visible: true,
+    pane: "main",
+    scale: "price",
+  },
+  {
+    id: "rsi-default",
+    type: "rsi",
+    inputs: { length: 14 },
+    visible: true,
+    pane: "separate",
+    scale: "bounded",
+  },
   {
     id: "volume-default",
     type: "volume",

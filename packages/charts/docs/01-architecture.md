@@ -109,7 +109,7 @@ src/core/
   data.ts              feed, store, cache, normalization, streaming
   scale.ts             price/time scales and CoordinateSpace
   chart-types.ts       renderer registry and prepared-series mappings
-  indicators.ts        legacy compact study series
+  indicators.ts        pure SMA/EMA/stdev/Bollinger/RSI math helpers
   study-types.ts       declarative study contracts
   study-math.ts        pure study math primitives
   study-definitions.ts 41 built-in definitions and registry

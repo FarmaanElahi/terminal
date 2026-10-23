@@ -83,8 +83,6 @@ export {
   drawGrid,
   drawOverlay,
   paintPriceSeries,
-  rsiValueAt,
-  rsiY,
 } from "./render/renderer.js";
 export { createStudyScale, drawStudyBands, drawStudyEvaluations, studyBandRect, studyPaneDescriptors } from "./render/study-renderer.js";
 export type {

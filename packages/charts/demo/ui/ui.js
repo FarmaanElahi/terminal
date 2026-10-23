@@ -1520,7 +1520,6 @@ export function mountApp(root) {
       settings: cell.settings,
       studyInstances: cell.studyInstances,
       storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
-      studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: false },
       onTextRequest: (tool) => {
         const fallback = tool === "text" ? "Text" : "Note";
         if (typeof window.prompt !== "function") return fallback;
@@ -1561,11 +1560,6 @@ export function mountApp(root) {
         if (!isActiveCell(cell)) return;
         applyToolUi(tool);
         drawingSettings?.render();
-      },
-      onStudies: (studies) => {
-        cellUiFor(cell).studies = { ...studies };
-        if (!isActiveCell(cell)) return;
-        renderActiveStudies();
       },
       onScale: (mode) => {
         cellUiFor(cell).scaleMode = mode;
@@ -1616,9 +1610,6 @@ export function mountApp(root) {
       symbol: "NVDA",
       timeframe: "1D",
       chartType: "candle",
-      studyInstances: [
-        { id: "volume-default", type: "volume", inputs: {}, visible: true, pane: "main", scale: "volume" },
-      ],
     },
     chartOptions: chartOptionsForCell,
     onActiveChange: (cell) => syncShellToActive(cell),

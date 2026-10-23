@@ -108,7 +108,14 @@ pnpm --filter @terminal/charts demo:check
 | I-06 | RSI flat | 50 |
 | I-07 | Bollinger symmetry | Middle = SMA; equal band distances; positive deviation |
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
-| I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
+| I-09 | Math alignment | Pure RSI/Bollinger/SMA helpers stay aligned for generic definitions |
+
+#### `tests/unit/legacy-indicators.test.ts` — 2 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| L-01 | Legacy API removal | `setStudy`, `setVolumePane`, `computeStudies`, and `closeSeries` are absent |
+| L-02 | Generic pane layout | Layout has generic study panes only, no built-in RSI/volume pane fields |
 
 #### `tests/unit/chart-types.test.ts` — 20 tests
 
@@ -157,8 +164,8 @@ pnpm --filter @terminal/charts demo:check
 | --- | --- | --- |
 | R-01 | Theme contrast | Text/pane/chip pairs meet WCAG AA |
 | R-02 | High-contrast/color-blind | Text contrast and distinct up/down tokens |
-| R-03 | Pane stacking | Main, volume, RSI, and study panes do not overlap |
-| R-04 | Layout matrix | Pane combinations at 390/768/1440 widths stay bounded |
+| R-03 | Pane stacking | Main plus generic RSI/MACD study panes do not overlap |
+| R-04 | Layout matrix | Zero/one/two generic pane layouts at 390/768/1440 widths stay bounded |
 
 #### `tests/unit/studies.test.ts` — 7 tests
 
@@ -277,7 +284,10 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
 - no console errors or page errors;
 - 4 canvases present;
-- initial 2,000 bars, SMA/RSI plus a removable generic volume study in the main chart's lower band;
+- initial 2,000 bars with generic SMA 20, SMA 50, RSI, and volume instances only; no legacy flags or duplicate rows;
+- legacy `setStudy`/`setVolumePane`/`studies`/`studiesData` APIs are absent;
+- quick toggles remove and re-add exactly one generic study instance;
+- RSI is a generic separate-pane study and volume is a main-pane band;
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;

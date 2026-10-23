@@ -13,7 +13,7 @@ Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-value
 | # | Chart type | Spike | Production | Notes / test focus |
 | --- | --- | --- | --- | --- |
 | 1 | Candle | ● | ○ | Body/wick geometry, hollow/doji, density fallback |
-| 2 | CandleVolume | ● | ○ | Candle painter + forced volume overlay; no duplicate study histogram |
+| 2 | CandleVolume | ● | ○ | Candle painter + generic main-pane volume-band study; no separate overlay path |
 | 3 | Hollow candles | ● | ○ | Hollow rising, filled falling, 1px border |
 | 4 | OHLC bars | ● | ○ | Open/close ticks, high-low range |
 | 5 | HLC | ● | ○ | Close tick only; direction derived from previous close |
@@ -110,7 +110,7 @@ Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-value
 | CRSI | ● | ○ | Composite RSI/streak/percent-rank |
 | WPR | ● | ○ | Williams %R, inverted scale |
 
-**Total: 41.** All 41 native definitions are registered. The reference shell adds every study as a generic instance (including the default removable main-pane volume band); the legacy SMA/BB/RSI/volume flags remain engine-only compatibility paths.
+**Total: 41.** All 41 native definitions are registered. The reference shell adds every indicator as a generic instance (default SMA 20, SMA 50, RSI, and the removable main-pane volume band). The legacy `StudiesFlags`/`computeStudies`/`setStudy`/`setVolumePane` and built-in RSI/overlay painters are removed, so the generic study library is the only indicator path.
 
 **Gate:** each study gets:
 - a formula spec with inputs/defaults;

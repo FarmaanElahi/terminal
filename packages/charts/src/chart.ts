@@ -1,6 +1,5 @@
 import { DataStore, MockFeed, SESSION_INFO, SYMBOL_INFO } from "./core/data.js";
 import { PriceScale, TimeScale } from "./core/scale.js";
-import { computeStudies } from "./core/indicators.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
 import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { AlertEngine } from "./core/alerts.js";
@@ -69,8 +68,6 @@ import type {
   PendingDrawing,
   PendingPreview,
   PriceScaleMode,
-  StudiesData,
-  StudiesFlags,
   Timeframe,
   VisibleRange,
 } from "./core/types.js";
@@ -90,15 +87,6 @@ function copyChartTypeOptions(options: ChartTypeOptions | undefined): ChartTypeO
 function sameAnchor(a: DrawingAnchor, b: DrawingAnchor): boolean {
   return a.t === b.t && Math.abs(a.price - b.price) < 1e-9;
 }
-
-const DEFAULT_STUDIES: StudiesFlags = {
-  sma20: true,
-  sma50: true,
-  bb: false,
-  rsi: true,
-  // Volume is a generic study instance. The legacy overlay flag is opt-in.
-  volume: false,
-};
 
 export interface ChartFeed {
   snapshot?(symbol: string, timeframe: Timeframe): Bar[];
@@ -122,14 +110,6 @@ export interface LegendPayload {
   chartValue?: number | null;
   chartValueLabel?: string;
   genericStudies?: StudyLegendRow[];
-  studies: {
-    sma20: number | null | undefined;
-    sma50: number | null | undefined;
-    bbUpper: number | null | undefined;
-    bbLower: number | null | undefined;
-    rsi: number | null | undefined;
-  };
-  active: StudiesFlags;
 }
 
 export interface StatusPayload {
@@ -204,7 +184,6 @@ export interface ViewportSnapshot {
 export type AtlasChartEventName =
   | "symbol"
   | "chartType"
-  | "studies"
   | "loading"
   | "error"
   | "legend"
@@ -228,13 +207,10 @@ export interface AtlasChartOptions {
   chartTypeOptions?: ChartTypeOptions;
   theme?: ThemeName;
   settings?: ChartSettingsPatch;
-  studies?: Partial<StudiesFlags>;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
   /** Time-aligned comparison overlays. */
   compare?: CompareSeries[];
-  /** Render volume in its own pane instead of behind the price series. */
-  volumePane?: boolean;
   /** Optional shell prompt for text/callout drawings. Return null to cancel. */
   onTextRequest?: (tool: DrawingType) => string | null;
   /** Optional storage override (for tests or non-browser hosts). */
@@ -246,7 +222,6 @@ export interface AtlasChartOptions {
   onLoading?: (payload: LoadingPayload) => void;
   onSymbol?: (payload: SymbolPayload) => void;
   onChartType?: (chartType: ChartType) => void;
-  onStudies?: (payload: StudiesFlags) => void;
   onHistory?: (payload: HistoryPayload) => void;
   onSelection?: (payload: SelectionPayload) => void;
   onTool?: (tool: ChartTool) => void;
@@ -318,9 +293,7 @@ export class AtlasChart {
   theme: ChartTheme;
   settings: ChartSettings;
   scaleMode: PriceScaleMode = "linear";
-  studies: StudiesFlags;
   chartTypeOptions: ChartTypeOptions;
-  volumePane: boolean;
   readonly studyEngine = new StudyEngine();
   studyInstances: StudyInstance[];
   studyEvaluations: StudyEvaluation[] = [];
@@ -336,7 +309,6 @@ export class AtlasChart {
   get paintBars(): readonly Bar[] {
     return this.preparedSeries.bars;
   }
-  studiesData: StudiesData | null = null;
   readonly priceScale = new PriceScale();
   readonly timeScale = new TimeScale();
   layout: ChartLayout | null = null;
@@ -404,7 +376,6 @@ export class AtlasChart {
     this.timeframe = options.timeframe ?? "1D";
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
-    this.volumePane = options.volumePane ?? false;
     this.studyInstances = [...(options.studyInstances ?? [])];
     this.compareSeries = [...(options.compare ?? [])];
     this.telemetry = new Telemetry(options.telemetry ?? null);
@@ -417,10 +388,6 @@ export class AtlasChart {
     this.settings.symbol.chartTypeOptions = copyChartTypeOptions(this.chartTypeOptions);
     this.scaleMode = this.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
-    this.studies = {
-      ...DEFAULT_STUDIES,
-      ...(options.studies ?? {}),
-    };
     this.storageKey = options.storageKey ?? "atlas.drawings.v1";
     this._stateStorageKey = `${this.storageKey}:state`;
     try {
@@ -466,7 +433,6 @@ export class AtlasChart {
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
-      this.emit("studies", { ...this.studies });
       requestAnimationFrame(() => this.invalidate("full"));
     } else {
       void this.loadData();
@@ -749,11 +715,6 @@ export class AtlasChart {
     );
     this._preparedCache = this.preparedSeries;
     this._preparedKey = key;
-    const studyBars =
-      this.preparedSeries.studySource === "display"
-        ? this.preparedSeries.bars
-        : sourceBars;
-    this.studiesData = computeStudies(studyBars);
   }
 
   private _seriesLength(): number {
@@ -800,8 +761,6 @@ export class AtlasChart {
       this.layout = computeLayout(
         this.layout.width,
         this.layout.height,
-        this.studies.rsi,
-        this.volumePane,
         this._studyPaneDescriptors(),
       );
       this.timeScale.setBounds(0, this.layout.plotWidth);
@@ -864,7 +823,6 @@ export class AtlasChart {
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
-      this.emit("studies", { ...this.studies });
       this._setLoading(false);
       this._updateLegend();
       this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: this.timeframe });
@@ -892,7 +850,7 @@ export class AtlasChart {
     const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.layers.resize(width, height, dpr);
-    this.layout = computeLayout(width, height, this.studies.rsi, this.volumePane, this._studyPaneDescriptors());
+    this.layout = computeLayout(width, height, this._studyPaneDescriptors());
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     if (length) {
@@ -964,16 +922,6 @@ export class AtlasChart {
       low = Math.min(low, 0);
       high = Math.max(high, 0);
     }
-    if (this.studies.bb && this.studiesData && this.chartType !== "drawdown") {
-      const { upper, lower } = this.studiesData.bb;
-      for (let i = visible.from; i <= visible.to; i += 1) {
-        const studyIndex = this.preparedSeries.studyIndexAt(i);
-        const upperValue = upper[studyIndex];
-        const lowerValue = lower[studyIndex];
-        if (upperValue != null) high = Math.max(high, upperValue);
-        if (lowerValue != null) low = Math.min(low, lowerValue);
-      }
-    }
     for (const evaluation of this.studyEvaluations) {
       if (!studyContributesToMainAutoscale(evaluation)) continue;
       const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
@@ -1003,7 +951,7 @@ export class AtlasChart {
   }
 
   private _frame(): void {
-    if (!this.layout || !this._seriesLength() || !this.studiesData) return;
+    if (!this.layout || !this._seriesLength()) return;
     this._advanceInertia(performance.now());
     const start = performance.now();
     const { grid, data, drawings, overlay } = this.dirty;
@@ -1036,8 +984,8 @@ export class AtlasChart {
       points.push({ x: this.pointer.x, y: this.pointer.y });
       pending = { type: this.pending.type, points };
     }
-    if (!this.layout || !this.studiesData) {
-      throw new Error("Cannot build render state before layout and studies exist");
+    if (!this.layout) {
+      throw new Error("Cannot build render state before layout exists");
     }
     const lastDisplayBar = this.preparedSeries.bars[this.preparedSeries.bars.length - 1] ?? null;
     return {
@@ -1050,10 +998,8 @@ export class AtlasChart {
       options: this.chartTypeOptions,
       chartType: this.chartType,
       visible: this.visible,
-      studies: this.studiesData,
       studyEvaluations: this.studyEvaluations,
       compareOverlays: this.compareOverlays,
-      show: this.studies,
       timeframe: this.timeframe,
       symbol: this.symbol,
       hover: this.hover,
@@ -1064,7 +1010,6 @@ export class AtlasChart {
       pending,
       alerts: this.alertEngine.list(),
       showCurrentPrice: true,
-      rsiLabel: "RSI 14",
       screenFor: (drawing) =>
         screenPoints(drawing, this.timeScale, this.priceScale, (t) => this.preparedSeries.displayIndexForTime(t)),
     };
@@ -1077,7 +1022,7 @@ export class AtlasChart {
   }
 
   private _updateLegend(index: number | null = null): void {
-    if (!this._seriesLength() || !this.studiesData) return;
+    if (!this._seriesLength()) return;
     const displayIndex = clamp(index ?? this._defaultLegendIndex(), 0, this._seriesLength() - 1);
     const sourceIndex = this.preparedSeries.sourceIndexAt(displayIndex);
     const studyIndex = this.preparedSeries.studyIndexAt(displayIndex);
@@ -1086,7 +1031,6 @@ export class AtlasChart {
     const previous = this.store.at(sourceIndex - 1) ?? bar;
     const change = bar.c - previous.c;
     const changePct = previous.c ? (change / previous.c) * 100 : 0;
-    const active = Object.entries(this.studies).filter(([, on]) => on).map(([key]) => key).join(",");
     const option = chartTypeOption(this.chartType);
     const displayBar = this.preparedSeries.bars[displayIndex];
     const chartValue = displayBar?.c ?? null;
@@ -1100,7 +1044,6 @@ export class AtlasChart {
       this.timeframe,
       this.chartType,
       displayIndex,
-      active,
       this.scaleMode,
       bar.c,
       chartValue,
@@ -1122,14 +1065,6 @@ export class AtlasChart {
       chartValue,
       ...(chartValueLabel ? { chartValueLabel } : {}),
       genericStudies,
-      studies: {
-        sma20: this.studiesData.sma20[studyIndex],
-        sma50: this.studiesData.sma50[studyIndex],
-        bbUpper: this.studiesData.bb.upper[studyIndex],
-        bbLower: this.studiesData.bb.lower[studyIndex],
-        rsi: this.studiesData.rsi[studyIndex],
-      },
-      active: { ...this.studies },
     });
     const valueText =
       chartValueLabel ??
@@ -2384,25 +2319,6 @@ export class AtlasChart {
     this.emit("tool", tool);
   }
 
-  setStudy(key: keyof StudiesFlags, enabled: boolean): void {
-    if (!(key in this.studies)) return;
-    this.studies[key] = !!enabled;
-    if (key === "rsi") this._relayout();
-    this.invalidate("full");
-    this._legendKey = "";
-    this._updateLegend(this.hover?.index ?? null);
-    this.emit("studies", { ...this.studies });
-    this._persistStateSoon();
-  }
-
-  /** @deprecated Volume is a generic study (`volume`) with pane/scale config. */
-  setVolumePane(enabled: boolean): void {
-    if (this.volumePane === !!enabled) return;
-    this.volumePane = !!enabled;
-    this._relayout();
-    this.invalidate("full");
-  }
-
   setStudies(instances: readonly StudyInstance[]): void {
     this.studyInstances = instances.map((instance) => ({
       ...instance,
@@ -2551,7 +2467,7 @@ export class AtlasChart {
     if (!this.layout) return;
     const length = this._seriesLength();
     const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
-    this.layout = computeLayout(this.layout.width, this.layout.height, this.studies.rsi, this.volumePane, this._studyPaneDescriptors());
+    this.layout = computeLayout(this.layout.width, this.layout.height, this._studyPaneDescriptors());
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     if (length) {

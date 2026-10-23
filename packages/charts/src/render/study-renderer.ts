@@ -446,7 +446,7 @@ function drawBandStudy(
  * enters the price scale or its autoscale.
  */
 export function drawStudyBands(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
-  if (state.chartType === "candle-volume" || state.chartType === "point-figure") return;
+  if (state.chartType === "point-figure") return;
   const band = studyBandRect(state.layout);
   for (const evaluation of state.studyEvaluations) {
     if (evaluation.error) continue;

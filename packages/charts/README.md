@@ -32,7 +32,8 @@ The migrated reference slice covers:
 - All twenty chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
   bars, classic HLC, high-low, line, line with markers, step line, area, HLC
   area, columns, baseline, Drawdowns, Renko, line break, Kagi, point & figure,
-  and Heikin Ashi, with volume, SMA 20, SMA 50, Bollinger Bands, and RSI 14.
+  and Heikin Ashi. The reference workspace seeds SMA 20, SMA 50, RSI, and volume
+  as generic study instances; there is no separate legacy indicator path.
 - A shared `ChartTypeRenderer` registry with a prepared-series contract:
   bar-aligned types use an identity source mapping, sequence-based types can
   supply display-to-source indices, and close-only scaling covers line, line
@@ -69,8 +70,9 @@ The migrated reference slice covers:
   painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
   a schema-generated settings dialog, and debounced autosave. Volume is a
   generic, removable study instance (main-pane lower band, dedicated 0..max
-  volume normalization) in the reference shell; the former overlay toggle
-  remains only as a deprecated engine flag for compatibility.
+  volume normalization) in the reference shell. The legacy `StudiesFlags`,
+  `computeStudies`, `setStudy`, `setVolumePane`, built-in RSI pane, and
+  SMA/BB/RSI overlay painters have been removed.
 - Explicit study scale policy: separate panes own isolated price/percent/
   bounded/percent scales, volume bands use their own normalization, visible
   main-pane price studies join the main autoscale, and incompatible same-pane
@@ -102,7 +104,7 @@ still an open decision; no external runtime is bundled.
 
 ```
 packages/charts/
-  src/core/       DOM-free models, data, scales, indicators, studies, drawings, documents
+  src/core/       DOM-free models, data, scales, pure study math, studies, drawings, documents
   src/render/     Canvas layers, layout, painters, themes, study renderer
   src/chart.ts    AtlasChart controller, input, commands, events
   src/browser.ts  Browser-only public exports

@@ -18,11 +18,8 @@ import type {
   DrawingHandleHover,
   DrawingType,
   HoverState,
-  PaneRect,
   PendingPreview,
   ScreenPoint,
-  StudiesData,
-  StudiesFlags,
   StudyPaneRect,
   Timeframe,
   VisibleRange,
@@ -141,7 +138,6 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
     drawingAlt: "#7DE3FF",
     chip: "#26323B",
     chipText: "#FFFFFF",
-    rsiBand: "rgba(229,184,255,0.06)",
   },
   colorblind: {
     bg: "#0B1014",
@@ -190,11 +186,9 @@ export interface RenderState {
   options: ChartTypeOptions;
   chartType: ChartType;
   visible: VisibleRange;
-  studies: StudiesData;
-  /** Declarative study framework results, separate from the legacy compact studies. */
+  /** Declarative study framework results, rendered by the generic study pipeline. */
   studyEvaluations: StudyEvaluation[];
   compareOverlays: CompareOverlay[];
-  show: StudiesFlags;
   timeframe: Timeframe;
   symbol: string;
   hover: HoverState | null;
@@ -205,15 +199,12 @@ export interface RenderState {
   pending: PendingPreview | null;
   alerts: readonly AlertDefinition[];
   showCurrentPrice: boolean;
-  rsiLabel: string;
   screenFor: (drawing: Drawing) => ScreenPoint[];
 }
 
 export function computeLayout(
   width: number,
   height: number,
-  hasRsi: boolean,
-  hasVolumePane = false,
   studyPanes: readonly { id: string; title: string }[] = [],
 ): ChartLayout {
   const priceAxisW = width < 720 ? 56 : 64;
@@ -221,30 +212,14 @@ export function computeLayout(
   const top = 8;
   const plotRight = Math.max(80, width - priceAxisW);
   const plotBottom = Math.max(80, height - timeAxisH);
-  const contentHeight = plotBottom - top;
   const gap = 8;
-  const rsiHeight = hasRsi ? clamp(contentHeight * 0.20, 72, 118) : 0;
-  const volumeHeight = hasVolumePane ? clamp(contentHeight * 0.15, 44, 84) : 0;
-
-  let cursor = plotBottom;
-  let rsi: PaneRect | null = null;
-  if (hasRsi) {
-    rsi = { top: cursor - rsiHeight, bottom: cursor, height: rsiHeight };
-    cursor -= rsiHeight + gap;
-  }
-  let volume: PaneRect | null = null;
-  if (hasVolumePane) {
-    volume = { top: cursor - volumeHeight, bottom: cursor, height: volumeHeight };
-    cursor -= volumeHeight + gap;
-  }
-
   const paneCount = studyPanes.length;
-  const availableForStudies = Math.max(0, cursor - top - 90);
+  const availableForStudies = Math.max(0, plotBottom - top - 90);
   const paneHeight = paneCount
     ? clamp(availableForStudies / paneCount - gap, 36, 112)
     : 0;
   const panes: StudyPaneRect[] = [];
-  let paneBottom = cursor;
+  let paneBottom = plotBottom;
   for (let index = paneCount - 1; index >= 0; index -= 1) {
     const descriptor = studyPanes[index];
     if (!descriptor) continue;
@@ -258,7 +233,7 @@ export function computeLayout(
     };
     paneBottom = topEdge - gap;
   }
-  const mainBottom = Math.max(top + 90, paneCount ? paneBottom : cursor);
+  const mainBottom = Math.max(top + 90, paneCount ? paneBottom : plotBottom);
 
   return {
     width,
@@ -271,8 +246,6 @@ export function computeLayout(
     priceAxisW,
     timeAxisH,
     main: { top, bottom: mainBottom, height: mainBottom - top },
-    volume,
-    rsi,
     studyPanes: panes,
     volumeHeight: clamp((mainBottom - top) * 0.14, 26, 84),
   };
@@ -333,61 +306,13 @@ function createLayer(host: HTMLElement, name: LayerName): Layer {
   return { canvas, ctx };
 }
 
-export function rsiY(value: number, pane: PaneRect): number {
-  const pad = 8;
-  return pane.top + pad + (1 - clamp(value, 0, 100) / 100) * (pane.height - pad * 2);
-}
-
-export function rsiValueAt(y: number, pane: PaneRect): number {
-  const pad = 8;
-  const t = 1 - (y - (pane.top + pad)) / Math.max(1, pane.height - pad * 2);
-  return clamp(t * 100, 0, 100);
-}
-
 function priceLabel(scale: PriceScale, price: number): string {
   return scale.label(scale.project(price));
 }
 
-function strokeSeries(
-  ctx: CanvasRenderingContext2D,
-  values: readonly (number | null)[],
-  visible: VisibleRange,
-  xFor: (index: number) => number,
-  yFor: (value: number) => number,
-  color: string,
-  width = 1.5,
-  studyIndexAt?: (index: number) => number,
-): void {
-  ctx.save();
-  ctx.beginPath();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  let drawing = false;
-  for (let i = visible.from; i <= visible.to; i += 1) {
-    const value = values[studyIndexAt ? studyIndexAt(i) : i];
-    if (value == null || !Number.isFinite(value)) {
-      drawing = false;
-      continue;
-    }
-    const x = xFor(i);
-    const y = yFor(value);
-    if (!drawing) {
-      ctx.moveTo(x, y);
-      drawing = true;
-    } else {
-      ctx.lineTo(x, y);
-    }
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
 export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, visible, timeframe, symbol } = state;
-  const { width, height, plotRight, plotBottom, main, rsi, volume, priceAxisW } = layout;
-  const lowestBottom = rsi?.bottom ?? volume?.bottom ?? plotBottom;
+  const { width, height, plotRight, plotBottom, main, priceAxisW } = layout;
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = theme.bg;
@@ -397,24 +322,6 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   ctx.fillStyle = theme.axis;
   ctx.fillRect(plotRight, 0, priceAxisW, height);
   ctx.fillRect(0, plotBottom, plotRight, height - plotBottom);
-  if (rsi) {
-    ctx.fillStyle = theme.pane;
-    ctx.fillRect(0, rsi.top, plotRight, rsi.height);
-  }
-  if (volume) {
-    ctx.fillStyle = theme.pane;
-    ctx.fillRect(0, volume.top, plotRight, volume.height);
-    ctx.strokeStyle = theme.separator;
-    ctx.beginPath();
-    ctx.moveTo(0, volume.top + 0.5);
-    ctx.lineTo(width, volume.top + 0.5);
-    ctx.stroke();
-    ctx.fillStyle = theme.muted;
-    ctx.textAlign = "left";
-    ctx.font = `600 10px ${FONT_STACK}`;
-    ctx.fillText("VOL", 10, volume.top + 12);
-    ctx.font = `11px ${FONT_STACK}`;
-  }
   for (const pane of layout.studyPanes) {
     ctx.fillStyle = theme.pane;
     ctx.fillRect(0, pane.top, plotRight, pane.height);
@@ -485,38 +392,6 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     }
   }
 
-  // RSI guides.
-  if (rsi) {
-    ctx.fillStyle = theme.rsiBand ?? "rgba(199,162,219,0.035)";
-    ctx.fillRect(0, rsiY(70, rsi), plotRight, rsiY(30, rsi) - rsiY(70, rsi));
-    ctx.strokeStyle = theme.separator;
-    ctx.beginPath();
-    ctx.moveTo(0, rsi.top + 0.5);
-    ctx.lineTo(width, rsi.top + 0.5);
-    ctx.stroke();
-
-    for (const level of [70, 30]) {
-      const y = Math.round(rsiY(level, rsi)) + 0.5;
-      ctx.save();
-      ctx.strokeStyle = theme.grid;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(plotRight, y);
-      ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = theme.faint;
-      ctx.textAlign = "left";
-      ctx.fillText(String(level), plotRight + 8, y);
-    }
-
-    ctx.fillStyle = theme.muted;
-    ctx.textAlign = "left";
-    ctx.font = `600 10px ${FONT_STACK}`;
-    ctx.fillText(state.rsiLabel, 10, rsi.top + 12);
-    ctx.font = `11px ${FONT_STACK}`;
-  }
-
   // Vertical time grid + labels.
   const ticks = timeTicks(timeScale, visible);
   let previousYear: number | null = null;
@@ -530,7 +405,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 
     const x = Math.round(tick.x) + 0.5;
     const top = main.top;
-    const bottom = lowestBottom;
+    const bottom = plotBottom;
     if (theme.gridVerticalVisible !== false) {
       ctx.strokeStyle = theme.grid;
       ctx.beginPath();
@@ -559,8 +434,8 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 }
 
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, priceScale, timeScale, bars, series, options, chartType, visible, studies, show } = state;
-  const { plotRight, main, rsi, volume } = layout;
+  const { layout, theme, priceScale, timeScale, bars, series, options, chartType, visible } = state;
+  const { plotRight, main } = layout;
   ctx.clearRect(0, 0, layout.width, layout.height);
 
   ctx.save();
@@ -570,42 +445,6 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
 
   const xFor = (index: number): number => timeScale.xForIndex(index);
   const yFor = (price: number): number => priceScale.toY(price);
-
-  // Volume histogram sits behind the price series unless a dedicated pane is
-  // available. CandleVolume forces it on; point & figure stores box counts in
-  // `v`, so it never renders volume.
-  const showVolume =
-    chartType === "candle-volume" || (show.volume && chartType !== "point-figure");
-  let maxVolume = 0;
-  if (showVolume) {
-    for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = bars[i];
-      if (bar) maxVolume = Math.max(maxVolume, bar.v);
-    }
-  }
-  if (showVolume && !volume) {
-    const volumeTop = main.bottom - layout.volumeHeight;
-    const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
-    const volumeUp = theme.volumeUp ?? theme.upSoft;
-    const volumeDown = theme.volumeDown ?? theme.downSoft;
-    ctx.save();
-    ctx.globalAlpha = theme.volumeOpacity ?? 1;
-    for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = bars[i];
-      if (!bar) continue;
-      const x = xFor(i);
-      if (x < -12 || x > plotRight + 12) continue;
-      const height = (bar.v / Math.max(1, maxVolume)) * layout.volumeHeight;
-      ctx.fillStyle = bar.c >= bar.o ? volumeUp : volumeDown;
-      ctx.fillRect(x - barWidth / 2, main.bottom - height, barWidth, height);
-    }
-    ctx.restore();
-    ctx.strokeStyle = theme.grid;
-    ctx.beginPath();
-    ctx.moveTo(0, Math.round(volumeTop) + 0.5);
-    ctx.lineTo(plotRight, Math.round(volumeTop) + 0.5);
-    ctx.stroke();
-  }
 
   // Generic volume studies draw into the lower chart band before the price
   // series, so candles/wicks stay legible and the time axis remains shared.
@@ -656,100 +495,7 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.restore();
   }
 
-  // Price studies do not share a value domain with the drawdown series.
-  const showPriceStudies = chartType !== "drawdown";
-
-  // Bollinger band.
-  if (show.bb && showPriceStudies) {
-    const { upper, lower, middle } = studies.bb;
-    ctx.save();
-    ctx.beginPath();
-    let started = false;
-    for (let i = visible.from; i <= visible.to; i += 1) {
-      const value = upper[series.studyIndexAt(i)];
-      if (value == null) continue;
-      const x = xFor(i);
-      if (!started) { ctx.moveTo(x, yFor(value)); started = true; }
-      else ctx.lineTo(x, yFor(value));
-    }
-    for (let i = visible.to; i >= visible.from; i -= 1) {
-      const value = lower[series.studyIndexAt(i)];
-      if (value == null) continue;
-      ctx.lineTo(xFor(i), yFor(value));
-    }
-    ctx.closePath();
-    ctx.fillStyle = theme.bbFill;
-    ctx.fill();
-    ctx.strokeStyle = theme.bbLine;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.restore();
-    strokeSeries(ctx, middle, visible, xFor, yFor, theme.bbLine, 1, series.studyIndexAt);
-  }
-
-  if (show.sma20 && showPriceStudies) {
-    strokeSeries(ctx, studies.sma20, visible, xFor, yFor, theme.sma20, 1.6, series.studyIndexAt);
-  }
-  if (show.sma50 && showPriceStudies) {
-    strokeSeries(ctx, studies.sma50, visible, xFor, yFor, theme.sma50, 1.6, series.studyIndexAt);
-  }
-
   ctx.restore();
-
-  // Dedicated volume pane with an independent visible-range maximum.
-  if (showVolume && volume) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, volume.top, plotRight, volume.height);
-    ctx.clip();
-    const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
-    const innerHeight = Math.max(8, volume.height - 18);
-    const volumeUp = theme.volumeUp ?? theme.upSoft;
-    const volumeDown = theme.volumeDown ?? theme.downSoft;
-    ctx.globalAlpha = theme.volumeOpacity ?? 1;
-    for (let i = visible.from; i <= visible.to; i += 1) {
-      const bar = bars[i];
-      if (!bar) continue;
-      const x = xFor(i);
-      if (x < -12 || x > plotRight + 12) continue;
-      const height = (bar.v / Math.max(1, maxVolume)) * innerHeight;
-      ctx.fillStyle = bar.c >= bar.o ? volumeUp : volumeDown;
-      ctx.fillRect(x - barWidth / 2, volume.bottom - height, barWidth, height);
-    }
-    ctx.restore();
-  }
-
-  // RSI pane.
-  if (show.rsi && rsi) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, rsi.top, plotRight, rsi.height);
-    ctx.clip();
-    const values = studies.rsi;
-    const rsiYFor = (value: number): number => rsiY(value, rsi);
-
-    // Soft area under the line.
-    ctx.beginPath();
-    let started = false;
-    for (let i = visible.from; i <= visible.to; i += 1) {
-      const value = values[series.studyIndexAt(i)];
-      if (value == null) continue;
-      const x = xFor(i);
-      const y = rsiYFor(value);
-      if (!started) { ctx.moveTo(x, y); started = true; }
-      else ctx.lineTo(x, y);
-    }
-    if (started) {
-      ctx.lineTo(xFor(visible.to), rsi.bottom - 8);
-      ctx.lineTo(xFor(visible.from), rsi.bottom - 8);
-      ctx.closePath();
-      ctx.fillStyle = theme.rsiFill;
-      ctx.fill();
-    }
-
-    strokeSeries(ctx, values, visible, xFor, rsiYFor, theme.rsi, 1.5, series.studyIndexAt);
-    ctx.restore();
-  }
 
   drawStudyEvaluations(ctx, state);
 }
@@ -1065,8 +811,8 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   ctx.clearRect(0, 0, layout.width, layout.height);
   if (!drawings.length && !pending) return;
 
-  const { main, rsi } = layout;
-  const bottom = rsi ? rsi.bottom : layout.plotBottom;
+  const { main } = layout;
+  const bottom = layout.plotBottom;
 
   ctx.save();
   ctx.beginPath();
@@ -1204,7 +950,7 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
 
 export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, hover, lastBar } = state;
-  const { width, plotRight, plotBottom, main, rsi, priceAxisW } = layout;
+  const { width, plotRight, plotBottom, main, priceAxisW } = layout;
   ctx.clearRect(0, 0, width, layout.height);
   if (!lastBar) return;
 
@@ -1298,15 +1044,14 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.setLineDash(crosshairDash);
       ctx.beginPath();
       ctx.moveTo(x, main.top);
-      ctx.lineTo(x, rsi ? rsi.bottom : plotBottom);
+      ctx.lineTo(x, plotBottom);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.globalAlpha = 1;
 
       const inMain = hover.y >= main.top && hover.y <= main.bottom;
-      const inRsi = !!rsi && hover.y >= rsi.top && hover.y <= rsi.bottom;
 
-      if (inMain || inRsi) {
+      if (inMain) {
         ctx.strokeStyle = theme.crosshair;
         ctx.globalAlpha = 0.75;
         ctx.setLineDash(crosshairDash);
@@ -1317,10 +1062,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
 
-        let label: string;
-        if (inMain) label = priceLabel(priceScale, priceScale.fromY(hover.y));
-        else if (rsi) label = `RSI ${rsiValueAt(hover.y, rsi).toFixed(1)}`;
-        else label = "";
+        const label = priceLabel(priceScale, priceScale.fromY(hover.y));
 
         const chipH = 18;
         const chipW = Math.max(52, priceAxisW - 10);

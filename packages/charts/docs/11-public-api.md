@@ -54,7 +54,6 @@ const chart = new AtlasChart(hostElement, {
 | `setScaleMode(mode)` | Linear/log/percent. Drawdowns force a percent-labelled value scale. |
 | `setTheme(name)` | `dark`, `light`, `high-contrast`, `colorblind`. |
 | `getSettings()` / `setSettings(patch)` / `resetSettings()` | Symbol/chart-type appearance, status line, scales, canvas, alerts, events, trading placeholders, wheel mode, and momentum. |
-| `setVolumePane(enabled)` | Deprecated compatibility flag for the inbuilt overlay. Use a generic `volume` study instead. |
 | `setStudies(instances)` | Replace generic study instances. |
 | `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |
 | `updateStudy(id, inputs)` | Merge input values and re-evaluate. |
@@ -123,14 +122,17 @@ Visibility, Pane, and Scale sections from them.
   the supported band placement.
 - Duplicate instances of one study type receive sequence-safe ids and distinct
   legend labels.
+- The legacy indicator surface (`StudiesFlags`, `computeStudies`, legacy study
+  arrays, `setStudy`, `setVolumePane`, built-in RSI pane, and hard-coded
+  SMA/BB/RSI overlays) is removed. Add/remove/configure generic studies instead.
 
 ## Events
 
 `AtlasChartOptions` accepts `on<Event>` callbacks for:
 
-`symbol` · `chartType` · `studies` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings`
+`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings`
 
-`LegendPayload` carries source OHLC, previous close, change, display-derived value, study values, and active study flags.
+`LegendPayload` carries source OHLC, previous close, change, display-derived value, and generic study rows. There is no legacy study-flag payload.
 `DrawingSettingsPayload` carries `{ id, type }` and fires when a double-click requests the expanded drawing settings UI.
 
 `CrosshairPayload` carries the hovered display index, timestamp, price, pixel
@@ -147,7 +149,7 @@ workspace:
 | --- | --- |
 | `WORKSPACE_LAYOUTS` / `workspaceLayout(id)` | `1x1`, `1x2`, `1x3`, `2x2`, `2x3`, `1x4`, `2x4`, and flexible `3x3` with 5–9 cells. |
 | `createWorkspaceState()` / `resizeWorkspace()` | Create a valid workspace; preserve existing cells and create/remove only the minimum tail when switching layouts. |
-| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed the generic main-pane volume study. |
+| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed generic SMA 20, SMA 50, RSI, and main-pane volume instances. |
 | `WorkspaceTracks` / `workspaceGridShape()` | Normalized splitter weights per axis and the visual row/column shape for the current layout and cell count. |
 | `normalizeTrackSizes()` / `reconcileTrackSizes()` | Clamp/normalize track weights and preserve leading ratios across layouts. |
 | `moveTrackBoundary()` / `equalizeTrackBoundary()` / `setWorkspaceTrackSizes()` / `resetWorkspaceTrackSizes()` | Pure splitter drag, pair reset, persisted update and full-axis reset helpers. |

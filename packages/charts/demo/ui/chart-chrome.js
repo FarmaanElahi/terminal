@@ -7,6 +7,7 @@ import {
   shouldRevealChartToolbar,
 } from "../../src/core/chart-chrome.js";
 import { formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
+import { timeframeLabel } from "../../src/core/timeframe.js";
 import { icon } from "./icons.js";
 
 function price(value) {
@@ -164,7 +165,7 @@ export function createChartLegend(options) {
 
   function setIdentity(source, { resetValues = false } = {}) {
     const nextSymbol = source?.symbol ?? chart.symbol;
-    const nextTimeframe = source?.timeframe ?? chart.timeframe;
+    const nextTimeframe = timeframeLabel(source?.timeframe ?? chart.timeframe);
     const nextChartType = source?.chartType ?? chart.chartType;
     const info = SYMBOL_INFO[nextSymbol];
     symbol.textContent = nextSymbol;
@@ -379,7 +380,7 @@ export function createChartToolbar(options) {
   root.className = "chart-toolbar";
   root.dataset.cellToolbar = cellId;
   root.setAttribute("role", "toolbar");
-  root.setAttribute("aria-label", `${chart.symbol} ${chart.timeframe} chart controls`);
+  root.setAttribute("aria-label", `${chart.symbol} ${timeframeLabel(chart.timeframe)} chart controls`);
   root.setAttribute("aria-hidden", "true");
 
   let visible = false;
@@ -494,7 +495,7 @@ export function createChartToolbar(options) {
   root.addEventListener("pointerleave", onPointerLeaveToolbar);
 
   function setIdentity(source) {
-    root.setAttribute("aria-label", `${source.symbol} ${source.timeframe} chart controls`);
+    root.setAttribute("aria-label", `${source.symbol} ${timeframeLabel(source.timeframe)} chart controls`);
   }
 
   return {

@@ -16,6 +16,7 @@ import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, normali
 import type { ChartSettings } from "./chart-settings.js";
 import type { StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
 import type { ChartType, Drawing, PriceScaleMode, Timeframe } from "./types.js";
+import { formatTimeframe, parseTimeframe, timeframeEquals } from "./timeframe.js";
 
 export type WorkspaceLayoutId =
   | "1x1"
@@ -154,7 +155,6 @@ const DEFAULT_TYPES: readonly ChartType[] = [
   "step",
 ];
 
-const TIMEFRAMES = new Set<Timeframe>(["1D", "1W", "1M"]);
 const SCALE_MODES = new Set<PriceScaleMode>(["linear", "log", "percent"]);
 const SYNC_KEYS: readonly WorkspaceSyncKey[] = [
   "symbol",
@@ -234,6 +234,7 @@ export const DEFAULT_WORKSPACE_STUDIES: readonly StudyInstance[] = [
 function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
   return {
     ...cell,
+    timeframe: typeof cell.timeframe === "string" ? cell.timeframe : { ...cell.timeframe },
     chartTypeOptions: { ...cell.chartTypeOptions },
     studyInstances: cell.studyInstances.map(cloneStudy),
     settings: cloneChartSettings(cell.settings),
@@ -526,7 +527,10 @@ export function setWorkspaceSyncFlag(
 }
 
 export function serializeWorkspaceState(state: WorkspaceState): string {
-  return JSON.stringify(state);
+  return JSON.stringify({
+    ...state,
+    cells: state.cells.map((cell) => ({ ...cell, timeframe: formatTimeframe(cell.timeframe) })),
+  });
 }
 
 function parseSync(value: unknown): WorkspaceSyncFlags {
@@ -599,10 +603,7 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
     typeof value.symbol === "string" && value.symbol.trim().length > 0 && value.symbol.length <= 24
       ? value.symbol.trim().toUpperCase()
       : undefined;
-  const timeframe =
-    typeof value.timeframe === "string" && TIMEFRAMES.has(value.timeframe as Timeframe)
-      ? (value.timeframe as Timeframe)
-      : undefined;
+  const timeframe = parseTimeframe(value.timeframe) ?? undefined;
   const chartType =
     typeof value.chartType === "string" && isChartType(value.chartType) ? value.chartType : undefined;
   const scaleMode =
@@ -762,7 +763,7 @@ export function planWorkspaceSync(input: WorkspaceSyncPlanInput): WorkspaceSyncD
   if (change.kind === "interval") {
     if (!flags.interval) return dispatches;
     for (const target of targets) {
-      if (target.id !== origin.id && target.timeframe !== change.timeframe) {
+      if (target.id !== origin.id && !timeframeEquals(target.timeframe, change.timeframe)) {
         dispatches.push({ targetId: target.id, action: { type: "interval", timeframe: change.timeframe } });
       }
     }

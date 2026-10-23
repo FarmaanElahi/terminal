@@ -220,32 +220,37 @@ button { -webkit-tap-highlight-color: transparent; }
   pointer-events: none;
 }
 
-.segmented {
+.timeframe-control {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 1px;
-  padding: 2px;
+  gap: 5px;
+  height: 32px;
+  padding: 0 6px 0 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel-2);
   flex: 0 0 auto;
 }
-.segmented button {
-  height: 26px;
-  padding: 0 10px;
+.timeframe-control__select {
+  appearance: none;
+  width: 82px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
   background: transparent;
-  color: var(--muted);
-  font-size: 11.5px;
+  color: var(--text);
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
 }
-.segmented button:hover { color: var(--text); background: var(--active-bg); }
-.segmented button.is-active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+.timeframe-control__select option,
+.timeframe-control__select optgroup { background: var(--panel); color: var(--text); }
+.timeframe-control__chev {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
 }
 
 .chart-type-control {
@@ -570,7 +575,7 @@ button { -webkit-tap-highlight-color: transparent; }
   font-size: 12px;
   transition: opacity 160ms ease, visibility 160ms ease;
 }
-.chart-loading.is-hidden { opacity: 0; visibility: hidden; }
+.chart-loading.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
 .chart-loading.is-hidden .spinner { animation: none; }
 .spinner {
   width: 16px;
@@ -880,7 +885,8 @@ kbd {
   .btn__label { display: none; }
   #replay-btn { display: none; }
   #alerts-btn { display: none; }
-  .segmented button { padding: 0 8px; }
+  .timeframe-control { padding: 0 4px 0 7px; }
+  .timeframe-control__select { width: 76px; }
   .workspace { grid-template-columns: 40px minmax(0, 1fr); padding: 10px; gap: 8px; }
   .tool { width: 30px; height: 30px; }
   .statusbar__group--right span:nth-child(3),
@@ -903,7 +909,8 @@ kbd {
   .brand { gap: 0; }
   .symbol-control { padding: 0 4px 0 8px; gap: 5px; }
   .symbol-control__select { width: 46px; font-size: 12px; }
-  .segmented button { padding: 0 6px; font-size: 11px; }
+  .timeframe-control { padding: 0 3px 0 6px; }
+  .timeframe-control__select { width: 60px; font-size: 11px; }
   .topbar__actions { gap: 4px; }
   #scale-btn { display: none; }
   #help-btn { display: none; }
@@ -919,7 +926,7 @@ kbd {
   .topbar { gap: 6px; padding: 0 8px; }
   .brand__mark { width: 24px; height: 24px; }
   .symbol-control__select { width: 42px; }
-  .segmented button { padding: 0 5px; }
+  .timeframe-control__select { width: 56px; }
   #theme-btn { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

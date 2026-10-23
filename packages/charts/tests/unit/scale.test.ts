@@ -110,7 +110,7 @@ describe("scale", () => {
     expect(scale.barSpacing).toBe(2);
   });
 
-  it("translates bars by pixels and clamps at both edges", () => {
+  it("translates bars by pixels and clamps at the configured empty margins", () => {
     const scale = new TimeScale();
     scale.setBounds(0, 500);
     scale.barSpacing = 10;
@@ -119,19 +119,45 @@ describe("scale", () => {
     closeTo(scale.firstBar, 47);
     scale.firstBar = -100;
     scale.clampToData(1000);
-    expect(scale.firstBar).toBe(-4);
+    expect(scale.firstBar).toBe(-5);
     scale.firstBar = 10_000;
     scale.clampToData(1000);
-    expect(scale.firstBar).toBe(1000 - 50 + 4);
+    expect(scale.firstBar).toBe(1000 - 50 + 5);
+
+    scale.marginLeft = 12;
+    scale.marginRight = 8;
+    scale.firstBar = -100;
+    scale.clampToData(1000);
+    expect(scale.firstBar).toBe(-12);
+    scale.firstBar = 10_000;
+    scale.clampToData(1000);
+    expect(scale.firstBar).toBe(1000 - 50 + 8);
   });
 
-  it("leaves a right margin when scrolling to latest", () => {
+  it("keeps a configurable right margin when scrolling to latest", () => {
     const scale = new TimeScale();
     scale.setBounds(0, 800);
-    scale.scrollToLatest(500, 100, 4);
+    scale.scrollToLatest(500, 100);
     closeTo(scale.barSpacing, 8);
-    closeTo(scale.firstBar, 500 - 100 + 4);
+    closeTo(scale.firstBar, 500 - 100 + 5);
     expect(scale.isAtRight(500)).toBe(true);
+
+    scale.marginRight = 18;
+    scale.scrollToLatest(500, 100);
+    closeTo(scale.firstBar, 500 - 100 + 18);
+  });
+
+  it("applies asymmetric price margins", () => {
+    const scale = new PriceScale();
+    scale.setBounds(0, 100);
+    scale.setPriceRangeWithMargins(100, 200, 20, 10);
+    expect(scale.min).toBe(90);
+    expect(scale.max).toBe(220);
+    expect(scale.toY(200)).toBeGreaterThan(0);
+    expect(scale.toY(100)).toBeLessThan(100);
+    scale.setPriceRangeWithMargins(100, 200, 0, 0);
+    expect(scale.min).toBe(100);
+    expect(scale.max).toBe(200);
   });
 
   it("keeps time ticks inside the plot", () => {

@@ -207,12 +207,22 @@ interface SeriesKey {
 }
 
 type Timeframe =
-  | "1m" | "5m" | "15m" | "30m" | "1h" | "4h"
+  | "1s" | "5s" | "15s" | "30s"
+  | "1m" | "3m" | "5m" | "15m" | "30m"
+  | "1h" | "2h" | "4h"
   | "1D" | "1W" | "1M" | "3M" | "12M"
   | { type: "tick"; value: number }
   | { type: "volume"; value: number }
   | { type: "range"; value: number };
 ```
+
+Canonical IDs are stable strings. Built-ins keep their legacy spelling
+(`1D`, `1W`, `1M`) so old chart documents, drawing buckets and localStorage
+keys round-trip unchanged. Object-based custom bars serialize as
+`tick:100`, `volume:100000` and `range:0.5`; `formatTimeframe`,
+`parseTimeframe` and `normalizeTimeframe` are the only conversion points.
+Chart documents and workspace documents store the canonical string, while
+runtime callers may pass either the canonical string or the object form.
 
 Bar storage is a typed, append-only buffer plus a cap. The current engine supports a 50k-bar cap; Atlas stores a **window** with explicit `startIndex` mapping so old data can be evicted without breaking the visible viewport. When prepending older data, indices shift and the viewport is rebased by the number of inserted bars.
 
@@ -422,11 +432,24 @@ The observed engine behaves like an index-based chart: bar spacing is uniform, w
 interface ViewportState {
   firstBar: number;        // fractional index at the left plot edge
   barSpacing: number;      // logical CSS px per bar
-  rightOffset: number;     // bars of empty space at the right edge
+  rightOffset: number;     // positive = empty bars after the last data bar
   price: PriceViewport;    // per pane
   paneHeights: number[];
 }
 ```
+
+The time scale exposes configurable `marginLeft` and `marginRight` in bars
+(default 5 each, with a minimum right margin of 5 in settings). Clamping,
+zoom, pan, inertia, `scrollToLatest`, `fitContent` and `setViewport` all use
+those margins, so the chart can rest in empty space on either side of the
+data. A right-pinned chart remains pinned at the configured right margin.
+`getViewport().rightOffset` is positive at that margin and negative once the
+viewport has been panned into older history.
+
+`settings.viewport.resetOnSymbolChange` (default on) controls symbol switches:
+on resets to the default latest view; off preserves bar spacing and the
+relative right offset where the new data permits, then clamps to the new
+bounds. Timeframe changes always use the normal latest-view load behavior.
 
 Benefits:
 
@@ -439,14 +462,39 @@ For a future “time-proportional” mode, add a `TimeAxisMode` transform. Do no
 
 ### 6.2 Resampling
 
-`resampleBars(bars, targetTimeframe, session, timezone)` is pure and deterministic. It groups by calendar boundary in the **session timezone**, not the browser timezone:
+`resampleBars(bars, targetTimeframe, { session })` is pure and deterministic. It groups by calendar boundary in the **session timezone**, not the browser timezone:
 
-- Weekly: group by ISO week or exchange week; open = first bar’s open; high/low = extrema; close = last close; volume = sum; time = first bar’s open (or session open, configurable).
-- Monthly/quarterly/yearly: calendar boundaries.
-- Intraday: minute buckets anchored to the session open, not UTC midnight.
-- Tick/volume/range bars: consume source trades/bars until the threshold; emit a new bar; keep a remainder.
+- Weekly: exchange-local week start (Monday); open = first bar’s open; high/low = extrema; close = last close; volume = sum; time = first bar’s open.
+- Monthly/quarterly/yearly: exchange-local calendar boundaries, with `3M` = calendar quarter and `12M` = calendar year.
+- Intraday seconds/minutes/hours: buckets anchored to the session open (`09:30` by default), not UTC midnight. Timestamps are the bucket start converted DST-safely back to UTC.
+- Tick/volume/range bars: consume a trade stream until the threshold; the crossing trade closes the bar, a final partial bar is kept, and a remainder never leaks into the next bar.
 
-Tests must cover DST transitions, half-days, holidays, missing bars, and feeds that deliver bars out of order.
+Input may be unsorted or contain nulls/gaps; output is sorted by time. The
+default session is explicit UTC so callers that omit session metadata never
+fall back to the browser timezone. Full exchange holiday and half-day
+calendars remain a documented gap; the engine never invents or drops bars to
+simulate them.
+
+### 6.2.1 Calendar-aware grid
+
+Vertical grid lines and labels are selected from calendar candidates, not from
+arbitrary index steps. Candidate families are:
+
+- intraday: 1/5/15/30 minutes, 1/2/4 hours, day boundaries;
+- daily: 1/2/5/7/14/30/90/180/365/730 days, represented as day, week, month and
+  year calendar buckets;
+- weekly: 1/2/4/13/26/52 weeks, then months and years;
+- monthly: 1/2/3/6/12/24/36/60/120 months;
+- tick/volume/range: deterministic 1/2/5/10/20/50/100/… bar-count steps.
+
+`timeTicks` walks the candidates from smallest to largest and chooses the first
+whose actual rendered gaps clear the target label gap (96 px). Bucket keys are
+computed in the exchange/session timezone (month starts, year starts, Monday
+week starts, session/day starts), and labels match the chosen granularity:
+times for intraday, dates for days/weeks, month-year for month buckets and
+years for year buckets. A partial first bucket at the left edge is skipped
+rather than forcing the whole grid coarser. Index-only stepping remains only
+as a fallback for callers without bars/timeframe metadata.
 
 ### 6.3 Sessions
 
@@ -489,11 +537,11 @@ Never use `Date#getDay()` on a UTC timestamp to decide a trading day. Convert to
 Per pane, collect:
 
 - data high/low for visible bars, including study overlays that opt into the scale;
-- optional margins from settings;
+- asymmetric top/bottom margins from settings (default 20% each; the main chart uses `settings.margins`);
 - study-specific ranges (RSI fixed 0–100, volume 0–max, profiles, etc.);
 - projection lines, alerts, and drawings only if the user enables “include drawings.”
 
-Padding is a fraction of the visible range, with minimum pixel padding. The production scale must support:
+Padding is a percentage of the visible price range on each side. The production scale must support:
 
 - manual price range (drag the axis, type values);
 - lock scale while panning;

@@ -337,7 +337,14 @@ if (pixelEnergy(hoveredHandlePixel) <= pixelEnergy(normalHandlePixel) + 80) {
 }
 report.handleHover.normalPixel = normalHandlePixel;
 report.handleHover.hoveredPixel = hoveredHandlePixel;
-await page.mouse.move(chartBox.x + bodyMidpoint.x + 48, chartBox.y + bodyMidpoint.y + 30);
+const bodyMidpointAfterMove = await page.evaluate(() => {
+  const chart = window.__chart;
+  const points = chart.drawings[0]?.points ?? [];
+  const a = points[0] ? chart._screenForPoint(points[0]) : { x: 0, y: 0 };
+  const b = points[1] ? chart._screenForPoint(points[1]) : a;
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+});
+await page.mouse.move(chartBox.x + bodyMidpointAfterMove.x, chartBox.y + bodyMidpointAfterMove.y);
 await page.waitForTimeout(80);
 const bodyCursor = await page.evaluate(() => getComputedStyle(document.querySelector(".atlas-canvas--overlay")).cursor);
 if (bodyCursor !== "move") throw new Error(`Drawing body cursor was ${bodyCursor}, expected move.`);
@@ -1130,8 +1137,9 @@ report.afterAutoscale = await state();
 if (report.afterAutoscale.manualScale) throw new Error("Double-click did not clear manual scale mode.");
 
 // Switch timeframe (async loading path).
-await page.locator('[data-timeframe="1W"]').click();
-await page.waitForTimeout(450);
+await page.locator("#timeframe-select").selectOption("1W");
+await page.waitForFunction(() => window.__chart.timeframe === "1W" && window.__chart.store.length > 0);
+await page.waitForTimeout(250);
 report.afterWeekly = await state();
 
 // Theme matrix.
@@ -1637,8 +1645,9 @@ await page.waitForTimeout(260);
 const beforeReload = await state();
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(300);
-await page.locator('[data-timeframe="1W"]').click();
-await page.waitForTimeout(450);
+await page.locator("#timeframe-select").selectOption("1W");
+await page.waitForFunction(() => window.__chart.timeframe === "1W" && window.__chart.store.length > 0);
+await page.waitForTimeout(250);
 const afterReload = await state();
 const afterStudyConfig = await studyConfigOf();
 report.persistence = { beforeReload, afterReload, beforeStudyConfig, afterStudyConfig };
@@ -2057,8 +2066,13 @@ if (viewportAfterPan.two.firstBar >= viewportAfterZoom.two.firstBar || viewportA
 }
 await page.locator('[data-cell-toolbar="cell-2"] [data-chart-action="latest"]').click();
 await page.waitForTimeout(120);
-const viewportAfterLatest = await page.evaluate(() => window.__workspace.getChart("cell-2").getViewport());
-if (viewportAfterLatest.rightOffset > 1.5) throw new Error("Toolbar reset did not scroll cell 2 to the latest bars.");
+const viewportAfterLatest = await page.evaluate(() => {
+  const chart = window.__workspace.getChart("cell-2");
+  return { ...chart.getViewport(), marginRight: chart.timeScale.marginRight };
+});
+if (Math.abs(viewportAfterLatest.rightOffset - viewportAfterLatest.marginRight) > 1.5) {
+  throw new Error("Toolbar reset did not scroll cell 2 to the latest bars.");
+}
 report.workspaceToolbarAction = { viewportBeforeToolbar, viewportAfterZoom, viewportAfterPan, viewportAfterLatest };
 
 await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
@@ -2613,7 +2627,7 @@ for (const before of workspaceBeforeReload.cells) {
 
 if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
 await page.locator('[data-workspace-sync="interval"]').check({ force: true });
-await page.locator('[data-timeframe="1W"]').click();
+await page.locator("#timeframe-select").selectOption("1W");
 await page.waitForFunction(
   () => window.__workspace.cells.every((cell) => cell.chart.timeframe === "1W"),
   null,
@@ -2702,6 +2716,432 @@ if (report.workspaceReset.layout !== "1x1" || report.workspaceReset.cells !== 1 
 if (Object.values(report.workspaceReset.sync).some(Boolean)) {
   throw new Error("Workspace reset did not clear synchronization flags.");
 }
+
+// Full timeframe contract: every built-in interval plus tick/volume/range
+// definitions. Each switch must load bars, keep studies/volume/crosshair
+// aligned, and update the selector.
+const timeframeMatrix = [
+  "1s", "5s", "15s", "30s",
+  "1m", "3m", "5m", "15m", "30m",
+  "1h", "2h", "4h",
+  "1D", "1W", "1M", "3M", "12M",
+  "tick:100", "volume:100000", "range:0.5",
+];
+const matrixErrorsBefore = consoleErrors.length;
+report.timeframeMatrix = [];
+for (const timeframe of timeframeMatrix) {
+  const revision = await page.evaluate(() => window.__chart.store.revision);
+  await page.locator("#timeframe-select").selectOption(timeframe);
+  await page.waitForFunction(
+    ({ timeframe, revision }) =>
+      window.__chart.key().endsWith(`|${timeframe}`) &&
+      window.__chart.store.revision > revision &&
+      window.__chart.store.length > 0 &&
+      window.__chart.preparedSeries.bars.length > 0,
+    { timeframe, revision },
+    { timeout: 8000 },
+  );
+  const box = await page.locator(".chart-host").first().boundingBox();
+  if (box) {
+    // Playwright does not emit a pointermove when the pointer is already at
+    // the target coordinate; nudge it first so every iteration refreshes the
+    // crosshair after the timeframe load.
+    await page.mouse.move(box.x + 6, box.y + 6);
+    await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.45, { steps: 4 });
+    await page.waitForTimeout(45);
+  }
+  const snapshot = await page.evaluate(() => {
+    const chart = window.__chart;
+    const hover = chart.hover;
+    const hoverBar = hover ? chart.preparedSeries.bars[hover.index] : null;
+    const volume = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+    const sma = chart.getStudyEvaluations().find((item) => item.instance.type === "sma");
+    return {
+      key: chart.key(),
+      selector: document.querySelector("#timeframe-select")?.value ?? null,
+      bars: chart.store.length,
+      prepared: chart.preparedSeries.bars.length,
+      crosshair: !!hover,
+      hoverAligned: !!hoverBar,
+      hoverTime: hoverBar?.t ?? null,
+      smaLength: sma?.result.plots.sma?.values.length ?? null,
+      volumeLength: volume?.result.plots.volume?.values.length ?? null,
+      volumeBand: chart.layout?.volumeHeight ?? 0,
+      rsiPane: chart.layout?.studyPanes.some((pane) => pane.title === "RSI") ?? false,
+      studyError: chart.getStudyEvaluations().some((item) => item.error != null),
+    };
+  });
+  if (snapshot.selector !== timeframe) {
+    throw new Error(`Timeframe selector did not reflect ${timeframe}: ${snapshot.selector}`);
+  }
+  if (snapshot.prepared !== snapshot.bars) {
+    throw new Error(`Prepared series lost bars for ${timeframe}: ${snapshot.prepared}/${snapshot.bars}`);
+  }
+  if (!snapshot.crosshair || !snapshot.hoverAligned) {
+    throw new Error(`Crosshair did not align after switching to ${timeframe}.`);
+  }
+  if (snapshot.smaLength !== snapshot.bars || snapshot.volumeLength !== snapshot.bars) {
+    throw new Error(`Studies lost alignment after switching to ${timeframe}.`);
+  }
+  if (snapshot.volumeBand <= 0 || !snapshot.rsiPane || snapshot.studyError) {
+    throw new Error(`Volume/study panes broke after switching to ${timeframe}.`);
+  }
+  report.timeframeMatrix.push({ timeframe, ...snapshot });
+}
+if (consoleErrors.length !== matrixErrorsBefore) {
+  throw new Error(`Timeframe matrix produced console errors: ${consoleErrors.slice(matrixErrorsBefore).join(" | ")}`);
+}
+
+// Chart types and studies remain aligned after a timeframe switch.
+report.afterTimeframeChartType = await page.evaluate(async () => {
+  const chart = window.__chart;
+  chart.setChartType("area");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const result = {
+    chartType: chart.chartType,
+    bars: chart.store.length,
+    prepared: chart.preparedSeries.bars.length,
+    studies: chart.getStudyEvaluations().length,
+    volumeBand: chart.layout?.volumeHeight ?? 0,
+  };
+  chart.setChartType("candle");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return result;
+});
+if (
+  report.afterTimeframeChartType.chartType !== "area" ||
+  report.afterTimeframeChartType.prepared !== report.afterTimeframeChartType.bars ||
+  report.afterTimeframeChartType.studies < 4 ||
+  report.afterTimeframeChartType.volumeBand <= 0
+) {
+  throw new Error(`Chart type/studies broke after a timeframe switch: ${JSON.stringify(report.afterTimeframeChartType)}`);
+}
+
+// Viewport overscroll: the data edges are soft, with five empty bars by
+// default on both sides and no snap-back after a pan/fling settles.
+await page.locator("#timeframe-select").selectOption("1D");
+await page.waitForFunction(() => window.__chart.key().endsWith("|1D") && window.__chart.store.length > 0);
+await page.waitForTimeout(220);
+report.viewportMargins = await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.resetView();
+  return {
+    marginLeft: chart.timeScale.marginLeft,
+    marginRight: chart.timeScale.marginRight,
+    viewport: chart.getViewport(),
+  };
+});
+if (report.viewportMargins.marginLeft !== 5 || report.viewportMargins.marginRight !== 5) {
+  throw new Error(`Unexpected default bar margins: ${JSON.stringify(report.viewportMargins)}`);
+}
+if (Math.abs(report.viewportMargins.viewport.rightOffset - 5) > 0.75) {
+  throw new Error(`Right-pinned viewport is not at the 5-bar margin: ${JSON.stringify(report.viewportMargins.viewport)}`);
+}
+report.overscroll = await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.panByBars(1_000_000_000);
+  const right = chart.getViewport();
+  const rightVisible = { ...chart.visible };
+  chart.panByBars(-1_000_000_000);
+  const left = chart.getViewport();
+  chart.panByBars(1_000_000_000);
+  return { right, rightVisible, left, back: chart.getViewport(), bars: chart.store.length };
+});
+if (Math.abs(report.overscroll.right.rightOffset - 5) > 0.75) {
+  throw new Error(`Right overscroll did not stop at the configured margin: ${JSON.stringify(report.overscroll.right)}`);
+}
+if (Math.abs(report.overscroll.left.firstBar + 5) > 0.75) {
+  throw new Error(`Left overscroll did not stop at the configured margin: ${JSON.stringify(report.overscroll.left)}`);
+}
+if (report.overscroll.rightVisible.to !== report.overscroll.bars - 1) {
+  throw new Error("Right overscroll lost the last data bar from the visible range.");
+}
+await page.waitForTimeout(300);
+const settledViewport = await page.evaluate(() => window.__chart.getViewport());
+if (Math.abs(settledViewport.firstBar - report.overscroll.back.firstBar) > 0.75) {
+  throw new Error("Viewport snapped back after settling in the margin.");
+}
+
+// A real drag/fling should continue toward the empty margin and settle
+// without snapping back toward its starting position.
+const viewportBox = await page.locator(".chart-host").first().boundingBox();
+if (viewportBox) {
+  await page.evaluate(() => window.__chart.setViewport({ firstBar: 60, barSpacing: 10 }, true));
+  await page.waitForTimeout(80);
+  await page.mouse.move(viewportBox.x + viewportBox.width * 0.35, viewportBox.y + viewportBox.height * 0.45);
+  await page.mouse.down();
+  await page.mouse.move(viewportBox.x + viewportBox.width * 0.58, viewportBox.y + viewportBox.height * 0.45, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(120);
+  const flung = await page.evaluate(() => window.__chart.getViewport());
+  await page.waitForTimeout(550);
+  const settled = await page.evaluate(() => window.__chart.getViewport());
+  if (settled.firstBar > flung.firstBar + 1) {
+    throw new Error(`Fling snapped back: ${JSON.stringify({ flung, settled })}`);
+  }
+  if (settled.firstBar < -8.5) {
+    throw new Error(`Fling escaped the left margin: ${JSON.stringify(settled)}`);
+  }
+  report.fling = { flung, settled };
+}
+
+// Settings → Scales and lines → Margins, plus reset-on-symbol-change.
+await page.locator("#appearance-btn").click();
+await page.waitForTimeout(160);
+await page.locator('#chart-settings [data-section="scales"]').click();
+await page.waitForTimeout(80);
+await setSetting("margins.topPercent", 30);
+await setSetting("margins.bottomPercent", 10);
+await setSetting("margins.leftBars", 8);
+await setSetting("margins.rightBars", 12);
+await setSetting("viewport.resetOnSymbolChange", false);
+await page.locator("#apply-chart-settings").click();
+await page.waitForTimeout(260);
+report.marginSettings = await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.resetView();
+  return {
+    settings: chart.getSettings().margins,
+    resetOnSymbolChange: chart.getSettings().viewport.resetOnSymbolChange,
+    marginLeft: chart.timeScale.marginLeft,
+    marginRight: chart.timeScale.marginRight,
+    viewport: chart.getViewport(),
+  };
+});
+if (
+  report.marginSettings.settings.topPercent !== 30 ||
+  report.marginSettings.settings.bottomPercent !== 10 ||
+  report.marginSettings.settings.leftBars !== 8 ||
+  report.marginSettings.settings.rightBars !== 12 ||
+  report.marginSettings.resetOnSymbolChange !== false ||
+  report.marginSettings.marginRight !== 12
+) {
+  throw new Error(`Margin settings did not apply: ${JSON.stringify(report.marginSettings)}`);
+}
+if (Math.abs(report.marginSettings.viewport.rightOffset - 12) > 0.75) {
+  throw new Error(`Configured right margin was not used: ${JSON.stringify(report.marginSettings.viewport)}`);
+}
+
+// Reset-on-symbol-change off preserves spacing and relative right offset.
+const beforeSymbolChange = await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.setViewport({ barSpacing: 9, rightOffset: 8 }, true);
+  return { viewport: chart.getViewport(), revision: chart.store.revision };
+});
+await page.evaluate(() => window.__chart.setSymbol("AAPL"));
+await page.waitForFunction(
+  ({ revision }) => window.__chart.symbol === "AAPL" && window.__chart.store.revision > revision && window.__chart.store.length > 0,
+  { revision: beforeSymbolChange.revision },
+  { timeout: 8000 },
+);
+report.symbolChangePreserved = await page.evaluate(() => ({
+  symbol: window.__chart.symbol,
+  viewport: window.__chart.getViewport(),
+}));
+if (
+  Math.abs(report.symbolChangePreserved.viewport.barSpacing - beforeSymbolChange.viewport.barSpacing) > 0.01 ||
+  Math.abs(report.symbolChangePreserved.viewport.rightOffset - beforeSymbolChange.viewport.rightOffset) > 0.75
+) {
+  throw new Error(`Reset-off symbol change lost the viewport: ${JSON.stringify({ before: beforeSymbolChange.viewport, after: report.symbolChangePreserved.viewport })}`);
+}
+
+// Reset-on-symbol-change on returns to the default latest view and right margin.
+await page.evaluate(() => window.__chart.setSettings({ viewport: { resetOnSymbolChange: true } }));
+const revisionBeforeResetSymbol = await page.evaluate(() => window.__chart.store.revision);
+await page.evaluate(() => window.__chart.setSymbol("NVDA"));
+await page.waitForFunction(
+  ({ revision }) => window.__chart.symbol === "NVDA" && window.__chart.store.revision > revision && window.__chart.store.length > 0,
+  { revision: revisionBeforeResetSymbol },
+  { timeout: 8000 },
+);
+report.symbolChangeReset = await page.evaluate(() => ({
+  symbol: window.__chart.symbol,
+  viewport: window.__chart.getViewport(),
+}));
+if (Math.abs(report.symbolChangeReset.viewport.rightOffset - 12) > 0.75) {
+  throw new Error(`Reset-on symbol change did not use the right margin: ${JSON.stringify(report.symbolChangeReset.viewport)}`);
+}
+
+// Isolated line chart proves asymmetric top/bottom autoscale padding exactly.
+report.priceMargins = await page.evaluate(async () => {
+  const AtlasChart = window.__chart.constructor;
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:-10000px;top:0;width:800px;height:600px";
+  document.body.appendChild(host);
+  const chart = new AtlasChart(host, {
+    symbol: "NVDA",
+    timeframe: "1D",
+    chartType: "line",
+    studyInstances: [],
+    feed: window.__chart.feed,
+    storage: null,
+  });
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await frame();
+  chart.setSettings({ margins: { topPercent: 30, bottomPercent: 10 } });
+  await frame();
+  const bars = chart.preparedSeries.bars;
+  const visible = chart.visible;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    low = Math.min(low, bar.c);
+    high = Math.max(high, bar.c);
+  }
+  const range = high - low;
+  const result = {
+    top: range > 0 ? (chart.priceScale.max - high) / range : 0,
+    bottom: range > 0 ? (low - chart.priceScale.min) / range : 0,
+    low,
+    high,
+    min: chart.priceScale.min,
+    max: chart.priceScale.max,
+  };
+  chart.destroy();
+  host.remove();
+  return result;
+});
+if (Math.abs(report.priceMargins.top - 0.3) > 0.02 || Math.abs(report.priceMargins.bottom - 0.1) > 0.02) {
+  throw new Error(`Asymmetric price margins are wrong: ${JSON.stringify(report.priceMargins)}`);
+}
+
+// Calendar-aware grid lines and labels across monthly, daily and intraday views.
+await page.locator("#timeframe-select").selectOption("1M");
+await page.waitForFunction(() => window.__chart.key().endsWith("|1M") && window.__chart.store.length > 0);
+await page.waitForTimeout(220);
+const monthlyGrid = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const read = () => chart.getTimeTicks().map((tick) => ({ index: tick.index, x: tick.x, label: tick.label, granularity: tick.granularity }));
+  chart.setViewport({ barSpacing: 5, firstBar: 0 }, true);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const wide = read();
+  chart.setViewport({ barSpacing: 10, firstBar: 0 }, true);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const medium = read();
+  chart.setViewport({ barSpacing: 20, firstBar: 0 }, true);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const close = read();
+  return { wide, medium, close };
+});
+report.monthlyGrid = monthlyGrid;
+const gap = (ticks) => (ticks.length > 1 ? ticks[1].index - ticks[0].index : 0);
+if (gap(monthlyGrid.wide) < 20 || monthlyGrid.wide[0]?.granularity !== "year") {
+  throw new Error(`Wide monthly grid did not select a multi-year interval: ${JSON.stringify(monthlyGrid.wide)}`);
+}
+if (gap(monthlyGrid.medium) !== 12 || monthlyGrid.medium[0]?.granularity !== "year") {
+  throw new Error(`Medium monthly grid did not select a yearly interval: ${JSON.stringify(monthlyGrid.medium)}`);
+}
+if (gap(monthlyGrid.close) !== 6 || monthlyGrid.close[0]?.granularity !== "month") {
+  throw new Error(`Close monthly grid did not select a six-month interval: ${JSON.stringify(monthlyGrid.close)}`);
+}
+for (const ticks of [monthlyGrid.wide, monthlyGrid.medium, monthlyGrid.close]) {
+  for (let index = 0; index < ticks.length; index += 1) {
+    if (index > 0 && Math.abs(ticks[index].x - ticks[index - 1].x) < 96) {
+      throw new Error(`Monthly grid ticks are closer than the label gap: ${JSON.stringify(ticks)}`);
+    }
+    if (new Set(ticks.map((tick) => tick.label)).size !== ticks.length) {
+      throw new Error(`Monthly grid produced duplicate labels: ${JSON.stringify(ticks)}`);
+    }
+  }
+}
+
+await page.locator("#timeframe-select").selectOption("1D");
+await page.waitForFunction(() => window.__chart.key().endsWith("|1D") && window.__chart.store.length > 0);
+await page.waitForTimeout(220);
+report.dailyGrid = await page.evaluate(async () => {
+  const chart = window.__chart;
+  chart.setViewport({ barSpacing: 10, firstBar: 0 }, true);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return chart.getTimeTicks().map((tick) => ({ index: tick.index, x: tick.x, label: tick.label, granularity: tick.granularity }));
+});
+if (report.dailyGrid.length < 2 || report.dailyGrid[1].index - report.dailyGrid[0].index < 9) {
+  throw new Error(`Daily grid did not select a multi-day interval: ${JSON.stringify(report.dailyGrid.slice(0, 4))}`);
+}
+if (!report.dailyGrid.every((tick) => tick.granularity === "date" || tick.granularity === "date-year")) {
+  throw new Error(`Daily grid labels have the wrong granularity: ${JSON.stringify(report.dailyGrid.slice(0, 4))}`);
+}
+
+await page.locator("#timeframe-select").selectOption("1m");
+await page.waitForFunction(() => window.__chart.key().endsWith("|1m") && window.__chart.store.length > 0);
+await page.waitForTimeout(220);
+report.intradayGrid = await page.evaluate(async () => {
+  const chart = window.__chart;
+  chart.setViewport({ barSpacing: 8, firstBar: 0 }, true);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return chart.getTimeTicks().map((tick) => ({ index: tick.index, x: tick.x, label: tick.label, granularity: tick.granularity }));
+});
+if (report.intradayGrid.length < 2 || report.intradayGrid[1].index - report.intradayGrid[0].index !== 15) {
+  throw new Error(`Intraday grid did not select a 15-minute interval: ${JSON.stringify(report.intradayGrid.slice(0, 4))}`);
+}
+if (!report.intradayGrid.every((tick) => /^(?:[A-Z][a-z]{2} \d{1,2} )?\d{2}:\d{2}$/.test(tick.label ?? ""))) {
+  throw new Error(`Intraday grid labels are not times: ${JSON.stringify(report.intradayGrid.slice(0, 4))}`);
+}
+
+// The selected timeframe and margin settings must survive a workspace reload,
+// including a custom tick definition.
+await page.evaluate(() => window.__chart.setSettings({ viewport: { resetOnSymbolChange: false } }));
+await page.waitForTimeout(300);
+await page.locator("#timeframe-select").selectOption("4h");
+await page.waitForFunction(() => window.__chart.key().endsWith("|4h") && window.__chart.store.length > 0);
+await page.waitForTimeout(450);
+await page.evaluate(() => window.__workspace.saveNow());
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForFunction(
+  () => window.__chart && window.__chart.key().endsWith("|4h") && window.__chart.store.length > 0,
+  null,
+  { timeout: 8000 },
+);
+report.timeframeReload = await page.evaluate(() => ({
+  key: window.__chart.key(),
+  selector: document.querySelector("#timeframe-select")?.value ?? null,
+  bars: window.__chart.store.length,
+  margins: window.__chart.getSettings().margins,
+  resetOnSymbolChange: window.__chart.getSettings().viewport.resetOnSymbolChange,
+  marginRight: window.__chart.timeScale.marginRight,
+}));
+if (report.timeframeReload.selector !== "4h" || !report.timeframeReload.key.endsWith("|4h")) {
+  throw new Error(`Timeframe did not survive reload: ${JSON.stringify(report.timeframeReload)}`);
+}
+if (
+  report.timeframeReload.margins.topPercent !== 30 ||
+  report.timeframeReload.margins.bottomPercent !== 10 ||
+  report.timeframeReload.margins.leftBars !== 8 ||
+  report.timeframeReload.margins.rightBars !== 12 ||
+  report.timeframeReload.resetOnSymbolChange !== false ||
+  report.timeframeReload.marginRight !== 12
+) {
+  throw new Error(`Margin settings did not survive reload: ${JSON.stringify(report.timeframeReload)}`);
+}
+
+await page.locator("#timeframe-select").selectOption("tick:100");
+await page.waitForFunction(() => window.__chart.key().endsWith("|tick:100") && window.__chart.store.length > 0);
+await page.waitForTimeout(450);
+await page.evaluate(() => window.__workspace.saveNow());
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForFunction(
+  () => window.__chart && window.__chart.key().endsWith("|tick:100") && window.__chart.store.length > 0,
+  null,
+  { timeout: 8000 },
+);
+report.tickReload = await page.evaluate(() => ({
+  key: window.__chart.key(),
+  selector: document.querySelector("#timeframe-select")?.value ?? null,
+  bars: window.__chart.store.length,
+}));
+if (report.tickReload.selector !== "tick:100" || !report.tickReload.key.endsWith("|tick:100")) {
+  throw new Error(`Custom timeframe did not survive reload: ${JSON.stringify(report.tickReload)}`);
+}
+await page.evaluate(() => window.__chart.setSettings({
+  margins: { topPercent: 20, bottomPercent: 20, leftBars: 5, rightBars: 5 },
+  viewport: { resetOnSymbolChange: true },
+}));
+await page.waitForTimeout(250);
+await page.locator("#timeframe-select").selectOption("1D");
+await page.waitForFunction(() => window.__chart.key().endsWith("|1D") && window.__chart.store.length > 0);
+await page.waitForTimeout(350);
+await page.evaluate(() => window.__workspace.saveNow());
 
 report.finalErrors = consoleErrors;
 console.log(JSON.stringify(report, null, 2));

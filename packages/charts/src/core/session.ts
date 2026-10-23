@@ -9,6 +9,7 @@ export interface ZonedParts {
   hour: number;
   minute: number;
   second: number;
+  millisecond: number;
   weekday: number;
   dateKey: string;
   minuteOfDay: number;
@@ -61,10 +62,50 @@ export function zonedParts(timestamp: number, timeZone: string): ZonedParts {
     hour,
     minute,
     second,
+    millisecond: ((timestamp % 1000) + 1000) % 1000,
     weekday: WEEKDAYS[read("weekday")] ?? 0,
     dateKey: `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
     minuteOfDay: hour * 60 + minute,
   };
+}
+
+function timezoneOffsetMs(timestamp: number, timeZone: string): number {
+  const parts = zonedParts(timestamp, timeZone);
+  const wall = Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second,
+    parts.millisecond,
+  );
+  return wall - timestamp;
+}
+
+/**
+ * Convert a wall-clock value encoded as `Date.UTC(...)` in the target zone to
+ * a UTC epoch millisecond. Uses a bounded fixed-point iteration so DST offsets
+ * resolve without relying on the host/browser timezone.
+ */
+export function zonedTimeToUtc(wallMs: number, timeZone: string): number {
+  let guess = wallMs;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const next = wallMs - timezoneOffsetMs(guess, timeZone);
+    if (next === guess) return next;
+    guess = next;
+  }
+  return guess;
+}
+
+/** UTC timestamp of the exchange session open on the timestamp's local date. */
+export function sessionOpenTimestamp(timestamp: number, session: SessionInfo): number {
+  const parts = zonedParts(timestamp, session.timezone);
+  const open = parseClock(session.open);
+  return zonedTimeToUtc(
+    Date.UTC(parts.year, parts.month - 1, parts.day, Math.floor(open / 60), open % 60),
+    session.timezone,
+  );
 }
 
 export function parseClock(value: string): number {

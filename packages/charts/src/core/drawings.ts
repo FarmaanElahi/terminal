@@ -13,6 +13,7 @@ import type {
   ScreenPoint,
   Timeframe,
 } from "./types.js";
+import { formatTimeframe, normalizeTimeframeList, timeframeEquals } from "./timeframe.js";
 
 export type DrawingPatch = Partial<
   Pick<Drawing, "points" | "color" | "width" | "style" | "text" | "locked" | "hidden" | "timeframes">
@@ -170,7 +171,11 @@ export function effectiveDrawingStyle(drawing: Drawing): DrawingStyle {
 }
 
 export function isDrawingVisibleForTimeframe(drawing: Drawing, timeframe: Timeframe): boolean {
-  return !drawing.timeframes || drawing.timeframes.length === 0 || drawing.timeframes.includes(timeframe);
+  return (
+    !drawing.timeframes ||
+    drawing.timeframes.length === 0 ||
+    drawing.timeframes.some((value) => timeframeEquals(value, timeframe))
+  );
 }
 
 export function copyDrawing(drawing: Drawing): Drawing {
@@ -207,7 +212,8 @@ export function drawingsEqual(a: Drawing, b: Drawing): boolean {
     !!a.hidden === !!b.hidden &&
     samePoints(a.points, b.points) &&
     JSON.stringify(effectiveDrawingStyle(a)) === JSON.stringify(effectiveDrawingStyle(b)) &&
-    JSON.stringify(a.timeframes ?? null) === JSON.stringify(b.timeframes ?? null)
+    JSON.stringify((a.timeframes ?? []).map(formatTimeframe)) ===
+      JSON.stringify((b.timeframes ?? []).map(formatTimeframe))
   );
 }
 
@@ -557,7 +563,6 @@ export interface DrawingDocument {
   byKey: Record<string, Drawing[]>;
 }
 
-const TIMEFRAMES = new Set<Timeframe>(["1D", "1W", "1M"]);
 const DASHES = new Set<DrawingDash>(["solid", "dashed", "dotted"]);
 const ALIGNS = new Set<DrawingTextAlign>(["left", "center", "right"]);
 const ENDPOINTS = new Set<DrawingEndpoint>(["none", "arrow", "circle", "square"]);
@@ -580,7 +585,7 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
       ...(drawing.text !== undefined ? { text: drawing.text } : {}),
       ...(drawing.locked ? { locked: true } : {}),
       ...(drawing.hidden ? { hidden: true } : {}),
-      ...(drawing.timeframes ? { timeframes: [...drawing.timeframes] } : {}),
+      ...(drawing.timeframes ? { timeframes: drawing.timeframes.map(formatTimeframe) } : {}),
     }));
   }
   return JSON.stringify(document);
@@ -648,9 +653,9 @@ function parseDrawing(value: unknown): Drawing | null {
   }
   if (!points.length) return null;
   const style = parseStyle(value.style);
-  const timeframes = Array.isArray(value.timeframes)
-    ? [...new Set(value.timeframes.filter((item): item is Timeframe => typeof item === "string" && TIMEFRAMES.has(item as Timeframe)))]
-    : [];
+  const timeframes = normalizeTimeframeList(
+    Array.isArray(value.timeframes) ? value.timeframes : [],
+  );
   return {
     id: value.id,
     type: value.type,

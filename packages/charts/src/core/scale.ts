@@ -1,9 +1,15 @@
-import { clamp, formatCompact, formatPrice, formatPercent, niceTicks } from "./utils.js";
+import { clamp, formatCompact, formatPrice, formatPercent, formatTimeTickLabel, niceTicks } from "./utils.js";
+import { parseClock, zonedParts } from "./session.js";
+import { isSecondsTimeframe, timeframeUnit } from "./timeframe.js";
 import type {
+  Bar,
   ChartLayout,
   PriceScaleMode,
   PriceScaleTick,
+  SessionInfo,
+  Timeframe,
   TimeTick,
+  TimeTickGranularity,
   VisibleRange,
 } from "./types.js";
 
@@ -58,6 +64,19 @@ export class PriceScale {
 
   /** Give the scale a price range. Padding is a fraction of the range. */
   setPriceRange(minPrice: number, maxPrice: number, padding = 0.08): void {
+    this.setPriceRangeWithMargins(minPrice, maxPrice, padding * 100, padding * 100);
+  }
+
+  /**
+   * Autoscale with independent top/bottom margins expressed as percentages of
+   * the visible price range. Manual ranges use setManualRange and are untouched.
+   */
+  setPriceRangeWithMargins(
+    minPrice: number,
+    maxPrice: number,
+    topPercent = 20,
+    bottomPercent = 20,
+  ): void {
     let lo = this.project(minPrice);
     let hi = this.project(maxPrice);
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
@@ -70,9 +89,11 @@ export class PriceScale {
       lo -= delta;
       hi += delta;
     }
-    const pad = (hi - lo) * padding;
-    this.min = lo - pad;
-    this.max = hi + pad;
+    const range = hi - lo;
+    const top = Math.max(0, Math.min(100, topPercent)) / 100;
+    const bottom = Math.max(0, Math.min(100, bottomPercent)) / 100;
+    this.min = lo - range * bottom;
+    this.max = hi + range * top;
     this.manual = false;
   }
 
@@ -132,6 +153,10 @@ export class TimeScale {
   plotWidth = 100;
   barSpacing = 8;
   firstBar = 0;
+  /** Empty bars available before the first data bar. */
+  marginLeft = 5;
+  /** Empty bars available after the last data bar (minimum 5 in settings). */
+  marginRight = 5;
 
   setBounds(left: number, width: number): void {
     this.plotLeft = left;
@@ -156,9 +181,14 @@ export class TimeScale {
     return { from, to };
   }
 
-  clampToData(length: number, rightMargin = 4): void {
-    const maxFirst = Math.max(-rightMargin, length - this.visibleCount + rightMargin);
-    this.firstBar = clamp(this.firstBar, -rightMargin, maxFirst);
+  clampToData(
+    length: number,
+    rightMargin = this.marginRight,
+    leftMargin = this.marginLeft,
+  ): void {
+    const minFirst = -Math.max(0, leftMargin);
+    const maxFirst = Math.max(minFirst, length - this.visibleCount + Math.max(0, rightMargin));
+    this.firstBar = clamp(this.firstBar, minFirst, maxFirst);
   }
 
   panByPixels(dx: number): void {
@@ -176,10 +206,10 @@ export class TimeScale {
     return true;
   }
 
-  scrollToLatest(length: number, visibleBars = 160, rightMargin = 4): void {
+  scrollToLatest(length: number, visibleBars = 160, rightMargin = this.marginRight): void {
     if (!length) return;
     this.barSpacing = clamp(this.plotWidth / visibleBars, 2, 24);
-    this.firstBar = length - this.visibleCount + rightMargin;
+    this.firstBar = length - this.visibleCount + Math.max(0, rightMargin);
     this.clampToData(length, rightMargin);
   }
 
@@ -246,18 +276,275 @@ export class CoordinateSpace {
   }
 }
 
-/** Choose time-axis ticks at a minimum pixel distance. */
+export interface TimeTickOptions {
+  /** Visible display bars; required for calendar-aware ticks. */
+  bars?: readonly Bar[];
+  /** Active timeframe; selects the candidate interval family. */
+  timeframe?: Timeframe;
+  /** Exchange session used for intraday bucket anchoring. */
+  session?: SessionInfo;
+  /** Exchange timezone fallback when no full session is supplied. */
+  timezone?: string;
+}
+
+type GridUnit = "minute" | "hour" | "day" | "week" | "month" | "year" | "bar";
+
+interface GridCandidate {
+  unit: GridUnit;
+  amount: number;
+}
+
+const DAY_MS = 86_400_000;
+const WEEK_MS = 7 * DAY_MS;
+
+function intradayCandidates(): GridCandidate[] {
+  return [
+    { unit: "minute", amount: 1 },
+    { unit: "minute", amount: 5 },
+    { unit: "minute", amount: 15 },
+    { unit: "minute", amount: 30 },
+    { unit: "hour", amount: 1 },
+    { unit: "hour", amount: 2 },
+    { unit: "hour", amount: 4 },
+    { unit: "day", amount: 1 },
+  ];
+}
+
+function dailyCandidates(): GridCandidate[] {
+  return [
+    { unit: "day", amount: 1 },
+    { unit: "day", amount: 2 },
+    { unit: "day", amount: 5 },
+    { unit: "week", amount: 1 },
+    { unit: "week", amount: 2 },
+    { unit: "month", amount: 1 },
+    { unit: "month", amount: 3 },
+    { unit: "month", amount: 6 },
+    { unit: "year", amount: 1 },
+    { unit: "year", amount: 2 },
+  ];
+}
+
+function weeklyCandidates(): GridCandidate[] {
+  return [
+    { unit: "week", amount: 1 },
+    { unit: "week", amount: 2 },
+    { unit: "week", amount: 4 },
+    { unit: "week", amount: 13 },
+    { unit: "week", amount: 26 },
+    { unit: "week", amount: 52 },
+    { unit: "month", amount: 3 },
+    { unit: "month", amount: 6 },
+    { unit: "year", amount: 1 },
+    { unit: "year", amount: 2 },
+    { unit: "year", amount: 5 },
+    { unit: "year", amount: 10 },
+  ];
+}
+
+function monthlyCandidates(): GridCandidate[] {
+  return [
+    { unit: "month", amount: 1 },
+    { unit: "month", amount: 2 },
+    { unit: "month", amount: 3 },
+    { unit: "month", amount: 6 },
+    { unit: "month", amount: 12 },
+    { unit: "month", amount: 24 },
+    { unit: "month", amount: 36 },
+    { unit: "month", amount: 60 },
+    { unit: "month", amount: 120 },
+  ];
+}
+
+const BAR_COUNT_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000];
+
+function candidatesFor(timeframe: Timeframe): GridCandidate[] {
+  const unit = timeframeUnit(timeframe);
+  if (unit === "s" || unit === "m" || unit === "h") return intradayCandidates();
+  if (unit === "D") return dailyCandidates();
+  if (unit === "W") return weeklyCandidates();
+  if (unit === "M") return monthlyCandidates();
+  return BAR_COUNT_STEPS.map((amount) => ({ unit: "bar", amount }));
+}
+
+function gridBucketKey(
+  timestamp: number,
+  index: number,
+  candidate: GridCandidate,
+  session: SessionInfo,
+): string {
+  const timezone = session.timezone;
+  if (candidate.unit === "bar") return String(Math.floor(index / Math.max(1, candidate.amount)));
+  const parts = zonedParts(timestamp, timezone);
+  if (candidate.unit === "day") {
+    const ordinal = Date.UTC(parts.year, parts.month - 1, parts.day);
+    if (candidate.amount % 7 === 0) {
+      const monday = ordinal - ((parts.weekday + 6) % 7) * DAY_MS;
+      const weeks = candidate.amount / 7;
+      return `w${Math.floor((Math.floor(monday / WEEK_MS) + weeks - 1) / weeks)}`;
+    }
+    return `d${Math.floor(ordinal / (DAY_MS * candidate.amount))}`;
+  }
+  if (candidate.unit === "week") {
+    const monday = Date.UTC(parts.year, parts.month - 1, parts.day) - ((parts.weekday + 6) % 7) * DAY_MS;
+    return `w${Math.floor((Math.floor(monday / WEEK_MS) + candidate.amount - 1) / candidate.amount)}`;
+  }
+  if (candidate.unit === "month") {
+    const monthIndex = parts.year * 12 + (parts.month - 1);
+    return `m${Math.floor(monthIndex / candidate.amount)}`;
+  }
+  if (candidate.unit === "year") {
+    return `y${Math.floor(parts.year / candidate.amount)}`;
+  }
+  const openMs = parseClock(session.open) * 60_000;
+  const elapsedMs =
+    (parts.hour * 60 + parts.minute) * 60_000 +
+    parts.second * 1000 +
+    parts.millisecond -
+    openMs;
+  const stepMs =
+    candidate.unit === "minute"
+      ? candidate.amount * 60_000
+      : candidate.amount * 3_600_000;
+  return `${parts.dateKey}:${Math.floor(elapsedMs / stepMs)}`;
+}
+
+function labelGranularity(
+  candidate: GridCandidate,
+  timeframe: Timeframe,
+  firstTime: number,
+  lastTime: number,
+): TimeTickGranularity {
+  const span = Math.max(0, lastTime - firstTime);
+  if (candidate.unit === "bar") {
+    if (span >= 365 * DAY_MS) return "year";
+    if (span >= 60 * DAY_MS) return "month";
+    if (span >= 2 * DAY_MS) return "date";
+    return isSecondsTimeframe(timeframe) ? "time-seconds" : "time";
+  }
+  if (candidate.unit === "minute" || candidate.unit === "hour") {
+    return isSecondsTimeframe(timeframe) ? "time-seconds" : "time";
+  }
+  if (candidate.unit === "day" || candidate.unit === "week") {
+    return span >= 365 * DAY_MS ? "date-year" : "date";
+  }
+  if (candidate.unit === "month") {
+    return candidate.amount >= 12 ? "year" : "month";
+  }
+  return "year";
+}
+
+function ticksForCandidate(
+  scale: TimeScale,
+  visible: VisibleRange,
+  bars: readonly Bar[],
+  candidate: GridCandidate,
+  session: SessionInfo,
+  targetGap: number,
+  granularity: TimeTickGranularity,
+): TimeTick[] | null {
+  const previousIndex = visible.from - 1;
+  const previous = previousIndex >= 0 ? bars[previousIndex] : undefined;
+  let lastKey = previous
+    ? gridBucketKey(previous.t, previousIndex, candidate, session)
+    : null;
+  let lastX = -Infinity;
+  let droppedFirst = false;
+  let lastDateKey = "";
+  const firstVisible = bars[Math.max(0, visible.from)];
+  if (firstVisible) lastDateKey = zonedParts(firstVisible.t, session.timezone).dateKey;
+  const ticks: TimeTick[] = [];
+  for (let index = Math.max(0, visible.from); index <= visible.to; index += 1) {
+    const bar = bars[index];
+    if (!bar) continue;
+    const key = gridBucketKey(bar.t, index, candidate, session);
+    if (key === lastKey) continue;
+    lastKey = key;
+    const x = scale.xForIndex(index);
+    if (x < 0 || x > scale.plotWidth) continue;
+    if (ticks.length && x - lastX < targetGap) {
+      // The first bucket at the left edge can be a partial interval. Drop that
+      // one tick and re-check the next full interval instead of coarsening the
+      // whole grid unnecessarily.
+      if (!droppedFirst && ticks.length === 1) {
+        droppedFirst = true;
+        ticks.length = 0;
+        lastX = -Infinity;
+      } else {
+        return null;
+      }
+    }
+    let label = formatTimeTickLabel(bar.t, granularity, session.timezone);
+    if (granularity === "time" || granularity === "time-seconds") {
+      const dateKey = zonedParts(bar.t, session.timezone).dateKey;
+      if (lastDateKey && dateKey !== lastDateKey) {
+        label = `${formatTimeTickLabel(bar.t, "date", session.timezone)} ${label}`;
+      }
+      lastDateKey = dateKey;
+    }
+    ticks.push({ index, x, label, granularity });
+    lastX = x;
+  }
+  return ticks;
+}
+
+/**
+ * Choose time-axis ticks at calendar boundaries. The smallest candidate
+ * interval whose rendered gap clears `minPixelGap` wins. Index-only stepping is
+ * retained only as a fallback for callers without bars/timeframe metadata.
+ */
 export function timeTicks(
   scale: TimeScale,
   visible: VisibleRange,
-  minPixelGap = 104,
+  minPixelGap = 96,
+  options: TimeTickOptions = {},
 ): TimeTick[] {
-  const step = Math.max(1, Math.ceil(minPixelGap / scale.barSpacing));
-  const start = Math.ceil(scale.firstBar / step) * step;
-  const ticks: TimeTick[] = [];
-  for (let index = Math.max(0, start); index <= visible.to; index += step) {
-    const x = scale.xForIndex(index);
-    if (x >= 0 && x <= scale.plotWidth) ticks.push({ index, x });
+  const { bars, timeframe, session, timezone } = options;
+  if (!bars?.length || !timeframe) {
+    const step = Math.max(1, Math.ceil(minPixelGap / scale.barSpacing));
+    const start = Math.ceil(scale.firstBar / step) * step;
+    const ticks: TimeTick[] = [];
+    for (let index = Math.max(0, start); index <= visible.to; index += step) {
+      const x = scale.xForIndex(index);
+      if (x >= 0 && x <= scale.plotWidth) ticks.push({ index, x });
+    }
+    return ticks;
   }
-  return ticks;
+  const activeSession: SessionInfo = session ?? {
+    timezone: timezone ?? "UTC",
+    open: "00:00",
+    close: "23:59",
+    weekdays: [0, 1, 2, 3, 4, 5, 6],
+  };
+  const first = bars[Math.max(0, visible.from)];
+  const last = bars[Math.min(bars.length - 1, visible.to)];
+  if (!first || !last) return [];
+  for (const candidate of candidatesFor(timeframe)) {
+    const granularity = labelGranularity(candidate, timeframe, first.t, last.t);
+    const ticks = ticksForCandidate(
+      scale,
+      visible,
+      bars,
+      candidate,
+      activeSession,
+      minPixelGap,
+      granularity,
+    );
+    if (ticks && ticks.length) return ticks;
+  }
+  const index = Math.max(0, Math.min(bars.length - 1, visible.from));
+  const bar = bars[index];
+  if (!bar) return [];
+  const granularity = labelGranularity(
+    { unit: "day", amount: 1 },
+    timeframe,
+    first.t,
+    last.t,
+  );
+  return [{
+    index,
+    x: scale.xForIndex(index),
+    label: formatTimeTickLabel(bar.t, granularity, activeSession.timezone),
+    granularity,
+  }];
 }

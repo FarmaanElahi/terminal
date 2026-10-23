@@ -21,6 +21,7 @@ import {
   workspaceLayout,
 } from "../../src/core/workspace.js";
 import { createChartLegend, createChartToolbar } from "./chart-chrome.js";
+import { formatTimeframe, timeframeLabel } from "../../src/core/timeframe.js";
 
 export const WORKSPACE_STORAGE_KEY = "meridian:workspace:v1";
 const PANEL_STORAGE_KEY = "meridian:workspace:panel";
@@ -49,7 +50,7 @@ const CHART_EVENTS = [
 
 const SYNC_META = [
   { key: "symbol", label: "Symbol", description: "Load the same ticker on every linked chart" },
-  { key: "interval", label: "Interval", description: "Mirror 1D, 1W and 1M selections" },
+  { key: "interval", label: "Interval", description: "Mirror every built-in and custom timeframe selection" },
   { key: "chartType", label: "Chart type", description: "Use the same painter across linked cells" },
   { key: "crosshair", label: "Crosshair", description: "Track the source chart's hovered bar and price level" },
   { key: "time", label: "Time", description: "Align the visible time window by timestamp; exact pan/zoom wins" },
@@ -75,7 +76,7 @@ function chartTypeLabel(type) {
 
 function cellLabel(cell, chart) {
   const symbol = chart?.symbol ?? cell.symbol;
-  const timeframe = chart?.timeframe ?? cell.timeframe;
+  const timeframe = timeframeLabel(chart?.timeframe ?? cell.timeframe);
   const type = chart?.chartType ?? cell.chartType;
   return {
     title: `${symbol} · ${timeframe}`,
@@ -192,7 +193,7 @@ export function mountWorkspace(options) {
       symbol: chart?.symbol ?? cell.symbol,
       timeframe: chart?.timeframe ?? cell.timeframe,
       chartType: chart?.chartType ?? cell.chartType,
-      key: `${chart?.symbol ?? cell.symbol}|${chart?.timeframe ?? cell.timeframe}`,
+      key: `${chart?.symbol ?? cell.symbol}|${formatTimeframe(chart?.timeframe ?? cell.timeframe)}`,
     };
   }
 
@@ -932,11 +933,11 @@ export function mountWorkspace(options) {
     el.className = "chart-cell";
     el.dataset.cellId = cell.id;
     el.setAttribute("role", "group");
-    el.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
+    el.setAttribute("aria-label", `Chart ${cell.symbol} ${timeframeLabel(cell.timeframe)}`);
     const host = document.createElement("div");
     host.className = "chart-host";
     host.dataset.chartHost = cell.id;
-    host.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
+    host.setAttribute("aria-label", `Chart ${cell.symbol} ${timeframeLabel(cell.timeframe)}`);
     if (cell.id === "cell-1") host.id = "chart-host";
     el.append(host);
     grid.appendChild(el);

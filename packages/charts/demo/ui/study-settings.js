@@ -5,7 +5,8 @@
  * while the engine remains the source of truth for inputs and plot schemas.
  */
 
-import { SYMBOLS, TIMEFRAMES } from "../../src/core/data.js";
+import { SYMBOLS } from "../../src/core/data.js";
+import { TIMEFRAME_IDS } from "../../src/core/timeframe.js";
 import { resolveStudyColor } from "../../src/core/study-definitions.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
 
@@ -56,7 +57,7 @@ function colorValue(theme, color, fallback) {
 function optionsFor(schema) {
   if (schema.type === "source") return SOURCE_OPTIONS;
   if (schema.type === "symbol") return SYMBOLS;
-  if (schema.type === "timeframe") return TIMEFRAMES;
+  if (schema.type === "timeframe") return TIMEFRAME_IDS;
   return schema.options ?? [];
 }
 

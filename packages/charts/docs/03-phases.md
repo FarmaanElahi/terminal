@@ -207,7 +207,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Range cache + in-flight dedupe + stale request tokens.
 - Mock feed with deterministic 2k/50k fixtures and a streaming tick generator.
 
-**Status:** complete in this package — windowed store, normalization, resampling, cap/prepend, append/upsert, range cache, in-flight dedupe, 50k fixtures, streaming ticks, symbol info, and session metadata exist. Host-feed mapping remains deferred with the host adapter.
+**Status:** complete in this package — windowed store, normalization, the full seconds-through-year timeframe contract with canonical tick/volume/range IDs, session-aware resampling, tick/volume/range trade bars, cap/prepend, append/upsert, range cache, in-flight dedupe, 50k fixtures, streaming ticks, symbol info, and session metadata exist. Host-feed mapping remains deferred with the host adapter.
 
 ### P1-03: Scales and viewport
 
@@ -581,7 +581,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Session resets for VWAP/AVWAP, pivots, ORB.
 - Extended-hours mode and data labeling.
 
-**Status:** partial — DST-safe zoned parts, session grouping, session-aware pivots/ORB, and session metadata exist. Exchange holiday calendars, session-aware resampling, VWAP resets, and axis separators remain open.
+**Status:** partial — DST-safe zoned parts, exchange-local session grouping, session-aware intraday resampling and calendar grid boundaries, session-aware pivots/ORB, and session metadata exist. Exchange holiday/half-day calendars, session separator painting, VWAP resets, and extended-hours data labeling remain open.
 
 ### P4-06: Replay foundation
 

@@ -2,6 +2,7 @@ import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
 import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
 import { timeTicks } from "../core/scale.js";
+import { isMonthOrLongerTimeframe } from "../core/timeframe.js";
 import { paintPriceSeries } from "./price-series.js";
 import { drawStudyBands, drawStudyEvaluations } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
@@ -20,6 +21,7 @@ import type {
   HoverState,
   PendingPreview,
   ScreenPoint,
+  SessionInfo,
   StudyPaneRect,
   Timeframe,
   VisibleRange,
@@ -190,6 +192,10 @@ export interface RenderState {
   studyEvaluations: StudyEvaluation[];
   compareOverlays: CompareOverlay[];
   timeframe: Timeframe;
+  /** Exchange timezone used for axis/crosshair labels. */
+  timezone?: string;
+  /** Exchange session used for session-anchored grid boundaries. */
+  session?: SessionInfo;
   symbol: string;
   hover: HoverState | null;
   lastBar: Bar | null;
@@ -338,7 +344,7 @@ function priceLabel(scale: PriceScale, price: number): string {
 }
 
 export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, priceScale, timeScale, bars, visible, timeframe, symbol } = state;
+  const { layout, theme, priceScale, timeScale, bars, visible, timeframe, timezone, symbol } = state;
   const { width, height, plotRight, plotBottom, main, priceAxisW } = layout;
 
   ctx.clearRect(0, 0, width, height);
@@ -419,15 +425,20 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     }
   }
 
-  // Vertical time grid + labels.
-  const ticks = timeTicks(timeScale, visible);
+  // Vertical time grid + labels, aligned to calendar boundaries.
+  const ticks = timeTicks(timeScale, visible, 96, {
+    bars,
+    timeframe,
+    session: state.session,
+    timezone,
+  });
   let previousYear: number | null = null;
   let lastLabelX = -Infinity;
   for (const tick of ticks) {
     const bar = bars[tick.index];
     if (!bar) continue;
     const year = new Date(bar.t).getUTCFullYear();
-    const withYear = timeframe === "1M" || (previousYear !== null && year !== previousYear);
+    const withYear = isMonthOrLongerTimeframe(timeframe) || (previousYear !== null && year !== previousYear);
     previousYear = year;
 
     const x = Math.round(tick.x) + 0.5;
@@ -444,7 +455,11 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     if (tick.x - lastLabelX >= 72 && tick.x > 8 && tick.x < plotRight - 8) {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = "center";
-      ctx.fillText(formatAxisDate(bar.t, timeframe, withYear), tick.x, plotBottom + 15);
+      ctx.fillText(
+        tick.label ?? formatAxisDate(bar.t, timeframe, withYear, timezone),
+        tick.x,
+        plotBottom + 15,
+      );
       lastLabelX = tick.x;
     }
   }
@@ -1106,7 +1121,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
 
       const bar = state.bars[hover.index];
       if (bar) {
-        const text = formatCrosshairDate(bar.t);
+        const text = formatCrosshairDate(bar.t, state.timeframe, state.timezone);
         ctx.font = `600 10.5px ${FONT_STACK}`;
         const textWidth = ctx.measureText(text).width;
         const chipW = textWidth + 18;

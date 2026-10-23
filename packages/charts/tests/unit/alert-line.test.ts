@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alertLineChip } from "../../src/core/alert-line.js";
+import { alertLineChip, alertLineChipVisible } from "../../src/core/alert-line.js";
 import { PriceScale } from "../../src/core/scale.js";
 import type { ChartLayout } from "../../src/core/types.js";
 
@@ -40,6 +40,18 @@ describe("alert line chip", () => {
     expect(chip.trash.x + chip.trash.width).toBeLessThanOrEqual(chip.x + chip.width);
     expect(chip.trash.y).toBeGreaterThanOrEqual(chip.y);
     expect(chip.trash.y + chip.trash.height).toBeLessThanOrEqual(chip.y + chip.height);
+  });
+
+  it("shows the chip only for a hover on the line or chip", () => {
+    const scale = new PriceScale();
+    scale.setBounds(8, 564);
+    scale.setPriceRange(100, 200, 0);
+    const chip = alertLineChip(150, scale, layout());
+    if (!chip) throw new Error("expected a chip");
+    expect(alertLineChipVisible(chip, null)).toBe(false);
+    expect(alertLineChipVisible(chip, { x: 20, y: chip.lineY + 3 })).toBe(true);
+    expect(alertLineChipVisible(chip, { x: chip.x + 4, y: chip.y + 4 })).toBe(true);
+    expect(alertLineChipVisible(chip, { x: 20, y: chip.lineY + 40 })).toBe(false);
   });
 
   it("does not create a chip for a level outside the pane", () => {

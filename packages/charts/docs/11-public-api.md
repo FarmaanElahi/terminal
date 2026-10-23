@@ -120,7 +120,7 @@ applicable settings tabs. Hovered anchors are exposed to the renderer through
 | `seekReplay(index)` / `stepReplay(delta)` | Move the replay cursor. |
 | `getReplay()` / `stopReplay()` | Snapshot or exit replay. |
 | `getAlerts()` | Active chart-scoped provider definitions. A `once` alert that already fired is excluded from chart rendering. |
-| `getAlertLineChips()` | Chart-space price-line chips `{ alertId, text, lineY, x, y, width, height, trash }` used for the centered price/trash UI. |
+| `getAlertLineChips()` | Chart-space price-line chips `{ alertId, text, lineY, x, y, width, height, trash }` used for the hover-only centered price/trash UI. |
 | `getAlertHistory()` / `getAlertMarkers()` | Provider history and render-ready plot trigger markers. |
 | `createAlert(input)` / `updateAlert(id, patch)` / `deleteAlert(id)` / `rearmAlert(id)` | Thin provider proxies; the chart never evaluates alerts. |
 | `exportState()` / `exportStateString()` | Versioned chart document. |

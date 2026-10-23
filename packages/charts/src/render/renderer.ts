@@ -12,7 +12,7 @@ import type { StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
 import { alertConstantLevel } from "@terminal/alerts-core";
 import type { AlertDefinition } from "@terminal/alerts-core";
-import { alertLineChip } from "../core/alert-line.js";
+import { alertLineChip, alertLineChipVisible } from "../core/alert-line.js";
 import type { AlertLineChip } from "../core/alert-line.js";
 import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
@@ -1329,6 +1329,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       if (theme.alertLabelsVisible !== false) {
         const chip = alertLineChip(level, priceScale, layout);
         if (!chip) continue;
+        if (!alertLineChipVisible(chip, state.hover)) continue;
         ctx.save();
         roundRect(ctx, chip.x, chip.y, chip.width, chip.height, 3);
         ctx.fillStyle = theme.chip;

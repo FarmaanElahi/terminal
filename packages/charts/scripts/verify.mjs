@@ -1671,6 +1671,11 @@ if (!trashTarget.chip) throw new Error("Price alert line chip was not rendered."
 if (trashTarget.chip.text !== Number((alertScope.close + 0.5).toFixed(2)).toFixed(2)) {
   throw new Error(`Alert line chip did not show the price level: ${JSON.stringify(trashTarget.chip)}`);
 }
+await page.mouse.move(
+  trashTarget.host.left + trashTarget.chip.x + trashTarget.chip.width / 2,
+  trashTarget.host.top + trashTarget.chip.lineY,
+);
+await page.waitForTimeout(140);
 await page.screenshot({ path: path.join(root, "dist/shot-alert-line-chip.png"), fullPage: false });
 await page.mouse.click(
   trashTarget.host.left + trashTarget.chip.trash.x + trashTarget.chip.trash.width / 2,

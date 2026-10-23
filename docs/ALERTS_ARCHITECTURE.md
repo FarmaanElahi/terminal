@@ -94,9 +94,10 @@ dependency.
 
 ## Chart presentation
 
-- A price alert is a full-width dashed level line with a centered chip. The chip
-  shows the price level and a trash affordance; it does not print the symbol or
-  the alert name.
+- A price alert is a full-width dashed level line. The centered chip appears only
+  while the pointer hovers the line or chip, so it does not permanently cover
+  the chart. The chip shows the price level and a trash affordance; it does not
+  print the symbol or the alert name.
 - The trash affordance is a chart hit target, not a second alert store. It calls
   the same provider `delete` operation used by the host alert panel.
 - The chip is hidden when alert labels are disabled in chart settings; the line

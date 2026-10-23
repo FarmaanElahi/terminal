@@ -25,6 +25,21 @@ export interface AlertLineChip {
   };
 }
 
+export function alertLineChipVisible(
+  chip: AlertLineChip,
+  hover: { x: number; y: number } | null | undefined,
+  tolerance = 6,
+): boolean {
+  if (!hover) return false;
+  if (Math.abs(hover.y - chip.lineY) <= tolerance) return true;
+  return (
+    hover.x >= chip.x &&
+    hover.x <= chip.x + chip.width &&
+    hover.y >= chip.y &&
+    hover.y <= chip.y + chip.height
+  );
+}
+
 export function alertLineChip(
   level: number,
   scale: PriceScale,

@@ -31,7 +31,7 @@ import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolve
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createTimelineProjection } from "./core/timeline.js";
 import type { TimelineProjection } from "./core/timeline.js";
-import { alertLineChip } from "./core/alert-line.js";
+import { alertLineChip, alertLineChipVisible } from "./core/alert-line.js";
 import type { AlertLineChip } from "./core/alert-line.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
@@ -920,6 +920,7 @@ export class AtlasChart {
 
   private _alertTrashAt(point: { x: number; y: number }): string | null {
     for (const chip of this.getAlertLineChips()) {
+      if (!alertLineChipVisible(chip, point)) continue;
       const trash = chip.trash;
       if (
         point.x >= trash.x &&

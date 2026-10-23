@@ -24,10 +24,10 @@ const SYMBOL_SPECS: Record<string, SymbolSpec> = {
 export const SYMBOLS = Object.keys(SYMBOL_SPECS);
 
 export const SYMBOL_INFO: Record<string, SymbolInfo> = {
-  NVDA: { symbol: "NVDA", name: "NVIDIA Corp.", exchange: "NASDAQ", currency: "USD", type: "equity" },
-  AAPL: { symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", currency: "USD", type: "equity" },
-  MSFT: { symbol: "MSFT", name: "Microsoft Corp.", exchange: "NASDAQ", currency: "USD", type: "equity" },
-  SPY: { symbol: "SPY", name: "SPDR S&P 500 ETF", exchange: "NYSE Arca", currency: "USD", type: "etf" },
+  NVDA: { symbol: "NVDA", name: "NVIDIA Corp.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
+  AAPL: { symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
+  MSFT: { symbol: "MSFT", name: "Microsoft Corp.", exchange: "NASDAQ", exchangeShort: "NASDAQ", currency: "USD", type: "equity" },
+  SPY: { symbol: "SPY", name: "SPDR S&P 500 ETF", exchange: "NYSE Arca", exchangeShort: "NYSE", currency: "USD", type: "etf" },
 };
 
 export const SESSION_INFO: SessionInfo = {

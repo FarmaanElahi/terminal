@@ -520,17 +520,21 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
 
   function renderStatus() {
     content.replaceChildren(
-      sectionIntro("Status line", "The status line is DOM, not canvas. These switches show or hide legend rows; they are persisted in the chart document."),
+      sectionIntro("Status line", "The status line is DOM, not canvas. Identity uses feed symbol, timeframe and exchange; the title text chooses symbol or description. Toggles are persisted in the chart document."),
     );
     const general = group("Visibility");
     general.append(
       checkboxField("statusLine.visible", "Show status line"),
-      checkboxField("statusLine.logo", "Logo mark"),
-      checkboxField("statusLine.title", "Symbol title"),
-      checkboxField("statusLine.description", "Symbol description"),
-      checkboxField("statusLine.marketStatus", "Market status"),
+      checkboxField("statusLine.logo", "Logo badge"),
+      checkboxField("statusLine.title", "Title"),
+      selectField("statusLine.titleMode", "Title text", [
+        { value: "symbol", label: "Symbol" },
+        { value: "description", label: "Description" },
+      ]),
+      checkboxField("statusLine.marketStatus", "Market / exchange"),
       checkboxField("statusLine.chartValues", "OHLC values"),
       checkboxField("statusLine.barChange", "Bar change"),
+      checkboxField("statusLine.volume", "Volume"),
       checkboxField("statusLine.lastDayChange", "Last-day change"),
       checkboxField("statusLine.buySell", "Buy / sell", {
         disabled: true,

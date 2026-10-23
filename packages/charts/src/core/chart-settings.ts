@@ -41,14 +41,20 @@ export interface ChartSymbolSettings {
   chartTypeOptions: ChartTypeOptions;
 }
 
+export type ChartStatusTitleMode = "symbol" | "description";
+
 export interface ChartStatusLineSettings {
   visible: boolean;
   logo: boolean;
   title: boolean;
+  /** Selects the primary title text when `title` is on. */
+  titleMode: ChartStatusTitleMode;
+  /** Legacy document field; the description is used via `titleMode`. */
   description: boolean;
   marketStatus: boolean;
   chartValues: boolean;
   barChange: boolean;
+  volume: boolean;
   lastDayChange: boolean;
   /** Disabled in the reference shell: the engine has no quote book. */
   buySell: boolean;
@@ -204,10 +210,12 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     visible: true,
     logo: true,
     title: true,
+    titleMode: "symbol",
     description: true,
     marketStatus: true,
     chartValues: true,
     barChange: true,
+    volume: true,
     lastDayChange: true,
     buySell: false,
     indicatorTitles: true,
@@ -653,10 +661,12 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
       visible: booleanOr(statusLine.visible, defaults.statusLine.visible),
       logo: booleanOr(statusLine.logo, defaults.statusLine.logo),
       title: booleanOr(statusLine.title, defaults.statusLine.title),
+      titleMode: statusLine.titleMode === "description" ? "description" : "symbol",
       description: booleanOr(statusLine.description, defaults.statusLine.description),
       marketStatus: booleanOr(statusLine.marketStatus, defaults.statusLine.marketStatus),
       chartValues: booleanOr(statusLine.chartValues, defaults.statusLine.chartValues),
       barChange: booleanOr(statusLine.barChange, defaults.statusLine.barChange),
+      volume: booleanOr(statusLine.volume, defaults.statusLine.volume),
       lastDayChange: booleanOr(statusLine.lastDayChange, defaults.statusLine.lastDayChange),
       buySell: booleanOr(statusLine.buySell, defaults.statusLine.buySell),
       indicatorTitles: booleanOr(statusLine.indicatorTitles, defaults.statusLine.indicatorTitles),

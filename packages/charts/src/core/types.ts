@@ -56,6 +56,8 @@ export interface SymbolInfo {
   symbol: string;
   name: string;
   exchange: string;
+  /** Compact exchange label for chrome when the full venue name is long. */
+  exchangeShort?: string;
   currency: string;
   type: "equity" | "etf";
 }

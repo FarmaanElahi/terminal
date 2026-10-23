@@ -961,6 +961,7 @@ export function mountWorkspace(options) {
     elements.set(cell.id, { el, host, legend, toolbar });
     updateCellMeta(cell.id);
     legend.applyStatus(chart.getSettings());
+    chart.refreshLegend();
     const pending = pendingLegend.get(cell.id);
     if (pending) {
       legend.render(pending);

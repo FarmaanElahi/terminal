@@ -87,7 +87,41 @@ const state = async () =>
       a11y: document.querySelector("#chart-host [aria-live]")?.textContent ?? "",
       legend: document.querySelector("#lg-c")?.textContent,
       derived: document.querySelector("#lg-derived")?.hidden ? null : document.querySelector("#lg-derived")?.innerText,
-      legendType: document.querySelector("#legend-type")?.textContent,
+      legendHeader: (() => {
+        const root = document.querySelector("#legend");
+        if (!root) return null;
+        const title = root.querySelector(".chart-legend__title");
+        const timeframe = root.querySelector(".chart-legend__timeframe");
+        const exchange = root.querySelector(".chart-legend__exchange");
+        const logo = root.querySelector(".chart-legend__logo");
+        const head = root.querySelector(".chart-legend__head");
+        const style = getComputedStyle(root);
+        return {
+          title: title?.textContent ?? null,
+          timeframe: timeframe?.textContent ?? null,
+          exchange: exchange?.textContent ?? null,
+          logo: logo?.textContent ?? null,
+          text: [title?.textContent, timeframe?.textContent, exchange?.textContent].filter(Boolean).join(" · "),
+          titleMode: root.dataset.titleMode ?? null,
+          currency: root.dataset.currency ?? null,
+          hasChartType: !!head?.querySelector(".chart-legend__type"),
+          hasDescription: !!head?.querySelector(".chart-legend__description"),
+          hasSim: head?.innerText.includes("SIM") ?? false,
+          fontSize: style.fontSize,
+          lineHeight: style.lineHeight,
+          overflowFree: root.scrollWidth <= root.clientWidth + 1,
+        };
+      })(),
+      legendValues: (() => {
+        const root = document.querySelector("#legend");
+        const primary = root?.querySelector(".chart-legend__primary");
+        return {
+          text: primary?.innerText ?? "",
+          volume: root?.querySelector(".chart-legend__volume")?.innerText ?? null,
+          change: root?.querySelector(".chart-legend__change-group")?.innerText ?? null,
+          secondary: root?.querySelector(".chart-legend__secondary")?.hidden ? null : root?.querySelector(".chart-legend__secondary")?.innerText ?? null,
+        };
+      })(),
       status: document.querySelector("#status-bars")?.textContent,
       legendStudies: [...document.querySelectorAll("#lg-studies .legend__study")].map((node) => ({
         text: node.innerText,
@@ -129,7 +163,89 @@ if (!report.initial.legendStudies.some((row) => row.text.includes("VOL"))) {
 if (report.initial.legendStudies.length !== 1) {
   throw new Error(`The default legend should contain only volume: ${JSON.stringify(report.initial.legendStudies)}`);
 }
+const initialHeader = report.initial.legendHeader;
+if (
+  !initialHeader ||
+  initialHeader.text !== "NVDA · 1D · NASDAQ" ||
+  initialHeader.title !== "NVDA" ||
+  initialHeader.timeframe !== "1D" ||
+  initialHeader.exchange !== "NASDAQ" ||
+  initialHeader.logo !== "N" ||
+  initialHeader.titleMode !== "symbol" ||
+  initialHeader.hasChartType ||
+  initialHeader.hasDescription ||
+  initialHeader.hasSim ||
+  !initialHeader.overflowFree
+) {
+  throw new Error(`Status-line identity header is not clean: ${JSON.stringify(initialHeader)}`);
+}
+if (Number.parseFloat(initialHeader.fontSize) < 11 || Number.parseFloat(initialHeader.lineHeight) <= Number.parseFloat(initialHeader.fontSize)) {
+  throw new Error(`Status-line typography is too small or cramped: ${JSON.stringify(initialHeader)}`);
+}
+if (!/O[\s\S]*H[\s\S]*L[\s\S]*C[\s\S]*[+-][\s\S]*\([\s\S]*%\)[\s\S]*Vol/.test(report.initial.legendValues.text)) {
+  throw new Error(`Status-line value order is wrong: ${JSON.stringify(report.initial.legendValues)}`);
+}
+if (!report.initial.legendValues.secondary?.includes("Day")) {
+  throw new Error("The optional last-day row is missing from the status line.");
+}
 await page.screenshot({ path: path.join(root, "dist/shot-initial.png"), fullPage: false });
+
+// Status-line identity/toggle behavior.
+const statusLineBefore = await page.evaluate(() => window.__chart.getSettings().statusLine);
+await page.evaluate(() => window.__chart.setSettings({
+  statusLine: {
+    titleMode: "description",
+    logo: false,
+    chartValues: false,
+    barChange: false,
+    volume: false,
+    lastDayChange: false,
+  },
+}));
+await page.waitForTimeout(160);
+report.statusLineToggles = await page.evaluate(() => {
+  const root = document.querySelector("#legend");
+  return {
+    title: root.querySelector(".chart-legend__title")?.textContent ?? null,
+    titleHidden: root.querySelector(".chart-legend__title")?.hidden ?? null,
+    logoHidden: root.querySelector(".chart-legend__logo")?.hidden ?? null,
+    exchange: root.querySelector(".chart-legend__exchange")?.textContent ?? null,
+    ohlcHidden: root.querySelector(".chart-legend__ohlc")?.hidden ?? null,
+    changeHidden: root.querySelector(".chart-legend__change-group")?.hidden ?? null,
+    volumeHidden: root.querySelector(".chart-legend__volume")?.hidden ?? null,
+    secondaryHidden: root.querySelector(".chart-legend__secondary")?.hidden ?? null,
+    mode: root.dataset.titleMode ?? null,
+  };
+});
+if (
+  report.statusLineToggles.title !== "NVIDIA Corp." ||
+  report.statusLineToggles.titleHidden ||
+  !report.statusLineToggles.logoHidden ||
+  report.statusLineToggles.exchange !== "NASDAQ" ||
+  !report.statusLineToggles.ohlcHidden ||
+  !report.statusLineToggles.changeHidden ||
+  !report.statusLineToggles.volumeHidden ||
+  !report.statusLineToggles.secondaryHidden ||
+  report.statusLineToggles.mode !== "description"
+) {
+  throw new Error(`Status-line toggles/title mode did not apply: ${JSON.stringify(report.statusLineToggles)}`);
+}
+await page.evaluate((statusLine) => window.__chart.setSettings({ statusLine }), statusLineBefore);
+await page.waitForTimeout(120);
+await page.evaluate(() => window.__chart.setSettings({ statusLine: { marketStatus: false } }));
+await page.waitForTimeout(100);
+report.statusLineExchangeToggle = await page.evaluate(() => {
+  const root = document.querySelector("#legend");
+  return {
+    exchangeHidden: root.querySelector(".chart-legend__exchange")?.hidden ?? null,
+    separatorHidden: root.querySelectorAll(".chart-legend__separator")[1]?.hidden ?? null,
+  };
+});
+if (!report.statusLineExchangeToggle.exchangeHidden || !report.statusLineExchangeToggle.separatorHidden) {
+  throw new Error(`Market/exchange toggle did not hide the venue: ${JSON.stringify(report.statusLineExchangeToggle)}`);
+}
+await page.evaluate((statusLine) => window.__chart.setSettings({ statusLine }), statusLineBefore);
+await page.waitForTimeout(120);
 
 const chartBox = await page.locator("#chart-host").boundingBox();
 const centerX = chartBox.x + chartBox.width * 0.55;
@@ -1560,8 +1676,29 @@ await setSetting("scales.gridVertical", false);
 await setSetting("scales.mode", "log");
 await page.locator('[data-section="status"]').click();
 await page.waitForTimeout(60);
-if (await page.locator('[data-setting-path="statusLine.volume"]').count()) {
-  throw new Error("Status line settings still expose a volume control.");
+report.statusLineControls = await page.evaluate(() => {
+  const volume = document.querySelector('[data-setting-path="statusLine.volume"]');
+  const titleMode = document.querySelector('[data-setting-path="statusLine.titleMode"]');
+  return {
+    volume: !!volume,
+    volumeType: volume?.type ?? null,
+    titleMode: !!titleMode,
+    titleModeOptions: titleMode ? [...titleMode.options].map((option) => ({ value: option.value, label: option.textContent })) : [],
+    description: !!document.querySelector('[data-setting-path="statusLine.description"]'),
+  };
+});
+if (!report.statusLineControls.volume || report.statusLineControls.volumeType !== "checkbox") {
+  throw new Error("Status line settings must expose a volume toggle.");
+}
+if (
+  !report.statusLineControls.titleMode ||
+  JSON.stringify(report.statusLineControls.titleModeOptions) !== JSON.stringify([
+    { value: "symbol", label: "Symbol" },
+    { value: "description", label: "Description" },
+  ]) ||
+  report.statusLineControls.description
+) {
+  throw new Error(`Status line title mode is missing or malformed: ${JSON.stringify(report.statusLineControls)}`);
 }
 await setSetting("statusLine.title", false);
 await setSetting("statusLine.indicatorInputs", true);
@@ -1977,7 +2114,7 @@ const studyConfigOf = () =>
 const beforeStudyConfig = await studyConfigOf();
 await page.evaluate(() => window.__chart.setSettings({
   appearance: { background: "#101820" },
-  statusLine: { title: false },
+  statusLine: { title: false, titleMode: "description", volume: false },
 }));
 await page.waitForTimeout(260);
 const beforeReload = await state();
@@ -1992,6 +2129,8 @@ report.settingsPersistence = await page.evaluate(() => ({
   background: window.__chart.theme.bg,
   settingsBackground: window.__chart.getSettings().appearance.background,
   titleHidden: document.querySelector("#legend-symbol")?.hidden ?? null,
+  titleMode: window.__chart.getSettings().statusLine.titleMode,
+  volume: window.__chart.getSettings().statusLine.volume,
 }));
 if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
   throw new Error("Drawings did not survive reload.");
@@ -2014,7 +2153,9 @@ if (!reloadedEma || reloadedEma.plots?.ema?.type !== "area" ||
 if (
   report.settingsPersistence.background !== "#101820" ||
   report.settingsPersistence.settingsBackground !== "#101820" ||
-  report.settingsPersistence.titleHidden !== true
+  report.settingsPersistence.titleHidden !== true ||
+  report.settingsPersistence.titleMode !== "description" ||
+  report.settingsPersistence.volume !== false
 ) {
   throw new Error("Chart settings did not survive reload from autosave.");
 }
@@ -2189,16 +2330,33 @@ report.workspaceChrome = await page.evaluate(() => {
     legendDetails: legendRoots.map((legend) => {
       const cell = legend.closest(".chart-cell");
       const style = getComputedStyle(legend);
-      const values = legend.querySelector(".chart-legend__values")?.innerText ?? "";
+      const title = legend.querySelector(".chart-legend__title")?.textContent ?? null;
+      const timeframe = legend.querySelector(".chart-legend__timeframe")?.textContent ?? null;
+      const exchange = legend.querySelector(".chart-legend__exchange")?.textContent ?? null;
+      const values = legend.querySelector(".chart-legend__primary")?.innerText ?? "";
       return {
         cellId: cell?.dataset.cellId ?? null,
         insideCell: !!cell && cell.contains(legend),
-        symbol: legend.querySelector(".chart-legend__symbol")?.textContent ?? null,
-        timeframe: legend.querySelector(".chart-legend__timeframe")?.textContent ?? null,
+        title,
+        timeframe,
+        exchange,
+        headerText: [title, timeframe, exchange].filter(Boolean).join(" · "),
+        logo: legend.querySelector(".chart-legend__logo")?.textContent ?? null,
+        titleMode: legend.dataset.titleMode ?? null,
         chartSymbol: cell ? window.__workspace.getChart(cell.dataset.cellId)?.symbol ?? null : null,
+        chartTimeframe: cell ? window.__workspace.getChart(cell.dataset.cellId)?.timeframe ?? null : null,
+        hasChartType: !!legend.querySelector(".chart-legend__type"),
+        hasDescription: !!legend.querySelector(".chart-legend__description"),
+        hasSim: legend.querySelector(".chart-legend__head")?.innerText.includes("SIM") ?? false,
         values,
+        secondary: legend.querySelector(".chart-legend__secondary")?.hidden
+          ? null
+          : legend.querySelector(".chart-legend__secondary")?.innerText ?? null,
         studies: legend.querySelectorAll(".chart-legend__study").length,
         toggle: !!legend.querySelector(".chart-legend__toggle"),
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        overflowFree: legend.scrollWidth <= legend.clientWidth + 1,
         transparent: style.backgroundColor === "rgba(0, 0, 0, 0)" && style.boxShadow === "none" && style.borderTopWidth === "0px",
       };
     }),
@@ -2227,12 +2385,29 @@ if (report.workspaceChrome.floatingLegends !== 0 || report.workspaceChrome.legac
 if (report.workspaceChrome.visibleToolbars !== 0 || report.workspaceChrome.toolbarDetails.some((toolbar) => !toolbar.hidden)) {
   throw new Error("Workspace toolbars must be hidden by default.");
 }
+const exchangeBySymbol = { NVDA: "NASDAQ", AAPL: "NASDAQ", MSFT: "NASDAQ", SPY: "NYSE" };
 for (const legend of report.workspaceChrome.legendDetails) {
-  if (!legend.insideCell || legend.symbol !== legend.chartSymbol || !legend.toggle || !legend.transparent) {
+  if (!legend.insideCell || legend.title !== legend.chartSymbol || !legend.toggle || !legend.transparent) {
     throw new Error(`Cell ${legend.cellId} legend is not independent inline chrome: ${JSON.stringify(legend)}`);
   }
-  if (!legend.values.includes("$V") || !legend.values.includes("Chg%")) {
-    throw new Error(`Cell ${legend.cellId} legend is missing value fields.`);
+  if (
+    legend.timeframe !== legend.chartTimeframe ||
+    legend.exchange !== exchangeBySymbol[legend.chartSymbol] ||
+    legend.headerText !== `${legend.chartSymbol} · ${legend.chartTimeframe} · ${legend.exchange}` ||
+    legend.titleMode !== "symbol" ||
+    legend.hasChartType ||
+    legend.hasDescription ||
+    legend.hasSim ||
+    legend.logo !== legend.chartSymbol?.[0] ||
+    !legend.overflowFree
+  ) {
+    throw new Error(`Cell ${legend.cellId} status-line header is not clean: ${JSON.stringify(legend)}`);
+  }
+  if (Number.parseFloat(legend.fontSize) < 10.5 || Number.parseFloat(legend.lineHeight) <= Number.parseFloat(legend.fontSize)) {
+    throw new Error(`Cell ${legend.cellId} status-line typography is cramped: ${JSON.stringify(legend)}`);
+  }
+  if (!/O[\s\S]*H[\s\S]*L[\s\S]*C[\s\S]*[+-][\s\S]*\([\s\S]*%\)[\s\S]*Vol/.test(legend.values) || legend.values.includes("$V")) {
+    throw new Error(`Cell ${legend.cellId} legend value order is wrong: ${JSON.stringify(legend.values)}`);
   }
 }
 for (const toolbar of report.workspaceChrome.toolbarDetails) {
@@ -2242,6 +2417,61 @@ for (const toolbar of report.workspaceChrome.toolbarDetails) {
   if (toolbar.buttons.some((button) => !button.label || !button.title || !button.action)) {
     throw new Error(`Cell ${toolbar.cellId} toolbar button lacks an accessible label/title.`);
   }
+}
+
+// Title mode is per-cell, and indicator rows update independently.
+const cellOneStatusBefore = await page.evaluate(() => window.__workspace.getChart("cell-1").getSettings().statusLine);
+const titleModeBefore = await page.evaluate(() => ({
+  one: document.querySelector('[data-cell-legend="cell-1"] .chart-legend__title')?.textContent,
+  two: document.querySelector('[data-cell-legend="cell-2"] .chart-legend__title')?.textContent,
+}));
+await page.evaluate(() => window.__workspace.getChart("cell-1").setSettings({
+  statusLine: { titleMode: "description" },
+}));
+await page.waitForTimeout(140);
+report.workspaceTitleMode = await page.evaluate(() => ({
+  one: document.querySelector('[data-cell-legend="cell-1"] .chart-legend__title')?.textContent,
+  two: document.querySelector('[data-cell-legend="cell-2"] .chart-legend__title')?.textContent,
+  mode: document.querySelector('[data-cell-legend="cell-1"]')?.dataset.titleMode ?? null,
+}));
+if (
+  titleModeBefore.one !== "NVDA" ||
+  report.workspaceTitleMode.one !== "NVIDIA Corp." ||
+  report.workspaceTitleMode.two !== titleModeBefore.two ||
+  report.workspaceTitleMode.mode !== "description"
+) {
+  throw new Error(`Per-cell title mode did not apply: ${JSON.stringify({ titleModeBefore, after: report.workspaceTitleMode })}`);
+}
+await page.evaluate((statusLine) => window.__workspace.getChart("cell-1").setSettings({ statusLine }), cellOneStatusBefore);
+await page.waitForTimeout(120);
+
+const studyCountsBefore = await page.evaluate(() => ({
+  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
+}));
+const addedStudyId = await page.evaluate(() => window.__workspace.getChart("cell-2").addStudy("sma", { length: 9 }));
+await page.waitForTimeout(180);
+report.workspaceIndicatorRows = await page.evaluate((id) => ({
+  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
+  added: !!document.querySelector(`[data-cell-legend="cell-2"] .chart-legend__study[data-study-id="${id}"]`),
+  text: document.querySelector(`[data-cell-legend="cell-2"] .chart-legend__study[data-study-id="${id}"]`)?.innerText ?? null,
+}), addedStudyId);
+if (
+  report.workspaceIndicatorRows.one !== studyCountsBefore.one ||
+  report.workspaceIndicatorRows.two !== studyCountsBefore.two + 1 ||
+  !report.workspaceIndicatorRows.added
+) {
+  throw new Error(`Indicator rows did not update per cell: ${JSON.stringify({ studyCountsBefore, after: report.workspaceIndicatorRows })}`);
+}
+await page.evaluate((id) => window.__workspace.getChart("cell-2").removeStudy(id), addedStudyId);
+await page.waitForTimeout(160);
+const studyCountsAfter = await page.evaluate(() => ({
+  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
+}));
+if (studyCountsAfter.one !== studyCountsBefore.one || studyCountsAfter.two !== studyCountsBefore.two) {
+  throw new Error(`Indicator row removal leaked across cells: ${JSON.stringify({ studyCountsBefore, studyCountsAfter })}`);
 }
 
 // Status-line settings still drive the inline study rows.
@@ -2424,7 +2654,7 @@ report.workspaceLegendCollapse = await page.evaluate(() => ({
     collapsed: legend.classList.contains("is-collapsed"),
     values: getComputedStyle(legend.querySelector(".chart-legend__values")).display,
     studies: getComputedStyle(legend.querySelector(".chart-legend__studies")).display,
-    symbol: legend.querySelector(".chart-legend__symbol")?.textContent ?? null,
+    symbol: legend.querySelector(".chart-legend__title")?.textContent ?? null,
   })),
   stored: window.__workspace.getCell("cell-3")?.legendCollapsed ?? null,
 }));
@@ -3103,6 +3333,7 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
         && toolbarRect.left >= cellRect.left - 0.5 && toolbarRect.right <= cellRect.right + 0.5
         && toolbarRect.top >= cellRect.top - 0.5 && toolbarRect.bottom <= cellRect.bottom + 0.5;
     });
+    const legends = [...document.querySelectorAll("[data-cell-legend]")];
     return {
       scrollWidth: document.documentElement.scrollWidth,
       viewportWidth: innerWidth,
@@ -3113,9 +3344,12 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
       splitters: document.querySelectorAll(".workspace-splitter").length,
       splittersHidden: !!document.querySelector(".workspace-splitters")?.hidden,
       cells: cells.length,
-      legends: document.querySelectorAll("[data-cell-legend]").length,
+      legends: legends.length,
       toolbars: document.querySelectorAll("[data-cell-toolbar]").length,
       chromeInside,
+      legendFontSizes: legends.map((legend) => Number.parseFloat(getComputedStyle(legend).fontSize)),
+      legendLineHeights: legends.map((legend) => Number.parseFloat(getComputedStyle(legend).lineHeight)),
+      legendOverflowFree: legends.every((legend) => legend.scrollWidth <= legend.clientWidth + 1),
       minCellWidth: Math.min(...cells.map((cell) => cell.getBoundingClientRect().width)),
       minCellHeight: Math.min(...cells.map((cell) => cell.getBoundingClientRect().height)),
       maxCellRight: Math.max(...cells.map((cell) => cell.getBoundingClientRect().right)),
@@ -3139,6 +3373,13 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   }
   if (workspaceLayout.legends !== 4 || workspaceLayout.toolbars !== 4 || !workspaceLayout.chromeInside) {
     throw new Error(`${name} per-cell legend/toolbar escaped its chart cell.`);
+  }
+  if (
+    workspaceLayout.legendFontSizes.some((size) => size < 10) ||
+    workspaceLayout.legendLineHeights.some((height, index) => height <= workspaceLayout.legendFontSizes[index]) ||
+    !workspaceLayout.legendOverflowFree
+  ) {
+    throw new Error(`${name} status-line typography or overflow is wrong: ${JSON.stringify(workspaceLayout)}`);
   }
   await page.screenshot({ path: path.join(root, `dist/shot-${name}.png`), fullPage: false });
   console.log(JSON.stringify({ [name]: { layout, workspaceLayout, errors } }, null, 2));

@@ -2084,6 +2084,16 @@ export class AtlasChart {
     this.invalidate("overlay");
   }
 
+  /**
+   * Force a legend payload for a newly mounted shell legend. A synchronous
+   * resize paint can emit the first legend before the shell DOM exists.
+   */
+  refreshLegend(): void {
+    if (!this._seriesLength()) return;
+    this._legendKey = "";
+    this._updateLegend(this.hover?.index ?? null);
+  }
+
   scrollToRealtime(): void {
     this.resetView();
   }

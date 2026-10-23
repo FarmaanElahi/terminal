@@ -172,6 +172,21 @@ pnpm --filter @terminal/charts demo:check
 | ST-06 | Graph/runtime | Dependency order and native runtime metadata |
 | ST-07 | Worker fallback | No-worker execution matches native evaluation |
 
+#### `tests/unit/study-config.test.ts` — 10 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| SC-01 | Auto placement | `auto` resolves to main for SMA and separate for RSI |
+| SC-02 | Incompatible pane/scale | Main + bounded is warned, normalized to separate, and excluded from main autoscale |
+| SC-03 | Main autoscale membership | Only visible main + price studies contribute |
+| SC-04 | Scale isolation | Bounded/volume/percent/price study scales never mutate a main `PriceScale` |
+| SC-05 | Profile axis | Profile panes use a price-labelled axis regardless of output magnitude |
+| SC-06 | Duplicate ids | Repeated adds produce unique instance ids |
+| SC-07 | Volume audit | Volume is separate/volume-scaled with bar-aligned columns |
+| SC-08 | Volume persistence | Volume config, hidden plot styles, and duplicate instances round trip |
+| SC-09 | Unknown plot warning | Unknown style ids warn without dropping the study |
+| SC-10 | Generic legend | Values, duplicate labels, errors, warnings, and visibility are present |
+
 #### `tests/unit/study-math.test.ts` — 7 tests
 
 | # | Case | Assertion |
@@ -239,7 +254,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
 - no console errors or page errors;
 - 4 canvases present;
-- initial 2,000 bars, SMA/RSI/volume active;
+- initial 2,000 bars, SMA/RSI plus a removable generic volume study in a separate pane;
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;
@@ -249,14 +264,19 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - a larger `renkoBrickSize` reduces the Renko display length and rebases the right-pinned viewport;
 - weekly switch produces 401 bars and keeps keyed drawings isolated;
 - all four themes apply, including high-contrast and color-blind-safe palettes;
-- the separate volume pane reserves non-overlapping layout rectangles;
+- volume settings round trip plot color/width/visibility and can be removed and re-added;
+- forcing a volume study onto the main pane with a volume scale warns and isolates it;
+- duplicate SMA instances get unique ids and distinct legend labels;
+- the settings dialog exposes all five sections with schema-generated rows for SMA/BB/RSI/MACD/volume/VPVR/VWAP;
+- bounded/percent scale changes leave the main price scale untouched;
 - a generic MACD study adds a separate pane and removes cleanly;
 - replay starts behind the latest bar, steps forward, and exits;
 - compare overlays build from aligned symbol data;
 - a price alert fires on a pushed simulated tick and records history;
 - price-axis drag enters manual scale mode and double-click clears it;
 - all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
-- keyboard-only trend-line placement and undo; drawings survive reload;
+- keyboard-only trend-line placement and undo; drawings and generic study config (including volume) survive reload;
+- quick study toggles stay in sync with persisted instances after reload;
 - 500 drawings load and render within the reference frame budget;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;
 - screenshots are written for every chart type, theme, volume pane, study panes, all-tool state, compare, and responsive breakpoints;

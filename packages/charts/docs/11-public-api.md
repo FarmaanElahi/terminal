@@ -54,13 +54,14 @@ const chart = new AtlasChart(hostElement, {
 | `setScaleMode(mode)` | Linear/log/percent. Drawdowns force a percent-labelled value scale. |
 | `setTheme(name)` | `dark`, `light`, `high-contrast`, `colorblind`. |
 | `getSettings()` / `setSettings(patch)` / `resetSettings()` | Appearance colors, grid/axis, candle/volume/crosshair/last-price, wheel mode, momentum. |
-| `setVolumePane(enabled)` | Overlay volume or a separate volume pane. |
+| `setVolumePane(enabled)` | Deprecated compatibility flag for the inbuilt overlay. Use a generic `volume` study instead. |
 | `setStudies(instances)` | Replace generic study instances. |
 | `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |
 | `updateStudy(id, inputs)` | Merge input values and re-evaluate. |
 | `updateStudyConfig(id, patch)` | Set visibility, pane, scale, or per-plot style overrides. |
 | `removeStudy(id)` | Remove a study and its pane. |
-| `getStudyEvaluations()` | Current study results and errors. |
+| `getStudyEvaluations()` | Current study results, typed errors, and non-fatal warnings. |
+| `getStudyWarnings(id)` | Configuration warnings for one instance. |
 
 ### Drawings
 
@@ -87,6 +88,26 @@ const chart = new AtlasChart(hostElement, {
 | `removeAlert(id)` / `getAlerts()` / `getAlertHistory()` | Manage alert state and history. |
 | `exportState()` / `exportStateString()` | Versioned chart document. |
 | `importState(raw)` | Parse/migrate and apply a chart document. |
+
+### Study placement and scales
+
+`StudyInstance` precedence is instance → definition → theme. Every built-in
+exposes inputs and plot schemas; the reference shell generates Inputs, Style,
+Visibility, Pane, and Scale sections from them.
+
+- `pane: "auto"` follows the definition's placement. Built-ins declare
+  `main` for price overlays and `separate` for oscillators, volume, and
+  profiles.
+- A separate pane creates a fresh isolated scale per evaluation. Price,
+  percent, bounded (0–100), and volume label modes never mutate the main
+  `PriceScale`.
+- A visible `main` + `price` study participates in the main price autoscale.
+  Hidden, erroring, separate-pane, and non-price studies do not.
+- `main` + `percent|bounded|volume` is incompatible. `updateStudyConfig`
+  returns warning text, normalizes the instance to an isolated pane, and the
+  renderer would separately isolate any uncorrected imported config.
+- Duplicate instances of one study type receive sequence-safe ids and distinct
+  legend labels.
 
 ## Events
 

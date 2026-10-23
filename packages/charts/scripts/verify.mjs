@@ -35,6 +35,7 @@ page.on("pageerror", (error) => consoleErrors.push(error.stack ?? error.message)
 await page.goto(url, { waitUntil: "networkidle" });
 await page.evaluate(() => {
   localStorage.removeItem("meridian:drawings:v1");
+  localStorage.removeItem("meridian:drawings:v1:state");
   localStorage.removeItem("meridian:theme");
 });
 await page.reload({ waitUntil: "networkidle" });
@@ -68,16 +69,34 @@ const state = async () =>
         main: chart.layout?.main ?? null,
         volume: chart.layout?.volume ?? null,
         rsi: chart.layout?.rsi ?? null,
+        studyPanes: chart.layout?.studyPanes ?? [],
       },
       a11y: document.querySelector("#chart-host [aria-live]")?.textContent ?? "",
       legend: document.querySelector("#lg-c")?.textContent,
       derived: document.querySelector("#lg-derived")?.hidden ? null : document.querySelector("#lg-derived")?.innerText,
       legendType: document.querySelector("#legend-type")?.textContent,
       status: document.querySelector("#status-bars")?.textContent,
+      legendStudies: [...document.querySelectorAll("#lg-studies .legend__study")].map((node) => ({
+        text: node.innerText,
+        title: node.getAttribute("title"),
+        hidden: node.classList.contains("is-hidden"),
+        error: node.classList.contains("is-error"),
+        warning: node.classList.contains("is-warning"),
+      })),
+      quickChecks: [...document.querySelectorAll("[data-study]")].filter((input) => input.checked).map((input) => input.dataset.study),
     };
   });
 
 const report = { initial: await state(), errors: consoleErrors };
+if (!report.initial.genericStudies.includes("volume")) {
+  throw new Error("The default chart did not include volume as a generic study.");
+}
+if (!report.initial.layout.studyPanes.some((pane) => pane.title === "VOL")) {
+  throw new Error("The default volume study did not reserve a separate pane.");
+}
+if (!report.initial.legendStudies.some((row) => row.text.includes("VOL"))) {
+  throw new Error("The generic volume study is missing from the legend.");
+}
 await page.screenshot({ path: path.join(root, "dist/shot-initial.png"), fullPage: false });
 
 const chartBox = await page.locator("#chart-host").boundingBox();
@@ -235,6 +254,44 @@ await page.waitForTimeout(120);
 report.afterBB = await state();
 await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: false });
 
+// Bollinger fill overrides are per plot and survive apply.
+await page.locator("#indicators-btn").click();
+await page.locator('[aria-label="Settings for Bollinger Bands"]').click();
+await page.locator('[data-plot-fill-color="upper"]').evaluate((input) => { input.value = "#123456"; });
+await page.locator('[data-plot-fill-opacity="upper"]').fill("0.35");
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+report.bollingerFill = await page.evaluate(() => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "bollinger");
+  return evaluation?.instance.plots?.upper ?? null;
+});
+if (report.bollingerFill?.fillColor !== "#123456" || report.bollingerFill?.fillOpacity !== 0.35) {
+  throw new Error("Per-plot fill overrides did not apply to Bollinger Bands.");
+}
+
+// Reset restores schema defaults in the draft; Cancel leaves the live instance alone.
+await page.locator("#indicators-btn").click();
+await page.locator('[aria-label="Settings for Bollinger Bands"]').click();
+await page.locator('[data-study-input="length"]').fill("30");
+await page.locator("#reset-study-settings").click();
+if (await page.locator('[data-study-input="length"]').inputValue() !== "20") {
+  throw new Error("Study settings reset did not restore schema defaults.");
+}
+await page.locator("#cancel-study-settings").click();
+await page.waitForTimeout(80);
+report.bollingerCancel = await page.evaluate(() => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "bollinger");
+  return {
+    length: evaluation?.instance.inputs.length,
+    fillColor: evaluation?.instance.plots?.upper?.fillColor,
+  };
+});
+if (report.bollingerCancel.length !== 20 || report.bollingerCancel.fillColor !== "#123456") {
+  throw new Error("Cancel or Reset mutated the live study instance.");
+}
+
 // Chart type wave: every implemented painter should render without errors and
 // keep the legend label in sync. Heikin Ashi also exercises the transform path.
 report.chartTypes = [];
@@ -276,18 +333,148 @@ await page.evaluate(() => window.__chart.setChartTypeOptions({ renkoBrickSize: u
 await page.locator("#chart-type-select").selectOption("candle");
 await page.waitForTimeout(90);
 
-// Separate volume pane.
-await page.locator("#indicators-btn").click();
-await page.locator("[data-volume-pane]").check({ force: true });
-await page.waitForTimeout(160);
-report.volumePane = await state();
-if (!report.volumePane.layout.volume) {
-  throw new Error("Separate volume pane did not reserve layout space.");
+// Volume is a generic study instance with settings, a pane, and a legend row.
+report.volumeStudy = await page.evaluate(() => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+  return {
+    id: evaluation?.instance.id ?? null,
+    pane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
+    scale: evaluation?.instance.scale ?? evaluation?.definition.scale ?? null,
+    inputs: evaluation?.instance.inputs ?? null,
+  };
+});
+if (!report.volumeStudy.id || !report.volumeStudy.pane || report.volumeStudy.scale !== "volume") {
+  throw new Error("Volume was not initialized as a separate-pane generic study.");
 }
-await page.screenshot({ path: path.join(root, "dist/shot-volume-pane.png"), fullPage: false });
-await page.locator("[data-volume-pane]").uncheck({ force: true });
-await page.locator("#close-indicators").click();
-await page.waitForTimeout(100);
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+if (await page.locator('[data-settings-section="inputs"]').count() !== 1 ||
+    await page.locator('[data-settings-section="style"]').count() !== 1 ||
+    await page.locator('[data-settings-section="visibility"]').count() !== 1 ||
+    await page.locator('[data-settings-section="pane"]').count() !== 1 ||
+    await page.locator('[data-settings-section="scale"]').count() !== 1) {
+  throw new Error("Study settings dialog is missing an inputs/style/visibility/pane/scale section.");
+}
+await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#ff0000"; });
+await page.locator('[data-plot-width="volume"]').fill("4");
+await page.locator('[data-plot-visible="volume"]').uncheck({ force: true });
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+report.volumeStyle = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    color: evaluation?.instance.plots?.volume?.color,
+    width: evaluation?.instance.plots?.volume?.width,
+    plotVisible: evaluation?.instance.plots?.volume?.visible,
+    legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === id)?.innerText ?? null,
+  };
+}, report.volumeStudy.id);
+if (report.volumeStyle.color !== "#ff0000" || report.volumeStyle.width !== 4 || report.volumeStyle.plotVisible !== false) {
+  throw new Error("Volume plot style did not round trip through the settings dialog.");
+}
+if (!report.volumeStyle.legend?.includes("VOL")) throw new Error("Hidden volume plot lost its legend row.");
+
+// Force an incompatible pane/scale pair: the dialog warns and the engine
+// isolates the study instead of feeding volume into the main price scale.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await page.locator("[data-study-pane]").selectOption("main");
+await page.locator("[data-study-scale]").selectOption("volume");
+if (await page.locator("[data-study-warning]").isHidden()) {
+  throw new Error("Incompatible pane/scale combination was not surfaced in the dialog.");
+}
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+const isolated = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    pane: evaluation?.instance.pane,
+    scale: evaluation?.instance.scale,
+    hasPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
+    warning: chart.getStudyWarnings(id),
+  };
+}, report.volumeStudy.id);
+if (isolated.pane !== "separate" || isolated.scale !== "volume" || !isolated.hasPane) {
+  throw new Error("Incompatible volume main-pane scale was not isolated.");
+}
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await page.locator('[data-plot-visible="volume"]').check({ force: true });
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+
+// Bounded/percent/volume scales must never change the main price autoscale.
+report.scaleIsolation = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const rsi = chart.getStudyEvaluations().find((item) => item.instance.type === "rsi");
+  const before = { min: chart.priceScale.min, max: chart.priceScale.max };
+  const warnings = chart.updateStudyConfig(rsi.instance.id, { pane: "main", scale: "bounded" });
+  const isolated = chart.getStudyEvaluations().find((item) => item.instance.id === rsi.instance.id);
+  const isolatedPane = isolated?.instance.pane;
+  const isolatedScale = isolated?.instance.scale;
+  chart.updateStudyConfig(rsi.instance.id, { pane: "separate", scale: "percent" });
+  chart.invalidate("full");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const after = { min: chart.priceScale.min, max: chart.priceScale.max };
+  return {
+    warnings,
+    pane: isolatedPane,
+    scale: isolatedScale,
+    hasPane: chart.layout?.studyPanes.some((pane) => pane.id === rsi.instance.id) ?? false,
+    before,
+    after,
+  };
+});
+if (!report.scaleIsolation.warnings.some((warning) => warning.includes("main price scale")) ||
+    report.scaleIsolation.pane !== "separate" ||
+    report.scaleIsolation.scale !== "bounded" ||
+    !report.scaleIsolation.hasPane) {
+  throw new Error("Incompatible main-pane scale was not isolated with a warning.");
+}
+if (Math.abs(report.scaleIsolation.before.min - report.scaleIsolation.after.min) > 1e-6 ||
+    Math.abs(report.scaleIsolation.before.max - report.scaleIsolation.after.max) > 1e-6) {
+  throw new Error("A separate-pane scale change corrupted the main price scale.");
+}
+
+// Remove the default volume study, then add it back from the library.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-remove="${report.volumeStudy.id}"]`).click();
+await page.waitForTimeout(140);
+const removedVolume = await page.evaluate(() => ({
+  hasVolume: window.__chart.getStudyEvaluations().some((item) => item.instance.type === "volume"),
+  hasPane: window.__chart.layout?.studyPanes.some((pane) => pane.title === "VOL") ?? false,
+}));
+if (removedVolume.hasVolume || removedVolume.hasPane) throw new Error("Generic volume study could not be removed.");
+await page.locator("#study-select").selectOption("volume");
+await page.locator("#add-study-btn").click();
+await page.waitForTimeout(160);
+report.reAddedVolume = await page.evaluate(() => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+  return {
+    id: evaluation?.instance.id ?? null,
+    pane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
+    legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === evaluation?.instance.id)?.innerText ?? null,
+  };
+});
+if (!report.reAddedVolume.id || !report.reAddedVolume.pane || !report.reAddedVolume.legend?.includes("VOL")) {
+  throw new Error("Re-added volume did not create a separate-pane generic study and legend row.");
+}
+await page.locator(`[data-study-id="${report.reAddedVolume.id}"] [data-study-settings]`).click();
+await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#00ff00"; });
+await page.locator('[data-plot-width="volume"]').fill("2");
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(180);
+report.reAddedVolume.plots = await page.evaluate((id) => {
+  const chart = window.__chart;
+  return chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.plots ?? null;
+}, report.reAddedVolume.id);
+if (report.reAddedVolume.plots?.volume?.color !== "#00ff00" || report.reAddedVolume.plots?.volume?.width !== 2) {
+  throw new Error("Re-added volume style did not persist to the instance.");
+}
 
 // Generic study framework: add/remove a separate-pane study.
 await page.locator("#indicators-btn").click();
@@ -355,6 +542,73 @@ const afterStudyRemove = await page.evaluate((macdId) => window.__chart.getStudy
 if (afterStudyRemove) throw new Error("Generic study removal failed.");
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(100);
+
+// Duplicate instances of one type get distinct legend rows and settings targets.
+await page.locator("#indicators-btn").click();
+await page.locator("#study-select").selectOption("sma");
+await page.locator("#add-study-btn").click();
+await page.waitForTimeout(140);
+report.duplicateStudy = await page.evaluate(() => {
+  const chart = window.__chart;
+  const smas = chart.getStudyEvaluations().filter((item) => item.instance.type === "sma");
+  const labels = [...document.querySelectorAll("#lg-studies .legend__study")]
+    .filter((node) => smas.some((item) => item.instance.id === node.dataset.studyId))
+    .map((node) => node.innerText);
+  return { ids: smas.map((item) => item.instance.id), labels, panes: chart.layout?.studyPanes.length ?? 0 };
+});
+if (new Set(report.duplicateStudy.ids).size !== report.duplicateStudy.ids.length) {
+  throw new Error("Duplicate study instances collided on id.");
+}
+if (new Set(report.duplicateStudy.labels).size !== report.duplicateStudy.labels.length) {
+  throw new Error("Duplicate study instances shared a legend label.");
+}
+await page.locator(`[data-study-remove="${report.duplicateStudy.ids.at(-1)}"]`).click();
+await page.waitForTimeout(100);
+await page.locator("#close-indicators").click();
+await page.waitForTimeout(80);
+
+// The schema-generated settings surface is consistent for the common studies.
+report.settingsCoverage = [];
+for (const type of ["sma", "bollinger", "rsi", "macd", "volume", "vpvr", "vwap"]) {
+  await page.locator("#indicators-btn").click();
+  await page.locator("#study-select").selectOption(type);
+  await page.locator("#add-study-btn").click();
+  await page.waitForTimeout(120);
+  const id = await page.evaluate((studyType) => {
+    const chart = window.__chart;
+    const matches = chart.getStudyEvaluations().filter((item) => item.instance.type === studyType);
+    return matches.at(-1)?.instance.id ?? null;
+  }, type);
+  if (!id) throw new Error(`Could not add ${type} for settings coverage.`);
+  await page.locator(`[data-study-id="${id}"] [data-study-settings]`).click();
+  const coverage = await page.evaluate((studyId) => {
+    const chart = window.__chart;
+    const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === studyId);
+    return {
+      sections: [...document.querySelectorAll("[data-settings-section]")].map((node) => node.dataset.settingsSection),
+      inputs: document.querySelectorAll("[data-study-input]").length,
+      expectedInputs: evaluation?.definition.inputs.length ?? -1,
+      plots: document.querySelectorAll("[data-plot-id]").length,
+      expectedPlots: evaluation?.definition.plots.length ?? -1,
+      fillControls: document.querySelectorAll("[data-plot-fill-color]").length,
+      expectedFills: evaluation?.definition.fills?.length ?? 0,
+    };
+  }, id);
+  if (coverage.sections.join(",") !== "inputs,style,visibility,pane,scale" ||
+      coverage.inputs !== coverage.expectedInputs ||
+      coverage.plots !== coverage.expectedPlots ||
+      coverage.fillControls !== coverage.expectedFills) {
+    throw new Error(`Settings coverage mismatch for ${type}: ${JSON.stringify(coverage)}`);
+  }
+  report.settingsCoverage.push({ type, ...coverage });
+  await page.locator("#cancel-study-settings").click();
+  await page.waitForTimeout(60);
+  await page.locator("#indicators-btn").click();
+  await page.locator(`[data-study-remove="${id}"]`).click();
+  await page.waitForTimeout(80);
+  await page.locator("#close-indicators").click();
+  await page.waitForTimeout(60);
+}
 
 // Profile study pane and POC/value-area output.
 report.profileStudy = await page.evaluate(async () => {
@@ -586,18 +840,41 @@ await page.keyboard.press("Space");
 await page.keyboard.press("Shift+ArrowRight");
 await page.keyboard.press("Space");
 await page.waitForTimeout(120);
+const studyConfigOf = () =>
+  page.evaluate(() =>
+    window.__chart.getStudyEvaluations().map((evaluation) => ({
+      id: evaluation.instance.id,
+      type: evaluation.instance.type,
+      inputs: evaluation.instance.inputs,
+      visible: evaluation.instance.visible ?? true,
+      pane: evaluation.instance.pane ?? evaluation.definition.pane,
+      scale: evaluation.instance.scale ?? evaluation.definition.scale,
+      plots: evaluation.instance.plots ?? {},
+    })),
+  );
+const beforeStudyConfig = await studyConfigOf();
 const beforeReload = await state();
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(300);
 await page.locator('[data-timeframe="1W"]').click();
 await page.waitForTimeout(450);
 const afterReload = await state();
-report.persistence = { beforeReload, afterReload };
+const afterStudyConfig = await studyConfigOf();
+report.persistence = { beforeReload, afterReload, beforeStudyConfig, afterStudyConfig };
 if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
   throw new Error("Drawings did not survive reload.");
 }
 if (afterReload.genericStudies.filter((type) => type === "sma").length !== 2 || afterReload.genericStudies.filter((type) => type === "rsi").length !== 1) {
   throw new Error("Quick studies were duplicated after reload.");
+}
+if (!afterStudyConfig.some((study) => study.type === "volume" && study.pane === "separate" && study.scale === "volume")) {
+  throw new Error("The generic volume study did not survive reload.");
+}
+if (JSON.stringify(afterStudyConfig) !== JSON.stringify(beforeStudyConfig)) {
+  throw new Error("Study instance config did not survive reload.");
+}
+if (JSON.stringify(afterReload.quickChecks) !== JSON.stringify(beforeReload.quickChecks)) {
+  throw new Error("Quick study toggles drifted after reload.");
 }
 
 // Public drawing facade: add → update → remove is one command each.

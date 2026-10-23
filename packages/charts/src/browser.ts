@@ -17,7 +17,13 @@ export type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js
 export type { CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
 export type { ReplaySnapshot } from "./core/replay.js";
-export type { StudyEvaluation, StudyInstance, StudyRuntime } from "./core/study-types.js";
+export type {
+  StudyConfigWarning,
+  StudyEvaluation,
+  StudyInstance,
+  StudyRuntime,
+} from "./core/study-types.js";
+export type { StudyLegendRow } from "./core/study-legend.js";
 export type { TelemetrySink } from "./core/telemetry.js";
 export {
   CHART_TYPE_OPTIONS,
@@ -51,7 +57,7 @@ export {
   rsiValueAt,
   rsiY,
 } from "./render/renderer.js";
-export { drawStudyEvaluations, studyPaneDescriptors } from "./render/study-renderer.js";
+export { createStudyScale, drawStudyEvaluations, studyPaneDescriptors } from "./render/study-renderer.js";
 export type {
   ChartTypeRenderer,
   LayerName,

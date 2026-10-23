@@ -12,6 +12,7 @@ export type TelemetryEventType =
   | "interaction.zoom"
   | "interaction.drawing"
   | "study.add"
+  | "study.warning"
   | "study.error"
   | "alert.triggered"
   | "replay.seek";

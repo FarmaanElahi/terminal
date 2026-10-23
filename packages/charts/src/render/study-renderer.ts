@@ -40,7 +40,11 @@ function collectValues(evaluation: StudyEvaluation): number[] {
   return values;
 }
 
-function scaleFor(
+/**
+ * Build an isolated scale for a separate pane. The main price scale is never
+ * passed in or mutated here, so bounded/percent/volume studies stay contained.
+ */
+export function createStudyScale(
   evaluation: StudyEvaluation,
   pane: PaneRect,
   visible: VisibleRange,
@@ -48,18 +52,28 @@ function scaleFor(
 ): PriceScale {
   const scale = new PriceScale();
   scale.setBounds(pane.top, pane.height);
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  const profile = evaluation.result.profile;
+
+  // A profile's vertical axis is price even though its horizontal magnitude is
+  // volume. Treat it separately from a volume histogram.
+  if (profile && evaluation.definition.plots.length === 0) {
+    const prices = profile.bins.map((bin) => bin.price);
+    if (prices.length) scale.setPriceRange(Math.min(...prices), Math.max(...prices), 0.06);
+    else scale.setPriceRange(0, 1, 0.04);
+    return scale;
+  }
+
   const values: number[] = [];
   for (let index = visible.from; index <= visible.to; index += 1) {
     const sourceIndex = series.studyIndexAt(index);
-    for (const plot of Object.values(evaluation.result.plots)) {
-      const value = plot.values[sourceIndex];
+    for (const plot of evaluation.definition.plots) {
+      if (config.plots[plot.id]?.visible === false) continue;
+      const value = evaluation.result.plots[plot.id]?.values[sourceIndex];
       if (value != null && Number.isFinite(value)) values.push(value);
     }
   }
-  if (evaluation.result.profile) {
-    for (const bin of evaluation.result.profile.bins) values.push(bin.price);
-  }
-  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+
   if (config.scale === "bounded") {
     scale.setPriceRange(0, 100, 0.04);
     return scale;
@@ -67,7 +81,11 @@ function scaleFor(
   if (config.scale === "volume") {
     const max = Math.max(1, ...values);
     scale.setPriceRange(0, max, 0.04);
+    scale.labelMode = "volume";
     return scale;
+  }
+  if (config.scale === "percent") {
+    scale.labelMode = "percent";
   }
   if (!values.length) {
     const fallback = collectValues(evaluation);
@@ -200,13 +218,20 @@ function drawStudy(
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  // Fills first, so strokes stay legible.
+  // Fills first, so strokes stay legible. A fill follows its leading plot's
+  // visibility, color, and opacity overrides.
   for (const fill of evaluation.definition.fills ?? []) {
     const from = evaluation.definition.plots.find((plot) => plot.id === fill.from);
     const to = evaluation.definition.plots.find((plot) => plot.id === fill.to);
     if (!from || !to) continue;
+    const fromStyle = config.plots[from.id];
+    const toStyle = config.plots[to.id];
+    if (fromStyle?.visible === false || toStyle?.visible === false) continue;
+    ctx.save();
+    ctx.globalAlpha = fromStyle?.fillOpacity ?? fill.opacity ?? 1;
     ctx.beginPath();
-    fillBetween(ctx, state, evaluation, from, to, yFor, resolveStudyColor(theme, fill.color));
+    fillBetween(ctx, state, evaluation, from, to, yFor, resolveStudyColor(theme, fromStyle?.fillColor ?? fill.color));
+    ctx.restore();
   }
 
   if (evaluation.result.profile) drawProfile(ctx, state, evaluation, pane, scale);
@@ -217,12 +242,19 @@ function drawStudy(
     const color = resolveStudyColor(theme, style?.color ?? plot.color);
     if (plot.type === "columns" || plot.type === "histogram") {
       const width = Math.max(1, Math.min(10, state.timeScale.barSpacing * 0.62));
+      const colorByDirection =
+        plot.colorByDirection === true &&
+        evaluation.instance.inputs.colorByDirection !== false &&
+        evaluation.instance.plots?.[plot.id]?.color === undefined;
       for (let index = state.visible.from; index <= state.visible.to; index += 1) {
         const value = valueAt(evaluation, plot.id, index, state.series);
         if (value == null) continue;
+        const bar = state.series.bars[index];
         const x = state.timeScale.xForIndex(index);
         const y = yFor(value);
-        ctx.fillStyle = color;
+        ctx.fillStyle = colorByDirection && bar
+          ? bar.c >= bar.o ? theme.upSoft : theme.downSoft
+          : color;
         ctx.globalAlpha = plot.type === "histogram" ? 0.7 : 0.85;
         ctx.fillRect(x - width / 2, Math.min(y, base), width, Math.abs(base - y));
       }
@@ -275,7 +307,7 @@ function drawStudy(
 
   if (evaluation.result.levels) {
     for (const level of evaluation.result.levels) {
-      const y = state.priceScale.toY(level.value);
+      const y = scale.toY(level.value);
       if (y < pane.top || y > pane.bottom) continue;
       ctx.save();
       ctx.strokeStyle = resolveStudyColor(theme, level.color ?? "muted");
@@ -312,7 +344,7 @@ export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: Study
     if (!config.visible) continue;
     const pane = paneFor(state.layout, evaluation);
     if (config.pane === "separate" && pane) {
-      const scale = scaleFor(evaluation, pane, state.visible, state.series);
+      const scale = createStudyScale(evaluation, pane, state.visible, state.series);
       drawStudy(ctx, state, evaluation, pane, scale);
     } else {
       drawStudy(ctx, state, evaluation, state.layout.main, state.priceScale);

@@ -1,4 +1,4 @@
-import { clamp, formatPrice, formatPercent, niceTicks } from "./utils.js";
+import { clamp, formatCompact, formatPrice, formatPercent, niceTicks } from "./utils.js";
 import type {
   ChartLayout,
   PriceScaleMode,
@@ -23,8 +23,8 @@ export class PriceScale {
   max = 1;
   mode: PriceScaleMode = "linear";
   base: number | null = null;
-  /** Format labels as prices or percentages independently of the transform. */
-  labelMode: "price" | "percent" = "price";
+  /** Format labels as prices, percentages, or compact volume independently of the transform. */
+  labelMode: "price" | "percent" | "volume" = "price";
   /** True after a user drag-to-scale operation. */
   manual = false;
 
@@ -102,6 +102,7 @@ export class PriceScale {
   }
 
   label(value: number): string {
+    if (this.labelMode === "volume") return formatCompact(this.unproject(value));
     if (this.mode === "percent" || this.labelMode === "percent") {
       return formatPercent(value, 2);
     }

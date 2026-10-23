@@ -1,0 +1,112 @@
+/** Pure legend rows for generic studies. Shared by the engine payload and the shell. */
+
+import { resolveStudyColor } from "./study-definitions.js";
+import type { StudyEvaluation } from "./study-types.js";
+import { effectiveStudyConfig } from "./study-types.js";
+import type { ChartTheme } from "./types.js";
+import { formatCompact } from "./utils.js";
+
+export interface StudyLegendPlot {
+  id: string;
+  title: string;
+  value: string;
+  color: string;
+  visible: boolean;
+}
+
+export interface StudyLegendRow {
+  id: string;
+  type: string;
+  /** Distinct label for duplicate instances of the same study type. */
+  label: string;
+  color: string;
+  /** Primary visible value (first plot, or profile POC). */
+  value: string;
+  visible: boolean;
+  pane: "main" | "separate";
+  scale: string;
+  plots: StudyLegendPlot[];
+  error?: string;
+  warning?: string;
+}
+
+function formatValue(value: number | null, scale: string): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  switch (scale) {
+    case "percent":
+      return `${value.toFixed(2)}%`;
+    case "bounded":
+      return value.toFixed(1);
+    case "volume":
+      return formatCompact(value);
+    default:
+      return value.toFixed(2);
+  }
+}
+
+/**
+ * Build generic legend rows for a source/display index. Hidden studies stay in
+ * the list so the shell can show their state; duplicate types are distinguished
+ * by their first numeric input, then by an ordinal when those also match.
+ */
+export function studyLegendRows(
+  evaluations: readonly StudyEvaluation[],
+  theme: ChartTheme,
+  index: number,
+): StudyLegendRow[] {
+  const counts = new Map<string, number>();
+  for (const evaluation of evaluations) {
+    counts.set(evaluation.instance.type, (counts.get(evaluation.instance.type) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  const usedLabels = new Map<string, Set<string>>();
+  return evaluations.map((evaluation) => {
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    const ordinal = (seen.get(evaluation.instance.type) ?? 0) + 1;
+    seen.set(evaluation.instance.type, ordinal);
+    const duplicate = (counts.get(evaluation.instance.type) ?? 0) > 1;
+    const numericInput = evaluation.definition.inputs.find((input) => input.type === "number");
+    const numericValue = numericInput
+      ? evaluation.instance.inputs[numericInput.id] ?? numericInput.default
+      : null;
+    const baseLabel = duplicate
+      ? numericValue != null
+        ? `${evaluation.definition.shortName} ${numericValue}`
+        : `${evaluation.definition.shortName} ${ordinal}`
+      : evaluation.definition.shortName;
+    const used = usedLabels.get(evaluation.instance.type) ?? new Set<string>();
+    usedLabels.set(evaluation.instance.type, used);
+    const label = used.has(baseLabel) ? `${baseLabel} (${ordinal})` : baseLabel;
+    used.add(label);
+    const profile = evaluation.result.profile;
+    const valueScale = profile ? "price" : config.scale;
+    const plots: StudyLegendPlot[] = evaluation.definition.plots.map((plot) => {
+      const style = config.plots[plot.id];
+      const raw = evaluation.result.plots[plot.id]?.values[index] ?? null;
+      return {
+        id: plot.id,
+        title: plot.title,
+        value: formatValue(raw, valueScale),
+        color: resolveStudyColor(theme, style?.color ?? plot.color),
+        visible: style?.visible !== false,
+      };
+    });
+    const primary = plots.find((plot) => plot.visible) ?? plots[0];
+    const profileValue = profile?.pointOfControl != null ? `POC ${profile.pointOfControl.toFixed(2)}` : null;
+    const color = primary?.color
+      ?? (profile ? theme.accent : theme.muted);
+    return {
+      id: evaluation.instance.id,
+      type: evaluation.instance.type,
+      label,
+      color,
+      value: primary?.value ?? profileValue ?? "—",
+      visible: config.visible,
+      pane: config.pane,
+      scale: config.scale,
+      plots,
+      ...(evaluation.error ? { error: evaluation.error.message } : {}),
+      ...(evaluation.warning ? { warning: evaluation.warning.message } : {}),
+    };
+  });
+}

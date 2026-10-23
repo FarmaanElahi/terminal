@@ -3,10 +3,11 @@ import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
-import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
+import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
 import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
+import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.js";
 
 const STUDY_META = [
   { key: "sma20", label: "SMA 20", color: "var(--study-sma20)", type: "sma", inputs: { length: 20 } },
@@ -267,22 +268,6 @@ export function mountApp(root) {
               <span class="switch__track" aria-hidden="true"></span>
             </span>
           </label>`).join("")}
-        <label class="study-row">
-          <span class="study-row__dot" style="background:var(--muted)"></span>
-          <span class="study-row__name">Volume</span>
-          <span class="switch">
-            <input type="checkbox" data-study="volume" checked>
-            <span class="switch__track" aria-hidden="true"></span>
-          </span>
-        </label>
-        <label class="study-row">
-          <span class="study-row__dot" style="background:var(--line)"></span>
-          <span class="study-row__name">Separate volume pane</span>
-          <span class="switch">
-            <input type="checkbox" data-volume-pane>
-            <span class="switch__track" aria-hidden="true"></span>
-          </span>
-        </label>
         <div class="popover__section-title">Study library</div>
         <div class="study-add-row">
           <select id="study-select" aria-label="Add study">
@@ -443,7 +428,6 @@ export function mountApp(root) {
   const timeframeButtons = [...app.querySelectorAll("[data-timeframe]")];
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
   const studyInputs = [...app.querySelectorAll("[data-study]")];
-  const volumePaneInput = app.querySelector("[data-volume-pane]");
   const studySelect = $("study-select");
   const addStudyBtn = $("add-study-btn");
   const activeStudies = $("active-studies");
@@ -479,9 +463,7 @@ export function mountApp(root) {
   }
 
   function updateStudyCount() {
-    const evaluations = chart?.getStudyEvaluations() ?? [];
-    const volume = chart?.studies.volume ? 1 : 0;
-    const count = volume + evaluations.length;
+    const count = chart?.getStudyEvaluations().length ?? 0;
     studyCount.textContent = String(count);
     studyCount.hidden = count === 0;
   }
@@ -490,9 +472,7 @@ export function mountApp(root) {
 
   function renderQuickChecks() {
     for (const input of studyInputs) {
-      const key = input.dataset.study;
-      if (key === "volume") input.checked = !!chart?.studies.volume;
-      else input.checked = quickStudyIds.has(key);
+      input.checked = quickStudyIds.has(input.dataset.study);
     }
   }
 
@@ -522,42 +502,84 @@ export function mountApp(root) {
     }
   }
 
+  function reconcileQuickStudies() {
+    if (!chart) return;
+    const evaluations = chart.getStudyEvaluations();
+    for (const [key, id] of quickStudyIds) {
+      const meta = STUDY_META.find((study) => study.key === key);
+      const match = evaluations.find((evaluation) => evaluation.instance.id === id);
+      const compatible =
+        !!meta &&
+        !!match &&
+        match.instance.type === meta.type &&
+        Object.entries(meta.inputs).every(([input, value]) => match.instance.inputs[input] === value);
+      if (!compatible) quickStudyIds.delete(key);
+    }
+    hydrateQuickStudies();
+  }
+
+  function studyInstanceLabel(evaluation, counts, seen) {
+    const ordinal = (seen.get(evaluation.instance.type) ?? 0) + 1;
+    seen.set(evaluation.instance.type, ordinal);
+    return (counts.get(evaluation.instance.type) ?? 0) > 1
+      ? `${evaluation.definition.name} ${ordinal}`
+      : evaluation.definition.name;
+  }
+
   function renderActiveStudies() {
-    if (!activeStudies) return;
-    const evaluations = chart?.getStudyEvaluations() ?? [];
+    if (!activeStudies || !chart) return;
+    const evaluations = chart.getStudyEvaluations();
+    const counts = new Map();
+    for (const evaluation of evaluations) {
+      counts.set(evaluation.instance.type, (counts.get(evaluation.instance.type) ?? 0) + 1);
+    }
+    const seen = new Map();
     activeStudies.innerHTML = "";
     for (const evaluation of evaluations) {
+      const labelText = studyInstanceLabel(evaluation, counts, seen);
       const row = document.createElement("div");
       row.className = "active-study";
+      row.dataset.studyId = evaluation.instance.id;
       if (evaluation.error) row.classList.add("is-error");
+      if (evaluation.warning) row.classList.add("is-warning");
+      if (evaluation.instance.visible === false) row.classList.add("is-hidden");
       const label = document.createElement("span");
       label.className = "active-study__name";
-      label.textContent = evaluation.definition.name;
+      label.textContent = labelText;
+      const pane = document.createElement("span");
+      pane.className = "active-study__meta";
+      const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+      pane.textContent = `${config.pane === "separate" ? "pane" : "main"} · ${config.scale}`;
       const settings = document.createElement("button");
       settings.type = "button";
       settings.className = "icon-btn icon-btn--small";
-      settings.setAttribute("aria-label", `Settings for ${evaluation.definition.name}`);
+      settings.dataset.studySettings = evaluation.instance.id;
+      settings.setAttribute("aria-label", `Settings for ${labelText}`);
       settings.innerHTML = icon("gear", 13);
       settings.addEventListener("click", () => openStudySettings(evaluation.instance.id));
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "icon-btn icon-btn--small";
-      remove.setAttribute("aria-label", `Remove ${evaluation.definition.name}`);
+      remove.dataset.studyRemove = evaluation.instance.id;
+      remove.setAttribute("aria-label", `Remove ${labelText}`);
       remove.textContent = "×";
       remove.addEventListener("click", () => {
         chart?.removeStudy(evaluation.instance.id);
+        for (const [key, id] of quickStudyIds) {
+          if (id === evaluation.instance.id) quickStudyIds.delete(key);
+        }
         renderActiveStudies();
       });
-      row.append(label, remove);
-      row.insertBefore(settings, remove);
-      if (evaluation.error) {
+      row.append(label, pane, settings, remove);
+      if (evaluation.error || evaluation.warning) {
         const error = document.createElement("span");
         error.className = "active-study__error";
-        error.textContent = evaluation.error.message;
+        error.textContent = evaluation.error?.message ?? evaluation.warning?.message ?? "";
         row.append(error);
       }
       activeStudies.appendChild(row);
     }
+    reconcileQuickStudies();
     updateStudyCount();
     renderQuickChecks();
   }
@@ -597,155 +619,18 @@ export function mountApp(root) {
 
   let editingStudyId = null;
 
-  function settingsRow(labelText, control) {
-    const label = document.createElement("label");
-    label.className = "settings-row";
-    const text = document.createElement("span");
-    text.textContent = labelText;
-    label.append(text, control);
-    return label;
-  }
-
-  function makeInputControl(schema, value) {
-    let control;
-    if (schema.type === "number") {
-      control = document.createElement("input");
-      control.type = "number";
-      control.step = String(schema.step ?? 1);
-      if (schema.min != null) control.min = String(schema.min);
-      if (schema.max != null) control.max = String(schema.max);
-      control.value = String(value ?? schema.default ?? 0);
-    } else if (schema.type === "boolean") {
-      control = document.createElement("input");
-      control.type = "checkbox";
-      control.checked = !!value;
-    } else if (schema.type === "color") {
-      control = document.createElement("input");
-      control.type = "color";
-      control.value = typeof value === "string" && value.startsWith("#") ? value : "#d7a45f";
-    } else {
-      control = document.createElement("select");
-      const options =
-        schema.type === "source"
-          ? ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4"]
-          : schema.options ?? [];
-      for (const option of options) {
-        const item = document.createElement("option");
-        item.value = option;
-        item.textContent = option;
-        control.appendChild(item);
-      }
-      control.value = String(value ?? schema.default ?? options[0] ?? "");
-    }
-    control.dataset.studyInput = schema.id;
-    control.dataset.inputType = schema.type;
-    return control;
-  }
-
-  function buildStudySettings(instance, definition, useDefaults = false) {
-    editingStudyId = instance.id;
-    studySettingsTitle.textContent = definition.name;
-    studySettingsBody.innerHTML = "";
-    const defaults = useDefaults
-      ? { ...instance, inputs: Object.fromEntries(definition.inputs.map((input) => [input.id, input.default])), visible: true, pane: definition.pane, scale: definition.scale, plots: {} }
-      : instance;
-    const effective = effectiveStudyConfig(defaults, definition);
-
-    const inputSection = document.createElement("div");
-    inputSection.className = "settings-section";
-    const inputTitle = document.createElement("div");
-    inputTitle.className = "settings-section__title";
-    inputTitle.textContent = "Inputs";
-    inputSection.appendChild(inputTitle);
-    for (const schema of definition.inputs) {
-      inputSection.appendChild(settingsRow(schema.label, makeInputControl(schema, defaults.inputs[schema.id])));
-    }
-    studySettingsBody.appendChild(inputSection);
-
-    const styleSection = document.createElement("div");
-    styleSection.className = "settings-section";
-    const styleTitle = document.createElement("div");
-    styleTitle.className = "settings-section__title";
-    styleTitle.textContent = "Style";
-    styleSection.appendChild(styleTitle);
-    for (const plot of definition.plots) {
-      const current = effective.plots[plot.id];
-      const row = document.createElement("div");
-      row.className = "plot-settings";
-      row.dataset.plotId = plot.id;
-      const name = document.createElement("span");
-      name.className = "plot-settings__name";
-      name.textContent = plot.title;
-      const color = document.createElement("input");
-      color.type = "color";
-      color.dataset.plotColor = plot.id;
-      color.value = resolveStudyColor(chart.theme, current?.color ?? plot.color).startsWith("#")
-        ? resolveStudyColor(chart.theme, current?.color ?? plot.color)
-        : "#7cc8d8";
-      const width = document.createElement("input");
-      width.type = "number";
-      width.min = "0.5";
-      width.max = "6";
-      width.step = "0.5";
-      width.dataset.plotWidth = plot.id;
-      width.value = String(current?.width ?? 1.5);
-      const visible = document.createElement("input");
-      visible.type = "checkbox";
-      visible.dataset.plotVisible = plot.id;
-      visible.checked = current?.visible !== false;
-      const dash = document.createElement("select");
-      dash.dataset.plotDash = plot.id;
-      for (const value of ["solid", "dashed", "dotted"]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = value;
-        dash.appendChild(option);
-      }
-      dash.value = current?.dash ?? "solid";
-      row.append(name, color, width, dash, visible);
-      styleSection.appendChild(row);
-    }
-    studySettingsBody.appendChild(styleSection);
-
-    const visibility = document.createElement("div");
-    visibility.className = "settings-section";
-    const visibilityTitle = document.createElement("div");
-    visibilityTitle.className = "settings-section__title";
-    visibilityTitle.textContent = "Visibility, pane and scale";
-    visibility.appendChild(visibilityTitle);
-    const show = document.createElement("input");
-    show.type = "checkbox";
-    show.dataset.studyVisible = "true";
-    show.checked = defaults.visible !== false;
-    visibility.appendChild(settingsRow("Visible", show));
-    const pane = document.createElement("select");
-    pane.dataset.studyPane = "true";
-    for (const value of ["main", "separate", "auto"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      pane.appendChild(option);
-    }
-    pane.value = defaults.pane ?? definition.pane;
-    visibility.appendChild(settingsRow("Pane", pane));
-    const scale = document.createElement("select");
-    scale.dataset.studyScale = "true";
-    for (const value of ["price", "percent", "bounded", "volume"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      scale.appendChild(option);
-    }
-    scale.value = defaults.scale ?? definition.scale;
-    visibility.appendChild(settingsRow("Scale", scale));
-    studySettingsBody.appendChild(visibility);
-  }
-
   function openStudySettings(id) {
     const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
     if (!evaluation) return;
     closeIndicators();
-    buildStudySettings(evaluation.instance, evaluation.definition);
+    editingStudyId = id;
+    studySettingsTitle.textContent = evaluation.definition.name;
+    buildStudySettingsForm({
+      container: studySettingsBody,
+      instance: evaluation.instance,
+      definition: evaluation.definition,
+      theme: chart.theme,
+    });
     studySettingsModal.hidden = false;
     $("close-study-settings").focus();
   }
@@ -760,39 +645,35 @@ export function mountApp(root) {
     if (!editingStudyId) return;
     const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === editingStudyId);
     if (!evaluation) return closeStudySettings();
-    const inputs = {};
-    for (const control of studySettingsBody.querySelectorAll("[data-study-input]")) {
-      const key = control.dataset.studyInput;
-      if (!key) continue;
-      if (control.type === "checkbox") inputs[key] = control.checked;
-      else if (control.type === "number") inputs[key] = Number(control.value);
-      else inputs[key] = control.value;
+    const form = readStudySettingsForm(studySettingsBody);
+    if (form.errors.length) {
+      toast(form.errors[0]);
+      return;
     }
-    const plots = {};
-    for (const row of studySettingsBody.querySelectorAll("[data-plot-id]")) {
-      const id = row.dataset.plotId;
-      const color = row.querySelector("[data-plot-color]")?.value;
-      const width = Number(row.querySelector("[data-plot-width]")?.value);
-      const dash = row.querySelector("[data-plot-dash]")?.value;
-      const visible = row.querySelector("[data-plot-visible]")?.checked;
-      if (id) plots[id] = { color, width, dash, visible };
-    }
-    chart.updateStudy(editingStudyId, inputs);
-    chart.updateStudyConfig(editingStudyId, {
-      visible: studySettingsBody.querySelector("[data-study-visible]")?.checked ?? true,
-      pane: studySettingsBody.querySelector("[data-study-pane]")?.value,
-      scale: studySettingsBody.querySelector("[data-study-scale]")?.value,
-      plots,
+    chart.updateStudy(editingStudyId, form.inputs);
+    const warnings = chart.updateStudyConfig(editingStudyId, {
+      visible: form.visible,
+      pane: form.pane,
+      scale: form.scale,
+      plots: form.plots,
     });
     renderActiveStudies();
     closeStudySettings();
-    toast("Indicator settings applied");
+    if (warnings.length) toast(warnings[0]);
+    else toast("Indicator settings applied");
   }
 
   function resetStudySettings() {
     if (!editingStudyId) return;
     const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === editingStudyId);
-    if (evaluation) buildStudySettings(evaluation.instance, evaluation.definition, true);
+    if (!evaluation) return;
+    buildStudySettingsForm({
+      container: studySettingsBody,
+      instance: evaluation.instance,
+      definition: evaluation.definition,
+      theme: chart.theme,
+      useDefaults: true,
+    });
   }
 
   function selectedDrawing() {
@@ -863,25 +744,68 @@ export function mountApp(root) {
     legendNodes.volume.textContent = formatCompact(data.bar.v);
 
     const generic = data.genericStudies ?? [];
-    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.visible}`).join(",")}`;
+    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
     if (signature !== legendSignature) {
       legendSignature = signature;
       legendNodes.studies.innerHTML = "";
       legendStudyNodes.clear();
       for (const study of generic) {
-        if (!study.visible) continue;
-        if (data.chartType === "drawdown" && study.type !== "rsi") continue;
         const node = document.createElement("span");
         node.className = "legend__study";
+        node.dataset.studyId = study.id;
+        if (!study.visible) node.classList.add("is-hidden");
         if (study.error) node.classList.add("is-error");
-        node.innerHTML = `<span class="legend__study-dot" style="background:${study.color}"></span>${study.label} <b></b>`;
+        else if (study.warning) node.classList.add("is-warning");
+        node.title = study.error
+          ? `${study.label}: ${study.error}`
+          : study.warning
+            ? `${study.label}: ${study.warning}`
+            : `${study.label} (${study.pane}, ${study.scale}${study.visible ? "" : ", hidden"})`;
+        const dot = document.createElement("span");
+        dot.className = "legend__study-dot";
+        dot.style.background = study.color;
+        const label = document.createElement("span");
+        label.className = "legend__study-label";
+        label.textContent = study.label;
+        node.append(dot, label);
+        const plotNodes = new Map();
+        for (const plot of study.plots) {
+          const plotNode = document.createElement("span");
+          plotNode.className = "legend__study-plot";
+          plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
+          if (!plot.visible) plotNode.classList.add("is-hidden");
+          if (study.plots.length > 1) {
+            const title = document.createElement("i");
+            title.textContent = plot.title;
+            plotNode.appendChild(title);
+          }
+          const value = document.createElement("b");
+          value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
+          plotNode.appendChild(value);
+          node.appendChild(plotNode);
+          plotNodes.set(plot.id, value);
+        }
+        if (!study.plots.length) {
+          const value = document.createElement("b");
+          value.textContent = study.error ? "!" : study.warning ? "!" : study.value;
+          node.appendChild(value);
+        }
         legendNodes.studies.appendChild(node);
-        legendStudyNodes.set(study.id, node.querySelector("b"));
+        legendStudyNodes.set(study.id, { node, plotNodes });
       }
     }
     for (const study of generic) {
-      const node = legendStudyNodes.get(study.id);
-      if (node) node.textContent = study.error ? "!" : study.value;
+      const entry = legendStudyNodes.get(study.id);
+      if (!entry) continue;
+      entry.node.classList.toggle("is-hidden", !study.visible);
+      if (!study.plots.length) {
+        const value = entry.node.querySelector("b");
+        if (value) value.textContent = study.error ? "!" : study.warning ? "!" : study.value;
+      }
+      for (const plot of study.plots) {
+        const value = entry.plotNodes.get(plot.id);
+        if (value) value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
+      }
     }
   }
 
@@ -1153,10 +1077,15 @@ export function mountApp(root) {
     $("help-btn").focus();
   }
 
+  const storageKey = "meridian:drawings:v1";
+  const hasStoredState = safeStorageGet(`${storageKey}:state`) != null;
   chart = new AtlasChart(chartHost, {
     theme: savedTheme,
-    storageKey: "meridian:drawings:v1",
-    studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: true },
+    storageKey,
+    studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: false },
+    studyInstances: hasStoredState
+      ? []
+      : [{ id: "volume-default", type: "volume", inputs: {}, visible: true, pane: "separate", scale: "volume" }],
     onTextRequest: (tool) => {
       const fallback = tool === "text" ? "Text" : "Note";
       if (typeof window.prompt !== "function") return fallback;
@@ -1190,11 +1119,7 @@ export function mountApp(root) {
               : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
       }
     },
-    onStudies: (studies) => {
-      const volumeInput = studyInputs.find((input) => input.dataset.study === "volume");
-      if (volumeInput) volumeInput.checked = !!studies.volume;
-      renderActiveStudies();
-    },
+    onStudies: () => renderActiveStudies(),
     onScale: (mode) => {
       updateScaleButton(mode);
     },
@@ -1220,8 +1145,10 @@ export function mountApp(root) {
   setTheme(savedTheme);
   updateScaleButton("linear");
   hydrateQuickStudies();
-  for (const key of ["sma20", "sma50", "rsi"]) {
-    if (!quickStudyIds.has(key)) setQuickStudy(key, true);
+  if (!hasStoredState) {
+    for (const key of ["sma20", "sma50", "rsi"]) {
+      if (!quickStudyIds.has(key)) setQuickStudy(key, true);
+    }
   }
   renderActiveStudies();
   renderAlerts();
@@ -1317,7 +1244,7 @@ export function mountApp(root) {
       toast("That file is not a valid chart template");
     } else {
       quickStudyIds.clear();
-      hydrateQuickStudies();
+      reconcileQuickStudies();
       renderActiveStudies();
       setTheme(chart.themeName);
       toast("Chart template loaded");
@@ -1330,13 +1257,8 @@ export function mountApp(root) {
   });
   $("close-indicators").addEventListener("click", closeIndicators);
   studyInputs.forEach((input) => {
-    input.addEventListener("change", () => {
-      const key = input.dataset.study;
-      if (key === "volume") chart.setStudy("volume", input.checked);
-      else setQuickStudy(key, input.checked);
-    });
+    input.addEventListener("change", () => setQuickStudy(input.dataset.study, input.checked));
   });
-  volumePaneInput?.addEventListener("change", () => chart.setVolumePane(volumePaneInput.checked));
   addStudyBtn.addEventListener("click", () => {
     chart.addStudy(studySelect.value);
     renderActiveStudies();

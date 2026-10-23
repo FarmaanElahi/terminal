@@ -9,6 +9,7 @@ import { effectiveStudyConfig } from "../core/study-types.js";
 import type {
   ChartLayout,
   ChartTheme,
+  ChartType,
   PaneRect,
   StudyPaneRect,
   VisibleRange,
@@ -21,7 +22,8 @@ export interface StudyPaintState {
   timeScale: { xForIndex(index: number): number; barSpacing: number };
   series: PreparedSeries;
   visible: VisibleRange;
-  evaluations: readonly StudyEvaluation[];
+  studyEvaluations: readonly StudyEvaluation[];
+  chartType: ChartType;
 }
 
 function valueAt(evaluation: StudyEvaluation, plotId: string, displayIndex: number, series: PreparedSeries): number | null {
@@ -241,7 +243,8 @@ function drawStudy(
     if (style?.visible === false) continue;
     const color = resolveStudyColor(theme, style?.color ?? plot.color);
     if (plot.type === "columns" || plot.type === "histogram") {
-      const width = Math.max(1, Math.min(10, state.timeScale.barSpacing * 0.62));
+      const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
+      const width = clamp(state.timeScale.barSpacing * 0.62 * widthScale, 1, 10);
       const colorByDirection =
         plot.colorByDirection === true &&
         evaluation.instance.inputs.colorByDirection !== false &&
@@ -255,7 +258,7 @@ function drawStudy(
         ctx.fillStyle = colorByDirection && bar
           ? bar.c >= bar.o ? theme.upSoft : theme.downSoft
           : color;
-        ctx.globalAlpha = plot.type === "histogram" ? 0.7 : 0.85;
+        ctx.globalAlpha = clamp(style?.opacity ?? 1, 0, 1) * (plot.type === "histogram" ? 0.7 : 0.85);
         ctx.fillRect(x - width / 2, Math.min(y, base), width, Math.abs(base - y));
       }
       ctx.globalAlpha = 1;
@@ -336,12 +339,129 @@ function drawStudy(
   }
 }
 
-export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
-  if (!state.evaluations.length) return;
-  for (const evaluation of state.evaluations) {
+/** Lower chart band reserved for main-pane volume studies. */
+export function studyBandRect(layout: ChartLayout): PaneRect {
+  const height = Math.max(8, Math.min(layout.volumeHeight, layout.main.height));
+  return {
+    top: layout.main.bottom - height,
+    bottom: layout.main.bottom,
+    height,
+  };
+}
+
+function drawBandStudy(
+  ctx: CanvasRenderingContext2D,
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  band: PaneRect,
+): void {
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  const plots = evaluation.definition.plots.filter((plot) => config.plots[plot.id]?.visible !== false);
+  if (!plots.length) return;
+
+  let max = 1;
+  for (let index = state.visible.from; index <= state.visible.to; index += 1) {
+    const sourceIndex = state.series.studyIndexAt(index);
+    for (const plot of plots) {
+      const value = evaluation.result.plots[plot.id]?.values[sourceIndex];
+      if (value != null && Number.isFinite(value)) max = Math.max(max, value);
+    }
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, state.layout.main.top, state.layout.plotRight, state.layout.main.height);
+  ctx.clip();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  let drew = false;
+
+  for (const plot of plots) {
+    const style = config.plots[plot.id];
+    const baseColor = resolveStudyColor(state.theme, style?.color ?? plot.color);
+    const colorByDirection =
+      plot.colorByDirection === true &&
+      evaluation.instance.inputs.colorByDirection !== false &&
+      evaluation.instance.plots?.[plot.id]?.color === undefined;
+    const opacity = clamp(style?.opacity ?? 1, 0, 1);
+    if (plot.type === "columns" || plot.type === "histogram") {
+      const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
+      const width = clamp(state.timeScale.barSpacing * 0.62 * widthScale, 1, 10);
+      ctx.globalAlpha = opacity;
+      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
+        const value = valueAt(evaluation, plot.id, index, state.series);
+        if (value == null) continue;
+        const bar = state.series.bars[index];
+        const x = state.timeScale.xForIndex(index);
+        const height = (Math.max(0, value) / max) * (band.height - 2);
+        ctx.fillStyle = colorByDirection && bar
+          ? bar.c >= bar.o ? state.theme.volumeUp ?? state.theme.upSoft : state.theme.volumeDown ?? state.theme.downSoft
+          : baseColor;
+        ctx.fillRect(x - width / 2, band.bottom - height, width, height);
+      }
+      drew = true;
+      continue;
+    }
+
+    ctx.globalAlpha = opacity;
+    ctx.beginPath();
+    let started = false;
+    for (let index = state.visible.from; index <= state.visible.to; index += 1) {
+      const value = valueAt(evaluation, plot.id, index, state.series);
+      if (value == null) {
+        started = false;
+        continue;
+      }
+      const x = state.timeScale.xForIndex(index);
+      const y = band.bottom - (Math.max(0, value) / max) * (band.height - 2);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.strokeStyle = baseColor;
+    ctx.lineWidth = style?.width ?? 1.5;
+    ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drew = true;
+  }
+
+  if (drew) {
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = state.theme.grid;
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(band.top) + 0.5);
+    ctx.lineTo(state.layout.plotRight, Math.round(band.top) + 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Paint main-pane volume-band studies before the price series, exactly like
+ * the original inbuilt volume overlay. Band scales are local: no volume value
+ * enters the price scale or its autoscale.
+ */
+export function drawStudyBands(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
+  if (state.chartType === "candle-volume" || state.chartType === "point-figure") return;
+  const band = studyBandRect(state.layout);
+  for (const evaluation of state.studyEvaluations) {
     if (evaluation.error) continue;
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-    if (!config.visible) continue;
+    if (!config.visible || !config.band) continue;
+    drawBandStudy(ctx, state, evaluation, band);
+  }
+}
+
+export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
+  if (!state.studyEvaluations.length) return;
+  for (const evaluation of state.studyEvaluations) {
+    if (evaluation.error) continue;
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    if (!config.visible || config.band) continue;
     const pane = paneFor(state.layout, evaluation);
     if (config.pane === "separate" && pane) {
       const scale = createStudyScale(evaluation, pane, state.visible, state.series);

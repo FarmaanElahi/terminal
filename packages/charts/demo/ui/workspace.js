@@ -195,7 +195,6 @@ export function mountWorkspace(options) {
         chartType: chart.chartType,
         theme: chart.themeName,
         scaleMode: chart.scaleMode,
-        volumePane: chart.volumePane,
         chartTypeOptions: { ...chart.chartTypeOptions },
         studyInstances: cloneStudies(chart.studyInstances),
         settings: cloneSettings(chart.getSettings()),
@@ -279,7 +278,11 @@ export function mountWorkspace(options) {
     title.textContent = label.title;
     const meta = document.createElement("div");
     meta.className = "workspace-active__meta";
-    meta.textContent = `${label.detail} · ${chart?.studies?.volume ? "volume" : "price"}`;
+    const volumeStudy = chart?.studyInstances?.find(
+      (study) => study.type === "volume" && study.visible !== false,
+    );
+    const hasVolumeBand = !!volumeStudy && !chart?.layout?.studyPanes.some((pane) => pane.id === volumeStudy.id);
+    meta.textContent = `${label.detail} · ${hasVolumeBand ? "volume band" : "price"}`;
     activeEl.append(head, title, meta);
   }
 
@@ -640,7 +643,6 @@ export function mountWorkspace(options) {
     updateBar(cell.id);
 
     if (cell.scaleMode && chart.scaleMode !== cell.scaleMode) chart.setScaleMode(cell.scaleMode);
-    if (cell.volumePane) chart.setVolumePane(true);
     if (cell.viewport) scheduleViewportRestore(cell.id, chart, cell.viewport);
     el.addEventListener("pointerdown", () => activate(cell.id), true);
     el.addEventListener("focusin", () => activate(cell.id), true);

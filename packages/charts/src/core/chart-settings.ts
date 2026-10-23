@@ -49,7 +49,6 @@ export interface ChartStatusLineSettings {
   marketStatus: boolean;
   chartValues: boolean;
   barChange: boolean;
-  volume: boolean;
   lastDayChange: boolean;
   /** Disabled in the reference shell: the engine has no quote book. */
   buySell: boolean;
@@ -84,9 +83,6 @@ export interface ChartAppearanceSettings {
   candleDown: string | null;
   wickUp: string | null;
   wickDown: string | null;
-  volumeUp: string | null;
-  volumeDown: string | null;
-  volumeOpacity: number;
   crosshairColor: string | null;
   crosshairStyle: GridStyle;
   crosshairVisible: boolean;
@@ -163,9 +159,6 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     candleDown: null,
     wickUp: null,
     wickDown: null,
-    volumeUp: null,
-    volumeDown: null,
-    volumeOpacity: 1,
     crosshairColor: null,
     crosshairStyle: "dashed",
     crosshairVisible: true,
@@ -215,7 +208,6 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     marketStatus: true,
     chartValues: true,
     barChange: true,
-    volume: true,
     lastDayChange: true,
     buySell: false,
     indicatorTitles: true,
@@ -317,9 +309,6 @@ export function resolveChartTheme(base: ChartTheme, settings: ChartSettings): Ch
     candleDown: bodyDown,
     wickUp,
     wickDown,
-    volumeUp: colorOr(appearance.volumeUp, base.upSoft),
-    volumeDown: colorOr(appearance.volumeDown, base.downSoft),
-    volumeOpacity: clamp01(appearance.volumeOpacity),
     crosshair: colorOr(appearance.crosshairColor, base.crosshair),
     lastPriceVisible: appearance.lastPriceVisible,
     lastPriceColor: appearance.lastPriceColor ?? undefined,
@@ -619,9 +608,6 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
       candleDown: stringOrNull(appearance.candleDown),
       wickUp: stringOrNull(appearance.wickUp),
       wickDown: stringOrNull(appearance.wickDown),
-      volumeUp: stringOrNull(appearance.volumeUp),
-      volumeDown: stringOrNull(appearance.volumeDown),
-      volumeOpacity: clamp01(numberOr(appearance.volumeOpacity, defaults.appearance.volumeOpacity)),
       crosshairColor: stringOrNull(appearance.crosshairColor),
       crosshairStyle: styleOr(appearance.crosshairStyle, defaults.appearance.crosshairStyle),
       crosshairVisible: booleanOr(appearance.crosshairVisible, defaults.appearance.crosshairVisible),
@@ -671,7 +657,6 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
       marketStatus: booleanOr(statusLine.marketStatus, defaults.statusLine.marketStatus),
       chartValues: booleanOr(statusLine.chartValues, defaults.statusLine.chartValues),
       barChange: booleanOr(statusLine.barChange, defaults.statusLine.barChange),
-      volume: booleanOr(statusLine.volume, defaults.statusLine.volume),
       lastDayChange: booleanOr(statusLine.lastDayChange, defaults.statusLine.lastDayChange),
       buySell: booleanOr(statusLine.buySell, defaults.statusLine.buySell),
       indicatorTitles: booleanOr(statusLine.indicatorTitles, defaults.statusLine.indicatorTitles),

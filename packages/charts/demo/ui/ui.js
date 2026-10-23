@@ -304,8 +304,6 @@ export function mountApp(root) {
           <label>Candle down <input type="color" data-setting="candleDown"></label>
           <label>Wick up <input type="color" data-setting="wickUp"></label>
           <label>Wick down <input type="color" data-setting="wickDown"></label>
-          <label>Volume up <input type="color" data-setting="volumeUp"></label>
-          <label>Volume down <input type="color" data-setting="volumeDown"></label>
           <label>Crosshair <input type="color" data-setting="crosshairColor"></label>
           <label>Last price <input type="color" data-setting="lastPriceColor"></label>
         </div>
@@ -319,9 +317,6 @@ export function mountApp(root) {
           <label><input type="checkbox" data-setting="lastPriceVisible"> Last price chip</label>
           <label><input type="checkbox" data-setting="watermarkVisible"> Watermark</label>
           <label><input type="checkbox" data-setting="momentum"> Inertia</label>
-        </div>
-        <div class="appearance-row">
-          <label>Volume opacity <input type="range" data-setting="volumeOpacity" min="0" max="1" step="0.05"></label>
         </div>
         <div class="appearance-actions">
           <button type="button" class="btn btn--ghost" id="reset-appearance">Reset to theme</button>
@@ -555,9 +550,7 @@ export function mountApp(root) {
   }
 
   function updateStudyCount() {
-    const evaluations = chart?.getStudyEvaluations() ?? [];
-    const volume = chart?.studies.volume ? 1 : 0;
-    const count = volume + evaluations.length;
+    const count = chart?.getStudyEvaluations().length ?? 0;
     studyCount.textContent = String(count);
     studyCount.hidden = count === 0;
   }
@@ -566,9 +559,7 @@ export function mountApp(root) {
 
   function renderQuickChecks() {
     for (const input of studyInputs) {
-      const key = input.dataset.study;
-      if (key === "volume") input.checked = !!chart?.studies.volume;
-      else input.checked = quickStudyIds.has(key);
+      input.checked = quickStudyIds.has(input.dataset.study);
     }
   }
 
@@ -1042,7 +1033,7 @@ export function mountApp(root) {
           value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
           plotNode.appendChild(value);
           node.appendChild(plotNode);
-          plotNodes.set(plot.id, value);
+          plotNodes.set(plot.id, { value, node: plotNode });
         }
         if (!study.plots.length) {
           const value = document.createElement("b");
@@ -1058,8 +1049,10 @@ export function mountApp(root) {
       if (!entry) continue;
       entry.node.classList.toggle("is-hidden", !study.visible);
       for (const plot of study.plots) {
-        const value = entry.plotNodes.get(plot.id);
-        if (value) value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
+        const plotEntry = entry.plotNodes.get(plot.id);
+        if (!plotEntry) continue;
+        plotEntry.value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
+        plotEntry.node.classList.toggle("is-hidden", !plot.visible);
       }
     }
   }
@@ -1076,7 +1069,7 @@ export function mountApp(root) {
     legendNodes.ohlc.hidden = !status.chartValues;
     legendNodes.change.hidden = !status.barChange;
     legendNodes.lastDay.hidden = !status.lastDayChange;
-    legendNodes.volumeGroup.hidden = !status.volume;
+    legendNodes.volumeGroup.hidden = !status.visible;
     legendNodes.legend.classList.toggle("legend--study-background", status.indicatorBackground);
     legendNodes.legend.classList.toggle("legend--hide-study-titles", !status.indicatorTitles);
     legendNodes.legend.classList.toggle("legend--hide-study-inputs", !status.indicatorInputs);
@@ -1270,8 +1263,6 @@ export function mountApp(root) {
       case "candleDown": return theme.candleDown ?? theme.down;
       case "wickUp": return theme.wickUp ?? theme.up;
       case "wickDown": return theme.wickDown ?? theme.down;
-      case "volumeUp": return theme.candleUp ?? theme.up;
-      case "volumeDown": return theme.candleDown ?? theme.down;
       case "crosshairColor": return theme.crosshair;
       case "lastPriceColor": return theme.accent;
       default: return "#000000";
@@ -1528,7 +1519,6 @@ export function mountApp(root) {
       theme: app.dataset.theme || savedTheme,
       settings: cell.settings,
       studyInstances: cell.studyInstances,
-      volumePane: cell.volumePane,
       storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
       studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: false },
       onTextRequest: (tool) => {
@@ -1623,7 +1613,7 @@ export function mountApp(root) {
       timeframe: "1D",
       chartType: "candle",
       studyInstances: [
-        { id: "volume-default", type: "volume", inputs: {}, visible: true, pane: "separate", scale: "volume" },
+        { id: "volume-default", type: "volume", inputs: {}, visible: true, pane: "main", scale: "volume" },
       ],
     },
     chartOptions: chartOptionsForCell,
@@ -1851,11 +1841,7 @@ export function mountApp(root) {
   });
   $("close-indicators").addEventListener("click", closeIndicators);
   studyInputs.forEach((input) => {
-    input.addEventListener("change", () => {
-      const key = input.dataset.study;
-      if (key === "volume") chart.setStudy("volume", input.checked);
-      else setQuickStudy(key, input.checked);
-    });
+    input.addEventListener("change", () => setQuickStudy(input.dataset.study, input.checked));
   });
   addStudyBtn.addEventListener("click", () => {
     chart.addStudy(studySelect.value);

@@ -172,7 +172,7 @@ pnpm --filter @terminal/charts demo:check
 | ST-06 | Graph/runtime | Dependency order and native runtime metadata |
 | ST-07 | Worker fallback | No-worker execution matches native evaluation |
 
-#### `tests/unit/study-config.test.ts` — 10 tests
+#### `tests/unit/study-config.test.ts` — 11 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -182,10 +182,11 @@ pnpm --filter @terminal/charts demo:check
 | SC-04 | Scale isolation | Bounded/volume/percent/price study scales never mutate a main `PriceScale` |
 | SC-05 | Profile axis | Profile panes use a price-labelled axis regardless of output magnitude |
 | SC-06 | Duplicate ids | Repeated adds produce unique instance ids |
-| SC-07 | Volume audit | Volume is separate/volume-scaled with bar-aligned columns |
+| SC-07 | Volume audit | Volume resolves to the main-pane band with bar-aligned columns, a private 0..max scale, and no main autoscale participation |
 | SC-08 | Volume persistence | Volume config, hidden plot styles, and duplicate instances round trip |
 | SC-09 | Unknown plot warning | Unknown style ids warn without dropping the study |
 | SC-10 | Generic legend | Values, duplicate labels, errors, warnings, and visibility are present |
+| SC-11 | Band geometry | The volume band is anchored inside the main chart pane |
 
 #### `tests/unit/study-math.test.ts` — 7 tests
 
@@ -237,7 +238,7 @@ pnpm --filter @terminal/charts demo:check
 | PLT-02 | Plugin gate | Safe capabilities register; network capability rejects |
 | PLT-03 | Telemetry | Opt-in recording and disable switch |
 
-#### `tests/unit/workspace.test.ts` — 11 tests
+#### `tests/unit/workspace.test.ts` — 14 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -261,7 +262,7 @@ pnpm --filter @terminal/charts demo:check
 | --- | --- | --- |
 | `pipeline.test.ts` | 2 | Feed → prepared data → multi-study evaluation → compare/replay → chart document |
 | `stress.test.ts` | 5 | Malformed 10k data, study stack timing, 1k replay seeks, alert dedupe, document rejection |
-| `workspace-persistence.test.ts` | 2 | Workspace layout/cell/active/sync round trip plus per-cell chart documents; corrupt storage fallback |
+| `workspace-persistence.test.ts` | 3 | Workspace layout/cell/active/sync round trip, per-cell chart documents, new-cell volume-band persistence, and corrupt storage fallback |
 
 Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
@@ -271,7 +272,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
 - no console errors or page errors;
 - 4 canvases present;
-- initial 2,000 bars, SMA/RSI plus a removable generic volume study in a separate pane;
+- initial 2,000 bars, SMA/RSI plus a removable generic volume study in the main chart's lower band;
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;
 - Bollinger toggle flips state and repaints;
@@ -281,8 +282,10 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - a larger `renkoBrickSize` reduces the Renko display length and rebases the right-pinned viewport;
 - weekly switch produces 401 bars and keeps keyed drawings isolated;
 - all four themes apply, including high-contrast and color-blind-safe palettes;
-- volume settings round trip plot color/width/visibility and can be removed and re-added;
-- forcing a volume study onto the main pane with a volume scale warns and isolates it;
+- volume settings round trip plot color/width/opacity/visibility and can be removed and re-added without a separate pane;
+- explicitly moving volume to a generic separate pane works, and returning it to the main pane restores the band;
+- chart settings Canvas has no volume up/down/opacity controls and the settings object has no volume keys;
+- 2×2 cells keep volume in each main pane, aligned to each cell's time axis;
 - duplicate SMA instances get unique ids and distinct legend labels;
 - the settings dialog exposes all five sections with schema-generated rows for SMA/BB/RSI/MACD/volume/VPVR/VWAP;
 - bounded/percent scale changes leave the main price scale untouched;
@@ -303,7 +306,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - layout transitions preserve the first chart while reconciling 1×1, 2×4, flexible 3×3 and 1×2 counts;
 - reset returns to 1×1 with all sync flags off and chart storage cleared;
 - responsive smoke at 768/390/320 widths and a 2×2 grid at 1440/768/390/320 have no horizontal overflow;
-- screenshots are written for every chart type, theme, volume pane, study panes, all-tool state, compare, and responsive breakpoints;
+- screenshots are written for every chart type, theme, volume band, study panes, 2×2 workspace, all-tool state, compare, and responsive breakpoints;
 - `dist/visual-manifest.json` records byte counts and SHA-256 hashes for the generated screenshot set.
 
 This is a smoke/integration test, not a replacement for the production Playwright suite. It intentionally exposes `window.__chart` for the harness; the production bundle should expose a typed test hook only under a test flag.

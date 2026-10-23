@@ -61,18 +61,21 @@ The migrated reference slice covers:
   persistence, and autosave. Controls whose painter or data source is not
   implemented are disabled and documented instead of simulated.
 - Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
-  rendering, dirty-channel frame coalescing, a separate volume pane, arbitrary
+  rendering, dirty-channel frame coalescing, a generic main-pane volume band,
+  arbitrary
   study panes, and a responsive reference shell.
 - A declarative study framework with 41 native calculators, registry, runtime
   seam, error isolation, graph ordering, generic line/area/histogram/band
   painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
   a schema-generated settings dialog, and debounced autosave. Volume is a
-  generic, removable study instance (separate pane, isolated volume scale) in
-  the reference shell; the former overlay toggle remains only as a deprecated
-  engine flag for compatibility.
+  generic, removable study instance (main-pane lower band, dedicated 0..max
+  volume normalization) in the reference shell; the former overlay toggle
+  remains only as a deprecated engine flag for compatibility.
 - Explicit study scale policy: separate panes own isolated price/percent/
-  bounded/volume scales, main-pane price studies join the main autoscale, and
-  incompatible main-pane scale requests are isolated with a surfaced warning.
+  bounded/percent scales, volume bands use their own normalization, visible
+  main-pane price studies join the main autoscale, and incompatible same-pane
+  scale requests are isolated with a surfaced warning. Chart settings do not
+  own volume configuration.
 - Compare overlays, DST-safe session helpers, replay cursor/hide-future,
   price alerts and history, versioned chart templates, plugin capability gates,
   localized formatters, and an opt-in telemetry hook.
@@ -137,7 +140,7 @@ from `file://`; no development server is required.
 `demo:verify` drives the built artifact with Playwright and checks the initial
 paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,
 undo/redo, study toggles, all twenty chart types, axis drag-to-scale, theme
-switching, the volume pane, persistence across reload, the 500-drawing stress
+switching, the main-pane volume band, 2×2 alignment, persistence across reload, the 500-drawing stress
 case, multi-chart layouts and sync, and responsive layouts including a 2×2 grid
 at 320/390/768/1440. It fails on console or page errors. Set
 `CHROMIUM_PATH` if Chromium is not discoverable.

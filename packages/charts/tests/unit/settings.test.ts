@@ -15,13 +15,17 @@ import { THEMES } from "../../src/render/renderer.js";
 describe("chart settings", () => {
   it("merges appearance and interaction patches without dropping defaults", () => {
     const merged = mergeChartSettings(DEFAULT_CHART_SETTINGS, {
-      appearance: { candleUp: "#ff0000", gridVisible: false, volumeOpacity: 0.4 },
+      appearance: { candleUp: "#ff0000", gridVisible: false },
       interaction: { wheelMode: "pan" },
     });
     expect(merged.appearance.candleUp).toBe("#ff0000");
     expect(merged.appearance.gridVisible).toBe(false);
-    expect(merged.appearance.volumeOpacity).toBe(0.4);
     expect(merged.interaction.wheelMode).toBe("pan");
+    // Volume is indicator-owned; chart settings must not carry volume tokens.
+    expect("volumeUp" in merged.appearance).toBe(false);
+    expect("volumeDown" in merged.appearance).toBe(false);
+    expect("volumeOpacity" in merged.appearance).toBe(false);
+    expect("volume" in merged.statusLine).toBe(false);
     expect(merged.interaction.momentum).toBe(true);
   });
 
@@ -52,7 +56,7 @@ describe("chart settings", () => {
     expect(DEFAULT_CHART_SETTINGS.symbol.chartTypeOptions).toEqual({});
   });
 
-  it("resolves candle, volume, grid, and interaction tokens over a theme", () => {
+  it("resolves candle, grid, and interaction tokens over a theme", () => {
     const theme = resolveChartTheme(THEMES.dark, mergeChartSettings(DEFAULT_CHART_SETTINGS, {
       appearance: {
         background: "#111111",
@@ -61,12 +65,9 @@ describe("chart settings", () => {
         candleDown: "#ff0000",
         wickUp: "#00aa00",
         wickDown: "#aa0000",
-        volumeUp: "#0000ff",
-        volumeDown: "#ffaa00",
         gridVisible: false,
         lastPriceVisible: false,
         watermarkVisible: false,
-        volumeOpacity: 0.25,
         gridStyle: "dotted",
       },
     }));
@@ -75,11 +76,11 @@ describe("chart settings", () => {
     expect(theme.candleUp).toBe("#00ff00");
     expect(theme.candleDown).toBe("#ff0000");
     expect(theme.wickUp).toBe("#00aa00");
-    expect(theme.volumeUp).toBe("#0000ff");
+    expect(theme.volumeUp).toBeUndefined();
     expect(theme.grid).toBe("rgba(0,0,0,0)");
     expect(theme.lastPriceVisible).toBe(false);
     expect(theme.watermarkVisible).toBe(false);
-    expect(theme.volumeOpacity).toBe(0.25);
+    expect(theme.volumeOpacity).toBeUndefined();
     expect(theme.gridStyle).toBe("dotted");
   });
 
@@ -188,9 +189,18 @@ describe("chart settings", () => {
     expect(base.hollowUp).toBe(false);
   });
 
+  it("drops legacy volume fields from chart settings", () => {
+    const normalized = normalizeChartSettings({
+      appearance: { volumeUp: "#ff0000", volumeDown: "#00ff00", volumeOpacity: 0.3 },
+    });
+    expect("volumeUp" in normalized.appearance).toBe(false);
+    expect("volumeDown" in normalized.appearance).toBe(false);
+    expect("volumeOpacity" in normalized.appearance).toBe(false);
+  });
+
   it("normalizes invalid persisted settings to defaults", () => {
     const normalized = normalizeChartSettings({
-      appearance: { volumeOpacity: 2, gridStyle: "wavy", background: 42 },
+      appearance: { watermarkOpacity: 2, gridStyle: "wavy", background: 42 },
       symbol: {
         up: 7,
         barWidth: "wide",
@@ -206,7 +216,7 @@ describe("chart settings", () => {
       statusLine: { title: "no" },
       alerts: { alertLineStyle: "wavy" },
     });
-    expect(normalized.appearance.volumeOpacity).toBe(1);
+    expect(normalized.appearance.watermarkOpacity).toBe(1);
     expect(normalized.appearance.gridStyle).toBe("solid");
     expect(normalized.appearance.background).toBeNull();
     expect(normalized.symbol.up).toBeNull();

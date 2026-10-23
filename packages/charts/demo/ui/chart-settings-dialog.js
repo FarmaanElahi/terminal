@@ -39,8 +39,6 @@ const COLOR_FALLBACKS = {
   "appearance.crosshairLabelBackground": (theme) => theme.crosshairLabelBackground ?? theme.chip,
   "appearance.lastPriceColor": (theme) => theme.lastPriceColor ?? theme.accent,
   "appearance.watermarkColor": (theme) => theme.watermarkColor ?? theme.text,
-  "appearance.volumeUp": (theme) => theme.volumeUp ?? theme.upSoft,
-  "appearance.volumeDown": (theme) => theme.volumeDown ?? theme.downSoft,
   "symbol.up": (theme) => theme.symbolUp ?? theme.up,
   "symbol.down": (theme) => theme.symbolDown ?? theme.down,
   "symbol.borderUp": (theme) => theme.borderUp ?? theme.up,
@@ -533,7 +531,6 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
       checkboxField("statusLine.marketStatus", "Market status"),
       checkboxField("statusLine.chartValues", "OHLC values"),
       checkboxField("statusLine.barChange", "Bar change"),
-      checkboxField("statusLine.volume", "Volume"),
       checkboxField("statusLine.lastDayChange", "Last-day change"),
       checkboxField("statusLine.buySell", "Buy / sell", {
         disabled: true,
@@ -622,7 +619,7 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
 
   function renderCanvas() {
     content.replaceChildren(
-      sectionIntro("Canvas", "Backgrounds, watermark, crosshair, series, and volume colors feed the resolved theme used by every canvas layer."),
+      sectionIntro("Canvas", "Backgrounds, watermark, crosshair, and series colors feed the resolved theme used by every canvas layer. Volume style belongs to the volume indicator."),
     );
     const backgrounds = group("Backgrounds");
     backgrounds.append(
@@ -666,18 +663,6 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
     );
     content.appendChild(series);
 
-    const volume = group("Volume");
-    volume.append(
-      colorField("appearance.volumeUp", "Volume up"),
-      colorField("appearance.volumeDown", "Volume down"),
-      rangeField("appearance.volumeOpacity", "Opacity", {
-        min: 0,
-        max: 1,
-        step: 0.05,
-        format: (value) => `${Math.round(value * 100)}%`,
-      }),
-    );
-    content.appendChild(volume);
   }
 
   function renderTrading() {

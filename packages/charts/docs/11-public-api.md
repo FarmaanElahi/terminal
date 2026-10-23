@@ -12,7 +12,6 @@ const chart = new AtlasChart(hostElement, {
   timeframe: "1D",
   chartType: "candle",
   theme: "dark",
-  volumePane: false,
   studyInstances: [],
   compare: [],
   storageKey: "chart:drawings:v1",
@@ -103,16 +102,20 @@ exposes inputs and plot schemas; the reference shell generates Inputs, Style,
 Visibility, Pane, and Scale sections from them.
 
 - `pane: "auto"` follows the definition's placement. Built-ins declare
-  `main` for price overlays and `separate` for oscillators, volume, and
-  profiles.
+  `main` for price overlays and the volume band, and `separate` for
+  oscillators and profiles.
 - A separate pane creates a fresh isolated scale per evaluation. Price,
   percent, bounded (0–100), and volume label modes never mutate the main
   `PriceScale`.
+- `pane: "main"` + `scale: "volume"` is the volume band. It shares the main
+  pane/time axis/chart width but positions bars from a private 0..max visible
+  volume range in the lower band, exactly like the original overlay.
 - A visible `main` + `price` study participates in the main price autoscale.
   Hidden, erroring, separate-pane, and non-price studies do not.
-- `main` + `percent|bounded|volume` is incompatible. `updateStudyConfig`
-  returns warning text, normalizes the instance to an isolated pane, and the
-  renderer would separately isolate any uncorrected imported config.
+- `main` + `percent|bounded` is incompatible. `updateStudyConfig` returns
+  warning text, normalizes the instance to an isolated pane, and the renderer
+  would separately isolate any uncorrected imported config. Main + volume is
+  the supported band placement.
 - Duplicate instances of one study type receive sequence-safe ids and distinct
   legend labels.
 
@@ -138,7 +141,7 @@ workspace:
 | --- | --- |
 | `WORKSPACE_LAYOUTS` / `workspaceLayout(id)` | `1x1`, `1x2`, `1x3`, `2x2`, `2x3`, `1x4`, `2x4`, and flexible `3x3` with 5–9 cells. |
 | `createWorkspaceState()` / `resizeWorkspace()` | Create a valid workspace; preserve existing cells and create/remove only the minimum tail when switching layouts. |
-| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, volume pane, options, studies, settings and viewport. |
+| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed the generic main-pane volume study. |
 | `DEFAULT_WORKSPACE_SYNC` / `setWorkspaceSyncFlag()` | Independent symbol, interval, chartType, crosshair, time, viewport and drawings flags. |
 | `planWorkspaceSync()` | Pure directional sync plan. Returns no actions unless the origin is the active cell; drawings only match the same `symbol / timeframe` key. |
 | `WorkspaceSyncRouter` | Synchronous re-entrancy guard for loop-free application. |
@@ -158,8 +161,10 @@ details.
 - `ChartSettings { appearance, interaction, symbol, statusLine, scales, trading, alerts, events }`
   - `symbol` carries chart-type-specific colors, body/border/wick visibility,
     hollow flags, line/bar geometry, presets, and the persisted `ChartTypeOptions`.
-  - `appearance` carries canvas, grid, axis, volume, crosshair, watermark, and
-    last-price overrides. `resolveChartTheme()` is the single resolver.
+  - `appearance` carries canvas, grid, axis, crosshair, watermark, and
+    last-price overrides. Volume colors/opacity are owned by the generic
+    volume indicator, not chart settings. `resolveChartTheme()` is the single
+    resolver.
   - `trading` and `events` are persisted placeholders. Their shell controls are
     disabled because the engine has no order, position, execution, or corporate
     event model. Alert lines are rendered from `chart.getAlerts()`.

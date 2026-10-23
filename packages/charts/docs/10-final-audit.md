@@ -47,7 +47,7 @@ The host application was not modified.
 - 20/20 chart types, including Drawdowns.
 - 41/41 native study definitions with registry, runtime, graph ordering, defaults, and error isolation.
 - 14/14 Wave-1 drawing tools with hit tests, previews, handles, body movement, a draggable selection toolbar, a four-tab settings dialog, coalesced undo, persistence, and import/export.
-- Four themes, separate volume pane, arbitrary study panes, compare overlays.
+- Four themes, generic main-pane volume band, arbitrary study panes, compare overlays.
 - Replay starts behind the latest bar, steps, exits, and recomputes studies from the truncated source.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
 - Generic study pane add/remove verified in the browser.

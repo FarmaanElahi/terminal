@@ -454,8 +454,9 @@ const definitions: StudyDefinition[] = [
       { id: "colorByDirection", label: "Color by direction", type: "boolean", default: true },
     ],
     plots: [{ ...columns("volume", "Volume", "series"), colorByDirection: true }],
-    pane: "separate",
+    pane: "main",
     scale: "volume",
+    band: true,
     warmup: 0,
     calculate: (context) => ({
       plots: { volume: numbers(context.bars.map((bar) => bar.v)) },

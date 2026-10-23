@@ -171,7 +171,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | D6 per-tool geometry quality | **Open** | Arc/callout approximations and per-tool visual assertions remain. |
 | S1 settings model/API | **Fixed** | `ChartSettings`, `getSettings`, `setSettings`, `resetSettings`, settings event. |
 | S2 candle colors | **Fixed** | Candle body/wick overrides resolve into the canvas theme. |
-| S3 backgrounds/grid/axis/volume/crosshair/last price | **Fixed** | Chart settings modal and resolver cover these tokens. |
+| S3 backgrounds/grid/axis/crosshair/last price | **Fixed** | Chart settings modal and resolver cover these tokens; volume style is indicator-owned. |
 | S4 regions | **Open** | No time/price region overlay or editor. |
 | S5 chart-type options UI | **Fixed** | Symbol pane swaps controls by painter family, exposes chart-type inputs/presets, and persists `ChartTypeOptions` in `ChartSettings`. |
 | S6 CSS/theme export | **Open** | No CSS variable export/host token injection. |
@@ -191,7 +191,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | I5 legacy toggle duplication | **Fixed in shell** | Volume is a removable default generic study; old volume toggle/pane controls are gone. SMA/BB/RSI quick toggles create/remove generic instances and stay in sync after reload. |
 | I6 generic legend/errors | **Fixed** | Generic rows carry per-plot values, duplicate-instance labels, hidden/visible state, errors, and warnings. |
 | I7 incremental/worker | **Open** | Full evaluation and worker protocol only. |
-| I8 scale isolation/policy | **Fixed** | Separate panes use fresh isolated scales; bounded/percent/volume cannot join main autoscale; incompatible `main` requests warn and normalize to an isolated pane. |
+| I8 scale isolation/policy | **Fixed** | Separate panes use fresh isolated scales; volume uses a main-pane band with private 0..max normalization and never joins main autoscale; bounded/percent `main` requests warn and normalize to an isolated pane. Chart settings no longer own volume tokens. |
 
 ## 8. Explicitly not in the first settings pass
 

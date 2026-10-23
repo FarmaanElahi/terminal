@@ -72,7 +72,15 @@ const state = async () =>
         volume: chart.layout?.volume ?? null,
         rsi: chart.layout?.rsi ?? null,
         studyPanes: chart.layout?.studyPanes ?? [],
+        volumeBand: chart.layout
+          ? {
+              top: chart.layout.main.bottom - chart.layout.volumeHeight,
+              bottom: chart.layout.main.bottom,
+              height: chart.layout.volumeHeight,
+            }
+          : null,
       },
+      appearanceVolumeKeys: Object.keys(chart.getSettings().appearance).filter((key) => /volume/i.test(key)),
       a11y: document.querySelector("#chart-host [aria-live]")?.textContent ?? "",
       legend: document.querySelector("#lg-c")?.textContent,
       derived: document.querySelector("#lg-derived")?.hidden ? null : document.querySelector("#lg-derived")?.innerText,
@@ -93,8 +101,14 @@ const report = { initial: await state(), errors: consoleErrors };
 if (!report.initial.genericStudies.includes("volume")) {
   throw new Error("The default chart did not include volume as a generic study.");
 }
-if (!report.initial.layout.studyPanes.some((pane) => pane.title === "VOL")) {
-  throw new Error("The default volume study did not reserve a separate pane.");
+if (report.initial.layout.studyPanes.some((pane) => pane.title === "VOL") || report.initial.layout.volume) {
+  throw new Error("The default volume study incorrectly reserved a separate pane.");
+}
+if (!report.initial.layout.volumeBand || report.initial.layout.volumeBand.bottom !== report.initial.layout.main.bottom) {
+  throw new Error("The default volume study did not resolve to a main-pane band.");
+}
+if (report.initial.appearanceVolumeKeys.length) {
+  throw new Error(`Chart settings still own volume fields: ${report.initial.appearanceVolumeKeys.join(",")}`);
 }
 if (!report.initial.legendStudies.some((row) => row.text.includes("VOL"))) {
   throw new Error("The generic volume study is missing from the legend.");
@@ -515,19 +529,38 @@ await page.evaluate(() => window.__chart.setChartTypeOptions({ renkoBrickSize: u
 await page.locator("#chart-type-select").selectOption("candle");
 await page.waitForTimeout(90);
 
-// Volume is a generic study instance with settings, a pane, and a legend row.
+// Volume is a generic study instance, but it renders in the main chart's
+// lower band with its own normalization rather than a separate pane.
 report.volumeStudy = await page.evaluate(() => {
   const chart = window.__chart;
   const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+  const main = chart.layout?.main ?? null;
   return {
     id: evaluation?.instance.id ?? null,
-    pane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
+    pane: evaluation?.instance.pane ?? evaluation?.definition.pane ?? null,
     scale: evaluation?.instance.scale ?? evaluation?.definition.scale ?? null,
+    bandDefinition: evaluation?.definition.band ?? false,
     inputs: evaluation?.instance.inputs ?? null,
+    hasStudyPane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
+    legacyPane: chart.layout?.volume ?? null,
+    band: main && chart.layout
+      ? {
+          top: main.bottom - chart.layout.volumeHeight,
+          bottom: main.bottom,
+          height: chart.layout.volumeHeight,
+          mainTop: main.top,
+          mainBottom: main.bottom,
+        }
+      : null,
   };
 });
-if (!report.volumeStudy.id || !report.volumeStudy.pane || report.volumeStudy.scale !== "volume") {
-  throw new Error("Volume was not initialized as a separate-pane generic study.");
+if (!report.volumeStudy.id || report.volumeStudy.pane !== "main" || report.volumeStudy.scale !== "volume" ||
+    !report.volumeStudy.bandDefinition || report.volumeStudy.hasStudyPane || report.volumeStudy.legacyPane) {
+  throw new Error(`Volume did not resolve to the main chart band: ${JSON.stringify(report.volumeStudy)}`);
+}
+if (!report.volumeStudy.band || report.volumeStudy.band.top <= report.volumeStudy.band.mainTop ||
+    report.volumeStudy.band.bottom !== report.volumeStudy.band.mainBottom) {
+  throw new Error("Volume band geometry is not inside the main chart pane.");
 }
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
@@ -538,8 +571,32 @@ if (await page.locator('[data-settings-section="inputs"]').count() !== 1 ||
     await page.locator('[data-settings-section="scale"]').count() !== 1) {
   throw new Error("Study settings dialog is missing an inputs/style/visibility/pane/scale section.");
 }
+if (!(await page.locator("[data-study-scale]").isDisabled())) {
+  throw new Error("Volume's band scale should be locked to its internal normalization.");
+}
+// Applying style without touching the color keeps direction coloring active.
+await page.locator('[data-plot-opacity="volume"]').fill("0.8");
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(140);
+report.volumeDirectional = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    color: evaluation?.instance.plots?.volume?.color,
+    colorByDirection: evaluation?.instance.inputs.colorByDirection,
+    opacity: evaluation?.instance.plots?.volume?.opacity,
+  };
+}, report.volumeStudy.id);
+if (report.volumeDirectional.color !== undefined || report.volumeDirectional.colorByDirection !== true ||
+    report.volumeDirectional.opacity !== 0.8) {
+  throw new Error("Applying volume style without a color change disabled direction colors.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-volume-band-directional.png"), fullPage: false });
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
 await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#ff0000"; });
 await page.locator('[data-plot-width="volume"]').fill("4");
+await page.locator('[data-plot-opacity="volume"]').fill("0.6");
 await page.locator('[data-plot-visible="volume"]').uncheck({ force: true });
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(160);
@@ -549,44 +606,57 @@ report.volumeStyle = await page.evaluate((id) => {
   return {
     color: evaluation?.instance.plots?.volume?.color,
     width: evaluation?.instance.plots?.volume?.width,
+    opacity: evaluation?.instance.plots?.volume?.opacity,
     plotVisible: evaluation?.instance.plots?.volume?.visible,
     legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === id)?.innerText ?? null,
+    hiddenLegendPlots: document.querySelectorAll("#lg-studies .legend__study-plot.is-hidden").length,
   };
 }, report.volumeStudy.id);
-if (report.volumeStyle.color !== "#ff0000" || report.volumeStyle.width !== 4 || report.volumeStyle.plotVisible !== false) {
+if (report.volumeStyle.color !== "#ff0000" || report.volumeStyle.width !== 4 ||
+    report.volumeStyle.opacity !== 0.6 || report.volumeStyle.plotVisible !== false) {
   throw new Error("Volume plot style did not round trip through the settings dialog.");
 }
-if (!report.volumeStyle.legend?.includes("VOL")) throw new Error("Hidden volume plot lost its legend row.");
+if (!report.volumeStyle.legend?.includes("VOL") || report.volumeStyle.hiddenLegendPlots !== 1) {
+  throw new Error("Hidden volume plot lost its legend row/state.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-volume-band-hidden-plot.png"), fullPage: false });
 
-// Force an incompatible pane/scale pair: the dialog warns and the engine
-// isolates the study instead of feeding volume into the main price scale.
+// The generic system still supports separate panes for volume when explicitly
+// requested, but the default and restored contract is the main-pane band.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await page.locator("[data-study-pane]").selectOption("separate");
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(180);
+const separateVolume = await page.evaluate((id) => {
+  const chart = window.__chart;
+  return {
+    hasPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
+    legacyPane: chart.layout?.volume ?? null,
+    bandHeight: chart.layout?.volumeHeight ?? 0,
+  };
+}, report.volumeStudy.id);
+if (!separateVolume.hasPane || separateVolume.legacyPane) {
+  throw new Error("Explicit separate volume placement did not create a generic study pane.");
+}
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
 await page.locator("[data-study-pane]").selectOption("main");
-await page.locator("[data-study-scale]").selectOption("volume");
-if (await page.locator("[data-study-warning]").isHidden()) {
-  throw new Error("Incompatible pane/scale combination was not surfaced in the dialog.");
-}
-await page.locator("#apply-study-settings").click();
-await page.waitForTimeout(160);
-const isolated = await page.evaluate((id) => {
-  const chart = window.__chart;
-  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
-  return {
-    pane: evaluation?.instance.pane,
-    scale: evaluation?.instance.scale,
-    hasPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
-    warning: chart.getStudyWarnings(id),
-  };
-}, report.volumeStudy.id);
-if (isolated.pane !== "separate" || isolated.scale !== "volume" || !isolated.hasPane) {
-  throw new Error("Incompatible volume main-pane scale was not isolated.");
-}
-await page.locator("#indicators-btn").click();
-await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
 await page.locator('[data-plot-visible="volume"]').check({ force: true });
 await page.locator("#apply-study-settings").click();
-await page.waitForTimeout(160);
+await page.waitForTimeout(180);
+const restoredBand = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const main = chart.layout?.main;
+  return {
+    hasStudyPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
+    bandInsideMain: !!main && !!chart.layout && chart.layout.main.bottom - chart.layout.volumeHeight > main.top,
+  };
+}, report.volumeStudy.id);
+if (restoredBand.hasStudyPane || !restoredBand.bandInsideMain) {
+  throw new Error("Returning volume to the main pane did not restore the band.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-volume-band.png"), fullPage: false });
 
 // Bounded/percent/volume scales must never change the main price autoscale.
 report.scaleIsolation = await page.evaluate(async () => {
@@ -622,39 +692,61 @@ if (Math.abs(report.scaleIsolation.before.min - report.scaleIsolation.after.min)
 }
 
 // Remove the default volume study, then add it back from the library.
+const mainScaleBeforeVolumeRemoval = await page.evaluate(() => ({
+  min: window.__chart.priceScale.min,
+  max: window.__chart.priceScale.max,
+}));
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-remove="${report.volumeStudy.id}"]`).click();
 await page.waitForTimeout(140);
 const removedVolume = await page.evaluate(() => ({
   hasVolume: window.__chart.getStudyEvaluations().some((item) => item.instance.type === "volume"),
   hasPane: window.__chart.layout?.studyPanes.some((pane) => pane.title === "VOL") ?? false,
+  hasBand: (window.__chart.layout?.volumeHeight ?? 0) > 0 && window.__chart.getStudyEvaluations().every((item) => item.instance.type !== "volume"),
 }));
 if (removedVolume.hasVolume || removedVolume.hasPane) throw new Error("Generic volume study could not be removed.");
 await page.locator("#study-select").selectOption("volume");
 await page.locator("#add-study-btn").click();
-await page.waitForTimeout(160);
+await page.waitForTimeout(180);
 report.reAddedVolume = await page.evaluate(() => {
   const chart = window.__chart;
   const evaluation = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
   return {
     id: evaluation?.instance.id ?? null,
-    pane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
+    pane: evaluation?.instance.pane ?? evaluation?.definition.pane ?? null,
+    scale: evaluation?.instance.scale ?? evaluation?.definition.scale ?? null,
+    hasStudyPane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
     legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === evaluation?.instance.id)?.innerText ?? null,
   };
 });
-if (!report.reAddedVolume.id || !report.reAddedVolume.pane || !report.reAddedVolume.legend?.includes("VOL")) {
-  throw new Error("Re-added volume did not create a separate-pane generic study and legend row.");
+if (!report.reAddedVolume.id || report.reAddedVolume.pane !== "main" || report.reAddedVolume.scale !== "volume" ||
+    report.reAddedVolume.hasStudyPane || !report.reAddedVolume.legend?.includes("VOL")) {
+  throw new Error("Re-added volume did not restore the main-pane band and legend row.");
 }
 await page.locator(`[data-study-id="${report.reAddedVolume.id}"] [data-study-settings]`).click();
 await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#00ff00"; });
 await page.locator('[data-plot-width="volume"]').fill("2");
+await page.locator('[data-plot-opacity="volume"]').fill("0.75");
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(180);
+report.volumeAutoscale = await page.evaluate((before) => {
+  const after = { min: window.__chart.priceScale.min, max: window.__chart.priceScale.max };
+  return {
+    before,
+    after,
+    unchanged: Math.abs(before.min - after.min) <= 1e-6 && Math.abs(before.max - after.max) <= 1e-6,
+  };
+}, mainScaleBeforeVolumeRemoval);
+if (!report.volumeAutoscale.unchanged) {
+  throw new Error(`Volume add/remove changed the main price autoscale: ${JSON.stringify(report.volumeAutoscale)}`);
+}
 report.reAddedVolume.plots = await page.evaluate((id) => {
   const chart = window.__chart;
   return chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.plots ?? null;
 }, report.reAddedVolume.id);
-if (report.reAddedVolume.plots?.volume?.color !== "#00ff00" || report.reAddedVolume.plots?.volume?.width !== 2) {
+if (report.reAddedVolume.plots?.volume?.color !== "#00ff00" ||
+    report.reAddedVolume.plots?.volume?.width !== 2 ||
+    report.reAddedVolume.plots?.volume?.opacity !== 0.75) {
   throw new Error("Re-added volume style did not persist to the instance.");
 }
 
@@ -938,6 +1030,9 @@ report.chartSettings = await page.evaluate(() => ({
   nav: [...document.querySelectorAll("#chart-settings [data-section]")].map((button) => button.textContent.trim()),
   title: document.querySelector("#chart-settings-title")?.textContent,
   templateMenu: !!document.querySelector("#chart-settings-template-menu"),
+  volumeControls: ["appearance.volumeUp", "appearance.volumeDown", "appearance.volumeOpacity"]
+    .filter((path) => !!document.querySelector(`[data-setting-path="${path}"]`)),
+  appearanceVolumeKeys: Object.keys(window.__chart.getSettings().appearance).filter((key) => /volume/i.test(key)),
   candleControls: {
     body: !!document.querySelector('[data-setting-path="symbol.bodyVisible"]'),
     border: !!document.querySelector('[data-setting-path="symbol.borderVisible"]'),
@@ -953,6 +1048,8 @@ if (!report.chartSettings.open || report.chartSettings.nav.length !== 7) {
 if (
   report.chartSettings.title !== "Symbol" ||
   !report.chartSettings.templateMenu ||
+  report.chartSettings.volumeControls.length !== 0 ||
+  report.chartSettings.appearanceVolumeKeys.length !== 0 ||
   !report.chartSettings.candleControls.body ||
   !report.chartSettings.candleControls.border ||
   !report.chartSettings.candleControls.borderWidth ||
@@ -972,6 +1069,15 @@ await setSetting("symbol.borderVisible", true);
 await setSetting("symbol.wickVisible", false);
 await page.locator('[data-section="canvas"]').click();
 await page.waitForTimeout(60);
+const canvasVolumeControls = await page.evaluate(() =>
+  [...document.querySelectorAll("#chart-settings [data-setting-path]")]
+    .map((node) => node.getAttribute("data-setting-path"))
+    .filter((path) => path && /volume/i.test(path)),
+);
+if (canvasVolumeControls.length) {
+  throw new Error(`Chart settings Canvas section still exposes volume controls: ${canvasVolumeControls.join(",")}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-chart-settings-canvas.png"), fullPage: false });
 await setSetting("appearance.background", "#101820");
 await page.locator('[data-section="scales"]').click();
 await page.waitForTimeout(60);
@@ -979,6 +1085,9 @@ await setSetting("scales.gridVertical", false);
 await setSetting("scales.mode", "log");
 await page.locator('[data-section="status"]').click();
 await page.waitForTimeout(60);
+if (await page.locator('[data-setting-path="statusLine.volume"]').count()) {
+  throw new Error("Status line settings still expose a volume control.");
+}
 await setSetting("statusLine.title", false);
 await setSetting("statusLine.indicatorInputs", true);
 await page.locator('[data-section="trading"]').click();
@@ -1247,8 +1356,8 @@ if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendli
 if (afterReload.genericStudies.filter((type) => type === "sma").length !== 2 || afterReload.genericStudies.filter((type) => type === "rsi").length !== 1) {
   throw new Error("Quick studies were duplicated after reload.");
 }
-if (!afterStudyConfig.some((study) => study.type === "volume" && study.pane === "separate" && study.scale === "volume")) {
-  throw new Error("The generic volume study did not survive reload.");
+if (!afterStudyConfig.some((study) => study.type === "volume" && study.pane === "main" && study.scale === "volume")) {
+  throw new Error("The generic volume band study did not survive reload.");
 }
 if (JSON.stringify(afterStudyConfig) !== JSON.stringify(beforeStudyConfig)) {
   throw new Error("Study instance config did not survive reload.");
@@ -1337,13 +1446,23 @@ report.workspaceLayout = await page.evaluate(() => {
     layout: workspace.state.layout,
     active: workspace.activeCellId,
     activeCells: document.querySelectorAll(".chart-cell.is-active").length,
-    cells: workspace.cells.map((cell) => ({
-      id: cell.id,
-      symbol: cell.chart.symbol,
-      timeframe: cell.chart.timeframe,
-      chartType: cell.chart.chartType,
-      bars: cell.chart.store.length,
-    })),
+    cells: workspace.cells.map((cell) => {
+      const volume = cell.chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
+      const main = cell.chart.layout?.main;
+      return {
+        id: cell.id,
+        symbol: cell.chart.symbol,
+        timeframe: cell.chart.timeframe,
+        chartType: cell.chart.chartType,
+        bars: cell.chart.store.length,
+        volumePane: volume?.instance.pane ?? volume?.definition.pane ?? null,
+        volumeScale: volume?.instance.scale ?? volume?.definition.scale ?? null,
+        hasVolumePane: volume ? cell.chart.layout?.studyPanes.some((pane) => pane.id === volume.instance.id) ?? false : false,
+        bandInsideMain: !!main && !!cell.chart.layout &&
+          cell.chart.layout.main.bottom - cell.chart.layout.volumeHeight > main.top &&
+          cell.chart.layout.main.bottom === main.bottom,
+      };
+    }),
   };
 });
 if (report.workspaceLayout.cells.length !== 4 || report.workspaceLayout.activeCells !== 1) {
@@ -1351,6 +1470,9 @@ if (report.workspaceLayout.cells.length !== 4 || report.workspaceLayout.activeCe
 }
 if (new Set(report.workspaceLayout.cells.map((cell) => cell.symbol)).size < 2) {
   throw new Error("Workspace cells did not keep independent symbols.");
+}
+if (report.workspaceLayout.cells.some((cell) => cell.volumePane !== "main" || cell.volumeScale !== "volume" || cell.hasVolumePane || !cell.bandInsideMain)) {
+  throw new Error(`2x2 cells lost the main-pane volume band: ${JSON.stringify(report.workspaceLayout.cells)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-workspace-2x2.png"), fullPage: false });
 
@@ -1576,6 +1698,12 @@ for (const [layout, count] of [["1x1", undefined], ["2x4", undefined], ["3x3", 5
     domCells: document.querySelectorAll(".chart-cell").length,
     active: window.__workspace.activeCellId,
     preserved: window.__workspace.getChart("cell-1")?.__preserved ?? null,
+    volumeMissing: window.__workspace.cells.filter(
+      (cell) => !cell.chart.getStudyEvaluations().some((item) => item.instance.type === "volume"),
+    ).length,
+    volumeSeparate: window.__workspace.cells.filter((cell) =>
+      cell.chart.layout?.studyPanes.some((pane) => pane.title === "VOL"),
+    ).length,
   }));
   report.workspaceTransitions.push({ requested: layout, count: count ?? null, result, snapshot });
   if (snapshot.layout !== layout || snapshot.cells !== snapshot.domCells) {
@@ -1583,6 +1711,9 @@ for (const [layout, count] of [["1x1", undefined], ["2x4", undefined], ["3x3", 5
   }
   if (snapshot.preserved !== "yes") {
     throw new Error(`Workspace layout ${layout} did not preserve the existing first chart.`);
+  }
+  if (snapshot.volumeMissing !== 0 || snapshot.volumeSeparate !== 0) {
+    throw new Error(`Workspace layout ${layout} lost the volume band: ${JSON.stringify(snapshot)}`);
   }
 }
 if (report.workspaceTransitions.find((item) => item.requested === "2x4")?.snapshot.cells !== 8) {

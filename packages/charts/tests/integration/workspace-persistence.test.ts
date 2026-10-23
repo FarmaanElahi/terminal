@@ -123,6 +123,54 @@ describe("workspace persistence integration", () => {
     expect(single.cells[0]?.symbol).toBe("NVDA");
   });
 
+  it("persists the volume band on every new workspace cell", () => {
+    let state = createWorkspaceState();
+    const initial = state.cells[0]?.studyInstances.find((study) => study.type === "volume");
+    expect(initial).toBeDefined();
+    expect(initial?.pane).toBe("main");
+    expect(initial?.scale).toBe("volume");
+
+    state = resizeWorkspace(state, "2x2");
+    expect(state.cells).toHaveLength(4);
+    for (const cell of state.cells) {
+      expect(cell.studyInstances.some((study) => study.type === "volume" && study.pane === "main")).toBe(true);
+    }
+
+    const cell2 = state.cells[1]!;
+    state = {
+      ...state,
+      cells: state.cells.map((cell) =>
+        cell.id === cell2.id
+          ? {
+              ...cell,
+              studyInstances: cell.studyInstances.map((study) =>
+                study.type === "volume"
+                  ? {
+                      ...study,
+                      inputs: { colorByDirection: false },
+                      visible: false,
+                      plots: { volume: { color: "#ff0000", opacity: 0.4 } },
+                    }
+                  : study,
+              ),
+            }
+          : cell,
+      ),
+    };
+
+    const restored = parseWorkspaceState(serializeWorkspaceState(state));
+    const restoredVolume = restored?.cells[1]?.studyInstances.find((study) => study.type === "volume");
+    expect(restoredVolume).toEqual({
+      id: "volume-default",
+      type: "volume",
+      inputs: { colorByDirection: false },
+      visible: false,
+      pane: "main",
+      scale: "volume",
+      plots: { volume: { color: "#ff0000", opacity: 0.4 } },
+    });
+  });
+
   it("falls back to a valid default workspace when storage is corrupt", () => {
     const storage = new MemoryStorage();
     storage.setItem("meridian:workspace:v1", "{broken");

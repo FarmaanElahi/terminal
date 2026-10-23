@@ -57,7 +57,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 189 passing
+### 3.1 Unit tests: 203 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -362,8 +362,8 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - 500 drawings load and render within the reference frame budget;
 - a 2×2 workspace creates four charts with zero grid gap/padding, no per-chart title bar, no numeric or "Active" cell labels, preview-only layout choices and two splitters; chart hosts fill their cells;
 - every cell owns an inline, transparent status line and a hidden bottom toolbar; headers use symbol · timeframe · compact metadata exchange with a monogram badge, no chart type/description/SIM duplication; legends survive 1×4, 2×3 and 2×2 layouts and remain inside their cells;
-- status-line title mode, logo, OHLC, change, volume, last-day and market toggles apply live; title mode is per cell and settings survive reload;
-- OHLC/change/volume use the reference order, tabular numerals and optional second-row last-day change; typography and overflow pass in 1×1, 2×2 and 320/390/768/1440 viewports;
+- status-line title mode, logo, OHLC, change, volume and market toggles apply live; title mode is per cell and settings survive reload;
+- OHLC/change/volume share the identity line, tabular numerals stay readable and the first indicator row follows directly; typography and overflow pass in 1×1, 2×2 and 320/390/768/1440 viewports;
 - indicator rows remain per-cell and update when a study is added/removed on one cell;
 - bottom-center hover reveals only that cell's toolbar, its buttons change only that cell's viewport, and it hides after pointer leave/timeout; Tab focus reveals it;
 - cell 3's status-line collapse hides only its rows and persists across reload with the workspace;
@@ -574,7 +574,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Unit suite (189) + integration (10) + browser matrix + stress/fuzz green.
+- Unit suite (203) + integration (10) + browser matrix + stress/fuzz green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

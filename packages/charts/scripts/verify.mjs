@@ -95,6 +95,16 @@ const state = async () =>
         const exchange = root.querySelector(".chart-legend__exchange");
         const logo = root.querySelector(".chart-legend__logo");
         const head = root.querySelector(".chart-legend__head");
+        const primary = root.querySelector(".chart-legend__primary");
+        const values = root.querySelector(".chart-legend__values");
+        const firstStudy = root.querySelector(".chart-legend__study");
+        const headRect = head?.getBoundingClientRect();
+        const primaryRect = primary?.getBoundingClientRect();
+        const valuesRect = values?.getBoundingClientRect();
+        const studyRect = firstStudy?.getBoundingClientRect();
+        const rootRect = root.getBoundingClientRect();
+        const hostRect = document.querySelector("#chart-host")?.getBoundingClientRect();
+        const clearPriceAxis = !!hostRect && rootRect.right <= hostRect.right - (window.__chart.layout?.priceAxisW ?? 0) - 2;
         const style = getComputedStyle(root);
         return {
           title: title?.textContent ?? null,
@@ -107,6 +117,10 @@ const state = async () =>
           hasChartType: !!head?.querySelector(".chart-legend__type"),
           hasDescription: !!head?.querySelector(".chart-legend__description"),
           hasSim: head?.innerText.includes("SIM") ?? false,
+          hasDayRow: !!root.querySelector(".chart-legend__day, #lg-lastday"),
+          sameLine: !!headRect && !!primaryRect && Math.abs(headRect.top - primaryRect.top) <= 2,
+          nextRowGap: valuesRect && studyRect ? studyRect.top - valuesRect.bottom : null,
+          clearPriceAxis,
           fontSize: style.fontSize,
           lineHeight: style.lineHeight,
           overflowFree: root.scrollWidth <= root.clientWidth + 1,
@@ -119,7 +133,6 @@ const state = async () =>
           text: primary?.innerText ?? "",
           volume: root?.querySelector(".chart-legend__volume")?.innerText ?? null,
           change: root?.querySelector(".chart-legend__change-group")?.innerText ?? null,
-          secondary: root?.querySelector(".chart-legend__secondary")?.hidden ? null : root?.querySelector(".chart-legend__secondary")?.innerText ?? null,
         };
       })(),
       status: document.querySelector("#status-bars")?.textContent,
@@ -175,6 +188,11 @@ if (
   initialHeader.hasChartType ||
   initialHeader.hasDescription ||
   initialHeader.hasSim ||
+  initialHeader.hasDayRow ||
+  !initialHeader.sameLine ||
+  initialHeader.nextRowGap == null ||
+  initialHeader.nextRowGap < -1 ||
+  !initialHeader.clearPriceAxis ||
   !initialHeader.overflowFree
 ) {
   throw new Error(`Status-line identity header is not clean: ${JSON.stringify(initialHeader)}`);
@@ -184,9 +202,6 @@ if (Number.parseFloat(initialHeader.fontSize) < 11 || Number.parseFloat(initialH
 }
 if (!/O[\s\S]*H[\s\S]*L[\s\S]*C[\s\S]*[+-][\s\S]*\([\s\S]*%\)[\s\S]*Vol/.test(report.initial.legendValues.text)) {
   throw new Error(`Status-line value order is wrong: ${JSON.stringify(report.initial.legendValues)}`);
-}
-if (!report.initial.legendValues.secondary?.includes("Day")) {
-  throw new Error("The optional last-day row is missing from the status line.");
 }
 await page.screenshot({ path: path.join(root, "dist/shot-initial.png"), fullPage: false });
 
@@ -199,7 +214,6 @@ await page.evaluate(() => window.__chart.setSettings({
     chartValues: false,
     barChange: false,
     volume: false,
-    lastDayChange: false,
   },
 }));
 await page.waitForTimeout(160);
@@ -213,7 +227,7 @@ report.statusLineToggles = await page.evaluate(() => {
     ohlcHidden: root.querySelector(".chart-legend__ohlc")?.hidden ?? null,
     changeHidden: root.querySelector(".chart-legend__change-group")?.hidden ?? null,
     volumeHidden: root.querySelector(".chart-legend__volume")?.hidden ?? null,
-    secondaryHidden: root.querySelector(".chart-legend__secondary")?.hidden ?? null,
+    hasDayRow: !!root.querySelector(".chart-legend__day, #lg-lastday"),
     mode: root.dataset.titleMode ?? null,
   };
 });
@@ -225,7 +239,7 @@ if (
   !report.statusLineToggles.ohlcHidden ||
   !report.statusLineToggles.changeHidden ||
   !report.statusLineToggles.volumeHidden ||
-  !report.statusLineToggles.secondaryHidden ||
+  report.statusLineToggles.hasDayRow ||
   report.statusLineToggles.mode !== "description"
 ) {
   throw new Error(`Status-line toggles/title mode did not apply: ${JSON.stringify(report.statusLineToggles)}`);
@@ -1685,6 +1699,7 @@ report.statusLineControls = await page.evaluate(() => {
     titleMode: !!titleMode,
     titleModeOptions: titleMode ? [...titleMode.options].map((option) => ({ value: option.value, label: option.textContent })) : [],
     description: !!document.querySelector('[data-setting-path="statusLine.description"]'),
+    lastDayChange: !!document.querySelector('[data-setting-path="statusLine.lastDayChange"]'),
   };
 });
 if (!report.statusLineControls.volume || report.statusLineControls.volumeType !== "checkbox") {
@@ -1696,7 +1711,8 @@ if (
     { value: "symbol", label: "Symbol" },
     { value: "description", label: "Description" },
   ]) ||
-  report.statusLineControls.description
+  report.statusLineControls.description ||
+  report.statusLineControls.lastDayChange
 ) {
   throw new Error(`Status line title mode is missing or malformed: ${JSON.stringify(report.statusLineControls)}`);
 }
@@ -2334,6 +2350,14 @@ report.workspaceChrome = await page.evaluate(() => {
       const timeframe = legend.querySelector(".chart-legend__timeframe")?.textContent ?? null;
       const exchange = legend.querySelector(".chart-legend__exchange")?.textContent ?? null;
       const values = legend.querySelector(".chart-legend__primary")?.innerText ?? "";
+      const headRect = legend.querySelector(".chart-legend__head")?.getBoundingClientRect();
+      const primaryRect = legend.querySelector(".chart-legend__primary")?.getBoundingClientRect();
+      const valuesRect = legend.querySelector(".chart-legend__values")?.getBoundingClientRect();
+      const firstStudyRect = legend.querySelector(".chart-legend__study")?.getBoundingClientRect();
+      const chart = cell ? window.__workspace.getChart(cell.dataset.cellId) : null;
+      const hostRect = cell?.querySelector(".chart-host")?.getBoundingClientRect();
+      const legendRect = legend.getBoundingClientRect();
+      const clearPriceAxis = !!chart && !!hostRect && legendRect.right <= hostRect.right - chart.layout.priceAxisW - 2;
       return {
         cellId: cell?.dataset.cellId ?? null,
         insideCell: !!cell && cell.contains(legend),
@@ -2348,10 +2372,11 @@ report.workspaceChrome = await page.evaluate(() => {
         hasChartType: !!legend.querySelector(".chart-legend__type"),
         hasDescription: !!legend.querySelector(".chart-legend__description"),
         hasSim: legend.querySelector(".chart-legend__head")?.innerText.includes("SIM") ?? false,
+        hasDayRow: !!legend.querySelector(".chart-legend__day, #lg-lastday"),
+        sameLine: !!headRect && !!primaryRect && Math.abs(headRect.top - primaryRect.top) <= 2,
+        nextRowGap: valuesRect && firstStudyRect ? firstStudyRect.top - valuesRect.bottom : null,
+        clearPriceAxis,
         values,
-        secondary: legend.querySelector(".chart-legend__secondary")?.hidden
-          ? null
-          : legend.querySelector(".chart-legend__secondary")?.innerText ?? null,
         studies: legend.querySelectorAll(".chart-legend__study").length,
         toggle: !!legend.querySelector(".chart-legend__toggle"),
         fontSize: style.fontSize,
@@ -2398,10 +2423,17 @@ for (const legend of report.workspaceChrome.legendDetails) {
     legend.hasChartType ||
     legend.hasDescription ||
     legend.hasSim ||
+    legend.hasDayRow ||
     legend.logo !== legend.chartSymbol?.[0] ||
+    legend.nextRowGap == null ||
+    legend.nextRowGap < -1 ||
+    !legend.clearPriceAxis ||
     !legend.overflowFree
   ) {
     throw new Error(`Cell ${legend.cellId} status-line header is not clean: ${JSON.stringify(legend)}`);
+  }
+  if (legend.cellId === "cell-1" && !legend.sameLine) {
+    throw new Error(`Cell ${legend.cellId} wide status line did not keep identity and values on one line: ${JSON.stringify(legend)}`);
   }
   if (Number.parseFloat(legend.fontSize) < 10.5 || Number.parseFloat(legend.lineHeight) <= Number.parseFloat(legend.fontSize)) {
     throw new Error(`Cell ${legend.cellId} status-line typography is cramped: ${JSON.stringify(legend)}`);
@@ -2653,15 +2685,19 @@ report.workspaceLegendCollapse = await page.evaluate(() => ({
     cellId: legend.dataset.cellLegend,
     collapsed: legend.classList.contains("is-collapsed"),
     values: getComputedStyle(legend.querySelector(".chart-legend__values")).display,
+    primary: getComputedStyle(legend.querySelector(".chart-legend__primary")).display,
     studies: getComputedStyle(legend.querySelector(".chart-legend__studies")).display,
     symbol: legend.querySelector(".chart-legend__title")?.textContent ?? null,
+    titleHidden: legend.querySelector(".chart-legend__title")?.hidden ?? null,
   })),
   stored: window.__workspace.getCell("cell-3")?.legendCollapsed ?? null,
 }));
 if (
   report.workspaceLegendCollapse.states.filter((state) => state.collapsed).length !== 1 ||
-  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.values !== "none" ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.values === "none" ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.primary !== "none" ||
   report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.symbol !== "AAPL" ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.titleHidden ||
   report.workspaceLegendCollapse.stored !== true
 ) {
   throw new Error(`Legend collapse was not scoped and persisted: ${JSON.stringify(report.workspaceLegendCollapse)}`);
@@ -3334,6 +3370,19 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
         && toolbarRect.top >= cellRect.top - 0.5 && toolbarRect.bottom <= cellRect.bottom + 0.5;
     });
     const legends = [...document.querySelectorAll("[data-cell-legend]")];
+    const statusLineRows = legends.map((legend) => {
+      const valuesRect = legend.querySelector(".chart-legend__values")?.getBoundingClientRect();
+      const firstStudyRect = legend.querySelector(".chart-legend__study")?.getBoundingClientRect();
+      const cell = legend.closest(".chart-cell");
+      const chart = cell ? window.__workspace.getChart(cell.dataset.cellId) : null;
+      const hostRect = cell?.querySelector(".chart-host")?.getBoundingClientRect();
+      const legendRect = legend.getBoundingClientRect();
+      return {
+        hasDayRow: !!legend.querySelector(".chart-legend__day, #lg-lastday"),
+        nextRowGap: valuesRect && firstStudyRect ? firstStudyRect.top - valuesRect.bottom : null,
+        clearPriceAxis: !!chart && !!hostRect && legendRect.right <= hostRect.right - chart.layout.priceAxisW - 2,
+      };
+    });
     return {
       scrollWidth: document.documentElement.scrollWidth,
       viewportWidth: innerWidth,
@@ -3350,6 +3399,7 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
       legendFontSizes: legends.map((legend) => Number.parseFloat(getComputedStyle(legend).fontSize)),
       legendLineHeights: legends.map((legend) => Number.parseFloat(getComputedStyle(legend).lineHeight)),
       legendOverflowFree: legends.every((legend) => legend.scrollWidth <= legend.clientWidth + 1),
+      statusLineRows,
       minCellWidth: Math.min(...cells.map((cell) => cell.getBoundingClientRect().width)),
       minCellHeight: Math.min(...cells.map((cell) => cell.getBoundingClientRect().height)),
       maxCellRight: Math.max(...cells.map((cell) => cell.getBoundingClientRect().right)),
@@ -3377,7 +3427,8 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   if (
     workspaceLayout.legendFontSizes.some((size) => size < 10) ||
     workspaceLayout.legendLineHeights.some((height, index) => height <= workspaceLayout.legendFontSizes[index]) ||
-    !workspaceLayout.legendOverflowFree
+    !workspaceLayout.legendOverflowFree ||
+    workspaceLayout.statusLineRows.some((row) => row.hasDayRow || row.nextRowGap == null || row.nextRowGap < -1 || !row.clearPriceAxis)
   ) {
     throw new Error(`${name} status-line typography or overflow is wrong: ${JSON.stringify(workspaceLayout)}`);
   }

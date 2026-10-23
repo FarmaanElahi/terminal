@@ -45,9 +45,6 @@ export function createChartLegend(options) {
   const { cellId, chart, legacyIds = false, onCollapse = () => {} } = options;
   let collapsed = normalizeLegendCollapsed(options.collapsed);
   let studySignature = "";
-  let dailySymbol = "";
-  let dailyCache = null;
-  let lastDayAvailable = false;
   let identitySymbol = chart.symbol;
   let identityTimeframe = chart.timeframe;
   const studyRows = new Map();
@@ -119,20 +116,13 @@ export function createChartLegend(options) {
   volumeValue.textContent = "—";
   maybeId(volumeValue, legacyIds, "lg-vol");
   volumeGroup.append(volumeLabel, volumeValue);
-  primary.append(ohlc, changeGroup, volumeGroup);
 
-  const secondary = document.createElement("div");
-  secondary.className = "chart-legend__secondary";
   const derived = makeValue("DD");
   derived.node.className = "chart-legend__value chart-legend__derived";
   derived.node.hidden = true;
   maybeId(derived.node, legacyIds, "lg-derived");
-  const lastDay = document.createElement("span");
-  lastDay.className = "chart-legend__day";
-  lastDay.textContent = "";
-  maybeId(lastDay, legacyIds, "lg-lastday");
-  secondary.append(derived.node, lastDay);
-  values.append(primary, secondary);
+  primary.append(ohlc, changeGroup, volumeGroup, derived.node);
+  values.append(head, primary);
 
   const studies = document.createElement("div");
   studies.className = "chart-legend__studies";
@@ -151,7 +141,7 @@ export function createChartLegend(options) {
     setCollapsed(!collapsed, true);
   });
 
-  root.append(head, values, studies, toggle);
+  root.append(values, studies, toggle);
 
   function toggleLabel() {
     const label = legendCollapseLabel(collapsed);
@@ -220,9 +210,6 @@ export function createChartLegend(options) {
     changePct.textContent = "—";
     changeGroup.classList.remove("is-up", "is-down");
     volumeValue.textContent = "—";
-    lastDay.textContent = "";
-    lastDayAvailable = false;
-    lastDay.classList.remove("is-up", "is-down");
     studies.innerHTML = "";
     studyRows.clear();
     studySignature = "";
@@ -237,8 +224,6 @@ export function createChartLegend(options) {
     changeGroup.hidden = !on("barChange");
     volumeGroup.hidden = !on("volume");
     derived.node.hidden = !on("chartValues") || chartTypeOption(chart.chartType).axisFormat !== "percent";
-    lastDay.hidden = !on("lastDayChange") || !lastDayAvailable;
-    secondary.hidden = derived.node.hidden && lastDay.hidden;
     root.classList.toggle("chart-legend--hide-study-titles", !on("indicatorTitles"));
     root.classList.toggle("chart-legend--hide-study-inputs", !on("indicatorInputs"));
     root.classList.toggle("chart-legend--hide-study-values", !on("indicatorValues"));
@@ -253,26 +238,6 @@ export function createChartLegend(options) {
     );
     toggle.hidden = !canCollapse;
     applyCollapsed();
-  }
-
-  function lastDayText(currentChart, currentSymbol) {
-    if (dailySymbol !== currentSymbol) {
-      dailySymbol = currentSymbol;
-      const daily = currentChart.feed.snapshot?.(currentSymbol, "1D") ?? [];
-      const last = daily[daily.length - 1];
-      const prior = daily[daily.length - 2];
-      if (!last || !prior) {
-        dailyCache = null;
-      } else {
-        const delta = last.c - prior.c;
-        dailyCache = {
-          delta,
-          pct: prior.c ? (delta / prior.c) * 100 : 0,
-        };
-      }
-    }
-    if (!dailyCache) return null;
-    return dailyCache;
   }
 
   function renderStudyRows(generic) {
@@ -380,17 +345,6 @@ export function createChartLegend(options) {
       `Change ${signedPrice(payload.change)} (${formatPercent(payload.changePct)})`,
     );
     volumeValue.textContent = formatCompact(payload.bar.v);
-    const day = lastDayText(chart, payload.symbol);
-    if (day) {
-      lastDay.textContent = `Day ${signedPrice(day.delta)} (${formatPercent(day.pct)})`;
-      lastDayAvailable = true;
-      lastDay.classList.toggle("is-up", day.delta >= 0);
-      lastDay.classList.toggle("is-down", day.delta < 0);
-    } else {
-      lastDay.textContent = "";
-      lastDayAvailable = false;
-      lastDay.classList.remove("is-up", "is-down");
-    }
     derived.value.textContent = payload.chartValueLabel ?? "—";
     renderStudyRows(payload.genericStudies ?? []);
     applyStatus(chart.getSettings());

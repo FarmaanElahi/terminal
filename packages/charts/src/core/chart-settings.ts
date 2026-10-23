@@ -55,6 +55,7 @@ export interface ChartStatusLineSettings {
   chartValues: boolean;
   barChange: boolean;
   volume: boolean;
+  /** Legacy document field; the inline status line no longer renders a day row. */
   lastDayChange: boolean;
   /** Disabled in the reference shell: the engine has no quote book. */
   buySell: boolean;

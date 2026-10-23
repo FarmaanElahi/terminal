@@ -94,8 +94,8 @@ The migrated reference slice covers:
   symbol+interval-scoped drawing copy, safe localStorage restore, reset, and a
   responsive Workspace panel.
 - Per-cell chart chrome: a flat inline status line with a monogram badge,
-  symbol · timeframe · exchange, O/H/L/C, change, volume and optional last-day
-  row, study rows, per-cell collapse state, status-line settings, and a hidden
+  symbol · timeframe · exchange, O/H/L/C, change and volume on one line,
+  study rows, per-cell collapse state, status-line settings, and a hidden
   bottom-center hover/focus toolbar for zoom, fit, pan and scroll-to-latest.
 - A focusable chart with `aria-live` values, keyboard-only drawing placement,
   10k-operation undo/redo fuzzing, 500-drawing stress verification, and CI.

@@ -535,7 +535,6 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
       checkboxField("statusLine.chartValues", "OHLC values"),
       checkboxField("statusLine.barChange", "Bar change"),
       checkboxField("statusLine.volume", "Volume"),
-      checkboxField("statusLine.lastDayChange", "Last-day change"),
       checkboxField("statusLine.buySell", "Buy / sell", {
         disabled: true,
         note: "No quote book is available in the engine.",

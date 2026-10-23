@@ -81,10 +81,10 @@ Every cell owns an inline status line and a bottom-center hover toolbar. The
 status line is chart chrome rather than a floating card: it has no panel
 background, border or shadow, and sits at the top-left of the chart canvas. It
 shows a monogram badge, symbol · timeframe · compact exchange from feed
-metadata, OHLC, change, change percent, volume and an optional last-day row,
+metadata, OHLC, change, change percent and volume on the identity line,
 followed by generic study rows with color swatches, optional inputs and current
 values. Status-line settings control visibility, title, title text mode
-(symbol/description), market/exchange, values, change, volume, last-day change,
+(symbol/description), market/exchange, values, change, volume,
 indicator titles/inputs/values and indicator backgrounds. Collapsing hides
 value and indicator rows while keeping the identity header visible; the state
 is stored per cell in the workspace document.

@@ -208,10 +208,11 @@ details.
     last-price overrides. Volume colors/opacity are owned by the generic
     volume indicator, not chart settings.
   - `statusLine` carries visibility, logo, title, `titleMode` (`symbol` or
-    `description`), market/exchange, OHLC, change, volume, last-day,
+    `description`), market/exchange, OHLC, change, volume,
     buy/sell placeholder, and indicator title/input/value/background toggles.
-    The legacy `description` boolean remains in persisted documents; the header
-    chooses its title text through `titleMode`. `resolveChartTheme()` is the single
+    The legacy `description` and `lastDayChange` booleans remain in persisted
+    documents; the header chooses its title text through `titleMode`, and no
+    last-day row is rendered. `resolveChartTheme()` is the single
     resolver.
   - `trading` and `events` are persisted placeholders. Their shell controls are
     disabled because the engine has no order, position, execution, or corporate

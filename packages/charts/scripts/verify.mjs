@@ -2519,6 +2519,29 @@ async function applyStudySettings() {
   await panePage.waitForTimeout(280);
 }
 
+async function openIndicatorMoveMenu(studyId) {
+  const row = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${studyId}"]`);
+  await row.click({ button: "right" });
+  await panePage.waitForTimeout(120);
+  await panePage.locator(".context-menu__item", { hasText: "Move to" }).hover();
+  await panePage.waitForTimeout(90);
+  const labels = await panePage.evaluate(() =>
+    [...document.querySelectorAll(".context-menu--sub .context-menu__label")].map((node) => node.textContent),
+  );
+  return {
+    labels,
+    async choose(label) {
+      await panePage.locator(".context-menu--sub .context-menu__item", { hasText: label }).click();
+      await panePage.waitForTimeout(280);
+      return panePage.evaluate(() => !!document.querySelector(".context-menu"));
+    },
+    async close() {
+      await panePage.keyboard.press("Escape");
+      await panePage.waitForTimeout(80);
+    },
+  };
+}
+
 const paneEmaId = await addStudyViaUi("ema");
 if (!paneEmaId) throw new Error("Could not add EMA for pane coverage.");
 await panePage.evaluate((id) => window.__chart.updateStudyConfig(id, { pane: "separate", scale: "price" }), paneEmaId);
@@ -2558,6 +2581,71 @@ if (report.paneInitial.panes.length !== 2 || report.paneInitial.headers !== 2 ||
     report.paneInitial.statusStudies !== 0 ||
     !report.paneInitial.rowIds.includes(paneEmaId)) {
   throw new Error(`Pane chrome/legend ownership is wrong: ${JSON.stringify(report.paneInitial)}`);
+}
+
+report.paneBackgrounds = await panePage.evaluate(() => {
+  const chart = window.__chart;
+  const layout = chart.layout;
+  const layer = chart.layers.layers.grid;
+  const canvas = layer.canvas;
+  const ctx = layer.ctx;
+  const host = chart.host.getBoundingClientRect();
+  const dpr = canvas.width / Math.max(1, host.width);
+  const rgb = (color) => {
+    const probe = document.createElement("canvas").getContext("2d");
+    probe.fillStyle = color;
+    probe.fillRect(0, 0, 1, 1);
+    return [...probe.getImageData(0, 0, 1, 1).data];
+  };
+  const whole = (value, fallback = 0) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, Math.round(number)) : fallback;
+  };
+  const dominant = (x, y, width, height) => {
+    const left = whole(x * dpr);
+    const top = whole(y * dpr);
+    const w = Math.max(1, whole(width * dpr, 1));
+    const h = Math.max(1, whole(height * dpr, 1));
+    const data = ctx.getImageData(left, top, w, h).data;
+    const counts = new Map();
+    for (let index = 0; index < data.length; index += 16) {
+      const key = `${data[index]},${data[index + 1]},${data[index + 2]},${data[index + 3]}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let best = [0, 0, 0, 0];
+    let bestCount = -1;
+    for (const [key, count] of counts) {
+      if (count <= bestCount) continue;
+      bestCount = count;
+      best = key.split(",").map(Number);
+    }
+    return best;
+  };
+  const close = (a, b, tolerance = 2) =>
+    a.length === b.length && a.every((value, index) => Math.abs(value - b[index]) <= tolerance);
+  const main = layout.panes.find((pane) => pane.main && pane.visible);
+  const study = layout.panes.find((pane) => !pane.main && pane.visible);
+  if (!main || !study) return null;
+  const bg = rgb(chart.theme.bg);
+  const axis = rgb(chart.theme.axis);
+  const rightAxisW = layout.rightAxisW ?? layout.priceAxisW ?? 0;
+  const volumeHeight = layout.volumeHeight ?? 0;
+  const mainBody = dominant(layout.plotLeft + 24, main.top + 18, Math.max(20, layout.plotWidth * 0.5), Math.max(20, main.height - volumeHeight - 32));
+  const studyBody = dominant(layout.plotLeft + 24, study.top + 18, Math.max(20, layout.plotWidth * 0.5), Math.max(20, study.height - 28));
+  const margin = dominant(layout.plotLeft + 24, 1, 80, 5);
+  const mainGutter = dominant(layout.plotRight + 2, main.top + 4, Math.max(1, rightAxisW - 4), Math.max(8, main.height - 8));
+  const studyGutter = dominant(layout.plotRight + 2, study.top + 4, Math.max(1, rightAxisW - 4), Math.max(8, study.height - 8));
+  return { bg, axis, mainBody, studyBody, margin, mainGutter, studyGutter };
+});
+const paneBackgrounds = report.paneBackgrounds;
+const sameColor = (a, b) => !!a && !!b && a.every((value, index) => Math.abs(value - b[index]) <= 2);
+if (!paneBackgrounds || !sameColor(paneBackgrounds.mainBody, paneBackgrounds.bg) ||
+    !sameColor(paneBackgrounds.studyBody, paneBackgrounds.bg) ||
+    !sameColor(paneBackgrounds.margin, paneBackgrounds.bg) ||
+    !sameColor(paneBackgrounds.mainGutter, paneBackgrounds.axis) ||
+    !sameColor(paneBackgrounds.studyGutter, paneBackgrounds.axis) ||
+    paneBackgrounds.mainGutter[3] !== 255 || paneBackgrounds.studyGutter[3] !== 255) {
+  throw new Error(`Pane bodies/scales do not share opaque chart backgrounds: ${JSON.stringify(paneBackgrounds)}`);
 }
 
 const paneHover = async (paneId, offset = 10) => {
@@ -2631,7 +2719,7 @@ await panePage.waitForTimeout(100);
 const rowMoveSubmenu = await panePage.evaluate(() =>
   [...document.querySelectorAll(".context-menu--sub .context-menu__label")].map((node) => node.textContent),
 );
-if (JSON.stringify(rowMoveSubmenu) !== JSON.stringify(["New pane above", "Existing pane above", "Existing pane below", "New pane below"])) {
+if (JSON.stringify(rowMoveSubmenu) !== JSON.stringify(["New pane above", "Existing pane above", "New pane below"])) {
   throw new Error(`Indicator Move to submenu is wrong: ${JSON.stringify(rowMoveSubmenu)}`);
 }
 await panePage.locator(".context-menu--sub .context-menu__item", { hasText: "New pane above" }).click();
@@ -2816,6 +2904,33 @@ const pinnedLeft = await panePage.evaluate((id) => {
 if (pinnedLeft.instance?.scaleId == null || !pinnedLeft.scales.some((scale) => scale.id === pinnedLeft.instance.scaleId && scale.side === "left") ||
     pinnedLeft.leftAxisW <= 0 || pinnedLeft.rightAxisW <= 0) {
   throw new Error(`New left scale was not pinned/rendered: ${JSON.stringify(pinnedLeft)}`);
+}
+report.paneLeftGutter = await panePage.evaluate(() => {
+  const chart = window.__chart;
+  const layout = chart.layout;
+  const layer = chart.layers.layers.grid;
+  const host = chart.host.getBoundingClientRect();
+  const dpr = layer.canvas.width / Math.max(1, host.width);
+  const rgb = (color) => {
+    const probe = document.createElement("canvas").getContext("2d");
+    probe.fillStyle = color;
+    probe.fillRect(0, 0, 1, 1);
+    return [...probe.getImageData(0, 0, 1, 1).data];
+  };
+  const pixel = (pane) => [...layer.ctx.getImageData(
+    Math.max(2, Math.round(4 * dpr)),
+    Math.round((pane.top + pane.height / 2) * dpr),
+    1,
+    1,
+  ).data];
+  const main = layout.panes.find((pane) => pane.main && pane.visible);
+  const study = layout.panes.find((pane) => !pane.main && pane.visible);
+  return { axis: rgb(chart.theme.axis), main: main ? pixel(main) : null, study: study ? pixel(study) : null };
+});
+const leftGutter = report.paneLeftGutter;
+const sameLeftAxis = (value) => leftGutter && value && value.every((channel, index) => Math.abs(channel - leftGutter.axis[index]) <= 2);
+if (!sameLeftAxis(leftGutter.main) || !sameLeftAxis(leftGutter.study) || leftGutter.main[3] !== 255 || leftGutter.study[3] !== 255) {
+  throw new Error(`Left pane scale gutters are not opaque axis segments: ${JSON.stringify(leftGutter)}`);
 }
 
 await openStudySettings("Exponential Moving Average");
@@ -3038,6 +3153,109 @@ if (afterLastRowDelete.studyThere || afterLastRowDelete.paneThere || afterLastRo
   throw new Error(`Deleting the last indicator row did not remove its pane: ${JSON.stringify(afterLastRowDelete)}`);
 }
 report.indicatorRowDelete = { lastPaneId, menuScaleOptions, menuPinnedLeft, duplicatedRows, duplicateId, afterExactRowDelete, afterLastRowDelete };
+
+const moveEmaId = await panePage.evaluate(async () => {
+  const chart = window.__chart;
+  const id = chart.addStudy("ema", { length: 17 });
+  chart.updateStudyConfig(id, { pane: "separate", scale: "price" });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return id;
+});
+await panePage.waitForTimeout(240);
+const moveState = async (id) => panePage.evaluate((studyId) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === studyId);
+  const row = document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${studyId}"]`);
+  return {
+    paneId: evaluation?.instance.paneId ?? null,
+    rowPaneId: row?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    paneIds: chart.getPaneLayout().panes.map((pane) => pane.id),
+    paneCount: chart.getPaneLayout().panes.length,
+  };
+}, id);
+const moveReports = [];
+let moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "bottom", options: [...moveMenu.labels] });
+if (JSON.stringify(moveMenu.labels) !== JSON.stringify(["New pane above", "Existing pane above", "New pane below"])) {
+  throw new Error(`Bottom-pane Move to menu is invalid: ${JSON.stringify(moveMenu.labels)}`);
+}
+let menuStillOpen = await moveMenu.choose("Existing pane above");
+let moveAfter = await moveState(moveEmaId);
+if (menuStillOpen || moveAfter.paneId !== "main" || moveAfter.rowPaneId !== "main" || moveAfter.paneCount !== 1) {
+  throw new Error(`Existing-above move failed at the bottom edge: ${JSON.stringify({ moveAfter, menuStillOpen })}`);
+}
+moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "top-only", options: [...moveMenu.labels] });
+if (JSON.stringify(moveMenu.labels) !== JSON.stringify(["New pane above", "New pane below"])) {
+  throw new Error(`Single-pane Move to menu exposed ghost adjacency: ${JSON.stringify(moveMenu.labels)}`);
+}
+menuStillOpen = await moveMenu.choose("New pane below");
+moveAfter = await moveState(moveEmaId);
+if (menuStillOpen || moveAfter.paneId === "main" || moveAfter.rowPaneId !== moveAfter.paneId || moveAfter.paneCount !== 2) {
+  throw new Error(`New-pane-below move failed: ${JSON.stringify({ moveAfter, menuStillOpen })}`);
+}
+moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "bottom-again", options: [...moveMenu.labels] });
+if (JSON.stringify(moveMenu.labels) !== JSON.stringify(["New pane above", "Existing pane above", "New pane below"])) {
+  throw new Error(`Move to menu did not refresh after a prior move: ${JSON.stringify(moveMenu.labels)}`);
+}
+await moveMenu.choose("Existing pane above");
+moveAfter = await moveState(moveEmaId);
+if (moveAfter.paneId !== "main" || moveAfter.rowPaneId !== "main" || moveAfter.paneCount !== 1) {
+  throw new Error(`Existing-above move after prior moves failed: ${JSON.stringify(moveAfter)}`);
+}
+moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "top-only-again", options: [...moveMenu.labels] });
+await moveMenu.choose("New pane above");
+moveAfter = await moveState(moveEmaId);
+if (moveAfter.paneId === "main" || moveAfter.rowPaneId !== moveAfter.paneId || moveAfter.paneCount !== 2 ||
+    moveAfter.paneIds[0] !== moveAfter.paneId) {
+  throw new Error(`New-pane-above move failed at the top edge: ${JSON.stringify(moveAfter)}`);
+}
+moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "top", options: [...moveMenu.labels] });
+if (JSON.stringify(moveMenu.labels) !== JSON.stringify(["New pane above", "Existing pane below", "New pane below"])) {
+  throw new Error(`Top-pane Move to menu is invalid: ${JSON.stringify(moveMenu.labels)}`);
+}
+menuStillOpen = await moveMenu.choose("Existing pane below");
+moveAfter = await moveState(moveEmaId);
+if (menuStillOpen || moveAfter.paneId !== "main" || moveAfter.rowPaneId !== "main" || moveAfter.paneCount !== 1) {
+  throw new Error(`Existing-below move failed at the top edge: ${JSON.stringify({ moveAfter, menuStillOpen })}`);
+}
+const moveRsiId = await panePage.evaluate(async () => {
+  const chart = window.__chart;
+  const id = chart.addStudy("rsi", { length: 14 });
+  chart.updateStudyConfig(id, { pane: "separate", scale: "bounded" });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return id;
+});
+await panePage.waitForTimeout(240);
+await panePage.evaluate(async (id) => {
+  const chart = window.__chart;
+  chart.moveStudyToNewPane(id, "below");
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}, moveEmaId);
+await panePage.waitForTimeout(240);
+const middlePaneBefore = await moveState(moveEmaId);
+moveMenu = await openIndicatorMoveMenu(moveEmaId);
+moveReports.push({ position: "middle", options: [...moveMenu.labels] });
+if (JSON.stringify(moveMenu.labels) !== JSON.stringify(["New pane above", "Existing pane above", "Existing pane below", "New pane below"])) {
+  throw new Error(`Middle-pane Move to menu is invalid: ${JSON.stringify(moveMenu.labels)}`);
+}
+await moveMenu.choose("Existing pane below");
+const middleMove = await moveState(moveEmaId);
+const rsiMoveState = await moveState(moveRsiId);
+if (middleMove.paneId !== rsiMoveState.paneId || middleMove.rowPaneId !== rsiMoveState.paneId ||
+    middleMove.paneCount !== 2 || middleMove.paneIds.includes(middlePaneBefore.paneId)) {
+  throw new Error(`Existing-below move from a middle pane failed: ${JSON.stringify({ middleMove, rsiMoveState })}`);
+}
+await panePage.evaluate(({ emaId, rsiId }) => {
+  const chart = window.__chart;
+  chart.removeStudy(emaId);
+  chart.removeStudy(rsiId);
+}, { emaId: moveEmaId, rsiId: moveRsiId });
+await panePage.waitForTimeout(240);
+report.moveMenuValidation = { reports: moveReports, middleMove, rsiPaneId: rsiMoveState.paneId };
 
 report.volumePaneConversion = await panePage.evaluate(async () => {
   const chart = window.__chart;

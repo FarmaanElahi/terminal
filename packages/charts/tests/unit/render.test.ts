@@ -8,7 +8,6 @@ describe("themes and layout", () => {
     for (const name of THEME_NAMES) {
       const theme = THEMES[name];
       expect(contrastRatio(theme.text, theme.bg)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(theme.text, theme.pane)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(theme.chipText, theme.chip)).toBeGreaterThanOrEqual(4.5);
     }
   });

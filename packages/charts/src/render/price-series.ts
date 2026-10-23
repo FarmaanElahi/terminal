@@ -466,7 +466,7 @@ function paintLineMarkers(context: PriceSeriesPaintContext): void {
   const points = closePoints(context);
   ctx.save();
   ctx.fillStyle = seriesColor(theme);
-  ctx.strokeStyle = theme.pane;
+  ctx.strokeStyle = theme.bg;
   ctx.lineWidth = 1.2;
   for (const point of points) {
     if (point.x < -12 || point.x > plotRight + 12) continue;

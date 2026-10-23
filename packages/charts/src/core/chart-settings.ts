@@ -100,7 +100,6 @@ export interface ChartViewportSettings {
 
 export interface ChartAppearanceSettings {
   background: string | null;
-  paneBackground: string | null;
   axisBackground: string | null;
   gridColor: string | null;
   gridVisible: boolean;
@@ -180,7 +179,6 @@ export interface ChartSettings {
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   appearance: {
     background: null,
-    paneBackground: null,
     axisBackground: null,
     gridColor: null,
     gridVisible: true,
@@ -353,7 +351,6 @@ export function resolveChartTheme(base: ChartTheme, settings: ChartSettings): Ch
   return {
     ...base,
     bg: colorOr(appearance.background, base.bg),
-    pane: colorOr(appearance.paneBackground, base.pane),
     axis: colorOr(appearance.axisBackground, base.axis),
     grid: appearance.gridVisible ? colorOr(appearance.gridColor, base.grid) : "rgba(0,0,0,0)",
     separator: colorOr(appearance.axisLineColor, base.separator),
@@ -652,7 +649,6 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
   return {
     appearance: {
       background: stringOrNull(appearance.background),
-      paneBackground: stringOrNull(appearance.paneBackground),
       axisBackground: stringOrNull(appearance.axisBackground),
       gridColor: stringOrNull(appearance.gridColor),
       gridVisible: booleanOr(appearance.gridVisible, defaults.appearance.gridVisible),

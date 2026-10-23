@@ -1,17 +1,17 @@
-/* Per-cell chart chrome: inline legend and bottom hover toolbar. */
+/* Per-cell chart chrome: inline status line and bottom hover toolbar. */
 
 .chart-legend {
   position: absolute;
-  top: 8px;
+  top: 7px;
   left: 9px;
   z-index: 5;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
-  max-width: calc(100% - 82px);
+  max-width: calc(100% - 80px);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.35;
   text-align: left;
   pointer-events: none;
@@ -25,84 +25,95 @@
 }
 
 .chart-cell:not(.is-active) .chart-legend {
-  opacity: 0.93;
+  opacity: 0.94;
 }
 
 .chart-legend__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
-  min-height: 16px;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   max-width: 100%;
+  min-height: 18px;
+  flex-wrap: nowrap;
 }
 
 .chart-legend__logo {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--line));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
-  opacity: 0.9;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
-.chart-legend__symbol {
+.chart-legend__title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   color: var(--text);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.chart-legend__dot {
+.chart-legend__timeframe {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.chart-legend__separator {
+  flex: 0 0 auto;
   color: var(--faint);
   font-size: 10px;
 }
 
-.chart-legend__timeframe {
-  color: var(--muted);
-  font-size: 10.5px;
+.chart-legend__exchange {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
   font-weight: 600;
-}
-
-.chart-legend__type {
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
-.chart-legend__description {
-  color: var(--faint);
-  font-size: 9.5px;
+  letter-spacing: 0.03em;
   white-space: nowrap;
-}
-
-.chart-legend__market {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  color: var(--faint);
-  font-size: 9px;
-}
-
-.chart-legend__sim {
-  color: var(--accent);
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
 }
 
 .chart-legend__values {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   max-width: 100%;
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
-.chart-legend__ohlc,
-.chart-legend__stats {
+.chart-legend__primary,
+.chart-legend__secondary {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 8px;
+  gap: 2px 10px;
+  max-width: 100%;
+}
+
+.chart-legend__secondary {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.chart-legend__ohlc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
   max-width: 100%;
 }
 
@@ -116,79 +127,135 @@
 
 .chart-legend__value i {
   color: var(--faint);
-  font-size: 8.5px;
+  font-size: 9px;
   font-style: normal;
   letter-spacing: 0.01em;
 }
 
 .chart-legend__value b {
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
-}
-
-.chart-legend__value b.is-up,
-.chart-legend__day.is-up {
-  color: var(--up);
-}
-
-.chart-legend__value b.is-down,
-.chart-legend__day.is-down {
-  color: var(--down);
 }
 
 .chart-legend__derived b {
   color: var(--accent);
 }
 
+.chart-legend__change-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chart-legend__change-group.is-up {
+  color: var(--up);
+}
+
+.chart-legend__change-group.is-down {
+  color: var(--down);
+}
+
+.chart-legend__change-pct {
+  font-weight: 500;
+  opacity: 0.9;
+}
+
+.chart-legend__volume {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chart-legend__volume i {
+  color: var(--faint);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.chart-legend__volume b {
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .chart-legend__day {
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: 10px;
   white-space: nowrap;
+}
+
+.chart-legend__day.is-up {
+  color: var(--up);
+}
+
+.chart-legend__day.is-down {
+  color: var(--down);
 }
 
 .chart-legend__studies {
   display: flex;
-  flex-wrap: wrap;
-  gap: 1px 10px;
+  flex-direction: column;
+  gap: 2px;
   max-width: 100%;
-  margin-top: 2px;
+  margin-top: 5px;
   color: var(--muted);
-  font-size: 9.5px;
+  font-size: 10.5px;
 }
 
 .chart-legend__study {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px;
+  gap: 1px 6px;
+  min-width: 0;
   max-width: 100%;
-  white-space: nowrap;
+  min-height: 16px;
 }
 
 .chart-legend__study-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
   flex: 0 0 auto;
-  transform: translateY(-1px);
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
 }
 
 .chart-legend__study-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
+  font-size: 10.5px;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chart-legend__study-inputs {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--faint);
-  font-size: 9px;
+  font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chart-legend__study-value {
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
+  flex: 0 0 auto;
   color: var(--text);
-  font-size: 9.5px;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 .chart-legend__study-value i {
@@ -217,15 +284,19 @@
 }
 
 .chart-legend--hide-study-titles .chart-legend__study-label,
-.chart-legend--hide-study-titles .chart-legend__study-title {
+.chart-legend--hide-study-titles .chart-legend__study-title,
+.chart-legend__study--no-title .chart-legend__study-label,
+.chart-legend__study--no-title .chart-legend__study-title {
   display: none;
 }
 
-.chart-legend--hide-study-inputs .chart-legend__study-inputs {
+.chart-legend--hide-study-inputs .chart-legend__study-inputs,
+.chart-legend__study--no-inputs .chart-legend__study-inputs {
   display: none;
 }
 
-.chart-legend--hide-study-values .chart-legend__study-value {
+.chart-legend--hide-study-values .chart-legend__study-value,
+.chart-legend__study--no-values .chart-legend__study-value {
   display: none;
 }
 
@@ -282,26 +353,61 @@
   transform: rotate(0deg);
 }
 
-/* Compact cells still show the full value set; rows wrap rather than turning
-   the legend back into a fixed-width card. */
+/* Multi-chart cells keep the same hierarchy at a slightly tighter scale. */
 .workspace-grid.is-multi .chart-legend {
   top: 6px;
   left: 7px;
-  max-width: calc(100% - 62px);
-  font-size: 9.5px;
+  max-width: calc(100% - 58px);
+  font-size: 10.5px;
 }
 
-.workspace-grid.is-multi .chart-legend__symbol {
-  font-size: 12px;
+.workspace-grid.is-multi .chart-legend__logo {
+  width: 16px;
+  height: 16px;
+  font-size: 8px;
 }
 
-.workspace-grid.is-multi .chart-legend__ohlc,
-.workspace-grid.is-multi .chart-legend__stats {
+.workspace-grid.is-multi .chart-legend__title {
+  font-size: 12.5px;
+}
+
+.workspace-grid.is-multi .chart-legend__primary,
+.workspace-grid.is-multi .chart-legend__secondary {
+  gap: 1px 8px;
+}
+
+.workspace-grid.is-multi .chart-legend__ohlc {
   gap: 1px 6px;
 }
 
-.workspace-grid.is-multi .chart-legend__value b {
+.workspace-grid.is-multi .chart-legend__value b,
+.workspace-grid.is-multi .chart-legend__volume b,
+.workspace-grid.is-multi .chart-legend__change-group {
+  font-size: 10.5px;
+}
+
+.workspace-grid.is-multi .chart-legend__studies {
   font-size: 10px;
+}
+
+.workspace-grid.is-multi .chart-legend__study-label {
+  font-size: 10px;
+}
+
+.workspace-grid.is-multi .chart-legend__study-value {
+  font-size: 10px;
+}
+
+@media (max-width: 560px) {
+  .chart-legend {
+    top: 6px;
+    left: 6px;
+    max-width: calc(100% - 56px);
+  }
+
+  .chart-legend__title {
+    font-size: 12px;
+  }
 }
 
 /* ---------- bottom-center hover toolbar ---------- */

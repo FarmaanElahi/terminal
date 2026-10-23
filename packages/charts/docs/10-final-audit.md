@@ -14,10 +14,10 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 174 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 189 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 10 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 416.6 KiB against a 448 KiB budget |
+| `demo:size` | 423.9 KiB against a 448 KiB budget |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |
@@ -53,7 +53,7 @@ The host application was not modified.
 - Generic study pane add/remove verified in the browser.
 - The legacy indicator pipeline is removed: no `StudiesFlags`, `computeStudies`, legacy study arrays, `setStudy`, `setVolumePane`, built-in RSI pane, or hard-coded SMA/BB/RSI overlays remain.
 - Chart document round trip verified in the browser.
-- Per-cell inline legends and bottom hover toolbars verified across 1×4, 2×3 and 2×2 layouts, including collapse persistence and single-cell toolbar actions.
+- Per-cell inline status lines and bottom hover toolbars verified across 1×4, 2×3 and 2×2 layouts, including clean metadata headers, title mode, toggle controls, typography, collapse persistence and single-cell toolbar actions.
 - 500 drawings render at ~1.9 ms in the reference browser run.
 - Responsive widths 768/390/320 have no horizontal overflow. The browser run also writes a visual manifest with SHA-256 hashes.
 

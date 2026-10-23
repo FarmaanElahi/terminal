@@ -64,3 +64,100 @@ export function legendCollapseLabel(collapsed: boolean): string {
 export function legendCanCollapse(hasValueRows: boolean, studyRowCount: number): boolean {
   return hasValueRows || studyRowCount > 0;
 }
+
+export type StatusTitleMode = "symbol" | "description";
+
+export interface StatusLineSymbolMeta {
+  symbol: string;
+  name?: string;
+  exchange?: string;
+  exchangeShort?: string;
+  currency?: string;
+}
+
+export interface StatusLineIdentityInput {
+  symbol: string;
+  timeframe: string;
+  meta?: StatusLineSymbolMeta | null;
+  titleMode?: StatusTitleMode;
+  titleVisible?: boolean;
+  marketStatus?: boolean;
+}
+
+export interface StatusLineIdentity {
+  /** Primary title text: symbol or company description. */
+  title: string;
+  timeframe: string;
+  /** Compact exchange label; empty when the market-status setting is off. */
+  exchange: string;
+  currency: string;
+  /** Single-character circular badge fallback. */
+  monogram: string;
+  /** Accessible/visible identity text joined with dot separators. */
+  text: string;
+  ariaLabel: string;
+}
+
+/** First alphanumeric character, used for the non-logo symbol badge. */
+export function statusLineMonogram(symbol: string): string {
+  const match = /[a-z0-9]/i.exec(symbol);
+  return match ? match[0].toUpperCase() : "·";
+}
+
+/**
+ * Build the clean identity header from feed metadata. No chart type,
+ * description-by-default, venue suffix or synthetic SIM marker is added.
+ */
+export function statusLineIdentity(input: StatusLineIdentityInput): StatusLineIdentity {
+  const meta = input.meta ?? null;
+  const titleVisible = input.titleVisible !== false;
+  const titleMode = input.titleMode === "description" ? "description" : "symbol";
+  const title = titleVisible
+    ? titleMode === "description"
+      ? meta?.name?.trim() || input.symbol
+      : input.symbol
+    : "";
+  const timeframe = titleVisible ? input.timeframe : "";
+  const exchange = input.marketStatus === false
+    ? ""
+    : meta?.exchangeShort?.trim() || meta?.exchange?.trim() || "";
+  const text = [title, timeframe, exchange].filter(Boolean).join(" · ");
+  return {
+    title,
+    timeframe,
+    exchange,
+    currency: meta?.currency ?? "",
+    monogram: statusLineMonogram(input.symbol),
+    text,
+    ariaLabel: `${text || input.symbol} chart status line`,
+  };
+}
+
+export interface IndicatorStatusFlags {
+  /** Optional per-study flags supplied by the indicator-plots worker. */
+  valuesInStatusLine?: boolean;
+  inputsInStatusLine?: boolean;
+  titlesInStatusLine?: boolean;
+  /** Renderer-owned seam; status-line rows do not change price-scale labels. */
+  labelsOnPriceScale?: boolean;
+}
+
+export interface IndicatorStatusVisibility {
+  titles: boolean;
+  inputs: boolean;
+  values: boolean;
+}
+
+/**
+ * Missing flags default to visible. This lets the shell render today while the
+ * indicator-plots worker adds per-study toggles without another chrome pass.
+ */
+export function indicatorStatusVisibility(
+  flags: IndicatorStatusFlags | null | undefined,
+): IndicatorStatusVisibility {
+  return {
+    titles: flags?.titlesInStatusLine !== false,
+    inputs: flags?.inputsInStatusLine !== false,
+    values: flags?.valuesInStatusLine !== false,
+  };
+}

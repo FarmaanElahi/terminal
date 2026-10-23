@@ -1,10 +1,12 @@
 import { chartTypeOption } from "../../src/core/chart-types.js";
 import { SYMBOL_INFO } from "../../src/core/data.js";
 import {
+  indicatorStatusVisibility,
   legendCanCollapse,
   legendCollapseLabel,
   normalizeLegendCollapsed,
   shouldRevealChartToolbar,
+  statusLineIdentity,
 } from "../../src/core/chart-chrome.js";
 import { formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
@@ -36,8 +38,8 @@ function maybeId(node, legacy, legacyId) {
 }
 
 /**
- * Inline chart legend. It deliberately has no panel/card surface: the chart
- * background is the only backdrop. Each cell owns one instance.
+ * Inline chart status line. It deliberately has no panel/card surface: the
+ * chart background is the only backdrop. Each cell owns one instance.
  */
 export function createChartLegend(options) {
   const { cellId, chart, legacyIds = false, onCollapse = () => {} } = options;
@@ -45,6 +47,9 @@ export function createChartLegend(options) {
   let studySignature = "";
   let dailySymbol = "";
   let dailyCache = null;
+  let lastDayAvailable = false;
+  let identitySymbol = chart.symbol;
+  let identityTimeframe = chart.timeframe;
   const studyRows = new Map();
 
   const root = document.createElement("div");
@@ -57,36 +62,30 @@ export function createChartLegend(options) {
   head.className = "chart-legend__head";
   const logo = document.createElement("span");
   logo.className = "chart-legend__logo";
-  logo.innerHTML = icon("candles", 13);
+  logo.setAttribute("aria-hidden", "true");
+  logo.dataset.symbolBadge = "true";
   maybeId(logo, legacyIds, "legend-logo");
-  const symbol = document.createElement("span");
-  symbol.className = "chart-legend__symbol";
-  maybeId(symbol, legacyIds, "legend-symbol");
-  const dot = document.createElement("span");
-  dot.className = "chart-legend__dot";
-  dot.textContent = "·";
+  const title = document.createElement("span");
+  title.className = "chart-legend__title";
+  maybeId(title, legacyIds, "legend-symbol");
+  const titleSep = document.createElement("span");
+  titleSep.className = "chart-legend__separator";
+  titleSep.textContent = "·";
   const timeframe = document.createElement("span");
   timeframe.className = "chart-legend__timeframe";
   maybeId(timeframe, legacyIds, "legend-tf");
-  const type = document.createElement("span");
-  type.className = "chart-legend__type";
-  maybeId(type, legacyIds, "legend-type");
-  const description = document.createElement("span");
-  description.className = "chart-legend__description";
-  maybeId(description, legacyIds, "legend-desc");
-  const market = document.createElement("span");
-  market.className = "chart-legend__market";
-  maybeId(market, legacyIds, "legend-market");
-  const venue = document.createElement("span");
-  venue.className = "chart-legend__venue";
-  const sim = document.createElement("span");
-  sim.className = "chart-legend__sim";
-  sim.textContent = "SIM";
-  market.append(venue, sim);
-  head.append(logo, symbol, dot, timeframe, type, description, market);
+  const marketSep = document.createElement("span");
+  marketSep.className = "chart-legend__separator";
+  marketSep.textContent = "·";
+  const exchange = document.createElement("span");
+  exchange.className = "chart-legend__exchange";
+  maybeId(exchange, legacyIds, "legend-market");
+  head.append(logo, title, titleSep, timeframe, marketSep, exchange);
 
   const values = document.createElement("div");
   values.className = "chart-legend__values";
+  const primary = document.createElement("div");
+  primary.className = "chart-legend__primary";
   const ohlc = document.createElement("div");
   ohlc.className = "chart-legend__ohlc";
   if (legacyIds) ohlc.id = "legend-ohlc";
@@ -98,27 +97,42 @@ export function createChartLegend(options) {
   maybeId(high.value, legacyIds, "lg-h");
   maybeId(low.value, legacyIds, "lg-l");
   maybeId(close.value, legacyIds, "lg-c");
+  ohlc.append(open.node, high.node, low.node, close.node);
+
+  const changeGroup = document.createElement("span");
+  changeGroup.className = "chart-legend__change-group";
+  maybeId(changeGroup, legacyIds, "lg-change");
+  const changeAmount = document.createElement("b");
+  changeAmount.className = "chart-legend__change-amount";
+  changeAmount.textContent = "—";
+  const changePct = document.createElement("span");
+  changePct.className = "chart-legend__change-pct";
+  changePct.textContent = "—";
+  changeGroup.append(changeAmount, changePct);
+
+  const volumeGroup = document.createElement("span");
+  volumeGroup.className = "chart-legend__volume";
+  maybeId(volumeGroup, legacyIds, "lg-vol-group");
+  const volumeLabel = document.createElement("i");
+  volumeLabel.textContent = "Vol";
+  const volumeValue = document.createElement("b");
+  volumeValue.textContent = "—";
+  maybeId(volumeValue, legacyIds, "lg-vol");
+  volumeGroup.append(volumeLabel, volumeValue);
+  primary.append(ohlc, changeGroup, volumeGroup);
+
+  const secondary = document.createElement("div");
+  secondary.className = "chart-legend__secondary";
   const derived = makeValue("DD");
   derived.node.className = "chart-legend__value chart-legend__derived";
   derived.node.hidden = true;
   maybeId(derived.node, legacyIds, "lg-derived");
-  ohlc.append(open.node, high.node, low.node, close.node, derived.node);
-
-  const stats = document.createElement("div");
-  stats.className = "chart-legend__stats";
-  const volume = makeValue("V");
-  const dollarVolume = makeValue("$V");
-  const change = makeValue("Chg");
-  const changePct = makeValue("Chg%");
-  maybeId(volume.node, legacyIds, "lg-vol-group");
-  maybeId(volume.value, legacyIds, "lg-vol");
-  maybeId(change.node, legacyIds, "lg-change");
   const lastDay = document.createElement("span");
   lastDay.className = "chart-legend__day";
-  lastDay.textContent = "Day —";
+  lastDay.textContent = "";
   maybeId(lastDay, legacyIds, "lg-lastday");
-  stats.append(volume.node, dollarVolume.node, change.node, changePct.node, lastDay);
-  values.append(ohlc, stats);
+  secondary.append(derived.node, lastDay);
+  values.append(primary, secondary);
 
   const studies = document.createElement("div");
   studies.className = "chart-legend__studies";
@@ -162,49 +176,69 @@ export function createChartLegend(options) {
     if (notify) onCollapse(collapsed);
   }
 
+  function updateIdentity(settings = chart.getSettings()) {
+    const status = settings?.statusLine ?? {};
+    const meta = SYMBOL_INFO[identitySymbol] ?? null;
+    const identity = statusLineIdentity({
+      symbol: identitySymbol,
+      timeframe: identityTimeframe,
+      meta,
+      titleMode: status.titleMode === "description" ? "description" : "symbol",
+      titleVisible: status.title !== false,
+      marketStatus: status.marketStatus !== false,
+    });
+    title.textContent = identity.title;
+    timeframe.textContent = identity.timeframe;
+    exchange.textContent = identity.exchange;
+    logo.textContent = identity.monogram;
+    title.hidden = !identity.title;
+    timeframe.hidden = !identity.timeframe;
+    exchange.hidden = !identity.exchange;
+    titleSep.hidden = !(identity.title && identity.timeframe);
+    marketSep.hidden = !(identity.timeframe && identity.exchange);
+    logo.hidden = status.logo === false;
+    root.dataset.titleMode = status.titleMode === "description" ? "description" : "symbol";
+    root.dataset.exchange = identity.exchange;
+    root.dataset.symbolName = meta?.name ?? "";
+    root.dataset.currency = identity.currency;
+    root.setAttribute("aria-label", identity.ariaLabel);
+    root.title = meta
+      ? `${meta.name} · ${meta.exchange}${identity.currency ? ` · ${identity.currency}` : ""}`
+      : identity.text;
+  }
+
   function setIdentity(source, { resetValues = false } = {}) {
-    const nextSymbol = source?.symbol ?? chart.symbol;
-    const nextTimeframe = source?.timeframe ?? chart.timeframe;
-    const nextChartType = source?.chartType ?? chart.chartType;
-    const info = SYMBOL_INFO[nextSymbol];
-    symbol.textContent = nextSymbol;
-    timeframe.textContent = nextTimeframe;
-    type.textContent = chartTypeOption(nextChartType).label;
-    description.textContent = info?.name ?? nextSymbol;
-    venue.textContent = info?.exchange ?? "SIM";
-    root.setAttribute("aria-label", `${nextSymbol} ${nextTimeframe} chart legend`);
+    identitySymbol = source?.symbol ?? chart.symbol;
+    identityTimeframe = source?.timeframe ?? chart.timeframe;
+    updateIdentity();
     if (resetValues) resetValueText();
   }
 
   function resetValueText() {
-    for (const item of [open, high, low, close, derived, volume, dollarVolume, change, changePct]) {
-      item.value.textContent = "—";
-    }
-    change.value.classList.remove("is-up", "is-down");
-    lastDay.textContent = "Day —";
+    for (const item of [open, high, low, close, derived]) item.value.textContent = "—";
+    changeAmount.textContent = "—";
+    changePct.textContent = "—";
+    changeGroup.classList.remove("is-up", "is-down");
+    volumeValue.textContent = "—";
+    lastDay.textContent = "";
+    lastDayAvailable = false;
     lastDay.classList.remove("is-up", "is-down");
     studies.innerHTML = "";
     studyRows.clear();
     studySignature = "";
   }
 
-  function applyStatus(settings) {
+  function applyStatus(settings = chart.getSettings()) {
     const status = settings?.statusLine ?? {};
     const on = (key, fallback = true) => (typeof status[key] === "boolean" ? status[key] : fallback);
     root.hidden = !on("visible");
-    logo.hidden = !on("logo");
-    symbol.hidden = !on("title");
-    dot.hidden = !on("title");
-    timeframe.hidden = !on("title");
-    description.hidden = !on("description");
-    market.hidden = !on("marketStatus");
+    updateIdentity(settings);
     ohlc.hidden = !on("chartValues");
-    volume.node.hidden = !on("visible");
-    dollarVolume.node.hidden = !on("visible");
-    change.node.hidden = !on("barChange");
-    changePct.node.hidden = !on("barChange");
-    lastDay.hidden = !on("lastDayChange");
-    stats.hidden = volume.node.hidden && dollarVolume.node.hidden && change.node.hidden && changePct.node.hidden && lastDay.hidden;
+    changeGroup.hidden = !on("barChange");
+    volumeGroup.hidden = !on("volume");
+    derived.node.hidden = !on("chartValues") || chartTypeOption(chart.chartType).axisFormat !== "percent";
+    lastDay.hidden = !on("lastDayChange") || !lastDayAvailable;
+    secondary.hidden = derived.node.hidden && lastDay.hidden;
     root.classList.toggle("chart-legend--hide-study-titles", !on("indicatorTitles"));
     root.classList.toggle("chart-legend--hide-study-inputs", !on("indicatorInputs"));
     root.classList.toggle("chart-legend--hide-study-values", !on("indicatorValues"));
@@ -213,7 +247,10 @@ export function createChartLegend(options) {
     root.classList.toggle("legend--hide-study-inputs", !on("indicatorInputs"));
     root.classList.toggle("legend--hide-study-values", !on("indicatorValues"));
     root.classList.toggle("legend--study-background", on("indicatorBackground", false));
-    const canCollapse = legendCanCollapse(!ohlc.hidden || !stats.hidden, studyRows.size);
+    const canCollapse = legendCanCollapse(
+      !ohlc.hidden || !changeGroup.hidden || !volumeGroup.hidden,
+      studyRows.size,
+    );
     toggle.hidden = !canCollapse;
     applyCollapsed();
   }
@@ -239,17 +276,30 @@ export function createChartLegend(options) {
   }
 
   function renderStudyRows(generic) {
+    // Optional per-study flags are read defensively while the indicator-plots
+    // worker adds valuesInStatusLine/inputsInStatusLine; price-scale labels
+    // remain renderer-owned.
     const signature = generic
-      .map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}:${plot.visible}`).join("/")}`)
+      .map((study) => {
+        const visibility = indicatorStatusVisibility(study);
+        return `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}:${visibility.titles}:${visibility.inputs}:${visibility.values}:${study.plots.map((plot) => `${plot.id}:${plot.visible}`).join("/")}`;
+      })
       .join(",");
     if (signature !== studySignature) {
       studySignature = signature;
       studies.innerHTML = "";
       studyRows.clear();
       for (const study of generic) {
+        const visibility = indicatorStatusVisibility(study);
         const row = document.createElement("span");
         row.className = "legend__study chart-legend__study";
         row.dataset.studyId = study.id;
+        row.dataset.valuesInStatusLine = String(visibility.values);
+        row.dataset.inputsInStatusLine = String(visibility.inputs);
+        row.dataset.titlesInStatusLine = String(visibility.titles);
+        if (!visibility.titles) row.classList.add("chart-legend__study--no-title");
+        if (!visibility.inputs) row.classList.add("chart-legend__study--no-inputs");
+        if (!visibility.values) row.classList.add("chart-legend__study--no-values");
         if (!study.visible) row.classList.add("is-hidden");
         if (study.error) row.classList.add("is-error");
         else if (study.warning) row.classList.add("is-warning");
@@ -277,7 +327,7 @@ export function createChartLegend(options) {
           plotNode.className = "chart-legend__study-value legend__study-plot";
           plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
           if (!plot.visible) plotNode.classList.add("is-hidden");
-          if (study.plots.length > 1) {
+          if (study.plots.length > 1 && visibility.titles) {
             const plotTitle = document.createElement("i");
             plotTitle.className = "chart-legend__study-title";
             plotTitle.textContent = plot.title;
@@ -319,27 +369,27 @@ export function createChartLegend(options) {
     high.value.textContent = price(payload.bar.h);
     low.value.textContent = price(payload.bar.l);
     close.value.textContent = price(payload.bar.c);
-    volume.value.textContent = formatCompact(payload.bar.v);
-    dollarVolume.value.textContent = `$${formatCompact(payload.bar.v * payload.bar.c)}`;
     const up = payload.change >= 0;
-    change.value.textContent = ` ${signedPrice(payload.change)}`.trim();
-    change.value.classList.toggle("is-up", up);
-    change.value.classList.toggle("is-down", !up);
-    changePct.value.textContent = formatPercent(payload.changePct);
-    changePct.value.classList.toggle("is-up", up);
-    changePct.value.classList.toggle("is-down", !up);
+    changeAmount.textContent = signedPrice(payload.change);
+    changePct.textContent = `(${formatPercent(payload.changePct)})`;
+    changeGroup.classList.toggle("is-up", up);
+    changeGroup.classList.toggle("is-down", !up);
+    changeGroup.setAttribute(
+      "aria-label",
+      `Change ${signedPrice(payload.change)} (${formatPercent(payload.changePct)})`,
+    );
+    volumeValue.textContent = formatCompact(payload.bar.v);
     const day = lastDayText(chart, payload.symbol);
     if (day) {
       lastDay.textContent = `Day ${signedPrice(day.delta)} (${formatPercent(day.pct)})`;
+      lastDayAvailable = true;
       lastDay.classList.toggle("is-up", day.delta >= 0);
       lastDay.classList.toggle("is-down", day.delta < 0);
     } else {
-      lastDay.textContent = "Day —";
+      lastDay.textContent = "";
+      lastDayAvailable = false;
       lastDay.classList.remove("is-up", "is-down");
     }
-    const percentChart = chartTypeOption(payload.chartType).axisFormat === "percent";
-    const status = chart.getSettings().statusLine;
-    derived.node.hidden = !status.chartValues || !percentChart;
     derived.value.textContent = payload.chartValueLabel ?? "—";
     renderStudyRows(payload.genericStudies ?? []);
     applyStatus(chart.getSettings());

@@ -41,6 +41,7 @@ const chart = new AtlasChart(hostElement, {
 | `getViewport()` | Visible indices, spacing, first bar, right offset. |
 | `setViewport(patch, silent?)` | Set spacing/first bar/right offset. `silent` suppresses the next `viewport` event for sync targets. |
 | `setCrosshairAt(index, y?)` / `clearCrosshair()` | Position or clear the crosshair without emitting a `crosshair` event. |
+| `refreshLegend()` | Force the current legend payload after a shell mounts its DOM legend. |
 | `resetView()` / `scrollToRealtime()` | Return to the latest bars. |
 | `fitContent()` | Fit all loaded/display bars. |
 | `panByBars(bars)` / `panByPixels(pixels)` | Pan the visible window by bars or screen pixels. |
@@ -177,7 +178,12 @@ details.
     hollow flags, line/bar geometry, presets, and the persisted `ChartTypeOptions`.
   - `appearance` carries canvas, grid, axis, crosshair, watermark, and
     last-price overrides. Volume colors/opacity are owned by the generic
-    volume indicator, not chart settings. `resolveChartTheme()` is the single
+    volume indicator, not chart settings.
+  - `statusLine` carries visibility, logo, title, `titleMode` (`symbol` or
+    `description`), market/exchange, OHLC, change, volume, last-day,
+    buy/sell placeholder, and indicator title/input/value/background toggles.
+    The legacy `description` boolean remains in persisted documents; the header
+    chooses its title text through `titleMode`. `resolveChartTheme()` is the single
     resolver.
   - `trading` and `events` are persisted placeholders. Their shell controls are
     disabled because the engine has no order, position, execution, or corporate

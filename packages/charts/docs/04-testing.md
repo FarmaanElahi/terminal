@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 175 passing
+### 3.1 Unit tests: 189 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -267,7 +267,7 @@ pnpm --filter @terminal/charts demo:check
 | WS-16 | Track reconciliation | Leading ratios survive layout changes; new tracks inherit average weight |
 | WS-17 | Track persistence | Track weights round trip and malformed/legacy values fall back safely |
 
-#### `tests/unit/chart-chrome.test.ts` — 5 tests
+#### `tests/unit/chart-chrome.test.ts` — 8 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -276,6 +276,9 @@ pnpm --filter @terminal/charts demo:check
 | CHR-03 | Custom zones | Edge and center ratios are honored |
 | CHR-04 | Collapse state | Persisted values normalize to booleans; labels match state |
 | CHR-05 | Collapse affordance | Collapse is offered when rows exist |
+| CHR-06 | Identity header | Feed symbol/timeframe/exchange join cleanly; symbol/description modes; no SIM/type |
+| CHR-07 | Monogram | Single clean initial fallback for the circular symbol badge |
+| CHR-08 | Indicator seams | Missing per-study status flags default visible; explicit flags hide rows |
 
 ### 3.2 Integration tests
 
@@ -310,7 +313,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - all four themes apply, including high-contrast and color-blind-safe palettes;
 - volume settings round trip plot color/width/opacity/visibility and can be removed and re-added without a separate pane;
 - explicitly moving volume to a generic separate pane works, and returning it to the main pane restores the band;
-- chart settings Canvas has no volume up/down/opacity controls and the settings object has no volume keys;
+- chart settings Canvas has no volume up/down/opacity controls; the status line exposes a volume visibility toggle, while volume plot styling stays indicator-owned;
 - 2×2 cells keep volume in each main pane, aligned to each cell's time axis;
 - duplicate SMA instances get unique ids and distinct legend labels;
 - the settings dialog exposes all five sections with schema-generated rows for SMA/BB/RSI/MACD/volume/VPVR/VWAP;
@@ -328,10 +331,13 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - quick study toggles stay in sync with persisted instances after reload;
 - 500 drawings load and render within the reference frame budget;
 - a 2×2 workspace creates four charts with zero grid gap/padding, no per-chart title bar, no numeric or "Active" cell labels, preview-only layout choices and two splitters; chart hosts fill their cells;
-- every cell owns an inline, transparent legend and a hidden bottom toolbar; legends survive 1×4, 2×3 and 2×2 layouts and remain inside their cells;
+- every cell owns an inline, transparent status line and a hidden bottom toolbar; headers use symbol · timeframe · compact metadata exchange with a monogram badge, no chart type/description/SIM duplication; legends survive 1×4, 2×3 and 2×2 layouts and remain inside their cells;
+- status-line title mode, logo, OHLC, change, volume, last-day and market toggles apply live; title mode is per cell and settings survive reload;
+- OHLC/change/volume use the reference order, tabular numerals and optional second-row last-day change; typography and overflow pass in 1×1, 2×2 and 320/390/768/1440 viewports;
+- indicator rows remain per-cell and update when a study is added/removed on one cell;
 - bottom-center hover reveals only that cell's toolbar, its buttons change only that cell's viewport, and it hides after pointer leave/timeout; Tab focus reveals it;
-- cell 3's legend collapse hides only its rows and persists across reload with the workspace;
-- legend status-line settings still hide titles/values, show inputs and apply study-row backgrounds;
+- cell 3's status-line collapse hides only its rows and persists across reload with the workspace;
+- status-line settings still hide titles/values, show inputs and apply study-row backgrounds;
 - right-clicking cells 2 and 4 activates the correct chart, opens its menu, and chart settings target that chart;
 - vertical/horizontal splitter drags resize cells and live charts; every animation frame samples non-blank grid/data canvases, resize counts stay coalesced, redundant `resize()` calls are no-ops, and the viewport is preserved; double-click, Arrow, Home and End resets work and tracks survive reload;
 - symbol, interval, chart-type, crosshair, time and pan/zoom sync update linked cells without console errors;
@@ -538,7 +544,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Unit suite (174) + integration (10) + browser matrix + stress/fuzz green.
+- Unit suite (189) + integration (10) + browser matrix + stress/fuzz green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

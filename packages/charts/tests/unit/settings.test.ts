@@ -21,11 +21,13 @@ describe("chart settings", () => {
     expect(merged.appearance.candleUp).toBe("#ff0000");
     expect(merged.appearance.gridVisible).toBe(false);
     expect(merged.interaction.wheelMode).toBe("pan");
-    // Volume is indicator-owned; chart settings must not carry volume tokens.
+    // Volume appearance is indicator-owned; chart settings only carry
+    // status-line visibility.
     expect("volumeUp" in merged.appearance).toBe(false);
     expect("volumeDown" in merged.appearance).toBe(false);
     expect("volumeOpacity" in merged.appearance).toBe(false);
-    expect("volume" in merged.statusLine).toBe(false);
+    expect(merged.statusLine.volume).toBe(true);
+    expect(merged.statusLine.titleMode).toBe("symbol");
     expect(merged.interaction.momentum).toBe(true);
   });
 
@@ -54,6 +56,17 @@ describe("chart settings", () => {
     expect(merged.events.showDividends).toBe(true);
     // The defaults object must not be mutated by a merge.
     expect(DEFAULT_CHART_SETTINGS.symbol.chartTypeOptions).toEqual({});
+  });
+
+  it("normalizes status line title mode and volume toggles", () => {
+    const normalized = normalizeChartSettings({
+      statusLine: { titleMode: "description", volume: false, title: true },
+    });
+    expect(normalized.statusLine.titleMode).toBe("description");
+    expect(normalized.statusLine.volume).toBe(false);
+    const fallback = normalizeChartSettings({ statusLine: { titleMode: "company" } });
+    expect(fallback.statusLine.titleMode).toBe("symbol");
+    expect(fallback.statusLine.volume).toBe(true);
   });
 
   it("resolves candle, grid, and interaction tokens over a theme", () => {
@@ -213,7 +226,7 @@ describe("chart settings", () => {
         },
       },
       scales: { mode: "sqrt" },
-      statusLine: { title: "no" },
+      statusLine: { title: "no", titleMode: "chart", volume: false },
       alerts: { alertLineStyle: "wavy" },
     });
     expect(normalized.appearance.watermarkOpacity).toBe(1);
@@ -228,6 +241,8 @@ describe("chart settings", () => {
     });
     expect(normalized.scales.mode).toBe("linear");
     expect(normalized.statusLine.title).toBe(true);
+    expect(normalized.statusLine.titleMode).toBe("symbol");
+    expect(normalized.statusLine.volume).toBe(false);
     expect(normalized.alerts.alertLineStyle).toBe("dashed");
   });
 
@@ -244,7 +259,7 @@ describe("chart settings", () => {
         lineStyle: "dotted",
         chartTypeOptions: { renkoBrickSize: 3, pointFigureReversal: 4 },
       },
-      statusLine: { chartValues: false, indicatorInputs: true },
+      statusLine: { chartValues: false, indicatorInputs: true, titleMode: "description", volume: false },
       scales: { mode: "percent", gridVertical: false },
       alerts: { showAlertLines: false, alertLineColor: "#ffaa00" },
       events: { showSplits: true },
@@ -262,6 +277,8 @@ describe("chart settings", () => {
     expect(parsed?.settings.symbol.chartTypeOptions.renkoBrickSize).toBe(3);
     expect(parsed?.settings.scales.mode).toBe("percent");
     expect(parsed?.settings.statusLine.indicatorInputs).toBe(true);
+    expect(parsed?.settings.statusLine.titleMode).toBe("description");
+    expect(parsed?.settings.statusLine.volume).toBe(false);
     expect(parsed?.settings.alerts.showAlertLines).toBe(false);
     expect(parsed?.settings.events.showSplits).toBe(true);
   });

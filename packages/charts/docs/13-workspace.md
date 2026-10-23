@@ -77,16 +77,17 @@ origin event.
 
 ## Per-cell chart chrome
 
-Every cell owns an inline legend and a bottom-center hover toolbar. The legend
-is chart chrome rather than a floating card: it has no panel background, border
-or shadow, and sits at the top-left of the chart canvas below the cell bar. It
-shows symbol · timeframe, chart type/description/market, OHLC, volume, dollar
-volume, change, change percent and last-day change, followed by generic study
-rows with color swatches, optional inputs and current values. Status-line
-settings still control visibility, title, description, market, values, change,
-last-day change, indicator titles/inputs/values and indicator backgrounds.
-Collapsing hides value and indicator rows while keeping symbol/timeframe
-visible; the state is stored per cell in the workspace document.
+Every cell owns an inline status line and a bottom-center hover toolbar. The
+status line is chart chrome rather than a floating card: it has no panel
+background, border or shadow, and sits at the top-left of the chart canvas. It
+shows a monogram badge, symbol · timeframe · compact exchange from feed
+metadata, OHLC, change, change percent, volume and an optional last-day row,
+followed by generic study rows with color swatches, optional inputs and current
+values. Status-line settings control visibility, title, title text mode
+(symbol/description), market/exchange, values, change, volume, last-day change,
+indicator titles/inputs/values and indicator backgrounds. Collapsing hides
+value and indicator rows while keeping the identity header visible; the state
+is stored per cell in the workspace document.
 
 The toolbar is hidden until the pointer enters a bottom-center proximity zone
 or keyboard focus/Tab reaches the chart. It is scoped to its own cell and
@@ -103,7 +104,7 @@ The shell stores one versioned workspace document under
   tracks;
 - all seven sync flags;
 - symbol, timeframe, chart type, theme, scale mode, chart-type options,
-  study instances, settings, the last viewport and legend-collapse state per
+  study instances, settings, the last viewport and status-line collapse state per
   cell. Newly created cells seed a visible generic volume study in the main-pane
   band. Legacy saved volume studies using the old separate-pane default are
   migrated to the band on restore.
@@ -134,7 +135,7 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   keeps a small active dot. The panel summary uses the symbol and interval as
   its heading; no per-chart title bar, numeric cell labels or "Active" badge
   are shown. The chart host fills the entire cell, and each cell owns its
-  inline legend and hover toolbar.
+  inline status line and hover toolbar.
 
 ## Verification
 
@@ -149,8 +150,8 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   picker, right-click cell 2/4 context routing and chart-settings targeting,
   vertical/horizontal splitter drags, live canvas non-blank sampling,
   resize-coalescing/count checks, viewport preservation, double-click/Home/End
-  resets, splitter reload persistence, per-cell inline legends/toolbars,
-  toolbar proximity/focus and viewport actions, legend collapse persistence,
+  resets, splitter reload persistence, per-cell inline status lines/toolbars,
+  toolbar proximity/focus and viewport actions, status-line collapse persistence,
   active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
   sync, same-scope drawing copy, layout transitions, reset and
   320/390/768/1440 overflow checks.
@@ -167,7 +168,7 @@ preset with a different axis count preserves leading ratios but not per-preset
 size memory. The shell theme remains app-wide; drawings copy the whole bucket
 rather than per-annotation merges; there is no cross-tab or cross-window
 synchronization; and only the Chromium verification target is exercised.
-Per-cell legend/toolbar chrome belongs to the reference workspace shell, not
+Per-cell status-line/toolbar chrome belongs to the reference workspace shell, not
 the bare `AtlasChart` export. Legend collapse is stored in the workspace
 document rather than the per-chart drawing document. Toolbar reveal uses
 pointer proximity and keyboard focus/Tab; a touch long-press affordance is not

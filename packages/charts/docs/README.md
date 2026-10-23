@@ -2,6 +2,8 @@
 
 This folder documents the chart engine and its standalone reference shell. The implementation is intentionally provider-neutral: the same contracts can be embedded in a host application later without importing host code here.
 
+Internal codenames used by older documents are historical labels only. The canonical handoff documents are `09-requirement-implementation-map.md`, `10-final-audit.md`, and `11-public-api.md`; they describe the requirement, implementation, and test evidence without relying on a product name.
+
 | Document | Purpose |
 | --- | --- |
 | `01-architecture.md` | Package boundaries, data/scale/layout/interaction contracts, rendering and persistence ownership. |

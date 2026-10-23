@@ -164,7 +164,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | Gap | Status | What changed |
 | --- | --- | --- |
 | D1 body movement | **Fixed** | Selected drawings translate from body drag; one command per completed drag. |
-| D2 style configuration | **Fixed** | Flat style extended with dash/fill/opacity/text/background/arrow/extend/endpoint/stats; a stationary draggable per-tool toolbar and a capability-filtered settings dialog expose live previews that coalesce into one command. Per-tool preset libraries remain future work. |
+| D2 style configuration | **Fixed** | Flat style extended with dash/fill/opacity/text/background/arrow/extend/endpoint/stats; a draggable per-tool toolbar with a user-owned persisted position (independent of drawing location/selection) and a capability-filtered settings dialog expose live previews that coalesce into one command. Per-tool preset libraries remain future work. |
 | D3 hidden/locked selection | **Fixed** | Hidden drawings are excluded from hit-testing; locked drawings can be selected but not edited, moved, reordered, or deleted. Selected anchors have larger handles and a distinct canvas hover state. |
 | D4 text/callout edit | **Fixed** | Double-clicking any drawing opens the expanded settings dialog; text/callout opens the Text tab for content, size, weight, alignment, color, and background. |
 | D5 multi-select/context menu | **Open** | Still single-selection and no copy/paste; z-order is now exposed through bring-forward/send-backward in the toolbar. |

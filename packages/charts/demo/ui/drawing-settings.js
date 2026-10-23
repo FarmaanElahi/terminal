@@ -21,6 +21,7 @@ const DASH_CYCLE = ["solid", "dashed", "dotted"];
 const ALIGN_CYCLE = ["left", "center", "right"];
 const ALIGN_ICON = { left: "align-left", center: "align-center", right: "align-right" };
 const DASH_LABEL = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
+const TOOLBAR_POSITION_KEY = "meridian:drawing-toolbar-position:v1";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const number = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -179,7 +180,8 @@ export class DrawingSettingsPanel {
     this.currentId = null;
     this.renderedType = null;
     this.placed = false;
-    this.lastHidden = null;
+    this.positionRestored = false;
+    this.savedToolbarPosition = this.loadToolbarPosition();
     this.drag = null;
     this.timer = null;
     this.dialogOpen = false;
@@ -245,6 +247,7 @@ export class DrawingSettingsPanel {
       if (!this.drag || event.pointerId !== this.drag.pointerId) return;
       this.$("#dtb-handle")?.releasePointerCapture?.(event.pointerId);
       this.drag = null;
+      this.saveToolbarPosition();
     };
     this.toolbar.addEventListener("pointerup", endDrag);
     this.toolbar.addEventListener("pointercancel", endDrag);
@@ -563,8 +566,6 @@ export class DrawingSettingsPanel {
       if (this.dialogOpen) this.closeDialog(true);
       this.currentId = null;
       this.renderedType = null;
-      this.placed = false;
-      this.lastHidden = null;
       return;
     }
     if (this.chart.tool !== "cursor") {
@@ -576,7 +577,6 @@ export class DrawingSettingsPanel {
     if (this.currentId !== drawing.id) {
       this.flush();
       this.currentId = drawing.id;
-      this.placed = false;
     }
     if (this.renderedType !== drawing.type) {
       this.toolbar.innerHTML = toolbarMarkup();
@@ -826,6 +826,31 @@ export class DrawingSettingsPanel {
     this.toolbar.style.top = `${Math.round(nextTop)}px`;
   }
 
+  loadToolbarPosition() {
+    try {
+      const raw = localStorage.getItem(TOOLBAR_POSITION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      const left = Number(parsed?.left);
+      const top = Number(parsed?.top);
+      return Number.isFinite(left) && Number.isFinite(top) ? { left, top } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveToolbarPosition() {
+    const left = Number.parseFloat(this.toolbar.style.left);
+    const top = Number.parseFloat(this.toolbar.style.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+    this.savedToolbarPosition = { left, top };
+    try {
+      localStorage.setItem(TOOLBAR_POSITION_KEY, JSON.stringify(this.savedToolbarPosition));
+    } catch {
+      // Position persistence is best-effort; the current style still applies.
+    }
+  }
+
   placeNearSelection() {
     const bounds = this.chart.getSelectionBounds();
     if (!bounds) return false;
@@ -848,10 +873,19 @@ export class DrawingSettingsPanel {
   }
 
   syncPlacement(drawing) {
-    const hidden = !!drawing.hidden;
-    if (this.lastHidden === true && !hidden) this.placed = false;
-    this.lastHidden = hidden;
-    if (!this.placed && this.placeNearSelection()) return;
+    void drawing;
+    // Position is independent of the selected drawing. Use the last user-moved
+    // position, otherwise place once near the first selection and keep it.
+    if (!this.positionRestored && this.savedToolbarPosition) {
+      this.setToolbarPosition(this.savedToolbarPosition.left, this.savedToolbarPosition.top);
+      this.positionRestored = true;
+      this.placed = true;
+      return;
+    }
+    if (!this.placed && this.placeNearSelection()) {
+      this.positionRestored = true;
+      return;
+    }
     this.clampToShell();
   }
 }

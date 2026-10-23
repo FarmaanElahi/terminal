@@ -39,6 +39,7 @@ await page.evaluate(() => {
   localStorage.removeItem("meridian:workspace:v1");
   localStorage.removeItem("meridian:workspace:panel");
   localStorage.removeItem("meridian:theme");
+  localStorage.removeItem("meridian:drawing-toolbar-position:v1");
   localStorage.removeItem("terminal.alerts.v1:definitions");
   localStorage.removeItem("terminal.alerts.v1:events");
   localStorage.removeItem("terminal.alerts.v1:states");
@@ -499,6 +500,66 @@ if (draggedToolbarBox.x < chartBox.x - 1 || draggedToolbarBox.y < chartBox.y - 1
   throw new Error("Dragged drawing toolbar left the chart viewport.");
 }
 report.toolbarDrag = { before: toolbarBox, after: draggedToolbarBox };
+
+// The toolbar position is user-owned, not drawing-owned. Selecting another
+// drawing must not place it near that drawing, and the position is persisted.
+const toolbarPersistence = await page.evaluate(() => {
+  const chart = window.__chart;
+  const first = chart.drawings[0];
+  if (!first) return null;
+  const shellRect = document.querySelector(".chart-shell").getBoundingClientRect();
+  const position = JSON.parse(localStorage.getItem("meridian:drawing-toolbar-position:v1") || "null");
+  const secondId = chart.addDrawing({
+    ...JSON.parse(JSON.stringify(first)),
+    id: "toolbar-fixed-position-second",
+  });
+  return {
+    firstId: first.id,
+    secondId,
+    shell: { left: shellRect.left, top: shellRect.top },
+    position,
+  };
+});
+if (!toolbarPersistence?.position) throw new Error("Drawing toolbar position was not persisted after dragging.");
+await page.waitForTimeout(140);
+const toolbarAfterSecondSelection = await page.locator("#drawing-toolbar").boundingBox();
+if (!toolbarAfterSecondSelection) throw new Error("Drawing toolbar disappeared when selecting a second drawing.");
+if (
+  Math.abs(toolbarAfterSecondSelection.x - draggedToolbarBox.x) > 1 ||
+  Math.abs(toolbarAfterSecondSelection.y - draggedToolbarBox.y) > 1
+) {
+  throw new Error(`Drawing toolbar moved with the newly selected drawing: ${JSON.stringify({ before: draggedToolbarBox, after: toolbarAfterSecondSelection })}`);
+}
+if (
+  Math.abs(toolbarPersistence.position.left - (draggedToolbarBox.x - toolbarPersistence.shell.left)) > 2 ||
+  Math.abs(toolbarPersistence.position.top - (draggedToolbarBox.y - toolbarPersistence.shell.top)) > 2
+) {
+  throw new Error(`Drawing toolbar saved position is wrong: ${JSON.stringify(toolbarPersistence)}`);
+}
+await page.evaluate(({ secondId, firstId }) => {
+  const chart = window.__chart;
+  chart.removeDrawing(secondId);
+  chart.selectDrawing(firstId);
+}, toolbarPersistence);
+await page.waitForTimeout(100);
+await page.evaluate(() => window.__chart.selectDrawing(null));
+await page.waitForTimeout(100);
+const toolbarHiddenWithoutSelection = await page.locator("#drawing-toolbar").isHidden();
+if (!toolbarHiddenWithoutSelection) throw new Error("Drawing toolbar stayed visible without an active drawing.");
+await page.evaluate((firstId) => window.__chart.selectDrawing(firstId), toolbarPersistence.firstId);
+await page.waitForTimeout(120);
+const toolbarAfterReselect = await page.locator("#drawing-toolbar").boundingBox();
+if (!toolbarAfterReselect ||
+    Math.abs(toolbarAfterReselect.x - draggedToolbarBox.x) > 1 ||
+    Math.abs(toolbarAfterReselect.y - draggedToolbarBox.y) > 1) {
+  throw new Error(`Drawing toolbar lost its fixed position after reselection: ${JSON.stringify({ before: draggedToolbarBox, after: toolbarAfterReselect })}`);
+}
+report.toolbarFixedPosition = {
+  ...toolbarPersistence,
+  box: toolbarAfterSecondSelection,
+  hiddenWithoutSelection: toolbarHiddenWithoutSelection,
+  afterReselect: toolbarAfterReselect,
+};
 
 // Toolbar style controls update live and coalesce to single commands.
 await page.locator("#dtb-color").evaluate((input) => {

@@ -354,7 +354,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - a price alert fires on a pushed simulated tick and records history;
 - price-axis drag enters manual scale mode and double-click clears it;
 - all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
-- the floating toolbar adapts per tool, stays fixed while the drawing body moves, drags within the viewport, previews style, opens only applicable settings tabs, commits coordinate edits as one undo command, and enforces lock/hide;
+- the floating toolbar adapts per tool, stays fixed while the drawing body moves, uses one user-moved position independent of drawing selection/location, persists that position, hides when no drawing is selected, drags within the viewport, previews style, opens only applicable settings tabs, commits coordinate edits as one undo command, and enforces lock/hide;
 - anchor hover changes the canvas cursor to `default`, paints a distinct handle state, and returns to `move` over bodies and `grab` over empty space;
 - double-clicking a line or text drawing opens the settings dialog without resetting the view;
 - keyboard-only trend-line placement and undo; drawings and generic study config (including volume) survive reload;

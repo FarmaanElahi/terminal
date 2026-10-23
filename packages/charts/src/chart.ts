@@ -328,7 +328,7 @@ export class AtlasChart {
   destroyed = false;
   raf = 0;
   dirty: DirtyState = { grid: true, data: true, drawings: true, overlay: true };
-  readonly stats = { frameMs: 0 };
+  readonly stats = { frameMs: 0, resizeCount: 0, resizeSkipped: 0, resizePaintCount: 0, resizeScheduled: 0 };
   readonly storageKey: string;
   private _legendKey = "";
   private _viewportKey = "";
@@ -350,6 +350,9 @@ export class AtlasChart {
   private _inertiaLast = 0;
   private _hoveredDrawingId: string | null = null;
   private _storage: Storage | null = null;
+  private _resizeFrame = 0;
+  private _resizeKey = "";
+  private _resizing = false;
   private _stateStorageKey: string;
   private _persistTimer: ReturnType<typeof setTimeout> | null = null;
   private _a11y: HTMLElement | null = null;
@@ -796,9 +799,19 @@ export class AtlasChart {
   }
 
   private _observeResize(): void {
-    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver = new ResizeObserver(() => this._queueResize());
     this.resizeObserver.observe(this.host);
-    requestAnimationFrame(() => this.resize());
+    this._queueResize();
+  }
+
+  /** Coalesce every ResizeObserver burst into one resize/paint per frame. */
+  private _queueResize(): void {
+    if (this.destroyed || this._resizeFrame) return;
+    this._resizeFrame = requestAnimationFrame(() => {
+      this._resizeFrame = 0;
+      this.resize();
+    });
+    this.stats.resizeScheduled += 1;
   }
 
   async loadData({ quiet = false } = {}): Promise<void> {
@@ -840,24 +853,48 @@ export class AtlasChart {
   }
 
   resize(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this._resizing) return;
     const rect = this.host.getBoundingClientRect();
     this._hostRect = rect;
     const width = Math.max(220, Math.floor(rect.width));
     const height = Math.max(240, Math.floor(rect.height));
-    if (!width || !height) return;
-    const length = this._seriesLength();
-    const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.layers.resize(width, height, dpr);
-    this.layout = computeLayout(width, height, this._studyPaneDescriptors());
-    this.timeScale.setBounds(0, this.layout.plotWidth);
-    this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
-    if (length) {
-      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
-      this.timeScale.clampToData(length);
+    if (!width || !height) return;
+    const key = `${width}x${height}@${dpr}`;
+    if (this.layout && key === this._resizeKey) {
+      this.stats.resizeSkipped += 1;
+      return;
     }
-    this.invalidate("full");
+    this._resizing = true;
+    try {
+      const length = this._seriesLength();
+      const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
+      this.layers.resize(width, height, dpr);
+      this.layout = computeLayout(width, height, this._studyPaneDescriptors());
+      this.timeScale.setBounds(0, this.layout.plotWidth);
+      this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+      if (length) {
+        // Keep the current zoom/first bar; only follow-latest cells stay
+        // pinned to the right edge when the plot width changes.
+        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+        this.timeScale.clampToData(length);
+      }
+      this._resizeKey = key;
+      this.stats.resizeCount += 1;
+      this.dirty = { grid: true, data: true, drawings: true, overlay: true };
+      if (this.layout && length) {
+        // Paint in this same task: canvas backing-store changes clear pixels,
+        // so deferring to a later rAF would present a blank frame.
+        if (this.raf) {
+          cancelAnimationFrame(this.raf);
+          this.raf = 0;
+        }
+        this._frame();
+        this.stats.resizePaintCount += 1;
+      }
+    } finally {
+      this._resizing = false;
+    }
   }
 
   invalidate(level = "full"): void {
@@ -2654,6 +2691,8 @@ export class AtlasChart {
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: this.timeframe });
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this._resizeFrame);
+    this._resizeFrame = 0;
     this.resizeObserver?.disconnect();
     const canvas = this.layers.overlayCanvas;
     canvas.removeEventListener("pointerdown", this._onPointerDown);

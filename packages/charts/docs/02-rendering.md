@@ -561,8 +561,9 @@ interface ChartTheme {
 
 ## 15. DPI, resize, and lifecycle details
 
-- Use `ResizeObserver` on the container; coalesce resizes with the frame scheduler.
-- On resize: recompute layout, resize all canvases, reapply context transforms, rebase viewport if pinned to right, preserve pane proportions, and repaint.
+- Use `ResizeObserver` on the container; coalesce observer bursts into one rAF and dedupe integer CSS size + DPR before doing work.
+- `LayerStack.resize` only assigns `canvas.width`/`height` when the backing dimensions actually change, then reapplies the DPR transform. Reassigning dimensions clears pixels, so redundant resizes must be no-ops.
+- On a real resize: recompute layout, resize canvases, reapply context transforms, rebase viewport if pinned to right, preserve pane proportions, and repaint synchronously in the same cycle. Never defer the repaint after clearing a backing store or the browser can present a blank frame.
 - Detect DPR changes (window moved between monitors): compare `devicePixelRatio` each resize/paint; rebuild backing stores once when it changes.
 - Avoid resetting `ctx` state per painter: each painter saves/restores only what it changes; the layer pipeline resets transform at the start of a frame.
 - Clear with `ctx.clearRect(0,0,cssWidth,cssHeight)` after setting transform to identity? In the spike, clear with `setTransform(1,0,0,1,0,0)` and device dimensions, then restore the DPR transform. Document this to avoid half-cleared edges.

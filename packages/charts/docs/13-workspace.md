@@ -4,8 +4,8 @@ The reference shell can host more than one independent `AtlasChart`. The
 workspace state lives in `src/core/workspace.ts` and has no DOM dependency; the
 shell controller in `demo/ui/workspace.js` mounts, unmounts, persists and
 synchronizes chart instances around it. Charts sit flush in one grid with
-zero gap/padding, thin splitter lines and a circular active-cell dot rather than
-numeric or "Active" text labels. The layout picker is preview-only; accessible
+zero gap/padding, thin splitter lines, a subtle active-cell outline and no
+per-chart title bar, numeric labels or "Active" text. The layout picker is preview-only; accessible
 names and tooltips carry the preset name and count.
 
 ## Layouts
@@ -39,7 +39,7 @@ Each axis stores normalized weights (summing to 1) in `WorkspaceState.tracks`.
 unit tests. The shell overlays 9px hit areas on the 1px divider lines:
 
 - pointer drag adjusts the two adjacent tracks, clamped to at least 220px wide
-  or 245px tall (chart host minimum plus cell bar), while charts resize live;
+  or 240px tall (the chart's minimum host size), while charts resize live;
 - Arrow keys adjust by 2% (Shift: 5%), Home resets the focused axis, End resets
   both axes, and double-click equalizes the divider pair;
 - splitters use `role="separator"`, expose `aria-valuetext`, and keep
@@ -111,9 +111,10 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
 - Cell widths/rows use normalized `fr` tracks with `minmax(0, 1fr)` fallback,
   so canvases never force horizontal page overflow at 1440, 768, 390 or 320
   CSS pixels. In single-column mode all splitters are hidden.
-- The active cell is indicated by a small accent dot in the cell bar and cell
-  list, plus a subtle accent outline. The panel summary uses the symbol and
-  interval as its heading; no numeric cell labels or "Active" badge are shown.
+- The active cell is indicated by a subtle accent outline; the panel cell list
+  keeps a small active dot. The panel summary uses the symbol and interval as
+  its heading; no per-chart title bar, numeric cell labels or "Active" badge
+  are shown. The chart host fills the entire cell.
 
 ## Verification
 
@@ -123,13 +124,21 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   clamping, boundary movement/reset, layout reconciliation and persistence.
 - `tests/integration/workspace-persistence.test.ts`: storage round trip of
   layout, cell state, active cell, flags and per-cell chart documents.
-- `scripts/verify.mjs`: 2×2 creation, zero gap/padding, absence of numeric and
-  "Active" labels, preview-only layout picker, right-click cell 2/4 context
-  routing and chart-settings targeting, vertical/horizontal splitter drags,
-  chart resizing, double-click/Home/End resets, splitter reload persistence,
-  active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
-  sync, same-scope drawing copy, layout transitions, reset and 320/390/768/1440
-  overflow checks.
+- `scripts/verify.mjs`: 2×2 creation, zero gap/padding, no cell bar or
+  numeric/"Active" labels, chart host filling each cell, preview-only layout
+  picker, right-click cell 2/4 context routing and chart-settings targeting,
+  vertical/horizontal splitter drags, live canvas non-blank sampling,
+  resize-coalescing/count checks, viewport preservation, double-click/Home/End
+  resets, splitter reload persistence, active-cell switching,
+  symbol/interval/chart-type/crosshair/time/pan-zoom sync, same-scope drawing
+  copy, layout transitions, reset and 320/390/768/1440 overflow checks.
+
+Resize pipeline: `ResizeObserver` callbacks are coalesced to one rAF,
+integer CSS size + DPR keys dedupe no-ops, `LayerStack.resize` avoids redundant
+backing-store assignments, and an actual resize paints synchronously in the
+same cycle so cleared canvases are never presented. The workspace relies on
+these observers rather than issuing duplicate manual `chart.resize()` calls
+during splitter drags.
 
 Known limits: splitter sizes are normalized fractions, so switching to a
 preset with a different axis count preserves leading ratios but not per-preset

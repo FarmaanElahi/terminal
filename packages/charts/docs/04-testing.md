@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 168 passing
+### 3.1 Unit tests: 175 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -316,9 +316,9 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - keyboard-only trend-line placement and undo; drawings and generic study config (including volume) survive reload;
 - quick study toggles stay in sync with persisted instances after reload;
 - 500 drawings load and render within the reference frame budget;
-- a 2×2 workspace creates four charts with zero grid gap/padding, no numeric or "Active" cell labels, preview-only layout choices and two splitters;
+- a 2×2 workspace creates four charts with zero grid gap/padding, no per-chart title bar, no numeric or "Active" cell labels, preview-only layout choices and two splitters; chart hosts fill their cells;
 - right-clicking cells 2 and 4 activates the correct chart, opens its menu, and chart settings target that chart;
-- vertical/horizontal splitter drags resize cells and live charts; double-click, Arrow, Home and End resets work and tracks survive reload;
+- vertical/horizontal splitter drags resize cells and live charts; every animation frame samples non-blank grid/data canvases, resize counts stay coalesced, redundant `resize()` calls are no-ops, and the viewport is preserved; double-click, Arrow, Home and End resets work and tracks survive reload;
 - symbol, interval, chart-type, crosshair, time and pan/zoom sync update linked cells without console errors;
 - drawings sync copies within the matching symbol/timeframe bucket and skips a different interval;
 - workspace layout, per-cell state, active cell, sync flags, splitter tracks, viewport and drawings survive reload;

@@ -23,7 +23,7 @@ export const WORKSPACE_STORAGE_KEY = "meridian:workspace:v1";
 const PANEL_STORAGE_KEY = "meridian:workspace:panel";
 const SAVE_DELAY = 260;
 const MIN_CELL_PX = 220;
-const CELL_BAR_PX = 25;
+const MIN_CELL_HEIGHT = 240;
 const SPLITTER_HIT_PX = 9;
 
 const CHART_EVENTS = [
@@ -147,7 +147,6 @@ export function mountWorkspace(options) {
   grid.appendChild(splitterLayer);
   let splitterNodes = [];
   let splitterKey = "";
-  let chartResizeFrame = 0;
   let trackFrame = 0;
   let pendingTrackUpdate = null;
 
@@ -229,15 +228,12 @@ export function mountWorkspace(options) {
     }
   }
 
-  function updateBar(cellId) {
+  function updateCellMeta(cellId) {
     const cell = cellState(cellId);
     const record = elements.get(cellId);
     if (!cell || !record) return;
     const chart = charts.get(cellId);
     const label = cellLabel(cell, chart);
-    record.title.textContent = label.title;
-    record.detail.textContent = label.detail;
-    record.label.title = label.full;
     record.el.setAttribute("aria-label", `Chart ${label.full}`);
     record.host.setAttribute("aria-label", `Chart ${label.full}`);
     record.el.dataset.cellSymbol = chart?.symbol ?? cell.symbol;
@@ -375,7 +371,7 @@ export function mountWorkspace(options) {
   }
 
   function minTrackFraction(axis) {
-    const minimum = axis === "rows" ? MIN_CELL_PX + CELL_BAR_PX : MIN_CELL_PX;
+    const minimum = axis === "rows" ? MIN_CELL_HEIGHT : MIN_CELL_PX;
     return Math.min(0.45, Math.max(0.02, minimum / Math.max(1, axisLength(axis))));
   }
 
@@ -408,7 +404,6 @@ export function mountWorkspace(options) {
   function applyTrackSizes(axis, sizes) {
     state = setWorkspaceTrackSizes(state, axis, resolveTrackSizes(axis, sizes));
     applyGrid();
-    resizeChartsSoon();
     scheduleSave();
     options.onStateChange?.(captureState());
   }
@@ -420,7 +415,6 @@ export function mountWorkspace(options) {
     if (!pending) return;
     state = setWorkspaceTrackSizes(state, pending.axis, resolveTrackSizes(pending.axis, pending.sizes));
     applyGrid();
-    resizeChartsSoon();
   }
 
   function flushTrackUpdate() {
@@ -430,15 +424,6 @@ export function mountWorkspace(options) {
     }
     applyPendingTracks();
     scheduleSave();
-  }
-
-  function resizeChartsSoon() {
-    if (chartResizeFrame) return;
-    chartResizeFrame = requestAnimationFrame(() => {
-      chartResizeFrame = 0;
-      for (const chart of charts.values()) chart.resize();
-      positionSplitters();
-    });
   }
 
   function positionSplitters() {
@@ -497,7 +482,6 @@ export function mountWorkspace(options) {
     if (crossingSplitter(clientX, clientY, axis)) {
       state = resetWorkspaceTrackSizes(state);
       applyGrid();
-      resizeChartsSoon();
       scheduleSave();
       options.onStateChange?.(captureState());
       node.focus({ preventScroll: true });
@@ -536,7 +520,6 @@ export function mountWorkspace(options) {
       event.stopPropagation();
       state = resetWorkspaceTrackSizes(state);
       applyGrid();
-      resizeChartsSoon();
       scheduleSave();
       options.onStateChange?.(captureState());
       node.focus({ preventScroll: true });
@@ -674,7 +657,6 @@ export function mountWorkspace(options) {
       const active = id === state.activeCellId;
       record.el.classList.toggle("is-active", active);
       record.el.setAttribute("aria-current", active ? "true" : "false");
-      record.bar.classList.toggle("is-active", active);
     }
     if (grid) grid.dataset.activeCell = state.activeCellId;
     renderActiveSummary();
@@ -705,7 +687,7 @@ export function mountWorkspace(options) {
       const previousTimeframe = cell.timeframe;
       cell.symbol = payload.symbol;
       cell.timeframe = payload.timeframe;
-      updateBar(cell.id);
+      updateCellMeta(cell.id);
       renderPanel();
       if (payload.symbol !== previousSymbol) {
         applyChange(cell, { kind: "symbol", symbol: payload.symbol });
@@ -716,7 +698,7 @@ export function mountWorkspace(options) {
     } else if (event === "chartType") {
       const previousChartType = cell.chartType;
       cell.chartType = payload;
-      updateBar(cell.id);
+      updateCellMeta(cell.id);
       renderActiveSummary();
       renderCellList();
       if (payload !== previousChartType) {
@@ -880,7 +862,7 @@ export function mountWorkspace(options) {
       if (flags.viewport || flags.time) {
         scheduleAlignedViewport(id, target, source, { viewport, fromTime, toTime, flags });
       }
-      updateBar(id);
+      updateCellMeta(id);
     }
   }
 
@@ -921,42 +903,25 @@ export function mountWorkspace(options) {
     el.dataset.cellId = cell.id;
     el.setAttribute("role", "group");
     el.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
-    const bar = document.createElement("div");
-    bar.className = "chart-cell__bar";
-    const title = document.createElement("span");
-    title.className = "chart-cell__title";
-    const detail = document.createElement("span");
-    detail.className = "chart-cell__detail";
-    const label = document.createElement("span");
-    label.className = "chart-cell__label";
-    label.append(title, detail);
-    const dot = document.createElement("span");
-    dot.className = "chart-cell__active-dot";
-    dot.setAttribute("aria-hidden", "true");
-    bar.append(label, dot);
     const host = document.createElement("div");
     host.className = "chart-host";
     host.dataset.chartHost = cell.id;
     host.setAttribute("aria-label", `Chart ${cell.symbol} ${cell.timeframe}`);
     if (cell.id === "cell-1") host.id = "chart-host";
-    el.append(bar, host);
+    el.append(host);
     grid.appendChild(el);
 
     const rawOptions = options.chartOptions?.(cell) ?? {};
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     charts.set(cell.id, chart);
-    elements.set(cell.id, { el, bar, host, title, detail, label, dot });
-    updateBar(cell.id);
+    elements.set(cell.id, { el, host });
+    updateCellMeta(cell.id);
 
     if (cell.scaleMode && chart.scaleMode !== cell.scaleMode) chart.setScaleMode(cell.scaleMode);
     if (cell.viewport) scheduleViewportRestore(cell.id, chart, cell.viewport);
     el.addEventListener("pointerdown", () => activate(cell.id), true);
     el.addEventListener("focusin", () => activate(cell.id), true);
-    bar.addEventListener("click", () => {
-      activate(cell.id);
-      chart.host.focus({ preventScroll: true });
-    });
     return chart;
   }
 
@@ -1020,9 +985,6 @@ export function mountWorkspace(options) {
     alignAddedCells(mounted);
     applyGrid();
     renderPanel();
-    requestAnimationFrame(() => {
-      for (const chart of charts.values()) chart.resize();
-    });
     saveNow();
     options.onStateChange?.(captureState());
     markSyncReady();
@@ -1048,9 +1010,6 @@ export function mountWorkspace(options) {
         // Ignore storage failures.
       }
     }
-    requestAnimationFrame(() => {
-      for (const chart of charts.values()) chart.resize();
-    });
   }
 
   function reset() {
@@ -1076,9 +1035,6 @@ export function mountWorkspace(options) {
     applyGrid();
     renderPanel();
     activate(state.activeCellId, true);
-    requestAnimationFrame(() => {
-      for (const chart of charts.values()) chart.resize();
-    });
     saveNow();
     options.onStateChange?.(captureState());
     markSyncReady();
@@ -1091,14 +1047,12 @@ export function mountWorkspace(options) {
     windowResizeFrame = requestAnimationFrame(() => {
       windowResizeFrame = 0;
       applyGrid();
-      for (const chart of charts.values()) chart.resize();
     });
   }
 
   function destroy() {
     destroyed = true;
     if (saveTimer) clearTimeout(saveTimer);
-    if (chartResizeFrame) cancelAnimationFrame(chartResizeFrame);
     if (trackFrame) cancelAnimationFrame(trackFrame);
     if (windowResizeFrame) cancelAnimationFrame(windowResizeFrame);
     for (const id of [...charts.keys()]) destroyCell(id);

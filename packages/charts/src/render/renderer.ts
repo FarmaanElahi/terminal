@@ -261,6 +261,9 @@ interface Layer {
 export class LayerStack {
   readonly host: HTMLElement;
   readonly layers: Record<LayerName, Layer>;
+  private _pixelWidth = 0;
+  private _pixelHeight = 0;
+  private _dpr = 0;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -275,12 +278,36 @@ export class LayerStack {
     return this.layers.overlay.canvas;
   }
 
-  resize(width: number, height: number, dpr: number): void {
+  /**
+   * Resize backing stores only when their integer pixel dimensions or DPR
+   * actually change. Reassigning `canvas.width` clears the canvas, so a
+   * redundant host resize must not destroy the current frame.
+   */
+  resize(width: number, height: number, dpr: number): boolean {
+    const pixelWidth = Math.max(1, Math.round(width * dpr));
+    const pixelHeight = Math.max(1, Math.round(height * dpr));
+    const dprChanged = this._dpr !== dpr;
+    let changed = false;
     for (const { canvas, ctx } of Object.values(this.layers)) {
-      canvas.width = Math.max(1, Math.round(width * dpr));
-      canvas.height = Math.max(1, Math.round(height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      let layerChanged = false;
+      if (canvas.width !== pixelWidth) {
+        canvas.width = pixelWidth;
+        layerChanged = true;
+      }
+      if (canvas.height !== pixelHeight) {
+        canvas.height = pixelHeight;
+        layerChanged = true;
+      }
+      if (layerChanged || dprChanged) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      changed = changed || layerChanged;
     }
+    const metricsChanged = this._pixelWidth !== pixelWidth || this._pixelHeight !== pixelHeight || dprChanged;
+    this._pixelWidth = pixelWidth;
+    this._pixelHeight = pixelHeight;
+    this._dpr = dpr;
+    return changed || metricsChanged;
   }
 
   clear(name: LayerName, width: number, height: number): void {

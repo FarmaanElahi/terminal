@@ -27,7 +27,7 @@ const chart = new AtlasChart(hostElement, {
 | Method | Purpose |
 | --- | --- |
 | `loadData({ quiet? })` | Load the current symbol/timeframe through the feed. |
-| `resize()` | Recompute layout and DPR backing stores. |
+| `resize()` | Recompute layout and DPR backing stores. Idempotent for unchanged integer CSS size + DPR; a real resize repaints synchronously so canvas clears are never presented blank. |
 | `destroy()` | Release listeners, observers, storage hooks, and canvases. |
 | `setSymbol(symbol)` | Switch symbol; drawings are keyed by symbol/timeframe. |
 | `setTimeframe(timeframe)` | Switch `1D` / `1W` / `1M`. |
@@ -160,7 +160,8 @@ workspace:
 
 The reference controller lives in `demo/ui/workspace.js` and stores the
 workspace under `meridian:workspace:v1`. The shell renders a flush grid with
-pointer/keyboard/double-click splitters and subtle circular active markers. See
+pointer/keyboard/double-click splitters, a subtle active-cell outline and no
+per-chart title bar. See
 [`13-workspace.md`](13-workspace.md) for the sync matrix and persistence
 details.
 

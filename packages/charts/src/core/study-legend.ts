@@ -25,6 +25,8 @@ export interface StudyLegendRow {
   visible: boolean;
   pane: "main" | "separate";
   scale: string;
+  /** Compact input summary for titles/legend, e.g. "20, close". */
+  inputsLabel?: string;
   plots: StudyLegendPlot[];
   error?: string;
   warning?: string;
@@ -95,6 +97,17 @@ export function studyLegendRows(
     const profileValue = profile?.pointOfControl != null ? `POC ${profile.pointOfControl.toFixed(2)}` : null;
     const color = primary?.color
       ?? (profile ? theme.accent : theme.muted);
+    const inputsLabel = evaluation.definition.inputs
+      .map((input) => {
+        const value = evaluation.instance.inputs[input.id] ?? input.default;
+        if (value == null || value === "") return null;
+        if (input.type === "color") return null;
+        if (input.type === "boolean") return value ? input.label : null;
+        return String(value);
+      })
+      .filter((value): value is string => value !== null)
+      .slice(0, 4)
+      .join(", ");
     return {
       id: evaluation.instance.id,
       type: evaluation.instance.type,
@@ -104,6 +117,7 @@ export function studyLegendRows(
       visible: config.visible,
       pane: config.pane,
       scale: config.scale,
+      ...(inputsLabel ? { inputsLabel } : {}),
       plots,
       ...(evaluation.error ? { error: evaluation.error.message } : {}),
       ...(evaluation.warning ? { warning: evaluation.warning.message } : {}),

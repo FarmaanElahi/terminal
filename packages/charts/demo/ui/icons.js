@@ -53,6 +53,20 @@ const paths = {
   dash: '<path d="M3 12h4M10 12h4M17 12h4"/>',
   pencil: '<path d="m4 20 4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10zM13.5 6.5l3 3"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
+  candles:
+    '<path d="M7 3v3M7 18v3M17 5v3M17 16v3"/><rect x="4.5" y="6" width="5" height="12" rx="1"/><rect x="14.5" y="8" width="5" height="8" rx="1"/>',
+  status:
+    '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="18" r="2"/>',
+  scale:
+    '<path d="M4 20V4M4 20h16"/><path d="M7 16l4-5 3 2 5-6"/><path d="M16 7h3v3"/>',
+  canvas:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 15.5 9 10l4 3.5 3-3 4.5 5"/><circle cx="8" cy="8" r="1.4"/>',
+  trade:
+    '<path d="M4 8h13l-3-3M20 16H7l3 3"/><circle cx="5" cy="8" r="1.6"/><circle cx="19" cy="16" r="1.6"/>',
+  bell:
+    '<path d="M6 10a6 6 0 0 1 12 0v4l2 3H4l2-3z"/><path d="M10 20h4"/>',
+  calendar:
+    '<rect x="3.5" y="5.5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3.5v4M16 3.5v4"/><path d="M8 14h2M14 14h2M8 17.5h2M14 17.5h2"/>',
 };
 
 export function icon(name, size = 18) {

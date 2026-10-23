@@ -3,7 +3,7 @@
 import type { ChartType, Drawing, Timeframe } from "./types.js";
 import { isChartType } from "./chart-types.js";
 import type { ChartSettings } from "./chart-settings.js";
-import { DEFAULT_CHART_SETTINGS, mergeChartSettings } from "./chart-settings.js";
+import { DEFAULT_CHART_SETTINGS, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
 import type { StudyInputValue, StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
 
 export interface CompareDocument {
@@ -108,43 +108,7 @@ function parseDrawingBucket(value: unknown): Drawing[] {
 }
 
 function parseSettings(value: unknown): ChartSettings {
-  if (!isRecord(value)) return mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
-  const appearance = isRecord(value.appearance) ? value.appearance : {};
-  const interaction = isRecord(value.interaction) ? value.interaction : {};
-  const stringOrNull = (input: unknown): string | null => (typeof input === "string" ? input : null);
-  const booleanOr = (input: unknown, fallback: boolean): boolean => (typeof input === "boolean" ? input : fallback);
-  const numberOr = (input: unknown, fallback: number): number =>
-    typeof input === "number" && Number.isFinite(input) ? input : fallback;
-  const styleOr = (input: unknown, fallback: "solid" | "dashed" | "dotted"): "solid" | "dashed" | "dotted" =>
-    input === "solid" || input === "dashed" || input === "dotted" ? input : fallback;
-  return {
-    appearance: {
-      background: stringOrNull(appearance.background),
-      paneBackground: stringOrNull(appearance.paneBackground),
-      axisBackground: stringOrNull(appearance.axisBackground),
-      gridColor: stringOrNull(appearance.gridColor),
-      gridVisible: booleanOr(appearance.gridVisible, true),
-      gridStyle: styleOr(appearance.gridStyle, "solid"),
-      axisTextColor: stringOrNull(appearance.axisTextColor),
-      axisLineColor: stringOrNull(appearance.axisLineColor),
-      candleUp: stringOrNull(appearance.candleUp),
-      candleDown: stringOrNull(appearance.candleDown),
-      wickUp: stringOrNull(appearance.wickUp),
-      wickDown: stringOrNull(appearance.wickDown),
-      volumeUp: stringOrNull(appearance.volumeUp),
-      volumeDown: stringOrNull(appearance.volumeDown),
-      volumeOpacity: numberOr(appearance.volumeOpacity, 1),
-      crosshairColor: stringOrNull(appearance.crosshairColor),
-      crosshairStyle: styleOr(appearance.crosshairStyle, "dashed"),
-      lastPriceVisible: booleanOr(appearance.lastPriceVisible, true),
-      lastPriceColor: stringOrNull(appearance.lastPriceColor),
-      watermarkVisible: booleanOr(appearance.watermarkVisible, true),
-    },
-    interaction: {
-      wheelMode: interaction.wheelMode === "pan" ? "pan" : "zoom",
-      momentum: booleanOr(interaction.momentum, true),
-    },
-  };
+  return normalizeChartSettings(value);
 }
 
 /** Parse v1 and migrate a small v0 shape used by early drawing-only exports. */

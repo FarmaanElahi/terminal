@@ -11,9 +11,7 @@ const result = await build({
   target: ["es2020"],
   write: false,
   sourcemap: false,
-  minify: false,
-  // Keep the self-contained reference artifact small without renaming symbols.
-  minifyWhitespace: true,
+  minify: true,
   legalComments: "none",
 });
 

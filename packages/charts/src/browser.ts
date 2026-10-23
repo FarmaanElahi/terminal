@@ -13,7 +13,32 @@ export type {
   ViewportSnapshot,
 } from "./chart.js";
 export type { AlertDefinition, AlertEvent } from "./core/alerts.js";
-export type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
+export {
+  DEFAULT_CHART_SETTINGS,
+  applyChartSymbolPreset,
+  chartSymbolFamily,
+  cloneChartSettings,
+  mergeChartSettings,
+  normalizeChartSettings,
+  resolveChartTheme,
+  symbolPresetsForChartType,
+} from "./core/chart-settings.js";
+export type {
+  BarWidthStyle,
+  ChartAlertsSettings,
+  ChartAppearanceSettings,
+  ChartEventsSettings,
+  ChartInteractionSettings,
+  ChartScalesSettings,
+  ChartSettings,
+  ChartSettingsPatch,
+  ChartStatusLineSettings,
+  ChartSymbolFamily,
+  ChartSymbolPresetDefinition,
+  ChartSymbolSettings,
+  ChartTradingSettings,
+  GridStyle,
+} from "./core/chart-settings.js";
 export type { CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
 export type { ReplaySnapshot } from "./core/replay.js";

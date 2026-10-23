@@ -3,10 +3,11 @@ import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { DrawingSettingsPanel } from "./drawing-settings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
-import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
-import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
+import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
+import { SYMBOLS, SYMBOL_INFO, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
+import { createChartSettingsDialog } from "./chart-settings-dialog.js";
 import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.js";
 
 const STUDY_META = [
@@ -142,20 +143,24 @@ export function mountApp(root) {
 
         <div class="legend" id="legend" aria-live="polite">
           <div class="legend__head">
+            <span class="legend__logo" id="legend-logo" aria-hidden="true">${icon("candles", 14)}</span>
             <span class="legend__symbol" id="legend-symbol">NVDA</span>
             <span class="legend__tf" id="legend-tf">1D</span>
             <span class="legend__type" id="legend-type">Candles</span>
-            <span class="legend__venue">NASDAQ</span>
-            <span class="legend__sim">SIM</span>
+            <span class="legend__desc" id="legend-desc">NVIDIA</span>
+            <span class="legend__market" id="legend-market"><span class="legend__venue">NASDAQ</span><span class="legend__sim">SIM</span></span>
           </div>
           <div class="legend__row">
-            <span class="ohlc"><i>O</i><b id="lg-o">—</b></span>
-            <span class="ohlc"><i>H</i><b id="lg-h">—</b></span>
-            <span class="ohlc"><i>L</i><b id="lg-l">—</b></span>
-            <span class="ohlc"><i>C</i><b id="lg-c">—</b></span>
+            <span class="legend__ohlc" id="legend-ohlc">
+              <span class="ohlc"><i>O</i><b id="lg-o">—</b></span>
+              <span class="ohlc"><i>H</i><b id="lg-h">—</b></span>
+              <span class="ohlc"><i>L</i><b id="lg-l">—</b></span>
+              <span class="ohlc"><i>C</i><b id="lg-c">—</b></span>
+            </span>
             <span class="ohlc ohlc--derived" id="lg-derived" hidden><i>DD</i><b>—</b></span>
             <span class="legend__change" id="lg-change">—</span>
-            <span class="legend__vol">Vol <b id="lg-vol">—</b></span>
+            <span class="legend__last-day" id="lg-lastday">Day —</span>
+            <span class="legend__vol" id="lg-vol-group">Vol <b id="lg-vol">—</b></span>
           </div>
           <div class="legend__studies" id="lg-studies"></div>
         </div>
@@ -185,51 +190,6 @@ export function mountApp(root) {
         <span id="status-clock">— UTC</span>
       </div>
     </footer>
-
-    <div class="popover appearance-popover" id="appearance-popover" role="dialog" aria-label="Chart appearance" hidden>
-      <div class="popover__head">
-        <div>
-          <div class="popover__title">Appearance</div>
-          <div class="popover__sub">Canvas colors, grid, candles, and interactions</div>
-        </div>
-        <button type="button" class="icon-btn icon-btn--small" id="close-appearance" aria-label="Close">${icon("close", 15)}</button>
-      </div>
-      <div class="popover__body">
-        <div class="appearance-grid">
-          <label>Background <input type="color" data-setting="background"></label>
-          <label>Pane <input type="color" data-setting="paneBackground"></label>
-          <label>Axis <input type="color" data-setting="axisBackground"></label>
-          <label>Grid <input type="color" data-setting="gridColor"></label>
-          <label>Axis text <input type="color" data-setting="axisTextColor"></label>
-          <label>Axis line <input type="color" data-setting="axisLineColor"></label>
-          <label>Candle up <input type="color" data-setting="candleUp"></label>
-          <label>Candle down <input type="color" data-setting="candleDown"></label>
-          <label>Wick up <input type="color" data-setting="wickUp"></label>
-          <label>Wick down <input type="color" data-setting="wickDown"></label>
-          <label>Volume up <input type="color" data-setting="volumeUp"></label>
-          <label>Volume down <input type="color" data-setting="volumeDown"></label>
-          <label>Crosshair <input type="color" data-setting="crosshairColor"></label>
-          <label>Last price <input type="color" data-setting="lastPriceColor"></label>
-        </div>
-        <div class="appearance-row">
-          <label>Grid <select data-setting="gridStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
-          <label>Crosshair <select data-setting="crosshairStyle"><option value="solid">Solid</option><option value="dashed">Dashed</option><option value="dotted">Dotted</option></select></label>
-          <label>Wheel <select data-setting="wheelMode"><option value="zoom">Zoom</option><option value="pan">Pan</option></select></label>
-        </div>
-        <div class="appearance-checks">
-          <label><input type="checkbox" data-setting="gridVisible"> Grid visible</label>
-          <label><input type="checkbox" data-setting="lastPriceVisible"> Last price chip</label>
-          <label><input type="checkbox" data-setting="watermarkVisible"> Watermark</label>
-          <label><input type="checkbox" data-setting="momentum"> Inertia</label>
-        </div>
-        <div class="appearance-row">
-          <label>Volume opacity <input type="range" data-setting="volumeOpacity" min="0" max="1" step="0.05"></label>
-        </div>
-        <div class="appearance-actions">
-          <button type="button" class="btn btn--ghost" id="reset-appearance">Reset to theme</button>
-        </div>
-      </div>
-    </div>
 
     <div class="popover" id="indicator-popover" role="dialog" aria-label="Studies" hidden>
       <div class="popover__head">
@@ -357,9 +317,14 @@ export function mountApp(root) {
   const $ = (id) => app.querySelector(`#${id}`);
   const chartHost = $("chart-host");
   const legendNodes = {
+    legend: $("legend"),
+    logo: $("legend-logo"),
     symbol: $("legend-symbol"),
     timeframe: $("legend-tf"),
     type: $("legend-type"),
+    description: $("legend-desc"),
+    market: $("legend-market"),
+    ohlc: $("legend-ohlc"),
     o: $("lg-o"),
     h: $("lg-h"),
     l: $("lg-l"),
@@ -367,6 +332,8 @@ export function mountApp(root) {
     derived: $("lg-derived"),
     derivedValue: $("lg-derived")?.querySelector("b"),
     change: $("lg-change"),
+    lastDay: $("lg-lastday"),
+    volumeGroup: $("lg-vol-group"),
     volume: $("lg-vol"),
     studies: $("lg-studies"),
   };
@@ -400,8 +367,6 @@ export function mountApp(root) {
   const activeAlerts = $("active-alerts");
   const alertHistory = $("alert-history");
   const appearanceBtn = $("appearance-btn");
-  const appearancePopover = $("appearance-popover");
-  const appearanceInputs = [...app.querySelectorAll("[data-setting]")];
   const helpModal = $("help-modal");
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
@@ -424,6 +389,7 @@ export function mountApp(root) {
   const legendStudyNodes = new Map();
   let chart = null;
   let drawingSettings = null;
+  let chartSettings = null;
 
   function updateScaleButton(mode) {
     const percentChart = chart?.chartType === "drawdown";
@@ -649,16 +615,20 @@ export function mountApp(root) {
   }
 
   function updateLegend(data) {
+    const info = SYMBOL_INFO[data.symbol];
     legendNodes.symbol.textContent = data.symbol;
     legendNodes.timeframe.textContent = data.timeframe;
     legendNodes.type.textContent = chartTypeLabel(data.chartType);
+    legendNodes.description.textContent = info?.name ?? data.symbol;
+    legendNodes.market.querySelector(".legend__venue").textContent = info?.exchange ?? "SIM";
     legendNodes.o.textContent = price(data.bar.o);
     legendNodes.h.textContent = price(data.bar.h);
     legendNodes.l.textContent = price(data.bar.l);
     legendNodes.c.textContent = price(data.bar.c);
+    const status = chart?.getSettings().statusLine ?? { chartValues: true };
     const showDerived = chartTypeOption(data.chartType).axisFormat === "percent";
     if (legendNodes.derived && legendNodes.derivedValue) {
-      legendNodes.derived.hidden = !showDerived;
+      legendNodes.derived.hidden = !showDerived || !status.chartValues;
       legendNodes.derivedValue.textContent = data.chartValueLabel ?? "—";
     }
     const up = data.change >= 0;
@@ -666,9 +636,23 @@ export function mountApp(root) {
     legendNodes.change.classList.toggle("is-up", up);
     legendNodes.change.classList.toggle("is-down", !up);
     legendNodes.volume.textContent = formatCompact(data.bar.v);
+    const daily = chart?.feed.snapshot?.(data.symbol, "1D") ?? [];
+    const lastDay = daily[daily.length - 1];
+    const priorDay = daily[daily.length - 2];
+    if (lastDay && priorDay) {
+      const dayChange = lastDay.c - priorDay.c;
+      const dayPct = priorDay.c ? (dayChange / priorDay.c) * 100 : 0;
+      const dayUp = dayChange >= 0;
+      legendNodes.lastDay.textContent = `Day ${dayUp ? "+" : ""}${dayChange.toFixed(2)} (${formatPercent(dayPct)})`;
+      legendNodes.lastDay.classList.toggle("is-up", dayUp);
+      legendNodes.lastDay.classList.toggle("is-down", !dayUp);
+    } else {
+      legendNodes.lastDay.textContent = "Day —";
+      legendNodes.lastDay.classList.remove("is-up", "is-down");
+    }
 
     const generic = data.genericStudies ?? [];
-    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
+    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
     if (signature !== legendSignature) {
       legendSignature = signature;
       legendNodes.studies.innerHTML = "";
@@ -692,6 +676,12 @@ export function mountApp(root) {
         label.className = "legend__study-label";
         label.textContent = study.label;
         node.append(dot, label);
+        if (study.inputsLabel) {
+          const inputs = document.createElement("span");
+          inputs.className = "legend__study-inputs";
+          inputs.textContent = `(${study.inputsLabel})`;
+          node.appendChild(inputs);
+        }
         const plotNodes = new Map();
         for (const plot of study.plots) {
           const plotNode = document.createElement("span");
@@ -895,78 +885,27 @@ export function mountApp(root) {
     closeAlerts();
   }
 
-  function appearanceColor(key) {
-    const settings = chart.getSettings().appearance;
-    const value = settings[key];
-    if (typeof value === "string" && value.startsWith("#")) return value;
-    const theme = chart.theme;
-    switch (key) {
-      case "background": return theme.bg;
-      case "paneBackground": return theme.pane;
-      case "axisBackground": return theme.axis;
-      case "gridColor": return theme.grid;
-      case "axisTextColor": return theme.muted;
-      case "axisLineColor": return theme.separator;
-      case "candleUp": return theme.candleUp ?? theme.up;
-      case "candleDown": return theme.candleDown ?? theme.down;
-      case "wickUp": return theme.wickUp ?? theme.up;
-      case "wickDown": return theme.wickDown ?? theme.down;
-      case "volumeUp": return theme.candleUp ?? theme.up;
-      case "volumeDown": return theme.candleDown ?? theme.down;
-      case "crosshairColor": return theme.crosshair;
-      case "lastPriceColor": return theme.accent;
-      default: return "#000000";
+  function applyStatusLine(settings = chart?.getSettings()) {
+    if (!settings || !chart) return;
+    const status = settings.statusLine;
+    legendNodes.legend.hidden = !status.visible;
+    legendNodes.logo.hidden = !status.logo;
+    legendNodes.symbol.hidden = !status.title;
+    legendNodes.timeframe.hidden = !status.title;
+    legendNodes.description.hidden = !status.description;
+    legendNodes.market.hidden = !status.marketStatus;
+    legendNodes.ohlc.hidden = !status.chartValues;
+    legendNodes.change.hidden = !status.barChange;
+    legendNodes.lastDay.hidden = !status.lastDayChange;
+    legendNodes.volumeGroup.hidden = !status.volume;
+    legendNodes.legend.classList.toggle("legend--study-background", status.indicatorBackground);
+    legendNodes.legend.classList.toggle("legend--hide-study-titles", !status.indicatorTitles);
+    legendNodes.legend.classList.toggle("legend--hide-study-inputs", !status.indicatorInputs);
+    legendNodes.legend.classList.toggle("legend--hide-study-values", !status.indicatorValues);
+    if (legendNodes.derived) {
+      const derived = chartTypeOption(chart.chartType).axisFormat === "percent" && status.chartValues;
+      legendNodes.derived.hidden = !derived;
     }
-  }
-
-  function renderAppearance() {
-    if (!chart) return;
-    const settings = chart.getSettings();
-    for (const input of appearanceInputs) {
-      const key = input.dataset.setting;
-      if (input.type === "color") input.value = appearanceColor(key);
-      else if (input.type === "checkbox") input.checked = !!settings.appearance[key] || !!settings.interaction[key];
-      else if (input.type === "range") input.value = String(settings.appearance[key] ?? 1);
-      else input.value = settings.appearance[key] ?? settings.interaction[key] ?? input.value;
-    }
-  }
-
-  function openAppearance() {
-    positionPopover(appearancePopover, appearanceBtn);
-    appearancePopover.hidden = false;
-    appearanceBtn.setAttribute("aria-expanded", "true");
-    renderAppearance();
-    document.addEventListener("pointerdown", onAppearanceOutside, true);
-  }
-
-  function closeAppearance() {
-    appearancePopover.hidden = true;
-    appearanceBtn.setAttribute("aria-expanded", "false");
-    document.removeEventListener("pointerdown", onAppearanceOutside, true);
-  }
-
-  function onAppearanceOutside(event) {
-    if (appearancePopover.contains(event.target) || appearanceBtn.contains(event.target)) return;
-    closeAppearance();
-  }
-
-  function applyAppearance(input) {
-    const key = input.dataset.setting;
-    if (!key) return;
-    if (key === "wheelMode") {
-      chart.setSettings({ interaction: { wheelMode: input.value } });
-      return;
-    }
-    if (key === "momentum") {
-      chart.setSettings({ interaction: { momentum: input.checked } });
-      return;
-    }
-    const appearance = {};
-    if (input.type === "checkbox") appearance[key] = input.checked;
-    else if (input.type === "range") appearance[key] = Number(input.value);
-    else appearance[key] = input.value;
-    chart.setSettings({ appearance });
-    renderAppearance();
   }
 
   function openIndicators() {
@@ -1052,7 +991,7 @@ export function mountApp(root) {
       for (const event of events) toast(`Alert: ${event.message}`);
       renderAlerts();
     },
-    onSettings: () => renderAppearance(),
+    onSettings: () => applyStatusLine(),
     onSymbol: ({ symbol, timeframe }) => {
       symbolSelect.value = symbol;
       timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === timeframe));
@@ -1086,7 +1025,26 @@ export function mountApp(root) {
   renderAlerts();
   renderCompare();
   drawingSettings.render();
-  renderAppearance();
+  chartSettings = createChartSettingsDialog({
+    getChart: () => chart,
+    trigger: appearanceBtn,
+    onApplied: () => {
+      applyStatusLine();
+      legendSignature = "";
+      chart?.invalidate("full");
+    },
+    onTemplateLoaded: () => {
+      quickStudyIds.clear();
+      hydrateQuickStudies();
+      renderActiveStudies();
+      renderCompare();
+      setTheme(chart.themeName);
+      applyStatusLine();
+    },
+    toast,
+  });
+  app.appendChild(chartSettings.root);
+  applyStatusLine();
 
   symbolSelect.addEventListener("change", () => {
     clearCompare();
@@ -1255,18 +1213,10 @@ export function mountApp(root) {
     renderAlerts();
   });
   appearanceBtn.addEventListener("click", () => {
-    if (appearancePopover.hidden) openAppearance();
-    else closeAppearance();
+    if (!chartSettings) return;
+    if (chartSettings.isOpen) chartSettings.close();
+    else chartSettings.open();
   });
-  $("close-appearance").addEventListener("click", closeAppearance);
-  $("reset-appearance").addEventListener("click", () => {
-    chart.resetSettings();
-    renderAppearance();
-  });
-  for (const input of appearanceInputs) {
-    input.addEventListener("input", () => applyAppearance(input));
-    input.addEventListener("change", () => applyAppearance(input));
-  }
   $("close-study-settings").addEventListener("click", closeStudySettings);
   $("cancel-study-settings").addEventListener("click", closeStudySettings);
   studySettingsModal.querySelector("[data-close-study-settings]").addEventListener("click", closeStudySettings);
@@ -1285,9 +1235,6 @@ export function mountApp(root) {
     } else if (event.key === "Escape" && !studySettingsModal.hidden) {
       event.stopPropagation();
       closeStudySettings();
-    } else if (event.key === "Escape" && !appearancePopover.hidden) {
-      event.stopPropagation();
-      closeAppearance();
     } else if (event.key === "Escape" && !alertPopover.hidden) {
       event.stopPropagation();
       closeAlerts();

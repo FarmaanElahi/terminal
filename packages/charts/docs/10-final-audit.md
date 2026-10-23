@@ -14,10 +14,10 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 116 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 133 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 316.5 KiB against a 384 KiB budget (demo artifact is whitespace-minified) |
+| `demo:size` | 300.2 KiB against a 384 KiB budget |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |
@@ -69,4 +69,4 @@ These are recorded rather than hidden:
 
 ## Audit conclusion
 
-The core contracts are sound. Drawing selection/style, chart appearance, gesture quality, and per-study settings now have documented configuration layers; remaining product risks are multi-select/copy-paste, preset libraries, the deliberately deferred host/runtime integration, and long-tail drawing/session work. See `12-alignment-audit.md` for the detailed gap matrix and implementation order.
+The core contracts are sound. The configuration layer now covers drawing movement, selection/style controls and tabbed settings, chart-type-specific chart settings, and per-study settings. Remaining product risks are gesture edge cases, multi-select/z-order, regions, session/trading/event painters, and the deliberately deferred host/runtime integration and long-tail drawing/session work. See `12-alignment-audit.md` for the detailed gap matrix and implementation order.

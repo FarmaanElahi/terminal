@@ -651,25 +651,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .active-study__name { flex: 1; }
 .active-study__error { color: var(--down); font-size: 9.5px; }
 .active-study .icon-btn { color: var(--muted); }
-.appearance-popover { width: 330px; max-height: calc(100vh - 80px); overflow: auto; }
-.appearance-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.appearance-grid label { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--muted); font-size: 9.5px; }
-.appearance-grid input[type="color"] { width: 29px; height: 22px; padding: 1px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel-2); }
-.appearance-row { display: flex; gap: 7px; margin-top: 8px; }
-.appearance-row label { flex: 1; display: grid; gap: 3px; color: var(--muted); font-size: 9.5px; }
-.appearance-row select {
-  height: 26px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--panel-2);
-  color: var(--text);
-  font-size: 10px;
-}
-.appearance-row input[type="range"] { width: 100%; accent-color: var(--accent); }
-.appearance-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 9px; color: var(--muted); font-size: 10px; }
-.appearance-checks label { display: flex; align-items: center; gap: 5px; }
-.appearance-actions { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
-.appearance-actions .btn { height: 28px; width: 100%; font-size: 10.5px; }
 .btn--primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .btn--primary:hover { filter: brightness(1.06); }
 .alert-form {
@@ -899,7 +880,6 @@ kbd {
   .btn__label { display: none; }
   #replay-btn { display: none; }
   #alerts-btn { display: none; }
-  #appearance-btn { display: none; }
   .segmented button { padding: 0 8px; }
   .workspace { grid-template-columns: 40px minmax(0, 1fr); padding: 10px; gap: 8px; }
   .tool { width: 30px; height: 30px; }
@@ -926,6 +906,7 @@ kbd {
   .segmented button { padding: 0 6px; font-size: 11px; }
   .topbar__actions { gap: 4px; }
   #scale-btn { display: none; }
+  #help-btn { display: none; }
   .icon-btn, #indicators-btn { height: 30px; }
   #indicators-btn { padding: 0 7px; gap: 4px; }
   .workspace { grid-template-columns: 36px minmax(0, 1fr); padding: 8px; gap: 6px; }
@@ -939,7 +920,7 @@ kbd {
   .brand__mark { width: 24px; height: 24px; }
   .symbol-control__select { width: 42px; }
   .segmented button { padding: 0 5px; }
-  #help-btn { display: none; }
+  #theme-btn { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

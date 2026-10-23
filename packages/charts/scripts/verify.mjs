@@ -865,38 +865,200 @@ for (const theme of ["light", "high-contrast", "colorblind", "dark"]) {
   await page.screenshot({ path: path.join(root, `dist/shot-theme-${theme}.png`), fullPage: false });
 }
 
-// Appearance settings: candle, background, grid, and reset.
+// Chart settings modal: navigation, chart-type-specific symbol controls,
+// staged apply/cancel, reset, status-line switches, and autosave.
+const setSetting = async (path, value) => {
+  await page.locator(`[data-setting-path="${path}"]`).evaluate((input, next) => {
+    if (input.type === "checkbox") input.checked = Boolean(next);
+    else input.value = String(next);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, value);
+};
+
 await page.locator("#appearance-btn").click();
-await page.locator('[data-setting="candleUp"]').evaluate((input) => {
-  input.value = "#ff0000";
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-});
-await page.locator('[data-setting="background"]').evaluate((input) => {
-  input.value = "#101820";
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-});
-await page.locator('[data-setting="gridVisible"]').evaluate((input) => {
-  input.checked = false;
-  input.dispatchEvent(new Event("change", { bubbles: true }));
-});
-await page.waitForTimeout(160);
-report.appearance = await page.evaluate(() => {
+await page.waitForTimeout(140);
+report.chartSettings = await page.evaluate(() => ({
+  open: !document.querySelector("#chart-settings")?.hidden,
+  nav: [...document.querySelectorAll("#chart-settings [data-section]")].map((button) => button.textContent.trim()),
+  title: document.querySelector("#chart-settings-title")?.textContent,
+  templateMenu: !!document.querySelector("#chart-settings-template-menu"),
+  candleControls: {
+    body: !!document.querySelector('[data-setting-path="symbol.bodyVisible"]'),
+    border: !!document.querySelector('[data-setting-path="symbol.borderVisible"]'),
+    borderWidth: !!document.querySelector('[data-setting-path="symbol.borderWidth"]'),
+    wick: !!document.querySelector('[data-setting-path="symbol.wickVisible"]'),
+    hollowUp: !!document.querySelector('[data-setting-path="symbol.hollowUp"]'),
+    barWidth: !!document.querySelector('[data-setting-path="symbol.barWidth"]'),
+  },
+}));
+if (!report.chartSettings.open || report.chartSettings.nav.length !== 7) {
+  throw new Error("Chart settings modal did not expose all seven sections.");
+}
+if (
+  report.chartSettings.title !== "Symbol" ||
+  !report.chartSettings.templateMenu ||
+  !report.chartSettings.candleControls.body ||
+  !report.chartSettings.candleControls.border ||
+  !report.chartSettings.candleControls.borderWidth ||
+  !report.chartSettings.candleControls.wick ||
+  !report.chartSettings.candleControls.hollowUp ||
+  report.chartSettings.candleControls.barWidth
+) {
+  throw new Error("Chart settings Symbol pane did not expose the candle-specific controls.");
+}
+await page.evaluate(() => document.querySelector("#toasts")?.replaceChildren());
+await page.screenshot({ path: path.join(root, "dist/shot-chart-settings.png"), fullPage: false });
+
+await setSetting("symbol.up", "#ff0000");
+await setSetting("symbol.down", "#00ff00");
+await setSetting("symbol.borderWidth", 2);
+await setSetting("symbol.borderVisible", true);
+await setSetting("symbol.wickVisible", false);
+await page.locator('[data-section="canvas"]').click();
+await page.waitForTimeout(60);
+await setSetting("appearance.background", "#101820");
+await page.locator('[data-section="scales"]').click();
+await page.waitForTimeout(60);
+await setSetting("scales.gridVertical", false);
+await setSetting("scales.mode", "log");
+await page.locator('[data-section="status"]').click();
+await page.waitForTimeout(60);
+await setSetting("statusLine.title", false);
+await setSetting("statusLine.indicatorInputs", true);
+await page.locator('[data-section="trading"]').click();
+await page.waitForTimeout(60);
+const tradingDisabled = await page.locator('[data-setting-path="trading.showOrders"]').isDisabled();
+await page.locator('[data-section="events"]').click();
+await page.waitForTimeout(60);
+const eventsDisabled = await page.locator('[data-setting-path="events.showDividends"]').isDisabled();
+if (!tradingDisabled || !eventsDisabled) {
+  throw new Error("Unsupported trading/event controls must be clearly disabled.");
+}
+await page.locator("#apply-chart-settings").click();
+await page.waitForTimeout(320);
+report.chartSettingsApplied = await page.evaluate(() => {
   const chart = window.__chart;
+  const settings = chart.getSettings();
+  let autosaved = null;
+  try {
+    autosaved = JSON.parse(localStorage.getItem("meridian:drawings:v1:state") ?? "null");
+  } catch {
+    autosaved = null;
+  }
   return {
-    candleUp: chart.theme.candleUp,
+    symbolUp: chart.theme.symbolUp,
+    symbolDown: chart.theme.symbolDown,
+    bodyVisible: chart.theme.candleBodyVisible,
+    borderVisible: chart.theme.candleBorderVisible,
+    wickVisible: chart.theme.candleWickVisible,
+    borderWidth: chart.theme.candleBorderWidth,
     background: chart.theme.bg,
-    grid: chart.theme.grid,
-    settings: chart.getSettings().appearance,
+    gridVertical: chart.theme.gridVerticalVisible,
+    scaleMode: chart.scaleMode,
+    settingsUp: settings.symbol.up,
+    settingsMode: settings.scales.mode,
+    titleHidden: document.querySelector("#legend-symbol")?.hidden,
+    autosavedUp: autosaved?.settings?.symbol?.up ?? null,
+    autosavedMode: autosaved?.settings?.scales?.mode ?? null,
   };
 });
-if (report.appearance.candleUp !== "#ff0000" || report.appearance.background !== "#101820" || report.appearance.grid !== "rgba(0,0,0,0)") {
-  throw new Error("Appearance settings did not resolve into the canvas theme.");
+if (
+  report.chartSettingsApplied.symbolUp !== "#ff0000" ||
+  report.chartSettingsApplied.symbolDown !== "#00ff00" ||
+  report.chartSettingsApplied.borderVisible !== true ||
+  report.chartSettingsApplied.wickVisible !== false ||
+  report.chartSettingsApplied.borderWidth !== 2 ||
+  report.chartSettingsApplied.background !== "#101820" ||
+  report.chartSettingsApplied.gridVertical !== false ||
+  report.chartSettingsApplied.scaleMode !== "log" ||
+  report.chartSettingsApplied.settingsUp !== "#ff0000" ||
+  report.chartSettingsApplied.settingsMode !== "log" ||
+  report.chartSettingsApplied.titleHidden !== true ||
+  report.chartSettingsApplied.autosavedUp !== "#ff0000" ||
+  report.chartSettingsApplied.autosavedMode !== "log"
+) {
+  throw new Error("Chart settings did not resolve, persist, or apply to the status line.");
 }
-await page.screenshot({ path: path.join(root, "dist/shot-appearance.png"), fullPage: false });
-await page.locator("#reset-appearance").click();
+await page.screenshot({ path: path.join(root, "dist/shot-chart-settings-applied.png"), fullPage: false });
+
+// Cancel must discard draft changes.
+await page.locator("#appearance-btn").click();
+await page.waitForTimeout(80);
+await setSetting("symbol.down", "#123456");
+await page.locator("#cancel-chart-settings").click();
 await page.waitForTimeout(120);
-await page.locator("#close-appearance").click();
+const cancelCheck = await page.evaluate(() => window.__chart.theme.symbolDown);
+if (cancelCheck !== "#00ff00") throw new Error("Cancel applied staged chart settings.");
+
+// Reset defaults: symbol overrides return to the theme, scale mode returns to linear.
+await page.locator("#appearance-btn").click();
+await page.waitForTimeout(80);
+await page.locator("#reset-chart-settings").click();
+await page.waitForTimeout(60);
+await page.locator("#apply-chart-settings").click();
+await page.waitForTimeout(220);
+report.chartSettingsReset = await page.evaluate(() => {
+  const chart = window.__chart;
+  const settings = chart.getSettings();
+  return {
+    symbolUp: settings.symbol.up,
+    scaleMode: chart.scaleMode,
+    titleVisible: !document.querySelector("#legend-symbol")?.hidden,
+    themeUp: chart.theme.symbolUp,
+    defaultUp: chart.theme.up,
+  };
+});
+if (
+  report.chartSettingsReset.symbolUp !== null ||
+  report.chartSettingsReset.scaleMode !== "linear" ||
+  !report.chartSettingsReset.titleVisible ||
+  report.chartSettingsReset.themeUp !== report.chartSettingsReset.defaultUp
+) {
+  throw new Error("Reset defaults did not restore chart settings.");
+}
+
+// Bars expose body/border width controls instead of candle anatomy.
+await page.locator("#chart-type-select").selectOption("ohlc");
+await page.waitForTimeout(120);
+await page.locator("#appearance-btn").click();
 await page.waitForTimeout(100);
+report.chartSettingsBars = await page.evaluate(() => ({
+  familyControls: {
+    body: !!document.querySelector('[data-setting-path="symbol.bodyVisible"]'),
+    wick: !!document.querySelector('[data-setting-path="symbol.wickVisible"]'),
+    barWidth: !!document.querySelector('[data-setting-path="symbol.barWidth"]'),
+    opacity: !!document.querySelector('[data-setting-path="symbol.barOpacity"]'),
+  },
+}));
+if (
+  report.chartSettingsBars.familyControls.body ||
+  report.chartSettingsBars.familyControls.wick ||
+  !report.chartSettingsBars.familyControls.barWidth ||
+  !report.chartSettingsBars.familyControls.opacity
+) {
+  throw new Error("Bar settings did not swap to bar-specific controls.");
+}
+await setSetting("symbol.barWidth", "thick");
+await setSetting("symbol.up", "#abcdef");
+await page.locator("#apply-chart-settings").click();
+await page.waitForTimeout(200);
+report.chartSettingsBarsApplied = await page.evaluate(() => ({
+  barWidth: window.__chart.theme.barWidth,
+  symbolUp: window.__chart.theme.symbolUp,
+  chartType: window.__chart.chartType,
+}));
+if (
+  report.chartSettingsBarsApplied.barWidth !== "thick" ||
+  report.chartSettingsBarsApplied.symbolUp !== "#abcdef" ||
+  report.chartSettingsBarsApplied.chartType !== "ohlc"
+) {
+  throw new Error("Bar-specific chart settings did not apply.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-chart-settings-bars.png"), fullPage: false });
+await page.evaluate(() => window.__chart.resetSettings());
+await page.locator("#chart-type-select").selectOption("candle");
+await page.waitForTimeout(120);
 
 // Every Wave-1 drawing tool must commit through the same state machine.
 await page.evaluate(() => {
@@ -1006,6 +1168,11 @@ const studyConfigOf = () =>
     })),
   );
 const beforeStudyConfig = await studyConfigOf();
+await page.evaluate(() => window.__chart.setSettings({
+  appearance: { background: "#101820" },
+  statusLine: { title: false },
+}));
+await page.waitForTimeout(260);
 const beforeReload = await state();
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(300);
@@ -1014,6 +1181,11 @@ await page.waitForTimeout(450);
 const afterReload = await state();
 const afterStudyConfig = await studyConfigOf();
 report.persistence = { beforeReload, afterReload, beforeStudyConfig, afterStudyConfig };
+report.settingsPersistence = await page.evaluate(() => ({
+  background: window.__chart.theme.bg,
+  settingsBackground: window.__chart.getSettings().appearance.background,
+  titleHidden: document.querySelector("#legend-symbol")?.hidden ?? null,
+}));
 if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
   throw new Error("Drawings did not survive reload.");
 }
@@ -1029,6 +1201,15 @@ if (JSON.stringify(afterStudyConfig) !== JSON.stringify(beforeStudyConfig)) {
 if (JSON.stringify(afterReload.quickChecks) !== JSON.stringify(beforeReload.quickChecks)) {
   throw new Error("Quick study toggles drifted after reload.");
 }
+if (
+  report.settingsPersistence.background !== "#101820" ||
+  report.settingsPersistence.settingsBackground !== "#101820" ||
+  report.settingsPersistence.titleHidden !== true
+) {
+  throw new Error("Chart settings did not survive reload from autosave.");
+}
+await page.evaluate(() => window.__chart.resetSettings());
+await page.waitForTimeout(100);
 
 // Public drawing facade: add → update → remove is one command each.
 const drawingApi = await page.evaluate(() => {

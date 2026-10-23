@@ -1731,7 +1731,7 @@ await page.waitForTimeout(120);
 await page.getByRole("menuitem", { name: /Create alert for/ }).click();
 await page.locator("#alert-name").fill("EMA price cross");
 await page.locator("#alert-operator").selectOption(plotSetup.operator);
-await page.locator("#alert-trigger").selectOption("once");
+await page.locator("#alert-trigger").selectOption("oncePerBar");
 await page.locator("#save-alert-dialog").click();
 await page.waitForTimeout(220);
 const createdPlot = await page.evaluate(() => {

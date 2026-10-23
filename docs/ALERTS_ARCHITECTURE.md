@@ -37,12 +37,11 @@ as a crossing when it moves away.
   hash, the host marks the alert stale and disables it. The runtime never silently
   evaluates different indicator math.
 - Trigger modes: `once`, `oncePerBar`, `oncePerBarClose`, `oncePerMinute`.
-- A `once` price alert has no future trigger after `lastTriggeredAt` is set. Its
-  chart line/chip is removed automatically; the provider definition and history
-  remain available in the host alert panel for review or re-arm. Re-arming
-  restores the chart line. Other trigger modes remain armed.
-- Plot alert trigger markers remain as historical event markers even after a
-  one-shot plot alert has fired; they are not active alert lines.
+- A `once` alert has no future trigger after `lastTriggeredAt` is set. Its
+  chart line/chip and plot trigger marker are removed from the chart
+  automatically; the provider definition and history remain available in the
+  host alert panel for review or re-arm. Re-arming restores chart rendering.
+  Other trigger modes remain armed.
 
 ## Runtime
 

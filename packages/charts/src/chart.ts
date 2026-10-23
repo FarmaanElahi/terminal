@@ -888,7 +888,10 @@ export class AtlasChart {
     const timeframe = formatTimeframe(this.timeframe);
     this._alertDefinitions = this.alertProvider
       .list({ symbol: this.symbol })
-      .filter((definition) => alertMatchesChart(definition, this.symbol, timeframe));
+      .filter((definition) =>
+        alertMatchesChart(definition, this.symbol, timeframe) &&
+        !(definition.trigger === "once" && definition.lastTriggeredAt != null),
+      );
     this._alertEvents = this.alertProvider
       .history({ symbol: this.symbol })
       .filter((event) => event.alertType === "price" || event.timeframe === timeframe)

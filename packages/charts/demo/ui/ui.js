@@ -1748,7 +1748,7 @@ export function mountApp(root) {
       event.preventDefault();
       return;
     }
-    const host = event.target.closest("#chart-host");
+    const host = event.target.closest(".chart-host");
     if (!host) return;
     const cell = host.closest(".chart-cell");
     if (cell?.dataset.cellId && cell.dataset.cellId !== workspace?.activeCellId) {

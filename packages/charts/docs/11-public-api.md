@@ -159,8 +159,9 @@ explicit renderers: `line`, `line-breaks`, `step`, `step-breaks`,
 `step-diamonds`, `histogram`, `cross`, `area`, `area-breaks`, `columns`, and
 `circles`. Legacy `band`, `steps`, and `markers` normalize to `area`, `step`,
 and `circles`. Break variants stop at null/gap values; plain variants bridge
-gaps. Histogram/columns use the shared bar-slot width contract; volume keeps
-full-slot bars. Cross/circles are point glyphs.
+gaps. Histogram/columns use the shared gapped bar-slot width contract; volume
+uses the same width ratio as candle bodies so adjacent volume bars remain
+visually distinct. Cross/circles are point glyphs.
 
 Indicator-level output settings live on `StudyInstance` and
 `EffectiveStudyConfig`, not on individual plot overrides:

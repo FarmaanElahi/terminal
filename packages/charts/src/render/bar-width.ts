@@ -15,8 +15,8 @@ export function barSlotWidth(barSpacing: number, scale = 1): number {
 }
 
 /**
- * Width for studies that intentionally fill their bar slot, such as volume.
- * Rounding up avoids sub-pixel seams between adjacent semi-transparent bars.
+ * Width for studies that intentionally fill their bar slot. Normal column
+ * studies, including volume, use the gapped `barSlotWidth` contract instead.
  */
 export function fullBarSlotWidth(barSpacing: number): number {
   if (!Number.isFinite(barSpacing) || barSpacing <= 0) return 1;

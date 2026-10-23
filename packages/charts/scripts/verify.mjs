@@ -813,6 +813,7 @@ report.volumeStudy = await page.evaluate(() => {
     pane: evaluation?.instance.pane ?? evaluation?.definition.pane ?? null,
     scale: evaluation?.instance.scale ?? evaluation?.definition.scale ?? null,
     bandDefinition: evaluation?.definition.band ?? false,
+    slotWidth: evaluation?.definition.plots[0]?.slotWidth ?? null,
     inputs: evaluation?.instance.inputs ?? null,
     hasStudyPane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
     band: main && chart.layout
@@ -827,7 +828,8 @@ report.volumeStudy = await page.evaluate(() => {
   };
 });
 if (!report.volumeStudy.id || report.volumeStudy.pane !== "main" || report.volumeStudy.scale !== "volume" ||
-    !report.volumeStudy.bandDefinition || report.volumeStudy.hasStudyPane) {
+    !report.volumeStudy.bandDefinition || report.volumeStudy.hasStudyPane ||
+    report.volumeStudy.slotWidth !== null) {
   throw new Error(`Volume did not resolve to the main chart band: ${JSON.stringify(report.volumeStudy)}`);
 }
 if (!report.volumeStudy.band || report.volumeStudy.band.top <= report.volumeStudy.band.mainTop ||

@@ -453,7 +453,7 @@ const definitions: StudyDefinition[] = [
     inputs: [
       { id: "colorByDirection", label: "Color by direction", type: "boolean", default: true },
     ],
-    plots: [{ ...columns("volume", "Volume", "series"), colorByDirection: true, slotWidth: true }],
+    plots: [{ ...columns("volume", "Volume", "series"), colorByDirection: true }],
     pane: "main",
     scale: "volume",
     band: true,

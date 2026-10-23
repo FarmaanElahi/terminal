@@ -22,7 +22,7 @@ describe("shared bar-slot width", () => {
     expect(barSlotWidth(10, Number.POSITIVE_INFINITY)).toBeCloseTo(10 * BAR_WIDTH_RATIO);
   });
 
-  it("fills the full slot for volume-style columns so neighbours touch", () => {
+  it("keeps the full-slot helper available for explicit full-bleed studies", () => {
     expect(fullBarSlotWidth(8)).toBe(8);
     expect(fullBarSlotWidth(8.4)).toBe(8.4);
     expect(fullBarSlotWidth(0.4)).toBe(1);

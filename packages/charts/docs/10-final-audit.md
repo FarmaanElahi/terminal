@@ -5,7 +5,7 @@ Scope: standalone chart engine and reference shell in `packages/charts`.
 
 ## Verdict
 
-**Aligned for the standalone Phase 0–5 slice, with production items explicitly deferred.** The core is DOM-free, the chart-type/renderer seam is intact, study calculations are pure, drawings and documents are versioned, and the reference shell consumes only public package APIs.
+**Aligned for the implemented engine contracts, with substantial product-configuration gaps.** The core is DOM-free, the chart-type/renderer seam is intact, study calculations are pure, drawings and documents are versioned, and the reference shell consumes only public package APIs. However, the controller-level drawing/settings/gesture/indicator configuration audit is covered in `12-alignment-audit.md`; this document is not a claim of product-complete settings UX.
 
 The host application was not modified.
 
@@ -69,4 +69,4 @@ These are recorded rather than hidden:
 
 ## Audit conclusion
 
-No architecture violation was found in the standalone slice. The largest residual risks are the deliberately deferred host/runtime integration and the long-tail drawing/study/session work, not the core contracts.
+The core contracts are sound. The largest product risks are the missing configuration layers (drawing styles/movement, chart appearance settings, gesture quality, per-study settings) plus the deliberately deferred host/runtime integration and long-tail drawing/session work. See `12-alignment-audit.md` for the detailed gap matrix and implementation order.

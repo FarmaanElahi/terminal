@@ -17,6 +17,7 @@ Internal codenames used by older documents are historical labels only. The canon
 | `09-requirement-implementation-map.md` | Requirement → implementation → test evidence map for the current slice. |
 | `10-final-audit.md` | Final architecture, contract, and test audit for the standalone slice. |
 | `11-public-api.md` | Facade, events, core contracts, and test commands for future integration. |
+| `12-alignment-audit.md` | Phase/architecture alignment audit covering drawings, settings, gestures, indicators, and remaining gaps. |
 
 ## Test layout
 

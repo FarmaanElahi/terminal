@@ -10,6 +10,8 @@ import type { PriceScale, TimeScale } from "../core/scale.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
 import type { AlertDefinition } from "../core/alerts.js";
+import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
+import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
   Bar,
   ChartLayout,
@@ -19,6 +21,9 @@ import type {
   DrawingHandleHover,
   DrawingType,
   HoverState,
+  PaneLayoutRect,
+  PaneRect,
+  PaneScaleRect,
   PendingPreview,
   ScreenPoint,
   StudyPaneRect,
@@ -200,6 +205,7 @@ export interface RenderState {
   pending: PendingPreview | null;
   alerts: readonly AlertDefinition[];
   showCurrentPrice: boolean;
+  paneScales?: ReadonlyMap<string, PriceScale>;
   screenFor: (drawing: Drawing) => ScreenPoint[];
 }
 
@@ -249,6 +255,94 @@ export function computeLayout(
     main: { top, bottom: mainBottom, height: mainBottom - top },
     studyPanes: panes,
     volumeHeight: clamp((mainBottom - top) * 0.14, 26, 84),
+  };
+}
+
+/**
+ * Layout the pane stack for the current cell. Pane heights are normalized to
+ * the available plot area; when their minimum heights overflow, the returned
+ * scrollExtent tells the shell how far the stack can scroll.
+ */
+export function computePaneLayout(
+  width: number,
+  height: number,
+  paneLayout: PaneLayoutState,
+  maximizedPaneId: string | null = null,
+  scrollTop = 0,
+): ChartLayout {
+  const timeAxisH = 28;
+  const top = 8;
+  const plotBottom = Math.max(80, height - timeAxisH);
+  const visibleIds = new Set(visiblePaneIds(paneLayout, maximizedPaneId));
+  const sourcePanes = paneLayout.panes.filter((pane) => visibleIds.has(pane.id));
+  const metrics = normalizePaneHeights({ version: 1, panes: sourcePanes }, Math.max(0, plotBottom - top));
+  const visiblePanes = metrics.layout.panes;
+  const hasLeft = visiblePanes.some((pane) => !pane.collapsed && pane.scales.some((scale) => scale.side === "left"));
+  const hasRight = visiblePanes.some((pane) => !pane.collapsed && pane.scales.some((scale) => scale.side === "right"));
+  const axisW = width < 720 ? 56 : 64;
+  const leftAxisW = hasLeft ? axisW : 0;
+  const rightAxisW = hasRight ? axisW : 0;
+  const plotLeft = leftAxisW;
+  const plotRight = Math.max(plotLeft + 40, width - rightAxisW);
+  const plotWidth = Math.max(1, plotRight - plotLeft);
+  const scrollExtent = metrics.scrollExtent;
+  const paneScrollTop = clamp(scrollTop, 0, scrollExtent);
+  const panes: PaneLayoutRect[] = [];
+  let cursor = top - paneScrollTop;
+  for (const pane of visiblePanes) {
+    const paneTop = cursor;
+    const paneBottom = paneTop + pane.height;
+    const visible = !pane.collapsed && paneBottom > top && paneTop < plotBottom;
+    const scales: PaneScaleRect[] = pane.scales.map((scale) => ({
+      id: scale.id,
+      side: scale.side,
+      mode: scale.mode,
+      min: scale.min,
+      max: scale.max,
+      top: paneTop,
+      bottom: paneBottom,
+      height: pane.height,
+    }));
+    panes.push({
+      id: pane.id,
+      main: pane.main,
+      collapsed: pane.collapsed,
+      visible,
+      studyIds: [...pane.studyIds],
+      scales,
+      top: paneTop,
+      bottom: paneBottom,
+      height: pane.height,
+      plotLeft,
+      plotRight,
+    });
+    cursor = paneBottom;
+  }
+  const mainPane = panes.find((pane) => pane.main && pane.visible) ?? null;
+  const main: PaneRect = mainPane
+    ? { top: mainPane.top, bottom: mainPane.bottom, height: mainPane.height }
+    : { top, bottom: top, height: 0 };
+  const studyPanes: StudyPaneRect[] = panes
+    .filter((pane) => !pane.main && pane.visible)
+    .map((pane) => ({ id: pane.id, title: "", top: pane.top, bottom: pane.bottom, height: pane.height }));
+  return {
+    width,
+    height,
+    top,
+    plotLeft,
+    plotRight,
+    plotWidth,
+    plotBottom,
+    priceAxisW: rightAxisW,
+    leftAxisW,
+    rightAxisW,
+    timeAxisH,
+    main,
+    studyPanes,
+    panes,
+    volumeHeight: main.height ? clamp(main.height * 0.14, 26, 84) : 0,
+    scrollExtent,
+    paneScrollTop,
   };
 }
 
@@ -340,40 +434,44 @@ function priceLabel(scale: PriceScale, price: number): string {
 
 export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, visible, timeframe, symbol } = state;
-  const { width, height, plotRight, plotBottom, main, priceAxisW } = layout;
+  const { width, height, plotRight, plotBottom, main } = layout;
+  const plotLeft = layout.plotLeft ?? 0;
+  const leftAxisW = layout.leftAxisW ?? 0;
+  const rightAxisW = layout.rightAxisW ?? layout.priceAxisW;
+  const panes = layout.panes ?? [];
+  const paneScales = state.paneScales;
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = theme.bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Axis gutters read as part of the frame, not the plot.
+  // Axis gutters and shared time-axis strip.
   ctx.fillStyle = theme.axis;
-  ctx.fillRect(plotRight, 0, priceAxisW, height);
-  ctx.fillRect(0, plotBottom, plotRight, height - plotBottom);
-  for (const pane of layout.studyPanes) {
-    ctx.fillStyle = theme.pane;
-    ctx.fillRect(0, pane.top, plotRight, pane.height);
+  if (leftAxisW > 0) ctx.fillRect(0, 0, leftAxisW, height);
+  if (rightAxisW > 0) ctx.fillRect(plotRight, 0, rightAxisW, height);
+  ctx.fillRect(0, plotBottom, width, height - plotBottom);
+
+  for (const pane of panes) {
+    if (!pane.visible || pane.top >= plotBottom) continue;
+    const paneHeight = Math.max(0, Math.min(pane.bottom, plotBottom) - pane.top);
+    ctx.fillStyle = pane.main ? theme.bg : theme.pane;
+    ctx.fillRect(plotLeft, pane.top, plotRight - plotLeft, paneHeight);
     ctx.strokeStyle = theme.separator;
     ctx.beginPath();
-    ctx.moveTo(0, pane.top + 0.5);
-    ctx.lineTo(width, pane.top + 0.5);
+    ctx.moveTo(0, Math.round(pane.top) + 0.5);
+    ctx.lineTo(width, Math.round(pane.top) + 0.5);
     ctx.stroke();
-    ctx.fillStyle = theme.muted;
-    ctx.textAlign = "left";
-    ctx.font = `600 10px ${FONT_STACK}`;
-    ctx.fillText(pane.title, 10, pane.top + 12);
-    ctx.font = `11px ${FONT_STACK}`;
   }
 
-  // Watermark.
-  if (theme.watermarkVisible !== false) {
+  // Watermark is a main-pane concern only.
+  if (theme.watermarkVisible !== false && main.height > 0) {
     ctx.save();
     ctx.globalAlpha = theme.watermarkOpacity ?? 0.04;
     ctx.fillStyle = theme.watermarkColor ?? theme.text;
     ctx.font = `700 ${clamp(main.height * 0.24, 42, 92)}px ${FONT_STACK}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(symbol, plotRight * 0.5, main.top + main.height * 0.42);
+    ctx.fillText(symbol, plotLeft + (plotRight - plotLeft) * 0.5, main.top + main.height * 0.42);
     ctx.restore();
   }
 
@@ -383,47 +481,77 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   const gridDash = theme.gridStyle === "dashed" ? [5, 4] : theme.gridStyle === "dotted" ? [2, 4] : [];
   ctx.setLineDash(gridDash);
 
-  // Horizontal price grid + axis labels.
   const lastPriceY =
-    state.showCurrentPrice && state.lastBar
+    state.showCurrentPrice && state.lastBar && main.height > 0
       ? clamp(priceScale.toY(state.lastBar.c), main.top + 8, main.bottom - 8)
       : null;
-  const priceTicks = priceScale.ticks(Math.max(3, Math.floor(main.height / 48)));
-  for (const tick of priceTicks) {
-    if (tick.y < main.top + 8 || tick.y > main.bottom - 8) continue;
-    const y = Math.round(tick.y) + 0.5;
-    if (theme.gridHorizontalVisible !== false) {
-      ctx.strokeStyle = theme.grid;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(plotRight, y);
-      ctx.stroke();
+
+  // Each pane paints its primary scale grid, then labels every declared scale
+  // on the correct side. Multiple shared scales are allowed.
+  for (const pane of panes) {
+    if (!pane.visible || !pane.scales.length) continue;
+    const primary =
+      pane.scales.find((scale) => scale.side === "right") ??
+      pane.scales[0];
+    if (!primary) continue;
+    const primaryScale = paneScales?.get(primary.id) ?? (pane.main ? priceScale : null);
+    if (!primaryScale) continue;
+    const primaryTicks = primaryScale.ticks(Math.max(3, Math.floor(pane.height / 48)));
+    for (const tick of primaryTicks) {
+      if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
+      const y = Math.round(tick.y) + 0.5;
+      if (theme.gridHorizontalVisible !== false) {
+        ctx.strokeStyle = theme.grid;
+        ctx.beginPath();
+        ctx.moveTo(plotLeft, y);
+        ctx.lineTo(plotRight, y);
+        ctx.stroke();
+      }
     }
-    // Leave room for the current-price chip so the axis does not double-label.
-    if (lastPriceY != null && Math.abs(tick.y - lastPriceY) < 12) continue;
-    ctx.fillStyle = theme.muted;
-    ctx.textAlign = "left";
-    ctx.fillText(tick.label, plotRight + 8, tick.y);
+    for (const scaleRect of pane.scales) {
+      const scale = paneScales?.get(scaleRect.id) ?? (pane.main ? priceScale : null);
+      if (!scale) continue;
+      for (const tick of scale.ticks(Math.max(3, Math.floor(pane.height / 48)))) {
+        if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
+        if (
+          scaleRect.side === "right" &&
+          pane.main &&
+          lastPriceY != null &&
+          Math.abs(tick.y - lastPriceY) < 12
+        ) {
+          continue;
+        }
+        ctx.fillStyle = theme.muted;
+        if (scaleRect.side === "left") {
+          ctx.textAlign = "right";
+          ctx.fillText(tick.label, plotLeft - 8, tick.y);
+        } else {
+          ctx.textAlign = "left";
+          ctx.fillText(tick.label, plotRight + 8, tick.y);
+        }
+      }
+    }
   }
 
-  if (state.chartType === "drawdown") {
+  if (state.chartType === "drawdown" && main.height > 0) {
     const zeroY = Math.round(priceScale.toY(0)) + 0.5;
     if (zeroY >= main.top && zeroY <= main.bottom) {
       ctx.save();
       ctx.strokeStyle = theme.separator;
       ctx.setLineDash([2, 4]);
       ctx.beginPath();
-      ctx.moveTo(0, zeroY);
+      ctx.moveTo(plotLeft, zeroY);
       ctx.lineTo(plotRight, zeroY);
       ctx.stroke();
       ctx.restore();
     }
   }
 
-  // Vertical time grid + labels.
+  // Vertical time grid + shared time labels.
   const ticks = timeTicks(timeScale, visible);
   let previousYear: number | null = null;
   let lastLabelX = -Infinity;
+  const topPane = panes.find((pane) => pane.visible);
   for (const tick of ticks) {
     const bar = bars[tick.index];
     if (!bar) continue;
@@ -432,7 +560,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     previousYear = year;
 
     const x = Math.round(tick.x) + 0.5;
-    const top = main.top;
+    const top = topPane?.top ?? layout.top;
     const bottom = plotBottom;
     if (theme.gridVerticalVisible !== false) {
       ctx.strokeStyle = theme.grid;
@@ -442,7 +570,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
       ctx.stroke();
     }
 
-    if (tick.x - lastLabelX >= 72 && tick.x > 8 && tick.x < plotRight - 8) {
+    if (tick.x - lastLabelX >= 72 && tick.x > plotLeft + 8 && tick.x < plotRight - 8) {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = "center";
       ctx.fillText(formatAxisDate(bar.t, timeframe, withYear), tick.x, plotBottom + 15);
@@ -454,8 +582,14 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   ctx.setLineDash([]);
   ctx.strokeStyle = theme.separator;
   ctx.beginPath();
-  ctx.moveTo(plotRight + 0.5, 0);
-  ctx.lineTo(plotRight + 0.5, height);
+  if (leftAxisW > 0) {
+    ctx.moveTo(leftAxisW + 0.5, 0);
+    ctx.lineTo(leftAxisW + 0.5, height);
+  }
+  if (rightAxisW > 0) {
+    ctx.moveTo(plotRight + 0.5, 0);
+    ctx.lineTo(plotRight + 0.5, height);
+  }
   ctx.moveTo(0, plotBottom + 0.5);
   ctx.lineTo(width, plotBottom + 0.5);
   ctx.stroke();
@@ -464,37 +598,39 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, series, options, chartType, visible } = state;
   const { plotRight, main } = layout;
+  const plotLeft = layout.plotLeft ?? 0;
   ctx.clearRect(0, 0, layout.width, layout.height);
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, main.top, plotRight, main.height);
-  ctx.clip();
+  if (main.height > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotLeft, main.top, plotRight - plotLeft, Math.max(0, Math.min(main.bottom, layout.plotBottom) - main.top));
+    ctx.clip();
 
-  const xFor = (index: number): number => timeScale.xForIndex(index);
-  const yFor = (price: number): number => priceScale.toY(price);
+    const xFor = (index: number): number => timeScale.xForIndex(index);
+    const yFor = (price: number): number => priceScale.toY(price);
 
-  // Generic volume studies draw into the lower chart band before the price
-  // series, so candles/wicks stay legible and the time axis remains shared.
-  drawStudyBands(ctx, state);
+    // Generic volume studies draw into the lower chart band before the price
+    // series, so candles/wicks stay legible and the time axis remains shared.
+    drawStudyBands(ctx, state);
 
-  paintPriceSeries({
-    ctx,
-    chartType,
-    bars,
-    series,
-    options,
-    visible,
-    xFor,
-    yFor,
-    theme,
-    barSpacing: timeScale.barSpacing,
-    plotRight,
-    paneTop: main.top,
-    paneBottom: main.bottom,
-  });
+    paintPriceSeries({
+      ctx,
+      chartType,
+      bars,
+      series,
+      options,
+      visible,
+      xFor,
+      yFor,
+      theme,
+      barSpacing: timeScale.barSpacing,
+      plotRight,
+      paneTop: main.top,
+      paneBottom: main.bottom,
+    });
 
-  for (const overlay of state.compareOverlays) {
+    for (const overlay of state.compareOverlays) {
     const byTime = new Map(overlay.points.map((point) => [point.t, point.value]));
     ctx.save();
     ctx.beginPath();
@@ -516,14 +652,15 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
         ctx.lineTo(x, y);
       }
     }
-    ctx.strokeStyle = overlay.color;
-    ctx.lineWidth = 1.4;
-    ctx.globalAlpha = 0.9;
-    ctx.stroke();
+      ctx.strokeStyle = overlay.color;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.9;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     ctx.restore();
   }
-
-  ctx.restore();
 
   drawStudyEvaluations(ctx, state);
 }
@@ -841,10 +978,12 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
 
   const { main } = layout;
   const bottom = layout.plotBottom;
+  if (main.height <= 0) return;
+  const plotLeft = layout.plotLeft ?? 0;
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, main.top, layout.plotRight, bottom - main.top);
+  ctx.rect(plotLeft, main.top, layout.plotRight - plotLeft, Math.max(0, Math.min(main.bottom, bottom) - main.top));
   ctx.clip();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -1006,6 +1145,7 @@ export function resolvedStudyPriceLabels(state: RenderState): StudyPriceLabel[] 
 export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, hover, lastBar } = state;
   const { width, plotRight, plotBottom, main, priceAxisW } = layout;
+  const plotLeft = layout.plotLeft ?? 0;
   ctx.clearRect(0, 0, width, layout.height);
   if (!lastBar) return;
 
@@ -1015,14 +1155,15 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   ctx.lineWidth = 1;
 
   // Current price line and label can be enabled independently.
-  const currentY = priceScale.toY(lastBar.c);
+  const mainVisible = main.height > 0;
+  const currentY = mainVisible ? priceScale.toY(lastBar.c) : 0;
   const hoverNearCurrent =
-    !!hover && hover.y >= main.top && hover.y <= main.bottom && Math.abs(hover.y - currentY) < 22;
+    mainVisible && !!hover && hover.y >= main.top && hover.y <= main.bottom && Math.abs(hover.y - currentY) < 22;
   const lastPriceColor = theme.lastPriceColor ?? theme.accent;
   const showPriceLine =
-    state.showCurrentPrice && theme.lastPriceVisible !== false && theme.priceLineVisible !== false;
+    mainVisible && state.showCurrentPrice && theme.lastPriceVisible !== false && theme.priceLineVisible !== false;
   const showPriceLabel =
-    state.showCurrentPrice && theme.lastPriceVisible !== false && theme.lastPriceLabelVisible !== false;
+    mainVisible && state.showCurrentPrice && theme.lastPriceVisible !== false && theme.lastPriceLabelVisible !== false;
   if (showPriceLine || showPriceLabel) {
     const y = clamp(currentY, main.top + 8, main.bottom - 8);
     if (showPriceLine) {
@@ -1030,7 +1171,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.globalAlpha = 0.6;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      ctx.moveTo(0, y);
+      ctx.moveTo(plotLeft, y);
       ctx.lineTo(plotRight, y);
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -1054,7 +1195,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
 
   // Indicator price labels are distinct from the last-price chip: a dark
   // axis chip with the plot color border/text, collision-adjusted vertically.
-  const indicatorLabels = resolvedStudyPriceLabels(state);
+  const indicatorLabels = mainVisible ? resolvedStudyPriceLabels(state) : [];
   for (const label of indicatorLabels) {
     const chipH = 14;
     const chipW = Math.max(48, priceAxisW - 10);
@@ -1073,7 +1214,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   }
 
   // Price alert levels are painted from the live alert engine.
-  if (theme.alertLinesVisible !== false) {
+  if (mainVisible && theme.alertLinesVisible !== false) {
     const alertDash =
       theme.alertLineStyle === "solid" ? [] : theme.alertLineStyle === "dotted" ? [1, 3] : [5, 4];
     for (const alert of state.alerts) {
@@ -1112,13 +1253,14 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
 
   if (hover && theme.crosshairVisible !== false) {
     const x = Math.round(timeScale.xForIndex(hover.index)) + 0.5;
-    if (x >= 0 && x <= plotRight) {
+    const topPane = layout.panes?.find((pane) => pane.visible);
+    if (x >= plotLeft && x <= plotRight) {
       const crosshairDash = theme.crosshairStyle === "solid" ? [] : theme.crosshairStyle === "dotted" ? [1, 3] : [3, 3];
       ctx.strokeStyle = theme.crosshair;
       ctx.globalAlpha = 0.75;
       ctx.setLineDash(crosshairDash);
       ctx.beginPath();
-      ctx.moveTo(x, main.top);
+      ctx.moveTo(x, topPane?.top ?? layout.top);
       ctx.lineTo(x, plotBottom);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1131,7 +1273,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         ctx.globalAlpha = 0.75;
         ctx.setLineDash(crosshairDash);
         ctx.beginPath();
-        ctx.moveTo(0, hover.y);
+        ctx.moveTo(plotLeft, hover.y);
         ctx.lineTo(plotRight, hover.y);
         ctx.stroke();
         ctx.setLineDash([]);

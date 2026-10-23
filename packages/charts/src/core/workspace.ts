@@ -15,6 +15,7 @@ import type { ChartTypeOptions } from "./chart-types.js";
 import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
 import type { ChartSettings } from "./chart-settings.js";
 import type { StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
+import type { PaneLayoutState } from "./pane-layout.js";
 import type { ChartType, Drawing, PriceScaleMode, Timeframe } from "./types.js";
 
 export type WorkspaceLayoutId =
@@ -89,6 +90,8 @@ export interface WorkspaceCellState {
   studyInstances: StudyInstance[];
   settings: ChartSettings;
   viewport: WorkspaceViewport | null;
+  /** Per-cell pane order/heights/collapse/scales, persisted with the workspace. */
+  paneLayout: PaneLayoutState | null;
   /** Per-cell inline legend collapse state, persisted with the workspace. */
   legendCollapsed: boolean;
 }
@@ -214,6 +217,16 @@ function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
     studyInstances: cell.studyInstances.map(cloneStudy),
     settings: cloneChartSettings(cell.settings),
     viewport: cell.viewport ? { ...cell.viewport } : null,
+    paneLayout: cell.paneLayout
+      ? {
+          version: 1,
+          panes: cell.paneLayout.panes.map((pane) => ({
+            ...pane,
+            studyIds: [...pane.studyIds],
+            scales: pane.scales.map((scale) => ({ ...scale })),
+          })),
+        }
+      : null,
   };
 }
 
@@ -392,6 +405,7 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     studyInstances: [],
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
     viewport: null,
+    paneLayout: null,
     legendCollapsed: false,
   };
   const studies = overrides.studyInstances !== undefined ? overrides.studyInstances : DEFAULT_WORKSPACE_STUDIES;
@@ -402,6 +416,16 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     studyInstances: studies.map(cloneStudy),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, overrides.settings ?? {}),
     viewport: overrides.viewport ? { ...overrides.viewport } : null,
+    paneLayout: overrides.paneLayout
+      ? {
+          version: 1,
+          panes: overrides.paneLayout.panes.map((pane) => ({
+            ...pane,
+            studyIds: [...pane.studyIds],
+            scales: pane.scales.map((scale) => ({ ...scale })),
+          })),
+        }
+      : null,
     legendCollapsed: overrides.legendCollapsed === true,
   };
 }
@@ -545,6 +569,10 @@ function parseStudy(value: unknown): StudyInstance | null {
     ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
       ? { scale: value.scale }
       : {}),
+    ...(typeof value.paneId === "string" && value.paneId.length <= 80 ? { paneId: value.paneId } : {}),
+    ...(value.scaleId === null || (typeof value.scaleId === "string" && value.scaleId.length <= 80)
+      ? { scaleId: value.scaleId as string | null }
+      : {}),
     ...(value.precision === null || (typeof value.precision === "number" && Number.isFinite(value.precision))
       ? { precision: value.precision }
       : {}),
@@ -597,6 +625,7 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
   const settings = isRecord(value.settings)
     ? normalizeChartSettings(value.settings)
     : mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
+  const rawPaneLayout = isRecord(value.paneLayout) ? value.paneLayout : null;
   const base = createCellState(index);
   return {
     ...base,
@@ -612,6 +641,38 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
     ...(studyInstances !== undefined ? { studyInstances } : {}),
     settings,
     viewport: parseViewport(value.viewport),
+    paneLayout: rawPaneLayout
+      ? {
+          version: 1,
+          panes: Array.isArray(rawPaneLayout.panes)
+            ? rawPaneLayout.panes
+                .filter((pane): pane is Record<string, unknown> => isRecord(pane) && typeof pane.id === "string")
+                .map((pane) => ({
+                  id: pane.id as string,
+                  height: finite(pane.height, 180),
+                  collapsed: pane.collapsed === true,
+                  main: pane.id === "main",
+                  studyIds: Array.isArray(pane.studyIds)
+                    ? pane.studyIds.filter((id): id is string => typeof id === "string")
+                    : [],
+                  scales: Array.isArray(pane.scales)
+                    ? pane.scales
+                        .filter((scale): scale is Record<string, unknown> => isRecord(scale) && typeof scale.id === "string")
+                        .map((scale) => ({
+                          id: scale.id as string,
+                          side: scale.side === "left" ? ("left" as const) : ("right" as const),
+                          mode:
+                            scale.mode === "percent" || scale.mode === "bounded" || scale.mode === "volume"
+                              ? scale.mode
+                              : ("price" as const),
+                          min: typeof scale.min === "number" && Number.isFinite(scale.min) ? scale.min : null,
+                          max: typeof scale.max === "number" && Number.isFinite(scale.max) ? scale.max : null,
+                        }))
+                    : [],
+                }))
+            : [],
+        }
+      : null,
     legendCollapsed: value.legendCollapsed === true,
   };
 }

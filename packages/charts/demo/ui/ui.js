@@ -3,7 +3,7 @@ import { CHART_TYPE_OPTIONS } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
-import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
+import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
 import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
 import { formatClock } from "../../src/core/utils.js";
 import { formatShortcut, groupShortcuts, isTypingTarget, matchShortcut } from "../../src/core/shortcuts.js";
@@ -579,150 +579,6 @@ export function mountApp(root) {
 
   let editingStudyId = null;
 
-  function settingsRow(labelText, control) {
-    const label = document.createElement("label");
-    label.className = "settings-row";
-    const text = document.createElement("span");
-    text.textContent = labelText;
-    label.append(text, control);
-    return label;
-  }
-
-  function makeInputControl(schema, value) {
-    let control;
-    if (schema.type === "number") {
-      control = document.createElement("input");
-      control.type = "number";
-      control.step = String(schema.step ?? 1);
-      if (schema.min != null) control.min = String(schema.min);
-      if (schema.max != null) control.max = String(schema.max);
-      control.value = String(value ?? schema.default ?? 0);
-    } else if (schema.type === "boolean") {
-      control = document.createElement("input");
-      control.type = "checkbox";
-      control.checked = !!value;
-    } else if (schema.type === "color") {
-      control = document.createElement("input");
-      control.type = "color";
-      control.value = typeof value === "string" && value.startsWith("#") ? value : "#d7a45f";
-    } else {
-      control = document.createElement("select");
-      const options =
-        schema.type === "source"
-          ? ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4"]
-          : schema.options ?? [];
-      for (const option of options) {
-        const item = document.createElement("option");
-        item.value = option;
-        item.textContent = option;
-        control.appendChild(item);
-      }
-      control.value = String(value ?? schema.default ?? options[0] ?? "");
-    }
-    control.dataset.studyInput = schema.id;
-    control.dataset.inputType = schema.type;
-    return control;
-  }
-
-  function buildStudySettings(instance, definition, useDefaults = false) {
-    editingStudyId = instance.id;
-    studySettingsTitle.textContent = definition.name;
-    studySettingsBody.innerHTML = "";
-    const defaults = useDefaults
-      ? { ...instance, inputs: Object.fromEntries(definition.inputs.map((input) => [input.id, input.default])), visible: true, pane: definition.pane, scale: definition.scale, plots: {} }
-      : instance;
-    const effective = effectiveStudyConfig(defaults, definition);
-
-    const inputSection = document.createElement("div");
-    inputSection.className = "settings-section";
-    const inputTitle = document.createElement("div");
-    inputTitle.className = "settings-section__title";
-    inputTitle.textContent = "Inputs";
-    inputSection.appendChild(inputTitle);
-    for (const schema of definition.inputs) {
-      inputSection.appendChild(settingsRow(schema.label, makeInputControl(schema, defaults.inputs[schema.id])));
-    }
-    studySettingsBody.appendChild(inputSection);
-
-    const styleSection = document.createElement("div");
-    styleSection.className = "settings-section";
-    const styleTitle = document.createElement("div");
-    styleTitle.className = "settings-section__title";
-    styleTitle.textContent = "Style";
-    styleSection.appendChild(styleTitle);
-    for (const plot of definition.plots) {
-      const current = effective.plots[plot.id];
-      const row = document.createElement("div");
-      row.className = "plot-settings";
-      row.dataset.plotId = plot.id;
-      const name = document.createElement("span");
-      name.className = "plot-settings__name";
-      name.textContent = plot.title;
-      const color = document.createElement("input");
-      color.type = "color";
-      color.dataset.plotColor = plot.id;
-      color.value = resolveStudyColor(chart.theme, current?.color ?? plot.color).startsWith("#")
-        ? resolveStudyColor(chart.theme, current?.color ?? plot.color)
-        : "#7cc8d8";
-      const width = document.createElement("input");
-      width.type = "number";
-      width.min = "0.5";
-      width.max = "6";
-      width.step = "0.5";
-      width.dataset.plotWidth = plot.id;
-      width.value = String(current?.width ?? 1.5);
-      const visible = document.createElement("input");
-      visible.type = "checkbox";
-      visible.dataset.plotVisible = plot.id;
-      visible.checked = current?.visible !== false;
-      const dash = document.createElement("select");
-      dash.dataset.plotDash = plot.id;
-      for (const value of ["solid", "dashed", "dotted"]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = value;
-        dash.appendChild(option);
-      }
-      dash.value = current?.dash ?? "solid";
-      row.append(name, color, width, dash, visible);
-      styleSection.appendChild(row);
-    }
-    studySettingsBody.appendChild(styleSection);
-
-    const visibility = document.createElement("div");
-    visibility.className = "settings-section";
-    const visibilityTitle = document.createElement("div");
-    visibilityTitle.className = "settings-section__title";
-    visibilityTitle.textContent = "Visibility, pane and scale";
-    visibility.appendChild(visibilityTitle);
-    const show = document.createElement("input");
-    show.type = "checkbox";
-    show.dataset.studyVisible = "true";
-    show.checked = defaults.visible !== false;
-    visibility.appendChild(settingsRow("Visible", show));
-    const pane = document.createElement("select");
-    pane.dataset.studyPane = "true";
-    for (const value of ["main", "separate", "auto"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      pane.appendChild(option);
-    }
-    pane.value = defaults.pane ?? definition.pane;
-    visibility.appendChild(settingsRow("Pane", pane));
-    const scale = document.createElement("select");
-    scale.dataset.studyScale = "true";
-    for (const value of ["price", "percent", "bounded", "volume"]) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = value;
-      scale.appendChild(option);
-    }
-    scale.value = defaults.scale ?? definition.scale;
-    visibility.appendChild(settingsRow("Scale", scale));
-    studySettingsBody.appendChild(visibility);
-  }
-
   function openStudySettings(id) {
     const evaluation = chart?.getStudyEvaluations().find((item) => item.instance.id === id);
     if (!evaluation) return;
@@ -734,6 +590,7 @@ export function mountApp(root) {
       instance: evaluation.instance,
       definition: evaluation.definition,
       theme: chart.theme,
+      paneLayout: chart.getPaneLayout(),
     });
     studySettingsModal.hidden = false;
     $("close-study-settings").focus();
@@ -772,6 +629,15 @@ export function mountApp(root) {
       valuesInStatusLine: form.valuesInStatusLine,
       inputsInStatusLine: form.inputsInStatusLine,
     });
+    if (form.pane === "main") chart.moveStudyToPane(editingStudyId, "main");
+    if (form.moveTarget === "new-above") chart.moveStudyToNewPane(editingStudyId, "above");
+    else if (form.moveTarget === "new-below") chart.moveStudyToNewPane(editingStudyId, "below");
+    else if (form.moveTarget === "existing-above") chart.moveStudyToAdjacentPane(editingStudyId, "above");
+    else if (form.moveTarget === "existing-below") chart.moveStudyToAdjacentPane(editingStudyId, "below");
+    if (form.pinScale === "no-scale") chart.pinStudyScale(editingStudyId, null);
+    else if (form.pinScale === "new-left") chart.createStudyScale(editingStudyId, "left", form.scale);
+    else if (form.pinScale === "new-right") chart.createStudyScale(editingStudyId, "right", form.scale);
+    else if (form.pinScale && form.pinScale !== "auto") chart.pinStudyScale(editingStudyId, form.pinScale);
     renderActiveStudies();
     workspace?.scheduleSave();
     closeStudySettings();
@@ -789,6 +655,7 @@ export function mountApp(root) {
       definition: evaluation.definition,
       theme: chart.theme,
       useDefaults: true,
+      paneLayout: chart.getPaneLayout(),
     });
   }
 
@@ -1259,6 +1126,7 @@ export function mountApp(root) {
       theme: app.dataset.theme || savedTheme,
       settings: cell.settings,
       studyInstances: cell.studyInstances,
+      paneLayout: cell.paneLayout,
       storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
       onTextRequest: (tool) => {
         const fallback = tool === "text" ? "Text" : "Note";

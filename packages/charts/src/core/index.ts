@@ -11,6 +11,7 @@ export * from "./gestures.js";
 export * from "./indicators.js";
 export * from "./locale.js";
 export * from "./menu.js";
+export * from "./pane-layout.js";
 export * from "./plugins.js";
 export * from "./replay.js";
 export * from "./scale.js";

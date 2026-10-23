@@ -169,6 +169,10 @@ export interface StudyInstance {
   visible?: boolean;
   pane?: StudyPane;
   scale?: StudyScale;
+  /** Internal pane identity. Never shown as a name. */
+  paneId?: string;
+  /** Internal pane scale identity. `null` means No scale (fullscreen). */
+  scaleId?: string | null;
   /** Indicator-level output/status settings apply to every plot. */
   precision?: number | null;
   labelsOnPriceScale?: boolean;

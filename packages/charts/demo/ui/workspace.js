@@ -21,6 +21,7 @@ import {
   workspaceLayout,
 } from "../../src/core/workspace.js";
 import { createChartLegend, createChartToolbar } from "./chart-chrome.js";
+import { createPaneChrome } from "./pane-chrome.js";
 
 export const WORKSPACE_STORAGE_KEY = "meridian:workspace:v1";
 const PANEL_STORAGE_KEY = "meridian:workspace:panel";
@@ -45,6 +46,7 @@ const CHART_EVENTS = [
   "crosshair",
   "viewport",
   "drawings",
+  "paneLayout",
 ];
 
 const SYNC_META = [
@@ -225,6 +227,7 @@ export function mountWorkspace(options) {
         studyInstances: cloneStudies(chart.studyInstances),
         settings: cloneSettings(chart.getSettings()),
         viewport: chart.getViewport(),
+        paneLayout: chart.getPaneLayout(),
       };
     });
     return { ...state, cells: cellsNow };
@@ -761,6 +764,9 @@ export function mountWorkspace(options) {
       if (cell.id === state.activeCellId) {
         applyChange(cell, { kind: "crosshair", crosshair: payload });
       }
+    } else if (event === "paneLayout") {
+      cell.paneLayout = payload?.paneLayout ?? chart.getPaneLayout();
+      scheduleSave();
     } else if (event === "drawings" && payload) {
       if (cell.id === state.activeCellId) {
         applyChange(cell, {
@@ -945,6 +951,13 @@ export function mountWorkspace(options) {
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     charts.set(cell.id, chart);
+    const paneChrome = createPaneChrome({ cellId: cell.id, chart });
+    host.appendChild(paneChrome.element);
+    paneChrome.sync({
+      paneLayout: chart.getPaneLayout(),
+      layout: chart.layout,
+      maximizedPaneId: chart.maximizedPaneId,
+    });
     const legend = createChartLegend({
       cellId: cell.id,
       chart,
@@ -958,7 +971,7 @@ export function mountWorkspace(options) {
     host.appendChild(legend.element);
     const toolbar = createChartToolbar({ cellId: cell.id, chart });
     host.appendChild(toolbar.element);
-    elements.set(cell.id, { el, host, legend, toolbar });
+    elements.set(cell.id, { el, host, legend, toolbar, paneChrome });
     updateCellMeta(cell.id);
     legend.applyStatus(chart.getSettings());
     chart.refreshLegend();
@@ -998,6 +1011,7 @@ export function mountWorkspace(options) {
     const record = elements.get(id);
     record?.legend?.destroy();
     record?.toolbar?.destroy();
+    record?.paneChrome?.destroy();
     if (chart) chart.destroy();
     charts.delete(id);
     elements.delete(id);

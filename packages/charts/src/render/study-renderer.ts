@@ -26,6 +26,8 @@ export interface StudyPaintState {
   visible: VisibleRange;
   studyEvaluations: readonly StudyEvaluation[];
   chartType: ChartType;
+  /** Runtime scales keyed by internal pane scale id. */
+  paneScales?: ReadonlyMap<string, PriceScale>;
 }
 
 function valueAt(evaluation: StudyEvaluation, plotId: string, displayIndex: number, series: PreparedSeries): number | null {
@@ -104,8 +106,37 @@ export function createStudyScale(
   return scale;
 }
 
-function paneFor(layout: ChartLayout, evaluation: StudyEvaluation): StudyPaneRect | null {
+function paneFor(layout: ChartLayout, evaluation: StudyEvaluation): (PaneRect & { visible?: boolean }) | null {
+  const paneId = evaluation.instance.paneId;
+  if (paneId) {
+    const pane = layout.panes?.find((item) => item.id === paneId);
+    if (pane) return pane;
+  }
   return layout.studyPanes.find((pane) => pane.id === evaluation.instance.id) ?? null;
+}
+
+export function normalizedStudyScale(
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+  visible: VisibleRange,
+  series: PreparedSeries,
+): PriceScale {
+  const scale = new PriceScale();
+  scale.setBounds(pane.top, pane.height);
+  const values: number[] = [];
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const sourceIndex = series.studyIndexAt(index);
+    for (const plot of evaluation.result.plots ? Object.values(evaluation.result.plots) : []) {
+      const value = plot.values[sourceIndex];
+      if (value != null && Number.isFinite(value)) values.push(value);
+    }
+  }
+  if (evaluation.result.profile?.bins.length) {
+    for (const bin of evaluation.result.profile.bins) values.push(bin.price);
+  }
+  if (!values.length) scale.setPriceRange(0, 1, 0.04);
+  else scale.setPriceRange(Math.min(...values), Math.max(...values), 0.06);
+  return scale;
 }
 
 function fillBetween(
@@ -244,7 +275,12 @@ function drawStudy(
   const base = scale.toY(0);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, pane.top, state.layout.plotRight, pane.height);
+  ctx.rect(
+    state.layout.plotLeft ?? 0,
+    pane.top,
+    state.layout.plotRight - (state.layout.plotLeft ?? 0),
+    Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top),
+  );
   ctx.clip();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -347,19 +383,6 @@ function drawStudy(
   }
 
   ctx.restore();
-
-  if (pane !== state.layout.main) {
-    ctx.save();
-    ctx.font = "10px sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    for (const tick of scale.ticks(3)) {
-      if (tick.y < pane.top + 4 || tick.y > pane.bottom - 4) continue;
-      ctx.fillStyle = theme.muted;
-      ctx.fillText(tick.label, state.layout.plotRight + 8, tick.y);
-    }
-    ctx.restore();
-  }
 }
 
 export interface StudyPriceLabel {
@@ -487,7 +510,12 @@ function drawBandStudy(
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, state.layout.main.top, state.layout.plotRight, state.layout.main.height);
+  ctx.rect(
+    state.layout.plotLeft ?? 0,
+    state.layout.main.top,
+    state.layout.plotRight - (state.layout.plotLeft ?? 0),
+    Math.max(0, Math.min(state.layout.main.bottom, state.layout.plotBottom) - state.layout.main.top),
+  );
   ctx.clip();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -592,17 +620,24 @@ export function drawStudyBands(ctx: CanvasRenderingContext2D, state: StudyPaintS
 
 export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
   if (!state.studyEvaluations.length) return;
+  const mainPane = state.layout.panes?.find((pane) => pane.main && pane.visible) ?? null;
   for (const evaluation of state.studyEvaluations) {
     if (evaluation.error) continue;
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
     if (!config.visible || config.band) continue;
     const pane = paneFor(state.layout, evaluation);
-    if (config.pane === "separate" && pane) {
-      const scale = createStudyScale(evaluation, pane, state.visible, state.series);
-      drawStudy(ctx, state, evaluation, pane, scale);
+    if (!pane || pane.visible === false) continue;
+    let scale: PriceScale;
+    if (evaluation.instance.scaleId === null) {
+      scale = normalizedStudyScale(evaluation, pane, state.visible, state.series);
+    } else if (evaluation.instance.scaleId) {
+      scale = state.paneScales?.get(evaluation.instance.scaleId) ?? createStudyScale(evaluation, pane, state.visible, state.series);
+    } else if (pane === mainPane) {
+      scale = state.priceScale;
     } else {
-      drawStudy(ctx, state, evaluation, state.layout.main, state.priceScale);
+      scale = createStudyScale(evaluation, pane, state.visible, state.series);
     }
+    drawStudy(ctx, state, evaluation, pane, scale);
   }
 }
 

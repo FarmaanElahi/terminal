@@ -50,7 +50,7 @@ const CHART_EVENTS = [
 
 const SYNC_META = [
   { key: "symbol", label: "Symbol", description: "Load the same ticker on every linked chart" },
-  { key: "interval", label: "Interval", description: "Mirror every built-in and custom timeframe selection" },
+  { key: "interval", label: "Interval", description: "Mirror timeframe selections when the target feed supports them" },
   { key: "chartType", label: "Chart type", description: "Use the same painter across linked cells" },
   { key: "crosshair", label: "Crosshair", description: "Track the source chart's hovered bar and price level" },
   { key: "time", label: "Time", description: "Align the visible time window by timestamp; exact pan/zoom wins" },
@@ -804,7 +804,13 @@ export function mountWorkspace(options) {
       return;
     }
     if (action.type === "interval") {
-      if (chart.timeframe !== action.timeframe) chart.setTimeframe(action.timeframe);
+      if (chart.timeframe !== action.timeframe) {
+        try {
+          chart.setTimeframe(action.timeframe);
+        } catch {
+          // Target feeds can expose different timeframe sets; keep their view.
+        }
+      }
       return;
     }
     if (action.type === "chartType") {
@@ -883,8 +889,11 @@ export function mountWorkspace(options) {
         if (target.symbol !== source.symbol) target.setSymbol(source.symbol);
       }
       if (flags.interval) {
-        targetState.timeframe = source.timeframe;
-        if (target.timeframe !== source.timeframe) target.setTimeframe(source.timeframe);
+        const validation = target.validateTimeframe(source.timeframe);
+        if (validation.ok && validation.timeframe) {
+          targetState.timeframe = validation.timeframe;
+          if (target.timeframe !== validation.timeframe) target.setTimeframe(validation.timeframe);
+        }
       }
       if (flags.chartType) {
         targetState.chartType = source.chartType;

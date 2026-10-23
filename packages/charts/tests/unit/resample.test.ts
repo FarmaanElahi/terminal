@@ -224,3 +224,96 @@ describe("tick/volume/range bars", () => {
     expect(() => buildTradeBars([trade(1, 100)], "5m")).toThrow(/not a custom/i);
   });
 });
+
+describe("arbitrary time interval resampling", () => {
+  const open = nyWall(2024, 1, 8, 9, 30);
+  const minuteBars = Array.from({ length: 390 }, (_, index) => {
+    const price = 100 + index * 0.01;
+    return bar(open + index * 60_000, price + 0.1, {
+      o: price,
+      h: price + 0.5,
+      l: price - 0.5,
+      v: 1,
+    });
+  });
+
+  it("resamples 7m, 45m and 3h intervals from the session open", () => {
+    const seven = resampleBars(minuteBars, "7m", { session });
+    expect(seven).toHaveLength(56);
+    expect(seven[0]?.t).toBe(open);
+    expect(seven[1]?.t).toBe(open + 7 * 60_000);
+    expect(seven[0]).toMatchObject({ o: 100, h: 100.56, l: 99.5, c: 100.16, v: 7 });
+
+    const fortyFive = resampleBars(minuteBars, "45m", { session });
+    expect(fortyFive).toHaveLength(9);
+    expect(fortyFive[1]?.t).toBe(open + 45 * 60_000);
+    expect(fortyFive[8]?.t).toBe(open + 8 * 45 * 60_000);
+
+    const threeHour = resampleBars(minuteBars, "3h", { session });
+    expect(threeHour).toHaveLength(3);
+    expect(threeHour.map((item) => item.t)).toEqual([
+      open,
+      open + 3 * 3_600_000,
+      open + 6 * 3_600_000,
+    ]);
+  });
+
+  it("resamples 90s intervals from a 1s source", () => {
+    const start = nyWall(2024, 1, 8, 9, 30);
+    const seconds = Array.from({ length: 180 }, (_, index) =>
+      bar(start + index * 1000, 100 + index, { o: 100 + index, h: 101 + index, l: 99 + index, v: 1 }),
+    );
+    const ninety = resampleBars(seconds, "90s", { session });
+    expect(ninety).toHaveLength(2);
+    expect(ninety[0]).toMatchObject({ t: start, o: 100, h: 190, l: 99, c: 189, v: 90 });
+    expect(ninety[1]?.t).toBe(start + 90_000);
+  });
+
+  it("resamples 2D, 2W and 6M calendar intervals", () => {
+    const twoDayBars = [
+      bar(Date.UTC(2024, 0, 8), 10, { o: 10, h: 12, l: 9, v: 1 }),
+      bar(Date.UTC(2024, 0, 9), 11, { o: 11, h: 13, l: 10, v: 2 }),
+      bar(Date.UTC(2024, 0, 10), 12, { o: 12, h: 14, l: 11, v: 3 }),
+      bar(Date.UTC(2024, 0, 11), 13, { o: 13, h: 15, l: 12, v: 4 }),
+    ];
+    const twoDay = resampleBars(twoDayBars, "2D");
+    expect(twoDay).toHaveLength(2);
+    expect(twoDay[0]).toMatchObject({ t: Date.UTC(2024, 0, 8), o: 10, h: 13, l: 9, c: 11, v: 3 });
+    expect(twoDay[1]).toMatchObject({ t: Date.UTC(2024, 0, 10), o: 12, c: 13, v: 7 });
+
+    const weeklyBars = [
+      bar(Date.UTC(2024, 0, 1), 10),
+      bar(Date.UTC(2024, 0, 8), 11),
+      bar(Date.UTC(2024, 0, 15), 12),
+      bar(Date.UTC(2024, 0, 22), 13),
+    ];
+    const twoWeek = resampleBars(weeklyBars, "2W");
+    expect(twoWeek).toHaveLength(3);
+    expect(twoWeek[0]?.t).toBe(Date.UTC(2024, 0, 1));
+    expect(twoWeek[1]?.t).toBe(Date.UTC(2024, 0, 8));
+    expect(twoWeek[2]?.t).toBe(Date.UTC(2024, 0, 22));
+
+    const monthlyBars = [
+      bar(Date.UTC(2024, 0, 15), 10, { o: 10, h: 12, l: 9, v: 1 }),
+      bar(Date.UTC(2024, 5, 15), 11, { o: 11, h: 13, l: 10, v: 2 }),
+      bar(Date.UTC(2024, 6, 15), 12, { o: 12, h: 14, l: 11, v: 3 }),
+      bar(Date.UTC(2024, 11, 15), 13, { o: 13, h: 15, l: 12, v: 4 }),
+    ];
+    const sixMonth = resampleBars(monthlyBars, "6M");
+    expect(sixMonth).toHaveLength(2);
+    expect(sixMonth[0]).toMatchObject({ t: Date.UTC(2024, 0, 15), o: 10, h: 13, l: 9, c: 11, v: 3 });
+    expect(sixMonth[1]).toMatchObject({ t: Date.UTC(2024, 6, 15), o: 12, c: 13, v: 7 });
+  });
+
+  it("keeps arbitrary intervals session-anchored across DST", () => {
+    const spring = nyWall(2024, 3, 11, 9, 30);
+    const fall = nyWall(2024, 11, 4, 9, 30);
+    for (const start of [spring, fall]) {
+      const bars = Array.from({ length: 14 }, (_, index) => bar(start + index * 60_000, 100 + index));
+      const seven = resampleBars(bars, "7m", { session });
+      expect(seven).toHaveLength(2);
+      expect(seven[0]?.t).toBe(start);
+      expect(seven[1]?.t).toBe(start + 7 * 60_000);
+    }
+  });
+});

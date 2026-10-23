@@ -7,15 +7,25 @@ import type { Trade } from "./resample.js";
 import {
   formatTimeframe,
   isCustomTimeframe,
-  isIntradayTimeframe,
-  isSecondsTimeframe,
-  parseTimeframe,
+  timeframeUnit,
 } from "./timeframe.js";
+import {
+  normalizeFeedTimeframeConfig,
+  validateTimeframe,
+} from "./feed-config.js";
+import type { FeedTimeframeConfig, FeedTimeframeConfigInput } from "./feed-config.js";
 
 export type { SessionInfo, SymbolInfo } from "./types.js";
-export { TIMEFRAMES } from "./timeframe.js";
 export { buildTradeBars, resampleBars } from "./resample.js";
 export type { ResampleOptions, Trade } from "./resample.js";
+export type { FeedTimeframeConfig, FeedTimeframeConfigInput, FeedTimeframeGroup } from "./feed-config.js";
+export {
+  canResampleTimeframe,
+  normalizeFeedTimeframeConfig,
+  resolveFeedTimeframeConfig,
+  timeframeConfigEquals,
+  validateTimeframe,
+} from "./feed-config.js";
 
 interface SymbolSpec {
   seed: number;
@@ -98,6 +108,34 @@ export function symbolTimezone(symbol: string): string {
 export function symbolExchange(symbol: string): string {
   return SYMBOL_INFO[symbol]?.exchange ?? "SIM";
 }
+
+/** Explicit capabilities for the deterministic synthetic feed. */
+export const MOCK_FEED_TIMEFRAME_CONFIG: FeedTimeframeConfig = normalizeFeedTimeframeConfig({
+  supportedTimeframes: [
+    "1s", "5s", "15s", "30s",
+    "1m", "3m", "5m", "15m", "30m",
+    "1h", "2h", "4h",
+    "1D", "1W", "1M", "3M", "12M",
+    { type: "tick", value: 100 },
+    { type: "tick", value: 500 },
+  ],
+  defaultTimeframe: "1D",
+  allowCustomIntervals: true,
+  baseTimeframe: "1s",
+  supportsTicks: true,
+  supportsVolumeBars: false,
+  supportsRangeBars: false,
+  trades: true,
+  groups: [
+    { label: "Seconds", timeframes: ["1s", "5s", "15s", "30s"] },
+    { label: "Minutes", timeframes: ["1m", "3m", "5m", "15m", "30m"] },
+    { label: "Hours", timeframes: ["1h", "2h", "4h"] },
+    { label: "Days", timeframes: ["1D"] },
+    { label: "Weeks", timeframes: ["1W"] },
+    { label: "Months", timeframes: ["1M", "3M", "12M"] },
+    { label: "Ticks", timeframes: [{ type: "tick", value: 100 }, { type: "tick", value: 500 }] },
+  ],
+});
 
 /**
  * Validate/sort bars and repair the OHLC envelope. Duplicate timestamps keep
@@ -358,6 +396,7 @@ export function nextStreamingBar(previous: Bar, random: () => number = Math.rand
 export class MockFeed {
   readonly delay: number;
   readonly count: number;
+  readonly timeframeConfig: FeedTimeframeConfig;
   private readonly daily = new Map<string, Bar[]>();
   private readonly minutes = new Map<string, Bar[]>();
   private readonly seconds = new Map<string, Bar[]>();
@@ -365,9 +404,20 @@ export class MockFeed {
   private readonly snapshots = new Map<string, Bar[]>();
   private readonly inflight = new Map<string, Promise<Bar[]>>();
 
-  constructor({ delay = 170, count = 2000 }: { delay?: number; count?: number } = {}) {
+  constructor({
+    delay = 170,
+    count = 2000,
+    timeframeConfig,
+  }: {
+    delay?: number;
+    count?: number;
+    timeframeConfig?: FeedTimeframeConfigInput;
+  } = {}) {
     this.delay = delay;
     this.count = count;
+    this.timeframeConfig = timeframeConfig
+      ? normalizeFeedTimeframeConfig(timeframeConfig)
+      : MOCK_FEED_TIMEFRAME_CONFIG;
   }
 
   dailyFor(symbol: string): Bar[] {
@@ -409,20 +459,26 @@ export class MockFeed {
   }
 
   snapshot(symbol: string, timeframe: Timeframe): Bar[] {
-    const parsed = parseTimeframe(timeframe);
-    if (!parsed) return [];
+    const validation = validateTimeframe(this.timeframeConfig, timeframe);
+    if (!validation.ok || !validation.timeframe) {
+      throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
+    }
+    const parsed = validation.timeframe;
     const key = `${symbol}|${formatTimeframe(parsed)}|${this.count}`;
     let bars = this.snapshots.get(key);
     if (!bars) {
       const session = symbolSession(symbol);
       if (isCustomTimeframe(parsed)) {
         bars = buildTradeBars(this.tradesFor(symbol), parsed);
-      } else if (isSecondsTimeframe(parsed)) {
-        bars = resampleBars(this.secondFor(symbol), parsed, { session });
-      } else if (isIntradayTimeframe(parsed)) {
-        bars = resampleBars(this.minuteFor(symbol), parsed, { session });
       } else {
-        bars = resampleBars(this.dailyFor(symbol), parsed, { session });
+        const unit = timeframeUnit(parsed);
+        if (unit === "s") {
+          bars = resampleBars(this.secondFor(symbol), parsed, { session });
+        } else if (unit === "m" || unit === "h") {
+          bars = resampleBars(this.minuteFor(symbol), parsed, { session });
+        } else {
+          bars = resampleBars(this.dailyFor(symbol), parsed, { session });
+        }
       }
       this.snapshots.set(key, bars);
     }
@@ -430,8 +486,11 @@ export class MockFeed {
   }
 
   async load(symbol: string, timeframe: Timeframe): Promise<Bar[]> {
-    const parsed = parseTimeframe(timeframe);
-    if (!parsed) return [];
+    const validation = validateTimeframe(this.timeframeConfig, timeframe);
+    if (!validation.ok || !validation.timeframe) {
+      throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
+    }
+    const parsed = validation.timeframe;
     const key = `${symbol}|${formatTimeframe(parsed)}|${this.count}`;
     const existing = this.inflight.get(key);
     if (existing) return existing;

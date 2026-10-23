@@ -207,22 +207,48 @@ interface SeriesKey {
 }
 
 type Timeframe =
-  | "1s" | "5s" | "15s" | "30s"
-  | "1m" | "3m" | "5m" | "15m" | "30m"
-  | "1h" | "2h" | "4h"
-  | "1D" | "1W" | "1M" | "3M" | "12M"
+  | `${number}s` | `${number}m` | `${number}h`
+  | `${number}D` | `${number}W` | `${number}M`
   | { type: "tick"; value: number }
   | { type: "volume"; value: number }
   | { type: "range"; value: number };
 ```
 
-Canonical IDs are stable strings. Built-ins keep their legacy spelling
-(`1D`, `1W`, `1M`) so old chart documents, drawing buckets and localStorage
-keys round-trip unchanged. Object-based custom bars serialize as
-`tick:100`, `volume:100000` and `range:0.5`; `formatTimeframe`,
-`parseTimeframe` and `normalizeTimeframe` are the only conversion points.
-Chart documents and workspace documents store the canonical string, while
-runtime callers may pass either the canonical string or the object form.
+Time intervals are arbitrary positive integer amounts (`7m`, `45m`, `3h`,
+`2D`, `2W`, `6M`, `90s`). Legacy spellings (`1D`, `1W`, `1M`) remain
+canonical so old documents, drawing buckets and localStorage keys round-trip.
+Object-based custom bars serialize as `tick:100`, `volume:100000` and
+`range:0.5`; `formatTimeframe`, `parseTimeframe` and `normalizeTimeframe` are
+the only conversion points. Chart and workspace documents store the canonical
+string, while runtime callers may pass either the canonical string or the
+object form.
+
+The **feed** owns the available timeframe set. A `FeedTimeframeConfig`
+declares supported timeframes, the default, the base source granularity,
+whether arbitrary intervals can be resampled, whether tick/volume/range bars
+exist, trade availability, and optional selector groups. The shell never uses
+a global timeframe list; it renders the active chart's feed config. A chart
+validates every requested timeframe against its config and throws a clear
+error when unsupported. Feeds without a config get a conservative legacy
+fallback containing only their initial timeframe.
+
+```ts
+interface FeedTimeframeConfig {
+  supportedTimeframes: readonly Timeframe[];
+  defaultTimeframe: Timeframe;
+  allowCustomIntervals: boolean;
+  baseTimeframe: Timeframe;       // finest source granularity
+  supportsTicks: boolean;
+  supportsVolumeBars: boolean;
+  supportsRangeBars: boolean;
+  trades: boolean;
+  groups?: readonly { label: string; timeframes: readonly Timeframe[] }[];
+}
+```
+
+`canResampleTimeframe(base, target)` requires a target at least as coarse as
+the base and an integer multiple for fixed units; month targets are calendar
+groupings. Custom bars require both the matching capability flag and trades.
 
 Bar storage is a typed, append-only buffer plus a cap. The current engine supports a 50k-bar cap; Atlas stores a **window** with explicit `startIndex` mapping so old data can be evicted without breaking the visible viewport. When prepending older data, indices shift and the viewport is rebased by the number of inserted bars.
 
@@ -464,9 +490,10 @@ For a future “time-proportional” mode, add a `TimeAxisMode` transform. Do no
 
 `resampleBars(bars, targetTimeframe, { session })` is pure and deterministic. It groups by calendar boundary in the **session timezone**, not the browser timezone:
 
-- Weekly: exchange-local week start (Monday); open = first bar’s open; high/low = extrema; close = last close; volume = sum; time = first bar’s open.
-- Monthly/quarterly/yearly: exchange-local calendar boundaries, with `3M` = calendar quarter and `12M` = calendar year.
-- Intraday seconds/minutes/hours: buckets anchored to the session open (`09:30` by default), not UTC midnight. Timestamps are the bucket start converted DST-safely back to UTC.
+- Weekly/`NW`: exchange-local Monday week starts, grouped in N-week buckets; open = first bar’s open; high/low = extrema; close = last close; volume = sum; time = first bar’s open.
+- Monthly/`NM`: exchange-local calendar month buckets, so `3M` is a calendar quarter and `6M` a half-year.
+- Daily/`ND`: exchange-local calendar day buckets.
+- Intraday seconds/minutes/hours (`90s`, `7m`, `45m`, `3h`): buckets anchored to the session open (`09:30` by default), not UTC midnight. Timestamps are the bucket start converted DST-safely back to UTC.
 - Tick/volume/range bars: consume a trade stream until the threshold; the crossing trade closes the bar, a final partial bar is kept, and a remainder never leaks into the next bar.
 
 Input may be unsorted or contain nulls/gaps; output is sorted by time. The

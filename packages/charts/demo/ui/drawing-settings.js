@@ -9,8 +9,6 @@ import {
 } from "../../src/core/drawings.js";
 import { icon } from "./icons.js";
 import {
-  CUSTOM_TIMEFRAME_PRESETS,
-  TIMEFRAME_IDS,
   formatTimeframe,
   parseTimeframe,
   timeframeOptionLabel,
@@ -23,7 +21,6 @@ const DASH_CYCLE = ["solid", "dashed", "dotted"];
 const ALIGN_CYCLE = ["left", "center", "right"];
 const ALIGN_ICON = { left: "align-left", center: "align-center", right: "align-right" };
 const DASH_LABEL = { solid: "Solid", dashed: "Dashed", dotted: "Dotted" };
-const DRAWING_TIMEFRAMES = [...TIMEFRAME_IDS, ...CUSTOM_TIMEFRAME_PRESETS];
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const number = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -153,12 +150,7 @@ function dialogMarkup() {
               <label><input id="ds-locked" type="checkbox"> Locked (prevents editing and deletion)</label>
             </div>
             <div class="ds-section-title">Visible timeframes</div>
-            <div class="ds-checks">
-              ${DRAWING_TIMEFRAMES.map((timeframe) => {
-                const value = formatTimeframe(timeframe);
-                return `<label><input type="checkbox" data-dtf="${value}"> ${timeframeOptionLabel(timeframe)}</label>`;
-              }).join("")}
-            </div>
+            <div class="ds-checks" id="ds-timeframes"></div>
             <p class="ds-note">A drawing belongs to one symbol/timeframe bucket; these flags let shared documents hide it on other periods.</p>
           </section>
         </div>
@@ -193,6 +185,8 @@ export class DrawingSettingsPanel {
     this.dialogOpen = false;
     this.activeTab = "style";
     this.coordinateCount = 0;
+    this.timeframeOptions = [];
+    this.timeframeSignature = "";
     this.resizeObserver = null;
     this.onResize = () => this.clampToShell();
 
@@ -654,6 +648,42 @@ export class DrawingSettingsPanel {
     });
   }
 
+  drawingTimeframes(drawing) {
+    const config = this.chart?.getTimeframeConfig?.();
+    const values = [...(config?.supportedTimeframes ?? [])];
+    if (this.chart?.timeframe) values.push(this.chart.timeframe);
+    for (const timeframe of drawing?.timeframes ?? []) values.push(timeframe);
+    const seen = new Set();
+    const out = [];
+    for (const value of values) {
+      const parsed = parseTimeframe(value);
+      if (!parsed) continue;
+      const key = formatTimeframe(parsed);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(parsed);
+    }
+    return out;
+  }
+
+  renderTimeframeOptions(drawing) {
+    const host = this.dialog.querySelector("#ds-timeframes");
+    if (!host) return this.timeframeOptions;
+    const options = this.drawingTimeframes(drawing);
+    const signature = options.map(formatTimeframe).join("|");
+    if (signature !== this.timeframeSignature) {
+      this.timeframeOptions = options;
+      this.timeframeSignature = signature;
+      host.innerHTML = options
+        .map((timeframe) => {
+          const value = formatTimeframe(timeframe);
+          return `<label><input type="checkbox" data-dtf="${value}"> ${timeframeOptionLabel(timeframe)}</label>`;
+        })
+        .join("");
+    }
+    return this.timeframeOptions;
+  }
+
   syncDialog() {
     if (!this.dialogOpen) return;
     const drawing = this.selected();
@@ -713,9 +743,10 @@ export class DrawingSettingsPanel {
     for (const group of this.dialog.querySelectorAll("[data-dpanel='style'] .ds-checks:not([data-cap])")) {
       group.hidden = [...group.children].every((child) => child.hidden);
     }
+    const timeframeOptions = this.renderTimeframeOptions(drawing);
     const selectedFrames = drawing.timeframes?.length
       ? drawing.timeframes.map(formatTimeframe)
-      : DRAWING_TIMEFRAMES.map(formatTimeframe);
+      : timeframeOptions.map(formatTimeframe);
     for (const node of this.dialog.querySelectorAll("[data-dtf]")) {
       node.checked = selectedFrames.includes(node.dataset.dtf);
     }
@@ -778,7 +809,7 @@ export class DrawingSettingsPanel {
       .filter((timeframe) => timeframe != null);
     this.flush();
     this.chart.updateDrawing(drawing.id, {
-      timeframes: selected.length === DRAWING_TIMEFRAMES.length ? [] : selected,
+      timeframes: selected.length === this.timeframeOptions.length ? [] : selected,
     });
     this.syncToolbar();
     this.syncDialog();

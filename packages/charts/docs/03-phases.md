@@ -217,7 +217,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Range cache + in-flight dedupe + stale request tokens.
 - Mock feed with deterministic 2k/50k fixtures and a streaming tick generator.
 
-**Status:** complete in this package — windowed store, normalization, the full seconds-through-year timeframe contract with canonical tick/volume/range IDs, session-aware resampling, tick/volume/range trade bars, cap/prepend, append/upsert, range cache, in-flight dedupe, 50k fixtures, streaming ticks, symbol info, and session metadata exist. Host-feed mapping remains deferred with the host adapter.
+**Status:** complete in this package — windowed store, normalization, arbitrary time intervals with canonical tick/volume/range IDs, feed-owned timeframe capabilities, session-aware resampling, tick/volume/range trade bars, cap/prepend, append/upsert, range cache, in-flight dedupe, 50k fixtures, streaming ticks, symbol info, and session metadata exist. Host-feed mapping remains deferred with the host adapter.
 
 ### P1-03: Scales and viewport
 

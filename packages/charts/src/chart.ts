@@ -2645,6 +2645,22 @@ export class AtlasChart {
     }
   }
 
+  /** Pan the visible window by a number of bars; positive moves toward newer bars. */
+  panByBars(bars: number): void {
+    if (!this.layout || !this._seriesLength() || !Number.isFinite(bars) || bars === 0) return;
+    this.timeScale.firstBar += bars;
+    this.timeScale.clampToData(this._seriesLength());
+    this.invalidate("data");
+  }
+
+  /** Pan by screen pixels; positive content delta moves toward older bars. */
+  panByPixels(pixels: number): void {
+    if (!this.layout || !this._seriesLength() || !Number.isFinite(pixels) || pixels === 0) return;
+    this.timeScale.panByPixels(pixels);
+    this.timeScale.clampToData(this._seriesLength());
+    this.invalidate("data");
+  }
+
   destroy(): void {
     if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();

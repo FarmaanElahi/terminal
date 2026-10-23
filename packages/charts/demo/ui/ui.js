@@ -1,11 +1,11 @@
 import { mountWorkspace } from "./workspace.js";
-import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.js";
+import { CHART_TYPE_OPTIONS } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
-import { SYMBOLS, SYMBOL_INFO, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
-import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
+import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
+import { formatClock } from "../../src/core/utils.js";
 import { formatShortcut, groupShortcuts, isTypingTarget, matchShortcut } from "../../src/core/shortcuts.js";
 import { DrawingSettingsPanel } from "./drawing-settings.js";
 import { createChartSettingsDialog } from "./chart-settings-dialog.js";
@@ -38,16 +38,8 @@ const THEME_LABELS = {
   colorblind: "Color-blind safe",
 };
 
-function price(value) {
-  return value == null || !Number.isFinite(value) ? "—" : formatPrice(value, 10);
-}
-
 function scaleLabel(mode) {
   return mode === "log" ? "Log" : mode === "percent" ? "Percent" : "Linear";
-}
-
-function chartTypeLabel(chartType) {
-  return CHART_TYPE_OPTIONS.find((option) => option.id === chartType)?.label ?? "Candles";
 }
 
 export function mountApp(root) {
@@ -170,30 +162,6 @@ export function mountApp(root) {
           </select>
           <span class="replay-time" id="replay-time">—</span>
           <button type="button" class="icon-btn icon-btn--small" id="replay-exit" aria-label="Exit replay">${icon("close", 14)}</button>
-        </div>
-
-        <div class="legend" id="legend" aria-live="polite">
-          <div class="legend__head">
-            <span class="legend__logo" id="legend-logo" aria-hidden="true">${icon("candles", 14)}</span>
-            <span class="legend__symbol" id="legend-symbol">NVDA</span>
-            <span class="legend__tf" id="legend-tf">1D</span>
-            <span class="legend__type" id="legend-type">Candles</span>
-            <span class="legend__desc" id="legend-desc">NVIDIA</span>
-            <span class="legend__market" id="legend-market"><span class="legend__venue">NASDAQ</span><span class="legend__sim">SIM</span></span>
-          </div>
-          <div class="legend__row">
-            <span class="legend__ohlc" id="legend-ohlc">
-              <span class="ohlc"><i>O</i><b id="lg-o">—</b></span>
-              <span class="ohlc"><i>H</i><b id="lg-h">—</b></span>
-              <span class="ohlc"><i>L</i><b id="lg-l">—</b></span>
-              <span class="ohlc"><i>C</i><b id="lg-c">—</b></span>
-            </span>
-            <span class="ohlc ohlc--derived" id="lg-derived" hidden><i>DD</i><b>—</b></span>
-            <span class="legend__change" id="lg-change">—</span>
-            <span class="legend__last-day" id="lg-lastday">Day —</span>
-            <span class="legend__vol" id="lg-vol-group">Vol <b id="lg-vol">—</b></span>
-          </div>
-          <div class="legend__studies" id="lg-studies"></div>
         </div>
 
         <div class="chart-loading is-hidden" id="chart-loading">
@@ -446,28 +414,6 @@ export function mountApp(root) {
   const workspaceButton = $("workspace-btn");
   const workspaceCount = $("workspace-count");
   const workspaceLayoutHint = $("workspace-layout-hint");
-  const legend = $("legend");
-  const legendNodes = {
-    legend: $("legend"),
-    logo: $("legend-logo"),
-    symbol: $("legend-symbol"),
-    timeframe: $("legend-tf"),
-    type: $("legend-type"),
-    description: $("legend-desc"),
-    market: $("legend-market"),
-    ohlc: $("legend-ohlc"),
-    o: $("lg-o"),
-    h: $("lg-h"),
-    l: $("lg-l"),
-    c: $("lg-c"),
-    derived: $("lg-derived"),
-    derivedValue: $("lg-derived")?.querySelector("b"),
-    change: $("lg-change"),
-    lastDay: $("lg-lastday"),
-    volume: $("lg-vol"),
-    volumeGroup: $("lg-vol-group"),
-    studies: $("lg-studies"),
-  };
   const loading = $("chart-loading");
   const loadingLabel = $("loading-label");
   const popover = $("indicator-popover");
@@ -531,14 +477,12 @@ export function mountApp(root) {
   const styleLocked = $("style-locked");
   const styleTextFields = [...app.querySelectorAll(".style-text-field")];
 
-  let legendSignature = "";
-  const legendStudyNodes = new Map();
   let chart = null;
   let workspace = null;
   let drawingSettings = null;
   let chartSettings = null;
   const cellUi = new Map();
-  const overlayNodes = [legend, toolHint, drawingStyle, replayBar, loading];
+  const overlayNodes = [toolHint, drawingStyle, replayBar, loading];
 
   function updateScaleButton(mode) {
     const percentChart = chart?.chartType === "drawdown";
@@ -950,136 +894,6 @@ export function mountApp(root) {
     });
   }
 
-  function updateLegend(data) {
-    const info = SYMBOL_INFO[data.symbol];
-    legendNodes.symbol.textContent = data.symbol;
-    legendNodes.timeframe.textContent = data.timeframe;
-    legendNodes.type.textContent = chartTypeLabel(data.chartType);
-    legendNodes.description.textContent = info?.name ?? data.symbol;
-    legendNodes.market.querySelector(".legend__venue").textContent = info?.exchange ?? "SIM";
-    legendNodes.o.textContent = price(data.bar.o);
-    legendNodes.h.textContent = price(data.bar.h);
-    legendNodes.l.textContent = price(data.bar.l);
-    legendNodes.c.textContent = price(data.bar.c);
-    const status = chart?.getSettings().statusLine ?? { chartValues: true };
-    const showDerived = chartTypeOption(data.chartType).axisFormat === "percent";
-    if (legendNodes.derived && legendNodes.derivedValue) {
-      legendNodes.derived.hidden = !showDerived || !status.chartValues;
-      legendNodes.derivedValue.textContent = data.chartValueLabel ?? "—";
-    }
-    const up = data.change >= 0;
-    legendNodes.change.textContent = `${up ? "+" : ""}${data.change.toFixed(2)} (${formatPercent(data.changePct)})`;
-    legendNodes.change.classList.toggle("is-up", up);
-    legendNodes.change.classList.toggle("is-down", !up);
-    legendNodes.volume.textContent = formatCompact(data.bar.v);
-    const daily = chart?.feed.snapshot?.(data.symbol, "1D") ?? [];
-    const lastDay = daily[daily.length - 1];
-    const priorDay = daily[daily.length - 2];
-    if (lastDay && priorDay) {
-      const dayChange = lastDay.c - priorDay.c;
-      const dayPct = priorDay.c ? (dayChange / priorDay.c) * 100 : 0;
-      const dayUp = dayChange >= 0;
-      legendNodes.lastDay.textContent = `Day ${dayUp ? "+" : ""}${dayChange.toFixed(2)} (${formatPercent(dayPct)})`;
-      legendNodes.lastDay.classList.toggle("is-up", dayUp);
-      legendNodes.lastDay.classList.toggle("is-down", !dayUp);
-    } else {
-      legendNodes.lastDay.textContent = "Day —";
-      legendNodes.lastDay.classList.remove("is-up", "is-down");
-    }
-
-    const generic = data.genericStudies ?? [];
-    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
-    if (signature !== legendSignature) {
-      legendSignature = signature;
-      legendNodes.studies.innerHTML = "";
-      legendStudyNodes.clear();
-      for (const study of generic) {
-        const node = document.createElement("span");
-        node.className = "legend__study";
-        node.dataset.studyId = study.id;
-        if (!study.visible) node.classList.add("is-hidden");
-        if (study.error) node.classList.add("is-error");
-        else if (study.warning) node.classList.add("is-warning");
-        node.title = study.error
-          ? `${study.label}: ${study.error}`
-          : study.warning
-            ? `${study.label}: ${study.warning}`
-            : `${study.label} (${study.pane}, ${study.scale}${study.visible ? "" : ", hidden"})`;
-        const dot = document.createElement("span");
-        dot.className = "legend__study-dot";
-        dot.style.background = study.color;
-        const label = document.createElement("span");
-        label.className = "legend__study-label";
-        label.textContent = study.label;
-        node.append(dot, label);
-        if (study.inputsLabel) {
-          const inputs = document.createElement("span");
-          inputs.className = "legend__study-inputs";
-          inputs.textContent = `(${study.inputsLabel})`;
-          node.appendChild(inputs);
-        }
-        const plotNodes = new Map();
-        for (const plot of study.plots) {
-          const plotNode = document.createElement("span");
-          plotNode.className = "legend__study-plot";
-          plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
-          if (!plot.visible) plotNode.classList.add("is-hidden");
-          if (study.plots.length > 1) {
-            const title = document.createElement("i");
-            title.textContent = plot.title;
-            plotNode.appendChild(title);
-          }
-          const value = document.createElement("b");
-          value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
-          plotNode.appendChild(value);
-          node.appendChild(plotNode);
-          plotNodes.set(plot.id, { value, node: plotNode });
-        }
-        if (!study.plots.length) {
-          const value = document.createElement("b");
-          value.textContent = study.error ? "!" : study.warning ? "!" : study.value;
-          node.appendChild(value);
-        }
-        legendNodes.studies.appendChild(node);
-        legendStudyNodes.set(study.id, { node, plotNodes });
-      }
-    }
-    for (const study of generic) {
-      const entry = legendStudyNodes.get(study.id);
-      if (!entry) continue;
-      entry.node.classList.toggle("is-hidden", !study.visible);
-      for (const plot of study.plots) {
-        const plotEntry = entry.plotNodes.get(plot.id);
-        if (!plotEntry) continue;
-        plotEntry.value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
-        plotEntry.node.classList.toggle("is-hidden", !plot.visible);
-      }
-    }
-  }
-
-  function applyStatusLine(settings = chart?.getSettings()) {
-    if (!settings || !chart) return;
-    const status = settings.statusLine;
-    legendNodes.legend.hidden = !status.visible;
-    legendNodes.logo.hidden = !status.logo;
-    legendNodes.symbol.hidden = !status.title;
-    legendNodes.timeframe.hidden = !status.title;
-    legendNodes.description.hidden = !status.description;
-    legendNodes.market.hidden = !status.marketStatus;
-    legendNodes.ohlc.hidden = !status.chartValues;
-    legendNodes.change.hidden = !status.barChange;
-    legendNodes.lastDay.hidden = !status.lastDayChange;
-    legendNodes.volumeGroup.hidden = !status.visible;
-    legendNodes.legend.classList.toggle("legend--study-background", status.indicatorBackground);
-    legendNodes.legend.classList.toggle("legend--hide-study-titles", !status.indicatorTitles);
-    legendNodes.legend.classList.toggle("legend--hide-study-inputs", !status.indicatorInputs);
-    legendNodes.legend.classList.toggle("legend--hide-study-values", !status.indicatorValues);
-    if (legendNodes.derived) {
-      const derived = chartTypeOption(chart.chartType).axisFormat === "percent" && status.chartValues;
-      legendNodes.derived.hidden = !derived;
-    }
-  }
-
   function updateStatus(data) {
     $("status-bars").textContent = `${data.bars.toLocaleString("en-US")} bars`;
     $("status-frame").textContent = data.frameMs < 1 ? "<1 ms" : `${data.frameMs.toFixed(1)} ms`;
@@ -1459,20 +1273,6 @@ export function mountApp(root) {
     }
   }
 
-  function resetLegend(target) {
-    legendSignature = "";
-    legendNodes.symbol.textContent = target.symbol;
-    legendNodes.timeframe.textContent = target.timeframe;
-    legendNodes.type.textContent = chartTypeLabel(target.chartType);
-    for (const node of [legendNodes.o, legendNodes.h, legendNodes.l, legendNodes.c]) node.textContent = "—";
-    if (legendNodes.derived) legendNodes.derived.hidden = true;
-    legendNodes.change.textContent = "—";
-    legendNodes.change.classList.remove("is-up", "is-down");
-    legendNodes.volume.textContent = "—";
-    legendNodes.studies.innerHTML = "";
-    legendStudyNodes.clear();
-  }
-
   function syncShellToActive(cell) {
     if (!cell?.chart) return;
     chart = cell.chart;
@@ -1480,9 +1280,6 @@ export function mountApp(root) {
     if (cell.element) {
       for (const node of overlayNodes) cell.element.appendChild(node);
     }
-    const ui = cellUiFor(cell);
-    if (ui.legend) updateLegend(ui.legend);
-    else resetLegend(chart);
     symbolSelect.value = chart.symbol;
     timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === chart.timeframe));
     chartTypeSelect.value = chart.chartType;
@@ -1494,14 +1291,13 @@ export function mountApp(root) {
     renderCompare();
     if (drawingSettings) drawingSettings.chart = chart;
     drawingSettings?.render();
-    applyStatusLine();
     if (chartSettings?.isOpen) chartSettings.close();
     undoBtn.disabled = !chart.history.canUndo;
     redoBtn.disabled = !chart.history.canRedo;
     deleteBtn.disabled = !chart.selectedId;
     applyToolUi(chart.tool);
     loadingLabel.textContent = `Loading ${chart.symbol} · ${chart.timeframe}`;
-    loading.classList.toggle("is-hidden", !ui.loading);
+    loading.classList.toggle("is-hidden", !cellUiFor(cell).loading);
     renderAlerts();
     stopReplayTimer();
     replayPlaying = false;
@@ -1524,10 +1320,6 @@ export function mountApp(root) {
         const fallback = tool === "text" ? "Text" : "Note";
         if (typeof window.prompt !== "function") return fallback;
         return window.prompt(tool === "text" ? "Text label" : "Callout label", fallback);
-      },
-      onLegend: (data) => {
-        cellUiFor(cell).legend = data;
-        if (isActiveCell(cell)) updateLegend(data);
       },
       onStatus: (data) => {
         cellUiFor(cell).status = data;
@@ -1570,20 +1362,15 @@ export function mountApp(root) {
         for (const event of events) toast(`Alert: ${event.message}`);
         renderAlerts();
       },
-      onSettings: () => {
-        if (isActiveCell(cell)) applyStatusLine();
-      },
       onSymbol: ({ symbol, timeframe }) => {
         if (!isActiveCell(cell)) return;
         symbolSelect.value = symbol;
         timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === timeframe));
         $("status-bars").textContent = `${symbol} · ${timeframe}`;
-        legendSignature = "";
       },
       onChartType: (chartType) => {
         if (!isActiveCell(cell)) return;
         chartTypeSelect.value = chartType;
-        legendNodes.type.textContent = chartTypeLabel(chartType);
         updateScaleButton(chart?.scaleMode ?? "linear");
       },
       onError: () => {
@@ -1665,8 +1452,6 @@ export function mountApp(root) {
     getChart: () => chart,
     trigger: appearanceBtn,
     onApplied: () => {
-      applyStatusLine();
-      legendSignature = "";
       chart?.invalidate("full");
       workspace?.scheduleSave();
     },
@@ -1676,13 +1461,12 @@ export function mountApp(root) {
       renderActiveStudies();
       renderCompare();
       setTheme(chart.themeName);
-      applyStatusLine();
+      workspace?.refreshLegends();
       workspace?.scheduleSave();
     },
     toast,
   });
   app.appendChild(chartSettings.root);
-  applyStatusLine();
 
   function saveTemplate() {
     const blob = new Blob([chart.exportStateString()], { type: "application/json" });
@@ -1705,7 +1489,7 @@ export function mountApp(root) {
     renderActiveStudies();
     renderCompare();
     setTheme(chart.themeName);
-    applyStatusLine();
+    workspace?.refreshLegends();
     workspace?.scheduleSave();
   }
 
@@ -1938,7 +1722,7 @@ export function mountApp(root) {
   });
   $("reset-appearance").addEventListener("click", () => {
     chart.resetSettings();
-    applyStatusLine();
+    workspace?.refreshLegends();
   });
   for (const input of appearanceInputs) {
     input.addEventListener("input", () => applyAppearance(input));

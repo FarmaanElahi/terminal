@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 168 passing
+### 3.1 Unit tests: 174 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -260,11 +260,22 @@ pnpm --filter @terminal/charts demo:check
 | WS-09 | Drawing scope | Drawings copy only between identical `symbol-timeframe` keys |
 | WS-10 | Time vs viewport | Explicit pan/zoom wins when both flags are on |
 | WS-11 | Loop suppression | Nested dispatch and passive origins are rejected |
-| WS-12 | Track normalization | Weights sum to one and clamp to a minimum fraction |
-| WS-13 | Track movement | A divider moves/clamps while preserving the pair total; invalid indexes are inert |
-| WS-14 | Track reset | Double-click pair reset and whole-grid reset return equal tracks |
-| WS-15 | Track reconciliation | Leading ratios survive layout changes; new tracks inherit average weight |
-| WS-16 | Track persistence | Track weights round trip and malformed/legacy values fall back safely |
+| WS-12 | Legend collapse | Per-cell collapse state defaults, serializes, restores and survives layout changes |
+| WS-13 | Track normalization | Weights sum to one and clamp to a minimum fraction |
+| WS-14 | Track movement | A divider moves/clamps while preserving the pair total; invalid indexes are inert |
+| WS-15 | Track reset | Double-click pair reset and whole-grid reset return equal tracks |
+| WS-16 | Track reconciliation | Leading ratios survive layout changes; new tracks inherit average weight |
+| WS-17 | Track persistence | Track weights round trip and malformed/legacy values fall back safely |
+
+#### `tests/unit/chart-chrome.test.ts` — 5 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| CHR-01 | Toolbar proximity | Bottom-center is revealed; top and side edges are not |
+| CHR-02 | Invalid input | Out-of-cell points, NaN and zero-size bounds stay hidden |
+| CHR-03 | Custom zones | Edge and center ratios are honored |
+| CHR-04 | Collapse state | Persisted values normalize to booleans; labels match state |
+| CHR-05 | Collapse affordance | Collapse is offered when rows exist |
 
 ### 3.2 Integration tests
 
@@ -317,6 +328,10 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - quick study toggles stay in sync with persisted instances after reload;
 - 500 drawings load and render within the reference frame budget;
 - a 2×2 workspace creates four charts with zero grid gap/padding, no numeric or "Active" cell labels, preview-only layout choices and two splitters;
+- every cell owns an inline, transparent legend and a hidden bottom toolbar; legends survive 1×4, 2×3 and 2×2 layouts and remain inside their cells;
+- bottom-center hover reveals only that cell's toolbar, its buttons change only that cell's viewport, and it hides after pointer leave/timeout; Tab focus reveals it;
+- cell 3's legend collapse hides only its rows and persists across reload with the workspace;
+- legend status-line settings still hide titles/values, show inputs and apply study-row backgrounds;
 - right-clicking cells 2 and 4 activates the correct chart, opens its menu, and chart settings target that chart;
 - vertical/horizontal splitter drags resize cells and live charts; double-click, Arrow, Home and End resets work and tracks survive reload;
 - symbol, interval, chart-type, crosshair, time and pan/zoom sync update linked cells without console errors;
@@ -523,7 +538,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Unit suite (102) + integration (7) + browser matrix + stress/fuzz green.
+- Unit suite (174) + integration (10) + browser matrix + stress/fuzz green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

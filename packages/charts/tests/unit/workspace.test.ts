@@ -113,6 +113,21 @@ describe("workspace layout state", () => {
     expect(restored?.cells[2]?.viewport).toEqual({ firstBar: 42.5, barSpacing: 9.25, rightOffset: 4 });
   });
 
+  it("persists per-cell legend collapse state", () => {
+    let state = resizeWorkspace(createWorkspaceState(), "2x2");
+    expect(state.cells.every((cell) => cell.legendCollapsed === false)).toBe(true);
+    state = {
+      ...state,
+      cells: state.cells.map((cell) =>
+        cell.id === "cell-3" ? { ...cell, legendCollapsed: true } : cell,
+      ),
+    };
+    const restored = parseWorkspaceState(serializeWorkspaceState(state));
+    expect(restored?.cells.map((cell) => cell.legendCollapsed)).toEqual([false, false, true, false]);
+    const resized = resizeWorkspace(state, "1x4");
+    expect(resized.cells[2]?.legendCollapsed).toBe(true);
+  });
+
   it("rejects malformed documents and repairs partial layouts", () => {
     expect(parseWorkspaceState("not-json")).toBeNull();
     expect(parseWorkspaceState(JSON.stringify({ version: 2 }))).toBeNull();

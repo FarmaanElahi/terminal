@@ -88,6 +88,9 @@ The migrated reference slice covers:
   symbol/interval/type/crosshair/time/pan-zoom/drawings sync,
   symbol+interval-scoped drawing copy, safe localStorage restore, reset, and a
   responsive Workspace panel.
+- Per-cell chart chrome: a flat inline legend with L/C/V/$V/Chg/Chg%, study
+  rows, per-cell collapse state, status-line settings, and a hidden
+  bottom-center hover/focus toolbar for zoom, fit, pan and scroll-to-latest.
 - A focusable chart with `aria-live` values, keyboard-only drawing placement,
   10k-operation undo/redo fuzzing, 500-drawing stress verification, and CI.
 
@@ -144,10 +147,11 @@ from `file://`; no development server is required.
 `demo:verify` drives the built artifact with Playwright and checks the initial
 paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,
 undo/redo, study toggles, all twenty chart types, axis drag-to-scale, theme
-switching, the main-pane volume band, 2×2 alignment, splitter drag/keyboard/reset/reload,
-persistence across reload, the 500-drawing stress case, multi-chart layouts and sync,
-and responsive layouts including a 2×2 grid at 320/390/768/1440. It fails on
-console or page errors. Set
+switching, the main-pane volume band, per-cell inline legends and bottom hover
+toolbars, 2×2 alignment, splitter drag/keyboard/reset/reload, persistence across
+reload, the 500-drawing stress case, multi-chart layouts and sync, and responsive
+layouts including a 2×2 grid at 320/390/768/1440. It fails on console or page
+errors. Set
 `CHROMIUM_PATH` if Chromium is not discoverable.
 
 The full local gate is:

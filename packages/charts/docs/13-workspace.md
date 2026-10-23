@@ -75,6 +75,25 @@ or crosshair uses the silent path (`setViewport(patch, true)`,
 `setCrosshairAt`, `importDrawings`) so target rendering does not emit a new
 origin event.
 
+## Per-cell chart chrome
+
+Every cell owns an inline legend and a bottom-center hover toolbar. The legend
+is chart chrome rather than a floating card: it has no panel background, border
+or shadow, and sits at the top-left of the chart canvas below the cell bar. It
+shows symbol · timeframe, chart type/description/market, OHLC, volume, dollar
+volume, change, change percent and last-day change, followed by generic study
+rows with color swatches, optional inputs and current values. Status-line
+settings still control visibility, title, description, market, values, change,
+last-day change, indicator titles/inputs/values and indicator backgrounds.
+Collapsing hides value and indicator rows while keeping symbol/timeframe
+visible; the state is stored per cell in the workspace document.
+
+The toolbar is hidden until the pointer enters a bottom-center proximity zone
+or keyboard focus/Tab reaches the chart. It is scoped to its own cell and
+offers zoom out, zoom in, fit content, pan left, pan right and scroll to latest.
+Buttons call the public `AtlasChart` methods (`zoomOut`, `zoomIn`, `fitContent`,
+`panByPixels`, `resetView`) and never reach into chart internals.
+
 ## Persistence
 
 The shell stores one versioned workspace document under
@@ -84,10 +103,10 @@ The shell stores one versioned workspace document under
   tracks;
 - all seven sync flags;
 - symbol, timeframe, chart type, theme, scale mode, chart-type options,
-  study instances, settings and the last viewport per cell. Newly created
-  cells seed a visible generic volume study in the main-pane band. Legacy
-  saved volume studies using the old separate-pane default are migrated to the
-  band on restore.
+  study instances, settings, the last viewport and legend-collapse state per
+  cell. Newly created cells seed a visible generic volume study in the main-pane
+  band. Legacy saved volume studies using the old separate-pane default are
+  migrated to the band on restore.
 
 Each cell's chart document (including drawings and settings) remains owned by
 `AtlasChart` under `meridian:drawings:v1` for the first cell and
@@ -111,9 +130,9 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
 - Cell widths/rows use normalized `fr` tracks with `minmax(0, 1fr)` fallback,
   so canvases never force horizontal page overflow at 1440, 768, 390 or 320
   CSS pixels. In single-column mode all splitters are hidden.
-- The active cell is indicated by a small accent dot in the cell bar and cell
-  list, plus a subtle accent outline. The panel summary uses the symbol and
-  interval as its heading; no numeric cell labels or "Active" badge are shown.
+- The active cell is indicated by a subtle accent outline and mirrored in the
+  panel's active-card and cell list. No numeric cell labels or "Active" badge
+  are shown. Each cell owns its inline legend and hover toolbar.
 
 ## Verification
 
@@ -127,12 +146,18 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   "Active" labels, preview-only layout picker, right-click cell 2/4 context
   routing and chart-settings targeting, vertical/horizontal splitter drags,
   chart resizing, double-click/Home/End resets, splitter reload persistence,
-  active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
-  sync, same-scope drawing copy, layout transitions, reset and 320/390/768/1440
-  overflow checks.
+  per-cell inline legends/toolbars, toolbar proximity/focus and viewport
+  actions, legend collapse persistence, active-cell switching,
+  symbol/interval/chart-type/crosshair/time/pan-zoom sync, same-scope drawing
+  copy, layout transitions, reset and 320/390/768/1440 overflow checks.
 
 Known limits: splitter sizes are normalized fractions, so switching to a
 preset with a different axis count preserves leading ratios but not per-preset
 size memory. The shell theme remains app-wide; drawings copy the whole bucket
 rather than per-annotation merges; there is no cross-tab or cross-window
 synchronization; and only the Chromium verification target is exercised.
+Per-cell legend/toolbar chrome belongs to the reference workspace shell, not
+the bare `AtlasChart` export. Legend collapse is stored in the workspace
+document rather than the per-chart drawing document. Toolbar reveal uses
+pointer proximity and keyboard focus/Tab; a touch long-press affordance is not
+implemented.

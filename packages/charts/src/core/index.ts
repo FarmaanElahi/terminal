@@ -1,6 +1,7 @@
 export * from "./alerts.js";
 export * from "./chart-types.js";
 export * from "./chart-settings.js";
+export * from "./chart-chrome.js";
 export * from "./compare.js";
 export * from "./csv.js";
 export * from "./data.js";

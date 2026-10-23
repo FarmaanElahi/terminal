@@ -6,10 +6,17 @@ import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
 import { SYMBOLS, SYMBOL_INFO, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
+import { formatShortcut, groupShortcuts, isTypingTarget, matchShortcut } from "../../src/core/shortcuts.js";
 import { DrawingSettingsPanel } from "./drawing-settings.js";
 import { createChartSettingsDialog } from "./chart-settings-dialog.js";
 import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.js";
+import { createContextMenu } from "./context-menu.js";
 import { icon } from "./icons.js";
+
+const PLATFORM =
+  typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+    ? "mac"
+    : "other";
 
 const STUDY_META = [
   { key: "sma20", label: "SMA 20", color: "var(--study-sma20)", type: "sma", inputs: { length: 20 } },
@@ -412,32 +419,23 @@ export function mountApp(root) {
 
     <div class="modal" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
       <div class="modal__scrim" data-close-modal></div>
-      <div class="modal__card">
+      <div class="modal__card shortcuts-modal__card">
         <div class="modal__head">
           <div>
             <div class="modal__eyebrow">Reference build</div>
-            <h2 id="help-title">Chart shortcuts</h2>
+            <h2 id="help-title">Keyboard shortcuts</h2>
           </div>
           <button type="button" class="icon-btn" id="close-help" aria-label="Close">${icon("close", 17)}</button>
         </div>
-        <div class="shortcut-grid">
-          <span>Pan</span><kbd>drag</kbd>
-          <span>Zoom</span><kbd>scroll / pinch</kbd>
-          <span>Price axis scale</span><kbd>drag axis</kbd>
-          <span>Inspect bars</span><kbd>⇧ + arrows</kbd>
-          <span>Place anchor</span><kbd>Space</kbd>
-          <span>Announce values</span><kbd>Enter</kbd>
-          <span>Fit all bars</span><kbd>F</kbd>
-          <span>Scroll to latest</span><kbd>0</kbd>
-          <span>Finish polyline</span><kbd>Enter / double-click</kbd>
-          ${TOOL_META.filter((tool) => tool.id !== "cursor").map((tool) => `<span>${tool.label}</span><kbd>${tool.shortcut}</kbd>`).join("")}
-          <span>Cursor</span><kbd>V</kbd>
-          <span>Undo</span><kbd>⌘Z</kbd>
-          <span>Redo</span><kbd>⇧⌘Z</kbd>
-          <span>Delete selection</span><kbd>⌫</kbd>
-          <span>Cancel</span><kbd>Esc</kbd>
+        <div class="shortcuts-toolbar">
+          <label class="shortcuts-search">
+            <span class="shortcuts-search__icon" aria-hidden="true">${icon("search", 15)}</span>
+            <input id="shortcut-search" type="search" placeholder="Search shortcuts, areas, or keys" aria-label="Search keyboard shortcuts" autocomplete="off" spellcheck="false">
+          </label>
+          <span class="shortcuts-count" id="shortcut-count" aria-live="polite"></span>
         </div>
-        <p class="modal__note">Synthetic data, main-thread Canvas 2D, four layers: grid, data, drawings, overlay. Drawings persist locally per symbol and timeframe; export/import uses the versioned Atlas document.</p>
+        <div class="shortcuts-list" id="shortcut-list"></div>
+        <p class="modal__note">Mouse gestures: drag to pan, scroll or pinch to zoom, drag the price axis to scale, double-click the plot to autoscale, and right-click for chart or drawing actions. Drawing copy/paste uses an in-app clipboard; chart image, data, and state use the system clipboard. Shortcuts are ignored while typing in a field.</p>
       </div>
     </div>
 
@@ -508,6 +506,9 @@ export function mountApp(root) {
   const appearancePopover = $("appearance-popover");
   const appearanceInputs = [...app.querySelectorAll("[data-setting]")];
   const helpModal = $("help-modal");
+  const shortcutSearch = $("shortcut-search");
+  const shortcutList = $("shortcut-list");
+  const shortcutCount = $("shortcut-count");
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
   const chartTypeSelect = $("chart-type-select");
@@ -865,6 +866,13 @@ export function mountApp(root) {
     studySettingsModal.hidden = true;
     editingStudyId = null;
     $("indicators-btn").focus();
+  }
+
+  function openLatestStudySettings() {
+    const evaluations = chart?.getStudyEvaluations() ?? [];
+    const latest = evaluations[evaluations.length - 1];
+    if (latest) openStudySettings(latest.instance.id);
+    else toast("Add an indicator first");
   }
 
   function applyStudySettings() {
@@ -1225,11 +1233,12 @@ export function mountApp(root) {
     popover.style.top = `${rect.bottom + 8}px`;
   }
 
-  function openAlerts() {
+  function openAlerts(prefill) {
     positionPopover(alertPopover, alertsBtn);
     alertPopover.hidden = false;
     alertsBtn.setAttribute("aria-expanded", "true");
-    alertPrice.value = String(chart.store.last()?.c?.toFixed(2) ?? "");
+    const priceValue = prefill?.price != null ? prefill.price : chart.store.last()?.c;
+    alertPrice.value = priceValue != null ? String(Number(priceValue).toFixed(2)) : "";
     renderAlerts();
     document.addEventListener("pointerdown", onAlertOutside, true);
   }
@@ -1341,14 +1350,94 @@ export function mountApp(root) {
     closeIndicators();
   }
 
+  let helpReturnFocus = null;
+
+  function shortcutHaystack(definition, areaLabel) {
+    return [
+      definition.label,
+      definition.description ?? "",
+      areaLabel,
+      ...definition.keys,
+      ...definition.keys.map((key) => formatShortcut(key, PLATFORM)),
+    ].join(" ").toLowerCase();
+  }
+
+  function renderShortcuts(query = "") {
+    if (!shortcutList) return;
+    const groups = groupShortcuts();
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    let total = 0;
+    shortcutList.innerHTML = "";
+    for (const group of groups) {
+      const matches = group.items.filter((definition) =>
+        terms.every((term) => shortcutHaystack(definition, group.label).includes(term)),
+      );
+      total += group.items.length;
+      shown += matches.length;
+      if (!matches.length) continue;
+      const section = document.createElement("section");
+      section.className = "shortcut-group";
+      const title = document.createElement("h3");
+      title.className = "shortcut-group__title";
+      title.textContent = group.label;
+      section.appendChild(title);
+      for (const definition of matches) {
+        const row = document.createElement("div");
+        row.className = "shortcut-row";
+        row.dataset.shortcutId = definition.id;
+        const copy = document.createElement("span");
+        copy.className = "shortcut-row__copy";
+        const label = document.createElement("span");
+        label.className = "shortcut-row__label";
+        label.textContent = definition.label;
+        copy.appendChild(label);
+        if (definition.description) {
+          const description = document.createElement("span");
+          description.className = "shortcut-row__description";
+          description.textContent = definition.description;
+          copy.appendChild(description);
+        }
+        const keys = document.createElement("span");
+        keys.className = "shortcut-row__keys";
+        definition.keys.forEach((key, index) => {
+          if (index > 0) {
+            const or = document.createElement("span");
+            or.className = "shortcut-row__or";
+            or.textContent = "or";
+            keys.appendChild(or);
+          }
+          const kbd = document.createElement("kbd");
+          kbd.textContent = formatShortcut(key, PLATFORM);
+          keys.appendChild(kbd);
+        });
+        row.append(copy, keys);
+        section.appendChild(row);
+      }
+      shortcutList.appendChild(section);
+    }
+    if (!shown) {
+      const empty = document.createElement("p");
+      empty.className = "shortcuts-empty";
+      empty.textContent = "No shortcuts match that search.";
+      shortcutList.appendChild(empty);
+    }
+    if (shortcutCount) shortcutCount.textContent = `${shown} of ${total}`;
+  }
+
   function openHelp() {
+    helpReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (shortcutSearch) shortcutSearch.value = "";
+    renderShortcuts("");
     helpModal.hidden = false;
-    $("close-help").focus();
+    requestAnimationFrame(() => shortcutSearch?.focus());
   }
 
   function closeHelp() {
     helpModal.hidden = true;
-    $("help-btn").focus();
+    const target = helpReturnFocus?.isConnected ? helpReturnFocus : $("help-btn");
+    helpReturnFocus = null;
+    target?.focus({ preventScroll: true });
   }
 
   function cellUiFor(cell) {
@@ -1550,6 +1639,24 @@ export function mountApp(root) {
   });
   window.__workspace = workspace;
   window.__chart = chart;
+  window.__atlasWorkspace = {
+    available: true,
+    get layout() {
+      return workspace.state.layout === "1x1" ? "single" : "split";
+    },
+    get syncSymbol() {
+      return !!workspace.state.sync.symbol;
+    },
+    get syncTimeframe() {
+      return !!workspace.state.sync.interval;
+    },
+    runCommand(command) {
+      if (command === "workspace.layout.single") workspace.setLayout("1x1");
+      else if (command === "workspace.layout.split") workspace.setLayout("2x2");
+      else if (command === "workspace.sync.symbol") workspace.setSync("symbol", !workspace.state.sync.symbol);
+      else if (command === "workspace.sync.timeframe") workspace.setSync("interval", !workspace.state.sync.interval);
+    },
+  };
 
   setTheme(savedTheme);
   updateScaleButton(chart?.scaleMode ?? "linear");
@@ -1591,6 +1698,67 @@ export function mountApp(root) {
   });
   app.appendChild(chartSettings.root);
   applyStatusLine();
+
+  function saveTemplate() {
+    const blob = new Blob([chart.exportStateString()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `chart-template-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast("Chart template saved");
+  }
+
+  function loadTemplate() {
+    stateFile.click();
+  }
+
+  function refreshAfterStateImport() {
+    quickStudyIds.clear();
+    hydrateQuickStudies();
+    renderActiveStudies();
+    renderCompare();
+    setTheme(chart.themeName);
+    applyStatusLine();
+    workspace?.scheduleSave();
+  }
+
+  const contextMenu = createContextMenu({
+    app,
+    getChart: () => chart,
+    toast,
+    openChartSettings: () => chartSettings?.open(),
+    openStudySettings,
+    openAlerts,
+    openDrawingStyle: (id) => {
+      chart.selectDrawing(id);
+      drawingSettings?.render();
+    },
+    saveTemplate,
+    loadTemplate,
+    onStateImported: refreshAfterStateImport,
+    onStudiesChanged: renderActiveStudies,
+    onDrawingChanged: () => drawingSettings?.render(),
+  });
+
+  app.addEventListener("contextmenu", (event) => {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest(".context-menu")) {
+      event.preventDefault();
+      return;
+    }
+    const host = event.target.closest("#chart-host");
+    if (!host) return;
+    const cell = host.closest(".chart-cell");
+    if (cell?.dataset.cellId && cell.dataset.cellId !== workspace?.activeCellId) {
+      workspace?.activate(cell.dataset.cellId);
+    }
+    event.preventDefault();
+    chart?.host.focus({ preventScroll: true });
+    contextMenu.openAtClientPoint(event.clientX, event.clientY);
+  });
+
   workspaceCount.textContent = String(workspace.state.cells.length);
   workspaceLayoutHint.textContent = `${workspace.state.cells.length} chart${workspace.state.cells.length === 1 ? "" : "s"}`;
 
@@ -1662,17 +1830,8 @@ export function mountApp(root) {
     setTimeout(() => URL.revokeObjectURL(url), 0);
     toast("Drawings exported");
   });
-  $("save-state-btn").addEventListener("click", () => {
-    const blob = new Blob([chart.exportStateString()], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `chart-template-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-    toast("Chart template saved");
-  });
-  $("load-state-btn").addEventListener("click", () => stateFile.click());
+  $("save-state-btn").addEventListener("click", saveTemplate);
+  $("load-state-btn").addEventListener("click", loadTemplate);
   stateFile.addEventListener("change", async () => {
     const file = stateFile.files?.[0];
     if (!file) return;
@@ -1681,10 +1840,7 @@ export function mountApp(root) {
     if (!loaded) {
       toast("That file is not a valid chart template");
     } else {
-      quickStudyIds.clear();
-      hydrateQuickStudies();
-      renderActiveStudies();
-      setTheme(chart.themeName);
+      refreshAfterStateImport();
       toast("Chart template loaded");
     }
     stateFile.value = "";
@@ -1815,9 +1971,75 @@ export function mountApp(root) {
   $("help-btn").addEventListener("click", openHelp);
   $("close-help").addEventListener("click", closeHelp);
   helpModal.querySelector("[data-close-modal]").addEventListener("click", closeHelp);
+  shortcutSearch?.addEventListener("input", () => renderShortcuts(shortcutSearch.value));
   window.addEventListener("resize", () => {
     if (!popover.hidden) closeIndicators();
   });
+  document.addEventListener("keydown", (event) => {
+    if (isTypingTarget(event.target)) return;
+    const dialogOpen = !helpModal.hidden || !studySettingsModal.hidden || !!chartSettings?.isOpen;
+    const match = matchShortcut(event, {
+      scope: dialogOpen ? "dialog" : "chart",
+      typing: false,
+    });
+    if (!match || match.owner !== "shell") return;
+    let handled = true;
+    switch (match.id) {
+      case "global.help":
+        openHelp();
+        break;
+      case "global.chart-settings":
+        chartSettings?.open();
+        break;
+      case "global.context-menu":
+        contextMenu.openForSelection();
+        break;
+      case "drawing.copy":
+        void contextMenu.copySelectedDrawing();
+        break;
+      case "drawing.paste":
+        contextMenu.pasteDrawing();
+        break;
+      case "drawing.duplicate":
+        contextMenu.duplicateSelectedDrawing();
+        break;
+      case "drawing.lock": {
+        const drawing = chart.drawings.find((item) => item.id === chart.selectedId);
+        if (drawing) chart.updateDrawing(drawing.id, { locked: !drawing.locked });
+        break;
+      }
+      case "drawing.hide": {
+        const drawing = chart.drawings.find((item) => item.id === chart.selectedId);
+        if (drawing) chart.updateDrawing(drawing.id, { hidden: !drawing.hidden });
+        break;
+      }
+      case "studies.settings":
+        openLatestStudySettings();
+        break;
+      case "workspace.focus-chart":
+        chart?.host.focus({ preventScroll: true });
+        break;
+      case "workspace.focus-tools":
+        toolButtons[0]?.focus({ preventScroll: true });
+        break;
+      case "workspace.focus-studies":
+        indicatorsBtn.focus({ preventScroll: true });
+        break;
+      case "dialog.confirm":
+        if (!studySettingsModal.hidden) $("apply-study-settings").click();
+        else if (chartSettings?.isOpen) app.querySelector("#apply-chart-settings")?.click();
+        else handled = false;
+        break;
+      default:
+        handled = false;
+        break;
+    }
+    if (handled) {
+      event.preventDefault();
+      event.stopPropagation();
+      drawingSettings?.render();
+    }
+  }, true);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !helpModal.hidden) {
       event.stopPropagation();

@@ -1800,6 +1800,11 @@ export class AtlasChart {
       else this.undo();
       return;
     }
+    if (mod && event.key.toLowerCase() === "y") {
+      event.preventDefault();
+      this.redo();
+      return;
+    }
     if (event.key === "Delete" || event.key === "Backspace") {
       if (this.selectedId) {
         event.preventDefault();
@@ -2218,6 +2223,70 @@ export class AtlasChart {
     });
     this.emit("selection", { hasSelection: false });
     this.setTool("cursor");
+  }
+
+  /** Clear any manual price range and return to visibility-based autoscaling. */
+  autoScale(): void {
+    this._manualRange = null;
+    this.priceScale.clearManualRange();
+    this.invalidate("full");
+  }
+
+  /** Hit-test a client-space point against visible drawings. */
+  drawingAtClientPoint(clientX: number, clientY: number): Drawing | null {
+    if (!this.layout || !this._seriesLength()) return null;
+    const rect = this.host.getBoundingClientRect();
+    const point = { x: clientX - rect.left, y: clientY - rect.top };
+    if (!this._insidePlot(point)) return null;
+    return this._drawingAt(point);
+  }
+
+  /** Screen-space anchor for a drawing, used to anchor keyboard-opened menus. */
+  drawingScreenPoint(id: string): ChartPoint | null {
+    const drawing = this.drawings.find((item) => item.id === id);
+    const anchor = drawing?.points[0];
+    if (!anchor || !this.layout) return null;
+    return this._screenForPoint(anchor);
+  }
+
+  /** Restore visibility on every hidden drawing as one undoable command. */
+  showAllDrawings(): void {
+    if (!this.drawings.some((drawing) => drawing.hidden)) return;
+    const before = this.drawings.slice();
+    const after = this.drawings.map((drawing) =>
+      drawing.hidden ? { ...drawing, hidden: false } : drawing,
+    );
+    this.history.run({
+      do: () => {
+        this.drawings = after.slice();
+        this.invalidate("drawings");
+      },
+      undo: () => {
+        this.drawings = before.slice();
+        this.invalidate("drawings");
+      },
+    });
+  }
+
+  /** Remove every drawing for the current key as one undoable command. */
+  removeAllDrawings(): void {
+    if (!this.drawings.length) return;
+    const before = this.drawings.slice();
+    const selected = this.selectedId;
+    this.history.run({
+      do: () => {
+        this.drawings = [];
+        this.selectedId = null;
+        this.invalidate("drawings");
+        this.emit("selection", { hasSelection: false });
+      },
+      undo: () => {
+        this.drawings = before.slice();
+        this.selectedId = selected;
+        this.invalidate("drawings");
+        this.emit("selection", { hasSelection: selected !== null });
+      },
+    });
   }
 
   undo(): void {

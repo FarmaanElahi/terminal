@@ -372,6 +372,59 @@ await page.evaluate(() => {
   chart.updateDrawing(chart.drawings[0].id, { hidden: false });
 });
 
+// Chart context menu and searchable shortcuts help.
+await page.locator("#chart-host").focus();
+await page.mouse.click(centerX, centerY, { button: "right" });
+await page.waitForTimeout(120);
+report.contextChart = await page.evaluate(() => ({
+  open: !!document.querySelector(".context-menu"),
+  groups: [...document.querySelectorAll(".context-menu .context-menu__group-title")].map((node) => node.textContent),
+  labels: [...document.querySelectorAll(".context-menu .context-menu__label")].map((node) => node.textContent),
+  hints: [...document.querySelectorAll(".context-menu .context-menu__hint")].map((node) => node.textContent).filter(Boolean),
+}));
+if (!report.contextChart.open || !report.contextChart.groups.includes("Chart")) {
+  throw new Error("Right-click did not open the chart context menu.");
+}
+for (const label of ["Reset view", "Chart settings…", "Add indicator", "Single chart layout"]) {
+  if (!report.contextChart.labels.includes(label)) throw new Error(`Chart context menu is missing "${label}".`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-context-menu.png"), fullPage: false });
+await page.keyboard.press("Escape");
+await page.waitForTimeout(80);
+if (await page.evaluate(() => !!document.querySelector(".context-menu"))) throw new Error("Escape did not close the context menu.");
+
+await page.locator("#chart-host").focus();
+await page.keyboard.press("?");
+await page.waitForTimeout(140);
+report.helpOverlay = await page.evaluate(() => ({
+  open: !document.querySelector("#help-modal").hidden,
+  focused: document.activeElement?.id ?? null,
+  count: document.querySelector("#shortcut-count")?.textContent,
+  rows: document.querySelectorAll(".shortcut-row").length,
+}));
+if (!report.helpOverlay.open || report.helpOverlay.focused !== "shortcut-search") {
+  throw new Error("Keyboard help did not open with the search field focused.");
+}
+if (!report.helpOverlay.count?.includes("of") || report.helpOverlay.rows < 40) {
+  throw new Error("Keyboard help did not render the full shortcut map.");
+}
+await page.locator("#shortcut-search").fill("zoom");
+await page.waitForTimeout(80);
+report.helpFilter = await page.evaluate(() => ({
+  labels: [...document.querySelectorAll(".shortcut-row__label")].map((node) => node.textContent),
+  tool: window.__chart.tool,
+}));
+if (!report.helpFilter.labels.includes("Zoom in") || !report.helpFilter.labels.includes("Zoom out")) {
+  throw new Error("Shortcut search did not filter to the zoom bindings.");
+}
+if (report.helpFilter.tool !== "cursor") throw new Error("Typing in shortcut search triggered a chart tool.");
+await page.screenshot({ path: path.join(root, "dist/shot-help.png"), fullPage: false });
+await page.keyboard.press("Escape");
+await page.waitForTimeout(80);
+if (!(await page.evaluate(() => document.querySelector("#help-modal").hidden))) {
+  throw new Error("Escape did not close the shortcut help.");
+}
+
 // Indicators popover + Bollinger Bands.
 await page.locator("#indicators-btn").click();
 await page.waitForTimeout(80);

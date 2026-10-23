@@ -53,9 +53,11 @@ The migrated reference slice covers:
 - The fourteen-tool Phase 3 drawing set with body movement, anchor editing,
   text editing, style overrides (stroke/width/dash/fill/opacity/text), lock/hide,
   undo/redo, versioned persistence, and import/export.
-- A chart appearance settings panel for background, pane/axis/grid, candle body
-  and wick colors, volume, crosshair, last-price chip, watermark, grid style,
-  wheel mode, and momentum.
+- A chart settings modal organized by active chart type, with Symbol, Status
+  line, Scales and lines, Canvas, Trading, Alerts, and Events sections;
+  chart-type presets, staged apply/cancel, reset, a template menu, document
+  persistence, and autosave. Controls whose painter or data source is not
+  implemented are disabled and documented instead of simulated.
 - Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
   rendering, dirty-channel frame coalescing, a separate volume pane, arbitrary
   study panes, and a responsive reference shell.
@@ -115,9 +117,9 @@ pnpm --filter @terminal/charts test
 pnpm --filter @terminal/charts demo:check
 ```
 
-`demo:build` writes `packages/charts/dist/atlas-chart.html`, a self-contained
-artifact with the bundled engine, shell, and CSS. It opens directly from
-`file://`; no development server is required.
+`demo:build` writes `packages/charts/dist/atlas-chart.html`, a self-contained,
+minified artifact with the bundled engine, shell, and CSS. It opens directly
+from `file://`; no development server is required.
 
 `demo:verify` drives the built artifact with Playwright and checks the initial
 paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,

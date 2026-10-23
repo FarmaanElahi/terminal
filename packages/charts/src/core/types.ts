@@ -256,4 +256,36 @@ export interface ChartTheme {
   gridVisible?: boolean;
   gridStyle?: "solid" | "dashed" | "dotted";
   crosshairStyle?: "solid" | "dashed" | "dotted";
+  /** Resolved symbol/bar colors; `candleUp`/`candleDown` remain the legacy aliases. */
+  symbolUp?: string;
+  symbolDown?: string;
+  borderUp?: string;
+  borderDown?: string;
+  candleBodyVisible?: boolean;
+  candleBorderVisible?: boolean;
+  candleWickVisible?: boolean;
+  candleBorderWidth?: number;
+  candleHollowUp?: boolean;
+  candleHollowDown?: boolean;
+  priceLineVisible?: boolean;
+  lastPriceLabelVisible?: boolean;
+  lineColor?: string;
+  seriesLineWidth?: number;
+  seriesLineStyle?: "solid" | "dashed" | "dotted";
+  seriesFillVisible?: boolean;
+  seriesFillOpacity?: number;
+  barWidth?: "thin" | "normal" | "thick";
+  barOpacity?: number;
+  barBorderVisible?: boolean;
+  barBorderWidth?: number;
+  crosshairVisible?: boolean;
+  crosshairLabelBackground?: string;
+  gridHorizontalVisible?: boolean;
+  gridVerticalVisible?: boolean;
+  watermarkColor?: string;
+  watermarkOpacity?: number;
+  alertLinesVisible?: boolean;
+  alertLabelsVisible?: boolean;
+  alertLineColor?: string;
+  alertLineStyle?: "solid" | "dashed" | "dotted";
 }

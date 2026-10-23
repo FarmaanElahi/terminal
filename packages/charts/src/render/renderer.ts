@@ -8,6 +8,7 @@ import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
+import type { AlertDefinition } from "../core/alerts.js";
 import type {
   Bar,
   ChartLayout,
@@ -200,6 +201,7 @@ export interface RenderState {
   drawings: Drawing[];
   selectedId: string | null;
   pending: PendingPreview | null;
+  alerts: readonly AlertDefinition[];
   showCurrentPrice: boolean;
   rsiLabel: string;
   screenFor: (drawing: Drawing) => ScreenPoint[];
@@ -429,8 +431,8 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   // Watermark.
   if (theme.watermarkVisible !== false) {
     ctx.save();
-    ctx.globalAlpha = 0.04;
-    ctx.fillStyle = theme.text;
+    ctx.globalAlpha = theme.watermarkOpacity ?? 0.04;
+    ctx.fillStyle = theme.watermarkColor ?? theme.text;
     ctx.font = `700 ${clamp(main.height * 0.24, 42, 92)}px ${FONT_STACK}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -453,11 +455,13 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   for (const tick of priceTicks) {
     if (tick.y < main.top + 8 || tick.y > main.bottom - 8) continue;
     const y = Math.round(tick.y) + 0.5;
-    ctx.strokeStyle = theme.grid;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(plotRight, y);
-    ctx.stroke();
+    if (theme.gridHorizontalVisible !== false) {
+      ctx.strokeStyle = theme.grid;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+    }
     // Leave room for the current-price chip so the axis does not double-label.
     if (lastPriceY != null && Math.abs(tick.y - lastPriceY) < 12) continue;
     ctx.fillStyle = theme.muted;
@@ -525,11 +529,13 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     const x = Math.round(tick.x) + 0.5;
     const top = main.top;
     const bottom = lowestBottom;
-    ctx.strokeStyle = theme.grid;
-    ctx.beginPath();
-    ctx.moveTo(x, top);
-    ctx.lineTo(x, bottom);
-    ctx.stroke();
+    if (theme.gridVerticalVisible !== false) {
+      ctx.strokeStyle = theme.grid;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+      ctx.stroke();
+    }
 
     if (tick.x - lastLabelX >= 72 && tick.x > 8 && tick.x < plotRight - 8) {
       ctx.fillStyle = theme.muted;
@@ -1073,24 +1079,30 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   ctx.textBaseline = "middle";
   ctx.lineWidth = 1;
 
-  // Current price line.
+  // Current price line and label can be enabled independently.
   const currentY = priceScale.toY(lastBar.c);
   const hoverNearCurrent =
     !!hover && hover.y >= main.top && hover.y <= main.bottom && Math.abs(hover.y - currentY) < 22;
   const lastPriceColor = theme.lastPriceColor ?? theme.accent;
-  if (state.showCurrentPrice && theme.lastPriceVisible !== false) {
+  const showPriceLine =
+    state.showCurrentPrice && theme.lastPriceVisible !== false && theme.priceLineVisible !== false;
+  const showPriceLabel =
+    state.showCurrentPrice && theme.lastPriceVisible !== false && theme.lastPriceLabelVisible !== false;
+  if (showPriceLine || showPriceLabel) {
     const y = clamp(currentY, main.top + 8, main.bottom - 8);
-    ctx.strokeStyle = lastPriceColor;
-    ctx.globalAlpha = 0.6;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(plotRight, y);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    ctx.setLineDash([]);
+    if (showPriceLine) {
+      ctx.strokeStyle = lastPriceColor;
+      ctx.globalAlpha = 0.6;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotRight, y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([]);
+    }
 
-    if (!hoverNearCurrent) {
+    if (showPriceLabel && !hoverNearCurrent) {
       const label = priceLabel(priceScale, lastBar.c);
       const chipW = Math.max(46, priceAxisW - 10);
       const chipH = 18;
@@ -1105,7 +1117,45 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
     }
   }
 
-  if (hover) {
+  // Price alert levels are painted from the live alert engine.
+  if (theme.alertLinesVisible !== false) {
+    const alertDash =
+      theme.alertLineStyle === "solid" ? [] : theme.alertLineStyle === "dotted" ? [1, 3] : [5, 4];
+    for (const alert of state.alerts) {
+      const y = priceScale.toY(alert.price);
+      if (y < main.top + 8 || y > main.bottom - 8) continue;
+      ctx.save();
+      ctx.strokeStyle = theme.alertLineColor ?? theme.accent;
+      ctx.globalAlpha = alert.enabled ? 0.9 : 0.4;
+      ctx.setLineDash(alertDash);
+      ctx.beginPath();
+      ctx.moveTo(0, Math.round(y) + 0.5);
+      ctx.lineTo(plotRight, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.restore();
+
+      if (theme.alertLabelsVisible !== false) {
+        const text = alert.label.length > 32 ? `${alert.label.slice(0, 31)}…` : alert.label;
+        ctx.save();
+        ctx.font = `600 10px ${FONT_STACK}`;
+        const textWidth = ctx.measureText(text).width;
+        const chipW = Math.min(plotRight - 12, textWidth + 16);
+        const chipX = Math.max(4, plotRight - chipW - 6);
+        const chipY = clamp(y - 16, main.top + 2, main.bottom - 16);
+        roundRect(ctx, chipX, chipY, chipW, 14, 3);
+        ctx.fillStyle = theme.chip;
+        ctx.globalAlpha = 0.94;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = theme.chipText;
+        ctx.textAlign = "left";
+        ctx.fillText(text, chipX + 8, chipY + 7);
+        ctx.restore();
+      }
+    }
+  }
+
+  if (hover && theme.crosshairVisible !== false) {
     const x = Math.round(timeScale.xForIndex(hover.index)) + 0.5;
     if (x >= 0 && x <= plotRight) {
       const crosshairDash = theme.crosshairStyle === "solid" ? [] : theme.crosshairStyle === "dotted" ? [1, 3] : [3, 3];
@@ -1142,7 +1192,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         const chipW = Math.max(52, priceAxisW - 10);
         const chipY = clamp(hover.y - chipH / 2, 1, layout.height - chipH - 1);
         roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
-        ctx.fillStyle = theme.chip;
+        ctx.fillStyle = theme.crosshairLabelBackground ?? theme.chip;
         ctx.fill();
         ctx.fillStyle = theme.chipText;
         ctx.textAlign = "center";

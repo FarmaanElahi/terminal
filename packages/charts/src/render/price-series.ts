@@ -31,15 +31,39 @@ export interface PriceSeriesPaintContext {
 type PriceSeriesPainter = (context: PriceSeriesPaintContext) => void;
 
 function candleUpColor(theme: ChartTheme): string {
-  return theme.candleUp ?? theme.up;
+  return theme.symbolUp ?? theme.candleUp ?? theme.up;
 }
 
 function candleDownColor(theme: ChartTheme): string {
-  return theme.candleDown ?? theme.down;
+  return theme.symbolDown ?? theme.candleDown ?? theme.down;
 }
 
-function candleWickColor(theme: ChartTheme, rising: boolean): string {
-  return rising ? theme.wickUp ?? candleUpColor(theme) : theme.wickDown ?? candleDownColor(theme);
+function borderColor(theme: ChartTheme, rising: boolean): string {
+  return rising ? theme.borderUp ?? candleUpColor(theme) : theme.borderDown ?? candleDownColor(theme);
+}
+
+function barWidthMultiplier(theme: ChartTheme): number {
+  return theme.barWidth === "thin" ? 0.65 : theme.barWidth === "thick" ? 1.35 : 1;
+}
+
+function barStrokeWidth(theme: ChartTheme): number {
+  return theme.barWidth === "thin" ? 1 : theme.barWidth === "thick" ? 2 : 1.4;
+}
+
+function lineDash(style: "solid" | "dashed" | "dotted" | undefined): number[] {
+  return style === "dashed" ? [7, 5] : style === "dotted" ? [2, 4] : [];
+}
+
+function seriesColor(theme: ChartTheme): string {
+  return theme.lineColor ?? theme.series;
+}
+
+function seriesWidth(theme: ChartTheme): number {
+  return Math.max(0.5, theme.seriesLineWidth ?? 1.7);
+}
+
+function seriesFillAlpha(theme: ChartTheme): number {
+  return theme.seriesFillVisible === false ? 0 : Math.max(0, Math.min(1, theme.seriesFillOpacity ?? 1));
 }
 
 interface ClosePoint {
@@ -65,6 +89,10 @@ function closeIsRising(bars: readonly Bar[], index: number, fallback: Bar): bool
 function paintCandles(context: PriceSeriesPaintContext, hollow: boolean): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
   const width = bodyWidth(barSpacing);
+  const bodyVisible = theme.candleBodyVisible !== false;
+  const borderVisible = theme.candleBorderVisible === true;
+  const wickVisible = theme.candleWickVisible !== false;
+  const borderWidth = Math.max(0.5, theme.candleBorderWidth ?? 1);
 
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
@@ -74,6 +102,7 @@ function paintCandles(context: PriceSeriesPaintContext, hollow: boolean): void {
 
     const rising = bar.c >= bar.o;
     const color = rising ? candleUpColor(theme) : candleDownColor(theme);
+    const border = borderColor(theme, rising);
     const wickColor = rising
       ? theme.wickUp ?? candleUpColor(theme)
       : theme.wickDown ?? candleDownColor(theme);
@@ -82,61 +111,94 @@ function paintCandles(context: PriceSeriesPaintContext, hollow: boolean): void {
     const yOpen = yFor(bar.o);
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = wickColor;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    const wickX = Math.round(x) + 0.5;
-    ctx.moveTo(wickX, yHigh);
-    ctx.lineTo(wickX, yLow);
-    ctx.stroke();
+    if (wickVisible) {
+      ctx.strokeStyle = wickColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const wickX = Math.round(x) + 0.5;
+      ctx.moveTo(wickX, yHigh);
+      ctx.lineTo(wickX, yLow);
+      ctx.stroke();
+    }
+
+    if (!bodyVisible) continue;
 
     const left = Math.round(x - width / 2);
     const top = Math.round(Math.min(yOpen, yClose));
     const body = Math.max(1, Math.round(Math.abs(yClose - yOpen)));
     const fillWidth = Math.max(1, Math.round(width));
+    const hollowBody =
+      (hollow && rising) || (rising ? theme.candleHollowUp === true : theme.candleHollowDown === true);
 
-    if (hollow && rising && fillWidth > 2) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1;
+    if (hollowBody) {
+      ctx.strokeStyle = borderVisible ? border : color;
+      ctx.lineWidth = borderVisible ? borderWidth : 1;
       ctx.strokeRect(left + 0.5, top + 0.5, Math.max(1, fillWidth - 1), Math.max(1, body - 1));
     } else {
       ctx.fillStyle = color;
       ctx.fillRect(left, top, fillWidth, body);
+      if (borderVisible) {
+        ctx.strokeStyle = border;
+        ctx.lineWidth = borderWidth;
+        ctx.strokeRect(left + 0.5, top + 0.5, Math.max(1, fillWidth - 1), Math.max(1, body - 1));
+      }
     }
   }
 }
 
 function paintColumns(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
-  const width = Math.max(1, Math.round(bodyWidth(barSpacing)));
+  const width = Math.max(
+    1,
+    Math.round(bodyWidth(barSpacing) * barWidthMultiplier(theme)),
+  );
+  const opacity = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
+  const borderWidth = Math.max(0.5, theme.barBorderWidth ?? 1);
 
+  ctx.save();
+  ctx.globalAlpha = opacity;
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
     const x = xFor(index);
     if (!inHorizontalRange(x, plotRight)) continue;
 
-    const color = bar.c >= bar.o ? candleUpColor(theme) : candleDownColor(theme);
+    const rising = bar.c >= bar.o;
+    const color = rising ? candleUpColor(theme) : candleDownColor(theme);
     const wickX = Math.round(x) + 0.5;
     const top = Math.round(Math.min(yFor(bar.o), yFor(bar.c)));
     const height = Math.max(1, Math.round(Math.abs(yFor(bar.c) - yFor(bar.o))));
 
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(wickX, yFor(bar.h));
-    ctx.lineTo(wickX, yFor(bar.l));
-    ctx.stroke();
+    if (theme.candleWickVisible !== false) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(wickX, yFor(bar.h));
+      ctx.lineTo(wickX, yFor(bar.l));
+      ctx.stroke();
+    }
 
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x - width / 2), top, width, height);
+    if (theme.barBorderVisible === true) {
+      ctx.strokeStyle = borderColor(theme, rising);
+      ctx.lineWidth = borderWidth;
+      ctx.strokeRect(
+        Math.round(x - width / 2) + 0.5,
+        top + 0.5,
+        Math.max(1, width - 1),
+        Math.max(1, height - 1),
+      );
+    }
   }
+  ctx.restore();
 }
 
 function paintOhlc(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
   const tick = Math.max(2, Math.min(5, barSpacing * 0.34));
-
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -146,8 +208,8 @@ function paintOhlc(context: PriceSeriesPaintContext): void {
     const yOpen = yFor(bar.o);
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = candleWickColor(theme, bar.c >= bar.o);
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = bar.c >= bar.o ? candleUpColor(theme) : candleDownColor(theme);
+    ctx.lineWidth = barStrokeWidth(theme);
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
     ctx.lineTo(wickX, yFor(bar.l));
@@ -157,12 +219,14 @@ function paintOhlc(context: PriceSeriesPaintContext): void {
     ctx.lineTo(wickX + tick, yClose);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function paintHlc(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
   const tick = Math.max(2, Math.min(5, barSpacing * 0.34));
-
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -171,8 +235,8 @@ function paintHlc(context: PriceSeriesPaintContext): void {
     const wickX = Math.round(x) + 0.5;
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = closeIsRising(bars, index, bar) ? candleUpColor(theme) : candleDownColor(theme);
+    ctx.lineWidth = barStrokeWidth(theme);
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
     ctx.lineTo(wickX, yFor(bar.l));
@@ -180,12 +244,14 @@ function paintHlc(context: PriceSeriesPaintContext): void {
     ctx.lineTo(wickX + tick, yClose);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function paintClassicHlc(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
   const tick = Math.max(2, Math.min(5, barSpacing * 0.34));
-
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -195,8 +261,8 @@ function paintClassicHlc(context: PriceSeriesPaintContext): void {
     const yClose = yFor(bar.c);
     const previous = index > 0 ? bars[index - 1] : undefined;
 
-    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = closeIsRising(bars, index, bar) ? candleUpColor(theme) : candleDownColor(theme);
+    ctx.lineWidth = barStrokeWidth(theme);
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
     ctx.lineTo(wickX, yFor(bar.l));
@@ -213,11 +279,13 @@ function paintClassicHlc(context: PriceSeriesPaintContext): void {
       ctx.stroke();
     }
   }
+  ctx.restore();
 }
 
 function paintHighLow(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, plotRight } = context;
-
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -225,13 +293,14 @@ function paintHighLow(context: PriceSeriesPaintContext): void {
     if (!inHorizontalRange(x, plotRight)) continue;
     const strokeX = Math.round(x) + 0.5;
 
-    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = closeIsRising(bars, index, bar) ? candleUpColor(theme) : candleDownColor(theme);
+    ctx.lineWidth = barStrokeWidth(theme);
     ctx.beginPath();
     ctx.moveTo(strokeX, yFor(bar.h));
     ctx.lineTo(strokeX, yFor(bar.l));
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function closePoints(context: PriceSeriesPaintContext): ClosePoint[] {
@@ -272,12 +341,15 @@ function strokeCloseLine(
   points: readonly ClosePoint[],
   step: boolean,
   color: string,
+  width = 1.7,
+  style: "solid" | "dashed" | "dotted" = "solid",
 ): void {
   if (!points.length) return;
   ctx.save();
   ctx.beginPath();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.7;
+  ctx.lineWidth = width;
+  ctx.setLineDash(lineDash(style));
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   traceCloseLine(ctx, points, step);
@@ -304,23 +376,28 @@ function paintBaseline(context: PriceSeriesPaintContext): void {
     ctx.closePath();
   };
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, paneTop, plotRight, Math.max(0, baselineY - paneTop));
-  ctx.clip();
-  fillToBaseline();
-  ctx.fillStyle = theme.upSoft;
-  ctx.fill();
-  ctx.restore();
+  const fillAlpha = seriesFillAlpha(theme);
+  if (fillAlpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.beginPath();
+    ctx.rect(0, paneTop, plotRight, Math.max(0, baselineY - paneTop));
+    ctx.clip();
+    fillToBaseline();
+    ctx.fillStyle = theme.upSoft;
+    ctx.fill();
+    ctx.restore();
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, baselineY, plotRight, Math.max(0, paneBottom - baselineY));
-  ctx.clip();
-  fillToBaseline();
-  ctx.fillStyle = theme.downSoft;
-  ctx.fill();
-  ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.beginPath();
+    ctx.rect(0, baselineY, plotRight, Math.max(0, paneBottom - baselineY));
+    ctx.clip();
+    fillToBaseline();
+    ctx.fillStyle = theme.downSoft;
+    ctx.fill();
+    ctx.restore();
+  }
 
   ctx.save();
   ctx.strokeStyle = theme.muted;
@@ -332,11 +409,18 @@ function paintBaseline(context: PriceSeriesPaintContext): void {
   ctx.stroke();
   ctx.restore();
 
-  strokeCloseLine(ctx, points, false, theme.series);
+  strokeCloseLine(ctx, points, false, seriesColor(theme), seriesWidth(theme), theme.seriesLineStyle);
 }
 
 function paintLine(context: PriceSeriesPaintContext): void {
-  strokeCloseLine(context.ctx, closePoints(context), false, context.theme.series);
+  strokeCloseLine(
+    context.ctx,
+    closePoints(context),
+    false,
+    seriesColor(context.theme),
+    seriesWidth(context.theme),
+    context.theme.seriesLineStyle,
+  );
 }
 
 /** Percent drawdown from the running peak, filled down to the zero line. */
@@ -347,18 +431,29 @@ function paintDrawdown(context: PriceSeriesPaintContext): void {
   if (!first || !last) return;
   const { ctx, theme } = context;
   const zeroY = context.yFor(0);
+  const fillAlpha = seriesFillAlpha(theme);
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(first.x, zeroY);
-  for (const point of points) ctx.lineTo(point.x, point.y);
-  ctx.lineTo(last.x, zeroY);
-  ctx.closePath();
-  ctx.fillStyle = theme.downSoft;
-  ctx.fill();
-  ctx.restore();
+  if (fillAlpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.beginPath();
+    ctx.moveTo(first.x, zeroY);
+    for (const point of points) ctx.lineTo(point.x, point.y);
+    ctx.lineTo(last.x, zeroY);
+    ctx.closePath();
+    ctx.fillStyle = theme.downSoft;
+    ctx.fill();
+    ctx.restore();
+  }
 
-  strokeCloseLine(ctx, points, false, candleDownColor(theme));
+  strokeCloseLine(
+    ctx,
+    points,
+    false,
+    seriesColor(theme),
+    seriesWidth(theme),
+    theme.seriesLineStyle,
+  );
 }
 
 function paintLineMarkers(context: PriceSeriesPaintContext): void {
@@ -366,10 +461,10 @@ function paintLineMarkers(context: PriceSeriesPaintContext): void {
   const { ctx, theme, barSpacing, plotRight } = context;
   if (barSpacing < 6) return;
 
-  const radius = Math.min(3.2, Math.max(1.8, barSpacing * 0.2));
+  const radius = Math.min(3.2, Math.max(1.8, barSpacing * 0.2)) * barWidthMultiplier(theme);
   const points = closePoints(context);
   ctx.save();
-  ctx.fillStyle = theme.series;
+  ctx.fillStyle = seriesColor(theme);
   ctx.strokeStyle = theme.pane;
   ctx.lineWidth = 1.2;
   for (const point of points) {
@@ -383,7 +478,14 @@ function paintLineMarkers(context: PriceSeriesPaintContext): void {
 }
 
 function paintStep(context: PriceSeriesPaintContext): void {
-  strokeCloseLine(context.ctx, closePoints(context), true, context.theme.series);
+  strokeCloseLine(
+    context.ctx,
+    closePoints(context),
+    true,
+    seriesColor(context.theme),
+    seriesWidth(context.theme),
+    context.theme.seriesLineStyle,
+  );
 }
 
 function paintArea(context: PriceSeriesPaintContext): void {
@@ -397,22 +499,26 @@ function paintArea(context: PriceSeriesPaintContext): void {
   gradient.addColorStop(0, theme.seriesSoft);
   gradient.addColorStop(1, "rgba(0,0,0,0)");
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(first.x, first.y);
-  for (let index = 1; index < points.length; index += 1) {
-    const point = points[index];
-    if (!point) continue;
-    ctx.lineTo(point.x, point.y);
+  const fillAlpha = seriesFillAlpha(theme);
+  if (fillAlpha > 0) {
+    ctx.save();
+    ctx.globalAlpha = fillAlpha;
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    for (let index = 1; index < points.length; index += 1) {
+      const point = points[index];
+      if (!point) continue;
+      ctx.lineTo(point.x, point.y);
+    }
+    ctx.lineTo(last.x, paneBottom);
+    ctx.lineTo(first.x, paneBottom);
+    ctx.closePath();
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.restore();
   }
-  ctx.lineTo(last.x, paneBottom);
-  ctx.lineTo(first.x, paneBottom);
-  ctx.closePath();
-  ctx.fillStyle = gradient;
-  ctx.fill();
-  ctx.restore();
 
-  strokeCloseLine(ctx, points, false, theme.series);
+  strokeCloseLine(ctx, points, false, seriesColor(theme), seriesWidth(theme), theme.seriesLineStyle);
 }
 
 function paintHlcArea(context: PriceSeriesPaintContext): void {
@@ -444,9 +550,15 @@ function paintHlcArea(context: PriceSeriesPaintContext): void {
     ctx.lineTo(xFor(index), yFor(bar.l));
   }
   if (started) {
-    ctx.closePath();
-    ctx.fillStyle = theme.seriesSoft;
-    ctx.fill();
+    const fillAlpha = seriesFillAlpha(theme);
+    if (fillAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = fillAlpha;
+      ctx.closePath();
+      ctx.fillStyle = theme.seriesSoft;
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // High/low envelope.
@@ -470,7 +582,7 @@ function paintHlcArea(context: PriceSeriesPaintContext): void {
     if (drawing) ctx.stroke();
   }
 
-  strokeCloseLine(ctx, points, false, theme.series);
+  strokeCloseLine(ctx, points, false, seriesColor(theme), seriesWidth(theme), theme.seriesLineStyle);
   ctx.restore();
 }
 
@@ -480,6 +592,9 @@ function paintHlcArea(context: PriceSeriesPaintContext): void {
  */
 function paintKagi(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, plotRight } = context;
+  const weight = seriesWidth(theme) / 1.7;
+  ctx.save();
+  ctx.setLineDash(lineDash(theme.seriesLineStyle));
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -487,18 +602,23 @@ function paintKagi(context: PriceSeriesPaintContext): void {
     if (!inHorizontalRange(x, plotRight)) continue;
     const rising = bar.c >= bar.o;
     ctx.strokeStyle = rising ? candleUpColor(theme) : candleDownColor(theme);
-    ctx.lineWidth = rising ? 2.2 : 1.3;
+    ctx.lineWidth = (rising ? 2.2 : 1.3) * weight;
     ctx.beginPath();
     const lineX = Math.round(x) + 0.5;
     ctx.moveTo(lineX, yFor(bar.o));
     ctx.lineTo(lineX, yFor(bar.c));
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function paintPointFigure(context: PriceSeriesPaintContext): void {
   const { ctx, bars, visible, xFor, yFor, theme, barSpacing, plotRight } = context;
+  const widthScale = barWidthMultiplier(theme);
+  const opacity = Math.max(0, Math.min(1, theme.barOpacity ?? 1));
 
+  ctx.save();
+  ctx.globalAlpha = opacity;
   for (let index = visible.from; index <= visible.to; index += 1) {
     const bar = bars[index];
     if (!bar) continue;
@@ -507,7 +627,7 @@ function paintPointFigure(context: PriceSeriesPaintContext): void {
 
     const boxes = Math.max(1, Math.round(bar.v));
     const boxHeight = Math.abs(yFor(bar.c) - yFor(bar.o)) / boxes;
-    const radius = Math.min(barSpacing * 0.32, boxHeight * 0.34, 7);
+    const radius = Math.min(barSpacing * 0.32, boxHeight * 0.34, 7) * widthScale;
     const rising = bar.c >= bar.o;
 
     // At low zoom, fall back to one crisp column per P&F column instead of
@@ -542,6 +662,7 @@ function paintPointFigure(context: PriceSeriesPaintContext): void {
       ctx.stroke();
     }
   }
+  ctx.restore();
 }
 
 export const PRICE_SERIES_PAINTERS: Record<ChartType, PriceSeriesPainter> = {

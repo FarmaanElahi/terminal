@@ -17,7 +17,7 @@ import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema } fr
 import { effectiveStudyConfig } from "./core/study-types.js";
 import { buildCompareOverlay } from "./core/compare.js";
 import type { CompareOverlay, CompareSeries } from "./core/compare.js";
-import { DEFAULT_CHART_SETTINGS, mergeChartSettings, resolveChartTheme } from "./core/chart-settings.js";
+import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolveChartTheme } from "./core/chart-settings.js";
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
@@ -66,6 +66,16 @@ import type {
 } from "./core/types.js";
 
 const TOOLS = new Set<ChartTool>(["cursor", ...DRAWING_TOOLS.map((tool) => tool.type)]);
+
+function copyChartTypeOptions(options: ChartTypeOptions | undefined): ChartTypeOptions {
+  const copy: ChartTypeOptions = {};
+  for (const [key, value] of Object.entries(options ?? {})) {
+    if (value !== undefined && value !== null && Number.isFinite(value)) {
+      (copy as Record<string, number>)[key] = value;
+    }
+  }
+  return copy;
+}
 
 function copyDrawing(drawing: Drawing): Drawing {
   return {
@@ -119,6 +129,7 @@ export interface LegendPayload {
     color: string;
     value: string;
     visible: boolean;
+    inputsLabel?: string;
     error?: string;
   }>;
   studies: {
@@ -358,13 +369,19 @@ export class AtlasChart {
     this.symbol = options.symbol ?? "NVDA";
     this.timeframe = options.timeframe ?? "1D";
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
-    this.chartTypeOptions = { ...(options.chartTypeOptions ?? {}) };
+    this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.volumePane = options.volumePane ?? false;
     this.studyInstances = [...(options.studyInstances ?? [])];
     this.compareSeries = [...(options.compare ?? [])];
     this.telemetry = new Telemetry(options.telemetry ?? null);
     this.themeName = options.theme ?? "dark";
     this.settings = mergeChartSettings(DEFAULT_CHART_SETTINGS, options.settings ?? {});
+    this.chartTypeOptions = copyChartTypeOptions({
+      ...this.settings.symbol.chartTypeOptions,
+      ...this.chartTypeOptions,
+    });
+    this.settings.symbol.chartTypeOptions = copyChartTypeOptions(this.chartTypeOptions);
+    this.scaleMode = this.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
     this.studies = {
       ...DEFAULT_STUDIES,
@@ -466,6 +483,8 @@ export class AtlasChart {
       this.themeName = document.theme as ThemeName;
     }
     this.settings = document.settings;
+    this.chartTypeOptions = copyChartTypeOptions(document.settings.symbol.chartTypeOptions);
+    this.scaleMode = document.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
     this.studyInstances = document.studies.map((instance) => ({
       ...instance,
@@ -541,6 +560,8 @@ export class AtlasChart {
     for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
     this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
     this.settings = document.settings;
+    this.chartTypeOptions = copyChartTypeOptions(document.settings.symbol.chartTypeOptions);
+    this.scaleMode = document.settings.scales.mode;
     this.chartType = isChartType(document.chartType) ? document.chartType : "candle";
     if (THEMES[document.theme as ThemeName]) {
       this.themeName = document.theme as ThemeName;
@@ -648,11 +669,14 @@ export class AtlasChart {
   addAlert(price: number, comparison: AlertComparison = "crosses-above", label = "Price alert"): string {
     const id = `alert-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     this.alertEngine.add({ id, label, price, comparison, enabled: true });
+    this.invalidate("overlay");
     return id;
   }
 
   removeAlert(id: string): boolean {
-    return this.alertEngine.remove(id);
+    const removed = this.alertEngine.remove(id);
+    if (removed) this.invalidate("overlay");
+    return removed;
   }
 
   getAlerts(): AlertDefinition[] {
@@ -999,6 +1023,7 @@ export class AtlasChart {
       drawings: this.drawings,
       selectedId: this.selectedId,
       pending,
+      alerts: this.alertEngine.list(),
       showCurrentPrice: true,
       rsiLabel: "RSI 14",
       screenFor: (drawing) =>
@@ -1043,6 +1068,15 @@ export class AtlasChart {
             : config.scale === "volume"
               ? Math.round(raw).toLocaleString("en-US")
               : raw.toFixed(2);
+      const inputsLabel = evaluation.definition.inputs
+        .map((schema) => {
+          const input = evaluation.instance.inputs[schema.id] ?? schema.default;
+          if (input == null || input === "") return null;
+          if (schema.type === "color") return null;
+          return String(input);
+        })
+        .filter((input): input is string => input !== null)
+        .join(", ");
       return {
         id: evaluation.instance.id,
         type: evaluation.instance.type,
@@ -1050,6 +1084,7 @@ export class AtlasChart {
         color: plot ? resolveStudyColor(this.theme, config.plots[plot.id]?.color ?? plot.color) : this.theme.muted,
         value,
         visible: config.visible,
+        ...(inputsLabel ? { inputsLabel } : {}),
         ...(evaluation.error ? { error: evaluation.error.message } : {}),
       };
     });
@@ -2141,7 +2176,8 @@ export class AtlasChart {
   setChartTypeOptions(patch: Partial<ChartTypeOptions>): void {
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
-    this.chartTypeOptions = { ...this.chartTypeOptions, ...patch };
+    this.chartTypeOptions = copyChartTypeOptions({ ...this.chartTypeOptions, ...patch });
+    this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
     this._manualRange = null;
     this.priceScale.clearManualRange();
     this._prepareSeries();
@@ -2158,6 +2194,8 @@ export class AtlasChart {
     this.invalidate("full");
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
+    this.emit("settings", this.getSettings());
+    this._persistStateSoon();
   }
 
   private _relayout(): void {
@@ -2176,10 +2214,13 @@ export class AtlasChart {
   setScaleMode(mode: PriceScaleMode): void {
     if (!["linear", "log", "percent"].includes(mode)) return;
     this.scaleMode = mode;
+    this.settings.scales.mode = mode;
     this._manualRange = null;
     this.priceScale.clearManualRange();
     this.invalidate("full");
     this.emit("scale", mode);
+    this.emit("settings", this.getSettings());
+    this._persistStateSoon();
   }
 
   setTheme(theme: ThemeName): void {
@@ -2188,30 +2229,83 @@ export class AtlasChart {
     this.theme = resolveChartTheme(THEMES[theme], this.settings);
     this.invalidate("full");
     this.telemetry.record("chart.theme", { detail: theme });
-    this.emit("settings", this.settings);
+    this.emit("settings", this.getSettings());
     this._persistStateSoon();
   }
 
   getSettings(): ChartSettings {
-    return {
-      appearance: { ...this.settings.appearance },
-      interaction: { ...this.settings.interaction },
-    };
+    return cloneChartSettings(this.settings);
   }
 
   setSettings(patch: ChartSettingsPatch): void {
+    const nextOptions = patch.symbol?.chartTypeOptions;
+    const optionsChanged =
+      nextOptions !== undefined &&
+      JSON.stringify(copyChartTypeOptions(nextOptions)) !== JSON.stringify(this.chartTypeOptions);
+    const requestedMode = patch.scales?.mode;
+    const modeChanged = requestedMode !== undefined && requestedMode !== this.scaleMode;
+
     this.settings = mergeChartSettings(this.settings, patch);
+    if (nextOptions !== undefined) {
+      this.chartTypeOptions = copyChartTypeOptions(nextOptions);
+      this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
+    }
+    if (requestedMode !== undefined) this.scaleMode = this.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
+
+    if (optionsChanged) {
+      const previousLength = this._seriesLength();
+      const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+      this._manualRange = null;
+      this.priceScale.clearManualRange();
+      this._prepareSeries();
+      const length = this._seriesLength();
+      if (this.hover) {
+        this.hover = length
+          ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) }
+          : null;
+      }
+      if (this.layout && length !== previousLength) {
+        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+        this.timeScale.clampToData(length);
+      }
+      this._legendKey = "";
+      this._updateLegend(this.hover?.index ?? null);
+    }
+    if (modeChanged) {
+      this._manualRange = null;
+      this.priceScale.clearManualRange();
+      this.emit("scale", this.scaleMode);
+    }
+
     this.invalidate("full");
     this.emit("settings", this.getSettings());
     this._persistStateSoon();
   }
 
   resetSettings(): void {
-    this.settings = mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
+    const previousLength = this._seriesLength();
+    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+    this.settings = cloneChartSettings(DEFAULT_CHART_SETTINGS);
+    this.chartTypeOptions = {};
+    this.settings.symbol.chartTypeOptions = {};
+    const modeChanged = this.scaleMode !== this.settings.scales.mode;
+    this.scaleMode = this.settings.scales.mode;
+    this._manualRange = null;
+    this.priceScale.clearManualRange();
+    this._prepareSeries();
+    const length = this._seriesLength();
+    if (this.hover) {
+      this.hover = length ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) } : null;
+    }
+    if (this.layout && length !== previousLength) {
+      if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + 4;
+      this.timeScale.clampToData(length);
+    }
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
     this.invalidate("full");
     this.emit("settings", this.getSettings());
+    if (modeChanged) this.emit("scale", this.scaleMode);
     this._persistStateSoon();
   }
 

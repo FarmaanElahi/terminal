@@ -26,7 +26,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Pinch and keyboard crosshair | `src/chart.ts` | implementation + browser keyboard check |
 | 14 Wave-1 drawing tools | `src/core/drawings.ts`, `src/render/renderer.ts` | `tests/unit/drawings.test.ts`, all-tool browser pass |
 | Drawing body move, style, lock/hide, text edit | `src/chart.ts`, `src/core/drawings.ts`, shell style popover | browser body-move/style/lock checks |
-| Chart appearance settings | `src/core/chart-settings.ts`, `src/chart.ts`, shell appearance panel | `tests/unit/settings.test.ts`, browser appearance check |
+| Chart appearance settings | `src/core/chart-settings.ts`, `src/chart.ts`, `demo/ui/chart-settings-dialog.js`, `demo/styles/chart-settings.css` | `tests/unit/settings.test.ts`, browser chart-settings check |
 | Per-study settings | `src/core/study-types.ts`, `src/render/study-renderer.ts`, shell settings dialog | study config unit test, browser study settings check |
 | Gesture v2 | `src/core/gestures.ts`, `src/chart.ts` | `tests/unit/gestures.test.ts`, browser threshold/wheel/vertical-pan checks |
 | Hit-testing, handles, previews, text/callout | `src/core/drawings.ts`, `src/chart.ts` | drawing unit tests, browser screenshots |

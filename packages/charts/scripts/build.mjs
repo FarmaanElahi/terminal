@@ -11,7 +11,7 @@ const result = await build({
   target: ["es2020"],
   write: false,
   sourcemap: false,
-  minify: false,
+  minify: true,
   legalComments: "none",
 });
 

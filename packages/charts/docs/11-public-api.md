@@ -50,10 +50,10 @@ const chart = new AtlasChart(hostElement, {
 | Method | Purpose |
 | --- | --- |
 | `setChartType(type)` | Switch chart type. |
-| `setChartTypeOptions(patch)` | Per-type options (Renko, Kagi, P&F, baseline, line break). |
+| `setChartTypeOptions(patch)` | Per-type options (Renko, Kagi, P&F, baseline, line break); merged into `settings.symbol.chartTypeOptions` and persisted. |
 | `setScaleMode(mode)` | Linear/log/percent. Drawdowns force a percent-labelled value scale. |
 | `setTheme(name)` | `dark`, `light`, `high-contrast`, `colorblind`. |
-| `getSettings()` / `setSettings(patch)` / `resetSettings()` | Appearance colors, grid/axis, candle/volume/crosshair/last-price, wheel mode, momentum. |
+| `getSettings()` / `setSettings(patch)` / `resetSettings()` | Symbol/chart-type appearance, status line, scales, canvas, alerts, events, trading placeholders, wheel mode, and momentum. |
 | `setVolumePane(enabled)` | Overlay volume or a separate volume pane. |
 | `setStudies(instances)` | Replace generic study instances. |
 | `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |
@@ -102,7 +102,21 @@ const chart = new AtlasChart(hostElement, {
 - `ChartTypeRenderer { id, closeOnly, prepare, paint }`
 - `PreparedSeries { bars, sourceIndex, studySource, ... }`
 - `CoordinateSpace { pointFor, chartToScreen, screenToChart, ... }`
-- `ChartSettings { appearance, interaction }`
+- `ChartSettings { appearance, interaction, symbol, statusLine, scales, trading, alerts, events }`
+  - `symbol` carries chart-type-specific colors, body/border/wick visibility,
+    hollow flags, line/bar geometry, presets, and the persisted `ChartTypeOptions`.
+  - `appearance` carries canvas, grid, axis, volume, crosshair, watermark, and
+    last-price overrides. `resolveChartTheme()` is the single resolver.
+  - `trading` and `events` are persisted placeholders. Their shell controls are
+    disabled because the engine has no order, position, execution, or corporate
+    event model. Alert lines are rendered from `chart.getAlerts()`.
+- `ChartTypeOptions { renkoBrickSize, baselinePrice, lineBreakLines, kagiReversal, pointFigureBoxSize, pointFigureReversal }`
+  (persisted inside `ChartSettings.symbol.chartTypeOptions`)
+
+`setChartTypeOptions()` merges a partial map. Passing
+`setSettings({ symbol: { chartTypeOptions } })` replaces the map, which is what
+the settings dialog uses when a field is cleared. `resetSettings()` clears
+chart-type inputs, returns the scale mode to linear, and restores every group.
 - `StudyDefinition { id, name, inputs, plots, fills, pane, scale, warmup, calculate }`
 - `StudyInstance { id, type, inputs, visible?, pane?, scale?, plots? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)

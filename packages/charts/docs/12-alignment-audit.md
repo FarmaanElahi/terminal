@@ -7,7 +7,7 @@ Method: phase checklist + architecture contracts + code inspection + unit/integr
 ## Verdict
 
 - **Calculation, data, chart-type, scale, rendering, study-runtime, replay, and document foundations are aligned.**
-- **The product configuration layer is not aligned yet:** drawing movement/style, chart appearance settings, per-indicator settings, and the gesture controller are partial.
+- **The product configuration layer is substantially improved:** drawing movement/style, chart-type-specific chart settings, and per-indicator settings are implemented. Gesture edge cases, multi-select/z-order, regions, and session/trading/event painters remain open.
 - **P0/P1/P6 production gates remain open** by design (host integration, legal, visual regression, soak, canary).
 
 The engine is credible as an engine. It is not yet comparable to a mature charting application’s editing and settings UX.
@@ -171,9 +171,9 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | D6 per-tool geometry quality | **Open** | Arc/callout approximations and per-tool visual assertions remain. |
 | S1 settings model/API | **Fixed** | `ChartSettings`, `getSettings`, `setSettings`, `resetSettings`, settings event. |
 | S2 candle colors | **Fixed** | Candle body/wick overrides resolve into the canvas theme. |
-| S3 backgrounds/grid/axis/volume/crosshair/last price | **Fixed** | Appearance panel and resolver cover these tokens. |
+| S3 backgrounds/grid/axis/volume/crosshair/last price | **Fixed** | Chart settings modal and resolver cover these tokens. |
 | S4 regions | **Open** | No time/price region overlay or editor. |
-| S5 chart-type options UI | **Open** | API exists; shell controls remain. |
+| S5 chart-type options UI | **Fixed** | Symbol pane swaps controls by painter family, exposes chart-type inputs/presets, and persists `ChartTypeOptions` in `ChartSettings`. |
 | S6 CSS/theme export | **Open** | No CSS variable export/host token injection. |
 | S7 settings persistence | **Fixed** | Included in chart documents and debounced localStorage state; templates include settings. |
 | G1 gesture threshold | **Fixed** | 3 px pressed→panning threshold; click selection preserved. |
@@ -200,4 +200,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 - Host adapter/React/feature flags/remote persistence.
 - Plugin sandbox execution, alert delivery, replay alerts, template sharing.
 - Full CSS-variable theme editor; host token injection waits for host integration.
+- Countdown, session-break separators, trading objects, and corporate-event
+  markers. Their settings are persisted but their controls are disabled because
+  no painter or data source exists.
 - Full cross-browser/axe/soak matrix; add focused keyboard/screenshot checks now and run the broad matrix after tokens freeze.

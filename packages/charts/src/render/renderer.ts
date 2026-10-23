@@ -12,6 +12,8 @@ import type { StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
 import { alertConstantLevel } from "@terminal/alerts-core";
 import type { AlertDefinition } from "@terminal/alerts-core";
+import { alertLineChip } from "../core/alert-line.js";
+import type { AlertLineChip } from "../core/alert-line.js";
 import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
@@ -447,6 +449,27 @@ function createLayer(host: HTMLElement, name: LayerName): Layer {
 
 function priceLabel(scale: PriceScale, price: number): string {
   return scale.label(scale.project(price));
+}
+
+function drawAlertTrash(ctx: CanvasRenderingContext2D, chip: AlertLineChip, color: string): void {
+  const { x, y, width, height } = chip.trash;
+  const centerX = x + width / 2;
+  const top = y + 3;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(centerX - 3.5, top);
+  ctx.lineTo(centerX + 3.5, top);
+  ctx.moveTo(centerX - 1.5, top - 1);
+  ctx.lineTo(centerX + 1.5, top - 1);
+  ctx.stroke();
+  ctx.strokeRect(centerX - 2.7, top + 1.5, 5.4, height - 4);
+  ctx.beginPath();
+  ctx.moveTo(centerX - 0.9, top + 3);
+  ctx.lineTo(centerX - 0.9, y + height - 3);
+  ctx.moveTo(centerX + 0.9, top + 3);
+  ctx.lineTo(centerX + 0.9, y + height - 3);
+  ctx.stroke();
 }
 
 export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): void {
@@ -1304,21 +1327,19 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.restore();
 
       if (theme.alertLabelsVisible !== false) {
-        const text = alert.name.length > 32 ? `${alert.name.slice(0, 31)}…` : alert.name;
+        const chip = alertLineChip(level, priceScale, layout);
+        if (!chip) continue;
         ctx.save();
-        ctx.font = `600 10px ${FONT_STACK}`;
-        const textWidth = ctx.measureText(text).width;
-        const chipW = Math.min(plotRight - 12, textWidth + 16);
-        const chipX = Math.max(4, plotRight - chipW - 6);
-        const chipY = clamp(y - 16, main.top + 2, main.bottom - 16);
-        roundRect(ctx, chipX, chipY, chipW, 14, 3);
+        roundRect(ctx, chip.x, chip.y, chip.width, chip.height, 3);
         ctx.fillStyle = theme.chip;
         ctx.globalAlpha = 0.94;
         ctx.fill();
         ctx.globalAlpha = 1;
         ctx.fillStyle = theme.chipText;
+        ctx.font = `600 10.5px ${FONT_STACK}`;
         ctx.textAlign = "left";
-        ctx.fillText(text, chipX + 8, chipY + 7);
+        ctx.fillText(chip.text, chip.x + 8, chip.y + chip.height / 2);
+        drawAlertTrash(ctx, chip, theme.chipText);
         ctx.restore();
       }
     }

@@ -18,6 +18,7 @@ export type {
   AlertTrigger,
   AlertType,
 } from "@terminal/alerts-core";
+export * from "./alert-line.js";
 export * from "./chart-types.js";
 export * from "./chart-settings.js";
 export * from "./chart-chrome.js";

@@ -37,6 +37,12 @@ as a crossing when it moves away.
   hash, the host marks the alert stale and disables it. The runtime never silently
   evaluates different indicator math.
 - Trigger modes: `once`, `oncePerBar`, `oncePerBarClose`, `oncePerMinute`.
+- A `once` price alert has no future trigger after `lastTriggeredAt` is set. Its
+  chart line/chip is removed automatically; the provider definition and history
+  remain available in the host alert panel for review or re-arm. Re-arming
+  restores the chart line. Other trigger modes remain armed.
+- Plot alert trigger markers remain as historical event markers even after a
+  one-shot plot alert has fired; they are not active alert lines.
 
 ## Runtime
 
@@ -71,8 +77,9 @@ provider.history(query?);
 This is the seam a future chat/widget host uses to create, delete, and display
 scoped alert state. The chart receives the same provider through
 `AtlasChartOptions.alertProvider`. It exposes `getAlerts`, `getAlertHistory`,
-`createAlert`, `updateAlert`, `deleteAlert`, and `rearmAlert` as thin provider
-proxies. There is no chart-owned alert store.
+`getAlertMarkers`, `getAlertLineChips`, `createAlert`, `updateAlert`,
+`deleteAlert`, and `rearmAlert` as thin provider/render-cache proxies. There is
+no chart-owned alert store.
 
 ## Native study seam
 
@@ -85,6 +92,18 @@ A script-condition seam is intentionally reserved, not implemented: a future
 runtime may supply an additional operand resolver that evaluates a sandboxed
 script condition, but `alerts-core` must not embed a scripting runtime or a chart
 dependency.
+
+## Chart presentation
+
+- A price alert is a full-width dashed level line with a centered chip. The chip
+  shows the price level and a trash affordance; it does not print the symbol or
+  the alert name.
+- The trash affordance is a chart hit target, not a second alert store. It calls
+  the same provider `delete` operation used by the host alert panel.
+- The chip is hidden when alert labels are disabled in chart settings; the line
+  follows the alert-line visibility setting.
+- `getAlertLineChips()` exposes the current chart-space chip/trash rects for
+  host overlays and verification.
 
 ## Host UI
 

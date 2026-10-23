@@ -57,7 +57,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Compare normalization and overlay | `src/core/compare.ts`, `src/chart.ts`, `src/render/renderer.ts` | `tests/unit/compare.test.ts`, browser compare check |
 | Session/DST helpers | `src/core/session.ts`, section 3 studies | `tests/unit/runtime.test.ts` |
 | Replay foundation | `src/core/replay.ts`, `src/chart.ts`, shell controls | `tests/unit/runtime.test.ts`, browser replay check |
-| Alerts | `@terminal/alerts-core`, `@terminal/alerts-server`, `src/core/study-alert.ts`, chart provider cache, shell alert panel | alerts-core/server tests, browser price/plot/stale/shared-provider alert checks |
+| Alerts | `@terminal/alerts-core`, `@terminal/alerts-server`, `src/core/study-alert.ts`, `src/core/alert-line.ts`, chart provider cache, shell alert panel | alerts-core/server tests, browser price/plot/stale/shared-provider checks, once-line removal, centered price/trash chip, trash deletion |
 | Plugin capability gate | `src/core/plugins.ts` | `tests/unit/platform.test.ts` |
 | Locale formatting | `src/core/locale.ts` | `tests/unit/platform.test.ts` |
 | Telemetry hook | `src/core/telemetry.ts`, `src/chart.ts` | `tests/unit/platform.test.ts` |

@@ -2,7 +2,7 @@ import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js"
 import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
 import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
-import { alertMatchesChart } from "@terminal/alerts-core";
+import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
   AlertCreateInput,
   AlertDefinition,
@@ -31,6 +31,8 @@ import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolve
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createTimelineProjection } from "./core/timeline.js";
 import type { TimelineProjection } from "./core/timeline.js";
+import { alertLineChip } from "./core/alert-line.js";
+import type { AlertLineChip } from "./core/alert-line.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
 import {
@@ -894,7 +896,38 @@ export class AtlasChart {
   }
 
   getAlerts(): AlertDefinition[] {
-    return this._alertDefinitions.map((definition) => ({ ...definition }));
+    return this._alertDefinitions
+      .filter((definition) => !(definition.trigger === "once" && definition.lastTriggeredAt != null))
+      .map((definition) => ({ ...definition }));
+  }
+
+  /** Chart-space price-line chips for rendering, hit testing, and tests. */
+  getAlertLineChips(): (AlertLineChip & { alertId: string })[] {
+    if (!this.layout || this.theme.alertLinesVisible === false || this.theme.alertLabelsVisible === false) return [];
+    const chips: (AlertLineChip & { alertId: string })[] = [];
+    for (const alert of this.getAlerts()) {
+      if (alert.display !== "priceLine" || alert.stale) continue;
+      const level = alertConstantLevel(alert);
+      if (level == null) continue;
+      const chip = alertLineChip(level, this.priceScale, this.layout);
+      if (chip) chips.push({ alertId: alert.id, ...chip });
+    }
+    return chips;
+  }
+
+  private _alertTrashAt(point: { x: number; y: number }): string | null {
+    for (const chip of this.getAlertLineChips()) {
+      const trash = chip.trash;
+      if (
+        point.x >= trash.x &&
+        point.x <= trash.x + trash.width &&
+        point.y >= trash.y &&
+        point.y <= trash.y + trash.height
+      ) {
+        return chip.alertId;
+      }
+    }
+    return null;
   }
 
   getAlertHistory(): readonly AlertEvent[] {
@@ -1940,6 +1973,7 @@ export class AtlasChart {
     const canvas = this.layers.overlayCanvas;
     if (this.panning?.moved) canvas.style.cursor = "grabbing";
     else if (this.panning) canvas.style.cursor = "grab";
+    else if (this.pointer && this._alertTrashAt(this.pointer)) canvas.style.cursor = "pointer";
     else if (this.tool !== "cursor") canvas.style.cursor = "crosshair";
     else if (this.hoveredHandle) canvas.style.cursor = "default";
     else if (this._hoveredDrawingId) canvas.style.cursor = "move";
@@ -2084,6 +2118,12 @@ export class AtlasChart {
     if (!inPlot && !scaleHit && !inTimeAxis) return;
 
     this.host.focus({ preventScroll: true });
+    const trashAlertId = this._alertTrashAt(point);
+    if (trashAlertId) {
+      event.preventDefault();
+      void this.deleteAlert(trashAlertId);
+      return;
+    }
     if (this._drawingEdit) this.commitDrawingEdit();
     this.layers.overlayCanvas.setPointerCapture(event.pointerId);
     this.pointer = point;
@@ -2263,6 +2303,7 @@ export class AtlasChart {
         this.invalidate("overlay");
       }
       this._updateHover(null);
+      this._updateCursor();
       return;
     }
 
@@ -2273,6 +2314,7 @@ export class AtlasChart {
     );
     this.hover = { x: point.x, y: point.y, index };
     this._updateHover(point);
+    this._updateCursor();
     this.invalidate("overlay");
     if (this.pending) this.invalidate("drawings");
   }

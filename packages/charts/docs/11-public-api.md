@@ -119,8 +119,10 @@ applicable settings tabs. Hovered anchors are exposed to the renderer through
 | `startReplay(cursor?)` | Hide future bars and recompute prepared series/studies. |
 | `seekReplay(index)` / `stepReplay(delta)` | Move the replay cursor. |
 | `getReplay()` / `stopReplay()` | Snapshot or exit replay. |
-| `addAlert(price, comparison, label)` | Add a level/cross alert. |
-| `removeAlert(id)` / `getAlerts()` / `getAlertHistory()` | Manage alert state and history. |
+| `getAlerts()` | Active chart-scoped provider definitions. A `once` alert that already fired is excluded from chart rendering. |
+| `getAlertLineChips()` | Chart-space price-line chips `{ alertId, text, lineY, x, y, width, height, trash }` used for the centered price/trash UI. |
+| `getAlertHistory()` / `getAlertMarkers()` | Provider history and render-ready plot trigger markers. |
+| `createAlert(input)` / `updateAlert(id, patch)` / `deleteAlert(id)` / `rearmAlert(id)` | Thin provider proxies; the chart never evaluates alerts. |
 | `exportState()` / `exportStateString()` | Versioned chart document. |
 | `importState(raw)` | Parse/migrate and apply a chart document. |
 
@@ -267,7 +269,8 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `WorkspaceState { version, layout, cells, activeCellId, sync, tracks }`
 - `WorkspaceCellState` persists its own `paneLayout` per cell; pane layout is not synchronized across cells.
 - `CompareSeries { id, symbol, bars, normalization, color }`
-- `AlertDefinition { id, label, price, comparison, enabled, triggeredAt }`
+- `AlertDefinition` from `@terminal/alerts-core`: explicit operands, `crossesAbove|Below|crosses`, trigger mode, display, state, and history metadata.
+- `AlertLineChip { text, lineY, x, y, width, height, trash }` — shared renderer/hit-test geometry.
 - `shouldRevealChartToolbar(point, bounds, options)` / `normalizeLegendCollapsed(value)` — pure per-cell chrome helpers in `core/chart-chrome`.
 
 ## Test commands

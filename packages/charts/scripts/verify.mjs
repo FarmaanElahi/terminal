@@ -1623,6 +1623,7 @@ report.alerts = await page.evaluate((id) => {
   const history = window.__alertProvider.history();
   return {
     alerts: chart.getAlerts().length,
+    chips: chart.getAlertLineChips().length,
     history: history.length,
     chartHistory: chart.getAlertHistory().length,
     triggeredName: history.at(-1)?.alertName,
@@ -1635,10 +1636,57 @@ report.alerts = await page.evaluate((id) => {
 }, createdPrice.id);
 if (report.alerts.history !== 1 || report.alerts.chartHistory !== 1 ||
     report.alerts.direction !== "above" || !report.alerts.toast.includes("Alert:") ||
-    report.alerts.historyRows < 1 || report.alerts.lastTriggeredAt == null) {
+    report.alerts.historyRows < 1 || report.alerts.lastTriggeredAt == null ||
+    report.alerts.alerts !== 0 || report.alerts.chips !== 0) {
   throw new Error(`Price alert crossing did not deliver exactly once: ${JSON.stringify(report.alerts)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-alert-price.png"), fullPage: false });
+
+// A price alert line is a centered price chip with a trash affordance, not a
+// symbol/alert-name label. Clicking the trash deletes through the provider.
+const trashTarget = await page.evaluate(async (price) => {
+  const chart = window.__chart;
+  const definition = await window.__alertProvider.create({
+    name: "Trash target",
+    symbol: chart.symbol,
+    alertType: "price",
+    display: "priceLine",
+    lhs: { kind: "price" },
+    rhs: { kind: "constant", value: price },
+    operator: "crossesAbove",
+    trigger: "oncePerMinute",
+    enabled: true,
+  });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const chip = chart.getAlertLineChips().find((item) => item.alertId === definition.id) ?? null;
+  const rect = chart.host.getBoundingClientRect();
+  return {
+    id: definition.id,
+    chip,
+    host: { left: rect.left, top: rect.top },
+  };
+}, alertScope.close + 0.5);
+if (!trashTarget.chip) throw new Error("Price alert line chip was not rendered.");
+if (trashTarget.chip.text !== Number((alertScope.close + 0.5).toFixed(2)).toFixed(2)) {
+  throw new Error(`Alert line chip did not show the price level: ${JSON.stringify(trashTarget.chip)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-alert-line-chip.png"), fullPage: false });
+await page.mouse.click(
+  trashTarget.host.left + trashTarget.chip.trash.x + trashTarget.chip.trash.width / 2,
+  trashTarget.host.top + trashTarget.chip.trash.y + trashTarget.chip.trash.height / 2,
+);
+await page.waitForTimeout(220);
+report.alertTrash = await page.evaluate((id) => {
+  const chart = window.__chart;
+  return {
+    provider: window.__alertProvider.get(id),
+    alerts: chart.getAlerts().length,
+    chips: chart.getAlertLineChips().length,
+  };
+}, trashTarget.id);
+if (report.alertTrash.provider != null || report.alertTrash.alerts !== 0 || report.alertTrash.chips !== 0) {
+  throw new Error(`Alert-line trash did not remove the alert: ${JSON.stringify(report.alertTrash)}`);
+}
 
 // Plot alert from an indicator row context menu. The marker must render from
 // provider history, not from a chart-owned evaluator.
@@ -3799,7 +3847,7 @@ const sharedAlert = await page.evaluate(async () => {
     lhs: { kind: "price" },
     rhs: { kind: "constant", value: (last?.c ?? active.store.last().c) + 1 },
     operator: "crossesAbove",
-    trigger: "once",
+    trigger: "oncePerMinute",
   });
   await window.__alertProvider.evaluateNow();
   document.querySelector("#toasts")?.replaceChildren();

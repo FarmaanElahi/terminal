@@ -72,6 +72,19 @@ describe("pane layout contract", () => {
     expect(deletePane(back, MAIN_PANE_ID).layout.panes).toHaveLength(1);
   });
 
+  it("keeps hidden studies attached so their pane rows can be re-enabled", () => {
+    const hidden = reconcilePaneLayout(
+      createEmptyPaneLayout(),
+      [study("ema", "ema", { pane: "separate", scale: "price", visible: false })],
+      getDefinition,
+    );
+    expect(hidden.layout.panes).toHaveLength(2);
+    const pane = hidden.layout.panes.find((item) => !item.main);
+    expect(pane?.studyIds).toEqual(["ema"]);
+    expect(hidden.studies[0]?.paneId).toBe(pane?.id);
+    expect(deletePane(hidden.layout, pane!.id).layout.panes).toHaveLength(1);
+  });
+
   it("reorders panes, deletes a pane with its studies, and exposes maximize visibility", () => {
     let layout = createEmptyPaneLayout();
     const above = addPaneRelative(layout, MAIN_PANE_ID, "above");
@@ -145,6 +158,22 @@ describe("pane layout contract", () => {
       .find((item) => item.id === incompatible.studies[0]?.paneId)
       ?.scales.find((scale) => scale.id === incompatible.studies[0]?.scaleId);
     expect(incompatibleScale?.mode).toBe("percent");
+  });
+
+  it("honors an explicit No-scale choice for a volume pane", () => {
+    const result = reconcilePaneLayout(
+      createEmptyPaneLayout(),
+      [study("volume-pane", "volume", {
+        pane: "separate",
+        scale: "volume",
+        scaleId: null,
+        noScale: true,
+      })],
+      getDefinition,
+    );
+    expect(result.studies[0]?.scaleId).toBeNull();
+    const pane = result.layout.panes.find((item) => item.id === result.studies[0]?.paneId);
+    expect(pane?.scales).toEqual([]);
   });
 
   it("round-trips pane order/heights/collapse/scales and ignores transient maximize", () => {

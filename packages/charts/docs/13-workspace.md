@@ -108,8 +108,9 @@ The shell stores one versioned workspace document under
   and status-line collapse state per cell. Newly created cells seed a visible
   generic volume study in the main-pane band. Legacy saved volume studies using
   the old separate-pane default are migrated to the band on restore. Pane
-  order/height/collapse and pane scales are per cell and are intentionally not
-  synchronized across cells.
+  order/height/collapse, pane scales and pane-owned indicator rows are per cell
+  and are intentionally not synchronized across cells. Chart and indicator
+  context menus target the active cell's exact chart/instance.
 
 Each cell's chart document (including drawings and settings) remains owned by
 `AtlasChart` under `meridian:drawings:v1` for the first cell and
@@ -154,7 +155,8 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
   resize-coalescing/count checks, viewport preservation, double-click/Home/End
   resets, splitter reload persistence, per-cell inline status lines/toolbars,
   toolbar proximity/focus and viewport actions, status-line collapse persistence,
-  per-cell pane/scale persistence, active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
+  per-cell pane/scale persistence and pane-owned indicator rows, exact
+  chart-vs-indicator context-menu routing, active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
   sync, same-scope drawing copy, layout transitions, reset,
   per-cell pane/scale persistence and 320/390/768/1440 overflow checks.
 

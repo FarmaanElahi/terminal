@@ -159,6 +159,7 @@ function ensureStudyScale(
   forceScale = false,
 ): { layout: PaneLayoutState; scaleId: string | null } {
   if (band) return { layout, scaleId: null };
+  if (study.noScale === true) return { layout, scaleId: null };
   if (study.scaleId === null && !forceScale) return { layout, scaleId: null };
   const existing = compatibleScale(pane, mode, study.scaleId);
   if (existing) return { layout, scaleId: existing.id };
@@ -214,7 +215,7 @@ function studyPlacement(
   // A volume study in the main band carries `scaleId: null` because the band
   // uses private normalization. Moving it into a pane must create a real pane
   // scale rather than interpreting that null as an explicit No-scale choice.
-  const forceScale = !pane.main && definition?.band === true && study.scaleId === null;
+  const forceScale = !pane.main && definition?.band === true && study.scaleId === null && study.noScale !== true;
   const scaleResult = ensureStudyScale(nextLayout, pane, probe, mode, band, forceScale);
   nextLayout = scaleResult.layout;
   return { layout: nextLayout, paneId, scaleId: scaleResult.scaleId };
@@ -251,10 +252,6 @@ export function reconcilePaneLayout(
   };
   const updated: StudyInstance[] = [];
   for (const study of studies) {
-    if (study.visible === false) {
-      updated.push(study);
-      continue;
-    }
     const definition = getDefinition(study.type) ?? null;
     const placed = studyPlacement(layout, study, definition);
     layout = placed.layout;

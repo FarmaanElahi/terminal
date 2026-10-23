@@ -51,6 +51,8 @@ export function createContextMenu(options) {
   let drawingClipboard = null;
   let panels = [];
   let trigger = null;
+  let indicatorTargetId = null;
+  let menuMode = "chart";
   let coordinateDialog = null;
   let closeCoordinateDialog = null;
   let coordinatePreviousFocus = null;
@@ -323,73 +325,111 @@ export function createContextMenu(options) {
     focusButton(panelButtons(panel)[0] ?? null);
   }
 
-  function openAt({ x, y, drawingId = null }) {
-    close({ restoreFocus: false });
-    const chart = getChart();
-    if (!chart) return;
-    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    let selectedId = drawingId;
-    if (selectedId) {
-      chart.selectDrawing(selectedId);
-    } else if (chart.selectedId) {
-      selectedId = chart.selectedId;
-    }
-    const state = menuState(chart);
-    const groups = drawingId ? buildDrawingMenu(state) : buildChartMenu(state);
-    if (!drawingId && state.studies.active) {
-      const scales = state.studies.paneScales ?? [];
-      const currentRight = scales.find((scale) => scale.side === "right");
-      const scaleSubmenu = [
-        ...(currentRight ? [{ id: "study.scale.current", group: "scale", label: "Current right scale", enabled: true, icon: "scale" }] : []),
-        ...scales.filter((scale) => scale.side === "left").map((scale, index) => ({
-          id: `study.scale.${scale.id}`,
-          group: "scale",
-          label: `Left ${scale.mode} scale${index > 0 ? ` ${index + 1}` : ""}`,
+  function chartGroups(chart) {
+    return buildChartMenu(menuState(chart)).filter((group) => group.id !== "studies");
+  }
+
+  function indicatorContext(chart, studyId) {
+    const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === studyId);
+    if (!evaluation) return null;
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    const pane = chart.getPaneLayout().panes.find((item) => item.id === evaluation.instance.paneId) ?? null;
+    return { evaluation, config, pane };
+  }
+
+  function indicatorMenuGroups(chart, studyId) {
+    const context = indicatorContext(chart, studyId);
+    if (!context) return [];
+    const { evaluation, config, pane } = context;
+    const mode = config.scale;
+    const compatibleScales = (pane?.scales ?? []).filter((scale) => scale.mode === mode);
+    const scaleSubmenu = [
+      ...compatibleScales.map((scale, index) => {
+        const ordinal = compatibleScales.slice(0, index).filter((item) => item.side === scale.side && item.mode === scale.mode).length + 1;
+        return {
+          id: `indicator.scale.${scale.id}`,
+          group: "indicator-scale",
+          label: `${scale.side === "left" ? "Left" : "Right"} ${scale.mode} scale${ordinal > 1 ? ` ${ordinal}` : ""}`,
           enabled: true,
           icon: "scale",
-        })),
-        ...scales.filter((scale) => scale.side === "right").map((scale, index) => ({
-          id: `study.scale.${scale.id}`,
-          group: "scale",
-          label: `Right ${scale.mode} scale${index > 0 ? ` ${index + 1}` : ""}`,
-          enabled: true,
-          icon: "scale",
-        })),
-        { id: "study.scale.new-left", group: "scale", label: "New left scale", enabled: true, icon: "plus" },
-        { id: "study.scale.new-right", group: "scale", label: "New right scale", enabled: true, icon: "plus" },
-        { id: "study.scale.none", group: "scale", label: "No scale (fullscreen)", enabled: true, icon: "fit" },
-      ];
-      groups.splice(Math.min(2, groups.length), 0, {
-        id: "study-pane",
-        label: "Indicator pane",
+          checked: evaluation.instance.scaleId === scale.id,
+        };
+      }),
+      { id: "indicator.scale.new-left", group: "indicator-scale", label: "New left scale", enabled: true, icon: "plus" },
+      { id: "indicator.scale.new-right", group: "indicator-scale", label: "New right scale", enabled: true, icon: "plus" },
+      {
+        id: "indicator.scale.none",
+        group: "indicator-scale",
+        label: "No scale (fullscreen)",
+        enabled: true,
+        icon: "fit",
+        checked: evaluation.instance.scaleId === null,
+      },
+    ];
+    return [
+      {
+        id: "indicator",
+        label: evaluation.definition.name,
         items: [
           {
-            id: "study.move",
-            group: "study-pane",
+            id: "indicator.toggle",
+            group: "indicator",
+            label: `${config.visible ? "Hide" : "Show"} ${evaluation.definition.name}`,
+            enabled: true,
+            icon: config.visible ? "eye-off" : "eye",
+          },
+          {
+            id: "indicator.settings",
+            group: "indicator",
+            label: `Settings for ${evaluation.definition.name}…`,
+            enabled: true,
+            icon: "gear",
+          },
+          {
+            id: "indicator.duplicate",
+            group: "indicator",
+            label: `Duplicate ${evaluation.definition.name}`,
+            enabled: true,
+            icon: "duplicate",
+          },
+          {
+            id: "indicator.move",
+            group: "indicator",
             label: "Move to",
             enabled: true,
-            icon: "fit",
+            icon: "panes",
             submenu: [
-              { id: "study.move.new-above", group: "move", label: "New pane above", enabled: true, icon: "chevron" },
-              { id: "study.move.existing-above", group: "move", label: "Existing pane above", enabled: true, icon: "chevron" },
-              { id: "study.move.existing-below", group: "move", label: "Existing pane below", enabled: true, icon: "chevron" },
-              { id: "study.move.new-below", group: "move", label: "New pane below", enabled: true, icon: "chevron" },
+              { id: "indicator.move.new-above", group: "indicator-move", label: "New pane above", enabled: true, icon: "chevron" },
+              { id: "indicator.move.existing-above", group: "indicator-move", label: "Existing pane above", enabled: true, icon: "chevron" },
+              { id: "indicator.move.existing-below", group: "indicator-move", label: "Existing pane below", enabled: true, icon: "chevron" },
+              { id: "indicator.move.new-below", group: "indicator-move", label: "New pane below", enabled: true, icon: "chevron" },
             ],
           },
           {
-            id: "study.scale",
-            group: "study-pane",
+            id: "indicator.scale",
+            group: "indicator",
             label: "Pin to scale",
-            enabled: true,
+            enabled: scaleSubmenu.length > 0,
             icon: "scale",
             submenu: scaleSubmenu,
           },
+          {
+            id: "indicator.remove",
+            group: "indicator",
+            label: `Remove ${evaluation.definition.name}`,
+            enabled: true,
+            icon: "trash",
+            danger: true,
+            dividerBefore: true,
+          },
         ],
-      });
-    }
-    if (!groups.length) return;
+      },
+    ];
+  }
 
-    const panel = makePanel(drawingId ? "Drawing actions" : "Chart actions");
+  function showGroups(groups, x, y, label) {
+    if (!groups.length) return;
+    const panel = makePanel(label);
     renderGroups(panel, groups);
     app.appendChild(panel);
     panels = [panel];
@@ -411,6 +451,37 @@ export function createContextMenu(options) {
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("scroll", onWindowScroll, true);
     focusButton(panelButtons(panel)[0] ?? null);
+  }
+
+  function openIndicatorAt({ x, y, studyId }) {
+    const chart = getChart();
+    if (!chart) return false;
+    const groups = indicatorMenuGroups(chart, studyId);
+    if (!groups.length) return false;
+    close({ restoreFocus: false });
+    menuMode = "indicator";
+    indicatorTargetId = studyId;
+    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    showGroups(groups, x, y, "Indicator actions");
+    return true;
+  }
+
+  function openAt({ x, y, drawingId = null }) {
+    close({ restoreFocus: false });
+    menuMode = drawingId ? "drawing" : "chart";
+    indicatorTargetId = null;
+    const chart = getChart();
+    if (!chart) return;
+    trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let selectedId = drawingId;
+    if (selectedId) {
+      chart.selectDrawing(selectedId);
+    } else if (chart.selectedId) {
+      selectedId = chart.selectedId;
+    }
+    const state = menuState(chart);
+    const groups = drawingId ? buildDrawingMenu(state) : chartGroups(chart);
+    showGroups(groups, x, y, drawingId ? "Drawing actions" : "Chart actions");
   }
 
   function openAtClientPoint(x, y) {
@@ -546,10 +617,12 @@ export function createContextMenu(options) {
     // cheap and avoids retaining duplicated item state on every DOM node.
     const chart = getChart();
     if (!chart) return null;
-    const currentPanel = document.activeElement?.closest?.(".context-menu");
-    const drawingSpecific = currentPanel?.getAttribute("aria-label") === "Drawing actions" ||
-      panels[0]?.getAttribute("aria-label") === "Drawing actions";
-    const groups = drawingSpecific ? buildDrawingMenu(menuState(chart)) : buildChartMenu(menuState(chart));
+    const groups =
+      menuMode === "drawing"
+        ? buildDrawingMenu(menuState(chart))
+        : menuMode === "indicator" && indicatorTargetId
+          ? indicatorMenuGroups(chart, indicatorTargetId)
+          : chartGroups(chart);
     const visit = (items) => {
       for (const item of items) {
         if (item.id === id) return item;
@@ -679,12 +752,52 @@ export function createContextMenu(options) {
     }
   }
 
+  function runIndicatorAction(id, chart) {
+    const targetId = indicatorTargetId;
+    const context = targetId ? indicatorContext(chart, targetId) : null;
+    if (!context) return false;
+    const { evaluation, config } = context;
+    const action = id.slice("indicator.".length);
+    if (action === "toggle") {
+      chart.updateStudyConfig(targetId, { visible: !config.visible });
+      onStudiesChanged();
+      toast(`${evaluation.definition.name} ${config.visible ? "hidden" : "shown"}`);
+    } else if (action === "settings") {
+      openStudySettings(targetId);
+    } else if (action === "duplicate") {
+      const duplicate = chart.duplicateStudy(targetId);
+      onStudiesChanged();
+      toast(duplicate ? `${evaluation.definition.name} duplicated` : "Could not duplicate indicator");
+    } else if (action === "remove") {
+      chart.removeStudy(targetId);
+      onStudiesChanged();
+      toast(`Removed ${evaluation.definition.name}`);
+    } else if (action.startsWith("move.")) {
+      const target = action.slice("move.".length);
+      let moved = false;
+      if (target === "new-above") moved = chart.moveStudyToNewPane(targetId, "above");
+      else if (target === "new-below") moved = chart.moveStudyToNewPane(targetId, "below");
+      else if (target === "existing-above") moved = chart.moveStudyToAdjacentPane(targetId, "above");
+      else if (target === "existing-below") moved = chart.moveStudyToAdjacentPane(targetId, "below");
+      onStudiesChanged();
+      toast(moved ? "Indicator moved" : "No adjacent pane in that direction");
+    } else if (action.startsWith("scale.")) {
+      const target = action.slice("scale.".length);
+      let pinned = false;
+      if (target === "none") pinned = chart.pinStudyScale(targetId, null);
+      else if (target === "new-left") pinned = chart.createStudyScale(targetId, "left", config.scale);
+      else if (target === "new-right") pinned = chart.createStudyScale(targetId, "right", config.scale);
+      else pinned = chart.pinStudyScale(targetId, target);
+      onStudiesChanged();
+      toast(pinned ? "Scale updated" : "That scale is not compatible with this indicator");
+    }
+    return true;
+  }
+
   async function runAction(id) {
     const chart = getChart();
     if (!chart) return;
     const selected = chart.drawings.find((drawing) => drawing.id === chart.selectedId) ?? null;
-    const evaluations = chart.getStudyEvaluations();
-    const activeEvaluation = evaluations[evaluations.length - 1] ?? null;
 
     if (id === "chart.reset-view") {
       chart.resetView();
@@ -747,54 +860,8 @@ export function createContextMenu(options) {
       if (selected) openDrawingStyle(selected.id);
     } else if (id === "drawing.coordinates") {
       if (selected) openCoordinateEditor(chart, selected);
-    } else if (id.startsWith("studies.add.")) {
-      const type = id.slice("studies.add.".length);
-      const study = STUDY_DEFINITIONS.find((definition) => definition.id === type);
-      chart.addStudy(type);
-      onStudiesChanged();
-      toast(`Added ${study?.name ?? type}`);
-    } else if (id === "studies.toggle") {
-      if (activeEvaluation) {
-        const config = effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition);
-        chart.updateStudyConfig(activeEvaluation.instance.id, { visible: !config.visible });
-        onStudiesChanged();
-        toast(`${activeEvaluation.definition.name} ${config.visible ? "hidden" : "shown"}`);
-      }
-    } else if (id === "studies.settings") {
-      if (activeEvaluation) openStudySettings(activeEvaluation.instance.id);
-    } else if (id.startsWith("study.move.") && activeEvaluation) {
-      const target = id.slice("study.move.".length);
-      if (target === "new-above") chart.moveStudyToNewPane(activeEvaluation.instance.id, "above");
-      else if (target === "new-below") chart.moveStudyToNewPane(activeEvaluation.instance.id, "below");
-      else if (target === "existing-above") chart.moveStudyToAdjacentPane(activeEvaluation.instance.id, "above");
-      else if (target === "existing-below") chart.moveStudyToAdjacentPane(activeEvaluation.instance.id, "below");
-      onStudiesChanged();
-      toast("Indicator moved");
-    } else if (id.startsWith("study.scale.") && activeEvaluation) {
-      const target = id.slice("study.scale.".length);
-      if (target === "none") chart.pinStudyScale(activeEvaluation.instance.id, null);
-      else if (target === "new-left") chart.createStudyScale(activeEvaluation.instance.id, "left", effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition).scale);
-      else if (target === "new-right") chart.createStudyScale(activeEvaluation.instance.id, "right", effectiveStudyConfig(activeEvaluation.instance, activeEvaluation.definition).scale);
-      else if (target === "current") {
-        const pane = chart.getPaneLayout().panes.find((item) => item.id === activeEvaluation.instance.paneId);
-        const right = pane?.scales.find((scale) => scale.side === "right");
-        if (right) chart.pinStudyScale(activeEvaluation.instance.id, right.id);
-      } else chart.pinStudyScale(activeEvaluation.instance.id, target);
-      onStudiesChanged();
-      toast("Scale updated");
-    } else if (id === "studies.remove") {
-      if (activeEvaluation) {
-        chart.removeStudy(activeEvaluation.instance.id);
-        onStudiesChanged();
-        toast(`Removed ${activeEvaluation.definition.name}`);
-      }
-    } else if (id.startsWith("studies.move.")) {
-      if (activeEvaluation) {
-        const pane = id.slice("studies.move.".length);
-        chart.updateStudyConfig(activeEvaluation.instance.id, { pane });
-        onStudiesChanged();
-        toast(`Moved ${activeEvaluation.definition.name} to the ${pane} pane`);
-      }
+    } else if (id.startsWith("indicator.")) {
+      runIndicatorAction(id, chart);
     } else if (id === "alerts.create") {
       openAlerts({ price: selected?.points[0]?.price });
     } else if (id === "alerts.manage") {
@@ -923,6 +990,7 @@ export function createContextMenu(options) {
   return {
     openAt,
     openAtClientPoint,
+    openIndicatorAt,
     openForSelection,
     close,
     destroy,

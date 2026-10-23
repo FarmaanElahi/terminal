@@ -506,11 +506,59 @@
   pointer-events: none;
   transition: opacity 90ms ease;
 }
-.pane-chrome.is-hovered .pane-chrome__header,
-.pane-chrome__header:focus-within {
+.pane-chrome__pane.is-hovered .pane-chrome__header,
+.pane-chrome__pane:focus-within .pane-chrome__header {
   opacity: 1;
   pointer-events: auto;
 }
+.pane-chrome__indicators {
+  position: absolute;
+  left: 6px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  max-height: calc(100% - 8px);
+  overflow: hidden;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.pane-chrome__indicators[hidden] { display: none; }
+.pane-chrome__indicators .chart-legend__study {
+  pointer-events: auto;
+  max-width: 100%;
+  padding: 0 2px;
+  border-radius: 3px;
+  cursor: default;
+  outline: none;
+}
+.pane-chrome__indicators .chart-legend__study:hover,
+.pane-chrome__indicators .chart-legend__study:focus-visible {
+  background: color-mix(in srgb, var(--panel-2) 65%, transparent);
+}
+.pane-chrome__indicators .chart-legend__study.is-hidden { opacity: 0.48; }
+.pane-indicator__menu {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.55;
+}
+.pane-chrome__indicators .chart-legend__study:hover .pane-indicator__menu,
+.pane-indicator__menu:focus-visible {
+  opacity: 1;
+  color: var(--text);
+}
+.pane-indicator__menu:hover { background: var(--panel-2); }
+.pane-indicator__fallback { margin-left: auto; padding-right: 2px; }
 .pane-chrome__button {
   display: grid;
   place-items: center;

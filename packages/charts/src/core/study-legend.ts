@@ -23,6 +23,10 @@ export interface StudyLegendRow {
   /** Primary visible value (first plot, or profile POC). */
   value: string;
   visible: boolean;
+  /** Authoritative pane ownership for per-pane legend placement. */
+  paneId: string | null;
+  /** True when this row is the private main-pane volume band. */
+  band: boolean;
   pane: "main" | "separate";
   scale: string;
   /** Compact input summary for titles/legend, e.g. "20, close". */
@@ -108,6 +112,8 @@ export function studyLegendRows(
       color,
       value: primary?.value ?? profileValue ?? "—",
       visible: config.visible,
+      paneId: evaluation.instance.paneId ?? null,
+      band: config.band,
       pane: config.pane,
       scale: config.scale,
       precision: config.precision,

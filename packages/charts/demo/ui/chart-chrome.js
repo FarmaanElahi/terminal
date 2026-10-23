@@ -1,7 +1,6 @@
 import { chartTypeOption } from "../../src/core/chart-types.js";
 import { SYMBOL_INFO } from "../../src/core/data.js";
 import {
-  indicatorStatusVisibility,
   legendCanCollapse,
   legendCollapseLabel,
   normalizeLegendCollapsed,
@@ -45,10 +44,8 @@ function maybeId(node, legacy, legacyId) {
 export function createChartLegend(options) {
   const { cellId, chart, legacyIds = false, onCollapse = () => {} } = options;
   let collapsed = normalizeLegendCollapsed(options.collapsed);
-  let studySignature = "";
   let identitySymbol = chart.symbol;
   let identityTimeframe = chart.timeframe;
-  const studyRows = new Map();
 
   const root = document.createElement("div");
   root.className = "chart-legend";
@@ -125,16 +122,13 @@ export function createChartLegend(options) {
   primary.append(ohlc, changeGroup, volumeGroup, derived.node);
   values.append(head, primary);
 
-  const studies = document.createElement("div");
-  studies.className = "chart-legend__studies";
-  maybeId(studies, legacyIds, "lg-studies");
-
+  const valuesId = `chart-legend-values-${cellId}`;
+  values.id = valuesId;
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "chart-legend__toggle";
   toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
-  toggle.setAttribute("aria-controls", studies.id || `chart-legend-studies-${cellId}`);
-  if (!studies.id) studies.id = `chart-legend-studies-${cellId}`;
+  toggle.setAttribute("aria-controls", valuesId);
   toggle.innerHTML = `<span class="chart-legend__toggle-icon">${icon("chevron", 13)}</span>`;
   toggle.addEventListener("click", (event) => {
     event.preventDefault();
@@ -142,7 +136,7 @@ export function createChartLegend(options) {
     setCollapsed(!collapsed, true);
   });
 
-  root.append(values, studies, toggle);
+  root.append(values, toggle);
 
   function toggleLabel() {
     const label = legendCollapseLabel(collapsed);
@@ -211,9 +205,6 @@ export function createChartLegend(options) {
     changePct.textContent = "—";
     changeGroup.classList.remove("is-up", "is-down");
     volumeValue.textContent = "—";
-    studies.innerHTML = "";
-    studyRows.clear();
-    studySignature = "";
   }
 
   function applyStatus(settings = chart.getSettings()) {
@@ -225,108 +216,12 @@ export function createChartLegend(options) {
     changeGroup.hidden = !on("barChange");
     volumeGroup.hidden = !on("volume");
     derived.node.hidden = !on("chartValues") || chartTypeOption(chart.chartType).axisFormat !== "percent";
-    root.classList.toggle("chart-legend--hide-study-titles", !on("indicatorTitles"));
-    root.classList.toggle("chart-legend--hide-study-inputs", !on("indicatorInputs"));
-    root.classList.toggle("chart-legend--hide-study-values", !on("indicatorValues"));
-    root.classList.toggle("chart-legend--study-background", on("indicatorBackground", false));
-    root.classList.toggle("legend--hide-study-titles", !on("indicatorTitles"));
-    root.classList.toggle("legend--hide-study-inputs", !on("indicatorInputs"));
-    root.classList.toggle("legend--hide-study-values", !on("indicatorValues"));
-    root.classList.toggle("legend--study-background", on("indicatorBackground", false));
     const canCollapse = legendCanCollapse(
       !ohlc.hidden || !changeGroup.hidden || !volumeGroup.hidden,
-      studyRows.size,
+      0,
     );
     toggle.hidden = !canCollapse;
     applyCollapsed();
-  }
-
-  function renderStudyRows(generic) {
-    // Optional per-study flags are read defensively while the indicator-plots
-    // worker adds valuesInStatusLine/inputsInStatusLine; price-scale labels
-    // remain renderer-owned.
-    const signature = generic
-      .map((study) => {
-        const visibility = indicatorStatusVisibility(study);
-        return `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.precision ?? ""}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}:${visibility.titles}:${visibility.inputs}:${visibility.values}:${study.plots.map((plot) => `${plot.id}:${plot.visible}`).join("/")}`;
-      })
-      .join(",");
-    if (signature !== studySignature) {
-      studySignature = signature;
-      studies.innerHTML = "";
-      studyRows.clear();
-      for (const study of generic) {
-        const visibility = indicatorStatusVisibility(study);
-        const row = document.createElement("span");
-        row.className = "legend__study chart-legend__study";
-        row.dataset.studyId = study.id;
-        row.dataset.valuesInStatusLine = String(visibility.values);
-        row.dataset.inputsInStatusLine = String(visibility.inputs);
-        row.dataset.titlesInStatusLine = String(visibility.titles);
-        if (!visibility.titles) row.classList.add("chart-legend__study--no-title");
-        if (!visibility.inputs) row.classList.add("chart-legend__study--no-inputs");
-        if (!visibility.values) row.classList.add("chart-legend__study--no-values");
-        if (!study.visible) row.classList.add("is-hidden");
-        if (study.error) row.classList.add("is-error");
-        else if (study.warning) row.classList.add("is-warning");
-        row.title = study.error
-          ? `${study.label}: ${study.error}`
-          : study.warning
-            ? `${study.label}: ${study.warning}`
-            : `${study.label} (${study.pane}, ${study.scale}${study.visible ? "" : ", hidden"})`;
-        const swatch = document.createElement("span");
-        swatch.className = "chart-legend__study-dot legend__study-dot";
-        swatch.style.background = study.color;
-        const label = document.createElement("span");
-        label.className = "chart-legend__study-label legend__study-label legend__study-title";
-        label.textContent = study.label;
-        row.append(swatch, label);
-        if (study.inputsLabel) {
-          const inputs = document.createElement("span");
-          inputs.className = "chart-legend__study-inputs legend__study-inputs";
-          inputs.textContent = `(${study.inputsLabel})`;
-          row.appendChild(inputs);
-        }
-        const plotRows = new Map();
-        for (const plot of study.plots) {
-          if (study.valuesInStatusLine === false) continue;
-          const plotNode = document.createElement("span");
-          plotNode.className = "chart-legend__study-value legend__study-plot";
-          plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
-          if (!plot.visible) plotNode.classList.add("is-hidden");
-          if (study.plots.length > 1 && visibility.titles) {
-            const plotTitle = document.createElement("i");
-            plotTitle.className = "chart-legend__study-title";
-            plotTitle.textContent = plot.title;
-            plotNode.appendChild(plotTitle);
-          }
-          const value = document.createElement("b");
-          value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
-          plotNode.appendChild(value);
-          row.appendChild(plotNode);
-          plotRows.set(plot.id, { node: plotNode, value });
-        }
-        if (!study.plots.length && study.valuesInStatusLine !== false) {
-          const value = document.createElement("b");
-          value.className = "chart-legend__study-value legend__study-value";
-          value.textContent = study.error ? "!" : study.warning ? "!" : study.value;
-          row.appendChild(value);
-        }
-        studies.appendChild(row);
-        studyRows.set(study.id, { row, plots: plotRows });
-      }
-    }
-    for (const study of generic) {
-      const entry = studyRows.get(study.id);
-      if (!entry) continue;
-      entry.row.classList.toggle("is-hidden", !study.visible);
-      for (const plot of study.plots) {
-        const plotEntry = entry.plots.get(plot.id);
-        if (!plotEntry) continue;
-        plotEntry.value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
-        plotEntry.node.classList.toggle("is-hidden", !plot.visible);
-      }
-    }
   }
 
   function render(payload) {
@@ -347,7 +242,6 @@ export function createChartLegend(options) {
     );
     volumeValue.textContent = formatCompact(payload.bar.v);
     derived.value.textContent = payload.chartValueLabel ?? "—";
-    renderStudyRows(payload.genericStudies ?? []);
     applyStatus(chart.getSettings());
   }
 
@@ -364,7 +258,6 @@ export function createChartLegend(options) {
     isCollapsed: () => collapsed,
     destroy() {
       root.remove();
-      studyRows.clear();
     },
   };
 }

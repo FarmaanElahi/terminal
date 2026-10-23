@@ -1,5 +1,6 @@
 /** DOM overlay for pane hover actions, splitters and pane-stack scrolling. */
 
+import { indicatorStatusVisibility } from "../../src/core/chart-chrome.js";
 import { icon } from "./icons.js";
 
 function button(action, label, iconName, extra = "") {
@@ -14,7 +15,13 @@ function button(action, label, iconName, extra = "") {
 }
 
 export function createPaneChrome(options) {
-  const { cellId, chart } = options;
+  const {
+    cellId,
+    chart,
+    statusElement = null,
+    onIndicatorMenu = () => {},
+    onIndicatorSettings = () => {},
+  } = options;
   const root = document.createElement("div");
   root.className = "pane-chrome";
   root.dataset.cellPaneChrome = cellId;
@@ -32,6 +39,9 @@ export function createPaneChrome(options) {
   root.appendChild(scrollbar);
 
   const paneNodes = new Map();
+  const studyNodes = new Map();
+  let currentStudies = [];
+  let hoveredPaneId = null;
   let splitterNodes = [];
   let splitterKey = "";
   let scrollDrag = null;
@@ -47,6 +57,9 @@ export function createPaneChrome(options) {
       const wrapper = document.createElement("div");
       wrapper.className = "pane-chrome__pane";
       wrapper.dataset.paneId = pane.id;
+      const indicators = document.createElement("div");
+      indicators.className = "pane-chrome__indicators";
+      wrapper.appendChild(indicators);
       const header = document.createElement("div");
       header.className = "pane-chrome__header";
       header.setAttribute("role", "toolbar");
@@ -65,7 +78,7 @@ export function createPaneChrome(options) {
       header.addEventListener("pointerdown", (event) => event.stopPropagation());
       wrapper.appendChild(header);
       root.appendChild(wrapper);
-      entry = { wrapper, header, up, down, collapse, maximize, remove };
+      entry = { wrapper, header, indicators, up, down, collapse, maximize, remove };
       paneNodes.set(pane.id, entry);
     }
     return entry;
@@ -88,10 +101,222 @@ export function createPaneChrome(options) {
     entry.maximize.innerHTML = icon(maximizedPaneId === pane.id ? "minimize" : "maximize", 13);
     entry.maximize.setAttribute("aria-label", maximizedPaneId === pane.id ? "Restore panes" : "Maximize pane");
     entry.maximize.title = maximizedPaneId === pane.id ? "Restore panes" : "Maximize pane";
-    entry.remove.hidden = pane.main;
-    entry.remove.disabled = pane.main;
+    const hasStudies = pane.studyIds.length > 0;
+    entry.collapse.hidden = pane.main || !hasStudies;
+    entry.collapse.disabled = pane.main || !hasStudies;
+    entry.remove.hidden = pane.main || !hasStudies;
+    entry.remove.disabled = pane.main || !hasStudies;
+    entry.indicators.hidden = pane.collapsed;
+    const mainOffset = pane.main && statusElement ? statusElement.getBoundingClientRect().height + 7 : 6;
+    entry.indicators.style.top = `${Math.max(4, Math.min(pane.height - 24, mainOffset))}px`;
     entry.wrapper.dataset.paneMain = pane.main ? "true" : "false";
     entry.wrapper.dataset.paneCollapsed = pane.collapsed ? "true" : "false";
+  }
+
+  function createStudyEntry(study) {
+    const row = document.createElement("div");
+    row.className = "legend__study chart-legend__study pane-indicator";
+    row.dataset.studyId = study.id;
+    row.tabIndex = 0;
+    row.setAttribute("role", "group");
+    const dot = document.createElement("span");
+    dot.className = "chart-legend__study-dot legend__study-dot";
+    const label = document.createElement("span");
+    label.className = "chart-legend__study-label legend__study-label legend__study-title";
+    const inputs = document.createElement("span");
+    inputs.className = "chart-legend__study-inputs legend__study-inputs";
+    const fallback = document.createElement("b");
+    fallback.className = "chart-legend__study-value legend__study-value pane-indicator__fallback";
+    const menu = document.createElement("button");
+    menu.type = "button";
+    menu.className = "pane-indicator__menu";
+    menu.dataset.indicatorMenu = study.id;
+    menu.tabIndex = 0;
+    menu.title = "Indicator actions";
+    menu.innerHTML = icon("more", 12);
+    row.append(dot, label, inputs, fallback, menu);
+    const entry = { row, dot, label, inputs, fallback, menu, plots: new Map(), studyId: study.id };
+
+    const openMenu = (point) => onIndicatorMenu(study.id, point);
+    menu.addEventListener("pointerdown", (event) => event.stopPropagation());
+    menu.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = menu.getBoundingClientRect();
+      openMenu({ x: rect.left, y: rect.bottom + 4, anchor: rect, source: "button" });
+    });
+    row.addEventListener("pointerdown", (event) => event.stopPropagation());
+    row.addEventListener("click", (event) => event.stopPropagation());
+    row.addEventListener("dblclick", (event) => {
+      if (event.target instanceof Element && event.target.closest("[data-indicator-menu]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onIndicatorSettings(study.id);
+    });
+    row.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      row.focus({ preventScroll: true });
+      const rect = row.getBoundingClientRect();
+      openMenu({ x: event.clientX, y: event.clientY, anchor: rect, source: "context" });
+    });
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        onIndicatorSettings(study.id);
+      } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        event.stopPropagation();
+        const rect = row.getBoundingClientRect();
+        openMenu({ x: rect.left, y: rect.bottom + 4, anchor: rect, source: "keyboard" });
+      }
+    });
+    return entry;
+  }
+
+  function updateStudyEntry(entry, study) {
+    const visibility = indicatorStatusVisibility({
+      valuesInStatusLine: study.valuesInStatusLine,
+      inputsInStatusLine: study.inputsInStatusLine,
+      titlesInStatusLine: true,
+    });
+    entry.studyId = study.id;
+    entry.row.dataset.studyId = study.id;
+    entry.row.dataset.paneId = study.paneId ?? "";
+    entry.row.dataset.valuesInStatusLine = String(visibility.values);
+    entry.row.dataset.inputsInStatusLine = String(visibility.inputs);
+    entry.row.dataset.titlesInStatusLine = "true";
+    entry.row.classList.toggle("is-hidden", !study.visible);
+    entry.row.classList.toggle("is-error", !!study.error);
+    entry.row.classList.toggle("is-warning", !study.error && !!study.warning);
+    entry.row.title = study.error
+      ? `${study.label}: ${study.error}`
+      : study.warning
+        ? `${study.label}: ${study.warning}`
+        : study.label;
+    entry.row.setAttribute("aria-label", `${study.label} indicator`);
+    entry.dot.style.background = study.color;
+    entry.label.textContent = study.label;
+    const showInputs = visibility.inputs && !!study.inputsLabel;
+    entry.inputs.textContent = showInputs ? `(${study.inputsLabel})` : "";
+    if (showInputs) {
+      if (!entry.inputs.isConnected) entry.label.after(entry.inputs);
+      entry.inputs.hidden = false;
+    } else {
+      entry.inputs.remove();
+    }
+    entry.menu.setAttribute("aria-label", `Indicator actions for ${study.label}`);
+    entry.menu.title = `Indicator actions for ${study.label}`;
+
+    const wanted = new Set();
+    if (visibility.values) {
+      for (const plot of study.plots) {
+        wanted.add(plot.id);
+        let plotEntry = entry.plots.get(plot.id);
+        if (!plotEntry) {
+          const node = document.createElement("span");
+          node.className = "chart-legend__study-value legend__study-plot";
+          const title = document.createElement("i");
+          title.className = "chart-legend__study-title";
+          const value = document.createElement("b");
+          node.append(title, value);
+          if (entry.menu.parentNode === entry.row) entry.menu.before(node);
+          else entry.row.appendChild(node);
+          plotEntry = { node, title, value };
+          entry.plots.set(plot.id, plotEntry);
+        }
+        plotEntry.node.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
+        plotEntry.node.classList.toggle("is-hidden", !plot.visible);
+        plotEntry.title.textContent = study.plots.length > 1 && visibility.titles ? plot.title : "";
+        plotEntry.title.hidden = !(study.plots.length > 1 && visibility.titles);
+        plotEntry.value.textContent = study.error ? "!" : study.warning ? "!" : plot.value;
+      }
+    }
+    for (const [plotId, plotEntry] of entry.plots) {
+      if (wanted.has(plotId)) continue;
+      plotEntry.node.remove();
+      entry.plots.delete(plotId);
+    }
+    entry.fallback.hidden = wanted.size > 0 || !visibility.values;
+    entry.fallback.textContent = study.error ? "!" : study.warning ? "!" : study.value;
+  }
+
+  function updateIndicatorPositions() {
+    const layout = chart.layout;
+    if (!layout) return;
+    for (const [id, entry] of paneNodes) {
+      const pane = layout.panes?.find((item) => item.id === id);
+      if (!pane) continue;
+      const mainOffset = pane.main && statusElement ? statusElement.getBoundingClientRect().height + 7 : 6;
+      entry.indicators.style.top = `${Math.max(4, Math.min(pane.height - 24, mainOffset))}px`;
+      entry.indicators.hidden = pane.collapsed;
+    }
+  }
+
+  function applySettings(settings = chart.getSettings()) {
+    const status = settings?.statusLine ?? {};
+    for (const entry of paneNodes.values()) {
+      entry.indicators.classList.toggle("chart-legend--hide-study-titles", status.indicatorTitles === false);
+      entry.indicators.classList.toggle("chart-legend--hide-study-inputs", status.indicatorInputs === false);
+      entry.indicators.classList.toggle("chart-legend--hide-study-values", status.indicatorValues === false);
+      entry.indicators.classList.toggle("chart-legend--study-background", status.indicatorBackground === true);
+    }
+  }
+
+  function renderStudies(rows = []) {
+    currentStudies = Array.isArray(rows) ? rows : [];
+    const seen = new Set();
+    for (const study of currentStudies) {
+      let entry = studyNodes.get(study.id);
+      if (!entry) {
+        entry = createStudyEntry(study);
+        studyNodes.set(study.id, entry);
+      }
+      updateStudyEntry(entry, study);
+      seen.add(study.id);
+      const paneId = study.paneId ?? (study.pane === "main" ? "main" : null);
+      const paneEntry = paneId ? paneNodes.get(paneId) : null;
+      if (!paneEntry || paneEntry.wrapper.classList.contains("is-collapsed")) {
+        entry.row.remove();
+        continue;
+      }
+      paneEntry.indicators.appendChild(entry.row);
+    }
+    for (const [id, entry] of studyNodes) {
+      if (seen.has(id)) continue;
+      entry.row.remove();
+      studyNodes.delete(id);
+    }
+    applySettings();
+    updateIndicatorPositions();
+  }
+
+  function paneAtControlY(y) {
+    const layout = chart.layout;
+    if (!layout) return null;
+    return (layout.panes ?? []).find(
+      (pane) =>
+        (pane.visible || pane.collapsed) &&
+        y >= pane.top &&
+        y <= Math.min(pane.bottom, pane.top + 38),
+    ) ?? null;
+  }
+
+  function setHoveredPane(paneId) {
+    hoveredPaneId = paneId;
+    for (const [id, entry] of paneNodes) {
+      entry.wrapper.classList.toggle("is-hovered", id === paneId);
+    }
+  }
+
+  function refreshPositions() {
+    if (!chart.layout) return;
+    sync({
+      paneLayout: chart.getPaneLayout(),
+      layout: chart.layout,
+      maximizedPaneId: chart.maximizedPaneId,
+    });
   }
 
   function createSplitter(index) {
@@ -202,6 +427,8 @@ export function createPaneChrome(options) {
     panes.forEach((pane, index) => updatePane(pane, index, panes, next.maximizedPaneId));
     renderSplitters(panes);
     renderScrollbar(next);
+    renderStudies(currentStudies);
+    setHoveredPane(hoveredPaneId && ids.has(hoveredPaneId) ? hoveredPaneId : null);
     root.classList.toggle("is-maximized", !!next.maximizedPaneId);
   }
 
@@ -220,15 +447,21 @@ export function createPaneChrome(options) {
     else if (action === "delete") chart.deletePane(paneId);
   });
 
-  const onPointerMove = () => root.classList.add("is-hovered");
-  const onPointerLeave = () => {
-    if (!root.contains(document.activeElement)) root.classList.remove("is-hovered");
+  const onPointerMove = (event) => {
+    const rect = chart.host.getBoundingClientRect();
+    setHoveredPane(paneAtControlY(event.clientY - rect.top)?.id ?? null);
   };
-  const onFocusIn = () => root.classList.add("is-hovered");
+  const onPointerLeave = () => {
+    if (!root.contains(document.activeElement)) setHoveredPane(null);
+  };
+  const onFocusIn = (event) => {
+    const wrapper = event.target instanceof Element ? event.target.closest(".pane-chrome__pane") : null;
+    if (wrapper?.dataset.paneId) setHoveredPane(wrapper.dataset.paneId);
+  };
   const onFocusOut = (event) => {
     const next = event.relatedTarget;
     if (next instanceof Node && root.contains(next)) return;
-    root.classList.remove("is-hovered");
+    setHoveredPane(null);
   };
   const onLayout = (event) => sync(event.detail);
   chart.host.addEventListener("pointermove", onPointerMove);
@@ -271,6 +504,9 @@ export function createPaneChrome(options) {
   return {
     element: root,
     sync,
+    renderStudies,
+    applySettings,
+    refreshPositions,
     destroy() {
       chart.host.removeEventListener("pointermove", onPointerMove);
       chart.host.removeEventListener("pointerleave", onPointerLeave);
@@ -279,6 +515,8 @@ export function createPaneChrome(options) {
       chart.host.removeEventListener("atlas:pane-layout", onLayout);
       root.remove();
       paneNodes.clear();
+      studyNodes.clear();
+      currentStudies = [];
     },
   };
 }

@@ -20,9 +20,9 @@ synchronizes chart instances around it.
 
 Switching layouts reuses the first `n` cell objects, destroys only the cells
 that no longer fit, and creates only the missing tail. Newly created cells
-adopt the active cell's symbol, interval, chart type and (when enabled)
-viewport/time window so an enabled sync flag stays truthful after a layout
-change. A cell owns its own
+seed the removable main-pane volume study and adopt the active cell's symbol,
+interval, chart type and (when enabled) viewport/time window so an enabled sync
+flag stays truthful after a layout change. A cell owns its own
 `AtlasChart`, symbol, interval, chart type, studies, drawings, viewport,
 settings, chart-type options and scale mode. The active cell is the only chart
 whose chrome drives the top toolbar, tool rail, indicators, settings and
@@ -59,8 +59,11 @@ The shell stores one versioned workspace document under
 
 - layout id, ordered cell states and active cell id;
 - all seven sync flags;
-- symbol, timeframe, chart type, theme, scale mode, volume-pane flag,
-  chart-type options, study instances, settings and the last viewport per cell.
+- symbol, timeframe, chart type, theme, scale mode, chart-type options,
+  study instances, settings and the last viewport per cell. Newly created
+  cells seed a visible generic volume study in the main-pane band. Legacy
+  saved volume studies using the old separate-pane default are migrated to the
+  band on restore.
 
 Each cell's chart document (including drawings and settings) remains owned by
 `AtlasChart` under `meridian:drawings:v1` for the first cell and

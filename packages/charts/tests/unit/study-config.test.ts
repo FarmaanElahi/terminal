@@ -11,9 +11,10 @@ import {
   effectiveStudyConfig,
   normalizeStudyConfig,
   studyContributesToMainAutoscale,
+  studyUsesVolumeBand,
 } from "../../src/core/study-types.js";
 import { THEMES } from "../../src/render/renderer.js";
-import { createStudyScale } from "../../src/render/study-renderer.js";
+import { createStudyScale, studyBandRect } from "../../src/render/study-renderer.js";
 import type { PreparedSeries } from "../../src/core/chart-types.js";
 
 const bars = generateDailyBars("NVDA", 320);
@@ -45,6 +46,24 @@ describe("study pane and scale policy", () => {
     const autoRsi = effectiveStudyConfig({ id: "r1", type: "rsi", inputs: {}, pane: "auto" }, rsi);
     expect(autoRsi.pane).toBe("separate");
     expect(autoRsi.warnings).toEqual([]);
+
+    const volume = definitionOf("volume");
+    const autoVolume = effectiveStudyConfig({ id: "v1", type: "volume", inputs: {}, pane: "auto" }, volume);
+    expect(autoVolume.pane).toBe("main");
+    expect(autoVolume.scale).toBe("volume");
+    expect(autoVolume.band).toBe(true);
+    expect(autoVolume.warnings).toEqual([]);
+
+    const forced = effectiveStudyConfig({ id: "v2", type: "volume", inputs: {}, pane: "main", scale: "price" }, volume);
+    expect(forced.pane).toBe("main");
+    expect(forced.scale).toBe("volume");
+    expect(forced.band).toBe(true);
+    expect(forced.warnings).toEqual([]);
+    const normalizedVolume = normalizeStudyConfig(
+      { id: "v3", type: "volume", inputs: {}, pane: "main", scale: "price" },
+      volume,
+    );
+    expect(normalizedVolume.instance.scale).toBe("volume");
   });
 
   it("isolates non-price scales forced onto the main pane and surfaces a warning", () => {
@@ -135,18 +154,48 @@ describe("study instances and persistence", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it("audits volume as a generic separate-pane volume study", () => {
+  it("audits volume as a generic main-pane band study", () => {
     const volume = STUDY_DEFINITIONS.find((definition) => definition.id === "volume");
     expect(volume).toBeDefined();
     if (!volume) return;
-    expect(volume.pane).toBe("separate");
+    expect(volume.pane).toBe("main");
     expect(volume.scale).toBe("volume");
     expect(volume.warmup).toBe(0);
     expect(volume.inputs.map((input) => input.id)).toEqual(["colorByDirection"]);
     expect(volume.plots[0]?.type).toBe("columns");
     const evaluation = engine.evaluateOne(studyRegistry.create("volume"), context);
     expect(evaluation.error).toBeNull();
+    expect(evaluation.warning).toBeNull();
     expect(evaluation.result.plots.volume?.values).toEqual(bars.map((bar) => bar.v));
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    expect(config.pane).toBe("main");
+    expect(config.band).toBe(true);
+    expect(studyUsesVolumeBand(evaluation)).toBe(true);
+    expect(studyContributesToMainAutoscale(evaluation)).toBe(false);
+  });
+
+  it("keeps the volume band inside the main chart pane", () => {
+    const main = { top: 10, bottom: 410, height: 400 };
+    const band = studyBandRect({
+      width: 1200,
+      height: 800,
+      top: 10,
+      plotLeft: 0,
+      plotRight: 1136,
+      plotWidth: 1136,
+      plotBottom: 772,
+      priceAxisW: 64,
+      timeAxisH: 28,
+      main,
+      volume: null,
+      rsi: null,
+      studyPanes: [],
+      volumeHeight: 56,
+    });
+    expect(band.top).toBe(main.bottom - 56);
+    expect(band.bottom).toBe(main.bottom);
+    expect(band.height).toBe(56);
+    expect(band.top).toBeGreaterThan(main.top);
   });
 
   it("round trips volume config, plot styles, and duplicate instances", () => {
@@ -156,7 +205,7 @@ describe("study instances and persistence", () => {
         type: "volume",
         inputs: {},
         visible: true,
-        pane: "separate",
+        pane: "main",
         scale: "volume",
         plots: { volume: { color: "#ff0000", width: 3, dash: "dashed", visible: false } },
       },
@@ -165,9 +214,9 @@ describe("study instances and persistence", () => {
         type: "volume",
         inputs: {},
         visible: false,
-        pane: "separate",
+        pane: "main",
         scale: "volume",
-        plots: { volume: { color: "#00ff00", fillOpacity: 0.4 } },
+        plots: { volume: { color: "#00ff00", opacity: 0.5 } },
       },
     ];
     const document = createChartDocument({
@@ -181,7 +230,7 @@ describe("study instances and persistence", () => {
     const parsed = parseChartDocument(serializeChartDocument(document));
     expect(parsed).not.toBeNull();
     expect(parsed?.studies).toEqual(studies);
-    expect(parsed?.studies[0]?.pane).toBe("separate");
+    expect(parsed?.studies[0]?.pane).toBe("main");
     expect(parsed?.studies[0]?.scale).toBe("volume");
     expect(parsed?.studies[1]?.visible).toBe(false);
   });

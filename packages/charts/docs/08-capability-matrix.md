@@ -110,7 +110,7 @@ Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-value
 | CRSI | ● | ○ | Composite RSI/streak/percent-rank |
 | WPR | ● | ○ | Williams %R, inverted scale |
 
-**Total: 41.** All 41 native definitions are registered. The reference shell adds every study as a generic instance (including the default removable volume study); the legacy SMA/BB/RSI/volume flags remain engine-only compatibility paths.
+**Total: 41.** All 41 native definitions are registered. The reference shell adds every study as a generic instance (including the default removable main-pane volume band); the legacy SMA/BB/RSI/volume flags remain engine-only compatibility paths.
 
 **Gate:** each study gets:
 - a formula spec with inputs/defaults;
@@ -194,7 +194,7 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | Crosshair | ● + keyboard | ○ multi-pane | Snap, labels, touch, accessibility |
 | Legend | ● | ○ full | Hover values, studies, compare, collapse |
 | Studies | ● 41 native definitions + panes; schema settings; isolated scales; duplicate instances; legend values | ○ custom/runtime studies | Reorder, external runtime, incremental tail |
-| Multi-pane | ● volume + RSI + generic study panes | ○ arbitrary/resizable | Splitters, scales, keyboard |
+| Multi-pane | ● volume band + RSI + generic study panes | ○ arbitrary/resizable | Splitters, keyboard |
 | Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
 | Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |
 | Themes | ● dark/light/high-contrast/color-blind | ○ custom tokens | Token injection, formal contrast sign-off |

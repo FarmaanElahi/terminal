@@ -85,7 +85,7 @@ export {
   rsiValueAt,
   rsiY,
 } from "./render/renderer.js";
-export { createStudyScale, drawStudyEvaluations, studyPaneDescriptors } from "./render/study-renderer.js";
+export { createStudyScale, drawStudyBands, drawStudyEvaluations, studyBandRect, studyPaneDescriptors } from "./render/study-renderer.js";
 export type {
   ChartTypeRenderer,
   LayerName,

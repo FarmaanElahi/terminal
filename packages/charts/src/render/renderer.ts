@@ -3,7 +3,7 @@ import { roundRect } from "./canvas.js";
 import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
-import { drawStudyEvaluations } from "./study-renderer.js";
+import { drawStudyBands, drawStudyEvaluations } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type { StudyEvaluation } from "../core/study-types.js";
@@ -605,6 +605,10 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.stroke();
   }
 
+  // Generic volume studies draw into the lower chart band before the price
+  // series, so candles/wicks stay legible and the time axis remains shared.
+  drawStudyBands(ctx, state);
+
   paintPriceSeries({
     ctx,
     chartType,
@@ -745,15 +749,7 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.restore();
   }
 
-  drawStudyEvaluations(ctx, {
-    layout,
-    theme,
-    priceScale,
-    timeScale,
-    series,
-    visible,
-    evaluations: state.studyEvaluations,
-  });
+  drawStudyEvaluations(ctx, state);
 }
 
 function drawDrawingShape(

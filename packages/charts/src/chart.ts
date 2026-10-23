@@ -2322,7 +2322,9 @@ export class AtlasChart {
     if (patch.pane !== undefined || (patch.scale !== undefined && normalized.instance.pane !== instance.pane)) {
       instance.pane = normalized.instance.pane;
     }
-    if (patch.scale !== undefined) instance.scale = patch.scale;
+    if (patch.scale !== undefined || normalized.instance.scale !== instance.scale) {
+      instance.scale = normalized.instance.scale;
+    }
     if (patch.plots !== undefined) instance.plots = normalized.instance.plots;
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });

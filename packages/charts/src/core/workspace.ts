@@ -12,8 +12,8 @@
 
 import { isChartType } from "./chart-types.js";
 import type { ChartTypeOptions } from "./chart-types.js";
-import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings } from "./chart-settings.js";
-import type { ChartSettings, ChartSettingsPatch } from "./chart-settings.js";
+import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
+import type { ChartSettings } from "./chart-settings.js";
 import type { StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
 import type { ChartType, Drawing, PriceScaleMode, Timeframe } from "./types.js";
 
@@ -73,7 +73,6 @@ export interface WorkspaceCellState {
   chartType: ChartType;
   theme: string;
   scaleMode: PriceScaleMode;
-  volumePane: boolean;
   chartTypeOptions: ChartTypeOptions;
   studyInstances: StudyInstance[];
   settings: ChartSettings;
@@ -177,6 +176,18 @@ function cloneStudy(instance: StudyInstance): StudyInstance {
   };
 }
 
+/** Every new chart cell starts with the removable volume band indicator. */
+export const DEFAULT_WORKSPACE_STUDIES: readonly StudyInstance[] = [
+  {
+    id: "volume-default",
+    type: "volume",
+    inputs: {},
+    visible: true,
+    pane: "main",
+    scale: "volume",
+  },
+];
+
 function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
   return {
     ...cell,
@@ -207,17 +218,17 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     chartType,
     theme: "dark",
     scaleMode: "linear",
-    volumePane: false,
     chartTypeOptions: {},
     studyInstances: [],
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
     viewport: null,
   };
+  const studies = overrides.studyInstances !== undefined ? overrides.studyInstances : DEFAULT_WORKSPACE_STUDIES;
   return {
     ...base,
     ...overrides,
     chartTypeOptions: { ...(overrides.chartTypeOptions ?? {}) },
-    studyInstances: (overrides.studyInstances ?? []).map(cloneStudy),
+    studyInstances: studies.map(cloneStudy),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, overrides.settings ?? {}),
     viewport: overrides.viewport ? { ...overrides.viewport } : null,
   };
@@ -337,12 +348,18 @@ function parseStudy(value: unknown): StudyInstance | null {
       if (isRecord(plot)) plots[key] = { ...plot } as StudyPlotStyleOverride;
     }
   }
+  const requestedPane =
+    value.pane === "main" || value.pane === "separate" || value.pane === "auto" ? value.pane : undefined;
+  const pane =
+    value.type === "volume" && requestedPane === "separate" && value.scale === "volume"
+      ? "main"
+      : requestedPane;
   return {
     id: value.id,
     type: value.type,
     inputs,
     ...(typeof value.visible === "boolean" ? { visible: value.visible } : {}),
-    ...(value.pane === "main" || value.pane === "separate" || value.pane === "auto" ? { pane: value.pane } : {}),
+    ...(pane ? { pane } : {}),
     ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
       ? { scale: value.scale }
       : {}),
@@ -388,9 +405,9 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
       : undefined;
   const studyInstances = Array.isArray(value.studyInstances)
     ? value.studyInstances.map(parseStudy).filter((study): study is StudyInstance => study !== null)
-    : [];
+    : undefined;
   const settings = isRecord(value.settings)
-    ? mergeChartSettings(DEFAULT_CHART_SETTINGS, value.settings as ChartSettingsPatch)
+    ? normalizeChartSettings(value.settings)
     : mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
   const base = createCellState(index);
   return {
@@ -401,11 +418,10 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
     ...(chartType ? { chartType } : {}),
     ...(typeof value.theme === "string" && value.theme.length <= 40 ? { theme: value.theme } : {}),
     ...(scaleMode ? { scaleMode } : {}),
-    ...(typeof value.volumePane === "boolean" ? { volumePane: value.volumePane } : {}),
     ...(isRecord(value.chartTypeOptions)
       ? { chartTypeOptions: value.chartTypeOptions as ChartTypeOptions }
       : {}),
-    studyInstances,
+    ...(studyInstances !== undefined ? { studyInstances } : {}),
     settings,
     viewport: parseViewport(value.viewport),
   };

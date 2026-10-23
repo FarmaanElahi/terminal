@@ -109,6 +109,8 @@ export interface StudyDefinition {
   fills?: readonly StudyFillSchema[];
   pane: StudyPane;
   scale: StudyScale;
+  /** Main-pane band study with its own 0..max normalization (volume). */
+  band?: boolean;
   /** Minimum bars required before the first non-null output can appear. */
   warmup: number;
   /** Built-in dependency hints for the graph/legend. */
@@ -121,6 +123,8 @@ export interface StudyPlotStyleOverride {
   width?: number;
   dash?: "solid" | "dashed" | "dotted";
   visible?: boolean;
+  /** Plot opacity for columns/histograms and band overlays. */
+  opacity?: number;
   /** Fill overrides apply to the plot that starts a declared fill. */
   fillColor?: string;
   fillOpacity?: number;
@@ -163,6 +167,7 @@ export interface EffectiveStudyPlotStyle {
   width: number;
   dash: "solid" | "dashed" | "dotted";
   visible: boolean;
+  opacity: number;
   fillColor?: string;
   fillOpacity?: number;
 }
@@ -172,6 +177,11 @@ export interface EffectiveStudyConfig {
   /** Resolved placement. `auto` is never returned to render/layout code. */
   pane: "main" | "separate";
   scale: StudyScale;
+  /**
+   * A main-pane volume-scaled study drawn inside the lower chart band. The
+   * band has its own 0..max normalization and never uses the price scale.
+   */
+  band: boolean;
   plots: Record<string, EffectiveStudyPlotStyle>;
   warnings: StudyConfigWarning[];
 }
@@ -196,6 +206,7 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
       width: override?.width ?? plot.width ?? 1.5,
       dash: override?.dash ?? "solid",
       visible: override?.visible ?? true,
+      opacity: override?.opacity ?? 1,
       ...(override?.fillColor !== undefined || fill?.color !== undefined
         ? { fillColor: override?.fillColor ?? fill?.color }
         : {}),
@@ -206,7 +217,7 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
   }
 
   const requestedPane = instance.pane ?? definition.pane;
-  const scale = instance.scale ?? definition.scale;
+  const scale: StudyScale = definition.band ? "volume" : instance.scale ?? definition.scale;
   let pane: "main" | "separate";
   if (requestedPane === "auto") {
     const fallback = definition.pane === "auto"
@@ -216,18 +227,20 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
   } else {
     pane = requestedPane;
   }
-  if (pane === "main" && scale !== "price") {
+  if (pane === "main" && (scale === "percent" || scale === "bounded")) {
     warnings.push({
       code: "pane-scale",
       message: `${definition.shortName} uses a ${scale} scale and cannot share the main price scale. It is rendered in an isolated pane.`,
     });
     pane = "separate";
   }
+  const band = pane === "main" && (definition.band === true || scale === "volume");
 
   return {
     visible: instance.visible ?? true,
     pane,
     scale,
+    band,
     plots,
     warnings,
   };
@@ -243,16 +256,29 @@ export function studyContributesToMainAutoscale(evaluation: StudyEvaluation): bo
   return config.visible && config.pane === "main" && config.scale === "price";
 }
 
+/** True when a study renders in the main chart's internal volume band. */
+export function studyUsesVolumeBand(evaluation: StudyEvaluation): boolean {
+  if (evaluation.error) return false;
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  return config.visible && config.band;
+}
+
 export function normalizeStudyConfig(
   instance: StudyInstance,
   definition: StudyDefinition,
 ): { instance: StudyInstance; warnings: StudyConfigWarning[] } {
   const config = effectiveStudyConfig(instance, definition);
-  if (!config.warnings.some((warning) => warning.code === "pane-scale")) {
+  const needsPaneNormalization = config.warnings.some((warning) => warning.code === "pane-scale");
+  const needsScaleNormalization = definition.band === true && instance.scale !== config.scale;
+  if (!needsPaneNormalization && !needsScaleNormalization) {
     return { instance, warnings: config.warnings };
   }
   return {
-    instance: { ...instance, pane: config.pane },
+    instance: {
+      ...instance,
+      ...(needsPaneNormalization ? { pane: config.pane } : {}),
+      ...(needsScaleNormalization ? { scale: config.scale } : {}),
+    },
     warnings: config.warnings,
   };
 }

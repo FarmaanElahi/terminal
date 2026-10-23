@@ -72,7 +72,7 @@ function makeInputControl(schema, value) {
   } else if (schema.type === "boolean") {
     control = document.createElement("input");
     control.type = "checkbox";
-    control.checked = !!value;
+    control.checked = typeof value === "boolean" ? value : !!schema.default;
   } else if (schema.type === "color") {
     control = document.createElement("input");
     control.type = "color";
@@ -93,7 +93,7 @@ function makeInputControl(schema, value) {
   return control;
 }
 
-function plotRow(definition, plot, current, theme) {
+function plotRow(definition, plot, current, theme, hasColorOverride) {
   const rowNode = document.createElement("div");
   rowNode.className = "plot-settings";
   rowNode.dataset.plotId = plot.id;
@@ -121,6 +121,8 @@ function plotRow(definition, plot, current, theme) {
   color.type = "color";
   color.dataset.plotColor = plot.id;
   color.value = colorValue(theme, current.color ?? plot.color, "#7cc8d8");
+  color.dataset.initialColor = color.value;
+  color.dataset.colorOverride = hasColorOverride ? "true" : "false";
   colorLabel.appendChild(color);
 
   const widthLabel = document.createElement("label");
@@ -147,7 +149,18 @@ function plotRow(definition, plot, current, theme) {
   dash.value = current.dash ?? "solid";
   dashLabel.appendChild(dash);
 
-  grid.append(colorLabel, widthLabel, dashLabel);
+  const opacityLabel = document.createElement("label");
+  opacityLabel.append(document.createTextNode("Opacity"));
+  const opacity = document.createElement("input");
+  opacity.type = "number";
+  opacity.min = "0";
+  opacity.max = "1";
+  opacity.step = "0.05";
+  opacity.dataset.plotOpacity = plot.id;
+  opacity.value = String(current.opacity ?? 1);
+  opacityLabel.appendChild(opacity);
+
+  grid.append(colorLabel, widthLabel, dashLabel, opacityLabel);
 
   const fill = definition.fills?.find((item) => item.from === plot.id);
   if (fill) {
@@ -207,7 +220,8 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
     definition.plots.length ? "Colors, widths, dashes, visibility, and fill overrides are per plot." : "This study renders a profile rather than individual plots.",
   );
   for (const plot of definition.plots) {
-    style.appendChild(plotRow(definition, plot, effective.plots[plot.id], theme));
+    const override = source.plots?.[plot.id];
+    style.appendChild(plotRow(definition, plot, effective.plots[plot.id], theme, override?.color !== undefined));
   }
   container.appendChild(style);
 
@@ -222,7 +236,7 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   const pane = section(
     "Pane",
     "pane",
-    "Auto follows the study default. Main only works with the price scale; other scales are isolated automatically.",
+    "Auto follows the study default. Volume on the main pane uses the lower chart band; percent and bounded scales are isolated automatically.",
   );
   const paneSelect = document.createElement("select");
   paneSelect.dataset.studyPane = "true";
@@ -249,7 +263,14 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
     item.textContent = option.label;
     scaleSelect.appendChild(item);
   }
-  scaleSelect.value = source.scale ?? definition.scale;
+  scaleSelect.value = definition.band ? "volume" : source.scale ?? definition.scale;
+  if (definition.band) {
+    scaleSelect.disabled = true;
+    const bandNote = document.createElement("p");
+    bandNote.className = "settings-section__hint";
+    bandNote.textContent = "This study always uses its own 0..max normalization inside the main chart band.";
+    scale.appendChild(bandNote);
+  }
   scale.appendChild(row("Type", scaleSelect));
 
   const warning = document.createElement("p");
@@ -307,11 +328,16 @@ export function readStudySettingsForm(container) {
   for (const plot of container.querySelectorAll("[data-plot-id]")) {
     const id = plot.dataset.plotId;
     if (!id) continue;
-    const color = plot.querySelector("[data-plot-color]")?.value;
+    const colorInput = plot.querySelector("[data-plot-color]");
     const width = Number(plot.querySelector("[data-plot-width]")?.value);
     const dash = plot.querySelector("[data-plot-dash]")?.value;
     const visible = plot.querySelector("[data-plot-visible]")?.checked;
-    const patch = { color, width, dash, visible };
+    const opacity = Number(plot.querySelector("[data-plot-opacity]")?.value ?? 1);
+    const patch = { width, dash, visible, opacity };
+    if (colorInput) {
+      const changed = colorInput.value !== colorInput.dataset.initialColor;
+      if (changed || colorInput.dataset.colorOverride === "true") patch.color = colorInput.value;
+    }
     const fillColor = plot.querySelector("[data-plot-fill-color]")?.value;
     const fillOpacity = plot.querySelector("[data-plot-fill-opacity]")?.value;
     if (fillColor) patch.fillColor = fillColor;

@@ -96,6 +96,30 @@ describe("pane persistence and migration", () => {
     expect(parsed?.studies.find((study) => study.id === "ema-1")?.paneId).toBeTruthy();
   });
 
+  it("persists an explicit No-scale choice without turning it back into a band scale", () => {
+    const document = createChartDocument({
+      symbol: "NVDA",
+      timeframe: "1D",
+      chartType: "candle",
+      theme: "dark",
+      studies: [{
+        id: "volume-pane",
+        type: "volume",
+        inputs: {},
+        pane: "separate",
+        scale: "volume",
+        paneId: "pane-1",
+        scaleId: null,
+        noScale: true,
+      }],
+      paneLayout: null,
+    });
+    const parsed = parseChartDocument(serializeChartDocument(document));
+    const study = parsed?.studies.find((item) => item.id === "volume-pane");
+    expect(study?.scaleId).toBeNull();
+    expect(study?.noScale).toBe(true);
+  });
+
   it("persists pane layout per workspace cell without cross-cell sync", () => {
     const { layout } = persistedLayout();
     let workspace = createWorkspaceState({ count: 2 });

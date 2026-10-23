@@ -115,6 +115,7 @@ function parseStudy(value: unknown): StudyInstance | null {
     ...(value.scaleId === null || (typeof value.scaleId === "string" && value.scaleId.length <= 80)
       ? { scaleId: value.scaleId as string | null }
       : {}),
+    ...(typeof value.noScale === "boolean" ? { noScale: value.noScale } : {}),
     ...(value.precision === null || (typeof value.precision === "number" && Number.isFinite(value.precision))
       ? { precision: value.precision }
       : {}),

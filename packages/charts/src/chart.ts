@@ -1248,7 +1248,7 @@ export class AtlasChart {
         const values: number[] = [];
         for (const studyId of pane.studyIds) {
           const evaluation = evaluations.get(studyId);
-          if (!evaluation || evaluation.error) continue;
+          if (!evaluation || evaluation.error || evaluation.instance.visible === false) continue;
           if (evaluation.instance.scaleId !== scaleState.id) continue;
           if (evaluation.result.profile?.bins.length) {
             for (const bin of evaluation.result.profile.bins) values.push(bin.price);
@@ -1444,7 +1444,7 @@ export class AtlasChart {
       this.scaleMode,
       bar.c,
       chartValue,
-      genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.scale}:${study.inputsLabel ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}`).join(",")}`).join(";"),
+      genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.paneId ?? ""}:${study.band}:${study.scale}:${study.inputsLabel ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}`).join(",")}`).join(";"),
     ].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;
@@ -2524,6 +2524,7 @@ export class AtlasChart {
     if (!study?.paneId) return false;
     if (scaleId === null) {
       study.scaleId = null;
+      study.noScale = true;
       this._syncPaneLayout();
       this._evaluateStudies(true);
       this._relayout();
@@ -2538,6 +2539,7 @@ export class AtlasChart {
     if (!scaleModeCompatible(scale.mode, requestedMode)) return false;
     study.scaleId = scaleId;
     study.scale = scale.mode;
+    study.noScale = false;
     this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
@@ -2554,6 +2556,7 @@ export class AtlasChart {
     this.paneLayout = created.layout;
     study.scaleId = created.scaleId;
     study.scale = mode;
+    study.noScale = false;
     this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
@@ -3028,7 +3031,7 @@ export class AtlasChart {
   addStudy(
     type: string,
     inputs: Record<string, string | number | boolean | null> = {},
-    config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">> = {},
+    config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "paneId" | "scaleId" | "noScale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">> = {},
   ): string {
     const definition = studyRegistry.get(type);
     if (!definition) throw new Error(`Unknown study ${type}`);
@@ -3060,7 +3063,7 @@ export class AtlasChart {
   /** Returns non-fatal configuration warnings (for example pane/scale conflicts). */
   updateStudyConfig(
     id: string,
-    patch: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">>,
+    patch: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "paneId" | "scaleId" | "noScale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">>,
   ): string[] {
     const instance = this.studyInstances.find((item) => item.id === id);
     if (!instance) return [];
@@ -3072,6 +3075,9 @@ export class AtlasChart {
     if (patch.pane !== undefined || (patch.scale !== undefined && normalized.instance.pane !== instance.pane)) {
       instance.pane = normalized.instance.pane;
     }
+    if (patch.paneId !== undefined) instance.paneId = normalized.instance.paneId;
+    if (patch.scaleId !== undefined) instance.scaleId = normalized.instance.scaleId;
+    if (patch.noScale !== undefined) instance.noScale = normalized.instance.noScale;
     if (patch.scale !== undefined || normalized.instance.scale !== instance.scale) {
       instance.scale = normalized.instance.scale;
     }
@@ -3098,6 +3104,27 @@ export class AtlasChart {
     this._relayout();
     this.invalidate("full");
     this._persistStateSoon();
+  }
+
+  /** Duplicate an indicator into the same authoritative pane/scale. */
+  duplicateStudy(id: string): string | null {
+    const source = this.studyInstances.find((instance) => instance.id === id);
+    if (!source) return null;
+    return this.addStudy(source.type, { ...source.inputs }, {
+      visible: source.visible,
+      pane: source.pane,
+      scale: source.scale,
+      paneId: source.paneId,
+      scaleId: source.scaleId,
+      noScale: source.noScale,
+      plots: source.plots
+        ? Object.fromEntries(Object.entries(source.plots).map(([key, value]) => [key, { ...value }]))
+        : undefined,
+      precision: source.precision,
+      labelsOnPriceScale: source.labelsOnPriceScale,
+      valuesInStatusLine: source.valuesInStatusLine,
+      inputsInStatusLine: source.inputsInStatusLine,
+    });
   }
 
   getStudyEvaluations(): readonly StudyEvaluation[] {

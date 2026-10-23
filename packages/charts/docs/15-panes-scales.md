@@ -6,11 +6,11 @@ This document describes the frozen pane/scale contract implemented in `packages/
 
 - Panes are ordered top-to-bottom and are addressed internally by stable ids (`main`, `pane-N`). No pane name or id is rendered in the chart or menus.
 - The main price pane is always present and cannot be deleted. It can be reordered, collapsed, maximized and resized like other panes.
-- A non-main pane exists only while it contains a visible study. Moving or hiding the last study removes the pane automatically; showing it again recreates a pane.
+- A non-main pane exists only while it contains a study. Moving or deleting the last study removes the pane automatically. Hiding an indicator keeps it attached to its pane and leaves a dimmed pane-owned row so it can be shown again.
 - `PaneState` stores `id`, pixel height hint, `collapsed`, `studyIds` and an arbitrary `scales[]`. `PaneLayoutState` stores the ordered panes and is persisted per chart cell.
 - Height normalization shrinks panes toward the minimum before reporting overflow. If the minimum stack still exceeds the cell, `ChartLayout.scrollExtent` is positive and the pane stack scrolls vertically inside the cell. The shell exposes a scrollbar overlay.
 - Maximize is a transient chart field (`maximizedPaneId`), not part of the persisted layout. Double-click a pane/header maximizes or restores it; Escape restores the stack. Other panes are hidden while maximized.
-- Pane headers appear on hover/focus and expose up, down, collapse/expand, maximize/restore and delete. The main pane hides delete. There is no pane drag interaction.
+- Pane headers appear only for the pane whose header/control zone is hovered or focused. Controls on other panes stay hidden. The main price pane exposes up/down/maximize but hides collapse/expand and delete; non-main panes expose collapse/expand and delete when they contain indicators. There is no pane drag interaction.
 - Splitters are DOM hit areas over pane boundaries. Pointer drag, arrow keys and double-click equalization update `paneLayout` heights.
 
 ## Scale model
@@ -18,18 +18,23 @@ This document describes the frozen pane/scale contract implemented in `packages/
 - Each pane owns `PaneScale[]` with an internal id, `side` (`left`/`right`) and `mode` (`price`, `percent`, `bounded`, `volume`). Manual `min`/`max` and vertical zoom are persisted on the scale.
 - The main price series uses the main pane's right price scale. A study may be pinned to an existing compatible scale, share it with other studies, create a new left/right scale, or use No scale.
 - Compatibility is exact: price/percent/bounded/volume scales do not silently absorb a study of another mode. Incompatible unpinned assignments create a compatible pane scale. Explicit `pinStudyScale` rejects an incompatible target.
-- No scale (`StudyInstance.scaleId = null`) paints no labels and normalizes each study's visible values to the pane rect. It participates in no pane scale.
+- No scale (`StudyInstance.scaleId = null`, plus `noScale` for an explicit choice) paints no indicator labels and normalizes each study's visible values to the pane rect. It participates in no pane scale. The explicit flag distinguishes this from the volume band's private `scaleId: null`.
 - Pane scales are updated per frame from the visible plots of their assigned studies. A manual range/zoom is not overwritten by autoscale until the scale is reset.
 - Axis interaction: wheel over a left/right axis zooms that scale; dragging an axis changes its manual range; double-clicking an axis resets only that scale. Wheel/drag elsewhere retains the existing time/price behavior.
 - The renderer reserves one left and one right gutter per chart cell when any visible pane declares a scale on that side. Every pane shares those gutter widths; scale labels are painted at each pane's vertical bounds.
 - Volume remains a main-pane band with private `0..max` normalization and no axis by default. Moving the volume study into a pane creates a volume pane scale; moving it back restores the band and clears the main band height.
 
-## Study placement and menus
+## Study placement, indicator rows and menus
 
-- Study instances carry `paneId` and `scaleId` (`null` = No scale). Legacy `pane`/`scale` fields remain for migration and study-setting compatibility.
+- Study instances carry `paneId` and `scaleId` (`null` = No scale); `paneId` is authoritative for rendering and legend placement. Legacy `pane`/`scale` fields remain for migration and study-setting compatibility.
+- Indicator rows are DOM overlays inside their authoritative pane, not in the global status line. Multiple rows stack in study order in that pane. Moving an indicator moves its row; moving the last study out removes the old pane.
+- The top-left status line remains symbol/timeframe/exchange plus OHLCV identity values. It never renders the global indicator list.
 - `reconcilePaneLayout()` assigns missing placements, repairs incompatible scales, prunes empty non-main panes and preserves pane order/heights/collapse.
-- The study settings form exposes relative “Move to” options: keep current, new pane above/below, existing pane above/below. The study context menu exposes the same actions plus “Pin to scale” (current right, existing left/right scales, new left/right, No scale).
-- Moving the last study out of a pane removes that pane immediately. Deleting a pane removes all its studies immediately.
+- Double-clicking an indicator row or plot opens settings for that exact instance.
+- Right-clicking an indicator row or clicking its ellipsis opens an indicator-only menu for that exact instance: hide/show, settings, duplicate, relative Move to, Pin to scale, and remove. It never acts on a last-active or unrelated indicator.
+- Chart right-click opens chart actions only. Indicator actions are intentionally excluded from the chart menu.
+- The study settings form retains relative placement/pin controls for programmatic parity.
+- Moving the last study out of a pane removes that pane immediately. Deleting a pane removes all its studies immediately; deleting the last indicator row also removes its pane.
 
 ## Double-click precedence
 
@@ -55,7 +60,7 @@ This document describes the frozen pane/scale contract implemented in `packages/
 
 ## Evidence
 
-- `tests/unit/pane-layout.test.ts` — creation, relative moves, auto-remove, reorder/delete, normalization/scroll, scale compatibility/No scale, persistence round-trip.
+- `tests/unit/pane-layout.test.ts` — creation, relative moves, hidden-study ownership, auto-remove, reorder/delete, normalization/scroll, scale compatibility/No scale, persistence round-trip.
 - `tests/unit/pane-layout-render.test.ts` — multi-pane layout, left/right gutters, collapsed/maximized stacks, overflow scrolling.
 - `tests/unit/pane-persistence.test.ts` — chart-document and workspace per-cell persistence/migration.
-- `scripts/verify.mjs` — pane headers, splitters, maximize/Escape, symbol/timeframe stability, scale wheel/drag/double-click, pin left/No scale, relative moves, context menu, volume band↔pane, unlimited panes/scroll, 2×2 pane persistence and responsive overflow.
+- `scripts/verify.mjs` — pane-owned indicator rows and movement, exact-instance row/ellipsis menus, double-click settings, chart-vs-indicator menu separation, hover-scoped pane controls, hidden-row restore, last-row pane removal, duplicate, scale pinning, volume band↔pane, splitters, maximize/Escape, symbol/timeframe stability, 2×2 cell isolation/persistence and responsive overflow.

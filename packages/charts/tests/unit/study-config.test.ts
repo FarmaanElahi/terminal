@@ -287,4 +287,26 @@ describe("generic study legend", () => {
     expect(rows[5]?.value).toContain("POC");
     expect(rows[0]?.color.startsWith("#")).toBe(true);
   });
+
+  it("exposes authoritative pane ownership and band status", () => {
+    const attached = engine.evaluateOne({
+      ...studyRegistry.create("ema"),
+      pane: "separate",
+      scale: "price",
+      paneId: "pane-9",
+      scaleId: "scale-9",
+    }, context);
+    const volume = engine.evaluateOne({
+      ...studyRegistry.create("volume"),
+      pane: "main",
+      scale: "volume",
+      paneId: "main",
+      scaleId: null,
+    }, context);
+    const rows = studyLegendRows([attached, volume], THEMES.dark, 120);
+    expect(rows[0]?.paneId).toBe("pane-9");
+    expect(rows[0]?.band).toBe(false);
+    expect(rows[1]?.paneId).toBe("main");
+    expect(rows[1]?.band).toBe(true);
+  });
 });

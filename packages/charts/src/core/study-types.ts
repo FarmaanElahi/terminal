@@ -173,6 +173,8 @@ export interface StudyInstance {
   paneId?: string;
   /** Internal pane scale identity. `null` means No scale (fullscreen). */
   scaleId?: string | null;
+  /** Explicit No-scale choice; distinguishes it from the volume band's private scale. */
+  noScale?: boolean;
   /** Indicator-level output/status settings apply to every plot. */
   precision?: number | null;
   labelsOnPriceScale?: boolean;

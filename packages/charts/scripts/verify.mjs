@@ -97,11 +97,9 @@ const state = async () =>
         const head = root.querySelector(".chart-legend__head");
         const primary = root.querySelector(".chart-legend__primary");
         const values = root.querySelector(".chart-legend__values");
-        const firstStudy = root.querySelector(".chart-legend__study");
         const headRect = head?.getBoundingClientRect();
         const primaryRect = primary?.getBoundingClientRect();
         const valuesRect = values?.getBoundingClientRect();
-        const studyRect = firstStudy?.getBoundingClientRect();
         const rootRect = root.getBoundingClientRect();
         const hostRect = document.querySelector("#chart-host")?.getBoundingClientRect();
         const clearPriceAxis = !!hostRect && rootRect.right <= hostRect.right - (window.__chart.layout?.priceAxisW ?? 0) - 2;
@@ -119,7 +117,6 @@ const state = async () =>
           hasSim: head?.innerText.includes("SIM") ?? false,
           hasDayRow: !!root.querySelector(".chart-legend__day, #lg-lastday"),
           sameLine: !!headRect && !!primaryRect && Math.abs(headRect.top - primaryRect.top) <= 2,
-          nextRowGap: valuesRect && studyRect ? studyRect.top - valuesRect.bottom : null,
           clearPriceAxis,
           fontSize: style.fontSize,
           lineHeight: style.lineHeight,
@@ -136,7 +133,7 @@ const state = async () =>
         };
       })(),
       status: document.querySelector("#status-bars")?.textContent,
-      legendStudies: [...document.querySelectorAll("#lg-studies .legend__study")].map((node) => ({
+      legendStudies: [...document.querySelectorAll(".pane-chrome__indicators .legend__study")].map((node) => ({
         text: node.innerText,
         title: node.getAttribute("title"),
         hidden: node.classList.contains("is-hidden"),
@@ -190,8 +187,6 @@ if (
   initialHeader.hasSim ||
   initialHeader.hasDayRow ||
   !initialHeader.sameLine ||
-  initialHeader.nextRowGap == null ||
-  initialHeader.nextRowGap < -1 ||
   !initialHeader.clearPriceAxis ||
   !initialHeader.overflowFree
 ) {
@@ -645,8 +640,12 @@ report.contextChart = await page.evaluate(() => ({
 if (!report.contextChart.open || !report.contextChart.groups.includes("Chart")) {
   throw new Error("Right-click did not open the chart context menu.");
 }
-for (const label of ["Reset view", "Chart settings…", "Add indicator", "Single chart layout"]) {
+for (const label of ["Reset view", "Chart settings…", "Single chart layout"]) {
   if (!report.contextChart.labels.includes(label)) throw new Error(`Chart context menu is missing "${label}".`);
+}
+if (report.contextChart.groups.includes("Studies") || report.contextChart.groups.includes("Indicator pane") ||
+    report.contextChart.labels.some((label) => label === "Add indicator" || label === "Move to" || label === "Pin to scale" || label.startsWith("Settings for "))) {
+  throw new Error(`Chart context menu leaked indicator actions: ${JSON.stringify(report.contextChart)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-context-menu.png"), fullPage: false });
 await page.keyboard.press("Escape");
@@ -709,7 +708,7 @@ await page.locator("#add-study-btn").click();
 await page.waitForTimeout(160);
 const afterLibraryOn = await page.evaluate(() => ({
   bollinger: window.__chart.getStudyEvaluations().filter((item) => item.instance.type === "bollinger").length,
-  rows: [...document.querySelectorAll("#lg-studies .legend__study")]
+  rows: [...document.querySelectorAll(".pane-chrome__indicators .legend__study")]
     .filter((node) => node.innerText.includes("BB")).length,
 }));
 report.studyLibraryToggle = { afterLibraryOff, afterLibraryOn };
@@ -878,8 +877,8 @@ report.volumeStyle = await page.evaluate((id) => {
     width: evaluation?.instance.plots?.volume?.width,
     opacity: evaluation?.instance.plots?.volume?.opacity,
     plotVisible: evaluation?.instance.plots?.volume?.visible,
-    legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === id)?.innerText ?? null,
-    hiddenLegendPlots: document.querySelectorAll("#lg-studies .legend__study-plot.is-hidden").length,
+    legend: [...document.querySelectorAll(".pane-chrome__indicators .legend__study")].find((node) => node.dataset.studyId === id)?.innerText ?? null,
+    hiddenLegendPlots: document.querySelectorAll(".pane-chrome__indicators .legend__study-plot.is-hidden").length,
   };
 }, report.volumeStudy.id);
 if (report.volumeStyle.color !== "#ff0000" || report.volumeStyle.width !== 4 ||
@@ -991,7 +990,7 @@ report.reAddedVolume = await page.evaluate(() => {
     pane: evaluation?.instance.pane ?? evaluation?.definition.pane ?? null,
     scale: evaluation?.instance.scale ?? evaluation?.definition.scale ?? null,
     hasStudyPane: evaluation ? chart.layout?.studyPanes.some((pane) => pane.id === evaluation.instance.id) ?? false : false,
-    legend: [...document.querySelectorAll("#lg-studies .legend__study")].find((node) => node.dataset.studyId === evaluation?.instance.id)?.innerText ?? null,
+    legend: [...document.querySelectorAll(".pane-chrome__indicators .legend__study")].find((node) => node.dataset.studyId === evaluation?.instance.id)?.innerText ?? null,
   };
 });
 if (!report.reAddedVolume.id || report.reAddedVolume.pane !== "main" || report.reAddedVolume.scale !== "volume" ||
@@ -1081,7 +1080,7 @@ report.studySettings = await page.evaluate((macdId) => {
 if (report.studySettings.fast !== 8 || report.studySettings.color !== "#ff0000" || report.studySettings.width !== 3 ||
     report.studySettings.types.macd !== "columns" || report.studySettings.types.signal !== "line-breaks" ||
     report.studySettings.types.histogram !== "columns" ||
-    report.studySettings.visible !== false || report.studySettings.panes !== report.genericStudy.panes.length - 1) {
+    report.studySettings.visible !== false || report.studySettings.panes !== report.genericStudy.panes.length) {
   throw new Error(`Study settings did not apply to inputs/style/visibility/types: ${JSON.stringify(report.studySettings)}`);
 }
 await page.locator("#indicators-btn").click();
@@ -1093,7 +1092,7 @@ await page.locator("[data-study-visible]").evaluate((input) => {
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(180);
 const studyPaneCount = await page.evaluate(() => window.__chart.layout?.studyPanes.length ?? 0);
-if (studyPaneCount !== report.genericStudy.panes.length) throw new Error("Re-enabling a study did not restore its pane.");
+if (studyPaneCount !== report.genericStudy.panes.length) throw new Error("Hiding/re-enabling a study changed its pane ownership.");
 await expectStudySettingsAt(await studyPoint(report.genericStudy.macdId, "pane"), "MACD");
 report.macdDoubleClick = true;
 await page.locator("#indicators-btn").click();
@@ -1113,7 +1112,7 @@ await page.waitForTimeout(140);
 report.duplicateStudy = await page.evaluate(() => {
   const chart = window.__chart;
   const smas = chart.getStudyEvaluations().filter((item) => item.instance.type === "sma");
-  const labels = [...document.querySelectorAll("#lg-studies .legend__study")]
+  const labels = [...document.querySelectorAll(".pane-chrome__indicators .legend__study")]
     .filter((node) => smas.some((item) => item.instance.id === node.dataset.studyId))
     .map((node) => node.innerText);
   return { ids: smas.map((item) => item.instance.id), labels, panes: chart.layout?.studyPanes.length ?? 0 };
@@ -1326,7 +1325,7 @@ report.emaOutputSettings.priceLabels = await page.evaluate((id) =>
   emaId,
 );
 report.emaLegend = await page.evaluate((id) => {
-  const row = document.querySelector(`#lg-studies .legend__study[data-study-id="${id}"]`);
+  const row = document.querySelector(`.pane-chrome__indicators .legend__study[data-study-id="${id}"]`);
   return {
     text: row?.innerText ?? "",
     inputs: row?.querySelector(".legend__study-inputs")?.textContent ?? null,
@@ -1371,7 +1370,7 @@ await page.locator("[data-study-inputs-in-status-line]").uncheck({ force: true }
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(160);
 const emaHiddenStatus = await page.evaluate((id) => {
-  const row = document.querySelector(`#lg-studies .legend__study[data-study-id="${id}"]`);
+  const row = document.querySelector(`.pane-chrome__indicators .legend__study[data-study-id="${id}"]`);
   return {
     text: row?.innerText ?? "",
     inputs: row?.querySelector(".legend__study-inputs")?.textContent ?? null,
@@ -2311,23 +2310,131 @@ let paneEmaPaneId = await panePage.evaluate((id) => {
   return window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.paneId ?? null;
 }, paneEmaId);
 if (!paneEmaPaneId || paneEmaPaneId === "main") throw new Error("EMA did not create a separate pane.");
-report.paneInitial = await panePage.evaluate(() => ({
-  panes: window.__chart.getPaneLayout().panes.map((pane) => ({
-    id: pane.id,
-    main: pane.main,
-    height: pane.height,
-    collapsed: pane.collapsed,
-    studyIds: pane.studyIds,
-    scales: pane.scales.map((scale) => ({ side: scale.side, mode: scale.mode })),
-  })),
-  headers: document.querySelectorAll(".pane-chrome__pane").length,
-  visibleText: document.querySelector(".pane-chrome")?.innerText.trim() ?? "",
-  mainDeleteHidden: document.querySelector('.pane-chrome__pane[data-pane-main="true"] [data-pane-action="delete"]')?.hidden ?? null,
-}));
-if (report.paneInitial.panes.length !== 2 || report.paneInitial.headers !== 2 || report.paneInitial.visibleText !== "" ||
-    report.paneInitial.mainDeleteHidden !== true) {
-  throw new Error(`Pane chrome did not expose internal-only pane controls: ${JSON.stringify(report.paneInitial)}`);
+report.paneInitial = await panePage.evaluate((emaId) => {
+  const chart = window.__chart;
+  const rows = [...document.querySelectorAll(".pane-chrome__indicators .chart-legend__study")];
+  return {
+    panes: chart.getPaneLayout().panes.map((pane) => ({
+      id: pane.id,
+      main: pane.main,
+      height: pane.height,
+      collapsed: pane.collapsed,
+      studyIds: pane.studyIds,
+      scales: pane.scales.map((scale) => ({ side: scale.side, mode: scale.mode })),
+    })),
+    headers: document.querySelectorAll(".pane-chrome__pane").length,
+    headerText: [...document.querySelectorAll(".pane-chrome__header")].map((header) => header.innerText.trim()),
+    mainDeleteHidden: document.querySelector('.pane-chrome__pane[data-pane-main="true"] [data-pane-action="delete"]')?.hidden ?? null,
+    mainCollapseHidden: document.querySelector('.pane-chrome__pane[data-pane-main="true"] [data-pane-action="collapse"]')?.hidden ?? null,
+    emaRowPane: rows.find((row) => row.dataset.studyId === emaId)?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    volumeRowPane: rows.find((row) => row.dataset.studyId === "volume-default")?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    statusStudies: document.querySelectorAll("[data-cell-legend] .chart-legend__study").length,
+    rowIds: rows.map((row) => row.dataset.studyId),
+  };
+}, paneEmaId);
+if (report.paneInitial.panes.length !== 2 || report.paneInitial.headers !== 2 ||
+    report.paneInitial.headerText.some((text) => text !== "") ||
+    report.paneInitial.mainDeleteHidden !== true ||
+    report.paneInitial.mainCollapseHidden !== true ||
+    report.paneInitial.emaRowPane !== paneEmaPaneId ||
+    report.paneInitial.volumeRowPane !== "main" ||
+    report.paneInitial.statusStudies !== 0 ||
+    !report.paneInitial.rowIds.includes(paneEmaId)) {
+  throw new Error(`Pane chrome/legend ownership is wrong: ${JSON.stringify(report.paneInitial)}`);
 }
+
+const paneHover = async (paneId, offset = 10) => {
+  const position = await panePage.evaluate(({ id, offset: yOffset }) => {
+    const chart = window.__chart;
+    const pane = chart.layout?.panes?.find((item) => item.id === id);
+    const rect = chart.host.getBoundingClientRect();
+    if (!pane) return null;
+    return { x: rect.left + pane.plotLeft + 24, y: rect.top + pane.top + yOffset };
+  }, { id: paneId, offset });
+  if (!position) throw new Error(`Pane ${paneId} is missing for hover coverage.`);
+  await panePage.mouse.move(position.x, position.y);
+  await panePage.waitForTimeout(110);
+  return panePage.evaluate(() => [...document.querySelectorAll(".pane-chrome__pane")].map((node) => ({
+    id: node.dataset.paneId,
+    hovered: node.classList.contains("is-hovered"),
+    collapseHidden: node.querySelector('[data-pane-action="collapse"]')?.hidden ?? null,
+    deleteHidden: node.querySelector('[data-pane-action="delete"]')?.hidden ?? null,
+  })));
+};
+report.paneHover = {
+  main: await paneHover("main"),
+  ema: await paneHover(paneEmaPaneId),
+  empty: await paneHover("main", 120),
+};
+const mainHover = report.paneHover.main.find((pane) => pane.id === "main");
+const emaHover = report.paneHover.ema.find((pane) => pane.id === paneEmaPaneId);
+if (
+  !mainHover?.hovered || mainHover.collapseHidden !== true || mainHover.deleteHidden !== true ||
+  report.paneHover.main.filter((pane) => pane.hovered).length !== 1 ||
+  !emaHover?.hovered || report.paneHover.ema.filter((pane) => pane.hovered).length !== 1 ||
+  report.paneHover.ema.find((pane) => pane.id === "main")?.hovered ||
+  report.paneHover.empty.some((pane) => pane.hovered)
+) {
+  throw new Error(`Pane hover controls are not scoped to the hovered pane: ${JSON.stringify(report.paneHover)}`);
+}
+
+const paneEmaRow = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${paneEmaId}"]`);
+await paneEmaRow.dblclick();
+await panePage.waitForTimeout(140);
+const rowDoubleClick = await panePage.evaluate(() => ({
+  open: !document.querySelector("#study-settings")?.hidden,
+  title: document.querySelector("#study-settings-title")?.textContent ?? "",
+  length: document.querySelector('[data-study-input="length"]')?.value ?? null,
+}));
+if (!rowDoubleClick.open || rowDoubleClick.title !== "Exponential Moving Average" || rowDoubleClick.length !== "20") {
+  throw new Error(`Indicator row double-click did not target its instance: ${JSON.stringify(rowDoubleClick)}`);
+}
+await panePage.locator("#cancel-study-settings").click();
+await panePage.waitForTimeout(100);
+
+await paneEmaRow.click({ button: "right" });
+await panePage.waitForTimeout(140);
+const rowMenu = await panePage.evaluate(() => ({
+  label: document.querySelector(".context-menu")?.getAttribute("aria-label") ?? null,
+  group: document.querySelector(".context-menu .context-menu__group-title")?.textContent ?? null,
+  labels: [...document.querySelectorAll(".context-menu__label")].map((node) => node.textContent),
+}));
+if (rowMenu.label !== "Indicator actions" || rowMenu.group !== "Exponential Moving Average" ||
+    !rowMenu.labels.includes("Hide Exponential Moving Average") ||
+    !rowMenu.labels.includes("Settings for Exponential Moving Average…") ||
+    !rowMenu.labels.includes("Duplicate Exponential Moving Average") ||
+    !rowMenu.labels.includes("Move to") ||
+    !rowMenu.labels.includes("Pin to scale") ||
+    !rowMenu.labels.includes("Remove Exponential Moving Average") ||
+    rowMenu.labels.includes("Reset view") || rowMenu.labels.includes("Chart settings…")) {
+  throw new Error(`Indicator context menu is not instance-specific: ${JSON.stringify(rowMenu)}`);
+}
+await panePage.locator(".context-menu__item", { hasText: "Move to" }).hover();
+await panePage.waitForTimeout(100);
+const rowMoveSubmenu = await panePage.evaluate(() =>
+  [...document.querySelectorAll(".context-menu--sub .context-menu__label")].map((node) => node.textContent),
+);
+if (JSON.stringify(rowMoveSubmenu) !== JSON.stringify(["New pane above", "Existing pane above", "Existing pane below", "New pane below"])) {
+  throw new Error(`Indicator Move to submenu is wrong: ${JSON.stringify(rowMoveSubmenu)}`);
+}
+await panePage.locator(".context-menu--sub .context-menu__item", { hasText: "New pane above" }).click();
+await panePage.waitForTimeout(300);
+const rowMoved = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const row = document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${id}"]`);
+  return {
+    paneId: evaluation?.instance.paneId ?? null,
+    rowPaneId: row?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    paneIds: chart.getPaneLayout().panes.map((pane) => pane.id),
+  };
+}, paneEmaId);
+if (!rowMoved.paneId || rowMoved.paneId === paneEmaPaneId || rowMoved.rowPaneId !== rowMoved.paneId ||
+    rowMoved.paneIds.includes(paneEmaPaneId)) {
+  throw new Error(`Moving an indicator did not move its row/auto-remove the old pane: ${JSON.stringify({ before: paneEmaPaneId, ...rowMoved })}`);
+}
+paneEmaPaneId = rowMoved.paneId;
+report.indicatorRowOwnership = { initial: report.paneInitial, hover: report.paneHover, doubleClick: rowDoubleClick, menu: rowMenu, moved: rowMoved };
 
 await (await paneHeaderButton(paneEmaPaneId, "up")).click();
 await panePage.waitForTimeout(220);
@@ -2548,30 +2655,72 @@ if (!movedExisting.paneId || movedExisting.paneId !== movedExisting.targetPaneId
   throw new Error(`Move to existing pane below did not merge/auto-remove: ${JSON.stringify(movedExisting)}`);
 }
 
-const contextPoint = await panePage.evaluate((id) => {
+const sharedRows = await panePage.evaluate(({ emaId, rsiId }) => {
+  const rows = [...document.querySelectorAll(".pane-chrome__indicators .chart-legend__study")];
+  return {
+    emaPane: rows.find((row) => row.dataset.studyId === emaId)?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    rsiPane: rows.find((row) => row.dataset.studyId === rsiId)?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    emaRow: !!rows.find((row) => row.dataset.studyId === emaId),
+    rsiRow: !!rows.find((row) => row.dataset.studyId === rsiId),
+    paneRowCount: rows.filter((row) => row.closest(".pane-chrome__pane")?.dataset.paneId === rows.find((item) => item.dataset.studyId === emaId)?.closest(".pane-chrome__pane")?.dataset.paneId).length,
+  };
+}, { emaId: paneEmaId, rsiId: paneRsiId });
+if (sharedRows.emaPane !== sharedRows.rsiPane || !sharedRows.emaRow || !sharedRows.rsiRow || sharedRows.paneRowCount !== 2) {
+  throw new Error(`Multiple indicators in one pane did not expose both pane-owned rows: ${JSON.stringify(sharedRows)}`);
+}
+
+const sharedEmaRow = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${paneEmaId}"]`);
+await sharedEmaRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+const exactMenu = await panePage.evaluate(() => ({
+  label: document.querySelector(".context-menu")?.getAttribute("aria-label") ?? null,
+  group: document.querySelector(".context-menu .context-menu__group-title")?.textContent ?? null,
+  labels: [...document.querySelectorAll(".context-menu__label")].map((node) => node.textContent),
+}));
+if (exactMenu.group !== "Exponential Moving Average" || exactMenu.labels.some((label) => label.includes("Relative Strength Index"))) {
+  throw new Error(`Indicator menu targeted an unrelated instance: ${JSON.stringify({ exactMenu, sharedRows })}`);
+}
+await panePage.locator(".context-menu__item", { hasText: "Hide Exponential Moving Average" }).click();
+await panePage.waitForTimeout(260);
+const hiddenExact = await panePage.evaluate(({ emaId, rsiId }) => {
   const chart = window.__chart;
-  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
-  const pane = chart.layout?.panes?.find((item) => item.id === evaluation?.instance.paneId);
-  const rect = chart.host.getBoundingClientRect();
-  if (!pane) return null;
-  for (let y = pane.top + 3; y < pane.bottom - 3; y += 3) {
-    for (let x = chart.layout.plotLeft + 4; x < chart.layout.plotRight - 4; x += 6) {
-      if (chart.hitTestStudy({ x, y })?.studyId === id) {
-        return { x: rect.left + x, y: rect.top + y };
-      }
-    }
-  }
-  return null;
-}, paneEmaId);
-if (!contextPoint) throw new Error("Could not find an EMA point for the pane context menu.");
-await panePage.mouse.click(contextPoint.x, contextPoint.y, { button: "right" });
-await panePage.waitForTimeout(160);
-const paneMenuText = await panePage.evaluate(() => document.querySelector(".context-menu")?.innerText ?? "");
-if (!paneMenuText.includes("Move to") || !paneMenuText.includes("Pin to scale")) {
-  throw new Error(`Study context menu did not expose relative pane/scale actions: ${JSON.stringify(paneMenuText)}`);
+  const ema = chart.getStudyEvaluations().find((item) => item.instance.id === emaId);
+  const rsi = chart.getStudyEvaluations().find((item) => item.instance.id === rsiId);
+  const row = document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${emaId}"]`);
+  return {
+    emaVisible: ema?.instance.visible,
+    rsiVisible: rsi?.instance.visible !== false,
+    rowHidden: row?.classList.contains("is-hidden") ?? false,
+    paneCount: chart.getPaneLayout().panes.length,
+  };
+}, { emaId: paneEmaId, rsiId: paneRsiId });
+if (hiddenExact.emaVisible !== false || hiddenExact.rsiVisible !== true || !hiddenExact.rowHidden || hiddenExact.paneCount !== 2) {
+  throw new Error(`Hiding one indicator corrupted its pane/neighbour: ${JSON.stringify(hiddenExact)}`);
+}
+await sharedEmaRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+await panePage.locator(".context-menu__item", { hasText: "Show Exponential Moving Average" }).click();
+await panePage.waitForTimeout(260);
+
+const sharedEmaMenuButton = sharedEmaRow.locator(".pane-indicator__menu");
+const menuButtonBox = await sharedEmaMenuButton.boundingBox();
+await sharedEmaMenuButton.click();
+await panePage.waitForTimeout(120);
+const ellipsisMenu = await panePage.evaluate(() => {
+  const panel = document.querySelector(".context-menu");
+  return {
+    label: panel?.getAttribute("aria-label") ?? null,
+    group: panel?.querySelector(".context-menu__group-title")?.textContent ?? null,
+    rect: panel?.getBoundingClientRect().toJSON() ?? null,
+  };
+});
+if (ellipsisMenu.label !== "Indicator actions" || ellipsisMenu.group !== "Exponential Moving Average" ||
+    !menuButtonBox || !ellipsisMenu.rect || ellipsisMenu.rect.top < menuButtonBox.y) {
+  throw new Error(`Indicator ellipsis did not open its anchored menu: ${JSON.stringify({ menuButtonBox, ellipsisMenu })}`);
 }
 await panePage.keyboard.press("Escape");
 await panePage.waitForTimeout(80);
+report.indicatorRowActions = { sharedRows, exactMenu, hiddenExact, ellipsisMenu };
 
 const sharedPaneId = movedExisting.targetPaneId;
 await (await paneHeaderButton(sharedPaneId, "delete")).click();
@@ -2586,10 +2735,96 @@ if (deletedPane.paneIds.includes(sharedPaneId) || deletedPane.emaStillThere || d
   throw new Error(`Deleting a pane did not remove its indicators: ${JSON.stringify(deletedPane)}`);
 }
 
+const lastPaneStudyId = await addStudyViaUi("sma");
+if (!lastPaneStudyId) throw new Error("Could not add SMA for row-delete coverage.");
+await panePage.evaluate((id) => window.__chart.updateStudyConfig(id, { pane: "separate", scale: "price" }), lastPaneStudyId);
+await panePage.waitForTimeout(280);
+const lastPaneId = await panePage.evaluate((id) => window.__chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.paneId ?? null, lastPaneStudyId);
+const lastPaneRow = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${lastPaneStudyId}"]`);
+await lastPaneRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+await panePage.locator(".context-menu__item", { hasText: "Pin to scale" }).hover();
+await panePage.waitForTimeout(100);
+const menuScaleOptions = await panePage.evaluate(() =>
+  [...document.querySelectorAll(".context-menu--sub .context-menu__label")].map((node) => node.textContent),
+);
+if (!menuScaleOptions.includes("Right price scale") || !menuScaleOptions.includes("New left scale") ||
+    !menuScaleOptions.includes("New right scale") || !menuScaleOptions.includes("No scale (fullscreen)")) {
+  throw new Error(`Indicator scale menu is incomplete: ${JSON.stringify(menuScaleOptions)}`);
+}
+await panePage.locator(".context-menu--sub .context-menu__item", { hasText: "New left scale" }).click();
+await panePage.waitForTimeout(260);
+const menuPinnedLeft = await panePage.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const pane = chart.getPaneLayout().panes.find((item) => item.id === evaluation?.instance.paneId);
+  return {
+    scaleId: evaluation?.instance.scaleId ?? null,
+    side: pane?.scales.find((scale) => scale.id === evaluation?.instance.scaleId)?.side ?? null,
+    rowPane: document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${id}"]`)?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+  };
+}, lastPaneStudyId);
+if (menuPinnedLeft.side !== "left" || menuPinnedLeft.rowPane !== lastPaneId) {
+  throw new Error(`Indicator menu scale pin failed: ${JSON.stringify(menuPinnedLeft)}`);
+}
+await lastPaneRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+await panePage.locator(".context-menu__item", { hasText: "Duplicate Simple Moving Average" }).click();
+await panePage.waitForTimeout(300);
+const duplicatedRows = await panePage.evaluate(({ sourceId, paneId }) => {
+  const chart = window.__chart;
+  const studies = chart.getStudyEvaluations().filter((item) => item.instance.type === "sma");
+  return {
+    ids: studies.map((item) => item.instance.id),
+    paneIds: studies.map((item) => item.instance.paneId),
+    rowCount: [...document.querySelectorAll(".pane-chrome__indicators .chart-legend__study")].filter((row) => row.closest(".pane-chrome__pane")?.dataset.paneId === paneId).length,
+    sourceStillThere: studies.some((item) => item.instance.id === sourceId),
+  };
+}, { sourceId: lastPaneStudyId, paneId: lastPaneId });
+const duplicateId = duplicatedRows.ids.find((id) => id !== lastPaneStudyId);
+if (!duplicateId || duplicatedRows.paneIds.some((id) => id !== lastPaneId) || duplicatedRows.rowCount !== 2 || !duplicatedRows.sourceStillThere) {
+  throw new Error(`Indicator duplicate did not stay in its authoritative pane: ${JSON.stringify(duplicatedRows)}`);
+}
+const duplicateRow = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${duplicateId}"]`);
+await duplicateRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+await panePage.locator(".context-menu__item", { hasText: "Remove Simple Moving Average" }).click();
+await panePage.waitForTimeout(280);
+const afterExactRowDelete = await panePage.evaluate(({ sourceId, removedId, paneId }) => {
+  const chart = window.__chart;
+  return {
+    sourceThere: chart.getStudyEvaluations().some((item) => item.instance.id === sourceId),
+    removedThere: chart.getStudyEvaluations().some((item) => item.instance.id === removedId),
+    paneThere: chart.getPaneLayout().panes.some((pane) => pane.id === paneId),
+  };
+}, { sourceId: lastPaneStudyId, removedId: duplicateId, paneId: lastPaneId });
+if (!afterExactRowDelete.sourceThere || afterExactRowDelete.removedThere || !afterExactRowDelete.paneThere) {
+  throw new Error(`Deleting one indicator row removed the wrong study/pane: ${JSON.stringify(afterExactRowDelete)}`);
+}
+const survivingRow = panePage.locator(`.pane-chrome__indicators .chart-legend__study[data-study-id="${lastPaneStudyId}"]`);
+await survivingRow.click({ button: "right" });
+await panePage.waitForTimeout(120);
+await panePage.locator(".context-menu__item", { hasText: "Remove Simple Moving Average" }).click();
+await panePage.waitForTimeout(280);
+const afterLastRowDelete = await panePage.evaluate(({ id, paneId }) => {
+  const chart = window.__chart;
+  return {
+    studyThere: chart.getStudyEvaluations().some((item) => item.instance.id === id),
+    paneThere: chart.getPaneLayout().panes.some((pane) => pane.id === paneId),
+    rowThere: !!document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${id}"]`),
+  };
+}, { id: lastPaneStudyId, paneId: lastPaneId });
+if (afterLastRowDelete.studyThere || afterLastRowDelete.paneThere || afterLastRowDelete.rowThere) {
+  throw new Error(`Deleting the last indicator row did not remove its pane: ${JSON.stringify(afterLastRowDelete)}`);
+}
+report.indicatorRowDelete = { lastPaneId, menuScaleOptions, menuPinnedLeft, duplicatedRows, duplicateId, afterExactRowDelete, afterLastRowDelete };
+
 report.volumePaneConversion = await panePage.evaluate(async () => {
   const chart = window.__chart;
   const volume = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
   if (!volume) return null;
+  const rowPane = () => document.querySelector(`.pane-chrome__indicators .chart-legend__study[data-study-id="${volume.instance.id}"]`)?.closest(".pane-chrome__pane")?.dataset.paneId ?? null;
+  const beforeRowPane = rowPane();
   chart.updateStudyConfig(volume.instance.id, { pane: "separate", scale: "volume" });
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const separate = chart.getStudyEvaluations().find((item) => item.instance.id === volume.instance.id);
@@ -2597,6 +2832,7 @@ report.volumePaneConversion = await panePage.evaluate(async () => {
   const separatePane = chart.getPaneLayout().panes.find((pane) => pane.id === separate?.instance.paneId);
   const separateScale = separatePane?.scales.find((scale) => scale.id === separate?.instance.scaleId);
   const separateVolumeHeight = chart.layout?.volumeHeight ?? null;
+  const separateRowPane = rowPane();
   const back = chart.moveStudyToPane(volume.instance.id, "main");
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const restored = chart.getStudyEvaluations().find((item) => item.instance.id === volume.instance.id);
@@ -2606,19 +2842,24 @@ report.volumePaneConversion = await panePage.evaluate(async () => {
       pane: separatePane,
       scale: separateScale,
       volumeHeight: separateVolumeHeight,
+      rowPane: separateRowPane,
+      beforeRowPane,
     },
     back: {
       moved: back,
       instance: restored?.instance,
       volumeHeight: chart.layout?.volumeHeight ?? null,
       volumePane: chart.getPaneLayout().panes.some((pane) => !pane.main && pane.studyIds.includes(volume.instance.id)),
+      rowPane: rowPane(),
     },
   };
 });
 if (!report.volumePaneConversion?.separate.pane || report.volumePaneConversion.separate.scale?.mode !== "volume" ||
     report.volumePaneConversion.separate.volumeHeight !== 0 ||
+    report.volumePaneConversion.separate.beforeRowPane !== "main" ||
+    report.volumePaneConversion.separate.rowPane !== report.volumePaneConversion.separate.pane.id ||
     !report.volumePaneConversion.back.moved || report.volumePaneConversion.back.volumeHeight <= 0 ||
-    report.volumePaneConversion.back.volumePane) {
+    report.volumePaneConversion.back.volumePane || report.volumePaneConversion.back.rowPane !== "main") {
   throw new Error(`Volume band/pane conversion failed: ${JSON.stringify(report.volumePaneConversion)}`);
 }
 
@@ -2795,7 +3036,6 @@ report.workspaceChrome = await page.evaluate(() => {
       const headRect = legend.querySelector(".chart-legend__head")?.getBoundingClientRect();
       const primaryRect = legend.querySelector(".chart-legend__primary")?.getBoundingClientRect();
       const valuesRect = legend.querySelector(".chart-legend__values")?.getBoundingClientRect();
-      const firstStudyRect = legend.querySelector(".chart-legend__study")?.getBoundingClientRect();
       const chart = cell ? window.__workspace.getChart(cell.dataset.cellId) : null;
       const hostRect = cell?.querySelector(".chart-host")?.getBoundingClientRect();
       const legendRect = legend.getBoundingClientRect();
@@ -2816,10 +3056,9 @@ report.workspaceChrome = await page.evaluate(() => {
         hasSim: legend.querySelector(".chart-legend__head")?.innerText.includes("SIM") ?? false,
         hasDayRow: !!legend.querySelector(".chart-legend__day, #lg-lastday"),
         sameLine: !!headRect && !!primaryRect && Math.abs(headRect.top - primaryRect.top) <= 2,
-        nextRowGap: valuesRect && firstStudyRect ? firstStudyRect.top - valuesRect.bottom : null,
         clearPriceAxis,
         values,
-        studies: legend.querySelectorAll(".chart-legend__study").length,
+        studies: cell?.querySelectorAll(".pane-chrome__indicators .chart-legend__study").length ?? 0,
         toggle: !!legend.querySelector(".chart-legend__toggle"),
         fontSize: style.fontSize,
         lineHeight: style.lineHeight,
@@ -2867,8 +3106,6 @@ for (const legend of report.workspaceChrome.legendDetails) {
     legend.hasSim ||
     legend.hasDayRow ||
     legend.logo !== legend.chartSymbol?.[0] ||
-    legend.nextRowGap == null ||
-    legend.nextRowGap < -1 ||
     !legend.clearPriceAxis ||
     !legend.overflowFree
   ) {
@@ -2920,16 +3157,16 @@ await page.evaluate((statusLine) => window.__workspace.getChart("cell-1").setSet
 await page.waitForTimeout(120);
 
 const studyCountsBefore = await page.evaluate(() => ({
-  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
-  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
+  one: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-pane-chrome="cell-2"] .chart-legend__study').length,
 }));
 const addedStudyId = await page.evaluate(() => window.__workspace.getChart("cell-2").addStudy("sma", { length: 9 }));
 await page.waitForTimeout(180);
 report.workspaceIndicatorRows = await page.evaluate((id) => ({
-  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
-  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
-  added: !!document.querySelector(`[data-cell-legend="cell-2"] .chart-legend__study[data-study-id="${id}"]`),
-  text: document.querySelector(`[data-cell-legend="cell-2"] .chart-legend__study[data-study-id="${id}"]`)?.innerText ?? null,
+  one: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-pane-chrome="cell-2"] .chart-legend__study').length,
+  added: !!document.querySelector(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${id}"]`),
+  text: document.querySelector(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${id}"]`)?.innerText ?? null,
 }), addedStudyId);
 if (
   report.workspaceIndicatorRows.one !== studyCountsBefore.one ||
@@ -2941,12 +3178,83 @@ if (
 await page.evaluate((id) => window.__workspace.getChart("cell-2").removeStudy(id), addedStudyId);
 await page.waitForTimeout(160);
 const studyCountsAfter = await page.evaluate(() => ({
-  one: document.querySelectorAll('[data-cell-legend="cell-1"] .chart-legend__study').length,
-  two: document.querySelectorAll('[data-cell-legend="cell-2"] .chart-legend__study').length,
+  one: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+  two: document.querySelectorAll('[data-cell-pane-chrome="cell-2"] .chart-legend__study').length,
 }));
 if (studyCountsAfter.one !== studyCountsBefore.one || studyCountsAfter.two !== studyCountsBefore.two) {
   throw new Error(`Indicator row removal leaked across cells: ${JSON.stringify({ studyCountsBefore, studyCountsAfter })}`);
 }
+
+const workspaceEmaId = await page.evaluate(async () => {
+  const chart = window.__workspace.getChart("cell-2");
+  const id = chart.addStudy("ema", { length: 9 });
+  chart.updateStudyConfig(id, { pane: "separate", scale: "price" });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return id;
+});
+await page.waitForTimeout(220);
+const workspaceRowBefore = await page.evaluate((id) => {
+  const chart = window.__workspace.getChart("cell-2");
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const row = document.querySelector(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${id}"]`);
+  return {
+    paneId: evaluation?.instance.paneId ?? null,
+    rowPaneId: row?.closest(".pane-chrome__pane")?.dataset.paneId ?? null,
+    oneRows: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+    twoRows: document.querySelectorAll('[data-cell-pane-chrome="cell-2"] .chart-legend__study').length,
+  };
+}, workspaceEmaId);
+if (!workspaceRowBefore.paneId || workspaceRowBefore.rowPaneId !== workspaceRowBefore.paneId) {
+  throw new Error(`Workspace indicator row did not stay in its cell/pane: ${JSON.stringify(workspaceRowBefore)}`);
+}
+const workspaceEmaRow = page.locator(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${workspaceEmaId}"]`);
+await workspaceEmaRow.click({ button: "right" });
+await page.waitForTimeout(140);
+const workspaceIndicatorMenu = await page.evaluate(() => ({
+  label: document.querySelector(".context-menu")?.getAttribute("aria-label") ?? null,
+  group: document.querySelector(".context-menu .context-menu__group-title")?.textContent ?? null,
+  active: window.__workspace.activeCellId,
+}));
+if (workspaceIndicatorMenu.label !== "Indicator actions" || workspaceIndicatorMenu.group !== "Exponential Moving Average" || workspaceIndicatorMenu.active !== "cell-2") {
+  throw new Error(`Workspace indicator menu targeted the wrong cell/instance: ${JSON.stringify(workspaceIndicatorMenu)}`);
+}
+await page.locator(".context-menu__item", { hasText: "Hide Exponential Moving Average" }).click();
+await page.waitForTimeout(220);
+const workspaceHidden = await page.evaluate(({ id, oneRows }) => {
+  const chart = window.__workspace.getChart("cell-2");
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  const row = document.querySelector(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${id}"]`);
+  return {
+    visible: evaluation?.instance.visible,
+    rowHidden: row?.classList.contains("is-hidden") ?? false,
+    oneRows: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+    unchanged: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length === oneRows,
+  };
+}, { id: workspaceEmaId, oneRows: workspaceRowBefore.oneRows });
+if (workspaceHidden.visible !== false || !workspaceHidden.rowHidden || !workspaceHidden.unchanged) {
+  throw new Error(`Workspace indicator hide leaked across cells: ${JSON.stringify(workspaceHidden)}`);
+}
+await workspaceEmaRow.click({ button: "right" });
+await page.waitForTimeout(120);
+await page.locator(".context-menu__item", { hasText: "Show Exponential Moving Average" }).click();
+await page.waitForTimeout(220);
+await workspaceEmaRow.click({ button: "right" });
+await page.waitForTimeout(120);
+await page.locator(".context-menu__item", { hasText: "Remove Exponential Moving Average" }).click();
+await page.waitForTimeout(260);
+const workspaceAfterRemove = await page.evaluate(({ id, oneRows }) => {
+  const chart = window.__workspace.getChart("cell-2");
+  return {
+    studyThere: chart.getStudyEvaluations().some((item) => item.instance.id === id),
+    rowThere: !!document.querySelector(`[data-cell-pane-chrome="cell-2"] .chart-legend__study[data-study-id="${id}"]`),
+    oneRows: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length,
+    unchanged: document.querySelectorAll('[data-cell-pane-chrome="cell-1"] .chart-legend__study').length === oneRows,
+  };
+}, { id: workspaceEmaId, oneRows: workspaceRowBefore.oneRows });
+if (workspaceAfterRemove.studyThere || workspaceAfterRemove.rowThere || !workspaceAfterRemove.unchanged) {
+  throw new Error(`Workspace indicator removal leaked or missed its study: ${JSON.stringify(workspaceAfterRemove)}`);
+}
+report.workspaceIndicatorOwnership = { before: workspaceRowBefore, menu: workspaceIndicatorMenu, hidden: workspaceHidden, afterRemove: workspaceAfterRemove };
 
 // Status-line settings still drive the inline study rows.
 await page.evaluate(() =>
@@ -2961,16 +3269,16 @@ await page.evaluate(() =>
 );
 await page.waitForTimeout(160);
 report.legendStatusSettings = await page.evaluate(() => {
-  const legend = document.querySelector('[data-cell-legend="cell-1"]');
-  const inputs = legend?.querySelector(".chart-legend__study-inputs");
-  const label = legend?.querySelector(".chart-legend__study-label");
-  const value = legend?.querySelector(".chart-legend__study-value");
-  const study = legend?.querySelector(".chart-legend__study");
+  const rows = document.querySelector('[data-cell-pane-chrome="cell-1"] .pane-chrome__indicators');
+  const inputs = rows?.querySelector(".chart-legend__study-inputs");
+  const label = rows?.querySelector(".chart-legend__study-label");
+  const value = rows?.querySelector(".chart-legend__study-value");
+  const study = rows?.querySelector(".chart-legend__study");
   return {
-    hideTitles: legend?.classList.contains("chart-legend--hide-study-titles") ?? false,
-    hideInputs: legend?.classList.contains("chart-legend--hide-study-inputs") ?? true,
-    hideValues: legend?.classList.contains("chart-legend--hide-study-values") ?? false,
-    studyBackground: legend?.classList.contains("chart-legend--study-background") ?? false,
+    hideTitles: rows?.classList.contains("chart-legend--hide-study-titles") ?? false,
+    hideInputs: rows?.classList.contains("chart-legend--hide-study-inputs") ?? true,
+    hideValues: rows?.classList.contains("chart-legend--hide-study-values") ?? false,
+    studyBackground: rows?.classList.contains("chart-legend--study-background") ?? false,
     inputDisplay: inputs ? getComputedStyle(inputs).display : null,
     labelDisplay: label ? getComputedStyle(label).display : null,
     valueDisplay: value ? getComputedStyle(value).display : null,
@@ -3128,21 +3436,26 @@ if (!report.workspaceToolbarHidden) throw new Error("Toolbar did not hide after 
 await page.locator('[data-cell-legend="cell-3"] .chart-legend__toggle').click();
 await page.waitForTimeout(120);
 report.workspaceLegendCollapse = await page.evaluate(() => ({
-  states: [...document.querySelectorAll("[data-cell-legend]")].map((legend) => ({
-    cellId: legend.dataset.cellLegend,
-    collapsed: legend.classList.contains("is-collapsed"),
-    values: getComputedStyle(legend.querySelector(".chart-legend__values")).display,
-    primary: getComputedStyle(legend.querySelector(".chart-legend__primary")).display,
-    studies: getComputedStyle(legend.querySelector(".chart-legend__studies")).display,
-    symbol: legend.querySelector(".chart-legend__title")?.textContent ?? null,
-    titleHidden: legend.querySelector(".chart-legend__title")?.hidden ?? null,
-  })),
+  states: [...document.querySelectorAll("[data-cell-legend]")].map((legend) => {
+    const cellId = legend.dataset.cellLegend;
+    const paneRows = document.querySelector(`[data-cell-pane-chrome="${cellId}"] .pane-chrome__indicators`);
+    return {
+      cellId,
+      collapsed: legend.classList.contains("is-collapsed"),
+      values: getComputedStyle(legend.querySelector(".chart-legend__values")).display,
+      primary: getComputedStyle(legend.querySelector(".chart-legend__primary")).display,
+      studies: paneRows ? getComputedStyle(paneRows).display : null,
+      symbol: legend.querySelector(".chart-legend__title")?.textContent ?? null,
+      titleHidden: legend.querySelector(".chart-legend__title")?.hidden ?? null,
+    };
+  }),
   stored: window.__workspace.getCell("cell-3")?.legendCollapsed ?? null,
 }));
 if (
   report.workspaceLegendCollapse.states.filter((state) => state.collapsed).length !== 1 ||
   report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.values === "none" ||
   report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.primary !== "none" ||
+  report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.studies === "none" ||
   report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.symbol !== "AAPL" ||
   report.workspaceLegendCollapse.states.find((state) => state.cellId === "cell-3")?.titleHidden ||
   report.workspaceLegendCollapse.stored !== true
@@ -4449,14 +4762,12 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
     const legends = [...document.querySelectorAll("[data-cell-legend]")];
     const statusLineRows = legends.map((legend) => {
       const valuesRect = legend.querySelector(".chart-legend__values")?.getBoundingClientRect();
-      const firstStudyRect = legend.querySelector(".chart-legend__study")?.getBoundingClientRect();
       const cell = legend.closest(".chart-cell");
       const chart = cell ? window.__workspace.getChart(cell.dataset.cellId) : null;
       const hostRect = cell?.querySelector(".chart-host")?.getBoundingClientRect();
       const legendRect = legend.getBoundingClientRect();
       return {
         hasDayRow: !!legend.querySelector(".chart-legend__day, #lg-lastday"),
-        nextRowGap: valuesRect && firstStudyRect ? firstStudyRect.top - valuesRect.bottom : null,
         clearPriceAxis: !!chart && !!hostRect && legendRect.right <= hostRect.right - chart.layout.priceAxisW - 2,
       };
     });
@@ -4505,7 +4816,7 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
     workspaceLayout.legendFontSizes.some((size) => size < 10) ||
     workspaceLayout.legendLineHeights.some((height, index) => height <= workspaceLayout.legendFontSizes[index]) ||
     !workspaceLayout.legendOverflowFree ||
-    workspaceLayout.statusLineRows.some((row) => row.hasDayRow || row.nextRowGap == null || row.nextRowGap < -1 || !row.clearPriceAxis)
+    workspaceLayout.statusLineRows.some((row) => row.hasDayRow || !row.clearPriceAxis)
   ) {
     throw new Error(`${name} status-line typography or overflow is wrong: ${JSON.stringify(workspaceLayout)}`);
   }

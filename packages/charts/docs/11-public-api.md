@@ -64,10 +64,12 @@ const chart = new AtlasChart(hostElement, {
 | `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |
 | `updateStudy(id, inputs)` | Merge input values and re-evaluate. |
 | `updateStudyConfig(id, patch)` | Set visibility, pane, scale, or per-plot style overrides. |
-| `removeStudy(id)` | Remove a study and its pane. |
+| `removeStudy(id)` | Remove a study and automatically remove its pane when it was the last indicator. |
+| `duplicateStudy(id)` | Duplicate an indicator into the same authoritative pane/scale and return the new id. |
 | `getStudyEvaluations()` | Current study results, typed errors, and non-fatal warnings. |
 | `getStudyWarnings(id)` | Configuration warnings for one instance. |
 | `getStudyPriceLabels()` | Positioned indicator price-axis labels currently painted. |
+| `StudyLegendRow.paneId` / `.band` | Authoritative pane ownership and main-band flag for pane-owned indicator rows. |
 | `hitTestStudy(point)` | Resolve the topmost study plot/price label at chart-local pixel coordinates. |
 | `getPaneLayout()` / `setPaneLayout(layout)` | Read or replace the ordered pane/scale state. Pane ids are internal and never rendered as names. |
 | `moveStudyToPane(id, paneId)` | Move one study into an existing pane; empty non-main panes disappear. |
@@ -245,7 +247,7 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `PaneLayoutState { version: 1, panes: PaneState[] }`
 - `PaneState { id, height, collapsed, main, studyIds, scales: PaneScaleState[] }`
 - `PaneScaleState { id, side: "left" | "right", mode: "price" | "percent" | "bounded" | "volume", min, max }`
-- `StudyInstance { id, type, inputs, visible?, pane?, scale?, paneId?, scaleId?: string | null, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, plots? }`
+- `StudyInstance { id, type, inputs, visible?, pane?, scale?, paneId?, scaleId?: string | null, noScale?, precision?, labelsOnPriceScale?, valuesInStatusLine?, inputsInStatusLine?, plots? }`
 - `StudyPlotStyleOverride { type?, color?, width?, dash?, visible?, opacity?, fillColor?, fillOpacity? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)
 - `DrawingDocument { version: 2, byKey }` (v1 documents are migrated on parse)

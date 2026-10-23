@@ -135,6 +135,8 @@ export function mountWorkspace(options) {
   const charts = new Map();
   const elements = new Map();
   const pendingLegend = new Map();
+  const onIndicatorMenu = options.onIndicatorMenu ?? (() => {});
+  const onIndicatorSettings = options.onIndicatorSettings ?? (() => {});
   const router = new WorkspaceSyncRouter();
   router.setActive(state.activeCellId);
 
@@ -688,6 +690,8 @@ export function mountWorkspace(options) {
       if (!chart) continue;
       record.legend?.setIdentity(chart);
       record.legend?.applyStatus(chart.getSettings());
+      record.paneChrome?.applySettings(chart.getSettings());
+      record.paneChrome?.refreshPositions();
     }
   }
 
@@ -735,12 +739,17 @@ export function mountWorkspace(options) {
       }
     } else if (event === "settings") {
       cell.settings = cloneSettings(chart.getSettings());
-      elements.get(cell.id)?.legend?.applyStatus(chart.getSettings());
+      const record = elements.get(cell.id);
+      record?.legend?.applyStatus(chart.getSettings());
+      record?.paneChrome?.applySettings(chart.getSettings());
+      record?.paneChrome?.refreshPositions();
       scheduleSave();
     } else if (event === "legend") {
       const record = elements.get(cell.id);
-      if (record) record.legend?.render(payload);
-      else pendingLegend.set(cell.id, payload);
+      if (record) {
+        record.legend?.render(payload);
+        record.paneChrome?.renderStudies(payload.genericStudies ?? []);
+      } else pendingLegend.set(cell.id, payload);
     } else if (event === "scale") {
       cell.scaleMode = chart.scaleMode;
       scheduleSave();
@@ -961,13 +970,6 @@ export function mountWorkspace(options) {
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     charts.set(cell.id, chart);
-    const paneChrome = createPaneChrome({ cellId: cell.id, chart });
-    host.appendChild(paneChrome.element);
-    paneChrome.sync({
-      paneLayout: chart.getPaneLayout(),
-      layout: chart.layout,
-      maximizedPaneId: chart.maximizedPaneId,
-    });
     const legend = createChartLegend({
       cellId: cell.id,
       chart,
@@ -976,9 +978,23 @@ export function mountWorkspace(options) {
       onCollapse: (collapsed) => {
         state = updateWorkspaceCell(state, cell.id, { legendCollapsed: collapsed });
         scheduleSave();
+        elements.get(cell.id)?.paneChrome?.refreshPositions();
       },
     });
     host.appendChild(legend.element);
+    const paneChrome = createPaneChrome({
+      cellId: cell.id,
+      chart,
+      statusElement: legend.element,
+      onIndicatorMenu: (studyId, point) => onIndicatorMenu(cell.id, studyId, point),
+      onIndicatorSettings: (studyId) => onIndicatorSettings(cell.id, studyId),
+    });
+    host.appendChild(paneChrome.element);
+    paneChrome.sync({
+      paneLayout: chart.getPaneLayout(),
+      layout: chart.layout,
+      maximizedPaneId: chart.maximizedPaneId,
+    });
     const toolbar = createChartToolbar({ cellId: cell.id, chart });
     host.appendChild(toolbar.element);
     elements.set(cell.id, { el, host, legend, toolbar, paneChrome });
@@ -988,6 +1004,7 @@ export function mountWorkspace(options) {
     const pending = pendingLegend.get(cell.id);
     if (pending) {
       legend.render(pending);
+      paneChrome.renderStudies(pending.genericStudies ?? []);
       pendingLegend.delete(cell.id);
     }
 

@@ -467,6 +467,7 @@ export function mountApp(root) {
   const styleTextFields = [...app.querySelectorAll(".style-text-field")];
 
   let chart = null;
+  let contextMenu = null;
   let workspace = null;
   let drawingSettings = null;
   let chartSettings = null;
@@ -1338,6 +1339,15 @@ export function mountApp(root) {
       chartType: "candle",
     },
     chartOptions: chartOptionsForCell,
+    onIndicatorMenu: (cellId, studyId, point) => {
+      if (workspace.activeCellId !== cellId) workspace.activate(cellId);
+      if (!workspace.getChart(cellId)) return;
+      contextMenu?.openIndicatorAt({ x: point.x, y: point.y, studyId, anchor: point.anchor });
+    },
+    onIndicatorSettings: (cellId, studyId) => {
+      if (workspace.activeCellId !== cellId) workspace.activate(cellId);
+      openStudySettings(studyId);
+    },
     onActiveChange: (cell) => syncShellToActive(cell),
     onDetachChrome: () => {
       for (const node of overlayNodes) chartShell.appendChild(node);
@@ -1422,7 +1432,7 @@ export function mountApp(root) {
     workspace?.scheduleSave();
   }
 
-  const contextMenu = createContextMenu({
+  contextMenu = createContextMenu({
     app,
     getChart: () => chart,
     toast,

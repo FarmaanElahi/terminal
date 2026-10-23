@@ -6,6 +6,7 @@ export type {
   CrosshairPayload,
   DrawingsPayload,
   DrawingPatch,
+  DrawingSettingsPayload,
   HistoryPayload,
   LegendPayload,
   LoadingPayload,

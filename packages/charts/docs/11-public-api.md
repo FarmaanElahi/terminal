@@ -82,6 +82,11 @@ const chart = new AtlasChart(hostElement, {
 | `undo()` / `redo()` | Command history. |
 | `exportDrawings()` / `importDrawings(raw)` | Versioned v2 drawing document; v1 imports are migrated. |
 
+Double-clicking a drawing emits `drawingSettings` / calls `onDrawingSettings`
+with the drawing id and type. The reference shell selects it and opens the
+applicable settings tabs. Hovered anchors are exposed to the renderer through
+`RenderState.hoveredHandle`.
+
 ### Compare, replay, alerts, and documents
 
 | Method | Purpose |
@@ -123,9 +128,10 @@ Visibility, Pane, and Scale sections from them.
 
 `AtlasChartOptions` accepts `on<Event>` callbacks for:
 
-`symbol` · `chartType` · `studies` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings`
+`symbol` · `chartType` · `studies` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings`
 
 `LegendPayload` carries source OHLC, previous close, change, display-derived value, study values, and active study flags.
+`DrawingSettingsPayload` carries `{ id, type }` and fires when a double-click requests the expanded drawing settings UI.
 
 `CrosshairPayload` carries the hovered display index, timestamp, price, pixel
 position and main-pane `yRatio`. `ViewportPayload` adds symbol, timeframe and

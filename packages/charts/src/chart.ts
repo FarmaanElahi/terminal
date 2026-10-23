@@ -63,6 +63,7 @@ import type {
   DataPoint,
   Drawing,
   DrawingAnchor,
+  DrawingHandleHover,
   DrawingType,
   HoverState,
   PendingDrawing,
@@ -187,6 +188,11 @@ export interface SelectionPayload {
   hasSelection: boolean;
 }
 
+export interface DrawingSettingsPayload {
+  id: string;
+  type: DrawingType;
+}
+
 export interface ViewportSnapshot {
   from: number;
   to: number;
@@ -211,7 +217,8 @@ export type AtlasChartEventName =
   | "settings"
   | "crosshair"
   | "viewport"
-  | "drawings";
+  | "drawings"
+  | "drawingSettings";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -243,6 +250,8 @@ export interface AtlasChartOptions {
   onHistory?: (payload: HistoryPayload) => void;
   onSelection?: (payload: SelectionPayload) => void;
   onTool?: (tool: ChartTool) => void;
+  /** Fired when a drawing requests the expanded settings UI (double-click). */
+  onDrawingSettings?: (payload: DrawingSettingsPayload) => void;
   onScale?: (mode: PriceScaleMode) => void;
   onAlert?: (events: AlertEvent[]) => void;
   onSettings?: (settings: ChartSettings) => void;
@@ -341,6 +350,7 @@ export class AtlasChart {
   pending: PendingDrawing | null = null;
   pointer: ChartPoint | null = null;
   hover: HoverState | null = null;
+  hoveredHandle: DrawingHandleHover | null = null;
   panning: PanState | null = null;
   loadToken = 0;
   destroyed = false;
@@ -366,6 +376,7 @@ export class AtlasChart {
   private _hostRect: DOMRect | null = null;
   private _inertiaVelocity = 0;
   private _inertiaLast = 0;
+  private _hoveredDrawingId: string | null = null;
   private _storage: Storage | null = null;
   private _stateStorageKey: string;
   private _persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1049,6 +1060,7 @@ export class AtlasChart {
       lastBar: lastDisplayBar,
       drawings: this.drawings,
       selectedId: this.selectedId,
+      hoveredHandle: this.hoveredHandle,
       pending,
       alerts: this.alertEngine.list(),
       showCurrentPrice: true,
@@ -1209,7 +1221,39 @@ export class AtlasChart {
     if (this.panning?.moved) canvas.style.cursor = "grabbing";
     else if (this.panning) canvas.style.cursor = "grab";
     else if (this.tool !== "cursor") canvas.style.cursor = "crosshair";
+    else if (this.hoveredHandle) canvas.style.cursor = "default";
+    else if (this._hoveredDrawingId) canvas.style.cursor = "move";
     else canvas.style.cursor = "grab";
+  }
+
+  /** Resolve selected-anchor-first hover state and refresh the cursor. */
+  private _updateHover(point: ChartPoint | null): void {
+    const nextHandle =
+      point && this.tool === "cursor" ? this._selectedHandleAt(point) : null;
+    const hoverChanged =
+      this.hoveredHandle?.drawingId !== nextHandle?.drawing.id ||
+      this.hoveredHandle?.index !== nextHandle?.index;
+    this.hoveredHandle = nextHandle
+      ? { drawingId: nextHandle.drawing.id, index: nextHandle.index }
+      : null;
+    if (hoverChanged) this.invalidate("drawings");
+
+    let drawingId: string | null = null;
+    if (!nextHandle && point && this.tool === "cursor" && this._insidePlot(point)) {
+      drawingId = this._drawingAt(point)?.id ?? null;
+    }
+    const bodyChanged = drawingId !== this._hoveredDrawingId;
+    this._hoveredDrawingId = drawingId;
+    if (hoverChanged || bodyChanged) this._updateCursor();
+  }
+
+  private _clearDrawingHover(): void {
+    const changed = this.hoveredHandle !== null || this._hoveredDrawingId !== null;
+    this.hoveredHandle = null;
+    this._hoveredDrawingId = null;
+    if (!changed) return;
+    this._updateCursor();
+    this.invalidate("drawings");
   }
 
   private _point(event: { clientX: number; clientY: number }): ChartPoint {
@@ -1277,6 +1321,7 @@ export class AtlasChart {
         this.panning = null;
         this._axisDrag = null;
         this._handleDrag = null;
+        this._clearDrawingHover();
         const midpoint = (a.x + b.x) / 2;
         this._pinch = {
           distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
@@ -1291,6 +1336,7 @@ export class AtlasChart {
 
     if (inPriceAxis || inTimeAxis) {
       this.panning = null;
+      this._clearDrawingHover();
       this._axisDrag = {
         kind: inPriceAxis ? "price" : "time",
         startX: point.x,
@@ -1305,6 +1351,7 @@ export class AtlasChart {
 
     if (!inPlot) return;
     if (this.tool !== "cursor") {
+      this._clearDrawingHover();
       this._continueDrawing(event, point);
       return;
     }
@@ -1359,6 +1406,7 @@ export class AtlasChart {
       samples: [{ x: point.x, time: performance.now() }],
     };
     this.hover = null;
+    this._clearDrawingHover();
     this._updateCursor();
     this.invalidate("overlay");
   }
@@ -1438,11 +1486,13 @@ export class AtlasChart {
         this.hover = null;
         this.invalidate("overlay");
       }
+      this._updateHover(null);
       return;
     }
 
     const index = clamp(Math.round(this.timeScale.indexForX(point.x)), 0, this._seriesLength() - 1);
     this.hover = { x: point.x, y: point.y, index };
+    this._updateHover(point);
     this.invalidate("overlay");
     if (this.pending) this.invalidate("drawings");
   }
@@ -1470,20 +1520,25 @@ export class AtlasChart {
           };
         }
       }
+      this._updateHover(this.pointer);
       this._updateCursor();
       return;
     }
 
     if (this._axisDrag) {
+      const point = this._point(event);
       this._axisDrag = null;
+      this._updateHover(point);
       this._updateCursor();
       return;
     }
 
     if (this._handleDrag) {
       const drag = this._handleDrag;
+      const point = this._point(event);
       this._handleDrag = null;
       this._finishHandleDrag(drag);
+      this._updateHover(point);
       this._updateCursor();
       return;
     }
@@ -1493,12 +1548,13 @@ export class AtlasChart {
       const velocity = wasClick ? 0 : velocityFromSamples(this.panning.samples);
       const point = this._point(event);
       this.panning = null;
-      this._updateCursor();
       if (wasClick) {
         this._selectAt(point);
       } else {
         this._startInertia(velocity);
       }
+      this._updateHover(point);
+      this._updateCursor();
     }
   }
 
@@ -1535,6 +1591,7 @@ export class AtlasChart {
     this._pointers.clear();
     this.pointer = null;
     this.pending = null;
+    this._clearDrawingHover();
     this._updateCursor();
     this.invalidate("drawings");
   }
@@ -1543,6 +1600,7 @@ export class AtlasChart {
     if (this.panning || this._axisDrag || this._handleDrag || this._pointers.size) return;
     this.pointer = null;
     this.hover = null;
+    this._clearDrawingHover();
     this.invalidate("overlay");
   }
 
@@ -1581,11 +1639,14 @@ export class AtlasChart {
     if (!this._insidePlot(point)) return;
     this._stopInertia();
     const drawing = this._drawingAt(point);
-    if (drawing && (drawing.type === "text" || drawing.type === "callout") && !drawing.locked) {
-      const requested = this.options.onTextRequest?.(drawing.type);
-      if (requested !== undefined && requested !== null && requested.trim()) {
-        this.updateDrawing(drawing.id, { text: requested.trim() });
+    if (drawing) {
+      if (this.selectedId !== drawing.id) {
+        this.selectedId = drawing.id;
+        this.invalidate("drawings");
+        this.emit("selection", { hasSelection: true });
       }
+      this._updateHover(point);
+      this.emit("drawingSettings", { id: drawing.id, type: drawing.type });
       return;
     }
     if (this.pending?.type === "polyline") {
@@ -1669,7 +1730,7 @@ export class AtlasChart {
     );
     for (let index = 0; index < points.length; index += 1) {
       const current = points[index];
-      if (current && Math.hypot(point.x - current.x, point.y - current.y) <= 8) {
+      if (current && Math.hypot(point.x - current.x, point.y - current.y) <= 10) {
         return { drawing, index };
       }
     }
@@ -1923,6 +1984,7 @@ export class AtlasChart {
     }
     if (this.selectedId) {
       this.selectedId = null;
+      this._clearDrawingHover();
       this.invalidate("drawings");
     }
     this.emit("selection", { hasSelection: false });
@@ -2037,6 +2099,7 @@ export class AtlasChart {
     if (next === this.selectedId) return;
     if (this._drawingEdit) this.commitDrawingEdit();
     this.selectedId = next;
+    this._clearDrawingHover();
     this.invalidate("drawings");
     this.emit("selection", { hasSelection: next !== null });
   }
@@ -2201,6 +2264,7 @@ export class AtlasChart {
         this.invalidate("drawings");
       },
     });
+    if (this.selectedId === null) this._clearDrawingHover();
     this.emit("selection", { hasSelection: this.selectedId !== null });
   }
 
@@ -2221,6 +2285,7 @@ export class AtlasChart {
         this.invalidate("drawings");
       },
     });
+    this._clearDrawingHover();
     this.emit("selection", { hasSelection: false });
     this.setTool("cursor");
   }
@@ -2292,6 +2357,7 @@ export class AtlasChart {
   undo(): void {
     if (this.history.undo()) {
       this.selectedId = null;
+      this._clearDrawingHover();
       this.invalidate("drawings");
       this.emit("selection", { hasSelection: false });
     }
@@ -2300,6 +2366,7 @@ export class AtlasChart {
   redo(): void {
     if (this.history.redo()) {
       this.selectedId = null;
+      this._clearDrawingHover();
       this.invalidate("drawings");
       this.emit("selection", { hasSelection: false });
     }
@@ -2310,6 +2377,8 @@ export class AtlasChart {
     if (this._drawingEdit) this.commitDrawingEdit();
     this.tool = tool;
     this.pending = null;
+    this._clearDrawingHover();
+    this._updateHover(this.pointer);
     this._updateCursor();
     this.invalidate("drawings");
     this.emit("tool", tool);

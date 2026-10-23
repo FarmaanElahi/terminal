@@ -145,6 +145,11 @@ export interface PendingPreview {
   points: ScreenPoint[];
 }
 
+export interface DrawingHandleHover {
+  drawingId: string;
+  index: number;
+}
+
 export interface VisibleRange {
   from: number;
   to: number;

@@ -1552,6 +1552,10 @@ export function mountApp(root) {
         deleteBtn.disabled = !hasSelection;
         drawingSettings?.render();
       },
+      onDrawingSettings: ({ id, type }) => {
+        if (!isActiveCell(cell)) return;
+        drawingSettings?.open(id, type === "text" || type === "callout" ? "text" : "style");
+      },
       onTool: (tool) => {
         cellUiFor(cell).tool = tool;
         if (!isActiveCell(cell)) return;

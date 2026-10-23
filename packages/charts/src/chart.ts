@@ -766,7 +766,7 @@ export class AtlasChart {
 
   seekReplay(cursor: number): ReplaySnapshot | null {
     if (!this.replay) return null;
-    const wasAtRight = this.timeScale.isAtRight(this._seriesLength());
+    const wasAtRight = this.timeScale.isAtLatest(this._seriesLength());
     const snapshot = this.replay.seek(cursor);
     this._prepareSeries();
     this._evaluateStudies(true);
@@ -885,11 +885,23 @@ export class AtlasChart {
       Math.round(Number.isFinite(margins.leftBars) ? margins.leftBars : defaults.leftBars),
     );
     margins.rightBars = Math.max(
-      5,
+      0,
       Math.round(Number.isFinite(margins.rightBars) ? margins.rightBars : defaults.rightBars),
+    );
+    margins.pastBars = clamp(
+      Number.isFinite(margins.pastBars) ? Math.round(margins.pastBars) : defaults.pastBars,
+      0,
+      5000,
+    );
+    margins.futureBars = clamp(
+      Number.isFinite(margins.futureBars) ? Math.round(margins.futureBars) : defaults.futureBars,
+      0,
+      5000,
     );
     this.timeScale.marginLeft = margins.leftBars;
     this.timeScale.marginRight = margins.rightBars;
+    this.timeScale.limitLeft = margins.pastBars;
+    this.timeScale.limitRight = margins.futureBars;
   }
 
   private _defaultVisibleBars(): number {
@@ -1156,7 +1168,7 @@ export class AtlasChart {
     this._resizing = true;
     try {
       const length = this._seriesLength();
-      const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
+      const wasAtRight = length ? this.timeScale.isAtLatest(length) : true;
       this.layers.resize(width, height, dpr);
       this._applyLayout(this._computeLayout(width, height));
       if (length) {
@@ -3150,7 +3162,7 @@ export class AtlasChart {
   setChartType(chartType: ChartType): void {
     if (!isChartType(chartType) || chartType === this.chartType) return;
     const previousLength = this._seriesLength();
-    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+    const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartType = chartType;
     this._manualRange = null;
     this.priceScale.clearManualRange();
@@ -3175,7 +3187,7 @@ export class AtlasChart {
 
   setChartTypeOptions(patch: Partial<ChartTypeOptions>): void {
     const previousLength = this._seriesLength();
-    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+    const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartTypeOptions = copyChartTypeOptions({ ...this.chartTypeOptions, ...patch });
     this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
     this._manualRange = null;
@@ -3201,7 +3213,7 @@ export class AtlasChart {
   private _relayout(): void {
     if (!this.layout) return;
     const length = this._seriesLength();
-    const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
+    const wasAtRight = length ? this.timeScale.isAtLatest(length) : true;
     this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
     if (length) {
       if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
@@ -3245,6 +3257,8 @@ export class AtlasChart {
       JSON.stringify(copyChartTypeOptions(nextOptions)) !== JSON.stringify(this.chartTypeOptions);
     const requestedMode = patch.scales?.mode;
     const modeChanged = requestedMode !== undefined && requestedMode !== this.scaleMode;
+    const previousLength = this._seriesLength();
+    const wasAtLatest = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
 
     this.settings = mergeChartSettings(this.settings, patch);
     if (nextOptions !== undefined) {
@@ -3256,8 +3270,6 @@ export class AtlasChart {
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
 
     if (optionsChanged) {
-      const previousLength = this._seriesLength();
-      const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
       this._manualRange = null;
       this.priceScale.clearManualRange();
       this._prepareSeries();
@@ -3268,7 +3280,7 @@ export class AtlasChart {
           : null;
       }
       if (this.layout && length !== previousLength) {
-        if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
+        if (wasAtLatest) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
         this.timeScale.clampToData(length);
       }
       this._legendKey = "";
@@ -3281,7 +3293,7 @@ export class AtlasChart {
     }
     if (this.layout && this._seriesLength()) {
       const length = this._seriesLength();
-      if (this.timeScale.isAtRight(length)) {
+      if (wasAtLatest) {
         this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
       }
       this.timeScale.clampToData(length);
@@ -3294,7 +3306,7 @@ export class AtlasChart {
 
   resetSettings(): void {
     const previousLength = this._seriesLength();
-    const wasAtRight = previousLength ? this.timeScale.isAtRight(previousLength) : true;
+    const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.settings = cloneChartSettings(DEFAULT_CHART_SETTINGS);
     this.chartTypeOptions = {};
     this.settings.symbol.chartTypeOptions = {};

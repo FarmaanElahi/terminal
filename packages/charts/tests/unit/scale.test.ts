@@ -110,22 +110,22 @@ describe("scale", () => {
     expect(scale.barSpacing).toBe(2);
   });
 
-  it("translates bars by pixels and clamps at the configured empty margins", () => {
+  it("translates bars by pixels and clamps at the configured scroll limits", () => {
     const scale = new TimeScale();
     scale.setBounds(0, 500);
     scale.barSpacing = 10;
     scale.firstBar = 50;
     scale.panByPixels(30);
     closeTo(scale.firstBar, 47);
-    scale.firstBar = -100;
+    scale.firstBar = -1000;
     scale.clampToData(1000);
-    expect(scale.firstBar).toBe(-5);
+    expect(scale.firstBar).toBe(-500);
     scale.firstBar = 10_000;
     scale.clampToData(1000);
-    expect(scale.firstBar).toBe(1000 - 50 + 5);
+    expect(scale.firstBar).toBe(1000 - 50 + 500);
 
-    scale.marginLeft = 12;
-    scale.marginRight = 8;
+    scale.limitLeft = 12;
+    scale.limitRight = 8;
     scale.firstBar = -100;
     scale.clampToData(1000);
     expect(scale.firstBar).toBe(-12);
@@ -140,11 +140,29 @@ describe("scale", () => {
     scale.scrollToLatest(500, 100);
     closeTo(scale.barSpacing, 8);
     closeTo(scale.firstBar, 500 - 100 + 5);
+    expect(scale.isAtLatest(500)).toBe(true);
     expect(scale.isAtRight(500)).toBe(true);
 
     scale.marginRight = 18;
     scale.scrollToLatest(500, 100);
     closeTo(scale.firstBar, 500 - 100 + 18);
+    expect(scale.isAtLatest(500)).toBe(true);
+
+    scale.firstBar += 2;
+    expect(scale.isAtLatest(500)).toBe(false);
+  });
+
+  it("allows a 500-bar scroll range on both sides of the data", () => {
+    const scale = new TimeScale();
+    scale.setBounds(0, 800);
+    scale.scrollToLatest(500, 100);
+    scale.firstBar = 10_000;
+    scale.clampToData(500);
+    expect(scale.isAtLatest(500)).toBe(false);
+    closeTo(scale.firstBar + scale.visibleCount - 500, 500);
+    scale.firstBar = -10_000;
+    scale.clampToData(500);
+    expect(scale.firstBar).toBe(-500);
   });
 
   it("applies asymmetric price margins", () => {

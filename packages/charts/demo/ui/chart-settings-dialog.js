@@ -586,26 +586,6 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
     );
     content.appendChild(gridGroup);
 
-    const margins = group(
-      "Margins",
-      "Top and bottom percentages add asymmetric price breathing room. Left and right bars expose empty chart space beyond the data.",
-    );
-    margins.append(
-      numberField("margins.topPercent", "Top %", { min: 0, max: 100, step: 1 }),
-      numberField("margins.bottomPercent", "Bottom %", { min: 0, max: 100, step: 1 }),
-      numberField("margins.leftBars", "Left bars", { min: 0, max: 500, step: 1 }),
-      numberField("margins.rightBars", "Right bars", {
-        min: 5,
-        max: 500,
-        step: 1,
-        note: "Minimum 5 bars.",
-      }),
-      checkboxField("viewport.resetOnSymbolChange", "Reset view on symbol change", {
-        note: "When off, keep bar spacing and the relative right offset where the new data permits.",
-      }),
-    );
-    content.appendChild(margins);
-
     const lines = group("Lines");
     lines.append(
       checkboxField("appearance.lastPriceVisible", "Enable last-price overlay", {
@@ -686,6 +666,37 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
     );
     content.appendChild(series);
 
+    const margins = group(
+      "Margins",
+      "Top and bottom percentages add asymmetric price breathing room. Left and right bars set the resting space around the data; past and future limits define how far the chart can pan into empty timeline space.",
+    );
+    margins.append(
+      numberField("margins.topPercent", "Top %", { min: 0, max: 100, step: 1 }),
+      numberField("margins.bottomPercent", "Bottom %", { min: 0, max: 100, step: 1 }),
+      numberField("margins.leftBars", "Left bars", { min: 0, max: 5000, step: 1 }),
+      numberField("margins.rightBars", "Right bars", {
+        min: 0,
+        max: 5000,
+        step: 1,
+        note: "Empty bars kept between the last candle and the price scale.",
+      }),
+      numberField("margins.pastBars", "Past limit (bars)", {
+        min: 0,
+        max: 5000,
+        step: 1,
+        note: "Maximum empty bars you can pan into before the first candle.",
+      }),
+      numberField("margins.futureBars", "Future limit (bars)", {
+        min: 0,
+        max: 5000,
+        step: 1,
+        note: "Maximum empty bars you can pan into after the last candle.",
+      }),
+      checkboxField("viewport.resetOnSymbolChange", "Reset view on symbol change", {
+        note: "When off, keep bar spacing and the relative right offset where the new data permits.",
+      }),
+    );
+    content.appendChild(margins);
   }
 
   function renderTrading() {

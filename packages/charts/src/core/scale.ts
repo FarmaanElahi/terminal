@@ -153,10 +153,14 @@ export class TimeScale {
   plotWidth = 100;
   barSpacing = 8;
   firstBar = 0;
-  /** Empty bars available before the first data bar. */
+  /** Resting empty bars before the first data bar. */
   marginLeft = 5;
-  /** Empty bars available after the last data bar (minimum 5 in settings). */
+  /** Resting empty bars after the last data bar. */
   marginRight = 5;
+  /** Maximum empty bars the viewport can pan into before the first data bar. */
+  limitLeft = 500;
+  /** Maximum empty bars the viewport can pan into after the last data bar. */
+  limitRight = 500;
 
   setBounds(left: number, width: number): void {
     this.plotLeft = left;
@@ -183,11 +187,11 @@ export class TimeScale {
 
   clampToData(
     length: number,
-    rightMargin = this.marginRight,
-    leftMargin = this.marginLeft,
+    rightLimit = this.limitRight,
+    leftLimit = this.limitLeft,
   ): void {
-    const minFirst = -Math.max(0, leftMargin);
-    const maxFirst = Math.max(minFirst, length - this.visibleCount + Math.max(0, rightMargin));
+    const minFirst = -Math.max(0, leftLimit);
+    const maxFirst = Math.max(minFirst, length - this.visibleCount + Math.max(0, rightLimit));
     this.firstBar = clamp(this.firstBar, minFirst, maxFirst);
   }
 
@@ -210,11 +214,18 @@ export class TimeScale {
     if (!length) return;
     this.barSpacing = clamp(this.plotWidth / visibleBars, 2, 24);
     this.firstBar = length - this.visibleCount + Math.max(0, rightMargin);
-    this.clampToData(length, rightMargin);
+    this.clampToData(length);
   }
 
+  /** True when the viewport is still at the configured latest-bar margin. */
+  isAtLatest(length: number, tolerance = 0.75): boolean {
+    const rightOffset = this.firstBar + this.visibleCount - length;
+    return Math.abs(rightOffset - Math.max(0, this.marginRight)) <= tolerance;
+  }
+
+  /** @deprecated Use isAtLatest for follow-latest decisions. */
   isAtRight(length: number): boolean {
-    return this.firstBar + this.visibleCount >= length - 0.5;
+    return this.isAtLatest(length);
   }
 }
 

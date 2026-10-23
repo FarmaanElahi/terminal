@@ -72,8 +72,8 @@ pnpm --filter @terminal/charts demo:check
 | S-07 | Time x/index round trip | Fractional index and x invert exactly |
 | S-08 | Zoom anchor | Bar under cursor stays under cursor after 1.8× zoom |
 | S-09 | Zoom clamps | Bar spacing clamps at 2 and 42 |
-| S-10 | Pan + clamp | Pixel delta maps to bars; edges clamp with 4-bar margin |
-| S-11 | Scroll to latest | Spacing and first bar match, `isAtRight` true |
+| S-10 | Pan + clamp | Pixel delta maps to bars; edges clamp at the 500-bar past/future limits |
+| S-11 | Scroll to latest | Spacing and first bar match the resting margin, `isAtLatest` true |
 | S-12 | Time ticks | All ticks inside the plot |
 | S-13 | Manual range | Drag range persists until autoscale/clear |
 | S-14 | Raw percent labels | Drawdown-valued linear scale labels with `%` |

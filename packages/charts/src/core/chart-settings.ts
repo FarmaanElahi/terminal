@@ -83,10 +83,14 @@ export interface ChartMarginsSettings {
   topPercent: number;
   /** Extra percentage of the price range below the visible low. */
   bottomPercent: number;
-  /** Empty bars available to the left of the first data bar. */
+  /** Resting empty bars between the left plot edge and the first data bar. */
   leftBars: number;
-  /** Empty bars available to the right of the last data bar (minimum 5). */
+  /** Resting empty bars between the last data bar and the right plot edge. */
   rightBars: number;
+  /** Maximum empty bars the viewport can pan into before the first data bar. */
+  pastBars: number;
+  /** Maximum empty bars the viewport can pan into after the last data bar. */
+  futureBars: number;
 }
 
 export interface ChartViewportSettings {
@@ -258,6 +262,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
     bottomPercent: 20,
     leftBars: 5,
     rightBars: 5,
+    pastBars: 500,
+    futureBars: 500,
   },
   viewport: {
     resetOnSymbolChange: true,
@@ -735,7 +741,17 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
         100,
       ),
       leftBars: Math.max(0, Math.round(numberOr(margins.leftBars, defaults.margins.leftBars))),
-      rightBars: Math.max(5, Math.round(numberOr(margins.rightBars, defaults.margins.rightBars))),
+      rightBars: Math.max(0, Math.round(numberOr(margins.rightBars, defaults.margins.rightBars))),
+      pastBars: clamp(
+        Math.round(numberOr(margins.pastBars, defaults.margins.pastBars)),
+        0,
+        5000,
+      ),
+      futureBars: clamp(
+        Math.round(numberOr(margins.futureBars, defaults.margins.futureBars)),
+        0,
+        5000,
+      ),
     },
     viewport: {
       resetOnSymbolChange: booleanOr(

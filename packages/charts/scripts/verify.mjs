@@ -4379,8 +4379,8 @@ if (
   throw new Error(`Chart type/studies broke after a timeframe switch: ${JSON.stringify(report.afterTimeframeChartType)}`);
 }
 
-// Viewport overscroll: the data edges are soft, with five empty bars by
-// default on both sides and no snap-back after a pan/fling settles.
+// Viewport overscroll: the chart rests five bars from the latest candle but
+// can pan into a 500-bar empty range on either side without snapping back.
 await page.locator("#timeframe-select").selectOption("1D");
 await page.waitForFunction(() => window.__chart.key().endsWith("|1D") && window.__chart.store.length > 0);
 await page.waitForTimeout(220);
@@ -4390,11 +4390,17 @@ report.viewportMargins = await page.evaluate(() => {
   return {
     marginLeft: chart.timeScale.marginLeft,
     marginRight: chart.timeScale.marginRight,
+    limitLeft: chart.timeScale.limitLeft,
+    limitRight: chart.timeScale.limitRight,
+    settings: chart.getSettings().margins,
     viewport: chart.getViewport(),
   };
 });
 if (report.viewportMargins.marginLeft !== 5 || report.viewportMargins.marginRight !== 5) {
   throw new Error(`Unexpected default bar margins: ${JSON.stringify(report.viewportMargins)}`);
+}
+if (report.viewportMargins.limitLeft !== 500 || report.viewportMargins.limitRight !== 500) {
+  throw new Error(`Unexpected default scroll limits: ${JSON.stringify(report.viewportMargins)}`);
 }
 if (Math.abs(report.viewportMargins.viewport.rightOffset - 5) > 0.75) {
   throw new Error(`Right-pinned viewport is not at the 5-bar margin: ${JSON.stringify(report.viewportMargins.viewport)}`);
@@ -4403,20 +4409,22 @@ report.overscroll = await page.evaluate(() => {
   const chart = window.__chart;
   chart.panByBars(1_000_000_000);
   const right = chart.getViewport();
-  const rightVisible = { ...chart.visible };
   chart.panByBars(-1_000_000_000);
   const left = chart.getViewport();
   chart.panByBars(1_000_000_000);
-  return { right, rightVisible, left, back: chart.getViewport(), bars: chart.store.length };
+  return { right, left, back: chart.getViewport(), bars: chart.store.length };
 });
-if (Math.abs(report.overscroll.right.rightOffset - 5) > 0.75) {
-  throw new Error(`Right overscroll did not stop at the configured margin: ${JSON.stringify(report.overscroll.right)}`);
+if (Math.abs(report.overscroll.right.rightOffset - 500) > 0.75) {
+  throw new Error(`Right overscroll did not stop at the 500-bar limit: ${JSON.stringify(report.overscroll.right)}`);
 }
-if (Math.abs(report.overscroll.left.firstBar + 5) > 0.75) {
-  throw new Error(`Left overscroll did not stop at the configured margin: ${JSON.stringify(report.overscroll.left)}`);
+if (Math.abs(report.overscroll.left.firstBar + 500) > 0.75) {
+  throw new Error(`Left overscroll did not stop at the 500-bar limit: ${JSON.stringify(report.overscroll.left)}`);
 }
-if (report.overscroll.rightVisible.to !== report.overscroll.bars - 1) {
-  throw new Error("Right overscroll lost the last data bar from the visible range.");
+if (report.overscroll.right.to !== report.overscroll.bars - 1) {
+  throw new Error("Right overscroll lost the last data bar from the viewport bounds.");
+}
+if (report.overscroll.left.from !== 0) {
+  throw new Error("Left overscroll lost the first data bar from the viewport bounds.");
 }
 await page.waitForTimeout(300);
 const settledViewport = await page.evaluate(() => window.__chart.getViewport());
@@ -4441,21 +4449,31 @@ if (viewportBox) {
   if (settled.firstBar > flung.firstBar + 1) {
     throw new Error(`Fling snapped back: ${JSON.stringify({ flung, settled })}`);
   }
-  if (settled.firstBar < -8.5) {
-    throw new Error(`Fling escaped the left margin: ${JSON.stringify(settled)}`);
+  if (settled.firstBar < -500.5) {
+    throw new Error(`Fling escaped the 500-bar left limit: ${JSON.stringify(settled)}`);
   }
   report.fling = { flung, settled };
 }
 
-// Settings → Scales and lines → Margins, plus reset-on-symbol-change.
+// Settings → Canvas → Margins, plus reset-on-symbol-change.
 await page.locator("#appearance-btn").click();
 await page.waitForTimeout(160);
-await page.locator('#chart-settings [data-section="scales"]').click();
+await page.locator('#chart-settings [data-section="canvas"]').click();
 await page.waitForTimeout(80);
+report.marginSettingsLocation = await page.evaluate(() => ({
+  inCanvas: !!document.querySelector('[data-setting-path="margins.topPercent"]'),
+  pastLimit: !!document.querySelector('[data-setting-path="margins.pastBars"]'),
+  futureLimit: !!document.querySelector('[data-setting-path="margins.futureBars"]'),
+}));
+if (!report.marginSettingsLocation.inCanvas || !report.marginSettingsLocation.pastLimit || !report.marginSettingsLocation.futureLimit) {
+  throw new Error(`Margin controls are not in Canvas: ${JSON.stringify(report.marginSettingsLocation)}`);
+}
 await setSetting("margins.topPercent", 30);
 await setSetting("margins.bottomPercent", 10);
 await setSetting("margins.leftBars", 8);
 await setSetting("margins.rightBars", 12);
+await setSetting("margins.pastBars", 500);
+await setSetting("margins.futureBars", 500);
 await setSetting("viewport.resetOnSymbolChange", false);
 await page.locator("#apply-chart-settings").click();
 await page.waitForTimeout(260);
@@ -4467,6 +4485,8 @@ report.marginSettings = await page.evaluate(() => {
     resetOnSymbolChange: chart.getSettings().viewport.resetOnSymbolChange,
     marginLeft: chart.timeScale.marginLeft,
     marginRight: chart.timeScale.marginRight,
+    limitLeft: chart.timeScale.limitLeft,
+    limitRight: chart.timeScale.limitRight,
     viewport: chart.getViewport(),
   };
 });
@@ -4475,8 +4495,12 @@ if (
   report.marginSettings.settings.bottomPercent !== 10 ||
   report.marginSettings.settings.leftBars !== 8 ||
   report.marginSettings.settings.rightBars !== 12 ||
+  report.marginSettings.settings.pastBars !== 500 ||
+  report.marginSettings.settings.futureBars !== 500 ||
   report.marginSettings.resetOnSymbolChange !== false ||
-  report.marginSettings.marginRight !== 12
+  report.marginSettings.marginRight !== 12 ||
+  report.marginSettings.limitLeft !== 500 ||
+  report.marginSettings.limitRight !== 500
 ) {
   throw new Error(`Margin settings did not apply: ${JSON.stringify(report.marginSettings)}`);
 }

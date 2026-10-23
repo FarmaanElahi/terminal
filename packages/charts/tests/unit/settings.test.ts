@@ -248,14 +248,23 @@ describe("chart settings", () => {
 
   it("normalizes margins and reset-on-symbol-change settings", () => {
     const normalized = normalizeChartSettings({
-      margins: { topPercent: 200, bottomPercent: -5, leftBars: -3, rightBars: 1 },
+      margins: {
+        topPercent: 200,
+        bottomPercent: -5,
+        leftBars: -3,
+        rightBars: 1,
+        pastBars: 99999,
+        futureBars: -10,
+      },
       viewport: { resetOnSymbolChange: false },
     });
     expect(normalized.margins).toEqual({
       topPercent: 100,
       bottomPercent: 0,
       leftBars: 0,
-      rightBars: 5,
+      rightBars: 1,
+      pastBars: 5000,
+      futureBars: 0,
     });
     expect(normalized.viewport.resetOnSymbolChange).toBe(false);
 

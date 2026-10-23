@@ -220,12 +220,16 @@ details.
 - `ChartTypeRenderer { id, closeOnly, prepare, paint }`
 - `PreparedSeries { bars, sourceIndex, studySource, ... }`
 - `CoordinateSpace { pointFor, chartToScreen, screenToChart, ... }`
-- `ChartSettings { appearance, interaction, symbol, statusLine, scales, trading, alerts, events }`
+- `ChartSettings { appearance, interaction, symbol, statusLine, scales, margins, viewport, trading, alerts, events }`
   - `symbol` carries chart-type-specific colors, body/border/wick visibility,
     hollow flags, line/bar geometry, presets, and the persisted `ChartTypeOptions`.
   - `appearance` carries canvas, grid, axis, crosshair, watermark, and
     last-price overrides. Volume colors/opacity are owned by the generic
     volume indicator, not chart settings.
+  - `margins` carries asymmetric top/bottom price percentages, the resting
+    left/right bar space, and the maximum past/future bars the viewport can
+    pan into. Defaults are 20%/20%, 5/5 resting bars, and 500/500 panning
+    bars.
   - `statusLine` carries visibility, logo, title, `titleMode` (`symbol` or
     `description`), market/exchange, OHLC, change, volume,
     buy/sell placeholder, and indicator title/input/value/background toggles.

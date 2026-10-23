@@ -464,13 +464,17 @@ interface ViewportState {
 }
 ```
 
-The time scale exposes configurable `marginLeft` and `marginRight` in bars
-(default 5 each, with a minimum right margin of 5 in settings). Clamping,
-zoom, pan, inertia, `scrollToLatest`, `fitContent` and `setViewport` all use
-those margins, so the chart can rest in empty space on either side of the
-data. A right-pinned chart remains pinned at the configured right margin.
-`getViewport().rightOffset` is positive at that margin and negative once the
-viewport has been panned into older history.
+The time scale separates the resting margins from the panning range.
+`marginLeft` and `marginRight` (default 5 bars each) position the latest view
+and `fitContent`; `limitLeft` and `limitRight` (default 500 bars each) bound
+how far the user can pan into empty space. Clamping, zoom, pan, inertia and
+`setViewport` use the limits, while `scrollToLatest` uses the resting margin.
+A right-pinned chart remains pinned at the configured right margin.
+`getViewport().rightOffset` is positive inside the empty future range and
+negative once the viewport has been panned into older history.
+`isAtLatest()` distinguishes the pinned latest view from a viewport panned
+into the 500-bar future range, so data updates and resizes do not snap a
+deliberate future-positioned viewport back to the price scale.
 
 `settings.viewport.resetOnSymbolChange` (default on) controls symbol switches:
 on resets to the default latest view; off preserves bar spacing and the

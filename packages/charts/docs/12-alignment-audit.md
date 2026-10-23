@@ -185,8 +185,8 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | G7 event/rect performance | **Fixed** | Cached host rect; hover legend updates in the render frame. |
 | G8 splitters/long press | **Open** | No pane splitters or touch long-press. |
 | I1 instance visibility/pane/scale/plots | **Fixed** | Effective study config resolves `auto`, isolates incompatible scale requests, and drives layout, autoscale, renderer, and settings. |
-| I2 plot color/width/dash/visibility/fill | **Fixed** | Per-plot color/width/dash/visibility and fill color/opacity across renderer and dialog; hidden fills follow their plots. |
-| I3 study settings UI | **Fixed** | Schema-generated Inputs, Style, Visibility, Pane, and Scale sections with apply/cancel/reset and inline incompatibility warning. |
+| I2 plot color/width/dash/visibility/fill | **Fixed** | Per-plot renderer type (line/breaks/step/histogram/columns/area/cross/circles), color/width/dash/visibility, and fill color/opacity where applicable. |
+| I3 study settings UI | **Fixed** | Schema-generated Inputs, Style, Output/status, Visibility, Pane, and Scale sections; indicator-level labels/values/inputs/precision; apply/cancel/reset; double-click-to-settings from plots and price labels. |
 | I4 study persistence | **Fixed** | Debounced state autosave, document/template round trip, and reload hydration; defaults only seed on a fresh chart. |
 | I5 legacy toggle duplication | **Fixed (engine + shell)** | The legacy indicator pipeline is deleted, not just hidden. Volume, SMA20, SMA50, and RSI are ordinary generic instances; quick toggles create/remove them and new workspace cells seed the same set. |
 | I6 generic legend/errors | **Fixed** | Generic rows carry per-plot values, duplicate-instance labels, hidden/visible state, errors, and warnings. |

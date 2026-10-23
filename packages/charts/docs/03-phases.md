@@ -14,7 +14,7 @@ Last updated: 2026-10-23 · branch `charts` · code baseline `04411ef` plus the 
 
 | Phase | Status | What exists | What remains for the phase |
 | --- | --- | --- | --- |
-| **P0** | Reference spike complete; production sign-off open | 20 chart types, generic study library, 14 drawing tools, four themes, responsive Meridian shell, 170 unit + 10 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
+| **P0** | Reference spike complete; production sign-off open | 20 chart types, generic study library, 14 drawing tools, four themes, responsive Meridian shell, 193 unit + 10 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
 | **P1** | Core slice complete; host integration deferred | DataStore/MockFeed/resampling, range cache, in-flight dedupe, 50k fixtures, streaming helper, linear/log/percent scales, manual range, 4-layer renderer, main pane with generic study panes, `AtlasChart` lifecycle, CI | React shell, host adapter v0, production property/race test expansion |
 | **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, main-pane volume band, dark/light/high-contrast/color-blind themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
 | **P3** | Phase 3 core slice complete; long-tail tools open | Pan/wheel/pinch/axis drag/keyboard crosshair, 14-tool Wave 1, selection/handles/undo/redo, versioned persistence + import/export, focus/aria-live, 10k undo fuzz, 500-drawing stress | Wave 2–4 drawing tools, multi-select/z-order/transactions, legacy drawing import |
@@ -60,7 +60,7 @@ A phase can end with known non-blocking polish, but it cannot end with an unfroz
 - [x] Runnable Meridian reference shell: 20 chart types, generic SMA/Bollinger/RSI/volume studies, 14 drawing tools, pan/zoom/crosshair/pinch/axis drag, four themes, persistence, responsive shell.
 - [x] Draft parity inventory and behavioral/rendering/testing docs for the implemented slice.
 - [x] Deterministic synthetic feed with daily/weekly/monthly resampling, 50k fixtures, range cache, and streaming ticks.
-- [x] Local Vitest + headless Chromium gate; 170 unit + 10 integration tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
+- [x] Local Vitest + headless Chromium gate; 193 unit + 10 integration tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
 - [ ] Signed scope/specs, host adapter contract, clean-room/legal sign-off, and production visual/a11y sign-off.
 
 ## P0 outcomes
@@ -110,7 +110,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - Measure first paint and interaction frame times on a mid-range laptop.
 - Use it for stakeholder review and as a visual north star for P1/P2.
 
-**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 170 unit + 10 integration tests.
+**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 193 unit + 10 integration tests.
 **Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light/high-contrast/color-blind, drawings, popover, weekly.
 **Status:** complete in this repo — the spike and local verification are done; the formal performance baseline remains part of the P0 gate.
 
@@ -152,7 +152,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - [ ] Scope and parity matrix approved; launch vs. later items explicit.
 - [ ] Specs exist for all launch items; unknown list has validation owners.
 - [x] Spike demonstrates the interaction and aesthetic bar; no console errors.
-- [x] 35+ unit tests and browser verification pass in CI. *(170 unit + 10 integration tests; CI workflow added.)*
+- [x] 35+ unit tests and browser verification pass in CI. *(193 unit + 10 integration tests; CI workflow added.)*
 - [ ] Host adapter contract and rollout/fallback plan approved.
 - [ ] Clean-room policy signed; no proprietary code/assets in the repo.
 - [ ] Performance baseline recorded (first paint, pan/zoom, memory).

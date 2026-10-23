@@ -8,6 +8,7 @@ export type {
   DrawingPatch,
   DrawingSettingsPayload,
   HistoryPayload,
+  StudySettingsPayload,
   LegendPayload,
   LoadingPayload,
   SelectionPayload,
@@ -83,8 +84,32 @@ export {
   drawGrid,
   drawOverlay,
   paintPriceSeries,
+  resolvedStudyPriceLabels,
 } from "./render/renderer.js";
-export { createStudyScale, drawStudyBands, drawStudyEvaluations, studyBandRect, studyPaneDescriptors } from "./render/study-renderer.js";
+export {
+  createStudyScale,
+  drawStudyBands,
+  drawStudyEvaluations,
+  layoutStudyPriceLabels,
+  studyBandRect,
+  studyPaneDescriptors,
+  studyPriceLabels,
+} from "./render/study-renderer.js";
+export type { StudyLabelReservation, StudyPriceLabel } from "./render/study-renderer.js";
+export { hitTestStudyPlot } from "./render/study-hit-test.js";
+export type { StudyPlotHit } from "./render/study-hit-test.js";
+export {
+  studyAreaSegments,
+  studyPlotGlyphs,
+  studyPlotHasBreaks,
+  studyPlotIsStep,
+  studyPlotPath,
+} from "./render/study-plot-path.js";
+export type {
+  StudyGeometryGlyph,
+  StudyGeometryPoint,
+  StudyPointGlyph,
+} from "./render/study-plot-path.js";
 export type {
   ChartTypeRenderer,
   LayerName,

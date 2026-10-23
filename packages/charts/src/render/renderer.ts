@@ -3,7 +3,8 @@ import { roundRect } from "./canvas.js";
 import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
-import { drawStudyBands, drawStudyEvaluations } from "./study-renderer.js";
+import { drawStudyBands, drawStudyEvaluations, layoutStudyPriceLabels, studyPriceLabels } from "./study-renderer.js";
+import type { StudyPriceLabel } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import type { StudyEvaluation } from "../core/study-types.js";
@@ -948,6 +949,33 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   ctx.restore();
 }
 
+/**
+ * Positioned indicator price-axis labels. Shared by the overlay painter and
+ * plot hit-testing so a double-click targets exactly the chip that is drawn.
+ */
+export function resolvedStudyPriceLabels(state: RenderState): StudyPriceLabel[] {
+  const { layout, theme, priceScale } = state;
+  if (!state.lastBar) return [];
+  const { main } = layout;
+  const currentY = priceScale.toY(state.lastBar.c);
+  const hoverNearCurrent =
+    !!state.hover && state.hover.y >= main.top && state.hover.y <= main.bottom &&
+    Math.abs(state.hover.y - currentY) < 22;
+  const showPriceLabel =
+    state.showCurrentPrice && theme.lastPriceVisible !== false && theme.lastPriceLabelVisible !== false;
+  const reserved: { top: number; bottom: number }[] = [];
+  if (showPriceLabel && !hoverNearCurrent) {
+    const lastY = clamp(currentY, main.top + 8, main.bottom - 8);
+    reserved.push({ top: lastY - 9, bottom: lastY + 9 });
+  }
+  return layoutStudyPriceLabels(
+    studyPriceLabels(state.studyEvaluations, theme, state.visible, state.series, priceScale, layout),
+    main.top + 8,
+    main.bottom - 8,
+    reserved,
+  );
+}
+
 export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, hover, lastBar } = state;
   const { width, plotRight, plotBottom, main, priceAxisW } = layout;
@@ -995,6 +1023,26 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.fillText(label, plotRight + 5 + chipW / 2, y);
       ctx.font = `11px ${FONT_STACK}`;
     }
+  }
+
+  // Indicator price labels are distinct from the last-price chip: a dark
+  // axis chip with the plot color border/text, collision-adjusted vertically.
+  const indicatorLabels = resolvedStudyPriceLabels(state);
+  for (const label of indicatorLabels) {
+    const chipH = 14;
+    const chipW = Math.max(48, priceAxisW - 10);
+    const chipY = label.y - chipH / 2;
+    roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
+    ctx.fillStyle = theme.chip;
+    ctx.fill();
+    ctx.strokeStyle = label.color;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = label.color;
+    ctx.textAlign = "center";
+    ctx.font = `600 9.5px ${FONT_STACK}`;
+    ctx.fillText(label.text, plotRight + 5 + chipW / 2, label.y);
+    ctx.font = `11px ${FONT_STACK}`;
   }
 
   // Price alert levels are painted from the live alert engine.

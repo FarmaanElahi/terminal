@@ -95,6 +95,12 @@ function parseStudy(value: unknown): StudyInstance | null {
     ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
       ? { scale: value.scale }
       : {}),
+    ...(value.precision === null || (typeof value.precision === "number" && Number.isFinite(value.precision))
+      ? { precision: value.precision }
+      : {}),
+    ...(typeof value.labelsOnPriceScale === "boolean" ? { labelsOnPriceScale: value.labelsOnPriceScale } : {}),
+    ...(typeof value.valuesInStatusLine === "boolean" ? { valuesInStatusLine: value.valuesInStatusLine } : {}),
+    ...(typeof value.inputsInStatusLine === "boolean" ? { inputsInStatusLine: value.inputsInStatusLine } : {}),
     ...(isRecord(value.plots) ? { plots: value.plots as Record<string, StudyPlotStyleOverride> } : {}),
   };
 }

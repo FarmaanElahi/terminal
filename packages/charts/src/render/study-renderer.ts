@@ -3,10 +3,11 @@
 import { clamp } from "../core/utils.js";
 import { resolveStudyColor } from "../core/study-definitions.js";
 import { barSlotWidth, fullBarSlotWidth } from "./bar-width.js";
+import { studyAreaSegments, studyPlotGlyphs, studyPlotPath } from "./study-plot-path.js";
 import { PriceScale } from "../core/scale.js";
 import type { PreparedSeries } from "../core/chart-types.js";
 import type { StudyEvaluation, StudyPlotSchema } from "../core/study-types.js";
-import { effectiveStudyConfig } from "../core/study-types.js";
+import { effectiveStudyConfig, formatStudyValue, normalizeStudyPlotType } from "../core/study-types.js";
 import type {
   ChartLayout,
   ChartTheme,
@@ -107,38 +108,6 @@ function paneFor(layout: ChartLayout, evaluation: StudyEvaluation): StudyPaneRec
   return layout.studyPanes.find((pane) => pane.id === evaluation.instance.id) ?? null;
 }
 
-function pathFor(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  plot: StudyPlotSchema,
-  yFor: (value: number) => number,
-): void {
-  let started = false;
-  const useStep = plot.type === "steps";
-  let previousY: number | null = null;
-  for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-    const value = valueAt(evaluation, plot.id, index, state.series);
-    if (value == null) {
-      started = false;
-      previousY = null;
-      continue;
-    }
-    const x = state.timeScale.xForIndex(index);
-    const y = yFor(value);
-    if (!started) {
-      ctx.moveTo(x, y);
-      started = true;
-    } else if (useStep && previousY != null) {
-      ctx.lineTo(x, previousY);
-      ctx.lineTo(x, y);
-    } else {
-      ctx.lineTo(x, y);
-    }
-    previousY = y;
-  }
-}
-
 function fillBetween(
   ctx: CanvasRenderingContext2D,
   state: StudyPaintState,
@@ -203,6 +172,65 @@ function drawProfile(
   ctx.restore();
 }
 
+function plotValues(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  plotId: string,
+): (number | null)[] {
+  const values: (number | null)[] = [];
+  for (let index = state.visible.from; index <= state.visible.to; index += 1) {
+    values.push(valueAt(evaluation, plotId, index, state.series));
+  }
+  return values;
+}
+
+function tracePath(
+  ctx: CanvasRenderingContext2D,
+  points: { x: number; y: number }[],
+): void {
+  const first = points[0];
+  if (!first) return;
+  ctx.moveTo(first.x, first.y);
+  for (let index = 1; index < points.length; index += 1) {
+    const point = points[index];
+    if (point) ctx.lineTo(point.x, point.y);
+  }
+}
+
+function drawGlyphs(
+  ctx: CanvasRenderingContext2D,
+  glyphs: { x: number; y: number; shape: "circle" | "cross" | "diamond" }[],
+  color: string,
+  width: number,
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = Math.max(1, width);
+  for (const glyph of glyphs) {
+    const radius = 2.5 + Math.min(1.5, width * 0.4);
+    ctx.beginPath();
+    if (glyph.shape === "circle") {
+      ctx.arc(glyph.x, glyph.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (glyph.shape === "diamond") {
+      ctx.moveTo(glyph.x, glyph.y - radius);
+      ctx.lineTo(glyph.x + radius, glyph.y);
+      ctx.lineTo(glyph.x, glyph.y + radius);
+      ctx.lineTo(glyph.x - radius, glyph.y);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.moveTo(glyph.x - radius, glyph.y - radius);
+      ctx.lineTo(glyph.x + radius, glyph.y + radius);
+      ctx.moveTo(glyph.x + radius, glyph.y - radius);
+      ctx.lineTo(glyph.x - radius, glyph.y + radius);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 function drawStudy(
   ctx: CanvasRenderingContext2D,
   state: StudyPaintState,
@@ -242,8 +270,10 @@ function drawStudy(
   for (const plot of evaluation.definition.plots) {
     const style = config.plots[plot.id];
     if (style?.visible === false) continue;
+    const type = style?.type ?? normalizeStudyPlotType(plot.type);
     const color = resolveStudyColor(theme, style?.color ?? plot.color);
-    if (plot.type === "columns" || plot.type === "histogram") {
+    const values = plotValues(state, evaluation, plot.id);
+    if (type === "columns" || type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
       const width = plot.slotWidth
         ? fullBarSlotWidth(state.timeScale.barSpacing)
@@ -252,63 +282,53 @@ function drawStudy(
         plot.colorByDirection === true &&
         evaluation.instance.inputs.colorByDirection !== false &&
         evaluation.instance.plots?.[plot.id]?.color === undefined;
-      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-        const value = valueAt(evaluation, plot.id, index, state.series);
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const value = values[offset];
         if (value == null) continue;
-        const bar = state.series.bars[index];
-        const x = state.timeScale.xForIndex(index);
+        const displayIndex = state.visible.from + offset;
+        const bar = state.series.bars[displayIndex];
+        const x = state.timeScale.xForIndex(displayIndex);
         const y = yFor(value);
         ctx.fillStyle = colorByDirection && bar
           ? bar.c >= bar.o ? theme.upSoft : theme.downSoft
           : color;
-        ctx.globalAlpha = clamp(style?.opacity ?? 1, 0, 1) * (plot.type === "histogram" ? 0.7 : 0.85);
+        ctx.globalAlpha = clamp(style?.opacity ?? 1, 0, 1) * (type === "histogram" ? 0.7 : 0.85);
         ctx.fillRect(x - width / 2, Math.min(y, base), width, Math.abs(base - y));
       }
       ctx.globalAlpha = 1;
       continue;
     }
-    if (plot.type === "area") {
-      ctx.beginPath();
-      let started = false;
-      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-        const value = valueAt(evaluation, plot.id, index, state.series);
-        if (value == null) continue;
-        const x = state.timeScale.xForIndex(index);
-        if (!started) {
-          ctx.moveTo(x, pane.bottom);
-          ctx.lineTo(x, yFor(value));
-          started = true;
-        } else {
-          ctx.lineTo(x, yFor(value));
-        }
-      }
-      if (started) {
-        ctx.lineTo(state.timeScale.xForIndex(state.visible.to), pane.bottom);
-        ctx.closePath();
-        ctx.fillStyle = resolveStudyColor(theme, "seriesSoft");
-        ctx.fill();
-      }
-    }
-    ctx.beginPath();
-    pathFor(ctx, state, evaluation, plot, yFor);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = style?.width ?? 1.5;
-    ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (plot.type === "markers") {
-      // Markers are handled as points, not a continuous path.
-      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-        const value = valueAt(evaluation, plot.id, index, state.series);
-        if (value == null) continue;
-        const x = state.timeScale.xForIndex(index);
-        const y = yFor(value);
+
+    const xFor = (offset: number): number => state.timeScale.xForIndex(state.visible.from + offset);
+    if (type === "area" || type === "area-breaks") {
+      const segments = studyAreaSegments(values, type);
+      ctx.fillStyle = resolveStudyColor(theme, style?.fillColor ?? "seriesSoft");
+      ctx.globalAlpha = clamp(style?.fillOpacity ?? 0.7, 0, 1);
+      for (const segment of segments) {
+        const first = segment[0];
+        const last = segment[segment.length - 1];
+        if (!first || !last) continue;
         ctx.beginPath();
-        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = color;
+        ctx.moveTo(xFor(first.index), pane.bottom);
+        for (const point of segment) ctx.lineTo(xFor(point.index), yFor(point.value));
+        ctx.lineTo(xFor(last.index), pane.bottom);
+        ctx.closePath();
         ctx.fill();
       }
+      ctx.globalAlpha = 1;
     }
+
+    const segments = studyPlotPath(values, type, xFor, yFor);
+    if (segments.length) {
+      ctx.beginPath();
+      for (const segment of segments) tracePath(ctx, segment);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = style?.width ?? 1.5;
+      ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    drawGlyphs(ctx, studyPlotGlyphs(values, type, xFor, yFor), color, style?.width ?? 1.5);
   }
 
   if (evaluation.result.levels) {
@@ -340,6 +360,100 @@ function drawStudy(
     }
     ctx.restore();
   }
+}
+
+export interface StudyPriceLabel {
+  studyId: string;
+  plotId: string;
+  title: string;
+  text: string;
+  color: string;
+  value: number;
+  y: number;
+}
+
+/**
+ * Price-axis labels requested by indicator-level `labelsOnPriceScale`.
+ * Only visible main-pane plots are eligible; separate panes keep their own
+ * compact axis ticks.
+ */
+export function studyPriceLabels(
+  evaluations: readonly StudyEvaluation[],
+  theme: ChartTheme,
+  visible: VisibleRange,
+  series: PreparedSeries,
+  priceScale: PriceScale,
+  layout: ChartLayout,
+): StudyPriceLabel[] {
+  const labels: StudyPriceLabel[] = [];
+  for (const evaluation of evaluations) {
+    if (evaluation.error) continue;
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    if (!config.visible || !config.labelsOnPriceScale || config.pane !== "main" || config.band) continue;
+    for (const plot of evaluation.definition.plots) {
+      const style = config.plots[plot.id];
+      if (style?.visible === false) continue;
+      let value: number | null = null;
+      for (let index = visible.to; index >= visible.from; index -= 1) {
+        const sourceIndex = series.studyIndexAt(index);
+        const candidate = evaluation.result.plots[plot.id]?.values[sourceIndex];
+        if (candidate != null && Number.isFinite(candidate)) {
+          value = candidate;
+          break;
+        }
+      }
+      if (value == null) continue;
+      const y = priceScale.toY(value);
+      if (y < layout.main.top || y > layout.main.bottom) continue;
+      labels.push({
+        studyId: evaluation.instance.id,
+        plotId: plot.id,
+        title: plot.title,
+        text: formatStudyValue(value, config.scale, config.precision),
+        color: resolveStudyColor(theme, style?.color ?? plot.color),
+        value,
+        y,
+      });
+    }
+  }
+  return labels;
+}
+
+export interface StudyLabelReservation {
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Nudge labels vertically until they fit without overlapping each other or a
+ * reserved chip (the main last-price label). Unplaceable labels are dropped.
+ */
+export function layoutStudyPriceLabels(
+  labels: readonly StudyPriceLabel[],
+  minY: number,
+  maxY: number,
+  reserved: readonly StudyLabelReservation[] = [],
+): StudyPriceLabel[] {
+  const occupied: StudyLabelReservation[] = [...reserved];
+  const placed: StudyPriceLabel[] = [];
+  const half = 7;
+  for (const label of [...labels].sort((a, b) => a.y - b.y)) {
+    let candidate: number | null = null;
+    for (let step = 0; step <= 24; step += 1) {
+      const offsets = step === 0 ? [0] : [step * 16, -step * 16];
+      for (const offset of offsets) {
+        const y = clamp(label.y + offset, minY, maxY);
+        if (occupied.some((range) => y + half > range.top && y - half < range.bottom)) continue;
+        candidate = y;
+        break;
+      }
+      if (candidate != null) break;
+    }
+    if (candidate == null) continue;
+    occupied.push({ top: candidate - half, bottom: candidate + half });
+    placed.push({ ...label, y: candidate });
+  }
+  return placed;
 }
 
 /** Lower chart band reserved for main-pane volume studies. */
@@ -381,23 +495,28 @@ function drawBandStudy(
 
   for (const plot of plots) {
     const style = config.plots[plot.id];
+    const type = style?.type ?? normalizeStudyPlotType(plot.type);
     const baseColor = resolveStudyColor(state.theme, style?.color ?? plot.color);
     const colorByDirection =
       plot.colorByDirection === true &&
       evaluation.instance.inputs.colorByDirection !== false &&
       evaluation.instance.plots?.[plot.id]?.color === undefined;
     const opacity = clamp(style?.opacity ?? 1, 0, 1);
-    if (plot.type === "columns" || plot.type === "histogram") {
+    const values = plotValues(state, evaluation, plot.id);
+    const yFor = (value: number): number => band.bottom - (Math.max(0, value) / max) * (band.height - 2);
+    const xFor = (offset: number): number => state.timeScale.xForIndex(state.visible.from + offset);
+    if (type === "columns" || type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
       const width = plot.slotWidth
         ? fullBarSlotWidth(state.timeScale.barSpacing)
         : barSlotWidth(state.timeScale.barSpacing, widthScale);
       ctx.globalAlpha = opacity;
-      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-        const value = valueAt(evaluation, plot.id, index, state.series);
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const value = values[offset];
         if (value == null) continue;
-        const bar = state.series.bars[index];
-        const x = state.timeScale.xForIndex(index);
+        const displayIndex = state.visible.from + offset;
+        const bar = state.series.bars[displayIndex];
+        const x = state.timeScale.xForIndex(displayIndex);
         const height = (Math.max(0, value) / max) * (band.height - 2);
         ctx.fillStyle = colorByDirection && bar
           ? bar.c >= bar.o ? state.theme.volumeUp ?? state.theme.upSoft : state.theme.volumeDown ?? state.theme.downSoft
@@ -408,30 +527,40 @@ function drawBandStudy(
       continue;
     }
 
-    ctx.globalAlpha = opacity;
-    ctx.beginPath();
-    let started = false;
-    for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-      const value = valueAt(evaluation, plot.id, index, state.series);
-      if (value == null) {
-        started = false;
-        continue;
-      }
-      const x = state.timeScale.xForIndex(index);
-      const y = band.bottom - (Math.max(0, value) / max) * (band.height - 2);
-      if (!started) {
-        ctx.moveTo(x, y);
-        started = true;
-      } else {
-        ctx.lineTo(x, y);
+    if (type === "area" || type === "area-breaks") {
+      ctx.globalAlpha = opacity * 0.75;
+      ctx.fillStyle = baseColor;
+      for (const segment of studyAreaSegments(values, type)) {
+        const first = segment[0];
+        const last = segment[segment.length - 1];
+        if (!first || !last) continue;
+        ctx.beginPath();
+        ctx.moveTo(xFor(first.index), band.bottom);
+        for (const point of segment) ctx.lineTo(xFor(point.index), yFor(point.value));
+        ctx.lineTo(xFor(last.index), band.bottom);
+        ctx.closePath();
+        ctx.fill();
       }
     }
-    ctx.strokeStyle = baseColor;
-    ctx.lineWidth = style?.width ?? 1.5;
-    ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    drew = true;
+
+    const segments = studyPlotPath(values, type, xFor, yFor);
+    if (segments.length) {
+      ctx.globalAlpha = opacity;
+      ctx.beginPath();
+      for (const segment of segments) tracePath(ctx, segment);
+      ctx.strokeStyle = baseColor;
+      ctx.lineWidth = style?.width ?? 1.5;
+      ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drew = true;
+    }
+    const glyphs = studyPlotGlyphs(values, type, xFor, yFor);
+    if (glyphs.length) {
+      ctx.globalAlpha = opacity;
+      drawGlyphs(ctx, glyphs, baseColor, style?.width ?? 1.5);
+      drew = true;
+    }
   }
 
   if (drew) {

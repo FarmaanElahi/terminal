@@ -193,7 +193,7 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | Pan/zoom | ● mouse/wheel/pinch/axis drag | ○ full | Trackpad, touch, keyboard |
 | Crosshair | ● + keyboard | ○ multi-pane | Snap, labels, touch, accessibility |
 | Legend | ● | ○ full | Hover values, studies, compare, collapse |
-| Studies | ● 41 native definitions + panes; schema settings; isolated scales; duplicate instances; legend values | ○ custom/runtime studies | Reorder, external runtime, incremental tail |
+| Studies | ● 41 native definitions + panes; per-plot line/breaks/step/histogram/columns/area/cross/circles; indicator output flags; isolated scales; duplicate instances; legend values; double-click settings | ○ custom/runtime studies | Reorder, external runtime, incremental tail |
 | Multi-pane | ● volume band + RSI + generic study panes | ○ arbitrary/resizable | Splitters, keyboard |
 | Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
 | Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |

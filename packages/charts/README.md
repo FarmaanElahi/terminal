@@ -73,6 +73,10 @@ The migrated reference slice covers:
   volume normalization) in the reference shell. The legacy `StudiesFlags`,
   `computeStudies`, `setStudy`, `setVolumePane`, built-in RSI pane, and
   SMA/BB/RSI overlay painters have been removed.
+- Explicit per-plot renderer types (line, line/step/area with breaks, step with
+  diamonds, histogram, columns, cross, circles) with per-instance type
+  overrides, indicator-level price-axis labels, status-line value/input flags,
+  precision, and double-click-to-settings from any plot or price label.
 - Explicit study scale policy: separate panes own isolated price/percent/
   bounded/percent scales, volume bands use their own normalization, visible
   main-pane price studies join the main autoscale, and incompatible same-pane

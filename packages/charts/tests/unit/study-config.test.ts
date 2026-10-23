@@ -206,7 +206,11 @@ describe("study instances and persistence", () => {
         visible: true,
         pane: "main",
         scale: "volume",
-        plots: { volume: { color: "#ff0000", width: 3, dash: "dashed", visible: false } },
+        precision: 2,
+        labelsOnPriceScale: true,
+        valuesInStatusLine: true,
+        inputsInStatusLine: true,
+        plots: { volume: { type: "columns", color: "#ff0000", width: 3, dash: "dashed", visible: false } },
       },
       {
         id: "volume-2",
@@ -215,7 +219,11 @@ describe("study instances and persistence", () => {
         visible: false,
         pane: "main",
         scale: "volume",
-        plots: { volume: { color: "#00ff00", opacity: 0.5 } },
+        precision: null,
+        labelsOnPriceScale: false,
+        valuesInStatusLine: false,
+        inputsInStatusLine: false,
+        plots: { volume: { type: "columns", color: "#00ff00", opacity: 0.5 } },
       },
     ];
     const document = createChartDocument({
@@ -231,6 +239,11 @@ describe("study instances and persistence", () => {
     expect(parsed?.studies).toEqual(studies);
     expect(parsed?.studies[0]?.pane).toBe("main");
     expect(parsed?.studies[0]?.scale).toBe("volume");
+    expect(parsed?.studies[0]?.precision).toBe(2);
+    expect(parsed?.studies[0]?.labelsOnPriceScale).toBe(true);
+    expect(parsed?.studies[0]?.valuesInStatusLine).toBe(true);
+    expect(parsed?.studies[0]?.inputsInStatusLine).toBe(true);
+    expect(parsed?.studies[0]?.plots?.volume?.type).toBe("columns");
     expect(parsed?.studies[1]?.visible).toBe(false);
   });
 

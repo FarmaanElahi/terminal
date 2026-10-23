@@ -195,6 +195,30 @@ pnpm --filter @terminal/charts demo:check
 | SC-10 | Generic legend | Values, duplicate labels, errors, warnings, and visibility are present |
 | SC-11 | Band geometry | The volume band is anchored inside the main chart pane |
 
+#### `tests/unit/study-plots.test.ts` — 10 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| SP-01 | Legacy aliases | `band`/`steps`/`markers` normalize to explicit renderers |
+| SP-02 | Breaks | Plain line/step/area bridge gaps; break variants split |
+| SP-03 | Step geometry | Horizontal-then-vertical coordinates |
+| SP-04 | Point glyphs | Cross/circles/step-diamonds emit glyphs without connected paths |
+| SP-05 | Bar contract | Columns/histograms do not emit line paths |
+| SP-06 | Indicator scope | Precision/labels/values/inputs resolve on the instance, not plot overrides |
+| SP-07 | Precision | Indicator-level formatting applies to all values |
+| SP-08 | Status metadata | Legend rows expose indicator flags and input summaries |
+| SP-09 | Price labels | Labels emit only when enabled and use indicator precision |
+| SP-10 | Label collision | Collision layout separates indicator labels from the last-price chip |
+
+#### `tests/unit/study-hit-test.test.ts` — 4 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| SH-01 | Paths/fills | Line, step, area, bar, cross, circle, and volume-band hits |
+| SH-02 | Overlap/hidden/error | Most recently painted study wins; hidden/error ignored |
+| SH-03 | Pane bounds | No hit outside the pane |
+| SH-04 | Price labels | Indicator axis labels resolve to the owning study |
+
 #### `tests/unit/study-math.test.ts` — 7 tests
 
 | # | Case | Assertion |
@@ -301,6 +325,10 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - explicitly moving volume to a generic separate pane works, and returning it to the main pane restores the band;
 - chart settings Canvas has no volume up/down/opacity controls and the settings object has no volume keys;
 - 2×2 cells keep volume in each main pane, aligned to each cell's time axis;
+- EMA cycles through histogram/columns/cross/circles/area/area-breaks/step/line-breaks/step-breaks/step-diamonds with screenshots;
+- indicator-level labels/values/inputs/precision apply once, never as per-plot duplicates, and survive reload;
+- double-click opens EMA, RSI, MACD, volume, and price-label settings for the exact instance, including duplicate instances;
+- drawing settings take precedence over a study under the pointer; empty-chart double-click still resets the view;
 - duplicate SMA instances get unique ids and distinct legend labels;
 - the settings dialog exposes all five sections with schema-generated rows for SMA/BB/RSI/MACD/volume/VPVR/VWAP;
 - bounded/percent scale changes leave the main price scale untouched;

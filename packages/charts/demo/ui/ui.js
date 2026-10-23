@@ -881,6 +881,10 @@ export function mountApp(root) {
       pane: form.pane,
       scale: form.scale,
       plots: form.plots,
+      precision: form.precision,
+      labelsOnPriceScale: form.labelsOnPriceScale,
+      valuesInStatusLine: form.valuesInStatusLine,
+      inputsInStatusLine: form.inputsInStatusLine,
     });
     renderActiveStudies();
     workspace?.scheduleSave();
@@ -988,7 +992,7 @@ export function mountApp(root) {
     }
 
     const generic = data.genericStudies ?? [];
-    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
+    const signature = `${data.symbol}|${data.timeframe}|${data.chartType}|${generic.map((study) => `${study.id}:${study.label}:${study.visible}:${study.pane}:${study.scale}:${study.valuesInStatusLine}:${study.inputsInStatusLine}:${study.inputsLabel ?? ""}:${study.error ?? ""}:${study.warning ?? ""}`).join(",")}`;
     if (signature !== legendSignature) {
       legendSignature = signature;
       legendNodes.studies.innerHTML = "";
@@ -1020,6 +1024,7 @@ export function mountApp(root) {
         }
         const plotNodes = new Map();
         for (const plot of study.plots) {
+          if (!study.valuesInStatusLine) continue;
           const plotNode = document.createElement("span");
           plotNode.className = "legend__study-plot";
           plotNode.title = `${plot.title}: ${plot.visible ? "shown" : "hidden"}`;
@@ -1035,7 +1040,7 @@ export function mountApp(root) {
           node.appendChild(plotNode);
           plotNodes.set(plot.id, { value, node: plotNode });
         }
-        if (!study.plots.length) {
+        if (!study.plots.length && study.valuesInStatusLine) {
           const value = document.createElement("b");
           value.textContent = study.error ? "!" : study.warning ? "!" : study.value;
           node.appendChild(value);
@@ -1554,6 +1559,10 @@ export function mountApp(root) {
       onDrawingSettings: ({ id, type }) => {
         if (!isActiveCell(cell)) return;
         drawingSettings?.open(id, type === "text" || type === "callout" ? "text" : "style");
+      },
+      onStudySettings: ({ id }) => {
+        if (!isActiveCell(cell)) return;
+        openStudySettings(id);
       },
       onTool: (tool) => {
         cellUiFor(cell).tool = tool;

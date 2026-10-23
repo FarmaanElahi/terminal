@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 113 passing
+### 3.1 Unit tests: 124 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -222,6 +222,22 @@ pnpm --filter @terminal/charts demo:check
 | PLT-02 | Plugin gate | Safe capabilities register; network capability rejects |
 | PLT-03 | Telemetry | Opt-in recording and disable switch |
 
+#### `tests/unit/workspace.test.ts` — 11 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| WS-01 | Preset counts | Layouts cover 1, 2, 3, 4, 5, 6 and 8 cells; flexible 3×3 selects 5–9 |
+| WS-02 | Layout transitions | Existing cells are reused; only the missing tail is created or removed |
+| WS-03 | Active fallback | Removing the active cell selects the first surviving cell |
+| WS-04 | Flexible counts | 3×3 honors requested counts and transitions back to 2×4 |
+| WS-05 | Persistence round trip | Layout/cells/active/sync/viewport serialize and restore |
+| WS-06 | Defensive restore | Bad JSON/version, duplicate ids, unknown enums and short cells are repaired or rejected |
+| WS-07 | Directional sync | Passive cells never originate a fan-out |
+| WS-08 | Flag gating | A disabled flag produces no dispatch |
+| WS-09 | Drawing scope | Drawings copy only between identical `symbol-timeframe` keys |
+| WS-10 | Time vs viewport | Explicit pan/zoom wins when both flags are on |
+| WS-11 | Loop suppression | Nested dispatch and passive origins are rejected |
+
 ### 3.2 Integration tests
 
 `tests/integration/` separates cross-module pipelines from unit behavior.
@@ -230,6 +246,7 @@ pnpm --filter @terminal/charts demo:check
 | --- | --- | --- |
 | `pipeline.test.ts` | 2 | Feed → prepared data → multi-study evaluation → compare/replay → chart document |
 | `stress.test.ts` | 5 | Malformed 10k data, study stack timing, 1k replay seeks, alert dedupe, document rejection |
+| `workspace-persistence.test.ts` | 2 | Workspace layout/cell/active/sync round trip plus per-cell chart documents; corrupt storage fallback |
 
 Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
@@ -258,7 +275,13 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
 - keyboard-only trend-line placement and undo; drawings survive reload;
 - 500 drawings load and render within the reference frame budget;
-- responsive smoke at 768/390/320 widths has no horizontal overflow;
+- a 2×2 workspace creates four charts, preserves independent symbols, and switches active cells;
+- symbol, interval, chart-type, crosshair, time and pan/zoom sync update linked cells without console errors;
+- drawings sync copies within the matching symbol/timeframe bucket and skips a different interval;
+- workspace layout, per-cell state, active cell, sync flags, viewport and drawings survive reload;
+- layout transitions preserve the first chart while reconciling 1×1, 2×4, flexible 3×3 and 1×2 counts;
+- reset returns to 1×1 with all sync flags off and chart storage cleared;
+- responsive smoke at 768/390/320 widths and a 2×2 grid at 1440/768/390/320 have no horizontal overflow;
 - screenshots are written for every chart type, theme, volume pane, study panes, all-tool state, compare, and responsive breakpoints;
 - `dist/visual-manifest.json` records byte counts and SHA-256 hashes for the generated screenshot set.
 

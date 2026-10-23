@@ -35,6 +35,9 @@ page.on("pageerror", (error) => consoleErrors.push(error.stack ?? error.message)
 await page.goto(url, { waitUntil: "networkidle" });
 await page.evaluate(() => {
   localStorage.removeItem("meridian:drawings:v1");
+  localStorage.removeItem("meridian:drawings:v1:state");
+  localStorage.removeItem("meridian:workspace:v1");
+  localStorage.removeItem("meridian:workspace:panel");
   localStorage.removeItem("meridian:theme");
 });
 await page.reload({ waitUntil: "networkidle" });
@@ -648,6 +651,304 @@ const stress = await page.evaluate(async () => {
 report.stress = stress;
 if (stress.drawings !== 500) throw new Error("Stress document did not load 500 drawings.");
 
+
+// Multi-chart workspace: layout, active cell, directional sync, scoped
+// drawings, pan/zoom, crosshair, time alignment, and reload persistence.
+await page.evaluate(() => window.__chart.setTimeframe("1D"));
+await page.waitForFunction(() => window.__chart.timeframe === "1D" && window.__chart.store.length > 0);
+await page.waitForTimeout(300);
+await page.evaluate(() => {
+  window.__workspace.getChart("cell-1").importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+  window.__workspace.saveNow();
+});
+if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
+await page.locator('[data-workspace-layout="2x2"]').click();
+await page.waitForFunction(() =>
+  document.querySelectorAll(".chart-cell").length === 4 &&
+  window.__workspace.cells.every((cell) => cell.chart?.preparedSeries.bars.length > 0),
+);
+await page.waitForTimeout(250);
+report.workspaceLayout = await page.evaluate(() => {
+  const workspace = window.__workspace;
+  return {
+    layout: workspace.state.layout,
+    active: workspace.activeCellId,
+    activeCells: document.querySelectorAll(".chart-cell.is-active").length,
+    cells: workspace.cells.map((cell) => ({
+      id: cell.id,
+      symbol: cell.chart.symbol,
+      timeframe: cell.chart.timeframe,
+      chartType: cell.chart.chartType,
+      bars: cell.chart.store.length,
+    })),
+  };
+});
+if (report.workspaceLayout.cells.length !== 4 || report.workspaceLayout.activeCells !== 1) {
+  throw new Error("2x2 workspace did not create four cells with one active cell.");
+}
+if (new Set(report.workspaceLayout.cells.map((cell) => cell.symbol)).size < 2) {
+  throw new Error("Workspace cells did not keep independent symbols.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-workspace-2x2.png"), fullPage: false });
+
+await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
+await page.waitForTimeout(150);
+report.workspaceActiveCell = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  chartMatches: window.__chart === window.__workspace.getChart("cell-2"),
+  summary: document.querySelector("#workspace-active")?.innerText ?? "",
+}));
+if (report.workspaceActiveCell.active !== "cell-2" || !report.workspaceActiveCell.chartMatches) {
+  throw new Error("Clicking a cell did not make it the active chart.");
+}
+if (!/cell\s*02/i.test(report.workspaceActiveCell.summary)) {
+  throw new Error("Workspace panel did not show the active cell.");
+}
+
+await page.locator('[data-workspace-sync="symbol"]').check({ force: true });
+await page.locator("#symbol-select").selectOption("AAPL");
+await page.waitForFunction(
+  () => window.__workspace.cells.every((cell) => cell.chart.symbol === "AAPL"),
+  null,
+  { timeout: 5000 },
+);
+await page.waitForTimeout(250);
+report.workspaceSymbolSync = await page.evaluate(() => ({
+  symbols: window.__workspace.cells.map((cell) => cell.chart.symbol),
+  lastSync: window.__workspace.lastSync,
+}));
+if (report.workspaceSymbolSync.symbols.some((symbol) => symbol !== "AAPL")) {
+  throw new Error("Symbol sync did not update every linked chart.");
+}
+
+await page.locator('[data-workspace-sync="viewport"]').check({ force: true });
+const activeHost = await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-host').boundingBox();
+const beforePan = await page.evaluate(() => {
+  const cell = window.__workspace.getCell("cell-2");
+  return { firstBar: cell.chart.timeScale.firstBar, barSpacing: cell.chart.timeScale.barSpacing };
+});
+await page.mouse.move(activeHost.x + activeHost.width * 0.55, activeHost.y + activeHost.height * 0.45);
+await page.mouse.wheel(0, -240);
+await page.waitForFunction((previous) => {
+  const first = window.__workspace.getCell("cell-1")?.chart;
+  const second = window.__workspace.getCell("cell-2")?.chart;
+  if (!first || !second) return false;
+  const mirrored = Math.abs(first.timeScale.firstBar - second.timeScale.firstBar) <= 0.01
+    && Math.abs(first.timeScale.barSpacing - second.timeScale.barSpacing) <= 0.01;
+  const moved = Math.abs(second.timeScale.firstBar - previous.firstBar) > 0.01
+    || Math.abs(second.timeScale.barSpacing - previous.barSpacing) > 0.01;
+  return mirrored && moved;
+}, beforePan, { timeout: 5000 });
+await page.waitForTimeout(200);
+report.workspacePanZoom = await page.evaluate(() => window.__workspace.cells.map((cell) => ({
+  id: cell.id,
+  firstBar: cell.chart.timeScale.firstBar,
+  barSpacing: cell.chart.timeScale.barSpacing,
+})));
+const panByCell = new Map(report.workspacePanZoom.map((cell) => [cell.id, cell]));
+const cellOne = panByCell.get("cell-1");
+const cellTwo = panByCell.get("cell-2");
+if (!cellOne || !cellTwo || Math.abs(cellOne.firstBar - cellTwo.firstBar) > 0.01 || Math.abs(cellOne.barSpacing - cellTwo.barSpacing) > 0.01) {
+  throw new Error(`Pan/zoom sync did not mirror first bar and spacing: ${JSON.stringify({ beforePan, cellOne, cellTwo })}`);
+}
+
+await page.locator('[data-workspace-sync="crosshair"]').check({ force: true });
+await page.mouse.move(activeHost.x + activeHost.width * 0.4, activeHost.y + activeHost.height * 0.5);
+await page.waitForFunction(() => window.__workspace.lastSync?.kind === "crosshair", null, { timeout: 3000 });
+await page.waitForTimeout(200);
+report.workspaceCrosshair = await page.evaluate(() => window.__workspace.cells.map((cell) => ({
+  id: cell.id,
+  index: cell.chart.hover?.index ?? null,
+  time: cell.chart.hover ? cell.chart.preparedSeries.bars[cell.chart.hover.index]?.t ?? null : null,
+})));
+const hoverOne = report.workspaceCrosshair.find((cell) => cell.id === "cell-1");
+const hoverTwo = report.workspaceCrosshair.find((cell) => cell.id === "cell-2");
+if (!hoverOne?.time || !hoverTwo?.time || hoverOne.time !== hoverTwo.time) {
+  throw new Error("Crosshair sync did not align the hovered timestamp.");
+}
+
+await page.locator('[data-workspace-sync="viewport"]').uncheck({ force: true });
+await page.locator('[data-workspace-sync="time"]').check({ force: true });
+await page.evaluate(() => window.__chart.setViewport({ firstBar: 500, barSpacing: 8 }));
+await page.waitForTimeout(500);
+report.workspaceTimeSync = await page.evaluate(() => window.__workspace.cells.map((cell) => ({
+  id: cell.id,
+  firstBar: cell.chart.timeScale.firstBar,
+  time: cell.chart.preparedSeries.bars[Math.max(0, Math.floor(cell.chart.timeScale.firstBar))]?.t ?? null,
+})));
+const timeOne = report.workspaceTimeSync.find((cell) => cell.id === "cell-1");
+const timeThree = report.workspaceTimeSync.find((cell) => cell.id === "cell-3");
+if (!timeOne || !timeThree || timeOne.time == null || timeThree.time == null) {
+  throw new Error("Time sync did not produce visible timestamps.");
+}
+if (Math.abs(timeOne.time - timeThree.time) > 8 * 24 * 60 * 60 * 1000) {
+  throw new Error("Time sync did not align the visible window.");
+}
+
+await page.evaluate(() => {
+  for (const cell of window.__workspace.cells) {
+    cell.chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
+  }
+});
+await page.locator('[data-workspace-sync="drawings"]').check({ force: true });
+await page.evaluate(() => {
+  const chart = window.__chart;
+  const first = chart.store.at(0)?.t ?? 0;
+  const last = chart.store.last()?.t ?? first;
+  chart.addDrawing({
+    id: "workspace-sync-line",
+    type: "trendline",
+    points: [{ t: first, price: 40 }, { t: last, price: 60 }],
+    color: null,
+    width: 1.5,
+  });
+});
+await page.waitForFunction(() => window.__workspace.getChart("cell-1").drawings.length === 1, null, { timeout: 3000 });
+await page.waitForTimeout(200);
+report.workspaceDrawingsSync = await page.evaluate(() => window.__workspace.cells.map((cell) => ({
+  id: cell.id,
+  key: cell.chart.key(),
+  drawings: cell.chart.drawings.length,
+})));
+const drawingOne = report.workspaceDrawingsSync.find((cell) => cell.id === "cell-1");
+const drawingThree = report.workspaceDrawingsSync.find((cell) => cell.id === "cell-3");
+if (!drawingOne || drawingOne.drawings !== 1) {
+  throw new Error("Drawings sync did not copy to the matching symbol/timeframe bucket.");
+}
+if (!drawingThree || drawingThree.drawings !== 0) {
+  throw new Error("Drawings sync leaked into a different symbol/timeframe bucket.");
+}
+
+await page.evaluate(() => window.__workspace.saveNow());
+const workspaceBeforeReload = await page.evaluate(() => ({
+  layout: window.__workspace.state.layout,
+  active: window.__workspace.activeCellId,
+  sync: window.__workspace.state.sync,
+  cells: window.__workspace.cells.map((cell) => ({
+    id: cell.id,
+    symbol: cell.chart.symbol,
+    timeframe: cell.chart.timeframe,
+    chartType: cell.chart.chartType,
+    firstBar: cell.chart.timeScale.firstBar,
+    barSpacing: cell.chart.timeScale.barSpacing,
+    drawings: cell.chart.drawings.length,
+  })),
+}));
+await page.reload({ waitUntil: "networkidle" });
+await page.waitForTimeout(1500);
+report.workspacePersistence = {
+  before: workspaceBeforeReload,
+  after: await page.evaluate(() => ({
+    layout: window.__workspace.state.layout,
+    active: window.__workspace.activeCellId,
+    sync: window.__workspace.state.sync,
+    activeChartMatches: window.__chart === window.__workspace.getChart(window.__workspace.activeCellId),
+    cells: window.__workspace.cells.map((cell) => ({
+      id: cell.id,
+      symbol: cell.chart.symbol,
+      timeframe: cell.chart.timeframe,
+      chartType: cell.chart.chartType,
+      firstBar: cell.chart.timeScale.firstBar,
+      barSpacing: cell.chart.timeScale.barSpacing,
+      drawings: cell.chart.drawings.length,
+    })),
+  })),
+};
+const restored = report.workspacePersistence.after;
+if (restored.layout !== workspaceBeforeReload.layout || restored.active !== workspaceBeforeReload.active || !restored.activeChartMatches) {
+  throw new Error("Workspace layout or active cell did not survive reload.");
+}
+if (JSON.stringify(restored.sync) !== JSON.stringify(workspaceBeforeReload.sync)) {
+  throw new Error("Workspace sync flags did not survive reload.");
+}
+for (const before of workspaceBeforeReload.cells) {
+  const after = restored.cells.find((cell) => cell.id === before.id);
+  if (!after || after.symbol !== before.symbol || after.timeframe !== before.timeframe || after.chartType !== before.chartType || after.drawings !== before.drawings) {
+    throw new Error(`Workspace cell ${before.id} did not restore its independent state.`);
+  }
+  if (after.id === "cell-1" || after.id === "cell-2") {
+    if (Math.abs(after.firstBar - before.firstBar) > 0.5 || Math.abs(after.barSpacing - before.barSpacing) > 0.1) {
+      throw new Error(`Workspace cell ${before.id} viewport did not restore: ${JSON.stringify({ before, after })}`);
+    }
+  }
+}
+
+if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
+await page.locator('[data-workspace-sync="interval"]').check({ force: true });
+await page.locator('[data-timeframe="1W"]').click();
+await page.waitForFunction(
+  () => window.__workspace.cells.every((cell) => cell.chart.timeframe === "1W"),
+  null,
+  { timeout: 5000 },
+);
+report.workspaceIntervalSync = await page.evaluate(() => window.__workspace.cells.map((cell) => cell.chart.timeframe));
+if (report.workspaceIntervalSync.some((timeframe) => timeframe !== "1W")) {
+  throw new Error("Interval sync did not update every linked chart.");
+}
+
+await page.locator('[data-workspace-sync="chartType"]').check({ force: true });
+await page.locator("#chart-type-select").selectOption("area");
+await page.waitForFunction(
+  () => window.__workspace.cells.every((cell) => cell.chart.chartType === "area"),
+  null,
+  { timeout: 5000 },
+);
+report.workspaceChartTypeSync = await page.evaluate(() => window.__workspace.cells.map((cell) => cell.chart.chartType));
+if (report.workspaceChartTypeSync.some((chartType) => chartType !== "area")) {
+  throw new Error("Chart-type sync did not update every linked chart.");
+}
+await page.locator('[data-workspace-sync="interval"]').uncheck({ force: true });
+await page.locator('[data-workspace-sync="chartType"]').uncheck({ force: true });
+
+report.workspaceTransitions = [];
+await page.evaluate(() => {
+  window.__workspace.getChart("cell-1").__preserved = "yes";
+});
+for (const [layout, count] of [["1x1", undefined], ["2x4", undefined], ["3x3", 5], ["3x3", 8], ["1x2", undefined]]) {
+  const result = await page.evaluate(([nextLayout, nextCount]) => window.__workspace.setLayout(nextLayout, nextCount), [layout, count]);
+  await page.waitForTimeout(350);
+  const snapshot = await page.evaluate(() => ({
+    layout: window.__workspace.state.layout,
+    cells: window.__workspace.cells.length,
+    domCells: document.querySelectorAll(".chart-cell").length,
+    active: window.__workspace.activeCellId,
+    preserved: window.__workspace.getChart("cell-1")?.__preserved ?? null,
+  }));
+  report.workspaceTransitions.push({ requested: layout, count: count ?? null, result, snapshot });
+  if (snapshot.layout !== layout || snapshot.cells !== snapshot.domCells) {
+    throw new Error(`Workspace layout ${layout} did not reconcile state and DOM.`);
+  }
+  if (snapshot.preserved !== "yes") {
+    throw new Error(`Workspace layout ${layout} did not preserve the existing first chart.`);
+  }
+}
+if (report.workspaceTransitions.find((item) => item.requested === "2x4")?.snapshot.cells !== 8) {
+  throw new Error("2x4 layout did not create eight cells.");
+}
+if (report.workspaceTransitions.filter((item) => item.requested === "3x3").some((item) => item.snapshot.cells !== item.count)) {
+  throw new Error("Flexible 3x3 layout did not honor its cell count.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-workspace-final.png"), fullPage: false });
+
+if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
+await page.locator("#reset-workspace").click();
+await page.waitForTimeout(800);
+report.workspaceReset = await page.evaluate(() => ({
+  layout: window.__workspace.state.layout,
+  cells: window.__workspace.cells.length,
+  active: window.__workspace.activeCellId,
+  sync: window.__workspace.state.sync,
+  symbol: window.__chart.symbol,
+  drawings: window.__chart.drawings.length,
+  domCells: document.querySelectorAll(".chart-cell").length,
+}));
+if (report.workspaceReset.layout !== "1x1" || report.workspaceReset.cells !== 1 || report.workspaceReset.active !== "cell-1" || report.workspaceReset.domCells !== 1) {
+  throw new Error("Workspace reset did not return to a single default cell.");
+}
+if (Object.values(report.workspaceReset.sync).some(Boolean)) {
+  throw new Error("Workspace reset did not clear synchronization flags.");
+}
+
 report.finalErrors = consoleErrors;
 console.log(JSON.stringify(report, null, 2));
 
@@ -670,8 +971,43 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
     chartHeight: document.querySelector("#chart-host")?.getBoundingClientRect().height,
     topbarHeight: document.querySelector(".topbar")?.getBoundingClientRect().height,
   }));
+  if (layout.scroll.width > layout.viewport.width) {
+    throw new Error(`${name} single-chart shell overflows horizontally: ${layout.scroll.width} > ${layout.viewport.width}`);
+  }
+  if (await page.locator("#workspace-panel").isHidden()) await page.locator("#workspace-btn").click();
+  await page.locator('[data-workspace-layout="2x2"]').click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".chart-cell").length === 4 &&
+      window.__workspace.cells.every((cell) => cell.chart?.preparedSeries.bars.length > 0),
+    null,
+    { timeout: 5000 },
+  );
+  await page.waitForTimeout(350);
+  await page.locator("#close-workspace").click();
+  await page.waitForTimeout(250);
+  const workspaceLayout = await page.evaluate(() => {
+    const grid = document.querySelector("#workspace-grid");
+    const cells = [...document.querySelectorAll(".chart-cell")];
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: innerWidth,
+      gridScrollWidth: grid?.scrollWidth ?? 0,
+      gridClientWidth: grid?.clientWidth ?? 0,
+      cells: cells.length,
+      minCellWidth: Math.min(...cells.map((cell) => cell.getBoundingClientRect().width)),
+      minCellHeight: Math.min(...cells.map((cell) => cell.getBoundingClientRect().height)),
+      maxCellRight: Math.max(...cells.map((cell) => cell.getBoundingClientRect().right)),
+      canvases: document.querySelectorAll("canvas").length,
+    };
+  });
+  if (workspaceLayout.scrollWidth > workspaceLayout.viewportWidth || workspaceLayout.gridScrollWidth > workspaceLayout.gridClientWidth + 1) {
+    throw new Error(`${name} workspace grid overflows horizontally.`);
+  }
+  if (workspaceLayout.cells !== 4 || workspaceLayout.minCellWidth < 200 || workspaceLayout.minCellHeight < 265 || workspaceLayout.maxCellRight > workspaceLayout.viewportWidth + 0.5) {
+    throw new Error(`${name} workspace cells did not fit the viewport or minimum chart size.`);
+  }
   await page.screenshot({ path: path.join(root, `dist/shot-${name}.png`), fullPage: false });
-  console.log(JSON.stringify({ [name]: { layout, errors } }, null, 2));
+  console.log(JSON.stringify({ [name]: { layout, workspaceLayout, errors } }, null, 2));
   await page.close();
 }
 

@@ -3,6 +3,8 @@ export type {
   AtlasChartEventName,
   AtlasChartOptions,
   ChartFeed,
+  CrosshairPayload,
+  DrawingsPayload,
   DrawingPatch,
   HistoryPayload,
   LegendPayload,
@@ -10,6 +12,7 @@ export type {
   SelectionPayload,
   StatusPayload,
   SymbolPayload,
+  ViewportPayload,
   ViewportSnapshot,
 } from "./chart.js";
 export type { AlertDefinition, AlertEvent } from "./core/alerts.js";

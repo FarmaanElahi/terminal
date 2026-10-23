@@ -11,7 +11,11 @@ const result = await build({
   target: ["es2020"],
   write: false,
   sourcemap: false,
+  // Keep identifiers for useful browser stack traces while trimming the
+  // whitespace/syntax overhead so the multi-chart shell stays under budget.
   minify: false,
+  minifyWhitespace: true,
+  minifySyntax: true,
   legalComments: "none",
 });
 

@@ -1,4 +1,4 @@
-import { AtlasChart } from "../../src/chart.js";
+import { mountWorkspace } from "./workspace.js";
 import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
 import { effectiveDrawingStyle } from "../../src/core/drawings.js";
@@ -42,6 +42,7 @@ function chartTypeLabel(chartType) {
 
 export function mountApp(root) {
   const savedTheme = safeStorageGet("meridian:theme") || "dark";
+  const hadSavedWorkspace = safeStorageGet("meridian:workspace:v1") !== null;
   const app = document.createElement("div");
   app.className = "app";
   app.dataset.theme = savedTheme;
@@ -91,6 +92,9 @@ export function mountApp(root) {
         <button type="button" class="btn btn--ghost" id="indicators-btn" aria-haspopup="dialog" aria-expanded="false">
           ${icon("sliders", 17)}<span class="btn__label">Indicators</span><span class="count" id="study-count">3</span>
         </button>
+        <button type="button" class="btn btn--ghost" id="workspace-btn" aria-controls="workspace-panel" aria-expanded="false">
+          ${icon("grid", 17)}<span class="btn__label">Workspace</span><span class="count" id="workspace-count">1</span>
+        </button>
         <button type="button" class="btn btn--ghost" id="scale-btn" title="Price scale: linear, log or percent">Linear</button>
         <button type="button" class="icon-btn" id="appearance-btn" aria-label="Chart appearance settings" aria-haspopup="dialog" aria-expanded="false">${icon("gear", 17)}</button>
         <button type="button" class="icon-btn" id="theme-btn" aria-label="Toggle theme"></button>
@@ -98,7 +102,7 @@ export function mountApp(root) {
       </div>
     </header>
 
-    <main class="workspace">
+    <main class="workspace" id="workspace">
       <aside class="toolrail" aria-label="Drawing tools">
         ${TOOL_META.map((tool) => `
           <button type="button" class="tool ${tool.id === "cursor" ? "is-active" : ""}" data-tool="${tool.id}" aria-label="${tool.label}" data-tip="${tool.label} (${tool.shortcut})">
@@ -121,8 +125,8 @@ export function mountApp(root) {
         <input type="file" id="drawings-file" accept="application/json,.json" hidden>
       </aside>
 
-      <section class="chart-shell" aria-label="Chart">
-        <div class="chart-host" id="chart-host"></div>
+      <section class="chart-shell" aria-label="Chart workspace">
+        <div class="workspace-grid" id="workspace-grid"></div>
         <div class="tool-hint" id="tool-hint" hidden>Click to place · Esc to cancel</div>
         <div class="drawing-style" id="drawing-style" hidden>
           <div class="drawing-style__head">
@@ -184,6 +188,68 @@ export function mountApp(root) {
         </div>
 
       </section>
+
+      <aside class="workspace-panel" id="workspace-panel" aria-label="Workspace" hidden>
+        <div class="workspace-panel__head">
+          <div>
+            <div class="workspace-panel__eyebrow">Multi-chart</div>
+            <h2 class="workspace-panel__title">Workspace</h2>
+          </div>
+          <button type="button" class="icon-btn icon-btn--small" id="close-workspace" aria-label="Close workspace panel">${icon("close", 15)}</button>
+        </div>
+        <div class="workspace-panel__body">
+          <section class="workspace-section">
+            <div class="workspace-section__head">
+              <span class="workspace-section__title">Layout</span>
+              <span class="workspace-section__hint" id="workspace-layout-hint">1 chart</span>
+            </div>
+            <div class="layout-picker" id="workspace-layouts" role="group" aria-label="Chart layout"></div>
+            <label class="workspace-flex" id="workspace-flex-row" hidden>
+              <span>Cells</span>
+              <select id="workspace-flex-count" aria-label="Flexible chart count">
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="workspace-section">
+            <div class="workspace-section__head">
+              <span class="workspace-section__title">Sync</span>
+              <span class="workspace-section__hint">Active chart origin</span>
+            </div>
+            <div class="sync-list" id="workspace-sync"></div>
+            <p class="workspace-note">Changes flow one way, from the active cell to linked cells. Drawings copy only between charts showing the same symbol and interval; mismatched cells keep their own annotations.</p>
+          </section>
+
+          <section class="workspace-section">
+            <div class="workspace-section__head">
+              <span class="workspace-section__title">Active chart</span>
+              <span class="workspace-section__hint">Quick actions</span>
+            </div>
+            <div class="workspace-active" id="workspace-active"></div>
+            <div class="workspace-actions">
+              <button type="button" class="btn btn--ghost" id="workspace-fit">Fit content</button>
+              <button type="button" class="btn btn--ghost" id="workspace-latest">Latest bars</button>
+              <button type="button" class="btn btn--ghost" id="workspace-appearance">Appearance</button>
+              <button type="button" class="btn btn--ghost" id="workspace-indicators">Studies</button>
+            </div>
+          </section>
+
+          <section class="workspace-section">
+            <div class="workspace-section__head">
+              <span class="workspace-section__title">Cells</span>
+              <span class="workspace-section__hint">Click to activate</span>
+            </div>
+            <div class="workspace-cell-list" id="workspace-cell-list"></div>
+          </section>
+
+          <button type="button" class="btn btn--ghost workspace-reset" id="reset-workspace">Reset workspace and chart storage</button>
+        </div>
+      </aside>
     </main>
 
     <footer class="statusbar">
@@ -389,7 +455,14 @@ export function mountApp(root) {
   root.appendChild(app);
 
   const $ = (id) => app.querySelector(`#${id}`);
-  const chartHost = $("chart-host");
+  const workspaceEl = $("workspace");
+  const chartShell = app.querySelector(".chart-shell");
+  const workspaceGrid = $("workspace-grid");
+  const workspacePanel = $("workspace-panel");
+  const workspaceButton = $("workspace-btn");
+  const workspaceCount = $("workspace-count");
+  const workspaceLayoutHint = $("workspace-layout-hint");
+  const legend = $("legend");
   const legendNodes = {
     symbol: $("legend-symbol"),
     timeframe: $("legend-tf"),
@@ -468,6 +541,9 @@ export function mountApp(root) {
   let legendSignature = "";
   const legendStudyNodes = new Map();
   let chart = null;
+  let workspace = null;
+  const cellUi = new Map();
+  const overlayNodes = [legend, toolHint, drawingStyle, replayBar, loading];
 
   function updateScaleButton(mode) {
     const percentChart = chart?.chartType === "drawdown";
@@ -508,9 +584,11 @@ export function mountApp(root) {
       quickStudyIds.delete(key);
     }
     renderActiveStudies();
+    workspace?.scheduleSave();
   }
 
   function hydrateQuickStudies() {
+    quickStudyIds.clear();
     const evaluations = chart.getStudyEvaluations();
     for (const meta of STUDY_META) {
       const match = evaluations.find(
@@ -547,6 +625,7 @@ export function mountApp(root) {
       remove.addEventListener("click", () => {
         chart?.removeStudy(evaluation.instance.id);
         renderActiveStudies();
+        workspace?.scheduleSave();
       });
       row.append(label, remove);
       row.insertBefore(settings, remove);
@@ -567,6 +646,7 @@ export function mountApp(root) {
 
   function renderCompare() {
     if (!activeCompare) return;
+    compareSeries = chart ? [...chart.compareSeries] : [];
     activeCompare.innerHTML = "";
     for (const series of compareSeries) {
       const row = document.createElement("div");
@@ -785,6 +865,7 @@ export function mountApp(root) {
       plots,
     });
     renderActiveStudies();
+    workspace?.scheduleSave();
     closeStudySettings();
     toast("Indicator settings applied");
   }
@@ -905,7 +986,11 @@ export function mountApp(root) {
     const next = THEME_ORDER[(THEME_ORDER.indexOf(safeTheme) + 1) % THEME_ORDER.length];
     themeBtn.setAttribute("aria-label", `Theme: ${THEME_LABELS[safeTheme]}. Switch to ${THEME_LABELS[next]}`);
     safeStorageSet("meridian:theme", safeTheme);
-    chart?.setTheme(safeTheme);
+    if (workspace) {
+      for (const cell of workspace.cells) cell.chart?.setTheme(safeTheme);
+    } else {
+      chart?.setTheme(safeTheme);
+    }
   }
 
   function toast(message) {
@@ -1153,81 +1238,214 @@ export function mountApp(root) {
     $("help-btn").focus();
   }
 
-  chart = new AtlasChart(chartHost, {
-    theme: savedTheme,
-    storageKey: "meridian:drawings:v1",
-    studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: true },
-    onTextRequest: (tool) => {
-      const fallback = tool === "text" ? "Text" : "Note";
-      if (typeof window.prompt !== "function") return fallback;
-      return window.prompt(tool === "text" ? "Text label" : "Callout label", fallback);
+  function cellUiFor(cell) {
+    let ui = cellUi.get(cell.id);
+    if (!ui) {
+      ui = {};
+      cellUi.set(cell.id, ui);
+    }
+    return ui;
+  }
+
+  function isActiveCell(cell) {
+    return !!chart && (workspace ? workspace.getChart(cell.id) === chart : cell.chart === chart);
+  }
+
+  function applyToolUi(tool) {
+    toolButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.tool === tool));
+    const definition = TOOL_META.find((item) => item.id === tool);
+    const isCursor = tool === "cursor";
+    toolHint.hidden = isCursor;
+    if (!isCursor) {
+      toolHint.textContent =
+        tool === "polyline"
+          ? `${definition?.label ?? "Polyline"}: click points · Enter or double-click to finish · Esc to cancel`
+          : tool === "text" || tool === "callout"
+            ? `${definition?.label ?? "Text"}: click to place · Esc to cancel`
+            : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
+    }
+  }
+
+  function resetLegend(target) {
+    legendSignature = "";
+    legendNodes.symbol.textContent = target.symbol;
+    legendNodes.timeframe.textContent = target.timeframe;
+    legendNodes.type.textContent = chartTypeLabel(target.chartType);
+    for (const node of [legendNodes.o, legendNodes.h, legendNodes.l, legendNodes.c]) node.textContent = "—";
+    if (legendNodes.derived) legendNodes.derived.hidden = true;
+    legendNodes.change.textContent = "—";
+    legendNodes.change.classList.remove("is-up", "is-down");
+    legendNodes.volume.textContent = "—";
+    legendNodes.studies.innerHTML = "";
+    legendStudyNodes.clear();
+  }
+
+  function syncShellToActive(cell) {
+    if (!cell?.chart) return;
+    chart = cell.chart;
+    window.__chart = chart;
+    if (cell.element) {
+      for (const node of overlayNodes) cell.element.appendChild(node);
+    }
+    const ui = cellUiFor(cell);
+    if (ui.legend) updateLegend(ui.legend);
+    else resetLegend(chart);
+    symbolSelect.value = chart.symbol;
+    timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === chart.timeframe));
+    chartTypeSelect.value = chart.chartType;
+    updateScaleButton(chart.scaleMode);
+    quickStudyIds.clear();
+    hydrateQuickStudies();
+    renderActiveStudies();
+    compareSeries = [...chart.compareSeries];
+    renderCompare();
+    renderDrawingStyle();
+    renderAppearance();
+    undoBtn.disabled = !chart.history.canUndo;
+    redoBtn.disabled = !chart.history.canRedo;
+    deleteBtn.disabled = !chart.selectedId;
+    applyToolUi(chart.tool);
+    if (volumePaneInput) volumePaneInput.checked = !!chart.volumePane;
+    const volumeInput = studyInputs.find((input) => input.dataset.study === "volume");
+    if (volumeInput) volumeInput.checked = !!chart.studies.volume;
+    loadingLabel.textContent = `Loading ${chart.symbol} · ${chart.timeframe}`;
+    loading.classList.toggle("is-hidden", !ui.loading);
+    renderAlerts();
+    stopReplayTimer();
+    replayPlaying = false;
+    syncReplay(chart.getReplay());
+    $("status-bars").textContent = `${chart.symbol} · ${chart.timeframe} · ${chart.store.length.toLocaleString("en-US")} bars`;
+    if (!studySettingsModal.hidden) studySettingsModal.hidden = true;
+  }
+
+  function chartOptionsForCell(cell) {
+    return {
+      symbol: cell.symbol,
+      timeframe: cell.timeframe,
+      chartType: cell.chartType,
+      chartTypeOptions: cell.chartTypeOptions,
+      theme: app.dataset.theme || savedTheme,
+      settings: cell.settings,
+      studyInstances: cell.studyInstances,
+      volumePane: cell.volumePane,
+      storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
+      studies: { sma20: false, sma50: false, bb: false, rsi: false, volume: true },
+      onTextRequest: (tool) => {
+        const fallback = tool === "text" ? "Text" : "Note";
+        if (typeof window.prompt !== "function") return fallback;
+        return window.prompt(tool === "text" ? "Text label" : "Callout label", fallback);
+      },
+      onLegend: (data) => {
+        cellUiFor(cell).legend = data;
+        if (isActiveCell(cell)) updateLegend(data);
+      },
+      onStatus: (data) => {
+        cellUiFor(cell).status = data;
+        if (isActiveCell(cell)) updateStatus(data);
+      },
+      onLoading: ({ loading: isLoading, symbol, timeframe }) => {
+        cellUiFor(cell).loading = isLoading;
+        if (!isActiveCell(cell)) return;
+        loadingLabel.textContent = `Loading ${symbol} · ${timeframe}`;
+        loading.classList.toggle("is-hidden", !isLoading);
+      },
+      onHistory: ({ canUndo, canRedo }) => {
+        cellUiFor(cell).history = { canUndo, canRedo };
+        if (!isActiveCell(cell)) return;
+        undoBtn.disabled = !canUndo;
+        redoBtn.disabled = !canRedo;
+      },
+      onSelection: ({ hasSelection }) => {
+        cellUiFor(cell).hasSelection = hasSelection;
+        if (!isActiveCell(cell)) return;
+        deleteBtn.disabled = !hasSelection;
+        renderDrawingStyle();
+      },
+      onTool: (tool) => {
+        cellUiFor(cell).tool = tool;
+        if (isActiveCell(cell)) applyToolUi(tool);
+      },
+      onStudies: (studies) => {
+        cellUiFor(cell).studies = { ...studies };
+        if (!isActiveCell(cell)) return;
+        const volumeInput = studyInputs.find((input) => input.dataset.study === "volume");
+        if (volumeInput) volumeInput.checked = !!studies.volume;
+        renderActiveStudies();
+      },
+      onScale: (mode) => {
+        cellUiFor(cell).scaleMode = mode;
+        if (isActiveCell(cell)) updateScaleButton(mode);
+      },
+      onAlert: (events) => {
+        if (!isActiveCell(cell)) return;
+        for (const event of events) toast(`Alert: ${event.message}`);
+        renderAlerts();
+      },
+      onSettings: () => {
+        if (isActiveCell(cell)) renderAppearance();
+      },
+      onSymbol: ({ symbol, timeframe }) => {
+        if (!isActiveCell(cell)) return;
+        symbolSelect.value = symbol;
+        timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === timeframe));
+        $("status-bars").textContent = `${symbol} · ${timeframe}`;
+        legendSignature = "";
+      },
+      onChartType: (chartType) => {
+        if (!isActiveCell(cell)) return;
+        chartTypeSelect.value = chartType;
+        legendNodes.type.textContent = chartTypeLabel(chartType);
+        updateScaleButton(chart?.scaleMode ?? "linear");
+      },
+      onError: () => {
+        if (isActiveCell(cell)) toast("Could not load data");
+      },
+    };
+  }
+
+  workspace = mountWorkspace({
+    grid: workspaceGrid,
+    panel: workspacePanel,
+    workspaceEl,
+    layouts: $("workspace-layouts"),
+    syncList: $("workspace-sync"),
+    flexRow: $("workspace-flex-row"),
+    flexCount: $("workspace-flex-count"),
+    activeSummary: $("workspace-active"),
+    cellList: $("workspace-cell-list"),
+    toggleButton: workspaceButton,
+    closeButton: $("close-workspace"),
+    count: workspaceCount,
+    defaults: { theme: savedTheme, symbol: "NVDA", timeframe: "1D", chartType: "candle" },
+    chartOptions: chartOptionsForCell,
+    onActiveChange: (cell) => syncShellToActive(cell),
+    onDetachChrome: () => {
+      for (const node of overlayNodes) chartShell.appendChild(node);
     },
-    onLegend: updateLegend,
-    onStatus: updateStatus,
-    onLoading: ({ loading: isLoading, symbol, timeframe }) => {
-      loadingLabel.textContent = `Loading ${symbol} · ${timeframe}`;
-      loading.classList.toggle("is-hidden", !isLoading);
+    onStateChange: () => {
+      const count = workspace?.state.cells.length ?? 1;
+      workspaceCount.textContent = String(count);
+      workspaceLayoutHint.textContent = `${count} chart${count === 1 ? "" : "s"}`;
     },
-    onHistory: ({ canUndo, canRedo }) => {
-      undoBtn.disabled = !canUndo;
-      redoBtn.disabled = !canRedo;
-    },
-    onSelection: ({ hasSelection }) => {
-      deleteBtn.disabled = !hasSelection;
-      renderDrawingStyle();
-    },
-    onTool: (tool) => {
-      toolButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.tool === tool));
-      const definition = TOOL_META.find((item) => item.id === tool);
-      const isCursor = tool === "cursor";
-      toolHint.hidden = isCursor;
-      if (!isCursor) {
-        toolHint.textContent =
-          tool === "polyline"
-            ? `${definition?.label ?? "Polyline"}: click points · Enter or double-click to finish · Esc to cancel`
-            : tool === "text" || tool === "callout"
-              ? `${definition?.label ?? "Text"}: click to place · Esc to cancel`
-              : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
-      }
-    },
-    onStudies: (studies) => {
-      const volumeInput = studyInputs.find((input) => input.dataset.study === "volume");
-      if (volumeInput) volumeInput.checked = !!studies.volume;
-      renderActiveStudies();
-    },
-    onScale: (mode) => {
-      updateScaleButton(mode);
-    },
-    onAlert: (events) => {
-      for (const event of events) toast(`Alert: ${event.message}`);
-      renderAlerts();
-    },
-    onSettings: () => renderAppearance(),
-    onSymbol: ({ symbol, timeframe }) => {
-      symbolSelect.value = symbol;
-      timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === timeframe));
-      $("status-bars").textContent = `${symbol} · ${timeframe}`;
-      legendSignature = "";
-    },
-    onChartType: (chartType) => {
-      chartTypeSelect.value = chartType;
-      legendNodes.type.textContent = chartTypeLabel(chartType);
-      updateScaleButton(chart?.scaleMode ?? "linear");
-    },
-    onError: () => toast("Could not load data"),
   });
+  window.__workspace = workspace;
+  window.__chart = chart;
 
   setTheme(savedTheme);
-  updateScaleButton("linear");
+  updateScaleButton(chart?.scaleMode ?? "linear");
   hydrateQuickStudies();
-  for (const key of ["sma20", "sma50", "rsi"]) {
-    if (!quickStudyIds.has(key)) setQuickStudy(key, true);
+  if (!hadSavedWorkspace) {
+    for (const key of ["sma20", "sma50", "rsi"]) {
+      if (!quickStudyIds.has(key)) setQuickStudy(key, true);
+    }
   }
   renderActiveStudies();
   renderAlerts();
   renderCompare();
   renderDrawingStyle();
   renderAppearance();
+  workspaceCount.textContent = String(workspace.state.cells.length);
+  workspaceLayoutHint.textContent = `${workspace.state.cells.length} chart${workspace.state.cells.length === 1 ? "" : "s"}`;
 
   symbolSelect.addEventListener("change", () => {
     clearCompare();
@@ -1336,10 +1554,14 @@ export function mountApp(root) {
       else setQuickStudy(key, input.checked);
     });
   });
-  volumePaneInput?.addEventListener("change", () => chart.setVolumePane(volumePaneInput.checked));
+  volumePaneInput?.addEventListener("change", () => {
+    chart.setVolumePane(volumePaneInput.checked);
+    workspace?.scheduleSave();
+  });
   addStudyBtn.addEventListener("click", () => {
     chart.addStudy(studySelect.value);
     renderActiveStudies();
+    workspace?.scheduleSave();
     toast(`Added ${studySelect.options[studySelect.selectedIndex]?.text ?? "study"}`);
   });
   addCompareBtn.addEventListener("click", () => {
@@ -1413,6 +1635,26 @@ export function mountApp(root) {
     else closeAppearance();
   });
   $("close-appearance").addEventListener("click", closeAppearance);
+  $("workspace-fit").addEventListener("click", () => {
+    chart?.fitContent();
+    toast("Fit content on active chart");
+  });
+  $("workspace-latest").addEventListener("click", () => {
+    chart?.resetView();
+    toast("Active chart scrolled to latest");
+  });
+  $("workspace-appearance").addEventListener("click", openAppearance);
+  $("workspace-indicators").addEventListener("click", openIndicators);
+  $("reset-workspace").addEventListener("click", () => {
+    cellUi.clear();
+    workspace?.reset();
+    hydrateQuickStudies();
+    for (const key of ["sma20", "sma50", "rsi"]) {
+      if (!quickStudyIds.has(key)) setQuickStudy(key, true);
+    }
+    renderActiveStudies();
+    toast("Workspace reset to defaults");
+  });
   $("reset-appearance").addEventListener("click", () => {
     chart.resetSettings();
     renderAppearance();

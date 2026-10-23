@@ -20,3 +20,4 @@ export * from "./study-types.js";
 export * from "./telemetry.js";
 export * from "./types.js";
 export * from "./utils.js";
+export * from "./workspace.js";

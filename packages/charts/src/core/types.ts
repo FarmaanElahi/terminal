@@ -273,7 +273,6 @@ export interface Command {
 
 export interface ChartTheme {
   bg: string;
-  pane: string;
   axis: string;
   grid: string;
   separator: string;

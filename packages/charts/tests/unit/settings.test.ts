@@ -73,7 +73,6 @@ describe("chart settings", () => {
     const theme = resolveChartTheme(THEMES.dark, mergeChartSettings(DEFAULT_CHART_SETTINGS, {
       appearance: {
         background: "#111111",
-        paneBackground: "#121212",
         candleUp: "#00ff00",
         candleDown: "#ff0000",
         wickUp: "#00aa00",
@@ -85,7 +84,6 @@ describe("chart settings", () => {
       },
     }));
     expect(theme.bg).toBe("#111111");
-    expect(theme.pane).toBe("#121212");
     expect(theme.candleUp).toBe("#00ff00");
     expect(theme.candleDown).toBe("#ff0000");
     expect(theme.wickUp).toBe("#00aa00");

@@ -54,20 +54,20 @@ All canvases are absolutely positioned, same CSS size, and have `aria-hidden="tr
 | series       candles/line/area/columns, study plots,        |
 |              volume, compare overlays, annotations          |
 +-----------------------------------------------------------+
-| panes        pane backgrounds, separators, watermark        |
+| panes        pane separators, scale gutters, watermark       |
 +-----------------------------------------------------------+
 | base         grid, axes, session separators, time labels    |
 +-----------------------------------------------------------+
 ```
 
-The spike combines `panes` into `grid` and uses HTML for the legend. The production split keeps pane background changes (e.g. dragging a splitter) from repainting the entire data layer and keeps the DOM UI from blocking pointer events on the canvas.
+The spike combines `panes` into `grid` and uses HTML for the legend. The production split keeps pane layout changes (e.g. dragging a splitter) from repainting the entire data layer and keeps the DOM UI from blocking pointer events on the canvas.
 
 ### 2.3 Rules
 
 - Each layer has a `dirty` bit and a `revision`.
 - Draw order is fixed. A painter cannot draw into a higher layer than assigned.
 - A layer is cleared with `clearRect` only when it is dirty; a full repaint clears all dirty layers.
-- The base grid must remain visible under translucent study fills; do not paint an opaque pane background in the data layer.
+- The base grid must remain visible under translucent study fills; pane bodies are transparent over the single chart canvas background and have no per-pane fill.
 - Axis text is painted in the base layer; crosshair axis chips are painted in the overlay layer so the base never repaints on hover.
 - Canvas contexts are created with `{ alpha: true }` unless a layer is guaranteed opaque. The base layer can be opaque for a small performance win.
 - Never read back from the canvas during interaction. Hit-testing uses the model.
@@ -195,7 +195,7 @@ interface Visible {
 
 Within a pane, use a fixed order so overlapping studies are predictable:
 
-1. Pane background (if any).
+1. Chart canvas background (shared by every pane).
 2. Volume histogram / volume profile background.
 3. Area fills and band fills.
 4. Columns/bars.
@@ -539,7 +539,7 @@ The current wave labels the chart type in the legend and keeps the legend on raw
 
 ```ts
 interface ChartTheme {
-  bg: string; pane: string; axis: string; grid: string; separator: string;
+  bg: string; axis: string; grid: string; separator: string;
   text: string; muted: string; faint: string;
   up: string; down: string; upSoft: string; downSoft: string;
   accent: string; accentSoft: string; accentText: string;

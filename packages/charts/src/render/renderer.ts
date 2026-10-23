@@ -53,7 +53,6 @@ export const THEME_NAMES: readonly ThemeName[] = ["dark", "light", "high-contras
 export const THEMES: Record<ThemeName, ChartTheme> = {
   dark: {
     bg: "#0C1116",
-    pane: "#0E151B",
     axis: "#0A0F14",
     grid: "#1A242C",
     separator: "#293640",
@@ -85,7 +84,6 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
   },
   light: {
     bg: "#F7F4EC",
-    pane: "#FBF8F1",
     axis: "#F1ECE1",
     grid: "#E4DDCE",
     separator: "#CFC6B5",
@@ -117,7 +115,6 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
   },
   "high-contrast": {
     bg: "#000000",
-    pane: "#080A0D",
     axis: "#040506",
     grid: "#2B3038",
     separator: "#6B7280",
@@ -149,7 +146,6 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
   },
   colorblind: {
     bg: "#0B1014",
-    pane: "#101820",
     axis: "#080D11",
     grid: "#22303A",
     separator: "#3A4A56",
@@ -460,8 +456,11 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   for (const pane of panes) {
     if (!pane.visible || pane.top >= plotBottom) continue;
     const paneHeight = Math.max(0, Math.min(pane.bottom, plotBottom) - pane.top);
-    ctx.fillStyle = pane.main ? theme.bg : theme.pane;
-    ctx.fillRect(plotLeft, pane.top, plotRight - plotLeft, paneHeight);
+    // Every pane shares the chart canvas background. Scale gutters are the only
+    // pane-scoped surfaces, and they are painted opaquely per pane segment.
+    ctx.fillStyle = theme.axis;
+    if (leftAxisW > 0) ctx.fillRect(0, pane.top, leftAxisW, paneHeight);
+    if (rightAxisW > 0) ctx.fillRect(plotRight, pane.top, rightAxisW, paneHeight);
     ctx.strokeStyle = theme.separator;
     ctx.beginPath();
     ctx.moveTo(0, Math.round(pane.top) + 0.5);
@@ -503,20 +502,39 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     const primaryScale = paneScales?.get(primary.id) ?? (pane.main ? priceScale : null);
     if (!primaryScale) continue;
     const primaryTicks = primaryScale.ticks(Math.max(3, Math.floor(pane.height / 48)));
-    for (const tick of primaryTicks) {
-      if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
-      const y = Math.round(tick.y) + 0.5;
-      if (theme.gridHorizontalVisible !== false) {
-        ctx.strokeStyle = theme.grid;
-        ctx.beginPath();
-        ctx.moveTo(plotLeft, y);
-        ctx.lineTo(plotRight, y);
-        ctx.stroke();
+    const paneHeight = Math.max(0, Math.min(pane.bottom, plotBottom) - pane.top);
+    if (paneHeight > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(plotLeft, pane.top, plotRight - plotLeft, paneHeight);
+      ctx.clip();
+      for (const tick of primaryTicks) {
+        if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
+        const y = Math.round(tick.y) + 0.5;
+        if (theme.gridHorizontalVisible !== false) {
+          ctx.strokeStyle = theme.grid;
+          ctx.beginPath();
+          ctx.moveTo(plotLeft, y);
+          ctx.lineTo(plotRight, y);
+          ctx.stroke();
+        }
       }
+      ctx.restore();
     }
     for (const scaleRect of pane.scales) {
       const scale = paneScales?.get(scaleRect.id) ?? (pane.main ? priceScale : null);
       if (!scale) continue;
+      const paneHeight = Math.max(0, Math.min(pane.bottom, plotBottom) - pane.top);
+      if (paneHeight <= 0) continue;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        scaleRect.side === "left" ? 0 : plotRight,
+        pane.top,
+        scaleRect.side === "left" ? leftAxisW : rightAxisW,
+        paneHeight,
+      );
+      ctx.clip();
       for (const tick of scale.ticks(Math.max(3, Math.floor(pane.height / 48)))) {
         if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
         if (
@@ -536,6 +554,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
           ctx.fillText(tick.label, plotRight + 8, tick.y);
         }
       }
+      ctx.restore();
     }
   }
 
@@ -1197,6 +1216,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       const label = priceLabel(priceScale, lastBar.c);
       const chipW = Math.max(46, priceAxisW - 10);
       const chipH = 18;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(plotRight, main.top, priceAxisW, Math.min(main.bottom, layout.plotBottom) - main.top);
+      ctx.clip();
       roundRect(ctx, plotRight + 5, y - chipH / 2, chipW, chipH, 3);
       ctx.fillStyle = lastPriceColor;
       ctx.fill();
@@ -1205,27 +1228,35 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       ctx.font = `600 10.5px ${FONT_STACK}`;
       ctx.fillText(label, plotRight + 5 + chipW / 2, y);
       ctx.font = `11px ${FONT_STACK}`;
+      ctx.restore();
     }
   }
 
   // Indicator price labels are distinct from the last-price chip: a dark
   // axis chip with the plot color border/text, collision-adjusted vertically.
   const indicatorLabels = mainVisible ? resolvedStudyPriceLabels(state) : [];
-  for (const label of indicatorLabels) {
-    const chipH = 14;
-    const chipW = Math.max(48, priceAxisW - 10);
-    const chipY = label.y - chipH / 2;
-    roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
-    ctx.fillStyle = theme.chip;
-    ctx.fill();
-    ctx.strokeStyle = label.color;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = label.color;
-    ctx.textAlign = "center";
-    ctx.font = `600 9.5px ${FONT_STACK}`;
-    ctx.fillText(label.text, plotRight + 5 + chipW / 2, label.y);
-    ctx.font = `11px ${FONT_STACK}`;
+  if (indicatorLabels.length) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotRight, main.top, priceAxisW, Math.min(main.bottom, layout.plotBottom) - main.top);
+    ctx.clip();
+    for (const label of indicatorLabels) {
+      const chipH = 14;
+      const chipW = Math.max(48, priceAxisW - 10);
+      const chipY = label.y - chipH / 2;
+      roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
+      ctx.fillStyle = theme.chip;
+      ctx.fill();
+      ctx.strokeStyle = label.color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = label.color;
+      ctx.textAlign = "center";
+      ctx.font = `600 9.5px ${FONT_STACK}`;
+      ctx.fillText(label.text, plotRight + 5 + chipW / 2, label.y);
+      ctx.font = `11px ${FONT_STACK}`;
+    }
+    ctx.restore();
   }
 
   // Price alert levels are painted from the live alert engine.
@@ -1298,7 +1329,12 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
 
         const chipH = 18;
         const chipW = Math.max(52, priceAxisW - 10);
-        const chipY = clamp(hover.y - chipH / 2, 1, layout.height - chipH - 1);
+        const paneBottom = Math.min(main.bottom, layout.plotBottom);
+        const chipY = clamp(hover.y - chipH / 2, main.top + 1, Math.max(main.top + 1, paneBottom - chipH - 1));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(plotRight, main.top, priceAxisW, paneBottom - main.top);
+        ctx.clip();
         roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
         ctx.fillStyle = theme.crosshairLabelBackground ?? theme.chip;
         ctx.fill();
@@ -1307,6 +1343,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         ctx.font = `600 10.5px ${FONT_STACK}`;
         ctx.fillText(label, plotRight + 5 + chipW / 2, chipY + chipH / 2);
         ctx.font = `11px ${FONT_STACK}`;
+        ctx.restore();
       }
 
       const bar = state.bars[hover.index];

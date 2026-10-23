@@ -2514,6 +2514,7 @@ export class AtlasChart {
     const study = this.studyInstances.find((instance) => instance.id === studyId);
     if (!study?.paneId) return false;
     const index = this.paneLayout.panes.findIndex((pane) => pane.id === study.paneId);
+    if (index < 0) return false;
     const target = this.paneLayout.panes[direction === "above" ? index - 1 : index + 1];
     if (!target) return false;
     return this.moveStudyToPane(studyId, target.id);

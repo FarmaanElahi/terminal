@@ -341,6 +341,20 @@ export function createContextMenu(options) {
     const context = indicatorContext(chart, studyId);
     if (!context) return [];
     const { evaluation, config, pane } = context;
+    const panes = chart.getPaneLayout().panes;
+    const paneIndex = pane ? panes.findIndex((item) => item.id === pane.id) : -1;
+    const hasAdjacentAbove = paneIndex > 0;
+    const hasAdjacentBelow = paneIndex >= 0 && paneIndex < panes.length - 1;
+    const moveSubmenu = [
+      { id: "indicator.move.new-above", group: "indicator-move", label: "New pane above", enabled: true, icon: "chevron" },
+      ...(hasAdjacentAbove
+        ? [{ id: "indicator.move.existing-above", group: "indicator-move", label: "Existing pane above", enabled: true, icon: "chevron" }]
+        : []),
+      ...(hasAdjacentBelow
+        ? [{ id: "indicator.move.existing-below", group: "indicator-move", label: "Existing pane below", enabled: true, icon: "chevron" }]
+        : []),
+      { id: "indicator.move.new-below", group: "indicator-move", label: "New pane below", enabled: true, icon: "chevron" },
+    ];
     const mode = config.scale;
     const compatibleScales = (pane?.scales ?? []).filter((scale) => scale.mode === mode);
     const scaleSubmenu = [
@@ -398,12 +412,7 @@ export function createContextMenu(options) {
             label: "Move to",
             enabled: true,
             icon: "panes",
-            submenu: [
-              { id: "indicator.move.new-above", group: "indicator-move", label: "New pane above", enabled: true, icon: "chevron" },
-              { id: "indicator.move.existing-above", group: "indicator-move", label: "Existing pane above", enabled: true, icon: "chevron" },
-              { id: "indicator.move.existing-below", group: "indicator-move", label: "Existing pane below", enabled: true, icon: "chevron" },
-              { id: "indicator.move.new-below", group: "indicator-move", label: "New pane below", enabled: true, icon: "chevron" },
-            ],
+            submenu: moveSubmenu,
           },
           {
             id: "indicator.scale",

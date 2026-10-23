@@ -18,6 +18,8 @@ This map is the handoff surface for future work. It records the requirement, whe
 | DOM-free ordered pane/scale contract | `src/core/pane-layout.ts` | `tests/unit/pane-layout.test.ts`, `tests/unit/pane-persistence.test.ts` |
 | Multi-pane layout and left/right pane scales | `src/render/renderer.ts` (`computePaneLayout`), `src/chart.ts` | `tests/unit/pane-layout-render.test.ts`, browser pane/scale coverage |
 | Pane chrome, splitters, stack scroll | `demo/ui/pane-chrome.js`, `demo/styles/workspace.css`, chart pane APIs | browser header/splitter/maximize/unlimited-pane checks |
+| Pane backgrounds and scale clipping | `render/renderer.ts` (shared `theme.bg`, opaque per-pane axis segments, clipped labels/grid/last-price chips) | `tests/unit/render-pane-clip.test.ts`, browser pane-background/gutter pixels |
+| Move-to adjacency validity | `demo/ui/context-menu.js`, `chart.moveStudyToAdjacentPane` | browser top/middle/bottom edge and post-move menu checks |
 | Pane-owned indicator rows | `core/study-legend.ts` (`paneId`/`band`), `demo/ui/pane-chrome.js`, chart legend payload | browser row ownership/move/hide/delete, 2×2 cell-isolation checks |
 | Exact-instance indicator menu | `demo/ui/context-menu.js`, `chart.duplicateStudy` | browser chart-vs-indicator menu, row right-click/ellipsis, target checks |
 | Themes and contrast | `src/render/renderer.ts` | `tests/unit/render.test.ts`, theme screenshots |

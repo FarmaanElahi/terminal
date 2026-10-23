@@ -30,7 +30,6 @@ const FAMILY_LABEL = {
 
 const COLOR_FALLBACKS = {
   "appearance.background": (theme) => theme.bg,
-  "appearance.paneBackground": (theme) => theme.pane,
   "appearance.axisBackground": (theme) => theme.axis,
   "appearance.gridColor": (theme) => theme.grid,
   "appearance.axisTextColor": (theme) => theme.muted,
@@ -647,7 +646,6 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
     const backgrounds = group("Backgrounds");
     backgrounds.append(
       colorField("appearance.background", "Background"),
-      colorField("appearance.paneBackground", "Pane background"),
       colorField("appearance.axisBackground", "Axis background"),
     );
     content.appendChild(backgrounds);

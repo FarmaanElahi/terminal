@@ -262,7 +262,6 @@ export function mountApp(root) {
       <div class="popover__body">
         <div class="appearance-grid">
           <label>Background <input type="color" data-setting="background"></label>
-          <label>Pane <input type="color" data-setting="paneBackground"></label>
           <label>Axis <input type="color" data-setting="axisBackground"></label>
           <label>Grid <input type="color" data-setting="gridColor"></label>
           <label>Axis text <input type="color" data-setting="axisTextColor"></label>
@@ -993,7 +992,6 @@ export function mountApp(root) {
     const theme = chart.theme;
     switch (key) {
       case "background": return theme.bg;
-      case "paneBackground": return theme.pane;
       case "axisBackground": return theme.axis;
       case "gridColor": return theme.grid;
       case "axisTextColor": return theme.muted;

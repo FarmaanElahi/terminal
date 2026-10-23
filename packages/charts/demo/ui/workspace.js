@@ -839,7 +839,7 @@ export function mountWorkspace(options) {
         return;
       }
       if (!chart.layout || !chart.preparedSeries.bars.length) return;
-      const index = chart.preparedSeries.displayIndexForTime(action.crosshair.time);
+      const index = chart.displayIndexForTime(action.crosshair.time);
       if (index < 0) return;
       const main = chart.layout.main;
       chart.setCrosshairAt(index, main.top + action.crosshair.yRatio * main.height);
@@ -867,8 +867,8 @@ export function mountWorkspace(options) {
 
   function applyTimeRange(chart, fromTime, toTime) {
     if (!chart.layout || !chart.preparedSeries.bars.length) return;
-    const from = chart.preparedSeries.displayIndexForTime(fromTime);
-    const to = chart.preparedSeries.displayIndexForTime(toTime);
+    const from = chart.displayIndexForTime(fromTime);
+    const to = chart.displayIndexForTime(toTime);
     if (from < 0 || to < 0) return;
     const span = Math.max(2, to - from + 1);
     chart.setViewport(

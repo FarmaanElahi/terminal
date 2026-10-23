@@ -3518,6 +3518,157 @@ report.paneCoverage = {
 if (paneErrors.length) throw new Error(`Pane coverage emitted page errors: ${JSON.stringify(paneErrors.slice(0, 5))}`);
 await paneContext.close();
 
+// Projected timeline: the crosshair, time axis and drawing anchors use real
+// dates in the empty past/future margins, and survive reload.
+const timelineContext = await browser.newContext({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1 });
+const timelinePage = await timelineContext.newPage();
+const timelineErrors = [];
+timelinePage.on("console", (message) => {
+  if (message.type() === "error") timelineErrors.push(message.text());
+});
+timelinePage.on("pageerror", (error) => timelineErrors.push(error.stack ?? error.message));
+await timelinePage.goto(url, { waitUntil: "networkidle" });
+await timelinePage.evaluate(() => localStorage.clear());
+await timelinePage.reload({ waitUntil: "networkidle" });
+await timelinePage.waitForTimeout(450);
+await timelinePage.evaluate(() => window.__chart.panByBars(200));
+await timelinePage.waitForTimeout(220);
+const futureTimeline = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  const lastIndex = chart.preparedSeries.bars.length - 1;
+  const futureIndex = lastIndex + 120;
+  const rect = chart.host.getBoundingClientRect();
+  return {
+    lastIndex,
+    lastTime: chart.store.last()?.t ?? null,
+    futureIndex,
+    futureTime: chart.getTimeAt(futureIndex),
+    point: {
+      x: rect.left + chart.timeScale.xForIndex(futureIndex),
+      y: rect.top + (chart.layout.main.top + chart.layout.main.bottom) / 2,
+    },
+    ticks: chart.getTimeTicks().map((tick) => ({ index: tick.index, time: tick.time ?? null, label: tick.label ?? null })),
+  };
+});
+if (futureTimeline.lastTime == null || futureTimeline.futureTime <= futureTimeline.lastTime ||
+    !futureTimeline.ticks.some((tick) => tick.index > futureTimeline.lastIndex)) {
+  throw new Error(`Future timeline did not project dates beyond data: ${JSON.stringify(futureTimeline)}`);
+}
+await timelinePage.mouse.move(futureTimeline.point.x, futureTimeline.point.y);
+await timelinePage.waitForTimeout(180);
+const futureCrosshair = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  return {
+    index: chart.hover?.index ?? null,
+    time: chart.hover ? chart.getTimeAt(chart.hover.index) : null,
+    lastIndex: chart.preparedSeries.bars.length - 1,
+  };
+});
+if (futureCrosshair.index == null || futureCrosshair.index <= futureCrosshair.lastIndex ||
+    futureCrosshair.time == null || futureCrosshair.time <= futureTimeline.lastTime) {
+  throw new Error(`Crosshair did not enter the future margin: ${JSON.stringify(futureCrosshair)}`);
+}
+const futureAnchors = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  const rect = chart.host.getBoundingClientRect();
+  const lastIndex = chart.preparedSeries.bars.length - 1;
+  const pointAt = (index, ratio) => ({
+    x: rect.left + chart.timeScale.xForIndex(index),
+    y: rect.top + chart.layout.main.top + chart.layout.main.height * ratio,
+  });
+  return {
+    first: pointAt(lastIndex + 100, 0.3),
+    second: pointAt(lastIndex + 180, 0.5),
+  };
+});
+await timelinePage.evaluate(() => window.__chart.setTool("trendline"));
+await timelinePage.mouse.click(futureAnchors.first.x, futureAnchors.first.y);
+await timelinePage.mouse.click(futureAnchors.second.x, futureAnchors.second.y);
+await timelinePage.waitForTimeout(260);
+const futureDrawing = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings.at(-1);
+  if (!drawing) return null;
+  const point = drawing.points.at(-1);
+  const index = chart.getIndexForTime(point.t);
+  return {
+    type: drawing.type,
+    lastIndex: chart.preparedSeries.bars.length - 1,
+    anchorIndex: index,
+    anchorTime: point.t,
+    screen: chart.drawingScreenPoint?.(drawing.id) ?? null,
+    points: drawing.points,
+  };
+});
+if (!futureDrawing || futureDrawing.anchorIndex <= futureDrawing.lastIndex ||
+    futureDrawing.anchorTime <= futureTimeline.lastTime ||
+    !futureDrawing.screen || !Number.isFinite(futureDrawing.screen.x)) {
+  throw new Error(`Drawing did not anchor to a projected future date: ${JSON.stringify(futureDrawing)}`);
+}
+await timelinePage.evaluate(() => window.__workspace?.saveNow?.());
+await timelinePage.waitForTimeout(220);
+await timelinePage.reload({ waitUntil: "networkidle" });
+await timelinePage.waitForFunction(() => window.__chart && window.__chart.preparedSeries.bars.length > 0);
+await timelinePage.waitForTimeout(350);
+const restoredFutureDrawing = await timelinePage.evaluate((points) => {
+  const chart = window.__chart;
+  const drawing = chart.drawings.at(-1);
+  return {
+    count: chart.drawings.length,
+    points: drawing?.points ?? null,
+    index: drawing ? chart.getIndexForTime(drawing.points.at(-1).t) : null,
+    lastIndex: chart.preparedSeries.bars.length - 1,
+    expectedPoints: points,
+  };
+}, futureDrawing.points);
+if (restoredFutureDrawing.count < 1 || !restoredFutureDrawing.points ||
+    JSON.stringify(restoredFutureDrawing.points) !== JSON.stringify(restoredFutureDrawing.expectedPoints) ||
+    restoredFutureDrawing.index == null || restoredFutureDrawing.index <= restoredFutureDrawing.lastIndex) {
+  throw new Error(`Future drawing did not survive reload: ${JSON.stringify(restoredFutureDrawing)}`);
+}
+await timelinePage.evaluate(() => window.__chart.panByBars(-1_000_000_000));
+await timelinePage.waitForTimeout(180);
+const pastTimeline = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  const firstTime = chart.store.first()?.t ?? null;
+  const pastIndex = -420;
+  const rect = chart.host.getBoundingClientRect();
+  return {
+    firstTime,
+    pastIndex,
+    pastTime: chart.getTimeAt(pastIndex),
+    point: {
+      x: rect.left + chart.timeScale.xForIndex(pastIndex),
+      y: rect.top + (chart.layout.main.top + chart.layout.main.bottom) / 2,
+    },
+    ticks: chart.getTimeTicks().map((tick) => ({ index: tick.index, time: tick.time ?? null })),
+  };
+});
+if (pastTimeline.firstTime == null || pastTimeline.pastTime >= pastTimeline.firstTime ||
+    !pastTimeline.ticks.some((tick) => tick.index < 0)) {
+  throw new Error(`Past timeline did not project dates before data: ${JSON.stringify(pastTimeline)}`);
+}
+await timelinePage.mouse.move(pastTimeline.point.x, pastTimeline.point.y);
+await timelinePage.waitForTimeout(160);
+const pastCrosshair = await timelinePage.evaluate(() => {
+  const chart = window.__chart;
+  return {
+    index: chart.hover?.index ?? null,
+    time: chart.hover ? chart.getTimeAt(chart.hover.index) : null,
+    firstTime: chart.store.first()?.t ?? null,
+  };
+});
+if (pastCrosshair.index == null || pastCrosshair.index >= 0 ||
+    pastCrosshair.time == null || pastCrosshair.time >= pastCrosshair.firstTime) {
+  throw new Error(`Crosshair did not enter the past margin: ${JSON.stringify(pastCrosshair)}`);
+}
+report.projectedTimeline = {
+  future: { ...futureTimeline, crosshair: futureCrosshair, drawing: futureDrawing, restored: restoredFutureDrawing },
+  past: { ...pastTimeline, crosshair: pastCrosshair },
+};
+if (timelineErrors.length) throw new Error(`Projected timeline emitted page errors: ${JSON.stringify(timelineErrors.slice(0, 5))}`);
+await timelineContext.close();
+
 // Multi-chart workspace: layout, active cell, directional sync, scoped
 // drawings, pan/zoom, crosshair, time alignment, and reload persistence.
 await page.evaluate(() => window.__chart.setTimeframe("1D"));
@@ -4977,7 +5128,7 @@ for (const entry of timeframeMatrix) {
   const snapshot = await page.evaluate(() => {
     const chart = window.__chart;
     const hover = chart.hover;
-    const hoverBar = hover ? chart.preparedSeries.bars[hover.index] : null;
+    const hoverTime = hover ? chart.getTimeAt(hover.index) : null;
     const volume = chart.getStudyEvaluations().find((item) => item.instance.type === "volume");
     const sma = chart.getStudyEvaluations().find((item) => item.instance.type === "sma");
     return {
@@ -4986,8 +5137,8 @@ for (const entry of timeframeMatrix) {
       bars: chart.store.length,
       prepared: chart.preparedSeries.bars.length,
       crosshair: !!hover,
-      hoverAligned: !!hoverBar,
-      hoverTime: hoverBar?.t ?? null,
+      hoverAligned: hoverTime != null && Number.isFinite(hoverTime),
+      hoverTime,
       smaLength: sma?.result.plots.sma?.values.length ?? null,
       volumeLength: volume?.result.plots.volume?.values.length ?? null,
       volumeBand: chart.layout?.volumeHeight ?? 0,

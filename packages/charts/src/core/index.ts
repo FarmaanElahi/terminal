@@ -43,6 +43,7 @@ export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";
 export * from "./telemetry.js";
+export * from "./timeline.js";
 export {
   defaultVisibleBars,
   formatTimeframe,

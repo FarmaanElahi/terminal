@@ -120,6 +120,7 @@ function state(evaluations: StudyEvaluation[]): RenderState {
     alerts: [],
     alertMarkers: [],
     showCurrentPrice: true,
+    timeAt: (index) => prepared.bars[index]?.t ?? 0,
     screenFor: () => [],
   };
 }

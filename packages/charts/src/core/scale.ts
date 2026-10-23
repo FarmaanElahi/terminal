@@ -296,6 +296,8 @@ export interface TimeTickOptions {
   session?: SessionInfo;
   /** Exchange timezone fallback when no full session is supplied. */
   timezone?: string;
+  /** Timestamp for any display index, including projected empty margins. */
+  timeAt?: (index: number) => number;
 }
 
 type GridUnit = "minute" | "hour" | "day" | "week" | "month" | "year" | "bar";
@@ -453,22 +455,28 @@ function ticksForCandidate(
   session: SessionInfo,
   targetGap: number,
   granularity: TimeTickGranularity,
+  timeAt?: (index: number) => number,
 ): TimeTick[] | null {
+  const timeForIndex = (index: number): number | null => {
+    const projected = timeAt?.(index);
+    if (projected != null && Number.isFinite(projected)) return projected;
+    return bars[index]?.t ?? null;
+  };
   const previousIndex = visible.from - 1;
-  const previous = previousIndex >= 0 ? bars[previousIndex] : undefined;
-  let lastKey = previous
-    ? gridBucketKey(previous.t, previousIndex, candidate, session)
+  const previousTime = timeForIndex(previousIndex);
+  let lastKey = previousTime != null
+    ? gridBucketKey(previousTime, previousIndex, candidate, session)
     : null;
   let lastX = -Infinity;
   let droppedFirst = false;
   let lastDateKey = "";
-  const firstVisible = bars[Math.max(0, visible.from)];
-  if (firstVisible) lastDateKey = zonedParts(firstVisible.t, session.timezone).dateKey;
+  const firstVisibleTime = timeForIndex(visible.from);
+  if (firstVisibleTime != null) lastDateKey = zonedParts(firstVisibleTime, session.timezone).dateKey;
   const ticks: TimeTick[] = [];
-  for (let index = Math.max(0, visible.from); index <= visible.to; index += 1) {
-    const bar = bars[index];
-    if (!bar) continue;
-    const key = gridBucketKey(bar.t, index, candidate, session);
+  for (let index = visible.from; index <= visible.to; index += 1) {
+    const time = timeForIndex(index);
+    if (time == null) continue;
+    const key = gridBucketKey(time, index, candidate, session);
     if (key === lastKey) continue;
     lastKey = key;
     const x = scale.xForIndex(index);
@@ -485,15 +493,15 @@ function ticksForCandidate(
         return null;
       }
     }
-    let label = formatTimeTickLabel(bar.t, granularity, session.timezone);
+    let label = formatTimeTickLabel(time, granularity, session.timezone);
     if (granularity === "time" || granularity === "time-seconds") {
-      const dateKey = zonedParts(bar.t, session.timezone).dateKey;
+      const dateKey = zonedParts(time, session.timezone).dateKey;
       if (lastDateKey && dateKey !== lastDateKey) {
-        label = `${formatTimeTickLabel(bar.t, "date", session.timezone)} ${label}`;
+        label = `${formatTimeTickLabel(time, "date", session.timezone)} ${label}`;
       }
       lastDateKey = dateKey;
     }
-    ticks.push({ index, x, label, granularity });
+    ticks.push({ index, x, time, label, granularity });
     lastX = x;
   }
   return ticks;
@@ -510,7 +518,7 @@ export function timeTicks(
   minPixelGap = 96,
   options: TimeTickOptions = {},
 ): TimeTick[] {
-  const { bars, timeframe, session, timezone } = options;
+  const { bars, timeframe, session, timezone, timeAt } = options;
   if (!bars?.length || !timeframe) {
     const step = Math.max(1, Math.ceil(minPixelGap / scale.barSpacing));
     const start = Math.ceil(scale.firstBar / step) * step;
@@ -527,11 +535,11 @@ export function timeTicks(
     close: "23:59",
     weekdays: [0, 1, 2, 3, 4, 5, 6],
   };
-  const first = bars[Math.max(0, visible.from)];
-  const last = bars[Math.min(bars.length - 1, visible.to)];
-  if (!first || !last) return [];
+  const firstTime = timeAt?.(visible.from) ?? bars[Math.max(0, visible.from)]?.t;
+  const lastTime = timeAt?.(visible.to) ?? bars[Math.min(bars.length - 1, visible.to)]?.t;
+  if (firstTime == null || lastTime == null) return [];
   for (const candidate of candidatesFor(timeframe)) {
-    const granularity = labelGranularity(candidate, timeframe, first.t, last.t);
+    const granularity = labelGranularity(candidate, timeframe, firstTime, lastTime);
     const ticks = ticksForCandidate(
       scale,
       visible,
@@ -540,22 +548,24 @@ export function timeTicks(
       activeSession,
       minPixelGap,
       granularity,
+      timeAt,
     );
     if (ticks && ticks.length) return ticks;
   }
-  const index = Math.max(0, Math.min(bars.length - 1, visible.from));
-  const bar = bars[index];
-  if (!bar) return [];
+  const index = visible.from;
+  const time = timeAt?.(index) ?? bars[index]?.t;
+  if (time == null) return [];
   const granularity = labelGranularity(
     { unit: "day", amount: 1 },
     timeframe,
-    first.t,
-    last.t,
+    firstTime,
+    lastTime,
   );
   return [{
     index,
     x: scale.xForIndex(index),
-    label: formatTimeTickLabel(bar.t, granularity, activeSession.timezone),
+    time,
+    label: formatTimeTickLabel(time, granularity, activeSession.timezone),
     granularity,
   }];
 }

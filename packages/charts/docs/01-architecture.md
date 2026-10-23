@@ -481,6 +481,23 @@ on resets to the default latest view; off preserves bar spacing and the
 relative right offset where the new data permits, then clamps to the new
 bounds. Timeframe changes always use the normal latest-view load behavior.
 
+#### Projected timeline
+
+The empty margins are not a fake visual-only area. `createTimelineProjection`
+derives deterministic real timestamps for up to `limitLeft`/`limitRight`
+logical bars outside the loaded data. The projection advances by the active
+timeframe (calendar months for month bars, weekdays for day bars, fixed steps
+for seconds/minutes/hours, average spacing for tick/volume/range bars) and uses
+the exchange session. It never invents OHLC bars or extends study arrays.
+
+`getTimeAt(index)` and `getIndexForTime(time)` are the conversion seams. The
+crosshair can therefore show a real projected date in empty past/future space;
+the time axis draws projected calendar ticks there; and a drawing created in
+that space stores a real timestamp. On reload, the same timestamp resolves back
+to the same projected index, so the drawing does not clamp to the first/last
+loaded candle. Fractional crosshair positions remain free; drawing anchors snap
+to the nearest projected logical bar.
+
 Benefits:
 
 - O(1) hit-testing and crisp bar geometry.

@@ -20,6 +20,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Pane chrome, splitters, stack scroll | `demo/ui/pane-chrome.js`, `demo/styles/workspace.css`, chart pane APIs | browser header/splitter/maximize/unlimited-pane checks |
 | Pane backgrounds and scale clipping | `render/renderer.ts` (shared `theme.bg`, opaque per-pane axis segments, clipped labels/grid/last-price chips) | `tests/unit/render-pane-clip.test.ts`, browser pane-background/gutter pixels |
 | Per-pane A/L scale controls | `chart.ts` (`getPaneScaleControls`, `togglePaneAutoScale`, `togglePaneLogScale`), `demo/ui/pane-chrome.js`, `workspace.css` | browser per-pane auto/manual/log isolation and bounded-pane L suppression; pane persistence log round-trip |
+| Projected past/future timeline | `core/timeline.ts`, `chart.ts` (`getTimeAt`, `getIndexForTime`), renderer time ticks/crosshair | `tests/unit/timeline.test.ts`, browser future/past crosshair, projected date axis, and reloaded future drawing |
 | Move-to adjacency validity | `demo/ui/context-menu.js`, `chart.moveStudyToAdjacentPane` | browser top/middle/bottom edge and post-move menu checks |
 | Pane-owned indicator rows | `core/study-legend.ts` (`paneId`/`band`), `demo/ui/pane-chrome.js`, chart legend payload | browser row ownership/move/hide/delete, 2×2 cell-isolation checks |
 | Exact-instance indicator menu | `demo/ui/context-menu.js`, `chart.duplicateStudy` | browser chart-vs-indicator menu, row right-click/ellipsis, target checks |

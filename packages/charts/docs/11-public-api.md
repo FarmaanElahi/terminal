@@ -44,7 +44,9 @@ const chart = new AtlasChart(hostElement, {
 | --- | --- |
 | `getViewport()` | Visible indices, spacing, first bar, right offset. |
 | `setViewport(patch, silent?)` | Set spacing/first bar/right offset. `silent` suppresses the next `viewport` event for sync targets. |
-| `setCrosshairAt(index, y?)` / `clearCrosshair()` | Position or clear the crosshair without emitting a `crosshair` event. |
+| `getTimeAt(index)` | Real timestamp for a display index, including the projected past/future margins. |
+| `getIndexForTime(time)` / `displayIndexForTime(time)` | Nearest display index for a timestamp, including projected margins; used for drawings and crosshair sync. |
+| `setCrosshairAt(index, y?)` / `clearCrosshair()` | Position or clear the crosshair without emitting a `crosshair` event. The index may be in a projected margin. |
 | `refreshLegend()` | Force the current legend payload after a shell mounts its DOM legend. |
 | `resetView()` / `scrollToRealtime()` | Return to the latest bars. |
 | `fitContent()` | Fit all loaded/display bars. |

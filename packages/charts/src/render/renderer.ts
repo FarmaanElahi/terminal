@@ -220,6 +220,8 @@ export interface RenderState {
   alertMarkers: readonly AlertMarker[];
   showCurrentPrice: boolean;
   paneScales?: ReadonlyMap<string, PriceScale>;
+  /** Real timestamp for a display index, including projected empty margins. */
+  timeAt: (index: number) => number;
   screenFor: (drawing: Drawing) => ScreenPoint[];
 }
 
@@ -585,20 +587,29 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     }
   }
 
-  // Vertical time grid + labels, aligned to calendar boundaries.
-  const ticks = timeTicks(timeScale, visible, 96, {
+  // Vertical time grid + labels, aligned to calendar boundaries. The visible
+  // range includes the projected past/future margins, not just loaded bars.
+  const timelineVisible = {
+    from: Math.max(-timeScale.limitLeft, Math.floor(timeScale.firstBar) - 1),
+    to: Math.min(
+      bars.length - 1 + timeScale.limitRight,
+      Math.ceil(timeScale.firstBar + timeScale.visibleCount) + 1,
+    ),
+  };
+  const ticks = timeTicks(timeScale, timelineVisible, 96, {
     bars,
     timeframe,
     session: state.session,
     timezone,
+    timeAt: state.timeAt,
   });
   let previousYear: number | null = null;
   let lastLabelX = -Infinity;
   const topPane = panes.find((pane) => pane.visible);
   for (const tick of ticks) {
-    const bar = bars[tick.index];
-    if (!bar) continue;
-    const year = new Date(bar.t).getUTCFullYear();
+    const time = tick.time ?? bars[tick.index]?.t;
+    if (time == null || !Number.isFinite(time)) continue;
+    const year = new Date(time).getUTCFullYear();
     const withYear = isMonthOrLongerTimeframe(timeframe) || (previousYear !== null && year !== previousYear);
     previousYear = year;
 
@@ -617,7 +628,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
       ctx.fillStyle = theme.muted;
       ctx.textAlign = "center";
       ctx.fillText(
-        tick.label ?? formatAxisDate(bar.t, timeframe, withYear, timezone),
+        tick.label ?? formatAxisDate(time, timeframe, withYear, timezone),
         tick.x,
         plotBottom + 15,
       );
@@ -1357,7 +1368,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   }
 
   if (hover && theme.crosshairVisible !== false) {
-    const x = Math.round(timeScale.xForIndex(hover.index)) + 0.5;
+    const x = Math.round(Number.isFinite(hover.x) ? hover.x : timeScale.xForIndex(hover.index)) + 0.5;
     const topPane = layout.panes?.find((pane) => pane.visible);
     if (x >= plotLeft && x <= plotRight) {
       const crosshairDash = theme.crosshairStyle === "solid" ? [] : theme.crosshairStyle === "dotted" ? [1, 3] : [3, 3];
@@ -1405,9 +1416,9 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
         ctx.restore();
       }
 
-      const bar = state.bars[hover.index];
-      if (bar) {
-        const text = formatCrosshairDate(bar.t, state.timeframe, state.timezone);
+      const time = state.timeAt(hover.index);
+      if (Number.isFinite(time)) {
+        const text = formatCrosshairDate(time, state.timeframe, state.timezone);
         ctx.font = `600 10.5px ${FONT_STACK}`;
         const textWidth = ctx.measureText(text).width;
         const chipW = textWidth + 18;

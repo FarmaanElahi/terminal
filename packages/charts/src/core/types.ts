@@ -252,6 +252,8 @@ export interface PriceScaleTick {
 export interface TimeTick {
   index: number;
   x: number;
+  /** Timestamp for this tick, including projected past/future margins. */
+  time?: UnixMs;
   /** Calendar-aware label chosen with the grid interval. */
   label?: string;
   /** Granularity used to produce the label. */

@@ -1,5 +1,5 @@
 import { build } from "esbuild";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
 const outDir = new URL("dist/", root);
@@ -16,7 +16,19 @@ const result = await build({
 });
 
 const js = result.outputFiles[0].text;
-const css = await readFile(new URL("demo/styles.css", root), "utf8");
+const baseCss = await readFile(new URL("demo/styles.css", root), "utf8");
+let featureCss = "";
+try {
+  const files = (await readdir(new URL("demo/styles/", root)))
+    .filter((file) => file.endsWith(".css"))
+    .sort();
+  for (const file of files) {
+    featureCss += `\n${await readFile(new URL(`demo/styles/${file}`, root), "utf8")}`;
+  }
+} catch {
+  // Optional feature styles directory.
+}
+const css = baseCss + featureCss;
 
 const html = `<!doctype html>
 <html lang="en">

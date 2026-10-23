@@ -17,10 +17,10 @@
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: repeat(var(--workspace-columns, 1), minmax(0, 1fr));
-  grid-template-rows: repeat(var(--workspace-rows, 1), minmax(0, 1fr));
-  gap: 6px;
-  padding: 6px;
+  grid-template-columns: var(--workspace-column-tracks, repeat(var(--workspace-columns, 1), minmax(0, 1fr)));
+  grid-template-rows: var(--workspace-row-tracks, repeat(var(--workspace-rows, 1), minmax(0, 1fr)));
+  gap: 0;
+  padding: 0;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -31,15 +31,26 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 0;
   background: var(--chart-bg);
+  box-shadow: inset -1px -1px 0 var(--line-soft);
   overflow: hidden;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.workspace-grid[data-splitters="on"] .chart-cell {
+  box-shadow: none;
 }
 .chart-cell.is-active {
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent), inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 58%, var(--line));
+  z-index: 1;
+}
+.chart-cell.is-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 58%, var(--line));
 }
 .chart-cell__bar {
   display: flex;
@@ -57,23 +68,6 @@
 .chart-cell.is-active .chart-cell__bar {
   background: linear-gradient(180deg, var(--accent-soft), color-mix(in srgb, var(--panel) 92%, transparent));
   border-bottom-color: color-mix(in srgb, var(--accent) 30%, var(--line));
-}
-.chart-cell__number {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 16px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  color: var(--faint);
-  font-size: 8.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-}
-.chart-cell.is-active .chart-cell__number {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
-  color: var(--accent);
 }
 .chart-cell__label {
   display: flex;
@@ -96,16 +90,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.chart-cell__active {
+.chart-cell__active-dot {
+  width: 6px;
+  height: 6px;
   margin-left: auto;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.chart-cell.is-active .chart-cell__active-dot {
+  opacity: 1;
+  transform: scale(1);
 }
 .chart-cell .chart-host {
   position: relative;
@@ -116,9 +114,6 @@
 }
 .chart-cell .chart-host:focus-visible {
   outline-offset: -2px;
-}
-.workspace-grid.is-multi .chart-cell {
-  border-radius: 6px;
 }
 .workspace-grid.is-multi .legend {
   top: 33px;
@@ -222,8 +217,8 @@
   gap: 5px;
 }
 .layout-option {
+  position: relative;
   display: grid;
-  gap: 5px;
   min-width: 0;
   padding: 5px;
   border: 1px solid var(--line-soft);
@@ -262,16 +257,20 @@
   background: transparent;
   opacity: 0.45;
 }
-.layout-option__label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-  font-size: 8.5px;
-  font-weight: 600;
+.layout-option__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--faint) 55%, transparent);
 }
-.layout-option__label b { color: var(--faint); font-size: 8px; font-weight: 600; }
-.layout-option.is-active .layout-option__label b { color: inherit; }
+.layout-option.is-active .layout-option__dot {
+  background: var(--accent);
+  border-color: var(--accent);
+}
 .workspace-flex {
   display: flex;
   align-items: center;
@@ -325,24 +324,15 @@
 .workspace-active__head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
-.workspace-active__cell {
-  color: var(--faint);
-  font-size: 8.5px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-.workspace-active__badge {
-  padding: 0 4px;
-  border-radius: 3px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.workspace-active__dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .workspace-active__title { color: var(--text); font-size: 12px; font-weight: 600; }
 .workspace-active__meta { color: var(--faint); font-size: 9px; }
@@ -377,11 +367,18 @@
   background: var(--accent-soft);
   color: var(--text);
 }
-.workspace-cell-row__index {
-  color: var(--faint);
-  font-size: 8px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+.workspace-cell-row__dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--faint) 55%, transparent);
+  background: transparent;
+}
+.workspace-cell-row.is-active .workspace-cell-row__dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .workspace-cell-row__text {
   flex: 1;
@@ -389,13 +386,6 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.workspace-cell-row__state {
-  color: var(--accent);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .workspace-reset {
   width: 100%;
@@ -405,6 +395,78 @@
   font-size: 9.5px;
 }
 .workspace-reset:hover { color: var(--down); border-color: color-mix(in srgb, var(--down) 46%, var(--line)); }
+
+/* ---------- resize splitters ---------- */
+.workspace-splitters {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: visible;
+  pointer-events: none;
+}
+.workspace-splitter,
+.workspace-splitter-track {
+  position: absolute;
+  z-index: 30;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.workspace-splitter--vertical,
+.workspace-splitter-track--vertical {
+  top: 0;
+  width: var(--splitter-hit, 9px);
+  height: 100%;
+  cursor: col-resize;
+  transform: translateX(-50%);
+}
+.workspace-splitter--horizontal,
+.workspace-splitter-track--horizontal {
+  left: 0;
+  width: 100%;
+  height: var(--splitter-hit, 9px);
+  cursor: row-resize;
+  transform: translateY(-50%);
+}
+.workspace-splitter::after,
+.workspace-splitter-track::after {
+  content: "";
+  position: absolute;
+  background: var(--line-soft);
+  transition: background 100ms ease;
+}
+.workspace-splitter--vertical::after,
+.workspace-splitter-track--vertical::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+}
+.workspace-splitter--horizontal::after,
+.workspace-splitter-track--horizontal::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+}
+.workspace-splitter:hover::after,
+.workspace-splitter-track:hover::after,
+.workspace-splitter:focus-visible::after {
+  background: var(--accent);
+}
+.workspace-splitter--vertical:hover::after,
+.workspace-splitter-track--vertical:hover::after,
+.workspace-splitter--vertical:focus-visible::after {
+  width: 2px;
+}
+.workspace-splitter--horizontal:hover::after,
+.workspace-splitter-track--horizontal:hover::after,
+.workspace-splitter--horizontal:focus-visible::after {
+  height: 2px;
+}
 
 /* ---------- responsive layout ---------- */
 @media (max-width: 1280px) {
@@ -459,7 +521,7 @@
     bottom: 34px;
     width: calc(100vw - 16px);
   }
-  .workspace-grid { gap: 5px; padding: 5px; }
+  .workspace-grid { gap: 0; padding: 0; }
   .chart-cell__bar { flex-basis: 23px; padding: 0 6px; }
   .workspace-grid.is-multi .legend { top: 30px; left: 6px; padding: 5px 7px; }
   .workspace-grid.is-multi .legend__change { font-size: 9.5px; }

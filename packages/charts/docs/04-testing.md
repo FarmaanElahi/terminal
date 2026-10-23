@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 124 passing
+### 3.1 Unit tests: 168 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -237,7 +237,7 @@ pnpm --filter @terminal/charts demo:check
 | PLT-02 | Plugin gate | Safe capabilities register; network capability rejects |
 | PLT-03 | Telemetry | Opt-in recording and disable switch |
 
-#### `tests/unit/workspace.test.ts` — 11 tests
+#### `tests/unit/workspace.test.ts` — 16 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -252,6 +252,11 @@ pnpm --filter @terminal/charts demo:check
 | WS-09 | Drawing scope | Drawings copy only between identical `symbol-timeframe` keys |
 | WS-10 | Time vs viewport | Explicit pan/zoom wins when both flags are on |
 | WS-11 | Loop suppression | Nested dispatch and passive origins are rejected |
+| WS-12 | Track normalization | Weights sum to one and clamp to a minimum fraction |
+| WS-13 | Track movement | A divider moves/clamps while preserving the pair total; invalid indexes are inert |
+| WS-14 | Track reset | Double-click pair reset and whole-grid reset return equal tracks |
+| WS-15 | Track reconciliation | Leading ratios survive layout changes; new tracks inherit average weight |
+| WS-16 | Track persistence | Track weights round trip and malformed/legacy values fall back safely |
 
 ### 3.2 Integration tests
 
@@ -261,7 +266,7 @@ pnpm --filter @terminal/charts demo:check
 | --- | --- | --- |
 | `pipeline.test.ts` | 2 | Feed → prepared data → multi-study evaluation → compare/replay → chart document |
 | `stress.test.ts` | 5 | Malformed 10k data, study stack timing, 1k replay seeks, alert dedupe, document rejection |
-| `workspace-persistence.test.ts` | 2 | Workspace layout/cell/active/sync round trip plus per-cell chart documents; corrupt storage fallback |
+| `workspace-persistence.test.ts` | 2 | Workspace layout/cell/active/sync/track round trip plus per-cell chart documents; corrupt storage fallback |
 
 Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
@@ -296,13 +301,15 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - keyboard-only trend-line placement and undo; drawings and generic study config (including volume) survive reload;
 - quick study toggles stay in sync with persisted instances after reload;
 - 500 drawings load and render within the reference frame budget;
-- a 2×2 workspace creates four charts, preserves independent symbols, and switches active cells;
+- a 2×2 workspace creates four charts with zero grid gap/padding, no numeric or "Active" cell labels, preview-only layout choices and two splitters;
+- right-clicking cells 2 and 4 activates the correct chart, opens its menu, and chart settings target that chart;
+- vertical/horizontal splitter drags resize cells and live charts; double-click, Arrow, Home and End resets work and tracks survive reload;
 - symbol, interval, chart-type, crosshair, time and pan/zoom sync update linked cells without console errors;
 - drawings sync copies within the matching symbol/timeframe bucket and skips a different interval;
-- workspace layout, per-cell state, active cell, sync flags, viewport and drawings survive reload;
+- workspace layout, per-cell state, active cell, sync flags, splitter tracks, viewport and drawings survive reload;
 - layout transitions preserve the first chart while reconciling 1×1, 2×4, flexible 3×3 and 1×2 counts;
 - reset returns to 1×1 with all sync flags off and chart storage cleared;
-- responsive smoke at 768/390/320 widths and a 2×2 grid at 1440/768/390/320 have no horizontal overflow;
+- responsive smoke at 768/390/320 widths and a 2×2 grid at 1440/768/390/320 have no horizontal overflow; single-column layouts hide splitters;
 - screenshots are written for every chart type, theme, volume pane, study panes, all-tool state, compare, and responsive breakpoints;
 - `dist/visual-manifest.json` records byte counts and SHA-256 hashes for the generated screenshot set.
 

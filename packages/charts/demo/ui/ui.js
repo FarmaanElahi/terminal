@@ -215,7 +215,7 @@ export function mountApp(root) {
           <section class="workspace-section">
             <div class="workspace-section__head">
               <span class="workspace-section__title">Layout</span>
-              <span class="workspace-section__hint" id="workspace-layout-hint">1 chart</span>
+              <span class="workspace-section__hint" id="workspace-layout-hint">Drag dividers</span>
             </div>
             <div class="layout-picker" id="workspace-layouts" role="group" aria-label="Chart layout"></div>
             <label class="workspace-flex" id="workspace-flex-row" hidden>
@@ -233,15 +233,15 @@ export function mountApp(root) {
           <section class="workspace-section">
             <div class="workspace-section__head">
               <span class="workspace-section__title">Sync</span>
-              <span class="workspace-section__hint">Active chart origin</span>
+              <span class="workspace-section__hint">One-way sync</span>
             </div>
             <div class="sync-list" id="workspace-sync"></div>
-            <p class="workspace-note">Changes flow one way, from the active cell to linked cells. Drawings copy only between charts showing the same symbol and interval; mismatched cells keep their own annotations.</p>
+            <p class="workspace-note">Changes flow one way, from the source cell to linked cells. Drawings copy only between charts showing the same symbol and interval; mismatched cells keep their own annotations.</p>
           </section>
 
           <section class="workspace-section">
             <div class="workspace-section__head">
-              <span class="workspace-section__title">Active chart</span>
+              <span class="workspace-section__title">Chart actions</span>
               <span class="workspace-section__hint">Quick actions</span>
             </div>
             <div class="workspace-active" id="workspace-active"></div>
@@ -1634,7 +1634,7 @@ export function mountApp(root) {
     onStateChange: () => {
       const count = workspace?.state.cells.length ?? 1;
       workspaceCount.textContent = String(count);
-      workspaceLayoutHint.textContent = `${count} chart${count === 1 ? "" : "s"}`;
+      workspaceLayoutHint.textContent = count > 1 ? "Drag dividers" : "";
     },
   });
   window.__workspace = workspace;
@@ -1760,7 +1760,7 @@ export function mountApp(root) {
   });
 
   workspaceCount.textContent = String(workspace.state.cells.length);
-  workspaceLayoutHint.textContent = `${workspace.state.cells.length} chart${workspace.state.cells.length === 1 ? "" : "s"}`;
+  workspaceLayoutHint.textContent = workspace.state.cells.length > 1 ? "Drag dividers" : "";
 
   symbolSelect.addEventListener("change", () => {
     clearCompare();
@@ -1937,11 +1937,11 @@ export function mountApp(root) {
   $("close-appearance").addEventListener("click", () => chartSettings?.close());
   $("workspace-fit").addEventListener("click", () => {
     chart?.fitContent();
-    toast("Fit content on active chart");
+    toast("Fit content on current chart");
   });
   $("workspace-latest").addEventListener("click", () => {
     chart?.resetView();
-    toast("Active chart scrolled to latest");
+    toast("Current chart scrolled to latest");
   });
   $("workspace-appearance").addEventListener("click", () => chartSettings?.open());
   $("workspace-indicators").addEventListener("click", openIndicators);

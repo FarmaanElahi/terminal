@@ -3,7 +3,10 @@
 The reference shell can host more than one independent `AtlasChart`. The
 workspace state lives in `src/core/workspace.ts` and has no DOM dependency; the
 shell controller in `demo/ui/workspace.js` mounts, unmounts, persists and
-synchronizes chart instances around it.
+synchronizes chart instances around it. Charts sit flush in one grid with
+zero gap/padding, thin splitter lines and a circular active-cell dot rather than
+numeric or "Active" text labels. The layout picker is preview-only; accessible
+names and tooltips carry the preset name and count.
 
 ## Layouts
 
@@ -27,6 +30,26 @@ change. A cell owns its own
 settings, chart-type options and scale mode. The active cell is the only chart
 whose chrome drives the top toolbar, tool rail, indicators, settings and
 keyboard shortcuts.
+
+## Splitter tracks
+
+Each axis stores normalized weights (summing to 1) in `WorkspaceState.tracks`.
+`normalizeTrackSizes`, `reconcileTrackSizes`, `moveTrackBoundary`,
+`equalizeTrackBoundary` and `setWorkspaceTrackSizes` are pure and covered by
+unit tests. The shell overlays 9px hit areas on the 1px divider lines:
+
+- pointer drag adjusts the two adjacent tracks, clamped to at least 220px wide
+  or 245px tall (chart host minimum plus cell bar), while charts resize live;
+- Arrow keys adjust by 2% (Shift: 5%), Home resets the focused axis, End resets
+  both axes, and double-click equalizes the divider pair;
+- splitters use `role="separator"`, expose `aria-valuetext`, and keep
+  `pointer-events: none` on the layer so only the 9px line intercepts input;
+- splitter tracks persist with the workspace and reconcile across layout
+  changes by preserving leading ratios and filling new tracks with the average
+  existing weight;
+- when responsive CSS collapses the logical grid (3/4-column presets to 2
+  columns, or any preset to one column below 720px), splitter nodes are removed
+  and replay no pointer events.
 
 ## Synchronization
 
@@ -57,7 +80,8 @@ origin event.
 The shell stores one versioned workspace document under
 `meridian:workspace:v1`:
 
-- layout id, ordered cell states and active cell id;
+- layout id, ordered cell states, active cell id and normalized splitter
+  tracks;
 - all seven sync flags;
 - symbol, timeframe, chart type, theme, scale mode, volume-pane flag,
   chart-type options, study instances, settings and the last viewport per cell.
@@ -79,26 +103,33 @@ per-cell Atlas drawing/state keys before recreating the 1×1 default.
 
 - The Workspace panel is docked on wide screens and becomes a fixed drawer at
   `1180px` and below.
-- 3- and 4-column presets collapse to 2 columns below `1180px`; all presets
-  become a single vertically scrollable column below `720px`.
-- Cell widths/rows use `minmax(0, 1fr)`, so canvases never force horizontal
-  page overflow at 1440, 768, 390 or 320 CSS pixels.
-- The active cell is outlined, carries an `Active` badge and is mirrored in the
-  panel's active-card and cell list.
+- 3- and 4-column presets collapse to 2 columns at `1280px` and below; all
+  presets become a single vertically scrollable column at `720px` and below.
+- Cell widths/rows use normalized `fr` tracks with `minmax(0, 1fr)` fallback,
+  so canvases never force horizontal page overflow at 1440, 768, 390 or 320
+  CSS pixels. In single-column mode all splitters are hidden.
+- The active cell is indicated by a small accent dot in the cell bar and cell
+  list, plus a subtle accent outline. The panel summary uses the symbol and
+  interval as its heading; no numeric cell labels or "Active" badge are shown.
 
 ## Verification
 
 - `tests/unit/workspace.test.ts`: layout counts/transitions, active fallback,
   flexible counts, safe parsing, sync direction, flag gating, drawings scope,
-  time-vs-viewport precedence and nested loop suppression.
+  time-vs-viewport precedence, nested loop suppression, track normalization,
+  clamping, boundary movement/reset, layout reconciliation and persistence.
 - `tests/integration/workspace-persistence.test.ts`: storage round trip of
   layout, cell state, active cell, flags and per-cell chart documents.
-- `scripts/verify.mjs`: 2×2 creation, active-cell switching, symbol, interval,
-  chart-type, crosshair, time and pan/zoom sync, same-scope drawing copy,
-  reload persistence, layout transitions, reset and 320/390/768/1440 overflow
-  checks.
+- `scripts/verify.mjs`: 2×2 creation, zero gap/padding, absence of numeric and
+  "Active" labels, preview-only layout picker, right-click cell 2/4 context
+  routing and chart-settings targeting, vertical/horizontal splitter drags,
+  chart resizing, double-click/Home/End resets, splitter reload persistence,
+  active-cell switching, symbol/interval/chart-type/crosshair/time/pan-zoom
+  sync, same-scope drawing copy, layout transitions, reset and 320/390/768/1440
+  overflow checks.
 
-Known limits: cells are laid out by presets rather than draggable splitters;
-the shell theme remains app-wide; drawings copy the whole bucket rather than
-per-annotation merges; there is no cross-tab or cross-window synchronization;
-and only the Chromium verification target is exercised.
+Known limits: splitter sizes are normalized fractions, so switching to a
+preset with a different axis count preserves leading ratios but not per-preset
+size memory. The shell theme remains app-wide; drawings copy the whole bucket
+rather than per-annotation merges; there is no cross-tab or cross-window
+synchronization; and only the Chromium verification target is exercised.

@@ -18,7 +18,7 @@ Internal codenames used by older documents are historical labels only. The canon
 | `10-final-audit.md` | Final architecture, contract, and test audit for the standalone slice. |
 | `11-public-api.md` | Facade, events, core contracts, and test commands for future integration. |
 | `12-alignment-audit.md` | Phase/architecture alignment audit covering drawings, settings, gestures, indicators, and remaining gaps. |
-| `13-workspace.md` | Multi-chart layouts, per-cell ownership, directional sync semantics, persistence, responsive behavior, and verification. |
+| `13-workspace.md` | Multi-chart layouts, flush grid, splitter tracks, per-cell ownership, directional sync semantics, persistence, responsive behavior, and verification. |
 
 ## Test layout
 

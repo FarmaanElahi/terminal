@@ -5,14 +5,22 @@ import {
   WORKSPACE_LAYOUTS,
   WorkspaceSyncRouter,
   createWorkspaceState,
+  equalTrackSizes,
+  equalizeTrackBoundary,
   layoutCellCount,
+  moveTrackBoundary,
+  normalizeTrackSizes,
   parseWorkspaceState,
   planWorkspaceSync,
+  reconcileTrackSizes,
+  resetWorkspaceTrackSizes,
   resizeWorkspace,
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
+  setWorkspaceTrackSizes,
   shouldDispatchSync,
+  workspaceGridShape,
   workspaceLayout,
 } from "../../src/core/workspace.js";
 import type { WorkspaceCellState, WorkspaceSyncCell } from "../../src/core/workspace.js";
@@ -243,5 +251,101 @@ describe("workspace synchronization", () => {
     expect(shouldDispatchSync("cell-1", "cell-1")).toBe(true);
     expect(shouldDispatchSync("cell-1", "cell-1", true)).toBe(false);
     expect(shouldDispatchSync("cell-2", "cell-1")).toBe(false);
+  });
+});
+
+describe("workspace splitter tracks", () => {
+  it("normalizes weights and clamps each track to a minimum fraction", () => {
+    expect(equalTrackSizes(4)).toEqual([0.25, 0.25, 0.25, 0.25]);
+    const normalized = normalizeTrackSizes([3, 1], 2);
+    expect(normalized).toEqual([0.75, 0.25]);
+    expect(normalized.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+
+    const clamped = normalizeTrackSizes([0.99, 0.01], 2, 0.2);
+    expect(clamped[0]).toBeCloseTo(0.8, 9);
+    expect(clamped[1]).toBeCloseTo(0.2, 9);
+    expect(normalizeTrackSizes([1, 1, 1], 3, 0.5)).toEqual(equalTrackSizes(3));
+  });
+
+  it("moves one divider, preserves the pair total and clamps both sides", () => {
+    const start = [0.5, 0.5];
+    const movedRight = moveTrackBoundary(start, 0, 0.2, 0.1);
+    expect(movedRight[0]).toBeCloseTo(0.7, 9);
+    expect(movedRight[1]).toBeCloseTo(0.3, 9);
+    const clampedRight = moveTrackBoundary(start, 0, 0.8, 0.2);
+    expect(clampedRight[0]).toBeCloseTo(0.8, 9);
+    expect(clampedRight[1]).toBeCloseTo(0.2, 9);
+    const clampedLeft = moveTrackBoundary(start, 0, -0.8, 0.2);
+    expect(clampedLeft[0]).toBeCloseTo(0.2, 9);
+    expect(clampedLeft[1]).toBeCloseTo(0.8, 9);
+    const three = [0.2, 0.3, 0.5];
+    const moved = moveTrackBoundary(three, 1, 0.1, 0.05);
+    expect(moved).toEqual([0.2, 0.4, 0.4]);
+    expect(moved.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 9);
+    expect(moveTrackBoundary(three, 9, 0.1)).toEqual(three);
+  });
+
+  it("resets a divider pair or the whole grid to equal tracks", () => {
+    const equalized = equalizeTrackBoundary([0.7, 0.2, 0.1], 0);
+    expect(equalized[0]).toBeCloseTo(0.45, 9);
+    expect(equalized[1]).toBeCloseTo(0.45, 9);
+    expect(equalized[2]).toBeCloseTo(0.1, 9);
+    const state = resizeWorkspace(createWorkspaceState(), "2x2");
+    const moved = setWorkspaceTrackSizes(state, "columns", [0.7, 0.3]);
+    expect(moved.tracks.columns).toEqual([0.7, 0.3]);
+    expect(moved.tracks.rows).toEqual([0.5, 0.5]);
+    const reset = resetWorkspaceTrackSizes(moved);
+    expect(reset.tracks.columns).toEqual([0.5, 0.5]);
+    expect(reset.tracks.rows).toEqual([0.5, 0.5]);
+  });
+
+  it("reconciles tracks across layouts without losing leading ratios", () => {
+    let state = resizeWorkspace(createWorkspaceState(), "2x2");
+    state = setWorkspaceTrackSizes(state, "columns", [0.7, 0.3]);
+    state = setWorkspaceTrackSizes(state, "rows", [0.6, 0.4]);
+    expect(state.tracks.columns).toEqual([0.7, 0.3]);
+
+    const threeColumns = resizeWorkspace(state, "2x3");
+    expect(threeColumns.tracks.columns).toHaveLength(3);
+    expect(threeColumns.tracks.columns[0]! / threeColumns.tracks.columns[1]!).toBeCloseTo(0.7 / 0.3, 9);
+    expect(threeColumns.tracks.rows[0]).toBeCloseTo(0.6, 9);
+    expect(threeColumns.tracks.rows[1]).toBeCloseTo(0.4, 9);
+
+    const fourColumns = resizeWorkspace(state, "2x4");
+    expect(fourColumns.tracks.columns).toHaveLength(4);
+    expect(fourColumns.tracks.columns[0]! / fourColumns.tracks.columns[1]!).toBeCloseTo(0.7 / 0.3, 9);
+    expect(fourColumns.tracks.rows[0]).toBeCloseTo(0.6, 9);
+    expect(fourColumns.tracks.rows[1]).toBeCloseTo(0.4, 9);
+
+    const single = resizeWorkspace(state, "1x2");
+    expect(single.tracks.columns).toEqual([0.7, 0.3]);
+    expect(single.tracks.rows).toEqual([1]);
+    expect(reconcileTrackSizes(null, 3)).toEqual(equalTrackSizes(3));
+    expect(workspaceGridShape("3x3", 5)).toEqual({ columns: 3, rows: 2 });
+    expect(workspaceGridShape("3x3", 8)).toEqual({ columns: 3, rows: 3 });
+  });
+
+  it("round-trips track sizes and repairs malformed values", () => {
+    let state = resizeWorkspace(createWorkspaceState(), "2x2");
+    state = setWorkspaceTrackSizes(state, "columns", [0.62, 0.38]);
+    state = setWorkspaceTrackSizes(state, "rows", [0.44, 0.56]);
+    const restored = parseWorkspaceState(serializeWorkspaceState(state));
+    expect(restored?.tracks.columns[0]).toBeCloseTo(0.62, 9);
+    expect(restored?.tracks.columns[1]).toBeCloseTo(0.38, 9);
+    expect(restored?.tracks.rows[0]).toBeCloseTo(0.44, 9);
+    expect(restored?.tracks.rows[1]).toBeCloseTo(0.56, 9);
+
+    const legacy = parseWorkspaceState(JSON.stringify({ version: 1, layout: "2x2", cells: [{ id: "cell-1" }] }));
+    expect(legacy?.tracks.columns).toEqual([0.5, 0.5]);
+    expect(legacy?.tracks.rows).toEqual([0.5, 0.5]);
+
+    const malformed = parseWorkspaceState(JSON.stringify({
+      version: 1,
+      layout: "2x2",
+      cells: [{ id: "cell-1" }],
+      tracks: { columns: [0, -1], rows: ["bad", null] },
+    }));
+    expect(malformed?.tracks.columns).toEqual([0.5, 0.5]);
+    expect(malformed?.tracks.rows).toEqual([0.5, 0.5]);
   });
 });

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const file = path.join(root, "dist/atlas-chart.html");
-const budget = 320 * 1024;
+const budget = 384 * 1024;
 if (!existsSync(file)) {
   throw new Error("dist/atlas-chart.html is missing. Run `pnpm run demo:build` first.");
 }

@@ -98,6 +98,43 @@ await page.mouse.wheel(0, -360);
 await page.waitForTimeout(80);
 report.afterZoom = await state();
 
+// Gesture threshold: a 2px movement must not pan.
+const thresholdBefore = await state();
+await page.mouse.move(centerX, centerY);
+await page.mouse.down();
+await page.mouse.move(centerX + 2, centerY);
+await page.mouse.up();
+await page.waitForTimeout(60);
+const thresholdAfter = await state();
+if (Math.abs(thresholdAfter.firstBar - thresholdBefore.firstBar) > 0.01) {
+  throw new Error("A 2px drag changed the viewport; pan threshold is missing.");
+}
+report.gestureThreshold = { before: thresholdBefore.firstBar, after: thresholdAfter.firstBar };
+
+// Horizontal trackpad-style wheel pans instead of zooming.
+const wheelBefore = await state();
+await page.mouse.move(centerX, centerY);
+await page.mouse.wheel(180, 0);
+await page.waitForTimeout(100);
+const wheelAfter = await state();
+if (Math.abs(wheelAfter.firstBar - wheelBefore.firstBar) < 1) {
+  throw new Error("Horizontal wheel did not pan the viewport.");
+}
+report.wheelPan = { before: wheelBefore.firstBar, after: wheelAfter.firstBar };
+
+// Vertical drag pans the manual price range.
+await page.mouse.move(centerX, centerY);
+await page.mouse.down();
+await page.mouse.move(centerX, centerY + 70, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(100);
+report.verticalPan = await state();
+if (!report.verticalPan.manualScale) {
+  throw new Error("Vertical drag did not enter manual price scale mode.");
+}
+await page.evaluate(() => window.__chart.resetView());
+await page.waitForTimeout(80);
+
 // Crosshair hover.
 await page.mouse.move(centerX - 40, centerY - 20);
 await page.waitForTimeout(80);
@@ -123,6 +160,69 @@ report.afterUndo = await state();
 await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
 await page.waitForTimeout(80);
 report.afterRedo = await state();
+
+// Body-drag move of a selected drawing, with undo/redo.
+const beforeMove = await page.evaluate(() => {
+  const chart = window.__chart;
+  return chart.drawings[0]?.points.map((point) => ({ ...point })) ?? [];
+});
+await page.mouse.move(chartBox.x + chartBox.width * 0.49, chartBox.y + chartBox.height * 0.47);
+await page.mouse.down();
+await page.mouse.move(chartBox.x + chartBox.width * 0.55, chartBox.y + chartBox.height * 0.53, { steps: 6 });
+await page.mouse.up();
+await page.waitForTimeout(100);
+const afterMove = await page.evaluate(() => {
+  const chart = window.__chart;
+  return chart.drawings[0]?.points.map((point) => ({ ...point })) ?? [];
+});
+if (JSON.stringify(beforeMove) === JSON.stringify(afterMove)) {
+  throw new Error("Selected drawing did not move as a body.");
+}
+await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await page.waitForTimeout(80);
+const moveUndo = await page.evaluate(() => {
+  const chart = window.__chart;
+  return chart.drawings[0]?.points.map((point) => ({ ...point })) ?? [];
+});
+if (JSON.stringify(moveUndo) !== JSON.stringify(beforeMove)) {
+  throw new Error("Drawing body move did not undo.");
+}
+await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z");
+await page.waitForTimeout(80);
+report.drawingMove = { beforeMove, afterMove, moveUndo };
+
+// Drawing style panel updates stroke color/width.
+await page.evaluate(() => {
+  const chart = window.__chart;
+  chart.selectDrawing(chart.drawings[0]?.id ?? null);
+});
+await page.locator("#style-color").evaluate((input) => {
+  input.value = "#ff0000";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.locator("#style-width").evaluate((input) => {
+  input.value = "3";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.waitForTimeout(100);
+report.drawingStyle = await page.evaluate(() => {
+  const chart = window.__chart;
+  const drawing = chart.drawings[0];
+  return { style: drawing?.style ?? null, width: drawing?.width ?? null };
+});
+if (report.drawingStyle.style?.color !== "#ff0000" || report.drawingStyle.style?.width !== 3) {
+  throw new Error("Drawing style controls did not persist style overrides.");
+}
+report.lockedDrawing = await page.evaluate(() => {
+  const chart = window.__chart;
+  const id = chart.drawings[0]?.id;
+  chart.updateDrawing(id, { locked: true });
+  chart.deleteSelected();
+  const stillThere = chart.drawings.some((drawing) => drawing.id === id);
+  chart.updateDrawing(id, { locked: false });
+  return { stillThere };
+});
+if (!report.lockedDrawing.stillThere) throw new Error("Locked drawing was deleted.");
 
 // Indicators popover + Bollinger Bands.
 await page.locator("#indicators-btn").click();
@@ -181,7 +281,7 @@ await page.locator("#indicators-btn").click();
 await page.locator("[data-volume-pane]").check({ force: true });
 await page.waitForTimeout(160);
 report.volumePane = await state();
-if (!report.volumePane.layout.volume || !report.volumePane.layout.rsi) {
+if (!report.volumePane.layout.volume) {
   throw new Error("Separate volume pane did not reserve layout space.");
 }
 await page.screenshot({ path: path.join(root, "dist/shot-volume-pane.png"), fullPage: false });
@@ -197,21 +297,62 @@ await page.waitForTimeout(180);
 report.genericStudy = await page.evaluate(() => {
   const chart = window.__chart;
   const evaluations = chart.getStudyEvaluations();
+  const macd = evaluations.find((evaluation) => evaluation.instance.type === "macd");
   return {
+    macdId: macd?.instance.id ?? null,
     count: evaluations.length,
     types: evaluations.map((evaluation) => evaluation.instance.type),
     errors: evaluations.map((evaluation) => evaluation.error?.message ?? null),
     panes: chart.layout?.studyPanes ?? [],
   };
 });
-if (report.genericStudy.count !== 1 || report.genericStudy.errors.some(Boolean) || report.genericStudy.panes.length !== 1) {
+if (!report.genericStudy.macdId || report.genericStudy.errors.some(Boolean) || report.genericStudy.panes.length < 2) {
   throw new Error("Generic study framework did not add a separate-pane study.");
 }
 await page.screenshot({ path: path.join(root, "dist/shot-study-macd.png"), fullPage: false });
-await page.locator(".active-study .icon-btn").first().click();
+
+// Study settings: inputs, plot style, visibility and pane recalculation.
+await page.locator('[aria-label="Settings for MACD"]').click();
+await page.locator('[data-study-input="fast"]').fill("8");
+await page.locator('[data-plot-color="histogram"]').evaluate((input) => {
+  input.value = "#ff0000";
+});
+await page.locator('[data-plot-width="histogram"]').fill("3");
+await page.locator("[data-study-visible]").evaluate((input) => {
+  input.checked = false;
+});
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(180);
+report.studySettings = await page.evaluate((macdId) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === macdId);
+  return {
+    fast: evaluation?.instance.inputs.fast,
+    color: evaluation?.instance.plots?.histogram?.color,
+    width: evaluation?.instance.plots?.histogram?.width,
+    visible: evaluation?.instance.visible,
+    panes: chart.layout?.studyPanes.length ?? 0,
+  };
+}, report.genericStudy.macdId);
+if (report.studySettings.fast !== 8 || report.studySettings.color !== "#ff0000" || report.studySettings.width !== 3 || report.studySettings.visible !== false || report.studySettings.panes !== report.genericStudy.panes.length - 1) {
+  throw new Error("Study settings did not apply to inputs/style/visibility.");
+}
+await page.locator("#indicators-btn").click();
+await page.waitForTimeout(80);
+await page.locator('[aria-label="Settings for MACD"]').click();
+await page.locator("[data-study-visible]").evaluate((input) => {
+  input.checked = true;
+});
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(180);
+const studyPaneCount = await page.evaluate(() => window.__chart.layout?.studyPanes.length ?? 0);
+if (studyPaneCount !== report.genericStudy.panes.length) throw new Error("Re-enabling a study did not restore its pane.");
+await page.locator("#indicators-btn").click();
+await page.waitForTimeout(80);
+await page.locator('[aria-label="Remove MACD"]').click();
 await page.waitForTimeout(120);
-const afterStudyRemove = await page.evaluate(() => window.__chart.getStudyEvaluations().length);
-if (afterStudyRemove !== 0) throw new Error("Generic study removal failed.");
+const afterStudyRemove = await page.evaluate((macdId) => window.__chart.getStudyEvaluations().some((item) => item.instance.id === macdId), report.genericStudy.macdId);
+if (afterStudyRemove) throw new Error("Generic study removal failed.");
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(100);
 
@@ -225,10 +366,10 @@ report.profileStudy = await page.evaluate(async () => {
     id,
     bins: evaluation?.result.profile?.bins.length ?? 0,
     poc: evaluation?.result.profile?.pointOfControl ?? null,
-    panes: chart.layout?.studyPanes.length ?? 0,
+    hasPane: chart.layout?.studyPanes.some((pane) => pane.id === id) ?? false,
   };
 });
-if (report.profileStudy.bins !== 12 || report.profileStudy.poc == null || report.profileStudy.panes !== 1) {
+if (report.profileStudy.bins !== 12 || report.profileStudy.poc == null || !report.profileStudy.hasPane) {
   throw new Error("Profile study pane did not render its POC/value area.");
 }
 await page.screenshot({ path: path.join(root, "dist/shot-study-vpvr.png"), fullPage: false });
@@ -343,6 +484,39 @@ for (const theme of ["light", "high-contrast", "colorblind", "dark"]) {
   await page.screenshot({ path: path.join(root, `dist/shot-theme-${theme}.png`), fullPage: false });
 }
 
+// Appearance settings: candle, background, grid, and reset.
+await page.locator("#appearance-btn").click();
+await page.locator('[data-setting="candleUp"]').evaluate((input) => {
+  input.value = "#ff0000";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.locator('[data-setting="background"]').evaluate((input) => {
+  input.value = "#101820";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.locator('[data-setting="gridVisible"]').evaluate((input) => {
+  input.checked = false;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+});
+await page.waitForTimeout(160);
+report.appearance = await page.evaluate(() => {
+  const chart = window.__chart;
+  return {
+    candleUp: chart.theme.candleUp,
+    background: chart.theme.bg,
+    grid: chart.theme.grid,
+    settings: chart.getSettings().appearance,
+  };
+});
+if (report.appearance.candleUp !== "#ff0000" || report.appearance.background !== "#101820" || report.appearance.grid !== "rgba(0,0,0,0)") {
+  throw new Error("Appearance settings did not resolve into the canvas theme.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-appearance.png"), fullPage: false });
+await page.locator("#reset-appearance").click();
+await page.waitForTimeout(120);
+await page.locator("#close-appearance").click();
+await page.waitForTimeout(100);
+
 // Every Wave-1 drawing tool must commit through the same state machine.
 await page.evaluate(() => {
   const chart = window.__chart;
@@ -421,6 +595,9 @@ const afterReload = await state();
 report.persistence = { beforeReload, afterReload };
 if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
   throw new Error("Drawings did not survive reload.");
+}
+if (afterReload.genericStudies.filter((type) => type === "sma").length !== 2 || afterReload.genericStudies.filter((type) => type === "rsi").length !== 1) {
+  throw new Error("Quick studies were duplicated after reload.");
 }
 
 // Public drawing facade: add → update → remove is one command each.

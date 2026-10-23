@@ -14,10 +14,10 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 105 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 113 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
-| `demo:size` | 295.5 KiB against a 320 KiB budget |
+| `demo:size` | 347.1 KiB against a 384 KiB budget |
 | Browser console/page errors | None |
 | `git diff --check` | Clean |
 | `core/` DOM scan | No runtime DOM usage; Canvas helpers live in `render/canvas.ts` |

@@ -2,7 +2,9 @@
 
 import type { ChartType, Drawing, Timeframe } from "./types.js";
 import { isChartType } from "./chart-types.js";
-import type { StudyInputValue, StudyInstance } from "./study-types.js";
+import type { ChartSettings } from "./chart-settings.js";
+import { DEFAULT_CHART_SETTINGS, mergeChartSettings } from "./chart-settings.js";
+import type { StudyInputValue, StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
 
 export interface CompareDocument {
   id: string;
@@ -20,6 +22,7 @@ export interface ChartDocumentV1 {
   studies: StudyInstance[];
   drawings: Record<string, Drawing[]>;
   compare: CompareDocument[];
+  settings: ChartSettings;
   createdAt: number;
 }
 
@@ -31,6 +34,7 @@ export interface ChartDocumentInput {
   studies?: readonly StudyInstance[];
   drawings?: Record<string, readonly Drawing[]>;
   compare?: readonly CompareDocument[];
+  settings?: ChartSettings;
   createdAt?: number;
 }
 
@@ -60,9 +64,11 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
     studies: (input.studies ?? []).map((instance) => ({
       ...instance,
       inputs: { ...instance.inputs },
+      ...(instance.plots ? { plots: { ...instance.plots } } : {}),
     })),
     drawings,
     compare: (input.compare ?? []).map((item) => ({ ...item })),
+    settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, input.settings ?? {}),
     createdAt: input.createdAt ?? Date.now(),
   };
 }
@@ -85,6 +91,11 @@ function parseStudy(value: unknown): StudyInstance | null {
     type: value.type,
     inputs,
     ...(typeof value.visible === "boolean" ? { visible: value.visible } : {}),
+    ...(value.pane === "main" || value.pane === "separate" || value.pane === "auto" ? { pane: value.pane } : {}),
+    ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
+      ? { scale: value.scale }
+      : {}),
+    ...(isRecord(value.plots) ? { plots: value.plots as Record<string, StudyPlotStyleOverride> } : {}),
   };
 }
 
@@ -94,6 +105,46 @@ function parseDrawingBucket(value: unknown): Drawing[] {
     ...drawing,
     points: drawing.points.map((point) => ({ ...point })),
   }));
+}
+
+function parseSettings(value: unknown): ChartSettings {
+  if (!isRecord(value)) return mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
+  const appearance = isRecord(value.appearance) ? value.appearance : {};
+  const interaction = isRecord(value.interaction) ? value.interaction : {};
+  const stringOrNull = (input: unknown): string | null => (typeof input === "string" ? input : null);
+  const booleanOr = (input: unknown, fallback: boolean): boolean => (typeof input === "boolean" ? input : fallback);
+  const numberOr = (input: unknown, fallback: number): number =>
+    typeof input === "number" && Number.isFinite(input) ? input : fallback;
+  const styleOr = (input: unknown, fallback: "solid" | "dashed" | "dotted"): "solid" | "dashed" | "dotted" =>
+    input === "solid" || input === "dashed" || input === "dotted" ? input : fallback;
+  return {
+    appearance: {
+      background: stringOrNull(appearance.background),
+      paneBackground: stringOrNull(appearance.paneBackground),
+      axisBackground: stringOrNull(appearance.axisBackground),
+      gridColor: stringOrNull(appearance.gridColor),
+      gridVisible: booleanOr(appearance.gridVisible, true),
+      gridStyle: styleOr(appearance.gridStyle, "solid"),
+      axisTextColor: stringOrNull(appearance.axisTextColor),
+      axisLineColor: stringOrNull(appearance.axisLineColor),
+      candleUp: stringOrNull(appearance.candleUp),
+      candleDown: stringOrNull(appearance.candleDown),
+      wickUp: stringOrNull(appearance.wickUp),
+      wickDown: stringOrNull(appearance.wickDown),
+      volumeUp: stringOrNull(appearance.volumeUp),
+      volumeDown: stringOrNull(appearance.volumeDown),
+      volumeOpacity: numberOr(appearance.volumeOpacity, 1),
+      crosshairColor: stringOrNull(appearance.crosshairColor),
+      crosshairStyle: styleOr(appearance.crosshairStyle, "dashed"),
+      lastPriceVisible: booleanOr(appearance.lastPriceVisible, true),
+      lastPriceColor: stringOrNull(appearance.lastPriceColor),
+      watermarkVisible: booleanOr(appearance.watermarkVisible, true),
+    },
+    interaction: {
+      wheelMode: interaction.wheelMode === "pan" ? "pan" : "zoom",
+      momentum: booleanOr(interaction.momentum, true),
+    },
+  };
 }
 
 /** Parse v1 and migrate a small v0 shape used by early drawing-only exports. */
@@ -144,6 +195,7 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         studies,
         drawings,
         compare,
+        settings: parseSettings(parsed.settings),
         createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
       };
     }
@@ -163,6 +215,7 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         studies: [],
         drawings,
         compare: [],
+        settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
         createdAt: Date.now(),
       };
     }

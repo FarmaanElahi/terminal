@@ -53,10 +53,12 @@ const chart = new AtlasChart(hostElement, {
 | `setChartTypeOptions(patch)` | Per-type options (Renko, Kagi, P&F, baseline, line break). |
 | `setScaleMode(mode)` | Linear/log/percent. Drawdowns force a percent-labelled value scale. |
 | `setTheme(name)` | `dark`, `light`, `high-contrast`, `colorblind`. |
+| `getSettings()` / `setSettings(patch)` / `resetSettings()` | Appearance colors, grid/axis, candle/volume/crosshair/last-price, wheel mode, momentum. |
 | `setVolumePane(enabled)` | Overlay volume or a separate volume pane. |
 | `setStudies(instances)` | Replace generic study instances. |
-| `addStudy(type, inputs?)` | Add a built-in study; returns the instance id. |
+| `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |
 | `updateStudy(id, inputs)` | Merge input values and re-evaluate. |
+| `updateStudyConfig(id, patch)` | Set visibility, pane, scale, or per-plot style overrides. |
 | `removeStudy(id)` | Remove a study and its pane. |
 | `getStudyEvaluations()` | Current study results and errors. |
 
@@ -66,10 +68,10 @@ const chart = new AtlasChart(hostElement, {
 | --- | --- |
 | `setTool(tool)` | Cursor or one of the 14 drawing tools. |
 | `addDrawing(drawing)` | Add a drawing as one undoable command. |
-| `updateDrawing(id, patch)` | Update points/style/text as one command. |
+| `updateDrawing(id, patch)` | Update points/style/text/lock/hide as one command. |
 | `removeDrawing(id)` | Remove by id. |
 | `selectDrawing(id)` | Select or clear. |
-| `deleteSelected()` | Delete the selection. |
+| `deleteSelected()` | Delete the selection (locked drawings are protected). |
 | `undo()` / `redo()` | Command history. |
 | `exportDrawings()` / `importDrawings(raw)` | Versioned drawing document. |
 
@@ -100,7 +102,9 @@ const chart = new AtlasChart(hostElement, {
 - `ChartTypeRenderer { id, closeOnly, prepare, paint }`
 - `PreparedSeries { bars, sourceIndex, studySource, ... }`
 - `CoordinateSpace { pointFor, chartToScreen, screenToChart, ... }`
+- `ChartSettings { appearance, interaction }`
 - `StudyDefinition { id, name, inputs, plots, fills, pane, scale, warmup, calculate }`
+- `StudyInstance { id, type, inputs, visible?, pane?, scale?, plots? }`
 - `StudyRuntime { validate?/execute }` (native adapter is provided)
 - `DrawingDocument { version, byKey }`
 - `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare }`

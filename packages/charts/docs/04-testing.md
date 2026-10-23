@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 105 passing
+### 3.1 Unit tests: 113 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 

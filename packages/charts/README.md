@@ -47,18 +47,22 @@ The migrated reference slice covers:
 - Linear, logarithmic, and percent price scales, manual range from axis drag,
   metric-aware last-price chip collision avoidance, and a shared
   `CoordinateSpace`.
-- Pan, wheel zoom, pinch zoom, crosshair, light OHLC-value magnet, keyboard
-  navigation/zoom/pan, fit-content, reset-to-latest, and axis drag-to-scale.
-- The fourteen-tool Phase 3 drawing set: trend line, ray, horizontal, vertical,
-  cross, parallel channel, rectangle, ellipse, triangle, arc, polyline, arrow,
-  text, and callout, with generic hit testing, selection, handles, previews,
-  undo/redo/delete, versioned serialization, local persistence, and import/export.
+- Pan, thresholded swipe/momentum, horizontal and vertical pan, wheel classifier,
+  pinch midpoint translate, crosshair, keyboard navigation/zoom, fit-content,
+  reset-to-latest, and price-axis drag.
+- The fourteen-tool Phase 3 drawing set with body movement, anchor editing,
+  text editing, style overrides (stroke/width/dash/fill/opacity/text), lock/hide,
+  undo/redo, versioned persistence, and import/export.
+- A chart appearance settings panel for background, pane/axis/grid, candle body
+  and wick colors, volume, crosshair, last-price chip, watermark, grid style,
+  wheel mode, and momentum.
 - Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
-  rendering, dirty-channel frame coalescing, a separate volume pane, an RSI
-  pane, arbitrary study panes, and a responsive reference shell.
+  rendering, dirty-channel frame coalescing, a separate volume pane, arbitrary
+  study panes, and a responsive reference shell.
 - A declarative study framework with 41 native calculators, registry, runtime
   seam, error isolation, graph ordering, generic line/area/histogram/band
-  painters, profiles, levels, and input schemas.
+  painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
+  a schema-generated settings dialog, and debounced autosave.
 - Compare overlays, DST-safe session helpers, replay cursor/hide-future,
   price alerts and history, versioned chart templates, plugin capability gates,
   localized formatters, and an opt-in telemetry hook.

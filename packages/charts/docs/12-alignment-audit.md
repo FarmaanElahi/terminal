@@ -159,7 +159,40 @@ The schema must freeze before drawing styles, chart settings, and study settings
 - Unit tests for resolvers/geometry, integration tests for document/pipeline, browser tests for UI/gesture/settings.
 - Do not add pixel-diff goldens until appearance tokens/settings freeze.
 
-## 7. Explicitly not in the first settings pass
+## 7. Remediation status (current implementation pass)
+
+| Gap | Status | What changed |
+| --- | --- | --- |
+| D1 body movement | **Fixed** | Selected drawings translate from body drag; one command per completed drag. |
+| D2 style configuration | **Mostly fixed** | Flat style extended with dash/fill/opacity/text/arrow; style popover wired for stroke, width, line dash, fill, opacity, text color/size, lock. Arrow-size UI and per-tool presets remain. |
+| D3 hidden/locked selection | **Fixed** | Hidden drawings are excluded from hit-testing; locked drawings can be selected but not moved/deleted. |
+| D4 text/callout edit | **Fixed** | Double-click opens the shell text prompt and updates the drawing as a command. |
+| D5 multi-select/z-order/context menu | **Open** | Still single-selection; no z-order/context menu/copy-paste. |
+| D6 per-tool geometry quality | **Open** | Arc/callout approximations and per-tool visual assertions remain. |
+| S1 settings model/API | **Fixed** | `ChartSettings`, `getSettings`, `setSettings`, `resetSettings`, settings event. |
+| S2 candle colors | **Fixed** | Candle body/wick overrides resolve into the canvas theme. |
+| S3 backgrounds/grid/axis/volume/crosshair/last price | **Fixed** | Appearance panel and resolver cover these tokens. |
+| S4 regions | **Open** | No time/price region overlay or editor. |
+| S5 chart-type options UI | **Open** | API exists; shell controls remain. |
+| S6 CSS/theme export | **Open** | No CSS variable export/host token injection. |
+| S7 settings persistence | **Fixed** | Included in chart documents and debounced localStorage state; templates include settings. |
+| G1 gesture threshold | **Fixed** | 3 px pressed→panning threshold; click selection preserved. |
+| G2 wheel classifier | **Fixed** | Horizontal/shift pan; Ctrl/Meta zoom; wheel mode setting. |
+| G3 vertical price pan | **Fixed** | Vertical drag moves the manual price range. |
+| G4 inertia | **Fixed** | Velocity sampling and frame-rate-independent decay; reduced-motion disables. |
+| G5 pinch midpoint | **Fixed** | Midpoint translation plus one-finger handoff. |
+| G6 overscroll/follow-live | **Open** | Hard clamp remains; no rubber-band/spring. |
+| G7 event/rect performance | **Fixed** | Cached host rect; hover legend updates in the render frame. |
+| G8 splitters/long press | **Open** | No pane splitters or touch long-press. |
+| I1 instance visibility/pane/scale/plots | **Fixed** | Effective study config is used by layout/renderer; config API added. |
+| I2 plot color/width/dash/visibility/fill | **Mostly fixed** | Per-plot color/width/dash/visibility and fill color/opacity in renderer. Fill opacity is still definition-level in the settings UI. |
+| I3 study settings UI | **Fixed** | Schema-generated inputs/style/visibility/pane/scale dialog with apply/cancel/reset. |
+| I4 study persistence | **Fixed** | Debounced state autosave and chart document/template round trip. |
+| I5 legacy toggle duplication | **Fixed in shell** | Quick toggles now create/remove generic study instances; legacy flags are disabled in the shell. |
+| I6 generic legend/errors | **Mostly fixed** | Generic legend rows and visibility/error state are emitted; active-list errors remain. |
+| I7 incremental/worker | **Open** | Full evaluation and worker protocol only. |
+
+## 8. Explicitly not in the first settings pass
 
 - Waves 2–4 drawing long tail or legacy import.
 - Multi-select/z-order/copy-paste/marquee.

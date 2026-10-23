@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { AlertEngine } from "../../src/core/alerts.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "../../src/core/document.js";
+import { DEFAULT_CHART_SETTINGS, mergeChartSettings } from "../../src/core/chart-settings.js";
 import { ReplayController } from "../../src/core/replay.js";
 import { groupBarsBySession, isSessionOpen, parseClock, previousSessionBars, zonedParts } from "../../src/core/session.js";
 import { SESSION_INFO } from "../../src/core/data.js";
@@ -96,7 +97,19 @@ describe("chart documents", () => {
       timeframe: "1D",
       chartType: "candle",
       theme: "dark",
-      studies: [{ id: "ema-1", type: "ema", inputs: { length: 20 } }],
+      studies: [{
+        id: "ema-1",
+        type: "ema",
+        inputs: { length: 20 },
+        visible: false,
+        pane: "separate",
+        scale: "percent",
+        plots: { ema: { color: "#ff0000", width: 2, dash: "dashed" } },
+      }],
+      settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {
+        appearance: { candleUp: "#00ff00", gridVisible: false },
+        interaction: { wheelMode: "pan" },
+      }),
       drawings: {
         "NVDA|1D": [
           {

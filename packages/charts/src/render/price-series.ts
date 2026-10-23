@@ -30,6 +30,18 @@ export interface PriceSeriesPaintContext {
 
 type PriceSeriesPainter = (context: PriceSeriesPaintContext) => void;
 
+function candleUpColor(theme: ChartTheme): string {
+  return theme.candleUp ?? theme.up;
+}
+
+function candleDownColor(theme: ChartTheme): string {
+  return theme.candleDown ?? theme.down;
+}
+
+function candleWickColor(theme: ChartTheme, rising: boolean): string {
+  return rising ? theme.wickUp ?? candleUpColor(theme) : theme.wickDown ?? candleDownColor(theme);
+}
+
 interface ClosePoint {
   x: number;
   y: number;
@@ -61,13 +73,16 @@ function paintCandles(context: PriceSeriesPaintContext, hollow: boolean): void {
     if (!inHorizontalRange(x, plotRight)) continue;
 
     const rising = bar.c >= bar.o;
-    const color = rising ? theme.up : theme.down;
+    const color = rising ? candleUpColor(theme) : candleDownColor(theme);
+    const wickColor = rising
+      ? theme.wickUp ?? candleUpColor(theme)
+      : theme.wickDown ?? candleDownColor(theme);
     const yHigh = yFor(bar.h);
     const yLow = yFor(bar.l);
     const yOpen = yFor(bar.o);
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = wickColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     const wickX = Math.round(x) + 0.5;
@@ -101,7 +116,7 @@ function paintColumns(context: PriceSeriesPaintContext): void {
     const x = xFor(index);
     if (!inHorizontalRange(x, plotRight)) continue;
 
-    const color = bar.c >= bar.o ? theme.up : theme.down;
+    const color = bar.c >= bar.o ? candleUpColor(theme) : candleDownColor(theme);
     const wickX = Math.round(x) + 0.5;
     const top = Math.round(Math.min(yFor(bar.o), yFor(bar.c)));
     const height = Math.max(1, Math.round(Math.abs(yFor(bar.c) - yFor(bar.o))));
@@ -131,7 +146,7 @@ function paintOhlc(context: PriceSeriesPaintContext): void {
     const yOpen = yFor(bar.o);
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = bar.c >= bar.o ? theme.up : theme.down;
+    ctx.strokeStyle = candleWickColor(theme, bar.c >= bar.o);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
@@ -156,7 +171,7 @@ function paintHlc(context: PriceSeriesPaintContext): void {
     const wickX = Math.round(x) + 0.5;
     const yClose = yFor(bar.c);
 
-    ctx.strokeStyle = closeIsRising(bars, index, bar) ? theme.up : theme.down;
+    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
@@ -180,7 +195,7 @@ function paintClassicHlc(context: PriceSeriesPaintContext): void {
     const yClose = yFor(bar.c);
     const previous = index > 0 ? bars[index - 1] : undefined;
 
-    ctx.strokeStyle = closeIsRising(bars, index, bar) ? theme.up : theme.down;
+    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(wickX, yFor(bar.h));
@@ -210,7 +225,7 @@ function paintHighLow(context: PriceSeriesPaintContext): void {
     if (!inHorizontalRange(x, plotRight)) continue;
     const strokeX = Math.round(x) + 0.5;
 
-    ctx.strokeStyle = closeIsRising(bars, index, bar) ? theme.up : theme.down;
+    ctx.strokeStyle = candleWickColor(theme, closeIsRising(bars, index, bar));
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(strokeX, yFor(bar.h));
@@ -343,7 +358,7 @@ function paintDrawdown(context: PriceSeriesPaintContext): void {
   ctx.fill();
   ctx.restore();
 
-  strokeCloseLine(ctx, points, false, theme.down);
+  strokeCloseLine(ctx, points, false, candleDownColor(theme));
 }
 
 function paintLineMarkers(context: PriceSeriesPaintContext): void {
@@ -471,7 +486,7 @@ function paintKagi(context: PriceSeriesPaintContext): void {
     const x = xFor(index);
     if (!inHorizontalRange(x, plotRight)) continue;
     const rising = bar.c >= bar.o;
-    ctx.strokeStyle = rising ? theme.up : theme.down;
+    ctx.strokeStyle = rising ? candleUpColor(theme) : candleDownColor(theme);
     ctx.lineWidth = rising ? 2.2 : 1.3;
     ctx.beginPath();
     const lineX = Math.round(x) + 0.5;
@@ -498,7 +513,7 @@ function paintPointFigure(context: PriceSeriesPaintContext): void {
     // At low zoom, fall back to one crisp column per P&F column instead of
     // drawing unreadable sub-pixel glyphs.
     if (barSpacing < 1.2 || radius < 0.8) {
-      ctx.strokeStyle = rising ? theme.up : theme.down;
+      ctx.strokeStyle = rising ? candleUpColor(theme) : candleDownColor(theme);
       ctx.lineWidth = 1;
       ctx.beginPath();
       const columnX = Math.round(x) + 0.5;
@@ -510,7 +525,7 @@ function paintPointFigure(context: PriceSeriesPaintContext): void {
 
     const lowPrice = Math.min(bar.o, bar.c);
     const boxSize = Math.abs(bar.c - bar.o) / boxes;
-    ctx.strokeStyle = rising ? theme.up : theme.down;
+    ctx.strokeStyle = rising ? candleUpColor(theme) : candleDownColor(theme);
     ctx.lineWidth = Math.max(1, Math.min(2, radius * 0.6));
     for (let box = 0; box < boxes; box += 1) {
       const price = lowPrice + (box + 0.5) * boxSize;

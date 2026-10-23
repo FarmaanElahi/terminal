@@ -114,6 +114,13 @@ export interface StudyDefinition {
   calculate: (context: StudyContext, inputs: StudyInputs) => StudyResult;
 }
 
+export interface StudyPlotStyleOverride {
+  color?: string;
+  width?: number;
+  dash?: "solid" | "dashed" | "dotted";
+  visible?: boolean;
+}
+
 export interface StudyInstance {
   /** Stable instance id, not the study type id. */
   id: string;
@@ -121,6 +128,8 @@ export interface StudyInstance {
   inputs: StudyInputs;
   visible?: boolean;
   pane?: StudyPane;
+  scale?: StudyScale;
+  plots?: Record<string, StudyPlotStyleOverride>;
 }
 
 export interface StudyError {
@@ -135,6 +144,32 @@ export interface StudyEvaluation {
   result: StudyResult;
   error: StudyError | null;
   durationMs: number;
+}
+
+export interface EffectiveStudyConfig {
+  visible: boolean;
+  pane: StudyPane;
+  scale: StudyScale;
+  plots: Record<string, Required<Omit<StudyPlotStyleOverride, "color">> & { color: string }>;
+}
+
+export function effectiveStudyConfig(instance: StudyInstance, definition: StudyDefinition): EffectiveStudyConfig {
+  const plots: EffectiveStudyConfig["plots"] = {};
+  for (const plot of definition.plots) {
+    const override = instance.plots?.[plot.id];
+    plots[plot.id] = {
+      color: override?.color ?? plot.color,
+      width: override?.width ?? plot.width ?? 1.5,
+      dash: override?.dash ?? "solid",
+      visible: override?.visible ?? true,
+    };
+  }
+  return {
+    visible: instance.visible ?? true,
+    pane: instance.pane ?? definition.pane,
+    scale: instance.scale ?? definition.scale,
+    plots,
+  };
 }
 
 export interface StudyRuntimeInput {

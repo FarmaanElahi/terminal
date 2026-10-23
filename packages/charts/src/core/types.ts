@@ -78,12 +78,25 @@ export interface DataPoint extends DrawingAnchor {
   index: number;
 }
 
+export interface DrawingStyle {
+  color: string | null;
+  width: number;
+  dash: "solid" | "dashed" | "dotted";
+  fillColor: string | null;
+  fillOpacity: number;
+  textColor: string | null;
+  textSize: number;
+  arrowSize: number;
+}
+
 export interface Drawing {
   id: string;
   type: DrawingType;
   points: DrawingAnchor[];
   color: string | null;
   width: number;
+  /** Optional style overrides; legacy color/width remain the fallback. */
+  style?: Partial<DrawingStyle>;
   /** Optional label for the text/callout tools. */
   text?: string;
   locked?: boolean;
@@ -230,4 +243,17 @@ export interface ChartTheme {
   chip: string;
   chipText: string;
   rsiBand?: string;
+  candleUp?: string;
+  candleDown?: string;
+  wickUp?: string;
+  wickDown?: string;
+  volumeUp?: string;
+  volumeDown?: string;
+  volumeOpacity?: number;
+  lastPriceVisible?: boolean;
+  lastPriceColor?: string;
+  watermarkVisible?: boolean;
+  gridVisible?: boolean;
+  gridStyle?: "solid" | "dashed" | "dotted";
+  crosshairStyle?: "solid" | "dashed" | "dotted";
 }

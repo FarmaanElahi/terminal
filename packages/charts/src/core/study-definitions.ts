@@ -989,7 +989,8 @@ const COLOR_TOKENS = ["bg", "pane", "axis", "grid", "separator", "text", "muted"
 export function resolveStudyColor(theme: ChartTheme, color: string): string {
   if (color.startsWith("#") || color.startsWith("rgb")) return color;
   if ((COLOR_TOKENS as readonly string[]).includes(color)) {
-    return theme[color as keyof ChartTheme] ?? theme.series;
+    const resolved = theme[color as keyof ChartTheme];
+    return typeof resolved === "string" ? resolved : theme.series;
   }
   return theme.series;
 }

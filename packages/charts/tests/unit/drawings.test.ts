@@ -124,7 +124,12 @@ describe("drawings", () => {
       { t: 100, price: 50 },
       { t: 400, price: 100 },
       { t: 300, price: 20 },
-    ], { color: "#abcdef", width: 2, text: "channel" });
+    ], {
+      color: "#abcdef",
+      width: 2,
+      text: "channel",
+      style: { dash: "dashed", fillColor: "#123456", fillOpacity: 0.4, textSize: 14 },
+    });
     const raw = serializeDrawingDocument(new Map([["NVDA|1D", [drawing]]]));
     const parsed = parseDrawingDocument(raw);
     expect(parsed?.version).toBe(1);
@@ -134,6 +139,7 @@ describe("drawings", () => {
       color: "#abcdef",
       width: 2,
       text: "channel",
+      style: { dash: "dashed", fillColor: "#123456", fillOpacity: 0.4, textSize: 14 },
     });
     expect(parsed?.byKey["NVDA|1D"]?.[0]?.points).toEqual(drawing.points);
     expect(parseDrawingDocument("not json")).toBeNull();

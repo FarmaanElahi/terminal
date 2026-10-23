@@ -1,5 +1,6 @@
 import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
+import { effectiveDrawingStyle } from "../core/drawings.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
 import { drawStudyEvaluations } from "./study-renderer.js";
@@ -426,18 +427,22 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   }
 
   // Watermark.
-  ctx.save();
-  ctx.globalAlpha = 0.04;
-  ctx.fillStyle = theme.text;
-  ctx.font = `700 ${clamp(main.height * 0.24, 42, 92)}px ${FONT_STACK}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(symbol, plotRight * 0.5, main.top + main.height * 0.42);
-  ctx.restore();
+  if (theme.watermarkVisible !== false) {
+    ctx.save();
+    ctx.globalAlpha = 0.04;
+    ctx.fillStyle = theme.text;
+    ctx.font = `700 ${clamp(main.height * 0.24, 42, 92)}px ${FONT_STACK}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(symbol, plotRight * 0.5, main.top + main.height * 0.42);
+    ctx.restore();
+  }
 
   ctx.font = `11px ${FONT_STACK}`;
   ctx.textBaseline = "middle";
   ctx.lineWidth = 1;
+  const gridDash = theme.gridStyle === "dashed" ? [5, 4] : theme.gridStyle === "dotted" ? [2, 4] : [];
+  ctx.setLineDash(gridDash);
 
   // Horizontal price grid + axis labels.
   const lastPriceY =
@@ -535,6 +540,7 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   }
 
   // Frame edges.
+  ctx.setLineDash([]);
   ctx.strokeStyle = theme.separator;
   ctx.beginPath();
   ctx.moveTo(plotRight + 0.5, 0);
@@ -572,15 +578,20 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
   if (showVolume && !volume) {
     const volumeTop = main.bottom - layout.volumeHeight;
     const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
+    const volumeUp = theme.volumeUp ?? theme.upSoft;
+    const volumeDown = theme.volumeDown ?? theme.downSoft;
+    ctx.save();
+    ctx.globalAlpha = theme.volumeOpacity ?? 1;
     for (let i = visible.from; i <= visible.to; i += 1) {
       const bar = bars[i];
       if (!bar) continue;
       const x = xFor(i);
       if (x < -12 || x > plotRight + 12) continue;
       const height = (bar.v / Math.max(1, maxVolume)) * layout.volumeHeight;
-      ctx.fillStyle = bar.c >= bar.o ? theme.upSoft : theme.downSoft;
+      ctx.fillStyle = bar.c >= bar.o ? volumeUp : volumeDown;
       ctx.fillRect(x - barWidth / 2, main.bottom - height, barWidth, height);
     }
+    ctx.restore();
     ctx.strokeStyle = theme.grid;
     ctx.beginPath();
     ctx.moveTo(0, Math.round(volumeTop) + 0.5);
@@ -681,13 +692,16 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.clip();
     const barWidth = Math.max(1, Math.min(11, timeScale.barSpacing * 0.66));
     const innerHeight = Math.max(8, volume.height - 18);
+    const volumeUp = theme.volumeUp ?? theme.upSoft;
+    const volumeDown = theme.volumeDown ?? theme.downSoft;
+    ctx.globalAlpha = theme.volumeOpacity ?? 1;
     for (let i = visible.from; i <= visible.to; i += 1) {
       const bar = bars[i];
       if (!bar) continue;
       const x = xFor(i);
       if (x < -12 || x > plotRight + 12) continue;
       const height = (bar.v / Math.max(1, maxVolume)) * innerHeight;
-      ctx.fillStyle = bar.c >= bar.o ? theme.upSoft : theme.downSoft;
+      ctx.fillStyle = bar.c >= bar.o ? volumeUp : volumeDown;
       ctx.fillRect(x - barWidth / 2, volume.bottom - height, barWidth, height);
     }
     ctx.restore();
@@ -860,12 +874,13 @@ function fillDrawingShape(
   type: DrawingType,
   points: readonly ScreenPoint[],
   theme: ChartTheme,
+  style: ReturnType<typeof effectiveDrawingStyle>,
 ): void {
   const first = points[0];
   if (!first) return;
-  const fill = type === "triangle" || type === "ellipse" ? theme.accentSoft : theme.seriesSoft;
+  const fill = style.fillColor ?? (type === "triangle" || type === "ellipse" ? theme.accentSoft : theme.seriesSoft);
   ctx.save();
-  ctx.globalAlpha = type === "channel" ? 0.06 : 0.10;
+  ctx.globalAlpha = type === "channel" ? Math.min(style.fillOpacity, 0.3) : style.fillOpacity;
   ctx.fillStyle = fill;
   ctx.beginPath();
   if (type === "rect" || type === "ellipse") {
@@ -927,9 +942,8 @@ function fillDrawingShape(
   ctx.restore();
 }
 
-function drawArrowHead(ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenPoint): void {
+function drawArrowHead(ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenPoint, size = 8): void {
   const angle = Math.atan2(b.y - a.y, b.x - a.x);
-  const size = 8;
   ctx.beginPath();
   ctx.moveTo(b.x, b.y);
   ctx.lineTo(b.x - Math.cos(angle - 0.45) * size, b.y - Math.sin(angle - 0.45) * size);
@@ -943,24 +957,25 @@ function drawTextLabel(
   text: string,
   anchor: ScreenPoint,
   theme: ChartTheme,
+  style: ReturnType<typeof effectiveDrawingStyle>,
   offsetX = 0,
   offsetY = 0,
 ): void {
   ctx.save();
-  ctx.font = `11px ${FONT_STACK}`;
+  ctx.font = `${style.textSize}px ${FONT_STACK}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   const width = Math.max(44, ctx.measureText(text).width + 16);
-  const height = 22;
+  const height = Math.max(22, style.textSize + 11);
   const left = anchor.x + offsetX;
   const top = anchor.y + offsetY - height / 2;
   roundRect(ctx, left, top, width, height, 3);
   ctx.fillStyle = theme.chip;
   ctx.fill();
-  ctx.strokeStyle = theme.drawing;
+  ctx.strokeStyle = style.color ?? theme.drawing;
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = theme.chipText;
+  ctx.fillStyle = style.textColor ?? theme.chipText;
   ctx.fillText(text, left + 8, top + height / 2);
   ctx.restore();
 }
@@ -986,31 +1001,36 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
     const first = points[0];
     if (!first) continue;
     const selected = drawing.id === selectedId;
-    const color = drawing.color ?? (drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing);
+    const style = effectiveDrawingStyle(drawing);
+    const color = style.color ?? (drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing);
+    const dash = style.dash === "dashed" ? [7, 5] : style.dash === "dotted" ? [2, 4] : [];
 
     if (selected) {
       ctx.save();
       ctx.strokeStyle = theme.selection;
-      ctx.lineWidth = 7;
+      ctx.lineWidth = Math.max(7, style.width + 4);
       drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
       ctx.stroke();
       ctx.restore();
     }
 
-    fillDrawingShape(ctx, drawing.type, points, theme);
+    fillDrawingShape(ctx, drawing.type, points, theme, style);
+    ctx.save();
+    ctx.setLineDash(dash);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = drawing.width;
+    ctx.lineWidth = style.width;
     drawDrawingShape(ctx, drawing.type, points, layout.plotRight, bottom);
     ctx.stroke();
+    ctx.restore();
 
     if (drawing.type === "arrow" && points[1]) {
-      drawArrowHead(ctx, first, points[1]);
+      drawArrowHead(ctx, first, points[1], style.arrowSize);
     }
     if (drawing.type === "text") {
-      drawTextLabel(ctx, drawing.text ?? "Text", first, theme, 6, 0);
+      drawTextLabel(ctx, drawing.text ?? "Text", first, theme, style, 6, 0);
     } else if (drawing.type === "callout" && points[1]) {
-      drawTextLabel(ctx, drawing.text ?? "Note", points[1], theme, 8, -8);
+      drawTextLabel(ctx, drawing.text ?? "Note", points[1], theme, style, 8, -8);
     }
 
     if (selected) {
@@ -1057,9 +1077,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   const currentY = priceScale.toY(lastBar.c);
   const hoverNearCurrent =
     !!hover && hover.y >= main.top && hover.y <= main.bottom && Math.abs(hover.y - currentY) < 22;
-  if (state.showCurrentPrice) {
+  const lastPriceColor = theme.lastPriceColor ?? theme.accent;
+  if (state.showCurrentPrice && theme.lastPriceVisible !== false) {
     const y = clamp(currentY, main.top + 8, main.bottom - 8);
-    ctx.strokeStyle = theme.accent;
+    ctx.strokeStyle = lastPriceColor;
     ctx.globalAlpha = 0.6;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -1074,7 +1095,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       const chipW = Math.max(46, priceAxisW - 10);
       const chipH = 18;
       roundRect(ctx, plotRight + 5, y - chipH / 2, chipW, chipH, 3);
-      ctx.fillStyle = theme.accent;
+      ctx.fillStyle = lastPriceColor;
       ctx.fill();
       ctx.fillStyle = theme.accentText;
       ctx.textAlign = "center";
@@ -1087,9 +1108,10 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
   if (hover) {
     const x = Math.round(timeScale.xForIndex(hover.index)) + 0.5;
     if (x >= 0 && x <= plotRight) {
+      const crosshairDash = theme.crosshairStyle === "solid" ? [] : theme.crosshairStyle === "dotted" ? [1, 3] : [3, 3];
       ctx.strokeStyle = theme.crosshair;
       ctx.globalAlpha = 0.75;
-      ctx.setLineDash([3, 3]);
+      ctx.setLineDash(crosshairDash);
       ctx.beginPath();
       ctx.moveTo(x, main.top);
       ctx.lineTo(x, rsi ? rsi.bottom : plotBottom);
@@ -1103,7 +1125,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: RenderState): 
       if (inMain || inRsi) {
         ctx.strokeStyle = theme.crosshair;
         ctx.globalAlpha = 0.75;
-        ctx.setLineDash([3, 3]);
+        ctx.setLineDash(crosshairDash);
         ctx.beginPath();
         ctx.moveTo(0, hover.y);
         ctx.lineTo(plotRight, hover.y);

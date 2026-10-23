@@ -5,6 +5,7 @@ import type {
   Drawing,
   DrawingAnchor,
   DrawingBounds,
+  DrawingStyle,
   DrawingType,
   ScreenPoint,
 } from "./types.js";
@@ -56,10 +57,30 @@ export function drawingTool(type: DrawingType): DrawingToolDefinition {
   return DRAWING_TOOL_DEFS[type];
 }
 
+export const DEFAULT_DRAWING_STYLE: DrawingStyle = {
+  color: null,
+  width: 1.5,
+  dash: "solid",
+  fillColor: null,
+  fillOpacity: 0.1,
+  textColor: null,
+  textSize: 11,
+  arrowSize: 8,
+};
+
+export function effectiveDrawingStyle(drawing: Drawing): DrawingStyle {
+  return {
+    ...DEFAULT_DRAWING_STYLE,
+    color: drawing.color,
+    width: drawing.width,
+    ...drawing.style,
+  };
+}
+
 export function createDrawing(
   type: DrawingType,
   points: readonly DrawingAnchor[],
-  options: { color?: string | null; width?: number; text?: string; locked?: boolean } = {},
+  options: { color?: string | null; width?: number; text?: string; locked?: boolean; style?: Partial<DrawingStyle> } = {},
 ): Drawing {
   drawingCounter += 1;
   return {
@@ -72,6 +93,7 @@ export function createDrawing(
     })),
     color: options.color ?? null,
     width: options.width ?? 1.5,
+    ...(options.style ? { style: { ...options.style } } : {}),
     ...(options.text !== undefined ? { text: options.text } : {}),
     ...(options.locked ? { locked: true } : {}),
   };
@@ -294,6 +316,7 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
       })),
       color: drawing.color,
       width: drawing.width,
+      ...(drawing.style ? { style: { ...drawing.style } } : {}),
       ...(drawing.text !== undefined ? { text: drawing.text } : {}),
       ...(drawing.locked ? { locked: true } : {}),
       ...(drawing.hidden ? { hidden: true } : {}),
@@ -304,6 +327,20 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function parseStyle(value: unknown): Partial<DrawingStyle> | undefined {
+  if (!isRecord(value)) return undefined;
+  const style: Partial<DrawingStyle> = {};
+  if (typeof value.color === "string" || value.color === null) style.color = value.color;
+  if (typeof value.width === "number" && value.width > 0) style.width = value.width;
+  if (value.dash === "solid" || value.dash === "dashed" || value.dash === "dotted") style.dash = value.dash;
+  if (typeof value.fillColor === "string" || value.fillColor === null) style.fillColor = value.fillColor;
+  if (typeof value.fillOpacity === "number") style.fillOpacity = Math.max(0, Math.min(1, value.fillOpacity));
+  if (typeof value.textColor === "string" || value.textColor === null) style.textColor = value.textColor;
+  if (typeof value.textSize === "number" && value.textSize > 0) style.textSize = value.textSize;
+  if (typeof value.arrowSize === "number" && value.arrowSize > 0) style.arrowSize = value.arrowSize;
+  return Object.keys(style).length ? style : undefined;
 }
 
 function parseDrawing(value: unknown): Drawing | null {
@@ -327,6 +364,7 @@ function parseDrawing(value: unknown): Drawing | null {
     points,
     color: typeof value.color === "string" ? value.color : null,
     width: typeof value.width === "number" && value.width > 0 ? value.width : 1.5,
+    ...(parseStyle(value.style) ? { style: parseStyle(value.style) } : {}),
     ...(typeof value.text === "string" ? { text: value.text } : {}),
     ...(value.locked === true ? { locked: true } : {}),
     ...(value.hidden === true ? { hidden: true } : {}),

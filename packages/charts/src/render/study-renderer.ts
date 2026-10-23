@@ -5,6 +5,7 @@ import { resolveStudyColor } from "../core/study-definitions.js";
 import { PriceScale } from "../core/scale.js";
 import type { PreparedSeries } from "../core/chart-types.js";
 import type { StudyEvaluation, StudyPlotSchema } from "../core/study-types.js";
+import { effectiveStudyConfig } from "../core/study-types.js";
 import type {
   ChartLayout,
   ChartTheme,
@@ -58,11 +59,12 @@ function scaleFor(
   if (evaluation.result.profile) {
     for (const bin of evaluation.result.profile.bins) values.push(bin.price);
   }
-  if (evaluation.definition.scale === "bounded") {
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (config.scale === "bounded") {
     scale.setPriceRange(0, 100, 0.04);
     return scale;
   }
-  if (evaluation.definition.scale === "volume") {
+  if (config.scale === "volume") {
     const max = Math.max(1, ...values);
     scale.setPriceRange(0, max, 0.04);
     return scale;
@@ -189,8 +191,8 @@ function drawStudy(
 ): void {
   const { theme } = state;
   const yFor = (value: number): number => scale.toY(value);
-  const isVolume = evaluation.definition.scale === "volume";
-  const base = isVolume ? scale.toY(0) : scale.toY(0);
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  const base = scale.toY(0);
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, pane.top, state.layout.plotRight, pane.height);
@@ -210,7 +212,9 @@ function drawStudy(
   if (evaluation.result.profile) drawProfile(ctx, state, evaluation, pane, scale);
 
   for (const plot of evaluation.definition.plots) {
-    const color = resolveStudyColor(theme, plot.color);
+    const style = config.plots[plot.id];
+    if (style?.visible === false) continue;
+    const color = resolveStudyColor(theme, style?.color ?? plot.color);
     if (plot.type === "columns" || plot.type === "histogram") {
       const width = Math.max(1, Math.min(10, state.timeScale.barSpacing * 0.62));
       for (let index = state.visible.from; index <= state.visible.to; index += 1) {
@@ -250,8 +254,10 @@ function drawStudy(
     ctx.beginPath();
     pathFor(ctx, state, evaluation, plot, yFor);
     ctx.strokeStyle = color;
-    ctx.lineWidth = plot.width ?? 1.5;
+    ctx.lineWidth = style?.width ?? 1.5;
+    ctx.setLineDash(style?.dash === "dashed" ? [6, 4] : style?.dash === "dotted" ? [2, 3] : []);
     ctx.stroke();
+    ctx.setLineDash([]);
     if (plot.type === "markers") {
       // Markers are handled as points, not a continuous path.
       for (let index = state.visible.from; index <= state.visible.to; index += 1) {
@@ -302,8 +308,10 @@ export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: Study
   if (!state.evaluations.length) return;
   for (const evaluation of state.evaluations) {
     if (evaluation.error) continue;
+    const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+    if (!config.visible) continue;
     const pane = paneFor(state.layout, evaluation);
-    if (evaluation.definition.pane === "separate" && pane) {
+    if (config.pane === "separate" && pane) {
       const scale = scaleFor(evaluation, pane, state.visible, state.series);
       drawStudy(ctx, state, evaluation, pane, scale);
     } else {
@@ -314,7 +322,11 @@ export function drawStudyEvaluations(ctx: CanvasRenderingContext2D, state: Study
 
 export function studyPaneDescriptors(evaluations: readonly StudyEvaluation[]): { id: string; title: string }[] {
   return evaluations
-    .filter((evaluation) => !evaluation.error && evaluation.definition.pane === "separate")
+    .filter((evaluation) => {
+      if (evaluation.error) return false;
+      const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+      return config.visible && config.pane === "separate";
+    })
     .map((evaluation) => ({ id: evaluation.instance.id, title: evaluation.definition.shortName }));
 }
 

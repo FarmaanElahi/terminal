@@ -13,6 +13,7 @@ export type {
   ViewportSnapshot,
 } from "./chart.js";
 export type { AlertDefinition, AlertEvent } from "./core/alerts.js";
+export type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 export type { CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
 export type { ReplaySnapshot } from "./core/replay.js";

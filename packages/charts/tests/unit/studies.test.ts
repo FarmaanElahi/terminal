@@ -4,6 +4,7 @@ import { generateDailyBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/dat
 import { NativeStudyRuntime, STUDY_DEFINITIONS, StudyRegistry, studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine, StudyGraph, StudyWorkerClient } from "../../src/core/study-engine.js";
 import type { StudyContext, StudyDefinition } from "../../src/core/study-types.js";
+import { effectiveStudyConfig } from "../../src/core/study-types.js";
 
 const bars = generateDailyBars("NVDA", 320);
 const context: StudyContext = {
@@ -101,6 +102,29 @@ describe("study framework", () => {
     const invalid = engine.evaluateOne({ id: "y", type: "sma", inputs: { length: 0 } }, context);
     expect(invalid.error?.code).toBe("invalid-input");
     expect(invalid.result.plots).toEqual({});
+  });
+
+  it("resolves per-instance visibility, pane, scale, and plot styles", () => {
+    const definition = studyRegistry.get("ema");
+    if (!definition) throw new Error("missing EMA definition");
+    const instance = {
+      id: "ema-config",
+      type: "ema",
+      inputs: { length: 10 },
+      visible: false,
+      pane: "separate" as const,
+      scale: "percent" as const,
+      plots: { ema: { color: "#ff0000", width: 3, dash: "dashed" as const, visible: true } },
+    };
+    const config = effectiveStudyConfig(instance, definition);
+    expect(config.visible).toBe(false);
+    expect(config.pane).toBe("separate");
+    expect(config.scale).toBe("percent");
+    expect(config.plots.ema).toEqual({ color: "#ff0000", width: 3, dash: "dashed", visible: true });
+    const defaults = effectiveStudyConfig({ id: "x", type: "ema", inputs: {} }, definition);
+    expect(defaults.visible).toBe(true);
+    expect(defaults.pane).toBe(definition.pane);
+    expect(defaults.scale).toBe(definition.scale);
   });
 
   it("orders dependencies topologically and returns the native runtime result", () => {

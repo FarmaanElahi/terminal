@@ -26,11 +26,15 @@ const chart = new AtlasChart(hostElement, {
 
 | Method | Purpose |
 | --- | --- |
-| `loadData({ quiet? })` | Load the current symbol/timeframe through the feed. |
+| `loadData({ quiet?, resetViewport?, viewport? })` | Load the current symbol/timeframe through the feed. |
 | `resize()` | Recompute layout and DPR backing stores. Idempotent for unchanged integer CSS size + DPR; a real resize repaints synchronously so canvas clears are never presented blank. |
 | `destroy()` | Release listeners, observers, storage hooks, and canvases. |
 | `setSymbol(symbol)` | Switch symbol; drawings are keyed by symbol/timeframe. |
-| `setTimeframe(timeframe)` | Switch `1D` / `1W` / `1M`. |
+| `setTimeframe(timeframe)` | Switch to any timeframe the active feed supports, including arbitrary intervals such as `7m`, `3h`, `2D` or `6M`. Throws a clear error when unsupported. |
+| `getTimeframeConfig()` | Current normalized `FeedTimeframeConfig` for this chart/symbol. |
+| `getAvailableTimeframes()` | Timeframes the feed advertises directly. |
+| `validateTimeframe(timeframe)` | Return `{ ok, timeframe, reason? }` without changing the chart. |
+| `refreshTimeframeConfig()` | Re-read feed capabilities after a host swaps feeds or symbol routing; falls back to the feed default and reloads when needed. |
 | `pushBar(bar)` | Append or update the latest bar and evaluate alerts. |
 | `appendBar(bar)` / `updateBar(bar)` | Aliases for streaming adapters. |
 

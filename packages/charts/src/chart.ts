@@ -46,6 +46,12 @@ import type { DrawingPatch } from "./core/drawings.js";
 import { clamp, formatPercent } from "./core/utils.js";
 import { defaultVisibleBars, formatTimeframe, timeframeEquals } from "./core/timeframe.js";
 import {
+  resolveFeedTimeframeConfig,
+  timeframeConfigEquals,
+  validateTimeframe as validateTimeframeRequest,
+} from "./core/feed-config.js";
+import type { FeedTimeframeConfig, FeedTimeframeConfigInput, TimeframeValidation } from "./core/feed-config.js";
+import {
   CHART_TYPE_RENDERERS,
   THEMES,
   LayerStack,
@@ -97,6 +103,10 @@ function sameAnchor(a: DrawingAnchor, b: DrawingAnchor): boolean {
 export interface ChartFeed {
   snapshot?(symbol: string, timeframe: Timeframe): Bar[];
   load(symbol: string, timeframe: Timeframe): Promise<Bar[]>;
+  /** Timeframes this feed can serve. Omit only for legacy single-timeframe feeds. */
+  timeframeConfig?: FeedTimeframeConfigInput;
+  /** Optional per-symbol capabilities, e.g. a symbol routed to another venue. */
+  timeframeConfigForSymbol?: (symbol: string) => FeedTimeframeConfigInput | undefined;
 }
 
 export interface LegendPayload {
@@ -138,6 +148,16 @@ export interface LoadingPayload {
 export interface SymbolPayload {
   symbol: string;
   timeframe: Timeframe;
+}
+
+export interface TimeframeConfigPayload {
+  symbol: string;
+  timeframe: Timeframe;
+  config: FeedTimeframeConfig;
+  /** True when the config or selected timeframe changed. */
+  changed: boolean;
+  /** Present when an unavailable timeframe was replaced by the feed default. */
+  reason?: string;
 }
 
 export interface CrosshairPayload {
@@ -214,7 +234,8 @@ export type AtlasChartEventName =
   | "viewport"
   | "drawings"
   | "drawingSettings"
-  | "studySettings";
+  | "studySettings"
+  | "timeframeConfig";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -238,6 +259,7 @@ export interface AtlasChartOptions {
   onStatus?: (payload: StatusPayload) => void;
   onLoading?: (payload: LoadingPayload) => void;
   onSymbol?: (payload: SymbolPayload) => void;
+  onTimeframeConfig?: (payload: TimeframeConfigPayload) => void;
   onChartType?: (chartType: ChartType) => void;
   onHistory?: (payload: HistoryPayload) => void;
   onSelection?: (payload: SelectionPayload) => void;
@@ -305,6 +327,7 @@ export class AtlasChart {
   readonly host: HTMLElement;
   readonly options: AtlasChartOptions;
   readonly feed: ChartFeed;
+  private _feedTimeframeConfig: FeedTimeframeConfig;
   symbol: string;
   timeframe: Timeframe;
   chartType: ChartType;
@@ -397,7 +420,12 @@ export class AtlasChart {
     this.options = options;
     this.feed = options.feed ?? new MockFeed();
     this.symbol = options.symbol ?? "NVDA";
-    this.timeframe = options.timeframe ?? "1D";
+    this._feedTimeframeConfig = resolveFeedTimeframeConfig(
+      this.feed,
+      this.symbol,
+      options.timeframe ?? "1D",
+    );
+    this.timeframe = options.timeframe ?? this._feedTimeframeConfig.defaultTimeframe;
     this._explicitSymbol = options.symbol !== undefined;
     this._explicitTimeframe = options.timeframe !== undefined;
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
@@ -425,6 +453,7 @@ export class AtlasChart {
     this.layers = new LayerStack(host);
     this._installAccessibility();
     this._loadStoredState();
+    this._refreshFeedTimeframeConfig(false);
     this._loadStoredDrawings();
     this._applyViewportSettings();
 
@@ -586,6 +615,10 @@ export class AtlasChart {
   importState(raw: string): boolean {
     const document = parseChartDocument(raw);
     if (!document) return false;
+    const nextConfig = resolveFeedTimeframeConfig(this.feed, document.symbol, document.timeframe);
+    const validation = validateTimeframeRequest(nextConfig, document.timeframe);
+    if (!validation.ok || !validation.timeframe) return false;
+    const configChanged = !timeframeConfigEquals(this._feedTimeframeConfig, nextConfig);
     this.drawingsByKey.clear();
     for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
     this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
@@ -607,9 +640,18 @@ export class AtlasChart {
     this.pending = null;
     this.history.clear();
     const requiresLoad =
-      document.symbol !== this.symbol || !timeframeEquals(document.timeframe, this.timeframe);
+      document.symbol !== this.symbol || !timeframeEquals(validation.timeframe, this.timeframe);
     this.symbol = document.symbol;
-    this.timeframe = document.timeframe;
+    this._feedTimeframeConfig = nextConfig;
+    this.timeframe = validation.timeframe;
+    if (configChanged) {
+      this.emit("timeframeConfig", {
+        symbol: this.symbol,
+        timeframe: this.timeframe,
+        config: nextConfig,
+        changed: true,
+      });
+    }
     if (requiresLoad) {
       void this.loadData();
       return true;
@@ -719,6 +761,66 @@ export class AtlasChart {
 
   getAlertHistory(): readonly AlertEvent[] {
     return this.alertEngine.history();
+  }
+
+  /** Current normalized feed capabilities for this chart's symbol. */
+  getTimeframeConfig(): FeedTimeframeConfig {
+    return this._feedTimeframeConfig;
+  }
+
+  getAvailableTimeframes(): readonly Timeframe[] {
+    return this._feedTimeframeConfig.supportedTimeframes;
+  }
+
+  validateTimeframe(timeframe: Timeframe): TimeframeValidation {
+    return validateTimeframeRequest(this._feedTimeframeConfig, timeframe);
+  }
+
+  /**
+   * Re-read feed capabilities after a host swaps feeds or symbol routing.
+   * Falls back to the feed default when the current timeframe is unsupported.
+   */
+  refreshTimeframeConfig(): FeedTimeframeConfig {
+    const previousTimeframe = this.timeframe;
+    const changed = this._refreshFeedTimeframeConfig(true);
+    if (!timeframeEquals(previousTimeframe, this.timeframe)) {
+      this.drawings = this.drawingsByKey.get(this.key()) ?? [];
+      this.selectedId = null;
+    }
+    if (changed) void this.loadData();
+    return this._feedTimeframeConfig;
+  }
+
+  private _refreshFeedTimeframeConfig(emitEvent: boolean): boolean {
+    const previous = this._feedTimeframeConfig;
+    const next = resolveFeedTimeframeConfig(this.feed, this.symbol, this.timeframe);
+    const configChanged = !timeframeConfigEquals(previous, next);
+    this._feedTimeframeConfig = next;
+    const validation = validateTimeframeRequest(next, this.timeframe);
+    let reason: string | undefined;
+    let changed = configChanged;
+    if (!validation.ok || !validation.timeframe) {
+      const fallbackValidation = validateTimeframeRequest(next, next.defaultTimeframe);
+      const fallback = fallbackValidation.ok && fallbackValidation.timeframe
+        ? fallbackValidation.timeframe
+        : next.supportedTimeframes[0] ?? "1D";
+      reason = `${validation.reason ?? "Timeframe is not available for this feed."} Using ${formatTimeframe(fallback)}.`;
+      this.timeframe = fallback;
+      changed = true;
+    } else if (validation.timeframe) {
+      if (!timeframeEquals(validation.timeframe, this.timeframe)) changed = true;
+      this.timeframe = validation.timeframe;
+    }
+    if (emitEvent && changed) {
+      this.emit("timeframeConfig", {
+        symbol: this.symbol,
+        timeframe: this.timeframe,
+        config: next,
+        changed,
+        ...(reason ? { reason } : {}),
+      });
+    }
+    return changed;
   }
 
   private _applyViewportSettings(): void {
@@ -877,6 +979,12 @@ export class AtlasChart {
     viewport?: ViewportSnapshot | null;
   } = {}): Promise<void> {
     const token = ++this.loadToken;
+    const validation = validateTimeframeRequest(this._feedTimeframeConfig, this.timeframe);
+    if (!validation.ok || !validation.timeframe) {
+      this._setLoading(false);
+      throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
+    }
+    this.timeframe = validation.timeframe;
     if (!quiet) this._setLoading(true);
     try {
       const bars = await this.feed.load(this.symbol, this.timeframe);
@@ -2764,6 +2872,7 @@ export class AtlasChart {
     const viewport = !resetViewport && this._seriesLength() ? this.getViewport() : null;
     this.replay = null;
     this.symbol = symbol;
+    this._refreshFeedTimeframeConfig(true);
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
@@ -2773,16 +2882,21 @@ export class AtlasChart {
   }
 
   setTimeframe(timeframe: Timeframe): void {
-    if (!timeframe || timeframeEquals(timeframe, this.timeframe)) return;
+    if (!timeframe) return;
+    const validation = validateTimeframeRequest(this._feedTimeframeConfig, timeframe);
+    if (!validation.ok || !validation.timeframe) {
+      throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
+    }
+    if (timeframeEquals(validation.timeframe, this.timeframe)) return;
     if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     this.replay = null;
-    this.timeframe = timeframe;
+    this.timeframe = validation.timeframe;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
     this.emit("selection", { hasSelection: false });
-    this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe: formatTimeframe(timeframe) });
+    this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     // The reset-on-symbol-change toggle applies to symbol switches only.
     // Timeframe switches keep the normal latest-view load behavior.
     void this.loadData();

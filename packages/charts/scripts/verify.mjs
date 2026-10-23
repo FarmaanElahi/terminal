@@ -3264,6 +3264,94 @@ if (report.workspaceChartTypeSync.some((chartType) => chartType !== "area")) {
 await page.locator('[data-workspace-sync="interval"]').uncheck({ force: true });
 await page.locator('[data-workspace-sync="chartType"]').uncheck({ force: true });
 
+// Per-cell selectors: different cells can sit on different custom intervals,
+// and a cell whose feed advertises a narrower set refreshes its own selector.
+await page.evaluate(() => {
+  window.__workspace.getChart("cell-1").setTimeframe("7m");
+  window.__workspace.getChart("cell-2").setTimeframe("45m");
+});
+await page.waitForFunction(() => {
+  const first = window.__workspace.getChart("cell-1");
+  const second = window.__workspace.getChart("cell-2");
+  return first?.key().endsWith("|7m") && second?.key().endsWith("|45m") && first.store.length > 0 && second.store.length > 0;
+}, null, { timeout: 8000 });
+await page.evaluate(() => window.__workspace.activate("cell-1"));
+await page.waitForTimeout(160);
+const cellOneSelector = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  timeframe: window.__chart.timeframe,
+  selector: document.querySelector("#timeframe-select")?.value ?? null,
+}));
+await page.evaluate(() => window.__workspace.activate("cell-2"));
+await page.waitForTimeout(160);
+const cellTwoSelector = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  timeframe: window.__chart.timeframe,
+  selector: document.querySelector("#timeframe-select")?.value ?? null,
+}));
+report.workspaceCustomTimeframes = { cellOneSelector, cellTwoSelector };
+if (
+  cellOneSelector.selector !== "7m" ||
+  cellTwoSelector.selector !== "45m" ||
+  cellOneSelector.timeframe !== "7m" ||
+  cellTwoSelector.timeframe !== "45m"
+) {
+  throw new Error(`Per-cell custom timeframes did not drive their selectors: ${JSON.stringify(report.workspaceCustomTimeframes)}`);
+}
+
+report.workspaceFeedConfig = await page.evaluate(async () => {
+  const chart = window.__workspace.getChart("cell-2");
+  const Feed = chart.feed.constructor;
+  const originalFeed = chart.feed;
+  chart.feed = new Feed({
+    delay: 0,
+    timeframeConfig: {
+      supportedTimeframes: ["1m", "5m", "1D"],
+      defaultTimeframe: "1m",
+      allowCustomIntervals: true,
+      baseTimeframe: "1D",
+      supportsTicks: false,
+      supportsVolumeBars: false,
+      supportsRangeBars: false,
+      trades: false,
+      groups: [
+        { label: "Minutes", timeframes: ["1m", "5m"] },
+        { label: "Days", timeframes: ["1D"] },
+      ],
+    },
+  });
+  chart.refreshTimeframeConfig();
+  await new Promise((resolve) => setTimeout(resolve, 260));
+  const unsupported = chart.validateTimeframe("90s");
+  let rejected = null;
+  try { chart.setTimeframe("90s"); } catch (error) { rejected = error.message; }
+  const result = {
+    active: window.__workspace.activeCellId,
+    timeframe: chart.timeframe,
+    supported: chart.getTimeframeConfig().supportedTimeframes.map((timeframe) => typeof timeframe === "string" ? timeframe : `${timeframe.type}:${timeframe.value}`),
+    selector: document.querySelector("#timeframe-select")?.value ?? null,
+    options: [...document.querySelectorAll("#timeframe-select option")].map((option) => option.value),
+    groups: [...document.querySelectorAll("#timeframe-select optgroup")].map((group) => group.label),
+    unsupported,
+    rejected,
+  };
+  chart.feed = originalFeed;
+  chart.refreshTimeframeConfig();
+  await new Promise((resolve) => setTimeout(resolve, 220));
+  return result;
+});
+if (
+  report.workspaceFeedConfig.timeframe !== "1m" ||
+  report.workspaceFeedConfig.selector !== "1m" ||
+  report.workspaceFeedConfig.options.some((value) => value.startsWith("tick:") || value.startsWith("volume:") || value.startsWith("range:")) ||
+  !report.workspaceFeedConfig.groups.includes("Minutes") ||
+  !report.workspaceFeedConfig.groups.includes("Days") ||
+  report.workspaceFeedConfig.unsupported.ok ||
+  !report.workspaceFeedConfig.rejected
+) {
+  throw new Error(`Per-cell feed config did not refresh the selector: ${JSON.stringify(report.workspaceFeedConfig)}`);
+}
+
 report.workspaceTransitions = [];
 await page.evaluate(() => {
   window.__workspace.getChart("cell-1").__preserved = "yes";
@@ -3329,17 +3417,85 @@ if (Object.values(report.workspaceReset.sync).some(Boolean)) {
   throw new Error("Workspace reset did not clear synchronization flags.");
 }
 
-// Full timeframe contract: every built-in interval plus tick/volume/range
-// definitions. Each switch must load bars, keep studies/volume/crosshair
-// aligned, and update the selector.
+// Feed capabilities drive the selector: explicit groups, supported built-ins,
+// arbitrary time intervals, and tick bars. Volume/range stay hidden by default.
+await page.waitForTimeout(120);
+report.feedTimeframeConfig = await page.evaluate(() => {
+  const chart = window.__chart;
+  const config = chart.getTimeframeConfig();
+  const keyOf = (timeframe) => typeof timeframe === "string"
+    ? timeframe
+    : `${timeframe.type}:${timeframe.value}`;
+  return {
+    supported: config.supportedTimeframes.map(keyOf),
+    groups: config.groups?.map((group) => ({ label: group.label, timeframes: group.timeframes.map(keyOf) })) ?? [],
+    defaultTimeframe: keyOf(config.defaultTimeframe),
+    baseTimeframe: keyOf(config.baseTimeframe),
+    allowCustomIntervals: config.allowCustomIntervals,
+    supportsTicks: config.supportsTicks,
+    supportsVolumeBars: config.supportsVolumeBars,
+    supportsRangeBars: config.supportsRangeBars,
+    trades: config.trades,
+    options: [...document.querySelectorAll("#timeframe-select option")].map((option) => option.value),
+    optionGroups: [...document.querySelectorAll("#timeframe-select optgroup")].map((group) => group.label),
+  };
+});
+if (
+  !report.feedTimeframeConfig.supported.includes("tick:100") ||
+  !report.feedTimeframeConfig.supportsTicks ||
+  report.feedTimeframeConfig.supportsVolumeBars ||
+  report.feedTimeframeConfig.supportsRangeBars ||
+  !report.feedTimeframeConfig.allowCustomIntervals ||
+  report.feedTimeframeConfig.baseTimeframe !== "1s"
+) {
+  throw new Error(`Mock feed capabilities are wrong: ${JSON.stringify(report.feedTimeframeConfig)}`);
+}
+for (const group of ["Seconds", "Minutes", "Hours", "Days", "Weeks", "Months", "Ticks", "Custom"]) {
+  if (!report.feedTimeframeConfig.optionGroups.includes(group)) {
+    throw new Error(`Dynamic selector is missing group ${group}: ${JSON.stringify(report.feedTimeframeConfig.optionGroups)}`);
+  }
+}
+if (report.feedTimeframeConfig.options.some((value) => value.startsWith("volume:") || value.startsWith("range:"))) {
+  throw new Error(`Volume/range options leaked into the default selector: ${JSON.stringify(report.feedTimeframeConfig.options)}`);
+}
+if (!report.feedTimeframeConfig.options.includes("tick:100") || !report.feedTimeframeConfig.options.includes("__custom__")) {
+  throw new Error(`Tick/custom options are missing from the selector: ${JSON.stringify(report.feedTimeframeConfig.options)}`);
+}
+report.defaultCustomBars = await page.evaluate(() => {
+  const chart = window.__chart;
+  const volume = chart.validateTimeframe({ type: "volume", value: 100_000 });
+  const range = chart.validateTimeframe({ type: "range", value: 0.5 });
+  let volumeError = null;
+  let rangeError = null;
+  try { chart.setTimeframe({ type: "volume", value: 100_000 }); } catch (error) { volumeError = error.message; }
+  try { chart.setTimeframe({ type: "range", value: 0.5 }); } catch (error) { rangeError = error.message; }
+  return { volume, range, volumeError, rangeError, timeframe: chart.timeframe };
+});
+if (report.defaultCustomBars.volume.ok || report.defaultCustomBars.range.ok || !report.defaultCustomBars.volumeError || !report.defaultCustomBars.rangeError) {
+  throw new Error(`Default feed accepted unsupported volume/range bars: ${JSON.stringify(report.defaultCustomBars)}`);
+}
+
+// Every supported built-in, tick bar and arbitrary time interval. Custom
+// intervals are entered through the same prompt the user sees.
 const timeframeMatrix = [
-  "1s", "5s", "15s", "30s",
-  "1m", "3m", "5m", "15m", "30m",
-  "1h", "2h", "4h",
-  "1D", "1W", "1M", "3M", "12M",
-  "tick:100", "volume:100000", "range:0.5",
+  { value: "1s" }, { value: "5s" }, { value: "15s" }, { value: "30s" },
+  { value: "1m" }, { value: "3m" }, { value: "5m" }, { value: "15m" }, { value: "30m" },
+  { value: "1h" }, { value: "2h" }, { value: "4h" },
+  { value: "1D" }, { value: "1W" }, { value: "1M" }, { value: "3M" }, { value: "12M" },
+  { value: "tick:100" },
+  { value: "7m", custom: true },
+  { value: "45m", custom: true },
+  { value: "3h", custom: true },
+  { value: "2D", custom: true },
+  { value: "2W", custom: true },
+  { value: "6M", custom: true },
+  { value: "90s", custom: true },
 ];
 const matrixErrorsBefore = consoleErrors.length;
+await page.evaluate(() => {
+  window.__customTimeframe = "7m";
+  window.prompt = () => window.__customTimeframe;
+});
 await page.evaluate(() => {
   const chart = window.__chart;
   if (!chart.getStudyEvaluations().some((item) => item.instance.type === "sma")) chart.addStudy("sma");
@@ -3347,9 +3503,15 @@ await page.evaluate(() => {
 });
 await page.waitForTimeout(160);
 report.timeframeMatrix = [];
-for (const timeframe of timeframeMatrix) {
+for (const entry of timeframeMatrix) {
+  const timeframe = entry.value;
   const revision = await page.evaluate(() => window.__chart.store.revision);
-  await page.locator("#timeframe-select").selectOption(timeframe);
+  if (entry.custom) {
+    await page.evaluate((value) => { window.__customTimeframe = value; }, timeframe);
+    await page.locator("#timeframe-select").selectOption("__custom__");
+  } else {
+    await page.locator("#timeframe-select").selectOption(timeframe);
+  }
   await page.waitForFunction(
     ({ timeframe, revision }) =>
       window.__chart.key().endsWith(`|${timeframe}`) &&
@@ -3697,17 +3859,17 @@ if (!report.intradayGrid.every((tick) => /^(?:[A-Z][a-z]{2} \d{1,2} )?\d{2}:\d{2
   throw new Error(`Intraday grid labels are not times: ${JSON.stringify(report.intradayGrid.slice(0, 4))}`);
 }
 
-// The selected timeframe and margin settings must survive a workspace reload,
-// including a custom tick definition.
+// The selected custom interval and margin settings must survive a workspace
+// reload, including a custom tick definition.
 await page.evaluate(() => window.__chart.setSettings({ viewport: { resetOnSymbolChange: false } }));
 await page.waitForTimeout(300);
-await page.locator("#timeframe-select").selectOption("4h");
-await page.waitForFunction(() => window.__chart.key().endsWith("|4h") && window.__chart.store.length > 0);
+await page.evaluate(() => window.__chart.setTimeframe("7m"));
+await page.waitForFunction(() => window.__chart.key().endsWith("|7m") && window.__chart.store.length > 0);
 await page.waitForTimeout(450);
 await page.evaluate(() => window.__workspace.saveNow());
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForFunction(
-  () => window.__chart && window.__chart.key().endsWith("|4h") && window.__chart.store.length > 0,
+  () => window.__chart && window.__chart.key().endsWith("|7m") && window.__chart.store.length > 0,
   null,
   { timeout: 8000 },
 );
@@ -3719,8 +3881,8 @@ report.timeframeReload = await page.evaluate(() => ({
   resetOnSymbolChange: window.__chart.getSettings().viewport.resetOnSymbolChange,
   marginRight: window.__chart.timeScale.marginRight,
 }));
-if (report.timeframeReload.selector !== "4h" || !report.timeframeReload.key.endsWith("|4h")) {
-  throw new Error(`Timeframe did not survive reload: ${JSON.stringify(report.timeframeReload)}`);
+if (report.timeframeReload.selector !== "7m" || !report.timeframeReload.key.endsWith("|7m")) {
+  throw new Error(`Custom interval did not survive reload: ${JSON.stringify(report.timeframeReload)}`);
 }
 if (
   report.timeframeReload.margins.topPercent !== 30 ||

@@ -14,6 +14,7 @@ export type {
   SelectionPayload,
   StatusPayload,
   SymbolPayload,
+  TimeframeConfigPayload,
   ViewportPayload,
   ViewportSnapshot,
 } from "./chart.js";

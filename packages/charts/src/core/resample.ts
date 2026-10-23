@@ -18,6 +18,7 @@ import {
   isCustomTimeframe,
   isIntradayTimeframe,
   parseTimeframe,
+  timeframeAmount,
   timeframeStepMs,
   timeframeUnit,
 } from "./timeframe.js";
@@ -110,32 +111,29 @@ function dayKey(timestamp: number, session: SessionInfo): string {
   return localParts(timestamp, session).dateKey;
 }
 
-function weekKey(timestamp: number, session: SessionInfo): string {
-  const parts = localParts(timestamp, session);
-  const ordinal = Date.UTC(parts.year, parts.month - 1, parts.day);
-  const monday = ordinal - ((parts.weekday + 6) % 7) * 86_400_000;
-  return String(monday);
-}
 
-function monthKey(timestamp: number, session: SessionInfo): string {
-  const parts = localParts(timestamp, session);
-  return `${parts.year}-${String(parts.month).padStart(2, "0")}`;
-}
 
-function quarterKey(timestamp: number, session: SessionInfo): string {
-  const parts = localParts(timestamp, session);
-  return `${parts.year}-Q${Math.floor((parts.month - 1) / 3) + 1}`;
-}
 
-function yearKey(timestamp: number, session: SessionInfo): string {
-  return String(localParts(timestamp, session).year);
-}
 
 function calendarKey(timestamp: number, timeframe: Timeframe, session: SessionInfo): string {
-  if (timeframe === "1W") return weekKey(timestamp, session);
-  if (timeframe === "1M") return monthKey(timestamp, session);
-  if (timeframe === "3M") return quarterKey(timestamp, session);
-  if (timeframe === "12M") return yearKey(timestamp, session);
+  const parsed = typeof timeframe === "string" ? timeframe : formatTimeframe(timeframe);
+  const unit = timeframeUnit(parsed);
+  const amount = timeframeAmount(parsed) ?? 1;
+  if (unit === "W") {
+    const parts = localParts(timestamp, session);
+    const monday = Date.UTC(parts.year, parts.month - 1, parts.day) - ((parts.weekday + 6) % 7) * 86_400_000;
+    return `w${Math.floor(monday / (7 * 86_400_000 * amount))}`;
+  }
+  if (unit === "M") {
+    const parts = localParts(timestamp, session);
+    const monthIndex = parts.year * 12 + (parts.month - 1);
+    return `m${Math.floor(monthIndex / amount)}`;
+  }
+  if (unit === "D") {
+    const parts = localParts(timestamp, session);
+    const ordinal = Date.UTC(parts.year, parts.month - 1, parts.day);
+    return `d${Math.floor(ordinal / (86_400_000 * amount))}`;
+  }
   return dayKey(timestamp, session);
 }
 
@@ -173,7 +171,7 @@ export function resampleBars(
   if (!sorted.length) return [];
 
   const unit = timeframeUnit(timeframe);
-  if (unit === "M" || timeframe === "1D" || timeframe === "1W") {
+  if (unit === "M" || unit === "D" || unit === "W") {
     const groups = new Map<string, Bar[]>();
     for (const bar of sorted) {
       const key = calendarKey(bar.t, timeframe, session);

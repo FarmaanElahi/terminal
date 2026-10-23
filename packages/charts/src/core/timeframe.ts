@@ -1,18 +1,14 @@
 /**
- * Timeframe contract: built-in intervals, custom tick/volume/range bars, and
- * canonical serialization helpers.
+ * Timeframe contract: arbitrary time intervals, custom tick/volume/range bars,
+ * and canonical serialization helpers.
  *
  * Canonical IDs are stable strings:
- *   1s, 5s, 15s, 30s
- *   1m, 3m, 5m, 15m, 30m
- *   1h, 2h, 4h
- *   1D, 1W, 1M, 3M, 12M
+ *   1s, 90s, 7m, 45m, 3h, 2D, 2W, 6M
  *   tick:100, volume:100000, range:0.5
  *
- * Built-in values are stored verbatim so legacy chart documents, drawing
- * buckets and localStorage keys keep round-tripping unchanged. Custom bars may
- * be supplied as objects (`{ type: "tick", value: 100 }`) and are serialized
- * with the canonical colon form above.
+ * The set of timeframes a chart can actually use is defined by its feed
+ * configuration (`FeedTimeframeConfig`), not by a static product list in this
+ * module. This module only parses, validates, canonicalizes and classifies.
  */
 
 import type {
@@ -24,47 +20,13 @@ import type {
   TimeframeUnit,
 } from "./types.js";
 
-export interface TimeframeGroup {
-  label: string;
-  timeframes: readonly TimeframeString[];
-}
-
-export const TIMEFRAME_GROUPS: readonly TimeframeGroup[] = [
-  { label: "Seconds", timeframes: ["1s", "5s", "15s", "30s"] },
-  { label: "Minutes", timeframes: ["1m", "3m", "5m", "15m", "30m"] },
-  { label: "Hours", timeframes: ["1h", "2h", "4h"] },
-  { label: "Days", timeframes: ["1D"] },
-  { label: "Weeks", timeframes: ["1W"] },
-  { label: "Months", timeframes: ["1M", "3M", "12M"] },
-];
-
-export const TIMEFRAME_IDS: readonly TimeframeString[] = TIMEFRAME_GROUPS.flatMap(
-  (group) => group.timeframes,
-);
-
-export const CUSTOM_TIMEFRAME_PRESETS: readonly TimeframeDefinition[] = [
-  { type: "tick", value: 100 },
-  { type: "tick", value: 500 },
-  { type: "volume", value: 100_000 },
-  { type: "volume", value: 1_000_000 },
-  { type: "range", value: 0.5 },
-  { type: "range", value: 1 },
-];
-
-/** Every supported timeframe, including the custom-bar presets. */
-export const TIMEFRAMES: readonly Timeframe[] = [
-  ...TIMEFRAME_IDS,
-  ...CUSTOM_TIMEFRAME_PRESETS,
-];
-
-const BUILTIN = new Set<string>(TIMEFRAME_IDS);
-
 /** Explicit aliases keep legacy/loose host values deterministic. */
 const ALIASES: Record<string, TimeframeString> = {
   "1d": "1D",
   "1w": "1W",
   "1mo": "1M",
   "3mo": "3M",
+  "6mo": "6M",
   "12mo": "12M",
   "1y": "12M",
   "1yr": "12M",
@@ -73,15 +35,19 @@ const ALIASES: Record<string, TimeframeString> = {
   "5min": "5m",
   "15min": "15m",
   "30min": "30m",
+  "45min": "45m",
   "60m": "1h",
   "120m": "2h",
+  "180m": "3h",
   "240m": "4h",
   "1sec": "1s",
   "5sec": "5s",
   "15sec": "15s",
   "30sec": "30s",
+  "90sec": "90s",
   "1hr": "1h",
   "2hr": "2h",
+  "3hr": "3h",
   "4hr": "4h",
 };
 
@@ -125,16 +91,33 @@ function parseCustomString(raw: string): TimeframeDefinition | null {
   return normalized == null ? null : { type, value: normalized };
 }
 
-/** Parse a built-in ID, canonical custom ID, object definition or legacy alias. */
+function parseIntervalString(raw: string): TimeframeString | null {
+  const match = /^([0-9]+)\s*([smhHdDwWMS])$/.exec(raw.trim());
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const rawUnit = match[2];
+  if (!rawUnit || !Number.isSafeInteger(amount) || amount <= 0) return null;
+  const unit: TimeframeUnit =
+    rawUnit === "s" || rawUnit === "S" ? "s"
+      : rawUnit === "m" ? "m"
+        : rawUnit === "h" || rawUnit === "H" ? "h"
+          : rawUnit === "d" || rawUnit === "D" ? "D"
+            : rawUnit === "w" || rawUnit === "W" ? "W"
+              : "M";
+  return `${amount}${unit}` as TimeframeString;
+}
+
+/** Parse an interval ID, canonical custom ID, object definition or alias. */
 export function parseTimeframe(value: unknown): Timeframe | null {
   if (isRecord(value)) return parseCustomObject(value);
   if (typeof value !== "string") return null;
   const raw = value.trim();
   if (!raw) return null;
-  if (BUILTIN.has(raw)) return raw as TimeframeString;
+  const custom = parseCustomString(raw);
+  if (custom) return custom;
   const alias = ALIASES[raw] ?? ALIASES[raw.toLowerCase()];
   if (alias) return alias;
-  return parseCustomString(raw);
+  return parseIntervalString(raw);
 }
 
 /** Parse with a deterministic fallback for storage boundaries. */
@@ -142,7 +125,7 @@ export function normalizeTimeframe(value: unknown, fallback: Timeframe = "1D"): 
   return parseTimeframe(value) ?? parseTimeframe(fallback) ?? "1D";
 }
 
-/** True for any valid built-in or custom timeframe value. */
+/** True for any valid interval or custom-bar timeframe value. */
 export function isTimeframe(value: unknown): value is Timeframe {
   return parseTimeframe(value) !== null;
 }
@@ -185,12 +168,13 @@ export function isCustomTimeframe(timeframe: Timeframe): boolean {
   return parsed != null && typeof parsed !== "string";
 }
 
+/** True for time-based intervals; false for tick/volume/range definitions. */
 export function isBuiltinTimeframe(timeframe: Timeframe): boolean {
   const parsed = typeof timeframe === "string" ? parseTimeframe(timeframe) : timeframe;
   return typeof parsed === "string";
 }
 
-/** Last unit character for built-ins; null for tick/volume/range. */
+/** Last unit character for time intervals; null for custom bars. */
 export function timeframeUnit(timeframe: Timeframe): TimeframeUnit | null {
   const parsed = typeof timeframe === "string" ? parseTimeframe(timeframe) : timeframe;
   if (parsed == null || typeof parsed !== "string") return null;
@@ -200,14 +184,21 @@ export function timeframeUnit(timeframe: Timeframe): TimeframeUnit | null {
     : null;
 }
 
+/** Interval amount for time intervals; null for custom bars or invalid values. */
+export function timeframeAmount(timeframe: Timeframe): number | null {
+  const parsed = typeof timeframe === "string" ? parseTimeframe(timeframe) : timeframe;
+  if (parsed == null || typeof parsed !== "string") return null;
+  const amount = Number(parsed.slice(0, -1));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
 /** Fixed milliseconds for seconds/minutes/hours/days/weeks. Months are calendar. */
 export function timeframeStepMs(timeframe: Timeframe): number | null {
   const parsed = typeof timeframe === "string" ? parseTimeframe(timeframe) : timeframe;
   if (parsed == null || typeof parsed !== "string") return null;
   const unit = timeframeUnit(parsed);
-  if (!unit) return null;
-  const amount = Number(parsed.slice(0, -1));
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const amount = timeframeAmount(parsed);
+  if (!unit || amount == null) return null;
   if (unit === "s") return amount * 1000;
   if (unit === "m") return amount * 60_000;
   if (unit === "h") return amount * 3_600_000;
@@ -255,8 +246,8 @@ export function defaultVisibleBars(timeframe: Timeframe): number {
   if (unit === "D") return 150;
   if (unit === "W") return 105;
   if (unit === "M") {
-    const parsed = typeof timeframe === "string" ? timeframe : formatTimeframe(timeframe);
-    return parsed === "12M" ? 36 : parsed === "3M" ? 48 : 64;
+    const amount = timeframeAmount(timeframe) ?? 1;
+    return amount >= 12 ? 36 : amount >= 3 ? 48 : 64;
   }
   return 100;
 }

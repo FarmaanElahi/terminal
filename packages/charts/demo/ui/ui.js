@@ -6,8 +6,6 @@ import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
 import { SYMBOLS, nextStreamingBar } from "../../src/core/data.js";
 import {
-  CUSTOM_TIMEFRAME_PRESETS,
-  TIMEFRAME_GROUPS,
   formatTimeframe,
   parseTimeframe,
   timeframeLabel,
@@ -74,16 +72,7 @@ export function mountApp(root) {
       </div>
 
       <div class="timeframe-control">
-        <select id="timeframe-select" class="timeframe-control__select" aria-label="Timeframe">
-          ${TIMEFRAME_GROUPS.map((group) => `
-            <optgroup label="${group.label}">
-              ${group.timeframes.map((tf) => `<option value="${tf}"${tf === "1D" ? " selected" : ""}>${tf}</option>`).join("")}
-            </optgroup>`).join("")}
-          <optgroup label="Custom bars">
-            ${CUSTOM_TIMEFRAME_PRESETS.map((tf) => `<option value="${formatTimeframe(tf)}">${timeframeOptionLabel(tf)}</option>`).join("")}
-            <option value="__custom__">Custom…</option>
-          </optgroup>
-        </select>
+        <select id="timeframe-select" class="timeframe-control__select" aria-label="Timeframe"></select>
         <span class="timeframe-control__chev" aria-hidden="true">${icon("chevron", 14)}</span>
       </div>
 
@@ -484,28 +473,102 @@ export function mountApp(root) {
   const cellUi = new Map();
   const overlayNodes = [toolHint, drawingStyle, replayBar, loading];
 
+  function ensureTimeframeGroup(label = "Custom") {
+    if (!timeframeSelect) return null;
+    let group = [...timeframeSelect.querySelectorAll("optgroup")].find((node) => node.label === label);
+    if (!group) {
+      group = document.createElement("optgroup");
+      group.label = label;
+      timeframeSelect.appendChild(group);
+    }
+    return group;
+  }
+
+  function addTimeframeOption(parent, timeframe, seen) {
+    if (!parent) return;
+    const key = formatTimeframe(timeframe);
+    if (seen.has(key)) return;
+    const option = document.createElement("option");
+    option.value = key;
+    option.textContent = timeframeOptionLabel(timeframe);
+    parent.appendChild(option);
+    seen.add(key);
+  }
+
+  function renderTimeframeOptions(source = chart) {
+    if (!timeframeSelect) return;
+    const config = source?.getTimeframeConfig?.();
+    timeframeSelect.replaceChildren();
+    const seen = new Set();
+    if (!config) {
+      if (source?.timeframe) addTimeframeOption(timeframeSelect, source.timeframe, seen);
+      return;
+    }
+    const hasGroups = Boolean(config.groups?.length);
+    const groups = hasGroups
+      ? config.groups
+      : [{ label: "", timeframes: config.supportedTimeframes }];
+    for (const group of groups) {
+      const parent = group.label ? document.createElement("optgroup") : timeframeSelect;
+      if (group.label) parent.label = group.label;
+      for (const timeframe of group.timeframes) addTimeframeOption(parent, timeframe, seen);
+      if (parent !== timeframeSelect && parent.children.length) timeframeSelect.appendChild(parent);
+    }
+    const ungrouped = config.supportedTimeframes.filter((timeframe) => !seen.has(formatTimeframe(timeframe)));
+    if (ungrouped.length) {
+      const group = ensureTimeframeGroup("Other");
+      for (const timeframe of ungrouped) addTimeframeOption(group, timeframe, seen);
+    }
+    if (source?.timeframe && !seen.has(formatTimeframe(source.timeframe))) {
+      const parent = hasGroups ? ensureTimeframeGroup("Custom") : timeframeSelect;
+      addTimeframeOption(parent, source.timeframe, seen);
+    }
+    if (
+      config.allowCustomIntervals ||
+      config.supportsTicks ||
+      config.supportsVolumeBars ||
+      config.supportsRangeBars
+    ) {
+      const option = document.createElement("option");
+      option.value = "__custom__";
+      option.textContent = "Custom…";
+      (hasGroups ? ensureTimeframeGroup("Custom") : timeframeSelect).appendChild(option);
+    }
+  }
+
   function setTimeframeSelect(value) {
     const parsed = parseTimeframe(value);
     if (!parsed || !timeframeSelect) return;
     const key = formatTimeframe(parsed);
     if (![...timeframeSelect.options].some((option) => option.value === key)) {
-      const option = document.createElement("option");
-      option.value = key;
-      option.textContent = timeframeLabel(parsed);
-      const custom = timeframeSelect.querySelector('option[value="__custom__"]');
-      timeframeSelect.insertBefore(option, custom ?? null);
+      const seen = new Set([...timeframeSelect.options].map((option) => option.value));
+      const parent = timeframeSelect.querySelector("optgroup")
+        ? ensureTimeframeGroup("Custom")
+        : timeframeSelect;
+      addTimeframeOption(parent, parsed, seen);
     }
     timeframeSelect.value = key;
   }
 
+  function timeframePromptExamples() {
+    const config = chart?.getTimeframeConfig?.();
+    const examples = [];
+    if (config?.allowCustomIntervals) examples.push("7m", "45m", "3h", "2D", "2W", "6M");
+    if (config?.supportsTicks) examples.push("tick:100");
+    if (config?.supportsVolumeBars) examples.push("volume:100000");
+    if (config?.supportsRangeBars) examples.push("range:0.5");
+    return examples.length ? examples : ["7m", "45m", "3h", "2D", "2W", "6M"];
+  }
+
   function readTimeframeSelect() {
     if (timeframeSelect.value === "__custom__") {
+      const examples = timeframePromptExamples();
       const raw = typeof window.prompt === "function"
-        ? window.prompt("Custom timeframe — tick:100, volume:100000 or range:0.5", "tick:100")
+        ? window.prompt(`Custom timeframe — ${examples.join(", ")}`, examples[0])
         : null;
       const parsed = parseTimeframe(raw);
       if (!parsed) {
-        toast("Enter a custom timeframe like tick:100, volume:100000 or range:0.5");
+        toast(`Enter a timeframe like ${examples.slice(0, 6).join(", ")}`);
         setTimeframeSelect(chart?.timeframe ?? "1D");
         return null;
       }
@@ -1275,6 +1338,7 @@ export function mountApp(root) {
       for (const node of overlayNodes) cell.element.appendChild(node);
     }
     symbolSelect.value = chart.symbol;
+    renderTimeframeOptions(chart);
     setTimeframeSelect(chart.timeframe);
     chartTypeSelect.value = chart.chartType;
     updateScaleButton(chart.scaleMode);
@@ -1361,7 +1425,16 @@ export function mountApp(root) {
       onSymbol: ({ symbol, timeframe }) => {
         if (!isActiveCell(cell)) return;
         symbolSelect.value = symbol;
+        renderTimeframeOptions(chart);
         setTimeframeSelect(timeframe);
+        $("status-bars").textContent = `${symbol} · ${timeframeLabel(timeframe)}`;
+      },
+      onTimeframeConfig: ({ symbol, timeframe, reason }) => {
+        if (!isActiveCell(cell)) return;
+        renderTimeframeOptions(chart);
+        setTimeframeSelect(timeframe);
+        if (reason) toast(reason);
+        drawingSettings?.render();
         $("status-bars").textContent = `${symbol} · ${timeframeLabel(timeframe)}`;
       },
       onChartType: (chartType) => {
@@ -1369,8 +1442,10 @@ export function mountApp(root) {
         chartTypeSelect.value = chartType;
         updateScaleButton(chart?.scaleMode ?? "linear");
       },
-      onError: () => {
-        if (isActiveCell(cell)) toast("Could not load data");
+      onError: (error) => {
+        if (isActiveCell(cell)) {
+          toast(error instanceof Error && error.message ? error.message : "Could not load data");
+        }
       },
     };
   }
@@ -1525,9 +1600,20 @@ export function mountApp(root) {
   timeframeSelect.addEventListener("change", () => {
     const timeframe = readTimeframeSelect();
     if (!timeframe) return;
-    setTimeframeSelect(timeframe);
+    const validation = chart.validateTimeframe(timeframe);
+    if (!validation.ok || !validation.timeframe) {
+      toast(validation.reason ?? "Timeframe is not available for this feed.");
+      setTimeframeSelect(chart.timeframe);
+      return;
+    }
+    setTimeframeSelect(validation.timeframe);
     clearCompare();
-    chart.setTimeframe(timeframe);
+    try {
+      chart.setTimeframe(validation.timeframe);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Timeframe is not available for this feed.");
+      setTimeframeSelect(chart.timeframe);
+    }
   });
   toolButtons.forEach((button) => {
     button.addEventListener("click", () => chart.setTool(button.dataset.tool));

@@ -2,11 +2,10 @@
 
 export type UnixMs = number;
 export type TimeframeUnit = "s" | "m" | "h" | "D" | "W" | "M";
-export type TimeframeString =
-  | "1s" | "5s" | "15s" | "30s"
-  | "1m" | "3m" | "5m" | "15m" | "30m"
-  | "1h" | "2h" | "4h"
-  | "1D" | "1W" | "1M" | "3M" | "12M";
+/** Arbitrary time interval ID, e.g. 7m, 45m, 3h, 2D, 2W, 6M or 90s. */
+export type TimeframeIntervalId = `${number}${TimeframeUnit}`;
+/** Kept as an alias for callers that used the previous built-in string type. */
+export type TimeframeString = TimeframeIntervalId;
 export type TimeframeKind = "tick" | "volume" | "range";
 export interface TimeframeDefinition {
   type: TimeframeKind;
@@ -14,7 +13,7 @@ export interface TimeframeDefinition {
   value: number;
 }
 /** Canonical string form, including custom definitions such as `tick:100`. */
-export type TimeframeId = TimeframeString | `${TimeframeKind}:${number}`;
+export type TimeframeId = TimeframeIntervalId | `${TimeframeKind}:${number}`;
 /** Built-in IDs, canonical custom IDs, or object definitions. */
 export type Timeframe = TimeframeId | TimeframeDefinition;
 export type PriceScaleMode = "linear" | "log" | "percent";

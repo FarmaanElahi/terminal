@@ -15,8 +15,8 @@ import type { WorkspaceSyncCell } from "../../src/core/workspace.js";
 import type { Timeframe } from "../../src/core/types.js";
 
 describe("timeframe storage contract", () => {
-  it("round-trips built-in and custom timeframes through chart documents", () => {
-    for (const timeframe of ["15m", "4h", "3M", "12M"] as Timeframe[]) {
+  it("round-trips arbitrary intervals and custom timeframes through chart documents", () => {
+    for (const timeframe of ["7m", "45m", "3h", "2D", "2W", "6M", "90s"] as Timeframe[]) {
       const document = createChartDocument({
         symbol: "NVDA",
         timeframe,
@@ -65,7 +65,7 @@ describe("timeframe storage contract", () => {
     expect(parseChartDocument(JSON.stringify({
       version: 1,
       symbol: "NVDA",
-      timeframe: "2D",
+      timeframe: "0m",
       chartType: "candle",
     }))).toBeNull();
     const legacyDrawingOnly = parseChartDocument(JSON.stringify({
@@ -95,13 +95,13 @@ describe("timeframe storage contract", () => {
       version: 1,
       layout: "1x2",
       cells: [
-        { id: "cell-1", symbol: "NVDA", timeframe: "1D", chartType: "candle" },
-        { id: "cell-2", symbol: "SPY", timeframe: "1W", chartType: "line" },
+        { id: "cell-1", symbol: "NVDA", timeframe: "7m", chartType: "candle" },
+        { id: "cell-2", symbol: "SPY", timeframe: "6M", chartType: "line" },
       ],
       activeCellId: "cell-1",
       sync: DEFAULT_WORKSPACE_SYNC,
     }));
-    expect(legacy?.cells.map((cell) => formatTimeframe(cell.timeframe))).toEqual(["1D", "1W"]);
+    expect(legacy?.cells.map((cell) => formatTimeframe(cell.timeframe))).toEqual(["7m", "6M"]);
   });
 
   it("does not dispatch interval sync for equivalent custom definitions", () => {
@@ -131,9 +131,10 @@ describe("timeframe storage contract", () => {
 
   it("keeps drawing visibility and buckets stable for custom timeframes", () => {
     const drawing = createDrawing("hline", [{ t: 0, price: 1 }], {
-      timeframes: ["1m", { type: "tick", value: 100 }],
+      timeframes: ["7m", "2D", { type: "tick", value: 100 }],
     });
-    expect(isDrawingVisibleForTimeframe(drawing, "1m")).toBe(true);
+    expect(isDrawingVisibleForTimeframe(drawing, "7m")).toBe(true);
+    expect(isDrawingVisibleForTimeframe(drawing, "2D")).toBe(true);
     expect(isDrawingVisibleForTimeframe(drawing, { type: "tick", value: 100 })).toBe(true);
     expect(isDrawingVisibleForTimeframe(drawing, "tick:100")).toBe(true);
     expect(isDrawingVisibleForTimeframe(drawing, "5m")).toBe(false);
@@ -142,7 +143,8 @@ describe("timeframe storage contract", () => {
     expect(raw).toContain('"tick:100"');
     const restored = parseDrawingDocument(raw);
     expect(restored?.byKey["NVDA|tick:100"]?.[0]?.timeframes?.map(formatTimeframe)).toEqual([
-      "1m",
+      "7m",
+      "2D",
       "tick:100",
     ]);
   });

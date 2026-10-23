@@ -2542,6 +2542,17 @@ async function openIndicatorMoveMenu(studyId) {
   };
 }
 
+const singlePaneVolumeId = await panePage.evaluate(
+  () => window.__chart.getStudyEvaluations().find((item) => item.instance.type === "volume")?.instance.id ?? null,
+);
+if (!singlePaneVolumeId) throw new Error("The default volume study is missing.");
+const singlePaneMove = await openIndicatorMoveMenu(singlePaneVolumeId);
+if (JSON.stringify(singlePaneMove.labels) !== JSON.stringify(["New pane above", "New pane below"])) {
+  throw new Error(`Single-pane Move to exposed a nonexistent adjacent pane: ${JSON.stringify(singlePaneMove.labels)}`);
+}
+await singlePaneMove.close();
+report.singlePaneMove = singlePaneMove.labels;
+
 const paneEmaId = await addStudyViaUi("ema");
 if (!paneEmaId) throw new Error("Could not add EMA for pane coverage.");
 await panePage.evaluate((id) => window.__chart.updateStudyConfig(id, { pane: "separate", scale: "price" }), paneEmaId);
@@ -3504,6 +3515,7 @@ if (paneScrolled.scrollTop <= 0 || paneScrolled.firstTop == null || paneScrolled
 }
 report.paneCoverage = {
   initial: report.paneInitial,
+  singlePaneMove: report.singlePaneMove,
   split: { before: splitBefore, after: splitAfter },
   maximize: maximized,
   restored: restoredPaneStack,

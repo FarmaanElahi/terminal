@@ -178,7 +178,7 @@ workspace:
 | --- | --- |
 | `WORKSPACE_LAYOUTS` / `workspaceLayout(id)` | `1x1`, `1x2`, `1x3`, `2x2`, `2x3`, `1x4`, `2x4`, and flexible `3x3` with 5–9 cells. |
 | `createWorkspaceState()` / `resizeWorkspace()` | Create a valid workspace; preserve existing cells and create/remove only the minimum tail when switching layouts. |
-| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed generic SMA 20, SMA 50, RSI, and main-pane volume instances. |
+| `WorkspaceCellState` | Per-cell symbol, timeframe, chart type, theme, scale mode, options, studies, settings and viewport. New cells seed only the generic main-pane volume instance; other indicators are added from the library. |
 | `WorkspaceTracks` / `workspaceGridShape()` | Normalized splitter weights per axis and the visual row/column shape for the current layout and cell count. |
 | `normalizeTrackSizes()` / `reconcileTrackSizes()` | Clamp/normalize track weights and preserve leading ratios across layouts. |
 | `moveTrackBoundary()` / `equalizeTrackBoundary()` / `setWorkspaceTrackSizes()` / `resetWorkspaceTrackSizes()` | Pure splitter drag, pair reset, persisted update and full-axis reset helpers. |

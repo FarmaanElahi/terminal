@@ -32,8 +32,9 @@ The migrated reference slice covers:
 - All twenty chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
   bars, classic HLC, high-low, line, line with markers, step line, area, HLC
   area, columns, baseline, Drawdowns, Renko, line break, Kagi, point & figure,
-  and Heikin Ashi. The reference workspace seeds SMA 20, SMA 50, RSI, and volume
-  as generic study instances; there is no separate legacy indicator path.
+  and Heikin Ashi. The reference workspace seeds volume only; SMA, BB, RSI and
+  other indicators are added as generic study instances from the library. There
+  is no separate legacy indicator path.
 - A shared `ChartTypeRenderer` registry with a prepared-series contract:
   bar-aligned types use an identity source mapping, sequence-based types can
   supply display-to-source indices, and close-only scaling covers line, line

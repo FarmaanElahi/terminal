@@ -321,9 +321,9 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 
 - no console errors or page errors;
 - 4 canvases present;
-- initial 2,000 bars with generic SMA 20, SMA 50, RSI, and volume instances only; no legacy flags or duplicate rows;
+- initial 2,000 bars with only the generic volume study; SMA/BB/RSI are added from the study library, with no legacy flags or duplicate rows;
 - legacy `setStudy`/`setVolumePane`/`studies`/`studiesData` APIs are absent;
-- quick toggles remove and re-add exactly one generic study instance;
+- the study library removes and re-adds exactly one generic study instance;
 - RSI is a generic separate-pane study and volume is a main-pane band;
 - pan changes `firstBar`, zoom changes `barSpacing`, crosshair updates legend;
 - trend line creation adds a drawing; undo removes it; redo restores it;

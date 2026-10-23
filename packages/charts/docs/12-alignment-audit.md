@@ -188,7 +188,7 @@ The schema must freeze before drawing styles, chart settings, and study settings
 | I2 plot color/width/dash/visibility/fill | **Fixed** | Per-plot renderer type (line/breaks/step/histogram/columns/area/cross/circles), color/width/dash/visibility, and fill color/opacity where applicable. |
 | I3 study settings UI | **Fixed** | Schema-generated Inputs, Style, Output/status, Visibility, Pane, and Scale sections; indicator-level labels/values/inputs/precision; apply/cancel/reset; double-click-to-settings from plots and price labels. |
 | I4 study persistence | **Fixed** | Debounced state autosave, document/template round trip, and reload hydration; defaults only seed on a fresh chart. |
-| I5 legacy toggle duplication | **Fixed (engine + shell)** | The legacy indicator pipeline is deleted, not just hidden. Volume, SMA20, SMA50, and RSI are ordinary generic instances; quick toggles create/remove them and new workspace cells seed the same set. |
+| I5 legacy toggle duplication | **Fixed (engine + shell)** | The legacy indicator pipeline is deleted, not just hidden. The shell seeds only the generic volume band by default; SMA/BB/RSI and all other studies are added from the study library. |
 | I6 generic legend/errors | **Fixed** | Generic rows carry per-plot values, duplicate-instance labels, hidden/visible state, errors, and warnings. |
 | I7 incremental/worker | **Open** | Full evaluation and worker protocol only. |
 | I8 scale isolation/policy | **Fixed** | Separate panes use fresh isolated scales; volume uses a main-pane band with private 0..max normalization and never joins main autoscale; bounded/percent `main` requests warn and normalize to an isolated pane. Chart settings no longer own volume tokens. |

@@ -110,7 +110,7 @@ Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-value
 | CRSI | ● | ○ | Composite RSI/streak/percent-rank |
 | WPR | ● | ○ | Williams %R, inverted scale |
 
-**Total: 41.** All 41 native definitions are registered. The reference shell adds every indicator as a generic instance (default SMA 20, SMA 50, RSI, and the removable main-pane volume band). The legacy `StudiesFlags`/`computeStudies`/`setStudy`/`setVolumePane` and built-in RSI/overlay painters are removed, so the generic study library is the only indicator path.
+**Total: 41.** All 41 native definitions are registered. The reference shell seeds only the removable main-pane volume band by default; SMA, BB, RSI and every other indicator are added as generic instances from the study library. The legacy `StudiesFlags`/`computeStudies`/`setStudy`/`setVolumePane` and built-in RSI/overlay painters are removed, so the generic study library is the only indicator path.
 
 **Gate:** each study gets:
 - a formula spec with inputs/defaults;

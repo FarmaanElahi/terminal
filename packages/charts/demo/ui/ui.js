@@ -18,13 +18,6 @@ const PLATFORM =
     ? "mac"
     : "other";
 
-const STUDY_META = [
-  { key: "sma20", label: "SMA 20", color: "var(--study-sma20)", type: "sma", inputs: { length: 20 } },
-  { key: "sma50", label: "SMA 50", color: "var(--study-sma50)", type: "sma", inputs: { length: 50 } },
-  { key: "bb", label: "BB 20", color: "var(--study-bb)", type: "bollinger", inputs: { length: 20, multiplier: 2 } },
-  { key: "rsi", label: "RSI 14", color: "var(--study-rsi)", type: "rsi", inputs: { length: 14 } },
-];
-
 const TOOL_META = [
   { id: "cursor", label: "Crosshair", shortcut: "V" },
   ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut })),
@@ -44,7 +37,6 @@ function scaleLabel(mode) {
 
 export function mountApp(root) {
   const savedTheme = safeStorageGet("meridian:theme") || "dark";
-  const hadSavedWorkspace = safeStorageGet("meridian:workspace:v1") !== null;
   const app = document.createElement("div");
   app.className = "app";
   app.dataset.theme = savedTheme;
@@ -301,15 +293,6 @@ export function mountApp(root) {
         <button type="button" class="icon-btn icon-btn--small" id="close-indicators" aria-label="Close">${icon("close", 15)}</button>
       </div>
       <div class="popover__body">
-        ${STUDY_META.map((study) => `
-          <label class="study-row">
-            <span class="study-row__dot" style="background:${study.color}"></span>
-            <span class="study-row__name">${study.label}</span>
-            <span class="switch">
-              <input type="checkbox" data-study="${study.key}" ${["sma20", "sma50", "rsi"].includes(study.key) ? "checked" : ""}>
-              <span class="switch__track" aria-hidden="true"></span>
-            </span>
-          </label>`).join("")}
         <div class="popover__section-title">Study library</div>
         <div class="study-add-row">
           <select id="study-select" aria-label="Add study">
@@ -455,7 +438,6 @@ export function mountApp(root) {
   const chartTypeSelect = $("chart-type-select");
   const timeframeButtons = [...app.querySelectorAll("[data-timeframe]")];
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
-  const studyInputs = [...app.querySelectorAll("[data-study]")];
   const studySelect = $("study-select");
   const addStudyBtn = $("add-study-btn");
   const activeStudies = $("active-studies");
@@ -497,42 +479,6 @@ export function mountApp(root) {
     const count = chart?.getStudyEvaluations().length ?? 0;
     studyCount.textContent = String(count);
     studyCount.hidden = count === 0;
-  }
-
-  const quickStudyIds = new Map();
-
-  function renderQuickChecks() {
-    for (const input of studyInputs) {
-      input.checked = quickStudyIds.has(input.dataset.study);
-    }
-  }
-
-  function setQuickStudy(key, enabled) {
-    const meta = STUDY_META.find((study) => study.key === key);
-    if (!meta) return;
-    const existing = quickStudyIds.get(key);
-    if (enabled && !existing) {
-      const id = chart.addStudy(meta.type, meta.inputs);
-      quickStudyIds.set(key, id);
-    } else if (!enabled && existing) {
-      chart.removeStudy(existing);
-      quickStudyIds.delete(key);
-    }
-    renderActiveStudies();
-    workspace?.scheduleSave();
-  }
-
-  function hydrateQuickStudies() {
-    quickStudyIds.clear();
-    const evaluations = chart.getStudyEvaluations();
-    for (const meta of STUDY_META) {
-      const match = evaluations.find(
-        (evaluation) =>
-          evaluation.instance.type === meta.type &&
-          Object.entries(meta.inputs).every(([key, value]) => evaluation.instance.inputs[key] === value),
-      );
-      if (match) quickStudyIds.set(meta.key, match.instance.id);
-    }
   }
 
   function studyInstanceLabel(evaluation, counts, seen) {
@@ -582,9 +528,6 @@ export function mountApp(root) {
       remove.textContent = "×";
       remove.addEventListener("click", () => {
         chart?.removeStudy(evaluation.instance.id);
-        for (const [key, id] of quickStudyIds) {
-          if (id === evaluation.instance.id) quickStudyIds.delete(key);
-        }
         renderActiveStudies();
         workspace?.scheduleSave();
       });
@@ -598,7 +541,6 @@ export function mountApp(root) {
       activeStudies.appendChild(row);
     }
     updateStudyCount();
-    renderQuickChecks();
   }
 
   let compareSeries = [];
@@ -1288,8 +1230,6 @@ export function mountApp(root) {
     timeframeButtons.forEach((button) => button.classList.toggle("is-active", button.dataset.timeframe === chart.timeframe));
     chartTypeSelect.value = chart.chartType;
     updateScaleButton(chart.scaleMode);
-    quickStudyIds.clear();
-    hydrateQuickStudies();
     renderActiveStudies();
     compareSeries = [...chart.compareSeries];
     renderCompare();
@@ -1440,12 +1380,6 @@ export function mountApp(root) {
 
   setTheme(savedTheme);
   updateScaleButton(chart?.scaleMode ?? "linear");
-  hydrateQuickStudies();
-  if (!hadSavedWorkspace) {
-    for (const key of ["sma20", "sma50", "rsi"]) {
-      if (!quickStudyIds.has(key)) setQuickStudy(key, true);
-    }
-  }
   renderActiveStudies();
   renderAlerts();
   renderCompare();
@@ -1464,8 +1398,6 @@ export function mountApp(root) {
       workspace?.scheduleSave();
     },
     onTemplateLoaded: () => {
-      quickStudyIds.clear();
-      hydrateQuickStudies();
       renderActiveStudies();
       renderCompare();
       setTheme(chart.themeName);
@@ -1492,8 +1424,6 @@ export function mountApp(root) {
   }
 
   function refreshAfterStateImport() {
-    quickStudyIds.clear();
-    hydrateQuickStudies();
     renderActiveStudies();
     renderCompare();
     setTheme(chart.themeName);
@@ -1627,9 +1557,6 @@ export function mountApp(root) {
     else closeIndicators();
   });
   $("close-indicators").addEventListener("click", closeIndicators);
-  studyInputs.forEach((input) => {
-    input.addEventListener("change", () => setQuickStudy(input.dataset.study, input.checked));
-  });
   addStudyBtn.addEventListener("click", () => {
     chart.addStudy(studySelect.value);
     renderActiveStudies();
@@ -1721,10 +1648,6 @@ export function mountApp(root) {
   $("reset-workspace").addEventListener("click", () => {
     cellUi.clear();
     workspace?.reset();
-    hydrateQuickStudies();
-    for (const key of ["sma20", "sma50", "rsi"]) {
-      if (!quickStudyIds.has(key)) setQuickStudy(key, true);
-    }
     renderActiveStudies();
     toast("Workspace reset to defaults");
   });

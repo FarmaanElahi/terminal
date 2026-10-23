@@ -96,21 +96,18 @@ const state = async () =>
         error: node.classList.contains("is-error"),
         warning: node.classList.contains("is-warning"),
       })),
-      quickChecks: [...document.querySelectorAll("[data-study]")].filter((input) => input.checked).map((input) => input.dataset.study),
     };
   });
 
 const report = { initial: await state(), errors: consoleErrors };
-for (const type of ["sma", "rsi", "volume"]) {
-  if (!report.initial.genericStudies.includes(type)) {
-    throw new Error(`The default chart did not include the generic ${type} study.`);
-  }
+if (!report.initial.genericStudies.includes("volume")) {
+  throw new Error("The default chart did not include the generic volume study.");
 }
-if (report.initial.genericStudies.filter((type) => type === "sma").length !== 2) {
-  throw new Error("The default chart did not include both generic SMA instances.");
+if (report.initial.genericStudies.some((type) => type === "sma" || type === "rsi" || type === "bollinger")) {
+  throw new Error(`Legacy default studies are still seeded: ${report.initial.genericStudies.join(",")}`);
 }
-if (!report.initial.layout.studyPanes.some((pane) => pane.title === "RSI")) {
-  throw new Error("The generic RSI study did not reserve a separate pane.");
+if (report.initial.layout.studyPanes.some((pane) => pane.title === "RSI")) {
+  throw new Error("The default chart still reserves a legacy RSI pane.");
 }
 if (report.initial.layout.studyPanes.some((pane) => pane.title === "VOL")) {
   throw new Error("The default volume study incorrectly reserved a separate pane.");
@@ -129,8 +126,8 @@ if (report.initial.appearanceVolumeKeys.length) {
 if (!report.initial.legendStudies.some((row) => row.text.includes("VOL"))) {
   throw new Error("The generic volume study is missing from the legend.");
 }
-if (report.initial.legendStudies.length !== 4) {
-  throw new Error(`The default legend has duplicate or missing indicator rows: ${JSON.stringify(report.initial.legendStudies)}`);
+if (report.initial.legendStudies.length !== 1) {
+  throw new Error(`The default legend should contain only volume: ${JSON.stringify(report.initial.legendStudies)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-initial.png"), fullPage: false });
 
@@ -551,36 +548,37 @@ if (!(await page.evaluate(() => document.querySelector("#help-modal").hidden))) 
   throw new Error("Escape did not close the shortcut help.");
 }
 
-// Indicators popover + Bollinger Bands.
+// Study library: add and remove Bollinger Bands through generic instances.
 await page.locator("#indicators-btn").click();
 await page.waitForTimeout(80);
-await page.locator('[data-study="bb"]').check({ force: true });
+await page.locator("#study-select").selectOption("bollinger");
+await page.locator("#add-study-btn").click();
 await page.waitForTimeout(150);
 await page.screenshot({ path: path.join(root, "dist/shot-popover.png"), fullPage: false });
-await page.locator("#close-indicators").click();
-await page.waitForTimeout(120);
 report.afterBB = await state();
 await page.screenshot({ path: path.join(root, "dist/shot-bb.png"), fullPage: false });
-
-// Quick toggles are ordinary generic study instances: off removes, on adds.
-await page.locator("#indicators-btn").click();
-await page.locator('[data-study="bb"]').uncheck({ force: true });
-await page.waitForTimeout(160);
-const afterQuickOff = await page.evaluate(() => ({
+const bbId = await page.evaluate(() =>
+  window.__chart.getStudyEvaluations().find((item) => item.instance.type === "bollinger")?.instance.id ?? null,
+);
+if (!bbId) throw new Error("Study library did not add Bollinger Bands.");
+await page.locator(`[data-study-remove="${bbId}"]`).click();
+await page.waitForTimeout(140);
+const afterLibraryOff = await page.evaluate(() => ({
   bollinger: window.__chart.getStudyEvaluations().filter((item) => item.instance.type === "bollinger").length,
   legacyStudies: "studies" in window.__chart ? typeof window.__chart.studies : "missing",
 }));
-await page.locator('[data-study="bb"]').check({ force: true });
+await page.locator("#study-select").selectOption("bollinger");
+await page.locator("#add-study-btn").click();
 await page.waitForTimeout(160);
-const afterQuickOn = await page.evaluate(() => ({
+const afterLibraryOn = await page.evaluate(() => ({
   bollinger: window.__chart.getStudyEvaluations().filter((item) => item.instance.type === "bollinger").length,
   rows: [...document.querySelectorAll("#lg-studies .legend__study")]
     .filter((node) => node.innerText.includes("BB")).length,
 }));
-report.quickToggle = { afterQuickOff, afterQuickOn };
-if (afterQuickOff.bollinger !== 0 || afterQuickOff.legacyStudies !== "missing" ||
-    afterQuickOn.bollinger !== 1 || afterQuickOn.rows !== 1) {
-  throw new Error(`Generic quick toggle did not remove/add exactly one study: ${JSON.stringify(report.quickToggle)}`);
+report.studyLibraryToggle = { afterLibraryOff, afterLibraryOn };
+if (afterLibraryOff.bollinger !== 0 || afterLibraryOff.legacyStudies !== "missing" ||
+    afterLibraryOn.bollinger !== 1 || afterLibraryOn.rows !== 1) {
+  throw new Error(`Study library did not remove/add exactly one study: ${JSON.stringify(report.studyLibraryToggle)}`);
 }
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(80);
@@ -793,6 +791,12 @@ if (restoredBand.hasStudyPane || !restoredBand.bandInsideMain) {
 await page.screenshot({ path: path.join(root, "dist/shot-volume-band.png"), fullPage: false });
 
 // Bounded/percent/volume scales must never change the main price autoscale.
+await page.evaluate(() => {
+  if (!window.__chart.getStudyEvaluations().some((item) => item.instance.type === "rsi")) {
+    window.__chart.addStudy("rsi");
+  }
+});
+await page.waitForTimeout(140);
 report.scaleIsolation = await page.evaluate(async () => {
   const chart = window.__chart;
   const rsi = chart.getStudyEvaluations().find((item) => item.instance.type === "rsi");
@@ -1992,8 +1996,8 @@ report.settingsPersistence = await page.evaluate(() => ({
 if (afterReload.drawings.length === 0 || !afterReload.drawings.includes("trendline")) {
   throw new Error("Drawings did not survive reload.");
 }
-if (afterReload.genericStudies.filter((type) => type === "sma").length !== 2 || afterReload.genericStudies.filter((type) => type === "rsi").length !== 1) {
-  throw new Error("Quick studies were duplicated after reload.");
+if (!afterReload.genericStudies.includes("volume")) {
+  throw new Error("The default volume study did not survive reload.");
 }
 if (!afterStudyConfig.some((study) => study.type === "volume" && study.pane === "main" && study.scale === "volume")) {
   throw new Error("The generic volume band study did not survive reload.");
@@ -2006,9 +2010,6 @@ if (!reloadedEma || reloadedEma.plots?.ema?.type !== "area" ||
     reloadedEma.precision !== 2 || reloadedEma.labelsOnPriceScale !== true ||
     reloadedEma.valuesInStatusLine !== true || reloadedEma.inputsInStatusLine !== true) {
   throw new Error(`Indicator output settings did not survive reload: ${JSON.stringify(reloadedEma)}`);
-}
-if (JSON.stringify(afterReload.quickChecks) !== JSON.stringify(beforeReload.quickChecks)) {
-  throw new Error("Quick study toggles drifted after reload.");
 }
 if (
   report.settingsPersistence.background !== "#101820" ||
@@ -2163,14 +2164,11 @@ if (report.workspaceLayout.cells.some((cell) => cell.volumePlacement !== "main" 
   throw new Error(`2x2 cells lost the main-pane volume band: ${JSON.stringify(report.workspaceLayout.cells)}`);
 }
 for (const cell of report.workspaceLayout.cells) {
-  for (const type of ["sma", "rsi", "volume"]) {
-    if (!cell.studyTypes.includes(type)) {
-      throw new Error(`Workspace cell ${cell.id} is missing generic ${type}`);
-    }
+  if (!cell.studyTypes.includes("volume")) {
+    throw new Error(`Workspace cell ${cell.id} is missing the default volume study`);
   }
-  if (!cell.rsiPane) throw new Error(`Workspace cell ${cell.id} is missing its generic RSI pane`);
-  if (cell.id !== "cell-1" && cell.studyTypes.join(",") !== "sma,sma,rsi,volume") {
-    throw new Error(`New workspace cell ${cell.id} did not seed the generic default set: ${cell.studyTypes.join(",")}`);
+  if (cell.id !== "cell-1" && cell.studyTypes.join(",") !== "volume") {
+    throw new Error(`New workspace cell ${cell.id} did not seed the clean default set: ${cell.studyTypes.join(",")}`);
   }
 }
 

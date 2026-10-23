@@ -133,7 +133,7 @@ describe("workspace persistence integration", () => {
     expect(single.cells[0]?.symbol).toBe("NVDA");
   });
 
-  it("persists the full generic indicator set on every new workspace cell", () => {
+  it("persists the clean volume-only default on every new workspace cell", () => {
     let state = createWorkspaceState();
     const initial = state.cells[0]?.studyInstances.find((study) => study.type === "volume");
     expect(initial).toBeDefined();
@@ -143,8 +143,7 @@ describe("workspace persistence integration", () => {
     state = resizeWorkspace(state, "2x2");
     expect(state.cells).toHaveLength(4);
     for (const cell of state.cells) {
-      expect(cell.studyInstances.map((study) => study.type)).toEqual(["sma", "sma", "rsi", "volume"]);
-      expect(cell.studyInstances.find((study) => study.type === "rsi")?.pane).toBe("separate");
+      expect(cell.studyInstances.map((study) => study.type)).toEqual(["volume"]);
       expect(cell.studyInstances.some((study) => study.type === "volume" && study.pane === "main")).toBe(true);
     }
 

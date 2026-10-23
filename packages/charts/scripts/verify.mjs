@@ -1747,6 +1747,27 @@ if (!/cell\s*02/i.test(report.workspaceActiveCell.summary)) {
   throw new Error("Workspace panel did not show the active cell.");
 }
 
+const cell3Host = await page.locator('.chart-cell[data-cell-id="cell-3"] .chart-host').boundingBox();
+await page.mouse.click(cell3Host.x + cell3Host.width * 0.5, cell3Host.y + cell3Host.height * 0.35, { button: "right" });
+await page.waitForTimeout(150);
+report.workspaceContext = await page.evaluate(() => ({
+  active: window.__workspace.activeCellId,
+  open: !!document.querySelector(".context-menu"),
+  labels: [...document.querySelectorAll(".context-menu__label")].map((node) => node.textContent),
+  symbol: window.__chart.symbol,
+  cellSymbol: window.__workspace.getCell("cell-3")?.chart?.symbol ?? null,
+}));
+if (report.workspaceContext.active !== "cell-3" || !report.workspaceContext.open || report.workspaceContext.symbol !== report.workspaceContext.cellSymbol) {
+  throw new Error("Right-clicking another workspace chart did not open its chart-specific menu.");
+}
+if (!report.workspaceContext.labels.includes("Chart settings…")) {
+  throw new Error("Workspace chart context menu is missing chart settings.");
+}
+await page.keyboard.press("Escape");
+await page.waitForTimeout(80);
+await page.locator('.chart-cell[data-cell-id="cell-2"] .chart-cell__bar').click();
+await page.waitForTimeout(100);
+
 await page.locator('[data-workspace-sync="symbol"]').check({ force: true });
 await page.locator("#symbol-select").selectOption("AAPL");
 await page.waitForFunction(

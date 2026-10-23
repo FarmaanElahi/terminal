@@ -55,7 +55,7 @@ pnpm --filter @terminal/charts demo:check
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 102 passing
+### 3.1 Unit tests: 105 passing
 
 #### `tests/unit/scale.test.ts` — 15 tests
 
@@ -183,6 +183,14 @@ pnpm --filter @terminal/charts demo:check
 | SM-05 | Volume/breadth | OBV cumulative values, CMF, Chaikin oscillator |
 | SM-06 | Momentum transforms | ROC, TSI, Williams %R, composite RSI |
 | SM-07 | Price/volume composites | VWAP, SuperTrend, PSAR, profile POC/value area, base detection |
+
+#### `tests/unit/csv.test.ts` — 3 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| CSV-01 | Round trip | Epoch-ms and ISO import/export preserve OHLCV |
+| CSV-02 | Aliases/quotes/seconds | Header aliases, quoted timestamps, and bad-row report |
+| CSV-03 | Validation | Missing headers reject; duplicate rows sort/dedupe |
 
 #### `tests/unit/compare.test.ts` — 3 tests
 

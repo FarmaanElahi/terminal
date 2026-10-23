@@ -14,7 +14,7 @@ The host application was not modified.
 | Check | Result |
 | --- | --- |
 | `pnpm --filter @terminal/charts typecheck` | Pass |
-| `pnpm --filter @terminal/charts test:unit` | 102 tests pass |
+| `pnpm --filter @terminal/charts test:unit` | 105 tests pass |
 | `pnpm --filter @terminal/charts test:integration` | 7 tests pass |
 | `pnpm --filter @terminal/charts demo:check` | Build, browser matrix, and size budget pass |
 | `demo:size` | 295.5 KiB against a 320 KiB budget |
@@ -52,7 +52,7 @@ The host application was not modified.
 - Alerts fire on a pushed tick, record history, and stop after trigger.
 - Generic study pane add/remove verified in the browser.
 - Chart document round trip verified in the browser.
-- 500 drawings render at ~1.8 ms in the reference browser run.
+- 500 drawings render at ~1.9 ms in the reference browser run.
 - Responsive widths 768/390/320 have no horizontal overflow. The browser run also writes a 39-image visual manifest with SHA-256 hashes.
 
 ## Remaining production gaps

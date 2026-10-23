@@ -54,6 +54,7 @@ This map is the handoff surface for future work. It records the requirement, whe
 | Requirement | Implementation | Evidence |
 | --- | --- | --- |
 | Versioned chart document | `src/core/document.ts` | `tests/unit/runtime.test.ts`, integration pipeline |
+| CSV bar import/export | `src/core/csv.ts` | `tests/unit/csv.test.ts` |
 | Drawing v0 migration | `src/core/document.ts` | document migration test |
 | State save/load and validation | `src/chart.ts`, shell toolrail | browser shell wiring, unit validation |
 | Schema/version rejection | `src/core/document.ts` | malformed document tests |

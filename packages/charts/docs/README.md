@@ -14,6 +14,7 @@ This folder documents the chart engine and its standalone reference shell. The i
 | `08-capability-matrix.md` | Observed inventory and implementation coverage. |
 | `09-requirement-implementation-map.md` | Requirement → implementation → test evidence map for the current slice. |
 | `10-final-audit.md` | Final architecture, contract, and test audit for the standalone slice. |
+| `11-public-api.md` | Facade, events, core contracts, and test commands for future integration. |
 
 ## Test layout
 

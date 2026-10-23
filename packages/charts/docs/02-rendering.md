@@ -638,7 +638,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Workers | Protocol + in-process fallback | Bundled worker scheduler |
 | Replay | Cursor/hide-future/step/speed | Full product replay |
 | Accessibility | Focus, keyboard crosshair, live OHLC values | Full semantic mirror + screen reader |
-| Tests | 102 unit + 7 integration + browser matrix + stress/fuzz | Full pyramid + pixel goldens + perf |
+| Tests | 105 unit + 7 integration + browser matrix + stress/fuzz | Full pyramid + pixel goldens + perf |
 
 The renderer’s public painter contract is stable enough that adding chart types and studies does not require touching the layer pipeline.
 

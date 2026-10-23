@@ -2,8 +2,11 @@ import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
 import { timeTicks } from "../core/scale.js";
 import { paintPriceSeries } from "./price-series.js";
+import { drawStudyEvaluations } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
+import type { StudyEvaluation } from "../core/study-types.js";
+import type { CompareOverlay } from "../core/compare.js";
 import type {
   Bar,
   ChartLayout,
@@ -17,6 +20,7 @@ import type {
   ScreenPoint,
   StudiesData,
   StudiesFlags,
+  StudyPaneRect,
   Timeframe,
   VisibleRange,
 } from "../core/types.js";
@@ -184,6 +188,9 @@ export interface RenderState {
   chartType: ChartType;
   visible: VisibleRange;
   studies: StudiesData;
+  /** Declarative study framework results, separate from the legacy compact studies. */
+  studyEvaluations: StudyEvaluation[];
+  compareOverlays: CompareOverlay[];
   show: StudiesFlags;
   timeframe: Timeframe;
   symbol: string;
@@ -197,26 +204,57 @@ export interface RenderState {
   screenFor: (drawing: Drawing) => ScreenPoint[];
 }
 
-export function computeLayout(width: number, height: number, hasRsi: boolean, hasVolumePane = false): ChartLayout {
+export function computeLayout(
+  width: number,
+  height: number,
+  hasRsi: boolean,
+  hasVolumePane = false,
+  studyPanes: readonly { id: string; title: string }[] = [],
+): ChartLayout {
   const priceAxisW = width < 720 ? 56 : 64;
   const timeAxisH = 28;
   const top = 8;
   const plotRight = Math.max(80, width - priceAxisW);
   const plotBottom = Math.max(80, height - timeAxisH);
   const contentHeight = plotBottom - top;
+  const gap = 8;
   const rsiHeight = hasRsi ? clamp(contentHeight * 0.20, 72, 118) : 0;
-  const rsiGap = hasRsi ? 10 : 0;
   const volumeHeight = hasVolumePane ? clamp(contentHeight * 0.15, 44, 84) : 0;
-  const volumeGap = hasVolumePane ? 10 : 0;
-  const mainBottom = Math.max(
-    top + 90,
-    plotBottom - rsiHeight - rsiGap - volumeHeight - volumeGap,
-  );
-  const volumeTop = mainBottom + volumeGap;
-  const volume = hasVolumePane
-    ? { top: volumeTop, bottom: volumeTop + volumeHeight, height: volumeHeight }
-    : null;
-  const rsiTop = (volume?.bottom ?? mainBottom) + rsiGap;
+
+  let cursor = plotBottom;
+  let rsi: PaneRect | null = null;
+  if (hasRsi) {
+    rsi = { top: cursor - rsiHeight, bottom: cursor, height: rsiHeight };
+    cursor -= rsiHeight + gap;
+  }
+  let volume: PaneRect | null = null;
+  if (hasVolumePane) {
+    volume = { top: cursor - volumeHeight, bottom: cursor, height: volumeHeight };
+    cursor -= volumeHeight + gap;
+  }
+
+  const paneCount = studyPanes.length;
+  const availableForStudies = Math.max(0, cursor - top - 90);
+  const paneHeight = paneCount
+    ? clamp(availableForStudies / paneCount - gap, 36, 112)
+    : 0;
+  const panes: StudyPaneRect[] = [];
+  let paneBottom = cursor;
+  for (let index = paneCount - 1; index >= 0; index -= 1) {
+    const descriptor = studyPanes[index];
+    if (!descriptor) continue;
+    const topEdge = paneBottom - paneHeight;
+    panes[index] = {
+      id: descriptor.id,
+      title: descriptor.title,
+      top: topEdge,
+      bottom: paneBottom,
+      height: paneHeight,
+    };
+    paneBottom = topEdge - gap;
+  }
+  const mainBottom = Math.max(top + 90, paneCount ? paneBottom : cursor);
+
   return {
     width,
     height,
@@ -229,9 +267,8 @@ export function computeLayout(width: number, height: number, hasRsi: boolean, ha
     timeAxisH,
     main: { top, bottom: mainBottom, height: mainBottom - top },
     volume,
-    rsi: hasRsi
-      ? { top: rsiTop, bottom: plotBottom, height: Math.max(1, plotBottom - rsiTop) }
-      : null,
+    rsi,
+    studyPanes: panes,
     volumeHeight: clamp((mainBottom - top) * 0.14, 26, 84),
   };
 }
@@ -371,6 +408,20 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
     ctx.textAlign = "left";
     ctx.font = `600 10px ${FONT_STACK}`;
     ctx.fillText("VOL", 10, volume.top + 12);
+    ctx.font = `11px ${FONT_STACK}`;
+  }
+  for (const pane of layout.studyPanes) {
+    ctx.fillStyle = theme.pane;
+    ctx.fillRect(0, pane.top, plotRight, pane.height);
+    ctx.strokeStyle = theme.separator;
+    ctx.beginPath();
+    ctx.moveTo(0, pane.top + 0.5);
+    ctx.lineTo(width, pane.top + 0.5);
+    ctx.stroke();
+    ctx.fillStyle = theme.muted;
+    ctx.textAlign = "left";
+    ctx.font = `600 10px ${FONT_STACK}`;
+    ctx.fillText(pane.title, 10, pane.top + 12);
     ctx.font = `11px ${FONT_STACK}`;
   }
 
@@ -553,6 +604,35 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     paneBottom: main.bottom,
   });
 
+  for (const overlay of state.compareOverlays) {
+    const byTime = new Map(overlay.points.map((point) => [point.t, point.value]));
+    ctx.save();
+    ctx.beginPath();
+    let started = false;
+    for (let index = visible.from; index <= visible.to; index += 1) {
+      const bar = bars[index];
+      if (!bar) continue;
+      const value = byTime.get(bar.t);
+      if (value == null || !Number.isFinite(value)) {
+        started = false;
+        continue;
+      }
+      const x = xFor(index);
+      const y = yFor(value);
+      if (!started) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.strokeStyle = overlay.color;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Price studies do not share a value domain with the drawdown series.
   const showPriceStudies = chartType !== "drawdown";
 
@@ -644,6 +724,16 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     strokeSeries(ctx, values, visible, xFor, rsiYFor, theme.rsi, 1.5, series.studyIndexAt);
     ctx.restore();
   }
+
+  drawStudyEvaluations(ctx, {
+    layout,
+    theme,
+    priceScale,
+    timeScale,
+    series,
+    visible,
+    evaluations: state.studyEvaluations,
+  });
 }
 
 function drawDrawingShape(

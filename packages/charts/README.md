@@ -55,28 +55,37 @@ The migrated reference slice covers:
   undo/redo/delete, versioned serialization, local persistence, and import/export.
 - Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
   rendering, dirty-channel frame coalescing, a separate volume pane, an RSI
-  pane, and a responsive reference shell.
+  pane, arbitrary study panes, and a responsive reference shell.
+- A declarative study framework with 41 native calculators, registry, runtime
+  seam, error isolation, graph ordering, generic line/area/histogram/band
+  painters, profiles, levels, and input schemas.
+- Compare overlays, DST-safe session helpers, replay cursor/hide-future,
+  price alerts and history, versioned chart templates, plugin capability gates,
+  localized formatters, and an opt-in telemetry hook.
 - A focusable chart with `aria-live` values, keyboard-only drawing placement,
   10k-operation undo/redo fuzzing, 500-drawing stress verification, and CI.
 
-The Phase 0–3 reference slice is complete in this package. The remaining work is
-explicitly the long tail: 41 studies, Waves 2–4 of the drawing inventory, plugin
-classes, host-app integration, and production sign-off. See
-`docs/08-capability-matrix.md` and `docs/03-phases.md` for the inventory and
-status. Scripting/indicator execution is still an open decision; PineTS is a
-leading candidate but has not been selected.
+The standalone Phase 0–5 slice is implemented in this package, with Phase 6
+hardening/verification partially complete. Remaining work is explicitly the
+long tail: Waves 2–4 of the drawing inventory, full exchange calendars, real
+worker scheduling, host-app integration, pixel-diff/cross-browser sign-off,
+plugin execution sandbox, and production/legal sign-off. See
+`docs/03-phases.md`, `docs/08-capability-matrix.md`, and
+`docs/09-requirement-implementation-map.md`. Scripting/indicator execution is
+still an open decision; no external runtime is bundled.
 
 ## Layout
 
 ```
 packages/charts/
-  src/core/       DOM-free models, data, scales, indicators, drawings, utils
-  src/render/     Canvas layers, layout, painters, themes
+  src/core/       DOM-free models, data, scales, indicators, studies, drawings, documents
+  src/render/     Canvas layers, layout, painters, themes, study renderer
   src/chart.ts    AtlasChart controller, input, commands, events
   src/browser.ts  Browser-only public exports
   src/index.ts    Convenience export of core + browser
   demo/           Meridian reference shell (plain ESM JS, not product code)
-  tests/          Vitest unit suites
+  tests/unit/     DOM-free deterministic unit suites
+  tests/integration/ Cross-module pipeline and stress suites
   scripts/        Self-contained demo build + Playwright verification
   docs/           Architecture, rendering, phases, testing, UI, risks, runtime
 ```

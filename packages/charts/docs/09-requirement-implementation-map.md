@@ -1,0 +1,78 @@
+# Requirement → implementation → test map
+
+This map is the handoff surface for future work. It records the requirement, where it is implemented, and the evidence that currently exists. It deliberately separates standalone implementation from production integration.
+
+## Core chart engine
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| DOM-free data/model core | `src/core/*`; Canvas helpers in `src/render/canvas.ts` | `tests/unit/data.test.ts`, `tests/unit/scale.test.ts`, typecheck |
+| Windowed store, normalization, resampling | `src/core/data.ts` | `tests/unit/data.test.ts` |
+| Range cache and in-flight dedupe | `src/core/data.ts` | `tests/unit/data.test.ts` |
+| 50k fixture and streaming tick | `src/core/data.ts`, `scripts/verify.mjs` | `tests/unit/data.test.ts`, stress fixture |
+| Linear/log/percent/manual scales | `src/core/scale.ts` | `tests/unit/scale.test.ts`, axis-drag browser check |
+| Shared coordinate contract | `src/core/scale.ts` (`CoordinateSpace`) | `tests/unit/scale.test.ts` |
+| 20 chart types + prepared-series mappings | `src/core/chart-types.ts`, `src/render/price-series.ts` | `tests/unit/chart-types.test.ts`, all-type browser matrix |
+| Prepared-series cache | `src/chart.ts` | browser matrix, type-switch checks |
+| Layered renderer, axes, crosshair, volume and RSI panes | `src/render/renderer.ts` | `tests/unit/render.test.ts`, browser matrix |
+| Themes and contrast | `src/render/renderer.ts` | `tests/unit/render.test.ts`, theme screenshots |
+| Last-price/axis collision handling | `src/render/renderer.ts` | browser screenshots, visual inspection |
+
+## Interaction and drawings
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Pan/zoom/fit/latest/axis drag | `src/chart.ts`, `src/core/scale.ts` | browser gesture checks |
+| Pinch and keyboard crosshair | `src/chart.ts` | implementation + browser keyboard check |
+| 14 Wave-1 drawing tools | `src/core/drawings.ts`, `src/render/renderer.ts` | `tests/unit/drawings.test.ts`, all-tool browser pass |
+| Hit-testing, handles, previews, text/callout | `src/core/drawings.ts`, `src/chart.ts` | drawing unit tests, browser screenshots |
+| Undo/redo and fuzz | `src/core/drawings.ts`, `src/chart.ts` | 10k-operation fuzz test |
+| Versioned persistence and import/export | `src/core/drawings.ts`, `src/chart.ts`, shell buttons | drawing round-trip unit test, reload browser check |
+| Focus, live values, keyboard-only placement | `src/chart.ts`, `demo/ui/ui.js` | browser keyboard check |
+| Pointer-cancel/blur cleanup | `src/chart.ts` | implementation plus lifecycle coverage |
+
+## Studies and analytics
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Declarative study schema | `src/core/study-types.ts` | `tests/unit/studies.test.ts` |
+| Registry/default inputs | `src/core/study-definitions.ts` | 41-study registry test |
+| Native runtime and error isolation | `src/core/study-engine.ts`, `src/core/study-definitions.ts` | `tests/unit/studies.test.ts` |
+| Topological graph ordering | `src/core/study-engine.ts` | `tests/unit/studies.test.ts` |
+| 41 built-ins | `src/core/study-math.ts`, `src/core/study-definitions.ts` | all-study evaluation test |
+| Generic study rendering, profiles, levels | `src/render/study-renderer.ts` | browser MACD pane screenshot, browser matrix |
+| Compare normalization and overlay | `src/core/compare.ts`, `src/chart.ts`, `src/render/renderer.ts` | `tests/unit/compare.test.ts`, browser compare check |
+| Session/DST helpers | `src/core/session.ts`, section 3 studies | `tests/unit/runtime.test.ts` |
+| Replay foundation | `src/core/replay.ts`, `src/chart.ts`, shell controls | `tests/unit/runtime.test.ts`, browser replay check |
+| Alerts | `src/core/alerts.ts`, `src/chart.ts`, shell panel | `tests/unit/runtime.test.ts`, browser alert tick check |
+| Plugin capability gate | `src/core/plugins.ts` | `tests/unit/platform.test.ts` |
+| Locale formatting | `src/core/locale.ts` | `tests/unit/platform.test.ts` |
+| Telemetry hook | `src/core/telemetry.ts`, `src/chart.ts` | `tests/unit/platform.test.ts` |
+
+## Documents and templates
+
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Versioned chart document | `src/core/document.ts` | `tests/unit/runtime.test.ts`, integration pipeline |
+| Drawing v0 migration | `src/core/document.ts` | document migration test |
+| State save/load and validation | `src/chart.ts`, shell toolrail | browser shell wiring, unit validation |
+| Schema/version rejection | `src/core/document.ts` | malformed document tests |
+
+## Test separation
+
+| Layer | Location | Command |
+| --- | --- | --- |
+| Unit | `tests/unit/` | `pnpm --filter @terminal/charts test:unit` |
+| Integration / pipeline / stress | `tests/integration/` | `pnpm --filter @terminal/charts test:integration` |
+| Browser acceptance | `scripts/verify.mjs` | `pnpm --filter @terminal/charts demo:check` |
+| All local gates | typecheck + both suites + browser + size | `pnpm --filter @terminal/charts check` |
+
+## Deliberately deferred production work
+
+- Host adapter, host React wrapper, feature flags, and production route lifecycle.
+- Real exchange holiday calendars and session-aware resampling/axis separators.
+- Resizable pane splitters and arbitrary pane ordering.
+- Bundled study worker with revision/cancellation scheduling.
+- CSV/vendor import, template sharing, alert delivery sinks, and plugin execution sandbox.
+- Pixel-diff goldens, cross-browser visual runs, axe automation, 24-hour soak, and canary/cutover.
+- Clean-room/legal sign-off and production telemetry privacy review.

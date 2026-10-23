@@ -47,15 +47,17 @@ Commands (from the repository root):
 ```bash
 pnpm --filter @terminal/charts check       # all of the below, in order
 pnpm --filter @terminal/charts typecheck
+pnpm --filter @terminal/charts test:unit
+pnpm --filter @terminal/charts test:integration
 pnpm --filter @terminal/charts test
 pnpm --filter @terminal/charts demo:check
 ```
 
 `check` is the authoritative local gate. `demo:verify` opens the built file directly with `file://`; no dev server is required. It uses `CHROMIUM_PATH` when set, otherwise the Chromium executable resolved by `playwright-core`.
 
-### 3.1 Unit tests: 73 passing
+### 3.1 Unit tests: 102 passing
 
-#### `tests/scale.test.ts` — 15 tests
+#### `tests/unit/scale.test.ts` — 15 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -75,7 +77,7 @@ pnpm --filter @terminal/charts demo:check
 | S-14 | Raw percent labels | Drawdown-valued linear scale labels with `%` |
 | S-15 | Coordinate space | Shared x/y/index/price transforms and pane bounds |
 
-#### `tests/data.test.ts` — 13 tests
+#### `tests/unit/data.test.ts` — 14 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -94,7 +96,7 @@ pnpm --filter @terminal/charts demo:check
 | D-13 | Streaming tick | OHLC invariants, time advance, symbol/session metadata |
 | D-14 | Normalization | Sort/dedupe/repair OHLC envelope; drop invalid rows |
 
-#### `tests/indicators.test.ts` — 9 tests
+#### `tests/unit/indicators.test.ts` — 9 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -108,7 +110,7 @@ pnpm --filter @terminal/charts demo:check
 | I-08 | Stdev window | Hand-computed `sqrt(2/3)` |
 | I-09 | Study length alignment | All series match bar length; warm-up nulls correct |
 
-#### `tests/chart-types.test.ts` — 20 tests
+#### `tests/unit/chart-types.test.ts` — 20 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -133,7 +135,7 @@ pnpm --filter @terminal/charts demo:check
 | CT-19 | Drawdown transform | Running-peak percent series, mapping, and synthetic OHLC |
 | CT-20 | Drawdown option | Percent axis format and close-only policy |
 
-#### `tests/drawings.test.ts` — 11 tests
+#### `tests/unit/drawings.test.ts` — 11 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
@@ -149,16 +151,81 @@ pnpm --filter @terminal/charts demo:check
 | G-10 | Random shapes | 500 random anchors never throw |
 | G-11 | Undo/redo fuzz | 10k mixed operations stay synchronized and round-trip |
 
-#### `tests/render.test.ts` — 4 tests
+#### `tests/unit/render.test.ts` — 4 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
 | R-01 | Theme contrast | Text/pane/chip pairs meet WCAG AA |
 | R-02 | High-contrast/color-blind | Text contrast and distinct up/down tokens |
-| R-03 | Pane stacking | Main, volume, and RSI panes do not overlap |
+| R-03 | Pane stacking | Main, volume, RSI, and study panes do not overlap |
 | R-04 | Layout matrix | Pane combinations at 390/768/1440 widths stay bounded |
 
-### 3.2 Browser verification
+#### `tests/unit/studies.test.ts` — 7 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| ST-01 | Registry completeness | 41 unique built-ins, names, defaults, and pane/profile metadata |
+| ST-02 | All-study evaluation | Every study evaluates, aligns plots to bars, and emits finite values |
+| ST-03 | Representative formulas | SMA, MACD histogram, RSI bounds, ATR positivity |
+| ST-04 | Profile semantics | POC/value area fall inside the profile price range |
+| ST-05 | Error isolation | Unknown type and invalid input return typed errors without plots |
+| ST-06 | Graph/runtime | Dependency order and native runtime metadata |
+| ST-07 | Worker fallback | No-worker execution matches native evaluation |
+
+#### `tests/unit/study-math.test.ts` — 7 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| SM-01 | Weighted averages | WMA and VWMA hand-computed windows |
+| SM-02 | Smoothed averages | DEMA/TEMA/HMA/ALMA alignment and finite values |
+| SM-03 | Volatility | True range, ATR, and Keltner band ordering |
+| SM-04 | Momentum batch | MACD histogram identity, stochastic, CCI, DMI |
+| SM-05 | Volume/breadth | OBV cumulative values, CMF, Chaikin oscillator |
+| SM-06 | Momentum transforms | ROC, TSI, Williams %R, composite RSI |
+| SM-07 | Price/volume composites | VWAP, SuperTrend, PSAR, profile POC/value area, base detection |
+
+#### `tests/unit/compare.test.ts` — 3 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| CMP-01 | Normalization | Percent/price/difference from a chosen base |
+| CMP-02 | Time alignment | Missing comparison timestamps remain gaps |
+| CMP-03 | Price-domain mapping | Visible primary base and compare base produce a stable overlay |
+
+#### `tests/unit/runtime.test.ts` — 9 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| RT-01 | Replay slicing | Bars after the cursor are hidden |
+| RT-02 | Replay seek | Timestamp seek and edge clamping |
+| RT-03 | Replay state | Playback stops at the end and speed clamps |
+| RT-04 | Alert levels/crosses | Level and crossing alerts fire exactly once |
+| RT-05 | Alert lifecycle | Update/remove/reset and disabled alerts |
+| RT-06 | Session timezone | DST-safe local parts and session open/closed checks |
+| RT-07 | Session grouping | Grouping and previous-session extraction |
+| RT-08 | Document round trip | Settings/studies/drawings/compare survive serialization |
+| RT-09 | Document migration | Drawing-only v0 migrates; malformed versions reject |
+
+#### `tests/unit/platform.test.ts` — 3 tests
+
+| # | Case | Assertion |
+| --- | --- | --- |
+| PLT-01 | Localized formatting | Price, number, percent, date, and time formatting |
+| PLT-02 | Plugin gate | Safe capabilities register; network capability rejects |
+| PLT-03 | Telemetry | Opt-in recording and disable switch |
+
+### 3.2 Integration tests
+
+`tests/integration/` separates cross-module pipelines from unit behavior.
+
+| File | Cases | Coverage |
+| --- | --- | --- |
+| `pipeline.test.ts` | 2 | Feed → prepared data → multi-study evaluation → compare/replay → chart document |
+| `stress.test.ts` | 5 | Malformed 10k data, study stack timing, 1k replay seeks, alert dedupe, document rejection |
+
+Run them independently with `pnpm --filter @terminal/charts test:integration`.
+
+### 3.3 Browser verification
 
 `scripts/verify.mjs` runs headless Chromium against the built page and asserts:
 
@@ -175,12 +242,17 @@ pnpm --filter @terminal/charts demo:check
 - weekly switch produces 401 bars and keeps keyed drawings isolated;
 - all four themes apply, including high-contrast and color-blind-safe palettes;
 - the separate volume pane reserves non-overlapping layout rectangles;
+- a generic MACD study adds a separate pane and removes cleanly;
+- replay starts behind the latest bar, steps forward, and exits;
+- compare overlays build from aligned symbol data;
+- a price alert fires on a pushed simulated tick and records history;
 - price-axis drag enters manual scale mode and double-click clears it;
 - all 14 drawing tools commit, including text/callout dialogs and polyline Enter-to-finish;
 - keyboard-only trend-line placement and undo; drawings survive reload;
 - 500 drawings load and render within the reference frame budget;
 - responsive smoke at 768/390/320 widths has no horizontal overflow;
-- screenshots are written for every chart type, theme, volume pane, all-tool state, and responsive breakpoints.
+- screenshots are written for every chart type, theme, volume pane, study panes, all-tool state, compare, and responsive breakpoints;
+- `dist/visual-manifest.json` records byte counts and SHA-256 hashes for the generated screenshot set.
 
 This is a smoke/integration test, not a replacement for the production Playwright suite. It intentionally exposes `window.__chart` for the harness; the production bundle should expose a typed test hook only under a test flag.
 
@@ -377,7 +449,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 ### P0 gate tests
 
 - Matrix completeness: every launch item has an ID, spec, owner, test mapping.
-- Spike unit suite (73) + browser matrix + stress/fuzz green.
+- Unit suite (102) + integration (7) + browser matrix + stress/fuzz green.
 - Visual review of the five screenshots; no console errors.
 - Clean-room asset scan: no proprietary files in the repo.
 - Baseline performance numbers recorded.

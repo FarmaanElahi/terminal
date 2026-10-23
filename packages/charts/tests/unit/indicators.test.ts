@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { bollinger, computeStudies, ema, sma, stdev } from "../src/core/indicators.js";
-import type { Bar } from "../src/core/types.js";
+import { bollinger, computeStudies, ema, sma, stdev } from "../../src/core/indicators.js";
+import type { Bar } from "../../src/core/types.js";
 
 const closeTo = (actual: number | null | undefined, expected: number, epsilon = 1e-9): void => {
   if (actual == null) throw new Error("expected a number, received null");

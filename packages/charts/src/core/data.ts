@@ -1,28 +1,15 @@
 /** Deterministic synthetic market data + the data-store contract used by the chart. */
 
-import type { Bar, Timeframe } from "./types.js";
+import type { Bar, SessionInfo, SymbolInfo, Timeframe } from "./types.js";
 
-export interface SymbolSpec {
+export type { SessionInfo, SymbolInfo } from "./types.js";
+
+interface SymbolSpec {
   seed: number;
   start: number;
   drift: number;
   vol: number;
   baseVolume: number;
-}
-
-export interface SymbolInfo {
-  symbol: string;
-  name: string;
-  exchange: string;
-  currency: string;
-  type: "equity" | "etf";
-}
-
-export interface SessionInfo {
-  timezone: string;
-  open: string;
-  close: string;
-  weekdays: number[];
 }
 
 const NVDA_SPEC: SymbolSpec = { seed: 41, start: 42, drift: 0.0010, vol: 0.026, baseVolume: 42e6 };

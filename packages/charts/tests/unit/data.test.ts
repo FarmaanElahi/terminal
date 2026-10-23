@@ -12,8 +12,8 @@ import {
   nextStreamingBar,
   normalizeBars,
   resampleBars,
-} from "../src/core/data.js";
-import type { Bar } from "../src/core/types.js";
+} from "../../src/core/data.js";
+import type { Bar } from "../../src/core/types.js";
 
 function bar(t: number, c: number, patch: Partial<Bar> = {}): Bar {
   return {

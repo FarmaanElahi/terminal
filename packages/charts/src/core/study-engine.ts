@@ -1,0 +1,245 @@
+/** Study evaluation, validation, graph ordering, and worker transport seam. */
+
+import type { StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
+import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
+
+function validateInputs(definition: StudyDefinition, instance: StudyInstance): string | null {
+  for (const schema of definition.inputs) {
+    const value = instance.inputs[schema.id];
+    if (schema.type === "number") {
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${schema.label} must be a finite number`;
+      if (schema.min != null && value < schema.min) return `${schema.label} must be at least ${schema.min}`;
+      if (schema.max != null && value > schema.max) return `${schema.label} must be at most ${schema.max}`;
+    }
+    if (schema.type === "boolean" && typeof value !== "boolean") return `${schema.label} must be boolean`;
+    if (schema.type === "enum" && schema.options && !schema.options.includes(String(value))) {
+      return `${schema.label} must be one of ${schema.options.join(", ")}`;
+    }
+  }
+  return null;
+}
+
+export interface StudyEngineOptions {
+  registry?: StudyRegistry;
+  runtime?: StudyRuntime;
+}
+
+export class StudyEngine {
+  readonly registry: StudyRegistry;
+  readonly runtime: StudyRuntime;
+
+  constructor(options: StudyEngineOptions = {}) {
+    this.registry = options.registry ?? studyRegistry;
+    this.runtime = options.runtime ?? nativeStudyRuntime;
+  }
+
+  evaluate(instances: readonly StudyInstance[], context: StudyContext, signal?: AbortSignal): StudyEvaluation[] {
+    return instances.map((instance) => this.evaluateOne(instance, context, signal));
+  }
+
+  evaluateOne(instance: StudyInstance, context: StudyContext, signal?: AbortSignal): StudyEvaluation {
+    const definition = this.registry.get(instance.type);
+    if (!definition) {
+      return {
+        instance,
+        definition: placeholderDefinition(instance.type),
+        result: { plots: {} },
+        error: { studyId: instance.id, code: "not-found", message: `Unknown study type ${instance.type}` },
+        durationMs: 0,
+      };
+    }
+    const validation = validateInputs(definition, instance);
+    if (validation) {
+      return {
+        instance,
+        definition,
+        result: { plots: {} },
+        error: { studyId: instance.id, code: "invalid-input", message: validation },
+        durationMs: 0,
+      };
+    }
+    const input: StudyRuntimeInput = {
+      bars: context.bars,
+      symbol: context.symbol,
+      timeframe: context.timeframe,
+      session: context.session,
+      visible: context.visible,
+      inputs: instance.inputs,
+    };
+    const start = performance.now();
+    try {
+      const executed: StudyRuntimeResult = this.runtime.execute(definition, input, signal);
+      return {
+        instance,
+        definition,
+        result: normalizeResult(executed.result, context.bars.length),
+        error: null,
+        durationMs: executed.meta.durationMs,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        instance,
+        definition,
+        result: { plots: {} },
+        error: { studyId: instance.id, code: "calculate", message },
+        durationMs: performance.now() - start,
+      };
+    }
+  }
+}
+
+function placeholderDefinition(id: string): StudyDefinition {
+  return {
+    id,
+    name: id,
+    shortName: id.toUpperCase(),
+    category: "custom",
+    inputs: [],
+    plots: [],
+    pane: "main",
+    scale: "price",
+    warmup: 0,
+    calculate: () => ({ plots: {} }),
+  };
+}
+
+function normalizeResult(result: StudyRuntimeResult["result"], length: number): StudyRuntimeResult["result"] {
+  const plots: StudyRuntimeResult["result"]["plots"] = {};
+  for (const [id, plot] of Object.entries(result.plots)) {
+    const values = Array.isArray(plot.values) ? plot.values.slice(0, length) : [];
+    plots[id] = { values };
+  }
+  return { ...result, plots };
+}
+
+/** Topological ordering for study instances that declare built-in dependencies. */
+export class StudyGraph {
+  private readonly registry: StudyRegistry;
+
+  constructor(registry: StudyRegistry = studyRegistry) {
+    this.registry = registry;
+  }
+
+  order(instances: readonly StudyInstance[]): StudyInstance[] {
+    const byType = new Map<string, StudyInstance>();
+    for (const instance of instances) {
+      if (!byType.has(instance.type)) byType.set(instance.type, instance);
+    }
+    const visited = new Set<string>();
+    const visiting = new Set<string>();
+    const ordered: StudyInstance[] = [];
+    const visit = (instance: StudyInstance): void => {
+      if (visited.has(instance.id)) return;
+      if (visiting.has(instance.id)) return;
+      visiting.add(instance.id);
+      const definition = this.registry.get(instance.type);
+      for (const dependency of definition?.requires ?? []) {
+        const dependencyInstance = byType.get(dependency);
+        if (dependencyInstance) visit(dependencyInstance);
+      }
+      visiting.delete(instance.id);
+      visited.add(instance.id);
+      ordered.push(instance);
+    };
+    for (const instance of instances) visit(instance);
+    return ordered;
+  }
+}
+
+export interface StudyWorkerRequest {
+  requestId: string;
+  type: string;
+  inputs: Record<string, unknown>;
+  context: {
+    symbol: string;
+    timeframe: string;
+    session: { timezone: string; open: string; close: string; weekdays: number[] };
+    visible: { from: number; to: number };
+    bars: import("./types.js").Bar[];
+  };
+}
+
+export interface StudyWorkerResponse {
+  requestId: string;
+  result?: StudyRuntimeResult;
+  error?: StudyError;
+}
+
+export interface WorkerLike {
+  postMessage(message: StudyWorkerRequest): void;
+  terminate?(): void;
+  addEventListener?(type: "message", listener: (event: { data: StudyWorkerResponse }) => void): void;
+  onmessage?: ((event: { data: StudyWorkerResponse }) => void) | null;
+}
+
+/**
+ * Worker transport that falls back to the native runtime when no worker is
+ * supplied. The worker protocol is deliberately plain data so the eventual
+ * runtime can be swapped without changing rendering or legend code.
+ */
+export class StudyWorkerClient {
+  private readonly worker: WorkerLike | null;
+  private readonly engine: StudyEngine;
+  private readonly pending = new Map<string, (response: StudyWorkerResponse) => void>();
+
+  constructor(worker: WorkerLike | null = null, engine = new StudyEngine()) {
+    this.worker = worker;
+    this.engine = engine;
+    if (worker) {
+      if (worker.addEventListener) worker.addEventListener("message", (event) => this.resolve(event.data));
+      else if ("onmessage" in worker) worker.onmessage = (event) => this.resolve(event.data);
+    }
+  }
+
+  execute(instance: StudyInstance, context: StudyContext): Promise<StudyEvaluation> {
+    if (!this.worker) {
+      return Promise.resolve(this.engine.evaluateOne(instance, context));
+    }
+    const requestId = `${instance.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      this.pending.set(requestId, (response) => {
+        this.pending.delete(requestId);
+        if (response.result) {
+          resolve({
+            instance,
+            definition: this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type),
+            result: response.result.result,
+            error: null,
+            durationMs: response.result.meta.durationMs,
+          });
+        } else {
+          resolve({
+            instance,
+            definition: this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type),
+            result: { plots: {} },
+            error: response.error ?? { studyId: instance.id, code: "calculate", message: "Worker failed" },
+            durationMs: 0,
+          });
+        }
+      });
+      this.worker?.postMessage({
+        requestId,
+        type: instance.type,
+        inputs: instance.inputs,
+        context: {
+          symbol: context.symbol.symbol,
+          timeframe: context.timeframe,
+          session: context.session,
+          visible: context.visible,
+          bars: [...context.bars],
+        },
+      });
+    });
+  }
+
+  private resolve(response: StudyWorkerResponse): void {
+    const callback = this.pending.get(response.requestId);
+    if (callback) callback(response);
+  }
+
+  dispose(): void {
+    this.pending.clear();
+    this.worker?.terminate?.();
+  }
+}

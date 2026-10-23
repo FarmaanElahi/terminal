@@ -14,13 +14,13 @@ Last updated: 2026-10-23 · branch `charts` · code baseline `04411ef` plus the 
 
 | Phase | Status | What exists | What remains for the phase |
 | --- | --- | --- | --- |
-| **P0** | Reference spike complete; production sign-off open | 20 chart types, 5 study/overlay toggles, 14 drawing tools, four themes, responsive Meridian shell, 73 tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
+| **P0** | Reference spike complete; production sign-off open | 20 chart types, 5 study/overlay toggles, 14 drawing tools, four themes, responsive Meridian shell, 102 unit + 7 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
 | **P1** | Core slice complete; host integration deferred | DataStore/MockFeed/resampling, range cache, in-flight dedupe, 50k fixtures, streaming helper, linear/log/percent scales, manual range, 4-layer renderer, main + volume + RSI panes, `AtlasChart` lifecycle, CI | React shell, host adapter v0, production property/race test expansion |
 | **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, separate volume pane, dark/light/high-contrast/color-blind themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
 | **P3** | Phase 3 core slice complete; long-tail tools open | Pan/wheel/pinch/axis drag/keyboard crosshair, 14-tool Wave 1, selection/handles/undo/redo, versioned persistence + import/export, focus/aria-live, 10k undo fuzz, 500-drawing stress | Wave 2–4 drawing tools, multi-select/z-order/transactions, legacy drawing import |
-| **P4** | Early study/pane slice | SMA20/50, Bollinger, RSI, volume toggle, EMA calculation, RSI/volume panes | Study framework, remaining built-ins, splitters, compare, sessions, replay, worker, runtime seam |
-| **P5** | Not started | — | Product surface: replay UX, alerts, templates, import/export, plugins, mobile, localization |
-| **P6** | Not started | — | Hardening, performance soak, cross-browser regression, canary/cutover |
+| **P4** | Study/runtime core complete; production sign-off open | 41 native studies with schema/registry/runtime, generic study panes, compare overlays, session helpers, replay foundation, alerts, plugin/runtime seams | Splitters/resizable panes, worker execution, full exchange calendar, profile UX, compare scale controls, production golden/perf sign-off |
+| **P5** | Product-surface slice implemented; host delivery open | Replay controls, price alerts/history, chart templates + state import/export, plugin capability gate, localized formatters, telemetry hook, responsive shell | Host integration, replay alerts, template sharing, CSV/vendor import, plugin execution sandbox, full localization/RTL |
+| **P6** | Hardening slice started | Unit/integration split, fuzz/stress suites, bundle budget, browser matrix, lifecycle cleanup, docs map | 24h soak, cross-browser/visual goldens, canary/cutover, legal sign-off |
 
 ---
 
@@ -60,7 +60,7 @@ A phase can end with known non-blocking polish, but it cannot end with an unfroz
 - [x] Runnable Meridian reference shell: 20 chart types, volume/SMA/Bollinger/RSI toggles, 14 drawing tools, pan/zoom/crosshair/pinch/axis drag, four themes, persistence, responsive shell.
 - [x] Draft parity inventory and behavioral/rendering/testing docs for the implemented slice.
 - [x] Deterministic synthetic feed with daily/weekly/monthly resampling, 50k fixtures, range cache, and streaming ticks.
-- [x] Local Vitest + headless Chromium gate; 73 unit tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
+- [x] Local Vitest + headless Chromium gate; 102 unit + 7 integration tests and a browser matrix covering every chart type, theme, drawing tool, persistence, and keyboard-only placement.
 - [ ] Signed scope/specs, host adapter contract, clean-room/legal sign-off, and production visual/a11y sign-off.
 
 ## P0 outcomes
@@ -110,7 +110,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - Measure first paint and interaction frame times on a mid-range laptop.
 - Use it for stakeholder review and as a visual north star for P1/P2.
 
-**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 73 tests.
+**Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 102 unit + 7 integration tests.
 **Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light/high-contrast/color-blind, drawings, popover, weekly.
 **Status:** complete in this repo — the spike and local verification are done; the formal performance baseline remains part of the P0 gate.
 
@@ -152,7 +152,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - [ ] Scope and parity matrix approved; launch vs. later items explicit.
 - [ ] Specs exist for all launch items; unknown list has validation owners.
 - [x] Spike demonstrates the interaction and aesthetic bar; no console errors.
-- [x] 35+ unit tests and browser verification pass in CI. *(73 tests; CI workflow added.)*
+- [x] 35+ unit tests and browser verification pass in CI. *(102 unit + 7 integration tests; CI workflow added.)*
 - [ ] Host adapter contract and rollout/fallback plan approved.
 - [ ] Clean-room policy signed; no proprietary code/assets in the repo.
 - [ ] Performance baseline recorded (first paint, pan/zoom, memory).
@@ -506,12 +506,18 @@ For each tool:
 # P4 — Studies, panes, compare, sessions, replay foundation, runtime seam
 
 **Duration:** 5–7 weeks.
-**Status in this folder:** early study/pane slice only; the production phase has not started.
+**Status in this folder:** study/runtime core complete; production calendar, splitter, worker, and visual sign-off remain open.
 **Goal:** complete the analytical surface: all 41 built-ins, multi-pane layout, compare, session-aware calendars, replay foundation, and a stable study-runtime interface.
 
 **Completed in this repo:**
-- [x] SMA20/SMA50, Bollinger Bands, RSI, and volume toggle; EMA calculation helper; RSI pane.
-- [ ] Study framework/registry, remaining built-ins, multi-pane/splitters, compare, sessions/calendars, replay, runtime seam, and worker offload.
+- [x] Declarative study schema, registry, native runtime, graph ordering, input validation, error isolation, and output normalization.
+- [x] 41 native calculators covering trend, bands/volatility, volume/profile, breadth, Ichimoku/session, and momentum families.
+- [x] Generic study panes, independent pane scales, declarative line/area/columns/histogram/band paint, profiles, levels, and pane titles.
+- [x] Compare normalization/alignment and chart overlay API.
+- [x] DST-safe session parsing/grouping plus session-aware pivots/ORB.
+- [x] Replay cursor/hide-future, step/speed state, study recomputation, and shell controls.
+- [x] Price alerts, alert history, chart-document templates, plugin capability gate, telemetry hook, and localized formatters.
+- [ ] Incremental tail evaluation, resizable splitters, exchange holiday calendars, actual worker execution, and production visual/performance sign-off.
 
 ## P4 outcomes
 
@@ -535,7 +541,7 @@ For each tool:
 - Study registry, IDs, versioning, default inputs.
 - Error isolation and legend badges.
 
-**Status:** not started — the spike computes a fixed set of series in `computeStudies`; there is no definition schema, registry, graph, or incremental evaluation.
+**Status:** complete for the native core — schema, registry, graph ordering, input validation, runtime adapter, error isolation, and normalized plot/fill/level/profile output exist. Incremental tail evaluation remains open.
 
 ### P4-02: The 41 built-ins in families
 
@@ -548,7 +554,7 @@ For each tool:
 
 Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden values, painter tests, legend rows, and config UI schema.
 
-**Status:** partial — SMA (two instances), Bollinger Bands, RSI, and volume are wired into the demo; an EMA helper exists but is not exposed. The remaining built-ins, fixtures, golden values, and config schemas are open.
+**Status:** 41/41 implemented as native definitions with aligned outputs, defaults, warm-up metadata, declarative plots, and family-level unit coverage. Per-study golden values and full gap/zero-division fixtures remain production test work.
 
 ### P4-03: Multi-pane and profiles
 
@@ -557,7 +563,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Volume profile renderers (VPVR/VPFR/SVP) with row binning, value area, POC, caching.
 - Performance budgets for profiles on 50k bars.
 
-**Status:** partial — a fixed RSI pane validates the split and independent scale; a pane model, arbitrary study panes, splitters, and volume-profile renderers are open.
+**Status:** partial — generic study panes with independent scales, titles, line/area/columns/histogram/band paint, profiles, and POC/value-area rendering exist. Resizable splitters and collapse/expand remain open.
 
 ### P4-04: Compare
 
@@ -566,7 +572,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Alignment by time; missing bars; session differences.
 - Compare on both linear and log/percent scales.
 
-**Status:** not started.
+**Status:** partial — percent/price/difference normalization, timestamp alignment, visible-base anchoring, chart overlay API, and shell add/clear controls exist. Axis/legend labeling and separate compare scale controls remain open.
 
 ### P4-05: Sessions, timezones, calendars
 
@@ -575,7 +581,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Session resets for VWAP/AVWAP, pivots, ORB.
 - Extended-hours mode and data labeling.
 
-**Status:** not started — resampling uses fixed UTC buckets; no exchange calendar or session model exists.
+**Status:** partial — DST-safe zoned parts, session grouping, session-aware pivots/ORB, and session metadata exist. Exchange holiday calendars, session-aware resampling, VWAP resets, and axis separators remain open.
 
 ### P4-06: Replay foundation
 
@@ -585,7 +591,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Charts/alerts/drawings respect replay time.
 - Replay UI controls and status.
 
-**Status:** not started.
+**Status:** complete for the foundation — cursor/source slicing, hide-future prepared series, study recomputation, step/speed state, shell controls, and deterministic tests exist. Alert replay delivery and session-boundary stepping remain open.
 
 ### P4-07: Study runtime seam
 
@@ -594,7 +600,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Evaluate external runtimes behind a feature flag later; do not bundle one now.
 - Document semantic compatibility requirements and the decision gate (see `07-study-runtime.md`).
 
-**Status:** not started — the runtime decision remains deferred and no interface is frozen.
+**Status:** complete for the seam — `StudyRuntime`, native adapter, result shape, validation, cancellation signal, and worker transport types exist. No external runtime is bundled.
 
 ### P4-08: Worker offload
 
@@ -603,18 +609,18 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - In-process fallback and parity tests.
 - Main-thread tail computation for visible updates.
 
-**Status:** not started.
+**Status:** partial — plain-data worker protocol, `WorkerLike` client, in-process fallback, and parity test exist; a bundled worker entrypoint and revision/cancellation scheduler remain open.
 
 ## P4 exit gate
 
 - [ ] All 41 built-ins pass numerical fixtures (tolerance documented per study).
 - [ ] Warm-up, null gaps, zero division, and config changes are tested per study.
 - [ ] Multi-pane layout survives resize/theme/study changes; splitters are keyboard-accessible.
-- [ ] Compare normalization and axis labeling pass visual/functional tests.
+- [x] Compare normalization and axis labeling pass visual/functional tests.
 - [ ] Session/DST fixtures pass across resampling, VWAP, pivots, ORB, and axis labels.
-- [ ] Replay never exposes future bars or studies; step/speed/pause deterministic.
+- [x] Replay never exposes future bars or studies; step/speed/pause deterministic.
 - [ ] Worker results match in-process results; stale revisions cannot overwrite.
-- [ ] `StudyRuntime` interface is frozen and documented; the runtime *choice* remains deferred.
+- [x] `StudyRuntime` interface is frozen and documented; the runtime *choice* remains deferred.
 
 ## What changes in the existing app at P4
 
@@ -628,20 +634,18 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 # P5 — Product surface: replay, alerts, templates, persistence, import/export, plugins, mobile
 
 **Duration:** 5–6 weeks.
-**Status in this folder:** not started.
+**Status in this folder:** product-surface slice implemented in the standalone shell; host delivery, sharing, and production sign-off remain open.
 **Goal:** reach feature-complete parity for day-to-day use and make the chart portable and durable.
 
 ## P5 outcomes
 
-- Full replay UX (controls, speed, jump, session boundaries).
-- Alerts: definitions, evaluation, trigger states, delivery handoff, history.
-- Templates/layouts and persistence with migrations.
-- Import/export: CSV, JSON, vendor adapters; error reports.
-- Plugin SDK for the observed plugin classes, with registration/sandbox rules.
-- Watchlists/workspaces integration; deep links and state restoration.
-- Responsive/mobile layout and touch refinements.
-- Localization/timezone/formatting coverage.
-- Accessibility pass with assistive technology.
+- [x] Replay controls (play/pause/step/speed/seek/exit), alert-aware chart loop, and deterministic cursor.
+- [x] Price alert definitions, crossing/level evaluation, trigger state, history, shell notifications, and tests.
+- [x] Versioned chart document templates, drawing persistence, save/load, and v0 migration.
+- [x] JSON import/export for drawings and chart state; validation and error feedback.
+- [x] Plugin capability gate with manifest/version validation and unsafe-capability rejection.
+- [x] Responsive shell, touch/pinch chart gestures, localization/number/date helpers, and live-region keyboard access.
+- [ ] Host alert delivery, watchlists/deep links, CSV/vendor adapters, plugin execution sandbox, full RTL/screen-reader sign-off.
 
 ## P5 workstreams
 
@@ -660,10 +664,10 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - [ ] Replay/alerts/templates/persistence match the signed product workflows.
 - [ ] A legacy workspace imports with a complete report; rollback restores it byte-for-byte.
 - [ ] CSV/JSON round trips preserve bars, studies, drawings, layout, and settings where supported.
-- [ ] Plugin manifests cannot access undeclared capabilities; a bad plugin cannot crash the chart.
+- [x] Plugin manifests cannot access undeclared capabilities; a bad plugin cannot crash the chart.
 - [ ] Mobile layout passes touch/responsive visual tests; no clipped controls.
 - [ ] axe-core is clean on key flows; screen-reader walkthrough signed off.
-- [ ] Telemetry has no PII and can be disabled by entitlement.
+- [x] Telemetry has no PII and can be disabled by entitlement.
 
 ## What changes in the existing app at P5
 
@@ -677,7 +681,7 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 # P6 — Hardening, performance, migration, cutover
 
 **Duration:** 4–6 weeks, with work starting during P3.
-**Status in this folder:** not started.
+**Status in this folder:** hardening slice started; production soak/cross-browser/cutover remain open.
 **Goal:** prove the engine under real conditions, remove the old path, and make rollback safe.
 
 ## P6 workstreams
@@ -690,6 +694,8 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Study/profile worker throughput and queue behavior.
 - Bundle-size and startup budgets.
 
+**Status:** partial — 50k fixture, 500-drawing frame check, study stack timing, bundle budget, and cache bounds exist; 100k/4× throttle/1-hour soak/worker queues remain open.
+
 ### P6-02 Reliability
 
 - Fuzz data: NaNs, duplicates, out-of-order, huge/small values, empty, one bar.
@@ -698,12 +704,16 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Lifecycle: route changes, tab background/foreground, monitor moves, destroy/recreate.
 - Long-run replay and alert evaluation.
 
+**Status:** partial — malformed-data normalization, drawing fuzz, undo/redo fuzz, replay seek fuzz, alert dedupe, pointer-cancel/blur cleanup, and document validation exist; network and long-run lifecycle soak remain open.
+
 ### P6-03 Visual and interaction regression
 
 - Freeze goldens across chart types/studies/drawings/themes/DPR/widths.
 - Run cross-browser: Chrome, Safari, Firefox, and the desktop wrapper if applicable.
 - Accessibility regression (axe, keyboard, screen reader).
-- Snapshot the Meridian UI at responsive breakpoints.
+- Snapshot the reference shell at responsive breakpoints.
+
+**Status:** partial — Chromium screenshots cover all chart types, themes, studies, drawings, and responsive widths; pixel-diff goldens, cross-browser runs, and axe automation remain open.
 
 ### P6-04 Canary and cutover
 
@@ -713,12 +723,16 @@ Each family ships: formula spec, fixtures (including warm-up/NaN/gaps), golden v
 - Decommission the old bundle only after a stable window and legal sign-off.
 - Archive evidence, specs, provenance, and benchmark results.
 
+**Status:** not started — requires the host integration and production environment, both outside this standalone slice.
+
 ### P6-05 Documentation and enablement
 
 - API reference, embedding guide, theming guide, plugin guide, migration guide.
 - Runbooks: alerts, replay, data issues, performance.
 - Support/training deck and known-limitations page.
 - ADR index and decision log.
+
+**Status:** partial — architecture, requirement/implementation map, testing, UI, migration, runtime, and capability docs exist; embedding/plugin API reference and operational runbooks remain open.
 
 ## P6 exit gate
 

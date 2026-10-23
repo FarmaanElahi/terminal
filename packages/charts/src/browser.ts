@@ -12,6 +12,12 @@ export type {
   SymbolPayload,
   ViewportSnapshot,
 } from "./chart.js";
+export type { AlertDefinition, AlertEvent } from "./core/alerts.js";
+export type { CompareSeries } from "./core/compare.js";
+export type { ChartDocumentV1 } from "./core/document.js";
+export type { ReplaySnapshot } from "./core/replay.js";
+export type { StudyEvaluation, StudyInstance, StudyRuntime } from "./core/study-types.js";
+export type { TelemetrySink } from "./core/telemetry.js";
 export {
   CHART_TYPE_OPTIONS,
   barsForChartType,
@@ -44,6 +50,7 @@ export {
   rsiValueAt,
   rsiY,
 } from "./render/renderer.js";
+export { drawStudyEvaluations, studyPaneDescriptors } from "./render/study-renderer.js";
 export type {
   ChartTypeRenderer,
   LayerName,

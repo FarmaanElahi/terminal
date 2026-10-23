@@ -11,8 +11,8 @@ import {
   parseDrawingDocument,
   screenPoints,
   serializeDrawingDocument,
-} from "../src/core/drawings.js";
-import type { Command, Drawing, DrawingType, ScreenPoint } from "../src/core/types.js";
+} from "../../src/core/drawings.js";
+import type { Command, Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
 const timeScale = { xForIndex: (index: number): number => index * 10 + 5 };
 const priceScale = { toY: (price: number): number => 200 - price };

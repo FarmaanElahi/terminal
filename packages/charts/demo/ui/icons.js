@@ -18,6 +18,8 @@ const paths = {
   download:
     '<path d="M12 3v12M7.5 10.5 12 15l4.5-4.5M4 19h16"/>',
   upload: '<path d="M12 16V4M7.5 8.5 12 4l4.5 4.5M4 20h16"/>',
+  save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h7V3M8 21v-7h8v7"/>',
+  folder: '<path d="M3 6h7l2 2h9v11H3z"/>',
   undo: '<path d="M8.5 7H4.5V3"/><path d="M4.8 7.2c3.1-3.8 9.7-3.7 12.7.2 2.4 3.1 1.7 7.2-1.1 9.6"/>',
   redo: '<path d="M15.5 7h4V3"/><path d="M19.2 7.2c-3.1-3.8-9.7-3.7-12.7.2-2.4 3.1-1.7 7.2 1.1 9.6"/>',
   trash: '<path d="M4 7h16M9 7V5h6v2M6.5 7l.9 13h9.2l.9-13M10 11v5M14 11v5"/>',

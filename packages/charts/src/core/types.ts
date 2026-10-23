@@ -52,6 +52,21 @@ export interface Bar {
   v: number;
 }
 
+export interface SymbolInfo {
+  symbol: string;
+  name: string;
+  exchange: string;
+  currency: string;
+  type: "equity" | "etf";
+}
+
+export interface SessionInfo {
+  timezone: string;
+  open: string;
+  close: string;
+  weekdays: number[];
+}
+
 export interface DrawingAnchor {
   t: UnixMs;
   price: number;
@@ -110,6 +125,11 @@ export interface PaneRect {
   height: number;
 }
 
+export interface StudyPaneRect extends PaneRect {
+  id: string;
+  title: string;
+}
+
 export interface ChartLayout {
   width: number;
   height: number;
@@ -123,6 +143,7 @@ export interface ChartLayout {
   main: PaneRect;
   volume: PaneRect | null;
   rsi: PaneRect | null;
+  studyPanes: StudyPaneRect[];
   volumeHeight: number;
 }
 

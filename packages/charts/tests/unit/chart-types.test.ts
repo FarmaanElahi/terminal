@@ -10,12 +10,12 @@ import {
   prepareChartSeries,
   toDrawdown,
   toHeikinAshi,
-} from "../src/core/chart-types.js";
+} from "../../src/core/chart-types.js";
 import {
   CHART_TYPE_RENDERERS,
   PRICE_SERIES_PAINTERS,
-} from "../src/render/price-series.js";
-import type { Bar } from "../src/core/types.js";
+} from "../../src/render/price-series.js";
+import type { Bar } from "../../src/core/types.js";
 
 const sample: Bar[] = [
   { t: 1, o: 10, h: 13, l: 9, c: 12, v: 100 },

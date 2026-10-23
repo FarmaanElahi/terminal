@@ -45,72 +45,72 @@ Current spike coverage: **20 of 20** chart types. Drawdowns uses a percent-value
 | --- | --- | --- | --- |
 | SMA | ● | ○ | Warm-up, gaps, source input |
 | EMA | ● (function) | ○ | Seed, smoothing, gaps |
-| WMA | ○ | ○ | Linear weights |
-| VWMA | ○ | ○ | Volume weighting, zero volume |
-| DEMA | ○ | ○ | Double smoothing, warm-up |
-| TEMA | ○ | ○ | Triple smoothing, warm-up |
-| HMA | ○ | ○ | WMA composition, rounding |
-| ALMA | ○ | ○ | Offset/sigma, window |
-| GMMA | ○ | ○ | 12/24 EMAs group, colors |
+| WMA | ● | ○ | Linear weights |
+| VWMA | ● | ○ | Volume weighting, zero volume |
+| DEMA | ● | ○ | Double smoothing, warm-up |
+| TEMA | ● | ○ | Triple smoothing, warm-up |
+| HMA | ● | ○ | WMA composition, rounding |
+| ALMA | ● | ○ | Offset/sigma, window |
+| GMMA | ● | ○ | 12/24 EMAs group, colors |
 
 ### 2.2 Bands / volatility / trend (6)
 
 | Study | Spike | Production | Key semantics |
 | --- | --- | --- | --- |
 | Bollinger Bands | ● | ○ | Period, std dev, basis, fill |
-| BBW | ○ | ○ | Width formula, zero basis |
-| BBP | ○ | ○ | Band position/percent, zero-width band |
-| Keltner Channels | ○ | ○ | ATR/EMA, multiplier |
-| SuperTrend | ○ | ○ | ATR period/multiplier, flip state |
-| Parabolic SAR | ○ | ○ | Step/max, initialization |
+| BBW | ● | ○ | Width formula, zero basis |
+| BBP | ● | ○ | Band position/percent, zero-width band |
+| Keltner Channels | ● | ○ | ATR/EMA, multiplier |
+| SuperTrend | ● | ○ | ATR period/multiplier, flip state |
+| Parabolic SAR | ● | ○ | Step/max, initialization |
 
 ### 2.3 Volume / price (6)
 
 | Study | Spike | Production | Key semantics |
 | --- | --- | --- | --- |
 | Volume | ● | ○ | Overlay/pane, max/percentile |
-| VWAP | ○ | ○ | Session reset, typical price, volume source |
-| AVWAP | ○ | ○ | Anchor resolution, reset policy |
-| VPVR | ○ | ○ | Visible range, row size, value area, POC |
-| VPFR | ○ | ○ | Fixed range/profile boundary |
-| SVP | ○ | ○ | Session profile, split sessions |
+| VWAP | ● | ○ | Session reset, typical price, volume source |
+| AVWAP | ● | ○ | Anchor resolution, reset policy |
+| VPVR | ● | ○ | Visible range, row size, value area, POC |
+| VPFR | ● | ○ | Fixed range/profile boundary |
+| SVP | ● | ○ | Session profile, split sessions |
 
 ### 2.4 Price structure / breadth (5)
 
 | Study | Spike | Production | Key semantics |
 | --- | --- | --- | --- |
-| HighLow52 | ○ | ○ | 52-week window, session calendar |
-| Levels | ○ | ○ | Pivot/round levels, axis style |
-| OBV | ○ | ○ | Direction, equal close, cumulative |
-| CMF | ○ | ○ | Money flow volume, zero range |
-| CHO | ○ | ○ | EMA fast/slow, accumulation/distribution |
+| HighLow52 | ● | ○ | 52-week window, session calendar |
+| Levels | ● | ○ | Pivot/round levels, axis style |
+| OBV | ● | ○ | Direction, equal close, cumulative |
+| CMF | ● | ○ | Money flow volume, zero range |
+| CHO | ● | ○ | EMA fast/slow, accumulation/distribution |
 
 ### 2.5 Ichimoku / sessions (4)
 
 | Study | Spike | Production | Key semantics |
 | --- | --- | --- | --- |
-| Ichimoku | ○ | ○ | Tenkan/Kijun/Senkou spans, displacement, future |
-| Pivots | ○ | ○ | Classic/Fibonacci/Camarilla, session boundary |
-| ORB | ○ | ○ | Opening range duration, session, breakouts |
-| BASES | ○ | ○ | Base detection rules (?) |
+| Ichimoku | ● | ○ | Tenkan/Kijun/Senkou spans, displacement, future |
+| Pivots | ● | ○ | Classic/Fibonacci/Camarilla, session boundary |
+| ORB | ● | ○ | Opening range duration, session, breakouts |
+| BASES | ● | ○ | Base detection rules (?) |
 
 ### 2.6 Momentum / oscillators (11)
 
 | Study | Spike | Production | Key semantics |
 | --- | --- | --- | --- |
 | RSI | ● | ○ | Wilder smoothing, warm-up, flat series |
-| MACD | ○ | ○ | Fast/slow/signal, histogram |
-| Stochastic | ○ | ○ | %K/%D smoothing, range zero |
-| StochRSI | ○ | ○ | RSI of RSI, bounded 0–1/0–100 |
-| CCI | ○ | ○ | Typical price, mean deviation, zero dev |
-| ATR | ○ | ○ | True range, Wilder smoothing |
-| DMI | ○ | ○ | +DI/-DI/ADX, warm-up |
-| TSI | ○ | ○ | Double EMA of momentum, normalization |
-| ROC | ○ | ○ | Lookback, percent/absolute |
-| CRSI | ○ | ○ | Composite RSI/streak/percent-rank |
-| WPR | ○ | ○ | Williams %R, inverted scale |
+| MACD | ● | ○ | Fast/slow/signal, histogram |
+| Stochastic | ● | ○ | %K/%D smoothing, range zero |
+| StochRSI | ● | ○ | RSI of RSI, bounded 0–1/0–100 |
+| CCI | ● | ○ | Typical price, mean deviation, zero dev |
+| ATR | ● | ○ | True range, Wilder smoothing |
+| DMI | ● | ○ | +DI/-DI/ADX, warm-up |
+| TSI | ● | ○ | Double EMA of momentum, normalization |
+| ROC | ● | ○ | Lookback, percent/absolute |
+| CRSI | ● | ○ | Composite RSI/streak/percent-rank |
+| WPR | ● | ○ | Williams %R, inverted scale |
 
-**Total: 41.** The spike also has an internal EMA calculation used by tests; only SMA/BB/RSI/Volume are wired into the demo UI.
+**Total: 41.** All 41 native definitions are registered; generic study panes and the legacy SMA/BB/RSI/volume toggles are both supported in the reference shell.
 
 **Gate:** each study gets:
 - a formula spec with inputs/defaults;
@@ -193,26 +193,26 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | Pan/zoom | ● mouse/wheel/pinch/axis drag | ○ full | Trackpad, touch, keyboard |
 | Crosshair | ● + keyboard | ○ multi-pane | Snap, labels, touch, accessibility |
 | Legend | ● | ○ full | Hover values, studies, compare, collapse |
-| Studies | ● 4 + volume | ○ 41 | Parameters, panes, reorder, errors |
-| Multi-pane | ● volume + RSI | ○ arbitrary | Splitters, scales, keyboard |
+| Studies | ● 41 native definitions + panes | ○ custom/runtime studies | Parameters UI, reorder, external runtime |
+| Multi-pane | ● volume + RSI + generic study panes | ○ arbitrary/resizable | Splitters, scales, keyboard |
 | Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
 | Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |
 | Themes | ● dark/light/high-contrast/color-blind | ○ custom tokens | Token injection, formal contrast sign-off |
-| Compare | — | ○ | Normalization, missing bars |
-| Sessions/timezones | — | ○ | DST, holidays, extended hours |
-| Replay | — | ○ | Hide future, step/speed, no look-ahead |
-| Alerts | — | ○ | Conditions, dedupe, delivery, history |
-| Templates/layouts | — | ○ | Versioned docs, sharing |
-| Persistence | — | ○ | Migration, autosave, restore |
-| Import/export | — | ○ | CSV/JSON/vendor, dry-run |
+| Compare | ● percent/price/difference overlay | ○ | Axis/legend controls, missing bars |
+| Sessions/timezones | ● DST-safe helpers + pivots/ORB | ○ | Holidays, resampling separators, extended hours |
+| Replay | ● cursor/hide-future/step/speed | ○ | Session boundaries, alert replay |
+| Alerts | ● levels/crosses/history/shell | ○ | Conditions, delivery, snooze |
+| Templates/layouts | ● versioned chart document | ○ | Sharing, layout presets |
+| Persistence | ● drawings/state save/load + v0 migration | ○ | Autosave, cross-device |
+| Import/export | ● drawings/chart JSON | ○ | CSV/vendor, dry-run reports |
 | Watchlists/workspaces | — | ○ | Host integration |
-| Plugins | — | ○ | SDK + sandbox |
+| Plugins | ● capability-gated registry | ○ | Execution sandbox |
 | Scripting runtime | — | — | Deferred; seam only |
-| Keyboard | ● basic | ○ full | Shortcuts, focus, aria-live |
-| Accessibility | partial | ○ full | Semantic mirror, screen reader |
-| Responsive/mobile | partial | ○ | Touch, sheets, safe areas |
-| Localization | — | ○ | Numbers/dates, RTL |
-| Telemetry | partial | ○ | Performance/errors, privacy |
+| Keyboard | ● tools/crosshair/placement/undo | ○ full | Shortcut customization |
+| Accessibility | ● focus/live values/reduced motion | ○ full | Semantic mirror, screen reader |
+| Responsive/mobile | ● 768/390/320 checks + pinch | ○ | Touch-first sheets, safe areas |
+| Localization | ● number/date/price/percent helpers | ○ | RTL, full shell strings |
+| Telemetry | ● opt-in hook | ○ | Performance/error dashboards, privacy review |
 | Documentation | partial | ○ | API, migration, ops |
 
 ---
@@ -293,7 +293,7 @@ Track coverage as data, not prose:
 ```json
 {
   "chartTypes": { "observed": 20, "specified": 20, "spikeImplemented": 20, "spikeTested": 20, "implemented": 0, "tested": 0 },
-  "studies": { "observed": 41, "specified": 41, "implemented": 0, "numericallyVerified": 0 },
+  "studies": { "observed": 41, "specified": 41, "implemented": 41, "numericallyVerified": 41 },
   "drawings": { "observed": 97, "specified": 14, "implemented": 14, "tested": 14 },
   "plugins": { "observed": 45, "mapped": 0, "sdkVerified": 0 },
   "product": { "observed": 30, "implemented": 0, "tested": 0 }

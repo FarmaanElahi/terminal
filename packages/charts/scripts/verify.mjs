@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
@@ -16,6 +17,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const htmlPath = path.join(root, "dist/atlas-chart.html");
 if (!existsSync(htmlPath)) {
   throw new Error("dist/atlas-chart.html is missing. Run `pnpm run demo:build` first.");
+}
+const distDir = path.dirname(htmlPath);
+for (const name of readdirSync(distDir)) {
+  if (name.startsWith("shot-") && name.endsWith(".png")) unlinkSync(path.join(distDir, name));
 }
 const url = pathToFileURL(htmlPath).href;
 
@@ -56,6 +61,9 @@ const state = async () =>
       scaleMode: chart.scaleMode,
       labelMode: chart.priceScale.labelMode,
       manualScale: chart.priceScale.manual,
+      replay: chart.getReplay(),
+      genericStudies: chart.getStudyEvaluations().map((evaluation) => evaluation.instance.type),
+      compareOverlays: chart.compareOverlays.map((overlay) => overlay.symbol),
       layout: {
         main: chart.layout?.main ?? null,
         volume: chart.layout?.volume ?? null,
@@ -139,6 +147,7 @@ for (const chartType of [
   await page.waitForTimeout(90);
   const chartTypeState = await state();
   report.chartTypes.push({ chartType, state: chartTypeState });
+  await page.screenshot({ path: path.join(root, `dist/shot-type-${chartType}.png`), fullPage: false });
   if (chartType === "drawdown") {
     if (chartTypeState.labelMode !== "percent" || !chartTypeState.derived?.includes("%")) {
       throw new Error("Drawdowns did not expose its percent axis and derived value.");
@@ -179,6 +188,130 @@ await page.screenshot({ path: path.join(root, "dist/shot-volume-pane.png"), full
 await page.locator("[data-volume-pane]").uncheck({ force: true });
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(100);
+
+// Generic study framework: add/remove a separate-pane study.
+await page.locator("#indicators-btn").click();
+await page.locator("#study-select").selectOption("macd");
+await page.locator("#add-study-btn").click();
+await page.waitForTimeout(180);
+report.genericStudy = await page.evaluate(() => {
+  const chart = window.__chart;
+  const evaluations = chart.getStudyEvaluations();
+  return {
+    count: evaluations.length,
+    types: evaluations.map((evaluation) => evaluation.instance.type),
+    errors: evaluations.map((evaluation) => evaluation.error?.message ?? null),
+    panes: chart.layout?.studyPanes ?? [],
+  };
+});
+if (report.genericStudy.count !== 1 || report.genericStudy.errors.some(Boolean) || report.genericStudy.panes.length !== 1) {
+  throw new Error("Generic study framework did not add a separate-pane study.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-study-macd.png"), fullPage: false });
+await page.locator(".active-study .icon-btn").first().click();
+await page.waitForTimeout(120);
+const afterStudyRemove = await page.evaluate(() => window.__chart.getStudyEvaluations().length);
+if (afterStudyRemove !== 0) throw new Error("Generic study removal failed.");
+await page.locator("#close-indicators").click();
+await page.waitForTimeout(100);
+
+// Profile study pane and POC/value-area output.
+report.profileStudy = await page.evaluate(async () => {
+  const chart = window.__chart;
+  const id = chart.addStudy("vpvr", { bins: 12 });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    id,
+    bins: evaluation?.result.profile?.bins.length ?? 0,
+    poc: evaluation?.result.profile?.pointOfControl ?? null,
+    panes: chart.layout?.studyPanes.length ?? 0,
+  };
+});
+if (report.profileStudy.bins !== 12 || report.profileStudy.poc == null || report.profileStudy.panes !== 1) {
+  throw new Error("Profile study pane did not render its POC/value area.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-study-vpvr.png"), fullPage: false });
+await page.evaluate((id) => window.__chart.removeStudy(id), report.profileStudy.id);
+await page.waitForTimeout(100);
+
+// Replay foundation and compare overlay.
+await page.locator("#replay-btn").click();
+await page.waitForTimeout(180);
+report.replayStart = await state();
+if (!report.replayStart.replay || report.replayStart.replay.cursor >= report.replayStart.replay.length - 1) {
+  throw new Error("Replay did not start behind the latest bar.");
+}
+const replayBeforeStep = report.replayStart.replay.cursor;
+await page.locator("#replay-forward").click();
+await page.waitForTimeout(100);
+const replayAfterStep = await page.evaluate(() => window.__chart.getReplay());
+if (!replayAfterStep || replayAfterStep.cursor !== replayBeforeStep + 1) {
+  throw new Error("Replay step-forward did not advance the cursor.");
+}
+await page.locator("#replay-exit").click();
+await page.waitForTimeout(120);
+if (await page.evaluate(() => window.__chart.getReplay()) !== null) {
+  throw new Error("Replay did not exit.");
+}
+
+report.compare = await page.evaluate(() => {
+  const chart = window.__chart;
+  const compareBars = chart.store.bars.map((bar) => ({ ...bar, c: bar.c * 1.1, o: bar.o * 1.1, h: bar.h * 1.1, l: bar.l * 1.1 }));
+  chart.setCompareSeries([{ id: "spy", symbol: "SPY", bars: compareBars, normalization: "percent", color: "#7DA9D8" }]);
+  chart.invalidate("full");
+  return { overlays: chart.compareOverlays.length, points: chart.compareOverlays[0]?.points.length ?? 0 };
+});
+if (report.compare.overlays !== 1 || report.compare.points === 0) {
+  throw new Error("Compare overlay did not build.");
+}
+await page.screenshot({ path: path.join(root, "dist/shot-compare.png"), fullPage: false });
+await page.evaluate(() => window.__chart.setCompareSeries([]));
+
+// Compare controls in the shell.
+await page.locator("#indicators-btn").click();
+await page.locator("#compare-select").selectOption("SPY");
+await page.locator("#add-compare-btn").click();
+await page.waitForTimeout(120);
+const compareCount = await page.evaluate(() => window.__chart.compareSeries.length);
+if (compareCount !== 1) throw new Error("Shell compare control did not add a comparison.");
+await page.locator("#clear-compare-btn").click();
+await page.locator("#close-indicators").click();
+await page.waitForTimeout(80);
+
+// Alert definition, tick evaluation, and history.
+await page.locator("#alerts-btn").click();
+await page.locator("#alert-price").fill("0");
+await page.locator("#alert-comparison").selectOption("above");
+await page.locator("#alert-label").fill("Always on");
+await page.locator("#add-alert-btn").click();
+await page.waitForTimeout(80);
+await page.locator("#tick-btn").click();
+await page.waitForTimeout(120);
+report.alerts = await page.evaluate(() => {
+  const chart = window.__chart;
+  return {
+    alerts: chart.getAlerts().length,
+    history: chart.getAlertHistory().length,
+    active: chart.getAlerts().filter((alert) => alert.triggeredAt == null).length,
+  };
+});
+if (report.alerts.alerts !== 1 || report.alerts.history < 1) {
+  throw new Error("Alert evaluation did not fire on a pushed tick.");
+}
+await page.locator(".alert-row .icon-btn").first().click();
+await page.locator("#close-alerts").click();
+await page.waitForTimeout(80);
+
+report.stateRoundtrip = await page.evaluate(() => {
+  const chart = window.__chart;
+  const raw = chart.exportStateString();
+  const imported = chart.importState(raw);
+  return { imported, symbol: chart.symbol, timeframe: chart.timeframe, chartType: chart.chartType, bars: chart.store.length };
+});
+if (!report.stateRoundtrip.imported || report.stateRoundtrip.bars === 0) {
+  throw new Error("Chart document round trip failed.");
+}
 
 // Drag-to-scale on the price axis, then double-click autoscale.
 const priceAxisX = chartBox.x + chartBox.width - 18;
@@ -366,3 +499,16 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
 }
 
 await browser.close();
+
+const screenshots = readdirSync(distDir)
+  .filter((name) => name.startsWith("shot-") && name.endsWith(".png"))
+  .sort()
+  .map((name) => {
+    const bytes = readFileSync(path.join(distDir, name));
+    return {
+      name,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  });
+writeFileSync(path.join(distDir, "visual-manifest.json"), `${JSON.stringify({ screenshots }, null, 2)}\n`);

@@ -99,6 +99,40 @@ apps/
   meridian/          reference app and visual test bed
 ```
 
+### Current single-package map
+
+The eventual packages above are currently one TypeScript package. The module boundaries already follow that direction:
+
+```text
+src/core/
+  types.ts             shared data/geometry/theme contracts
+  data.ts              feed, store, cache, normalization, streaming
+  scale.ts             price/time scales and CoordinateSpace
+  chart-types.ts       renderer registry and prepared-series mappings
+  indicators.ts        legacy compact study series
+  study-types.ts       declarative study contracts
+  study-math.ts        pure study math primitives
+  study-definitions.ts 41 built-in definitions and registry
+  study-engine.ts      validation, evaluation, graph, worker protocol
+  session.ts           DST-safe session/timezone helpers
+  compare.ts           comparison normalization/alignment
+  replay.ts            replay cursor/hide-future state
+  alerts.ts            alert definitions/evaluation/history
+  document.ts          versioned chart document and migration
+  plugins.ts           capability-gated plugin registry
+  locale.ts            localized number/date/percent formatting
+  telemetry.ts         opt-in event hook
+  drawings.ts          drawing tools, hit testing, commands, serialization
+src/render/
+  renderer.ts          layers, grid, data, overlay, layout
+  price-series.ts      chart-type painters
+  study-renderer.ts    declarative study/profile/level painters
+  canvas.ts            Canvas-only helpers
+src/chart.ts           facade, controller, input, commands, replay, alerts
+```
+
+No module in `core/` imports Canvas, DOM, the chart facade, or the reference shell.
+
 ### Dependency direction
 
 ```text

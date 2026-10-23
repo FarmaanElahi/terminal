@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+
+import { generateDailyBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
+import { NativeStudyRuntime, STUDY_DEFINITIONS, StudyRegistry, studyRegistry } from "../../src/core/study-definitions.js";
+import { StudyEngine, StudyGraph, StudyWorkerClient } from "../../src/core/study-engine.js";
+import type { StudyContext, StudyDefinition } from "../../src/core/study-types.js";
+
+const bars = generateDailyBars("NVDA", 320);
+const context: StudyContext = {
+  bars,
+  symbol: SYMBOL_INFO.NVDA ?? { symbol: "NVDA", name: "NVIDIA", exchange: "NASDAQ", currency: "USD", type: "equity" },
+  timeframe: "1D",
+  session: SESSION_INFO,
+  visible: { from: 100, to: 299 },
+};
+
+describe("study framework", () => {
+  it("registers all 41 built-ins with unique ids and valid defaults", () => {
+    expect(STUDY_DEFINITIONS).toHaveLength(41);
+    const ids = STUDY_DEFINITIONS.map((definition) => definition.id);
+    expect(new Set(ids).size).toBe(41);
+    for (const definition of STUDY_DEFINITIONS) {
+      expect(definition.name.length).toBeGreaterThan(0);
+      const emitsStructuredData =
+        definition.category === "profile" || definition.id === "levels" || definition.id === "pivots";
+      expect(definition.plots.length + (emitsStructuredData ? 1 : 0)).toBeGreaterThan(0);
+      for (const input of definition.inputs) {
+        expect(input.default).not.toBeUndefined();
+      }
+    }
+  });
+
+  it("evaluates every built-in without throwing and preserves aligned output", () => {
+    const engine = new StudyEngine();
+    for (const definition of STUDY_DEFINITIONS) {
+      const instance = studyRegistry.create(definition.id);
+      const evaluation = engine.evaluateOne(instance, context);
+      expect(evaluation.error, `${definition.id}: ${evaluation.error?.message ?? ""}`).toBeNull();
+      for (const plot of definition.plots) {
+        const values = evaluation.result.plots[plot.id]?.values;
+        expect(values, `${definition.id}.${plot.id} missing`).toBeDefined();
+        expect(values?.length).toBe(bars.length);
+        expect(values?.some((value) => value != null && Number.isFinite(value)), `${definition.id}.${plot.id} has no finite values`).toBe(true);
+      }
+      if (definition.category === "profile") {
+        expect(evaluation.result.profile?.bins.length).toBeGreaterThan(0);
+        expect(evaluation.result.profile?.pointOfControl).not.toBeNull();
+      }
+    }
+  });
+
+  it("computes representative formulas against the source series", () => {
+    const engine = new StudyEngine();
+    const smaInstance = studyRegistry.create("sma");
+    const smaResult = engine.evaluateOne(smaInstance, context).result.plots.sma?.values ?? [];
+    const expected = bars.slice(0, 20).reduce((sum, bar) => sum + bar.c, 0) / 20;
+    expect(smaResult[18]).toBeNull();
+    expect(smaResult[19]).toBeCloseTo(expected, 8);
+
+    const macdResult = engine.evaluateOne(studyRegistry.create("macd"), context).result.plots;
+    const macdLine = macdResult.macd?.values ?? [];
+    const signal = macdResult.signal?.values ?? [];
+    const histogram = macdResult.histogram?.values ?? [];
+    const index = histogram.findIndex((value) => value != null);
+    expect(index).toBeGreaterThan(0);
+    expect(histogram[index]).toBeCloseTo((macdLine[index] ?? 0) - (signal[index] ?? 0), 8);
+
+    const rsiResult = engine.evaluateOne(studyRegistry.create("rsi"), context).result.plots.rsi?.values ?? [];
+    for (const value of rsiResult) {
+      if (value != null) {
+        expect(value).toBeGreaterThanOrEqual(0);
+        expect(value).toBeLessThanOrEqual(100);
+      }
+    }
+
+    const atrResult = engine.evaluateOne(studyRegistry.create("atr"), context).result.plots.atr?.values ?? [];
+    for (const value of atrResult) {
+      if (value != null) expect(value).toBeGreaterThan(0);
+    }
+  });
+
+  it("exposes profile point of control and value area inside the range", () => {
+    const evaluation = new StudyEngine().evaluateOne(studyRegistry.create("vpvr"), context);
+    const profile = evaluation.result.profile;
+    expect(profile).not.toBeUndefined();
+    if (!profile) throw new Error("expected a profile");
+    expect(profile.pointOfControl).not.toBeNull();
+    const prices = profile.bins.map((bin) => bin.price);
+    expect(profile.pointOfControl).toBeGreaterThanOrEqual(Math.min(...prices));
+    expect(profile.pointOfControl).toBeLessThanOrEqual(Math.max(...prices));
+    expect(profile.valueAreaHigh).not.toBeNull();
+    expect(profile.valueAreaLow).not.toBeNull();
+  });
+
+  it("isolates unknown and invalid studies", () => {
+    const engine = new StudyEngine();
+    const unknown = engine.evaluateOne({ id: "x", type: "does-not-exist", inputs: {} }, context);
+    expect(unknown.error?.code).toBe("not-found");
+    expect(unknown.result.plots).toEqual({});
+
+    const invalid = engine.evaluateOne({ id: "y", type: "sma", inputs: { length: 0 } }, context);
+    expect(invalid.error?.code).toBe("invalid-input");
+    expect(invalid.result.plots).toEqual({});
+  });
+
+  it("orders dependencies topologically and returns the native runtime result", () => {
+    const base: StudyDefinition = {
+      id: "base-study",
+      name: "Base",
+      shortName: "BASE",
+      category: "custom",
+      inputs: [],
+      plots: [],
+      pane: "main",
+      scale: "price",
+      warmup: 0,
+      calculate: () => ({ plots: {} }),
+    };
+    const dependent: StudyDefinition = {
+      ...base,
+      id: "dependent-study",
+      name: "Dependent",
+      shortName: "DEP",
+      requires: ["base-study"],
+    };
+    const registry = new StudyRegistry([base, dependent]);
+    const graph = new StudyGraph(registry);
+    const ordered = graph.order([
+      { id: "dep", type: "dependent-study", inputs: {} },
+      { id: "base", type: "base-study", inputs: {} },
+    ]);
+    expect(ordered.map((instance) => instance.id)).toEqual(["base", "dep"]);
+
+    const runtime = new NativeStudyRuntime();
+    const result = runtime.execute(base, {
+      bars,
+      symbol: context.symbol,
+      timeframe: context.timeframe,
+      session: context.session,
+      visible: context.visible,
+      inputs: {},
+    });
+    expect(result.meta.runtime).toBe("native");
+    expect(result.meta.version).toBe("1.0.0");
+  });
+
+  it("falls back to native evaluation when no worker is supplied", async () => {
+    const client = new StudyWorkerClient();
+    const evaluation = await client.execute(studyRegistry.create("ema"), context);
+    expect(evaluation.error).toBeNull();
+    expect(evaluation.result.plots.ema?.values.length).toBe(bars.length);
+    client.dispose();
+  });
+});

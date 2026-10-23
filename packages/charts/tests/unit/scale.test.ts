@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { CoordinateSpace, PriceScale, TimeScale, timeTicks } from "../src/core/scale.js";
-import { niceStep, niceTicks } from "../src/core/utils.js";
+import { CoordinateSpace, PriceScale, TimeScale, timeTicks } from "../../src/core/scale.js";
+import { niceStep, niceTicks } from "../../src/core/utils.js";
 
 const closeTo = (actual: number, expected: number, epsilon = 1e-8): void => {
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(epsilon);
@@ -191,6 +191,7 @@ describe("scale", () => {
       main: { top: 10, bottom: 200, height: 190 },
       volume: null,
       rsi: null,
+      studyPanes: [],
       volumeHeight: 30,
     };
     const space = new CoordinateSpace(layout, time, price);

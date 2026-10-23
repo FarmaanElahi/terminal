@@ -628,17 +628,17 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | --- | --- | --- |
 | Layers | 4 canvases | 6 canvases / cached sublayers |
 | Chart types | All 20 + volume | All 20 |
-| Studies | SMA, EMA (function), BB, RSI, volume | All 41 + custom |
+| Studies | 41 native definitions + generic panes | All 41 + custom/runtime |
 | Drawings | 14 Wave-1 tools | ~97 |
 | Pan/zoom | Wheel + drag, cursor anchor, pinch, keyboard, price-axis drag | Wheel, trackpad, pinch, keyboard, axis zoom |
 | Crosshair | Lines + chips + legend + keyboard/aria-live | Multi-pane, locked, touch |
-| Panes | Volume + RSI panes | Arbitrary study panes, splitters, profiles |
+| Panes | Volume + RSI + generic study panes | Arbitrary resizable panes, splitters, profiles |
 | DPI | 1/2 cap | 1–3, runtime changes |
 | Themes | Dark, light, high contrast, color-blind | + custom tokens |
-| Workers | None | Studies/profiles/replay |
-| Replay | None | Full |
+| Workers | Protocol + in-process fallback | Bundled worker scheduler |
+| Replay | Cursor/hide-future/step/speed | Full product replay |
 | Accessibility | Focus, keyboard crosshair, live OHLC values | Full semantic mirror + screen reader |
-| Tests | 73 unit + browser matrix + stress/fuzz | Full pyramid + pixel goldens + perf |
+| Tests | 102 unit + 7 integration + browser matrix + stress/fuzz | Full pyramid + pixel goldens + perf |
 
 The renderer’s public painter contract is stable enough that adding chart types and studies does not require touching the layer pipeline.
 

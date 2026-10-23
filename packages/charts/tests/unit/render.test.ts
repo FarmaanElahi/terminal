@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { computeLayout, THEMES, THEME_NAMES } from "../src/render/renderer.js";
-import { contrastRatio } from "../src/core/utils.js";
+import { computeLayout, THEMES, THEME_NAMES } from "../../src/render/renderer.js";
+import { contrastRatio } from "../../src/core/utils.js";
 
 describe("themes and layout", () => {
   it("keeps text readable in every bundled theme", () => {

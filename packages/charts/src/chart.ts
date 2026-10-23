@@ -1,8 +1,22 @@
-import { DataStore, MockFeed } from "./core/data.js";
+import { DataStore, MockFeed, SESSION_INFO, SYMBOL_INFO } from "./core/data.js";
 import { PriceScale, TimeScale } from "./core/scale.js";
 import { computeStudies } from "./core/indicators.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
 import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
+import { AlertEngine } from "./core/alerts.js";
+import type { AlertComparison, AlertDefinition, AlertEvent } from "./core/alerts.js";
+import { Telemetry } from "./core/telemetry.js";
+import type { TelemetrySink } from "./core/telemetry.js";
+import { ReplayController } from "./core/replay.js";
+import type { ReplaySnapshot } from "./core/replay.js";
+import { StudyEngine } from "./core/study-engine.js";
+import { studyRegistry } from "./core/study-definitions.js";
+import { buildCompareOverlay } from "./core/compare.js";
+import type { CompareOverlay, CompareSeries } from "./core/compare.js";
+import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
+import type { ChartDocumentV1 } from "./core/document.js";
+import { studyPaneDescriptors } from "./render/study-renderer.js";
+import type { StudyContext, StudyEvaluation, StudyInstance } from "./core/study-types.js";
 import {
   CommandStack,
   DRAWING_TOOLS,
@@ -110,6 +124,7 @@ export interface StatusPayload {
   frameMs: number;
   scaleMode: PriceScaleMode;
   loading: boolean;
+  replay?: ReplaySnapshot | null;
 }
 
 export interface LoadingPayload {
@@ -151,7 +166,8 @@ export type AtlasChartEventName =
   | "history"
   | "selection"
   | "tool"
-  | "scale";
+  | "scale"
+  | "alert";
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -161,6 +177,10 @@ export interface AtlasChartOptions {
   chartTypeOptions?: ChartTypeOptions;
   theme?: ThemeName;
   studies?: Partial<StudiesFlags>;
+  /** Declarative study instances from the generic study framework. */
+  studyInstances?: StudyInstance[];
+  /** Time-aligned comparison overlays. */
+  compare?: CompareSeries[];
   /** Render volume in its own pane instead of behind the price series. */
   volumePane?: boolean;
   /** Optional shell prompt for text/callout drawings. Return null to cancel. */
@@ -168,6 +188,7 @@ export interface AtlasChartOptions {
   /** Optional storage override (for tests or non-browser hosts). */
   storage?: Storage | null;
   storageKey?: string;
+  telemetry?: TelemetrySink;
   onLegend?: (payload: LegendPayload) => void;
   onStatus?: (payload: StatusPayload) => void;
   onLoading?: (payload: LoadingPayload) => void;
@@ -178,6 +199,7 @@ export interface AtlasChartOptions {
   onSelection?: (payload: SelectionPayload) => void;
   onTool?: (tool: ChartTool) => void;
   onScale?: (mode: PriceScaleMode) => void;
+  onAlert?: (events: AlertEvent[]) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -231,6 +253,14 @@ export class AtlasChart {
   studies: StudiesFlags;
   chartTypeOptions: ChartTypeOptions;
   volumePane: boolean;
+  readonly studyEngine = new StudyEngine();
+  studyInstances: StudyInstance[];
+  studyEvaluations: StudyEvaluation[] = [];
+  compareSeries: CompareSeries[];
+  compareOverlays: CompareOverlay[] = [];
+  replay: ReplayController | null = null;
+  readonly alertEngine = new AlertEngine();
+  readonly telemetry: Telemetry;
 
   readonly store = new DataStore();
   preparedSeries: PreparedSeries = CHART_TYPE_RENDERERS.candle.prepare([]);
@@ -265,6 +295,7 @@ export class AtlasChart {
   private resizeObserver: ResizeObserver | null = null;
   private _preparedKey = "";
   private _preparedCache: PreparedSeries | null = null;
+  private _studyVisibleKey = "";
   private _manualRange: { min: number; max: number } | null = null;
   private _handleDrag: HandleDrag | null = null;
   private _axisDrag: AxisDrag | null = null;
@@ -294,6 +325,9 @@ export class AtlasChart {
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = { ...(options.chartTypeOptions ?? {}) };
     this.volumePane = options.volumePane ?? false;
+    this.studyInstances = [...(options.studyInstances ?? [])];
+    this.compareSeries = [...(options.compare ?? [])];
+    this.telemetry = new Telemetry(options.telemetry ?? null);
     this.themeName = options.theme ?? "dark";
     this.theme = THEMES[this.themeName] ?? THEMES.dark;
     this.studies = {
@@ -333,8 +367,11 @@ export class AtlasChart {
     if (snapshot?.length) {
       this.store.setBars(snapshot);
       this._prepareSeries();
+      this._evaluateStudies(true);
       this.resize();
       this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+      this._evaluateStudies(true);
+      this._buildCompareOverlays();
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
@@ -343,6 +380,7 @@ export class AtlasChart {
     } else {
       void this.loadData();
     }
+    this.telemetry.record("chart.ready", { symbol: this.symbol, timeframe: this.timeframe });
   }
 
   private _installAccessibility(): void {
@@ -395,6 +433,63 @@ export class AtlasChart {
     return serializeDrawingDocument(this.drawingsByKey);
   }
 
+  exportState(): ChartDocumentV1 {
+    this.drawingsByKey.set(this.key(), this.drawings);
+    const drawings: Record<string, Drawing[]> = {};
+    for (const [key, bucket] of this.drawingsByKey) drawings[key] = bucket;
+    return createChartDocument({
+      symbol: this.symbol,
+      timeframe: this.timeframe,
+      chartType: this.chartType,
+      theme: this.themeName,
+      studies: this.studyInstances,
+      drawings,
+      compare: this.compareSeries.map((series) => ({
+        id: series.id,
+        symbol: series.symbol,
+        normalization: series.normalization ?? "percent",
+        color: series.color ?? "#7DA9D8",
+      })),
+    });
+  }
+
+  exportStateString(): string {
+    return serializeChartDocument(this.exportState());
+  }
+
+  importState(raw: string): boolean {
+    const document = parseChartDocument(raw);
+    if (!document) return false;
+    this.drawingsByKey.clear();
+    for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
+    this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
+    this.chartType = isChartType(document.chartType) ? document.chartType : "candle";
+    if (THEMES[document.theme as ThemeName]) {
+      this.themeName = document.theme as ThemeName;
+      this.theme = THEMES[this.themeName];
+    }
+    this._manualRange = null;
+    this.priceScale.clearManualRange();
+    this.selectedId = null;
+    this.pending = null;
+    this.history.clear();
+    const requiresLoad = document.symbol !== this.symbol || document.timeframe !== this.timeframe;
+    this.symbol = document.symbol;
+    this.timeframe = document.timeframe;
+    if (requiresLoad) {
+      void this.loadData();
+      return true;
+    }
+    this.drawings = this.drawingsByKey.get(this.key()) ?? [];
+    this._prepareSeries();
+    this._evaluateStudies(true);
+    this._buildCompareOverlays();
+    if (this.layout) this._relayout();
+    this.invalidate("full");
+    this._persistDrawings();
+    return true;
+  }
+
   importDrawings(raw: string): boolean {
     const document = parseDrawingDocument(raw);
     if (!document) return false;
@@ -412,17 +507,95 @@ export class AtlasChart {
     return true;
   }
 
+  private _buildCompareOverlays(): void {
+    const from = this._visibleBounds().from;
+    this.compareOverlays = this.compareSeries.map((series) =>
+      buildCompareOverlay(this._sourceBars(), series, Math.max(0, from)),
+    );
+  }
+
+  setCompareSeries(series: readonly CompareSeries[]): void {
+    this.compareSeries = [...series];
+    this._buildCompareOverlays();
+    this.invalidate("full");
+  }
+
+  startReplay(cursor?: number): ReplaySnapshot | null {
+    if (!this.store.length) return null;
+    this.replay = new ReplayController(this.store.bars, cursor);
+    this._prepareSeries();
+    this._evaluateStudies(true);
+    this._buildCompareOverlays();
+    if (this.layout) this._relayout();
+    this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+    this.invalidate("full");
+    return this.replay.snapshot();
+  }
+
+  stopReplay(): void {
+    if (!this.replay) return;
+    this.replay = null;
+    this._prepareSeries();
+    this._evaluateStudies(true);
+    this._buildCompareOverlays();
+    if (this.layout) this._relayout();
+    this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+    this.invalidate("full");
+  }
+
+  seekReplay(cursor: number): ReplaySnapshot | null {
+    if (!this.replay) return null;
+    const wasAtRight = this.timeScale.isAtRight(this._seriesLength());
+    const snapshot = this.replay.seek(cursor);
+    this._prepareSeries();
+    this._evaluateStudies(true);
+    this._buildCompareOverlays();
+    if (wasAtRight) this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+    this.timeScale.clampToData(this._seriesLength());
+    this.invalidate("full");
+    return snapshot;
+  }
+
+  stepReplay(delta = 1): ReplaySnapshot | null {
+    if (!this.replay) return null;
+    return this.seekReplay(this.replay.cursor + delta);
+  }
+
+  getReplay(): ReplaySnapshot | null {
+    return this.replay?.snapshot() ?? null;
+  }
+
+  addAlert(price: number, comparison: AlertComparison = "crosses-above", label = "Price alert"): string {
+    const id = `alert-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    this.alertEngine.add({ id, label, price, comparison, enabled: true });
+    return id;
+  }
+
+  removeAlert(id: string): boolean {
+    return this.alertEngine.remove(id);
+  }
+
+  getAlerts(): AlertDefinition[] {
+    return this.alertEngine.list();
+  }
+
+  getAlertHistory(): readonly AlertEvent[] {
+    return this.alertEngine.history();
+  }
+
   private _defaultVisibleBars(): number {
     return this.timeframe === "1D" ? 150 : this.timeframe === "1W" ? 105 : 64;
   }
 
   private _prepareSeries(): void {
+    const sourceBars = this._sourceBars();
     const key = [
       this.chartType,
       this.store.revision,
-      this.store.length,
-      this.store.first()?.t ?? "",
-      this.store.last()?.t ?? "",
+      sourceBars.length,
+      sourceBars[0]?.t ?? "",
+      sourceBars[sourceBars.length - 1]?.t ?? "",
+      this.replay?.cursor ?? "",
       JSON.stringify(this.chartTypeOptions),
     ].join("|");
     if (this._preparedCache && key === this._preparedKey) {
@@ -430,7 +603,7 @@ export class AtlasChart {
       return;
     }
     this.preparedSeries = CHART_TYPE_RENDERERS[this.chartType].prepare(
-      this.store.bars,
+      sourceBars,
       this.chartTypeOptions,
     );
     this._preparedCache = this.preparedSeries;
@@ -438,12 +611,61 @@ export class AtlasChart {
     const studyBars =
       this.preparedSeries.studySource === "display"
         ? this.preparedSeries.bars
-        : this.store.bars;
+        : sourceBars;
     this.studiesData = computeStudies(studyBars);
   }
 
   private _seriesLength(): number {
     return this.preparedSeries.bars.length;
+  }
+
+  private _sourceBars(): readonly Bar[] {
+    return this.replay ? this.replay.bars : this.store.bars;
+  }
+
+  private _studyPaneDescriptors(): { id: string; title: string }[] {
+    return studyPaneDescriptors(this.studyEvaluations);
+  }
+
+  private _evaluateStudies(force = false): void {
+    const visible = this._visibleBounds();
+    const key = [
+      this.symbol,
+      this.timeframe,
+      this.store.revision,
+      this.replay?.cursor ?? "",
+      visible.from,
+      visible.to,
+      this.studyInstances.map((instance) => `${instance.id}:${instance.type}:${JSON.stringify(instance.inputs)}`).join(","),
+    ].join("|");
+    if (!force && key === this._studyVisibleKey) return;
+    this._studyVisibleKey = key;
+    const symbol = SYMBOL_INFO[this.symbol] ?? {
+      symbol: this.symbol,
+      name: this.symbol,
+      exchange: "SIM",
+      currency: "USD",
+      type: "equity" as const,
+    };
+    const context: StudyContext = {
+      bars: this._sourceBars(),
+      symbol,
+      timeframe: this.timeframe,
+      session: SESSION_INFO,
+      visible,
+    };
+    this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
+    if (this.layout) {
+      this.layout = computeLayout(
+        this.layout.width,
+        this.layout.height,
+        this.studies.rsi,
+        this.volumePane,
+        this._studyPaneDescriptors(),
+      );
+      this.timeScale.setBounds(0, this.layout.plotWidth);
+      this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+    }
   }
 
   key(): string {
@@ -485,6 +707,7 @@ export class AtlasChart {
       if (token !== this.loadToken || this.destroyed) return;
       this.store.setBars(bars);
       this._prepareSeries();
+      this._evaluateStudies(true);
       this.selectedId = null;
       this.pending = null;
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
@@ -493,16 +716,20 @@ export class AtlasChart {
       this.history.clear();
       if (!this.layout) this.resize();
       this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
+      this._evaluateStudies(true);
+      this._buildCompareOverlays();
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
       this.emit("studies", { ...this.studies });
       this._setLoading(false);
       this._updateLegend();
+      this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: this.timeframe });
     } catch (error) {
       console.error(error);
       this._setLoading(false);
       this.emit("error", error);
+      this.telemetry.record("chart.error", { detail: error instanceof Error ? error.message : String(error) });
     }
   }
 
@@ -521,7 +748,7 @@ export class AtlasChart {
     const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.layers.resize(width, height, dpr);
-    this.layout = computeLayout(width, height, this.studies.rsi, this.volumePane);
+    this.layout = computeLayout(width, height, this.studies.rsi, this.volumePane, this._studyPaneDescriptors());
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     if (length) {
@@ -569,6 +796,10 @@ export class AtlasChart {
     if (!bars.length) return;
     const visible = this._visibleBounds();
     this.visible = visible;
+    if (this.studyInstances.some((instance) => ["vpvr", "vpfr", "svp", "avwap"].includes(instance.type))) {
+      this._evaluateStudies();
+    }
+    if (this.compareSeries.length) this._buildCompareOverlays();
     const goldenOption = chartTypeOption(this.chartType);
     this.priceScale.labelMode = goldenOption.axisFormat;
     const closeOnly = isCloseOnlyChartType(this.chartType);
@@ -657,6 +888,8 @@ export class AtlasChart {
       chartType: this.chartType,
       visible: this.visible,
       studies: this.studiesData,
+      studyEvaluations: this.studyEvaluations,
+      compareOverlays: this.compareOverlays,
       show: this.studies,
       timeframe: this.timeframe,
       symbol: this.symbol,
@@ -741,6 +974,7 @@ export class AtlasChart {
       frameMs: this.stats.frameMs,
       scaleMode: this.scaleMode,
       loading: this._loading,
+      replay: this.replay?.snapshot() ?? null,
     });
   }
 
@@ -1493,6 +1727,46 @@ export class AtlasChart {
     this.invalidate("full");
   }
 
+  setStudies(instances: readonly StudyInstance[]): void {
+    this.studyInstances = instances.map((instance) => ({
+      ...instance,
+      inputs: { ...instance.inputs },
+    }));
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+  }
+
+  addStudy(type: string, inputs: Record<string, string | number | boolean | null> = {}): string {
+    const instance = studyRegistry.create(type, inputs);
+    this.studyInstances.push(instance);
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+    this.telemetry.record("study.add", { detail: type });
+    return instance.id;
+  }
+
+  updateStudy(id: string, inputs: Record<string, string | number | boolean | null>): void {
+    const instance = this.studyInstances.find((item) => item.id === id);
+    if (!instance) return;
+    instance.inputs = { ...instance.inputs, ...inputs };
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+  }
+
+  removeStudy(id: string): void {
+    this.studyInstances = this.studyInstances.filter((instance) => instance.id !== id);
+    this._evaluateStudies(true);
+    this._relayout();
+    this.invalidate("full");
+  }
+
+  getStudyEvaluations(): readonly StudyEvaluation[] {
+    return this.studyEvaluations;
+  }
+
   setChartType(chartType: ChartType): void {
     if (!isChartType(chartType) || chartType === this.chartType) return;
     const previousLength = this._seriesLength();
@@ -1515,6 +1789,7 @@ export class AtlasChart {
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
     this.emit("chartType", this.chartType);
+    this.telemetry.record("chart.type", { symbol: this.symbol, timeframe: this.timeframe, detail: this.chartType });
   }
 
   setChartTypeOptions(patch: Partial<ChartTypeOptions>): void {
@@ -1543,7 +1818,7 @@ export class AtlasChart {
     if (!this.layout) return;
     const length = this._seriesLength();
     const wasAtRight = length ? this.timeScale.isAtRight(length) : true;
-    this.layout = computeLayout(this.layout.width, this.layout.height, this.studies.rsi, this.volumePane);
+    this.layout = computeLayout(this.layout.width, this.layout.height, this.studies.rsi, this.volumePane, this._studyPaneDescriptors());
     this.timeScale.setBounds(0, this.layout.plotWidth);
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
     if (length) {
@@ -1566,31 +1841,41 @@ export class AtlasChart {
     this.themeName = theme;
     this.theme = THEMES[theme];
     this.invalidate("full");
+    this.telemetry.record("chart.theme", { detail: theme });
   }
 
   setSymbol(symbol: string): void {
     if (!symbol || symbol === this.symbol) return;
     this._persistDrawings();
+    this.replay = null;
     this.symbol = symbol;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
+    this.telemetry.record("chart.symbol", { symbol, timeframe: this.timeframe });
     void this.loadData();
   }
 
   setTimeframe(timeframe: Timeframe): void {
     if (!timeframe || timeframe === this.timeframe) return;
     this._persistDrawings();
+    this.replay = null;
     this.timeframe = timeframe;
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
     this._manualRange = null;
+    this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe });
     void this.loadData();
   }
 
   /** Replace or append the most recent bar for streaming feeds. */
   pushBar(bar: Bar): void {
     this.store.upsertLast(bar);
+    const fired = this.alertEngine.evaluate(bar);
+    if (fired.length) {
+      this.emit("alert", fired);
+      this.telemetry.record("alert.triggered", { symbol: this.symbol, timeframe: this.timeframe, detail: fired.map((event) => event.message).join("; ") });
+    }
     this._prepareSeries();
     this._updateScales();
     this.invalidate("full");
@@ -1627,6 +1912,7 @@ export class AtlasChart {
 
   destroy(): void {
     this._persistDrawings();
+    this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: this.timeframe });
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
     this.resizeObserver?.disconnect();

@@ -1,7 +1,8 @@
 import { AtlasChart } from "../../src/chart.js";
 import { CHART_TYPE_OPTIONS, chartTypeOption } from "../../src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../src/core/drawings.js";
-import { SYMBOLS, TIMEFRAMES } from "../../src/core/data.js";
+import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
+import { SYMBOLS, TIMEFRAMES, nextStreamingBar } from "../../src/core/data.js";
 import { formatClock, formatCompact, formatPercent, formatPrice } from "../../src/core/utils.js";
 import { icon } from "./icons.js";
 
@@ -81,6 +82,10 @@ export function mountApp(root) {
       <div class="topbar__spacer"></div>
 
       <div class="topbar__actions">
+        <button type="button" class="btn btn--ghost" id="alerts-btn" aria-haspopup="dialog" aria-expanded="false">
+          Alerts <span class="count" id="alert-count">0</span>
+        </button>
+        <button type="button" class="btn btn--ghost" id="replay-btn" aria-pressed="false">Replay</button>
         <button type="button" class="btn btn--ghost" id="indicators-btn" aria-haspopup="dialog" aria-expanded="false">
           ${icon("sliders", 17)}<span class="btn__label">Indicators</span><span class="count" id="study-count">3</span>
         </button>
@@ -103,6 +108,10 @@ export function mountApp(root) {
         <div class="toolrail__rule" role="presentation"></div>
         <button type="button" class="tool" id="import-btn" aria-label="Import drawings" data-tip="Import drawings">${icon("upload", 18)}</button>
         <button type="button" class="tool" id="export-btn" aria-label="Export drawings" data-tip="Export drawings">${icon("download", 18)}</button>
+        <div class="toolrail__rule" role="presentation"></div>
+        <button type="button" class="tool" id="save-state-btn" aria-label="Save chart template" data-tip="Save chart template">${icon("save", 18)}</button>
+        <button type="button" class="tool" id="load-state-btn" aria-label="Load chart template" data-tip="Load chart template">${icon("folder", 18)}</button>
+        <input type="file" id="state-file" accept="application/json,.json" hidden>
         <div class="toolrail__spacer"></div>
         <button type="button" class="tool" id="fit-btn" aria-label="Fit all bars" data-tip="Fit all bars (F)">${icon("fit", 18)}</button>
         <button type="button" class="tool" id="reset-btn" aria-label="Scroll to latest" data-tip="Scroll to latest (0)">${icon("latest", 18)}</button>
@@ -112,6 +121,20 @@ export function mountApp(root) {
       <section class="chart-shell" aria-label="Chart">
         <div class="chart-host" id="chart-host"></div>
         <div class="tool-hint" id="tool-hint" hidden>Click to place · Esc to cancel</div>
+        <div class="replay-bar" id="replay-bar" hidden>
+          <button type="button" class="tool" id="replay-back" aria-label="Step back" data-tip="Step back">‹</button>
+          <button type="button" class="replay-play" id="replay-play" aria-label="Play replay">Play</button>
+          <button type="button" class="tool" id="replay-forward" aria-label="Step forward" data-tip="Step forward">›</button>
+          <input type="range" id="replay-range" min="0" max="0" value="0" aria-label="Replay cursor">
+          <select id="replay-speed" aria-label="Replay speed">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+            <option value="4">4×</option>
+          </select>
+          <span class="replay-time" id="replay-time">—</span>
+          <button type="button" class="icon-btn icon-btn--small" id="replay-exit" aria-label="Exit replay">${icon("close", 14)}</button>
+        </div>
 
         <div class="legend" id="legend" aria-live="polite">
           <div class="legend__head">
@@ -193,8 +216,53 @@ export function mountApp(root) {
             <span class="switch__track" aria-hidden="true"></span>
           </span>
         </label>
+        <div class="popover__section-title">Study library</div>
+        <div class="study-add-row">
+          <select id="study-select" aria-label="Add study">
+            ${STUDY_DEFINITIONS.map((study) => `<option value="${study.id}">${study.name}</option>`).join("")}
+          </select>
+          <button type="button" class="btn btn--ghost" id="add-study-btn">Add</button>
+        </div>
+        <div class="active-studies" id="active-studies"></div>
+        <div class="popover__section-title">Compare</div>
+        <div class="study-add-row">
+          <select id="compare-select" aria-label="Compare symbol">
+            ${SYMBOLS.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
+          </select>
+          <button type="button" class="btn btn--ghost" id="add-compare-btn">Add</button>
+          <button type="button" class="btn btn--ghost" id="clear-compare-btn">Clear</button>
+        </div>
+        <div class="active-studies" id="active-compare"></div>
       </div>
       <div class="popover__foot">Native study calculations power this build. The scripting runtime is a separate decision, deferred until the chart foundation is signed off.</div>
+    </div>
+
+    <div class="popover" id="alert-popover" role="dialog" aria-label="Price alerts" hidden>
+      <div class="popover__head">
+        <div>
+          <div class="popover__title">Price alerts</div>
+          <div class="popover__sub">Evaluated when a new bar is pushed</div>
+        </div>
+        <button type="button" class="icon-btn icon-btn--small" id="close-alerts" aria-label="Close">${icon("close", 15)}</button>
+      </div>
+      <div class="popover__body">
+        <div class="alert-form">
+          <input id="alert-price" type="number" step="0.01" inputmode="decimal" placeholder="Price" aria-label="Alert price">
+          <select id="alert-comparison" aria-label="Alert condition">
+            <option value="crosses-above">Crosses above</option>
+            <option value="crosses-below">Crosses below</option>
+            <option value="above">At or above</option>
+            <option value="below">At or below</option>
+          </select>
+          <input id="alert-label" type="text" maxlength="40" placeholder="Label" aria-label="Alert label">
+          <button type="button" class="btn btn--ghost" id="add-alert-btn">Add</button>
+        </div>
+        <div class="alert-actions">
+          <button type="button" class="btn btn--ghost" id="tick-btn">Push simulated tick</button>
+        </div>
+        <div class="active-alerts" id="active-alerts"></div>
+        <div class="alert-history" id="alert-history"></div>
+      </div>
     </div>
 
     <div class="modal" id="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
@@ -262,6 +330,21 @@ export function mountApp(root) {
   const importBtn = $("import-btn");
   const exportBtn = $("export-btn");
   const drawingsFile = $("drawings-file");
+  const stateFile = $("state-file");
+  const replayBtn = $("replay-btn");
+  const replayBar = $("replay-bar");
+  const replayRange = $("replay-range");
+  const replayTime = $("replay-time");
+  const replayPlay = $("replay-play");
+  const replaySpeed = $("replay-speed");
+  const alertsBtn = $("alerts-btn");
+  const alertPopover = $("alert-popover");
+  const alertCount = $("alert-count");
+  const alertPrice = $("alert-price");
+  const alertComparison = $("alert-comparison");
+  const alertLabel = $("alert-label");
+  const activeAlerts = $("active-alerts");
+  const alertHistory = $("alert-history");
   const helpModal = $("help-modal");
   const toasts = $("toasts");
   const symbolSelect = $("symbol-select");
@@ -270,6 +353,13 @@ export function mountApp(root) {
   const toolButtons = [...app.querySelectorAll("[data-tool]")];
   const studyInputs = [...app.querySelectorAll("[data-study]")];
   const volumePaneInput = app.querySelector("[data-volume-pane]");
+  const studySelect = $("study-select");
+  const addStudyBtn = $("add-study-btn");
+  const activeStudies = $("active-studies");
+  const compareSelect = $("compare-select");
+  const addCompareBtn = $("add-compare-btn");
+  const clearCompareBtn = $("clear-compare-btn");
+  const activeCompare = $("active-compare");
 
   let legendSignature = "";
   const legendStudyNodes = new Map();
@@ -282,6 +372,79 @@ export function mountApp(root) {
     const label = percentChart ? "Percent" : scaleLabel(mode);
     scaleBtn.textContent = label;
     $("status-scale").textContent = label;
+  }
+
+  function updateStudyCount() {
+    const evaluations = chart?.getStudyEvaluations() ?? [];
+    const legacy = chart ? ["sma20", "sma50", "bb", "rsi"].filter((key) => chart.studies[key]).length : 0;
+    const count = legacy + evaluations.length;
+    studyCount.textContent = String(count);
+    studyCount.hidden = count === 0;
+  }
+
+  function renderActiveStudies() {
+    if (!activeStudies) return;
+    const evaluations = chart?.getStudyEvaluations() ?? [];
+    activeStudies.innerHTML = "";
+    for (const evaluation of evaluations) {
+      const row = document.createElement("div");
+      row.className = "active-study";
+      if (evaluation.error) row.classList.add("is-error");
+      const label = document.createElement("span");
+      label.className = "active-study__name";
+      label.textContent = evaluation.definition.name;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "icon-btn icon-btn--small";
+      remove.setAttribute("aria-label", `Remove ${evaluation.definition.name}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        chart?.removeStudy(evaluation.instance.id);
+        renderActiveStudies();
+      });
+      row.append(label, remove);
+      if (evaluation.error) {
+        const error = document.createElement("span");
+        error.className = "active-study__error";
+        error.textContent = evaluation.error.message;
+        row.append(error);
+      }
+      activeStudies.appendChild(row);
+    }
+    updateStudyCount();
+  }
+
+  let compareSeries = [];
+  const compareColors = ["#7DA9D8", "#D7A45F", "#8ED4C0", "#E27474"];
+
+  function renderCompare() {
+    if (!activeCompare) return;
+    activeCompare.innerHTML = "";
+    for (const series of compareSeries) {
+      const row = document.createElement("div");
+      row.className = "active-study";
+      const name = document.createElement("span");
+      name.className = "active-study__name";
+      name.textContent = series.symbol;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "icon-btn icon-btn--small";
+      remove.setAttribute("aria-label", `Remove ${series.symbol} comparison`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        compareSeries = compareSeries.filter((item) => item.id !== series.id);
+        chart.setCompareSeries(compareSeries);
+        renderCompare();
+      });
+      row.append(name, remove);
+      activeCompare.appendChild(row);
+    }
+  }
+
+  function clearCompare() {
+    compareSeries = [];
+    chart.setCompareSeries([]);
+    renderCompare();
   }
 
   function updateLegend(data) {
@@ -335,7 +498,9 @@ export function mountApp(root) {
     $("status-scale").textContent = scaleLabel(data.scaleMode);
     if (data.symbol) {
       $("status-bars").textContent = `${data.symbol} · ${data.timeframe} · ${data.bars.toLocaleString("en-US")} bars`;
-    }  }
+    }
+    syncReplay(data.replay ?? null);
+  }
 
   function setTheme(theme) {
     const safeTheme = THEME_ORDER.includes(theme) ? theme : "dark";
@@ -360,6 +525,133 @@ export function mountApp(root) {
       node.classList.remove("is-visible");
       setTimeout(() => node.remove(), 220);
     }, 2200);
+  }
+
+  let replayTimer = null;
+  let replayPlaying = false;
+
+  function replayInterval() {
+    return Math.max(80, 420 / Number(replaySpeed.value || 1));
+  }
+
+  function stopReplayTimer() {
+    if (replayTimer) clearInterval(replayTimer);
+    replayTimer = null;
+  }
+
+  function syncReplay(snapshot) {
+    if (!snapshot) {
+      replayBar.hidden = true;
+      replayBtn.setAttribute("aria-pressed", "false");
+      stopReplayTimer();
+      replayPlaying = false;
+      return;
+    }
+    replayBar.hidden = false;
+    replayBtn.setAttribute("aria-pressed", "true");
+    replayRange.max = String(Math.max(0, snapshot.length - 1));
+    if (document.activeElement !== replayRange) replayRange.value = String(snapshot.cursor);
+    replayPlay.textContent = replayPlaying ? "Pause" : "Play";
+    replayTime.textContent = snapshot.time == null ? "—" : new Date(snapshot.time).toISOString().slice(0, 10);
+  }
+
+  function startReplay() {
+    if (!chart.store.length) return;
+    const snapshot = chart.startReplay(Math.max(0, chart.store.length - 80));
+    replayPlaying = false;
+    syncReplay(snapshot);
+    toast("Replay mode: use the cursor or play controls");
+  }
+
+  function toggleReplayPlay() {
+    if (!chart.getReplay()) startReplay();
+    if (!chart.getReplay()) return;
+    replayPlaying = !replayPlaying;
+    stopReplayTimer();
+    if (replayPlaying) {
+      replayTimer = setInterval(() => {
+        const snapshot = chart.stepReplay(1);
+        syncReplay(snapshot);
+        if (!snapshot || snapshot.atEnd) {
+          replayPlaying = false;
+          stopReplayTimer();
+          syncReplay(chart.getReplay());
+        }
+      }, replayInterval());
+    }
+    syncReplay(chart.getReplay());
+  }
+
+  function exitReplay() {
+    stopReplayTimer();
+    replayPlaying = false;
+    chart.stopReplay();
+    syncReplay(null);
+  }
+
+  function renderAlerts() {
+    if (!activeAlerts) return;
+    const alerts = chart.getAlerts();
+    const history = chart.getAlertHistory();
+    alertCount.textContent = String(alerts.filter((alert) => alert.triggeredAt == null).length);
+    activeAlerts.innerHTML = "";
+    for (const alert of alerts) {
+      const row = document.createElement("div");
+      row.className = "alert-row";
+      if (alert.triggeredAt != null) row.classList.add("is-triggered");
+      const name = document.createElement("span");
+      name.className = "alert-row__name";
+      name.textContent = alert.label;
+      const condition = document.createElement("span");
+      condition.className = "alert-row__condition";
+      condition.textContent = `${alert.comparison.replace("-", " ")} ${alert.price}`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "icon-btn icon-btn--small";
+      remove.setAttribute("aria-label", `Remove ${alert.label}`);
+      remove.textContent = "×";
+      remove.addEventListener("click", () => {
+        chart.removeAlert(alert.id);
+        renderAlerts();
+      });
+      row.append(name, condition, remove);
+      activeAlerts.appendChild(row);
+    }
+    alertHistory.innerHTML = "";
+    for (const event of history.slice(-5).reverse()) {
+      const item = document.createElement("div");
+      item.className = "alert-history__item";
+      item.textContent = `${new Date(event.time).toISOString().slice(0, 10)} · ${event.message}`;
+      alertHistory.appendChild(item);
+    }
+  }
+
+  function positionPopover(popover, trigger) {
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 24);
+    popover.style.width = `${width}px`;
+    popover.style.left = `${Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12))}px`;
+    popover.style.top = `${rect.bottom + 8}px`;
+  }
+
+  function openAlerts() {
+    positionPopover(alertPopover, alertsBtn);
+    alertPopover.hidden = false;
+    alertsBtn.setAttribute("aria-expanded", "true");
+    alertPrice.value = String(chart.store.last()?.c?.toFixed(2) ?? "");
+    renderAlerts();
+    document.addEventListener("pointerdown", onAlertOutside, true);
+  }
+
+  function closeAlerts() {
+    alertPopover.hidden = true;
+    alertsBtn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", onAlertOutside, true);
+  }
+
+  function onAlertOutside(event) {
+    if (alertPopover.contains(event.target) || alertsBtn.contains(event.target)) return;
+    closeAlerts();
   }
 
   function openIndicators() {
@@ -431,12 +723,14 @@ export function mountApp(root) {
     },
     onStudies: (studies) => {
       for (const input of studyInputs) input.checked = !!studies[input.dataset.study];
-      const count = ["sma20", "sma50", "bb", "rsi"].filter((key) => studies[key]).length;
-      studyCount.textContent = String(count);
-      studyCount.hidden = count === 0;
+      renderActiveStudies();
     },
     onScale: (mode) => {
       updateScaleButton(mode);
+    },
+    onAlert: (events) => {
+      for (const event of events) toast(`Alert: ${event.message}`);
+      renderAlerts();
     },
     onSymbol: ({ symbol, timeframe }) => {
       symbolSelect.value = symbol;
@@ -454,12 +748,19 @@ export function mountApp(root) {
 
   setTheme(savedTheme);
   updateScaleButton("linear");
+  renderActiveStudies();
+  renderAlerts();
+  renderCompare();
 
-  symbolSelect.addEventListener("change", () => chart.setSymbol(symbolSelect.value));
+  symbolSelect.addEventListener("change", () => {
+    clearCompare();
+    chart.setSymbol(symbolSelect.value);
+  });
   chartTypeSelect.addEventListener("change", () => chart.setChartType(chartTypeSelect.value));
   timeframeButtons.forEach((button) => {
     button.addEventListener("click", () => {
       timeframeButtons.forEach((item) => item.classList.toggle("is-active", item === button));
+      clearCompare();
       chart.setTimeframe(button.dataset.timeframe);
     });
   });
@@ -508,6 +809,31 @@ export function mountApp(root) {
     setTimeout(() => URL.revokeObjectURL(url), 0);
     toast("Drawings exported");
   });
+  $("save-state-btn").addEventListener("click", () => {
+    const blob = new Blob([chart.exportStateString()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `chart-template-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    toast("Chart template saved");
+  });
+  $("load-state-btn").addEventListener("click", () => stateFile.click());
+  stateFile.addEventListener("change", async () => {
+    const file = stateFile.files?.[0];
+    if (!file) return;
+    const raw = await file.text();
+    const loaded = chart.importState(raw);
+    if (!loaded) {
+      toast("That file is not a valid chart template");
+    } else {
+      renderActiveStudies();
+      setTheme(chart.themeName);
+      toast("Chart template loaded");
+    }
+    stateFile.value = "";
+  });
   indicatorsBtn.addEventListener("click", () => {
     if (popover.hidden) openIndicators();
     else closeIndicators();
@@ -517,6 +843,77 @@ export function mountApp(root) {
     input.addEventListener("change", () => chart.setStudy(input.dataset.study, input.checked));
   });
   volumePaneInput?.addEventListener("change", () => chart.setVolumePane(volumePaneInput.checked));
+  addStudyBtn.addEventListener("click", () => {
+    chart.addStudy(studySelect.value);
+    renderActiveStudies();
+    toast(`Added ${studySelect.options[studySelect.selectedIndex]?.text ?? "study"}`);
+  });
+  addCompareBtn.addEventListener("click", () => {
+    const symbol = compareSelect.value;
+    if (!symbol || compareSeries.some((series) => series.symbol === symbol)) return;
+    const bars = chart.feed.snapshot?.(symbol, chart.timeframe);
+    if (!bars?.length) {
+      toast(`No comparison data for ${symbol}`);
+      return;
+    }
+    const series = {
+      id: `compare-${symbol}`,
+      symbol,
+      bars,
+      normalization: "percent",
+      color: compareColors[compareSeries.length % compareColors.length],
+    };
+    compareSeries = [...compareSeries, series];
+    chart.setCompareSeries(compareSeries);
+    renderCompare();
+    toast(`Comparing ${symbol}`);
+  });
+  clearCompareBtn.addEventListener("click", clearCompare);
+  replayBtn.addEventListener("click", () => {
+    if (chart.getReplay()) exitReplay();
+    else startReplay();
+  });
+  replayPlay.addEventListener("click", toggleReplayPlay);
+  $("replay-back").addEventListener("click", () => syncReplay(chart.stepReplay(-1)));
+  $("replay-forward").addEventListener("click", () => syncReplay(chart.stepReplay(1)));
+  replayRange.addEventListener("input", () => syncReplay(chart.seekReplay(Number(replayRange.value))));
+  replaySpeed.addEventListener("change", () => {
+    if (replayPlaying) {
+      stopReplayTimer();
+      replayTimer = setInterval(() => {
+        const snapshot = chart.stepReplay(1);
+        syncReplay(snapshot);
+        if (!snapshot || snapshot.atEnd) {
+          replayPlaying = false;
+          stopReplayTimer();
+          syncReplay(chart.getReplay());
+        }
+      }, replayInterval());
+    }
+  });
+  $("replay-exit").addEventListener("click", exitReplay);
+  alertsBtn.addEventListener("click", () => {
+    if (alertPopover.hidden) openAlerts();
+    else closeAlerts();
+  });
+  $("close-alerts").addEventListener("click", closeAlerts);
+  $("add-alert-btn").addEventListener("click", () => {
+    const price = Number(alertPrice.value);
+    if (!Number.isFinite(price)) {
+      toast("Enter a valid alert price");
+      return;
+    }
+    chart.addAlert(price, alertComparison.value, alertLabel.value.trim() || "Price alert");
+    alertLabel.value = "";
+    renderAlerts();
+    toast("Alert added");
+  });
+  $("tick-btn").addEventListener("click", () => {
+    const last = chart.store.last();
+    if (!last) return;
+    chart.pushBar(nextStreamingBar(last));
+    renderAlerts();
+  });
   $("help-btn").addEventListener("click", openHelp);
   $("close-help").addEventListener("click", closeHelp);
   helpModal.querySelector("[data-close-modal]").addEventListener("click", closeHelp);

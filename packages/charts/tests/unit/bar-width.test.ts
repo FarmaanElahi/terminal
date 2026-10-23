@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BAR_WIDTH_RATIO, MAX_BAR_WIDTH, barSlotWidth, fullBarSlotWidth } from "../../src/render/bar-width.js";
+import { BAR_WIDTH_RATIO, MAX_BAR_WIDTH, barSlotWidth, fullBarSlotWidth, gappedBarSlotWidth } from "../../src/render/bar-width.js";
 
 describe("shared bar-slot width", () => {
   it("keeps candle bodies and column studies on the same width contract", () => {
@@ -26,5 +26,13 @@ describe("shared bar-slot width", () => {
     expect(fullBarSlotWidth(8)).toBe(8);
     expect(fullBarSlotWidth(8.4)).toBe(8.4);
     expect(fullBarSlotWidth(0.4)).toBe(1);
+  });
+
+  it("keeps a fixed pixel gap for near-full volume columns", () => {
+    expect(gappedBarSlotWidth(8, 1)).toBe(7);
+    expect(gappedBarSlotWidth(8.4, 1)).toBeCloseTo(7.4);
+    expect(gappedBarSlotWidth(42, 1)).toBe(41);
+    expect(gappedBarSlotWidth(1, 1)).toBe(1);
+    expect(gappedBarSlotWidth(8, 0)).toBe(8);
   });
 });

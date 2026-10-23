@@ -59,8 +59,10 @@ export interface StudyPlotSchema {
   aligned?: boolean;
   /** Color columns/histograms per bar direction unless the instance overrides the plot color. */
   colorByDirection?: boolean;
-  /** Fill the full bar slot so adjacent columns touch (for volume-style histograms). */
+  /** Use the full bar slot instead of the candle-style gapped ratio. */
   slotWidth?: boolean;
+  /** Fixed pixel gap between slot-width columns; volume uses 1px. */
+  slotGap?: number;
 }
 
 export interface StudyFillSchema {

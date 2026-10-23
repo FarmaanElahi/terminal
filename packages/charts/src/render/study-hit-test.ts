@@ -5,7 +5,7 @@ import type { StudyEvaluation } from "../core/study-types.js";
 import type { RenderState } from "./renderer.js";
 import { resolvedStudyPriceLabels } from "./renderer.js";
 import { createStudyScale, normalizedStudyScale, studyBandRect } from "./study-renderer.js";
-import { barSlotWidth, fullBarSlotWidth } from "./bar-width.js";
+import { barSlotWidth, gappedBarSlotWidth } from "./bar-width.js";
 import { studyAreaSegments, studyPlotGlyphs, studyPlotPath } from "./study-plot-path.js";
 
 export interface StudyPlotHit {
@@ -152,7 +152,7 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
       if (type === "columns" || type === "histogram") {
         const widthScale = (style.width ?? 1) / Math.max(0.5, plot.width ?? 1);
         const width = plot.slotWidth
-          ? fullBarSlotWidth(timeScale.barSpacing)
+          ? gappedBarSlotWidth(timeScale.barSpacing, plot.slotGap ?? 0)
           : barSlotWidth(timeScale.barSpacing, widthScale);
         for (let offset = 0; offset < values.length; offset += 1) {
           const value = values[offset];

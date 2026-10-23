@@ -2,7 +2,7 @@
 
 import { clamp } from "../core/utils.js";
 import { resolveStudyColor } from "../core/study-definitions.js";
-import { barSlotWidth, fullBarSlotWidth } from "./bar-width.js";
+import { barSlotWidth, gappedBarSlotWidth } from "./bar-width.js";
 import { studyAreaSegments, studyPlotGlyphs, studyPlotPath } from "./study-plot-path.js";
 import { PriceScale } from "../core/scale.js";
 import type { PreparedSeries } from "../core/chart-types.js";
@@ -312,7 +312,7 @@ function drawStudy(
     if (type === "columns" || type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
       const width = plot.slotWidth
-        ? fullBarSlotWidth(state.timeScale.barSpacing)
+        ? gappedBarSlotWidth(state.timeScale.barSpacing, plot.slotGap ?? 0)
         : barSlotWidth(state.timeScale.barSpacing, widthScale);
       const colorByDirection =
         plot.colorByDirection === true &&
@@ -536,7 +536,7 @@ function drawBandStudy(
     if (type === "columns" || type === "histogram") {
       const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
       const width = plot.slotWidth
-        ? fullBarSlotWidth(state.timeScale.barSpacing)
+        ? gappedBarSlotWidth(state.timeScale.barSpacing, plot.slotGap ?? 0)
         : barSlotWidth(state.timeScale.barSpacing, widthScale);
       ctx.globalAlpha = opacity;
       for (let offset = 0; offset < values.length; offset += 1) {

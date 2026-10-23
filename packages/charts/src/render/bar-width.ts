@@ -15,10 +15,15 @@ export function barSlotWidth(barSpacing: number, scale = 1): number {
 }
 
 /**
- * Width for studies that intentionally fill their bar slot. Normal column
- * studies, including volume, use the gapped `barSlotWidth` contract instead.
+ * Width for studies that intentionally fill their bar slot. Slot-width studies
+ * may subtract a fixed `slotGap`; normal columns use `barSlotWidth` instead.
  */
 export function fullBarSlotWidth(barSpacing: number): number {
   if (!Number.isFinite(barSpacing) || barSpacing <= 0) return 1;
   return Math.max(1, barSpacing);
+}
+
+/** Near-full columns with a fixed pixel gap; used by volume. */
+export function gappedBarSlotWidth(barSpacing: number, gap = 1): number {
+  return Math.max(1, fullBarSlotWidth(barSpacing) - Math.max(0, gap));
 }

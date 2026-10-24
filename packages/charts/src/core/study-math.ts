@@ -335,9 +335,10 @@ export function adx(bars: readonly Bar[], period = 14): AdxResult {
         const dx = (Math.abs(plus - minus) / sum) * 100;
         dxSum += dx;
         dxCount += 1;
-        if (dxCount === 1) adxOut[i] = dx;
-        else if (dxCount <= p) adxOut[i] = dxSum / dxCount;
-        else {
+        if (dxCount === p) {
+          // Standard Wilder seed: first ADX is the mean of the first p DX values.
+          adxOut[i] = dxSum / p;
+        } else if (dxCount > p) {
           const previousAdx = adxOut[i - 1];
           if (previousAdx != null) adxOut[i] = (previousAdx * (p - 1) + dx) / p;
         }

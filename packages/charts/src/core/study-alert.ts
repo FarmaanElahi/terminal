@@ -11,7 +11,7 @@ import {
 import { SYMBOL_INFO, symbolSession } from "./data.js";
 import { parseTimeframe } from "./timeframe.js";
 import { studyRegistry } from "./study-definitions.js";
-import { studyPlotIsAlertable } from "./study-types.js";
+import { studyPlotIsAlertable, studyPlotIsAlertableForInstance } from "./study-types.js";
 import type { StudyDefinition, StudyEvaluation, StudyInstance } from "./study-types.js";
 import type { Bar, VisibleRange } from "./types.js";
 
@@ -50,6 +50,40 @@ export function createStudyPlotOperand(
   };
 }
 
+/** Stable anchor identity for anchored studies; empty for ordinary studies. */
+export function studyAlertAnchorId(
+  definition: StudyDefinition,
+  instance: StudyInstance,
+): string | null {
+  if (definition.viewportDependency !== "anchor") return null;
+  const anchorTime = instance.inputs.anchorTime;
+  if (typeof anchorTime === "number" && Number.isFinite(anchorTime) && anchorTime > 0) {
+    return `time:${anchorTime}`;
+  }
+  const anchor = instance.inputs.anchor;
+  if (anchor === "visible-start") return null;
+  return typeof anchor === "string" ? `mode:${anchor}` : "mode:first-bar";
+}
+
+/** True when an instance output may become a plot-alert operand. */
+export function studyInstancePlotIsAlertable(
+  evaluation: StudyEvaluation,
+  plotId: string,
+): boolean {
+  if (evaluation.error) return false;
+  if (evaluation.definition.alertable === false) return false;
+  const anchorTime = evaluation.instance.inputs.anchorTime;
+  if (
+    evaluation.definition.viewportDependency === "anchor"
+    && evaluation.instance.inputs.anchor === "visible-start"
+    && !(typeof anchorTime === "number" && Number.isFinite(anchorTime) && anchorTime > 0)
+  ) {
+    return false;
+  }
+  const plot = evaluation.result.plots[plotId];
+  return studyPlotIsAlertableForInstance(evaluation.definition, evaluation.instance, plotId, plot);
+}
+
 export function alertIsInChartScope(
   definition: import("@terminal/alerts-core").AlertDefinition,
   symbol: string,
@@ -71,6 +105,14 @@ export function createStudyPlotResolver(): StudyPlotResolver {
           error: {
             code: "invalid-inputs",
             message: `Unknown study type "${request.studyType}".`,
+          },
+        };
+      }
+      if (definition.alertable === false) {
+        return {
+          error: {
+            code: "invalid-inputs",
+            message: `${definition.shortName} has no alertable plot outputs.`,
           },
         };
       }

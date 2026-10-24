@@ -10,15 +10,15 @@ Template: `TEMPLATE.md`
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
-| T02 | Scales/axes/viewport | complete | PASS | Step 2 in progress | Step 4 gated |
+| T02 | Scales/axes/viewport | complete | PASS | Step 2 B1 fix | Step 4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
 | T04 | Chart types/volume/themes | pending | — | — | — |
-| T05 | Study runtime/values | complete | CONDITIONAL PASS — P0 fixes | — | live value parity blocked |
+| T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a committed | live value parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
 | T07 | Gestures/commands | complete | PASS | queued after T02/T03 | — |
 | T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | authorized scope queued | live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | complete | PASS | committed | plan-gated surfaces |
-| T10 | Persistence/workspace/templates | complete | Gate A REA in progress | — | live save/template gap |
+| T10 | Persistence/workspace/templates | frozen | deferred to post-spine | — | live save/template gap |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
 | T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 committed | — |
 | T13 | Hardening/cutover | pending | — | — | — |

@@ -126,8 +126,8 @@ describe("study pane and scale policy", () => {
     expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
 
     const macd = engine.evaluateOne(studyRegistry.create("macd"), context);
-    const percent = createStudyScale(macd, pane, { from: 0, to: bars.length - 1 }, series);
-    expect(percent.labelMode).toBe("percent");
+    const priceDifference = createStudyScale(macd, pane, { from: 0, to: bars.length - 1 }, series);
+    expect(priceDifference.labelMode).toBe("price");
     expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
 
     const sma = engine.evaluateOne({ ...studyRegistry.create("sma"), pane: "separate", scale: "price" }, context);

@@ -46,6 +46,7 @@ import {
   numberInput,
   sourceSeries,
   stringInput,
+  StudyPlotDisplayTarget,
 } from "./study-types.js";
 
 const sourceInput = {
@@ -133,13 +134,17 @@ function stochasticOf(values: readonly (number | null)[], length = 14, smooth = 
   for (let index = length - 1; index < values.length; index += 1) {
     let high = -Infinity;
     let low = Infinity;
+    let valid = true;
     for (let cursor = index - length + 1; cursor <= index; cursor += 1) {
       const value = values[cursor];
-      if (value != null) {
-        high = Math.max(high, value);
-        low = Math.min(low, value);
+      if (value == null || !Number.isFinite(value)) {
+        valid = false;
+        break;
       }
+      high = Math.max(high, value);
+      low = Math.min(low, value);
     }
+    if (!valid) continue;
     const current = values[index];
     if (current != null && Number.isFinite(high) && Number.isFinite(low)) {
       k[index] = high === low ? 50 : ((current - low) / (high - low)) * 100;
@@ -280,7 +285,8 @@ const definitions: StudyDefinition[] = [
     plots: [line("hma", "HMA", "accent")],
     pane: "main",
     scale: "price",
-    warmup: 20,
+    warmup: 22,
+    plotWarmup: { hma: 22 },
     calculate: (context, inputs) => ({
       plots: { hma: nullable(hma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
@@ -355,10 +361,14 @@ const definitions: StudyDefinition[] = [
     shortName: "BBW",
     category: "volatility",
     inputs: [sourceInput, period("length", "Length", 20), period("multiplier", "Std dev", 2, 0, 10)],
-    plots: [line("bbw", "BBW", "series")],
+    plots: [{ ...line("bbw", "BBW", "series"), format: "percent", valueDomain: "percent", unit: "%", warmup: 19 }],
     pane: "separate",
     scale: "percent",
+    valueDomain: "percent",
+    unit: "%",
+    precision: 2,
     warmup: 20,
+    plotWarmup: { bbw: 19 },
     calculate: (context, inputs) => {
       const bands = bollinger(
         sourceSeries(context.bars, stringInput(inputs, "source", "close")),
@@ -382,10 +392,14 @@ const definitions: StudyDefinition[] = [
     shortName: "BBP",
     category: "volatility",
     inputs: [sourceInput, period("length", "Length", 20), period("multiplier", "Std dev", 2, 0, 10)],
-    plots: [line("bbp", "BBP", "accent")],
+    plots: [{ ...line("bbp", "BBP", "accent"), format: "percent", valueDomain: "percent", unit: "%", warmup: 19 }],
     pane: "separate",
     scale: "percent",
+    valueDomain: "percent",
+    unit: "%",
+    precision: 2,
     warmup: 20,
+    plotWarmup: { bbp: 19 },
     calculate: (context, inputs) => {
       const source = sourceSeries(context.bars, stringInput(inputs, "source", "close"));
       const bands = bollinger(source, numberInput(inputs, "length", 20), numberInput(inputs, "multiplier", 2));
@@ -422,10 +436,25 @@ const definitions: StudyDefinition[] = [
     shortName: "ST",
     category: "volatility",
     inputs: [period("length", "ATR length", 10), period("multiplier", "Multiplier", 3, 0, 20)],
-    plots: [line("line", "SuperTrend", "accent"), columns("direction", "Direction", "up")],
+    plots: [
+      { ...line("line", "SuperTrend", "accent"), valueDomain: "price", unit: "price" },
+      {
+        ...columns("direction", "Direction", "up"),
+        structural: true,
+        alertable: false,
+        outputKind: "structural",
+        display: StudyPlotDisplayTarget.None,
+        valueDomain: "flag",
+        unit: "flag",
+        warmup: 0,
+      },
+    ],
     pane: "main",
     scale: "price",
+    valueDomain: "price",
+    unit: "price",
     warmup: 10,
+    plotWarmup: { line: 9, direction: 0 },
     calculate: (context, inputs) => {
       const result = superTrend(context.bars, numberInput(inputs, "length", 10), numberInput(inputs, "multiplier", 3));
       return { plots: { line: nullable(result.line), direction: numbers(result.direction) } };
@@ -486,16 +515,33 @@ const definitions: StudyDefinition[] = [
         id: "anchor",
         label: "Anchor",
         type: "enum",
-        default: "visible-start",
-        options: ["visible-start", "first-bar"],
+        default: "first-bar",
+        options: ["first-bar", "visible-start"],
       },
+      { id: "anchorTime", label: "Anchor time (ms, 0 = first bar)", type: "number", default: 0, min: 0, step: 1 },
     ],
-    plots: [line("avwap", "Anchored VWAP", "sma20")],
+    plots: [{ ...line("avwap", "Anchored VWAP", "sma20"), valueDomain: "price", unit: "price", warmup: 0 }],
     pane: "main",
     scale: "price",
+    valueDomain: "price",
+    unit: "price",
+    viewportDependency: "anchor",
     warmup: 1,
+    plotWarmup: { avwap: 0 },
     calculate: (context, inputs) => {
-      const anchor = stringInput(inputs, "anchor", "visible-start") === "first-bar" ? 0 : context.visible.from;
+      const anchorTime = numberInput(inputs, "anchorTime", 0);
+      let anchor = 0;
+      if (anchorTime > 0) {
+        for (let index = context.bars.length - 1; index >= 0; index -= 1) {
+          const bar = context.bars[index];
+          if (bar && bar.t <= anchorTime) {
+            anchor = index;
+            break;
+          }
+        }
+      } else if (stringInput(inputs, "anchor", "first-bar") === "visible-start") {
+        anchor = context.visible.from;
+      }
       return { plots: { avwap: nullable(volumeWeightedAveragePrice(context.bars, anchor)) } };
     },
   },
@@ -508,6 +554,10 @@ const definitions: StudyDefinition[] = [
     plots: [],
     pane: "separate",
     scale: "volume",
+    valueDomain: "price",
+    unit: "price/volume",
+    alertable: false,
+    viewportDependency: "visible-range",
     warmup: 1,
     calculate: (context, inputs) => ({
       plots: {},
@@ -528,6 +578,10 @@ const definitions: StudyDefinition[] = [
     plots: [],
     pane: "separate",
     scale: "volume",
+    valueDomain: "price",
+    unit: "price/volume",
+    alertable: false,
+    viewportDependency: "visible-range",
     warmup: 1,
     calculate: (context, inputs) => {
       const end = context.visible.to;
@@ -546,6 +600,10 @@ const definitions: StudyDefinition[] = [
     plots: [],
     pane: "separate",
     scale: "volume",
+    valueDomain: "price",
+    unit: "price/volume",
+    alertable: false,
+    viewportDependency: "visible-range",
     warmup: 1,
     calculate: (context, inputs) => ({
       plots: {},
@@ -581,6 +639,9 @@ const definitions: StudyDefinition[] = [
     plots: [],
     pane: "main",
     scale: "price",
+    valueDomain: "price",
+    unit: "price",
+    alertable: false,
     warmup: 1,
     calculate: (context) => {
       const bars = context.bars;
@@ -607,10 +668,13 @@ const definitions: StudyDefinition[] = [
     shortName: "OBV",
     category: "volume",
     inputs: [],
-    plots: [line("obv", "OBV", "series")],
+    plots: [{ ...line("obv", "OBV", "series"), format: "volume", valueDomain: "volume", unit: "volume", warmup: 0 }],
     pane: "separate",
-    scale: "volume",
+    scale: "price",
+    valueDomain: "volume",
+    unit: "volume",
     warmup: 1,
+    plotWarmup: { obv: 0 },
     calculate: (context) => ({ plots: { obv: numbers(onBalanceVolume(context.bars)) } }),
   },
   {
@@ -619,10 +683,14 @@ const definitions: StudyDefinition[] = [
     shortName: "CMF",
     category: "volume",
     inputs: [period("length", "Length", 20)],
-    plots: [histogram("cmf", "CMF", "series")],
+    plots: [{ ...histogram("cmf", "CMF", "series"), format: "number", valueDomain: "ratio", unit: "ratio", warmup: 19 }],
     pane: "separate",
-    scale: "percent",
+    scale: "price",
+    valueDomain: "ratio",
+    unit: "ratio",
+    precision: 3,
     warmup: 20,
+    plotWarmup: { cmf: 19 },
     calculate: (context, inputs) => ({
       plots: { cmf: nullable(chaikinMoneyFlow(context.bars, numberInput(inputs, "length", 20))) },
     }),
@@ -633,10 +701,13 @@ const definitions: StudyDefinition[] = [
     shortName: "CHO",
     category: "volume",
     inputs: [period("fast", "Fast", 3), period("slow", "Slow", 10)],
-    plots: [line("cho", "CHO", "series")],
+    plots: [{ ...line("cho", "CHO", "series"), format: "volume", valueDomain: "volume", unit: "volume", warmup: 9 }],
     pane: "separate",
-    scale: "volume",
+    scale: "price",
+    valueDomain: "volume",
+    unit: "volume",
     warmup: 10,
+    plotWarmup: { cho: 9 },
     calculate: (context, inputs) => ({
       plots: { cho: nullable(chaikinOscillator(context.bars, numberInput(inputs, "fast", 3), numberInput(inputs, "slow", 10))) },
     }),
@@ -656,7 +727,10 @@ const definitions: StudyDefinition[] = [
     fills: [{ from: "spanA", to: "spanB", color: "seriesSoft", opacity: 0.6 }],
     pane: "main",
     scale: "price",
-    warmup: 52,
+    valueDomain: "price",
+    unit: "price",
+    warmup: 77,
+    plotWarmup: { tenkan: 8, kijun: 25, spanA: 51, spanB: 77 },
     calculate: (context, inputs) => {
       const high = context.bars.map((bar) => bar.h);
       const low = context.bars.map((bar) => bar.l);
@@ -676,6 +750,9 @@ const definitions: StudyDefinition[] = [
     plots: [],
     pane: "main",
     scale: "price",
+    valueDomain: "price",
+    unit: "price",
+    alertable: false,
     warmup: 1,
     calculate: (context) => {
       const lastIndex = context.bars.length - 1;
@@ -741,10 +818,25 @@ const definitions: StudyDefinition[] = [
     shortName: "BASE",
     category: "breadth",
     inputs: [period("lookback", "Lookback", 20), period("tolerance", "Tolerance %", 2, 0, 100)],
-    plots: [columns("base", "Base", "accent")],
+    plots: [{
+      ...columns("base", "Base", "accent"),
+      format: "number",
+      valueDomain: "flag",
+      unit: "flag",
+      precision: 0,
+      warmup: 19,
+      structural: true,
+      alertable: false,
+      outputKind: "structural",
+      display: StudyPlotDisplayTarget.None,
+    }],
     pane: "separate",
-    scale: "percent",
+    scale: "price",
+    valueDomain: "flag",
+    unit: "flag",
+    precision: 0,
     warmup: 20,
+    plotWarmup: { base: 19 },
     calculate: (context, inputs) => ({
       plots: {
         base: nullable(baseSeries(
@@ -775,10 +867,18 @@ const definitions: StudyDefinition[] = [
     shortName: "MACD",
     category: "momentum",
     inputs: [sourceInput, period("fast", "Fast", 12), period("slow", "Slow", 26), period("signal", "Signal", 9)],
-    plots: [line("macd", "MACD", "series"), line("signal", "Signal", "accent"), histogram("histogram", "Histogram", "up")],
+    plots: [
+      { ...line("macd", "MACD", "series"), format: "number", valueDomain: "price", unit: "price", warmup: 25 },
+      { ...line("signal", "Signal", "accent"), format: "number", valueDomain: "price", unit: "price", warmup: 33 },
+      { ...histogram("histogram", "Histogram", "up"), format: "number", valueDomain: "price", unit: "price", warmup: 33 },
+    ],
     pane: "separate",
-    scale: "percent",
+    scale: "price",
+    valueDomain: "price",
+    unit: "price",
+    precision: 2,
     warmup: 35,
+    plotWarmup: { macd: 25, signal: 33, histogram: 33 },
     calculate: (context, inputs) => {
       const result = macd(
         sourceSeries(context.bars, stringInput(inputs, "source", "close")),
@@ -810,10 +910,13 @@ const definitions: StudyDefinition[] = [
     shortName: "STOCHRSI",
     category: "momentum",
     inputs: [sourceInput, period("rsiLength", "RSI length", 14), period("length", "Stochastic length", 14), period("smooth", "Smooth", 3)],
-    plots: [line("k", "%K", "series"), line("d", "%D", "accent")],
+    plots: [{ ...line("k", "%K", "series"), warmup: 27 }, { ...line("d", "%D", "accent"), warmup: 29 }],
     pane: "separate",
     scale: "bounded",
-    warmup: 28,
+    valueDomain: "oscillator",
+    unit: "index",
+    warmup: 29,
+    plotWarmup: { k: 27, d: 29 },
     calculate: (context, inputs) => {
       const source = rsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "rsiLength", 14));
       const result = stochasticOf(source, numberInput(inputs, "length", 14), numberInput(inputs, "smooth", 3));
@@ -826,10 +929,14 @@ const definitions: StudyDefinition[] = [
     shortName: "CCI",
     category: "momentum",
     inputs: [period("length", "Length", 20)],
-    plots: [line("cci", "CCI", "series")],
+    plots: [{ ...line("cci", "CCI", "series"), format: "number", valueDomain: "oscillator", unit: "index", warmup: 19 }],
     pane: "separate",
-    scale: "bounded",
+    scale: "price",
+    valueDomain: "oscillator",
+    unit: "index",
+    precision: 1,
     warmup: 20,
+    plotWarmup: { cci: 19 },
     calculate: (context, inputs) => ({
       plots: { cci: nullable(cci(context.bars, numberInput(inputs, "length", 20))) },
     }),
@@ -869,10 +976,14 @@ const definitions: StudyDefinition[] = [
     shortName: "TSI",
     category: "momentum",
     inputs: [sourceInput, period("long", "Long", 25), period("short", "Short", 13)],
-    plots: [line("tsi", "TSI", "series")],
+    plots: [{ ...line("tsi", "TSI", "series"), format: "number", valueDomain: "oscillator", unit: "index", warmup: 37 }],
     pane: "separate",
-    scale: "bounded",
+    scale: "price",
+    valueDomain: "oscillator",
+    unit: "index",
+    precision: 1,
     warmup: 38,
+    plotWarmup: { tsi: 37 },
     calculate: (context, inputs) => ({
       plots: {
         tsi: nullable(tsi(
@@ -917,10 +1028,14 @@ const definitions: StudyDefinition[] = [
     shortName: "WPR",
     category: "momentum",
     inputs: [period("length", "Length", 14)],
-    plots: [line("wpr", "%R", "series")],
+    plots: [{ ...line("wpr", "%R", "series"), format: "number", valueDomain: "oscillator", unit: "%R", warmup: 13 }],
     pane: "separate",
-    scale: "bounded",
+    scale: "price",
+    valueDomain: "oscillator",
+    unit: "%R",
+    precision: 1,
     warmup: 14,
+    plotWarmup: { wpr: 13 },
     calculate: (context, inputs) => ({
       plots: { wpr: nullable(williamsR(context.bars, numberInput(inputs, "length", 14))) },
     }),

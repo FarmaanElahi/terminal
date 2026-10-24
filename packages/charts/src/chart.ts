@@ -1,7 +1,7 @@
 import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js";
 import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
-import { chartTypeOption, isChartType, isCloseOnlyChartType } from "./core/chart-types.js";
-import type { ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
+import { chartTypeOption, isChartType, isCloseOnlyChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
+import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
   AlertCreateInput,
@@ -21,7 +21,7 @@ import type { ReplaySnapshot } from "./core/replay.js";
 import { StudyEngine } from "./core/study-engine.js";
 import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
 import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
-import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema } from "./core/study-types.js";
+import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyScale } from "./core/study-types.js";
 import {
   effectiveStudyConfig,
   normalizeStudyConfig,
@@ -71,6 +71,8 @@ import {
   copyDrawing,
   createDrawing,
   drawingBounds,
+  drawingCapabilities,
+  drawingSettingsTabs,
   drawingTool,
   effectiveDrawingStyle,
   hitTest,
@@ -81,7 +83,9 @@ import {
   screenPoints,
   serializeDrawingDocument,
 } from "./core/drawings.js";
-import type { DrawingPatch } from "./core/drawings.js";
+import type { DrawingCapabilities, DrawingPatch, DrawingSettingsTab, DrawingToolDefinition } from "./core/drawings.js";
+import { SHORTCUTS } from "./core/shortcuts.js";
+import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
 import { defaultVisibleBars, formatTimeframe, timeframeEquals } from "./core/timeframe.js";
 import {
@@ -341,8 +345,14 @@ export interface AtlasChartOptions {
   compare?: CompareSeries[];
   /** Optional shell prompt for text/callout drawings. Return null to cancel. */
   onTextRequest?: (tool: DrawingType) => string | null;
-  /** Optional storage override (for tests or non-browser hosts). */
+  /**
+   * Opt-in persistence. Default `false` means the chart performs no storage
+   * reads or writes. `key` should be unique per chart instance.
+   */
+  persistence?: false | { storage?: Storage; key: string };
+  /** @deprecated Use `persistence`. */
   storage?: Storage | null;
+  /** @deprecated Use `persistence`. */
   storageKey?: string;
   telemetry?: TelemetrySink;
   onLegend?: (payload: LegendPayload) => void;
@@ -368,6 +378,147 @@ export interface AtlasChartOptions {
   onDrawings?: (payload: DrawingsPayload) => void;
   onPaneLayout?: (payload: PaneLayoutPayload) => void;
   onError?: (error: unknown) => void;
+}
+
+/** Semantic version of the public chart API implemented by this package. */
+export const ATLAS_CHART_API_VERSION = "0.1.0";
+
+export type AtlasChartReadyState = "idle" | "loading" | "ready" | "error" | "destroyed";
+
+export type AtlasChartErrorCode =
+  | "feed"
+  | "timeframe"
+  | "import"
+  | "render"
+  | "destroy"
+  | "unknown";
+
+export class AtlasChartError extends Error {
+  readonly code: AtlasChartErrorCode;
+  readonly recoverable: boolean;
+  override readonly cause?: unknown;
+
+  constructor(
+    code: AtlasChartErrorCode,
+    message: string,
+    options: { cause?: unknown; recoverable?: boolean } = {},
+  ) {
+    super(message);
+    this.name = "AtlasChartError";
+    this.code = code;
+    this.cause = options.cause;
+    this.recoverable = options.recoverable ?? code !== "destroy";
+  }
+}
+
+export type Unsubscribe = () => void;
+
+export interface AtlasChartEventMap {
+  symbol: SymbolPayload;
+  chartType: ChartType;
+  loading: LoadingPayload;
+  error: AtlasChartError;
+  legend: LegendPayload;
+  status: StatusPayload;
+  history: HistoryPayload;
+  selection: SelectionPayload;
+  tool: ChartTool;
+  scale: PriceScaleMode;
+  alert: AlertEvent[];
+  alerts: AlertsPayload;
+  settings: ChartSettings;
+  crosshair: CrosshairPayload | null;
+  viewport: ViewportPayload;
+  drawings: DrawingsPayload;
+  drawingSettings: DrawingSettingsPayload;
+  studySettings: StudySettingsPayload;
+  timeframeConfig: TimeframeConfigPayload;
+  paneLayout: PaneLayoutPayload;
+}
+
+export interface ChartCapabilities {
+  chartTypes: readonly ChartType[];
+  studies: readonly string[];
+  drawingTools: readonly DrawingType[];
+  timeframes: readonly Timeframe[];
+  panes: boolean;
+  compare: boolean;
+  replay: boolean;
+  /** True only when an alert provider is attached. */
+  alerts: boolean;
+  customStudies: boolean;
+}
+
+export interface AtlasChartState {
+  version: string;
+  ready: boolean;
+  readyState: AtlasChartReadyState;
+  loading: boolean;
+  symbol: string;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  theme: ThemeName;
+  viewport: ViewportSnapshot;
+  panes: {
+    layout: PaneLayoutState;
+    scaleControls: PaneScaleControl[];
+    maximizedPaneId: string | null;
+  };
+  legend: LegendPayload | null;
+  status: StatusPayload;
+  capabilities: ChartCapabilities;
+  persistence: { enabled: boolean; key: string | null };
+}
+
+export interface DrawingEditor {
+  begin(drawingId: string): boolean;
+  preview(patch: DrawingPatch): boolean;
+  commit(): boolean;
+  cancel(): boolean;
+  bounds(): { left: number; right: number; top: number; bottom: number } | null;
+  pointAt(drawingId: string): ChartPoint | null;
+}
+
+export interface StudyCatalogEntry {
+  id: string;
+  name: string;
+  shortName: string;
+  category: StudyCategory;
+  inputs: readonly StudyInputSchema[];
+  plots: readonly StudyPlotSchema[];
+  fills: readonly StudyFillSchema[];
+  pane: StudyPane;
+  scale: StudyScale;
+  band: boolean;
+  warmup: number;
+  requires: readonly string[];
+}
+
+export interface DrawingToolInfo extends DrawingToolDefinition {
+  capabilities: DrawingCapabilities;
+  settingsTabs: readonly DrawingSettingsTab[];
+}
+
+function toAtlasChartError(value: unknown, code: AtlasChartErrorCode = "unknown"): AtlasChartError {
+  if (value instanceof AtlasChartError) return value;
+  const message =
+    value instanceof Error
+      ? value.message
+      : typeof value === "string"
+        ? value
+        : "Chart operation failed";
+  return new AtlasChartError(code, message, { cause: value });
+}
+
+function cloneLegendPayload(payload: LegendPayload): LegendPayload {
+  return {
+    ...payload,
+    bar: { ...payload.bar },
+    genericStudies: payload.genericStudies?.map((row) => ({
+      ...row,
+      plots: row.plots.map((plot) => ({ ...plot })),
+    })),
+  };
 }
 
 interface DirtyState {
@@ -509,6 +660,18 @@ export class AtlasChart {
   private readonly _explicitTimeframe: boolean;
 
   readonly history: CommandStack;
+  readonly editor: DrawingEditor;
+
+  private readonly _listeners = new Map<AtlasChartEventName, Set<(payload: unknown) => void>>();
+  private _legendPayload: LegendPayload | null = null;
+  private _readyState: AtlasChartReadyState = "idle";
+  private readonly _readyPromise: Promise<void>;
+  private _resolveReady!: () => void;
+  private _rejectReady!: (reason?: unknown) => void;
+  private _readySettled = false;
+  private readonly _hostRole: string | null;
+  private readonly _hostAriaLabel: string | null;
+  private readonly _hostTabIndex: string | null;
 
   private readonly _onPointerDown: (event: PointerEvent) => void;
   private readonly _onPointerMove: (event: PointerEvent) => void;
@@ -550,16 +713,56 @@ export class AtlasChart {
     this.settings.symbol.chartTypeOptions = copyChartTypeOptions(this.chartTypeOptions);
     this.scaleMode = this.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
-    this.storageKey = options.storageKey ?? "atlas.drawings.v1";
-    this._stateStorageKey = `${this.storageKey}:state`;
-    try {
-      this._storage = options.storage === undefined ? window.localStorage : options.storage;
-    } catch {
-      this._storage = null;
+    const persistence =
+      options.persistence === undefined
+        ? options.storageKey !== undefined
+          ? { key: options.storageKey, storage: options.storage }
+          : false
+        : options.persistence;
+    this.storageKey = persistence === false ? "" : persistence.key;
+    this._stateStorageKey = this.storageKey ? `${this.storageKey}:state` : "";
+    if (persistence !== false) {
+      try {
+        this._storage = persistence.storage === undefined ? window.localStorage : persistence.storage;
+      } catch {
+        this._storage = null;
+      }
     }
+    this._hostRole = host.getAttribute("role");
+    this._hostAriaLabel = host.getAttribute("aria-label");
+    this._hostTabIndex = host.getAttribute("tabindex");
+    this._readyPromise = new Promise<void>((resolve, reject) => {
+      this._resolveReady = resolve;
+      this._rejectReady = reject;
+    });
+    this._readyPromise.catch(() => {
+      // The host may never await readiness; keep destroy from surfacing as an
+      // unhandled rejection while still rejecting explicit consumers.
+    });
 
     this.layers = new LayerStack(host);
     this._installAccessibility();
+    let editorId: string | null = null;
+    this.editor = {
+      begin: (drawingId: string) => {
+        const ok = this.beginDrawingEdit(drawingId);
+        editorId = ok ? drawingId : null;
+        return ok;
+      },
+      preview: (patch: DrawingPatch) => (editorId ? this.previewDrawing(editorId, patch) : false),
+      commit: () => {
+        const ok = this.commitDrawingEdit();
+        if (ok) editorId = null;
+        return ok;
+      },
+      cancel: () => {
+        const ok = this.cancelDrawingEdit();
+        if (ok) editorId = null;
+        return ok;
+      },
+      bounds: () => this.getSelectionBounds(),
+      pointAt: (drawingId: string) => this.drawingScreenPoint(drawingId),
+    };
     this._initAlerts();
     this._loadStoredState();
     this._syncAlertCache();
@@ -588,6 +791,7 @@ export class AtlasChart {
     this._bind();
     this._observeResize();
     this._updateCursor();
+    this._readyState = "loading";
 
     const snapshot = this.feed.snapshot?.(this.symbol, this.timeframe);
     if (snapshot?.length) {
@@ -603,9 +807,11 @@ export class AtlasChart {
       this.emit("chartType", this.chartType);
       requestAnimationFrame(() => this.invalidate("full"));
     } else {
-      void this.loadData();
+      void this.loadData().catch((error: unknown) => {
+        const chartError = toAtlasChartError(error, "feed");
+        this._failReady(chartError);
+      });
     }
-    this.telemetry.record("chart.ready", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
   }
 
   private _installAccessibility(): void {
@@ -1508,11 +1714,49 @@ export class AtlasChart {
   }
 
   emit(name: AtlasChartEventName, payload: unknown): void {
+    if (this.destroyed) return;
+    const normalized = name === "error" ? toAtlasChartError(payload) : payload;
     const handlerName = `on${name.charAt(0).toUpperCase()}${name.slice(1)}` as keyof AtlasChartOptions;
     const handler = this.options[handlerName];
     if (typeof handler === "function") {
-      (handler as (value: unknown) => void)(payload);
+      try {
+        (handler as (value: unknown) => void)(normalized);
+      } catch (error) {
+        this._reportListenerError(error);
+      }
     }
+    const listeners = this._listeners.get(name);
+    if (listeners) {
+      for (const listener of [...listeners]) {
+        try {
+          listener(normalized);
+        } catch (error) {
+          this._reportListenerError(error);
+        }
+      }
+    }
+  }
+
+  private _reportListenerError(error: unknown): void {
+    console.error(error);
+    this.telemetry.record("chart.error", {
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  private _settleReady(): void {
+    if (this._readySettled) return;
+    this._readySettled = true;
+    this._readyState = "ready";
+    this.telemetry.record("chart.ready", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
+    this._resolveReady();
+  }
+
+  private _failReady(error: AtlasChartError): void {
+    if (this._readySettled) return;
+    this._readySettled = true;
+    this._readyState = "error";
+    this._rejectReady(error);
   }
 
   private _bind(): void {
@@ -1558,8 +1802,15 @@ export class AtlasChart {
     const token = ++this.loadToken;
     const validation = validateTimeframeRequest(this._feedTimeframeConfig, this.timeframe);
     if (!validation.ok || !validation.timeframe) {
+      const error = new AtlasChartError(
+        "timeframe",
+        validation.reason ?? "Timeframe is not available for this feed.",
+        { recoverable: true },
+      );
       this._setLoading(false);
-      throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
+      this.emit("error", error);
+      this._failReady(error);
+      throw error;
     }
     this.timeframe = validation.timeframe;
     if (!quiet) this._setLoading(true);
@@ -1583,22 +1834,34 @@ export class AtlasChart {
       }
       this._evaluateStudies(true);
       this._buildCompareOverlays();
+      this._setLoading(false);
       this.invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
-      this._setLoading(false);
-      this._updateLegend();
+      if (this.layout && this._seriesLength()) {
+        if (this.raf) {
+          cancelAnimationFrame(this.raf);
+          this.raf = 0;
+        }
+        this._frame();
+      } else {
+        this._updateLegend();
+        this._settleReady();
+      }
       this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     } catch (error) {
-      console.error(error);
+      const chartError = toAtlasChartError(error, "feed");
+      console.error(chartError);
       this._setLoading(false);
-      this.emit("error", error);
-      this.telemetry.record("chart.error", { detail: error instanceof Error ? error.message : String(error) });
+      this.emit("error", chartError);
+      this.telemetry.record("chart.error", { detail: chartError.message });
+      this._failReady(chartError);
     }
   }
 
   private _setLoading(loading: boolean): void {
     this._loading = loading;
+    if (!this._readySettled && loading) this._readyState = "loading";
     this.emit("loading", { loading, symbol: this.symbol, timeframe: this.timeframe });
   }
 
@@ -1837,6 +2100,9 @@ export class AtlasChart {
     this._emitCrosshairIfChanged();
     this._emitViewportIfChanged();
     this._emitStatus();
+    if (!this._readySettled && !this._loading && this._seriesLength() > 0) {
+      this._settleReady();
+    }
   }
 
   private _screenForPoint(point: DrawingAnchor): ChartPoint {
@@ -1923,7 +2189,7 @@ export class AtlasChart {
     ].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;
-    this.emit("legend", {
+    const payload: LegendPayload = {
       symbol: this.symbol,
       timeframe: this.timeframe,
       chartType: this.chartType,
@@ -1937,7 +2203,9 @@ export class AtlasChart {
       chartValue,
       ...(chartValueLabel ? { chartValueLabel } : {}),
       genericStudies,
-    });
+    };
+    this._legendPayload = payload;
+    this.emit("legend", payload);
     const valueText =
       chartValueLabel ??
       `${bar.c.toFixed(2)} (${change >= 0 ? "+" : ""}${changePct.toFixed(2)}%)`;
@@ -2007,7 +2275,7 @@ export class AtlasChart {
     const now = performance.now();
     if (now - this._lastStatusAt < 120) return;
     this._lastStatusAt = now;
-    this.emit("status", {
+    const payload: StatusPayload = {
       symbol: this.symbol,
       timeframe: this.timeframe,
       chartType: this.chartType,
@@ -2016,7 +2284,8 @@ export class AtlasChart {
       scaleMode: this.scaleMode,
       loading: this._loading,
       replay: this.replay?.snapshot() ?? null,
-    });
+    };
+    this.emit("status", payload);
   }
 
   private _emitHistory(): void {
@@ -2976,6 +3245,27 @@ export class AtlasChart {
     this.emit("selection", { hasSelection: true });
   }
 
+  /** Read-only snapshot of the loaded source bars. */
+  getBars(): readonly Bar[] {
+    return this.store.bars.map((bar) => ({ ...bar }));
+  }
+
+  /** Read-only snapshot of the current symbol/timeframe drawings. */
+  getDrawings(): readonly Drawing[] {
+    return this.drawings.map((drawing) => copyDrawing(drawing));
+  }
+
+  /** Read-only snapshot of study instances. */
+  getStudies(): readonly StudyInstance[] {
+    return this.studyInstances.map((instance) => ({
+      ...instance,
+      inputs: { ...instance.inputs },
+      ...(instance.plots
+        ? { plots: Object.fromEntries(Object.entries(instance.plots).map(([id, plot]) => [id, { ...plot }])) }
+        : {}),
+    }));
+  }
+
   getPaneLayout(): PaneLayoutState {
     return {
       version: 1,
@@ -3758,6 +4048,128 @@ export class AtlasChart {
     this._persistStateSoon();
   }
 
+  /** Resolves after the first usable frame, or rejects on fatal initial load/destroy. */
+  whenReady(): Promise<void> {
+    return this._readyPromise;
+  }
+
+  /**
+   * Subscribe to a chart event. The constructor `on<Event>` options remain as a
+   * compatibility surface; `on()` is the v0 subscription path and returns an
+   * idempotent disposer.
+   */
+  on<K extends AtlasChartEventName>(
+    event: K,
+    handler: (payload: AtlasChartEventMap[K]) => void,
+  ): Unsubscribe {
+    if (this.destroyed || typeof handler !== "function") return () => {};
+    let listeners = this._listeners.get(event);
+    if (!listeners) {
+      listeners = new Set();
+      this._listeners.set(event, listeners);
+    }
+    const entry = handler as (payload: unknown) => void;
+    listeners.add(entry);
+    return () => {
+      const current = this._listeners.get(event);
+      if (!current) return;
+      current.delete(entry);
+      if (current.size === 0) this._listeners.delete(event);
+    };
+  }
+
+  /** Synchronous, race-free snapshot for host-owned chrome. */
+  getState(): AtlasChartState {
+    const status: StatusPayload = {
+      symbol: this.symbol,
+      timeframe: this.timeframe,
+      chartType: this.chartType,
+      bars: this.store.length,
+      frameMs: this.stats.frameMs,
+      scaleMode: this.scaleMode,
+      loading: this._loading,
+      replay: this.replay?.snapshot() ?? null,
+    };
+    return {
+      version: ATLAS_CHART_API_VERSION,
+      ready: this._readyState === "ready",
+      readyState: this._readyState,
+      loading: this._loading,
+      symbol: this.symbol,
+      timeframe: this.timeframe,
+      chartType: this.chartType,
+      theme: this.themeName,
+      viewport: this.getViewport(),
+      panes: {
+        layout: this.getPaneLayout(),
+        scaleControls: this.getPaneScaleControls(),
+        maximizedPaneId: this.maximizedPaneId,
+      },
+      legend: this._legendPayload ? cloneLegendPayload(this._legendPayload) : null,
+      status,
+      capabilities: this.getCapabilities(),
+      persistence: { enabled: this._storage !== null, key: this._storage ? this.storageKey : null },
+    };
+  }
+
+  getCapabilities(): ChartCapabilities {
+    return {
+      chartTypes: CHART_TYPE_OPTIONS.map((option) => option.id),
+      studies: studyRegistry.list().map((definition) => definition.id),
+      drawingTools: DRAWING_TOOLS.map((tool) => tool.type),
+      timeframes: [...this._feedTimeframeConfig.supportedTimeframes],
+      panes: true,
+      compare: true,
+      replay: true,
+      alerts: this.alertProvider !== null,
+      customStudies: false,
+    };
+  }
+
+  /** Metadata only; never exposes `calculate` or renderer functions. */
+  getStudyCatalog(): readonly StudyCatalogEntry[] {
+    return studyRegistry.list().map((definition) => ({
+      id: definition.id,
+      name: definition.name,
+      shortName: definition.shortName,
+      category: definition.category,
+      inputs: definition.inputs.map((input) => ({
+        ...input,
+        ...(input.options ? { options: [...input.options] } : {}),
+      })),
+      plots: definition.plots.map((plot) => ({
+        ...plot,
+        ...(plot.switchable ? { switchable: [...plot.switchable] } : {}),
+      })),
+      fills: (definition.fills ?? []).map((fill) => ({ ...fill })),
+      pane: definition.pane,
+      scale: definition.scale,
+      band: definition.band ?? false,
+      warmup: definition.warmup,
+      requires: [...(definition.requires ?? [])],
+    }));
+  }
+
+  getDrawingTools(): readonly DrawingToolInfo[] {
+    return DRAWING_TOOLS.map((tool) => ({
+      ...tool,
+      capabilities: drawingCapabilities(tool.type),
+      settingsTabs: drawingSettingsTabs(tool.type),
+    }));
+  }
+
+  getChartTypes(): readonly ChartTypeOption[] {
+    return CHART_TYPE_OPTIONS.map((option) => ({ ...option }));
+  }
+
+  getShortcuts(): readonly ShortcutDefinition[] {
+    return SHORTCUTS.map((shortcut) => ({ ...shortcut, keys: [...shortcut.keys] }));
+  }
+
+  version(): string {
+    return ATLAS_CHART_API_VERSION;
+  }
+
   getSettings(): ChartSettings {
     return cloneChartSettings(this.settings);
   }
@@ -3950,6 +4362,7 @@ export class AtlasChart {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     if (this._drawingEdit) this.commitDrawingEdit();
     this._persistDrawings();
     if (this._persistTimer) clearTimeout(this._persistTimer);
@@ -3957,12 +4370,21 @@ export class AtlasChart {
     this._persistStateNow();
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
+    this.loadToken += 1;
+    this._readyState = "destroyed";
+    if (!this._readySettled) {
+      this._readySettled = true;
+      this._rejectReady(new AtlasChartError("destroy", "Chart destroyed before it became ready."));
+    }
+    this._listeners.clear();
     for (const unsubscribe of this._alertUnsubs) unsubscribe();
     this._alertUnsubs.length = 0;
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this._resizeFrame);
+    this.raf = 0;
     this._resizeFrame = 0;
     this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     const canvas = this.layers.overlayCanvas;
     canvas.removeEventListener("pointerdown", this._onPointerDown);
     canvas.removeEventListener("pointermove", this._onPointerMove);
@@ -3975,7 +4397,15 @@ export class AtlasChart {
     this.host.removeEventListener("keydown", this._onKeyDown);
     window.removeEventListener("blur", this._onWindowBlur);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
+    this.layers.destroy();
     this._a11y?.remove();
     this._a11y = null;
+    this._storage = null;
+    if (this._hostRole === null) this.host.removeAttribute("role");
+    else this.host.setAttribute("role", this._hostRole);
+    if (this._hostAriaLabel === null) this.host.removeAttribute("aria-label");
+    else this.host.setAttribute("aria-label", this._hostAriaLabel);
+    if (this._hostTabIndex === null) this.host.removeAttribute("tabindex");
+    else this.host.setAttribute("tabindex", this._hostTabIndex);
   }
 }

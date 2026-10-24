@@ -436,6 +436,13 @@ export class LayerStack {
   clear(name: LayerName, width: number, height: number): void {
     this.layers[name].ctx.clearRect(0, 0, width, height);
   }
+
+  /** Remove the canvases this stack created. Safe to call more than once. */
+  destroy(): void {
+    for (const { canvas } of Object.values(this.layers)) {
+      canvas.remove();
+    }
+  }
 }
 
 function createLayer(host: HTMLElement, name: LayerName): Layer {

@@ -1683,7 +1683,7 @@ export function mountApp(root) {
       studyInstances: cell.studyInstances,
       paneLayout: cell.paneLayout,
       alertProvider,
-      storageKey: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}`,
+      persistence: { key: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}` },
       onTextRequest: (tool) => {
         const fallback = tool === "text" ? "Text" : "Note";
         if (typeof window.prompt !== "function") return fallback;

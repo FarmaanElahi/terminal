@@ -1,15 +1,22 @@
-export { AtlasChart } from "./chart.js";
+export { ATLAS_CHART_API_VERSION, AtlasChart, AtlasChartError } from "./chart.js";
 export type {
   AlertsPayload,
   AlertMarker,
+  AtlasChartEventMap,
   AtlasChartEventName,
   AtlasChartOptions,
+  AtlasChartReadyState,
+  AtlasChartState,
+  ChartCapabilities,
   ChartFeed,
   CrosshairPayload,
   DrawingsPayload,
   DrawingPatch,
+  DrawingEditor,
   DrawingSettingsPayload,
+  DrawingToolInfo,
   HistoryPayload,
+  StudyCatalogEntry,
   StudySettingsPayload,
   StudyAlertDescriptor,
   LegendPayload,
@@ -20,6 +27,7 @@ export type {
   StatusPayload,
   SymbolPayload,
   TimeframeConfigPayload,
+  Unsubscribe,
   ViewportPayload,
   ViewportSnapshot,
 } from "./chart.js";
@@ -69,23 +77,37 @@ export type {
   ChartTradingSettings,
   GridStyle,
 } from "./core/chart-settings.js";
+export type { FeedTimeframeConfig, FeedTimeframeConfigInput, TimeframeValidation } from "./core/feed-config.js";
+export type {
+  DrawingCapabilities,
+  DrawingSettingsTab,
+  DrawingToolDefinition,
+} from "./core/drawings.js";
+export type { ShortcutDefinition } from "./core/shortcuts.js";
+export type { AlertLineChip } from "./core/alert-line.js";
 export type { CompareRenderType, CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
+export type { PaneLayoutState, PaneScaleState, PaneState } from "./core/pane-layout.js";
 export type { ReplaySnapshot } from "./core/replay.js";
 export type {
   StudyBand,
   StudyBarColorOverride,
+  StudyCategory,
   StudyConfigWarning,
   StudyDrawing,
   StudyEvaluation,
+  StudyFillSchema,
+  StudyInputSchema,
   StudyInstance,
   StudyLabelStyle,
   StudyMarkerLocation,
   StudyMarkerShape,
   StudyOutputType,
+  StudyPane,
   StudyPlotResult,
   StudyPlotSchema,
   StudyRuntime,
+  StudyScale,
   StudyValueShape,
 } from "./core/study-types.js";
 export type { StudyLegendRow } from "./core/study-legend.js";
@@ -105,7 +127,21 @@ export type {
   ChartTypeOptions,
   PreparedSeries,
 } from "./core/chart-types.js";
-export type { ChartType } from "./core/types.js";
+export type {
+  Bar,
+  ChartPoint,
+  ChartTheme,
+  ChartTool,
+  ChartType,
+  Drawing,
+  DrawingAnchor,
+  DrawingStyle,
+  DrawingType,
+  PaneScaleMode,
+  PaneScaleSide,
+  PriceScaleMode,
+  Timeframe,
+} from "./core/types.js";
 export {
   CHART_TYPE_RENDERERS,
   FONT_STACK,

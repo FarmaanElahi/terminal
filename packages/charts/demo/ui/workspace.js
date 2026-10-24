@@ -969,7 +969,7 @@ export function mountWorkspace(options) {
     grid.appendChild(el);
 
     const rawOptions = options.chartOptions?.(cell) ?? {};
-    rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
+    rawOptions.persistence = rawOptions.persistence ?? { key: storageKeyFor(cell.id) };
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
     if (cell.compare?.length) {
       chart.setCompareSeries(

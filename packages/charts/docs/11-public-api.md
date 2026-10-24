@@ -14,7 +14,7 @@ const chart = new AtlasChart(hostElement, {
   theme: "dark",
   studyInstances: [],
   compare: [],
-  storageKey: "chart:drawings:v1",
+  persistence: { key: "chart:drawings:v1" },
   onLegend: (payload) => {},
   onStatus: (payload) => {},
   onSelection: (payload) => {},
@@ -22,13 +22,31 @@ const chart = new AtlasChart(hostElement, {
 });
 ```
 
+Persistence is opt-in. Omitting `persistence` (or passing `false`) performs no
+storage reads or writes. `storageKey` is a deprecated alias for
+`persistence: { key }`.
+
+### Host lifecycle and snapshot
+
+| Method | Purpose |
+| --- | --- |
+| `whenReady()` | Resolves after the first usable frame; rejects with `AtlasChartError` on a fatal initial load or `destroy()`. |
+| `on(event, handler)` | Canonical typed subscription; returns an idempotent `Unsubscribe`. The constructor `on<Event>` callbacks remain as a compatibility surface. |
+| `getState()` | Synchronous host-chrome snapshot: `version`, `ready`, `readyState`, `loading`, `symbol`, `timeframe`, `chartType`, `theme`, `viewport`, `panes`, `legend`, `status`, `capabilities`, `persistence`. |
+| `getCapabilities()` | Read-only feature inventory: chart types, study IDs, drawing tools, timeframes, panes/compare/replay/alerts/custom-study support. |
+| `getStudyCatalog()` / `getDrawingTools()` / `getChartTypes()` / `getShortcuts()` | Metadata-only catalogs for host chrome; no calculator or renderer functions. |
+| `getBars()` / `getDrawings()` / `getStudies()` | Read-only snapshots; mutating them does not mutate chart state. |
+| `editor` | Coalesced drawing-edit sub-API: `begin`, `preview`, `commit`, `cancel`, `bounds`, `pointAt`. |
+| `version()` | Returns `ATLAS_CHART_API_VERSION`. |
+| `destroy()` | Idempotent; drops in-flight loads, settles `whenReady()`, removes listeners/observers/canvases, restores host ARIA attributes, and stops storage writes. |
+
 ### Lifecycle and data
 
 | Method | Purpose |
 | --- | --- |
 | `loadData({ quiet?, resetViewport?, viewport? })` | Load the current symbol/timeframe through the feed. |
 | `resize()` | Recompute layout and DPR backing stores. Idempotent for unchanged integer CSS size + DPR; a real resize repaints synchronously so canvas clears are never presented blank. |
-| `destroy()` | Release listeners, observers, storage hooks, and canvases. |
+| `destroy()` | Idempotent teardown: drops in-flight loads, settles `whenReady()`, releases listeners, observers, alert subscriptions, and owned canvases, restores host ARIA attributes, and stops storage writes. |
 | `setSymbol(symbol)` | Switch symbol; drawings are keyed by symbol/timeframe. |
 | `setTimeframe(timeframe)` | Switch to any timeframe the active feed supports, including arbitrary intervals such as `7m`, `3h`, `2D` or `6M`. Throws a clear error when unsupported. |
 | `getTimeframeConfig()` | Current normalized `FeedTimeframeConfig` for this chart/symbol. |
@@ -212,9 +230,15 @@ phase and are deliberately no-ops today.
 
 ## Events
 
-`AtlasChartOptions` accepts `on<Event>` callbacks for:
+`AtlasChartOptions` accepts `on<Event>` callbacks for compatibility. The v0
+subscription path is `chart.on(event, handler)`, which returns an idempotent
+disposer and is typed by `AtlasChartEventMap`. Events after `destroy()` are not
+delivered.
 
-`symbol` · `chartType` · `loading` · `error` · `legend` · `status` · `history` · `selection` · `tool` · `scale` · `alert` · `settings` · `crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings` · `paneLayout`
+Events: `symbol` · `chartType` · `loading` · `error` · `legend` · `status` ·
+`history` · `selection` · `tool` · `scale` · `alert` · `alerts` · `settings` ·
+`crosshair` · `viewport` · `drawings` · `drawingSettings` · `studySettings` ·
+`timeframeConfig` · `paneLayout`
 
 `paneLayout` carries `{ paneLayout, layout, maximizedPaneId, scaleControls }` for pane-chrome and host overlays. The chart also dispatches an `atlas:pane-layout` DOM event on its host with the same detail.
 

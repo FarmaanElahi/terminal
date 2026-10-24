@@ -596,4 +596,20 @@ Implemented:
 
 Verified at implementation time: typecheck pass; 69 files / 517 tests; demo:check pass 604.2 KiB / 640 KiB; visual smoke 5/5.
 
-Remaining T01b: feed contract (resolve/loadBars/subscribe/unsubscribe, range/backfill/reconnect, request cancellation), DataStore merge result, request manager wiring.
+Remaining T01c: range/backfill/reconnect, subscription lifecycle, request-manager wiring, cancelBars propagation.
+
+
+## 10. T01b implementation record (2026-10-25)
+
+Implemented:
+
+- `core/feed.ts`: `ChartFeed` v1 with optional legacy `snapshot`/`load`, plus `resolveSymbol`, `loadBars`, `subscribeBars`, `cancelBars`, `BarRequest`, `BarPage`, `HistoryMetadata`, `ResolvedSymbolInfo`.
+- `AtlasChart.loadData`: prefers `loadBars`, passes monotonic `requestId` + `AbortSignal`, aborts the previous request, drops stale success and stale failure, and settles loading on the current request only.
+- `destroy()` aborts the in-flight feed request.
+- `MockFeed.resolveSymbol` and `MockFeed.loadBars` adapter.
+- `DataStore.mergeBar` explicit `replaced`/`appended`/`rejected-older`/`invalid`; `updateLast` bumps revision only on an effective change; `upsertLast` returns the merge result.
+- Tests: merge result/revision, `MockFeed` v1, aborted request, and chart `loadBars` preference/request identity.
+
+Verified: typecheck, full tests, demo:check, visual smoke.
+
+Remaining T01c: ranged backfill/prepend, subscription lifecycle, reconnect/reset-cache, `FeedRequestManager` cancellation wiring.

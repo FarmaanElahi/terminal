@@ -14,6 +14,7 @@ import {
   validateTimeframe,
 } from "./feed-config.js";
 import type { FeedTimeframeConfig, FeedTimeframeConfigInput } from "./feed-config.js";
+import type { BarPage, BarRequest, ResolvedSymbolInfo } from "./feed.js";
 
 export type { SessionInfo, SymbolInfo } from "./types.js";
 export { buildTradeBars, resampleBars } from "./resample.js";
@@ -485,6 +486,29 @@ export class MockFeed {
     return bars;
   }
 
+  resolveSymbol(symbol: string): ResolvedSymbolInfo {
+    const info = SYMBOL_INFO[symbol];
+    return {
+      symbol,
+      ticker: info?.symbol ?? symbol,
+      name: info?.name ?? symbol,
+      exchange: info?.exchange ?? "SIM",
+      timezone: info?.timezone ?? SESSION_INFO.timezone,
+      session: info?.session ?? SESSION_INFO,
+      supportedTimeframes: this.timeframeConfig.supportedTimeframes,
+      dataStatus: "streaming",
+      hasEmptyBars: false,
+    };
+  }
+
+  async loadBars(request: BarRequest): Promise<BarPage> {
+    const bars = await this.load(request.symbol, request.timeframe);
+    if (request.signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+    return { bars, requestId: request.requestId };
+  }
+
   async load(symbol: string, timeframe: Timeframe): Promise<Bar[]> {
     const validation = validateTimeframe(this.timeframeConfig, timeframe);
     if (!validation.ok || !validation.timeframe) {
@@ -574,6 +598,20 @@ export class FeedRequestManager<T> {
  * Insertion-ordered bars with a hard cap. The production store adds chunked
  * pagination, leases and a request pipeline; this is the Phase 1 contract.
  */
+export type BarMergeResult = "replaced" | "appended" | "rejected-older" | "invalid";
+
+function isValidBar(bar: Bar): boolean {
+  return (
+    Number.isFinite(bar.t) &&
+    Number.isFinite(bar.o) &&
+    Number.isFinite(bar.h) &&
+    Number.isFinite(bar.l) &&
+    Number.isFinite(bar.c) &&
+    Number.isFinite(bar.v) &&
+    bar.h >= bar.l
+  );
+}
+
 export class DataStore {
   readonly maxBars: number;
   bars: Bar[] = [];
@@ -593,24 +631,37 @@ export class DataStore {
   }
 
   append(bar: Bar): void {
+    if (!isValidBar(bar)) return;
     if (this.bars.length >= this.maxBars) this.bars.shift();
     this.bars.push(bar);
     this.revision += 1;
   }
 
-  upsertLast(bar: Bar): void {
+  /**
+   * Apply one streaming bar. The revision changes only for an effective
+   * replace/append; stale and malformed bars are explicit no-ops.
+   */
+  mergeBar(bar: Bar): BarMergeResult {
+    if (!isValidBar(bar)) return "invalid";
     const last = this.bars[this.bars.length - 1];
     if (!last) {
       this.append(bar);
-      return;
+      return "appended";
     }
     if (bar.t === last.t) {
-      this.bars[this.bars.length - 1] = bar;
-    } else if (bar.t > last.t) {
-      this.append(bar);
-      return;
+      this.bars[this.bars.length - 1] = { ...bar };
+      this.revision += 1;
+      return "replaced";
     }
-    this.revision += 1;
+    if (bar.t > last.t) {
+      this.append(bar);
+      return "appended";
+    }
+    return "rejected-older";
+  }
+
+  upsertLast(bar: Bar): BarMergeResult {
+    return this.mergeBar(bar);
   }
 
   prepend(bars: readonly Bar[]): number {
@@ -640,10 +691,22 @@ export class DataStore {
     return this.bars.slice(from, to);
   }
 
-  updateLast(patch: Partial<Bar>): void {
+  updateLast(patch: Partial<Bar>): boolean {
     const last = this.bars[this.bars.length - 1];
-    if (!last) return;
-    this.bars[this.bars.length - 1] = { ...last, ...patch };
+    if (!last) return false;
+    const next = { ...last, ...patch };
+    if (!isValidBar(next)) return false;
+    const changed =
+      next.t !== last.t ||
+      next.o !== last.o ||
+      next.h !== last.h ||
+      next.l !== last.l ||
+      next.c !== last.c ||
+      next.v !== last.v;
+    if (!changed) return false;
+    this.bars[this.bars.length - 1] = next;
+    this.revision += 1;
+    return true;
   }
 
   /** Nearest index for a timestamp; used to anchor drawings in data space. */

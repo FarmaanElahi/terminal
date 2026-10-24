@@ -237,4 +237,34 @@ describe("prepared series, study source, and legend", () => {
 
     chart.destroy();
   });
+
+
+  it("prefers the v1 loadBars contract and passes request identity", async () => {
+    const bars = makeBars(40);
+    const requests: Array<{ requestId: number; firstDataRequest: boolean; hasSignal: boolean }> = [];
+    const chart = new AtlasChart(createHost(), {
+      symbol: "NVDA",
+      timeframe: "1D",
+      feed: {
+        load: async () => {
+          throw new Error("legacy load must not be used when loadBars exists");
+        },
+        loadBars: async (request) => {
+          requests.push({
+            requestId: request.requestId,
+            firstDataRequest: request.firstDataRequest,
+            hasSignal: request.signal instanceof AbortSignal,
+          });
+          return { bars, requestId: request.requestId };
+        },
+      },
+    });
+    await chart.whenReady();
+    expect(chart.getBars()).toHaveLength(bars.length);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.requestId).toBeGreaterThan(0);
+    expect(requests[0]?.firstDataRequest).toBe(true);
+    expect(requests[0]?.hasSignal).toBe(true);
+    chart.destroy();
+  });
 });

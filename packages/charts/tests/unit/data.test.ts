@@ -216,3 +216,62 @@ describe("data", () => {
     expect(SESSION_INFO.weekdays).toEqual([1, 2, 3, 4, 5]);
   });
 });
+
+describe("feed v1 and merge contracts", () => {
+  it("returns explicit merge results and bumps revision only on effective changes", () => {
+    const store = new DataStore();
+    store.setBars([bar(1, 10), bar(2, 20)]);
+    const revision = store.revision;
+
+    expect(store.mergeBar(bar(1, 99))).toBe("rejected-older");
+    expect(store.revision).toBe(revision);
+
+    expect(store.mergeBar(bar(2, 25))).toBe("replaced");
+    expect(store.revision).toBe(revision + 1);
+
+    expect(store.mergeBar(bar(3, 30))).toBe("appended");
+    expect(store.revision).toBe(revision + 2);
+
+    expect(store.mergeBar({ ...bar(4, 40), h: 1, l: 2 })).toBe("invalid");
+    expect(store.revision).toBe(revision + 2);
+
+    expect(store.updateLast({ c: 31 })).toBe(true);
+    expect(store.revision).toBe(revision + 3);
+    expect(store.updateLast({ c: 31 })).toBe(false);
+    expect(store.revision).toBe(revision + 3);
+  });
+
+  it("serves loadBars and resolveSymbol from the deterministic feed", async () => {
+    const feed = new MockFeed({ delay: 0 });
+    const symbol = feed.resolveSymbol("NVDA");
+    expect(symbol.symbol).toBe("NVDA");
+    expect(symbol.session?.timezone).toBe("America/New_York");
+    expect(symbol.supportedTimeframes?.length).toBeGreaterThan(0);
+
+    const page = await feed.loadBars({
+      symbol: "NVDA",
+      timeframe: "1D",
+      firstDataRequest: true,
+      requestId: 7,
+      countBack: 100,
+    });
+    expect(page.requestId).toBe(7);
+    expect(page.bars.length).toBeGreaterThan(100);
+    expect(page.bars[0]?.t).toBeLessThan(page.bars[1]?.t ?? 0);
+  });
+
+  it("honours an already-aborted loadBars request", async () => {
+    const feed = new MockFeed({ delay: 0 });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      feed.loadBars({
+        symbol: "NVDA",
+        timeframe: "1D",
+        firstDataRequest: true,
+        requestId: 8,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});

@@ -8,6 +8,7 @@ import {
 } from "./core/scale-model.js";
 import type { ScaleMode } from "./core/scale-model.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType, studySourceForChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
+import type { BarPage, ChartFeed } from "./core/feed.js";
 import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
@@ -182,14 +183,7 @@ function sameAnchor(a: DrawingAnchor, b: DrawingAnchor): boolean {
   return a.t === b.t && Math.abs(a.price - b.price) < 1e-9;
 }
 
-export interface ChartFeed {
-  snapshot?(symbol: string, timeframe: Timeframe): Bar[];
-  load(symbol: string, timeframe: Timeframe): Promise<Bar[]>;
-  /** Timeframes this feed can serve. Omit only for legacy single-timeframe feeds. */
-  timeframeConfig?: FeedTimeframeConfigInput;
-  /** Optional per-symbol capabilities, e.g. a symbol routed to another venue. */
-  timeframeConfigForSymbol?: (symbol: string) => FeedTimeframeConfigInput | undefined;
-}
+export type { ChartFeed, BarPage } from "./core/feed.js";
 
 export interface LegendPayload {
   symbol: string;
@@ -654,6 +648,8 @@ export class AtlasChart {
   hoveredHandle: DrawingHandleHover | null = null;
   panning: PanState | null = null;
   loadToken = 0;
+  private _feedRequestId = 0;
+  private _feedAbort: AbortController | null = null;
   destroyed = false;
   raf = 0;
   dirty: DirtyState = { grid: true, data: true, drawings: true, overlay: true };
@@ -1898,9 +1894,28 @@ export class AtlasChart {
     }
     this.timeframe = validation.timeframe;
     if (!quiet) this._setLoading(true);
+    const requestId = ++this._feedRequestId;
+    this._feedAbort?.abort();
+    const controller = new AbortController();
+    this._feedAbort = controller;
     try {
-      const bars = await this.feed.load(this.symbol, this.timeframe);
-      if (token !== this.loadToken || this.destroyed) return;
+      let bars: readonly Bar[];
+      if (this.feed.loadBars) {
+        const page: BarPage = await this.feed.loadBars({
+          symbol: this.symbol,
+          timeframe: this.timeframe,
+          firstDataRequest: true,
+          requestId,
+          signal: controller.signal,
+        });
+        if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
+        bars = page.bars;
+      } else if (this.feed.load) {
+        bars = await this.feed.load(this.symbol, this.timeframe);
+      } else {
+        throw new AtlasChartError("feed", "Chart feed has no load or loadBars implementation.");
+      }
+      if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
       this.store.setBars(bars);
       this._prepareSeries();
       this._evaluateStudies(true);
@@ -1932,12 +1947,15 @@ export class AtlasChart {
       }
       this.telemetry.record("chart.symbol", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     } catch (error) {
+      if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
       const chartError = toAtlasChartError(error, "feed");
       console.error(chartError);
       this._setLoading(false);
       this.emit("error", chartError);
       this.telemetry.record("chart.error", { detail: chartError.message });
       this._failReady(chartError);
+    } finally {
+      if (this._feedAbort === controller) this._feedAbort = null;
     }
   }
 
@@ -4773,6 +4791,8 @@ export class AtlasChart {
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
     this.loadToken += 1;
+    this._feedAbort?.abort();
+    this._feedAbort = null;
     this._readyState = "destroyed";
     if (!this._readySettled) {
       this._readySettled = true;

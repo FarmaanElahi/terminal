@@ -17,9 +17,14 @@ export interface PaneScaleState {
   mode: PaneScaleMode;
   /** Use logarithmic projection for price/percent scales. */
   log: boolean;
-  /** Manual range in projected scale units. Null means autoscale. */
+  /**
+   * Manual range in **raw price units** (Step 2). Null means autoscale.
+   * Legacy documents stored projected units here; T10 owns the migration.
+   */
   min: number | null;
   max: number | null;
+  /** Exclude studies/overlays from this scale's autoscale. Default false. */
+  scaleSeriesOnly?: boolean;
 }
 
 export interface PaneState {
@@ -83,7 +88,7 @@ function uniqueScaleId(layout: PaneLayoutState, prefix: string): string {
 }
 
 function createScale(layout: PaneLayoutState, prefix: string, side: PaneScaleSide, mode: PaneScaleMode): PaneScaleState {
-  return { id: uniqueScaleId(layout, prefix), side, mode, log: false, min: null, max: null };
+  return { id: uniqueScaleId(layout, prefix), side, mode, log: false, min: null, max: null, scaleSeriesOnly: false };
 }
 
 export function createMainPane(): PaneState {
@@ -93,7 +98,7 @@ export function createMainPane(): PaneState {
     collapsed: false,
     main: true,
     studyIds: [],
-    scales: [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null }],
+    scales: [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null, scaleSeriesOnly: false }],
   };
 }
 
@@ -248,7 +253,7 @@ export function reconcilePaneLayout(
       scales: pane.main
         ? pane.scales.length
           ? pane.scales
-          : [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null }]
+          : [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null, scaleSeriesOnly: false }]
         : pane.scales,
     })),
   };
@@ -467,6 +472,28 @@ export function resetPaneScaleRange(
   return setPaneScaleRange(layout, paneId, scaleId, null, null);
 }
 
+/** Change whether studies/overlays contribute to this scale's autoscale. */
+export function setPaneScaleSeriesOnly(
+  layout: PaneLayoutState,
+  paneId: string,
+  scaleId: string,
+  enabled: boolean,
+): PaneLayoutState {
+  return {
+    ...layout,
+    panes: layout.panes.map((pane) =>
+      pane.id === paneId
+        ? {
+            ...pane,
+            scales: pane.scales.map((scale) =>
+              scale.id === scaleId ? { ...scale, scaleSeriesOnly: enabled === true } : scale,
+            ),
+          }
+        : pane,
+    ),
+  };
+}
+
 /** Change a pane scale projection. A projection change invalidates manual ranges. */
 export function setPaneScaleLog(
   layout: PaneLayoutState,
@@ -579,6 +606,7 @@ export function parsePaneLayout(
           log: rawScale.log === true,
           min: typeof rawScale.min === "number" && Number.isFinite(rawScale.min) ? rawScale.min : null,
           max: typeof rawScale.max === "number" && Number.isFinite(rawScale.max) ? rawScale.max : null,
+          scaleSeriesOnly: rawScale.scaleSeriesOnly === true,
         });
       }
     }

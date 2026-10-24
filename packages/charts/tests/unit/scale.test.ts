@@ -169,6 +169,17 @@ describe("scale", () => {
     expect(scale.firstBar).toBe(-500);
   });
 
+  it("maps TradingView height margins to pixel bounds", () => {
+    const scale = new PriceScale();
+    scale.setBounds(0, 100);
+    scale.setPriceRangeWithHeightMargins(100, 200, 0.1, 0.08);
+    closeTo(scale.toY(200), 10, 1e-9);
+    closeTo(scale.toY(100), 92, 1e-9);
+    closeTo(scale.fromY(10), 200, 1e-9);
+    closeTo(scale.fromY(92), 100, 1e-9);
+    expect(scale.manual).toBe(false);
+  });
+
   it("applies asymmetric price margins", () => {
     const scale = new PriceScale();
     scale.setBounds(0, 100);

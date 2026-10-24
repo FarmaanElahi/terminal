@@ -62,6 +62,38 @@ export class PriceScale {
     return value;
   }
 
+  /**
+   * Autoscale using TradingView-style margins expressed as fractions of pane
+   * height. The data range occupies `1 - topFraction - bottomFraction` of the
+   * pane; the rest is padding above/below.
+   */
+  setPriceRangeWithHeightMargins(
+    minPrice: number,
+    maxPrice: number,
+    topFraction = 0.1,
+    bottomFraction = 0.08,
+  ): void {
+    let lo = this.project(minPrice);
+    let hi = this.project(maxPrice);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      lo = 0;
+      hi = 1;
+    }
+    if (hi < lo) [lo, hi] = [hi, lo];
+    if (hi - lo < 1e-9) {
+      const delta = Math.max(Math.abs(lo) * 0.02, 0.5);
+      lo -= delta;
+      hi += delta;
+    }
+    const top = clamp(topFraction, 0, 0.3);
+    const bottom = clamp(bottomFraction, 0, 0.3);
+    const visible = Math.max(0.05, 1 - top - bottom);
+    const range = hi - lo;
+    this.min = lo - (range * bottom) / visible;
+    this.max = hi + (range * top) / visible;
+    this.manual = false;
+  }
+
   /** Give the scale a price range. Padding is a fraction of the range. */
   setPriceRange(minPrice: number, maxPrice: number, padding = 0.08): void {
     this.setPriceRangeWithMargins(minPrice, maxPrice, padding * 100, padding * 100);

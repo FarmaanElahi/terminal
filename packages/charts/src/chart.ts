@@ -1,5 +1,12 @@
 import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js";
 import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
+import {
+  expandFlatPriceRange,
+  modeChangeEffect,
+  priceToLogical,
+  resolveBaseValue,
+} from "./core/scale-model.js";
+import type { ScaleMode } from "./core/scale-model.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
 import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
@@ -132,6 +139,20 @@ import type {
 } from "./core/types.js";
 
 const TOOLS = new Set<ChartTool>(["cursor", ...DRAWING_TOOLS.map((tool) => tool.type)]);
+
+/**
+ * TradingView price-scale margins are fractions of pane height. Atlas's
+ * legacy `margins.topPercent/bottomPercent` defaults were range percentages;
+ * Step 2 maps the legacy 20/20 pair to the documented 10/8 height defaults.
+ * T09/T10 should replace this bridge with explicit height-margin fields.
+ */
+const DEFAULT_SCALE_MARGIN_TOP = 0.1;
+const DEFAULT_SCALE_MARGIN_BOTTOM = 0.08;
+const MAX_SCALE_MARGIN_PERCENT = 30;
+
+function scaleModeForPolicy(mode: PriceScaleMode): ScaleMode {
+  return mode === "linear" ? "normal" : mode;
+}
 
 function copyChartTypeOptions(options: ChartTypeOptions | undefined): ChartTypeOptions {
   const copy: ChartTypeOptions = {};
@@ -639,7 +660,6 @@ export class AtlasChart {
   private _preparedCache: PreparedSeries | null = null;
   private _studyVisibleKey = "";
   private _compareKey = "";
-  private _manualRange: { min: number; max: number } | null = null;
   private _handleDrag: HandleDrag | null = null;
   private _drawingEdit: { id: string; session: DrawingEditSession } | null = null;
   private _axisDrag: AxisDrag | null = null;
@@ -943,6 +963,9 @@ export class AtlasChart {
     this.drawingsByKey.clear();
     for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
     this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
+    // TODO(T10): legacy pane min/max were projected scale units. Step 2 stores
+    // raw price units in the existing pane-layout shape; the final migration
+    // must convert old documents without bumping the schema version here.
     this.paneLayout = document.paneLayout ?? createEmptyPaneLayout();
     this._syncPaneLayout();
     this.settings = document.settings;
@@ -956,7 +979,6 @@ export class AtlasChart {
     } else {
       this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
     }
-    this._manualRange = null;
     this.priceScale.clearManualRange();
     this._drawingEdit = null;
     this.selectedId = null;
@@ -1395,12 +1417,12 @@ export class AtlasChart {
     margins.topPercent = clamp(
       Number.isFinite(margins.topPercent) ? margins.topPercent : defaults.topPercent,
       0,
-      100,
+      MAX_SCALE_MARGIN_PERCENT,
     );
     margins.bottomPercent = clamp(
       Number.isFinite(margins.bottomPercent) ? margins.bottomPercent : defaults.bottomPercent,
       0,
-      100,
+      MAX_SCALE_MARGIN_PERCENT,
     );
     margins.leftBars = Math.max(
       0,
@@ -1642,15 +1664,12 @@ export class AtlasChart {
     const { scale } = primary;
     if (scale.min == null || scale.max == null) {
       const live = pane.main ? this.priceScale : this.paneScales.get(scale.id);
-      if (!live || !Number.isFinite(live.min) || !Number.isFinite(live.max) || live.max <= live.min) return false;
-      this.paneLayout = setPaneScaleRange(this.paneLayout, paneId, scale.id, live.min, live.max);
-      if (pane.main) this._manualRange = null;
+      const raw = live ? this._rawRange(live) : null;
+      if (!live || !raw) return false;
+      this.paneLayout = setPaneScaleRange(this.paneLayout, paneId, scale.id, raw.min, raw.max);
     } else {
       this.paneLayout = resetPaneScaleRange(this.paneLayout, paneId, scale.id);
-      if (pane.main) {
-        this._manualRange = null;
-        this.priceScale.clearManualRange();
-      }
+      if (pane.main) this.priceScale.clearManualRange();
     }
     this._relayout();
     this.invalidate("full");
@@ -1823,8 +1842,6 @@ export class AtlasChart {
       this.selectedId = null;
       this.pending = null;
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
-      this._manualRange = null;
-      this.priceScale.clearManualRange();
       this.history.clear();
       if (!this.layout) this.resize();
       if (!resetViewport && viewport) {
@@ -1951,15 +1968,106 @@ export class AtlasChart {
     return { from, to };
   }
 
+  /** Bars whose centers are inside the plot; used for autoscale, not overscan. */
+  private _strictVisibleRange(): VisibleRange {
+    const length = this._seriesLength();
+    if (!length) return { from: 0, to: -1 };
+    const from = Math.max(0, Math.ceil(this.timeScale.firstBar - 0.5));
+    const to = Math.min(
+      length - 1,
+      Math.floor(this.timeScale.firstBar + this.timeScale.visibleCount - 0.5),
+    );
+    return { from, to };
+  }
+
+  /**
+   * Height margins in 0..1. The legacy settings values are range percentages;
+   * the default 20/20 pair is bridged to the documented 10/8 height defaults.
+   * Explicit non-default values keep their legacy range-padding meaning until
+   * T09/T10 add dedicated height-margin fields.
+   */
+  private _scaleMargins(): { top: number; bottom: number } {
+    const margins = this.settings.margins;
+    const topPercent = clamp(margins.topPercent, 0, MAX_SCALE_MARGIN_PERCENT);
+    const bottomPercent = clamp(margins.bottomPercent, 0, MAX_SCALE_MARGIN_PERCENT);
+    const legacyDefaults = DEFAULT_CHART_SETTINGS.margins;
+    if (topPercent === legacyDefaults.topPercent && bottomPercent === legacyDefaults.bottomPercent) {
+      return { top: DEFAULT_SCALE_MARGIN_TOP, bottom: DEFAULT_SCALE_MARGIN_BOTTOM };
+    }
+    const topRange = topPercent / 100;
+    const bottomRange = bottomPercent / 100;
+    const visible = 1 + topRange + bottomRange;
+    return { top: topRange / visible, bottom: bottomRange / visible };
+  }
+
+  private _mainScaleState(): PaneScaleState | null {
+    const pane = this.paneLayout.panes.find((item) => item.main);
+    if (!pane) return null;
+    return (
+      pane.scales.find((scale) => scale.mode === "price" || scale.mode === "percent") ??
+      pane.scales[0] ??
+      null
+    );
+  }
+
+  private _mainManualRange(): { min: number; max: number } | null {
+    const scale = this._mainScaleState();
+    if (!scale || scale.min == null || scale.max == null) return null;
+    if (!Number.isFinite(scale.min) || !Number.isFinite(scale.max) || scale.max <= scale.min) return null;
+    return { min: scale.min, max: scale.max };
+  }
+
+  private _clearMainManualRange(): void {
+    const pane = this.paneLayout.panes.find((item) => item.main);
+    const scale = this._mainScaleState();
+    if (pane && scale) this.paneLayout = resetPaneScaleRange(this.paneLayout, pane.id, scale.id);
+  }
+
+  private _rawRange(scale: PriceScale): { min: number; max: number } | null {
+    if (!Number.isFinite(scale.min) || !Number.isFinite(scale.max) || scale.max <= scale.min) return null;
+    const min = scale.unproject(scale.min);
+    const max = scale.unproject(scale.max);
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return null;
+    return { min, max };
+  }
+
+  private _resolveMainBase(bars: readonly Bar[], visible: VisibleRange): number | null {
+    if (!bars.length) return null;
+    return resolveBaseValue(bars.map((bar) => bar.c), visible.from);
+  }
+
+  /**
+   * Apply the asymmetric TradingView mode-conversion policy to the one raw
+   * main-scale range. Entering percent/indexed discards manual; leaving
+   * percent/indexed and normal<->log convert or fall back to autoscale.
+   */
+  private _applyModeRangePolicy(from: PriceScaleMode, to: PriceScaleMode): void {
+    const effect = modeChangeEffect(scaleModeForPolicy(from), scaleModeForPolicy(to));
+    if (effect === "none") return;
+    const raw = this._mainManualRange();
+    if (effect === "convert-log") {
+      if (!raw) return;
+      if (to === "log") {
+        const min = priceToLogical(raw.min, "log");
+        const max = priceToLogical(raw.max, "log");
+        if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) {
+          this._clearMainManualRange();
+        }
+      }
+      return;
+    }
+    // force-autoscale, convert-to-price, convert-through-price
+    this._clearMainManualRange();
+  }
+
   private _updatePaneScales(): void {
     this.paneScales.clear();
     if (!this.layout) return;
     const panes = this.layout.panes ?? [];
-    const mainPane = panes.find((pane) => pane.main && pane.visible);
-    const mainStatePane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainStatePane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
+    const mainScale = this._mainScaleState();
     if (mainScale) this.paneScales.set(mainScale.id, this.priceScale);
     const evaluations = new Map(this.studyEvaluations.map((evaluation) => [evaluation.instance.id, evaluation]));
+    const visible = this._visibleBounds();
     for (const pane of panes) {
       if (!pane.visible) continue;
       const statePane = this.paneLayout.panes.find((item) => item.id === pane.id);
@@ -1979,9 +2087,8 @@ export class AtlasChart {
         scale.labelMode =
           scaleState.mode === "volume" ? "volume" : scaleState.mode === "percent" ? "percent" : "price";
         if (scaleState.min != null && scaleState.max != null && scaleState.max > scaleState.min) {
-          scale.min = scaleState.min;
-          scale.max = scaleState.max;
-          scale.manual = true;
+          // Pane min/max are raw price units in Step 2.
+          scale.setManualRange(scaleState.min, scaleState.max);
           continue;
         }
         const values: number[] = [];
@@ -1989,11 +2096,24 @@ export class AtlasChart {
           const evaluation = evaluations.get(studyId);
           if (!evaluation || evaluation.error || evaluation.instance.visible === false) continue;
           if (evaluation.instance.scaleId !== scaleState.id) continue;
-          values.push(...collectStudyScaleValues(evaluation, this.visible, this.preparedSeries));
+          values.push(...collectStudyScaleValues(evaluation, visible, this.preparedSeries));
         }
-        if (scaleState.mode === "bounded") scale.setPriceRange(0, 100, 0.04);
-        else if (values.length) scale.setPriceRange(Math.min(...values), Math.max(...values), 0.08);
-        else scale.setPriceRange(0, 1, 0.04);
+        if (scaleState.mode === "bounded") {
+          scale.setPriceRange(0, 100, 0.04);
+        } else if (scaleState.mode === "volume") {
+          scale.setPriceRange(0, Math.max(1, ...values), 0.04);
+        } else if (values.length) {
+          // Study panes retain the pre-Step-2 range padding so their painters
+          // and hit-test geometry stay stable; main-scale autoscale owns the
+          // height-margin behavior in Step 2.
+          const range = expandFlatPriceRange(
+            { min: Math.min(...values), max: Math.max(...values) },
+            100,
+          );
+          scale.setPriceRange(range.min, range.max, 0.08);
+        } else {
+          scale.setPriceRange(0, 1, 0.04);
+        }
       }
     }
   }
@@ -2001,7 +2121,6 @@ export class AtlasChart {
   private _updateScales(): void {
     if (!this.layout) return;
     const bars = this.preparedSeries.bars;
-    if (!bars.length) return;
     const visible = this._visibleBounds();
     this.visible = visible;
     if (this.studyInstances.some((instance) => ["vpvr", "vpfr", "svp", "avwap"].includes(instance.type))) {
@@ -2010,10 +2129,13 @@ export class AtlasChart {
     if (this.compareSeries.length) this._buildCompareOverlays();
     const goldenOption = chartTypeOption(this.chartType);
     this.priceScale.labelMode = goldenOption.axisFormat;
+    this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+
+    const strict = this._strictVisibleRange();
     const closeOnly = isCloseOnlyChartType(this.chartType);
     let low = Infinity;
     let high = -Infinity;
-    for (let i = visible.from; i <= visible.to; i += 1) {
+    for (let i = strict.from; i <= strict.to; i += 1) {
       const bar = bars[i];
       if (!bar) continue;
       if (closeOnly) {
@@ -2028,53 +2150,66 @@ export class AtlasChart {
       low = Math.min(low, 0);
       high = Math.max(high, 0);
     }
-    // Compare overlays are mapped into the primary price domain. Include them
-    // in autoscale or their lines/candles render clipped at pane edges.
-    for (const overlay of this.compareOverlays) {
-      if (overlay.baseline != null && Number.isFinite(overlay.baseline)) {
-        low = Math.min(low, overlay.baseline);
-        high = Math.max(high, overlay.baseline);
+
+    const mainScaleState = this._mainScaleState();
+    const scaleSeriesOnly = mainScaleState?.scaleSeriesOnly === true;
+    if (!scaleSeriesOnly && this.chartType !== "drawdown") {
+      // Compare overlays are already mapped into the primary price domain.
+      for (const overlay of this.compareOverlays) {
+        if (overlay.baseline != null && Number.isFinite(overlay.baseline)) {
+          low = Math.min(low, overlay.baseline);
+          high = Math.max(high, overlay.baseline);
+        }
+        for (const bar of overlay.bars) {
+          for (const value of [bar.open, bar.high, bar.low, bar.close]) {
+            if (value == null || !Number.isFinite(value)) continue;
+            low = Math.min(low, value);
+            high = Math.max(high, value);
+          }
+        }
       }
-      for (const bar of overlay.bars) {
-        for (const value of [bar.open, bar.high, bar.low, bar.close]) {
-          if (value == null || !Number.isFinite(value)) continue;
+      for (const evaluation of this.studyEvaluations) {
+        if (!studyContributesToMainAutoscale(evaluation)) continue;
+        if (evaluation.instance.paneId !== MAIN_PANE_ID) continue;
+        if (!mainScaleState || evaluation.instance.scaleId !== mainScaleState.id) continue;
+        for (const value of collectStudyScaleValues(evaluation, strict, this.preparedSeries)) {
           low = Math.min(low, value);
           high = Math.max(high, value);
         }
       }
     }
-    const mainPane = this.layout.panes?.find((pane) => pane.main && pane.visible);
-    const mainScaleState = this.paneLayout.panes
-      .find((pane) => pane.main)
-      ?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    for (const evaluation of this.studyEvaluations) {
-      if (!studyContributesToMainAutoscale(evaluation)) continue;
-      if (evaluation.instance.paneId !== MAIN_PANE_ID) continue;
-      if (!mainScaleState || evaluation.instance.scaleId !== mainScaleState.id) continue;
-      for (const value of collectStudyScaleValues(evaluation, visible, this.preparedSeries)) {
-        low = Math.min(low, value);
-        high = Math.max(high, value);
-      }
-    }
-    if (!Number.isFinite(low) || !Number.isFinite(high)) return;
-    const baseIndex = clamp(Math.round(this.timeScale.firstBar), 0, bars.length - 1);
-    const baseBar = bars[baseIndex];
-    this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
-    this.priceScale.setMode(this.chartType === "drawdown" ? "linear" : this.scaleMode, baseBar?.c ?? 1);
+
+    const base = this._resolveMainBase(bars, strict);
+    const requestedMode = this.chartType === "drawdown" ? "linear" : this.scaleMode;
+    // Percent/indexed need a valid base. Do not fall back to 1; use the normal
+    // transform for this frame when no base exists.
+    const mode = requestedMode === "percent" && base == null ? "linear" : requestedMode;
+    this.priceScale.setMode(mode, base);
+    const margins = this._scaleMargins();
+
+    // The raw pane range is the only manual owner. Apply it before any empty
+    // viewport fallback so panning past the last bar cannot replace a stored
+    // manual range with the autoscale placeholder.
     if (mainScaleState?.min != null && mainScaleState.max != null && mainScaleState.max > mainScaleState.min) {
-      this.priceScale.min = mainScaleState.min;
-      this.priceScale.max = mainScaleState.max;
-      this.priceScale.manual = true;
-    } else if (this._manualRange) {
-      this.priceScale.setManualRange(this._manualRange.min, this._manualRange.max);
-    } else {
-      this.priceScale.setPriceRangeWithMargins(
-        low,
-        high,
-        this.settings.margins.topPercent,
-        this.settings.margins.bottomPercent,
-      );
+      this.priceScale.setManualRange(mainScaleState.min, mainScaleState.max);
+      return;
     }
+
+    if (!Number.isFinite(low) || !Number.isFinite(high)) {
+      this.priceScale.setPriceRangeWithHeightMargins(-0.5, 0.5, margins.top, margins.bottom);
+      return;
+    }
+
+    const range =
+      this.chartType === "drawdown"
+        ? { min: low, max: high }
+        : expandFlatPriceRange({ min: low, max: high }, 100);
+    this.priceScale.setPriceRangeWithHeightMargins(
+      range.min,
+      range.max,
+      margins.top,
+      margins.bottom,
+    );
   }
 
   private _frame(): void {
@@ -2381,11 +2516,14 @@ export class AtlasChart {
   }
 
   private _persistPaneScale(scale: PriceScale, paneId?: string, scaleId?: string): void {
-    if (!paneId || !scaleId) {
-      this._manualRange = { min: scale.min, max: scale.max };
-      return;
-    }
-    this.paneLayout = setPaneScaleRange(this.paneLayout, paneId, scaleId, scale.min, scale.max);
+    const raw = this._rawRange(scale);
+    if (!raw) return;
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const mainScale = this._mainScaleState();
+    const targetPaneId = paneId ?? mainPane?.id;
+    const targetScaleId = scaleId ?? mainScale?.id;
+    if (!targetPaneId || !targetScaleId) return;
+    this.paneLayout = setPaneScaleRange(this.paneLayout, targetPaneId, targetScaleId, raw.min, raw.max);
     this._emitPaneLayoutPayload(false);
     this._persistStateSoon();
   }
@@ -2836,7 +2974,6 @@ export class AtlasChart {
     if (scaleHit) {
       this.paneLayout = resetPaneScaleRange(this.paneLayout, scaleHit.paneId, scaleHit.scaleId);
       scaleHit.scale.manual = false;
-      if (scaleHit.paneId === MAIN_PANE_ID) this._manualRange = null;
       this._relayout();
       this.invalidate("full");
       this._persistStateSoon();
@@ -2986,17 +3123,7 @@ export class AtlasChart {
     this.priceScale.min += delta;
     this.priceScale.max += delta;
     this.priceScale.manual = true;
-    this._manualRange = {
-      min: this.priceScale.unproject(this.priceScale.min),
-      max: this.priceScale.unproject(this.priceScale.max),
-    };
-    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    if (mainPane && mainScale) {
-      this.paneLayout = setPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id, this.priceScale.min, this.priceScale.max);
-      this._emitPaneLayoutPayload(false);
-      this._persistStateSoon();
-    }
+    this._persistPaneScale(this.priceScale);
   }
 
   private _startInertia(velocity: number): void {
@@ -3731,14 +3858,9 @@ export class AtlasChart {
 
   /** Clear any manual price range and return to visibility-based autoscaling. */
   autoScale(): void {
-    this._manualRange = null;
     this.priceScale.clearManualRange();
-    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    if (mainPane && mainScale) {
-      this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
-      this._persistStateSoon();
-    }
+    this._clearMainManualRange();
+    this._persistStateSoon();
     this.invalidate("full");
   }
 
@@ -3965,8 +4087,8 @@ export class AtlasChart {
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartType = chartType;
-    this._manualRange = null;
     this.priceScale.clearManualRange();
+    this._clearMainManualRange();
     this._prepareSeries();
     const length = this._seriesLength();
     if (this.hover) {
@@ -3991,8 +4113,8 @@ export class AtlasChart {
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartTypeOptions = copyChartTypeOptions({ ...this.chartTypeOptions, ...patch });
     this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
-    this._manualRange = null;
     this.priceScale.clearManualRange();
+    this._clearMainManualRange();
     this._prepareSeries();
     const length = this._seriesLength();
     if (this.hover) {
@@ -4024,13 +4146,16 @@ export class AtlasChart {
 
   setScaleMode(mode: PriceScaleMode): void {
     if (!["linear", "log", "percent"].includes(mode)) return;
+    this._applyModeRangePolicy(this.scaleMode, mode);
     this.scaleMode = mode;
     this.settings.scales.mode = mode;
-    this._manualRange = null;
-    this.priceScale.clearManualRange();
-    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
+    const strict = this._strictVisibleRange();
+    const base = this._resolveMainBase(this.preparedSeries.bars, strict);
+    const effectiveMode = mode === "percent" && base == null ? "linear" : mode;
+    this.priceScale.setMode(effectiveMode, base);
+    const raw = this._mainManualRange();
+    if (raw) this.priceScale.setManualRange(raw.min, raw.max);
+    else this.priceScale.clearManualRange();
     this._emitPaneLayoutPayload(false);
     this.invalidate("full");
     this.emit("scale", mode);
@@ -4181,6 +4306,7 @@ export class AtlasChart {
       JSON.stringify(copyChartTypeOptions(nextOptions)) !== JSON.stringify(this.chartTypeOptions);
     const requestedMode = patch.scales?.mode;
     const modeChanged = requestedMode !== undefined && requestedMode !== this.scaleMode;
+    const previousMode = this.scaleMode;
     const previousLength = this._seriesLength();
     const wasAtLatest = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
 
@@ -4189,13 +4315,14 @@ export class AtlasChart {
       this.chartTypeOptions = copyChartTypeOptions(nextOptions);
       this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
     }
+    if (modeChanged) this._applyModeRangePolicy(previousMode, this.settings.scales.mode);
     if (requestedMode !== undefined) this.scaleMode = this.settings.scales.mode;
     this._applyViewportSettings();
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
 
     if (optionsChanged) {
-      this._manualRange = null;
       this.priceScale.clearManualRange();
+      this._clearMainManualRange();
       this._prepareSeries();
       const length = this._seriesLength();
       if (this.hover) {
@@ -4211,8 +4338,6 @@ export class AtlasChart {
       this._updateLegend(this.hover?.index ?? null);
     }
     if (modeChanged) {
-      this._manualRange = null;
-      this.priceScale.clearManualRange();
       this._emitPaneLayoutPayload(false);
       this.emit("scale", this.scaleMode);
     }
@@ -4238,8 +4363,8 @@ export class AtlasChart {
     this._applyViewportSettings();
     const modeChanged = this.scaleMode !== this.settings.scales.mode;
     this.scaleMode = this.settings.scales.mode;
-    this._manualRange = null;
     this.priceScale.clearManualRange();
+    this._clearMainManualRange();
     this._prepareSeries();
     const length = this._seriesLength();
     if (this.hover) {
@@ -4271,7 +4396,7 @@ export class AtlasChart {
     this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
-    this._manualRange = null;
+    this._clearMainManualRange();
     this.emit("selection", { hasSelection: false });
     this.telemetry.record("chart.symbol", { symbol, timeframe: formatTimeframe(this.timeframe) });
     void this.loadData({ resetViewport, viewport });
@@ -4291,7 +4416,7 @@ export class AtlasChart {
     this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
-    this._manualRange = null;
+    this._clearMainManualRange();
     this.emit("selection", { hasSelection: false });
     this.telemetry.record("chart.timeframe", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     // The reset-on-symbol-change toggle applies to symbol switches only.
@@ -4313,11 +4438,8 @@ export class AtlasChart {
   resetView(): void {
     if (!this._seriesLength()) return;
     this._stopInertia();
-    this._manualRange = null;
     this.priceScale.clearManualRange();
-    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
+    this._clearMainManualRange();
     this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this.invalidate("full");
   }
@@ -4330,11 +4452,8 @@ export class AtlasChart {
     this.timeScale.barSpacing = this.timeScale.clampBarSpacing(this.layout.plotWidth / Math.max(1, span));
     this.timeScale.firstBar = -this.timeScale.marginLeft;
     this.timeScale.clampToData(length);
-    this._manualRange = null;
     this.priceScale.clearManualRange();
-    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
-    const mainScale = mainPane?.scales.find((scale) => scale.side === "right" && scale.mode === "price");
-    if (mainPane && mainScale) this.paneLayout = resetPaneScaleRange(this.paneLayout, mainPane.id, mainScale.id);
+    this._clearMainManualRange();
     this.invalidate("full");
   }
 

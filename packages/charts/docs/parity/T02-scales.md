@@ -1,6 +1,6 @@
 # T02 — Scales, axes, viewport
 
-**Status:** Gate A PASS; Step 1 implemented; Gate B PASS  
+**Status:** Gate A PASS; Step 1 Gate B PASS; Step 2 Gate B PASS; Step 4 gated
 **Owner:** research sub-agent (T02 analyst)  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`); Step 1 Gate B review (`docs/parity/reviews/T02-step1-gate-b.md`)
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F2, P2 axes)  
@@ -744,8 +744,8 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 | Step | Gate | Status after this P0 pass |
 | --- | --- | --- |
 | 1 — pure scale model/transforms/tests | Corrected evidence + model text | **IMPLEMENTED — Gate B PASS**; see §7.1 |
-| 2 — autoscale/range ownership | Mode-conversion decision written into §3.1/§5.3 and accepted | **BLOCKED pending decision acceptance**; this revision records the TV policy, so acceptance of this revision unblocks it |
-| 3 — axis interaction | Step 1 Gate B PASS; Step 2 for range conversion | May start after Step 1; mode-specific range behavior waits for Step 2 |
+| 2 — autoscale/range ownership | Mode-conversion decision + one raw owner | **IMPLEMENTED — Gate B PASS**; see §7.2. Step 2b/T10 migration remains |
+| 3 — axis interaction | Step 1 Gate B PASS; Step 2 Gate B PASS | May start after Step 2 |
 | 4 — ticks/labels/gutters/chip | Chip model probe + T02/T03 boundary accepted | **BLOCKED**; see §5.4 |
 | 5 — time-scale viewport | Step 1/2 | Can proceed after Step 2 |
 | 6 — verification | Steps 1–5 | Later |
@@ -765,9 +765,9 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 - Implement source ranges, invalid-base skipping (percent/indexed only), finite-zero log inclusion, `scaleSeriesOnly`, drawdown/compare source filtering, and height-based margins.
 - Make symbol/timeframe/chart-type resets clear the same range.
 - Implement the §3.1 mode-conversion policy: entering percent/indexed discards manual and forces auto; leaving converts current range; log↔normal converts.
-- Migrate persisted projected ranges to raw values using the persisted mode; bump document version.
+- Use the existing pane-layout/document shape for now; do **not** bump the document version. T10 owns the final projected→raw migration and explicit height-margin fields.
 
-**Gate:** grep proves one manual-range representation; symbol/timeframe and mode-conversion integration tests pass. **Held until the mode-conversion decision is accepted.**
+**Gate:** grep proves one manual-range representation; symbol/timeframe and mode-conversion integration tests pass. **PASSED**; see §7.2. Study panes retain legacy range padding and indexed runtime remains Step 2b.
 
 ### Step 3 — Axis interaction
 
@@ -876,14 +876,88 @@ pnpm --filter @terminal/charts demo:check
 
 None. No existing symbol was redefined; `PriceFormat`/`ScaleMode`/`ScaleView` are new names. The only naming decision to carry into Step 2 is `ScaleMode.normal` ↔ legacy `PriceScaleMode.linear`.
 
+### 7.2 Step 2 implementation — runtime autoscale and raw range ownership (2026-10-24)
+
+**Files changed**
+
+- `packages/charts/src/core/scale.ts` — added `PriceScale.setPriceRangeWithHeightMargins`.
+- `packages/charts/src/core/pane-layout.ts` — `PaneScaleState.min/max` are raw price units; added optional `scaleSeriesOnly` and `setPaneScaleSeriesOnly`.
+- `packages/charts/src/chart.ts` — one raw main range, strict-visible autoscale, mode conversion, resets, drawdown/compare filtering.
+- `packages/charts/tests/unit/scale-runtime.test.ts` — Step 2 runtime matrix.
+- `packages/charts/tests/unit/scale-ownership.test.ts` — one-owner architecture guard.
+- `packages/charts/tests/unit/scale.test.ts` — height-margin mapping test.
+
+**Ownership**
+
+- Deleted `AtlasChart._manualRange`; the only persisted manual range is `PaneScaleState.min/max`, stored in **raw price units**.
+- `PriceScale.min/max` remain the runtime projected view; they are derived from the raw pane range each update.
+- `_persistPaneScale`, axis drag, wheel-axis scaling, and price pan all write raw `unproject` values to the pane scale.
+- `getPaneScaleControls().auto` is derived from the same raw pane range.
+
+**Autoscale**
+
+- Strict visible range: bar centers inside the plot (`ceil(firstBar-0.5)..floor(firstBar+visibleCount-0.5)`); the old ±1 overscan remains only for study evaluation/rendering.
+- Default margins are height-based 10% top / 8% bottom; explicit non-default legacy settings retain range-percentage meaning until T09/T10 add dedicated height fields. Values clamp to 0..30.
+- Finite zero is included in log autoscale; percent/indexed resolve the base rightward and fall back to linear for a frame if no base exists.
+- `scaleSeriesOnly` excludes compare/study sources from the main axis.
+- Drawdown excludes raw-price compare and studies entirely; percent-mode compare/studies stay in the primary price domain and are transformed once.
+- Study panes retain their pre-Step-2 range padding (0.08) so their painters/hit-test geometry stay stable. Height margins for study panes are Step 2b.
+- Flat source ranges use `expandFlatPriceRange(..., pricescale=100)`; empty ranges use −0.5..0.5 unless a raw manual range exists.
+
+**Mode conversion**
+
+- Entering percent/indexed forces autoscale and discards the raw manual range.
+- Leaving percent/indexed clears manual and autoscales; the discarded range is not restored.
+- Normal↔log keeps the raw manual range and projects it in the new mode; invalid log conversion falls back to autoscale.
+- The same policy is applied by `setScaleMode` and `setSettings({scales:{mode}})`.
+- Symbol, timeframe, chart-type, and chart-type-option changes clear the same raw main range.
+
+**Persistence / migration TODO**
+
+- The existing pane-layout/document shape is reused; **no document version bump**.
+- Legacy documents stored projected `min/max`; Step 2 treats them as raw. `importState` carries an explicit `TODO(T10)` to convert old projected values using the persisted mode and to add dedicated height-margin fields.
+- T10 owns the final migration, validation, and any schema change.
+
+**Verification**
+
+```bash
+pnpm --filter @terminal/charts typecheck
+# pass
+
+pnpm --filter @terminal/charts test
+# 54 files / 381 tests passed
+# (includes T05/T12 tests; Step 2 added 10 tests plus the B1 regression)
+
+pnpm --filter @terminal/charts demo:check
+# pass; demo bundle 572.3 KiB / 576 KiB
+
+pnpm --filter @terminal/charts test:visual:smoke
+# 5/5 passed after the intentional 10/8 height-margin golden refresh
+# repeat-each=5: 25/25 passed
+```
+
+**Remaining Step 2b / T10 work**
+
+- Indexed-to-100 runtime/public mode wiring (Step 1 has the pure transform; legacy `PriceScaleMode` has no indexed value).
+- Height margins for study panes and a proper per-scale margin field.
+- T10 migration of projected pane ranges to raw and document validation/versioning.
+- T12 intentional golden update completed for the 10/8 default margins.
+
 ## 8. Acceptance evidence and test matrix
 
 ### 8.1 Commands executed
 
 ```bash
-# Step 1 verification
+# Step 2 verification
 pnpm --filter @terminal/charts typecheck
-pnpm --filter @terminal/charts test          # dirty tree: 46 files, 349 tests
+pnpm --filter @terminal/charts test          # 54 files, 381 tests
+pnpm --filter @terminal/charts demo:check    # pass; 572.3 KiB / 576 KiB
+pnpm --filter @terminal/charts test:visual:smoke
+# 5/5 passed; goldens refreshed for the intentional 10/8 margins
+
+# Step 1 verification at the Step 1 commit
+pnpm --filter @terminal/charts typecheck
+pnpm --filter @terminal/charts test          # 46 files, 349 tests
                                              # Step 1-only: 45 files, 336 tests
 pnpm --filter @terminal/charts demo:check    # pass; 566.3 KiB / 576 KiB
 
@@ -973,20 +1047,22 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 2. **Negative-base live presentation.** The artifact formulas are clear, but the UI behavior for a negative-price symbol in percent/indexed modes was not exercised. Next probe: a synthetic negative-price symbol in a Charting Library test page, not the public chart.
 3. **`alignLabels` toggle effect.** The menu item exists and is checked by default; clicking it did not visibly change the main-axis labels in the available capture. Next probe: multiple studies with overlapping labels, toggle on/off, measure.
 4. **Lock-price-to-bar gesture semantics.** The ratio formula and disabled mode switches are artifact-derived; whether dragging the axis while locked changes the ratio or unlocks is unresolved.
-5. **Mode conversion with a manual range.** The artifact policy is now explicit (entering percent/indexed forces auto; leaving converts but does not restore manual). Live interaction was not isolated; the implementation must follow the artifact policy and test it.
+5. **Mode conversion with a manual range.** The artifact policy is implemented and unit-tested (entering percent/indexed forces auto; leaving does not restore manual). Live interaction was not isolated; the runtime follows the artifact policy.
 6. **Reload policy for hosts.** The public unsaved chart resets; a Charting Library host with `saveChartToServer` can persist `PriceScale.state()`. Atlas must state which policy it implements.
 7. **Session-break rendering.** Default hidden and disabled on D/W/M; no intraday live capture. Next probe: 5m chart with session breaks enabled.
 8. **DPR > 1.** Only DPR 1 was captured. The artifact uses `horizontalPixelRatio`/`verticalPixelRatio`; Atlas caps at 2 and snaps in CSS space. T03 owns the render path, but T02 needs the axis-specific goldens.
 9. **Secondary-chip source and off-screen policy.** `percent-base2.png` proves at least two separate chips, but the `+11.06%` source and main-chip off-screen behavior are unresolved. Step 4 is gated on a probe.
 10. **REA coverage and root digest.** The five-file run truncates semantic graphs for `22240`, `39352`, `78312`, and `main_chart` (four of five; `chart-renderer` is not named in the limitation). Formulas were read directly from bytes and module 42890 was independently confirmed. The directory digest `ba1ba1…` is capture-time/qualified; current runs return `598ae20e…`. Bundle hashes are authoritative.
-11. **Public page volatility.** The live chart is a continuously changing product. Observations are pinned to 2026-10-24 and the listed screenshots; they are not a stable oracle for future builds.
+11. **T10 projected→raw migration.** Step 2 reuses pane `min/max` as raw price units without a version bump. Legacy documents contain projected values in log/percent modes; T10 must migrate them using the persisted mode and add dedicated height-margin fields.
+12. **Study panes and visual goldens.** Study panes retain legacy range padding in Step 2; height margins there are Step 2b. The main 10/8 default changed `initial-dark` from `70/44` to `68/46`; the five provisional T12 goldens were refreshed and are stable (25/25).
+13. **Public page volatility.** The live chart is a continuously changing product. Observations are pinned to 2026-10-24 and the listed screenshots; they are not a stable oracle for future builds.
 
 ## 10. Verifier verdict
 
-**Verdict:** Gate A PASS; Step 1 Gate B PASS. Steps 2 and 4 remain gated as described in §6.0.  
+**Verdict:** Gate A PASS; Step 1 Gate B PASS; Step 2 Gate B PASS. Step 4 remains gated as described in §6.0.
 **Checked by:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`); Step 1 Gate B review (`docs/parity/reviews/T02-step1-gate-b.md`)  
 **Date:** 2026-10-24  
-**Discrepancies:** None for Step 1. Outstanding: secondary-chip source/off-screen probe; T02/T03 boundary sign-off; Step 2 mode-conversion decision acceptance.  
+**Discrepancies:** None for Step 2; B1 empty-viewport manual-range regression fixed and tested. Visual smoke 5/5 and repeat 25/25 after intentional golden refresh. Outstanding: secondary-chip source/off-screen probe; T02/T03 boundary sign-off; T10 projected→raw migration.
 **Repro commands:** see §8.1  
 **Accepted residual risks:** see §9
 
@@ -1001,10 +1077,13 @@ Verifier checklist:
 - [x] T02/T03 ownership boundary recorded.
 - [x] Stale line refs corrected (`_manualRange:642`, `drawOverlay:1330`, manual branch `:2068`).
 - [x] Step 1 implemented (`src/core/scale-model.ts`, `tests/unit/scale-model.test.ts`); Gate B PASS.
-- [x] Step 1-only count recorded as 45 files / 336 tests; dirty-tree 46/349 includes 13 committed T12.0 tests.
-- [x] Step 2 held for decision acceptance; Step 4 held for chip/boundary.
+- [x] Step 2 implemented: one raw pane range, strict autoscale, mode conversion, resets, drawdown/compare filtering.
+- [x] Step 2 tests added (10 new tests across runtime, ownership, and scale-height margins).
+- [x] Suite: 54 files / 381 tests; demo:check pass 572.3 KiB; visual smoke 5/5; repeat 25/25.
+- [x] B1 empty-viewport manual-range regression fixed with a persistence test.
+- [x] Step 4 held for chip/boundary; T10 migration TODO recorded.
 - [ ] Every accepted behavior in §3 has an evidence row in §2.5.
-- [ ] §5 has exactly one manual price range and one percent-base rule.
+- [x] §5 has exactly one manual price range and one percent-base rule.
 - [ ] §8 includes round-trip, drag, A/L, reload, DPR, flat/one-bar/zero/negative, fractional, and mode-conversion cases.
-- [x] No source/test/app change outside Step 1 scope.
+- [x] No source/test/app change outside the Step 2 allowed files.
 - [x] Raw evidence remains local-only and git-ignored.

@@ -314,19 +314,37 @@ function drawProfile(
   if (!profile || !profile.bins.length) return;
   const max = Math.max(1, ...profile.bins.map((bin) => bin.volume));
   const width = Math.max(40, state.layout.plotRight * 0.22);
+  const left = state.layout.plotRight - width - 8;
+  const low = profile.valueAreaLow;
+  const high = profile.valueAreaHigh;
+  const inValueArea = (price: number): boolean =>
+    low != null && high != null && price >= Math.min(low, high) && price <= Math.max(low, high);
   ctx.save();
-  ctx.fillStyle = state.theme.seriesSoft;
   for (const bin of profile.bins) {
     const y = scale.toY(bin.price);
     const barWidth = (bin.volume / max) * width;
+    const active = inValueArea(bin.price);
+    ctx.globalAlpha = active ? 1 : 0.5;
+    ctx.fillStyle = active ? state.theme.accentSoft : state.theme.seriesSoft;
     ctx.fillRect(state.layout.plotRight - barWidth, y - 1.5, barWidth, 3);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = state.theme.accent;
+  ctx.setLineDash([3, 3]);
+  for (const value of [low, high]) {
+    if (value == null) continue;
+    const y = scale.toY(value);
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(state.layout.plotRight, y);
+    ctx.stroke();
   }
   if (profile.pointOfControl != null) {
     const y = scale.toY(profile.pointOfControl);
-    ctx.strokeStyle = state.theme.accent;
+    ctx.strokeStyle = state.theme.accentText;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.moveTo(state.layout.plotRight - width - 8, y);
+    ctx.moveTo(left, y);
     ctx.lineTo(state.layout.plotRight, y);
     ctx.stroke();
   }

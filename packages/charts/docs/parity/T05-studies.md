@@ -1563,7 +1563,7 @@ Implemented the runtime-cache part of G08:
 - Errors are cached too; a failed evaluation with the same identity does not
   rerun on every frame.
 
-Verified: typecheck; **70 files / 537 tests**; `demo:check` **627.0 KiB / 640**.
+Verified: typecheck; **70 files / 537 tests**; `demo:check` **627.3 KiB / 640**.
 
 Profile math slice:
 
@@ -1573,7 +1573,15 @@ Profile math slice:
 - Added fixtures for crossing-bin inclusion, custom value area, POC tie, and zero
   volume.
 
+Profile render slice:
+
+- Profile rows inside the value area use the stronger accent fill; outside rows
+  are muted.
+- VAH and VAL are drawn as dashed accent lines, with the POC on the stronger
+  accent text color.
+- Manually checked on Meridian with VPVR: 24 bins, POC 53.98, VAH 55.68,
+  VAL 48.04.
+
 Remaining T05b: incremental tail splice, worker protocol/cancellation/transfer,
-profile render items (VAH/VAL shading), legend/alert runtime wiring, and
-chart/render item consumption. Live value/default/alert parity stays blocked by
+legend/alert runtime wiring, and chart/render item consumption. Live value/default/alert parity stays blocked by
 the missing five-study matrix.

@@ -267,4 +267,37 @@ describe("prepared series, study source, and legend", () => {
     expect(requests[0]?.hasSignal).toBe(true);
     chart.destroy();
   });
+  it("subscribes to live bars and merges or appends updates", async () => {
+    const bars = makeBars(40);
+    let onBar: ((bar: (typeof bars)[number]) => void) | null = null;
+    let unsubscribed = 0;
+    const chart = new AtlasChart(createHost(), {
+      symbol: "NVDA",
+      timeframe: "1D",
+      feed: {
+        loadBars: async (request) => ({ bars, requestId: request.requestId }),
+        subscribeBars: (subscription) => {
+          onBar = subscription.onBar;
+          return () => {
+            unsubscribed += 1;
+          };
+        },
+      },
+    });
+    await chart.whenReady();
+    const deliver = onBar as ((bar: (typeof bars)[number]) => void) | null;
+    expect(deliver).not.toBeNull();
+    if (!deliver) throw new Error("missing subscription");
+    const last = bars[bars.length - 1];
+    if (!last) throw new Error("missing bar");
+    deliver({ ...last, c: last.c + 1 });
+    expect(chart.getBars().at(-1)?.c).toBe(last.c + 1);
+    const next = { ...last, t: last.t + 86_400_000, o: last.c, h: last.c + 1, l: last.c - 1, c: last.c + 0.5, v: 1 };
+    deliver(next);
+    expect(chart.getBars()).toHaveLength(bars.length + 1);
+    expect(chart.getBars().at(-1)?.t).toBe(next.t);
+    chart.destroy();
+    expect(unsubscribed).toBe(1);
+  });
+
 });

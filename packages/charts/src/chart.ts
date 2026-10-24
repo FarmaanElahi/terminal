@@ -652,6 +652,8 @@ export class AtlasChart {
   loadToken = 0;
   private _feedRequestId = 0;
   private _feedAbort: AbortController | null = null;
+  private _unsubscribeBars: (() => void) | null = null;
+  private _subscriptionKey = "";
   destroyed = false;
   raf = 0;
   dirty: DirtyState = { grid: true, data: true, drawings: true, overlay: true };
@@ -879,6 +881,7 @@ export class AtlasChart {
       this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
       this._evaluateStudies(true);
       this._buildCompareOverlays();
+      this._attachSubscription();
       this._invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
       this.emit("chartType", this.chartType);
@@ -1897,6 +1900,7 @@ export class AtlasChart {
     viewport?: ViewportSnapshot | null;
   } = {}): Promise<void> {
     const token = ++this.loadToken;
+    this._detachSubscription();
     const validation = validateTimeframeRequest(this._feedTimeframeConfig, this.timeframe);
     if (!validation.ok || !validation.timeframe) {
       const error = new AtlasChartError(
@@ -1948,6 +1952,7 @@ export class AtlasChart {
       }
       this._evaluateStudies(true);
       this._buildCompareOverlays();
+      this._attachSubscription();
       this._setLoading(false);
       this._invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
@@ -4759,13 +4764,54 @@ export class AtlasChart {
 
   /** Replace or append the most recent bar for streaming feeds. */
   pushBar(bar: Bar): void {
-    this.store.upsertLast(bar);
+    if (this.destroyed) return;
+    const wasAtLatest = this.timeScale.isAtLatest(this._seriesLength());
+    const result = this.store.mergeBar(bar);
+    if (result === "invalid" || result === "rejected-older") return;
     this._prepareSeries();
     this._evaluateStudies();
     this._updateScales();
+    if (result === "appended" && this.layout && wasAtLatest) {
+      this.timeScale.firstBar = this._seriesLength() - this.timeScale.visibleCount + this.timeScale.marginRight;
+    }
+    this.timeScale.clampToData(this._seriesLength());
     this._invalidate("full");
     this._legendKey = "";
     this._updateLegend(this.hover?.index ?? null);
+  }
+
+  private _attachSubscription(): void {
+    if (!this.feed.subscribeBars || this.destroyed) return;
+    const key = `${this.symbol}|${formatTimeframe(this.timeframe)}`;
+    if (this._unsubscribeBars && this._subscriptionKey === key) return;
+    this._detachSubscription();
+    try {
+      this._unsubscribeBars = this.feed.subscribeBars({
+        symbol: this.symbol,
+        timeframe: this.timeframe,
+        onBar: (bar) => this.pushBar(bar),
+        onResetCacheNeeded: () => {
+          if (!this.destroyed) void this.loadData({ quiet: true }).catch(() => undefined);
+        },
+      });
+      this._subscriptionKey = key;
+    } catch (error) {
+      this._unsubscribeBars = null;
+      this._subscriptionKey = "";
+      console.error(error);
+    }
+  }
+
+  private _detachSubscription(): void {
+    const unsubscribe = this._unsubscribeBars;
+    this._unsubscribeBars = null;
+    this._subscriptionKey = "";
+    if (!unsubscribe) return;
+    try {
+      unsubscribe();
+    } catch (error) {
+      console.error(error);
+    }
   }
 
   resetView(): void {
@@ -4824,6 +4870,7 @@ export class AtlasChart {
     this.loadToken += 1;
     this._feedAbort?.abort();
     this._feedAbort = null;
+    this._detachSubscription();
     this._readyState = "destroyed";
     if (!this._readySettled) {
       this._readySettled = true;

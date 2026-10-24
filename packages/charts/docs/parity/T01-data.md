@@ -596,7 +596,7 @@ Implemented:
 
 Verified at implementation time: typecheck pass; 69 files / 517 tests; demo:check pass 604.2 KiB / 640 KiB; visual smoke 5/5.
 
-Remaining T01c: range/backfill/reconnect, subscription lifecycle, request-manager wiring, cancelBars propagation.
+Remaining T01c: ranged backfill/prepend, reconnect reset, `FeedRequestManager` cancellation wiring.
 
 
 ## 10. T01b implementation record (2026-10-25)
@@ -613,3 +613,20 @@ Implemented:
 Verified: typecheck, full tests, demo:check, visual smoke.
 
 Remaining T01c: ranged backfill/prepend, subscription lifecycle, reconnect/reset-cache, `FeedRequestManager` cancellation wiring.
+
+
+## 11. T01c subscription slice (2026-10-25)
+
+Implemented the live-bar lifecycle:
+
+- `AtlasChart` subscribes through `ChartFeed.subscribeBars` after a successful
+  load/snapshot and keeps one subscription per symbol/timeframe.
+- `onBar` merges through `DataStore.mergeBar`; stale/invalid bars are ignored,
+  replacements recompute studies, and appends follow the right edge only when
+  the viewport was already at latest.
+- `onResetCacheNeeded` reloads quietly; detach happens before every load and on
+  destroy. Subscriptions are re-established after the reload settles.
+- Integration coverage for replace/append and destroy cleanup.
+
+Remaining T01c: ranged backfill/prepend, reconnect semantics beyond reset-cache,
+and `FeedRequestManager` cancellation wiring.

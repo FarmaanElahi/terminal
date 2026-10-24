@@ -1191,4 +1191,4 @@ byte offset in a digest-pinned artifact rather than by the semantic graph alone.
 Remaining: inertia/kinetic, Mod+double-click collapse, wheel-mode "pan",
 platform nuance, and selection snapshots for drawing undo.
 
-Verified: typecheck; **70 files / 541 tests**; `demo:check` **632.1 KiB / 640**; visual smoke **5/5**.
+Verified: typecheck; **71 files / 543 tests**; `demo:check` **634.9 KiB / 640**; visual smoke **5/5**.

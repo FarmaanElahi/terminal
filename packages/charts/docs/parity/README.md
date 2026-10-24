@@ -1,0 +1,38 @@
+# TradingView parity dossiers
+
+Execution board: `../19-tradingview-parity-execution.md`  
+Roadmap: `../18-production-grade-roadmap.md`  
+Template: `TEMPLATE.md`
+
+## Tracks
+
+| ID | Track | Analysis | Evidence gate | Implementation | Final gate |
+| --- | --- | --- | --- | --- | --- |
+| T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
+| T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
+| T02 | Scales/axes/viewport | in progress | — | — | — |
+| T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
+| T04 | Chart types/volume/themes | pending | — | — | — |
+| T05 | Study runtime/values | in progress | — | — | — |
+| T06 | Panes/compare/sessions/replay | pending | — | — | — |
+| T07 | Gestures/commands | corrected | re-check in progress | — | — |
+| T08 | Drawings/geometry/tools | corrected | conditional re-check in progress | — | — |
+| T09 | UI contract/legend/settings | pending | — | — | — |
+| T10 | Persistence/workspace/templates | pending | — | — | — |
+| T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
+| T12 | Goldens/a11y/perf/browser | pending | — | — | — |
+| T13 | Hardening/cutover | pending | — | — | — |
+
+## Evidence
+
+- `evidence/tradingview-baseline.md` — captured 2026-10-24 baseline.
+- Raw capture: `.parity-evidence/tradingview/2026-10-24/` (git-ignored).
+- Reviews: `reviews/`.
+
+## Status rules
+
+- **Analysis** is complete when the dossier exists and has an evidence table.
+- **Evidence gate** is PASS only after an independent verifier re-runs at least
+  three key checks.
+- **Implementation** starts only after the evidence gate passes.
+- **Final gate** is PASS only after tests, diff review, and acceptance criteria.

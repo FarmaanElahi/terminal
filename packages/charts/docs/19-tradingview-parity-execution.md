@@ -42,6 +42,32 @@ work is split by **state ownership** instead:
 - Raw evidence bundles live in `.parity-evidence/` and are git-ignored. Durable
   conclusions live in `docs/parity/`.
 
+### REA concurrency and hang policy
+
+REA MCP calls are serialized. Do not run multiple REA analyses concurrently, even
+across separate tracks. Parallel REA calls have hung repeatedly (`open_binary`,
+`analyze_javascript_application`, `capture_browser_scenario`,
+`inspect_analysis_view`) and blocked otherwise healthy agents for hours.
+
+Rules:
+
+1. At most **one REA call** is in flight at a time across the whole project.
+2. Timebox each REA call to 90 seconds. If it has not returned, interrupt it and
+   fall back to reading the pinned bytes, local grep/Node, public docs, or a
+   controlled Playwright probe.
+3. Do not call `inspect_analysis_view` or `get_evidence_bundle` with a retained
+   evidence ID from another session. Those IDs are session-scoped and have hung.
+   Re-run the focused analysis in the current session instead.
+4. Use REA for representative verification, not bulk inventory. Bulk discovery
+   should use local `grep`/Node over the pinned capture.
+5. If an REA-backed agent hangs, interrupt it and resume with an explicit
+   “no further REA calls” brief; preserve its already-written evidence.
+6. Gate A verifiers may use REA only after the analyst dossier exists, and must
+   record the exact `source_paths` and call parameters so the check is
+   reproducible.
+7. A REA outage does not waive the evidence gate. It only changes the evidence
+   method; claims still need pinned bytes, docs, or live observation.
+
 ### Evidence hierarchy
 
 | Rank | Source | Use |

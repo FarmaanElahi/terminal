@@ -337,4 +337,30 @@ describe("prepared series, study source, and legend", () => {
     chart.destroy();
   });
 
+  it("cancels an in-flight backfill on destroy", async () => {
+    const bars = makeBars(200);
+    const requests: number[] = [];
+    const cancelBars = vi.fn();
+    const chart = new AtlasChart(createHost(), {
+      symbol: "NVDA",
+      timeframe: "1D",
+      feed: {
+        cancelBars,
+        loadBars: async (request) => {
+          requests.push(request.requestId);
+          if (request.firstDataRequest) return { bars, requestId: request.requestId };
+          return await new Promise<never>(() => undefined);
+        },
+      },
+    });
+    await chart.whenReady();
+    chart.setViewport({ firstBar: 0 });
+    chart.invalidateEvent({ type: "viewport" });
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    const backfillId = requests[1];
+    if (backfillId == null) throw new Error("missing backfill request");
+    chart.destroy();
+    expect(cancelBars).toHaveBeenCalledWith(backfillId);
+  });
+
 });

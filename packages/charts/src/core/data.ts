@@ -571,29 +571,6 @@ export class BarRangeCache<T> {
   }
 }
 
-/** Coalesces concurrent range loads with the same key. */
-export class FeedRequestManager<T> {
-  private readonly inflight = new Map<string, Promise<T>>();
-
-  get size(): number {
-    return this.inflight.size;
-  }
-
-  run(key: string, load: () => Promise<T>): Promise<T> {
-    const existing = this.inflight.get(key);
-    if (existing) return existing;
-    const request = load().finally(() => {
-      if (this.inflight.get(key) === request) this.inflight.delete(key);
-    });
-    this.inflight.set(key, request);
-    return request;
-  }
-
-  clear(): void {
-    this.inflight.clear();
-  }
-}
-
 /**
  * Insertion-ordered bars with a hard cap. The production store adds chunked
  * pagination, leases and a request pipeline; this is the Phase 1 contract.

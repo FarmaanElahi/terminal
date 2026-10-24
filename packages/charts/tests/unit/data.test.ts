@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   BarRangeCache,
   DataStore,
-  FeedRequestManager,
   MockFeed,
   SESSION_INFO,
   SYMBOLS,
@@ -163,24 +162,6 @@ describe("data", () => {
     expect(cache.get("c")).toBe(3);
     cache.clear();
     expect(cache.size).toBe(0);
-  });
-
-  it("coalesces concurrent requests with the same key", async () => {
-    const manager = new FeedRequestManager<number>();
-    let calls = 0;
-    const load = async (): Promise<number> => {
-      calls += 1;
-      await Promise.resolve();
-      return 7;
-    };
-    const first = manager.run("NVDA|1D|0-100", load);
-    const second = manager.run("NVDA|1D|0-100", load);
-    expect(first).toBe(second);
-    await expect(first).resolves.toBe(7);
-    expect(calls).toBe(1);
-    expect(manager.size).toBe(0);
-    await manager.run("NVDA|1D|0-100", load);
-    expect(calls).toBe(2);
   });
 
   it("appends and upserts streaming bars without duplicating timestamps", () => {

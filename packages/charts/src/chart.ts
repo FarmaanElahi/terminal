@@ -657,6 +657,7 @@ export class AtlasChart {
   private _unsubscribeBars: (() => void) | null = null;
   private _subscriptionKey = "";
   private _backfillAbort: AbortController | null = null;
+  private _backfillRequestId = 0;
   private _backfillPending = false;
   private _backfillExhausted = false;
   destroyed = false;
@@ -1908,7 +1909,9 @@ export class AtlasChart {
   } = {}): Promise<void> {
     const token = ++this.loadToken;
     this._detachSubscription();
+    this.feed.cancelBars?.(this._feedRequestId);
     this._backfillAbort?.abort();
+    if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);
     this._backfillAbort = null;
     this._backfillPending = false;
     this._backfillExhausted = false;
@@ -4929,6 +4932,7 @@ export class AtlasChart {
     const first = this.store.first();
     if (!first) return;
     const requestId = ++this._feedRequestId;
+    this._backfillRequestId = requestId;
     const controller = new AbortController();
     this._backfillAbort?.abort();
     this._backfillAbort = controller;
@@ -5038,6 +5042,7 @@ export class AtlasChart {
     this.loadToken += 1;
     this._feedAbort?.abort();
     this._feedAbort = null;
+    if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);
     this._backfillAbort?.abort();
     this._backfillAbort = null;
     this._detachSubscription();

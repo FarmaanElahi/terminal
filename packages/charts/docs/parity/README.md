@@ -9,7 +9,7 @@ Template: `TEMPLATE.md`
 | ID | Track | Analysis | Evidence gate | Implementation | Final gate |
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
-| T01 | Data/feed/prepared series | complete | PASS | T01a/b + live/backfill | T01c reconnect/cancel |
+| T01 | Data/feed/prepared series | complete | PASS | T01a/b/c complete | host reconnect only |
 | T02 | Scales/axes/viewport | complete | PASS | Step 2 committed | Step 4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | T03a/b + stage-B primitive | T03c pane wiring |
 | T04 | Chart types/volume/themes | pending | — | — | — |

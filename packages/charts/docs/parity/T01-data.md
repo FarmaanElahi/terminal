@@ -596,7 +596,7 @@ Implemented:
 
 Verified at implementation time: typecheck pass; 69 files / 517 tests; demo:check pass 604.2 KiB / 640 KiB; visual smoke 5/5.
 
-Remaining T01c: ranged backfill/prepend, reconnect reset, `FeedRequestManager` cancellation wiring.
+T01c replaced these gaps with live subscriptions, backfill, reset-cache reload, and `cancelBars` propagation.
 
 
 ## 10. T01b implementation record (2026-10-25)
@@ -612,7 +612,7 @@ Implemented:
 
 Verified: typecheck, full tests, demo:check, visual smoke.
 
-Remaining T01c: ranged backfill/prepend, subscription lifecycle, reconnect/reset-cache, `FeedRequestManager` cancellation wiring.
+T01c closed these in §11.
 
 
 ## 11. T01c subscription slice (2026-10-25)
@@ -639,5 +639,12 @@ Backfill slice:
   destroy aborts them.
 - Added integration coverage for the request shape and prepend.
 
-Remaining T01c: reconnect semantics beyond reset-cache and `FeedRequestManager`
-cancellation wiring.
+Cancellation slice:
+
+- `loadData` calls `cancelBars` for the superseded request before aborting it.
+- Backfill calls `cancelBars` for the in-flight backfill on a new load or destroy.
+- The unused `FeedRequestManager` and its test were removed; `AbortSignal` plus
+  the feed's `cancelBars` is the single cancellation path.
+
+Reconnect remains host-driven through `onResetCacheNeeded`; the engine does not
+own a WebSocket transport.

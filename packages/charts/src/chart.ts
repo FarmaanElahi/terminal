@@ -66,6 +66,7 @@ import type { AlertLineChip } from "./core/alert-line.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
 import {
+  addCompareToPane,
   addPaneRelative,
   MAIN_PANE_ID,
   addPaneScale,
@@ -74,6 +75,7 @@ import {
   moveStudyRelative,
   moveStudyToPane,
   reconcilePaneLayout,
+  removeCompareFromPanes,
   reorderPane,
   resetPaneScaleRange,
   resizePaneBoundary,
@@ -1148,8 +1150,55 @@ export class AtlasChart {
 
   setCompareSeries(series: readonly CompareSeries[]): void {
     this.compareSeries = [...series];
+    const assigned = new Map(
+      series
+        .filter((item) => item.paneId && item.paneId !== MAIN_PANE_ID)
+        .map((item) => [item.id, item.paneId as string] as const),
+    );
+    this.paneLayout = {
+      version: 1,
+      panes: this.paneLayout.panes
+        .map((pane) => {
+          if (pane.main) return pane;
+          const kept = (pane.compareIds ?? []).filter((id) => assigned.get(id) === pane.id);
+          const added = [...assigned.entries()]
+            .filter(([id, paneId]) => paneId === pane.id && !kept.includes(id))
+            .map(([id]) => id);
+          return { ...pane, compareIds: [...kept, ...added] };
+        })
+        .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
+    };
+    this._syncPaneLayout();
+    if (this.layout) this._relayout();
     this._buildCompareOverlays(true);
     this._invalidate("full");
+  }
+
+  /** Move a compare series into a new compare-only pane. */
+  createComparePane(compareId: string, position: "above" | "below" = "below"): boolean {
+    const series = this.compareSeries.find((item) => item.id === compareId);
+    if (!series) return false;
+    const main = this.paneLayout.panes.find((pane) => pane.main);
+    const referencePaneId =
+      series.paneId && this.paneLayout.panes.some((pane) => pane.id === series.paneId)
+        ? series.paneId
+        : main?.id ?? MAIN_PANE_ID;
+    this.paneLayout = removeCompareFromPanes(this.paneLayout, compareId);
+    const created = addPaneRelative(this.paneLayout, referencePaneId, position);
+    if (!created.paneId || created.paneId === MAIN_PANE_ID) return false;
+    this.paneLayout = addCompareToPane(created.layout, created.paneId, compareId);
+    const scaled = addPaneScale(this.paneLayout, created.paneId, "right", "price");
+    if (!scaled.scaleId) return false;
+    this.paneLayout = scaled.layout;
+    series.paneId = created.paneId;
+    series.scaleId = scaled.scaleId;
+    series.normalization = "price";
+    this._syncPaneLayout();
+    this._relayout();
+    this._buildCompareOverlays(true);
+    this._invalidate("full");
+    this._persistStateSoon();
+    return true;
   }
 
   startReplay(cursor?: number): ReplaySnapshot | null {
@@ -3948,6 +3997,7 @@ export class AtlasChart {
       panes: this.paneLayout.panes.map((pane) => ({
         ...pane,
         studyIds: [...pane.studyIds],
+        ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
         scales: pane.scales.map((scale) => ({ ...scale })),
       })),
     };

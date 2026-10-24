@@ -319,4 +319,25 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(chart.priceScale.max).toBeLessThan(200);
   });
 
+  it("creates and prunes compare-only panes", async () => {
+    const chart = await createChart();
+    chart.setCompareSeries([{
+      id: "cmp",
+      symbol: "CMP",
+      normalization: "percent",
+      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
+    }]);
+    expect(chart.createComparePane("cmp")).toBe(true);
+    flushAnimationFrames();
+    const series = chart.compareSeries[0];
+    if (!series?.paneId || !series.scaleId) throw new Error("missing compare pane target");
+    expect(series.paneId).not.toBe("main");
+    expect(chart.compareOverlays[0]?.paneId).toBe(series.paneId);
+    expect(chart.paneScales.get(series.scaleId)?.max).toBeGreaterThan(1000);
+
+    chart.setCompareSeries([]);
+    flushAnimationFrames();
+    expect(chart.getPaneLayout().panes.some((pane) => pane.id === series.paneId)).toBe(false);
+  });
+
 });

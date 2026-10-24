@@ -758,7 +758,7 @@ export function mountApp(root) {
       for (const [value, label, disabled] of [
         ["same", "Same % scale", false],
         ["new-price", "New price scale", false],
-        ["new-pane", "New pane", true],
+        ["new-pane", "New pane", false],
       ]) {
         const option = document.createElement("option");
         option.value = value;
@@ -769,8 +769,13 @@ export function mountApp(root) {
       scaleMode.value = series.scaleId ? "new-price" : "same";
       scaleMode.addEventListener("change", () => {
         if (scaleMode.value === "new-pane") {
-          scaleMode.value = series.scaleId ? "new-price" : "same";
-          toast("Compare panes are not available yet");
+          if (!chart.createComparePane(series.id)) {
+            scaleMode.value = series.scaleId ? "new-price" : "same";
+            toast("Could not create a compare pane");
+            return;
+          }
+          renderCompare();
+          workspace?.scheduleSave();
           return;
         }
         const mainPane = chart.getPaneLayout().panes.find((pane) => pane.main);

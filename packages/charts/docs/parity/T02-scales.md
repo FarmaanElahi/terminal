@@ -1096,10 +1096,10 @@ three explicit actions:
 - **New pane**
 
 This is runtime/UI evidence for the three compare placement modes (not a static
-REA claim). Atlas Meridian now exposes **Same % scale** and **New price scale**
-through the compare row; **New pane** is present but disabled because the pane
-layout still requires a study to own a pane. A compare-only pane needs a pane
-model extension before it can be enabled.
+REA claim). Atlas Meridian now exposes **Same % scale**, **New price scale**, and **New pane**
+through the compare row. Compare-only panes are represented by
+`PaneState.compareIds`; removing/moving the compare prunes the empty pane and
+restores the main pane. `createComparePane()` provides the engine seam.
 
 ### 9.1 Compare scale capability blocker (2026-10-25)
 
@@ -1114,18 +1114,18 @@ Verified current behavior against the compare/scale code and targeted tests
   Values are kept in the target domain (price/percent/difference), the target
   pane scale autoscales compare bars, and the renderer resolves `paneScales`.
   Covered by `compare.test.ts` and `scale-runtime.test.ts` (same-pane and study-pane cases).
-- **Independent compare pane:** paint and autoscale support is implemented when
-  `paneId` and a target `scaleId` are supplied. The painter clips to that pane and
-  the pane scale includes compare values. The render-source target remains
-  `pane:main:base`, so per-pane source registration is still T06/T03c work.
+- **Independent compare pane:** implemented with `PaneState.compareIds`,
+  `createComparePane()`, per-pane clipping, and target-scale autoscale. The
+  render-source target still originates on `pane:main:base`; per-pane source
+  registration remains T06/T03c work.
 
 Studies are different: `StudyInstance` carries `paneId`/`scaleId`, and the study
 renderer resolves per-pane scales. Compare is not modeled as a study, so it
 cannot use that path yet.
 
-**Blocker:** compare paint/autoscale works in a study pane, but the source is
-still registered on the main render target. Full per-pane source ownership
-remains parked behind T06/T03c.
+**Blocker:** compare placement now works, but the source is still registered on
+the main render target. Full per-pane source ownership remains parked behind
+T06/T03c.
 
 ## 10. Verifier verdict
 

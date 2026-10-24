@@ -1783,7 +1783,10 @@ if (!compareScaleTarget.scaleId || compareScaleTarget.paneId !== "main" || compa
   throw new Error(`Shell compare scale mode did not apply: ${JSON.stringify(compareScaleTarget)}`);
 }
 await page.locator(".active-study__scale").selectOption("same");
-await page.waitForFunction(() => !window.__chart.compareSeries[0]?.scaleId, { timeout: 5000 });
+await page.waitForFunction(() => {
+  const series = window.__chart.compareSeries[0];
+  return !series?.scaleId && !series?.paneId;
+}, { timeout: 5000 });
 await page.locator(".active-study__render-type").selectOption("candle");
 await page.waitForTimeout(100);
 const compareRender = await page.evaluate(() => ({

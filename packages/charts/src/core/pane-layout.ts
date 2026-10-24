@@ -34,6 +34,8 @@ export interface PaneState {
   collapsed: boolean;
   main: boolean;
   studyIds: string[];
+  /** Non-study sources owned by this pane, currently compare overlays. */
+  compareIds?: string[];
   scales: PaneScaleState[];
 }
 
@@ -206,6 +208,7 @@ function studyPlacement(
       collapsed: false,
       main: false,
       studyIds: [],
+      compareIds: [],
       scales: [],
     };
     nextLayout = { ...nextLayout, panes: [...nextLayout.panes, pane] };
@@ -239,7 +242,7 @@ export function reconcilePaneLayout(
   getDefinition: (type: string) => StudyDefinition | null | undefined,
 ): { layout: PaneLayoutState; studies: StudyInstance[] } {
   let layout: PaneLayoutState = input?.version === 1
-    ? { version: 1, panes: input.panes.map((pane) => ({ ...pane, studyIds: [], scales: pane.scales.map((scale) => ({ ...scale })) })) }
+    ? { version: 1, panes: input.panes.map((pane) => ({ ...pane, studyIds: [], compareIds: [...(pane.compareIds ?? [])], scales: pane.scales.map((scale) => ({ ...scale })) })) }
     : createEmptyPaneLayout();
   if (!layout.panes.some((pane) => pane.id === MAIN_PANE_ID)) {
     layout = { ...layout, panes: [createMainPane(), ...layout.panes] };
@@ -278,7 +281,7 @@ export function reconcilePaneLayout(
   }
   layout = {
     ...layout,
-    panes: layout.panes.filter((pane) => pane.main || pane.studyIds.length > 0),
+    panes: layout.panes.filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
   };
   return { layout, studies: updated };
 }
@@ -297,6 +300,7 @@ export function addPaneRelative(
     collapsed: false,
     main: false,
     studyIds: [],
+    compareIds: [],
     scales: [],
   };
   const index = layout.panes.indexOf(pane);
@@ -305,12 +309,38 @@ export function addPaneRelative(
   return { layout: { ...layout, panes }, paneId: id };
 }
 
+export function addCompareToPane(
+  layout: PaneLayoutState,
+  paneId: string,
+  compareId: string,
+): PaneLayoutState {
+  if (!paneById(layout, paneId)) return layout;
+  return {
+    ...layout,
+    panes: layout.panes.map((pane) =>
+      pane.id === paneId
+        ? { ...pane, compareIds: pane.compareIds?.includes(compareId) ? pane.compareIds : [...(pane.compareIds ?? []), compareId] }
+        : pane,
+    ),
+  };
+}
+
+/** Remove compare ownership and drop any now-empty compare-only panes. */
+export function removeCompareFromPanes(layout: PaneLayoutState, compareId: string): PaneLayoutState {
+  return {
+    ...layout,
+    panes: layout.panes
+      .map((pane) => ({ ...pane, compareIds: (pane.compareIds ?? []).filter((id) => id !== compareId) }))
+      .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
+  };
+}
+
 export function removeStudyFromPanes(layout: PaneLayoutState, studyId: string): PaneLayoutState {
   return {
     ...layout,
     panes: layout.panes
       .map((pane) => ({ ...pane, studyIds: pane.studyIds.filter((id) => id !== studyId) }))
-      .filter((pane) => pane.main || pane.studyIds.length > 0),
+      .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
   };
 }
 
@@ -333,7 +363,7 @@ export function addStudyToPane(layout: PaneLayoutState, studyId: string, paneId:
           ? { ...pane, studyIds: pane.studyIds.includes(studyId) ? pane.studyIds : [...pane.studyIds, studyId] }
           : pane,
       )
-      .filter((pane) => pane.main || pane.studyIds.length > 0),
+      .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
   };
 }
 
@@ -616,6 +646,9 @@ export function parsePaneLayout(
       collapsed: raw.collapsed === true,
       main: raw.id === MAIN_PANE_ID,
       studyIds: [],
+      compareIds: Array.isArray(raw.compareIds)
+        ? raw.compareIds.filter((id): id is string => typeof id === "string").slice(0, 32)
+        : [],
       scales,
     });
   }

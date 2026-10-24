@@ -687,17 +687,25 @@ the up point.
 
 ```
 src/core/interaction/
-  constants.ts            // thresholds, notch units, damping, timings
-  wheel-classifier.ts     // accumulator + classification (replaces most of gestures.ts)
-  pointer-session.ts      // reducer: idle|pressed|panning|axis|source|pinch|tool|box-select|tracking|kinetic
-  viewport-transaction.ts // snapshot adapter over core/history.ts
-  axis-controller.ts      // price/time drag and wheel
-  splitter-controller.ts  // pane + layout splitters
-  keyboard-controller.ts  // focus guard, repeat, cancel ladder
-  cursor-controller.ts    // cursor tokens
-  types.ts                // GestureEvent, GestureSurface, GestureSession
-src/core/history.ts       // shared port (T07/T08), owned by neither
+  constants.ts            // (T07b) extracted thresholds/notch units/damping
+  wheel-classifier.ts     // (T07b) module split; T07a keeps WheelAccumulator in gestures.ts
+  pointer-session.ts      // (T07b) reducer
+  viewport-transaction.ts // (T07b) snapshot adapter over core/history.ts
+  axis-controller.ts      // (T07b)
+  splitter-controller.ts  // (T07b)
+  keyboard-controller.ts  // (T07b)
+  cursor-controller.ts    // (T07b)
+  types.ts                // landed (T07a)
+src/core/history.ts       // landed (T07a), shared port (T07/T08)
 ```
+
+**T07a status (2026-10-24):** `gestures.ts`, `interaction/types.ts`, and
+`history.ts` are implemented with tests. The controller modules and the
+optional file split of `gestures.ts` remain T07b. Existing `gestures.ts`
+exports, including the legacy `classifyWheel`/`normalizeWheelDelta` shape, are
+preserved so the current chart path still compiles; `shouldStartPan` is now
+strict (`> 5`), so the un-wired chart path loses its 5 px pan until T07b
+switches it to `resolvePanStart`.
 
 `gestures.ts` stays as the pure kinematics module (`decayVelocity`,
 `velocityFromSamples`, `panDistanceForVelocity`) and re-exports the new
@@ -745,6 +753,13 @@ commitTransaction(): Command | null   // null when state unchanged
 abortTransaction(): void              // restore snapshot
 run(command, { mergeKey?, mergeWindow? })
 ```
+
+**Implemented shape (T07a, `core/history.ts`).** Callers pass capture/restore
+closures so the port never inspects snapshot contents:
+`beginTransaction({ owner, label, capture, restore, equals?, mergeKey?,
+mergeWindow?, byteSize? })`, `commitTransaction(options?)`,
+`abortTransaction()`, and `run(command, { mergeKey?, mergeWindow?, byteSize? })`.
+Semantics below are unchanged; only the argument packaging is concrete.
 
 - `CommandStack` in `drawings.ts` becomes a compatibility re-export; T08
   implements drawing commands on the same port. T07 must not edit T08's command
@@ -934,7 +949,60 @@ overscroll/spring (T02).
 
 ## 8. Implementation log
 
-- Commit(s): none (analysis correction round; no source changes).
+### T07a — pure gesture math, axis formulas, shared history port (2026-10-24)
+
+**Status:** implemented; no controller wiring, no `chart.ts` changes, no commit.
+
+- `src/core/gestures.ts`
+  - Pan: strict `> 5` Manhattan (`shouldStartPan`); `resolvePanStart` returns the
+    crossing point as the anchor so callers discard pre-threshold movement.
+  - Wheel: `normalizeWheelNotches` (`raw/100`, line ×32, page ×120);
+    `WheelAccumulator` with the 100 ms reset, accumulated 3:1 lock (skipped when
+    either total is zero), non-mac Shift swap/negate, 80 px pan per notch,
+    per-event ±10% zoom cap, and a `right-offset` vs `cursor` anchor descriptor.
+  - Axes: `priceAxisDragRatio` (0.2·(H−1) damping, 0.1 floor, centre default),
+    `scaleRangeAroundCenter`, `priceAxisWheelAnchorY` (15 px/notch),
+    `timeAxisScaleRatio` (`(W−x)/(W−startX)` with the right edge fixed).
+  - Pinch: `pinchMidpoint`, `pinchScale`, `pinchZoomStep` (`10·(s−prev)`).
+  - Compatibility: `classifyWheel`, `normalizeWheelDelta`, `zoomFactor`,
+    `decayVelocity`, `velocityFromSamples`, `panDistanceForVelocity` keep their
+    signatures and outputs; `normalizeWheelDelta` now equals notches ×100.
+- `src/core/interaction/types.ts`
+  - `GesturePhase`, `GestureSurface`, `PressSelection`, `GestureModifiers`,
+    `GestureSession`, `TimeViewportSnapshot`, `PriceScaleSnapshot`,
+    `ViewportSnapshot`, `ViewportTransactionState`, and
+    `createGestureSession()` (fresh idle session, no shared mutable state).
+- `src/core/history.ts`
+  - `HistoryPort`: `beginTransaction`/`commitTransaction`/`abortTransaction`/
+    `run`, `mergeKey` + `mergeWindow`, structural snapshot equality, selection
+    snapshot with revision guard, one-active-transaction-per-owner and
+    inner-commit folding, count- and byte-bounded undo stack.
+  - Not exported from `core/index.ts`; T07b/T08 import it directly until the
+    integration point is agreed.
+- Tests
+  - `tests/unit/gestures.test.ts` (22): 4/5/6 px, notch/line/page, cap, 80 px,
+    3:1 accumulation, 100 ms reset, Shift platforms, anchors, axis ratios,
+    pinch, kinematics.
+  - `tests/unit/history.test.ts` (14): commit/abort/no-op, duplicate owner,
+    nested fold, merge window, count/byte bounds, selection revision guard,
+    one-entry-per-gesture.
+  - `tests/unit/interaction.test.ts` (2): session defaults and isolation.
+
+**Verification**
+
+```bash
+pnpm --filter @terminal/charts typecheck   # pass
+pnpm --filter @terminal/charts test        # 62 files, 452 tests pass
+pnpm --filter @terminal/charts demo:check  # pass; bundle 593.0 KiB (budget 600)
+```
+
+Transient failures during the round came from concurrent uncommitted edits in
+`src/chart.ts` and `src/render/*`; those settled and the commands above pass on
+the final worktree. No T07a source outside the listed files was edited.
+
+### T07 analysis correction round (2026-10-24)
+
+- Commit(s): none (analysis-only; no source changes).
 - Files: this document; durable probe artifact
   `.parity-evidence/t07/2026-10-24/live-probe.json` (git-ignored).
 - Tests: none added.

@@ -752,6 +752,51 @@ export function mountApp(root) {
       const name = document.createElement("span");
       name.className = "active-study__name";
       name.textContent = series.symbol;
+      const scaleMode = document.createElement("select");
+      scaleMode.className = "active-study__scale";
+      scaleMode.setAttribute("aria-label", `Scale ${series.symbol} comparison on`);
+      for (const [value, label, disabled] of [
+        ["same", "Same % scale", false],
+        ["new-price", "New price scale", false],
+        ["new-pane", "New pane", true],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        option.disabled = disabled;
+        scaleMode.appendChild(option);
+      }
+      scaleMode.value = series.scaleId ? "new-price" : "same";
+      scaleMode.addEventListener("change", () => {
+        if (scaleMode.value === "new-pane") {
+          scaleMode.value = series.scaleId ? "new-price" : "same";
+          toast("Compare panes are not available yet");
+          return;
+        }
+        const mainPane = chart.getPaneLayout().panes.find((pane) => pane.main);
+        if (scaleMode.value === "new-price") {
+          const scaleId = mainPane ? chart.createPaneScale(mainPane.id, "right", "price") : null;
+          if (!scaleId) {
+            scaleMode.value = "same";
+            toast("Could not create a compare scale");
+            return;
+          }
+          compareSeries = compareSeries.map((item) =>
+            item.id === series.id
+              ? { ...item, paneId: mainPane?.id ?? "main", scaleId, normalization: "price" }
+              : item
+          );
+        } else {
+          compareSeries = compareSeries.map((item) => {
+            if (item.id !== series.id) return item;
+            const { paneId: _paneId, scaleId: _scaleId, ...rest } = item;
+            return { ...rest, normalization: "percent" };
+          });
+        }
+        chart.setCompareSeries(compareSeries);
+        renderCompare();
+        workspace?.scheduleSave();
+      });
       const renderType = document.createElement("select");
       renderType.className = "active-study__render-type";
       renderType.setAttribute("aria-label", `Render ${series.symbol} comparison as`);
@@ -785,7 +830,7 @@ export function mountApp(root) {
         chart.setCompareSeries(compareSeries);
         renderCompare();
       });
-      row.append(name, renderType, remove);
+      row.append(name, scaleMode, renderType, remove);
       activeCompare.appendChild(row);
     }
   }

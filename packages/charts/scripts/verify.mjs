@@ -1772,6 +1772,18 @@ await page.locator("#add-compare-btn").click();
 await page.waitForFunction(() => window.__chart.compareSeries.length === 1, { timeout: 5000 });
 const compareCount = await page.evaluate(() => window.__chart.compareSeries.length);
 if (compareCount !== 1) throw new Error("Shell compare control did not add a comparison.");
+await page.locator(".active-study__scale").selectOption("new-price");
+await page.waitForFunction(() => Boolean(window.__chart.compareSeries[0]?.scaleId), { timeout: 5000 });
+const compareScaleTarget = await page.evaluate(() => ({
+  scaleId: window.__chart.compareSeries[0]?.scaleId ?? null,
+  paneId: window.__chart.compareSeries[0]?.paneId ?? null,
+  normalization: window.__chart.compareSeries[0]?.normalization ?? null,
+}));
+if (!compareScaleTarget.scaleId || compareScaleTarget.paneId !== "main" || compareScaleTarget.normalization !== "price") {
+  throw new Error(`Shell compare scale mode did not apply: ${JSON.stringify(compareScaleTarget)}`);
+}
+await page.locator(".active-study__scale").selectOption("same");
+await page.waitForFunction(() => !window.__chart.compareSeries[0]?.scaleId, { timeout: 5000 });
 await page.locator(".active-study__render-type").selectOption("candle");
 await page.waitForTimeout(100);
 const compareRender = await page.evaluate(() => ({

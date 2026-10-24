@@ -4032,6 +4032,23 @@ export class AtlasChart {
     return true;
   }
 
+  /** Create a pane scale that can host compare or other external sources. */
+  createPaneScale(
+    paneId: string,
+    side: PaneScaleSide,
+    mode: "price" | "percent" | "bounded" | "volume",
+  ): string | null {
+    if (!this.paneLayout.panes.some((pane) => pane.id === paneId)) return null;
+    const created = addPaneScale(this.paneLayout, paneId, side, mode);
+    if (!created.scaleId) return null;
+    this.paneLayout = created.layout;
+    this._syncPaneLayout();
+    this._relayout();
+    this._invalidate("full");
+    this._persistStateSoon();
+    return created.scaleId;
+  }
+
   createStudyScale(studyId: string, side: PaneScaleSide, mode: "price" | "percent" | "bounded" | "volume"): boolean {
     const study = this.studyInstances.find((instance) => instance.id === studyId);
     if (!study?.paneId) return false;

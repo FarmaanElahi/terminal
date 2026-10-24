@@ -1086,6 +1086,21 @@ main pane by default; compare-as-overlay is a distinct Overlay study with an
 `as-series` price scale. Independent pane/scale UI for standard Compare was not
 observed in this capture.
 
+### 9.0a Compare placement UI evidence (2026-10-25)
+
+A user-provided TradingView screenshot shows the compare symbol row exposing
+three explicit actions:
+
+- **Same % scale**
+- **New price scale**
+- **New pane**
+
+This is runtime/UI evidence for the three compare placement modes (not a static
+REA claim). Atlas Meridian now exposes **Same % scale** and **New price scale**
+through the compare row; **New pane** is present but disabled because the pane
+layout still requires a study to own a pane. A compare-only pane needs a pane
+model extension before it can be enabled.
+
 ### 9.1 Compare scale capability blocker (2026-10-25)
 
 Verified current behavior against the compare/scale code and targeted tests

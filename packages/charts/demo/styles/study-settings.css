@@ -11,6 +11,15 @@
 .legend__study-plot.is-hidden { opacity: 0.4; text-decoration: line-through; text-decoration-thickness: 1px; }
 
 .active-study__meta { color: var(--faint); font-size: 9px; white-space: nowrap; }
+.active-study__scale {
+  width: 112px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 9px;
+}
 .active-study__render-type {
   width: 76px;
   height: 22px;

@@ -11,7 +11,7 @@ Template: `TEMPLATE.md`
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | T01a/b + live/backfill | T01c reconnect/cancel |
 | T02 | Scales/axes/viewport | complete | PASS | Step 2 committed | Step 4 gated |
-| T03 | Render/invalidation/DPR | complete | PASS | T03a/b + revision increment committed | T03c pane canvases |
+| T03 | Render/invalidation/DPR | complete | PASS | T03a/b + stage-B primitive | T03c pane wiring |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a + cache/profile slices | worker/tail/render items; live parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |

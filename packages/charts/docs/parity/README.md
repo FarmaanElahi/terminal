@@ -20,7 +20,7 @@ Template: `TEMPLATE.md`
 | T09 | UI contract/legend/settings | in progress | — | — | — |
 | T10 | Persistence/workspace/templates | in progress | — | — | — |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
-| T12 | Goldens/a11y/perf/browser | in progress | — | — | — |
+| T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 ready | — |
 | T13 | Hardening/cutover | pending | — | — | — |
 
 ## Evidence

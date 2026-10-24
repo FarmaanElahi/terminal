@@ -752,24 +752,32 @@ function drawCompareOverlays(
 ): void {
   const { bars, visible, timeScale } = state;
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(
-    state.layout.plotLeft ?? 0,
-    state.layout.main.top,
-    state.layout.plotRight - (state.layout.plotLeft ?? 0),
-    Math.max(0, Math.min(state.layout.main.bottom, state.layout.plotBottom) - state.layout.main.top),
-  );
-  ctx.clip();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
   for (const overlay of state.compareOverlays) {
-    if (overlay.paneId !== "main") continue;
+    if (overlay.paneId !== "main" && !overlay.scaleId) continue;
+    const pane =
+      overlay.paneId === "main"
+        ? { top: state.layout.main.top, bottom: state.layout.main.bottom }
+        : state.layout.panes?.find((item) => item.id === overlay.paneId && item.visible);
+    if (!pane) continue;
     const scale = overlay.scaleId ? state.paneScales?.get(overlay.scaleId) : state.priceScale;
     if (!scale) continue;
     const yFor = (price: number): number => scale.toY(price);
     const byTime = new Map(overlay.bars?.map((bar) => [bar.t, bar]) ?? []);
     const closeByTime = new Map(overlay.points.map((point) => [point.t, point.value]));
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(
+      state.layout.plotLeft ?? 0,
+      pane.top,
+      state.layout.plotRight - (state.layout.plotLeft ?? 0),
+      Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top),
+    );
+    ctx.clip();
+
     if (overlay.renderType === "line" || !overlay.renderType) {
       ctx.beginPath();
       let started = false;
@@ -783,11 +791,10 @@ function drawCompareOverlays(
         }
         const x = xFor(index);
         const y = yFor(value);
-        if (!started) {
+        if (started) ctx.lineTo(x, y);
+        else {
           ctx.moveTo(x, y);
           started = true;
-        } else {
-          ctx.lineTo(x, y);
         }
       }
       ctx.strokeStyle = overlay.color;
@@ -795,6 +802,7 @@ function drawCompareOverlays(
       ctx.globalAlpha = 0.9;
       ctx.stroke();
       ctx.globalAlpha = 1;
+      ctx.restore();
       continue;
     }
 
@@ -807,7 +815,7 @@ function drawCompareOverlays(
       const x = xFor(index);
 
       if (overlay.renderType === "columns") {
-        const baseline = overlay.baseline ?? scale.fromY(state.layout.main.bottom);
+        const baseline = overlay.baseline ?? scale.fromY(pane.bottom);
         const y = yFor(point.close);
         const yBase = yFor(baseline);
         ctx.fillStyle = overlay.color;
@@ -849,6 +857,7 @@ function drawCompareOverlays(
       }
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
   }
   ctx.restore();
 }

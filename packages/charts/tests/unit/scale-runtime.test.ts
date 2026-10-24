@@ -295,4 +295,28 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(chart.priceScale.max).toBeLessThan(200);
   });
 
+  it("autoscales compare in a separate study pane", async () => {
+    const chart = await createChart();
+    const studyId = chart.addStudy("rsi");
+    expect(chart.createStudyScale(studyId, "right", "price")).toBe(true);
+    flushAnimationFrames();
+    const pane = chart.getPaneLayout().panes.find((item) => !item.main);
+    const scale = pane?.scales.filter((item) => item.side === "right").at(-1) ?? pane?.scales[0];
+    if (!pane || !scale) throw new Error("missing study pane scale");
+
+    chart.setCompareSeries([{
+      id: "cmp",
+      symbol: "CMP",
+      paneId: pane.id,
+      scaleId: scale.id,
+      normalization: "price",
+      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
+    }]);
+    flushAnimationFrames();
+
+    expect(chart.compareOverlays[0]).toMatchObject({ paneId: pane.id, scaleId: scale.id });
+    expect(chart.paneScales.get(scale.id)?.max).toBeGreaterThan(1000);
+    expect(chart.priceScale.max).toBeLessThan(200);
+  });
+
 });

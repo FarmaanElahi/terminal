@@ -1133,6 +1133,8 @@ export class AtlasChart {
             series.normalization ?? "percent",
             series.renderType ?? "line",
             series.color ?? "",
+            series.paneId ?? "main",
+            series.scaleId ?? "",
           ].join(":"),
         )
         .join("|"),

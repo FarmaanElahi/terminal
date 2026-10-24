@@ -1069,18 +1069,19 @@ Verified current behavior against the compare/scale code and targeted tests
 - **Independent scale on the same pane:** implemented for `CompareSeries.scaleId`.
   Values are kept in the target domain (price/percent/difference), the target
   pane scale autoscales compare bars, and the renderer resolves `paneScales`.
-  Covered by `compare.test.ts` and `scale-runtime.test.ts`.
-- **Independent compare pane:** still not implemented. `paneId` is carried on the
-  series/overlay, but the render target is still `pane:main:base` and the painter
-  clips to the main pane.
+  Covered by `compare.test.ts` and `scale-runtime.test.ts` (same-pane and study-pane cases).
+- **Independent compare pane:** paint and autoscale support is implemented when
+  `paneId` and a target `scaleId` are supplied. The painter clips to that pane and
+  the pane scale includes compare values. The render-source target remains
+  `pane:main:base`, so per-pane source registration is still T06/T03c work.
 
 Studies are different: `StudyInstance` carries `paneId`/`scaleId`, and the study
 renderer resolves per-pane scales. Compare is not modeled as a study, so it
 cannot use that path yet.
 
-**Blocker:** compare **multi-pane** support remains parked behind T06 target/
-pane work. Same-pane independent scale is now supported; do not claim separate
-compare panes until the compare source is registered per pane target.
+**Blocker:** compare paint/autoscale works in a study pane, but the source is
+still registered on the main render target. Full per-pane source ownership
+remains parked behind T06/T03c.
 
 ## 10. Verifier verdict
 

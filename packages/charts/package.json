@@ -21,6 +21,10 @@
     "demo:verify": "node scripts/verify.mjs",
     "demo:size": "node scripts/check-size.mjs",
     "demo:check": "pnpm run demo:build && pnpm run demo:verify && pnpm run demo:size",
+    "test:visual:smoke": "pnpm run demo:build && playwright test --project=chromium",
+    "test:visual:wiring": "pnpm run demo:build && playwright test --project=chromium-wiring",
+    "test:visual:update": "pnpm run demo:build && playwright test --project=chromium --update-snapshots",
+    "test:visual:select": "node scripts/visual/select-scenarios.mjs",
     "check": "pnpm run typecheck && pnpm run test && pnpm run demo:check",
     "serve": "python3 -m http.server 8125"
   },
@@ -28,6 +32,7 @@
     "@terminal/alerts-core": "workspace:*"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.1",
     "@types/node": "^22.10.5",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.64.1",

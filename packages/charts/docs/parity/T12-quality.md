@@ -1,6 +1,6 @@
 # T12 — Goldens, accessibility, performance, browser matrix
 
-**Status:** final Gate A PASS; fixes 1–10 applied  
+**Status:** final Gate A PASS; T12.0 implemented (Gate B re-check pending)  
 **Owner:** T12 research (analysis-only round)  
 **Verifier:** Gate A reviewer — PASS (2026-10-24)  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F8, P6)  
@@ -442,7 +442,7 @@ the current build at `e9205bc` (docs-only commits after `215cf03`).
 | No `tests/visual/` | 20 type screenshots + 4 themes + 12 plot + 3 volume + 3 workspace, all DPR 1 | Add scenario registry + baselines for the matrix in §5.2 | Golden suite |
 | `docs/04-testing.md` §7 | States per-pixel and max-diff policy | Implement it; keep the doc as the spec | Policy test |
 | `docs/02-rendering.md` §18 | Requires DPR 1 and 2, three viewports, one golden per type/theme/study/drawing | Reconcile with T03 DPR 3 and the matrix in §5.2 | Doc sync |
-| `docs/04-testing.md` §3.1 | Claims 203 unit tests | Current suite is 300 tests / 39 files | Doc update |
+| `docs/04-testing.md` §3.1 | Claims 203 unit tests | Current suite is 334 tests / 45 files (T12.0) | Doc update |
 | `demo/main.js`, `demo/ui/ui.js` | `window.__chart` exposes internals; no stable test IDs | Add `data-testid` on host, canvases, legend, panes, toolbar; keep test hooks behind `?test=1` | DOM contract test |
 | No `visibilitychange` listener | Hidden/visible does nothing | **T00.2** lifecycle: pause timers/replay, one full invalidation on resume; **T12.4** hidden→visible test | Browser test |
 | `chart.ts:629` `stats` | Only `frameMs` and resize counters | Add paint counts per layer, dropped-frame count, long-task count, last input-to-paint | Perf harness assertions |
@@ -1085,7 +1085,7 @@ timeframe sub-matrix asserts on errors).
 
 ---
 
-## 11. Implementation plan (not implemented)
+## 11. Implementation plan (T12.0 implemented; T12.1–T12.5 not started)
 
 Dependencies are ordered; do not start T12.3 before T03 lands exact DPR and T09
 lands theme tokens, or the goldens will encode the current defects.
@@ -1098,6 +1098,11 @@ lands theme tokens, or the goldens will encode the current defects.
 | T12.3 Performance | Budgets JSON; harness; **T05** study-add chunking; per-layer paint counters; input-to-paint; post-GC memory method; core bundle gate; demo cap decision | Budgets in §7.3 pass; single-study p95 ≤50 ms (100 ms ceiling); 50-study batch <1 s; core min/gzip/brotli gate green | T12.0, T05, T03 |
 | T12.4 Browser/reliability | WebKit CI; Firefox official image; mobile cloud; **T10** storage-read guard; pointer-capture guard; **T00.2** visibility/lifecycle; DPR 2.625/3; safe area | Chromium+WebKit green; Firefox green in CI; mobile matrix pass; storage-read and hidden→visible regressions pass | T12.0, T03, **T00.2**, **T10** |
 | T12.5 CI/release | Workflows, lanes, artifacts, dashboards, quarantine, release checklist; raise demo cap 576→600 KiB; bundle gate wiring | PR <5 min; nightly full <30 min; a red build is actionable and reproducible; demo/core caps enforced | T12.1–T12.4, **T13** |
+
+**T12.0 status: implemented** in the worktree (five-scenario Chromium smoke
+harness, selector, manifest v2, provisional goldens). Gate B re-check is
+pending. T12.1–T12.5 remain not started; see §12 for the implementation record
+and §13.1 for commands.
 
 Gate mapping:
 
@@ -1132,17 +1137,98 @@ Each commit must keep `pnpm --filter @terminal/charts check` green.
 
 ## 12. Implementation log
 
-None. This round is analysis-only.
+### 12.1 Gate A analysis round (2026-10-24)
 
-- Commits: none.
-- Files changed: this document only.
-- Tests added: none.
-- Local-only evidence: `.parity-evidence/verify-t12/`
-  (`live-probe.mjs`, `live-probe2.mjs`, `live-probe3.mjs`, `live-probe4.mjs`,
-  `atlas-probe.mjs`, `matrix.mjs`, `determinism.mjs`, `compare-perf.mjs`,
-  `stress-perf.mjs`, `memory-retained.mjs`, `reliability.mjs`,
-  `core-size.json`, `tab-trace.json`, `touch.log`, `axe-*.log`, `*.json`,
-  screenshots).
+Analysis-only; no source, test, config, app, or capture changes. Evidence lives
+under `.parity-evidence/verify-t12/` (git-ignored): live probes, determinism,
+cross-engine, perf stress, memory, reliability, axe, core size, and tab trace.
+
+### 12.2 T12.0 harness foundation (implemented)
+
+Status: implemented in the worktree; Gate B re-check pending. No commit.
+
+**Files added**
+
+- `playwright.config.ts` — Chromium smoke project and non-golden
+  `chromium-wiring` project; inert WebKit/Firefox declarations for T12.4;
+  exact screenshot comparison; CI `updateSnapshots: "none"`; Chromium
+  `--disable-gpu --force-color-profile=srgb` for stable rasterization.
+- `tests/visual/registry.ts` — five stable scenario ids and setup.
+- `tests/visual/harness.ts` — public-surface `ChartHarness`, pins, paint waits,
+  font guard.
+- `tests/visual/manifest.ts` — manifest v2 writer and hash helpers.
+- `tests/visual/smoke.spec.ts` — five golden tests, console/pageerror assertion,
+  independent captured/baseline hashes, manifest validation.
+- `tests/visual/select-wiring.spec.ts` — non-golden `selectOption` wiring test.
+- `tests/visual/baselines/chromium/{initial-dark,initial-light,chart-type-switch,study-overlay,drawing}.png`.
+- `tests/visual/README.md` — harness, baseline, font, manifest, selector policy.
+- `scripts/visual/select-scenarios.mjs` + `.d.mts` — changed-file selector.
+- `tests/unit/visual-selector.test.ts` — 13 selector/registry tests.
+
+**Files changed**
+
+- `packages/charts/package.json` — `@playwright/test` dev dependency;
+  `test:visual:smoke`, `test:visual:wiring`, `test:visual:update`,
+  `test:visual:select`.
+- `pnpm-lock.yaml` — Playwright 1.64.1 entries.
+- `packages/charts/tsconfig.json` — includes `playwright.config.ts`.
+- `.gitignore` — ignores `packages/charts/tests/visual/artifacts/`.
+
+The T12 test count excludes the untracked T02
+`src/core/scale-model.ts`/`tests/unit/scale-model.test.ts` files; those are
+another track's work and were not modified.
+
+**Scenarios (stable ids)**
+
+| ID | Setup |
+| --- | --- |
+| `initial-dark` | Default 2,000-bar NVDA 1D, dark theme |
+| `initial-light` | Same chart with light canvas + app theme |
+| `chart-type-switch` | Candle → line through the public `chart.setChartType("line")` API (no `selectOption` in the golden) |
+| `study-overlay` | 20-period SMA through `addStudy()` |
+| `drawing` | Selected trendline through `addDrawing()`/`selectDrawing()` |
+
+**Pins and guards:** 1440×960, DPR 1, `en-US`, `UTC`, frozen clock
+`2026-10-24T14:30:00.000Z`, reduced motion, dark color scheme, localStorage
+cleared, pointer parked outside the host, `document.fonts.ready`,
+`chart.whenReady()`, two-rAF wait plus stable-host loop, and zero
+console/pageerror. The required T12.0 test font is **Avenir Next**; the test
+fails before comparison if `document.fonts.check('12px "Avenir Next"')` is false
+or the resolved stack omits it. Linux CI is expected to fail until T12.1 bundles
+the OFL (Inter) font and re-baselines.
+
+**Goldens:** five 1070×852 chart-host PNGs under
+`tests/visual/baselines/chromium/`. They are provisional and must be refreshed
+after T03 exact DPR and T09 theme tokens. Atlas captures only; no TradingView
+asset is committed. R7 changed only the setup path for `chart-type-switch` to
+`chart.setChartType("line")`; all five baselines remained byte-identical. The
+`selectOption` UI path is covered by the separate non-golden
+`select-wiring.spec.ts` test, not by a pixel baseline.
+
+**Selector:** `scripts/visual/select-scenarios.mjs` maps chart/render, demo shell,
+visual harness, package/lockfile, and shared runtime `utils`/`types` to all five;
+data/chart-type changes to the three initial/type scenarios; study changes to
+`study-overlay`; drawing/gesture changes to `drawing`; docs and unit/integration
+tests to none. Empty or unclassified input **defaults to all**. A unit test
+keeps `SMOKE_SCENARIO_IDS` in sync with `SMOKE_SCENARIOS`.
+
+**Manifest v2:** `tests/visual/artifacts/manifest.json` (git-ignored), written
+only when all five tests pass. Fields per scenario: `id`, `file`, `bytes`,
+`baselineSha256`, independent `screenshotSha256`, `screenshotAttempts`, `masks`,
+`engine`, `engineVersion`, `os`, `fontHash`, `viewport`, `dpr`, `theme`,
+`fixture`, `buildSha`. The suite rejects a missing scenario, id mismatch, or a
+suspiciously small blank capture/baseline.
+
+**Baseline policy:** Tier A in git while ≤20 MB; move to Git LFS above that or
+if any single file exceeds 1 MB. CI never writes baselines.
+
+**Deferred:** T12.1 full Tier A/B matrix, masks, diff gallery, and bundled OFL
+test font; T12.2 axe/keyboard/semantic gates; T12.3 perf budgets and study
+chunking; T12.4 WebKit/Firefox/mobile cloud; T12.5 CI lanes and demo/core gates.
+`data-testid` was not added because the existing `#chart-host` and
+`#chart-type-select` selectors are sufficient for T12.0; this is a documented
+deviation from the §11 work item.
+
 
 ---
 
@@ -1152,7 +1238,18 @@ None. This round is analysis-only.
 
 | Command | Result |
 | --- | --- |
-| `pnpm --filter @terminal/charts test:unit` | 39 files, 300 tests passed, 3.15 s |
+| `pnpm --filter @terminal/charts typecheck` | Pass |
+| `pnpm --filter @terminal/charts test` | 46 files / 349 tests **including untracked T02 `scale-model.test.ts`**; T12 scope is 45 files / 334 tests |
+| `vitest run tests/unit tests/integration --exclude tests/unit/scale-model.test.ts` | **45 files, 334 tests passed (T12 scope)** (331 baseline + 3 R2 selector tests) |
+| `pnpm --filter @terminal/charts demo:check` | Pass; demo 566.3 KiB / 576 KiB |
+| `pnpm --filter @terminal/charts test:visual:smoke` | **5/5 passed** |
+| `pnpm --filter @terminal/charts test:visual:wiring` | **1/1 passed** (select wiring, non-golden) |
+| `playwright test --project=chromium --repeat-each=20 --workers=1` | **100/100 passed** |
+| `playwright test --project=chromium --grep chart-type-switch --repeat-each=20` | **20/20 passed**, 0 mismatches |
+| `pnpm --filter @terminal/charts test:visual:select` | utils/types → all 5; docs → none; unknown → all |
+| Negative control: wrong golden | Fails with exact pixel diff; `toPass` retries but never passes a persistent mismatch |
+| Negative control: missing golden with `CI=1` | Fails; no baseline written |
+| `pnpm --filter @terminal/charts test:unit` (Gate A baseline) | 39 files, 300 tests passed, 3.15 s |
 | `pnpm --filter @terminal/charts demo:size` | 566.3 KiB / 576 KiB (decision: raise to 600 in T12.5) |
 | `node .parity-evidence/verify-t12/determinism.mjs` | Atlas 100% identical at DPR 1/2/3; TV 99.963% |
 | `node .parity-evidence/verify-t12/stress-perf.mjs` | 50k+51+500 p95 4.3–5.1 ms DPR 1; 12.4–13.1 ms at 4×; one 64 ms outlier in 5 DPR-2 reruns |
@@ -1161,7 +1258,7 @@ None. This round is analysis-only.
 | `node .parity-evidence/verify-t12/memory-retained.mjs` | post-GC 2.8 / 8.0 (62.2 conservative) / 62.2 / 62.4 MB (empty / 50k / +50 studies / +500 drawings) |
 | `node .parity-evidence/verify-t12/tab-trace.json` | chart host is Tab press **33** (36th static focusable) |
 | core-size probe (`core-size.json`) | 254.2 KiB min / 72.3 KiB gzip / 61.5 KiB brotli; review run 253.1/71.2 (within 1.5%) |
-| `git diff --stat` | No source/test/config changes |
+| `git diff --stat` | Only harness/support files; no `src/`, demo UI, or `apps/web` changes |
 
 ### 13.2 Visual/DPR/a11y results
 

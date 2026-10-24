@@ -10,7 +10,7 @@ Template: `TEMPLATE.md`
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
-| T02 | Scales/axes/viewport | corrected | P0 final check | Step 1 queued | Step 2/4 gated |
+| T02 | Scales/axes/viewport | complete | PASS | Step 1 Gate B fixes | Step 2/4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | in progress | — | — | — |
@@ -20,7 +20,7 @@ Template: `TEMPLATE.md`
 | T09 | UI contract/legend/settings | in progress | — | — | — |
 | T10 | Persistence/workspace/templates | in progress | — | — | — |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
-| T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 Gate B re-check | — |
+| T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 committed | — |
 | T13 | Hardening/cutover | pending | — | — | — |
 
 ## Evidence

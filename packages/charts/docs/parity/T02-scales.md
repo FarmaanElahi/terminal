@@ -1057,6 +1057,31 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 12. **Study panes and visual goldens.** Study panes retain legacy range padding in Step 2; height margins there are Step 2b. The main 10/8 default changed `initial-dark` from `70/44` to `68/46`; the five provisional T12 goldens were refreshed and are stable (25/25).
 13. **Public page volatility.** The live chart is a continuously changing product. Observations are pinned to 2026-10-24 and the listed screenshots; they are not a stable oracle for future builds.
 
+### 9.1 Compare scale capability blocker (2026-10-25)
+
+Verified current behavior against the compare/scale code and targeted tests
+(`compare.test.ts`, `scale-runtime.test.ts`, `pipeline.test.ts`):
+
+- **Same main price scale:** implemented. Percent/difference normalization maps
+  the compare series into the primary price domain; raw `price` normalization
+  also remains on the main scale. Main autoscale includes compare overlays unless
+  `scaleSeriesOnly` or drawdown filtering excludes them.
+- **Independent scale on the same pane:** not implemented. `CompareSeries` has
+  no `scaleId`; `buildCompareOverlay` always maps into the primary domain and the
+  renderer always receives `state.priceScale`.
+- **Independent compare pane/scale:** not implemented. The compare render target
+  is hardcoded to `pane:main:base`; compare overlays have no `paneId`/`scaleId`,
+  and the painter clips to the main pane.
+
+Studies are different: `StudyInstance` carries `paneId`/`scaleId`, and the study
+renderer resolves per-pane scales. Compare is not modeled as a study, so it
+cannot use that path yet.
+
+**Blocker:** compare pane/scale selection is parked behind T06 pane/scale work
+(and the T03c pane-local canvas decision). Do not claim compare multi-scale or
+multi-pane support until `CompareSeries` carries pane/scale identity and the
+compare source is registered per target/scale.
+
 ## 10. Verifier verdict
 
 **Verdict:** Gate A PASS; Step 1 Gate B PASS; Step 2 Gate B PASS. Step 4 remains gated as described in §6.0.

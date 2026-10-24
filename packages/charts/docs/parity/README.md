@@ -16,7 +16,7 @@ Template: `TEMPLATE.md`
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a + cache/profile slices | worker/tail/render items; live parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
 | T07 | Gestures/commands | complete | PASS | T07a/b + history/cursor | T07c touch/splitter/inertia |
-| T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a/b committed | T08c preview; live-gated UI/group/alerts |
+| T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a/b/c committed | live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | complete | PASS | committed | plan-gated surfaces |
 | T10 | Persistence/workspace/templates | frozen | deferred to post-spine | — | live save/template gap |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |

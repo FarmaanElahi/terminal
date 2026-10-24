@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
 import type { Bar, Drawing } from "../../src/core/types.js";
+import { buildDrawingGeometry } from "../../src/core/drawing-geometry.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 import type { FakeElement } from "../helpers/fake-dom.js";
 
@@ -305,5 +306,49 @@ describe("chart gesture wiring", () => {
     expect(chart.timeScale.barSpacing).toBeGreaterThan(0);
   });
 
+
+  it("builds the pending ellipse preview from data anchors", () => {
+    chart.setTool("ellipse");
+    const firstX = plot.midX - 70;
+    const secondX = plot.midX + 70;
+    const thirdY = plot.midY - 55;
+    pointer(chart, "pointerdown", firstX, plot.midY);
+    pointer(chart, "pointerup", firstX, plot.midY);
+    pointer(chart, "pointermove", secondX, plot.midY);
+    let state = (chart as unknown as { _renderState(): { pending: { anchors: { t: number; price: number }[] } | null } })._renderState();
+    expect(state.pending?.anchors).toHaveLength(2);
+
+    pointer(chart, "pointerdown", secondX, plot.midY);
+    pointer(chart, "pointerup", secondX, plot.midY);
+    pointer(chart, "pointermove", plot.midX, thirdY);
+    state = (chart as unknown as { _renderState(): { pending: { anchors: { t: number; price: number }[] } | null } })._renderState();
+    expect(state.pending?.anchors).toHaveLength(3);
+    const anchors = state.pending?.anchors;
+    if (!anchors) throw new Error("missing preview anchors");
+    const render = (chart as unknown as {
+      _renderState(): {
+        layout: NonNullable<AtlasChart["layout"]>;
+        timeScale: AtlasChart["timeScale"];
+        priceScale: AtlasChart["priceScale"];
+      };
+    })._renderState();
+    const geometry = buildDrawingGeometry(
+      { id: "preview", type: "ellipse", points: anchors, color: null, width: 1.5 },
+      {
+        paneId: "main",
+        pane: {
+          left: render.layout.plotLeft ?? 0,
+          top: render.layout.main.top,
+          right: render.layout.plotRight,
+          bottom: render.layout.main.bottom,
+        },
+        timeScale: render.timeScale,
+        priceScale: render.priceScale,
+        indexForTime: (time) => chart.getIndexForTime(time),
+      },
+    );
+    expect(geometry.primitives.some((primitive) => primitive.kind === "ellipse")).toBe(true);
+    key(chart, "keydown", { key: "Escape" });
+  });
 
 });

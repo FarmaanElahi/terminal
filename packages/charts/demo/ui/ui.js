@@ -30,7 +30,7 @@ const PLATFORM =
 
 const TOOL_META = [
   { id: "cursor", label: "Crosshair", shortcut: "V" },
-  ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut })),
+  ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut, anchors: tool.anchors, variable: tool.variable, requiresText: tool.requiresText })),
 ];
 
 const THEME_ORDER = ["dark", "light", "high-contrast", "colorblind"];
@@ -1631,12 +1631,13 @@ export function mountApp(root) {
     const isCursor = tool === "cursor";
     toolHint.hidden = isCursor;
     if (!isCursor) {
-      toolHint.textContent =
-        tool === "polyline"
-          ? `${definition?.label ?? "Polyline"}: click points · Enter or double-click to finish · Esc to cancel`
-          : tool === "text" || tool === "callout"
-            ? `${definition?.label ?? "Text"}: click to place · Esc to cancel`
-            : `${definition?.label ?? "Drawing"}: click ${tool === "channel" || tool === "triangle" || tool === "arc" ? "3 points" : "2 points"} · Esc to cancel`;
+      const label = definition?.label ?? "Drawing";
+      const anchors = definition?.anchors ?? 2;
+      toolHint.textContent = definition?.variable
+        ? `${label}: click points · Enter or double-click to finish · Esc to cancel`
+        : definition?.requiresText && anchors === 1
+          ? `${label}: click to place · Esc to cancel`
+          : `${label}: click ${anchors} point${anchors === 1 ? "" : "s"} · Esc to cancel`;
     }
   }
 

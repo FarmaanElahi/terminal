@@ -2445,10 +2445,13 @@ export class AtlasChart {
 
   private _renderState(): RenderState {
     let pending: PendingPreview | null = null;
-    if (this.pending && this.pointer) {
-      const points = this.pending.points.map((point) => this._screenForPoint(point));
-      points.push({ x: this.pointer.x, y: this.pointer.y });
-      pending = { type: this.pending.type, points };
+    if (this.pending) {
+      const anchors = this.pending.points.map((point) => ({ t: point.t, price: point.price }));
+      if (this.pointer) {
+        const pointerPoint = this._dataPointAt(this.pointer);
+        if (pointerPoint) anchors.push({ t: pointerPoint.t, price: pointerPoint.price });
+      }
+      pending = { type: this.pending.type, anchors };
     }
     if (!this.layout) {
       throw new Error("Cannot build render state before layout exists");

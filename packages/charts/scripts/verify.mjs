@@ -2339,6 +2339,29 @@ await page.evaluate(() => window.__chart.resetSettings());
 await page.locator("#chart-type-select").selectOption("candle");
 await page.waitForTimeout(120);
 
+// Tool hints must follow the tool definition's anchor count, not a hardcoded
+// two/three-point list (ellipse is three, hline/vline/cross are one).
+const expectedAnchorHints = {
+  trendline: 2, ray: 2, hline: 1, vline: 1, cross: 1, channel: 3, rect: 2,
+  ellipse: 3, triangle: 3, arc: 3, arrow: 2, callout: 2,
+};
+for (const [tool, anchors] of Object.entries(expectedAnchorHints)) {
+  await page.locator(`[data-tool="${tool}"]`).click();
+  const hint = await page.locator("#tool-hint").innerText();
+  if (!hint.includes(`click ${anchors} point`)) {
+    throw new Error(`Drawing hint for ${tool} does not state ${anchors} anchors: ${hint}`);
+  }
+}
+await page.locator('[data-tool="polyline"]').click();
+if (!(await page.locator("#tool-hint").innerText()).includes("click points")) {
+  throw new Error("Polyline hint does not describe variable points.");
+}
+await page.locator('[data-tool="text"]').click();
+if (!(await page.locator("#tool-hint").innerText()).includes("click to place")) {
+  throw new Error("Text hint does not describe placement.");
+}
+await page.locator('[data-tool="cursor"]').click();
+
 // Every Wave-1 drawing tool must commit through the same state machine.
 await page.evaluate(() => {
   const chart = window.__chart;

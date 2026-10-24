@@ -175,7 +175,8 @@ export interface PendingDrawing {
 
 export interface PendingPreview {
   type: DrawingType;
-  points: ScreenPoint[];
+  /** Committed anchors plus the live pointer anchor, in data space. */
+  anchors: DrawingAnchor[];
 }
 
 export interface DrawingHandleHover {

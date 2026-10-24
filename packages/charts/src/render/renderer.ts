@@ -967,6 +967,7 @@ function paintDrawingGeometry(
   style: DrawingStyle,
   theme: ChartTheme,
   selected: boolean,
+  paintFill = true,
 ): void {
   const color = selected ? theme.selection : (style.color ?? theme.drawing);
   const dash = selected ? [] : style.dash === "dashed" ? [7, 5] : style.dash === "dotted" ? [2, 4] : [];
@@ -974,7 +975,7 @@ function paintDrawingGeometry(
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  if (!selected && geometry.fill) {
+  if (paintFill && !selected && geometry.fill) {
     ctx.save();
     ctx.globalAlpha = style.fillOpacity;
     ctx.fillStyle = style.fillColor ?? theme.accentSoft;
@@ -1510,16 +1511,33 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   }
 
   if (pending) {
-    ctx.save();
-    ctx.strokeStyle = theme.accent;
-    ctx.setLineDash([5, 4]);
-    ctx.lineWidth = 1.5;
-    drawDrawingShape(ctx, pending.type, pending.points, layout.plotRight, bottom);
-    ctx.stroke();
-    if (pending.type === "arrow" && pending.points[1]) {
-      drawArrowHead(ctx, pending.points[0] ?? pending.points[1], pending.points[1]);
+    const preview: Drawing = {
+      id: "__drawing-preview",
+      type: pending.type,
+      points: pending.anchors,
+      color: theme.accent,
+      width: 1.5,
+      style: { dash: "dashed" },
+    };
+    const geometry = buildDrawingGeometry(preview, projection);
+    if (geometry.visible && geometry.primitives.length) {
+      paintDrawingGeometry(ctx, geometry, effectiveDrawingStyle(preview), theme, false, false);
+    } else {
+      const points = pending.anchors.map((anchor) => ({
+        x: projection.timeScale.xForIndex(projection.indexForTime(anchor.t)),
+        y: projection.priceScale.toY(anchor.price),
+      }));
+      ctx.save();
+      ctx.strokeStyle = theme.accent;
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.5;
+      drawDrawingShape(ctx, pending.type, points, layout.plotRight, bottom);
+      ctx.stroke();
+      if (pending.type === "arrow" && points[1]) {
+        drawArrowHead(ctx, points[0] ?? points[1], points[1]);
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   ctx.restore();

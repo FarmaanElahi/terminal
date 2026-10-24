@@ -749,9 +749,8 @@ function drawCompareOverlays(
   ctx: CanvasRenderingContext2D,
   state: RenderState,
   xFor: (index: number) => number,
-  yFor: (price: number) => number,
 ): void {
-  const { bars, visible, timeScale, priceScale } = state;
+  const { bars, visible, timeScale } = state;
   ctx.save();
   ctx.beginPath();
   ctx.rect(
@@ -765,6 +764,10 @@ function drawCompareOverlays(
   ctx.lineCap = "round";
 
   for (const overlay of state.compareOverlays) {
+    if (overlay.paneId !== "main") continue;
+    const scale = overlay.scaleId ? state.paneScales?.get(overlay.scaleId) : state.priceScale;
+    if (!scale) continue;
+    const yFor = (price: number): number => scale.toY(price);
     const byTime = new Map(overlay.bars?.map((bar) => [bar.t, bar]) ?? []);
     const closeByTime = new Map(overlay.points.map((point) => [point.t, point.value]));
     if (overlay.renderType === "line" || !overlay.renderType) {
@@ -804,7 +807,7 @@ function drawCompareOverlays(
       const x = xFor(index);
 
       if (overlay.renderType === "columns") {
-        const baseline = overlay.baseline ?? priceScale.fromY(state.layout.main.bottom);
+        const baseline = overlay.baseline ?? scale.fromY(state.layout.main.bottom);
         const y = yFor(point.close);
         const yBase = yFor(baseline);
         ctx.fillStyle = overlay.color;
@@ -908,12 +911,7 @@ export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderStat
 }
 
 export function drawComparePhase(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  drawCompareOverlays(
-    ctx,
-    state,
-    (index) => state.timeScale.xForIndex(index),
-    (price) => state.priceScale.toY(price),
-  );
+  drawCompareOverlays(ctx, state, (index) => state.timeScale.xForIndex(index));
 }
 
 function drawingIndexForTime(state: RenderState, time: number): number {

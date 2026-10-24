@@ -13,6 +13,10 @@ export interface CompareSeries {
   color?: string;
   normalization?: CompareNormalization;
   renderType?: CompareRenderType;
+  /** Owning pane; omitted means the main pane. */
+  paneId?: string;
+  /** Target pane scale; omitted means the main primary scale. */
+  scaleId?: string;
 }
 
 export interface ComparePoint {
@@ -32,6 +36,8 @@ export interface CompareOhlcPoint {
 export interface CompareOverlay {
   id: string;
   symbol: string;
+  paneId: string;
+  scaleId?: string;
   color: string;
   normalization: CompareNormalization;
   renderType: CompareRenderType;
@@ -82,13 +88,20 @@ export function buildCompareOverlay(
     ? compareStart.c
     : baseClose(compare.bars, 0);
   const normalization = compare.normalization ?? "percent";
+  const independent = compare.scaleId !== undefined;
   const byTime = new Map<number, Bar>();
   for (const bar of compare.bars) {
     if (Number.isFinite(bar.t) && Number.isFinite(bar.c) && bar.c !== 0) byTime.set(bar.t, bar);
   }
 
   const mapValue = (value: number): number | null => {
-    if (primaryBase == null || compareBase == null || !Number.isFinite(value)) return null;
+    if (compareBase == null || !Number.isFinite(value)) return null;
+    if (independent) {
+      if (normalization === "price") return value;
+      if (normalization === "difference") return value - compareBase;
+      return ((value - compareBase) / Math.abs(compareBase)) * 100;
+    }
+    if (primaryBase == null) return null;
     if (normalization === "price") return value;
     if (normalization === "difference") return primaryBase + (value - compareBase);
     return primaryBase * (1 + (value - compareBase) / Math.abs(compareBase));
@@ -109,13 +122,22 @@ export function buildCompareOverlay(
     };
   });
   const points: ComparePoint[] = bars.map((bar) => ({ t: bar.t, value: bar.close }));
+  const baseline = independent
+    ? normalization === "price"
+      ? compareBase
+      : 0
+    : normalization === "price"
+      ? compareBase
+      : primaryBase;
   return {
     id: compare.id,
     symbol: compare.symbol,
+    paneId: compare.paneId ?? "main",
+    ...(compare.scaleId !== undefined ? { scaleId: compare.scaleId } : {}),
     color: compare.color ?? "#7DA9D8",
     normalization,
     renderType: compare.renderType ?? "line",
-    baseline: normalization === "price" ? compareBase : primaryBase,
+    baseline,
     points,
     bars,
   };

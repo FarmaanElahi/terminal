@@ -1066,21 +1066,21 @@ Verified current behavior against the compare/scale code and targeted tests
   the compare series into the primary price domain; raw `price` normalization
   also remains on the main scale. Main autoscale includes compare overlays unless
   `scaleSeriesOnly` or drawdown filtering excludes them.
-- **Independent scale on the same pane:** not implemented. `CompareSeries` has
-  no `scaleId`; `buildCompareOverlay` always maps into the primary domain and the
-  renderer always receives `state.priceScale`.
-- **Independent compare pane/scale:** not implemented. The compare render target
-  is hardcoded to `pane:main:base`; compare overlays have no `paneId`/`scaleId`,
-  and the painter clips to the main pane.
+- **Independent scale on the same pane:** implemented for `CompareSeries.scaleId`.
+  Values are kept in the target domain (price/percent/difference), the target
+  pane scale autoscales compare bars, and the renderer resolves `paneScales`.
+  Covered by `compare.test.ts` and `scale-runtime.test.ts`.
+- **Independent compare pane:** still not implemented. `paneId` is carried on the
+  series/overlay, but the render target is still `pane:main:base` and the painter
+  clips to the main pane.
 
 Studies are different: `StudyInstance` carries `paneId`/`scaleId`, and the study
 renderer resolves per-pane scales. Compare is not modeled as a study, so it
 cannot use that path yet.
 
-**Blocker:** compare pane/scale selection is parked behind T06 pane/scale work
-(and the T03c pane-local canvas decision). Do not claim compare multi-scale or
-multi-pane support until `CompareSeries` carries pane/scale identity and the
-compare source is registered per target/scale.
+**Blocker:** compare **multi-pane** support remains parked behind T06 target/
+pane work. Same-pane independent scale is now supported; do not claim separate
+compare panes until the compare source is registered per pane target.
 
 ## 10. Verifier verdict
 

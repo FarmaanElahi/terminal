@@ -96,4 +96,25 @@ describe("compare series", () => {
     const overlay = buildCompareOverlay(primary, { id: "spy", symbol: "SPY", bars: comparison }, 0);
     expect(overlay.points.map((point) => point.value)).toEqual([50, 60, null]);
   });
+  it("keeps independent-scale compare values in their target domain", () => {
+    const primary = bars([50, 55, 60]);
+    const comparison = bars([100, 120, 90]);
+    const price = buildCompareOverlay(
+      primary,
+      { id: "spy", symbol: "SPY", bars: comparison, normalization: "price", scaleId: "scale-2" },
+      0,
+    );
+    expect(price.scaleId).toBe("scale-2");
+    expect(price.points.map((point) => point.value)).toEqual([100, 120, 90]);
+    expect(price.baseline).toBe(100);
+
+    const percent = buildCompareOverlay(
+      primary,
+      { id: "spy", symbol: "SPY", bars: comparison, normalization: "percent", scaleId: "scale-2" },
+      0,
+    );
+    expect(percent.points.map((point) => point.value)).toEqual([0, 20, -10]);
+    expect(percent.baseline).toBe(0);
+  });
+
 });

@@ -2247,6 +2247,14 @@ export class AtlasChart {
           if (evaluation.instance.scaleId !== scaleState.id) continue;
           values.push(...collectStudyScaleValues(evaluation, visible, this.preparedSeries));
         }
+        for (const overlay of this.compareOverlays) {
+          if (overlay.scaleId !== scaleState.id || overlay.paneId !== pane.id) continue;
+          for (const bar of overlay.bars) {
+            for (const value of [bar.open, bar.high, bar.low, bar.close]) {
+              if (value != null && Number.isFinite(value)) values.push(value);
+            }
+          }
+        }
         if (scaleState.mode === "bounded") {
           scale.setPriceRange(0, 100, 0.04);
         } else if (scaleState.mode === "volume") {
@@ -2305,6 +2313,7 @@ export class AtlasChart {
     if (!scaleSeriesOnly && this.chartType !== "drawdown") {
       // Compare overlays are already mapped into the primary price domain.
       for (const overlay of this.compareOverlays) {
+        if (overlay.scaleId !== undefined) continue;
         if (overlay.baseline != null && Number.isFinite(overlay.baseline)) {
           low = Math.min(low, overlay.baseline);
           high = Math.max(high, overlay.baseline);

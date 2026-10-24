@@ -9,13 +9,13 @@ Template: `TEMPLATE.md`
 | ID | Track | Analysis | Evidence gate | Implementation | Final gate |
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
-| T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
+| T01 | Data/feed/prepared series | complete | PASS | T01a committed | T01b feed |
 | T02 | Scales/axes/viewport | complete | PASS | Step 2 committed | Step 4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | T03a/b + revision increment committed | T03c pane canvases |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a committed | live value parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
-| T07 | Gestures/commands | complete | PASS | T07a/b committed | T07c polish |
+| T07 | Gestures/commands | complete | PASS | T07a/b + keyboard/cursor wired | T07c history/touch/polish |
 | T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a committed | T08b integration; live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | complete | PASS | committed | plan-gated surfaces |
 | T10 | Persistence/workspace/templates | frozen | deferred to post-spine | — | live save/template gap |

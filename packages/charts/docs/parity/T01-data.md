@@ -581,3 +581,19 @@ counter; E15 no longer assumes a full-window re-send.
 session-local; backfill response shape is unverified; reconnect is docs-only.
 **Implementation precondition:** T00.1 and T03/T07 controller extraction;
 `PreparedSeries.revision` remains T00-gated.
+
+
+## 9. T01a implementation record (2026-10-25)
+
+Implemented:
+
+- `PreparedSeries.revision` and a prepared key covering symbol, timeframe, session, chart type, options, study source, store revision, replay cursor.
+- Display identity with `displayIndex`/`sourceIndex`/`occurrence`; deterministic duplicate-time lookup and `displayIndexForTime(time, occurrence)`.
+- `studySourceForChartType`: HA, Renko, line break, Kagi, P&F evaluate on display bars; normal/drawdown on source.
+- Study evaluation key includes prepared revision + study source; re-evaluation on chart-type/options/replay/data changes.
+- Legend payload now carries display bar + source bar, display/source indices, consistent total.
+- Tests: `prepared-series.test.ts` (5) and extended chart-type tests.
+
+Verified at implementation time: typecheck pass; 69 files / 517 tests; demo:check pass 604.2 KiB / 640 KiB; visual smoke 5/5.
+
+Remaining T01b: feed contract (resolve/loadBars/subscribe/unsubscribe, range/backfill/reconnect, request cancellation), DataStore merge result, request manager wiring.

@@ -178,9 +178,20 @@ describe("chart types", () => {
     expect(prepared.bars).not.toBe(sample);
     expect(prepared.bars).toEqual(toHeikinAshi(sample));
     expect(prepared.barAligned).toBe(true);
+    expect(prepared.studySource).toBe("display");
     expect(prepared.sourceIndexAt(1)).toBe(1);
     expect(prepared.timeAt(1)).toBe(2);
     expect(prepared.displayIndexForTime(1)).toBe(0);
+  });
+
+  it("selects display studies for bar-set styles and source studies otherwise", () => {
+    const displayTypes = ["renko", "line-break", "kagi", "point-figure", "heikin-ashi"] as const;
+    for (const type of displayTypes) {
+      expect(prepareChartSeries(sample, type).studySource).toBe("display");
+    }
+    for (const type of ["candle", "line", "columns", "drawdown"] as const) {
+      expect(prepareChartSeries(sample, type).studySource).toBe("source");
+    }
   });
 
   it("prepares close-based Renko bricks with a source mapping", () => {
@@ -274,6 +285,57 @@ describe("chart types", () => {
     expect(prepared.sourceIndexAt(1)).toBe(2);
     expect(prepared.sourceIndexAt(99)).toBe(2);
     expect(prepared.displayIndexForTime(3)).toBe(1);
+  });
+
+  it("carries a monotonic prepared revision supplied by the controller", () => {
+    const prepared = createPreparedSeries(sample, null, "source", 7);
+    expect(prepared.revision).toBe(7);
+    expect(prepareChartSeries(sample, "candle").revision).toBe(0);
+    expect(prepareChartSeries(sample, "renko", { renkoBrickSize: 1 }, 11).revision).toBe(11);
+  });
+
+  it("resolves duplicate sequence timestamps deterministically by occurrence", () => {
+    const brick = sample[0];
+    const later = sample[1];
+    if (!brick || !later) throw new Error("sample is incomplete");
+    const first = { ...brick, t: 100, o: 10, c: 12 };
+    const second = { ...brick, t: 100, o: 12, c: 14 };
+    const third = { ...brick, t: 200, o: 14, c: 13 };
+    const prepared = createPreparedSeries([first, second, third], [0, 0, 1], "display", 3);
+
+    expect(prepared.timeAt(0)).toBe(100);
+    expect(prepared.timeAt(1)).toBe(100);
+    expect(prepared.displayIndexForTime(100)).toBe(0);
+    expect(prepared.displayIndexForTime(100, 1)).toBe(1);
+    expect(prepared.displayIndexForTime(100, 99)).toBe(1);
+    expect(prepared.displayIndexForTime(150)).toBe(1);
+    expect(prepared.displayIndexForTime(200)).toBe(2);
+
+    expect(prepared.displayIdentityAt(0)).toEqual({
+      displayIndex: 0,
+      sourceIndex: 0,
+      time: 100,
+      occurrence: 0,
+    });
+    expect(prepared.displayIdentityAt(1)).toEqual({
+      displayIndex: 1,
+      sourceIndex: 0,
+      time: 100,
+      occurrence: 1,
+    });
+    expect(prepared.displayIdentityAt(2)).toEqual({
+      displayIndex: 2,
+      sourceIndex: 1,
+      time: 200,
+      occurrence: 0,
+    });
+    expect(prepared.displayIdentityAt(99).displayIndex).toBe(2);
+    expect(createPreparedSeries([]).displayIdentityAt(0)).toEqual({
+      displayIndex: -1,
+      sourceIndex: -1,
+      time: 0,
+      occurrence: 0,
+    });
   });
 
   it("rejects a prepared-series mapping with the wrong length", () => {

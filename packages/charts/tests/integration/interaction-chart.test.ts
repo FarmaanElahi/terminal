@@ -207,4 +207,51 @@ describe("chart gesture wiring", () => {
     expect(chart.timeScale.firstBar).toBe(100);
   });
 
+  it("resolves axis and plot cursors through the cursor controller", () => {
+    pointer(chart, "pointermove", plot.right + 12, plot.midY);
+    expect(chart.layers.overlayCanvas.style.cursor).toBe("ns-resize");
+
+    pointer(chart, "pointermove", plot.midX, plot.bottom + 6);
+    expect(chart.layers.overlayCanvas.style.cursor).toBe("ew-resize");
+
+    pointer(chart, "pointermove", plot.midX, plot.midY);
+    expect(chart.layers.overlayCanvas.style.cursor).toBe("crosshair");
+  });
+
+  it("routes navigation and tool keys through the keyboard controller", () => {
+    const before = chart.timeScale.firstBar;
+    key(chart, "keydown", { key: "ArrowRight" });
+    expect(chart.timeScale.firstBar).toBeCloseTo(before + 1, 6);
+    key(chart, "keyup", { key: "ArrowRight" });
+
+    key(chart, "keydown", { key: "ArrowLeft" });
+    key(chart, "keyup", { key: "ArrowLeft" });
+    expect(chart.timeScale.firstBar).toBeCloseTo(before, 6);
+
+    const spacing = chart.timeScale.barSpacing;
+    key(chart, "keydown", { key: "ArrowUp", metaKey: true });
+    expect(chart.timeScale.barSpacing).toBeCloseTo(spacing * 1.18, 6);
+
+    chart.setTool("trendline");
+    key(chart, "keydown", { key: "Escape" });
+    expect(chart.tool).toBe("cursor");
+  });
+
+  it("supports keyboard-only drawing placement and undo", () => {
+    key(chart, "keydown", { key: "t" });
+    expect(chart.tool).toBe("trendline");
+
+    key(chart, "keydown", { key: " " });
+    expect(chart.pending).not.toBeNull();
+
+    key(chart, "keydown", { key: "ArrowLeft", shiftKey: true });
+    key(chart, "keydown", { key: " " });
+    flushAnimationFrames();
+    expect(chart.drawings).toHaveLength(1);
+
+    key(chart, "keydown", { key: "z", metaKey: true });
+    flushAnimationFrames();
+    expect(chart.drawings).toHaveLength(0);
+  });
+
 });

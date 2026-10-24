@@ -699,14 +699,15 @@ src/core/interaction/
 src/core/history.ts       // landed (T07a), shared port (T07/T08)
 ```
 
-**T07b status (2026-10-24):** `pointer-session`, `wheel-controller`, and
-`axis-controller` are wired into `AtlasChart` with one-undo viewport
-transactions through the existing `CommandStack`. `history.ts`,
-`keyboard-controller.ts`, `cursor-controller.ts`, and
-`viewport-transaction.ts` remain implemented and tested but unwired for T07c.
-Legacy `classifyWheel`/`shouldStartPan` were removed as replaced; the strict
-`> 5`/crossing-anchor logic now lives in `pointer-session`. Pinch, cursor,
-keyboard parity, splitter, and kinetic work are T07c.
+**T07b/T07c-partial status (2026-10-25):** `pointer-session`,
+`wheel-controller`, and `axis-controller` are wired into `AtlasChart` with
+one-undo viewport transactions through the existing `CommandStack`.
+`keyboard-controller` and `cursor-controller` are also now wired: registry
+routing, 1-bar arrows/repeat, Mod+Arrow zoom, Escape/tool/undo/place-anchor, and
+the pane/axis cursor matrix. `history.ts` and `viewport-transaction.ts` remain
+implemented/tested but not yet used by the viewport transaction path. Legacy
+`classifyWheel`/`shouldStartPan` were removed as replaced; the strict `> 5`/
+crossing-anchor logic now lives in `pointer-session`.
 
 `gestures.ts` stays as the pure math module (`WheelAccumulator`, notch/axis/
 pinch helpers, and the legacy kinematics exports reserved for T07c).
@@ -982,11 +983,11 @@ commit.
 **Deferred to T07c**
 
 - `HistoryPort` integration, price-wheel 1,000 ms merge, selection snapshots.
-- Keyboard controller wiring (registry routing, 1-bar repeat, Mod+Arrow zoom,
-  focus/input guard); the previous handler remains active.
-- Cursor controller/hover matrix; pinch/touch; `visibilitychange` cancel;
-  splitter controllers; inertia/kinetic; Mod+double-click collapse; wheel-mode
-  "pan" setting; platform-specific Mod nuance beyond the current `_platform`.
+- `HistoryPort` integration, price-wheel 1,000 ms merge, selection snapshots.
+- Pinch/touch; `visibilitychange` cancel; splitter controllers; inertia/kinetic;
+  Mod+double-click collapse; wheel-mode "pan"; platform-specific Mod nuance
+  beyond the current `_platform`.
+- Cursor matrix is wired; exact hover/selected visuals remain live-gated.
 
 **Verification**
 

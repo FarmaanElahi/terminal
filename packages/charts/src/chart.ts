@@ -7,7 +7,7 @@ import {
   resolveBaseValue,
 } from "./core/scale-model.js";
 import type { ScaleMode } from "./core/scale-model.js";
-import { chartTypeOption, isChartType, isCloseOnlyChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
+import { chartTypeOption, isChartType, isCloseOnlyChartType, studySourceForChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
 import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
@@ -19,12 +19,20 @@ import type {
   AlertProviderChange,
   AlertStudyPlotOperand,
 } from "@terminal/alerts-core";
-import { normalizeWheelNotches, WHEEL_PAN_PX_PER_NOTCH } from "./core/gestures.js";
 import type { WheelPlatform } from "./core/gestures.js";
 import { AxisController } from "./core/interaction/axis-controller.js";
+import { resolveCursor } from "./core/interaction/cursor-controller.js";
+import type { CursorInput, CursorToken } from "./core/interaction/cursor-controller.js";
+import { KeyboardController } from "./core/interaction/keyboard-controller.js";
+import type { KeyboardHost, KeyboardInput } from "./core/interaction/keyboard-controller.js";
 import { PointerSession } from "./core/interaction/pointer-session.js";
 import { WheelController } from "./core/interaction/wheel-controller.js";
-import type { PriceScaleSnapshot, TimeViewportSnapshot } from "./core/interaction/types.js";
+import type {
+  GesturePhase,
+  GestureSurface,
+  PriceScaleSnapshot,
+  TimeViewportSnapshot,
+} from "./core/interaction/types.js";
 import { Telemetry } from "./core/telemetry.js";
 import type { TelemetrySink } from "./core/telemetry.js";
 import { ReplayController } from "./core/replay.js";
@@ -96,7 +104,7 @@ import {
 } from "./core/drawings.js";
 import type { DrawingCapabilities, DrawingPatch, DrawingSettingsTab, DrawingToolDefinition } from "./core/drawings.js";
 import { SHORTCUTS } from "./core/shortcuts.js";
-import type { ShortcutDefinition, TypingTargetLike } from "./core/shortcuts.js";
+import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
 import { defaultVisibleBars, formatTimeframe, timeframeEquals } from "./core/timeframe.js";
 import {
@@ -187,12 +195,22 @@ export interface LegendPayload {
   symbol: string;
   timeframe: Timeframe;
   chartType: ChartType;
-  /** Source-bar index for the raw OHLC/study values. */
+  /**
+   * Index into the legend bar's series space. It is the display index for
+   * bar-set styles (Renko/Kagi/P&F/line break/HA) and the source index for
+   * ordinary styles and drawdown.
+   */
   index: number;
   /** Display index under the cursor; differs for sequence chart types. */
   displayIndex: number;
+  /** Source bar index backing the display bar. */
+  sourceIndex: number;
+  /** Length of the index space used by `index` (display or source). */
   total: number;
+  /** Legend bar: display bar for bar-set styles, source bar otherwise. */
   bar: Bar;
+  /** Raw source bar when `bar` is a transformed display bar. */
+  sourceBar?: Bar | null;
   previousClose: number;
   change: number;
   changePct: number;
@@ -541,6 +559,7 @@ function cloneLegendPayload(payload: LegendPayload): LegendPayload {
   return {
     ...payload,
     bar: { ...payload.bar },
+    sourceBar: payload.sourceBar ? { ...payload.sourceBar } : payload.sourceBar,
     genericStudies: payload.genericStudies?.map((row) => ({
       ...row,
       plots: row.plots.map((plot) => ({ ...plot })),
@@ -604,7 +623,7 @@ export class AtlasChart {
   readonly telemetry: Telemetry;
 
   readonly store = new DataStore();
-  preparedSeries: PreparedSeries = CHART_TYPE_RENDERERS.candle.prepare([]);
+  preparedSeries: PreparedSeries = { ...CHART_TYPE_RENDERERS.candle.prepare([]), revision: 0 };
   private _timeline: TimelineProjection | null = null;
   private _timelineKey = "";
   /** Display bars currently painted. Derived from `preparedSeries`. */
@@ -658,6 +677,7 @@ export class AtlasChart {
   private resizeObserver: ResizeObserver | null = null;
   private _preparedKey = "";
   private _preparedCache: PreparedSeries | null = null;
+  private _preparedRevision = 0;
   private _studyVisibleKey = "";
   private _compareKey = "";
   private _handleDrag: HandleDrag | null = null;
@@ -665,6 +685,7 @@ export class AtlasChart {
   private readonly _pointer = new PointerSession();
   private readonly _wheel = new WheelController();
   private readonly _axis = new AxisController();
+  private readonly _keyboard: KeyboardController;
   private readonly _platform: WheelPlatform;
   private _viewportBefore: { time: TimeViewportSnapshot; scale: PriceScaleSnapshot | null } | null =
     null;
@@ -703,6 +724,7 @@ export class AtlasChart {
   private readonly _onWheel: (event: WheelEvent) => void;
   private readonly _onDoubleClick: (event: MouseEvent) => void;
   private readonly _onKeyDown: (event: KeyboardEvent) => void;
+  private readonly _onKeyUp: (event: KeyboardEvent) => void;
   private readonly _onWindowBlur: () => void;
   private readonly _onBeforeUnload: () => void;
 
@@ -825,10 +847,12 @@ export class AtlasChart {
     this._onWheel = this._handleWheel.bind(this);
     this._onDoubleClick = this._handleDoubleClick.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
+    this._onKeyUp = this._handleKeyUp.bind(this);
     this._onWindowBlur = this._handleWindowBlur.bind(this);
     this._onBeforeUnload = () => this._persistStateNow();
     this._platform =
       typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "mac" : "other";
+    this._keyboard = new KeyboardController(this._keyboardHost());
 
     this._bind();
     this._observeResize();
@@ -1476,8 +1500,15 @@ export class AtlasChart {
 
   private _prepareSeries(): void {
     const sourceBars = this._sourceBars();
+    const session = symbolSession(this.symbol);
     const key = [
+      this.symbol,
+      formatTimeframe(this.timeframe),
+      session.timezone,
+      session.open,
+      session.close,
       this.chartType,
+      studySourceForChartType(this.chartType),
       this.store.revision,
       sourceBars.length,
       sourceBars[0]?.t ?? "",
@@ -1489,10 +1520,12 @@ export class AtlasChart {
       this.preparedSeries = this._preparedCache;
       return;
     }
-    this.preparedSeries = CHART_TYPE_RENDERERS[this.chartType].prepare(
+    this._preparedRevision += 1;
+    const prepared = CHART_TYPE_RENDERERS[this.chartType].prepare(
       sourceBars,
       this.chartTypeOptions,
     );
+    this.preparedSeries = { ...prepared, revision: this._preparedRevision };
     this._preparedCache = this.preparedSeries;
     this._preparedKey = key;
   }
@@ -1540,6 +1573,11 @@ export class AtlasChart {
 
   /** Nearest display index for a timestamp, including empty margins. */
   getIndexForTime(time: number): number {
+    const first = this.preparedSeries.bars[0];
+    const last = this.preparedSeries.bars[this.preparedSeries.bars.length - 1];
+    if (first && last && Number.isFinite(time) && time >= first.t && time <= last.t) {
+      return this.preparedSeries.displayIndexForTime(time);
+    }
     return this._timelineProjection()?.indexForTime(time) ?? -1;
   }
 
@@ -1720,9 +1758,12 @@ export class AtlasChart {
 
   private _evaluateStudies(force = false): void {
     const visible = this._visibleBounds();
+    const prepared = this.preparedSeries;
     const key = [
       this.symbol,
       this.timeframe,
+      prepared.revision,
+      prepared.studySource,
       this.store.revision,
       this.replay?.cursor ?? "",
       visible.from,
@@ -1739,7 +1780,7 @@ export class AtlasChart {
       type: "equity" as const,
     };
     const context: StudyContext = {
-      bars: this._sourceBars(),
+      bars: prepared.studySource === "display" ? prepared.bars : this._sourceBars(),
       symbol,
       timeframe: this.timeframe,
       session: symbolSession(this.symbol),
@@ -1812,6 +1853,7 @@ export class AtlasChart {
     canvas.addEventListener("wheel", this._onWheel, { passive: false });
     canvas.addEventListener("dblclick", this._onDoubleClick);
     this.host.addEventListener("keydown", this._onKeyDown);
+    this.host.addEventListener("keyup", this._onKeyUp);
     window.addEventListener("blur", this._onWindowBlur);
     window.addEventListener("beforeunload", this._onBeforeUnload);
   }
@@ -2404,29 +2446,45 @@ export class AtlasChart {
 
   private _updateLegend(index: number | null = null): void {
     if (!this._seriesLength()) return;
+    const prepared = this.preparedSeries;
     const displayIndex = clamp(index ?? this._defaultLegendIndex(), 0, this._seriesLength() - 1);
-    const sourceIndex = this.preparedSeries.sourceIndexAt(displayIndex);
-    const studyIndex = this.preparedSeries.studyIndexAt(displayIndex);
-    const bar = this.store.at(sourceIndex);
-    if (!bar) return;
-    const previous = this.store.at(sourceIndex - 1) ?? bar;
+    const displayBar = prepared.bars[displayIndex];
+    if (!displayBar) return;
+    const sourceIndex = prepared.sourceIndexAt(displayIndex);
+    const sourceBar = this.store.at(sourceIndex);
+    const displayLegend = prepared.studySource === "display";
+    const bar = displayLegend || !sourceBar ? displayBar : sourceBar;
+    const previous = displayLegend || !sourceBar
+      ? (prepared.bars[displayIndex - 1] ?? bar)
+      : (this.store.at(sourceIndex - 1) ?? bar);
+    const legendIndex = displayLegend || !sourceBar ? displayIndex : sourceIndex;
+    const total = displayLegend || !sourceBar ? prepared.bars.length : this.store.length;
     const change = bar.c - previous.c;
     const changePct = previous.c ? (change / previous.c) * 100 : 0;
     const option = chartTypeOption(this.chartType);
-    const displayBar = this.preparedSeries.bars[displayIndex];
-    const chartValue = displayBar?.c ?? null;
+    const chartValue = displayBar.c;
     const chartValueLabel =
       chartValue != null && option.axisFormat === "percent"
         ? formatPercent(chartValue, 2)
         : null;
+    const studyIndex = prepared.studyIndexAt(displayIndex);
     const genericStudies = studyLegendRows(this.studyEvaluations, this.theme, studyIndex);
     const key = [
+      prepared.revision,
       this.symbol,
       this.timeframe,
       this.chartType,
+      legendIndex,
       displayIndex,
+      sourceIndex,
       this.scaleMode,
+      bar.t,
+      bar.o,
+      bar.h,
+      bar.l,
       bar.c,
+      bar.v,
+      change,
       chartValue,
       genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.paneId ?? ""}:${study.band}:${study.scale}:${study.inputsLabel ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}`).join(",")}`).join(";"),
     ].join("|");
@@ -2436,10 +2494,12 @@ export class AtlasChart {
       symbol: this.symbol,
       timeframe: this.timeframe,
       chartType: this.chartType,
-      index: sourceIndex,
+      index: legendIndex,
       displayIndex,
-      total: this.store.length,
+      sourceIndex,
+      total,
       bar,
+      sourceBar: sourceBar ?? null,
       previousClose: previous.c,
       change,
       changePct,
@@ -2539,16 +2599,43 @@ export class AtlasChart {
   }
 
   private _updateCursor(): void {
-    const canvas = this.layers.overlayCanvas;
-    const axis = this._axis.active ? this._axis.kind : null;
-    if (axis) canvas.style.cursor = axis === "time" ? "ew-resize" : "ns-resize";
-    else if (this.panning?.moved) canvas.style.cursor = "grabbing";
-    else if (this.panning) canvas.style.cursor = "grab";
-    else if (this.pointer && this._alertTrashAt(this.pointer)) canvas.style.cursor = "pointer";
-    else if (this.tool !== "cursor") canvas.style.cursor = "crosshair";
-    else if (this.hoveredHandle) canvas.style.cursor = "default";
-    else if (this._hoveredDrawingId) canvas.style.cursor = "move";
-    else canvas.style.cursor = "crosshair";
+    const phase = this._gesturePhase();
+    const hoverAxis =
+      phase === "idle" || phase === "pressed" ? this._axisUnderPointer(this.pointer) : null;
+    const axis = this._axis.active ? this._axis.kind : hoverAxis;
+    const input: CursorInput = {
+      phase,
+      surface: this._cursorSurface(axis),
+      axis,
+      overSelectableSource: this._hoveredDrawingId !== null,
+      overHandle: this.hoveredHandle !== null,
+      alertTrash: this.pointer !== null && this._alertTrashAt(this.pointer) !== null,
+      toolIsCursor: this.tool === "cursor",
+      tracking: false,
+    };
+    const token: CursorToken = resolveCursor(input);
+    this.layers.overlayCanvas.style.cursor = token;
+  }
+
+  private _gesturePhase(): GesturePhase {
+    if (this._axis.active) return "axis";
+    if (this.panning?.moved) return "panning";
+    if (this._handleDrag) return "source";
+    if (this._pointer.phase === "pressed") return "pressed";
+    return "idle";
+  }
+
+  private _cursorSurface(axis: "price" | "time" | null): GestureSurface {
+    if (axis === "price") return "priceAxis";
+    if (axis === "time") return "timeAxis";
+    return "plot";
+  }
+
+  private _axisUnderPointer(point: ChartPoint | null): "price" | "time" | null {
+    if (!point) return null;
+    if (this._scaleAt(point)) return "price";
+    if (this._inTimeAxis(point)) return "time";
+    return null;
   }
 
   /** Resolve selected-anchor-first hover state and refresh the cursor. */
@@ -3070,6 +3157,7 @@ export class AtlasChart {
   }
 
   private _handleWindowBlur(): void {
+    this._keyboard.cancelRepeat();
     this._cancelInteraction();
   }
 
@@ -3380,120 +3468,106 @@ export class AtlasChart {
     }
   }
 
+  private _keyboardHost(): KeyboardHost {
+    return {
+      usable: () => !this.destroyed && Boolean(this.layout) && this._seriesLength() > 0,
+      activeElementAllowed: () => this._activeElementAllowed(),
+      panBars: (bars) => this.panByBars(bars),
+      zoom: (direction) => this.zoom(direction > 0 ? 1.18 : 1 / 1.18),
+      moveCrosshair: (dx, dy) => this._moveKeyboardCrosshair(dx, dy),
+      cancel: () => this._keyboardCancel(),
+      activateTool: (toolId) => this._activateKeyboardTool(toolId),
+      undo: () => this.undo(),
+      redo: () => this.redo(),
+      deleteSelection: () => {
+        if (this.selectedId) this.deleteSelected();
+      },
+      placeAnchor: () => this._keyboardPlaceAnchor(),
+      announce: () => this._keyboardAnnounce(),
+      resetView: () => this.resetView(),
+      fitContent: () => this.fitContent(),
+    };
+  }
+
+  /**
+   * Keep the chart host focusable, but do not steal shortcuts from inputs or
+   * other host controls. A missing activeElement (embedded/headless hosts)
+   * behaves like the document body.
+   */
+  private _activeElementAllowed(): boolean {
+    if (typeof document === "undefined") return true;
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    if (typeof this.host.contains !== "function") return true;
+    return this.host.contains(active);
+  }
+
   private _handleKeyDown(event: KeyboardEvent): void {
-    const target = event.target;
-    const tag = target instanceof HTMLElement ? target.tagName : "";
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || (target instanceof HTMLElement && target.isContentEditable)) return;
-    if (!this.layout || !this._seriesLength()) return;
-    const mod = event.metaKey || event.ctrlKey;
+    if (this._keyboard.handleKeyDown(event as unknown as KeyboardInput)) return;
+    // The controller suppresses OS key-repeat and owns the repeat cadence.
+    // Prevent the browser's default scroll for the keys it repeats.
+    if (
+      event.repeat &&
+      ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "_"].includes(event.key)
+    ) {
+      event.preventDefault();
+    }
+  }
 
-    if (mod && event.key.toLowerCase() === "z") {
-      event.preventDefault();
-      if (event.shiftKey) this.redo();
-      else this.undo();
-      return;
-    }
-    if (mod && event.key.toLowerCase() === "y") {
-      event.preventDefault();
-      this.redo();
-      return;
-    }
-    if (event.key === "Delete" || event.key === "Backspace") {
-      if (this.selectedId) {
-        event.preventDefault();
-        this.deleteSelected();
-      }
-      return;
-    }
-    if (event.key === " ") {
-      if (this.tool !== "cursor") {
-        event.preventDefault();
-        const anchor = this._keyboardDataPoint();
-        if (anchor) this._placeDrawingAnchor(anchor);
-      }
-      return;
-    }
-    if (event.key === "Enter") {
-      if (this.pending) {
-        event.preventDefault();
-        this._finishPending();
-      } else if (this.hover) {
-        event.preventDefault();
-        this._legendKey = "";
-        this._updateLegend(this.hover.index);
-      }
-      return;
-    }
-    if (event.key === "Escape") {
-      if (this.pending) {
-        this.pending = null;
-        this._invalidate("drawings");
-      } else if (this.tool !== "cursor") {
-        this.setTool("cursor");
-      } else if (this.selectedId) {
-        this.selectedId = null;
-        this._invalidate("drawings");
-        this.emit("selection", { hasSelection: false });
-      } else if (this.maximizedPaneId) {
-        this.maximizedPaneId = null;
-        this._relayout();
-        this._invalidate("full");
-      }
-      return;
-    }
+  private _handleKeyUp(event: KeyboardEvent): void {
+    this._keyboard.handleKeyUp(event as unknown as KeyboardInput);
+  }
 
-    if (event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
-      event.preventDefault();
-      const current = this.hover;
-      const fallbackIndex = this._defaultLegendIndex();
-      let index = current?.index ?? fallbackIndex;
-      let y = current?.y ?? (this.layout.main.top + this.layout.main.bottom) / 2;
-      if (event.key === "ArrowLeft") index -= 1;
-      if (event.key === "ArrowRight") index += 1;
-      if (event.key === "ArrowUp") y -= 8;
-      if (event.key === "ArrowDown") y += 8;
-      index = clamp(index, 0, this._seriesLength() - 1);
-      y = clamp(y, this.layout.main.top, this.layout.main.bottom);
-      this.hover = { x: this.timeScale.xForIndex(index), y, index };
-      this._updateLegend(index);
-      this._invalidate("overlay");
-      return;
-    }
+  private _moveKeyboardCrosshair(dx: number, dy: number): void {
+    if (!this.layout) return;
+    const current = this.hover;
+    const fallbackIndex = this._defaultLegendIndex();
+    let index = current?.index ?? fallbackIndex;
+    let y = current?.y ?? (this.layout.main.top + this.layout.main.bottom) / 2;
+    index += dx;
+    y += dy;
+    index = clamp(index, 0, this._seriesLength() - 1);
+    y = clamp(y, this.layout.main.top, this.layout.main.bottom);
+    this.hover = { x: this.timeScale.xForIndex(index), y, index };
+    this._updateLegend(index);
+    this._invalidate("overlay");
+  }
 
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      const delta = event.key === "ArrowLeft" ? 52 : -52;
-      this.timeScale.panByPixels(delta);
-      this.timeScale.clampToData(this._seriesLength());
-      this._invalidate("data");
+  private _keyboardCancel(): void {
+    if (this.pending) {
+      this.pending = null;
+      this._invalidate("drawings");
+    } else if (this.tool !== "cursor") {
+      this.setTool("cursor");
+    } else if (this.selectedId) {
+      this.selectedId = null;
+      this._invalidate("drawings");
+      this.emit("selection", { hasSelection: false });
+    } else if (this.maximizedPaneId) {
+      this.maximizedPaneId = null;
+      this._relayout();
+      this._invalidate("full");
+    }
+  }
+
+  private _activateKeyboardTool(toolId: string): void {
+    if (toolId === "cursor" || TOOLS.has(toolId as ChartTool)) this.setTool(toolId as ChartTool);
+  }
+
+  private _keyboardPlaceAnchor(): void {
+    if (this.tool === "cursor") return;
+    const anchor = this._keyboardDataPoint();
+    if (anchor) this._placeDrawingAnchor(anchor);
+  }
+
+  private _keyboardAnnounce(): void {
+    if (this.pending) {
+      this._finishPending();
       return;
     }
-    if (event.key === "+" || event.key === "=") {
-      event.preventDefault();
-      this.zoom(1.18);
-      return;
-    }
-    if (event.key === "-" || event.key === "_") {
-      event.preventDefault();
-      this.zoom(1 / 1.18);
-      return;
-    }
-    if (event.key === "0" || event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      if (event.key === "0") this.resetView();
-      else this.fitContent();
-      return;
-    }
-    if (!mod) {
-      const shortcuts: Record<string, ChartTool> = { v: "cursor" };
-      for (const definition of DRAWING_TOOLS) {
-        shortcuts[definition.shortcut.toLowerCase()] = definition.type;
-      }
-      const tool = shortcuts[event.key.toLowerCase()];
-      if (tool) {
-        event.preventDefault();
-        this.setTool(tool);
-      }
+    if (this.hover) {
+      this._legendKey = "";
+      this._updateLegend(this.hover.index);
     }
   }
 
@@ -4290,6 +4364,7 @@ export class AtlasChart {
     this.priceScale.clearManualRange();
     this._clearMainManualRange();
     this._prepareSeries();
+    this._evaluateStudies(true);
     const length = this._seriesLength();
     if (this.hover) {
       this.hover = length
@@ -4317,6 +4392,7 @@ export class AtlasChart {
     this.priceScale.clearManualRange();
     this._clearMainManualRange();
     this._prepareSeries();
+    this._evaluateStudies(true);
     const length = this._seriesLength();
     if (this.hover) {
       this.hover = length
@@ -4528,6 +4604,7 @@ export class AtlasChart {
       this.priceScale.clearManualRange();
       this._clearMainManualRange();
       this._prepareSeries();
+      this._evaluateStudies(true);
       const length = this._seriesLength();
       if (this.hover) {
         this.hover = length
@@ -4572,6 +4649,7 @@ export class AtlasChart {
     this.priceScale.clearManualRange();
     this._clearMainManualRange();
     this._prepareSeries();
+    this._evaluateStudies(true);
     const length = this._seriesLength();
     if (this.hover) {
       this.hover = length ? { ...this.hover, index: clamp(this.hover.index, 0, length - 1) } : null;
@@ -4719,6 +4797,8 @@ export class AtlasChart {
     canvas.removeEventListener("wheel", this._onWheel);
     canvas.removeEventListener("dblclick", this._onDoubleClick);
     this.host.removeEventListener("keydown", this._onKeyDown);
+    this.host.removeEventListener("keyup", this._onKeyUp);
+    this._keyboard.dispose();
     window.removeEventListener("blur", this._onWindowBlur);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
     this.layers.destroy();

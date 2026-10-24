@@ -112,6 +112,17 @@ export function toHeikinAshi(bars: readonly Bar[]): Bar[] {
  * may produce a different number of display bars and must provide a mapping
  * back to the source bars for hover, legends, drawings, and study lookup.
  */
+export interface DisplayIdentity {
+  /** Display index (paint/hover space). */
+  readonly displayIndex: number;
+  /** Source bar index backing this display bar, or -1 for an empty series. */
+  readonly sourceIndex: number;
+  /** Display bar timestamp (shared by multiple sequence bars). */
+  readonly time: UnixMs;
+  /** Zero-based occurrence among display bars with the same source index. */
+  readonly occurrence: number;
+}
+
 export interface PreparedSeries {
   /** Bars in display order. */
   readonly bars: readonly Bar[];
@@ -126,50 +137,70 @@ export interface PreparedSeries {
    */
   readonly sourceIndex: readonly number[] | null;
   /**
-   * Which series studies should be evaluated against. Most types use the raw
-   * source bars; non-time sequence types such as Renko use their display bars.
+   * Which series studies should be evaluated against. Bar-set styles (Renko,
+   * line break, Kagi, P&F, Heikin Ashi) use their display bars; bar-aligned
+   * non-transformed styles and drawdown use the raw source bars.
    */
   readonly studySource: "source" | "display";
+  /**
+   * Monotonic prepared-series revision. Changes whenever dataset identity,
+   * source data, chart type, style options, study source, session, or replay
+   * cursor changes. Study and render caches key on this value.
+   */
+  readonly revision: number;
   /** Source bar index for a display index, clamped to the series bounds. */
   sourceIndexAt(displayIndex: number): number;
   /** Index into the study arrays for a display index. */
   studyIndexAt(displayIndex: number): number;
-  /** Display index nearest a source timestamp, or -1 for an empty series. */
-  displayIndexForTime(time: UnixMs): number;
+  /**
+   * Display index for a timestamp. Duplicate sequence timestamps resolve to the
+   * first matching display bar unless `occurrence` selects a later one.
+   */
+  displayIndexForTime(time: UnixMs, occurrence?: number): number;
+  /** Stable display identity (display index + source index + occurrence). */
+  displayIdentityAt(displayIndex: number): DisplayIdentity;
   /** Source timestamp represented by a display index. */
   timeAt(displayIndex: number): UnixMs;
 }
 
-/** Nearest source index for a timestamp, using the same rule as DataStore. */
-function nearestIndexForTime(bars: readonly Bar[], time: UnixMs): number {
-  if (!bars.length) return -1;
+/** First index whose bar time is >= `time` (lower bound). */
+function lowerBoundTime(bars: readonly Bar[], time: UnixMs): number {
   let lo = 0;
-  let hi = bars.length - 1;
-  while (lo <= hi) {
+  let hi = bars.length;
+  while (lo < hi) {
     const mid = (lo + hi) >> 1;
     const bar = bars[mid];
-    if (!bar) break;
-    if (bar.t === time) return mid;
-    if (bar.t < time) lo = mid + 1;
-    else hi = mid - 1;
+    if (bar && bar.t < time) lo = mid + 1;
+    else hi = mid;
   }
-  if (hi < 0) return 0;
-  if (lo >= bars.length) return bars.length - 1;
-  const before = bars[hi];
-  const after = bars[lo];
-  if (!before || !after) return lo;
-  return time - before.t <= after.t - time ? hi : lo;
+  return lo;
+}
+
+/** Nearest source index for a timestamp, deterministically first among equals. */
+function nearestIndexForTime(bars: readonly Bar[], time: UnixMs): number {
+  if (!bars.length) return -1;
+  const index = lowerBoundTime(bars, time);
+  const exact = bars[index];
+  if (exact && exact.t === time) return index;
+  if (index <= 0) return 0;
+  if (index >= bars.length) return bars.length - 1;
+  const before = bars[index - 1];
+  const after = bars[index];
+  if (!before || !after) return index;
+  return time - before.t <= after.t - time ? index - 1 : index;
 }
 
 /**
  * Build the renderer-facing series contract. Bar-aligned types omit the
  * mapping; derived or sequence-based types pass one source index per display
- * bar.
+ * bar. `revision` is supplied by the controller and defaults to 0 for pure
+ * fixtures.
  */
 export function createPreparedSeries(
   bars: readonly Bar[],
   sourceIndex: readonly number[] | null = null,
   studySource: "source" | "display" = "source",
+  revision = 0,
 ): PreparedSeries {
   if (sourceIndex && sourceIndex.length !== bars.length) {
     throw new Error(
@@ -178,12 +209,25 @@ export function createPreparedSeries(
   }
 
   const mapping = sourceIndex && sourceIndex.length ? sourceIndex : null;
+  const occurrences = new Array<number>(bars.length);
+  if (mapping) {
+    const seen = new Map<number, number>();
+    for (let index = 0; index < mapping.length; index += 1) {
+      const source = mapping[index] ?? index;
+      const occurrence = seen.get(source) ?? 0;
+      occurrences[index] = occurrence;
+      seen.set(source, occurrence + 1);
+    }
+  } else {
+    occurrences.fill(0);
+  }
 
   return {
     bars,
     barAligned: mapping === null,
     sourceIndex: mapping,
     studySource,
+    revision,
     sourceIndexAt(displayIndex: number): number {
       if (!bars.length) return -1;
       const index = clamp(Math.trunc(displayIndex), 0, bars.length - 1);
@@ -194,8 +238,28 @@ export function createPreparedSeries(
       const index = clamp(Math.trunc(displayIndex), 0, bars.length - 1);
       return studySource === "display" ? index : (mapping?.[index] ?? index);
     },
-    displayIndexForTime(time: UnixMs): number {
+    displayIndexForTime(time: UnixMs, occurrence = 0): number {
+      if (!bars.length || !Number.isFinite(time)) return -1;
+      const first = lowerBoundTime(bars, time);
+      const exact = bars[first];
+      if (exact && exact.t === time) {
+        let last = first;
+        while (last + 1 < bars.length && bars[last + 1]?.t === time) last += 1;
+        return first + clamp(Math.trunc(occurrence), 0, last - first);
+      }
       return nearestIndexForTime(bars, time);
+    },
+    displayIdentityAt(displayIndex: number): DisplayIdentity {
+      if (!bars.length) {
+        return { displayIndex: -1, sourceIndex: -1, time: 0, occurrence: 0 };
+      }
+      const index = clamp(Math.trunc(displayIndex), 0, bars.length - 1);
+      return {
+        displayIndex: index,
+        sourceIndex: mapping?.[index] ?? index,
+        time: bars[index]?.t ?? 0,
+        occurrence: occurrences[index] ?? 0,
+      };
     },
     timeAt(displayIndex: number): UnixMs {
       if (!bars.length) return 0;
@@ -546,6 +610,25 @@ export function toDrawdown(bars: readonly Bar[]): Bar[] {
 }
 
 /**
+ * The study input source for a chart style. Bar-set styles (Renko, line break,
+ * Kagi, P&F, Heikin Ashi) are display-series studies; ordinary bar-aligned
+ * styles and drawdown evaluate on source bars. `barAligned` and `studySource`
+ * are orthogonal: Heikin Ashi is bar-aligned but still a display study.
+ */
+export function studySourceForChartType(chartType: ChartType): "source" | "display" {
+  switch (chartType) {
+    case "renko":
+    case "line-break":
+    case "kagi":
+    case "point-figure":
+    case "heikin-ashi":
+      return "display";
+    default:
+      return "source";
+  }
+}
+
+/**
  * Prepare the display series for a chart type. Bar-aligned types keep the
  * source indices; sequence types return display bars with an explicit mapping
  * back to the source bar that confirmed each display bar.
@@ -554,21 +637,23 @@ export function prepareChartSeries(
   bars: readonly Bar[],
   chartType: ChartType,
   options: ChartTypeOptions = {},
+  revision = 0,
 ): PreparedSeries {
+  const studySource = studySourceForChartType(chartType);
   if (chartType === "drawdown") {
-    return createPreparedSeries(toDrawdown(bars));
+    return createPreparedSeries(toDrawdown(bars), null, "source", revision);
   }
   if (chartType === "renko") {
     const renko = buildRenko(bars, absolutePriceUnit(bars, options.renkoBrickSize));
-    return createPreparedSeries(renko.bars, renko.sourceIndex, "display");
+    return createPreparedSeries(renko.bars, renko.sourceIndex, studySource, revision);
   }
   if (chartType === "line-break") {
     const sequence = buildLineBreak(bars, options.lineBreakLines ?? 3);
-    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, studySource, revision);
   }
   if (chartType === "kagi") {
     const sequence = buildKagi(bars, absolutePriceUnit(bars, options.kagiReversal));
-    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, studySource, revision);
   }
   if (chartType === "point-figure") {
     const sequence = buildPointFigure(
@@ -576,9 +661,14 @@ export function prepareChartSeries(
       absolutePriceUnit(bars, options.pointFigureBoxSize),
       options.pointFigureReversal ?? 3,
     );
-    return createPreparedSeries(sequence.bars, sequence.sourceIndex, "display");
+    return createPreparedSeries(sequence.bars, sequence.sourceIndex, studySource, revision);
   }
-  return createPreparedSeries(chartType === "heikin-ashi" ? toHeikinAshi(bars) : bars);
+  return createPreparedSeries(
+    chartType === "heikin-ashi" ? toHeikinAshi(bars) : bars,
+    null,
+    studySource,
+    revision,
+  );
 }
 
 /**

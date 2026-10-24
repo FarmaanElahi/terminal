@@ -68,6 +68,15 @@ describe("keyboard controller", () => {
     expect(calls).toEqual(["pan:1", "pan:1", "pan:1"]);
   });
 
+  it("zooms with Mod+ArrowUp/Down through the registry", () => {
+    const { calls, host } = makeHost();
+    const keyboard = new KeyboardController(host);
+
+    expect(keyboard.handleKeyDown(keyEvent("ArrowUp", { metaKey: true }))).toBe(true);
+    expect(keyboard.handleKeyDown(keyEvent("ArrowDown", { ctrlKey: true }))).toBe(true);
+    expect(calls).toEqual(["zoom:1", "zoom:-1"]);
+  });
+
   it("zooms through the registry and handles edit/delete/anchor/escape", () => {
     const { calls, host } = makeHost();
     const keyboard = new KeyboardController(host);

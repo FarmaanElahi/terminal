@@ -145,9 +145,9 @@ describe("data", () => {
     expect(bars).toHaveLength(50_000);
     expect(bars[0]?.t).toBeLessThan(bars[49_999]?.t ?? 0);
     const feed = new MockFeed({ count: 50_000, delay: 0 });
-    expect(feed.snapshot("NVDA", "1D")).toBe(feed.snapshot("NVDA", "1D"));
-    expect(feed.snapshot("NVDA", "1W").length).toBeLessThan(50_000);
-    expect(feed.snapshot("NVDA", "1M").length).toBeLessThan(feed.snapshot("NVDA", "1W").length);
+    expect(feed.barsFor("NVDA", "1D")).toBe(feed.barsFor("NVDA", "1D"));
+    expect(feed.barsFor("NVDA", "1W").length).toBeLessThan(50_000);
+    expect(feed.barsFor("NVDA", "1M").length).toBeLessThan(feed.barsFor("NVDA", "1W").length);
   });
 
   it("bounds the range cache and keeps recently used entries", () => {

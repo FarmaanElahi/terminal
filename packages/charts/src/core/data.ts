@@ -459,7 +459,7 @@ export class MockFeed {
     return trades;
   }
 
-  snapshot(symbol: string, timeframe: Timeframe): Bar[] {
+  barsFor(symbol: string, timeframe: Timeframe): Bar[] {
     const validation = validateTimeframe(this.timeframeConfig, timeframe);
     if (!validation.ok || !validation.timeframe) {
       throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
@@ -502,31 +502,26 @@ export class MockFeed {
   }
 
   async loadBars(request: BarRequest): Promise<BarPage> {
-    const bars = await this.load(request.symbol, request.timeframe);
-    if (request.signal?.aborted) {
-      throw new DOMException("The operation was aborted.", "AbortError");
-    }
-    return { bars, requestId: request.requestId };
-  }
-
-  async load(symbol: string, timeframe: Timeframe): Promise<Bar[]> {
-    const validation = validateTimeframe(this.timeframeConfig, timeframe);
+    const validation = validateTimeframe(this.timeframeConfig, request.timeframe);
     if (!validation.ok || !validation.timeframe) {
       throw new Error(validation.reason ?? "Timeframe is not available for this feed.");
     }
     const parsed = validation.timeframe;
-    const key = `${symbol}|${formatTimeframe(parsed)}|${this.count}`;
+    const key = `${request.symbol}|${formatTimeframe(parsed)}|${this.count}`;
     const existing = this.inflight.get(key);
-    if (existing) return existing;
-    const request = (async () => {
+    const pending = existing ?? (async () => {
       if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
-      return this.snapshot(symbol, parsed);
+      return this.barsFor(request.symbol, parsed);
     })();
-    this.inflight.set(key, request);
+    if (!existing) this.inflight.set(key, pending);
     try {
-      return await request;
+      const bars = await pending;
+      if (request.signal?.aborted) {
+        throw new DOMException("The operation was aborted.", "AbortError");
+      }
+      return { bars, requestId: request.requestId };
     } finally {
-      if (this.inflight.get(key) === request) this.inflight.delete(key);
+      if (this.inflight.get(key) === pending) this.inflight.delete(key);
     }
   }
 }

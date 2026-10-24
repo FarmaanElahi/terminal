@@ -9,7 +9,7 @@ import { studyRegistry } from "../../src/core/study-definitions.js";
 import type { StudyContext } from "../../src/core/study-types.js";
 
 describe("chart data → studies → document pipeline", () => {
-  const bars = new MockFeed({ count: 500, delay: 0 }).snapshot("NVDA", "1D");
+  const bars = new MockFeed({ count: 500, delay: 0 }).barsFor("NVDA", "1D");
   const context: StudyContext = {
     bars,
     symbol: SYMBOL_INFO.NVDA ?? { symbol: "NVDA", name: "NVIDIA", exchange: "NASDAQ", currency: "USD", type: "equity" },

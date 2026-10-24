@@ -71,7 +71,7 @@ describe("workspace persistence integration", () => {
     storage.setItem("meridian:workspace:v1", serializeWorkspaceState(state));
 
     // Cell chart documents persist independently, keyed per cell.
-    const bars = feed.snapshot("MSFT", "1M");
+    const bars = feed.barsFor("MSFT", "1M");
     storage.setItem(
       "meridian:drawings:v1:cell-5",
       serializeChartDocument(

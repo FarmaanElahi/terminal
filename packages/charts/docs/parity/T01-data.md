@@ -663,5 +663,9 @@ own a WebSocket transport.
 - Alert source loading and simulated alert ticks call `MockFeed.loadBars`
   directly; live alert bars are merged after the async base load.
 - No `feed.snapshot(...)` or `feed.load(...)` call remains under `demo/`.
+- `MockFeed.snapshot`/`load` were removed; `barsFor` is the synchronous fixture
+  accessor and `loadBars` is the only feed contract.
+- Replay still works from the chart store (`ReplayController`), not from a feed
+  snapshot; demo replay start/step/exit verification passes.
 - `demo:verify` now waits for the async shell compare operation instead of a
   fixed timeout.

@@ -16,21 +16,21 @@ describe("timeframe feed → resample → document pipeline", () => {
   it("serves all timeframe classes from one deterministic feed", () => {
     const feed = new MockFeed({ count: 800, delay: 0 });
     const session = symbolSession("NVDA");
-    const minute = feed.snapshot("NVDA", "1m");
-    const second = feed.snapshot("NVDA", "1s");
-    const daily = feed.snapshot("NVDA", "1D");
-    const weekly = feed.snapshot("NVDA", "1W");
-    const monthly = feed.snapshot("NVDA", "1M");
-    const quarterly = feed.snapshot("NVDA", "3M");
-    const yearly = feed.snapshot("NVDA", "12M");
-    const tick = feed.snapshot("NVDA", { type: "tick", value: 100 });
-    const sevenMinute = feed.snapshot("NVDA", "7m");
-    const fortyFiveMinute = feed.snapshot("NVDA", "45m");
-    const threeHour = feed.snapshot("NVDA", "3h");
-    const twoDay = feed.snapshot("NVDA", "2D");
-    const twoWeek = feed.snapshot("NVDA", "2W");
-    const sixMonth = feed.snapshot("NVDA", "6M");
-    const ninetySecond = feed.snapshot("NVDA", "90s");
+    const minute = feed.barsFor("NVDA", "1m");
+    const second = feed.barsFor("NVDA", "1s");
+    const daily = feed.barsFor("NVDA", "1D");
+    const weekly = feed.barsFor("NVDA", "1W");
+    const monthly = feed.barsFor("NVDA", "1M");
+    const quarterly = feed.barsFor("NVDA", "3M");
+    const yearly = feed.barsFor("NVDA", "12M");
+    const tick = feed.barsFor("NVDA", { type: "tick", value: 100 });
+    const sevenMinute = feed.barsFor("NVDA", "7m");
+    const fortyFiveMinute = feed.barsFor("NVDA", "45m");
+    const threeHour = feed.barsFor("NVDA", "3h");
+    const twoDay = feed.barsFor("NVDA", "2D");
+    const twoWeek = feed.barsFor("NVDA", "2W");
+    const sixMonth = feed.barsFor("NVDA", "6M");
+    const ninetySecond = feed.barsFor("NVDA", "90s");
 
     expect(minute.length).toBeGreaterThan(0);
     expect(second.length).toBeGreaterThan(0);
@@ -49,8 +49,8 @@ describe("timeframe feed → resample → document pipeline", () => {
     expect(twoWeek.length).toBeGreaterThan(0);
     expect(sixMonth.length).toBeGreaterThan(0);
     expect(ninetySecond.length).toBeGreaterThan(0);
-    expect(() => feed.snapshot("NVDA", { type: "volume", value: 100_000 })).toThrow(/Volume bars/);
-    expect(() => feed.snapshot("NVDA", { type: "range", value: 0.5 })).toThrow(/Range bars/);
+    expect(() => feed.barsFor("NVDA", { type: "volume", value: 100_000 })).toThrow(/Volume bars/);
+    expect(() => feed.barsFor("NVDA", { type: "range", value: 0.5 })).toThrow(/Range bars/);
 
     const resampled = resampleBars(minute, "15m", { session });
     expect(resampled.length).toBeGreaterThan(0);
@@ -74,8 +74,8 @@ describe("timeframe feed → resample → document pipeline", () => {
         trades: true,
       },
     });
-    const volume = feed.snapshot("NVDA", { type: "volume", value: 100_000 });
-    const range = feed.snapshot("NVDA", { type: "range", value: 0.5 });
+    const volume = feed.barsFor("NVDA", { type: "volume", value: 100_000 });
+    const range = feed.barsFor("NVDA", { type: "range", value: 0.5 });
     expect(volume.length).toBeGreaterThan(0);
     expect(range.length).toBeGreaterThan(0);
     expect(volume.slice(0, -1).every((bar) => bar.v >= 100_000)).toBe(true);
@@ -85,7 +85,7 @@ describe("timeframe feed → resample → document pipeline", () => {
   it("round-trips feed → resample → chart document with custom intervals", () => {
     const feed = new MockFeed({ count: 800, delay: 0 });
     const session = symbolSession("NVDA");
-    const minute = feed.snapshot("NVDA", "1m");
+    const minute = feed.barsFor("NVDA", "1m");
     const bars = resampleBars(minute, "7m", { session });
     const first = bars[0]!;
     const last = bars[bars.length - 1]!;
@@ -110,7 +110,7 @@ describe("timeframe feed → resample → document pipeline", () => {
     expect(restored?.timeframe).toBe("7m");
     expect(restored?.drawings["NVDA|7m"]?.[0]?.id).toBe("resampled-line");
 
-    const tickBars = feed.snapshot("NVDA", { type: "tick", value: 100 });
+    const tickBars = feed.barsFor("NVDA", { type: "tick", value: 100 });
     const tickDocument = createChartDocument({
       symbol: "NVDA",
       timeframe: { type: "tick", value: 100 },
@@ -148,28 +148,34 @@ describe("timeframe feed → resample → document pipeline", () => {
     ]);
   });
 
-  it("dedupes concurrent loads and never mixes timeframe results", async () => {
+  it("dedupes concurrent range loads and never mixes timeframe results", async () => {
     const feed = new MockFeed({ count: 800, delay: 5 });
+    const request = (timeframe: Timeframe, requestId: number) => ({
+      symbol: "NVDA",
+      timeframe,
+      firstDataRequest: false,
+      requestId,
+    });
     const [first, second] = await Promise.all([
-      feed.load("NVDA", "7m"),
-      feed.load("NVDA", "7m"),
+      feed.loadBars(request("7m", 1)),
+      feed.loadBars(request("7m", 2)),
     ]);
-    expect(first).toBe(second);
+    expect(first.bars).toBe(second.bars);
 
     const [seconds, minutes, daily, tick, sevenMinute, twoDay] = await Promise.all([
-      feed.load("NVDA", "1s"),
-      feed.load("NVDA", "1m"),
-      feed.load("NVDA", "1D"),
-      feed.load("NVDA", { type: "tick", value: 100 }),
-      feed.load("NVDA", "7m"),
-      feed.load("NVDA", "2D"),
+      feed.loadBars(request("1s", 3)),
+      feed.loadBars(request("1m", 4)),
+      feed.loadBars(request("1D", 5)),
+      feed.loadBars(request({ type: "tick", value: 100 }, 6)),
+      feed.loadBars(request("7m", 7)),
+      feed.loadBars(request("2D", 8)),
     ]);
-    expect(seconds[1]!.t - seconds[0]!.t).toBe(1000);
-    expect(minutes[1]!.t - minutes[0]!.t).toBe(60_000);
-    expect(daily[1]!.t - daily[0]!.t).toBeGreaterThanOrEqual(24 * 3_600_000);
-    expect(tick.length).toBeGreaterThan(0);
-    expect(sevenMinute.length).toBeGreaterThan(0);
-    expect(twoDay.length).toBeGreaterThan(0);
-    expect(new Set([seconds, minutes, daily, tick, sevenMinute, twoDay]).size).toBe(6);
+    expect(seconds.bars[1]!.t - seconds.bars[0]!.t).toBe(1000);
+    expect(minutes.bars[1]!.t - minutes.bars[0]!.t).toBe(60_000);
+    expect(daily.bars[1]!.t - daily.bars[0]!.t).toBeGreaterThanOrEqual(24 * 3_600_000);
+    expect(tick.bars.length).toBeGreaterThan(0);
+    expect(sevenMinute.bars.length).toBeGreaterThan(0);
+    expect(twoDay.bars.length).toBeGreaterThan(0);
+    expect(new Set([seconds.bars, minutes.bars, daily.bars, tick.bars, sevenMinute.bars, twoDay.bars]).size).toBe(6);
   });
 });

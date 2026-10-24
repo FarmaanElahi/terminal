@@ -28,6 +28,23 @@ work is split by **state ownership** instead:
 - Only disjoint file sets are edited concurrently.
 - Verification is always independent and happens after the change is locally green.
 
+### Implementation-first mode (active)
+
+Analysis is frozen for breadth tracks. The verified dossiers are enough to implement the
+foundation spine now; remaining verification moves to the end of the spine.
+
+- **Implement now:** T02 Step 2, T03, T07, T01, T05 static study model, T08 authorized
+  geometry/ownership.
+- **Frozen/deferred:** T04, T06, T09 implementation, T10 persistence, T11, T13, and all
+  live-only parity (study values, UI hover/selection/settings, multi-cell, saved layouts).
+- **Verification cadence:** per-slice typecheck + tests + build. One integration Gate B
+  after the spine, not a full Gate A round for every breadth track.
+- **REA:** serialized and time-boxed; use it only when a specific implementation
+  question cannot be answered from the verified dossiers, pinned bytes, docs, or tests.
+- **Expected rework:** live-only behavior and breadth edge cases are the likely 10-30%.
+  State ownership, scale, render, and drawing seams are not assumed to be 80% correct;
+  those are backed by the verified dossiers and must compile/test green.
+
 ### Clean-room and evidence rules
 
 - Analyze **behavior**, not copied source. Do not copy TradingView code, assets,

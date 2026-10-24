@@ -20,7 +20,7 @@ import type {
   AlertProviderChange,
   AlertStudyPlotOperand,
 } from "@terminal/alerts-core";
-import { pinchMidpoint, pinchScale } from "./core/gestures.js";
+import { WHEEL_PAN_PX_PER_NOTCH, normalizeWheelNotches, pinchMidpoint, pinchScale } from "./core/gestures.js";
 import type { PanSample, WheelPlatform } from "./core/gestures.js";
 import { AxisController } from "./core/interaction/axis-controller.js";
 import { resolveCursor } from "./core/interaction/cursor-controller.js";
@@ -3490,6 +3490,18 @@ export class AtlasChart {
           }
         : null,
     });
+
+    if (
+      this.settings.interaction.wheelMode === "pan" &&
+      plan.kind === "plot" &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      const notches = normalizeWheelNotches(event.deltaY, event.deltaMode);
+      plan.panPx += notches * WHEEL_PAN_PX_PER_NOTCH;
+      plan.zoomFactor = 1;
+    }
 
     if (plan.kind === "none") return;
     event.preventDefault();

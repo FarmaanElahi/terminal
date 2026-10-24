@@ -389,4 +389,15 @@ describe("chart gesture wiring", () => {
     expect(chart.timeScale.firstBar).toBeCloseTo(beforeFirst, 6);
   });
 
+  it("pans instead of zooming when wheelMode is pan", () => {
+    chart.setSettings({ interaction: { wheelMode: "pan" } });
+    const spacing = chart.timeScale.barSpacing;
+    const firstBar = chart.timeScale.firstBar;
+    wheel(chart, plot.midX, plot.midY, { deltaY: 100, timeStamp: 0 });
+    flushAnimationFrames();
+    expect(chart.timeScale.barSpacing).toBeCloseTo(spacing, 6);
+    expect(chart.timeScale.firstBar).not.toBeCloseTo(firstBar, 6);
+    expect(chart.history.undoDepth).toBe(1);
+  });
+
 });

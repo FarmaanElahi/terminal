@@ -13,7 +13,7 @@ import {
   type DrawingGeometry,
   type DrawingProjection,
 } from "../../src/core/drawing-geometry.js";
-import { createDrawing, hitTest } from "../../src/core/drawings.js";
+import { DRAWING_TOOL_DEFS, createDrawing, hitTest } from "../../src/core/drawings.js";
 import type { Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
 const pane = { left: 0, top: 0, right: 1000, bottom: 600 };
@@ -61,6 +61,14 @@ describe("drawing geometry", () => {
     };
     for (const [type, anchors] of Object.entries(expected) as [DrawingType, number | "variable"][]) {
       expect(DRAWING_GEOMETRY_SPECS[type].anchors).toBe(anchors);
+    }
+  });
+
+  it("keeps tool definitions and geometry anchors in sync", () => {
+    for (const [type, definition] of Object.entries(DRAWING_TOOL_DEFS)) {
+      const spec = DRAWING_GEOMETRY_SPECS[type as DrawingType];
+      if (spec.anchors === "variable") expect(definition.variable).toBe(true);
+      else expect(definition.anchors).toBe(spec.anchors);
     }
   });
 

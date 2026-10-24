@@ -8,7 +8,7 @@
 **Baseline:** `0392189` (`charts`)  
 **Gate A review:** `docs/parity/reviews/T08-analysis.md` (conditional PASS; errata applied)  
 **T08a:** shared geometry and ownership authority committed (`600f3e7`).
-**T08b:** geometry-native paint/hit integration committed.  
+**T08b:** geometry-native paint/hit integration committed.
 **T08c:** geometry-native pending preview and tool-hint metadata committed.
 **T08a demo budget:** 600 KiB retained (T08a alone 594.7 KiB; combined T07b tree 611.4 KiB fails separately)
 **Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` and `.parity-evidence/tradingview/2026-10-24-live/` (both git-ignored)
@@ -1499,6 +1499,6 @@ Implemented:
   (three), hline/vline/cross (one), and keeps text/polyline wording correct.
 - `demo:verify` asserts the hint anchor count for all fixed-anchor tools.
 
-Verified: typecheck; **70 files / 533 tests**; `demo:check` **629.4 KiB / 640**;
+Verified: typecheck; **70 files / 534 tests**; `demo:check` **629.4 KiB / 640**;
 visual smoke pending. A manual Meridian ellipse run confirms the dashed preview
 matches the committed shape and handle placement.

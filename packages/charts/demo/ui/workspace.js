@@ -129,6 +129,7 @@ export function mountWorkspace(options) {
   const saved = parseWorkspaceState(savedRaw);
   const initial = saved ?? createWorkspaceState({ defaultCell: options.defaults ?? {} });
   let state = initial;
+  let compareRequestId = 0;
   let saveTimer = null;
   let destroyed = false;
   let lastSync = null;
@@ -954,6 +955,32 @@ export function mountWorkspace(options) {
     return wrapped;
   }
 
+  async function hydrateCompareSeries(chart, cell) {
+    const timeframe = chart.timeframe;
+    const loaded = await Promise.all(
+      cell.compare.map(async (item) => {
+        try {
+          const page = await chart.feed.loadBars({
+            symbol: item.symbol,
+            timeframe,
+            firstDataRequest: false,
+            requestId: ++compareRequestId,
+          });
+          return { ...item, bars: [...page.bars] };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (destroyed || chart.destroyed || charts.get(cell.id) !== chart) return;
+    try {
+      await chart.whenReady();
+    } catch {
+      return;
+    }
+    chart.setCompareSeries(loaded.filter((item) => item && item.bars.length > 0));
+  }
+
   function mountCell(cell) {
     const el = document.createElement("article");
     el.className = "chart-cell";
@@ -971,17 +998,8 @@ export function mountWorkspace(options) {
     const rawOptions = options.chartOptions?.(cell) ?? {};
     rawOptions.persistence = rawOptions.persistence ?? { key: storageKeyFor(cell.id) };
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
-    if (cell.compare?.length) {
-      chart.setCompareSeries(
-        cell.compare
-          .map((item) => ({
-            ...item,
-            bars: chart.feed.snapshot?.(item.symbol, chart.timeframe) ?? [],
-          }))
-          .filter((item) => item.bars.length > 0),
-      );
-    }
     charts.set(cell.id, chart);
+    if (cell.compare?.length) void hydrateCompareSeries(chart, cell);
     const legend = createChartLegend({
       cellId: cell.id,
       chart,

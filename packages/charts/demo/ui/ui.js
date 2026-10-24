@@ -532,12 +532,23 @@ export function mountApp(root) {
   let alertDialogState = null;
   const alertFeed = new MockFeed({ delay: 0 });
   const liveAlertBars = new Map();
+  let alertRequestId = 0;
+  let compareRequestId = 0;
+  async function loadAlertBars(symbol, parsed) {
+    const page = await alertFeed.loadBars({
+      symbol,
+      timeframe: parsed,
+      firstDataRequest: false,
+      requestId: ++alertRequestId,
+    });
+    return page.bars;
+  }
   const alertDataSource = {
     async load(symbol, timeframe) {
       const parsed = parseTimeframe(timeframe);
       if (!parsed) return [];
       const key = `${symbol}|${formatTimeframe(parsed)}`;
-      const base = alertFeed.snapshot(symbol, parsed);
+      const base = await loadAlertBars(symbol, parsed);
       const live = liveAlertBars.get(key) ?? [];
       const merged = new Map(base.map((bar) => [bar.t, bar]));
       for (const bar of live) merged.set(bar.t, bar);
@@ -1379,12 +1390,12 @@ export function mountApp(root) {
     showAlertDialogError("");
   }
 
-  function pushAlertTick({ symbol = chart?.symbol, timeframe = chart ? formatTimeframe(chart.timeframe) : "1m", close = null } = {}) {
+  async function pushAlertTick({ symbol = chart?.symbol, timeframe = chart ? formatTimeframe(chart.timeframe) : "1m", close = null } = {}) {
     const parsed = parseTimeframe(timeframe);
     if (!parsed || !symbol) return null;
     const key = `${symbol}|${formatTimeframe(parsed)}`;
     const live = liveAlertBars.get(key) ?? [];
-    const base = alertFeed.snapshot(symbol, parsed);
+    const base = await loadAlertBars(symbol, parsed);
     const last = live[live.length - 1] ?? base[base.length - 1];
     if (!last) return null;
     const next = nextStreamingBar(last);
@@ -1411,8 +1422,8 @@ export function mountApp(root) {
   async function pushSimulatedAlertTick() {
     if (!alertProvider) return;
     const timeframe = chart ? formatTimeframe(chart.timeframe) : "1m";
-    pushAlertTick({ timeframe });
-    if (timeframe !== "1m") pushAlertTick({ timeframe: "1m" });
+    await pushAlertTick({ timeframe });
+    if (timeframe !== "1m") await pushAlertTick({ timeframe: "1m" });
     await alertProvider.evaluateNow();
     renderAlerts();
     toast("Simulated tick pushed");
@@ -1781,7 +1792,7 @@ export function mountApp(root) {
     history: () => alertProvider.history(),
     evaluate: () => alertProvider.evaluateNow(),
     pushTick: async (options = {}) => {
-      const bar = pushAlertTick(options);
+      const bar = await pushAlertTick(options);
       await alertProvider.evaluateNow();
       renderAlerts();
       return bar;
@@ -2053,18 +2064,29 @@ export function mountApp(root) {
     workspace?.scheduleSave();
     toast(`Added ${studySelect.options[studySelect.selectedIndex]?.text ?? "study"}`);
   });
-  addCompareBtn.addEventListener("click", () => {
+  addCompareBtn.addEventListener("click", async () => {
     const symbol = compareSelect.value;
     if (!symbol || compareSeries.some((series) => series.symbol === symbol)) return;
-    const bars = chart.feed.snapshot?.(symbol, chart.timeframe);
-    if (!bars?.length) {
+    let bars;
+    try {
+      const page = await chart.feed.loadBars({
+        symbol,
+        timeframe: chart.timeframe,
+        firstDataRequest: false,
+        requestId: ++compareRequestId,
+      });
+      bars = page.bars;
+    } catch {
+      bars = [];
+    }
+    if (chart.destroyed || !bars.length) {
       toast(`No comparison data for ${symbol}`);
       return;
     }
     const series = {
       id: `compare-${symbol}`,
       symbol,
-      bars,
+      bars: [...bars],
       normalization: "percent",
       renderType: "line",
       color: compareColors[compareSeries.length % compareColors.length],

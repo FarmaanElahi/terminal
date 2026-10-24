@@ -654,3 +654,14 @@ Cancellation slice:
 
 Reconnect remains host-driven through `onResetCacheNeeded`; the engine does not
 own a WebSocket transport.
+
+
+## 12. Meridian feed v1 cutover (2026-10-25)
+
+- Meridian's compare add/restore paths now call `ChartFeed.loadBars` and set
+  compare series after the chart is ready.
+- Alert source loading and simulated alert ticks call `MockFeed.loadBars`
+  directly; live alert bars are merged after the async base load.
+- No `feed.snapshot(...)` or `feed.load(...)` call remains under `demo/`.
+- `demo:verify` now waits for the async shell compare operation instead of a
+  fixed timeout.

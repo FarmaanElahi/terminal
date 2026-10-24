@@ -1769,7 +1769,7 @@ await page.evaluate(() => window.__chart.setCompareSeries([]));
 await page.locator("#indicators-btn").click();
 await page.locator("#compare-select").selectOption("SPY");
 await page.locator("#add-compare-btn").click();
-await page.waitForTimeout(120);
+await page.waitForFunction(() => window.__chart.compareSeries.length === 1, { timeout: 5000 });
 const compareCount = await page.evaluate(() => window.__chart.compareSeries.length);
 if (compareCount !== 1) throw new Error("Shell compare control did not add a comparison.");
 await page.locator(".active-study__render-type").selectOption("candle");

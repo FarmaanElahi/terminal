@@ -1102,6 +1102,20 @@ through the compare row. Compare-only panes are represented by
 restores the main pane. `createComparePane()` provides the engine seam, and
 `paneId`/`scaleId`/`compareIds` round-trip through chart and workspace documents.
 
+### 9.0b Architectural divergence note (2026-10-25)
+
+The compare placement behavior now matches the observed TradingView modes, but
+the implementation is **not architecture-parity yet**:
+
+- TradingView models Compare as `Compare@tv-basicstudies` → `STD;Compare`.
+- Atlas still models it as `CompareSeries`, `PaneState.compareIds`, and a
+  pane-scoped `pane:<id>:compare` render target.
+- The pane target currently shares the stage-A `data` layer; it is a bridge, not
+  TradingView’s pane-view model.
+- Do not extend this custom compare source further. Next architectural step is
+  a study-like Compare source with a secondary-symbol data input, or an explicit
+  accepted divergence.
+
 ### 9.1 Compare scale capability blocker (2026-10-25)
 
 Verified current behavior against the compare/scale code and targeted tests

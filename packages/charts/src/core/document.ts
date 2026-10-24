@@ -17,6 +17,8 @@ export interface CompareDocument {
   normalization: "percent" | "price" | "difference";
   color: string;
   renderType?: "line" | "columns" | "ohlc" | "candle";
+  paneId?: string;
+  scaleId?: string;
 }
 
 export interface ChartDocumentV1 {
@@ -75,7 +77,11 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
       ...(instance.plots ? { plots: { ...instance.plots } } : {}),
     })),
     drawings,
-    compare: (input.compare ?? []).map((item) => ({ ...item })),
+    compare: (input.compare ?? []).map((item) => ({
+      ...item,
+      ...(item.paneId ? { paneId: item.paneId } : {}),
+      ...(item.scaleId ? { scaleId: item.scaleId } : {}),
+    })),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, input.settings ?? {}),
     paneLayout: input.paneLayout
       ? {
@@ -185,6 +191,8 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
               normalization,
               color: typeof item.color === "string" ? item.color : "#7DA9D8",
               ...(renderType ? { renderType } : {}),
+              ...(typeof item.paneId === "string" ? { paneId: item.paneId } : {}),
+              ...(typeof item.scaleId === "string" ? { scaleId: item.scaleId } : {}),
             };
           })
         : [];

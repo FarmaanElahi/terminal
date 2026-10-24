@@ -229,6 +229,7 @@ function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
           panes: cell.paneLayout.panes.map((pane) => ({
             ...pane,
             studyIds: [...pane.studyIds],
+            ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
             scales: pane.scales.map((scale) => ({ ...scale })),
           })),
         }
@@ -430,6 +431,7 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
           panes: overrides.paneLayout.panes.map((pane) => ({
             ...pane,
             studyIds: [...pane.studyIds],
+            ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
             scales: pane.scales.map((scale) => ({ ...scale })),
           })),
         }
@@ -652,6 +654,8 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
                 : "percent",
             color: typeof item.color === "string" ? item.color : "#7DA9D8",
             renderType,
+            ...(typeof item.paneId === "string" ? { paneId: item.paneId } : {}),
+            ...(typeof item.scaleId === "string" ? { scaleId: item.scaleId } : {}),
           };
         })
     : undefined;
@@ -689,6 +693,9 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
                   studyIds: Array.isArray(pane.studyIds)
                     ? pane.studyIds.filter((id): id is string => typeof id === "string")
                     : [],
+                  ...(Array.isArray(pane.compareIds)
+                    ? { compareIds: pane.compareIds.filter((id): id is string => typeof id === "string") }
+                    : {}),
                   scales: Array.isArray(pane.scales)
                     ? pane.scales
                         .filter((scale): scale is Record<string, unknown> => isRecord(scale) && typeof scale.id === "string")

@@ -1002,6 +1002,8 @@ export class AtlasChart {
         normalization: series.normalization ?? "percent",
         color: series.color ?? "#7DA9D8",
         renderType: series.renderType ?? "line",
+        ...(series.paneId ? { paneId: series.paneId } : {}),
+        ...(series.scaleId ? { scaleId: series.scaleId } : {}),
       })),
     });
   }
@@ -1053,6 +1055,8 @@ export class AtlasChart {
       normalization: item.normalization,
       renderType: item.renderType,
       color: item.color,
+      ...(item.paneId ? { paneId: item.paneId } : {}),
+      ...(item.scaleId ? { scaleId: item.scaleId } : {}),
     }));
     for (const series of this.compareSeries) void this._hydrateCompareSeries(series);
     this._syncAlertCache();

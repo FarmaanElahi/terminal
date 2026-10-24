@@ -174,6 +174,8 @@ describe("workspace persistence integration", () => {
                 normalization: "percent",
                 color: "#7DA9D8",
                 renderType: "candle",
+                paneId: "pane-1",
+                scaleId: "scale-pane-1-right-1",
               }],
             }
           : cell,
@@ -188,6 +190,8 @@ describe("workspace persistence integration", () => {
       normalization: "percent",
       color: "#7DA9D8",
       renderType: "candle",
+      paneId: "pane-1",
+      scaleId: "scale-pane-1-right-1",
     }]);
     expect(restoredVolume).toEqual({
       id: "volume-default",

@@ -1099,7 +1099,8 @@ This is runtime/UI evidence for the three compare placement modes (not a static
 REA claim). Atlas Meridian now exposes **Same % scale**, **New price scale**, and **New pane**
 through the compare row. Compare-only panes are represented by
 `PaneState.compareIds`; removing/moving the compare prunes the empty pane and
-restores the main pane. `createComparePane()` provides the engine seam.
+restores the main pane. `createComparePane()` provides the engine seam, and
+`paneId`/`scaleId`/`compareIds` round-trip through chart and workspace documents.
 
 ### 9.1 Compare scale capability blocker (2026-10-25)
 

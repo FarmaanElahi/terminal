@@ -123,7 +123,6 @@ export interface ChartAppearanceSettings {
 
 export interface ChartInteractionSettings {
   wheelMode: "zoom" | "pan";
-  momentum: boolean;
 }
 
 /** Trading chrome switches. The engine has no order/position model, so these
@@ -201,8 +200,6 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   },
   interaction: {
     wheelMode: "zoom",
-    // TradingView disables kinetic scroll on desktop; mobile hosts can opt in.
-    momentum: false,
   },
   symbol: {
     preset: "default",
@@ -672,7 +669,6 @@ export function normalizeChartSettings(value: unknown): ChartSettings {
     },
     interaction: {
       wheelMode: interaction.wheelMode === "pan" ? "pan" : "zoom",
-      momentum: booleanOr(interaction.momentum, defaults.interaction.momentum),
     },
     symbol: {
       preset: stringOr(symbol.preset, defaults.symbol.preset),

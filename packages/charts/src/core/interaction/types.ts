@@ -19,7 +19,6 @@ export type GesturePhase =
   | "tool"
   | "box-select"
   | "tracking"
-  | "kinetic"
   | "splitter";
 
 export type GestureSurface =

@@ -21,7 +21,7 @@ import type {
   AlertStudyPlotOperand,
 } from "@terminal/alerts-core";
 import { WHEEL_PAN_PX_PER_NOTCH, normalizeWheelNotches, pinchMidpoint, pinchScale } from "./core/gestures.js";
-import type { PanSample, WheelPlatform } from "./core/gestures.js";
+import type { WheelPlatform } from "./core/gestures.js";
 import { AxisController } from "./core/interaction/axis-controller.js";
 import { resolveCursor } from "./core/interaction/cursor-controller.js";
 import type { CursorInput, CursorToken } from "./core/interaction/cursor-controller.js";
@@ -29,7 +29,6 @@ import { KeyboardController } from "./core/interaction/keyboard-controller.js";
 import type { KeyboardHost, KeyboardInput } from "./core/interaction/keyboard-controller.js";
 import { PointerSession } from "./core/interaction/pointer-session.js";
 import { SplitterController } from "./core/interaction/splitter-controller.js";
-import { InertiaController } from "./core/interaction/inertia-controller.js";
 import { WheelController } from "./core/interaction/wheel-controller.js";
 import { ViewportTransactions } from "./core/interaction/viewport-transaction.js";
 import { HistoryPort } from "./core/history.js";
@@ -696,8 +695,6 @@ export class AtlasChart {
   private _splitterBefore: { layout: PaneLayoutState; boundaryIndex: number } | null = null;
   private readonly _touchPointers = new Map<number, ChartPoint>();
   private _pinch: { startDistance: number; lastScale: number } | null = null;
-  private readonly _panSamples: PanSample[] = [];
-  private readonly _inertia: InertiaController;
   private readonly _viewportTransactions: ViewportTransactions;
   private readonly _axis = new AxisController();
   private readonly _keyboard: KeyboardController;
@@ -863,20 +860,6 @@ export class AtlasChart {
       },
       captureScale: (paneId, scaleId) => this._captureScaleSnapshot(paneId, scaleId),
       restoreScale: (snapshot) => this._restoreScaleSnapshot(snapshot),
-    });
-    this._inertia = new InertiaController({
-      panByPixels: (pixels) => {
-        if (!this.layout || this.destroyed) return;
-        this.timeScale.panByPixels(pixels);
-        this.timeScale.clampToData(this._seriesLength());
-        this.invalidateEvent({ type: "viewport" });
-      },
-      finish: () => {
-        this.panning = null;
-        if (this._commitViewportTransaction()) this._persistStateSoon();
-        this._updateCursor();
-        this.invalidateEvent({ type: "viewport" });
-      },
     });
     this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
@@ -2693,7 +2676,6 @@ export class AtlasChart {
   }
 
   private _gesturePhase(): GesturePhase {
-    if (this._inertia.running) return "kinetic";
     if (this._pinch) return "pinch";
     if (this._splitter.active) return "splitter";
     if (this._axis.active) return "axis";
@@ -3012,30 +2994,10 @@ export class AtlasChart {
     this.invalidateEvent({ type: "viewport" });
   }
 
-  private _shouldInertia(event: PointerEvent, velocity: number): boolean {
-    if (!this.settings.interaction.momentum || event.pointerType !== "touch") return false;
-    if (!Number.isFinite(velocity) || Math.abs(velocity) < 0.05) return false;
-    if (!this._viewportTransactions.isActive) return false;
-    return !(typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-  }
-
-  private _stopInertia(commit: boolean): void {
-    if (!this._inertia.running) return;
-    this._inertia.stop();
-    if (commit) {
-      if (this._commitViewportTransaction()) this._persistStateSoon();
-    } else {
-      this._abortViewportTransaction();
-    }
-    this._updateCursor();
-  }
-
   private _handlePointerDown(event: PointerEvent): void {
     if (event.button !== 0 || !this.layout || !this._seriesLength()) return;
     this._hostRect = this.host.getBoundingClientRect();
     const point = this._point(event);
-    this._stopInertia(true);
-    this._panSamples.length = 0;
     if (event.pointerType === "touch") {
       this._touchPointers.set(event.pointerId, point);
       if (this._touchPointers.size >= 2) {
@@ -3256,11 +3218,6 @@ export class AtlasChart {
         this.timeScale.clampToData(this._seriesLength());
       }
       if (pan.deltaY !== 0) this._panPriceByPixels(pan.deltaY);
-      this._panSamples.push({ x: point.x, time: event.timeStamp });
-      const cutoff = event.timeStamp - 120;
-      while (this._panSamples.length > 2 && (this._panSamples[0]?.time ?? 0) < cutoff) {
-        this._panSamples.shift();
-      }
       const state = this.panning;
       if (state) {
         state.x = point.x;
@@ -3351,13 +3308,6 @@ export class AtlasChart {
     const result = this._pointer.release();
     if (result.pan) {
       this.panning = null;
-      const velocity = this._inertia.velocityFrom(this._panSamples);
-      this._panSamples.length = 0;
-      if (this._shouldInertia(event, velocity) && this._inertia.start(velocity)) {
-        this._updateHover(point);
-        this._updateCursor();
-        return;
-      }
       if (this._commitViewportTransaction()) this._persistStateSoon();
       this._updateHover(point);
       this._updateCursor();
@@ -3412,7 +3362,6 @@ export class AtlasChart {
 
 
   private _cancelInteraction(): void {
-    this._stopInertia(false);
     if (this._pinch) {
       this._pinch = null;
       this._touchPointers.clear();
@@ -3459,7 +3408,6 @@ export class AtlasChart {
 
   private _handleWheel(event: WheelEvent): void {
     if (!this.layout || !this._seriesLength()) return;
-    this._stopInertia(true);
     this._hostRect = this.host.getBoundingClientRect();
     const point = this._point(event);
     const scaleHit = this._scaleAt(point);

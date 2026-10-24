@@ -1,10 +1,5 @@
 /** Pure gesture classifiers and kinematics. No DOM or chart state. */
 
-export interface PanSample {
-  x: number;
-  time: number;
-}
-
 export interface GesturePoint {
   x: number;
   y: number;
@@ -233,33 +228,4 @@ export function pinchScale(distance: number, startDistance: number): number {
 export function pinchZoomStep(currentScale: number, previousScale = 1): number {
   if (!Number.isFinite(currentScale) || !Number.isFinite(previousScale)) return 0;
   return PINCH_ZOOM_PER_SCALE * (currentScale - previousScale);
-}
-
-/** Exponential velocity decay with a frame-rate-independent half-life. */
-export function decayVelocity(velocity: number, elapsedMs: number, halfLifeMs = 140): number {
-  if (!Number.isFinite(velocity) || !Number.isFinite(elapsedMs) || elapsedMs <= 0) return 0;
-  return velocity * Math.pow(0.5, elapsedMs / Math.max(1, halfLifeMs));
-}
-
-/** Velocity in pixels per millisecond from recent pointer samples. */
-export function velocityFromSamples(samples: readonly PanSample[], windowMs = 80): number {
-  if (samples.length < 2) return 0;
-  const last = samples[samples.length - 1];
-  if (!last) return 0;
-  const cutoff = last.time - windowMs;
-  let first = samples[0];
-  for (let index = samples.length - 2; index >= 0; index -= 1) {
-    const sample = samples[index];
-    if (!sample || sample.time <= cutoff) {
-      first = sample ?? first;
-      break;
-    }
-  }
-  if (!first || last.time <= first.time) return 0;
-  const velocity = (last.x - first.x) / (last.time - first.time);
-  return Math.max(-6, Math.min(6, velocity));
-}
-
-export function panDistanceForVelocity(velocity: number, elapsedMs: number): number {
-  return velocity * elapsedMs;
 }

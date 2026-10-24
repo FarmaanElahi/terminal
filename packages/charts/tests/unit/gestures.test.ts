@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   WheelAccumulator,
-  decayVelocity,
   normalizeWheelNotches,
   pinchMidpoint,
   pinchScale,
@@ -11,7 +10,6 @@ import {
   priceAxisWheelAnchorY,
   scaleRangeAroundCenter,
   timeAxisScaleRatio,
-  velocityFromSamples,
   zoomFactorFromNotches,
 } from "../../src/core/gestures.js";
 
@@ -184,19 +182,5 @@ describe("pinch", () => {
     expect(pinchZoomStep(1.1, 1)).toBeCloseTo(1);
     expect(pinchZoomStep(0.9, 1)).toBeCloseTo(-1);
     expect(pinchZoomStep(1.1, 1.05)).toBeCloseTo(0.5);
-  });
-});
-
-describe("kinematics", () => {
-  it("uses frame-independent decay", () => {
-    expect(decayVelocity(1, 140)).toBeCloseTo(0.5);
-    expect(decayVelocity(1, 280)).toBeCloseTo(0.25);
-    expect(decayVelocity(1, 0)).toBe(0);
-  });
-
-  it("derives bounded velocity from a recent sample window", () => {
-    expect(velocityFromSamples([{ x: 0, time: 0 }, { x: 100, time: 100 }])).toBe(1);
-    expect(velocityFromSamples([{ x: 0, time: 0 }])).toBe(0);
-    expect(velocityFromSamples([{ x: 0, time: 0 }, { x: 1000, time: 1 }])).toBe(6);
   });
 });

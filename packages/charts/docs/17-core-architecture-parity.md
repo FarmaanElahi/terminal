@@ -102,7 +102,7 @@ The captured TV engine uses an opaque base + transparent top canvas per pane, ax
 | Pane scale ownership | Per-pane `scales[]`, primary right A/L, pin/reject incompatible (`pane-layout.ts:89`; `chart.ts:1432`, `:3040`). | Left/right scales, existing/new/no scale, per-pane state. | Partial | A/L primary-only; same-side crowd; percent format-only; no indexed/invert; drawings main-only. | High | Per-scale controls/gutters; explicit scale API; pane/scale drawing ownership. |
 | Pan | 5 px Manhattan; total delta; ±500-bar clamp; price pan manual range (`chart.ts:2320`, `:2712`). | 5 px Manhattan, sync model, full repaint, no desktop inertia. | Aligned | Price pan writes pane + `_manualRange`; no axis lock/lock-all. | Medium | Consolidate range; add axis lock. |
 | Zoom/wheel | 32/120 normalization, 3:1 lock, 10% cap, nearest anchor, axis wheel (`gestures.ts:30`; `chart.ts:2486`). | Same normalization/10% cap/cursor anchor/right-bar rule. | Aligned | Time-axis wheel ignored; time-axis drag zooms; no trackpad distinction beyond ctrl/meta. | Medium | Define time-axis policy; verify drag; expose settings. |
-| Inertia/touch | Momentum off by default; optional 140 ms; pointer pinch (`chart-settings.ts:203`; `chart.ts:2692`). | Desktop off; mobile `(0.2,7,0.997,15)`; mouse+touch. | Partial | Constants differ; no long-press/tap crosshair; no touch hit slop. | Medium | Match mobile constants; add long-press/slop; test capture loss. |
+| Touch/inertia | Inertia removed; pointer pinch and splitter implemented (`chart.ts`; `interaction/`). | Desktop and mobile; TV mobile kinetic constants differ. | Missing inertia | No long-press/tap crosshair; no touch hit slop; no kinetic scroll. | Medium | Add long-press/slop; decide whether kinetic is in scope. |
 
 ### 3.3 Studies, drawings, UI, boundaries
 
@@ -253,7 +253,7 @@ Each row states the user-visible behavior that must be true. “Evidence” is c
 | R15 | Price/pane scales agree on linear/log/percent/manual and reset policy. | `PriceScale`; `_updatePaneScales`; `_manualRange` | scale/axis-drag tests | **Blocker/High:** dual state; percent ambiguity; no indexed/invert; silent log clamp. |
 | R16 | Autoscale fits visible data, honors hidden plots, resets on symbol/timeframe unless locked. | Visible high/low+studies/compare; load clears one range (`chart.ts:1575`) | hidden-plot/scale tests | High: stale pane range survives load; compare domain mapping. |
 | R17 | Time ticks cover the plot, avoid overlap, align to calendar/session. | `timeTicks`; fixed 72 px gap; `x > plotWidth` bound (`scale.ts:505`) | time-axis tests | High: left-gutter truncation; fixed gap; no session breaks. |
-| R18 | Wheel/pinch zoom anchors under cursor, 10% cap, axis lock, no unintended desktop inertia. | `classifyWheel`/`zoomAt`; momentum off | gesture tests; `REPORT.md` §1.2 | Aligned core; time-axis drag/scroll needs validation. |
+| R18 | Wheel/pinch zoom anchors under cursor, 10% cap, axis lock. | `classifyWheel`/`zoomAt` | gesture tests; `REPORT.md` §1.2 | Aligned core; time-axis drag/scroll needs validation. |
 | R19 | Drawings anchor to data, survive reload, hit accurately, edit with handles. | `screenPoints`, `hitTest`, edit session, command stack | drawing tests; browser all tools; reload | Partial: 14 tools; handles anchor-only; arc wrong; duplicate geometry; host text prompt. |
 | R20 | Drawing z/group/pane/owner are real persistent behaviors. | Fields serialized; paint/hit ignore (`renderer.ts:1170`; `chart.ts:2916`) | serialization test | High: dead metadata; no multi/group/study-pane. |
 | R21 | One undo per gesture; all chart mutations undoable. | Drawing command stack (`drawings.ts:725`) | 10k fuzz; browser undo | Partial: study/pane/scale/type not undoable; style spam. |
@@ -281,7 +281,7 @@ Each row states the user-visible behavior that must be true. “Evidence” is c
 
 ### F1. The controller and painter order are the root coupling
 
-`AtlasChart` owns feed, data, prepared series, scales, panes, studies, compare, drawings, selection, pointer state, pan/pinch/inertia, axis drag, alerts, replay, persistence, keyboard, a11y, and frame orchestration. `renderer.ts` paints fixed categories. TradingView’s `DataSource`/`LineDataSource` + pane views give every source identity, revision, pane, z-order, renderer, and hit test (`22240…:21117`, `:21200`; `39352…:1826`, `:2366`). Atlas needs that seam before more inventory: `RenderSource {id, kind, paneId, scaleId, zOrder, revision, paint, hitTest, invalidate}`. The controller becomes a coordinator, not the place where every feature edits.
+`AtlasChart` owns feed, data, prepared series, scales, panes, studies, compare, drawings, selection, pointer state, pan/pinch, axis drag, alerts, replay, persistence, keyboard, a11y, and frame orchestration. `renderer.ts` paints fixed categories. TradingView’s `DataSource`/`LineDataSource` + pane views give every source identity, revision, pane, z-order, renderer, and hit test (`22240…:21117`, `:21200`; `39352…:1826`, `:2366`). Atlas needs that seam before more inventory: `RenderSource {id, kind, paneId, scaleId, zOrder, revision, paint, hitTest, invalidate}`. The controller becomes a coordinator, not the place where every feature edits.
 
 ### F2. Invalidation must be source-aware
 
@@ -420,7 +420,7 @@ Preserve bundle hashes/line refs, before/after probes, goldens/diffs, dirty-laye
 | Two canvases/pane, axis canvases, full base repaint | `REPORT.md` §1.1, §1.4 |
 | Bitmap `hpr/vpr` | `61048…:163`–`179`; `59105…:7352` |
 | Candle center/parity | `39352…:2010`–`2020`, `:2053`–`2096`; `98550…:178`–`197` |
-| Wheel/zoom/threshold/inertia | `REPORT.md` §1.2; `22240…:11703` |
+| Wheel/zoom/threshold | `REPORT.md` §1.2; `22240…:11703` |
 | Time scale limits/rounding | `22240…:11381`, `:11705`, `:11720` |
 | Price scale modes/properties | `22240…:9267`, `:9306`, `:9364` |
 | Chart style inventory | `22240…:24397`, `:25702` |

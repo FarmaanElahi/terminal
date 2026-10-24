@@ -541,7 +541,7 @@ accurate at the baseline.
 | G9 | `src/chart.ts:2029` `_updateCursor` | `grab`/`grabbing`, `pointer` for alert trash, `default` for handle, `move` for body, else `crosshair` | Match TV: `pointer` for selectable sources, `grabbing`, `text`, `eraser`, `zoom-in`, resize variants, `none` | Integration: cursor matrix |
 | G10 | `src/chart.ts:2163` `_handlePointerDown` | Separate nullable states; drawings select on pointerdown; plot **release-click** clears at the up point; no press-selection abstraction | One session; `pressSelect(downPoint)` + `releaseClick(eligible)`; use down point; define D1 for no drawing/study plot clicks | Unit: reducer; integration: 4/5/6 px, M57 |
 | G11 | `src/chart.ts:2692` `_updatePinch` | Zooms at midpoint **and** pans by midpoint translation; second pointer **preempts** axis/handle (sets them null); no TV start guard; no price two-point scale | Add TV start guard and cumulative scale; anchor at midpoint only; add price two-point scale if axes pinch is required | Integration: two-pointer harness |
-| G12 | `src/chart.ts:2733` `_startInertia` | Half-life 140 ms, clamp ±6 px/ms, opt-in desktop, reduced-motion guard | Keep opt-in; do not port a DPR-scaled kinetic model; if matching TV touch, use the `.2/7/.997/15` shape with bar-spacing semantics or document divergence | Unit: decay; integration: no desktop fling |
+| G12 | Inertia | Removed from Atlas; no momentum setting or kinetic phase | Not in scope unless mobile feel is prioritized | No inertia claim |
 | G13 | History | `CommandStack` removed; `core/history.ts` is the only port, with bounded stack, transactions, merge keys/windows, abort, and selection hooks | Keep one history implementation | Unit: transaction lifecycle, merge, abort |
 | G14 | `src/chart.ts:2459` `_cancelInteraction` | Clears pan/axis/handle/pinch; reverts handle drag; drops pending; pan viewport not reverted | Keep; add transaction abort/commit policy; make idempotent | Unit: cancel twice; integration: blur |
 | G15 | `demo/ui/pane-chrome.js:365` splitter | Host pointer drag; per-move delta; no undo; keyboard ±16; double-click equalizes; engine clamps at `PANE_MIN_HEIGHT=72` (TV 30) | Engine splitter controller; decide 30 vs 72; one undo; touch select-then-drag; Escape/blur cancel | Integration: drag, clamp, undo, cancel |
@@ -1188,7 +1188,7 @@ byte offset in a digest-pinned artifact rather than by the semantic graph alone.
   scale, and commits one undo entry on release. Pointer cancel aborts.
 - Integration coverage drives two touch pointers and verifies zoom + one undo.
 
-Remaining: inertia/kinetic, Mod+double-click collapse, wheel-mode "pan",
-platform nuance, and selection snapshots for drawing undo.
+Remaining: platform nuance and selection snapshots for drawing undo. Inertia
+is intentionally removed and is not a parity claim.
 
-Verified: typecheck; **71 files / 545 tests**; `demo:check` **635.1 KiB / 640**; visual smoke **5/5**.
+Verified: typecheck; package tests; `demo:check`; visual smoke **5/5**.

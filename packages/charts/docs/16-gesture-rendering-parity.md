@@ -83,7 +83,7 @@ body jumped relative to its wick. At DPR 2 the error was a full device pixel.
 - `gestures.ts`: 5 px Manhattan threshold, 32/120 line/page normalization, 3:1
   axis dominance, 10% maximum per-event zoom.
 - `scale.ts`: zoom anchors on the nearest bar center.
-- `chart-settings.ts`: desktop momentum is disabled by default; hosts may opt in.
+- Inertia/kinetic scrolling is intentionally not implemented; wheel-mode pan covers the host scroll setting.
 - Tests: `candle-geometry.test.ts`, expanded `bar-width` center assertions,
   gesture normalization/zoom tests, nearest-anchor zoom test.
 

@@ -608,13 +608,12 @@ export function createChartSettingsDialog({ getChart, onApplied, onTemplateLoade
     );
     content.appendChild(lines);
 
-    const interaction = group("Interaction", "These are the existing wheel and inertia settings; they are preserved from the previous appearance panel.");
+    const interaction = group("Interaction", "Existing wheel behavior.");
     interaction.append(
       selectField("interaction.wheelMode", "Wheel", [
         { value: "zoom", label: "Zoom" },
         { value: "pan", label: "Pan" },
       ]),
-      checkboxField("interaction.momentum", "Inertia after a fling"),
     );
     content.appendChild(interaction);
   }

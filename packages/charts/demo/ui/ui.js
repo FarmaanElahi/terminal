@@ -286,7 +286,6 @@ export function mountApp(root) {
           <label><input type="checkbox" data-setting="gridVisible"> Grid visible</label>
           <label><input type="checkbox" data-setting="lastPriceVisible"> Last price chip</label>
           <label><input type="checkbox" data-setting="watermarkVisible"> Watermark</label>
-          <label><input type="checkbox" data-setting="momentum"> Inertia</label>
         </div>
         <div class="appearance-actions">
           <button type="button" class="btn btn--ghost" id="reset-appearance">Reset to theme</button>
@@ -1497,10 +1496,6 @@ export function mountApp(root) {
     if (!key) return;
     if (key === "wheelMode") {
       chart.setSettings({ interaction: { wheelMode: input.value } });
-      return;
-    }
-    if (key === "momentum") {
-      chart.setSettings({ interaction: { momentum: input.checked } });
       return;
     }
     const appearance = {};

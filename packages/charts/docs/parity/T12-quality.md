@@ -274,7 +274,7 @@ Conclusions:
   `a11y-probe` instead.
 - `reduced.log`: counts are inverted because the 0.01 ms reduced-motion
   duration is still non-zero. A14 remains ⚠️ until a runtime test asserts
-  effective animation and inertia behavior.
+  effective animation behavior.
 - `mobile.log` `touchPan` row: synthetic pointer dispatch fails
   `setPointerCapture` without an active pointer. Real CDP touch pan is in
   `touch.log` (1855 → 1814.46 in the review; 1855 → 1915.81 in the author run).
@@ -464,7 +464,7 @@ the current build at `e9205bc` (docs-only commits after `215cf03`).
 | `<article role="group">` | Axe: `aria-allowed-role` minor | Use `role="region"`/`section` with a label, or a `div` | axe page gate |
 | No semantic data mirror | Canvas is aria-hidden; AX tree has no bar data | Add an offscreen table/summary for the visible range, updated ≤1/s | AX tree + table test |
 | `chart.ts:3057` keyboard | Works; host is the **33rd actual Tab stop** (36th in the static focusables list) | Add skip link or move host earlier; roving tabindex for the 14-tool rail | Tab-order test |
-| `demo/styles.css:932` | Reduced-motion CSS sets 0.01 ms durations | Keep; add a test that chart inertia/focus animations are also disabled | Reduced-motion test |
+| `demo/styles.css:932` | Reduced-motion CSS sets 0.01 ms durations | Keep; add a test that chart focus animations are also disabled | Reduced-motion test |
 
 Focus ring is **not** a gap: light `#2F6EB5` computes to 4.27:1 on the app and
 4.75:1 on the chart; dark is 9.23:1, high-contrast 14.3:1, colorblind 14.46:1.
@@ -479,7 +479,7 @@ focus token; document that integration constraint, do not “fix” the light th
 | `chart.ts:1879` `resize` | `dpr = Math.min(2, devicePixelRatio)`; DPR 3 desktop and DPR 2.625/3 mobile are capped and CSS-upscaled | Exact hpr/vpr per T03; pixel-area budget; expose `degraded` | DPR 2.625/3 desktop and mobile test |
 | `chart.ts:839,852` storage reads | `_storage?.getItem(...)` unguarded; `getItem` throw prevents construction | **T10** persistence: `try/catch` on both reads, fall back to empty state; **T12.4** regression test | Storage-read failure test |
 | `chart.ts:2454,2651,2711` | `setPointerCapture`/`releasePointerCapture` unguarded | `try/catch`; treat failure as no-capture drag | Synthetic/pointercancel test |
-| `chart.ts:3002` inertia | Checks `prefers-reduced-motion` | Keep; test on real browser with reduce | Reduced-motion test |
+
 | `addStudy` @ 50k | 48 ms p50 / 86–93 ms p95 per add; 2.38–2.41 s for 50 | **T05** runtime + **T12.3** budget: chunk or worker the evaluation; gate p95 ≤50 ms, batch ≤1 s, no task >100 ms | Perf budget |
 | `chart.ts:629` stats | `frameMs` only | Add per-layer paint time/count, long tasks, input-to-paint | Perf JSON schema |
 | No `visibilitychange` | Nothing pauses on hidden | **T00.2** pause timers/replay + one full invalidation on resume; **T12.4** hidden→visible test | Hidden/visible test |
@@ -540,7 +540,7 @@ the harness, not a tolerance problem.
 | Viewport | Named sizes: 1440×960, 1280×800, 768×900, 390×844, 320×568 | Matches docs/02 plus mobile |
 | DPR | 1, 2, 3; add 1.25/1.5 only after T03 exact hpr/vpr lands (U5; not in the current matrix) | T03; mobile; avoid claiming an unmeasured fractional DPR |
 | Font | Bundle a test font (Inter, OFL) with recorded license/hash and expose `fontFamily`; otherwise pin the CI image fonts | 7.5% width spread; missing test font must fail the compare |
-| Animations | `reducedMotion: "reduce"` for the a11y subset; otherwise disable CSS transitions and chart inertia in the test build | Nondeterministic states |
+| Animations | `reducedMotion: "reduce"` for the a11y subset; otherwise disable CSS transitions and chart animation in the test build | Nondeterministic states |
 | Crosshair | Explicit coordinates or no hover; never leave the mouse where the previous step left it | Hover state leaks |
 | Toasts/alerts | Suppress timed toasts or freeze the timer | “Alert created” overlays |
 | Wait | `document.fonts.ready`, `chart.whenReady()`, data-canvas non-empty, 2 rAF, network idle | WebKit rAF throttling |
@@ -717,7 +717,7 @@ Status: ✅ pass, ⚠️ partial, ❌ fail, ➖ not applicable.
 | A11 | Text contrast AA (4.5:1) | ❌ | Light axis 3.79; legend 4.37; change 4.49; `--faint` 2.91 (venue/exchange); demo chrome 3.35 | Token + axe |
 | A12 | Non-text contrast (3:1) for focus/crosshair/chips | ✅ | Crosshair 5.8/4.9, chips 11.3, focus 4.27–9.23 | Pixel/token test |
 | A13 | Touch targets ≥24×24 (AA), target 44×44 | ❌ | 28×28 tools pass 24 but miss 44; legend toggle 20×16; indicator menu 17×15 | DOM geometry |
-| A14 | Reduced motion disables chart and shell animation | ⚠️ | Inertia guard (`chart.ts:3002`); demo `prefers-reduced-motion` CSS; runtime test not yet written | Reduced-motion test |
+| A14 | Reduced motion disables chart and shell animation | ⚠️ | Demo `prefers-reduced-motion` CSS; chart has no inertia animation; runtime test not yet written | Reduced-motion test |
 | A15 | High-contrast theme meets AA | ✅ | Tokens 7.05–21:1 | Token test |
 | A16 | Colorblind palette distinguishes up/down without hue alone | ⚠️ | Distinct tokens; unit test only; no pattern alternative | Manual + token |
 | A17 | Responsive text does not overlap or clip at 320 | ❌ | 320 screenshot shows legend/volume/axis collisions | Responsive layout test |
@@ -749,7 +749,7 @@ Status: ✅ pass, ⚠️ partial, ❌ fail, ➖ not applicable.
 7. **Contrast tokens**: unit test every text/background pair used by the canvas
    (axis, muted, faint, legend, chip, focus) and the DOM chrome; include light
    `--faint` 2.91:1 as a failing pair to fix.
-8. **Reduced motion**: `reducedMotion: "reduce"` → no inertia, no CSS animation
+8. **Reduced motion**: `reducedMotion: "reduce"` → no CSS animation
    >1 ms, one paint per input. Do not use `reduced.log` as evidence; its counts
    are inverted because 0.01 ms durations still count as non-zero.
 9. **Responsive layout**: text-box overlap detector using instrumented
@@ -1064,7 +1064,7 @@ timeframe sub-matrix asserts on errors).
 
 - Aesthetic judgment of a new golden (hierarchy, spacing, colour balance).
 - Screen-reader walkthrough (VoiceOver/NVDA) and announcement quality.
-- Real-device touch feel, safe areas, momentum, long-press timing.
+- Real-device touch feel, safe areas, long-press timing.
 - High-contrast/colorblind visual review beyond token ratios.
 - Perf on physical reference hardware and low-end Android.
 - Legal/clean-room review of any reference asset.
@@ -1306,7 +1306,7 @@ confirm no TradingView asset is committed.
 | --- | --- | --- | --- | --- |
 | U1 | TradingView dark theme palette and exact tokens | Cannot compare dark-theme quality or contrast | Profile → Appearance → Dark with a test account; sample pixels | Low |
 | U2 | TradingView at 50k bars / 50 studies / 500 drawings | The current perf comparison is at ~120 visible bars | Load a symbol with long history or the Charting Library fixture | Low |
-| U3 | Real iOS WKWebView / Android WebView behavior | Emulation does not cover safe areas, momentum, GPU, memory | BrowserStack/LambdaTest on 2 devices each | Low |
+| U3 | Real iOS WKWebView / Android WebView behavior | Emulation does not cover safe areas, GPU, memory | BrowserStack/LambdaTest on 2 devices each | Low |
 | U4 | Firefox canvas/DPR behavior | No measurement; launch failed locally | Run in official Playwright Docker image | Low |
 | U5 | Fractional DPR 1.25/1.5 goldens | T03 requires exact hpr/vpr; goldens currently 1/2/3 and the 1.25 probe is not in the matrix | Add 1.25 Chromium and 1.5 WebKit scenarios after T03 lands; do not claim them now | Medium |
 | U6 | Exact reproduction of the E19 label collision | The verify scenario is not recorded; current minimal state did not reproduce | **T02** tick policy + T12.1 scenario metadata and `fillText` assertion | Medium |

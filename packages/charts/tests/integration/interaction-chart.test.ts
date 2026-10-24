@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
-import type { Bar } from "../../src/core/types.js";
+import type { Bar, Drawing } from "../../src/core/types.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 import type { FakeElement } from "../helpers/fake-dom.js";
 
@@ -253,5 +253,43 @@ describe("chart gesture wiring", () => {
     flushAnimationFrames();
     expect(chart.drawings).toHaveLength(0);
   });
+
+  it("hit-tests three-anchor ellipse geometry instead of raw anchor points", () => {
+    const layout = chart.layout;
+    if (!layout) throw new Error("missing layout");
+    const indexA = 110;
+    const indexB = 140;
+    const indexR = 125;
+    const first = bars[indexA];
+    const second = bars[indexB];
+    const radiusBar = bars[indexR];
+    if (!first || !second || !radiusBar) throw new Error("missing bar");
+    const price = first.c;
+    const drawing: Drawing = {
+      id: "ellipse-hit",
+      type: "ellipse",
+      points: [
+        { t: first.t, price },
+        { t: second.t, price },
+        { t: radiusBar.t, price: radiusBar.c + 3 },
+      ],
+      color: null,
+      width: 1.5,
+      style: { fillColor: null, fillOpacity: 0 },
+    };
+    chart.addDrawing(drawing);
+    chart.selectDrawing(null);
+    flushAnimationFrames();
+
+    const x1 = chart.timeScale.xForIndex(indexA);
+    const x2 = chart.timeScale.xForIndex(indexB);
+    const y = chart.priceScale.toY(price);
+    const edgeX = (x1 + x2) / 2 + Math.abs(x2 - x1) / 2;
+    pointer(chart, "pointerdown", edgeX, y);
+    pointer(chart, "pointerup", edgeX, y);
+    flushAnimationFrames();
+    expect(chart.selectedId).toBe("ellipse-hit");
+  });
+
 
 });

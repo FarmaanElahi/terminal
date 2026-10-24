@@ -7,7 +7,8 @@
 **Execution board:** `docs/19-tradingview-parity-execution.md` (T08)  
 **Baseline:** `0392189` (`charts`)  
 **Gate A review:** `docs/parity/reviews/T08-analysis.md` (conditional PASS; errata applied)  
-**T08a:** shared geometry and ownership authority implemented in working tree; no commit
+**T08a:** shared geometry and ownership authority committed (`600f3e7`).  
+**T08b:** geometry-native paint/hit integration committed.
 **T08a demo budget:** 600 KiB retained (T08a alone 594.7 KiB; combined T07b tree 611.4 KiB fails separately)
 **Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` and `.parity-evidence/tradingview/2026-10-24-live/` (both git-ignored)
 
@@ -1331,7 +1332,7 @@ unscoped “no silent reinterpretation.”
 
 ## 12. T08a — Shared geometry and ownership authority
 
-**Status:** implemented in the working tree; no commit.
+**Status:** committed (`600f3e7`).
 
 **Scope:** core-only contracts, geometry, ownership, z-order, migration, and
 tests. No `chart.ts`, renderer, UI, T03/T05/T07, or live-parity changes.
@@ -1454,3 +1455,27 @@ decision; the separate core bundle gate (T12) is unchanged.
 No live hover/selection/settings/lock-hide UI parity, group transform, marquee,
 magnet, 45-degree exact parity, or drawing-alert UI was implemented. Those remain
 blocked per §10.
+
+
+## 13. T08b — Geometry-native paint and hit integration (2026-10-25)
+
+Implemented:
+
+- `renderer.drawDrawings` now builds committed drawing geometry with the shared
+  `buildDrawingGeometry` projection and paints line/polyline/ellipse/arc/box/
+  text/arrow primitives. Selection underlay, endpoint decorations, style stats,
+  and handles use the same geometry.
+- The renderer projection measures text with the live canvas context so text and
+  callout boxes use the same width for paint and hit testing.
+- `AtlasChart._drawingAt` now calls `hitTestDrawingGeometry`; `_selectedHandleAt`
+  uses geometry handles and only exposes handles backed by source anchors.
+- Geometry stats are filtered by `showPriceLabels`, `showMiddlePoint`,
+  `showPriceRange`, and `showPercentChange`, preserving the pre-T08b style gates.
+- Added a chart-level ellipse hit test using a three-anchor ellipse edge; the old
+  raw-anchor path could not select this shape.
+- Regenerated only `tests/visual/baselines/chromium/drawing.png` for the
+  intentional geometry-native path (subpixel AA, same visible result).
+
+Verified: typecheck; **69 files / 522 tests**; `demo:check` **621.3 KiB / 640**;
+visual smoke **5/5**. Pending-preview painting still uses the legacy screen-point
+shape painter; preview/UI parity remains T08c.

@@ -95,7 +95,6 @@ import {
   drawingSettingsTabs,
   drawingTool,
   effectiveDrawingStyle,
-  hitTest,
   isDrawingVisibleForTimeframe,
   mergeDrawingPatch,
   parseDrawingDocument,
@@ -104,6 +103,7 @@ import {
   serializeDrawingDocument,
 } from "./core/drawings.js";
 import type { DrawingCapabilities, DrawingPatch, DrawingSettingsTab, DrawingToolDefinition } from "./core/drawings.js";
+import { buildDrawingGeometry, hitTestDrawingGeometry } from "./core/drawing-geometry.js";
 import { SHORTCUTS } from "./core/shortcuts.js";
 import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
@@ -3409,20 +3409,47 @@ export class AtlasChart {
     }
   }
 
+  private _drawingProjection(): Parameters<typeof buildDrawingGeometry>[1] | null {
+    const layout = this.layout;
+    if (!layout) return null;
+    return {
+      paneId: "main",
+      pane: {
+        left: layout.plotLeft ?? 0,
+        top: layout.main.top,
+        right: layout.plotRight,
+        bottom: layout.main.bottom,
+      },
+      timeScale: this.timeScale,
+      priceScale: this.priceScale,
+      indexForTime: (time) => this.getIndexForTime(time),
+      measureText: (text, style) => {
+        const ctx = this.layers.layers.overlay.ctx;
+        ctx.save();
+        ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "600 " : ""}${style.textSize}px ${FONT_STACK}`;
+        const width = Math.max(44, ctx.measureText(text).width + 16);
+        ctx.restore();
+        return { width, height: style.textSize + 8 };
+      },
+    };
+  }
+
   private _selectedHandleAt(point: ChartPoint): { drawing: Drawing; index: number } | null {
     if (!this.selectedId) return null;
     const drawing = this.drawings.find((item) => item.id === this.selectedId);
     if (!drawing || drawing.locked || drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) return null;
-    const points = screenPoints(drawing, this.timeScale, this.priceScale, (t) =>
-      this.getIndexForTime(t),
-    );
-    for (let index = 0; index < points.length; index += 1) {
-      const current = points[index];
-      if (current && Math.hypot(point.x - current.x, point.y - current.y) <= 10) {
-        return { drawing, index };
+    const projection = this._drawingProjection();
+    if (!projection) return null;
+    const geometry = buildDrawingGeometry(drawing, projection);
+    let best: { index: number; distance: number } | null = null;
+    for (const handle of geometry.handles) {
+      if (handle.index < 0 || handle.index >= drawing.points.length) continue;
+      const distance = Math.hypot(point.x - handle.point.x, point.y - handle.point.y);
+      if (distance <= handle.hitRadius + 4 && (!best || distance < best.distance)) {
+        best = { index: handle.index, distance };
       }
     }
-    return null;
+    return best ? { drawing, index: best.index } : null;
   }
 
   private _finishHandleDrag(drag: HandleDrag): void {
@@ -3600,14 +3627,15 @@ export class AtlasChart {
     return width;
   }
 
-  private _drawingAt(point: ChartPoint, tolerance = 6): Drawing | null {
+  private _drawingAt(point: ChartPoint, _tolerance = 6): Drawing | null {
+    const projection = this._drawingProjection();
+    if (!projection) return null;
     for (let index = this.drawings.length - 1; index >= 0; index -= 1) {
       const drawing = this.drawings[index];
       if (!drawing || drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) continue;
-      const points = screenPoints(drawing, this.timeScale, this.priceScale, (t) =>
-        this.getIndexForTime(t),
-      );
-      if (hitTest(drawing, points, point.x, point.y, tolerance, this._measureDrawingText(drawing))) {
+      const geometry = buildDrawingGeometry(drawing, projection);
+      if (!geometry.visible) continue;
+      if (hitTestDrawingGeometry(geometry, point, { lineWidth: effectiveDrawingStyle(drawing).width })) {
         return drawing;
       }
     }

@@ -1,6 +1,8 @@
 import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
 import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
+import { buildDrawingGeometry } from "../core/drawing-geometry.js";
+import type { DrawingGeometry, DrawingPrimitive, DrawingProjection } from "../core/drawing-geometry.js";
 import { timeTicks } from "../core/scale.js";
 import { isMonthOrLongerTimeframe } from "../core/timeframe.js";
 import { paintPriceSeries } from "./price-series.js";
@@ -35,6 +37,7 @@ import type {
   ChartType,
   Drawing,
   DrawingHandleHover,
+  DrawingStyle,
   DrawingType,
   HoverState,
   PaneLayoutRect,
@@ -912,6 +915,222 @@ export function drawComparePhase(ctx: CanvasRenderingContext2D, state: RenderSta
   );
 }
 
+function drawingIndexForTime(state: RenderState, time: number): number {
+  const bars = state.bars;
+  if (!bars.length) return -1;
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const bar = bars[mid];
+    if (bar && bar.t < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const exact = bars[lo];
+  if (exact && exact.t === time) return lo;
+  if (lo <= 0) return 0;
+  if (lo >= bars.length) return bars.length - 1;
+  const before = bars[lo - 1];
+  const after = bars[lo];
+  if (!before || !after) return lo;
+  return time - before.t <= after.t - time ? lo - 1 : lo;
+}
+
+function drawingProjection(state: RenderState, ctx?: CanvasRenderingContext2D): DrawingProjection {
+  const { layout, timeScale, priceScale } = state;
+  return {
+    paneId: "main",
+    pane: {
+      left: layout.plotLeft ?? 0,
+      top: layout.main.top,
+      right: layout.plotRight,
+      bottom: layout.main.bottom,
+    },
+    timeScale,
+    priceScale,
+    indexForTime: (time) => drawingIndexForTime(state, time),
+    measureText: ctx
+      ? (text, style) => {
+          ctx.save();
+          ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "600 " : ""}${style.textSize}px ${FONT_STACK}`;
+          const width = Math.max(44, ctx.measureText(text).width + 16);
+          ctx.restore();
+          return { width, height: style.textSize + 8 };
+        }
+      : undefined,
+  };
+}
+
+function paintDrawingGeometry(
+  ctx: CanvasRenderingContext2D,
+  geometry: DrawingGeometry,
+  style: DrawingStyle,
+  theme: ChartTheme,
+  selected: boolean,
+): void {
+  const color = selected ? theme.selection : (style.color ?? theme.drawing);
+  const dash = selected ? [] : style.dash === "dashed" ? [7, 5] : style.dash === "dotted" ? [2, 4] : [];
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  if (!selected && geometry.fill) {
+    ctx.save();
+    ctx.globalAlpha = style.fillOpacity;
+    ctx.fillStyle = style.fillColor ?? theme.accentSoft;
+    ctx.beginPath();
+    geometry.fill.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  for (const primitive of geometry.primitives) {
+    paintDrawingPrimitive(ctx, primitive, style, theme, selected, dash, color);
+  }
+  ctx.restore();
+}
+
+function paintDrawingPrimitive(
+  ctx: CanvasRenderingContext2D,
+  primitive: DrawingPrimitive,
+  style: DrawingStyle,
+  theme: ChartTheme,
+  selected: boolean,
+  dash: number[],
+  color: string,
+): void {
+  if (primitive.kind === "line") {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected
+      ? Math.max(7, style.width + 4)
+      : primitive.role === "channel-median" || primitive.role === "channel-level"
+        ? Math.max(1, style.width - 1)
+        : style.width;
+    ctx.setLineDash(selected || primitive.dashed ? [] : dash);
+    ctx.beginPath();
+    ctx.moveTo(primitive.a.x, primitive.a.y);
+    ctx.lineTo(primitive.b.x, primitive.b.y);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "polyline") {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? Math.max(7, style.width + 4) : style.width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    primitive.points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    if (primitive.closed) ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "ellipse") {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? Math.max(7, style.width + 4) : style.width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.ellipse(
+      primitive.center.x,
+      primitive.center.y,
+      Math.max(1, primitive.rx),
+      Math.max(1, primitive.ry),
+      primitive.rotation,
+      0,
+      Math.PI * 2,
+    );
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "arc") {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? Math.max(7, style.width + 4) : style.width;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.arc(
+      primitive.center.x,
+      primitive.center.y,
+      Math.max(1, primitive.radius),
+      primitive.startAngle,
+      primitive.endAngle,
+      primitive.clockwise,
+    );
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "box") {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? Math.max(7, style.width + 4) : style.width;
+    ctx.setLineDash(dash);
+    ctx.strokeRect(
+      primitive.rect.left,
+      primitive.rect.top,
+      primitive.rect.right - primitive.rect.left,
+      primitive.rect.bottom - primitive.rect.top,
+    );
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "arrow") {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.translate(primitive.tip.x, primitive.tip.y);
+    ctx.rotate(primitive.angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-primitive.size, primitive.size / 2);
+    ctx.lineTo(-primitive.size, -primitive.size / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (primitive.kind === "text") {
+    ctx.save();
+    ctx.fillStyle = style.textColor ?? theme.text;
+    ctx.textAlign = primitive.align;
+    ctx.textBaseline = "top";
+    ctx.font = `${style.italic ? "italic " : ""}${style.bold ? "600 " : ""}${style.textSize}px ${FONT_STACK}`;
+    const x =
+      primitive.align === "center"
+        ? (primitive.rect.left + primitive.rect.right) / 2
+        : primitive.align === "right"
+          ? primitive.rect.right
+          : primitive.rect.left;
+    let y = primitive.rect.top;
+    for (const line of primitive.lines) {
+      if (style.textBackground) {
+        const metrics = ctx.measureText(line);
+        ctx.save();
+        ctx.fillStyle = style.textBackground;
+        const boxX = primitive.align === "center" ? x - metrics.width / 2 : primitive.align === "right" ? x - metrics.width : x;
+        ctx.fillRect(boxX - 3, y - 2, metrics.width + 6, style.textSize + 6);
+        ctx.restore();
+        ctx.fillStyle = style.textColor ?? theme.text;
+      }
+      ctx.fillText(line, x, y);
+      y += style.textSize + 3;
+    }
+    ctx.restore();
+  }
+}
+
 function drawDrawingShape(
   ctx: CanvasRenderingContext2D,
   type: DrawingType,
@@ -1219,13 +1438,14 @@ function drawTextLabel(
 }
 
 export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  const { layout, theme, screenFor, drawings, selectedId, hoveredHandle, pending, priceScale, timeframe } = state;
+  const { layout, theme, drawings, selectedId, hoveredHandle, pending, timeframe } = state;
   if (!drawings.length && !pending) return;
 
   const { main } = layout;
   const bottom = layout.plotBottom;
   if (main.height <= 0) return;
   const plotLeft = layout.plotLeft ?? 0;
+  const projection = drawingProjection(state, ctx);
 
   ctx.save();
   ctx.beginPath();
@@ -1236,106 +1456,50 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
 
   for (const drawing of drawings) {
     if (drawing.hidden || !isDrawingVisibleForTimeframe(drawing, timeframe)) continue;
-    const points = screenFor(drawing);
-    const first = points[0];
-    if (!first) continue;
+    const geometry = buildDrawingGeometry(drawing, projection);
+    if (!geometry.visible) continue;
     const selected = drawing.id === selectedId;
     const style = effectiveDrawingStyle(drawing);
+    const defaultColor = drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing;
+    const paintStyle: DrawingStyle = { ...style, color: style.color ?? defaultColor };
     const capabilities = drawingCapabilities(drawing.type);
-    const color = style.color ?? (drawing.type === "hline" || drawing.type === "vline" ? theme.drawingAlt : theme.drawing);
-    const dash = style.dash === "dashed" ? [7, 5] : style.dash === "dotted" ? [2, 4] : [];
-    const shapePoints =
-      drawing.type === "trendline" || drawing.type === "ray"
-        ? extendedSegment(points, style, layout.plotRight, bottom)
-        : points;
+    const anchors = geometry.anchors;
 
-    if (selected) {
-      ctx.save();
-      ctx.strokeStyle = theme.selection;
-      ctx.lineWidth = Math.max(7, style.width + 4);
-      drawDrawingShape(ctx, drawing.type, shapePoints, layout.plotRight, bottom);
-      ctx.stroke();
-      ctx.restore();
+    if (selected) paintDrawingGeometry(ctx, geometry, paintStyle, theme, true);
+    paintDrawingGeometry(ctx, geometry, paintStyle, theme, false);
+
+    if (capabilities.endpoints && anchors.length >= 2) {
+      const first = anchors[0];
+      const second = anchors[1];
+      const last = anchors[anchors.length - 1];
+      const previous = anchors[anchors.length - 2];
+      if (first && second) drawEndpoint(ctx, first, second, style.endpointStart, paintStyle.color ?? defaultColor, style.arrowSize);
+      if (drawing.type !== "arrow" && last && previous) {
+        drawEndpoint(ctx, last, previous, style.endpointEnd, paintStyle.color ?? defaultColor, style.arrowSize);
+      }
     }
 
-    fillDrawingShape(ctx, drawing.type, points, theme, style);
-    ctx.save();
-    ctx.setLineDash(dash);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = style.width;
-    drawDrawingShape(ctx, drawing.type, shapePoints, layout.plotRight, bottom);
-    ctx.stroke();
-    ctx.restore();
-
-    if (drawing.type === "arrow" && points[1]) {
-      drawArrowHead(ctx, first, points[1], style.arrowSize);
-    }
-    if (capabilities.endpoints && points.length >= 2) {
-      const last = points[points.length - 1];
-      const previous = points[points.length - 2];
-      if (last && previous) {
-        drawEndpoint(ctx, first, points[1] ?? first, style.endpointStart, color, style.arrowSize);
-        if (drawing.type !== "arrow") {
-          drawEndpoint(ctx, last, previous, style.endpointEnd, color, style.arrowSize);
-        }
-      }
-    }
-    if (capabilities.stats && style.showMiddlePoint && points.length >= 2) {
-      ctx.save();
-      ctx.fillStyle = color;
-      for (let index = 1; index < points.length; index += 1) {
-        const a = points[index - 1];
-        const b = points[index];
-        if (!a || !b) continue;
-        ctx.beginPath();
-        ctx.arc((a.x + b.x) / 2, (a.y + b.y) / 2, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-    if (drawing.type === "text") {
-      drawTextLabel(ctx, drawing.text ?? "Text", first, theme, style, 6, 0);
-    } else if (drawing.type === "callout" && points[1]) {
-      drawTextLabel(ctx, drawing.text ?? "Note", points[1], theme, style, 8, -8);
-    }
-    if (capabilities.stats) {
-      const prices = drawing.points.map((point) => point.price);
-      if (style.showPriceLabels) {
-        for (let index = 0; index < points.length; index += 1) {
-          const point = points[index];
-          if (!point) continue;
-          drawStatsChip(ctx, priceLabel(priceScale, drawing.points[index]?.price ?? 0), point.x + 7, point.y - 11, theme);
-        }
-      }
-      if (style.showPriceRange && prices.length) {
-        const low = Math.min(...prices);
-        const high = Math.max(...prices);
-        drawStatsChip(ctx, `${priceLabel(priceScale, low)} – ${priceLabel(priceScale, high)}`, (points.at(-1)?.x ?? first.x) + 7, (points.at(-1)?.y ?? first.y) + 16, theme);
-      }
-      if (style.showPercentChange && prices.length >= 2) {
-        const startPrice = prices[0] ?? 0;
-        const endPrice = prices[prices.length - 1] ?? startPrice;
-        const change = startPrice ? ((endPrice - startPrice) / startPrice) * 100 : 0;
-        drawStatsChip(ctx, `${change >= 0 ? "+" : ""}${change.toFixed(2)}%`, (points.at(-1)?.x ?? first.x) + 7, (points.at(-1)?.y ?? first.y) + 34, theme);
-      }
+    for (const stat of geometry.stats) {
+      if (stat.kind === "anchor" && !style.showPriceLabels) continue;
+      if (stat.kind === "middle" && !style.showMiddlePoint) continue;
+      if (stat.kind === "range" && !style.showPriceRange) continue;
+      if (stat.kind === "percent" && !style.showPercentChange) continue;
+      drawStatsChip(ctx, stat.label, stat.point.x + 7, stat.point.y - 11, theme);
     }
 
     if (selected) {
-      for (let index = 0; index < points.length; index += 1) {
-        const point = points[index];
-        if (!point) continue;
-        const hovered = hoveredHandle?.drawingId === drawing.id && hoveredHandle.index === index;
+      for (const handle of geometry.handles) {
+        const hovered = hoveredHandle?.drawingId === drawing.id && hoveredHandle.index === handle.index;
         const radius = hovered ? 6.5 : 5;
         if (hovered) {
           ctx.beginPath();
-          ctx.arc(point.x, point.y, radius + 3, 0, Math.PI * 2);
+          ctx.arc(handle.point.x, handle.point.y, radius + 3, 0, Math.PI * 2);
           ctx.strokeStyle = theme.selection;
           ctx.lineWidth = 2;
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+        ctx.arc(handle.point.x, handle.point.y, radius, 0, Math.PI * 2);
         ctx.fillStyle = hovered ? theme.accent : theme.bg;
         ctx.fill();
         ctx.strokeStyle = hovered ? theme.text : theme.accent;

@@ -20,6 +20,7 @@ import type {
   AlertProviderChange,
   AlertStudyPlotOperand,
 } from "@terminal/alerts-core";
+import { pinchMidpoint, pinchScale } from "./core/gestures.js";
 import type { WheelPlatform } from "./core/gestures.js";
 import { AxisController } from "./core/interaction/axis-controller.js";
 import { resolveCursor } from "./core/interaction/cursor-controller.js";
@@ -692,6 +693,8 @@ export class AtlasChart {
   private readonly _wheel = new WheelController();
   private readonly _splitter = new SplitterController();
   private _splitterBefore: { layout: PaneLayoutState; boundaryIndex: number } | null = null;
+  private readonly _touchPointers = new Map<number, ChartPoint>();
+  private _pinch: { startDistance: number; lastScale: number } | null = null;
   private readonly _viewportTransactions: ViewportTransactions;
   private readonly _axis = new AxisController();
   private readonly _keyboard: KeyboardController;
@@ -2677,6 +2680,7 @@ export class AtlasChart {
   }
 
   private _gesturePhase(): GesturePhase {
+    if (this._pinch) return "pinch";
     if (this._splitter.active) return "splitter";
     if (this._axis.active) return "axis";
     if (this.panning?.moved) return "panning";
@@ -2945,10 +2949,67 @@ export class AtlasChart {
     });
   }
 
+  private _beginPinch(): void {
+    const points = [...this._touchPointers.values()];
+    const first = points[0];
+    const second = points[1];
+    if (!first || !second || this._pinch) return;
+    this._pointer.cancel();
+    this._axis.cancel();
+    this.panning = null;
+    this._handleDrag = null;
+    this._splitter.cancel();
+    this._splitterBefore = null;
+    this._clearDrawingHover();
+    if (this._viewportTransactions.isActive) this._abortViewportTransaction();
+    if (!this._beginViewportTransaction()) return;
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    this._pinch = { startDistance: Math.max(1, distance), lastScale: 1 };
+    this._updateCursor();
+  }
+
+  private _updatePinch(): void {
+    if (!this._pinch || !this.layout) return;
+    const points = [...this._touchPointers.values()];
+    const first = points[0];
+    const second = points[1];
+    if (!first || !second) return;
+    const distance = Math.hypot(second.x - first.x, second.y - first.y);
+    const scale = pinchScale(distance, this._pinch.startDistance);
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    const factor = scale / this._pinch.lastScale;
+    if (factor > 0 && factor !== 1) {
+      const midpoint = pinchMidpoint(first, second);
+      this.timeScale.zoomAt(factor, clamp(midpoint.x, 0, this.layout.plotRight), this._seriesLength());
+      this.timeScale.clampToData(this._seriesLength());
+    }
+    this._pinch.lastScale = scale;
+    this.invalidateEvent({ type: "viewport" });
+  }
+
+  private _endPinch(continuePinch: boolean): void {
+    if (!this._pinch) return;
+    this._pinch = null;
+    if (continuePinch) return;
+    this._touchPointers.clear();
+    if (this._commitViewportTransaction()) this._persistStateSoon();
+    this.panning = null;
+    this._updateCursor();
+    this.invalidateEvent({ type: "viewport" });
+  }
+
   private _handlePointerDown(event: PointerEvent): void {
     if (event.button !== 0 || !this.layout || !this._seriesLength()) return;
     this._hostRect = this.host.getBoundingClientRect();
     const point = this._point(event);
+    if (event.pointerType === "touch") {
+      this._touchPointers.set(event.pointerId, point);
+      if (this._touchPointers.size >= 2) {
+        this.layers.overlayCanvas.setPointerCapture?.(event.pointerId);
+        this._beginPinch();
+        return;
+      }
+    }
     const inPlot = this._insidePlot(point);
     const scaleHit = this._scaleAt(point);
     const inTimeAxis = this._inTimeAxis(point);
@@ -3075,6 +3136,13 @@ export class AtlasChart {
     if (!this.layout || !this._seriesLength()) return;
     const point = this._point(event);
     this.pointer = point;
+    if (event.pointerType === "touch" && this._touchPointers.has(event.pointerId)) {
+      this._touchPointers.set(event.pointerId, point);
+    }
+    if (this._pinch) {
+      this._updatePinch();
+      return;
+    }
 
     if (this._splitter.active) {
       const before = this._splitterBefore;
@@ -3200,6 +3268,13 @@ export class AtlasChart {
       this.layers.overlayCanvas.releasePointerCapture(event.pointerId);
     }
     const point = this._point(event);
+    if (event.pointerType === "touch") {
+      this._touchPointers.delete(event.pointerId);
+      if (this._pinch) {
+        this._endPinch(this._touchPointers.size >= 2);
+        return;
+      }
+    }
 
     if (this._splitter.active) {
       const release = this._splitter.end();
@@ -3257,6 +3332,13 @@ export class AtlasChart {
     if (this.layers.overlayCanvas.hasPointerCapture?.(event.pointerId)) {
       this.layers.overlayCanvas.releasePointerCapture(event.pointerId);
     }
+    if (event.pointerType === "touch") {
+      this._touchPointers.delete(event.pointerId);
+      if (this._pinch) {
+        this._endPinch(false);
+        return;
+      }
+    }
     this._cancelInteraction();
   }
 
@@ -3284,6 +3366,11 @@ export class AtlasChart {
 
 
   private _cancelInteraction(): void {
+    if (this._pinch) {
+      this._pinch = null;
+      this._touchPointers.clear();
+      this._abortViewportTransaction();
+    }
     if (this._splitter.active) {
       this._splitter.cancel();
       if (this._splitterBefore) {

@@ -373,4 +373,21 @@ describe("chart gesture wiring", () => {
     expect(chart.paneLayout.panes.map((pane) => ({ id: pane.id, height: pane.height }))).toEqual(before);
   });
 
+  it("pinches two touch pointers into one undoable zoom", () => {
+    const beforeSpacing = chart.timeScale.barSpacing;
+    const beforeFirst = chart.timeScale.firstBar;
+    pointer(chart, "pointerdown", plot.midX - 80, plot.midY, { pointerId: 11, pointerType: "touch" });
+    pointer(chart, "pointerdown", plot.midX + 80, plot.midY, { pointerId: 12, pointerType: "touch" });
+    pointer(chart, "pointermove", plot.midX + 160, plot.midY, { pointerId: 12, pointerType: "touch" });
+    pointer(chart, "pointerup", plot.midX + 160, plot.midY, { pointerId: 12, pointerType: "touch" });
+    pointer(chart, "pointerup", plot.midX - 80, plot.midY, { pointerId: 11, pointerType: "touch" });
+    flushAnimationFrames();
+
+    expect(chart.timeScale.barSpacing).toBeGreaterThan(beforeSpacing);
+    expect(chart.history.undoDepth).toBe(1);
+    chart.undo();
+    expect(chart.timeScale.barSpacing).toBeCloseTo(beforeSpacing, 6);
+    expect(chart.timeScale.firstBar).toBeCloseTo(beforeFirst, 6);
+  });
+
 });

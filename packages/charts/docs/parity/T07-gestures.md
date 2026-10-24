@@ -1183,7 +1183,12 @@ byte offset in a digest-pinned artifact rather than by the semantic graph alone.
   and `ns-resize` cursor resolution. Integration coverage adds an RSI pane and
   verifies drag + undo heights.
 
-Remaining: pinch/touch, inertia/kinetic, Mod+double-click collapse, wheel-mode
-"pan", platform nuance, and selection snapshots for drawing undo.
+- Added two-pointer pinch: second touch preempts pan/axis/handle state, aborts
+  the pre-pinch viewport transaction, zooms around the midpoint with cumulative
+  scale, and commits one undo entry on release. Pointer cancel aborts.
+- Integration coverage drives two touch pointers and verifies zoom + one undo.
 
-Verified: typecheck; **70 files / 540 tests**; `demo:check` **629.8 KiB / 640**; visual smoke **5/5**.
+Remaining: inertia/kinetic, Mod+double-click collapse, wheel-mode "pan",
+platform nuance, and selection snapshots for drawing undo.
+
+Verified: typecheck; **70 files / 541 tests**; `demo:check` **632.1 KiB / 640**; visual smoke **5/5**.

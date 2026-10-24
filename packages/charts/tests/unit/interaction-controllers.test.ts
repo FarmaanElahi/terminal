@@ -207,6 +207,7 @@ describe("cursor resolver", () => {
     expect(resolveCursor({ ...base, overSelectableSource: true })).toBe("move");
     expect(resolveCursor({ ...base, alertTrash: true })).toBe("pointer");
     expect(resolveCursor({ ...base, tracking: true })).toBe("none");
+    expect(resolveCursor({ ...base, phase: "pinch" })).toBe("none");
     expect(resolveCursor({ ...base, phase: "splitter" })).toBe("ns-resize");
     expect(resolveCursor({ ...base, overSplitter: true })).toBe("ns-resize");
     expect(resolveCursor(base)).toBe("crosshair");

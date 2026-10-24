@@ -33,6 +33,7 @@ export interface CursorInput {
 
 export function resolveCursor(input: CursorInput): CursorToken {
   if (input.tracking) return "none";
+  if (input.phase === "pinch") return "none";
   if (input.phase === "splitter") return "ns-resize";
   if (input.overSplitter) return "ns-resize";
 

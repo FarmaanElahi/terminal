@@ -351,4 +351,26 @@ describe("chart gesture wiring", () => {
     key(chart, "keydown", { key: "Escape" });
   });
 
+  it("resizes a study pane splitter as one undoable gesture", () => {
+    chart.addStudy("rsi");
+    flushAnimationFrames();
+    const panes = chart.layout?.panes?.filter((pane) => pane.visible && !pane.collapsed) ?? [];
+    expect(panes.length).toBeGreaterThanOrEqual(2);
+    const boundary = panes[1]?.top;
+    if (boundary == null) throw new Error("missing pane boundary");
+    const before = chart.paneLayout.panes.map((pane) => ({ id: pane.id, height: pane.height }));
+    const depth = chart.history.undoDepth;
+
+    pointer(chart, "pointerdown", plot.midX, boundary);
+    pointer(chart, "pointermove", plot.midX, boundary + 24);
+    pointer(chart, "pointerup", plot.midX, boundary + 24);
+    flushAnimationFrames();
+
+    expect(chart.history.undoDepth).toBe(depth + 1);
+    expect(chart.paneLayout.panes).not.toEqual(before);
+    chart.undo();
+    flushAnimationFrames();
+    expect(chart.paneLayout.panes.map((pane) => ({ id: pane.id, height: pane.height }))).toEqual(before);
+  });
+
 });

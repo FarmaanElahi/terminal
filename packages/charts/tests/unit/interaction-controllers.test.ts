@@ -4,6 +4,7 @@ import { HistoryPort } from "../../src/core/history.js";
 import { AxisController } from "../../src/core/interaction/axis-controller.js";
 import { resolveCursor } from "../../src/core/interaction/cursor-controller.js";
 import { PointerSession } from "../../src/core/interaction/pointer-session.js";
+import { SplitterController } from "../../src/core/interaction/splitter-controller.js";
 import { ViewportTransactions } from "../../src/core/interaction/viewport-transaction.js";
 import type {
   PriceScaleSnapshot,
@@ -206,6 +207,8 @@ describe("cursor resolver", () => {
     expect(resolveCursor({ ...base, overSelectableSource: true })).toBe("move");
     expect(resolveCursor({ ...base, alertTrash: true })).toBe("pointer");
     expect(resolveCursor({ ...base, tracking: true })).toBe("none");
+    expect(resolveCursor({ ...base, phase: "splitter" })).toBe("ns-resize");
+    expect(resolveCursor({ ...base, overSplitter: true })).toBe("ns-resize");
     expect(resolveCursor(base)).toBe("crosshair");
   });
 });
@@ -320,4 +323,24 @@ describe("viewport transactions", () => {
     history.undo();
     expect(scale.min).toBe(100);
   });
+  it("tracks one splitter boundary and emits incremental deltas", () => {
+    const splitter = new SplitterController();
+    expect(splitter.begin(1, 100)).toBe(true);
+    expect(splitter.begin(2, 120)).toBe(false);
+    expect(splitter.move(104)).toBe(4);
+    expect(splitter.move(101)).toBe(-3);
+    expect(splitter.end()).toEqual({ boundaryIndex: 1, moved: true });
+    expect(splitter.active).toBe(false);
+    expect(splitter.end()).toBeNull();
+  });
+
+  it("cancels a splitter without reporting a release", () => {
+    const splitter = new SplitterController();
+    splitter.begin(0, 10);
+    splitter.move(20);
+    splitter.cancel();
+    expect(splitter.active).toBe(false);
+    expect(splitter.end()).toBeNull();
+  });
+
 });

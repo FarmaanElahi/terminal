@@ -27,10 +27,14 @@ export interface CursorInput {
   toolIsCursor: boolean;
   /** Touch/replay tracking modes hide the cursor. */
   tracking: boolean;
+  /** Pointer is over an engine pane splitter. */
+  overSplitter?: boolean;
 }
 
 export function resolveCursor(input: CursorInput): CursorToken {
   if (input.tracking) return "none";
+  if (input.phase === "splitter") return "ns-resize";
+  if (input.overSplitter) return "ns-resize";
 
   if (input.phase === "panning" || input.phase === "source") {
     return input.axis === "price"

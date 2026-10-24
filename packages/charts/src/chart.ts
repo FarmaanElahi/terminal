@@ -27,6 +27,7 @@ import type { CursorInput, CursorToken } from "./core/interaction/cursor-control
 import { KeyboardController } from "./core/interaction/keyboard-controller.js";
 import type { KeyboardHost, KeyboardInput } from "./core/interaction/keyboard-controller.js";
 import { PointerSession } from "./core/interaction/pointer-session.js";
+import { SplitterController } from "./core/interaction/splitter-controller.js";
 import { WheelController } from "./core/interaction/wheel-controller.js";
 import { ViewportTransactions } from "./core/interaction/viewport-transaction.js";
 import { HistoryPort } from "./core/history.js";
@@ -688,6 +689,8 @@ export class AtlasChart {
   private _drawingEdit: { id: string; session: DrawingEditSession } | null = null;
   private readonly _pointer = new PointerSession();
   private readonly _wheel = new WheelController();
+  private readonly _splitter = new SplitterController();
+  private _splitterBefore: { layout: PaneLayoutState; boundaryIndex: number } | null = null;
   private readonly _viewportTransactions: ViewportTransactions;
   private readonly _axis = new AxisController();
   private readonly _keyboard: KeyboardController;
@@ -2664,12 +2667,14 @@ export class AtlasChart {
       alertTrash: this.pointer !== null && this._alertTrashAt(this.pointer) !== null,
       toolIsCursor: this.tool === "cursor",
       tracking: false,
+      overSplitter: this.pointer !== null && this._splitterAt(this.pointer) !== null,
     };
     const token: CursorToken = resolveCursor(input);
     this.layers.overlayCanvas.style.cursor = token;
   }
 
   private _gesturePhase(): GesturePhase {
+    if (this._splitter.active) return "splitter";
     if (this._axis.active) return "axis";
     if (this.panning?.moved) return "panning";
     if (this._handleDrag) return "source";
@@ -2900,6 +2905,43 @@ export class AtlasChart {
     );
   }
 
+  private _splitterAt(point: ChartPoint): { boundaryIndex: number; y: number } | null {
+    const panes = this.layout?.panes?.filter((pane) => pane.visible && !pane.collapsed) ?? [];
+    if (panes.length < 2 || !this._insidePlot(point)) return null;
+    for (let index = 1; index < panes.length; index += 1) {
+      const previous = panes[index - 1];
+      const current = panes[index];
+      if (!previous || !current) continue;
+      if (Math.abs(point.y - current.top) > 4) continue;
+      const previousIndex = this.paneLayout.panes.findIndex((pane) => pane.id === previous.id);
+      const currentIndex = this.paneLayout.panes.findIndex((pane) => pane.id === current.id);
+      if (previousIndex >= 0 && currentIndex === previousIndex + 1) {
+        return { boundaryIndex: previousIndex, y: current.top };
+      }
+    }
+    return null;
+  }
+
+  private _commitSplitter(before: PaneLayoutState): void {
+    const after = this.paneLayout;
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.history.run({
+      label: "resize pane",
+      do: () => {
+        this.paneLayout = after;
+        this._relayout();
+        this._invalidate("full");
+        this._persistStateSoon();
+      },
+      undo: () => {
+        this.paneLayout = before;
+        this._relayout();
+        this._invalidate("full");
+        this._persistStateSoon();
+      },
+    });
+  }
+
   private _handlePointerDown(event: PointerEvent): void {
     if (event.button !== 0 || !this.layout || !this._seriesLength()) return;
     this._hostRect = this.host.getBoundingClientRect();
@@ -2956,6 +2998,18 @@ export class AtlasChart {
     }
 
     if (!inPlot) return;
+    const splitter = this._splitterAt(point);
+    if (splitter) {
+      this._pointer.cancel();
+      this.panning = null;
+      this._clearDrawingHover();
+      if (this._splitter.begin(splitter.boundaryIndex, point.y)) {
+        this._splitterBefore = { layout: this.paneLayout, boundaryIndex: splitter.boundaryIndex };
+        this.pointer = point;
+        this._updateCursor();
+      }
+      return;
+    }
     if (this.tool !== "cursor") {
       this._pointer.cancel();
       this._clearDrawingHover();
@@ -3018,6 +3072,22 @@ export class AtlasChart {
     if (!this.layout || !this._seriesLength()) return;
     const point = this._point(event);
     this.pointer = point;
+
+    if (this._splitter.active) {
+      const before = this._splitterBefore;
+      if (!before) {
+        this._splitter.cancel();
+        return;
+      }
+      const delta = this._splitter.move(point.y);
+      if (delta !== 0) {
+        this.paneLayout = resizePaneBoundary(this.paneLayout, before.boundaryIndex, delta);
+        this._relayout();
+        this._invalidate("full");
+      }
+      this._updateCursor();
+      return;
+    }
 
     if (this._axis.active) {
       const update = this._axis.move(point);
@@ -3128,6 +3198,22 @@ export class AtlasChart {
     }
     const point = this._point(event);
 
+    if (this._splitter.active) {
+      const release = this._splitter.end();
+      const before = this._splitterBefore;
+      this._splitterBefore = null;
+      if (release?.moved && before) {
+        this._commitSplitter(before.layout);
+      } else if (before) {
+        this.paneLayout = before.layout;
+        this._relayout();
+        this._invalidate("full");
+      }
+      this._updateHover(point);
+      this._updateCursor();
+      return;
+    }
+
     if (this._axis.active) {
       this._axis.cancel();
       if (this._commitViewportTransaction()) this._persistStateSoon();
@@ -3195,6 +3281,15 @@ export class AtlasChart {
 
 
   private _cancelInteraction(): void {
+    if (this._splitter.active) {
+      this._splitter.cancel();
+      if (this._splitterBefore) {
+        this.paneLayout = this._splitterBefore.layout;
+        this._splitterBefore = null;
+        this._relayout();
+        this._invalidate("full");
+      }
+    }
     let drawingsChanged = false;
     if (this._handleDrag?.moved) {
       const before = this._handleDrag.before;

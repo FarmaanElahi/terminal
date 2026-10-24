@@ -1178,8 +1178,12 @@ byte offset in a digest-pinned artifact rather than by the semantic graph alone.
 - `visibilitychange` cancels active gestures alongside window blur; pointer
   cancel/lost capture still restore the pre-gesture viewport and drawing state.
 - Added integration coverage for the 1,000 ms wheel merge window.
+- Added and wired `SplitterController`: pane-boundary hit zone, incremental
+  drag deltas, one undo entry per completed splitter gesture, cancel restore,
+  and `ns-resize` cursor resolution. Integration coverage adds an RSI pane and
+  verifies drag + undo heights.
 
-Remaining: pinch/touch, splitter, inertia/kinetic, Mod+double-click collapse,
-wheel-mode "pan", platform nuance, and selection snapshots for drawing undo.
+Remaining: pinch/touch, inertia/kinetic, Mod+double-click collapse, wheel-mode
+"pan", platform nuance, and selection snapshots for drawing undo.
 
-Verified: typecheck; package tests; `demo:check`; visual smoke.
+Verified: typecheck; **70 files / 540 tests**; `demo:check` **629.8 KiB / 640**; visual smoke **5/5**.

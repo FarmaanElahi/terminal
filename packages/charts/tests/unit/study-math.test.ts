@@ -111,3 +111,40 @@ describe("study math", () => {
     expect(baseSeries([10, 10, 10, 10], 3, 0.01)[3]).toBe(1);
   });
 });
+
+describe("volume profile value area", () => {
+  const profileBars = (volumes: readonly number[]): Bar[] =>
+    volumes.map((volume, index) => {
+      const center = index + 0.5;
+      return {
+        t: index + 1,
+        o: center,
+        h: center + 0.5,
+        l: center - 0.5,
+        c: center,
+        v: volume,
+      };
+    });
+
+  it("includes the bin that crosses the value-area threshold", () => {
+    const profile = volumeProfile(profileBars([5, 4, 3, 1]), 4, 0, 3);
+    expect(profile.valueAreaLow).toBeCloseTo(0.5, 9);
+    expect(profile.valueAreaHigh).toBeCloseTo(2.5, 9);
+  });
+
+  it("honours a custom value-area percentage", () => {
+    const profile = volumeProfile(profileBars([5, 4, 3, 1]), 4, 0, 3, 0.5);
+    expect(profile.valueAreaLow).toBeCloseTo(0.5, 9);
+    expect(profile.valueAreaHigh).toBeCloseTo(1.5, 9);
+  });
+
+  it("breaks POC ties toward the lower price and handles zero volume", () => {
+    const profile = volumeProfile(profileBars([3, 5, 5, 1]), 4, 0, 3);
+    expect(profile.pointOfControl).toBeCloseTo(1.5, 9);
+
+    const empty = volumeProfile(profileBars([0, 0, 0, 0]), 4, 0, 3);
+    expect(empty.pointOfControl).toBeNull();
+    expect(empty.valueAreaHigh).toBeNull();
+    expect(empty.valueAreaLow).toBeNull();
+  });
+});

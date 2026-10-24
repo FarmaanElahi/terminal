@@ -1562,7 +1562,15 @@ Implemented the runtime-cache part of G08:
 
 Verified: typecheck; **70 files / 526 tests**; `demo:check` **622.6 KiB / 640**.
 
+Profile math slice:
+
+- `volumeProfile` now takes an optional value-area percentage, includes the bin
+  that crosses the threshold, breaks POC ties toward the lower price, and returns
+  null POC/VAH/VAL for zero-volume windows.
+- Added fixtures for crossing-bin inclusion, custom value area, POC tie, and zero
+  volume.
+
 Remaining T05b: incremental tail splice, viewport-only recalculation, worker
-protocol/cancellation/transfer, profile math/render items, legend/alert runtime
-wiring, and chart/render item consumption. Live value/default/alert parity stays
-blocked by the missing five-study matrix.
+protocol/cancellation/transfer, profile render items (VAH/VAL shading), legend/
+alert runtime wiring, and chart/render item consumption. Live value/default/
+alert parity stays blocked by the missing five-study matrix.

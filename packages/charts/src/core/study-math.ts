@@ -617,6 +617,7 @@ export function volumeProfile(
   bins = 24,
   visibleFrom = 0,
   visibleTo = bars.length - 1,
+  valueAreaPercent = 0.7,
 ): StudyProfile {
   const from = Math.max(0, Math.min(visibleFrom, bars.length - 1));
   const to = Math.max(from, Math.min(visibleTo, bars.length - 1));
@@ -643,20 +644,29 @@ export function volumeProfile(
     const bin = result[index];
     if (bin) bin.volume += bar.v;
   }
-  const sorted = [...result].sort((a, b) => b.volume - a.volume);
-  const poc = sorted[0]?.price ?? null;
   const total = result.reduce((sum, bin) => sum + bin.volume, 0);
+  if (!(total > 0)) {
+    return { bins: result, pointOfControl: null, valueAreaHigh: null, valueAreaLow: null };
+  }
+  let poc: StudyProfileBin | null = null;
+  for (const bin of result) {
+    if (!poc || bin.volume > poc.volume || (bin.volume === poc.volume && bin.price < poc.price)) {
+      poc = bin;
+    }
+  }
+  const sorted = [...result].sort((a, b) => b.volume - a.volume || a.price - b.price);
+  const target = total * Math.max(0, Math.min(1, valueAreaPercent));
   let accumulated = 0;
   let valueAreaHigh: number | null = null;
   let valueAreaLow: number | null = null;
   for (const bin of sorted) {
     accumulated += bin.volume;
-    if (accumulated <= total * 0.7) {
-      valueAreaHigh = valueAreaHigh == null ? bin.price : Math.max(valueAreaHigh, bin.price);
-      valueAreaLow = valueAreaLow == null ? bin.price : Math.min(valueAreaLow, bin.price);
-    }
+    // Include the bin that crosses the threshold; excluding it understates VA.
+    valueAreaHigh = valueAreaHigh == null ? bin.price : Math.max(valueAreaHigh, bin.price);
+    valueAreaLow = valueAreaLow == null ? bin.price : Math.min(valueAreaLow, bin.price);
+    if (accumulated >= target) break;
   }
-  return { bins: result, pointOfControl: poc, valueAreaHigh, valueAreaLow };
+  return { bins: result, pointOfControl: poc?.price ?? null, valueAreaHigh, valueAreaLow };
 }
 
 export function baseSeries(close: readonly (number | null)[], lookback = 20, tolerance = 0.02): Series {

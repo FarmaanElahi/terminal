@@ -175,6 +175,8 @@ export interface DrawingProjection {
 export interface DrawingGeometryOptions {
   revision?: number;
   measureText?: (text: string, style: DrawingStyle) => { width: number; height: number };
+  /** Build construction geometry when fewer than the tool's required anchors exist. */
+  provisional?: boolean;
 }
 
 export type DrawingAlertCapability = "yes" | "no" | "flag" | "unverified";
@@ -395,6 +397,13 @@ export function buildDrawingGeometry(
 
   const style = effectiveDrawingStyle(drawing);
   const textMeasurement = options.measureText ?? projection.measureText;
+  const spec = DRAWING_GEOMETRY_SPECS[drawing.type];
+  if (
+    options.provisional === true &&
+    (spec.anchors === "variable" ? anchors.length < 2 : anchors.length < spec.anchors)
+  ) {
+    return provisionalGeometry(drawing, paneId, anchors, clip, revision);
+  }
   const primitives: DrawingPrimitive[] = [];
   const handles: DrawingHandle[] = [];
   let fill: ScreenPoint[] | null = null;
@@ -732,6 +741,39 @@ export function clipSegmentToBounds(
     { x: a.x + t0 * dx, y: a.y + t0 * dy },
     { x: a.x + t1 * dx, y: a.y + t1 * dy },
   ];
+}
+
+function provisionalGeometry(
+  drawing: Drawing,
+  paneId: string,
+  anchors: readonly ScreenPoint[],
+  clip: DrawingBounds,
+  revision: number,
+): DrawingGeometry {
+  const primitives: DrawingPrimitive[] = [];
+  if (anchors.length >= 2) {
+    primitives.push({ kind: "polyline", points: [...anchors], closed: false, role: "stroke" });
+  } else if (anchors[0]) {
+    primitives.push({ kind: "ellipse", center: anchors[0], rx: 4, ry: 4, rotation: 0 });
+  }
+  const handles = anchors.map((point, index) => handle("anchor", index, point, "move"));
+  const hitRegions = buildHitRegions(primitives, handles, null, null);
+  return {
+    drawingId: drawing.id,
+    type: drawing.type,
+    paneId,
+    revision,
+    visible: true,
+    anchors,
+    primitives,
+    handles,
+    bounds: geometryBounds(anchors, primitives, clip),
+    clip,
+    fill: null,
+    text: null,
+    stats: [],
+    hitRegions,
+  };
 }
 
 function emptyGeometry(

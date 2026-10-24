@@ -5,7 +5,8 @@
  */
 
 import type { ChartPoint } from "../core/types.js";
-import { hitTest as hitTestDrawing, screenPoints } from "../core/drawings.js";
+import { buildDrawingGeometry, hitTestDrawingGeometry } from "../core/drawing-geometry.js";
+import { effectiveDrawingStyle } from "../core/drawings.js";
 import type { RenderState } from "./renderer.js";
 import {
   drawComparePhase,
@@ -219,16 +220,23 @@ function studyHit(point: ChartPoint, state: RenderState, source: ChartSource): R
 }
 
 function drawingHit(point: ChartPoint, state: RenderState, source: ChartSource): RenderHit | null {
+  const projection = {
+    paneId: "main",
+    pane: {
+      left: state.layout.plotLeft ?? 0,
+      top: state.layout.main.top,
+      right: state.layout.plotRight,
+      bottom: state.layout.main.bottom,
+    },
+    timeScale: state.timeScale,
+    priceScale: state.priceScale,
+    indexForTime: (time: number) => state.series.displayIndexForTime(time),
+  };
   for (let index = state.drawings.length - 1; index >= 0; index -= 1) {
     const drawing = state.drawings[index];
     if (!drawing || drawing.hidden) continue;
-    const points = screenPoints(
-      drawing,
-      state.timeScale,
-      state.priceScale,
-      (time) => state.series.displayIndexForTime(time),
-    );
-    if (hitTestDrawing(drawing, points, point.x, point.y, 6)) {
+    const geometry = buildDrawingGeometry(drawing, projection);
+    if (hitTestDrawingGeometry(geometry, point, { lineWidth: effectiveDrawingStyle(drawing).width })) {
       return {
         targetId: "",
         sourceId: source.id,

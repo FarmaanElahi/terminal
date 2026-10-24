@@ -1132,198 +1132,6 @@ function paintDrawingPrimitive(
   }
 }
 
-function drawDrawingShape(
-  ctx: CanvasRenderingContext2D,
-  type: DrawingType,
-  points: readonly ScreenPoint[],
-  plotRight: number,
-  plotBottom: number,
-): void {
-  const first = points[0];
-  if (!first) return;
-  ctx.beginPath();
-
-  if (type === "hline") {
-    ctx.moveTo(0, first.y);
-    ctx.lineTo(plotRight, first.y);
-    return;
-  }
-  if (type === "vline") {
-    ctx.moveTo(first.x, 0);
-    ctx.lineTo(first.x, plotBottom);
-    return;
-  }
-  if (type === "cross") {
-    ctx.moveTo(0, first.y);
-    ctx.lineTo(plotRight, first.y);
-    ctx.moveTo(first.x, 0);
-    ctx.lineTo(first.x, plotBottom);
-    return;
-  }
-  if (type === "trendline" || type === "arrow") {
-    const second = points[1];
-    if (!second) return;
-    ctx.moveTo(first.x, first.y);
-    ctx.lineTo(second.x, second.y);
-    return;
-  }
-  if (type === "ray") {
-    const second = points[1];
-    if (!second) return;
-    const dx = second.x - first.x;
-    const dy = second.y - first.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const reach = Math.max(plotRight, plotBottom) * 2;
-    ctx.moveTo(first.x, first.y);
-    ctx.lineTo(first.x + (dx / length) * reach, first.y + (dy / length) * reach);
-    return;
-  }
-  if (type === "channel") {
-    const [a, b, c] = points;
-    if (!a || !b || !c) return;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const nx = -dy / length;
-    const ny = dx / length;
-    const offset = (c.x - a.x) * nx + (c.y - a.y) * ny;
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.moveTo(a.x + nx * offset, a.y + ny * offset);
-    ctx.lineTo(b.x + nx * offset, b.y + ny * offset);
-    return;
-  }
-  if (type === "rect") {
-    const second = points[1];
-    if (!second) return;
-    ctx.rect(
-      Math.min(first.x, second.x),
-      Math.min(first.y, second.y),
-      Math.abs(second.x - first.x),
-      Math.abs(second.y - first.y),
-    );
-    return;
-  }
-  if (type === "ellipse") {
-    const second = points[1];
-    if (!second) return;
-    ctx.ellipse(
-      (first.x + second.x) / 2,
-      (first.y + second.y) / 2,
-      Math.max(1, Math.abs(second.x - first.x) / 2),
-      Math.max(1, Math.abs(second.y - first.y) / 2),
-      0,
-      0,
-      Math.PI * 2,
-    );
-    return;
-  }
-  if (type === "triangle") {
-    const [a, b, c] = points;
-    if (!a || !b || !c) return;
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineTo(c.x, c.y);
-    ctx.closePath();
-    return;
-  }
-  if (type === "arc") {
-    const [a, b, c] = points;
-    if (!a || !b || !c) return;
-    ctx.moveTo(a.x, a.y);
-    ctx.quadraticCurveTo(c.x, c.y, b.x, b.y);
-    return;
-  }
-  if (type === "polyline") {
-    for (let index = 0; index < points.length; index += 1) {
-      const point = points[index];
-      if (!point) continue;
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    }
-    return;
-  }
-  if (type === "callout") {
-    const second = points[1] ?? first;
-    ctx.moveTo(first.x, first.y);
-    ctx.lineTo(second.x, second.y);
-    return;
-  }
-}
-
-function fillDrawingShape(
-  ctx: CanvasRenderingContext2D,
-  type: DrawingType,
-  points: readonly ScreenPoint[],
-  theme: ChartTheme,
-  style: ReturnType<typeof effectiveDrawingStyle>,
-): void {
-  const first = points[0];
-  if (!first) return;
-  const fill = style.fillColor ?? (type === "triangle" || type === "ellipse" ? theme.accentSoft : theme.seriesSoft);
-  ctx.save();
-  ctx.globalAlpha = type === "channel" ? Math.min(style.fillOpacity, 0.3) : style.fillOpacity;
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  if (type === "rect" || type === "ellipse") {
-    const second = points[1];
-    if (!second) {
-      ctx.restore();
-      return;
-    }
-    if (type === "rect") {
-      ctx.rect(
-        Math.min(first.x, second.x),
-        Math.min(first.y, second.y),
-        Math.abs(second.x - first.x),
-        Math.abs(second.y - first.y),
-      );
-    } else {
-      ctx.ellipse(
-        (first.x + second.x) / 2,
-        (first.y + second.y) / 2,
-        Math.max(1, Math.abs(second.x - first.x) / 2),
-        Math.max(1, Math.abs(second.y - first.y) / 2),
-        0,
-        0,
-        Math.PI * 2,
-      );
-    }
-  } else if (type === "triangle") {
-    const [a, b, c] = points;
-    if (!a || !b || !c) {
-      ctx.restore();
-      return;
-    }
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineTo(c.x, c.y);
-    ctx.closePath();
-  } else if (type === "channel") {
-    const [a, b, c] = points;
-    if (!a || !b || !c) {
-      ctx.restore();
-      return;
-    }
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const length = Math.hypot(dx, dy) || 1;
-    const nx = -dy / length;
-    const ny = dx / length;
-    const offset = (c.x - a.x) * nx + (c.y - a.y) * ny;
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineTo(b.x + nx * offset, b.y + ny * offset);
-    ctx.lineTo(a.x + nx * offset, a.y + ny * offset);
-    ctx.closePath();
-  } else {
-    ctx.restore();
-    return;
-  }
-  ctx.fill();
-  ctx.restore();
-}
-
 function drawArrowHead(ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenPoint, size = 8): void {
   const angle = Math.atan2(b.y - a.y, b.x - a.x);
   ctx.beginPath();
@@ -1519,24 +1327,21 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
       width: 1.5,
       style: { dash: "dashed" },
     };
-    const geometry = buildDrawingGeometry(preview, projection);
+    const geometry = buildDrawingGeometry(preview, projection, { provisional: true });
     if (geometry.visible && geometry.primitives.length) {
       paintDrawingGeometry(ctx, geometry, effectiveDrawingStyle(preview), theme, false, false);
-    } else {
-      const points = pending.anchors.map((anchor) => ({
-        x: projection.timeScale.xForIndex(projection.indexForTime(anchor.t)),
-        y: projection.priceScale.toY(anchor.price),
-      }));
-      ctx.save();
-      ctx.strokeStyle = theme.accent;
-      ctx.setLineDash([5, 4]);
-      ctx.lineWidth = 1.5;
-      drawDrawingShape(ctx, pending.type, points, layout.plotRight, bottom);
-      ctx.stroke();
-      if (pending.type === "arrow" && points[1]) {
-        drawArrowHead(ctx, points[0] ?? points[1], points[1]);
+      const anchor = geometry.anchors[geometry.anchors.length - 1];
+      if (anchor) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(anchor.x, anchor.y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = theme.bg;
+        ctx.fill();
+        ctx.strokeStyle = theme.accent;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
     }
   }
 

@@ -13,7 +13,7 @@ import {
   type DrawingGeometry,
   type DrawingProjection,
 } from "../../src/core/drawing-geometry.js";
-import { DRAWING_TOOL_DEFS, createDrawing, hitTest } from "../../src/core/drawings.js";
+import { DRAWING_TOOL_DEFS, createDrawing } from "../../src/core/drawings.js";
 import type { Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
 const pane = { left: 0, top: 0, right: 1000, bottom: 600 };
@@ -70,6 +70,21 @@ describe("drawing geometry", () => {
       if (spec.anchors === "variable") expect(definition.variable).toBe(true);
       else expect(definition.anchors).toBe(spec.anchors);
     }
+  });
+
+  it("builds provisional construction geometry from partial anchors", () => {
+    const partial = createDrawing("ellipse", points([[1000, 100], [3000, 100]]));
+    const provisional = buildDrawingGeometry(partial, projection, { provisional: true });
+    expect(provisional.primitives[0]?.kind).toBe("polyline");
+    expect(provisional.anchors).toHaveLength(2);
+
+    const anchor = createDrawing("ellipse", points([[1000, 100]]));
+    const ring = buildDrawingGeometry(anchor, projection, { provisional: true });
+    expect(ring.primitives[0]?.kind).toBe("ellipse");
+
+    const complete = createDrawing("ellipse", points([[1000, 100], [3000, 100], [2000, 200]]));
+    const geometry = buildDrawingGeometry(complete, projection, { provisional: true });
+    expect(geometry.primitives.some((primitive) => primitive.kind === "ellipse")).toBe(true);
   });
 
   it("builds the expected handle counts and roles", () => {
@@ -237,27 +252,6 @@ describe("drawing geometry", () => {
     const boxText = text.text!.rect;
     expect(hitTestDrawingGeometry(text, { x: (boxText.left + boxText.right) / 2, y: (boxText.top + boxText.bottom) / 2 }))
       .toMatchObject({ target: "text" });
-  });
-
-  it("keeps hit consistency with the legacy hitTest where geometry is simple", () => {
-    const cases: Array<[DrawingType, { t: number; price: number }[], ScreenPoint]> = [
-      ["trendline", points([[1000, 100], [3000, 50]]), { x: 20, y: 425 }],
-      ["ray", points([[1000, 100], [3000, 50]]), { x: 20, y: 425 }],
-      ["hline", points([[1000, 100]]), { x: 500, y: 400 }],
-      ["vline", points([[1000, 100]]), { x: 10, y: 250 }],
-      ["cross", points([[1000, 100]]), { x: 10, y: 400 }],
-      ["rect", points([[1000, 100], [3000, 50]]), { x: 20, y: 425 }],
-      ["channel", points([[1000, 100], [3000, 100], [2000, 50]]), { x: 20, y: 400 }],
-      ["arrow", points([[1000, 100], [3000, 50]]), { x: 20, y: 425 }],
-      ["polyline", points([[1000, 100], [2000, 50], [3000, 100]]), { x: 15, y: 425 }],
-    ];
-    for (const [type, anchors, point] of cases) {
-      const drawing = createDrawing(type, anchors);
-      const geometry = geometryFor(drawing);
-      const legacy = hitTest(drawing, geometry.anchors, point.x, point.y, 6);
-      const shared = hitTestDrawingGeometry(geometry, point, { lineWidth: 2 });
-      expect({ type, legacy, shared: !!shared }).toEqual({ type, legacy: true, shared: true });
-    }
   });
 
   it("honors mouse and touch tolerance bands", () => {

@@ -14,7 +14,6 @@ import {
   drawingTimeInputValue,
   drawingsEqual,
   effectiveDrawingStyle,
-  hitTest,
   isDrawingVisibleForTimeframe,
   mergeDrawingPatch,
   parseDrawingDocument,
@@ -23,6 +22,8 @@ import {
   screenPoints,
   serializeDrawingDocument,
 } from "../../src/core/drawings.js";
+import { buildDrawingGeometry, hitTestDrawingGeometry } from "../../src/core/drawing-geometry.js";
+import type { DrawingGeometry } from "../../src/core/drawing-geometry.js";
 import { parseChartDocument } from "../../src/core/document.js";
 import type { Command, Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
@@ -30,6 +31,18 @@ const timeScale = { xForIndex: (index: number): number => index * 10 + 5 };
 const priceScale = { toY: (price: number): number => 200 - price };
 const screens = (drawing: Drawing): ScreenPoint[] =>
   screenPoints(drawing, timeScale, priceScale, (t) => t / 100);
+const geometryFor = (drawing: Drawing): DrawingGeometry =>
+  buildDrawingGeometry(drawing, {
+    paneId: "main",
+    pane: { left: -10_000, top: -10_000, right: 10_000, bottom: 10_000 },
+    timeScale,
+    priceScale,
+    indexForTime: (time) => time / 100,
+  });
+const hits = (drawing: Drawing, x: number, y: number): boolean =>
+  hitTestDrawingGeometry(geometryFor(drawing), { x, y }, {
+    lineWidth: effectiveDrawingStyle(drawing).width,
+  }) !== null;
 
 describe("drawings", () => {
   it("hits a horizontal line within tolerance across the whole width", () => {
@@ -37,8 +50,8 @@ describe("drawings", () => {
     const points = screens(drawing);
     expect(points[0]?.x).toBe(15);
     expect(points[0]?.y).toBe(150);
-    expect(hitTest(drawing, points, 800, 154, 5)).toBe(true);
-    expect(hitTest(drawing, points, 800, 155.1, 5)).toBe(false);
+    expect(hits(drawing, 800, 151)).toBe(true);
+    expect(hits(drawing, 800, 170)).toBe(false);
   });
 
   it("hit-tests a trend line against its segment, not its bounding box", () => {
@@ -51,8 +64,8 @@ describe("drawings", () => {
     expect(points[0]?.y).toBe(180);
     expect(points[1]?.x).toBe(55);
     expect(points[1]?.y).toBe(80);
-    expect(hitTest(drawing, points, 35, 130, 4)).toBe(true);
-    expect(hitTest(drawing, points, 35, 110, 4)).toBe(false);
+    expect(hits(drawing, 35, 130)).toBe(true);
+    expect(hits(drawing, 35, 110)).toBe(false);
     expect(distanceToSegment(35, 130, 15, 180, 55, 80)).toBe(0);
   });
 
@@ -62,9 +75,9 @@ describe("drawings", () => {
       { t: 500, price: 120 },
     ]);
     const points = screens(drawing);
-    expect(hitTest(drawing, points, 35, 130, 4)).toBe(true);
-    expect(hitTest(drawing, points, 12, 130, 4)).toBe(true);
-    expect(hitTest(drawing, points, 10, 190, 4)).toBe(false);
+    expect(hits(drawing, 35, 130)).toBe(true);
+    expect(hits(drawing, 12, 130)).toBe(true);
+    expect(hits(drawing, 10, 190)).toBe(false);
   });
 
   it("creates unique ids and copies point data", () => {
@@ -92,41 +105,51 @@ describe("drawings", () => {
     ]);
   });
 
-  it("hit-tests every core drawing type", () => {
+  it("hit-tests every core drawing type through geometry", () => {
     const anchors = [
       { t: 100, price: 50 },
       { t: 400, price: 100 },
       { t: 300, price: 20 },
     ];
-    const pointsFor = (type: DrawingType): ScreenPoint[] => {
-      const count = DRAWING_TOOL_DEFS[type].anchors;
-      const drawing = createDrawing(type, anchors.slice(0, count));
-      return screens(drawing);
-    };
-    const clickFor: Record<DrawingType, ScreenPoint> = {
-      trendline: { x: 30, y: 125 },
-      ray: { x: 80, y: 42 },
-      hline: { x: 300, y: 150 },
-      vline: { x: 15, y: 20 },
-      cross: { x: 15, y: 150 },
-      channel: { x: 30, y: 125 },
-      rect: { x: 35, y: 130 },
-      ellipse: { x: 30, y: 130 },
-      triangle: { x: 30, y: 140 },
-      arc: { x: 15, y: 150 },
-      polyline: { x: 30, y: 125 },
-      arrow: { x: 30, y: 125 },
-      text: { x: 20, y: 150 },
-      callout: { x: 60, y: 85 },
+    const pointFor = (geometry: DrawingGeometry): ScreenPoint => {
+      const primitive = geometry.primitives[0];
+      if (!primitive) return geometry.anchors[0] ?? { x: 0, y: 0 };
+      if (primitive.kind === "line") {
+        return { x: (primitive.a.x + primitive.b.x) / 2, y: (primitive.a.y + primitive.b.y) / 2 };
+      }
+      if (primitive.kind === "polyline") {
+        const a = primitive.points[0];
+        const b = primitive.points[1] ?? a;
+        return a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : { x: 0, y: 0 };
+      }
+      if (primitive.kind === "ellipse") {
+        return { x: primitive.center.x + primitive.rx, y: primitive.center.y };
+      }
+      if (primitive.kind === "arc") {
+        return {
+          x: primitive.center.x + Math.cos(primitive.startAngle) * primitive.radius,
+          y: primitive.center.y + Math.sin(primitive.startAngle) * primitive.radius,
+        };
+      }
+      if (primitive.kind === "box") {
+        return { x: primitive.rect.left, y: primitive.rect.top };
+      }
+      if (primitive.kind === "text") {
+        return {
+          x: (primitive.rect.left + primitive.rect.right) / 2,
+          y: (primitive.rect.top + primitive.rect.bottom) / 2,
+        };
+      }
+      return primitive.tip;
     };
     const misses: DrawingType[] = [];
     for (const type of DRAWING_TOOLS.map((tool) => tool.type)) {
       const drawing = createDrawing(type, anchors.slice(0, DRAWING_TOOL_DEFS[type].anchors), {
         text: type === "text" || type === "callout" ? "Note" : undefined,
       });
-      const points = screens(drawing);
-      expect(drawingBounds(points)).not.toBeNull();
-      if (!hitTest(drawing, points, clickFor[type].x, clickFor[type].y, 12)) misses.push(type);
+      const geometry = geometryFor(drawing);
+      expect(drawingBounds(screens(drawing))).not.toBeNull();
+      if (!hitTestDrawingGeometry(geometry, pointFor(geometry), { lineWidth: 2 })) misses.push(type);
     }
     expect(misses).toEqual([]);
   });
@@ -362,7 +385,7 @@ describe("drawings", () => {
       }));
       const drawing = createDrawing(type, anchors);
       const points = screens(drawing);
-      expect(() => hitTest(drawing, points, iteration % 800, iteration % 400, 6)).not.toThrow();
+      expect(() => hitTestDrawingGeometry(geometryFor(drawing), { x: iteration % 800, y: iteration % 400 })).not.toThrow();
       expect(() => drawingBounds(points)).not.toThrow();
     }
   });

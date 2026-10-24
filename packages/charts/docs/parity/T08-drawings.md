@@ -388,11 +388,11 @@ Consequences:
   a trendline whose both anchors are left of the visible range and which does
   not extend is skipped.
 
-Atlas currently does the opposite: `render/renderer.ts` has a `drawDrawingShape`
-switch and `core/drawings.ts` has a second `hitTest` switch. They approximate
-each other (arc sampled from a Bézier, ellipse from a bounding box, text from a
-measured width, rectangle/triangle from fill-inside predicates) and can drift.
-This is the central F5 architectural gap.
+Resolved: T08b/T08c removed the duplicate production switches. Paint, preview,
+hit testing, handles, bounds, and stats now consume the same
+`DrawingGeometry` primitives. The old `drawDrawingShape`, `fillDrawingShape`,
+and `core/drawings.ts hitTest` implementations are deleted rather than kept as
+fallbacks.
 
 ### 3.5 Hit regions and tolerances
 
@@ -720,8 +720,7 @@ methods or a widened patch contract.
 | `src/core/drawings.ts` `CommandStack` | Push/undo/redo; no macros, labels, bounds, merge | Add transactions/macros, merge keys/windows, bounded history, selection snapshots | History fuzz |
 | `src/core/drawings.ts` `serialize`/`parse` | v2 flat `byKey`; persists dead fields; no groups table | v3 with per-bucket groups, z-order normalization, anchor index/interval, alert ids; migrate v1/v2 | Migration tests |
 | `src/render/renderer.ts` `drawDrawings` | Iterates array order; clips to main pane; no group/z sort | Iterate authoritative z-order per pane; clip each pane; draw group selection once | Paint-order pixels; pane goldens |
-| `src/render/renderer.ts` `drawDrawingShape` | Switch with 2-point ellipse, quadratic arc, 2-line channel, no middle line/levels | Drive from `DrawingGeometry` primitives; 3-point ellipse/arc; channel levels/median; rect middle line | Per-tool goldens |
-| `src/render/renderer.ts` `fillDrawingShape` | Always fills rect/ellipse/triangle/channel with theme fill | Fill only when style says so; per-tool default fill colors/opacities | Style goldens |
+| `src/render/renderer.ts` geometry painter | **Removed** `drawDrawingShape`/`fillDrawingShape`; committed and provisional paint use `DrawingGeometry` primitives | Keep one geometry path; no per-tool switch | Per-tool goldens |
 | `src/render/renderer.ts` `drawTextLabel` | Single line, fixed min 44×22, no wrap, chip background | Measured multiline text box, wrap, padding, background/border, tail/leader for callout; labels on hline/vline/rect/ellipse/channel | Text/callout and shape-label goldens |
 | `src/render/renderer.ts` `drawEndpoint`/`drawArrowHead` | Atlas endpoint decorations; arrowhead fixed size option | Align with line-end enum; arrowhead derived from line width; `square` is extension-only | Endpoint tests |
 | `src/chart.ts` `_drawingAt` | Reverse array order, 6 px, no pane | Reverse z-order within pane; `DrawingSource.hitTest`; mode tolerance; pane gate | Hit probes |
@@ -1478,8 +1477,7 @@ Implemented:
   intentional geometry-native path (subpixel AA, same visible result).
 
 Verified: typecheck; **69 files / 522 tests**; `demo:check` **621.3 KiB / 640**;
-visual smoke **5/5**. Pending-preview painting still uses the legacy screen-point
-shape painter; preview/UI parity remains T08c.
+visual smoke **5/5**. Preview parity was closed by T08c.
 
 
 ## 14. T08c — Pending preview and tool hints (2026-10-25)
@@ -1490,15 +1488,20 @@ Implemented:
   live pointer anchor) instead of a screen-point list. `AtlasChart` builds them
   through the same `_dataPointAt` projection used for committed placement.
 - `drawDrawings` builds the pending shape with `buildDrawingGeometry` and paints
-  it with the preview style (dashed accent, no fill). Incomplete shapes that
-  cannot build geometry fall back to the legacy screen painter.
+  it with the preview style (dashed accent, no fill). Partial shapes use
+  `provisional: true` construction geometry (anchor ring for one point, polyline
+  for two), so there is no second painter or fallback path.
 - Ellipse/arc/channel previews now match the committed three-anchor geometry;
   previously ellipse ignored the radius anchor and arc used a quadratic curve.
+- Removed the production `drawDrawingShape`/`fillDrawingShape` switches and the
+  old `core/drawings.ts hitTest` switch. Chart hit testing, render-source hit
+  testing, paint, preview, handles, and bounds all use geometry.
 - Meridian tool hints now read `anchors`, `variable`, and `requiresText` from
   `DRAWING_TOOLS` instead of a hardcoded two/three-point list. This fixes ellipse
   (three), hline/vline/cross (one), and keeps text/polyline wording correct.
 - `demo:verify` asserts the hint anchor count for all fixed-anchor tools.
 
-Verified: typecheck; **70 files / 534 tests**; `demo:check` **629.4 KiB / 640**;
-visual smoke pending. A manual Meridian ellipse run confirms the dashed preview
-matches the committed shape and handle placement.
+Verified: typecheck; **70 files / 534 tests**; `demo:check` **625.5 KiB / 640**;
+visual smoke **5/5**. Manual Meridian runs confirm the partial ellipse preview is
+a construction line with an anchor ring, and the three-anchor preview matches the
+committed ellipse and handle placement.

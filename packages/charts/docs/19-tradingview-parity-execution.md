@@ -65,8 +65,19 @@ Rules:
 6. Gate A verifiers may use REA only after the analyst dossier exists, and must
    record the exact `source_paths` and call parameters so the check is
    reproducible.
-7. A REA outage does not waive the evidence gate. It only changes the evidence
-   method; claims still need pinned bytes, docs, or live observation.
+7. **REA is mandatory for internal implementation claims.** Bundle wiring,
+   constants, state machines, caches, feature gates, geometry formulas, and
+   event/transaction internals must be verified with REA on the pinned artifact.
+   Local grep, public docs, and live observation may supplement REA but must not
+   replace it for those claims.
+8. A REA outage **blocks** the affected claim or track; it does not waive the
+   gate. Only tracks whose claims are purely external (unit mathematics, public
+   API docs, or directly observable UI) may pass without REA, and the review must
+   state why REA was not required.
+9. Every Gate A review for T01/T03/T04/T05/T06/T07/T08/T09/T10/T11 must record at
+   least one focused REA verification pass, or an explicit no-artifact-claim
+   justification. “Local bytes only” is not a substitute for REA when the
+   question is how TradingView implements something internally.
 
 ### Evidence hierarchy
 

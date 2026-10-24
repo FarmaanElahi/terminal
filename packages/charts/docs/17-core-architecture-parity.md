@@ -408,7 +408,7 @@ Preserve bundle hashes/line refs, before/after probes, goldens/diffs, dirty-laye
 | Data | `src/core/data.ts` (`normalizeBars`, `DataStore`, `BarRangeCache`, `FeedRequestManager`, `MockFeed`); `resample.ts` |
 | Panes | `src/core/pane-layout.ts` (`reconcilePaneLayout`, `setPaneScaleRange`, `parsePaneLayout`) |
 | Studies | `src/core/study-*.ts`; `src/render/study-*.ts` |
-| Drawings | `src/core/drawings.ts` (`DRAWING_TOOLS`, `screenPoints`, `hitTest`, `serializeDrawingDocument`, `CommandStack`) |
+| Drawings | `src/core/drawings.ts` (`DRAWING_TOOLS`, `screenPoints`, `serializeDrawingDocument`); `src/core/drawing-geometry.ts` (`DrawingGeometry` paint/hit/handles); `src/core/drawing-source.ts`; history in `src/core/history.ts` |
 | Alerts | `packages/alerts-core/src/*`; `src/core/alert-line.ts`; `src/core/study-alert.ts` |
 | UI | `demo/ui/*`, `demo/styles/*`, `scripts/verify.mjs` |
 

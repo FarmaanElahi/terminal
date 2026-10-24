@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CommandStack,
   DEFAULT_DRAWING_STYLE,
   DRAWING_TOOLS,
   DRAWING_TOOL_DEFS,
@@ -24,6 +23,7 @@ import {
 } from "../../src/core/drawings.js";
 import { buildDrawingGeometry, hitTestDrawingGeometry } from "../../src/core/drawing-geometry.js";
 import type { DrawingGeometry } from "../../src/core/drawing-geometry.js";
+import { HistoryPort } from "../../src/core/history.js";
 import { parseChartDocument } from "../../src/core/document.js";
 import type { Command, Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
@@ -391,7 +391,7 @@ describe("drawings", () => {
   });
 
   it("keeps undo/redo state consistent across 10k randomized operations", () => {
-    const stack = new CommandStack();
+    const stack = new HistoryPort({ limit: 20_000 });
     let value = 0;
     let expected = 0;
     const undoDeltas: number[] = [];
@@ -448,7 +448,8 @@ describe("drawings", () => {
 
   it("runs, undoes, redoes, and invalidates redo on a new action", () => {
     const events: Array<[boolean, boolean]> = [];
-    const stack = new CommandStack((self) => events.push([self.canUndo, self.canRedo]));
+    let stack: HistoryPort;
+    stack = new HistoryPort({ onChange: () => events.push([stack.canUndo, stack.canRedo]) });
     let value = 0;
     const add = (amount: number): Command => ({
       do: () => { value += amount; },
@@ -470,7 +471,7 @@ describe("drawings", () => {
   });
 
   it("treats empty undo/redo as a no-op", () => {
-    const stack = new CommandStack();
+    const stack = new HistoryPort();
     expect(stack.undo()).toBe(false);
     expect(stack.redo()).toBe(false);
   });

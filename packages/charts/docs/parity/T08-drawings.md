@@ -717,7 +717,7 @@ methods or a widened patch contract.
 | `src/core/drawings.ts` `drawingBounds` | Bounds of anchors only; hline/vline zero-area | Bounds of painted geometry/handles/text | Bounds tests |
 | `src/core/drawings.ts` `reorderDrawing` | Moves array position | Reassign authoritative `zOrder` among siblings; group-aware; one transaction | Z-order tests |
 | `src/core/drawings.ts` `DrawingEditSession` | One drawing; before/after snapshot | Support group/selection-of-many; keep one transaction per gesture | Multi-drawing session tests |
-| `src/core/drawings.ts` `CommandStack` | Push/undo/redo; no macros, labels, bounds, merge | Add transactions/macros, merge keys/windows, bounded history, selection snapshots | History fuzz |
+| History | `CommandStack` removed; chart/drawings use `HistoryPort` transactions, bounds, merge keys/windows, and selection hooks | One history port for all gestures | History fuzz |
 | `src/core/drawings.ts` `serialize`/`parse` | v2 flat `byKey`; persists dead fields; no groups table | v3 with per-bucket groups, z-order normalization, anchor index/interval, alert ids; migrate v1/v2 | Migration tests |
 | `src/render/renderer.ts` `drawDrawings` | Iterates array order; clips to main pane; no group/z sort | Iterate authoritative z-order per pane; clip each pane; draw group selection once | Paint-order pixels; pane goldens |
 | `src/render/renderer.ts` geometry painter | **Removed** `drawDrawingShape`/`fillDrawingShape`; committed and provisional paint use `DrawingGeometry` primitives | Keep one geometry path; no per-tool switch | Per-tool goldens |
@@ -931,8 +931,8 @@ The source is not a canvas object and must not own DOM or renderer state.
 
 **Transactions and history**
 
-- Replace `CommandStack` push/undo/redo with a history that supports
-  `beginTransaction(label)`, `commitTransaction()`, `abortTransaction()`, and
+- Drawing commands run on `HistoryPort` with `beginTransaction(label)`,
+  `commitTransaction()`, `abortTransaction()`, and
   `run(command, { mergeKey?, mergeWindow? })`.
 - One command per: create, body drag, handle drag, group drag, style gesture,
   z-order op, group create/ungroup, pane move, multi-delete, alert create/

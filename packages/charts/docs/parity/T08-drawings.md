@@ -7,7 +7,7 @@
 **Execution board:** `docs/19-tradingview-parity-execution.md` (T08)  
 **Baseline:** `0392189` (`charts`)  
 **Gate A review:** `docs/parity/reviews/T08-analysis.md` (conditional PASS; errata applied)  
-**T08a:** shared geometry and ownership authority committed (`600f3e7`).  
+**T08a:** shared geometry and ownership authority committed (`600f3e7`).
 **T08b:** geometry-native paint/hit integration committed.
 **T08a demo budget:** 600 KiB retained (T08a alone 594.7 KiB; combined T07b tree 611.4 KiB fails separately)
 **Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` and `.parity-evidence/tradingview/2026-10-24-live/` (both git-ignored)

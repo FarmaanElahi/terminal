@@ -919,6 +919,15 @@ Rollback: DPR is an isolated `BoundCanvas` swap. The source migration can fall b
 - T05b study source/display wiring, T07 gestures, and T08 drawing geometry are untouched.
 - Public compatibility wrappers (`drawGrid`, `drawData`, `drawOverlay`) now assume the caller owns clearing; browser public API cleanup remains T03c.
 
+**T03c preconditions (captured from the T03 agent):**
+
+1. `createPaneTargets()` currently maps both `pane:<id>:base` and `pane:<id>:drawings` to the same physical `pane:<id>:base` layer. A drawing-only `Light` invalidation would clear that layer while skipping the base target, erasing series/grid without repainting them. Fix before stage B by giving drawings their own physical sublayer, upgrading drawing invalidation to repaint all base-channel sources, or keeping the stage-A drawings layer until T08 owns it.
+2. Register pane/axis targets per pane and supply hosts from T02/T06 layout. Cursor frames clear only pane-top/axis-top; Light clears pane-base/axis-base; other panes remain untouched.
+3. Move paint onto cached projected items only where T04/T05b/T08 item schemas are settled. Series needs OHLC/body/hollow/color inputs; studies need plot/index/value/style identity.
+4. Split static last-price/alert lines onto the base target from hover-reactive labels/chips on the top target; move axis chips to axis-top when T02 owns axis geometry.
+5. Route direct `priceScale.min/max` and `timeScale.firstBar/barSpacing` assignments through revision-bumping methods. Emit pane-local mask events with real pane IDs, not only `main`.
+6. Add tests for drawing-only invalidation not erasing base, cursor clears only top/axis-top across panes, pane-order/collapse isolation, no duplicate clears when targets share a physical layer, and paint/hit identity.
+
 ### 5.4 Earlier analysis round
 
 The F1–F11 correction round changed this dossier only. Its historical 41-file/308-test snapshot and Gate A review remain in §6/§8.
@@ -940,6 +949,24 @@ The F1–F11 correction round changed this dossier only. Its historical 41-file/
 - `cd packages/charts && pnpm demo:check` → **pass**; demo bundle **593.3 KiB / 600 KiB**.
 - `cd packages/charts && pnpm test:visual:smoke` → **5/5 passed**, zero-pixel diff at DPR 1 (initial dark/light, chart-type switch, study overlay, drawing).
 - New T03b tests: `tests/unit/chart-sources.test.ts` (4), `tests/unit/render-cache.test.ts` (6).
+
+### 6.4 T03c stage-B primitive (2026-10-25)
+
+Landed the pane-local canvas primitive without switching `AtlasChart` off stage A:
+
+- `src/render/pane-canvas.ts`: `PaneCanvasStack` owns pane base/top canvases and
+  optional left/right axis base/top canvases; `createPaneTargets` describes the
+  stage-B logical targets.
+- Fixed the shared-base clear hazard: stage-B maps `pane:<id>:base` data and
+  `pane:<id>:drawings` to one physical layer. `PaneViewRegistry.beginFrame` now
+  expands a cleared layer to every target/view sharing it, so a drawing-only
+  `Light` frame repaints data as well instead of erasing it. Stage-A targets use
+  distinct layers, so their behavior is unchanged.
+- Added registry coverage for the shared stage-B base and primitive tests for
+  canvas topology, exact DPR ratios, snapshots, clear levels, and no-op resize.
+
+Not yet wired: per-pane hosts/masks, projection, static-top split, axis chips,
+and painter consumption of projected items. Those remain T03c integration.
 
 ### 6.3 Earlier analysis evidence
 

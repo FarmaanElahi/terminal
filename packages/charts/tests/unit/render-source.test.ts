@@ -6,6 +6,7 @@ import {
   compareHitOrder,
   createStageATargets,
 } from "../../src/render/render-source.js";
+import { createPaneTargets } from "../../src/render/pane-canvas.js";
 import type {
   FrameScope,
   LayerId,
@@ -268,4 +269,58 @@ describe("render-source registry", () => {
     expect(registry.errors).toHaveLength(1);
     expect(registry.errors[0]).toContain("boom");
   });
+  it("repaints both channels sharing a stage-B pane base layer", () => {
+    const registry = new PaneViewRegistry();
+    for (const target of createPaneTargets("main", ["right"])) registry.registerTarget(target);
+    const dataSource = source("data-view");
+    const drawingSource = source("drawing-view");
+    registry.registerSource(dataSource);
+    registry.registerSource(drawingSource);
+    const dataPaint = vi.fn();
+    const drawingPaint = vi.fn();
+    registry.registerView("data-view", "pane:main:base", view("data", "pane:main:base", {
+      items: () => [],
+      paint: dataPaint,
+    }));
+    registry.registerView("drawing-view", "pane:main:drawings", view("drawings", "pane:main:drawings", {
+      items: () => [],
+      paint: drawingPaint,
+    }));
+
+    const contexts = new Map<LayerId, { ctx: CanvasRenderingContext2D; clears: () => number }>();
+    const layers = new Map<LayerId, LayerSnapshot>();
+    for (const name of ["pane:main:base", "pane:main:top", "axis:main:right:base", "axis:main:right:top"] as const) {
+      const entry = recordingContext();
+      contexts.set(name, entry);
+      layers.set(name, {
+        mediaSize: { width: 800, height: 600 },
+        bitmapSize: { width: 800, height: 600 },
+        hpr: 1,
+        vpr: 1,
+        degraded: false,
+        context: entry.ctx,
+      });
+    }
+    const targets = createPaneTargets("main", ["right"]);
+    const scope: FrameScope = {
+      viewport: { firstBar: 0, barSpacing: 8, visibleCount: 100, plotWidth: 800, plotHeight: 600, from: 0, to: 99 },
+      revisions: { data: 1, style: 0, theme: 0, chartType: 0 },
+      scales: { price: 1, time: 1 },
+      timezone: "UTC",
+      layoutRevision: 1,
+      panes: new Map([["main", { top: 0, bottom: 600, height: 600 }]]),
+      targets: new Map(targets.map((target) => [target.id, target] as const)),
+      layers,
+    };
+    const mask = new InvalidationMask().invalidate({ type: "drawing", paneId: "main", change: "geometry" });
+    const plan = registry.beginFrame(mask, scope);
+    expect(plan.targets.map((target) => target.id)).toContain("pane:main:base");
+    expect(plan.targets.map((target) => target.id)).toContain("pane:main:drawings");
+    expect(plan.views.map((entry) => entry.sourceId)).toEqual(["data-view", "drawing-view"]);
+    expect(contexts.get("pane:main:base")?.clears()).toBe(1);
+    registry.paint(plan);
+    expect(dataPaint).toHaveBeenCalledTimes(1);
+    expect(drawingPaint).toHaveBeenCalledTimes(1);
+  });
+
 });

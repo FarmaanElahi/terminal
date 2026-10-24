@@ -317,13 +317,24 @@ export class PaneViewRegistry {
       levels.set(target.id, { level });
       if (level >= target.clearLevel) targets.push(target);
     }
-    const clearedLayers = new Set<LayerId>();
+    // Stage-B pane base/top canvases carry multiple logical targets (data +
+    // drawings) on one physical layer. Once any target on that layer is
+    // cleared, every view on the layer must repaint or the clear erases the
+    // other channel. Stage-A targets use distinct layers, so this is a no-op.
+    const clearedLayers = new Set(targets.map((target) => target.layer));
+    const selected = new Set(targets.map((target) => target.id));
+    for (const target of this._targets.values()) {
+      if (selected.has(target.id) || !clearedLayers.has(target.layer)) continue;
+      targets.push(target);
+      selected.add(target.id);
+    }
+    const cleared = new Set<LayerId>();
     for (const target of targets) {
-      if (clearedLayers.has(target.layer)) continue;
+      if (cleared.has(target.layer)) continue;
       const surface = scope.layers.get(target.layer);
       if (!surface) continue;
       this._clearSurface(surface);
-      clearedLayers.add(target.layer);
+      cleared.add(target.layer);
       clears.push(target);
     }
     const targetIds = new Set(targets.map((target) => target.id));

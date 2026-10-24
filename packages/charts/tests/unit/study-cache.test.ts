@@ -63,8 +63,24 @@ function makeContext(revision: string | number = "r1", visible = { from: 0, to: 
   };
 }
 
-function makeEngine(runtime: StudyRuntime, cacheSize = 16): StudyEngine {
-  return new StudyEngine({ registry: new StudyRegistry([definition]), runtime, cacheSize });
+const visibleDefinition: StudyDefinition = {
+  ...definition,
+  id: "cache-visible",
+  viewportDependency: "visible-range",
+};
+
+const anchorDefinition: StudyDefinition = {
+  ...definition,
+  id: "cache-anchor",
+  viewportDependency: "anchor",
+};
+
+function makeEngine(
+  runtime: StudyRuntime,
+  cacheSize = 16,
+  definitions: readonly StudyDefinition[] = [definition, visibleDefinition, anchorDefinition],
+): StudyEngine {
+  return new StudyEngine({ registry: new StudyRegistry(definitions), runtime, cacheSize });
 }
 
 describe("study engine cache", () => {
@@ -85,7 +101,7 @@ describe("study engine cache", () => {
     expect(engine.cacheStats().evictions).toBe(0);
   });
 
-  it("invalidates by revision, visible range, and source data identity", () => {
+  it("invalidates ordinary studies by revision but not visible range", () => {
     const runtime = makeRuntime();
     const engine = makeEngine(runtime);
     const instance = { id: "one", type: "cache-fixture", inputs: {} };
@@ -94,7 +110,19 @@ describe("study engine cache", () => {
     engine.evaluate([instance], makeContext("r2"));
     engine.evaluate([instance], makeContext("r2", { from: 10, to: 20 }));
     engine.evaluate([instance], makeContext("r2", { from: 10, to: 20 }));
-    expect(runtime.execute).toHaveBeenCalledTimes(3);
+    expect(runtime.execute).toHaveBeenCalledTimes(2);
+    expect(engine.cacheStats().hits).toBe(2);
+  });
+
+  it("invalidates visible-range studies on pan", () => {
+    const runtime = makeRuntime();
+    const engine = makeEngine(runtime);
+    const instance = { id: "visible", type: "cache-visible", inputs: {} };
+
+    engine.evaluate([instance], makeContext("r1"));
+    engine.evaluate([instance], makeContext("r1", { from: 10, to: 20 }));
+    engine.evaluate([instance], makeContext("r1", { from: 10, to: 20 }));
+    expect(runtime.execute).toHaveBeenCalledTimes(2);
     expect(engine.cacheStats().hits).toBe(1);
   });
 
@@ -113,4 +141,16 @@ describe("study engine cache", () => {
     engine.clearCache();
     expect(engine.cacheStats()).toEqual({ size: 0, hits: 0, misses: 0, evictions: 0 });
   });
+  it("recomputes anchor studies only when the visible start changes", () => {
+    const runtime = makeRuntime();
+    const engine = makeEngine(runtime);
+    const instance = { id: "anchor", type: "cache-anchor", inputs: {} };
+
+    engine.evaluate([instance], makeContext("r1", { from: 10, to: 20 }));
+    engine.evaluate([instance], makeContext("r1", { from: 10, to: 30 }));
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    engine.evaluate([instance], makeContext("r1", { from: 15, to: 30 }));
+    expect(runtime.execute).toHaveBeenCalledTimes(2);
+  });
+
 });

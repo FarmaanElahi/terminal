@@ -164,6 +164,13 @@ export class StudyEngine {
   ): string {
     const last = context.bars[context.bars.length - 1];
     const first = context.bars[0];
+    const dependency = definition.viewportDependency ?? "none";
+    const viewportKey =
+      dependency === "visible-range"
+        ? `${context.visible.from}:${context.visible.to}`
+        : dependency === "anchor"
+          ? `${context.visible.from}`
+          : "";
     return [
       instance.id,
       definition.id,
@@ -172,8 +179,7 @@ export class StudyEngine {
       context.revision ?? "",
       context.symbol.symbol,
       formatTimeframe(context.timeframe),
-      context.visible.from,
-      context.visible.to,
+      viewportKey,
       context.bars.length,
       first?.t ?? "",
       last?.t ?? "",

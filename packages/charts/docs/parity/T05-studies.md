@@ -1553,14 +1553,17 @@ Implemented the runtime-cache part of G08:
 - `StudyEngine` keeps an LRU evaluation cache (default 256, configurable,
   `clearCache()`, `cacheStats()`). Keys cover instance identity, study type and
   descriptor version, normalized inputs, caller revision, symbol/timeframe,
-  visible range, bar count/edges, and session timezone.
+  bar count/edges, and session timezone.
+- Viewport dependency now follows the definition metadata: ordinary studies do
+  not invalidate on pan; `visible-range` studies key on `from:to`; `anchor`
+  studies key on the visible start only.
 - `AtlasChart` passes `prepared.revision|store.revision|replay.cursor` into the
   context, so replacing a bar, changing chart type/source, or moving replay
   invalidates the right entries while unchanged studies reuse results.
 - Errors are cached too; a failed evaluation with the same identity does not
   rerun on every frame.
 
-Verified: typecheck; **70 files / 526 tests**; `demo:check` **622.6 KiB / 640**.
+Verified: typecheck; **70 files / 537 tests**; `demo:check` **627.0 KiB / 640**.
 
 Profile math slice:
 
@@ -1570,7 +1573,7 @@ Profile math slice:
 - Added fixtures for crossing-bin inclusion, custom value area, POC tie, and zero
   volume.
 
-Remaining T05b: incremental tail splice, viewport-only recalculation, worker
-protocol/cancellation/transfer, profile render items (VAH/VAL shading), legend/
-alert runtime wiring, and chart/render item consumption. Live value/default/
-alert parity stays blocked by the missing five-study matrix.
+Remaining T05b: incremental tail splice, worker protocol/cancellation/transfer,
+profile render items (VAH/VAL shading), legend/alert runtime wiring, and
+chart/render item consumption. Live value/default/alert parity stays blocked by
+the missing five-study matrix.

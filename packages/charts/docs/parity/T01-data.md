@@ -603,8 +603,14 @@ T01c replaced these gaps with live subscriptions, backfill, reset-cache reload, 
 
 Implemented:
 
-- `core/feed.ts`: `ChartFeed` v1 with optional legacy `snapshot`/`load`, plus `resolveSymbol`, `loadBars`, `subscribeBars`, `cancelBars`, `BarRequest`, `BarPage`, `HistoryMetadata`, `ResolvedSymbolInfo`.
-- `AtlasChart.loadData`: prefers `loadBars`, passes monotonic `requestId` + `AbortSignal`, aborts the previous request, drops stale success and stale failure, and settles loading on the current request only.
+- `core/feed.ts`: `ChartFeed` v1 with required `loadBars`, plus `resolveSymbol`, `subscribeBars`, `cancelBars`, `BarRequest`, `BarPage`, `HistoryMetadata`, `ResolvedSymbolInfo`.
+- `AtlasChart.loadData`: the only history path is `loadBars`; it passes a monotonic
+  `requestId` + `AbortSignal`, aborts the previous request, drops stale success
+  and stale failure, and settles loading on the current request only.
+- Removed the optional `snapshot`/`load` feed fallback. Initial paint now follows
+  the same v1 load path; compare-series hydration uses `loadBars` asynchronously.
+- Refreshed the five T12 smoke goldens for the intentional asynchronous initial
+  viewport (150 default daily bars).
 - `destroy()` aborts the in-flight feed request.
 - `MockFeed.resolveSymbol` and `MockFeed.loadBars` adapter.
 - `DataStore.mergeBar` explicit `replaced`/`appended`/`rejected-older`/`invalid`; `updateLast` bumps revision only on an effective change; `upsertLast` returns the merge result.

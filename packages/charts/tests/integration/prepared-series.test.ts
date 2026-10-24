@@ -52,8 +52,7 @@ function sma(values: readonly (number | null)[], length: number): (number | null
 
 function feedFor(bars: readonly Bar[]): ChartFeed {
   return {
-    snapshot: () => bars as Bar[],
-    load: async () => bars as Bar[],
+    loadBars: async (request) => ({ bars, requestId: request.requestId }),
   };
 }
 
@@ -246,9 +245,6 @@ describe("prepared series, study source, and legend", () => {
       symbol: "NVDA",
       timeframe: "1D",
       feed: {
-        load: async () => {
-          throw new Error("legacy load must not be used when loadBars exists");
-        },
         loadBars: async (request) => {
           requests.push({
             requestId: request.requestId,

@@ -5705,6 +5705,7 @@ report.priceMargins = await page.evaluate(async () => {
     storage: null,
   });
   const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await chart.whenReady();
   await frame();
   chart.setSettings({ margins: { topPercent: 30, bottomPercent: 10 } });
   await frame();

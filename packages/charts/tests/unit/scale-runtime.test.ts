@@ -17,8 +17,7 @@ const bars: Bar[] = Array.from({ length: 20 }, (_, index) => ({
 
 function feedFor(source: Bar[] = bars): ChartFeed {
   return {
-    snapshot: () => source,
-    load: async () => source,
+    loadBars: async (request) => ({ bars: source, requestId: request.requestId }),
     timeframeConfig: {
       supportedTimeframes: ["1D", "1W"],
       defaultTimeframe: "1D",

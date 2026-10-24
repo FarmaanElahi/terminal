@@ -1,6 +1,6 @@
 /**
  * Datafeed v1 contract. It is intentionally host-implemented: the chart never
- * fetches vendor data itself. `load`/`snapshot` remain for legacy fixtures.
+ * fetches vendor data itself. Initial and ranged history both use `loadBars`.
  */
 
 import type { Bar, SessionInfo, Timeframe } from "./types.js";
@@ -62,22 +62,18 @@ export interface BarSubscription {
 }
 
 export interface ChartFeed {
-  /** Legacy synchronous snapshot for deterministic tests/demos. */
-  snapshot?(symbol: string, timeframe: Timeframe): Bar[];
-  /** Legacy one-shot load. */
-  load?(symbol: string, timeframe: Timeframe): Promise<Bar[]>;
   /** Resolve symbol metadata and declared capabilities. */
   resolveSymbol?(
     symbol: string,
     signal?: AbortSignal,
   ): Promise<ResolvedSymbolInfo> | ResolvedSymbolInfo;
-  /** Ranged history. Preferred over `load` when present. */
-  loadBars?(request: BarRequest): Promise<BarPage>;
+  /** Ranged history. */
+  loadBars(request: BarRequest): Promise<BarPage>;
   /** Live bars. Returns an unsubscribe function. */
   subscribeBars?(subscription: BarSubscription): () => void;
   /** Cancel an in-flight history request. */
   cancelBars?(requestId: number): void;
-  /** Timeframes this feed can serve. Omit only for legacy single-timeframe feeds. */
+  /** Timeframes this feed can serve. Omit to use the conservative single-timeframe default. */
   timeframeConfig?: FeedTimeframeConfigInput;
   /** Optional per-symbol capabilities, e.g. a symbol routed to another venue. */
   timeframeConfigForSymbol?: (symbol: string) => FeedTimeframeConfigInput | undefined;

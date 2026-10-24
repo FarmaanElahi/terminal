@@ -17,8 +17,7 @@ const bars: Bar[] = Array.from({ length: 20 }, (_, index) => ({
 
 function snapshotFeed(): ChartFeed {
   return {
-    snapshot: () => bars,
-    load: async () => bars,
+    loadBars: async (request) => ({ bars, requestId: request.requestId }),
   };
 }
 
@@ -28,7 +27,9 @@ function deferredFeed(): { feed: ChartFeed; resolve: (value: Bar[]) => void } {
     resolveLoad = resolve;
   });
   return {
-    feed: { load: () => pending },
+    feed: {
+      loadBars: async (request) => ({ bars: await pending, requestId: request.requestId }),
+    },
     resolve: (value: Bar[]) => resolveLoad?.(value),
   };
 }

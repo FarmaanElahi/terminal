@@ -883,26 +883,10 @@ export class AtlasChart {
     this._updateCursor();
     this._readyState = "loading";
 
-    const snapshot = this.feed.snapshot?.(this.symbol, this.timeframe);
-    if (snapshot?.length) {
-      this.store.setBars(snapshot);
-      this._prepareSeries();
-      this._evaluateStudies(true);
-      this.resize();
-      this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
-      this._evaluateStudies(true);
-      this._buildCompareOverlays();
-      this._attachSubscription();
-      this._invalidate("full");
-      this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
-      this.emit("chartType", this.chartType);
-      requestAnimationFrame(() => this._invalidate("full"));
-    } else {
-      void this.loadData().catch((error: unknown) => {
-        const chartError = toAtlasChartError(error, "feed");
-        this._failReady(chartError);
-      });
-    }
+    void this.loadData().catch((error: unknown) => {
+      const chartError = toAtlasChartError(error, "feed");
+      this._failReady(chartError);
+    });
   }
 
   private _installAccessibility(): void {
@@ -1060,19 +1044,15 @@ export class AtlasChart {
     this.symbol = document.symbol;
     this._feedTimeframeConfig = nextConfig;
     this.timeframe = validation.timeframe;
-    this.compareSeries = document.compare
-      .map((item) => {
-        const bars = this.feed.snapshot?.(item.symbol, this.timeframe) ?? [];
-        return {
-          id: item.id,
-          symbol: item.symbol,
-          bars,
-          normalization: item.normalization,
-          renderType: item.renderType,
-          color: item.color,
-        };
-      })
-      .filter((series) => series.bars.length > 0);
+    this.compareSeries = document.compare.map((item) => ({
+      id: item.id,
+      symbol: item.symbol,
+      bars: [],
+      normalization: item.normalization,
+      renderType: item.renderType,
+      color: item.color,
+    }));
+    for (const series of this.compareSeries) void this._hydrateCompareSeries(series);
     this._syncAlertCache();
     if (configChanged) {
       this.emit("timeframeConfig", {
@@ -1112,6 +1092,26 @@ export class AtlasChart {
     this.emit("selection", { hasSelection: false });
     this._persistDrawings();
     return true;
+  }
+
+  private async _hydrateCompareSeries(series: CompareSeries): Promise<void> {
+    const requestId = ++this._feedRequestId;
+    try {
+      const page = await this.feed.loadBars({
+        symbol: series.symbol,
+        timeframe: this.timeframe,
+        firstDataRequest: false,
+        requestId,
+      });
+      if (this.destroyed) return;
+      const target = this.compareSeries.find((item) => item.id === series.id);
+      if (!target) return;
+      target.bars = [...page.bars];
+      this._buildCompareOverlays(true);
+      this._invalidate("full");
+    } catch (error) {
+      if (!this.destroyed) console.error(error);
+    }
   }
 
   private _buildCompareOverlays(force = false): void {
@@ -1937,22 +1937,15 @@ export class AtlasChart {
     const controller = new AbortController();
     this._feedAbort = controller;
     try {
-      let bars: readonly Bar[];
-      if (this.feed.loadBars) {
-        const page: BarPage = await this.feed.loadBars({
-          symbol: this.symbol,
-          timeframe: this.timeframe,
-          firstDataRequest: true,
-          requestId,
-          signal: controller.signal,
-        });
-        if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
-        bars = page.bars;
-      } else if (this.feed.load) {
-        bars = await this.feed.load(this.symbol, this.timeframe);
-      } else {
-        throw new AtlasChartError("feed", "Chart feed has no load or loadBars implementation.");
-      }
+      const page: BarPage = await this.feed.loadBars({
+        symbol: this.symbol,
+        timeframe: this.timeframe,
+        firstDataRequest: true,
+        requestId,
+        signal: controller.signal,
+      });
+      if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
+      const bars: readonly Bar[] = page.bars;
       if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
       this.store.setBars(bars);
       this._prepareSeries();
@@ -1961,7 +1954,10 @@ export class AtlasChart {
       this.pending = null;
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
       this.history.clear();
-      if (!this.layout) this.resize();
+      // The first paint can arrive before a ResizeObserver callback. Force the
+      // layout pass so the default visible bar count uses the real plot width.
+      this._resizeKey = "";
+      this.resize();
       if (!resetViewport && viewport) {
         this._restoreViewportAfterLoad(viewport);
       } else {

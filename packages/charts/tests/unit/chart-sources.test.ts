@@ -18,7 +18,7 @@ const bars: Bar[] = Array.from({ length: 24 }, (_, index) => ({
 }));
 
 function feed(): ChartFeed {
-  return { snapshot: () => bars, load: async () => bars };
+  return { loadBars: async (request) => ({ bars, requestId: request.requestId }) };
 }
 
 function recordingContext(): { ctx: CanvasRenderingContext2D; clears: () => number } {

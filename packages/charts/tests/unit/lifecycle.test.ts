@@ -16,8 +16,7 @@ const bars: Bar[] = Array.from({ length: 20 }, (_, index) => ({
 
 function snapshotFeed(): ChartFeed {
   return {
-    snapshot: () => bars,
-    load: async () => bars,
+    loadBars: async (request) => ({ bars, requestId: request.requestId }),
   };
 }
 
@@ -67,7 +66,7 @@ describe("AtlasChart lifecycle", () => {
       holder.resolve = resolve;
     });
     const feed: ChartFeed = {
-      load: () => pending,
+      loadBars: async (request) => ({ bars: await pending, requestId: request.requestId }),
     };
     const host = createHost();
     const chart = new AtlasChart(host, { feed, symbol: "NVDA", timeframe: "1D" });
@@ -91,7 +90,7 @@ describe("AtlasChart lifecycle", () => {
   it("rejects whenReady on a fatal initial feed error and keeps a typed error state", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const feed: ChartFeed = {
-      load: async () => {
+      loadBars: async () => {
         throw new Error("feed unavailable");
       },
     };

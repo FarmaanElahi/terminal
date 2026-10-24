@@ -16,8 +16,7 @@ const bars: Bar[] = Array.from({ length: 24 }, (_, index) => ({
 
 function feed(): ChartFeed {
   return {
-    snapshot: () => bars,
-    load: async () => bars,
+    loadBars: async (request) => ({ bars, requestId: request.requestId }),
   };
 }
 

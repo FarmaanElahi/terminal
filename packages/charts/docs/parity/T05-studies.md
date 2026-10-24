@@ -1585,3 +1585,32 @@ Profile render slice:
 Remaining T05b: incremental tail splice, worker protocol/cancellation/transfer,
 legend/alert runtime wiring, and chart/render item consumption. Live value/default/alert parity stays blocked by
 the missing five-study matrix.
+
+
+## 10. Indicator axis labels / price lines blocker (2026-10-25)
+
+Verified against the renderer, settings, and targeted tests
+(`study-plots.test.ts`, `study-config.test.ts`, `study-outputs.test.ts`,
+`scale-runtime.test.ts` — 37 tests):
+
+- **Main-pane plot value chips:** implemented. `labelsOnPriceScale` produces
+  right-axis chips for visible, non-band, main-pane scalar plots.
+- **Separate-pane plot value chips:** not implemented. `studyPriceLabels`
+  explicitly skips `config.pane !== "main"`; separate panes get axis ticks but no
+  per-plot value labels on their right-hand scale.
+- **Per-pane / multiple indicator scales:** the engine supports `paneId`/
+  `scaleId`, creates pane scales, auto-ranges studies by `scaleId`, and the axis
+  painter draws ticks for each pane scale. The UI can pin a study to a new
+  left/right scale. This is partial capability, not full TradingView parity.
+- **Indicator price lines / levels:** only studies that explicitly emit
+  `result.levels` get horizontal dashed lines inside the pane. There is no
+  generic per-plot price line, right-axis level chip, or settings control for
+  plot price lines.
+- **Settings:** `Labels on price scale` exists and is wired; there are no
+  per-plot line/level controls yet.
+
+**Blocker:** full indicator value labels, price lines, and independent per-plot
+scales are parked with the indicator-runtime/pane-scale work. Do not claim
+TradingView-level indicator axis/price-line parity until the study output model
+carries those render items through runtime, settings, paint, hit testing, and
+per-pane scales.

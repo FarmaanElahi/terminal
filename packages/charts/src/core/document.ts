@@ -1,6 +1,7 @@
 /** Versioned chart document/template persistence. Pure validation and migration. */
 
 import type { ChartType, Drawing, Timeframe } from "./types.js";
+import { migrateLegacyDrawingPoints } from "./drawings.js";
 import { isChartType } from "./chart-types.js";
 import { formatTimeframe, parseTimeframe } from "./timeframe.js";
 import type { ChartSettings } from "./chart-settings.js";
@@ -131,7 +132,7 @@ function parseDrawingBucket(value: unknown): Drawing[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isDrawing).map((drawing) => ({
     ...drawing,
-    points: drawing.points.map((point) => ({ ...point })),
+    points: migrateLegacyDrawingPoints(drawing.type, drawing.points, 1),
   }));
 }
 

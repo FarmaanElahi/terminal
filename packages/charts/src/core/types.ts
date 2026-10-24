@@ -101,6 +101,7 @@ export interface DataPoint extends DrawingAnchor {
 export type DrawingDash = "solid" | "dashed" | "dotted";
 export type DrawingTextAlign = "left" | "center" | "right";
 export type DrawingEndpoint = "none" | "arrow" | "circle" | "square";
+export type DrawingOwner = "user" | "indicator" | "study";
 
 export interface DrawingStyle {
   color: string | null;
@@ -139,14 +140,18 @@ export interface Drawing {
   hidden?: boolean;
   /** Timeframes this drawing is painted on; omitted means every timeframe. */
   timeframes?: Timeframe[];
-  /** Optional pane ownership for future multi-pane drawings. */
+  /** Optional pane ownership for multi-pane drawings. */
   paneId?: string;
-  /** Paint and hit-test order; lower values are behind higher values. */
+  /** Numeric paint/hit-test order; lower values are behind higher values. */
   zOrder?: number;
   /** Optional grouping for multi-select/group transforms. */
   groupId?: string;
-  /** Ownership for user vs indicator/script drawings. */
-  owner?: "user" | "indicator";
+  /** Optional parent group for nested groups. */
+  parentGroupId?: string;
+  /** Ownership for user, indicator, or study drawings. */
+  owner?: DrawingOwner;
+  /** Polyline closure/fill state. */
+  filled?: boolean;
 }
 
 export interface ScreenPoint {

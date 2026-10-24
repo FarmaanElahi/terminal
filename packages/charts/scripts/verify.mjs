@@ -2359,7 +2359,7 @@ const toolAnchors = {
   cross: [point(0.48, 0.45)],
   channel: [point(0.28, 0.62), point(0.55, 0.38), point(0.3, 0.4)],
   rect: [point(0.36, 0.62), point(0.6, 0.4)],
-  ellipse: [point(0.4, 0.62), point(0.62, 0.4)],
+  ellipse: [point(0.4, 0.62), point(0.62, 0.4), point(0.5, 0.28)],
   triangle: [point(0.36, 0.64), point(0.5, 0.34), point(0.62, 0.62)],
   arc: [point(0.35, 0.58), point(0.62, 0.58), point(0.48, 0.32)],
   polyline: [point(0.3, 0.62), point(0.4, 0.45), point(0.52, 0.55)],

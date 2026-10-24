@@ -26,6 +26,8 @@ export * from "./compare.js";
 export * from "./csv.js";
 export * from "./data.js";
 export * from "./document.js";
+export * from "./drawing-geometry.js";
+export * from "./drawing-source.js";
 export * from "./drawings.js";
 export * from "./gestures.js";
 export * from "./indicators.js";

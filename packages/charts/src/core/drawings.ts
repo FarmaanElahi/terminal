@@ -7,6 +7,7 @@ import type {
   DrawingBounds,
   DrawingDash,
   DrawingEndpoint,
+  DrawingOwner,
   DrawingStyle,
   DrawingTextAlign,
   DrawingType,
@@ -16,7 +17,23 @@ import type {
 import { formatTimeframe, normalizeTimeframeList, timeframeEquals } from "./timeframe.js";
 
 export type DrawingPatch = Partial<
-  Pick<Drawing, "points" | "color" | "width" | "style" | "text" | "locked" | "hidden" | "timeframes">
+  Pick<
+    Drawing,
+    | "points"
+    | "color"
+    | "width"
+    | "style"
+    | "text"
+    | "locked"
+    | "hidden"
+    | "timeframes"
+    | "paneId"
+    | "zOrder"
+    | "groupId"
+    | "parentGroupId"
+    | "owner"
+    | "filled"
+  >
 >;
 
 let drawingCounter = 0;
@@ -45,7 +62,7 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "cross", label: "Cross", shortcut: "C", anchors: 1 },
   { type: "channel", label: "Parallel channel", shortcut: "P", anchors: 3 },
   { type: "rect", label: "Rectangle", shortcut: "R", anchors: 2 },
-  { type: "ellipse", label: "Ellipse", shortcut: "O", anchors: 2 },
+  { type: "ellipse", label: "Ellipse", shortcut: "O", anchors: 3 },
   { type: "triangle", label: "Triangle", shortcut: "G", anchors: 3 },
   { type: "arc", label: "Arc", shortcut: "A", anchors: 3 },
   { type: "polyline", label: "Polyline", shortcut: "L", anchors: 2, variable: true },
@@ -213,7 +230,9 @@ export function drawingsEqual(a: Drawing, b: Drawing): boolean {
     a.paneId === b.paneId &&
     a.zOrder === b.zOrder &&
     a.groupId === b.groupId &&
+    a.parentGroupId === b.parentGroupId &&
     a.owner === b.owner &&
+    !!a.filled === !!b.filled &&
     samePoints(a.points, b.points) &&
     JSON.stringify(effectiveDrawingStyle(a)) === JSON.stringify(effectiveDrawingStyle(b)) &&
     JSON.stringify((a.timeframes ?? []).map(formatTimeframe)) ===
@@ -237,6 +256,12 @@ export function mergeDrawingPatch(drawing: Drawing, patch: DrawingPatch): Drawin
   if (patch.locked !== undefined) next.locked = patch.locked;
   if (patch.hidden !== undefined) next.hidden = patch.hidden;
   if (patch.timeframes !== undefined) next.timeframes = [...patch.timeframes];
+  if (patch.paneId !== undefined) next.paneId = patch.paneId;
+  if (patch.zOrder !== undefined) next.zOrder = patch.zOrder;
+  if (patch.groupId !== undefined) next.groupId = patch.groupId;
+  if (patch.parentGroupId !== undefined) next.parentGroupId = patch.parentGroupId;
+  if (patch.owner !== undefined) next.owner = patch.owner;
+  if (patch.filled !== undefined) next.filled = patch.filled;
   if (patch.style) {
     const style: Partial<DrawingStyle> = { ...(next.style ?? {}) };
     for (const [key, value] of Object.entries(patch.style)) {
@@ -325,7 +350,9 @@ export function createDrawing(
     paneId?: string;
     zOrder?: number;
     groupId?: string;
-    owner?: "user" | "indicator";
+    parentGroupId?: string;
+    owner?: DrawingOwner;
+    filled?: boolean;
   } = {},
 ): Drawing {
   drawingCounter += 1;
@@ -346,7 +373,9 @@ export function createDrawing(
     ...(options.paneId !== undefined ? { paneId: options.paneId } : {}),
     ...(options.zOrder !== undefined ? { zOrder: options.zOrder } : {}),
     ...(options.groupId !== undefined ? { groupId: options.groupId } : {}),
+    ...(options.parentGroupId !== undefined ? { parentGroupId: options.parentGroupId } : {}),
     ...(options.owner !== undefined ? { owner: options.owner } : {}),
+    ...(options.filled !== undefined ? { filled: options.filled } : {}),
   };
 }
 
@@ -579,6 +608,11 @@ export function drawingBounds(points: readonly ScreenPoint[]): DrawingBounds | n
   };
 }
 
+/**
+ * T08a keeps the existing v2 wire version. v1/v2 records whose arc/ellipse has
+ * two points are upgraded to the 3-point geometry on parse; the document
+ * version is not bumped, so existing readers/writers remain compatible.
+ */
 export const DRAWING_DOCUMENT_VERSION = 2 as const;
 
 export interface DrawingDocument {
@@ -612,7 +646,9 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
       ...(drawing.paneId !== undefined ? { paneId: drawing.paneId } : {}),
       ...(drawing.zOrder !== undefined ? { zOrder: drawing.zOrder } : {}),
       ...(drawing.groupId !== undefined ? { groupId: drawing.groupId } : {}),
+      ...(drawing.parentGroupId !== undefined ? { parentGroupId: drawing.parentGroupId } : {}),
       ...(drawing.owner !== undefined ? { owner: drawing.owner } : {}),
+      ...(drawing.filled !== undefined ? { filled: drawing.filled } : {}),
     }));
   }
   return JSON.stringify(document);
@@ -664,7 +700,70 @@ function parseStyle(value: unknown): Partial<DrawingStyle> | undefined {
   return Object.keys(style).length ? style : undefined;
 }
 
-function parseDrawing(value: unknown): Drawing | null {
+function copyAnchor(point: DrawingAnchor, overrides: Partial<DrawingAnchor> = {}): DrawingAnchor {
+  return {
+    t: point.t,
+    price: point.price,
+    ...(point.paneId !== undefined ? { paneId: point.paneId } : {}),
+    ...overrides,
+  };
+}
+
+/**
+ * Legacy ellipse/arc records stored a 2-point representation. The current
+ * geometry is 3-point (ellipse: axis + radius; arc: chord + bulge). Upgrades are
+ * explicit and deterministic; they preserve the two legacy anchors and add a
+ * third point. This is a best-effort migration, not a promise of pixel parity
+ * with the old bounding-box/quadratic rendering.
+ */
+export function migrateLegacyDrawingPoints(
+  type: DrawingType,
+  points: readonly DrawingAnchor[],
+  documentVersion: number,
+): DrawingAnchor[] {
+  if (documentVersion > 2 || points.length !== 2 || (type !== "ellipse" && type !== "arc")) {
+    return points.map((point) => copyAnchor(point));
+  }
+  const first = points[0];
+  const second = points[1];
+  if (!first || !second) return points.map((point) => copyAnchor(point));
+  const paneId = first.paneId ?? second.paneId;
+
+  if (type === "ellipse") {
+    // Legacy 2-point ellipses were axis-aligned bounding boxes. Use the first
+    // point and the adjacent bbox corner as the new axis/radius pair.
+    const candidates: DrawingAnchor[] = [
+      { t: first.t, price: second.price },
+      { t: second.t, price: first.price },
+      { t: first.t + 1, price: first.price },
+    ];
+    const third = candidates.find(
+      (candidate) =>
+        candidate.t !== first.t &&
+        candidate.price !== first.price &&
+        candidate.t !== second.t &&
+        candidate.price !== second.price,
+    ) ?? { t: first.t + 1, price: first.price + 1 };
+    return [
+      copyAnchor(first),
+      copyAnchor(second),
+      copyAnchor(third, paneId !== undefined ? { paneId } : {}),
+    ];
+  }
+
+  // Legacy 2-point arcs were quadratic/line-like. Synthesize a bulge above the
+  // chord midpoint using 10% of the price span (or a small absolute offset).
+  const mid = { t: (first.t + second.t) / 2, price: (first.price + second.price) / 2 };
+  const span = Math.abs(second.price - first.price);
+  const bulge = span > 0 ? span * 0.1 : Math.max(Math.abs(first.price) * 0.01, 1);
+  return [
+    copyAnchor(first),
+    copyAnchor(second),
+    copyAnchor({ t: mid.t, price: mid.price + bulge }, paneId !== undefined ? { paneId } : {}),
+  ];
+}
+
+function parseDrawing(value: unknown, documentVersion: number = DRAWING_DOCUMENT_VERSION): Drawing | null {
   if (!isRecord(value)) return null;
   if (typeof value.id !== "string" || !isDrawingType(value.type)) return null;
   if (!Array.isArray(value.points)) return null;
@@ -679,6 +778,7 @@ function parseDrawing(value: unknown): Drawing | null {
     });
   }
   if (!points.length) return null;
+  const migratedPoints = migrateLegacyDrawingPoints(value.type, points, documentVersion);
   const style = parseStyle(value.style);
   const timeframes = normalizeTimeframeList(
     Array.isArray(value.timeframes) ? value.timeframes : [],
@@ -686,7 +786,7 @@ function parseDrawing(value: unknown): Drawing | null {
   return {
     id: value.id,
     type: value.type,
-    points,
+    points: migratedPoints,
     color: typeof value.color === "string" ? value.color : null,
     width: typeof value.width === "number" && value.width > 0 ? finiteNumber(value.width, 0.5, 12) ?? 1.5 : 1.5,
     ...(style ? { style } : {}),
@@ -697,11 +797,16 @@ function parseDrawing(value: unknown): Drawing | null {
     ...(typeof value.paneId === "string" ? { paneId: value.paneId } : {}),
     ...(typeof value.zOrder === "number" && Number.isFinite(value.zOrder) ? { zOrder: value.zOrder } : {}),
     ...(typeof value.groupId === "string" ? { groupId: value.groupId } : {}),
-    ...(value.owner === "user" || value.owner === "indicator" ? { owner: value.owner } : {}),
+    ...(typeof value.parentGroupId === "string" ? { parentGroupId: value.parentGroupId } : {}),
+    ...(value.owner === "user" || value.owner === "indicator" || value.owner === "study" ? { owner: value.owner } : {}),
+    ...(value.filled === true ? { filled: true } : {}),
   };
 }
 
-/** Parse and validate a v1/v2 drawing document. Unknown entries are ignored. */
+/**
+ * Parse and validate a v1/v2 drawing document. Legacy 2-point arc/ellipse
+ * records are upgraded to 3 points; unknown entries are ignored.
+ */
 export function parseDrawingDocument(raw: string | null): DrawingDocument | null {
   if (!raw) return null;
   try {
@@ -712,7 +817,9 @@ export function parseDrawingDocument(raw: string | null): DrawingDocument | null
     const byKey: Record<string, Drawing[]> = {};
     for (const [key, value] of Object.entries(parsed.byKey)) {
       if (!Array.isArray(value)) continue;
-      const drawings = value.map(parseDrawing).filter((drawing): drawing is Drawing => drawing !== null);
+      const drawings = value
+        .map((drawing) => parseDrawing(drawing, parsed.version as number))
+        .filter((drawing): drawing is Drawing => drawing !== null);
       if (drawings.length) byKey[key] = drawings;
     }
     return { version: DRAWING_DOCUMENT_VERSION, byKey };

@@ -7,6 +7,8 @@
 **Execution board:** `docs/19-tradingview-parity-execution.md` (T08)  
 **Baseline:** `0392189` (`charts`)  
 **Gate A review:** `docs/parity/reviews/T08-analysis.md` (conditional PASS; errata applied)  
+**T08a:** shared geometry and ownership authority implemented in working tree; no commit
+**T08a demo budget:** 600 KiB retained (T08a alone 594.7 KiB; combined T07b tree 611.4 KiB fails separately)
 **Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` and `.parity-evidence/tradingview/2026-10-24-live/` (both git-ignored)
 
 ---
@@ -1324,3 +1326,131 @@ style-coalescing boundaries, study-pane exact clip.
 **Rejected / blocked:** group transform pivot, text/callout alerts,
 ray/arrow “yes,” integer z-order, 3-handle ellipse, blanket `max` hit formula,
 unscoped “no silent reinterpretation.”
+
+---
+
+## 12. T08a — Shared geometry and ownership authority
+
+**Status:** implemented in the working tree; no commit.
+
+**Scope:** core-only contracts, geometry, ownership, z-order, migration, and
+tests. No `chart.ts`, renderer, UI, T03/T05/T07, or live-parity changes.
+
+### Files
+
+- New `src/core/drawing-geometry.ts`: pure pane-local geometry, primitives,
+  handles, bounds, stats, hit regions, hit testing, and Wave-1 geometry specs.
+- New `src/core/drawing-source.ts`: `DrawingSource`, pane/group/owner/revision
+  authority, numeric z-order allocation/normalization, and source hit/items.
+- `src/core/drawings.ts`: ellipse spec now 3 anchors; optional ownership fields
+  in `DrawingPatch`, creation, equality, serialization, parsing; legacy
+  arc/ellipse point migration.
+- `src/core/document.ts`: workspace drawing buckets use the same legacy
+  arc/ellipse point migration.
+- `src/core/types.ts`: optional `parentGroupId` and `filled`; owner now includes
+  `"study"`; numeric z-order comment.
+- `src/core/index.ts`: exports the new geometry/source modules.
+- Tests: `tests/unit/drawing-geometry.test.ts`,
+  `tests/unit/drawing-source.test.ts`, and extended
+  `tests/unit/drawings.test.ts`.
+- `scripts/verify.mjs`: demo verifier's ellipse sequence now supplies 3 anchors.
+  This is test harness data, not UI/source behavior.
+
+### Geometry contract
+
+`buildDrawingGeometry(drawing, projection, options)` returns one
+`DrawingGeometry` containing:
+
+- projected anchors;
+- paint primitives (line/ray/polyline/box/ellipse/arc/arrow/text);
+- interactive handles with roles and cursors;
+- clipped bounds and pane clip;
+- fill polygon and text box;
+- anchor stats;
+- hit regions.
+
+`hitTestDrawingGeometry(geometry, point, options)` walks the same primitives and
+regions. `DrawingSource.geometry()`, `.items()`, and `.hitTest()` are the
+ownership-aware seam. No renderer or controller is wired yet.
+
+Authorized Wave-1 constructions:
+
+| Tool | Geometry |
+| --- | --- |
+| Ellipse | 3 source points (axis p0/p1, radius p2); 4 handles including derived opposite-radius p3; rotated ellipse. The opposite-radius cursor uses a neutral geometry cursor; the exact TradingView `PaneCursorType` token remains live-gated. |
+| Arc | 3 points; circular arc through the points (no Bézier control point); arc fill |
+| Channel | 3 points; 7 ratio levels; 6 handles; base/far/median roles; fill |
+| Rectangle | 2 points; 8 handles; box + fill |
+| Polyline | variable points; `filled` closure; close/min-distance thresholds |
+| Text/callout | measured text boxes; callout tail + bubble; handles per source model |
+| Simple lines | pane-clipped hline/vline/cross/trendline/ray/arrow |
+
+### Ownership, z-order, and pane contract
+
+- `DrawingSource` exposes `paneId`, numeric `zOrder`, `groupId`,
+  `parentGroupId`, `owner`, and `revision`.
+- `paneId` defaults to `"main"`; geometry is hidden and empty when the drawing
+  belongs to another pane.
+- Numeric z-order: `DRAWING_Z_ORDER_BLOCK = 10,000`,
+  `DRAWING_Z_ORDER_STEP = 0.001`, `nextDrawingZOrder`,
+  `normalizeDrawingZOrder`, `zOrderBetween`, `compareDrawingZOrder`, and
+  `sortDrawingSources`.
+- Projection is pane-local: the caller supplies the pane rect plus the pane's
+  time/price scales. Line primitives are clipped to the pane; closed shapes
+  carry `clip` for consumer clipping.
+- Group ancestry is exposed through `groupId`/`parentGroupId` and the
+  `groupParentId(source, groups)` helper.
+- `owner` authority supports `"user"`, `"indicator"`, and `"study"`.
+
+### Migration rules
+
+The drawing document wire version remains **2** to avoid a compatibility break.
+`parseDrawingDocument` upgrades legacy v1/v2 records with exactly two
+arc/ellipse points:
+
+- **Ellipse:** keep p0/p1 and synthesize an adjacent-corner radius point p2 so
+  the record becomes a valid 3-point ellipse. This is a normalized, best-effort
+  migration; the old axis-aligned bounding-box appearance is not guaranteed
+  pixel-identical.
+- **Arc:** keep p0/p1 and add a bulge point at the chord midpoint plus 10% of
+  the chord's price span (or a small absolute offset when the chord is flat).
+- Modern 3-point records are left unchanged.
+- The migration is deterministic and tested for both document versions.
+
+The future v3 group table remains a Phase 3 follow-up; T08a does not change the
+wire version.
+
+### Verification
+
+- T08a-specific tests: `drawing-geometry` 15/15, `drawing-source` 9/9,
+  `drawings` 16/16 pass (40 tests).
+- Full package test: 67 files, 506 tests passed.
+- `pnpm --filter @terminal/charts typecheck`: passed.
+- T08a-only `demo:check`: passed in a clean worktree: build 594.7 KiB
+  (608,922 bytes), budget 600 KiB; demo verify exit 0.
+- Current combined T08a+T07b worktree builds 611.4 KiB (626,095 bytes), which
+  exceeds the committed 600 KiB demo cap. This overage is T07b's, not T08a's;
+  see the budget decision below.
+
+### Bundle budget decision (A: retain the committed 600 KiB cap)
+
+`check-size.mjs` is reverted to **600 KiB**; T12's committed demo budget remains
+authoritative. Measurements from clean worktrees:
+
+| Tree | Bytes | KiB | Delta |
+| --- | ---: | ---: | ---: |
+| `257abaf` baseline | 607,548 | 593.3 | — |
+| T08a only (baseline + this track) | 608,922 | 594.7 | **+1.4 KiB** |
+| T08a + T07b combined worktree | 626,095 | 611.4 | **+16.8 KiB from T07b** |
+
+T08a therefore fits the 600 KiB demo gate with about 5.3 KiB headroom. The
+combined 611.4 KiB result is **not attributable to drawing geometry**: the new
+geometry/source modules add ~1.4 KiB minified and their symbols are absent from
+the demo bundle. T07b must resolve its 16.8 KiB overage under its own budget
+decision; the separate core bundle gate (T12) is unchanged.
+
+### Blocked scope (unchanged)
+
+No live hover/selection/settings/lock-hide UI parity, group transform, marquee,
+magnet, 45-degree exact parity, or drawing-alert UI was implemented. Those remain
+blocked per §10.

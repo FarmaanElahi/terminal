@@ -23,6 +23,7 @@ import {
   screenPoints,
   serializeDrawingDocument,
 } from "../../src/core/drawings.js";
+import { parseChartDocument } from "../../src/core/document.js";
 import type { Command, Drawing, DrawingType, ScreenPoint } from "../../src/core/types.js";
 
 const timeScale = { xForIndex: (index: number): number => index * 10 + 5 };
@@ -143,7 +144,9 @@ describe("drawings", () => {
       paneId: "pane-2",
       zOrder: 7,
       groupId: "group-1",
-      owner: "user",
+      parentGroupId: "group-0",
+      owner: "study",
+      filled: true,
       style: {
         dash: "dashed",
         fillColor: "#123456",
@@ -174,7 +177,9 @@ describe("drawings", () => {
       paneId: "pane-2",
       zOrder: 7,
       groupId: "group-1",
-      owner: "user",
+      parentGroupId: "group-0",
+      owner: "study",
+      filled: true,
       style: {
         dash: "dashed",
         fillColor: "#123456",
@@ -207,6 +212,43 @@ describe("drawings", () => {
     });
   });
 
+  it("migrates legacy drawings embedded in a chart document", () => {
+    const document = parseChartDocument(JSON.stringify({
+      version: 1,
+      symbol: "AAPL",
+      timeframe: "1D",
+      chartType: "candle",
+      drawings: {
+        "AAPL|1D": [
+          { id: "ellipse", type: "ellipse", points: [{ t: 1, price: 10 }, { t: 2, price: 20 }] },
+          { id: "arc", type: "arc", points: [{ t: 1, price: 10 }, { t: 2, price: 10 }] },
+        ],
+      },
+    }));
+    expect(document?.drawings["AAPL|1D"]?.[0]?.points).toHaveLength(3);
+    expect(document?.drawings["AAPL|1D"]?.[1]?.points).toHaveLength(3);
+  });
+
+  it("migrates legacy 2-point ellipse and arc states to 3 points for v1 and v2", () => {
+    for (const version of [1, 2] as const) {
+      const parsed = parseDrawingDocument(JSON.stringify({
+        version,
+        byKey: {
+          "AAPL|1D": [
+            { id: "ellipse", type: "ellipse", points: [{ t: 1, price: 10 }, { t: 2, price: 20 }] },
+            { id: "arc", type: "arc", points: [{ t: 1, price: 10 }, { t: 2, price: 10 }] },
+            { id: "modern", type: "ellipse", points: [{ t: 1, price: 10 }, { t: 2, price: 20 }, { t: 3, price: 15 }] },
+          ],
+        },
+      }));
+      const drawings = parsed?.byKey["AAPL|1D"];
+      expect(drawings?.[0]?.points).toHaveLength(3);
+      expect(drawings?.[1]?.points).toHaveLength(3);
+      expect(drawings?.[2]?.points).toHaveLength(3);
+      expect(drawings?.[2]?.points).toEqual([{ t: 1, price: 10 }, { t: 2, price: 20 }, { t: 3, price: 15 }]);
+    }
+  });
+
   it("defaults every new style field and merges overrides without losing nested values", () => {
     const drawing = createDrawing("trendline", [
       { t: 100, price: 50 },
@@ -223,12 +265,26 @@ describe("drawings", () => {
       style: { dash: "dotted", bold: true, extendRight: true },
       text: "note",
       timeframes: ["1D"],
+      paneId: "pane-2",
+      zOrder: 10_000,
+      groupId: "group-1",
+      parentGroupId: "group-0",
+      owner: "study",
+      filled: true,
     });
     expect(merged).not.toBe(drawing);
     expect(merged.style).toMatchObject({ dash: "dotted", bold: true, extendRight: true });
     expect(effectiveDrawingStyle(merged)).toMatchObject({ color: "#111111", width: 2, dash: "dotted" });
     expect(merged.text).toBe("note");
     expect(merged.timeframes).toEqual(["1D"]);
+    expect(merged).toMatchObject({
+      paneId: "pane-2",
+      zOrder: 10_000,
+      groupId: "group-1",
+      parentGroupId: "group-0",
+      owner: "study",
+      filled: true,
+    });
     expect(drawing.style).toBeUndefined();
     expect(drawingsEqual(drawing, merged)).toBe(false);
   });

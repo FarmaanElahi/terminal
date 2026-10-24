@@ -1,8 +1,8 @@
 # T02 — Scales, axes, viewport
 
-**Status:** conditional Gate A PASS; P0 corrections applied; implementation not started  
+**Status:** Gate A PASS; Step 1 implemented; Gate B PASS  
 **Owner:** research sub-agent (T02 analyst)  
-**Verifier:** independent Gate A review — see `docs/parity/reviews/T02-analysis.md`  
+**Verifier:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`); Step 1 Gate B review (`docs/parity/reviews/T02-step1-gate-b.md`)
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F2, P2 axes)  
 **Execution board:** `docs/19-tradingview-parity-execution.md`  
 **Behavior baseline:** `0392189`; line numbers checked at `c04a8e9`
@@ -154,6 +154,7 @@ Measured layout at 1440×900:
 | A/L controls are per price axis, appear on hover/tap, and are 20×22 px in this build. | `22240:249517` creates one `_scaleModeButtons` per axis; live `axis-hover.png`. | `shipped-artifact` + `controlled-replay` | observed | Touch/tablet reveal policy not exercised |
 | Mode conversion is asymmetric: entering percent/indexed forces autoscale, clears log/lock, and discards a manual range; leaving percent/indexed converts the current (auto) range back to prices, so the discarded manual range is not restored. Normal↔log converts the range; invalid log conversion enables autoscale. | `22240:454530` `setMode`; `22240:479192` percent/indexed setters; `22240:478533` `_setAutoScaleValueWithDependentProperties`. | `shipped-artifact` | derived | Live manual-range + mode-switch combination not isolated; exact range values after leaving percent not captured |
 | Compare/drawdown interaction: raw-price compare or study sources must not share a percent/drawdown axis by mapping through a near-zero primary base; they must be excluded or converted into the scale's value domain. | `chart.ts:2001` drawdown/compare autoscale path; `core/compare.ts:71` `buildCompareOverlay` maps through `primaryBase`. | `analyst-inference` | inferred | Atlas-specific bug; no TradingView equivalent for the Atlas drawdown type |
+| `variableMinTick` is a space-separated alternating `<tick> <priceLimit>` schedule; `1/32/2` sets `minMove2`; fractional formats skip it. | `4272:980473` (`makeVariableMinTickData`/`getMinTickData`); `LibrarySymbolInfo` docs; documented example `0.01 10 0.02 25 0.05`. | `shipped-artifact` + `external-service` | observed | No live bond quote captured; symbol-field placement (`variable_tick_size`) still needs Step 2/T00 mapping |
 | Last-price chip masks/blocks the nearest axis label. | Live percent: 40.00% missing between 42.00% and 38.00% under +40.23% chip. | `controlled-replay` | observed | Precise collision threshold not measured |
 | `percent-base2.png` contains two separate axis chips, not a two-line chip: filled main `+27.77%` at its last-price coordinate, outlined `+11.06%` at a different coordinate, plus a dark `+4.87%` crosshair chip. | `percent-base2.png`; artifact `seriesLastValueMode` multi-line fields at `22240:1131173`; axis-label menu state (previous-close and high/low unchecked). | `controlled-replay` + `shipped-artifact` | observed (two chips) / inferred (secondary source) | Exact source of the +11.06% secondary label unresolved; no pinning evidence |
 | Lock-price-to-bar ratio uses a fixed price-per-bar ratio and recomputes the price range from internal height, bar spacing, and ratio. | `22240:529645` (`priceRangeByScaleRatio`), `22240:526368` (locked-scale ratio path), lock UI value 0.9826 observed in `axis-menu4.png`. | `shipped-artifact` + `controlled-replay` | inferred | Full gesture semantics (drag while locked) unresolved |
@@ -367,9 +368,23 @@ TradingView prints prices through the symbol's `priceFormat`:
 - percentage/indexed modes use their own formatters (`getPercentageFormatter`, and a `PriceFormatter({priceScale:100,minMove:1})` for indexed);
 - time-axis labels use `tickMarkFormatter(date, tickMarkType)` and must use UTC, not the host-local timezone.
 
+**`variableMinTick` grammar** (public `variable_tick_size`; artifact module 980473):
+
+```text
+<tick> <priceLimit> <tick> <priceLimit> ... <tick>
+"0.01 10 0.02 25 0.05"
+```
+
+- Tokens alternate tick and price limit; the token count must be odd, with the final tick unbounded.
+- `0.01` applies below price `10`, `0.02` below `25`, and `0.05` at/above `25`. Bounds are exclusive in the documented example; the artifact formatter has an optional equality mode.
+- A tick token may be decimal (`0.01`) or fractional (`1/32`). A three-part fraction (`1/32/2`) sets `minMove2 = 2` for fractional display; its base tick is still `1/32`.
+- The public contract skips `variableMinTick` for `fractional` formats. A malformed schedule falls back to the base `tickSize`/minTick; it does not become a list of tick candidates.
+
+Atlas Step 1 models this as `VariableMinTickEntry[]` plus `tickForPrice(format, price, inclusive?)`; it does **not** reduce the schedule to one preferred tick.
+
 Live examples: normal labels `245.00`, `250.00`; percent `46.00%`, `0.00%`; indexed `140.19`; last chips `347.73`, `+40.23%`, `140.19`.
 
-This is materially different from Atlas's `decimalsForSpan` heuristic, which changes precision based on the visible price span rather than the instrument's tick size.
+This is materially different from Atlas's `decimalsForSpan` heuristic, which changes precision based on the visible price span rather than the instrument's tick size. Step 1 derives decimals from `tickSize` with a 15-decimal JS safety cap; the artifact's `calculateDecimal` has no cap.
 
 ### 3.8 Time scale
 
@@ -613,7 +628,17 @@ interface PriceFormat {
   minmov: number;          // 1
   minmove2?: number;
   fractional?: boolean;
+  /** "0.01 10 0.02 25 0.05" (space-separated tick/limit schedule). */
   variableMinTick?: string;
+}
+
+interface VariableMinTickEntry {
+  tickSize: number;
+  priceScale: number;
+  minMove: number;
+  minMove2: number;
+  /** Exclusive upper price bound; Infinity for the final entry. */
+  price: number;
 }
 
 interface TimeScaleState {
@@ -718,9 +743,9 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 
 | Step | Gate | Status after this P0 pass |
 | --- | --- | --- |
-| 1 — pure scale model/transforms/tests | Corrected evidence + model text | **READY**; may start immediately after Gate A acceptance of this revision |
+| 1 — pure scale model/transforms/tests | Corrected evidence + model text | **IMPLEMENTED — Gate B PASS**; see §7.1 |
 | 2 — autoscale/range ownership | Mode-conversion decision written into §3.1/§5.3 and accepted | **BLOCKED pending decision acceptance**; this revision records the TV policy, so acceptance of this revision unblocks it |
-| 3 — axis interaction | Step 1; Step 2 for range conversion | May start after Step 1; mode-specific range behavior waits for Step 2 |
+| 3 — axis interaction | Step 1 Gate B PASS; Step 2 for range conversion | May start after Step 1; mode-specific range behavior waits for Step 2 |
 | 4 — ticks/labels/gutters/chip | Chip model probe + T02/T03 boundary accepted | **BLOCKED**; see §5.4 |
 | 5 — time-scale viewport | Step 1/2 | Can proceed after Step 2 |
 | 6 — verification | Steps 1–5 | Later |
@@ -732,7 +757,7 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 - Add `PriceFormat` parsing and decimal/tick derivation.
 - Add unit tests for round-trip, base resolution, flat/empty, extreme values, and precision.
 
-**Gate:** all transform tests pass without DOM/canvas. **This step may start after the P0 documentation pass.**
+**Gate:** all transform tests pass without DOM/canvas. **Gate B PASS**; see §7.1.
 
 ### Step 2 — Autoscale and range ownership
 
@@ -785,20 +810,84 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 
 ## 7. Implementation log
 
-- **Commit(s):** none (analysis only).
-- **Source/test/config changes:** none.
-- **Created:** this document only.
+- **Commit(s):** none.
+- **Source/test changes:** Step 1 added `src/core/scale-model.ts` and `tests/unit/scale-model.test.ts`; no existing source file was modified.
+- **Created/updated docs:** this document only.
 - **P0 documentation correction pass (2026-10-24):** corrected 39352 identity and byte counts, qualified the directory digest, scoped mode conversion, split zero-log transform/autoscale policy, removed the unsupported chip-pinning claim, added compare/drawdown interaction, added the T02/T03 boundary, and updated gates. Review: `docs/parity/reviews/T02-analysis.md`.
 - **Local-only evidence:** `.parity-evidence/tradingview/2026-10-24/t02-live/` (screenshots and Playwright probes; git-ignored).
-- **Baseline tests run:** `pnpm --filter @terminal/charts exec vitest run tests/unit/scale.test.ts tests/unit/time-axis.test.ts tests/unit/pane-layout.test.ts` → 31 passed.
 - **REA:** focused five-file analysis; capture-time and verifier re-run Evidence IDs in §2.2.
+
+### 7.1 Step 1 implementation — pure scale model (2026-10-24)
+
+**Files added**
+
+- `packages/charts/src/core/scale-model.ts`
+- `packages/charts/tests/unit/scale-model.test.ts`
+
+**API implemented**
+
+- `ScaleMode = "normal" | "log" | "percent" | "indexed100"`.
+- `PriceFormat`, `ResolvedPriceFormat`, `PriceScaleState`, `TimeScaleState`, `ScaleCapabilities`, `ScaleMargins`, `ScaleRange`, `ScaleView`, `ScaleTick`, `AxisLabelView`.
+- Pure transforms and inverses: `toLog`/`fromLog`, `toPercent`/`fromPercent`, `toIndexed100`/`fromIndexed100`, `priceToLogical`/`logicalToPrice`.
+- `logFormulaForBase` with the adaptive `logicalOffset`/`coordOffset` formula.
+- `isValidBaseValue` and `resolveBaseValue` (first valid value at/right of the first visible; `null` when none; never substitutes 1).
+- `parsePriceFormat`, `parseVariableMinTickSchedule`, `tickForPrice`, `decimalsForTickSize`; `ResolvedPriceFormat` exposes `tickSize`, `decimals`, and `variableMinTickSchedule` (no single preferred tick).
+- `VariableMinTickEntry` models the space-separated alternating tick/price-limit schedule; `1/32/2` carries `minMove2 = 2`.
+- `MAX_PRICE_DECIMALS = 15` is the JS Number safety cap for decimal derivation.
+- Empty/flat helpers: `normalizeScaleRange`, `emptyScaleRange`, `isFlatRange`, `expandFlatPriceRange`, `expandFlatLogicalRange`, `finalizeScaleRange`.
+- `modeChangeEffect` encodes the documented asymmetric conversion policy. It is metadata only; no chart wiring.
+
+**Deliberate boundaries**
+
+- Existing `PriceScale`/`TimeScale` classes are untouched; their public API is unchanged.
+- No edits to `src/chart.ts`, `src/render/*`, `src/core/document.ts`, `src/core/pane-layout.ts`, demo UI, or `apps/web`.
+- No autoscale ownership, mode-change wiring, renderer, or persistence changes.
+- `scale-model.ts` is not exported from `core/index.ts` yet. This avoids changing the public `@terminal/charts/core` surface before Step 2/T00 decides the export contract; Step 2 can import it by relative path.
+- `ScaleMode.normal` intentionally replaces the legacy `"linear"` name; Step 2 owns the mapping and migration.
+
+**Verification**
+
+```bash
+pnpm --filter @terminal/charts typecheck
+# pass
+
+pnpm --filter @terminal/charts test
+# dirty tree: 46 files / 349 tests (includes 13 committed T12.0 visual-selector tests)
+# Step 1-only: 45 files / 336 tests (321 pre-existing + 15 scale-model tests)
+
+pnpm --filter @terminal/charts demo:check
+# pass; demo bundle 566.3 KiB (budget 576 KiB)
+```
+
+**Step 1 matrix coverage (narrowed)**
+
+- S01/S02: logical transform round-trip and equal-ratio deltas; `toY`/`fromY` are not implemented in Step 1.
+- S03–S06: covered, including non-identity indexed bases and rightward base resolution.
+- S07/S08: **not integration-tested**; S08 is only the array-level resolver.
+- S09: transform only (`toLog(0)=0`, sign preservation); autoscale inclusion is Step 2.
+- S10: partial — huge/tiny values and cutoff edges, no tick selection.
+- S11/S12: flat/one-bar ranges at multiple pricescales; S13 is only the empty range, not last-chip behavior.
+- S14/S15: **not implemented** (margins/clamp belong to a later step).
+- Format tests: `variableMinTick` schedule boundaries/fractions, `1e9`/`1e10` decimals, fractional skip, malformed fallback.
+
+**Gate B fixes applied:** corrected `variableMinTick` grammar/schedule, fixed sub-nano `decimalsForTickSize`, added mutation-resistant indexed/log/adaptive-formula/flat-price/cutoff assertions, and narrowed the coverage/count claims.
+
+**API/type conflicts**
+
+None. No existing symbol was redefined; `PriceFormat`/`ScaleMode`/`ScaleView` are new names. The only naming decision to carry into Step 2 is `ScaleMode.normal` ↔ legacy `PriceScaleMode.linear`.
 
 ## 8. Acceptance evidence and test matrix
 
 ### 8.1 Commands executed
 
 ```bash
-# baseline tests
+# Step 1 verification
+pnpm --filter @terminal/charts typecheck
+pnpm --filter @terminal/charts test          # dirty tree: 46 files, 349 tests
+                                             # Step 1-only: 45 files, 336 tests
+pnpm --filter @terminal/charts demo:check    # pass; 566.3 KiB / 576 KiB
+
+# baseline scale/time/pane tests
 pnpm --filter @terminal/charts exec vitest run \
   tests/unit/scale.test.ts tests/unit/time-axis.test.ts tests/unit/pane-layout.test.ts
 # 3 files, 31 tests passed
@@ -894,10 +983,10 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 
 ## 10. Verifier verdict
 
-**Verdict:** PENDING — conditional Gate A PASS; P0 corrections applied  
-**Checked by:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`)  
+**Verdict:** Gate A PASS; Step 1 Gate B PASS. Steps 2 and 4 remain gated as described in §6.0.  
+**Checked by:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`); Step 1 Gate B review (`docs/parity/reviews/T02-step1-gate-b.md`)  
 **Date:** 2026-10-24  
-**Discrepancies:** P0 corrected. Outstanding: secondary-chip source/off-screen probe; T02/T03 boundary sign-off; Step 2 mode-conversion decision acceptance.  
+**Discrepancies:** None for Step 1. Outstanding: secondary-chip source/off-screen probe; T02/T03 boundary sign-off; Step 2 mode-conversion decision acceptance.  
 **Repro commands:** see §8.1  
 **Accepted residual risks:** see §9
 
@@ -911,9 +1000,11 @@ Verifier checklist:
 - [x] Compare/drawdown percent interaction added to gap map and tests.
 - [x] T02/T03 ownership boundary recorded.
 - [x] Stale line refs corrected (`_manualRange:642`, `drawOverlay:1330`, manual branch `:2068`).
-- [x] Step 1 unblocked; Step 2 held for decision acceptance; Step 4 held for chip/boundary.
+- [x] Step 1 implemented (`src/core/scale-model.ts`, `tests/unit/scale-model.test.ts`); Gate B PASS.
+- [x] Step 1-only count recorded as 45 files / 336 tests; dirty-tree 46/349 includes 13 committed T12.0 tests.
+- [x] Step 2 held for decision acceptance; Step 4 held for chip/boundary.
 - [ ] Every accepted behavior in §3 has an evidence row in §2.5.
 - [ ] §5 has exactly one manual price range and one percent-base rule.
 - [ ] §8 includes round-trip, drag, A/L, reload, DPR, flat/one-bar/zero/negative, fractional, and mode-conversion cases.
-- [x] No source/test/app change was made in this analysis round.
+- [x] No source/test/app change outside Step 1 scope.
 - [x] Raw evidence remains local-only and git-ignored.

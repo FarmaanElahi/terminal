@@ -10,7 +10,7 @@ Template: `TEMPLATE.md`
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
-| T02 | Scales/axes/viewport | complete | PASS | Step 1 Gate B fixes | Step 2/4 gated |
+| T02 | Scales/axes/viewport | complete | PASS | Step 1 committed | Step 2/4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | in progress | — | — | — |

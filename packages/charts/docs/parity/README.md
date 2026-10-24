@@ -15,12 +15,12 @@ Template: `TEMPLATE.md`
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | in progress | — | — | — |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
-| T07 | Gestures/commands | complete | PASS (errata) | queued after T02/T03 | — |
-| T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS (errata) | authorized scope queued | live-gated UI/group/alerts |
-| T09 | UI contract/legend/settings | pending | — | — | — |
-| T10 | Persistence/workspace/templates | pending | — | — | — |
+| T07 | Gestures/commands | complete | PASS | queued after T02/T03 | — |
+| T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | authorized scope queued | live-gated UI/group/alerts |
+| T09 | UI contract/legend/settings | in progress | — | — | — |
+| T10 | Persistence/workspace/templates | in progress | — | — | — |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
-| T12 | Goldens/a11y/perf/browser | pending | — | — | — |
+| T12 | Goldens/a11y/perf/browser | in progress | — | — | — |
 | T13 | Hardening/cutover | pending | — | — | — |
 
 ## Evidence

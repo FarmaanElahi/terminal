@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AtlasChart } from "../../src/chart.js";
+import type { ChartFeed } from "../../src/chart.js";
+import type { Bar } from "../../src/core/types.js";
+import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
+import type { FakeElement } from "../helpers/fake-dom.js";
+
+const bars: Bar[] = Array.from({ length: 200 }, (_, index) => ({
+  t: Date.UTC(2024, 0, 1 + index),
+  o: 100 + index * 0.1,
+  h: 101 + index * 0.1,
+  l: 99 + index * 0.1,
+  c: 100.5 + index * 0.1,
+  v: 1_000 + index,
+}));
+
+const feed: ChartFeed = {
+  snapshot: () => bars,
+  load: async () => bars,
+  timeframeConfig: {
+    supportedTimeframes: ["1D", "1W"],
+    defaultTimeframe: "1D",
+    baseTimeframe: "1D",
+  },
+};
+
+async function createChart(): Promise<AtlasChart> {
+  const chart = new AtlasChart(createHost(), { feed, symbol: "NVDA", timeframe: "1D" });
+  await chart.whenReady();
+  flushAnimationFrames();
+  return chart;
+}
+
+function canvas(chart: AtlasChart): FakeElement {
+  return chart.layers.overlayCanvas as unknown as FakeElement;
+}
+
+function dispatch(
+  target: FakeElement,
+  type: string,
+  properties: Record<string, unknown> = {},
+): void {
+  target.dispatchEvent({
+    type,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+    ...properties,
+  } as never);
+}
+
+function pointer(
+  chart: AtlasChart,
+  type: string,
+  x: number,
+  y: number,
+  extra: Record<string, unknown> = {},
+): void {
+  dispatch(canvas(chart), type, {
+    button: 0,
+    pointerId: 1,
+    clientX: x,
+    clientY: y,
+    ...extra,
+  });
+}
+
+function wheel(chart: AtlasChart, x: number, y: number, extra: Record<string, unknown> = {}): void {
+  dispatch(canvas(chart), "wheel", {
+    clientX: x,
+    clientY: y,
+    deltaX: 0,
+    deltaY: 0,
+    deltaMode: 0,
+    timeStamp: 0,
+    ...extra,
+  });
+}
+
+function key(chart: AtlasChart, type: string, extra: Record<string, unknown> = {}): void {
+  dispatch(chart.host as unknown as FakeElement, type, {
+    key: "",
+    code: "",
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    repeat: false,
+    ...extra,
+  });
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("chart gesture wiring", () => {
+  let chart: AtlasChart;
+  let plot: { left: number; right: number; midX: number; midY: number; bottom: number };
+
+  beforeEach(async () => {
+    installFakeDom();
+    chart = await createChart();
+    chart.setViewport({ firstBar: 100, barSpacing: 10 });
+    flushAnimationFrames();
+    const layout = chart.layout;
+    if (!layout) throw new Error("missing layout");
+    const left = layout.plotLeft;
+    plot = {
+      left,
+      right: layout.plotRight,
+      midX: (left + layout.plotRight) / 2,
+      midY: (layout.main.top + layout.main.bottom) / 2,
+      bottom: layout.plotBottom,
+    };
+  });
+
+  it("requires 6 px to pan, discards the pre-threshold delta and pushes one undo", () => {
+    pointer(chart, "pointerdown", plot.midX, plot.midY);
+    pointer(chart, "pointermove", plot.midX + 4, plot.midY);
+    expect(chart.timeScale.firstBar).toBe(100);
+    pointer(chart, "pointermove", plot.midX + 5, plot.midY);
+    expect(chart.timeScale.firstBar).toBe(100);
+    pointer(chart, "pointermove", plot.midX + 6, plot.midY);
+    expect(chart.timeScale.firstBar).toBe(100);
+    pointer(chart, "pointermove", plot.midX + 7, plot.midY);
+    expect(chart.timeScale.firstBar).toBeCloseTo(99.9, 6);
+    pointer(chart, "pointerup", plot.midX + 7, plot.midY);
+
+    expect(chart.history.canUndo).toBe(true);
+    chart.undo();
+    expect(chart.timeScale.firstBar).toBeCloseTo(100, 6);
+  });
+
+  it("keeps the right edge for plain wheel and anchors Mod wheel at the cursor", () => {
+    const before = chart.timeScale.barSpacing;
+    const rightBefore = chart.timeScale.firstBar + chart.timeScale.visibleCount;
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100 });
+    expect(chart.timeScale.barSpacing).toBeCloseTo(before * 1.1, 6);
+    expect(chart.timeScale.firstBar + chart.timeScale.visibleCount).toBeCloseTo(rightBefore, 6);
+
+    chart.setViewport({ firstBar: 100, barSpacing: 10 });
+    flushAnimationFrames();
+    const indexBefore = chart.timeScale.indexForX(plot.midX);
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, metaKey: true });
+    expect(chart.timeScale.indexForX(plot.midX)).toBeCloseTo(indexBefore, 0);
+  });
+
+  it("scales the price axis by drag, ignores percent axes and resets on double-click", () => {
+    const axisX = plot.right + 12;
+    const before = chart.priceScale.max - chart.priceScale.min;
+    pointer(chart, "pointerdown", axisX, plot.midY);
+    pointer(chart, "pointermove", axisX, plot.midY + 60);
+    pointer(chart, "pointerup", axisX, plot.midY + 60);
+    expect(chart.priceScale.manual).toBe(true);
+    expect(chart.priceScale.max - chart.priceScale.min).toBeGreaterThan(before);
+
+    expect(chart.history.canUndo).toBe(true);
+    chart.undo();
+    expect(chart.priceScale.manual).toBe(false);
+
+    dispatch(canvas(chart), "dblclick", { clientX: axisX, clientY: plot.midY });
+    expect(chart.priceScale.manual).toBe(false);
+
+    chart.setScaleMode("percent");
+    flushAnimationFrames();
+    const percentBefore = chart.priceScale.max - chart.priceScale.min;
+    pointer(chart, "pointerdown", axisX, plot.midY);
+    pointer(chart, "pointermove", axisX, plot.midY + 60);
+    pointer(chart, "pointerup", axisX, plot.midY + 60);
+    expect(chart.priceScale.max - chart.priceScale.min).toBeCloseTo(percentBefore, 6);
+  });
+
+  it("scales time from the time axis with a fixed right edge and resets on double-click", () => {
+    const y = plot.bottom + 6;
+    const rightBefore = chart.timeScale.firstBar + chart.timeScale.visibleCount;
+    const spacingBefore = chart.timeScale.barSpacing;
+    const defaultVisible = (
+      chart as unknown as { _defaultVisibleBars(): number }
+    )._defaultVisibleBars();
+    const defaultSpacing = chart.timeScale.clampBarSpacing(
+      chart.timeScale.plotWidth / defaultVisible,
+    );
+    pointer(chart, "pointerdown", plot.midX, y);
+    pointer(chart, "pointermove", plot.midX + 120, y);
+    pointer(chart, "pointerup", plot.midX + 120, y);
+    expect(chart.timeScale.barSpacing).not.toBeCloseTo(spacingBefore, 3);
+    expect(chart.timeScale.firstBar + chart.timeScale.visibleCount).toBeCloseTo(rightBefore, 5);
+
+    dispatch(canvas(chart), "dblclick", { clientX: plot.midX, clientY: y });
+    expect(chart.timeScale.barSpacing).toBeCloseTo(defaultSpacing, 6);
+  });
+
+  it("cancels pan on pointercancel and lost capture without leaving a stuck gesture", () => {
+    pointer(chart, "pointerdown", plot.midX, plot.midY);
+    pointer(chart, "pointermove", plot.midX + 40, plot.midY);
+    pointer(chart, "pointermove", plot.midX + 41, plot.midY);
+    expect(chart.timeScale.firstBar).not.toBe(100);
+    pointer(chart, "pointercancel", plot.midX + 41, plot.midY);
+    expect(chart.panning).toBeNull();
+    expect(chart.timeScale.firstBar).toBeCloseTo(100, 6);
+
+    pointer(chart, "pointerdown", plot.midX, plot.midY);
+    pointer(chart, "pointermove", plot.midX + 2, plot.midY);
+    dispatch(canvas(chart), "lostpointercapture", { pointerId: 1 });
+    expect(chart.panning).toBeNull();
+    expect(chart.timeScale.firstBar).toBe(100);
+  });
+
+});

@@ -133,6 +133,8 @@ const NAMED_KEYS = new Set([
 ]);
 
 function canonicalKey(raw: string): string {
+  // A real Space keydown reports key " "; registry bindings use "space".
+  if (raw === " ") return "space";
   const trimmed = raw.trim();
   if (!trimmed) return "";
   const lower = trimmed.toLowerCase();

@@ -9,7 +9,8 @@
 **Evidence window:** 2026-10-24, public TradingView chart + captured bundles
 **Correction round:** 2026-10-24, docs/design only; fixes F1–F11 applied
 **T03a:** 2026-10-24, render-source/invalidation/DPR foundation; committed `da93788`
-**T03b:** 2026-10-24, source migration and item/projection caches; no commit
+**T03b:** 2026-10-24, source migration and item/projection caches; committed `6672757`
+**T03c (incremental):** 2026-10-24, `PriceScale`/`TimeScale` revision counters added and wired into `FrameScope`
 
 ## 1. Scope and questions
 
@@ -862,7 +863,7 @@ Rollback: DPR is an isolated `BoundCanvas` swap. The source migration can fall b
 - `tests/unit/render-source.test.ts` — target clear matrix (cursor/light/drawing), paint/hit comparator, priority override, multi-target views, update-once, error isolation.
 - `tests/unit/render-frame.test.ts` — one rAF, cursor leaves base untouched, base-affecting hover, drawing-only invalidation, DPR resize, resize dedupe.
 
-### 5.2 T03b — source migration and caches (2026-10-24, no commit)
+### 5.2 T03b — source migration and caches (2026-10-24, committed `6672757`)
 
 **Started from:** `da93788` (`feat(charts): add typed render invalidation and exact DPR binding`).
 
@@ -907,10 +908,14 @@ Rollback: DPR is an isolated `BoundCanvas` swap. The source migration can fall b
 
 ### 5.3 Remaining for T03c / downstream
 
+- T03c increment already landed: monotonic `revision` counters on `PriceScale`/`TimeScale` (`src/core/scale.ts`) with `tests/unit/scale.test.ts` coverage, wired into `chart.ts FrameScope.scales`.
+  - Verification at the current shared tree: typecheck exit 0; full suite **67 files / 507 tests** (includes concurrent T07/T08 tests).
+  - Clean `HEAD` + this patch (isolated from concurrent T08 edits): `demo:check` pass at **595.1 KiB / 600 KiB**, visual smoke **5/5 zero diff**.
+  - Shared-tree `demo:check`/visual currently blocked by an unrelated uncommitted T08 `resolveCursor` reference; rerun after T08 lands. T03b's last clean visual run was 5/5 with zero diff.
 - Painters still build their own geometry; the new item/projection caches are consumed by the source item/hit API, not yet by every painter. Moving paint onto cached projected items is T03c/T08 work.
 - `price-lines` and `crosshair` share the `top` target; static price/alert lines are not yet moved to a separate base target. Axis top chips are not a separate axis target.
 - Pane-local base/top canvases, axis canvases, and per-pane masks remain T03c.
-- Chart style/theme/chart-type revisions are now wired into `FrameScope`; scale revisions remain zero until the price/time scale revision work lands.
+- Chart style/theme/chart-type revisions are wired into `FrameScope`; `PriceScale`/`TimeScale` now expose monotonic `revision` counters (with unit coverage) and `FrameScope.scales` reads them.
 - T05b study source/display wiring, T07 gestures, and T08 drawing geometry are untouched.
 - Public compatibility wrappers (`drawGrid`, `drawData`, `drawOverlay`) now assume the caller owns clearing; browser public API cleanup remains T03c.
 

@@ -699,17 +699,17 @@ src/core/interaction/
 src/core/history.ts       // landed (T07a), shared port (T07/T08)
 ```
 
-**T07a status (2026-10-24):** `gestures.ts`, `interaction/types.ts`, and
-`history.ts` are implemented with tests. The controller modules and the
-optional file split of `gestures.ts` remain T07b. Existing `gestures.ts`
-exports, including the legacy `classifyWheel`/`normalizeWheelDelta` shape, are
-preserved so the current chart path still compiles; `shouldStartPan` is now
-strict (`> 5`), so the un-wired chart path loses its 5 px pan until T07b
-switches it to `resolvePanStart`.
+**T07b status (2026-10-24):** `pointer-session`, `wheel-controller`, and
+`axis-controller` are wired into `AtlasChart` with one-undo viewport
+transactions through the existing `CommandStack`. `history.ts`,
+`keyboard-controller.ts`, `cursor-controller.ts`, and
+`viewport-transaction.ts` remain implemented and tested but unwired for T07c.
+Legacy `classifyWheel`/`shouldStartPan` were removed as replaced; the strict
+`> 5`/crossing-anchor logic now lives in `pointer-session`. Pinch, cursor,
+keyboard parity, splitter, and kinetic work are T07c.
 
-`gestures.ts` stays as the pure kinematics module (`decayVelocity`,
-`velocityFromSamples`, `panDistanceForVelocity`) and re-exports the new
-classifiers during migration, so existing imports and tests keep working.
+`gestures.ts` stays as the pure math module (`WheelAccumulator`, notch/axis/
+pinch helpers, and the legacy kinematics exports reserved for T07c).
 
 ### 6.3 Session reducer
 
@@ -948,6 +948,57 @@ overscroll/spring (T02).
 ---
 
 ## 8. Implementation log
+
+### T07b — gesture wiring, split under the 600 KiB cap (2026-10-24)
+
+**Status:** implemented as a split. The full T07b brief did not fit the fixed
+demo budget, so T07c carries the remaining controller and polish work. No
+commit.
+
+**Landed in `chart.ts` + controllers**
+
+- `src/core/interaction/pointer-session.ts`: strict `> 5` Manhattan, crossing
+  anchor (pre-threshold delta discarded), down-point click (D2), cancel.
+- `src/core/interaction/wheel-controller.ts`: `WheelAccumulator` wiring (100 ms
+  reset, accumulated 3:1, 80 px/notch, ±10% per event), plain right-edge zoom
+  vs Mod cursor anchoring, price-axis 15 px/notch + damped ratio, time-axis
+  wheel ignored before the controller.
+- `src/core/interaction/axis-controller.ts`: price damped ratio, time
+  `(W−x)/(W−startX)` with a fixed right edge, percent price-axis no-op.
+- Viewport transactions: one snapshot/undo per completed pan, wheel, or axis
+  gesture through the existing `CommandStack`; no-op commits push nothing;
+  `pointercancel`/`lostpointercapture`/blur abort. Price-wheel merge and the
+  shared `HistoryPort` integration are T07c.
+- Typed invalidation only in interaction paths (`viewport`, `axis`, `cursor`,
+  `drawing`); legacy string channels are translated by the `_invalidate`
+  helper. `classifyWheel`/`shouldStartPan` and the old axis-drag method were
+  removed as replaced.
+- Price/time axis double-click resets and the time-axis wheel guard are kept.
+- Demo graph contains only the imported controllers: `pointer-session`,
+  `wheel-controller`, `axis-controller`. `history.ts`, `keyboard-controller.ts`,
+  `cursor-controller.ts`, and `viewport-transaction.ts` are present and tested
+  but not imported by the demo build (tree-shaken).
+
+**Deferred to T07c**
+
+- `HistoryPort` integration, price-wheel 1,000 ms merge, selection snapshots.
+- Keyboard controller wiring (registry routing, 1-bar repeat, Mod+Arrow zoom,
+  focus/input guard); the previous handler remains active.
+- Cursor controller/hover matrix; pinch/touch; `visibilitychange` cancel;
+  splitter controllers; inertia/kinetic; Mod+double-click collapse; wheel-mode
+  "pan" setting; platform-specific Mod nuance beyond the current `_platform`.
+
+**Verification**
+
+```bash
+pnpm --filter @terminal/charts typecheck   # pass
+pnpm --filter @terminal/charts test        # 67 files, 500 tests pass
+pnpm --filter @terminal/charts demo:check  # pass; 614,342 bytes (599.9 KiB)
+pnpm --filter @terminal/charts test:visual:smoke  # 5 passed
+```
+
+Exact size: **614,342 bytes** against the 614,400-byte (600 KiB) cap — 58 bytes
+of headroom. No goldens were regenerated. No T08/T03 files were edited.
 
 ### T07a — pure gesture math, axis formulas, shared history port (2026-10-24)
 

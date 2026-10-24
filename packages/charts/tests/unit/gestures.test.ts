@@ -1,49 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  PAN_THRESHOLD_PX,
   WheelAccumulator,
-  classifyWheel,
   decayVelocity,
-  normalizeWheelDelta,
   normalizeWheelNotches,
   pinchMidpoint,
   pinchScale,
   pinchZoomStep,
   priceAxisDragRatio,
   priceAxisWheelAnchorY,
-  resolvePanStart,
   scaleRangeAroundCenter,
-  shouldStartPan,
   timeAxisScaleRatio,
   velocityFromSamples,
-  zoomFactor,
   zoomFactorFromNotches,
 } from "../../src/core/gestures.js";
-
-describe("pan threshold", () => {
-  it("treats 5 px as a press and 6 px as the drag crossing", () => {
-    expect(PAN_THRESHOLD_PX).toBe(5);
-    expect(shouldStartPan(4, 0)).toBe(false);
-    expect(shouldStartPan(5, 0)).toBe(false);
-    expect(shouldStartPan(6, 0)).toBe(true);
-    expect(shouldStartPan(3, 3)).toBe(true);
-    expect(shouldStartPan(2, 2)).toBe(false);
-  });
-
-  it("anchors at the crossing point and discards pre-threshold movement", () => {
-    expect(resolvePanStart({ x: 0, y: 0 }, { x: 4, y: 0 })).toEqual({ active: false, anchor: null });
-    expect(resolvePanStart({ x: 0, y: 0 }, { x: 5, y: 0 })).toEqual({ active: false, anchor: null });
-    expect(resolvePanStart({ x: 0, y: 0 }, { x: 6, y: 0 })).toEqual({
-      active: true,
-      anchor: { x: 6, y: 0 },
-    });
-    expect(resolvePanStart({ x: 10, y: 10 }, { x: 13, y: 13 })).toEqual({
-      active: true,
-      anchor: { x: 13, y: 13 },
-    });
-  });
-});
 
 describe("wheel normalization", () => {
   it("converts raw deltas to notches (raw / 100, line x32, page x120)", () => {
@@ -53,18 +23,11 @@ describe("wheel normalization", () => {
     expect(normalizeWheelNotches(0, 0)).toBe(0);
   });
 
-  it("keeps the legacy pixel normalization equivalent to notches x100", () => {
-    expect(normalizeWheelDelta(3, 0, 800)).toBe(3);
-    expect(normalizeWheelDelta(2, 1, 800)).toBe(64);
-    expect(normalizeWheelDelta(1, 2, 800)).toBe(120);
-  });
-
   it("caps zoom at one 10% step per event", () => {
     expect(zoomFactorFromNotches(-1)).toBeCloseTo(1.1);
     expect(zoomFactorFromNotches(-10)).toBeCloseTo(1.1);
     expect(zoomFactorFromNotches(1)).toBeCloseTo(0.9);
     expect(zoomFactorFromNotches(0.1)).toBeCloseTo(0.99);
-    expect(zoomFactor(-100)).toBeCloseTo(1.1);
   });
 });
 
@@ -179,14 +142,6 @@ describe("wheel accumulator", () => {
     });
   });
 
-  it("keeps the legacy stateless classifier behavior", () => {
-    expect(classifyWheel({ deltaX: 0, deltaY: -100, deltaMode: 0 }).kind).toBe("zoom");
-    expect(classifyWheel({ deltaX: 80, deltaY: 10, deltaMode: 0 }).kind).toBe("pan");
-    expect(classifyWheel({ deltaX: 0, deltaY: -100, deltaMode: 0, shiftKey: true }).kind).toBe("pan");
-    expect(classifyWheel({ deltaX: 0, deltaY: -100, deltaMode: 0, ctrlKey: true }).factor).toBeGreaterThan(1);
-    expect(classifyWheel({ deltaX: 0, deltaY: -1000, deltaMode: 0 }).factor).toBeCloseTo(1.1);
-    expect(classifyWheel({ deltaX: 0, deltaY: 1000, deltaMode: 0 }).factor).toBeCloseTo(0.9);
-  });
 });
 
 describe("axis formulas", () => {

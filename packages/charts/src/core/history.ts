@@ -61,6 +61,8 @@ export interface HistoryOptions {
   selection?: HistorySelectionAdapter;
   /** Injectable clock for merge-window tests. */
   now?: () => number;
+  /** Called after a push, undo, redo or clear. */
+  onChange?: () => void;
 }
 
 interface ActiveTransaction {
@@ -132,12 +134,14 @@ export class HistoryPort {
   private readonly maxBytes: number;
   private readonly selection: HistorySelectionAdapter | null;
   private readonly now: () => number;
+  private readonly onChange: (() => void) | null;
 
   constructor(options: HistoryOptions = {}) {
     this.limit = Math.max(1, Math.floor(options.limit ?? DEFAULT_LIMIT));
     this.maxBytes = options.maxBytes ?? Number.POSITIVE_INFINITY;
     this.selection = options.selection ?? null;
     this.now = options.now ?? (() => Date.now());
+    this.onChange = options.onChange ?? null;
   }
 
   get canUndo(): boolean {
@@ -256,6 +260,7 @@ export class HistoryPort {
     if (!command) return false;
     command.undo();
     this.redoStack.push(command);
+    this.notify();
     return true;
   }
 
@@ -264,12 +269,14 @@ export class HistoryPort {
     if (!command) return false;
     command.do();
     this.undoStack.push(command);
+    this.notify();
     return true;
   }
 
   clear(): void {
     this.undoStack.length = 0;
     this.redoStack.length = 0;
+    this.notify();
   }
 
   private push(entry: HistoryCommand): void {
@@ -295,6 +302,7 @@ export class HistoryPort {
     }
     this.redoStack.length = 0;
     this.trim();
+    this.notify();
   }
 
   private trim(): void {
@@ -306,6 +314,10 @@ export class HistoryPort {
       if (!removed) break;
       total -= removed.byteSize;
     }
+  }
+
+  private notify(): void {
+    this.onChange?.();
   }
 
   private captureSelection(): SelectionSnapshot | null {

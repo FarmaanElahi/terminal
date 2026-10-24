@@ -48,7 +48,8 @@ export interface GestureModifiers {
 export interface TimeViewportSnapshot {
   firstBar: number;
   barSpacing: number;
-  rightOffset: number;
+  /** Derived empty-bars offset; optional because firstBar+spacing is authoritative. */
+  rightOffset?: number;
   rightOffsetPct?: number | null;
   baseIndex?: number;
 }
@@ -56,16 +57,17 @@ export interface TimeViewportSnapshot {
 export interface PriceScaleSnapshot {
   paneId: string;
   scaleId: string;
-  side: PriceScaleSide;
-  mode: PriceScaleMode;
+  /** Optional descriptive metadata; restore only needs range/auto. */
+  side?: PriceScaleSide;
+  mode?: PriceScaleMode;
   autoScale: boolean;
   min: number;
   max: number;
 }
 
 /** Multi-pane viewport snapshot consumed by the history transaction port. */
-export interface ViewportSnapshot {
-  time: TimeViewportSnapshot;
+export interface InteractionViewportSnapshot {
+  time: TimeViewportSnapshot | null;
   scales: readonly PriceScaleSnapshot[];
 }
 

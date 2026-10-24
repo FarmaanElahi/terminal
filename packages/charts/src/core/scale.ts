@@ -33,15 +33,24 @@ export class PriceScale {
   labelMode: "price" | "percent" | "volume" = "price";
   /** True after a user drag-to-scale operation. */
   manual = false;
+  /** Monotonic projection revision for render-cache keys. */
+  revision = 0;
+
+  private _touch(): void {
+    this.revision += 1;
+  }
 
   setBounds(top: number, height: number): void {
+    if (this.top !== top || this.height !== Math.max(1, height)) this._touch();
     this.top = top;
     this.height = Math.max(1, height);
   }
 
   setMode(mode: PriceScaleMode, base: number | null = null): void {
+    const nextBase = mode === "percent" ? base : null;
+    if (this.mode !== mode || this.base !== nextBase) this._touch();
     this.mode = mode;
-    this.base = mode === "percent" ? base : null;
+    this.base = nextBase;
   }
 
   project(price: number): number {
@@ -92,6 +101,7 @@ export class PriceScale {
     this.min = lo - (range * bottom) / visible;
     this.max = hi + (range * top) / visible;
     this.manual = false;
+    this._touch();
   }
 
   /** Give the scale a price range. Padding is a fraction of the range. */
@@ -127,6 +137,7 @@ export class PriceScale {
     this.min = lo - range * bottom;
     this.max = hi + range * top;
     this.manual = false;
+    this._touch();
   }
 
   /** User-driven vertical zoom or pan; survives autoscale until cleared. */
@@ -136,6 +147,7 @@ export class PriceScale {
   }
 
   clearManualRange(): void {
+    if (this.manual) this._touch();
     this.manual = false;
   }
 
@@ -193,6 +205,8 @@ export class TimeScale {
   plotWidth = 100;
   barSpacing = 8;
   firstBar = 0;
+  /** Monotonic projection revision for render-cache keys. */
+  revision = 0;
   /** Resting empty bars before the first data bar. */
   marginLeft = 5;
   /** Resting empty bars after the last data bar. */
@@ -203,8 +217,10 @@ export class TimeScale {
   limitRight = 500;
 
   setBounds(left: number, width: number): void {
+    const nextWidth = Math.max(1, width);
+    if (this.plotLeft !== left || this.plotWidth !== nextWidth) this.revision += 1;
     this.plotLeft = left;
-    this.plotWidth = Math.max(1, width);
+    this.plotWidth = nextWidth;
   }
 
   get visibleCount(): number {
@@ -242,12 +258,15 @@ export class TimeScale {
     rightLimit = this.limitRight,
     leftLimit = this.limitLeft,
   ): void {
+    const before = this.firstBar;
     const minFirst = -Math.max(0, leftLimit);
     const maxFirst = Math.max(minFirst, length - this.visibleCount + Math.max(0, rightLimit));
     this.firstBar = clamp(this.firstBar, minFirst, maxFirst);
+    if (this.firstBar !== before) this.revision += 1;
   }
 
   panByPixels(dx: number): void {
+    if (dx !== 0 && Number.isFinite(dx)) this.revision += 1;
     this.firstBar -= dx / this.barSpacing;
   }
 
@@ -261,6 +280,7 @@ export class TimeScale {
     this.barSpacing = nextSpacing;
     this.firstBar = anchorIndex - (anchorX - this.plotLeft) / this.barSpacing + 0.5;
     this.clampToData(length);
+    this.revision += 1;
     return true;
   }
 
@@ -269,6 +289,7 @@ export class TimeScale {
     this.barSpacing = this.clampBarSpacing(this.plotWidth / Math.max(1, visibleBars));
     this.firstBar = length - this.visibleCount + Math.max(0, rightMargin);
     this.clampToData(length);
+    this.revision += 1;
   }
 
   /** True when the viewport is still at the configured latest-bar margin. */

@@ -264,4 +264,29 @@ describe("scale", () => {
     closeTo(chart.index, 10);
     closeTo(chart.price, 150);
   });
+
+  it("bumps price and time revisions only for real projection changes", () => {
+    const price = new PriceScale();
+    const time = new TimeScale();
+    const priceStart = price.revision;
+    const timeStart = time.revision;
+
+    price.setBounds(10, 200);
+    price.setBounds(10, 200);
+    expect(price.revision).toBe(priceStart + 1);
+    price.setPriceRange(100, 200, 0);
+    expect(price.revision).toBeGreaterThan(priceStart + 1);
+    price.clearManualRange();
+    expect(price.revision).toBeGreaterThan(priceStart + 1);
+
+    time.setBounds(0, 800);
+    time.setBounds(0, 800);
+    expect(time.revision).toBe(timeStart + 1);
+    time.panByPixels(0);
+    expect(time.revision).toBe(timeStart + 1);
+    time.panByPixels(-10);
+    expect(time.revision).toBe(timeStart + 2);
+    time.zoomAt(1.2, 400, 1000);
+    expect(time.revision).toBeGreaterThan(timeStart + 2);
+  });
 });

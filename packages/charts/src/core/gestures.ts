@@ -1,24 +1,5 @@
 /** Pure gesture classifiers and kinematics. No DOM or chart state. */
 
-export interface WheelInput {
-  deltaX: number;
-  deltaY: number;
-  deltaMode: number;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-  shiftKey?: boolean;
-}
-
-export interface WheelDecision {
-  kind: "pan" | "zoom";
-  /** Horizontal pixel delta for pan decisions. */
-  dx: number;
-  /** Normalized vertical pixel delta. */
-  dy: number;
-  /** Multiplicative zoom factor for zoom decisions. */
-  factor: number;
-}
-
 export interface PanSample {
   x: number;
   time: number;
@@ -63,14 +44,6 @@ export interface WheelIntent {
   handled: boolean;
 }
 
-export interface PanStartDecision {
-  active: boolean;
-  /** Position at which the drag crossed the threshold (null while inactive). */
-  anchor: GesturePoint | null;
-}
-
-/** Reference pan threshold. The crossing test is strict (`> threshold`). */
-export const PAN_THRESHOLD_PX = 5;
 /** One wheel "notch" is 100 raw wheel pixels. */
 export const WHEEL_NOTCH_PX = 100;
 /** DOM_DELTA_LINE factor, applied after the notch conversion. */
@@ -111,37 +84,6 @@ export function normalizeWheelNotches(delta: number, deltaMode: number): number 
   if (deltaMode === 1) return notches * WHEEL_LINE_FACTOR;
   if (deltaMode === 2) return notches * WHEEL_PAGE_FACTOR;
   return notches;
-}
-
-/**
- * Legacy pixel normalization kept for compatibility with the pre-T07b chart
- * path. Equivalent to `normalizeWheelNotches(...) * 100`.
- */
-export function normalizeWheelDelta(delta: number, deltaMode: number, _pageSize: number): number {
-  return normalizeWheelNotches(delta, deltaMode) * WHEEL_NOTCH_PX;
-}
-
-/**
- * Classify a single wheel/trackpad event in the legacy (stateless) shape.
- *
- * New code should use `WheelAccumulator`, which applies the 100 ms accumulator,
- * the accumulated 3:1 axis lock, platform Shift handling and the zoom anchor.
- */
-export function classifyWheel(input: WheelInput, pageSize = 0): WheelDecision {
-  const dx = normalizeWheelDelta(input.deltaX, input.deltaMode, pageSize);
-  const dy = normalizeWheelDelta(input.deltaY, input.deltaMode, pageSize);
-  if (input.ctrlKey || input.metaKey) {
-    return { kind: "zoom", dx, dy, factor: zoomFactor(dy) };
-  }
-  if (input.shiftKey || Math.abs(dx) > Math.abs(dy) * WHEEL_AXIS_LOCK_RATIO) {
-    return { kind: "pan", dx: input.shiftKey && dx === 0 ? dy : dx, dy, factor: 1 };
-  }
-  return { kind: "zoom", dx, dy, factor: zoomFactor(dy) };
-}
-
-/** Zoom factor from a pixel delta (legacy: delta / 100 notches). */
-export function zoomFactor(deltaY: number): number {
-  return zoomFactorFromNotches(deltaY / WHEEL_NOTCH_PX);
 }
 
 /** Zoom factor from notches, capped at one 10% step per event. */
@@ -218,24 +160,6 @@ export class WheelAccumulator {
       handled: panPx !== 0 || zoomFactor !== 1,
     };
   }
-}
-
-/**
- * Resolve whether a press has crossed the pan threshold.
- *
- * Strictly greater than `threshold` (5 px by default), so 5 px is still a
- * press/click and 6 px starts the drag. The returned anchor is the position at
- * the crossing event; pre-threshold movement is discarded by the caller.
- */
-export function resolvePanStart(
-  down: GesturePoint,
-  current: GesturePoint,
-  threshold = PAN_THRESHOLD_PX,
-): PanStartDecision {
-  if (!shouldStartPan(current.x - down.x, current.y - down.y, threshold)) {
-    return { active: false, anchor: null };
-  }
-  return { active: true, anchor: { x: current.x, y: current.y } };
 }
 
 /**
@@ -334,11 +258,6 @@ export function velocityFromSamples(samples: readonly PanSample[], windowMs = 80
   if (!first || last.time <= first.time) return 0;
   const velocity = (last.x - first.x) / (last.time - first.time);
   return Math.max(-6, Math.min(6, velocity));
-}
-
-/** Strict Manhattan threshold: 5 px is still a click, 6 px starts a drag. */
-export function shouldStartPan(dx: number, dy: number, threshold = PAN_THRESHOLD_PX): boolean {
-  return Math.abs(dx) + Math.abs(dy) > threshold;
 }
 
 export function panDistanceForVelocity(velocity: number, elapsedMs: number): number {

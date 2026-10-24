@@ -1057,6 +1057,35 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 12. **Study panes and visual goldens.** Study panes retain legacy range padding in Step 2; height margins there are Step 2b. The main 10/8 default changed `initial-dark` from `70/44` to `68/46`; the five provisional T12 goldens were refreshed and are stable (25/25).
 13. **Public page volatility.** The live chart is a continuously changing product. Observations are pinned to 2026-10-24 and the listed screenshots; they are not a stable oracle for future builds.
 
+### 9.0 Compare model evidence (REA, 2026-10-25)
+
+REA analyzed the captured TradingView bundles (`ev_81af3f8006170d91083f681ad32021a7d3a722f26d62eb874fa79f89700268ae`,
+parent `ev_a6b2bb5ae8b42fc7ce6620b3e483b8e5556a0ada24896597adc70d7079b3cb34`).
+The semantic graph hit a result-budget limit for the large bundles, but the
+selected-file static facts and the literal bytes were retained.
+
+Confirmed:
+
+- `studies.6e4807d695c2b31d2cde.js:77178` maps
+  `Compare@tv-basicstudies` → `STD;Compare` in the study implementation table.
+- `22240.69a6062e1d9b14715f04.js:670557` handles the standard
+  `Compare@tv-basicstudies` insertion as a study. The generic insertion path
+  places `is_price_study` sources in the main pane and creates a separate pane
+  otherwise; the Compare branch forces the main series price scale to percentage.
+- `22240.69a6062e1d9b14715f04.js:901040` implements compare-as-overlay with a
+  forced `Overlay@tv-basicstudies` study, `setPreferredPriceScale("as-series")`,
+  and percentage target-scale mode.
+- `22240.69a6062e1d9b14715f04.js:121216` moves a pasted compare source to the
+  main price scale and sets percentage mode.
+- `59000.b41d687c9d2c6a87c495.js:98023` explicitly treats
+  `Compare@tv-basicstudies` as a study in study visibility/value logic.
+
+Conclusion: **TradingView models Compare as a study/indicator**, not as Atlas's
+separate `CompareSeries` source. Standard Compare is a price study placed on the
+main pane by default; compare-as-overlay is a distinct Overlay study with an
+`as-series` price scale. Independent pane/scale UI for standard Compare was not
+observed in this capture.
+
 ### 9.1 Compare scale capability blocker (2026-10-25)
 
 Verified current behavior against the compare/scale code and targeted tests

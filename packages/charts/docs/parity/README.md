@@ -13,7 +13,7 @@ Template: `TEMPLATE.md`
 | T02 | Scales/axes/viewport | complete | PASS | Step 2 committed | Step 4 gated |
 | T03 | Render/invalidation/DPR | complete | PASS | T03a/b + revision increment committed | T03c pane canvases |
 | T04 | Chart types/volume/themes | pending | — | — | — |
-| T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a committed | live value parity blocked |
+| T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a + T05b cache committed | worker/tail/profiles; live parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
 | T07 | Gestures/commands | complete | PASS | T07a/b + keyboard/cursor wired | T07c history/touch/polish |
 | T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a/b committed | T08c preview; live-gated UI/group/alerts |

@@ -24,15 +24,35 @@ function validateInputs(definition: StudyDefinition, instance: StudyInstance): s
 export interface StudyEngineOptions {
   registry?: StudyRegistry;
   runtime?: StudyRuntime;
+  /** Maximum cached evaluations; LRU eviction. */
+  cacheSize?: number;
+}
+
+interface StudyCacheEntry {
+  key: string;
+  evaluation: StudyEvaluation;
+}
+
+export interface StudyCacheStats {
+  size: number;
+  hits: number;
+  misses: number;
+  evictions: number;
 }
 
 export class StudyEngine {
   readonly registry: StudyRegistry;
   readonly runtime: StudyRuntime;
+  readonly cacheSize: number;
+  private readonly _cache = new Map<string, StudyCacheEntry>();
+  private _hits = 0;
+  private _misses = 0;
+  private _evictions = 0;
 
   constructor(options: StudyEngineOptions = {}) {
     this.registry = options.registry ?? studyRegistry;
     this.runtime = options.runtime ?? nativeStudyRuntime;
+    this.cacheSize = Math.max(0, options.cacheSize ?? 256);
   }
 
   evaluate(instances: readonly StudyInstance[], context: StudyContext, signal?: AbortSignal): StudyEvaluation[] {
@@ -66,6 +86,17 @@ export class StudyEngine {
         durationMs: 0,
       };
     }
+    const cacheKey = this._cacheKey(instance, definition, inputs, context);
+    if (this.cacheSize > 0) {
+      const cached = this._cache.get(cacheKey);
+      if (cached) {
+        this._hits += 1;
+        this._cache.delete(cacheKey);
+        this._cache.set(cacheKey, cached);
+        return { ...cached.evaluation, instance };
+      }
+    }
+    if (this.cacheSize > 0) this._misses += 1;
     const input: StudyRuntimeInput = {
       bars: context.bars,
       symbol: context.symbol,
@@ -77,7 +108,7 @@ export class StudyEngine {
     const start = performance.now();
     try {
       const executed: StudyRuntimeResult = this.runtime.execute(definition, input, signal);
-      return {
+      const evaluation: StudyEvaluation = {
         instance,
         definition,
         result: normalizeResult(executed.result, context.bars.length),
@@ -85,9 +116,11 @@ export class StudyEngine {
         warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: executed.meta.durationMs,
       };
+      this._remember(cacheKey, evaluation);
+      return evaluation;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      return {
+      const evaluation: StudyEvaluation = {
         instance,
         definition,
         result: { plots: {} },
@@ -95,7 +128,58 @@ export class StudyEngine {
         warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: performance.now() - start,
       };
+      this._remember(cacheKey, evaluation);
+      return evaluation;
     }
+  }
+
+  clearCache(): void {
+    this._cache.clear();
+    this._hits = 0;
+    this._misses = 0;
+    this._evictions = 0;
+  }
+
+  cacheStats(): StudyCacheStats {
+    return { size: this._cache.size, hits: this._hits, misses: this._misses, evictions: this._evictions };
+  }
+
+  private _remember(key: string, evaluation: StudyEvaluation): void {
+    if (this.cacheSize <= 0) return;
+    if (this._cache.has(key)) this._cache.delete(key);
+    this._cache.set(key, { key, evaluation });
+    while (this._cache.size > this.cacheSize) {
+      const oldest = this._cache.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this._cache.delete(oldest);
+      this._evictions += 1;
+    }
+  }
+
+  private _cacheKey(
+    instance: StudyInstance,
+    definition: StudyDefinition,
+    inputs: StudyInstance["inputs"],
+    context: StudyContext,
+  ): string {
+    const last = context.bars[context.bars.length - 1];
+    const first = context.bars[0];
+    return [
+      instance.id,
+      definition.id,
+      definition.version ?? "1",
+      JSON.stringify(inputs),
+      context.revision ?? "",
+      context.symbol.symbol,
+      formatTimeframe(context.timeframe),
+      context.visible.from,
+      context.visible.to,
+      context.bars.length,
+      first?.t ?? "",
+      last?.t ?? "",
+      last?.c ?? "",
+      context.session.timezone,
+    ].join("|");
   }
 }
 

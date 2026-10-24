@@ -394,6 +394,8 @@ export interface StudyContext {
   timeframe: Timeframe;
   session: SessionInfo;
   visible: VisibleRange;
+  /** Caller-owned data/style revision. Used by engine caching, not by formulas. */
+  revision?: number | string;
 }
 
 export interface StudyDefinition {

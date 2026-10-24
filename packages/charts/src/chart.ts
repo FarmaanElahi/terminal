@@ -1781,6 +1781,7 @@ export class AtlasChart {
       timeframe: this.timeframe,
       session: symbolSession(this.symbol),
       visible,
+      revision: `${prepared.revision}|${this.store.revision}|${this.replay?.cursor ?? ""}`,
     };
     this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
     if (this.layout) {

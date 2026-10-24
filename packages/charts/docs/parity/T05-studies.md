@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; static T05a implemented; T05b pending  
+**Status:** conditional Gate A PASS; P0-2b applied; static T05a and T05b cache slice implemented; T05b runtime/worker/profiles pending  
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1543,3 +1543,26 @@ T05a is implemented. T05b remains: source/display wiring, runtime cache/tail,
 worker, profiles/render items, and chart/render integration. The execution-board
 live gate is still **not** met: the five-study matrix and TV-default parity are
 blocked.
+
+
+## 9. T05b cache slice (2026-10-25)
+
+Implemented the runtime-cache part of G08:
+
+- `StudyContext.revision` is caller-owned and ignored by formulas.
+- `StudyEngine` keeps an LRU evaluation cache (default 256, configurable,
+  `clearCache()`, `cacheStats()`). Keys cover instance identity, study type and
+  descriptor version, normalized inputs, caller revision, symbol/timeframe,
+  visible range, bar count/edges, and session timezone.
+- `AtlasChart` passes `prepared.revision|store.revision|replay.cursor` into the
+  context, so replacing a bar, changing chart type/source, or moving replay
+  invalidates the right entries while unchanged studies reuse results.
+- Errors are cached too; a failed evaluation with the same identity does not
+  rerun on every frame.
+
+Verified: typecheck; **70 files / 526 tests**; `demo:check` **622.6 KiB / 640**.
+
+Remaining T05b: incremental tail splice, viewport-only recalculation, worker
+protocol/cancellation/transfer, profile math/render items, legend/alert runtime
+wiring, and chart/render item consumption. Live value/default/alert parity stays
+blocked by the missing five-study matrix.

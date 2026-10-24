@@ -15,7 +15,7 @@ Template: `TEMPLATE.md`
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a + cache/viewport/profile slices | worker/tail; indicator axis/price-line parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | compare is main-scale-only | blocked on pane/scale work |
-| T07 | Gestures/commands | complete | PASS | T07a/b + history/cursor/splitter/pinch/inertia/wheel-mode | Mod+double-click polish |
+| T07 | Gestures/commands | complete | PASS | T07a/b + history/cursor/splitter/pinch/inertia/wheel-mode/collapse | platform/selection polish |
 | T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a/b/c/d; DrawingSource wired | live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | complete | PASS | committed | plan-gated surfaces |
 | T10 | Persistence/workspace/templates | frozen | deferred to post-spine | — | live save/template gap |

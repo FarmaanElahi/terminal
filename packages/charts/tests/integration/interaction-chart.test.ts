@@ -400,4 +400,21 @@ describe("chart gesture wiring", () => {
     expect(chart.history.undoDepth).toBe(1);
   });
 
+  it("collapses a pane on Mod+double-click", () => {
+    chart.addStudy("rsi");
+    flushAnimationFrames();
+    const main = chart.paneLayout.panes.find((pane) => pane.main);
+    if (!main) throw new Error("missing main pane");
+    dispatch(canvas(chart), "dblclick", {
+      clientX: plot.midX,
+      clientY: plot.midY,
+      metaKey: true,
+      ctrlKey: false,
+    });
+    flushAnimationFrames();
+    expect(chart.paneLayout.panes.find((pane) => pane.id === main.id)?.collapsed).toBe(true);
+    expect(chart.togglePaneCollapsed(main.id)).toBe(true);
+    expect(chart.paneLayout.panes.find((pane) => pane.id === main.id)?.collapsed).toBe(false);
+  });
+
 });

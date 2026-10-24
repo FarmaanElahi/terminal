@@ -3596,7 +3596,8 @@ export class AtlasChart {
     }
     const pane = this._paneAt(point);
     if (pane) {
-      this.toggleMaximizePane(pane.id);
+      if (event.metaKey || event.ctrlKey) this.togglePaneCollapsed(pane.id);
+      else this.toggleMaximizePane(pane.id);
       return;
     }
     if (!insidePlot) return;

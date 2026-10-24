@@ -5,6 +5,7 @@ import {
   DRAWING_Z_ORDER_STEP,
   DrawingSource,
   compareDrawingZOrder,
+  createDrawingSources,
   createDrawingSource,
   groupParentId,
   nextDrawingZOrder,
@@ -154,4 +155,16 @@ describe("numeric z-order", () => {
       ]).map((source) => source.id),
     ).toEqual(["a", "b"]);
   });
+  it("builds paint/hit sources with array fallback for missing z-order", () => {
+    const first = { ...sourceDrawing(), id: "first", zOrder: undefined };
+    const second = { ...sourceDrawing(), id: "second", zOrder: undefined };
+    expect(createDrawingSources([first, second]).map((entry) => entry.id)).toEqual(["first", "second"]);
+    expect(
+      createDrawingSources([
+        { ...first, zOrder: 20 },
+        { ...second, zOrder: 10 },
+      ]).map((entry) => entry.id),
+    ).toEqual(["second", "first"]);
+  });
+
 });

@@ -105,7 +105,8 @@ import {
   serializeDrawingDocument,
 } from "./core/drawings.js";
 import type { DrawingCapabilities, DrawingPatch, DrawingSettingsTab, DrawingToolDefinition } from "./core/drawings.js";
-import { buildDrawingGeometry, hitTestDrawingGeometry } from "./core/drawing-geometry.js";
+import { buildDrawingGeometry } from "./core/drawing-geometry.js";
+import { createDrawingSources } from "./core/drawing-source.js";
 import { SHORTCUTS } from "./core/shortcuts.js";
 import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
@@ -3649,12 +3650,17 @@ export class AtlasChart {
   private _drawingAt(point: ChartPoint, _tolerance = 6): Drawing | null {
     const projection = this._drawingProjection();
     if (!projection) return null;
-    for (let index = this.drawings.length - 1; index >= 0; index -= 1) {
-      const drawing = this.drawings[index];
-      if (!drawing || drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) continue;
-      const geometry = buildDrawingGeometry(drawing, projection);
-      if (!geometry.visible) continue;
-      if (hitTestDrawingGeometry(geometry, point, { lineWidth: effectiveDrawingStyle(drawing).width })) {
+    const sources = createDrawingSources(this.drawings);
+    for (let index = sources.length - 1; index >= 0; index -= 1) {
+      const source = sources[index];
+      if (!source) continue;
+      const drawing = source.drawing;
+      if (drawing.hidden || !isDrawingVisibleForTimeframe(drawing, this.timeframe)) continue;
+      if (
+        source.hitTest(projection, point, {
+          lineWidth: effectiveDrawingStyle(drawing).width,
+        })
+      ) {
         return drawing;
       }
     }

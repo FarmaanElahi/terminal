@@ -2,6 +2,7 @@ import { clamp, formatAxisDate, formatCrosshairDate } from "../core/utils.js";
 import { roundRect } from "./canvas.js";
 import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimeframe } from "../core/drawings.js";
 import { buildDrawingGeometry } from "../core/drawing-geometry.js";
+import { createDrawingSources } from "../core/drawing-source.js";
 import type { DrawingGeometry, DrawingPrimitive, DrawingProjection } from "../core/drawing-geometry.js";
 import { timeTicks } from "../core/scale.js";
 import { isMonthOrLongerTimeframe } from "../core/timeframe.js";
@@ -1263,9 +1264,10 @@ export function drawDrawings(ctx: CanvasRenderingContext2D, state: RenderState):
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  for (const drawing of drawings) {
+  for (const source of createDrawingSources(drawings)) {
+    const drawing = source.drawing;
     if (drawing.hidden || !isDrawingVisibleForTimeframe(drawing, timeframe)) continue;
-    const geometry = buildDrawingGeometry(drawing, projection);
+    const geometry = source.geometry(projection);
     if (!geometry.visible) continue;
     const selected = drawing.id === selectedId;
     const style = effectiveDrawingStyle(drawing);

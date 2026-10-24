@@ -723,7 +723,7 @@ methods or a widened patch contract.
 | `src/render/renderer.ts` geometry painter | **Removed** `drawDrawingShape`/`fillDrawingShape`; committed and provisional paint use `DrawingGeometry` primitives | Keep one geometry path; no per-tool switch | Per-tool goldens |
 | `src/render/renderer.ts` `drawTextLabel` | Single line, fixed min 44×22, no wrap, chip background | Measured multiline text box, wrap, padding, background/border, tail/leader for callout; labels on hline/vline/rect/ellipse/channel | Text/callout and shape-label goldens |
 | `src/render/renderer.ts` `drawEndpoint`/`drawArrowHead` | Atlas endpoint decorations; arrowhead fixed size option | Align with line-end enum; arrowhead derived from line width; `square` is extension-only | Endpoint tests |
-| `src/chart.ts` `_drawingAt` | Reverse array order, 6 px, no pane | Reverse z-order within pane; `DrawingSource.hitTest`; mode tolerance; pane gate | Hit probes |
+| `src/chart.ts` `_drawingAt` | Uses `DrawingSource.hitTest` in reverse z-order; geometry tolerance and pane authority | Keep one geometry/hit path | Hit probes |
 | `src/chart.ts` `_selectedHandleAt` | Only raw anchors, 10 px, no roles | Use geometry handles (corner/edge/midpoint/radius/opposite-radius/wrap/rotation) with role cursors | Handle probes |
 | `src/chart.ts` `_handlePointerDown`/`Move`/`Up` | Body translate by time/price delta; anchor edit by index; no modifiers | Add 45° snap, magnet, clone modifier, marquee, group transform, pane-valid drag; hover state feeds handle visibility | Gesture matrix |
 | `src/chart.ts` `_commitDrawing` | Host prompt for text/callout; empty prompt cancels | Create source then inline edit; remove-if-empty; keep-drawing policy | Text/callout tests |
@@ -1372,7 +1372,8 @@ tests. No `chart.ts`, renderer, UI, T03/T05/T07, or live-parity changes.
 
 `hitTestDrawingGeometry(geometry, point, options)` walks the same primitives and
 regions. `DrawingSource.geometry()`, `.items()`, and `.hitTest()` are the
-ownership-aware seam. No renderer or controller is wired yet.
+ownership-aware seam; T08d wired them into paint, render-source hit testing, and
+controller hit testing.
 
 Authorized Wave-1 constructions:
 
@@ -1505,3 +1506,16 @@ Verified: typecheck; **70 files / 534 tests**; `demo:check` **625.5 KiB / 640**;
 visual smoke **5/5**. Manual Meridian runs confirm the partial ellipse preview is
 a construction line with an anchor ring, and the three-anchor preview matches the
 committed ellipse and handle placement.
+
+
+## 15. T08d — DrawingSource wiring (2026-10-25)
+
+- `drawDrawings` iterates `createDrawingSources(drawings)` in z-order and calls
+  `source.geometry(projection)` for paint. Missing z-order falls back to array
+  position; the source owns pane/group/owner/revision identity.
+- `AtlasChart._drawingAt` and the render-source drawing hit path use
+  `DrawingSource.hitTest` in reverse z-order.
+- `DRAWING_ITEMS` derives from the same sorted sources.
+- Added source-order coverage for missing z-order and explicit z-order.
+
+Verified: typecheck; **70 files / 535 tests**; `demo:check` **626.9 KiB / 640**; visual smoke **5/5**.

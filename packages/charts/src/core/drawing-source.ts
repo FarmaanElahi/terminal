@@ -125,6 +125,17 @@ export function createDrawingSource(
   return new DrawingSource(drawing, options);
 }
 
+/** Build z-order-aware sources; missing z-order falls back to array position. */
+export function createDrawingSources(drawings: readonly Drawing[]): DrawingSource[] {
+  return sortDrawingSources(
+    drawings.map((drawing, index) =>
+      new DrawingSource(drawing, {
+        zOrder: drawing.zOrder ?? index + 1,
+      }),
+    ),
+  );
+}
+
 export function roundDrawingZOrder(value: number): number {
   return Math.round(value / DRAWING_Z_ORDER_STEP) * DRAWING_Z_ORDER_STEP;
 }

@@ -5,7 +5,7 @@
  */
 
 import type { ChartPoint } from "../core/types.js";
-import { buildDrawingGeometry, hitTestDrawingGeometry } from "../core/drawing-geometry.js";
+import { createDrawingSources } from "../core/drawing-source.js";
 import { effectiveDrawingStyle } from "../core/drawings.js";
 import type { RenderState } from "./renderer.js";
 import {
@@ -232,16 +232,18 @@ function drawingHit(point: ChartPoint, state: RenderState, source: ChartSource):
     priceScale: state.priceScale,
     indexForTime: (time: number) => state.series.displayIndexForTime(time),
   };
-  for (let index = state.drawings.length - 1; index >= 0; index -= 1) {
-    const drawing = state.drawings[index];
-    if (!drawing || drawing.hidden) continue;
-    const geometry = buildDrawingGeometry(drawing, projection);
-    if (hitTestDrawingGeometry(geometry, point, { lineWidth: effectiveDrawingStyle(drawing).width })) {
+  const sources = createDrawingSources(state.drawings);
+  for (let index = sources.length - 1; index >= 0; index -= 1) {
+    const entry = sources[index];
+    if (!entry) continue;
+    const drawing = entry.drawing;
+    if (drawing.hidden) continue;
+    if (entry.hitTest(projection, point, { lineWidth: effectiveDrawingStyle(drawing).width })) {
       return {
         targetId: "",
         sourceId: source.id,
         itemId: drawing.id,
-        zOrder: source.zOrder,
+        zOrder: entry.zOrder,
         priority: 20,
         distance: 0,
       };
@@ -267,8 +269,8 @@ const STUDY_ITEMS = (state: RenderState): readonly RenderItem[] =>
   );
 
 const DRAWING_ITEMS = (state: RenderState): readonly RenderItem[] =>
-  state.drawings.map((drawing) =>
-    item(drawing.id, null, drawing.points[0]?.t ?? null, drawing.points[0]?.price ?? null, drawing.type),
+  createDrawingSources(state.drawings).map((entry) =>
+    item(entry.id, null, entry.drawing.points[0]?.t ?? null, entry.drawing.points[0]?.price ?? null, entry.drawing.type),
   );
 
 export interface ChartSourceRegistration {

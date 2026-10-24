@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
@@ -298,6 +298,43 @@ describe("prepared series, study source, and legend", () => {
     expect(chart.getBars().at(-1)?.t).toBe(next.t);
     chart.destroy();
     expect(unsubscribed).toBe(1);
+  });
+
+  it("backfills older bars when the viewport reaches the left edge", async () => {
+    const bars = makeBars(200);
+    const older = Array.from({ length: 50 }, (_, index) => {
+      const base = bars[0];
+      if (!base) throw new Error("missing bar");
+      return {
+        ...base,
+        t: base.t - (50 - index) * 86_400_000,
+        o: base.o,
+        h: base.h,
+        l: base.l,
+        c: base.c,
+        v: base.v,
+      };
+    });
+    const requests: Array<{ firstDataRequest: boolean; to?: number; countBack?: number }> = [];
+    const chart = new AtlasChart(createHost(), {
+      symbol: "NVDA",
+      timeframe: "1D",
+      feed: {
+        loadBars: async (request) => {
+          requests.push({ firstDataRequest: request.firstDataRequest, to: request.to, countBack: request.countBack });
+          return request.firstDataRequest ? { bars, requestId: request.requestId } : { bars: older, requestId: request.requestId };
+        },
+      },
+    });
+    await chart.whenReady();
+    expect(chart.getBars()).toHaveLength(200);
+    chart.setViewport({ firstBar: 0 });
+    chart.invalidateEvent({ type: "viewport" });
+    await vi.waitFor(() => expect(chart.getBars()).toHaveLength(250));
+    expect(requests.at(-1)).toMatchObject({ firstDataRequest: false, countBack: expect.any(Number) });
+    expect(requests.at(-1)?.to).toBe(Number(bars[0]?.t) - 1);
+    expect(chart.getBars()[0]?.t).toBe(older[0]?.t);
+    chart.destroy();
   });
 
 });

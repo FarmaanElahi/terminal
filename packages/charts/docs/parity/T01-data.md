@@ -628,5 +628,16 @@ Implemented the live-bar lifecycle:
   destroy. Subscriptions are re-established after the reload settles.
 - Integration coverage for replace/append and destroy cleanup.
 
-Remaining T01c: ranged backfill/prepend, reconnect semantics beyond reset-cache,
-and `FeedRequestManager` cancellation wiring.
+Backfill slice:
+
+- Reaching the left viewport edge triggers `loadBars` with `firstDataRequest:
+  false`, `to: first.t - 1`, and a `countBack` covering two screens.
+- Older bars are deduped/prepended through `DataStore.prepend`; the viewport is
+  shifted by the added count so visible content stays anchored. `metadata.noData`
+  or a no-op prepend latches exhaustion until the next load.
+- Backfill requests carry a monotonic request id and `AbortSignal`; a new load or
+  destroy aborts them.
+- Added integration coverage for the request shape and prepend.
+
+Remaining T01c: reconnect semantics beyond reset-cache and `FeedRequestManager`
+cancellation wiring.

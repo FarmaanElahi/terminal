@@ -654,6 +654,9 @@ export class AtlasChart {
   private _feedAbort: AbortController | null = null;
   private _unsubscribeBars: (() => void) | null = null;
   private _subscriptionKey = "";
+  private _backfillAbort: AbortController | null = null;
+  private _backfillPending = false;
+  private _backfillExhausted = false;
   destroyed = false;
   raf = 0;
   dirty: DirtyState = { grid: true, data: true, drawings: true, overlay: true };
@@ -1901,6 +1904,10 @@ export class AtlasChart {
   } = {}): Promise<void> {
     const token = ++this.loadToken;
     this._detachSubscription();
+    this._backfillAbort?.abort();
+    this._backfillAbort = null;
+    this._backfillPending = false;
+    this._backfillExhausted = false;
     const validation = validateTimeframeRequest(this._feedTimeframeConfig, this.timeframe);
     if (!validation.ok || !validation.timeframe) {
       const error = new AtlasChartError(
@@ -2064,6 +2071,7 @@ export class AtlasChart {
     this._mask.invalidate(event);
     this._syncDirty();
     this._schedule();
+    if (event.type === "viewport") this._maybeBackfill();
   }
 
   private _invalidate(level: LegacyInvalidation): void {
@@ -4802,6 +4810,62 @@ export class AtlasChart {
     }
   }
 
+  private _maybeBackfill(): void {
+    if (
+      !this.feed.loadBars ||
+      this._backfillPending ||
+      this._backfillExhausted ||
+      this.replay ||
+      this.destroyed ||
+      !this.layout ||
+      this.timeScale.firstBar > 1.5
+    ) {
+      return;
+    }
+    const first = this.store.first();
+    if (!first) return;
+    const requestId = ++this._feedRequestId;
+    const controller = new AbortController();
+    this._backfillAbort?.abort();
+    this._backfillAbort = controller;
+    this._backfillPending = true;
+    const countBack = Math.max(100, Math.ceil(this.timeScale.visibleCount * 2));
+    void this.feed
+      .loadBars({
+        symbol: this.symbol,
+        timeframe: this.timeframe,
+        to: first.t - 1,
+        countBack,
+        firstDataRequest: false,
+        requestId,
+        signal: controller.signal,
+      })
+      .then((page) => {
+        if (this.destroyed || controller.signal.aborted || this._backfillAbort !== controller) return;
+        this._backfillAbort = null;
+        this._backfillPending = false;
+        const added = this.store.prepend(page.bars);
+        if (page.metadata?.noData || added === 0) {
+          this._backfillExhausted = true;
+          return;
+        }
+        this.timeScale.firstBar += added;
+        this._prepareSeries();
+        this._evaluateStudies(true);
+        this._buildCompareOverlays();
+        this.timeScale.clampToData(this._seriesLength());
+        this._invalidate("full");
+        this._legendKey = "";
+        this._updateLegend(this.hover?.index ?? null);
+      })
+      .catch((error: unknown) => {
+        if (this.destroyed || controller.signal.aborted || this._backfillAbort !== controller) return;
+        this._backfillAbort = null;
+        this._backfillPending = false;
+        console.error(error);
+      });
+  }
+
   private _detachSubscription(): void {
     const unsubscribe = this._unsubscribeBars;
     this._unsubscribeBars = null;
@@ -4870,6 +4934,8 @@ export class AtlasChart {
     this.loadToken += 1;
     this._feedAbort?.abort();
     this._feedAbort = null;
+    this._backfillAbort?.abort();
+    this._backfillAbort = null;
     this._detachSubscription();
     this._readyState = "destroyed";
     if (!this._readySettled) {

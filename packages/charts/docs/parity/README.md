@@ -10,13 +10,13 @@ Template: `TEMPLATE.md`
 | --- | --- | --- | --- | --- | --- |
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
-| T02 | Scales/axes/viewport | in progress | — | — | — |
+| T02 | Scales/axes/viewport | complete | Gate A in progress | — | — |
 | T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | in progress | — | — | — |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |
-| T07 | Gestures/commands | corrected | re-check in progress | — | — |
-| T08 | Drawings/geometry/tools | corrected | conditional re-check in progress | — | — |
+| T07 | Gestures/commands | complete | PASS (errata) | queued after T02/T03 | — |
+| T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS (errata) | authorized scope queued | live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | pending | — | — | — |
 | T10 | Persistence/workspace/templates | pending | — | — | — |
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |

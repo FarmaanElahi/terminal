@@ -108,17 +108,15 @@ import {
   LayerStack,
   computeLayout,
   computePaneLayout,
-  drawData,
-  drawDrawings,
-  drawGrid,
-  drawOverlay,
   resolvedStudyPriceLabels,
 } from "./render/renderer.js";
 import type { ThemeName, RenderState } from "./render/renderer.js";
 import { InvalidationLevel, InvalidationMask, legacyInvalidationEvent } from "./render/invalidation.js";
 import type { InvalidationEvent, LegacyInvalidation } from "./render/invalidation.js";
 import { PaneViewRegistry, createStageATargets } from "./render/render-source.js";
-import type { FrameScope, RenderTarget, RenderViewport } from "./render/render-source.js";
+import type { FramePlan, FrameScope, RenderTarget, RenderViewport } from "./render/render-source.js";
+import { createChartSources } from "./render/chart-sources.js";
+import type { ChartSourceRegistration } from "./render/chart-sources.js";
 import type {
   Bar,
   ChartLayout,
@@ -639,9 +637,13 @@ export class AtlasChart {
 
   readonly layers: LayerStack;
   readonly renderTargets: readonly RenderTarget[];
+  readonly chartSources: readonly ChartSourceRegistration[];
   readonly registry = new PaneViewRegistry();
   private _mask = InvalidationMask.full();
   private _layoutRevision = 1;
+  private _styleRevision = 0;
+  private _themeRevision = 0;
+  private _chartTypeRevision = 0;
   tool: ChartTool = "cursor";
   drawings: Drawing[] = [];
   readonly drawingsByKey = new Map<string, Drawing[]>();
@@ -780,6 +782,15 @@ export class AtlasChart {
     this.layers = new LayerStack(host);
     this.renderTargets = createStageATargets();
     for (const target of this.renderTargets) this.registry.registerTarget(target);
+    this.chartSources = createChartSources();
+    for (const registration of this.chartSources) {
+      this.registry.registerSource(registration.source);
+      this.registry.registerView(
+        registration.source.id,
+        registration.targetId,
+        registration.view,
+      );
+    }
     this.layers.onBitmapChange = () => {
       this._resizeKey = "";
       this.invalidateEvent({
@@ -2271,19 +2282,17 @@ export class AtlasChart {
     this._advanceInertia(performance.now());
     const start = performance.now();
     try {
-      const { grid, data, drawings, overlay } = this.dirty;
+      const { grid, data } = this.dirty;
       if (grid || data) {
         this._updateScales();
         this._updatePaneScales();
       }
 
       const mask = this._mask;
-      this.registry.beginFrame(mask, this._frameScope());
       const state = this._renderState();
-      if (grid) this._paintLayer("grid", () => drawGrid(this.layers.layers.grid.ctx, state));
-      if (data) this._paintLayer("data", () => drawData(this.layers.layers.data.ctx, state));
-      if (drawings) this._paintLayer("drawings", () => drawDrawings(this.layers.layers.drawings.ctx, state));
-      if (overlay) this._paintLayer("overlay", () => drawOverlay(this.layers.layers.overlay.ctx, state));
+      const plan = this.registry.beginFrame(mask, this._frameScope(state));
+      this._recordPlan(plan);
+      this.registry.paint(plan);
     } catch (error) {
       this.stats.paintErrors += 1;
       console.error("Atlas frame failed", error);
@@ -2303,20 +2312,18 @@ export class AtlasChart {
     }
   }
 
-  private _paintLayer(
-    name: "grid" | "data" | "drawings" | "overlay",
-    paint: () => void,
-  ): void {
-    this.stats.layerPaints[name] += 1;
-    try {
-      paint();
-    } catch (error) {
-      this.stats.paintErrors += 1;
-      console.error(`Atlas ${name} layer paint failed`, error);
+  private _recordPlan(plan: FramePlan): void {
+    const seen = new Set<string>();
+    for (const target of plan.targets) {
+      const layer = target.layer;
+      if (layer !== "grid" && layer !== "data" && layer !== "drawings" && layer !== "overlay") continue;
+      if (seen.has(layer)) continue;
+      seen.add(layer);
+      this.stats.layerPaints[layer] += 1;
     }
   }
 
-  private _frameScope(): FrameScope {
+  private _frameScope(state: RenderState): FrameScope {
     const layout = this.layout;
     if (!layout) throw new Error("Cannot build a frame scope before layout exists");
     const panes = new Map<string, ChartLayout["main"]>();
@@ -2340,9 +2347,9 @@ export class AtlasChart {
       viewport,
       revisions: {
         data: this.store.revision,
-        style: 0,
-        theme: 0,
-        chartType: 0,
+        style: this._styleRevision,
+        theme: this._themeRevision,
+        chartType: this._chartTypeRevision,
       },
       scales: { price: 0, time: 0 },
       timezone: symbolSession(this.symbol).timezone,
@@ -2350,6 +2357,7 @@ export class AtlasChart {
       panes,
       targets,
       layers: this.layers.snapshot(),
+      chartState: state,
     };
   }
 
@@ -4200,6 +4208,7 @@ export class AtlasChart {
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartType = chartType;
+    this._chartTypeRevision += 1;
     this.priceScale.clearManualRange();
     this._clearMainManualRange();
     this._prepareSeries();
@@ -4225,6 +4234,7 @@ export class AtlasChart {
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.chartTypeOptions = copyChartTypeOptions({ ...this.chartTypeOptions, ...patch });
+    this._styleRevision += 1;
     this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
     this.priceScale.clearManualRange();
     this._clearMainManualRange();
@@ -4279,6 +4289,7 @@ export class AtlasChart {
   setTheme(theme: ThemeName): void {
     if (!THEMES[theme]) return;
     this.themeName = theme;
+    this._themeRevision += 1;
     this.theme = resolveChartTheme(THEMES[theme], this.settings);
     this.invalidate("full");
     this.telemetry.record("chart.theme", { detail: theme });
@@ -4424,6 +4435,8 @@ export class AtlasChart {
     const wasAtLatest = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
 
     this.settings = mergeChartSettings(this.settings, patch);
+    this._styleRevision += 1;
+    this._themeRevision += 1;
     if (nextOptions !== undefined) {
       this.chartTypeOptions = copyChartTypeOptions(nextOptions);
       this.settings.symbol.chartTypeOptions = { ...this.chartTypeOptions };
@@ -4471,6 +4484,8 @@ export class AtlasChart {
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.settings = cloneChartSettings(DEFAULT_CHART_SETTINGS);
+    this._styleRevision += 1;
+    this._themeRevision += 1;
     this.chartTypeOptions = {};
     this.settings.symbol.chartTypeOptions = {};
     this._applyViewportSettings();

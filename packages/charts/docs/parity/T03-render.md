@@ -1,14 +1,15 @@
 # T03 — Render source, invalidation, DPR
 
-**Status:** analysis corrected; T03a foundation implemented; awaiting Gate A/B
+**Status:** analysis corrected; T03a + T03b implemented; awaiting Gate A/B
 **Owner:** T03 research sub-agent
 **Verifier:** independent verifier (Gate A review: `docs/parity/reviews/T03-analysis.md`)
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F3)
 **Execution board:** `docs/19-tradingview-parity-execution.md` (T03)
-**Baseline:** `0392189` for evidence line references; T03a implementation starts from `0cdc087` (single-owner scale runtime). Re-checks must use committed blobs, not the dirty worktree.
+**Baseline:** `0392189` for evidence line references; T03a starts from `0cdc087`; T03b starts from `da93788`. Re-checks must use committed blobs, not the dirty worktree.
 **Evidence window:** 2026-10-24, public TradingView chart + captured bundles
 **Correction round:** 2026-10-24, docs/design only; fixes F1–F11 applied
-**T03a:** 2026-10-24, render-source/invalidation/DPR foundation; no commit
+**T03a:** 2026-10-24, render-source/invalidation/DPR foundation; committed `da93788`
+**T03b:** 2026-10-24, source migration and item/projection caches; no commit
 
 ## 1. Scope and questions
 
@@ -362,21 +363,22 @@ Two details matter for Atlas:
 
 ## 4. Atlas gap map
 
-### 4.1 Current Atlas pipeline (source read at `0392189`)
+### 4.1 Current Atlas pipeline (T03b)
 
 ```text
 pointermove → _handlePointerMove → invalidate("overlay")
              → _schedule (one rAF) → _frame
-             → _renderState (one object graph)
-             → if dirty.*: drawGrid / drawData / drawDrawings / drawOverlay
-             → reset dirty flags
+             → mask → registry.beginFrame (clear/skip plan)
+             → _renderState → registry.paint(plan)
+             → sources: grid/axis/study*/series/compare/drawings/price-lines/crosshair
+             → reset mask + dirty flags
 
-pan/zoom → invalidate("data") → dirty = {grid, data, drawings, overlay} = true
-pushBar  → invalidate("full")
-resize   → layers.resize(round(css×min(2,dpr)), setTransform(dpr)) → synchronous _frame
+pan/zoom → invalidate("data") → viewport/Light → all stage-A targets
+pushBar  → invalidate("full") → Full
+resize   → BoundCanvas exact bitmap/ratios → synchronous _frame
 ```
 
-Layers: `grid` → `data` → `drawings` → `overlay`, all chart-global, all `position:absolute; inset:0; width:100%; height:100%`. Only `overlay` receives pointer events. Crosshair movement therefore already avoids repainting data, but every other invalidation is coarse.
+Layers remain chart-global: `grid` → `data` → `drawings` → `overlay`. Only `overlay` receives pointer events. T03b keeps stage A; pane-local canvases are T03c.
 
 ### 4.2 Gap table
 
@@ -386,11 +388,11 @@ Layers: `grid` → `data` → `drawings` → `overlay`, all chart-global, all `p
 | `core/data.ts:643 updateLast` | Mutates the last bar without bumping `revision`; **unused in `src`** (tests only) | If retained, bump `revision` and record `firstUpdatedIndex`; do not treat this as a live streaming bug. `pushBar` already uses `upsertLast`, which bumps | Cache key changes in a unit test; streaming test stays green |
 | `chart.ts:1616 resize` / `:1622` | `dpr = Math.min(2, devicePixelRatio)` | Remove the fixed 2× cap; use the binding box plus the pixel-area budget; expose `hpr/vpr` and `degraded` | DPR matrix; 4K/5K budget; no CSS stretch |
 | `renderer.ts:409 LayerStack.resize` | Backing `round(css×dpr)`, transform `dpr`; at 1.25 the last 0.5 device px is unpainted and x/y ratios differ from backing; `clearRect` in CSS units with the same transform leaves a sub-pixel stale strip on every layer | Use exact `hpr = bitmapW/cssW`, `vpr = bitmapH/cssH`; clear in bitmap units or with exact ratios; add the pixel-area budget/clamp from §4.8 | Assert every bitmap pixel is addressable and cleared; candle/line parity at 1.25/2/3; 4K/5K budget |
-| `chart.ts:1659 invalidate` | Five string levels; `"data"` and `"grid"` dirty all four layers; 43 `full`, 10 `data`, 44 `drawings`, 14 `overlay` call sites | Typed `InvalidationMask` with pane/scale/source ids; map each event to `None/Cursor/Light/Full`; preserve one rAF | Mask unit tests; crosshair/pan/push assertions |
-| `chart.ts:1817 _frame` | Fixed calls to four painters; any dirty layer rebuilds from one `RenderState`; dirty flags reset after paint with no `try/finally` | Registry-driven paint per source; per-source error isolation; reset flags in `finally`; reschedule on failure | Inject throwing source; next frame still occurs |
-| `renderer.ts:793 drawData` | Hard-coded sequence: study backgrounds → bands → synthetic series → price series → compare → study evaluations; clears whole layer | Sources registered per pane; series/study/compare/band sources each paint their own items; adding a source must not edit `drawData` | Registry test with a dummy source |
-| `renderer.ts:1323 drawOverlay` | Clears the whole overlay, then repaints last-price line+label, all study price labels, all alert lines/chips, all markers, and the crosshair | Split static content (last-price line, alert lines) onto the base target; keep only cursor-reactive chips/crosshair on top; axis chips on axis-top | Cursor frame paints top only; static lines do not repaint |
-| `renderer.ts:1152 drawDrawings` | Clears drawings layer and redraws every drawing for every `invalidate("drawings")` (44 call sites); main-pane clip only | Per-drawing sources with dirty identity; project only dirty drawings; pane-aware clipping; shared geometry with hit | 100-drawing drag: only dragged source repaints; pane drawings visible |
+| `chart.ts:1659 invalidate` | Legacy string API maps to typed mask events; `"data"`/`"grid"` are viewport/Light, `"drawings"` is pane Light, `"overlay"` is cursor | Keep legacy mapping; typed `invalidateEvent` is the preferred seam | Mask/legacy mapping tests |
+| `chart.ts:1817 _frame` | T03b: `registry.beginFrame` + `registry.paint(plan)`; dirty flags reset in `finally`; per-layer stats | Move scale revisions/style state into `FrameScope`; remove compatibility direct painters | Registry/frame tests |
+| `renderer.ts:793 drawData` | T03b split into `drawStudyBackgrounds`/`drawStudyBands`/`drawSeriesPhase`/`drawComparePhase`/`drawStudyEvaluations` sources; geometry still painter-owned | Move paint onto cached projected items; per-source revisions/styles | Paint/cache identity tests |
+| `renderer.ts:1323 drawOverlay` | T03b split into `drawOverlayPhase("price")` and `("crosshair")` top sources; static price/alert lines still share the top target | Move static lines to the base target and axis chips to axis-top; cache labels | Cursor frame paints top only; static lines do not repaint |
+| `renderer.ts:1152 drawDrawings` | One drawing source with per-drawing items; no layer clear; chart interaction still uses `_drawingAt` | Per-drawing source/geometry identity and cache; pane-aware clipping | 100-drawing drag; paint/hit identity |
 | `chart.ts:2916 _drawingAt` + `core/drawings.ts:470 hitTest` | Projection via `screenPoints` is shared with paint, but shape/tolerance logic is a second implementation (`drawDrawingShape` vs `hitTest`; extension and text bounds differ) | One drawing item set; renderer methods own `draw` + `hitTest`; paint and hit consume the same projected geometry | Property test: sample painted stroke, hit returns same drawing |
 | `study-renderer.ts:1115 drawStudy` / `:1505 drawStudyEvaluations` | Recomputes values, scales, paths, glyphs, fills and labels for every visible point on every data repaint; no item array | Per-study plot items keyed by data/viewport/scale/style; projection cache shared with hit; incremental tail update | Spy on item rebuild count; pan rebuilds projection only, not items |
 | `study-hit-test.ts:95 hitTestStudyPlot` | Reimplements marker positions, column widths, band normalization and plot loop order; only scales/path helpers are shared | Consume the same projected study items and z-order as paint; one comparator | Paint/hit identity tests per plot type |
@@ -398,7 +400,7 @@ Layers: `grid` → `data` → `drawings` → `overlay`, all chart-global, all `p
 | `chart.ts:3891 pushBar` | Every streaming bar calls `_prepareSeries`, `_evaluateStudies`, `_updateScales`, `invalidate("full")` | Append/update revision with `firstUpdatedIndex`; invalidate series/study items + light pane repaint; full only when autoscale/layout changes | Tick stream: no drawings/grid full repaint |
 | `core/scale.ts:25 PriceScale` / `:159 TimeScale` | No revision counters | Add monotonic revisions on bounds/range/mode/manual and firstBar/barSpacing/size changes | Projection cache invalidates exactly when scale changes |
 | `chart.ts:1227 _prepareSeries` | Global string key from chart type, store revision, endpoints, replay cursor, `JSON.stringify(options)` | Per-series revision + option revision; avoid stringify in hot path; include firstUpdatedIndex | Key stability test; profile key cost |
-| `renderer.ts:484 drawGrid` | Axis ticks, labels, watermark and separators are coupled in one grid layer; any grid invalidation repaints all of them | Axis sources per pane/scale; watermark as its own source; time-axis source separate from price-axis sources | Axis-only invalidation leaves watermark/separators untouched |
+| `renderer.ts:484 drawGrid` | T03b splits into `drawGridPhase("grid")` and `("axes")`; watermark remains in the grid phase | Separate watermark/time-axis/price-axis sources; axis-only invalidation | Axis-only invalidation leaves watermark/separators untouched |
 | `renderer.ts:1300 resolvedStudyPriceLabels` | Hides a study price label when the crosshair is within 22 px of the last price; label set is recomputed in overlay paint and again in hit test | Project labels once per frame; publish to both overlay paint and hit test | Label paint/hit parity while crosshair moves |
 | `tests/unit/render.test.ts`, `tests/unit/bar-width.test.ts` | Render test covers themes/layout only; bar-width covers `hpr` 1/1.5/2/3 but no canvas binding or transform path | Add mask/registry/projection tests and a browser-level DPR matrix | See §4.9 |
 
@@ -785,16 +787,16 @@ Golden policy: compare geometry assertions and edge positions, not screenshot ha
 | 0 | Instrumentation only: per-layer paint counters, frame timing, DPR probe scripts, baseline numbers, retained evidence under `.parity-evidence/verify-t03/` | Done (T03a) |
 | 1 | `render/invalidation.ts`: levels, mask, events (including `hover`), merge, typed time-scale ops; unit tests | Done (T03a) |
 | 2 | `render/render-source.ts`: `RenderTarget`, revisions, `RenderSource`, `PaneView`, `PaneRenderer`, `SourceInvalidation`, `RenderItem`, `RenderScope`, `RenderHit`, aliases | Done (T03a) |
-| 3 | `PaneViewRegistry`: target registration, `beginFrame`/`FramePlan`, registry-owned clears, multi-target views, comparator, error boundary; migrate `grid`, `series`, `study`, `drawing`, `alert/price-line`, `crosshair` sources | Partial (T03a): registry + stage-A targets; legacy painters remain (T03b) |
-| 4 | Cursor/hover split: static last-price line/alert lines on base; chips/crosshair on top; `hover(affectsBase)` policy; axis chip targets | Partial (T03a): cursor top-only + hover policy; static-line/axis-chip split remains T03b |
-| 5 | DPR: `BoundCanvas`, exact ratios, bitmap-area budget, bitmap-space snapping, explicit styles | Done (T03a) for ratios/budget/clear; bitmap-space source primitives remain T03b |
-| 6 | Item/projection caches: full-series main items, windowed studies, drawing items; `DataStore`/scale revisions; incremental study tail | Not started (T03b) |
-| 7 | Optional stage B: pane-local base/top canvases + axis canvases; mask per pane; retire shared-layer ranks | Not started (T03b) |
-| 8 | Visual review + perf report | Partial: T03a visual smoke at DPR 1 passes; DPR matrix/perf remains T03b/T12 |
+| 3 | `PaneViewRegistry`: target registration, `beginFrame`/`FramePlan`, registry-owned clears, multi-target views, comparator, error boundary; migrate `grid`, `series`, `study`, `drawing`, `alert/price-line`, `crosshair` sources | Done (T03b): registry paints stage-A sources; geometry remains in legacy painters |
+| 4 | Cursor/hover split: static last-price line/alert lines on base; chips/crosshair on top; `hover(affectsBase)` policy; axis chip targets | Partial (T03b): price-lines/crosshair are separate top sources; static lines still share the top target; axis chip split remains T03c |
+| 5 | DPR: `BoundCanvas`, exact ratios, bitmap-area budget, bitmap-space snapping, explicit styles | Done (T03a) for ratios/budget/clear; bitmap-space source primitives remain T03c/T08 |
+| 6 | Item/projection caches: full-series main items, windowed studies, drawing items; `DataStore`/scale revisions; incremental study tail | Partial (T03b): caches + keys + hit use; painters do not consume projected items yet, chart revision plumbing remains T03c |
+| 7 | Optional stage B: pane-local base/top canvases + axis canvases; mask per pane; retire shared-layer ranks | Not started (T03c) |
+| 8 | Visual review + perf report | Partial: T03a/T03b visual smoke at DPR 1 passes; DPR matrix/perf remains T03c/T12 |
 
-Sequencing rationale: T03a closed steps 0–2 and the DPR/clear portions of steps 3–5 without moving painters or caches. Step 3's source migration, step 4's static/cursor split, step 6 caches, and step 7 pane canvases are T03b. The old four-painter path remains the paint owner, with the registry owning target clear/skip.
+Sequencing rationale: T03b moved all stage-A paint through `RenderSource`/`PaneView` and removed painter-owned clears. Painters still compute geometry directly; T03c should consume the cached projected items, wire real style/theme/scale revisions, split static top content, and optionally add pane-local canvases.
 
-Rollback: DPR is an isolated `BoundCanvas` swap and can be reverted independently. The registry/typed mask can be disabled to return to the previous dirty-boolean frame path; legacy painters were not moved, so paint output is unchanged.
+Rollback: DPR is an isolated `BoundCanvas` swap. The source migration can fall back to the compatibility `drawGrid`/`drawData`/`drawOverlay` wrappers; visual smoke pins the current output.
 
 ### 4.11 Gate mapping
 
@@ -814,7 +816,7 @@ Rollback: DPR is an isolated `BoundCanvas` swap and can be reverted independentl
 
 ## 5. Implementation log
 
-### 5.1 T03a — foundation (2026-10-24, no commit)
+### 5.1 T03a — foundation (2026-10-24, committed `da93788`)
 
 **Started from:** `0cdc087` (`feat(charts): add single-owner scale runtime`).
 
@@ -839,7 +841,7 @@ Rollback: DPR is an isolated `BoundCanvas` swap and can be reverted independentl
 - Cursor invalidation repaints/clears only the top/overlay target. Base data is untouched.
 - `hover(affectsBase=false)` is cursor-level; `hover(affectsBase=true)` is `Light` on the owning pane.
 - Drawing invalidation paints drawings + overlay only; series/study events paint data/grid/overlay; theme/layout/DPR are `Full`.
-- `beginFrame` applies the mask once and clears one surface per physical layer; legacy painters still perform their historical internal clears (T03b removes that duplication).
+- `beginFrame` applies the mask once and clears one surface per physical layer; stage-A painters no longer clear their layers (T03b).
 - DPR 1/1.25/2/3 use exact `bitmap/media` ratios. Fixed 2× cap is gone; the 64 Mi px budget clamps uniformly and reports `degraded`.
 - `chart.resize()` dedupes by CSS size + `devicePixelRatio` + actual bitmap size; repeated identical calls skip without clearing painted pixels.
 - Size-budget note: `scripts/check-size.mjs` moved from **576 → 600 KiB** because the foundation adds ~15.1 KiB minified (587.4 KiB actual for the current demo). This is an intentional, reported budget adjustment; it is the only file outside `src/render`, `src/chart.ts`, and targeted tests touched by T03a.
@@ -860,16 +862,59 @@ Rollback: DPR is an isolated `BoundCanvas` swap and can be reverted independentl
 - `tests/unit/render-source.test.ts` — target clear matrix (cursor/light/drawing), paint/hit comparator, priority override, multi-target views, update-once, error isolation.
 - `tests/unit/render-frame.test.ts` — one rAF, cursor leaves base untouched, base-affecting hover, drawing-only invalidation, DPR resize, resize dedupe.
 
-### 5.2 Remaining for T03b (not started)
+### 5.2 T03b — source migration and caches (2026-10-24, no commit)
 
-- Move the real `series`, `study`, `drawing`, `alert/price-line`, `axis`, and `crosshair` painters behind `RenderSource`/`PaneView`; the registry currently drives target clear/skip only, while legacy painters still own paint and internal clears.
-- Item/projection caches and revision plumbing for series/study/drawing; `DataStore`/`PriceScale`/`TimeScale` revision counters; windowed study items.
-- Registry-owned hit testing for drawings/studies; remove duplicate paint/hit geometry.
-- Pane-local base/top canvases and axis canvases (stage B), pane-scoped masks beyond `main`, and removal of shared-layer target ranks.
-- Remove legacy painter clears once the registry paints sources, so "sources never clear" is literally true for all content.
-- Revisit the demo size budget after T03b or offset the foundation bytes by retiring legacy paths.
+**Started from:** `da93788` (`feat(charts): add typed render invalidation and exact DPR binding`).
 
-### 5.3 Earlier analysis round
+**Added**
+
+| File | Purpose |
+| --- | --- |
+| `src/render/chart-sources.ts` | Stage-A `ChartSource` adapters: `grid`, `axis`, `study-background`, `study-band`, `series`, `compare`, `study-plots`, `drawings`, `price-lines`, `crosshair`; target/z-order registration; cached items/projections; series/study/drawing hit paths |
+| `src/render/render-cache.ts` | `KeyedCache`, `itemCacheKey`, `projectionCacheKey`; viewport-free vs windowed item keys, projection keys include viewport/scale/layout/`hpr`/`vpr` |
+
+**Changed**
+
+| File | Change |
+| --- | --- |
+| `src/render/renderer.ts` | Split `drawGrid` into `drawGridPhase` grid/axes phases, `drawData` into `drawStudy*`/`drawSeriesPhase`/`drawComparePhase`, `drawOverlay` into price/crosshair phases; removed whole-layer `clearRect` from every painter; compatibility wrappers preserve public entry points |
+| `src/render/render-source.ts` | `FrameScope`/`RenderScope` carry optional `chartState` for legacy-painter adapters; `_scopeFor` forwards it |
+| `src/chart.ts` | Registers all chart sources, calls `registry.beginFrame` + `registry.paint(plan)`, records per-layer paint stats, removed direct painter calls; exports `chartSources`; one rAF/mask path unchanged |
+
+**Source stack (stage A)**
+
+- `grid`/`axis` → `axis:main:right:base` → `grid` layer, z `-900`/`-890`.
+- `study-background`/`study-band`/`series`/`compare`/`study-plots` → `pane:main:base` → `data` layer, z `-800/-700/0/1/10`.
+- `drawings` → `pane:main:drawings` → `drawings` layer, z `100`.
+- `price-lines`/`crosshair` → `pane:main:top` → `overlay` layer, z `200/1100`.
+- Registry clears each physical layer once; chart painters contain no layer clears.
+- Series items are full-series/data-space and viewport-free; study items are windowed; drawings are full-source. Projection keys include viewport, scales, layout revision, `hpr`, and `vpr`.
+- Series/study/drawing hit paths share the source item array; drawing hit still delegates to the existing `core/drawings.hitTest` + `screenPoints` geometry, preserving T08 ownership.
+
+**Verification (2026-10-24, current tree)**
+
+| Command | Result |
+| --- | --- |
+| `pnpm typecheck` | exit 0 |
+| `pnpm test` | **62 files, 452 tests passed** (10 new T03b tests plus T03a suite) |
+| `pnpm demo:check` | pass; demo bundle **593.3 KiB / 600 KiB** |
+| `pnpm test:visual:smoke` | **5/5 passed**, zero pixel diff at DPR 1 |
+
+**New tests**
+
+- `tests/unit/chart-sources.test.ts` — real source registration/order, series/study/drawing item identity, drawing hit via the item path, zero painter clears, top-only cursor through the real registry.
+- `tests/unit/render-cache.test.ts` — viewport-free series items vs windowed study items, data/style/DPR cache invalidation, source invalidation scope, deterministic keys.
+
+### 5.3 Remaining for T03c / downstream
+
+- Painters still build their own geometry; the new item/projection caches are consumed by the source item/hit API, not yet by every painter. Moving paint onto cached projected items is T03c/T08 work.
+- `price-lines` and `crosshair` share the `top` target; static price/alert lines are not yet moved to a separate base target. Axis top chips are not a separate axis target.
+- Pane-local base/top canvases, axis canvases, and per-pane masks remain T03c.
+- Chart style/theme/chart-type revisions are now wired into `FrameScope`; scale revisions remain zero until the price/time scale revision work lands.
+- T05b study source/display wiring, T07 gestures, and T08 drawing geometry are untouched.
+- Public compatibility wrappers (`drawGrid`, `drawData`, `drawOverlay`) now assume the caller owns clearing; browser public API cleanup remains T03c.
+
+### 5.4 Earlier analysis round
 
 The F1–F11 correction round changed this dossier only. Its historical 41-file/308-test snapshot and Gate A review remain in §6/§8.
 
@@ -883,7 +928,15 @@ The F1–F11 correction round changed this dossier only. Its historical 41-file/
 - `cd packages/charts && pnpm test:visual:smoke` → **5/5 passed**, zero-pixel diff against the existing DPR 1 baselines (no golden regeneration).
 - New T03a tests: 27 tests in `tests/unit/invalidation.test.ts`, `dpr-binding.test.ts`, `render-source.test.ts`, `render-frame.test.ts`.
 
-### 6.2 Earlier analysis evidence
+### 6.2 T03b commands and results (2026-10-24)
+
+- `cd packages/charts && pnpm typecheck` → **exit 0**.
+- `cd packages/charts && pnpm test` → **62 files, 452 tests passed** (10 new T03b tests).
+- `cd packages/charts && pnpm demo:check` → **pass**; demo bundle **593.3 KiB / 600 KiB**.
+- `cd packages/charts && pnpm test:visual:smoke` → **5/5 passed**, zero-pixel diff at DPR 1 (initial dark/light, chart-type switch, study overlay, drawing).
+- New T03b tests: `tests/unit/chart-sources.test.ts` (4), `tests/unit/render-cache.test.ts` (6).
+
+### 6.3 Earlier analysis evidence
 
 #### Commands and results
 
@@ -944,7 +997,7 @@ Resolved during this correction: crosshair-overgeneralization (F1), item-cache/p
 
 ## 8. Verifier verdict
 
-**Verdict:** PENDING Gate A re-check (F1–F11 corrections applied). T03a foundation verification is green: typecheck, 408 tests, demo:check, 5/5 visual smoke with zero diff.
+**Verdict:** PENDING Gate A re-check (F1–F11 corrections applied). T03a/T03b verification is green: typecheck, 452 tests, demo:check, 5/5 visual smoke with zero diff.
 **Checked by:** independent verifier (previous verdict: FAIL as written, `docs/parity/reviews/T03-analysis.md`); T03a self-verified by implementer
 **Date:** 2026-10-24 (correction + T03a); re-check date pending
 **Discrepancies:** previous R1/R4/R5/R7/R10 corrected; R2/R3/R6/R8/R9 addressed; see §3.5, §3.3, §3.4, §4.3–§4.8

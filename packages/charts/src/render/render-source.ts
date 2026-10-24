@@ -166,6 +166,8 @@ export interface RenderScope {
   readonly scales: ScaleRevisions;
   readonly layoutRevision: number;
   readonly timezone: string;
+  /** Chart render state for the legacy-painter adapters; absent in pure tests. */
+  readonly chartState?: unknown;
 }
 
 export interface AxisScope extends RenderScope {
@@ -183,6 +185,7 @@ export interface FrameScope {
   readonly panes: ReadonlyMap<string, PaneRect>;
   readonly targets: ReadonlyMap<string, RenderTarget>;
   readonly layers: ReadonlyMap<LayerId, LayerSnapshot>;
+  readonly chartState?: unknown;
 }
 
 export interface RegisteredView {
@@ -430,6 +433,7 @@ export class PaneViewRegistry {
       scales: scope.scales,
       layoutRevision: scope.layoutRevision,
       timezone: scope.timezone,
+      ...(scope.chartState !== undefined ? { chartState: scope.chartState } : {}),
     };
   }
 

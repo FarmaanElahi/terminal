@@ -115,6 +115,10 @@ import {
   resolvedStudyPriceLabels,
 } from "./render/renderer.js";
 import type { ThemeName, RenderState } from "./render/renderer.js";
+import { InvalidationLevel, InvalidationMask, legacyInvalidationEvent } from "./render/invalidation.js";
+import type { InvalidationEvent, LegacyInvalidation } from "./render/invalidation.js";
+import { PaneViewRegistry, createStageATargets } from "./render/render-source.js";
+import type { FrameScope, RenderTarget, RenderViewport } from "./render/render-source.js";
 import type {
   Bar,
   ChartLayout,
@@ -634,6 +638,10 @@ export class AtlasChart {
   visible: VisibleRange = { from: 0, to: 0 };
 
   readonly layers: LayerStack;
+  readonly renderTargets: readonly RenderTarget[];
+  readonly registry = new PaneViewRegistry();
+  private _mask = InvalidationMask.full();
+  private _layoutRevision = 1;
   tool: ChartTool = "cursor";
   drawings: Drawing[] = [];
   readonly drawingsByKey = new Map<string, Drawing[]>();
@@ -647,7 +655,16 @@ export class AtlasChart {
   destroyed = false;
   raf = 0;
   dirty: DirtyState = { grid: true, data: true, drawings: true, overlay: true };
-  readonly stats = { frameMs: 0, resizeCount: 0, resizeSkipped: 0, resizePaintCount: 0, resizeScheduled: 0 };
+  readonly stats = {
+    frameMs: 0,
+    resizeCount: 0,
+    resizeSkipped: 0,
+    resizePaintCount: 0,
+    resizeScheduled: 0,
+    frames: 0,
+    paintErrors: 0,
+    layerPaints: { grid: 0, data: 0, drawings: 0, overlay: 0 },
+  };
   readonly storageKey: string;
   private _legendKey = "";
   private _viewportKey = "";
@@ -761,6 +778,16 @@ export class AtlasChart {
     });
 
     this.layers = new LayerStack(host);
+    this.renderTargets = createStageATargets();
+    for (const target of this.renderTargets) this.registry.registerTarget(target);
+    this.layers.onBitmapChange = () => {
+      this._resizeKey = "";
+      this.invalidateEvent({
+        type: "dpr",
+        bitmapWidth: this.layers.bitmapWidth,
+        bitmapHeight: this.layers.bitmapHeight,
+      });
+    };
     this._installAccessibility();
     let editorId: string | null = null;
     this.editor = {
@@ -1584,6 +1611,7 @@ export class AtlasChart {
         });
     }
     this.layout = layout;
+    this._layoutRevision += 1;
     this.paneScrollTop = layout.paneScrollTop ?? 0;
     if (!this.maximizedPaneId && layout.panes?.length && !layout.panes.some((pane) => pane.collapsed)) {
       const heights = new Map(
@@ -1899,9 +1927,10 @@ export class AtlasChart {
     this._hostRect = rect;
     const width = Math.max(220, Math.floor(rect.width));
     const height = Math.max(240, Math.floor(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (!width || !height) return;
-    const key = `${width}x${height}@${dpr}`;
+    const current = this.layers.rendering;
+    const dpr = window.devicePixelRatio || 1;
+    const key = `${width}x${height}@${dpr}@${current.bitmapWidth}x${current.bitmapHeight}`;
     if (this.layout && key === this._resizeKey) {
       this.stats.resizeSkipped += 1;
       return;
@@ -1910,7 +1939,7 @@ export class AtlasChart {
     try {
       const length = this._seriesLength();
       const wasAtRight = length ? this.timeScale.isAtLatest(length) : true;
-      this.layers.resize(width, height, dpr);
+      this.layers.resize(width, height);
       this._applyLayout(this._computeLayout(width, height));
       if (length) {
         // Keep the current zoom/first bar; only follow-latest cells stay
@@ -1918,9 +1947,14 @@ export class AtlasChart {
         if (wasAtRight) this.timeScale.firstBar = length - this.timeScale.visibleCount + this.timeScale.marginRight;
         this.timeScale.clampToData(length);
       }
-      this._resizeKey = key;
+      this._resizeKey = `${width}x${height}@${window.devicePixelRatio || 1}@${this.layers.bitmapWidth}x${this.layers.bitmapHeight}`;
       this.stats.resizeCount += 1;
-      this.dirty = { grid: true, data: true, drawings: true, overlay: true };
+      this._mask.invalidate({
+        type: "dpr",
+        bitmapWidth: this.layers.bitmapWidth,
+        bitmapHeight: this.layers.bitmapHeight,
+      });
+      this._syncDirty();
       if (this.layout && length) {
         // Paint in this same task: canvas backing-store changes clear pixels,
         // so deferring to a later rAF would present a blank frame.
@@ -1936,20 +1970,40 @@ export class AtlasChart {
     }
   }
 
-  invalidate(level = "full"): void {
+  invalidate(level: LegacyInvalidation = "full", paneId = MAIN_PANE_ID): void {
     if (this.destroyed) return;
-    if (level === "full" || level === "data" || level === "grid") {
-      this.dirty.grid = true;
-      this.dirty.data = true;
-      this.dirty.drawings = true;
-      this.dirty.overlay = true;
-    } else if (level === "drawings") {
-      this.dirty.drawings = true;
-      this.dirty.overlay = true;
-    } else {
-      this.dirty.overlay = true;
-    }
+    this._mask.invalidate(legacyInvalidationEvent(level, paneId));
+    this._syncDirty();
     this._schedule();
+  }
+
+  /**
+   * Typed invalidation seam for hosts and future render sources. Hover stays
+   * top-only by default; pass affectsBase=true only when a source changes
+   * pixels on the base target.
+   */
+  invalidateEvent(event: InvalidationEvent): void {
+    if (this.destroyed) return;
+    this._mask.invalidate(event);
+    this._syncDirty();
+    this._schedule();
+  }
+
+  private _syncDirty(): void {
+    const level = this._mask.fullInvalidation();
+    const paneLevel = this._mask.forPane(MAIN_PANE_ID).level;
+    const channels = this._mask.channels();
+    const fallbackAll = channels.size === 0 && Math.max(level, paneLevel) >= InvalidationLevel.Light;
+    this.dirty = {
+      grid: level >= InvalidationLevel.Full || channels.has("grid") || fallbackAll,
+      data: level >= InvalidationLevel.Full || channels.has("data") || fallbackAll,
+      drawings: level >= InvalidationLevel.Full || channels.has("drawings") || fallbackAll,
+      overlay:
+        level >= InvalidationLevel.Full ||
+        level >= InvalidationLevel.Cursor ||
+        paneLevel >= InvalidationLevel.Cursor ||
+        channels.has("overlay"),
+    };
   }
 
   private _schedule(): void {
@@ -2216,19 +2270,28 @@ export class AtlasChart {
     if (!this.layout || !this._seriesLength()) return;
     this._advanceInertia(performance.now());
     const start = performance.now();
-    const { grid, data, drawings, overlay } = this.dirty;
-    if (grid || data) {
-      this._updateScales();
-      this._updatePaneScales();
+    try {
+      const { grid, data, drawings, overlay } = this.dirty;
+      if (grid || data) {
+        this._updateScales();
+        this._updatePaneScales();
+      }
+
+      const mask = this._mask;
+      this.registry.beginFrame(mask, this._frameScope());
+      const state = this._renderState();
+      if (grid) this._paintLayer("grid", () => drawGrid(this.layers.layers.grid.ctx, state));
+      if (data) this._paintLayer("data", () => drawData(this.layers.layers.data.ctx, state));
+      if (drawings) this._paintLayer("drawings", () => drawDrawings(this.layers.layers.drawings.ctx, state));
+      if (overlay) this._paintLayer("overlay", () => drawOverlay(this.layers.layers.overlay.ctx, state));
+    } catch (error) {
+      this.stats.paintErrors += 1;
+      console.error("Atlas frame failed", error);
+    } finally {
+      this._mask = InvalidationMask.none();
+      this.dirty = { grid: false, data: false, drawings: false, overlay: false };
     }
-
-    const state = this._renderState();
-    if (grid) drawGrid(this.layers.layers.grid.ctx, state);
-    if (data) drawData(this.layers.layers.data.ctx, state);
-    if (drawings) drawDrawings(this.layers.layers.drawings.ctx, state);
-    if (overlay) drawOverlay(this.layers.layers.overlay.ctx, state);
-
-    this.dirty = { grid: false, data: false, drawings: false, overlay: false };
+    this.stats.frames += 1;
     const elapsed = performance.now() - start;
     this.stats.frameMs = elapsed;
     this._updateLegend(this.hover?.index ?? null);
@@ -2238,6 +2301,56 @@ export class AtlasChart {
     if (!this._readySettled && !this._loading && this._seriesLength() > 0) {
       this._settleReady();
     }
+  }
+
+  private _paintLayer(
+    name: "grid" | "data" | "drawings" | "overlay",
+    paint: () => void,
+  ): void {
+    this.stats.layerPaints[name] += 1;
+    try {
+      paint();
+    } catch (error) {
+      this.stats.paintErrors += 1;
+      console.error(`Atlas ${name} layer paint failed`, error);
+    }
+  }
+
+  private _frameScope(): FrameScope {
+    const layout = this.layout;
+    if (!layout) throw new Error("Cannot build a frame scope before layout exists");
+    const panes = new Map<string, ChartLayout["main"]>();
+    for (const pane of layout.panes ?? []) {
+      panes.set(pane.id, { top: pane.top, bottom: pane.bottom, height: pane.height });
+    }
+    if (!panes.has(MAIN_PANE_ID)) {
+      panes.set(MAIN_PANE_ID, { ...layout.main });
+    }
+    const viewport: RenderViewport = {
+      firstBar: this.timeScale.firstBar,
+      barSpacing: this.timeScale.barSpacing,
+      visibleCount: this.timeScale.visibleCount,
+      plotWidth: layout.plotWidth,
+      plotHeight: layout.main.height,
+      from: this.visible.from,
+      to: this.visible.to,
+    };
+    const targets = new Map(this.renderTargets.map((target) => [target.id, target] as const));
+    return {
+      viewport,
+      revisions: {
+        data: this.store.revision,
+        style: 0,
+        theme: 0,
+        chartType: 0,
+      },
+      scales: { price: 0, time: 0 },
+      timezone: symbolSession(this.symbol).timezone,
+      layoutRevision: this._layoutRevision,
+      panes,
+      targets,
+      layers: this.layers.snapshot(),
+    };
   }
 
   private _screenForPoint(point: DrawingAnchor): ChartPoint {

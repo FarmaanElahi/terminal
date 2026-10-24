@@ -11,7 +11,7 @@ Template: `TEMPLATE.md`
 | T00 | Contract/API/program | complete | PASS | T00.1 Gate B in progress | — |
 | T01 | Data/feed/prepared series | complete | PASS | blocked on T00.1/T03/T07 sequence | — |
 | T02 | Scales/axes/viewport | complete | PASS | Step 2 committed | Step 4 gated |
-| T03 | Render/invalidation/DPR | complete | PASS | queued after T00.1/T02 | — |
+| T03 | Render/invalidation/DPR | complete | PASS | T03a committed | T03b queued |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a committed | live value parity blocked |
 | T06 | Panes/compare/sessions/replay | pending | — | — | — |

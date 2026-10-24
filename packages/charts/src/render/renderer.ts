@@ -16,6 +16,9 @@ import {
 import type { StudyPriceLabel } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
+import { BoundCanvas } from "./bound-canvas.js";
+import type { CanvasRenderingInfo } from "./bound-canvas.js";
+import type { LayerId, LayerSnapshot } from "./render-source.js";
 import type { StudyBarColorOverride, StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
 import { alertConstantLevel } from "@terminal/alerts-core";
@@ -377,23 +380,22 @@ export function computePaneLayout(
 export type LayerName = "grid" | "data" | "drawings" | "overlay";
 
 interface Layer {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
+  readonly bound: BoundCanvas;
+  readonly canvas: HTMLCanvasElement;
+  readonly ctx: CanvasRenderingContext2D;
 }
 
 export class LayerStack {
   readonly host: HTMLElement;
   readonly layers: Record<LayerName, Layer>;
-  private _pixelWidth = 0;
-  private _pixelHeight = 0;
-  private _dpr = 0;
+  private _onBitmapChange: ((info: CanvasRenderingInfo) => void) | null = null;
 
   constructor(host: HTMLElement) {
     this.host = host;
-    const grid = createLayer(host, "grid");
-    const data = createLayer(host, "data");
-    const drawings = createLayer(host, "drawings");
-    const overlay = createLayer(host, "overlay");
+    const grid = createLayer(host, "grid", (info) => this._notifyBitmapChange(info));
+    const data = createLayer(host, "data", (info) => this._notifyBitmapChange(info));
+    const drawings = createLayer(host, "drawings", (info) => this._notifyBitmapChange(info));
+    const overlay = createLayer(host, "overlay", (info) => this._notifyBitmapChange(info));
     this.layers = { grid, data, drawings, overlay };
   }
 
@@ -401,66 +403,92 @@ export class LayerStack {
     return this.layers.overlay.canvas;
   }
 
-  /**
-   * Resize backing stores only when their integer pixel dimensions or DPR
-   * actually change. Reassigning `canvas.width` clears the canvas, so a
-   * redundant host resize must not destroy the current frame.
-   */
-  resize(width: number, height: number, dpr: number): boolean {
-    const pixelWidth = Math.max(1, Math.round(width * dpr));
-    const pixelHeight = Math.max(1, Math.round(height * dpr));
-    const dprChanged = this._dpr !== dpr;
-    let changed = false;
-    for (const { canvas, ctx } of Object.values(this.layers)) {
-      let layerChanged = false;
-      if (canvas.width !== pixelWidth) {
-        canvas.width = pixelWidth;
-        layerChanged = true;
-      }
-      if (canvas.height !== pixelHeight) {
-        canvas.height = pixelHeight;
-        layerChanged = true;
-      }
-      if (layerChanged || dprChanged) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-      changed = changed || layerChanged;
-    }
-    const metricsChanged = this._pixelWidth !== pixelWidth || this._pixelHeight !== pixelHeight || dprChanged;
-    this._pixelWidth = pixelWidth;
-    this._pixelHeight = pixelHeight;
-    this._dpr = dpr;
-    return changed || metricsChanged;
+  get rendering(): CanvasRenderingInfo {
+    return this.layers.grid.bound.info;
   }
 
-  clear(name: LayerName, width: number, height: number): void {
-    this.layers[name].ctx.clearRect(0, 0, width, height);
+  get bitmapWidth(): number {
+    return this.rendering.bitmapWidth;
+  }
+
+  get bitmapHeight(): number {
+    return this.rendering.bitmapHeight;
+  }
+
+  get hpr(): number {
+    return this.rendering.hpr;
+  }
+
+  get vpr(): number {
+    return this.rendering.vpr;
+  }
+
+  get degraded(): boolean {
+    return this.rendering.degraded;
+  }
+
+  set onBitmapChange(callback: ((info: CanvasRenderingInfo) => void) | null) {
+    this._onBitmapChange = callback;
+  }
+
+  /**
+   * Resize every layer to the host's CSS box. The third argument is a
+   * backwards-compatible fallback DPR; the bound canvas still prefers its
+   * device-pixel-content-box observation.
+   */
+  resize(width: number, height: number, fallbackDpr?: number): boolean {
+    let changed = false;
+    for (const layer of Object.values(this.layers)) {
+      changed = layer.bound.resize(width, height, fallbackDpr) || changed;
+    }
+    return changed;
+  }
+
+  clear(name: LayerName, _width?: number, _height?: number): void {
+    this.layers[name].bound.clear();
+  }
+
+  /** Immutable layer snapshots used by the registry's frame scope. */
+  snapshot(): ReadonlyMap<LayerId, LayerSnapshot> {
+    const map = new Map<LayerId, LayerSnapshot>();
+    for (const name of Object.keys(this.layers) as LayerName[]) {
+      const layer = this.layers[name];
+      const info = layer.bound.info;
+      map.set(name, {
+        mediaSize: { width: info.mediaWidth, height: info.mediaHeight },
+        bitmapSize: { width: info.bitmapWidth, height: info.bitmapHeight },
+        hpr: info.hpr,
+        vpr: info.vpr,
+        degraded: info.degraded,
+        context: layer.ctx,
+      });
+    }
+    return map;
   }
 
   /** Remove the canvases this stack created. Safe to call more than once. */
   destroy(): void {
-    for (const { canvas } of Object.values(this.layers)) {
-      canvas.remove();
+    for (const { bound } of Object.values(this.layers)) {
+      bound.destroy();
     }
+  }
+
+  private _notifyBitmapChange(info: CanvasRenderingInfo): void {
+    this._onBitmapChange?.(info);
   }
 }
 
-function createLayer(host: HTMLElement, name: LayerName): Layer {
-  const canvas = document.createElement("canvas");
-  canvas.className = `atlas-canvas atlas-canvas--${name}`;
-  canvas.setAttribute("aria-hidden", "true");
-  canvas.style.cssText = [
-    "position:absolute",
-    "inset:0",
-    "width:100%",
-    "height:100%",
-    name === "overlay" ? "pointer-events:auto" : "pointer-events:none",
-    "touch-action:none",
-  ].join(";");
-  host.appendChild(canvas);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D is unavailable");
-  return { canvas, ctx };
+function createLayer(
+  host: HTMLElement,
+  name: LayerName,
+  onBitmapChange: (info: CanvasRenderingInfo) => void,
+): Layer {
+  const bound = new BoundCanvas(host, {
+    className: `atlas-canvas atlas-canvas--${name}`,
+    onBitmapChange,
+  });
+  bound.canvas.style.pointerEvents = name === "overlay" ? "auto" : "none";
+  return { bound, canvas: bound.canvas, ctx: bound.ctx };
 }
 
 function priceLabel(scale: PriceScale, price: number): string {

@@ -859,13 +859,14 @@ Single-study 100 ms is a stop-the-line ceiling, not the goal. The remediation
 gate is **50 ms p95** (current 86–93 ms), with a 50-add batch ≤1 s and no task
 >100 ms.
 
-The demo budget decision is to **raise `check-size.mjs` from 576 KiB to 600
-KiB** (33.7 KiB / 6% headroom) with the written rationale that 566.3 KiB is
-already 98.3% of the current cap and the demo chrome is not the product core.
-The separate core gate (min/gzip/brotli) is the meaningful package budget. The
-script change lands in T12.5; this round records the decision only. Retained
-core probe: `.parity-evidence/verify-t12/core-size.json` (254.2 min / 72.3 gzip
-/ 61.5 brotli; the review's 253.1/71.2 is within 1.5%).
+The demo budget decision is **640 KiB**. It started at 576, moved to 600 for
+T12.0, then to 640 after T02/T03/T07/T08 implementation: the combined
+controller/render/scale slices reached 599.9 KiB, leaving only 58 bytes under
+600, which is not a usable production margin. The demo chrome is not the product
+core; the separate core gate (min/gzip/brotli) remains the meaningful package
+budget. T12.5 owns the final cap review. Retained core probe:
+`.parity-evidence/verify-t12/core-size.json` (254.2 min / 72.3 gzip / 61.5
+brotli; the review's 253.1/71.2 is within 1.5%).
 
 ### 7.4 Harness design
 

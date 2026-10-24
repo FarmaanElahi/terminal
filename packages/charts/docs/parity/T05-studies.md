@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; static T05a and T05b cache slice implemented; T05b runtime/worker/profiles pending  
+**Status:** conditional Gate A PASS; P0-2b applied; static T05a and T05b cache slice implemented; T05b runtime/worker/profiles pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  

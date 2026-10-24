@@ -704,8 +704,9 @@ src/core/history.ts       // landed (T07a), shared port (T07/T08)
 one-undo viewport transactions through the existing `CommandStack`.
 `keyboard-controller` and `cursor-controller` are also now wired: registry
 routing, 1-bar arrows/repeat, Mod+Arrow zoom, Escape/tool/undo/place-anchor, and
-the pane/axis cursor matrix. `history.ts` and `viewport-transaction.ts` remain
-implemented/tested but not yet used by the viewport transaction path. Legacy
+the pane/axis cursor matrix. `HistoryPort` and `ViewportTransactions` now back the chart viewport path;
+rapid wheel gestures merge inside a 1,000 ms window, and `visibilitychange`
+cancels the active gesture. Legacy
 `classifyWheel`/`shouldStartPan` were removed as replaced; the strict `> 5`/
 crossing-anchor logic now lives in `pointer-session`.
 
@@ -983,10 +984,10 @@ commit.
 **Deferred to T07c**
 
 - `HistoryPort` integration, price-wheel 1,000 ms merge, selection snapshots.
-- `HistoryPort` integration, price-wheel 1,000 ms merge, selection snapshots.
-- Pinch/touch; `visibilitychange` cancel; splitter controllers; inertia/kinetic;
-  Mod+double-click collapse; wheel-mode "pan"; platform-specific Mod nuance
-  beyond the current `_platform`.
+- History selection snapshots and price-wheel merge-key polish.
+- Pinch/touch; splitter controllers; inertia/kinetic; Mod+double-click
+  collapse; wheel-mode "pan"; platform-specific Mod nuance beyond the current
+  `_platform`.
 - Cursor matrix is wired; exact hover/selected visuals remain live-gated.
 
 **Verification**
@@ -1169,3 +1170,18 @@ byte offset in a digest-pinned artifact rather than by the semantic graph alone.
   - touch long-press timing (residual).
 - **Blocking rule:** any item in this dossier without a G row and a test is
   out of scope for implementation; it must be added here first.
+
+
+## 9. T07c partial — history and lifecycle (2026-10-25)
+
+- Replaced the chart-local `CommandStack` with the shared bounded `HistoryPort`.
+- `ViewportTransactions` now owns axis/pan/wheel begin/commit/abort. Wheel-time
+  and wheel-price commands use 1,000 ms merge keys, so a burst is one undo.
+- `visibilitychange` cancels active gestures alongside window blur; pointer
+  cancel/lost capture still restore the pre-gesture viewport and drawing state.
+- Added integration coverage for the 1,000 ms wheel merge window.
+
+Remaining: pinch/touch, splitter, inertia/kinetic, Mod+double-click collapse,
+wheel-mode "pan", platform nuance, and selection snapshots for drawing undo.
+
+Verified: typecheck; package tests; `demo:check`; visual smoke.

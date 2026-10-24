@@ -292,4 +292,18 @@ describe("chart gesture wiring", () => {
   });
 
 
+  it("merges rapid wheel gestures into one undo entry inside the 1 s window", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, timeStamp: 0 });
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, timeStamp: 120 });
+    expect(chart.history.undoDepth).toBe(1);
+    vi.setSystemTime(1500);
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, timeStamp: 1600 });
+    expect(chart.history.undoDepth).toBe(2);
+    chart.undo();
+    expect(chart.timeScale.barSpacing).toBeGreaterThan(0);
+  });
+
+
 });

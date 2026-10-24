@@ -28,6 +28,9 @@ import { KeyboardController } from "./core/interaction/keyboard-controller.js";
 import type { KeyboardHost, KeyboardInput } from "./core/interaction/keyboard-controller.js";
 import { PointerSession } from "./core/interaction/pointer-session.js";
 import { WheelController } from "./core/interaction/wheel-controller.js";
+import { ViewportTransactions } from "./core/interaction/viewport-transaction.js";
+import { HistoryPort } from "./core/history.js";
+import type { HistoryRunOptions } from "./core/history.js";
 import type {
   GesturePhase,
   GestureSurface,
@@ -85,7 +88,6 @@ import { collectStudyScaleValues } from "./render/study-scale.js";
 import { hitTestStudyPlot } from "./render/study-hit-test.js";
 import type { StudyPlotHit } from "./render/study-hit-test.js";
 import {
-  CommandStack,
   DRAWING_TOOLS,
   DrawingEditSession,
   copyDrawing,
@@ -680,11 +682,10 @@ export class AtlasChart {
   private _drawingEdit: { id: string; session: DrawingEditSession } | null = null;
   private readonly _pointer = new PointerSession();
   private readonly _wheel = new WheelController();
+  private readonly _viewportTransactions: ViewportTransactions;
   private readonly _axis = new AxisController();
   private readonly _keyboard: KeyboardController;
   private readonly _platform: WheelPlatform;
-  private _viewportBefore: { time: TimeViewportSnapshot; scale: PriceScaleSnapshot | null } | null =
-    null;
   private _hostRect: DOMRect | null = null;
   private _hoveredDrawingId: string | null = null;
   private _storage: Storage | null = null;
@@ -697,7 +698,7 @@ export class AtlasChart {
   private readonly _explicitSymbol: boolean;
   private readonly _explicitTimeframe: boolean;
 
-  readonly history: CommandStack;
+  readonly history: HistoryPort;
   readonly editor: DrawingEditor;
 
   private readonly _listeners = new Map<AtlasChartEventName, Set<(payload: unknown) => void>>();
@@ -722,6 +723,7 @@ export class AtlasChart {
   private readonly _onKeyDown: (event: KeyboardEvent) => void;
   private readonly _onKeyUp: (event: KeyboardEvent) => void;
   private readonly _onWindowBlur: () => void;
+  private readonly _onVisibilityChange: () => void;
   private readonly _onBeforeUnload: () => void;
 
   constructor(host: HTMLElement, options: AtlasChartOptions = {}) {
@@ -830,9 +832,21 @@ export class AtlasChart {
     this._loadStoredDrawings();
     this._applyViewportSettings();
 
-    this.history = new CommandStack(() => {
-      this._emitHistory();
-      this._persistDrawings();
+    this.history = new HistoryPort({
+      onChange: () => {
+        this._emitHistory();
+        this._persistDrawings();
+      },
+    });
+    this._viewportTransactions = new ViewportTransactions(this.history, {
+      captureTime: () => ({ firstBar: this.timeScale.firstBar, barSpacing: this.timeScale.barSpacing }),
+      restoreTime: (snapshot) => {
+        this.timeScale.barSpacing = this.timeScale.clampBarSpacing(snapshot.barSpacing);
+        this.timeScale.firstBar = snapshot.firstBar;
+        this.timeScale.clampToData(this._seriesLength());
+      },
+      captureScale: (paneId, scaleId) => this._captureScaleSnapshot(paneId, scaleId),
+      restoreScale: (snapshot) => this._restoreScaleSnapshot(snapshot),
     });
     this._onPointerDown = this._handlePointerDown.bind(this);
     this._onPointerMove = this._handlePointerMove.bind(this);
@@ -845,6 +859,7 @@ export class AtlasChart {
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onKeyUp = this._handleKeyUp.bind(this);
     this._onWindowBlur = this._handleWindowBlur.bind(this);
+    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
     this._onBeforeUnload = () => this._persistStateNow();
     this._platform =
       typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "mac" : "other";
@@ -1853,6 +1868,7 @@ export class AtlasChart {
     this.host.addEventListener("keyup", this._onKeyUp);
     window.addEventListener("blur", this._onWindowBlur);
     window.addEventListener("beforeunload", this._onBeforeUnload);
+    document.addEventListener?.("visibilitychange", this._onVisibilityChange);
   }
 
   private _observeResize(): void {
@@ -2783,48 +2799,24 @@ export class AtlasChart {
     return { index, t: time, price };
   }
 
-  private _beginViewportTransaction(paneId?: string, scaleId?: string): boolean {
-    if (this._viewportBefore) return false;
-    this._viewportBefore = {
-      time: { firstBar: this.timeScale.firstBar, barSpacing: this.timeScale.barSpacing },
-      scale: paneId && scaleId ? this._captureScaleSnapshot(paneId, scaleId) : null,
-    };
-    return true;
-  }
-
-  private _restoreViewportSnapshot(snapshot: {
-    time: TimeViewportSnapshot;
-    scale: PriceScaleSnapshot | null;
-  }): void {
-    this.timeScale.barSpacing = this.timeScale.clampBarSpacing(snapshot.time.barSpacing);
-    this.timeScale.firstBar = snapshot.time.firstBar;
-    this.timeScale.clampToData(this._seriesLength());
-    if (snapshot.scale) this._restoreScaleSnapshot(snapshot.scale);
+  private _beginViewportTransaction(
+    paneId?: string,
+    scaleId?: string,
+    options: HistoryRunOptions = {},
+  ): boolean {
+    return this._viewportTransactions.begin(
+      "viewport",
+      { time: true, ...(paneId && scaleId ? { paneId, scaleId } : {}) },
+      options,
+    );
   }
 
   private _commitViewportTransaction(): boolean {
-    const before = this._viewportBefore;
-    if (!before) return false;
-    const after = {
-      time: { firstBar: this.timeScale.firstBar, barSpacing: this.timeScale.barSpacing },
-      scale: before.scale
-        ? this._captureScaleSnapshot(before.scale.paneId, before.scale.scaleId)
-        : null,
-    };
-    this._viewportBefore = null;
-    if (JSON.stringify(before) === JSON.stringify(after)) return false;
-    this.history.run({
-      do: () => this._restoreViewportSnapshot(after),
-      undo: () => this._restoreViewportSnapshot(before),
-    });
-    return true;
+    return this._viewportTransactions.commit();
   }
 
   private _abortViewportTransaction(): boolean {
-    if (!this._viewportBefore) return false;
-    this._restoreViewportSnapshot(this._viewportBefore);
-    this._viewportBefore = null;
-    return true;
+    return this._viewportTransactions.abort();
   }
 
   private _captureScaleSnapshot(paneId: string, scaleId: string): PriceScaleSnapshot | null {
@@ -3180,6 +3172,10 @@ export class AtlasChart {
     this._cancelInteraction();
   }
 
+  private _handleVisibilityChange(): void {
+    if (document.visibilityState === "hidden") this._cancelInteraction();
+  }
+
 
   private _cancelInteraction(): void {
     let drawingsChanged = false;
@@ -3251,7 +3247,10 @@ export class AtlasChart {
     if (plan.kind === "price") {
       const scale = scaleHit?.scale;
       if (!scale) return;
-      if (!this._beginViewportTransaction(plan.paneId, plan.scaleId)) return;
+      if (!this._beginViewportTransaction(plan.paneId, plan.scaleId, {
+        mergeKey: `wheel:price:${plan.paneId}:${plan.scaleId}`,
+        mergeWindow: 1000,
+      })) return;
       scale.min = plan.min;
       scale.max = plan.max;
       scale.manual = true;
@@ -3261,7 +3260,10 @@ export class AtlasChart {
       return;
     }
 
-    if (!this._beginViewportTransaction()) return;
+    if (!this._beginViewportTransaction(undefined, undefined, {
+      mergeKey: "wheel:time",
+      mergeWindow: 1000,
+    })) return;
     if (plan.panPx !== 0) {
       // panPx is a right-offset increase; panByPixels takes a content delta.
       this.timeScale.panByPixels(-plan.panPx);
@@ -4850,6 +4852,7 @@ export class AtlasChart {
     this._keyboard.dispose();
     window.removeEventListener("blur", this._onWindowBlur);
     window.removeEventListener("beforeunload", this._onBeforeUnload);
+    document.removeEventListener?.("visibilitychange", this._onVisibilityChange);
     this.layers.destroy();
     this._a11y?.remove();
     this._a11y = null;

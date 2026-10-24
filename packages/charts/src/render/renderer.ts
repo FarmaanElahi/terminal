@@ -749,6 +749,7 @@ function drawCompareOverlays(
   ctx: CanvasRenderingContext2D,
   state: RenderState,
   xFor: (index: number) => number,
+  paneId: string,
 ): void {
   const { bars, visible, timeScale } = state;
   ctx.save();
@@ -756,6 +757,7 @@ function drawCompareOverlays(
   ctx.lineCap = "round";
 
   for (const overlay of state.compareOverlays) {
+    if (overlay.paneId !== paneId) continue;
     if (overlay.paneId !== "main" && !overlay.scaleId) continue;
     const pane =
       overlay.paneId === "main"
@@ -919,8 +921,12 @@ export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderStat
   }
 }
 
-export function drawComparePhase(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  drawCompareOverlays(ctx, state, (index) => state.timeScale.xForIndex(index));
+export function drawComparePhase(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState,
+  paneId = "main",
+): void {
+  drawCompareOverlays(ctx, state, (index) => state.timeScale.xForIndex(index), paneId);
 }
 
 function drawingIndexForTime(state: RenderState, time: number): number {

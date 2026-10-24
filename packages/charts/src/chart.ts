@@ -135,7 +135,7 @@ import { InvalidationLevel, InvalidationMask, legacyInvalidationEvent } from "./
 import type { InvalidationEvent, LegacyInvalidation } from "./render/invalidation.js";
 import { PaneViewRegistry, createStageATargets } from "./render/render-source.js";
 import type { FramePlan, FrameScope, RenderTarget, RenderViewport } from "./render/render-source.js";
-import { createChartSources } from "./render/chart-sources.js";
+import { createChartSources, createComparePaneSource } from "./render/chart-sources.js";
 import type { ChartSourceRegistration } from "./render/chart-sources.js";
 import type {
   Bar,
@@ -637,8 +637,8 @@ export class AtlasChart {
   visible: VisibleRange = { from: 0, to: 0 };
 
   readonly layers: LayerStack;
-  readonly renderTargets: readonly RenderTarget[];
-  readonly chartSources: readonly ChartSourceRegistration[];
+  readonly renderTargets: RenderTarget[];
+  readonly chartSources: ChartSourceRegistration[];
   readonly registry = new PaneViewRegistry();
   private _mask = InvalidationMask.full();
   private _layoutRevision = 1;
@@ -695,6 +695,7 @@ export class AtlasChart {
   private readonly _wheel = new WheelController();
   private readonly _splitter = new SplitterController();
   private _splitterBefore: { layout: PaneLayoutState; boundaryIndex: number } | null = null;
+  private readonly _comparePaneSources = new Map<string, () => void>();
   private readonly _touchPointers = new Map<number, ChartPoint>();
   private _pinch: { startDistance: number; lastScale: number } | null = null;
   private readonly _viewportTransactions: ViewportTransactions;
@@ -797,9 +798,9 @@ export class AtlasChart {
     });
 
     this.layers = new LayerStack(host);
-    this.renderTargets = createStageATargets();
+    this.renderTargets = [...createStageATargets()];
     for (const target of this.renderTargets) this.registry.registerTarget(target);
-    this.chartSources = createChartSources();
+    this.chartSources = [...createChartSources()];
     for (const registration of this.chartSources) {
       this.registry.registerSource(registration.source);
       this.registry.registerView(
@@ -1173,9 +1174,54 @@ export class AtlasChart {
         .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
     };
     this._syncPaneLayout();
+    const comparePanes = new Set(
+      series
+        .map((item) => item.paneId)
+        .filter((paneId): paneId is string => Boolean(paneId && paneId !== MAIN_PANE_ID)),
+    );
+    for (const paneId of comparePanes) this._ensureComparePaneSource(paneId);
+    for (const [paneId, dispose] of this._comparePaneSources) {
+      if (comparePanes.has(paneId)) continue;
+      dispose();
+      this._comparePaneSources.delete(paneId);
+    }
     if (this.layout) this._relayout();
     this._buildCompareOverlays(true);
     this._invalidate("full");
+  }
+
+  private _ensureComparePaneSource(paneId: string): void {
+    if (paneId === MAIN_PANE_ID || this._comparePaneSources.has(paneId)) return;
+    const targetId = `pane:${paneId}:compare`;
+    let target = this.renderTargets.find((item) => item.id === targetId);
+    if (!target) {
+      target = {
+        id: targetId,
+        kind: "base",
+        paneId,
+        scaleId: null,
+        side: null,
+        layer: "data",
+        clearLevel: InvalidationLevel.Light,
+        channel: "data",
+      };
+      this.renderTargets.push(target);
+      this.registry.registerTarget(target);
+    }
+    const registration = createComparePaneSource(paneId, targetId);
+    this.chartSources.push(registration);
+    const unregisterSource = this.registry.registerSource(registration.source);
+    const unregisterView = this.registry.registerView(
+      registration.source.id,
+      targetId,
+      registration.view,
+    );
+    this._comparePaneSources.set(paneId, () => {
+      unregisterView();
+      unregisterSource();
+      const index = this.chartSources.indexOf(registration);
+      if (index >= 0) this.chartSources.splice(index, 1);
+    });
   }
 
   /** Move a compare series into a new compare-only pane. */
@@ -1198,6 +1244,7 @@ export class AtlasChart {
     series.scaleId = scaled.scaleId;
     series.normalization = "price";
     this._syncPaneLayout();
+    this._ensureComparePaneSource(created.paneId);
     this._relayout();
     this._buildCompareOverlays(true);
     this._invalidate("full");
@@ -1689,6 +1736,20 @@ export class AtlasChart {
     );
     this.paneLayout = result.layout;
     this.studyInstances = result.studies;
+    const comparePanes = new Set(
+      this.compareSeries
+        .map((series) => series.paneId)
+        .filter(
+          (paneId): paneId is string =>
+            Boolean(paneId && paneId !== MAIN_PANE_ID && this.paneLayout.panes.some((pane) => pane.id === paneId)),
+        ),
+    );
+    for (const paneId of comparePanes) this._ensureComparePaneSource(paneId);
+    for (const [paneId, dispose] of this._comparePaneSources) {
+      if (comparePanes.has(paneId)) continue;
+      dispose();
+      this._comparePaneSources.delete(paneId);
+    }
   }
 
   private _computeLayout(width: number, height: number): ChartLayout {
@@ -5218,6 +5279,8 @@ export class AtlasChart {
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
     this.loadToken += 1;
+    for (const dispose of this._comparePaneSources.values()) dispose();
+    this._comparePaneSources.clear();
     this._feedAbort?.abort();
     this._feedAbort = null;
     if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);

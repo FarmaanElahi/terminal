@@ -334,6 +334,8 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(series.paneId).not.toBe("main");
     expect(chart.compareOverlays[0]?.paneId).toBe(series.paneId);
     expect(chart.paneScales.get(series.scaleId)?.max).toBeGreaterThan(1000);
+    expect(chart.renderTargets.some((target) => target.id === `pane:${series.paneId}:compare`)).toBe(true);
+    expect(chart.chartSources.some((entry) => entry.source.id === `compare:${series.paneId}`)).toBe(true);
 
     chart.setCompareSeries([]);
     flushAnimationFrames();

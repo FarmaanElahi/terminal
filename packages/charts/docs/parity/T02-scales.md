@@ -1116,17 +1116,17 @@ Verified current behavior against the compare/scale code and targeted tests
   pane scale autoscales compare bars, and the renderer resolves `paneScales`.
   Covered by `compare.test.ts` and `scale-runtime.test.ts` (same-pane and study-pane cases).
 - **Independent compare pane:** implemented with `PaneState.compareIds`,
-  `createComparePane()`, per-pane clipping, and target-scale autoscale. The
-  render-source target still originates on `pane:main:base`; per-pane source
-  registration remains T06/T03c work.
+  `createComparePane()`, per-pane clipping, target-scale autoscale, and a
+  pane-scoped compare render source/target (`pane:<id>:compare`). The target still
+  uses the shared stage-A data layer; physical pane-local canvases remain T03c.
 
 Studies are different: `StudyInstance` carries `paneId`/`scaleId`, and the study
 renderer resolves per-pane scales. Compare is not modeled as a study, so it
 cannot use that path yet.
 
-**Blocker:** compare placement now works, but the source is still registered on
-the main render target. Full per-pane source ownership remains parked behind
-T06/T03c.
+**Blocker:** compare placement and pane-scoped source ownership now work on the
+shared stage-A data layer. Physical pane-local canvases and the Compare-as-study
+model migration remain T03c/T06 work.
 
 ## 10. Verifier verdict
 

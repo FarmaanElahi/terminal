@@ -15,11 +15,11 @@ export interface StudyGeometryGlyph extends StudyGeometryPoint {
 }
 
 const BREAK_TYPES = new Set<NormalizedStudyPlotType>(["line-breaks", "step-breaks", "area-breaks"]);
-const STEP_TYPES = new Set<NormalizedStudyPlotType>(["step", "step-breaks", "step-diamonds"]);
+const STEP_TYPES = new Set<NormalizedStudyPlotType>(["stepline", "step-breaks", "step-diamonds"]);
 const PATH_TYPES = new Set<NormalizedStudyPlotType>([
   "line",
   "line-breaks",
-  "step",
+  "stepline",
   "step-breaks",
   "area",
   "area-breaks",

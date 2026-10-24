@@ -15,6 +15,7 @@ export interface CompareDocument {
   symbol: string;
   normalization: "percent" | "price" | "difference";
   color: string;
+  renderType?: "line" | "columns" | "ohlc" | "candle";
 }
 
 export interface ChartDocumentV1 {
@@ -170,11 +171,19 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
               item.normalization === "price" || item.normalization === "difference"
                 ? item.normalization
                 : "percent";
+            const renderType: CompareDocument["renderType"] =
+              item.renderType === "line" ||
+              item.renderType === "columns" ||
+              item.renderType === "ohlc" ||
+              item.renderType === "candle"
+                ? item.renderType
+                : undefined;
             return {
               id: item.id,
               symbol: item.symbol,
               normalization,
               color: typeof item.color === "string" ? item.color : "#7DA9D8",
+              ...(renderType ? { renderType } : {}),
             };
           })
         : [];

@@ -139,6 +139,14 @@ export interface Drawing {
   hidden?: boolean;
   /** Timeframes this drawing is painted on; omitted means every timeframe. */
   timeframes?: Timeframe[];
+  /** Optional pane ownership for future multi-pane drawings. */
+  paneId?: string;
+  /** Paint and hit-test order; lower values are behind higher values. */
+  zOrder?: number;
+  /** Optional grouping for multi-select/group transforms. */
+  groupId?: string;
+  /** Ownership for user vs indicator/script drawings. */
+  owner?: "user" | "indicator";
 }
 
 export interface ScreenPoint {

@@ -6,8 +6,10 @@ import {
   createAlertState,
   crossingDirection,
   evaluateAlertSample,
+  reconcileStudyBinding,
   type AlertDefinition,
   type AlertSample,
+  type StudyBinding,
 } from "../src/index.js";
 
 const alert: AlertDefinition = {
@@ -146,5 +148,47 @@ describe("state machine triggers", () => {
     );
     expect(stale.event).toBeNull();
     expect(stale.state.status).toBe("stale");
+  });
+});
+
+describe("plot binding reconciliation", () => {
+  const lhs = {
+    kind: "studyPlot" as const,
+    studyType: "ema",
+    studyName: "EMA",
+    plotId: "ema",
+    inputs: { length: 20 },
+    inputsHash: "ema-20",
+  };
+  const rhs = {
+    kind: "studyPlot" as const,
+    studyType: "rsi",
+    studyName: "RSI",
+    plotId: "rsi",
+    inputs: { length: 14 },
+    inputsHash: "rsi-14",
+  };
+  const plotVsPlot: AlertDefinition = {
+    ...alert,
+    alertType: "plot",
+    display: "marker",
+    timeframe: "1D",
+    lhs,
+    rhs,
+  };
+  const bindings: StudyBinding[] = [
+    { symbol: "NVDA", timeframe: "1D", instanceId: "ema-1", studyType: "ema", studyName: "EMA", inputsHash: "ema-20" },
+    { symbol: "NVDA", timeframe: "1D", instanceId: "rsi-1", studyType: "rsi", studyName: "RSI", inputsHash: "rsi-14" },
+  ];
+
+  it("checks both plot operands in a plot-vs-plot alert", () => {
+    expect(reconcileStudyBinding(plotVsPlot, bindings)).toBeNull();
+    const mismatched = bindings.map((binding) =>
+      binding.studyType === "rsi" ? { ...binding, inputsHash: "rsi-21" } : binding,
+    );
+    expect(reconcileStudyBinding(plotVsPlot, mismatched)).toEqual({
+      stale: true,
+      error: "RSI inputs changed. Re-arm the alert after reviewing the indicator settings.",
+    });
   });
 });

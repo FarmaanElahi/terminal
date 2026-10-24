@@ -7,9 +7,12 @@ import { StudyEngine } from "../../src/core/study-engine.js";
 import { studyLegendRows } from "../../src/core/study-legend.js";
 import type { StudyContext, StudyInstance } from "../../src/core/study-types.js";
 import {
+  allowedStudyPlotTypes,
   effectiveStudyConfig,
   formatStudyValue,
   normalizeStudyPlotType,
+  studyPlotIsAlertable,
+  studyPlotValueShape,
 } from "../../src/core/study-types.js";
 import { THEMES } from "../../src/render/renderer.js";
 import {
@@ -54,11 +57,65 @@ const layout: ChartLayout = {
 
 describe("study plot renderer contract", () => {
   it("maps legacy plot types to explicit renderers", () => {
-    expect(normalizeStudyPlotType("steps")).toBe("step");
+    expect(normalizeStudyPlotType("steps")).toBe("stepline");
+    expect(normalizeStudyPlotType("step")).toBe("stepline");
     expect(normalizeStudyPlotType("markers")).toBe("circles");
     expect(normalizeStudyPlotType("band")).toBe("area");
     expect(normalizeStudyPlotType("line-breaks")).toBe("line-breaks");
+    expect(normalizeStudyPlotType("marker")).toBe("marker");
+    expect(normalizeStudyPlotType("bgcolor")).toBe("bgcolor");
+    expect(normalizeStudyPlotType("barcolor")).toBe("barcolor");
     expect(normalizeStudyPlotType(undefined)).toBe("line");
+  });
+
+  it("derives renderer capabilities from the supplied data shape", () => {
+    const scalar = { id: "p", title: "P", type: "line" as const, color: "series" };
+    const ohlc = { ...scalar, type: "candle" as const };
+    expect(studyPlotValueShape(scalar)).toBe("scalar");
+    expect(studyPlotValueShape(ohlc)).toBe("ohlc");
+    expect(studyPlotValueShape({ ...scalar, type: "barcolor" as const })).toBe("none");
+    expect(studyPlotValueShape(scalar, { values: [], open: [1], high: [2], low: [0], close: [1] })).toBe("ohlc");
+
+    expect(allowedStudyPlotTypes(scalar)).toContain("marker");
+    expect(allowedStudyPlotTypes(scalar)).not.toContain("candle");
+    expect(allowedStudyPlotTypes(ohlc)).toContain("candle");
+    expect(allowedStudyPlotTypes(ohlc)).toContain("ohlc");
+    expect(studyPlotIsAlertable(scalar)).toBe(true);
+    expect(studyPlotIsAlertable(scalar, undefined, "marker")).toBe(false);
+    expect(studyPlotIsAlertable(scalar, undefined, "columns")).toBe(true);
+    expect(studyPlotIsAlertable(ohlc)).toBe(false);
+    expect(studyPlotIsAlertable({ ...scalar, type: "marker" })).toBe(false);
+    expect(studyPlotIsAlertable({ ...scalar, type: "barcolor" })).toBe(false);
+  });
+
+  it("resolves marker shape, location, size, and offset from the plot definition", () => {
+    const definition = {
+      id: "marker-test",
+      name: "Marker",
+      shortName: "MARK",
+      category: "custom" as const,
+      inputs: [],
+      plots: [{
+        id: "p",
+        title: "P",
+        type: "marker" as const,
+        color: "series",
+        markerShape: "arrow_up" as const,
+        markerLocation: "below_bar" as const,
+        size: 9,
+        offset: 2,
+      }],
+      pane: "main" as const,
+      scale: "price" as const,
+      warmup: 0,
+      calculate: () => ({ plots: { p: { values: [] } } }),
+    };
+    const config = effectiveStudyConfig({ id: "m", type: "marker-test", inputs: {} }, definition);
+    expect(config.plots.p?.type).toBe("marker");
+    expect(config.plots.p?.markerShape).toBe("arrow_up");
+    expect(config.plots.p?.markerLocation).toBe("below_bar");
+    expect(config.plots.p?.size).toBe(9);
+    expect(config.plots.p?.offset).toBe(2);
   });
 
   it("bridges plain line/step/area gaps but splits break variants", () => {
@@ -73,12 +130,13 @@ describe("study plot renderer contract", () => {
   });
 
   it("emits true horizontal-then-vertical step geometry", () => {
-    const points = studyPlotPath([1, 3], "step", xFor, yFor)[0] ?? [];
+    const points = studyPlotPath([1, 3], "stepline", xFor, yFor)[0] ?? [];
     expect(points).toEqual([
       { x: 0, y: 398 },
       { x: 10, y: 398 },
       { x: 10, y: 394 },
     ]);
+    expect(studyPlotPath([1, 3], "step", xFor, yFor)[0]).toEqual(points);
     expect(studyPlotPath([1, null, 3], "step-breaks", xFor, yFor)).toHaveLength(2);
   });
 

@@ -140,6 +140,10 @@ describe("drawings", () => {
       width: 2,
       text: "channel",
       timeframes: ["1D", "1W"],
+      paneId: "pane-2",
+      zOrder: 7,
+      groupId: "group-1",
+      owner: "user",
       style: {
         dash: "dashed",
         fillColor: "#123456",
@@ -167,6 +171,10 @@ describe("drawings", () => {
       width: 2,
       text: "channel",
       timeframes: ["1D", "1W"],
+      paneId: "pane-2",
+      zOrder: 7,
+      groupId: "group-1",
+      owner: "user",
       style: {
         dash: "dashed",
         fillColor: "#123456",

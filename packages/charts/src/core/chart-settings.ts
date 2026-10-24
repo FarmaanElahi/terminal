@@ -201,7 +201,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   },
   interaction: {
     wheelMode: "zoom",
-    momentum: true,
+    // TradingView disables kinetic scroll on desktop; mobile hosts can opt in.
+    momentum: false,
   },
   symbol: {
     preset: "default",

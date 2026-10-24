@@ -24,13 +24,15 @@ export interface PanSample {
   time: number;
 }
 
-const LINE_HEIGHT = 16;
-const MAX_EVENT_ZOOM = 1.35;
+const LINE_HEIGHT = 32;
+const PAGE_HEIGHT = 120;
+/** TradingView clamps each wheel event to a 10% zoom step. */
+const MAX_EVENT_ZOOM = 1.1;
 
-export function normalizeWheelDelta(delta: number, deltaMode: number, pageSize: number): number {
+export function normalizeWheelDelta(delta: number, deltaMode: number, _pageSize: number): number {
   if (!Number.isFinite(delta)) return 0;
   if (deltaMode === 1) return delta * LINE_HEIGHT;
-  if (deltaMode === 2) return delta * Math.max(1, pageSize);
+  if (deltaMode === 2) return delta * PAGE_HEIGHT;
   return delta;
 }
 
@@ -46,15 +48,16 @@ export function classifyWheel(input: WheelInput, pageSize = 0): WheelDecision {
   if (input.ctrlKey || input.metaKey) {
     return { kind: "zoom", dx, dy, factor: zoomFactor(dy) };
   }
-  if (input.shiftKey || Math.abs(dx) > Math.abs(dy) * 1.1) {
+  if (input.shiftKey || Math.abs(dx) > Math.abs(dy) * 3) {
     return { kind: "pan", dx: input.shiftKey && dx === 0 ? dy : dx, dy, factor: 1 };
   }
   return { kind: "zoom", dx, dy, factor: zoomFactor(dy) };
 }
 
 export function zoomFactor(deltaY: number): number {
-  const clamped = Math.max(-320, Math.min(320, deltaY));
-  return Math.max(1 / MAX_EVENT_ZOOM, Math.min(MAX_EVENT_ZOOM, Math.exp(-clamped * 0.0013)));
+  // Normalize to one wheel notch, then limit each event to a 10% step.
+  const step = Math.max(-1, Math.min(1, deltaY / 100));
+  return Math.max(1 - (MAX_EVENT_ZOOM - 1), Math.min(MAX_EVENT_ZOOM, 1 - step * 0.1));
 }
 
 /** Exponential velocity decay with a frame-rate-independent half-life. */
@@ -82,8 +85,8 @@ export function velocityFromSamples(samples: readonly PanSample[], windowMs = 80
   return Math.max(-6, Math.min(6, velocity));
 }
 
-export function shouldStartPan(dx: number, dy: number, threshold = 3): boolean {
-  return Math.hypot(dx, dy) >= threshold;
+export function shouldStartPan(dx: number, dy: number, threshold = 5): boolean {
+  return Math.abs(dx) + Math.abs(dy) >= threshold;
 }
 
 export function panDistanceForVelocity(velocity: number, elapsedMs: number): number {

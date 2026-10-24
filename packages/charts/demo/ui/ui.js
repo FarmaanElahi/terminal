@@ -742,6 +742,29 @@ export function mountApp(root) {
       const name = document.createElement("span");
       name.className = "active-study__name";
       name.textContent = series.symbol;
+      const renderType = document.createElement("select");
+      renderType.className = "active-study__render-type";
+      renderType.setAttribute("aria-label", `Render ${series.symbol} comparison as`);
+      for (const [value, label] of [
+        ["line", "Line"],
+        ["columns", "Columns"],
+        ["ohlc", "OHLC"],
+        ["candle", "Candles"],
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        renderType.appendChild(option);
+      }
+      renderType.value = series.renderType ?? "line";
+      renderType.addEventListener("change", () => {
+        compareSeries = compareSeries.map((item) =>
+          item.id === series.id ? { ...item, renderType: renderType.value } : item
+        );
+        chart.setCompareSeries(compareSeries);
+        renderCompare();
+        workspace?.scheduleSave();
+      });
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "icon-btn icon-btn--small";
@@ -752,7 +775,7 @@ export function mountApp(root) {
         chart.setCompareSeries(compareSeries);
         renderCompare();
       });
-      row.append(name, remove);
+      row.append(name, renderType, remove);
       activeCompare.appendChild(row);
     }
   }
@@ -777,6 +800,7 @@ export function mountApp(root) {
       definition: evaluation.definition,
       theme: chart.theme,
       paneLayout: chart.getPaneLayout(),
+      evaluation,
     });
     studySettingsModal.hidden = false;
     $("close-study-settings").focus();
@@ -842,6 +866,7 @@ export function mountApp(root) {
       theme: chart.theme,
       useDefaults: true,
       paneLayout: chart.getPaneLayout(),
+      evaluation,
     });
   }
 
@@ -1222,6 +1247,10 @@ export function mountApp(root) {
     }
     if (!descriptor) {
       toast("Add an indicator before creating a plot alert");
+      return;
+    }
+    if (!descriptor.plots.length) {
+      toast("This indicator has no numeric plot outputs to alert on");
       return;
     }
     const plotId = prefill.plotId
@@ -2036,6 +2065,7 @@ export function mountApp(root) {
       symbol,
       bars,
       normalization: "percent",
+      renderType: "line",
       color: compareColors[compareSeries.length % compareColors.length],
     };
     compareSeries = [...compareSeries, series];

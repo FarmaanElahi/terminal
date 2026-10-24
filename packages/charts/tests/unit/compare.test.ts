@@ -13,6 +13,16 @@ const bars = (values: number[]): Bar[] =>
     v: 1,
   }));
 
+const ohlcBars = (rows: [number, number, number, number][]): Bar[] =>
+  rows.map(([o, h, l, c], index) => ({
+    t: 1000 + index * 1000,
+    o,
+    h,
+    l,
+    c,
+    v: 1,
+  }));
+
 describe("compare series", () => {
   it("normalizes to percent, price, and difference", () => {
     const source = bars([100, 110, 90]);
@@ -36,6 +46,48 @@ describe("compare series", () => {
     expect(overlay.points[2]?.value).toBeCloseTo(45);
     expect(overlay.points[0]?.value != null ? compareValueAt(overlay, 1000) : null).toBe(50);
     expect(compareValueAt(overlay, 9999)).toBeNull();
+    expect(overlay.renderType).toBe("line");
+    expect(overlay.baseline).toBe(50);
+    expect(overlay.bars[1]?.open).toBeCloseTo(60);
+    expect(overlay.bars[1]?.high).toBeCloseTo(60);
+    expect(overlay.bars[1]?.low).toBeCloseTo(60);
+    expect(overlay.bars[1]?.close).toBeCloseTo(60);
+  });
+
+  it("honors compare render types and preserves OHLC alignment", () => {
+    const primary = bars([50, 55, 60]);
+    const comparison = bars([100, 120, 90]);
+    const overlay = buildCompareOverlay(
+      primary,
+      { id: "spy", symbol: "SPY", bars: comparison, renderType: "candle" },
+      0,
+    );
+    expect(overlay.renderType).toBe("candle");
+    expect(overlay.bars).toHaveLength(3);
+    expect(overlay.bars[2]?.close).toBeCloseTo(45);
+    expect(overlay.points[2]?.value).toBeCloseTo(45);
+
+    const rawPrice = buildCompareOverlay(
+      primary,
+      { id: "spy", symbol: "SPY", bars: comparison, normalization: "price", renderType: "columns" },
+      0,
+    );
+    expect(rawPrice.baseline).toBe(100);
+    expect(rawPrice.points.map((point) => point.value)).toEqual([100, 120, 90]);
+
+    const detailed = buildCompareOverlay(
+      primary,
+      {
+        id: "spy",
+        symbol: "SPY",
+        bars: ohlcBars([[100, 130, 90, 120], [120, 140, 80, 90]]),
+        normalization: "difference",
+        renderType: "ohlc",
+      },
+      0,
+    );
+    expect(detailed.bars[0]).toMatchObject({ open: 30, high: 60, low: 20, close: 50 });
+    expect(detailed.bars[1]).toMatchObject({ open: 50, high: 70, low: 10, close: 20 });
   });
 
   it("leaves missing comparison timestamps null", () => {

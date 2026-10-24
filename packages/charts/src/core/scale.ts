@@ -148,6 +148,14 @@ export class PriceScale {
  * x(i) = plotLeft + (i - firstBar + 0.5) * barSpacing
  * so x(i) is the centre of bar i.
  */
+export const MIN_BAR_SPACING = 0.5;
+
+/** TradingView max spacing: at least two bars visible unless low-density mode. */
+export function maxBarSpacingForWidth(plotWidth: number, lowDensityBars = false): number {
+  const width = Number.isFinite(plotWidth) && plotWidth > 0 ? plotWidth : 1;
+  return Math.max(MIN_BAR_SPACING, width / (lowDensityBars ? 1 : 2));
+}
+
 export class TimeScale {
   plotLeft = 0;
   plotWidth = 100;
@@ -169,6 +177,18 @@ export class TimeScale {
 
   get visibleCount(): number {
     return this.plotWidth / this.barSpacing;
+  }
+
+  minBarSpacing(): number {
+    return MIN_BAR_SPACING;
+  }
+
+  maxBarSpacing(lowDensityBars = false): number {
+    return maxBarSpacingForWidth(this.plotWidth, lowDensityBars);
+  }
+
+  clampBarSpacing(value: number, lowDensityBars = false): number {
+    return clamp(value, this.minBarSpacing(), this.maxBarSpacing(lowDensityBars));
   }
 
   xForIndex(index: number): number {
@@ -201,8 +221,10 @@ export class TimeScale {
 
   /** Zoom around a pixel x, keeping the bar under the cursor fixed. */
   zoomAt(factor: number, anchorX: number, length: number): boolean {
-    const anchorIndex = this.indexForX(anchorX);
-    const nextSpacing = clamp(this.barSpacing * factor, 2, 42);
+    // Pin the nearest bar center under the cursor, matching TradingView. A
+    // fractional anchor makes bar-spacing changes churn subpixel phases.
+    const anchorIndex = Math.round(this.indexForX(anchorX));
+    const nextSpacing = this.clampBarSpacing(this.barSpacing * factor);
     if (nextSpacing === this.barSpacing) return false;
     this.barSpacing = nextSpacing;
     this.firstBar = anchorIndex - (anchorX - this.plotLeft) / this.barSpacing + 0.5;
@@ -212,7 +234,7 @@ export class TimeScale {
 
   scrollToLatest(length: number, visibleBars = 160, rightMargin = this.marginRight): void {
     if (!length) return;
-    this.barSpacing = clamp(this.plotWidth / visibleBars, 2, 24);
+    this.barSpacing = this.clampBarSpacing(this.plotWidth / Math.max(1, visibleBars));
     this.firstBar = length - this.visibleCount + Math.max(0, rightMargin);
     this.clampToData(length);
   }

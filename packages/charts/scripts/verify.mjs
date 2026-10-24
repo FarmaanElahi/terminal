@@ -48,6 +48,11 @@ await page.evaluate(() => {
 await page.reload({ waitUntil: "networkidle" });
 await page.waitForTimeout(250);
 
+async function selectStudyTab(target, tab) {
+  await target.locator(`[data-study-tab="${tab}"]`).click();
+  await target.waitForTimeout(40);
+}
+
 const state = async () =>
   page.evaluate(() => {
     const chart = window.__chart;
@@ -787,6 +792,7 @@ await page.waitForTimeout(80);
 // Bollinger fill overrides are per plot and survive apply.
 await page.locator("#indicators-btn").click();
 await page.locator('[aria-label="Settings for Bollinger Bands"]').click();
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-fill-color="upper"]').evaluate((input) => { input.value = "#123456"; });
 await page.locator('[data-plot-fill-opacity="upper"]').fill("0.35");
 await page.locator("#apply-study-settings").click();
@@ -905,13 +911,16 @@ if (await page.locator('[data-settings-section="inputs"]').count() !== 1 ||
     await page.locator('[data-settings-section="output"]').count() !== 1 ||
     await page.locator('[data-settings-section="visibility"]').count() !== 1 ||
     await page.locator('[data-settings-section="pane"]').count() !== 1 ||
-    await page.locator('[data-settings-section="scale"]').count() !== 1) {
-  throw new Error("Study settings dialog is missing an inputs/style/visibility/pane/scale section.");
+    await page.locator('[data-settings-section="scale"]').count() !== 1 ||
+    await page.locator("[data-study-tab]").count() !== 3) {
+  throw new Error("Study settings dialog is missing its three tabs or generated sections.");
 }
+await selectStudyTab(page, "visibility");
 if (!(await page.locator("[data-study-scale]").isDisabled())) {
   throw new Error("Volume's band scale should be locked to its internal normalization.");
 }
 // Applying style without touching the color keeps direction coloring active.
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-opacity="volume"]').fill("0.8");
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(140);
@@ -931,6 +940,7 @@ if (report.volumeDirectional.color !== undefined || report.volumeDirectional.col
 await page.screenshot({ path: path.join(root, "dist/shot-volume-band-directional.png"), fullPage: false });
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#ff0000"; });
 await page.locator('[data-plot-width="volume"]').fill("4");
 await page.locator('[data-plot-opacity="volume"]').fill("0.6");
@@ -962,6 +972,7 @@ await page.screenshot({ path: path.join(root, "dist/shot-volume-band-hidden-plot
 // requested, but the default and restored contract is the main-pane band.
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await selectStudyTab(page, "visibility");
 await page.locator("[data-study-pane]").selectOption("separate");
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(180);
@@ -977,7 +988,9 @@ if (!separateVolume.hasPane) {
 }
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${report.volumeStudy.id}"] [data-study-settings]`).click();
+await selectStudyTab(page, "visibility");
 await page.locator("[data-study-pane]").selectOption("main");
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-visible="volume"]').check({ force: true });
 await page.locator("#apply-study-settings").click();
 await page.waitForTimeout(180);
@@ -1066,6 +1079,7 @@ if (!report.reAddedVolume.id || report.reAddedVolume.pane !== "main" || report.r
   throw new Error("Re-added volume did not restore the main-pane band and legend row.");
 }
 await page.locator(`[data-study-id="${report.reAddedVolume.id}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-color="volume"]').evaluate((input) => { input.value = "#00ff00"; });
 await page.locator('[data-plot-width="volume"]').fill("2");
 await page.locator('[data-plot-opacity="volume"]').fill("0.75");
@@ -1116,7 +1130,9 @@ await page.screenshot({ path: path.join(root, "dist/shot-study-macd.png"), fullP
 
 // Study settings: inputs, plot style, visibility and pane recalculation.
 await page.locator('[aria-label="Settings for MACD"]').click();
+await selectStudyTab(page, "inputs");
 await page.locator('[data-study-input="fast"]').fill("8");
+await selectStudyTab(page, "style");
 await page.locator('[data-plot-color="histogram"]').evaluate((input) => {
   input.value = "#ff0000";
 });
@@ -1124,6 +1140,7 @@ await page.locator('[data-plot-width="histogram"]').fill("3");
 await page.locator('[data-plot-type="macd"]').selectOption("columns");
 await page.locator('[data-plot-type="signal"]').selectOption("line-breaks");
 await page.locator('[data-plot-type="histogram"]').selectOption("columns");
+await selectStudyTab(page, "visibility");
 await page.locator("[data-study-visible]").evaluate((input) => {
   input.checked = false;
 });
@@ -1154,6 +1171,7 @@ if (report.studySettings.fast !== 8 || report.studySettings.color !== "#ff0000" 
 await page.locator("#indicators-btn").click();
 await page.waitForTimeout(80);
 await page.locator('[aria-label="Settings for MACD"]').click();
+await selectStudyTab(page, "visibility");
 await page.locator("[data-study-visible]").evaluate((input) => {
   input.checked = true;
 });
@@ -1214,6 +1232,7 @@ for (const type of ["sma", "bollinger", "rsi", "macd", "volume", "vpvr", "vwap"]
     const chart = window.__chart;
     const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === studyId);
     return {
+      tabs: [...document.querySelectorAll("[data-study-tab]")].map((node) => node.dataset.studyTab),
       sections: [...document.querySelectorAll("[data-settings-section]")].map((node) => node.dataset.settingsSection),
       inputs: document.querySelectorAll("[data-study-input]").length,
       expectedInputs: evaluation?.definition.inputs.length ?? -1,
@@ -1223,7 +1242,8 @@ for (const type of ["sma", "bollinger", "rsi", "macd", "volume", "vpvr", "vwap"]
       expectedFills: evaluation?.definition.fills?.length ?? 0,
     };
   }, id);
-  if (coverage.sections.join(",") !== "inputs,style,output,visibility,pane,scale" ||
+  if (coverage.tabs.join(",") !== "inputs,style,visibility" ||
+      coverage.sections.join(",") !== "inputs,style,output,visibility,pane,scale" ||
       coverage.inputs !== coverage.expectedInputs ||
       coverage.plots !== coverage.expectedPlots ||
       coverage.fillControls !== coverage.expectedFills) {
@@ -1250,6 +1270,30 @@ const emaId = await page.evaluate(() => {
   return chart.getStudyEvaluations().find((item) => item.instance.type === "ema")?.instance.id ?? null;
 });
 if (!emaId) throw new Error("Could not add EMA for plot renderer coverage.");
+
+// A streaming bar update must recalculate studies before the next frame.
+report.pushBar = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const last = chart.store.last();
+  const before = chart.getStudyEvaluations().find((item) => item.instance.id === id)?.result.plots.ema?.values.at(-1) ?? null;
+  if (!last) return { before, after: null, restored: null };
+  const next = {
+    ...last,
+    o: last.c,
+    c: last.c + 5,
+    h: Math.max(last.h, last.c + 5),
+    l: Math.min(last.l, last.c),
+  };
+  chart.pushBar(next);
+  const after = chart.getStudyEvaluations().find((item) => item.instance.id === id)?.result.plots.ema?.values.at(-1) ?? null;
+  chart.pushBar(last);
+  const restored = chart.getStudyEvaluations().find((item) => item.instance.id === id)?.result.plots.ema?.values.at(-1) ?? null;
+  return { before, after, restored };
+}, emaId);
+if (report.pushBar.before == null || report.pushBar.after == null ||
+    report.pushBar.after === report.pushBar.before || report.pushBar.restored !== report.pushBar.before) {
+  throw new Error(`Streaming bar push did not recalculate/restore studies: ${JSON.stringify(report.pushBar)}`);
+}
 
 async function studyPoint(id, region = "auto") {
   return page.evaluate(({ studyId, region: area }) => {
@@ -1341,9 +1385,10 @@ if (await page.locator("#study-settings").isVisible()) {
 }
 
 report.plotTypes = [];
-for (const plotType of ["histogram", "columns", "cross", "circles", "area", "area-breaks", "step", "line-breaks", "step-breaks", "step-diamonds"]) {
+for (const plotType of ["histogram", "columns", "cross", "circles", "area", "area-breaks", "stepline", "line-breaks", "step-breaks", "step-diamonds"]) {
   await page.locator("#indicators-btn").click();
   await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+  await selectStudyTab(page, "style");
   await page.locator(`[data-plot-type="ema"]`).selectOption(plotType);
   await page.locator("#apply-study-settings").click();
   await page.waitForTimeout(120);
@@ -1363,10 +1408,71 @@ for (const plotType of ["histogram", "columns", "cross", "circles", "area", "are
   await page.screenshot({ path: path.join(root, `dist/shot-plot-${plotType}.png`), fullPage: false });
 }
 
+// A scalar plot may switch to marker/chars but not to OHLC/candle or
+// source-color outputs. Marker shape/location/size/offset persist.
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
+const emaTypeOptions = await page.locator('[data-plot-type="ema"] option').evaluateAll((options) =>
+  options.map((option) => option.value)
+);
+if (emaTypeOptions.includes("candle") || emaTypeOptions.includes("ohlc") ||
+    emaTypeOptions.includes("bgcolor") || emaTypeOptions.includes("barcolor") ||
+    !emaTypeOptions.includes("marker") || !emaTypeOptions.includes("chars")) {
+  throw new Error(`Scalar plot exposed incompatible renderers: ${JSON.stringify(emaTypeOptions)}`);
+}
+await page.locator('[data-plot-type="ema"]').selectOption("marker");
+if (!(await page.locator('[data-plot-marker-shape="ema"]').isVisible()) ||
+    !(await page.locator('[data-plot-marker-location="ema"]').isVisible())) {
+  throw new Error("Marker renderer did not expose shape/location controls.");
+}
+await page.locator('[data-plot-marker-shape="ema"]').selectOption("arrow_up");
+await page.locator('[data-plot-marker-location="ema"]').selectOption("below_bar");
+await page.locator('[data-plot-size="ema"]').fill("9");
+await page.locator('[data-plot-offset="ema"]').fill("2");
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+report.emaMarker = await page.evaluate((id) => {
+  const chart = window.__chart;
+  const evaluation = chart.getStudyEvaluations().find((item) => item.instance.id === id);
+  return {
+    plot: evaluation?.instance.plots?.ema ?? null,
+    errors: chart.getStudyEvaluations().filter((item) => item.error).length,
+  };
+}, emaId);
+if (report.emaMarker.plot?.type !== "marker" ||
+    report.emaMarker.plot?.markerShape !== "arrow_up" ||
+    report.emaMarker.plot?.markerLocation !== "below_bar" ||
+    report.emaMarker.plot?.size !== 9 ||
+    report.emaMarker.plot?.offset !== 2 ||
+    report.emaMarker.plot?.textColor !== undefined ||
+    report.emaMarker.plot?.backgroundColor !== undefined ||
+    report.emaMarker.errors !== 0) {
+  throw new Error(`Marker style did not round trip: ${JSON.stringify(report.emaMarker)}`);
+}
+await page.locator("#indicators-btn").click();
+await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
+await page.locator('[data-plot-type="ema"]').selectOption("marker");
+await page.locator('[data-plot-text-color="ema"]').evaluate((input) => { input.value = "#ffeeaa"; });
+await page.locator('[data-plot-background-color="ema"]').evaluate((input) => { input.value = "#223344"; });
+await page.locator("#apply-study-settings").click();
+await page.waitForTimeout(160);
+report.emaMarkerColors = await page.evaluate((id) => {
+  const chart = window.__chart;
+  return chart.getStudyEvaluations().find((item) => item.instance.id === id)?.instance.plots?.ema ?? null;
+}, emaId);
+if (report.emaMarkerColors?.textColor !== "#ffeeaa" ||
+    report.emaMarkerColors?.backgroundColor !== "#223344") {
+  throw new Error(`Marker text colors did not apply: ${JSON.stringify(report.emaMarkerColors)}`);
+}
+await page.screenshot({ path: path.join(root, "dist/shot-plot-marker.png"), fullPage: false });
+
 // Indicator-level output settings: one area plot, labels, precision, and
 // status-line values/inputs. These are not repeated per plot.
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
 await page.locator(`[data-plot-type="ema"]`).selectOption("area");
 await page.locator("[data-study-labels-on-price-scale]").check({ force: true });
 await page.locator("[data-study-values-in-status-line]").check({ force: true });
@@ -1433,6 +1539,7 @@ await page.screenshot({ path: path.join(root, "dist/shot-plot-price-labels.png")
 // Turning values/inputs off at indicator level hides them without hiding the row.
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
 await page.locator("[data-study-values-in-status-line]").uncheck({ force: true });
 await page.locator("[data-study-inputs-in-status-line]").uncheck({ force: true });
 await page.locator("#apply-study-settings").click();
@@ -1451,6 +1558,7 @@ if (emaHiddenStatus.inputs !== null || emaHiddenStatus.values !== 0) {
 // Restore values/inputs for the reload check below.
 await page.locator("#indicators-btn").click();
 await page.locator(`[data-study-id="${emaId}"] [data-study-settings]`).click();
+await selectStudyTab(page, "style");
 await page.locator("[data-study-values-in-status-line]").check({ force: true });
 await page.locator("[data-study-inputs-in-status-line]").check({ force: true });
 await page.locator("#apply-study-settings").click();
@@ -1607,13 +1715,52 @@ if (await page.evaluate(() => window.__chart.getReplay()) !== null) {
 
 report.compare = await page.evaluate(() => {
   const chart = window.__chart;
-  const compareBars = chart.store.bars.map((bar) => ({ ...bar, c: bar.c * 1.1, o: bar.o * 1.1, h: bar.h * 1.1, l: bar.l * 1.1 }));
-  chart.setCompareSeries([{ id: "spy", symbol: "SPY", bars: compareBars, normalization: "percent", color: "#7DA9D8" }]);
+  const compareBars = chart.store.bars.map((bar) => ({
+    ...bar,
+    c: bar.c * 1.1,
+    o: bar.o * 1.1,
+    h: bar.h * 1.1,
+    l: bar.l * 1.1,
+  }));
+  chart.setCompareSeries([{
+    id: "spy",
+    symbol: "SPY",
+    bars: compareBars,
+    normalization: "percent",
+    renderType: "candle",
+    color: "#7DA9D8",
+  }]);
   chart.invalidate("full");
-  return { overlays: chart.compareOverlays.length, points: chart.compareOverlays[0]?.points.length ?? 0 };
+  const overlay = chart.compareOverlays[0];
+  return {
+    overlays: chart.compareOverlays.length,
+    points: overlay?.points.length ?? 0,
+    bars: overlay?.bars.length ?? 0,
+    renderType: overlay?.renderType ?? null,
+    firstOpen: overlay?.bars[0]?.open ?? null,
+  };
 });
-if (report.compare.overlays !== 1 || report.compare.points === 0) {
-  throw new Error("Compare overlay did not build.");
+if (report.compare.overlays !== 1 || report.compare.points === 0 ||
+    report.compare.bars !== report.compare.points ||
+    report.compare.renderType !== "candle" || report.compare.firstOpen == null) {
+  throw new Error(`Compare overlay did not build with OHLC capabilities: ${JSON.stringify(report.compare)}`);
+}
+const compareScale = await page.evaluate(() => {
+  const chart = window.__chart;
+  const overlay = chart.compareOverlays[0];
+  const values = (overlay?.bars ?? []).flatMap((bar) => [bar.open, bar.high, bar.low, bar.close])
+    .filter((value) => value != null && Number.isFinite(value));
+  return {
+    low: chart.priceScale.min,
+    high: chart.priceScale.max,
+    overlayLow: values.length ? Math.min(...values) : null,
+    overlayHigh: values.length ? Math.max(...values) : null,
+  };
+});
+if (compareScale.overlayLow == null || compareScale.overlayHigh == null ||
+    compareScale.overlayLow < compareScale.low - 1e-6 ||
+    compareScale.overlayHigh > compareScale.high + 1e-6) {
+  throw new Error(`Compare overlay is clipped by main autoscale: ${JSON.stringify(compareScale)}`);
 }
 await page.screenshot({ path: path.join(root, "dist/shot-compare.png"), fullPage: false });
 await page.evaluate(() => window.__chart.setCompareSeries([]));
@@ -1625,6 +1772,15 @@ await page.locator("#add-compare-btn").click();
 await page.waitForTimeout(120);
 const compareCount = await page.evaluate(() => window.__chart.compareSeries.length);
 if (compareCount !== 1) throw new Error("Shell compare control did not add a comparison.");
+await page.locator(".active-study__render-type").selectOption("candle");
+await page.waitForTimeout(100);
+const compareRender = await page.evaluate(() => ({
+  series: window.__chart.compareSeries[0]?.renderType ?? null,
+  overlay: window.__chart.compareOverlays[0]?.renderType ?? null,
+}));
+if (compareRender.series !== "candle" || compareRender.overlay !== "candle") {
+  throw new Error(`Shell compare renderer did not switch to candles: ${JSON.stringify(compareRender)}`);
+}
 await page.locator("#clear-compare-btn").click();
 await page.locator("#close-indicators").click();
 await page.waitForTimeout(80);
@@ -2629,6 +2785,7 @@ async function paneHeaderButton(paneId, action) {
 async function openStudySettings(label) {
   await openIndicatorPopover();
   await panePage.locator(`[aria-label="Settings for ${label}"]`).last().click();
+  await selectStudyTab(panePage, "visibility");
   await panePage.waitForTimeout(100);
 }
 async function applyStudySettings() {
@@ -3013,6 +3170,26 @@ const scaleAfterAxisReset = await panePage.evaluate(({ id, scaleId }) => {
 }, { id: paneEmaId, scaleId: emaScaleId });
 if (scaleAfterAxisReset?.min != null || scaleAfterAxisReset?.max != null) {
   throw new Error("Double-clicking a pane axis did not reset only that scale.");
+}
+report.hiddenPlotScale = await panePage.evaluate(async ({ id, scaleId }) => {
+  const chart = window.__chart;
+  const read = () => {
+    const scale = chart.paneScales.get(scaleId);
+    return scale ? { min: scale.min, max: scale.max } : null;
+  };
+  const before = read();
+  chart.updateStudyConfig(id, { plots: { ema: { visible: false, type: "line" } } });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const hidden = read();
+  chart.updateStudyConfig(id, { plots: { ema: { visible: true, type: "line" } } });
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const restored = read();
+  return { before, hidden, restored };
+}, { id: paneEmaId, scaleId: emaScaleId });
+if (!report.hiddenPlotScale.before || !report.hiddenPlotScale.hidden ||
+    report.hiddenPlotScale.before.min === report.hiddenPlotScale.hidden.min &&
+    report.hiddenPlotScale.before.max === report.hiddenPlotScale.hidden.max) {
+  throw new Error(`Hidden study plot still contributed to its pane scale: ${JSON.stringify(report.hiddenPlotScale)}`);
 }
 
 // Pane-level A/L controls: auto-scale and log are independent per pane.

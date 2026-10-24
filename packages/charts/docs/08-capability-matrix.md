@@ -193,12 +193,12 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | Pan/zoom | ● mouse/wheel/pinch/axis drag | ○ full | Trackpad, touch, keyboard |
 | Crosshair | ● + keyboard | ○ multi-pane | Snap, labels, touch, accessibility |
 | Legend | ● | ○ full | Hover values, studies, compare, collapse |
-| Studies | ● 41 native definitions + panes; per-plot line/breaks/step/histogram/columns/area/cross/circles; indicator output flags; isolated scales; duplicate instances; legend values; double-click settings | ○ custom/runtime studies | Reorder, external runtime, incremental tail |
+| Studies | ● 41 native definitions + panes; line/stepline/histogram/columns/area/OHLC/candle/marker/chars/bgcolor/barcolor plus break/glyph extensions; per-bar colors/text/OHLC; indicator drawings; three-tab definition-driven settings; scalar/OHLC capability gating; alerts limited to scalar plots | ○ custom/runtime studies | Reorder, external runtime, incremental tail |
 | Multi-pane | ● volume band + RSI + generic study panes | ○ arbitrary/resizable | Splitters, keyboard |
 | Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
 | Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |
 | Themes | ● dark/light/high-contrast/color-blind | ○ custom tokens | Token injection, formal contrast sign-off |
-| Compare | ● percent/price/difference overlay | ○ | Axis/legend controls, missing bars |
+| Compare | ● percent/price/difference overlay; line/columns/OHLC/candle from aligned OHLCV | ○ | Axis/legend controls, missing bars |
 | Sessions/timezones | ● DST-safe helpers + pivots/ORB | ○ | Holidays, resampling separators, extended hours |
 | Replay | ● cursor/hide-future/step/speed | ○ | Session boundaries, alert replay |
 | Alerts | ● levels/crosses/history/shell | ○ | Conditions, delivery, snooze |

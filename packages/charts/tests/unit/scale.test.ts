@@ -95,19 +95,23 @@ describe("scale", () => {
     const before = scale.indexForX(anchorX);
     const changed = scale.zoomAt(1.8, anchorX, 1000);
     expect(changed).toBe(true);
-    closeTo(scale.indexForX(anchorX), before, 1e-8);
+    closeTo(scale.indexForX(anchorX), Math.round(before), 1e-8);
+    closeTo(scale.xForIndex(Math.round(before)), anchorX, 1e-8);
     expect(scale.barSpacing).toBe(18);
   });
 
-  it("clamps bar spacing", () => {
+  it("clamps bar spacing to two visible bars and the TradingView minimum", () => {
     const scale = new TimeScale();
     scale.setBounds(0, 800);
     scale.barSpacing = 10;
     scale.firstBar = 100;
     scale.zoomAt(100, 400, 1000);
-    expect(scale.barSpacing).toBe(42);
+    expect(scale.barSpacing).toBe(400);
+    expect(scale.maxBarSpacing()).toBe(400);
+    expect(scale.maxBarSpacing(true)).toBe(800);
     scale.zoomAt(0.0001, 400, 1000);
-    expect(scale.barSpacing).toBe(2);
+    expect(scale.barSpacing).toBe(0.5);
+    expect(scale.minBarSpacing()).toBe(0.5);
   });
 
   it("translates bars by pixels and clamps at the configured scroll limits", () => {

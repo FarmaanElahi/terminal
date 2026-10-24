@@ -114,11 +114,37 @@ function placeholderDefinition(id: string): StudyDefinition {
   };
 }
 
+function normalizedSeries<T>(series: readonly T[] | undefined, length: number): T[] | undefined {
+  return Array.isArray(series) ? series.slice(0, length) : undefined;
+}
+
 function normalizeResult(result: StudyRuntimeResult["result"], length: number): StudyRuntimeResult["result"] {
   const plots: StudyRuntimeResult["result"]["plots"] = {};
   for (const [id, plot] of Object.entries(result.plots)) {
-    const values = Array.isArray(plot.values) ? plot.values.slice(0, length) : [];
-    plots[id] = { values };
+    const values = normalizedSeries(plot.values, length);
+    const colors = normalizedSeries(plot.colors, length);
+    const dashes = normalizedSeries(plot.dashes, length);
+    const texts = normalizedSeries(plot.texts, length);
+    const open = normalizedSeries(plot.open, length);
+    const high = normalizedSeries(plot.high, length);
+    const low = normalizedSeries(plot.low, length);
+    const close = normalizedSeries(plot.close, length);
+    const bodyColors = normalizedSeries(plot.bodyColors, length);
+    const wickColors = normalizedSeries(plot.wickColors, length);
+    const borderColors = normalizedSeries(plot.borderColors, length);
+    plots[id] = {
+      values: values ?? [],
+      ...(colors ? { colors } : {}),
+      ...(dashes ? { dashes } : {}),
+      ...(texts ? { texts } : {}),
+      ...(open ? { open } : {}),
+      ...(high ? { high } : {}),
+      ...(low ? { low } : {}),
+      ...(close ? { close } : {}),
+      ...(bodyColors ? { bodyColors } : {}),
+      ...(wickColors ? { wickColors } : {}),
+      ...(borderColors ? { borderColors } : {}),
+    };
   }
   return { ...result, plots };
 }

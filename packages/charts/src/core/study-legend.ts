@@ -78,12 +78,18 @@ export function studyLegendRows(
     const valueScale = profile ? "price" : config.scale;
     const plots: StudyLegendPlot[] = evaluation.definition.plots.map((plot) => {
       const style = config.plots[plot.id];
-      const raw = evaluation.result.plots[plot.id]?.values[index] ?? null;
+      const raw = evaluation.result.plots[plot.id]?.values?.[index]
+        ?? evaluation.result.plots[plot.id]?.close?.[index]
+        ?? null;
       return {
         id: plot.id,
         title: plot.title,
         type: style?.type ?? "line",
-        value: formatStudyValue(raw, valueScale, config.precision),
+        value: formatStudyValue(
+          raw,
+          plot.format === "volume" ? "volume" : plot.format === "percent" ? "percent" : valueScale,
+          plot.precision ?? config.precision,
+        ),
         color: resolveStudyColor(theme, style?.color ?? plot.color),
         visible: style?.visible !== false,
       };

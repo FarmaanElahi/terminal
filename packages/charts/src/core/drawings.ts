@@ -210,6 +210,10 @@ export function drawingsEqual(a: Drawing, b: Drawing): boolean {
     a.text === b.text &&
     !!a.locked === !!b.locked &&
     !!a.hidden === !!b.hidden &&
+    a.paneId === b.paneId &&
+    a.zOrder === b.zOrder &&
+    a.groupId === b.groupId &&
+    a.owner === b.owner &&
     samePoints(a.points, b.points) &&
     JSON.stringify(effectiveDrawingStyle(a)) === JSON.stringify(effectiveDrawingStyle(b)) &&
     JSON.stringify((a.timeframes ?? []).map(formatTimeframe)) ===
@@ -318,6 +322,10 @@ export function createDrawing(
     locked?: boolean;
     style?: Partial<DrawingStyle>;
     timeframes?: Timeframe[];
+    paneId?: string;
+    zOrder?: number;
+    groupId?: string;
+    owner?: "user" | "indicator";
   } = {},
 ): Drawing {
   drawingCounter += 1;
@@ -335,6 +343,10 @@ export function createDrawing(
     ...(options.text !== undefined ? { text: options.text } : {}),
     ...(options.locked ? { locked: true } : {}),
     ...(options.timeframes ? { timeframes: [...options.timeframes] } : {}),
+    ...(options.paneId !== undefined ? { paneId: options.paneId } : {}),
+    ...(options.zOrder !== undefined ? { zOrder: options.zOrder } : {}),
+    ...(options.groupId !== undefined ? { groupId: options.groupId } : {}),
+    ...(options.owner !== undefined ? { owner: options.owner } : {}),
   };
 }
 
@@ -461,6 +473,7 @@ export function hitTest(
   x: number,
   y: number,
   tolerance = 6,
+  measuredTextWidth?: number,
 ): boolean {
   const first = points[0];
   if (!first) return false;
@@ -534,12 +547,22 @@ export function hitTest(
     const bounds = drawingBounds(points);
     if (!bounds) return false;
     const style = effectiveDrawingStyle(drawing);
-    const width = Math.max(44, (drawing.text?.length ?? 4) * style.textSize * 0.62 + 16);
+    const width = Math.max(
+      44,
+      measuredTextWidth ?? Math.max(44, (drawing.text?.length ?? 4) * style.textSize * 0.62 + 16),
+    );
     const height = Math.max(22, style.textSize + 11);
     const last = points[points.length - 1] ?? first;
-    const left = drawing.type === "callout" ? last.x + 8 : bounds.left;
-    const top = (drawing.type === "callout" ? last.y - height - 8 : bounds.top) - tolerance;
-    return x >= left - tolerance && x <= left + width + tolerance && y >= top && y <= top + height + tolerance;
+    const anchor = drawing.type === "callout" ? last : first;
+    const offsetX = drawing.type === "callout" ? 8 : 6;
+    const offsetY = drawing.type === "callout" ? -8 : 0;
+    const left =
+      style.textAlign === "center" ? anchor.x - width / 2 + offsetX :
+        style.textAlign === "right" ? anchor.x - width + offsetX :
+          anchor.x + offsetX;
+    const top = anchor.y + offsetY - height / 2;
+    return x >= left - tolerance && x <= left + width + tolerance &&
+      y >= top - tolerance && y <= top + height + tolerance;
   }
   return drawingBounds(points) !== null && pointsDistance(points, x, y, true) <= tolerance;
 }
@@ -586,6 +609,10 @@ export function serializeDrawingDocument(byKey: ReadonlyMap<string, Drawing[]>):
       ...(drawing.locked ? { locked: true } : {}),
       ...(drawing.hidden ? { hidden: true } : {}),
       ...(drawing.timeframes ? { timeframes: drawing.timeframes.map(formatTimeframe) } : {}),
+      ...(drawing.paneId !== undefined ? { paneId: drawing.paneId } : {}),
+      ...(drawing.zOrder !== undefined ? { zOrder: drawing.zOrder } : {}),
+      ...(drawing.groupId !== undefined ? { groupId: drawing.groupId } : {}),
+      ...(drawing.owner !== undefined ? { owner: drawing.owner } : {}),
     }));
   }
   return JSON.stringify(document);
@@ -667,6 +694,10 @@ function parseDrawing(value: unknown): Drawing | null {
     ...(value.locked === true ? { locked: true } : {}),
     ...(value.hidden === true ? { hidden: true } : {}),
     ...(timeframes.length ? { timeframes } : {}),
+    ...(typeof value.paneId === "string" ? { paneId: value.paneId } : {}),
+    ...(typeof value.zOrder === "number" && Number.isFinite(value.zOrder) ? { zOrder: value.zOrder } : {}),
+    ...(typeof value.groupId === "string" ? { groupId: value.groupId } : {}),
+    ...(value.owner === "user" || value.owner === "indicator" ? { owner: value.owner } : {}),
   };
 }
 

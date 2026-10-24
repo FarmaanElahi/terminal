@@ -11,6 +11,7 @@ import {
 import { SYMBOL_INFO, symbolSession } from "./data.js";
 import { parseTimeframe } from "./timeframe.js";
 import { studyRegistry } from "./study-definitions.js";
+import { studyPlotIsAlertable } from "./study-types.js";
 import type { StudyDefinition, StudyEvaluation, StudyInstance } from "./study-types.js";
 import type { Bar, VisibleRange } from "./types.js";
 
@@ -109,7 +110,8 @@ export function createStudyPlotResolver(): StudyPlotResolver {
           { ...request.inputs },
         );
         const plot = result.plots[request.plotId];
-        if (!plot) {
+        const schema = definition.plots.find((item) => item.id === request.plotId);
+        if (!plot || !schema) {
           return {
             error: {
               code: "invalid-inputs",
@@ -117,8 +119,16 @@ export function createStudyPlotResolver(): StudyPlotResolver {
             },
           };
         }
+        if (!studyPlotIsAlertable(schema, plot)) {
+          return {
+            error: {
+              code: "invalid-inputs",
+              message: `${definition.shortName}.${request.plotId} is not a numeric plot output.`,
+            },
+          };
+        }
         return {
-          values: plot.values,
+          values: plot.values ?? [],
           inputsHash: computeStudyInputsHash(request.studyType, request.inputs),
         };
       } catch (error) {

@@ -238,29 +238,32 @@ export function reconcileStudyBinding(
   alert: AlertDefinition,
   bindings: readonly StudyBinding[],
 ): StudyBindingResult | null {
-  const operand = alert.lhs.kind === "studyPlot"
-    ? alert.lhs
-    : alert.rhs.kind === "studyPlot"
-      ? alert.rhs
-      : null;
-  if (!operand) return null;
-  const matches = bindings.filter(
-    (binding) =>
-      binding.symbol === alert.symbol &&
-      (alert.alertType === "price" || binding.timeframe == null || binding.timeframe === alert.timeframe) &&
-      binding.studyType === operand.studyType &&
-      (operand.studyId != null && binding.instanceId != null
-        ? binding.instanceId === operand.studyId
-        : binding.studyName === operand.studyName),
+  const operands = [alert.lhs, alert.rhs].filter(
+    (operand): operand is Extract<AlertDefinition["lhs"], { kind: "studyPlot" }> =>
+      operand.kind === "studyPlot",
   );
-  if (!matches.length) return null;
-  const mismatched = matches.find((binding) => binding.inputsHash !== operand.inputsHash);
-  if (mismatched) {
-    return {
-      stale: true,
-      error: `${operand.studyName} inputs changed. Re-arm the alert after reviewing the indicator settings.`,
-    };
+  if (!operands.length) return null;
+
+  for (const operand of operands) {
+    const matches = bindings.filter(
+      (binding) =>
+        binding.symbol === alert.symbol &&
+        (alert.alertType === "price" || binding.timeframe == null || binding.timeframe === alert.timeframe) &&
+        binding.studyType === operand.studyType &&
+        (operand.studyId != null && binding.instanceId != null
+          ? binding.instanceId === operand.studyId
+          : binding.studyName === operand.studyName),
+    );
+    if (!matches.length) continue;
+    const mismatched = matches.find((binding) => binding.inputsHash !== operand.inputsHash);
+    if (mismatched) {
+      return {
+        stale: true,
+        error: `${operand.studyName} inputs changed. Re-arm the alert after reviewing the indicator settings.`,
+      };
+    }
   }
+
   if (alert.stale) return { stale: false, error: undefined };
   return null;
 }

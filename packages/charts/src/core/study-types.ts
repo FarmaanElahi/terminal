@@ -15,23 +15,73 @@ export type StudyCategory =
 
 export type StudyPane = "main" | "separate" | "auto";
 export type StudyScale = "price" | "percent" | "bounded" | "volume";
-/** Explicit plot renderers. `band`/`steps`/`markers` are legacy aliases. */
+/**
+ * Explicit plot/output renderers. The first group mirrors Deepvue's authored
+ * output model; `line-breaks`/`step-breaks`/`step-diamonds`/`area-breaks`
+ * are Atlas extensions. `band`/`steps`/`markers` remain accepted legacy names.
+ */
 export type StudyPlotType =
   | "line"
+  | "stepline"
+  | "histogram"
+  | "columns"
+  | "area"
+  | "ohlc"
+  | "candle"
+  | "marker"
+  | "chars"
+  | "bgcolor"
+  | "barcolor"
   | "line-breaks"
-  | "step"
   | "step-breaks"
   | "step-diamonds"
-  | "histogram"
-  | "cross"
-  | "area"
   | "area-breaks"
-  | "columns"
+  | "cross"
   | "circles"
+  | "step"
   | "band"
   | "steps"
   | "markers";
-export type NormalizedStudyPlotType = Exclude<StudyPlotType, "band" | "steps" | "markers">;
+export type NormalizedStudyPlotType = Exclude<StudyPlotType, "band" | "steps" | "markers" | "step">;
+
+/** Deepvue-compatible marker shapes. */
+export type StudyMarkerShape =
+  | "arrow_up"
+  | "arrow_down"
+  | "triangle_up"
+  | "triangle_down"
+  | "circle"
+  | "cross"
+  | "xcross"
+  | "square"
+  | "diamond"
+  | "flag"
+  | "label_up"
+  | "label_down";
+
+/** Deepvue-compatible marker/character locations. */
+export type StudyMarkerLocation = "above_bar" | "below_bar" | "top" | "bottom" | "absolute";
+
+/** Deepvue-compatible positioned-label styles. */
+export type StudyLabelStyle =
+  | "label_up"
+  | "label_down"
+  | "label_left"
+  | "label_right"
+  | "label_center"
+  | "label_lower_left"
+  | "label_lower_right"
+  | "label_upper_left"
+  | "label_upper_right"
+  | "none";
+
+/** Complete indicator output surface: plot series, static overlays, and drawings. */
+export type StudyOverlayType = "hline" | "band" | "fill";
+export type StudyDrawingType = "line" | "label" | "box" | "table";
+export type StudyOutputType = NormalizedStudyPlotType | StudyOverlayType | StudyDrawingType;
+
+export type StudyValueShape = "scalar" | "ohlc" | "none";
+
 export type StudyInputValue = number | string | boolean | null;
 export type StudyInputs = Record<string, StudyInputValue>;
 
@@ -51,6 +101,8 @@ export interface StudyPlotSchema {
   title: string;
   type: StudyPlotType;
   color: string;
+  colorUp?: string;
+  colorDown?: string;
   width?: number;
   /** Optional fill partner, e.g. a band lower/upper plot. */
   fillTo?: string;
@@ -63,6 +115,36 @@ export interface StudyPlotSchema {
   slotWidth?: boolean;
   /** Fixed pixel gap between slot-width columns; volume uses 1px. */
   slotGap?: number;
+  /** Marker/character shape and placement. */
+  markerShape?: StudyMarkerShape;
+  markerLocation?: StudyMarkerLocation;
+  /** Marker, character, or label size in CSS pixels. */
+  size?: number;
+  /** Static marker/character label; per-bar text comes from `StudyPlotResult.texts`. */
+  label?: string;
+  textColor?: string;
+  backgroundColor?: string;
+  /** Horizontal label alignment for plain labels. */
+  textAlign?: "left" | "center" | "right";
+  labelStyle?: StudyLabelStyle;
+  /** Rendering-only displacement in bars. Positive moves right. */
+  offset?: number;
+  /**
+   * Data shape supplied by the study. Scalar outputs can use line/column/
+   * marker families; OHLC outputs can additionally render candle/OHLC bars.
+   * Inferred from the result when omitted.
+   */
+  valueShape?: StudyValueShape;
+  /** Optional allow-list for per-instance renderer switching. */
+  switchable?: readonly StudyPlotType[];
+  /** Area baseline in output units. Defaults to zero. */
+  baseline?: number;
+  /** Draw the latest value as a price-axis badge. */
+  priceLine?: boolean;
+  /** Bridge null holes instead of breaking the path. */
+  connectSparse?: boolean;
+  format?: "price" | "volume" | "percent";
+  precision?: number;
 }
 
 export interface StudyFillSchema {
@@ -70,11 +152,42 @@ export interface StudyFillSchema {
   to: string;
   color: string;
   opacity?: number;
+  /** Optional semantic fill colors; when set, `color` is the fallback. */
+  aboveColor?: string;
+  belowColor?: string;
+  /** Stop the fill at the series intersection instead of extending to the edge. */
+  fillToIntersection?: boolean;
 }
 
 export interface StudyPlotResult {
-  /** Values are aligned to `bars`; null marks a warm-up/gap. */
+  /**
+   * Numeric series aligned to `bars`; null marks a warm-up/gap. Structural
+   * outputs (barcolor/bgcolor) may use an empty array or a visibility flag.
+   */
   values: (number | null)[];
+  /** Per-bar color overrides for line/step/histogram/columns/area/marker/chars. */
+  colors?: (string | null)[];
+  /** Per-bar dash patterns; undefined falls back to the plot style. */
+  dashes?: (readonly number[] | null)[];
+  /** Per-bar text for `chars` and label-style outputs. */
+  texts?: (string | null)[];
+  /** Synthetic OHLC series for `candle`/`ohlc` outputs. */
+  open?: (number | null)[];
+  high?: (number | null)[];
+  low?: (number | null)[];
+  close?: (number | null)[];
+  /** Component-specific source-bar recolor overrides for `barcolor`/`candle`. */
+  bodyColors?: (string | null)[];
+  wickColors?: (string | null)[];
+  borderColors?: (string | null)[];
+}
+
+/** Fully resolved source-bar color override, used by the main-series painter. */
+export interface StudyBarColorOverride {
+  color?: string;
+  bodyColor?: string;
+  wickColor?: string;
+  borderColor?: string;
 }
 
 export interface StudyMarker {
@@ -82,7 +195,9 @@ export interface StudyMarker {
   price?: number;
   label?: string;
   color?: string;
-  shape?: "circle" | "square" | "triangle-up" | "triangle-down";
+  shape?: StudyMarkerShape;
+  location?: StudyMarkerLocation;
+  size?: number;
 }
 
 export interface StudyLevel {
@@ -90,7 +205,129 @@ export interface StudyLevel {
   label?: string;
   color?: string;
   dashed?: boolean;
+  width?: number;
+  /** Draw a price-axis badge for the level. */
+  priceAxisLabel?: boolean;
+  /** Optional subscription input that owns the level value. */
+  valueParam?: string;
 }
+
+/** Static horizontal band output (Deepvue `band`). */
+export interface StudyBand {
+  upper: number;
+  lower: number;
+  fillColor?: string;
+  lineColor?: string;
+  width?: number;
+  opacity?: number;
+  label?: string;
+  /** Optional clipping series/condition, retained for schema parity. */
+  source?: string;
+  fillWhen?: "above" | "below";
+}
+
+/** Common identity for indicator-issued drawing events (still transient). */
+export interface StudyDrawingBase {
+  /** Stable within one evaluation; used for future crosshair/tooltip targeting. */
+  id?: string;
+  /** Paint order within the study output. */
+  zOrder?: number;
+  /** Optional pane ownership; defaults to the study pane. */
+  paneId?: string;
+  owner?: "indicator";
+}
+
+/** Indicator-issued drawing events are recomputed with the study, never persisted as user drawings. */
+export interface StudyLineDrawing extends StudyDrawingBase {
+  kind: "line";
+  index1: number;
+  value1: number;
+  index2: number;
+  value2: number;
+  color?: string;
+  width?: number;
+  dash?: readonly number[];
+  extend?: "none" | "left" | "right" | "both";
+}
+
+export interface StudyLabelDrawing extends StudyDrawingBase {
+  kind: "label";
+  index: number;
+  value: number;
+  text: string;
+  color?: string;
+  textColor?: string;
+  size?: number;
+  style?: StudyLabelStyle;
+  offsetX?: number;
+  offsetY?: number;
+  textAlign?: "left" | "center" | "right";
+  lineHeightFactor?: number;
+  collisionGroup?: string;
+  collisionWindowBars?: number;
+  collisionGap?: number;
+  anchorEdgeGap?: number;
+  bold?: boolean;
+  fontWeight?: number;
+  /** Optional background; omitted labels render plain text. */
+  backgroundColor?: string;
+}
+
+export interface StudyBoxDrawing extends StudyDrawingBase {
+  kind: "box";
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  borderStyle?: "solid" | "dashed" | "dotted";
+}
+
+export type StudyTablePosition =
+  | "top_left"
+  | "top_center"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_center"
+  | "bottom_right";
+
+export interface StudyTableCellStyle {
+  textColor?: string;
+  backgroundColor?: string;
+  leftBorderColor?: string;
+  leftBorderWidth?: number;
+  bottomBorderColor?: string;
+  bottomBorderWidth?: number;
+  textAlign?: "left" | "center" | "right";
+  tooltip?: string;
+}
+
+export interface StudyTableCell extends StudyTableCellStyle {
+  column: number;
+  row: number;
+  text: string;
+}
+
+export interface StudyTableDrawing extends StudyDrawingBase {
+  kind: "table";
+  id: string;
+  position: StudyTablePosition;
+  columns: number;
+  rows: number;
+  cells: readonly StudyTableCell[];
+  borderColor?: string;
+  borderWidth?: number;
+  frameColor?: string;
+  frameWidth?: number;
+  textSize?: number;
+  textColor?: string;
+  backgroundColor?: string;
+  crosshairReactive?: boolean;
+}
+
+export type StudyDrawing = StudyLineDrawing | StudyLabelDrawing | StudyBoxDrawing | StudyTableDrawing;
 
 export interface StudyProfileBin {
   price: number;
@@ -109,7 +346,10 @@ export interface StudyResult {
   fills?: StudyFillSchema[];
   markers?: StudyMarker[];
   levels?: StudyLevel[];
+  bands?: StudyBand[];
   profile?: StudyProfile;
+  /** Indicator-issued line/label/box/table drawing events. */
+  drawings?: StudyDrawing[];
 }
 
 export interface StudyContext {
@@ -156,6 +396,13 @@ export interface StudyPlotStyleOverride {
   /** Fill overrides apply to the plot that starts a declared fill. */
   fillColor?: string;
   fillOpacity?: number;
+  markerShape?: StudyMarkerShape;
+  markerLocation?: StudyMarkerLocation;
+  size?: number;
+  textColor?: string;
+  backgroundColor?: string;
+  /** Rendering-only displacement in bars. Positive moves right. */
+  offset?: number;
 }
 
 export interface StudyConfigWarning {
@@ -204,26 +451,37 @@ export interface StudyEvaluation {
 export interface EffectiveStudyPlotStyle {
   type: NormalizedStudyPlotType;
   color: string;
+  colorUp?: string;
+  colorDown?: string;
   width: number;
   dash: "solid" | "dashed" | "dotted";
   visible: boolean;
   opacity: number;
   fillColor?: string;
   fillOpacity?: number;
+  markerShape?: StudyMarkerShape;
+  markerLocation?: StudyMarkerLocation;
+  size?: number;
+  textColor?: string;
+  backgroundColor?: string;
+  offset?: number;
 }
 
-const LEGACY_PLOT_TYPES: Record<"band" | "steps" | "markers", NormalizedStudyPlotType> = {
+const LEGACY_PLOT_TYPES: Record<"band" | "steps" | "markers" | "step", NormalizedStudyPlotType> = {
   band: "area",
-  steps: "step",
+  steps: "stepline",
+  step: "stepline",
   markers: "circles",
 };
 
 export function normalizeStudyPlotType(type: StudyPlotType | string | undefined): NormalizedStudyPlotType {
-  if (type === "band" || type === "steps" || type === "markers") return LEGACY_PLOT_TYPES[type];
+  if (type === "band" || type === "steps" || type === "step" || type === "markers") {
+    return LEGACY_PLOT_TYPES[type];
+  }
   switch (type) {
     case "line":
+    case "stepline":
     case "line-breaks":
-    case "step":
     case "step-breaks":
     case "step-diamonds":
     case "histogram":
@@ -232,10 +490,97 @@ export function normalizeStudyPlotType(type: StudyPlotType | string | undefined)
     case "area-breaks":
     case "columns":
     case "circles":
+    case "ohlc":
+    case "candle":
+    case "marker":
+    case "chars":
+    case "bgcolor":
+    case "barcolor":
       return type;
     default:
       return "line";
   }
+}
+
+/**
+ * Resolve what data a plot supplies. Native studies can declare the shape up
+ * front; runtime results are inspected so compare/OHLC studies can expose
+ * additional renderers without a second schema.
+ */
+export function studyPlotValueShape(
+  plot: StudyPlotSchema,
+  result?: StudyPlotResult,
+): StudyValueShape {
+  if (plot.valueShape) return plot.valueShape;
+  if (result && (result.open || result.high || result.low || result.close)) return "ohlc";
+  if (plot.type === "candle" || plot.type === "ohlc") return "ohlc";
+  if (plot.type === "bgcolor" || plot.type === "barcolor") return "none";
+  return "scalar";
+}
+
+const SCALAR_SWITCH_TYPES: readonly StudyPlotType[] = [
+  "line",
+  "stepline",
+  "histogram",
+  "columns",
+  "area",
+  "marker",
+  "chars",
+  "line-breaks",
+  "step-breaks",
+  "step-diamonds",
+  "area-breaks",
+  "cross",
+  "circles",
+];
+
+const OHLC_SWITCH_TYPES: readonly StudyPlotType[] = [
+  "line",
+  "stepline",
+  "columns",
+  "area",
+  "ohlc",
+  "candle",
+  "line-breaks",
+  "area-breaks",
+];
+
+/**
+ * Renderer switches that make sense for a plot's data shape. A definition may
+ * narrow this further with `plot.switchable`.
+ */
+export function allowedStudyPlotTypes(
+  plot: StudyPlotSchema,
+  result?: StudyPlotResult,
+): readonly StudyPlotType[] {
+  const shape = studyPlotValueShape(plot, result);
+  if (shape === "none") return [plot.type];
+  const base = shape === "ohlc" ? OHLC_SWITCH_TYPES : SCALAR_SWITCH_TYPES;
+  return plot.switchable ? base.filter((type) => plot.switchable?.includes(type)) : base;
+}
+
+/**
+ * Alerts compare numeric plot samples. Synthetic candle/OHLC series, color
+ * channels, glyphs, and drawings are presentation outputs and cannot be alert
+ * operands.
+ */
+/** Presentation-only outputs must not influence price/percent/volume autoscale. */
+export function studyPlotContributesToScale(plot: StudyPlotSchema): boolean {
+  const type = normalizeStudyPlotType(plot.type);
+  return type !== "bgcolor" && type !== "barcolor";
+}
+
+export function studyPlotIsAlertable(
+  plot: StudyPlotSchema,
+  result?: StudyPlotResult,
+  renderedType?: NormalizedStudyPlotType,
+): boolean {
+  if (studyPlotValueShape(plot, result) !== "scalar") return false;
+  if (["marker", "chars", "bgcolor", "barcolor", "candle", "ohlc"].includes(plot.type)) return false;
+  if (renderedType && ["marker", "chars", "bgcolor", "barcolor", "candle", "ohlc"].includes(renderedType)) {
+    return false;
+  }
+  return true;
 }
 
 function precisionOrNull(value: unknown): number | null {
@@ -299,13 +644,36 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyD
   for (const plot of definition.plots) {
     const override = instance.plots?.[plot.id];
     const fill = definition.fills?.find((item) => item.from === plot.id);
+    const type = normalizeStudyPlotType(override?.type ?? plot.type);
+    const markerShape =
+      override?.markerShape ??
+      plot.markerShape ??
+      (type === "cross" ? "cross" : type === "circles" ? "circle" : type === "marker" ? "circle" : undefined);
     plots[plot.id] = {
-      type: normalizeStudyPlotType(override?.type ?? plot.type),
+      type,
       color: override?.color ?? plot.color,
+      ...(plot.colorUp !== undefined ? { colorUp: plot.colorUp } : {}),
+      ...(plot.colorDown !== undefined ? { colorDown: plot.colorDown } : {}),
       width: override?.width ?? plot.width ?? 1.5,
       dash: override?.dash ?? "solid",
       visible: override?.visible ?? true,
       opacity: override?.opacity ?? 1,
+      ...(markerShape ? { markerShape } : {}),
+      ...(override?.markerLocation ?? plot.markerLocation
+        ? { markerLocation: override?.markerLocation ?? plot.markerLocation }
+        : {}),
+      ...(override?.size !== undefined || plot.size !== undefined
+        ? { size: override?.size ?? plot.size }
+        : {}),
+      ...(override?.textColor !== undefined || plot.textColor !== undefined
+        ? { textColor: override?.textColor ?? plot.textColor }
+        : {}),
+      ...(override?.backgroundColor !== undefined || plot.backgroundColor !== undefined
+        ? { backgroundColor: override?.backgroundColor ?? plot.backgroundColor }
+        : {}),
+      ...(override?.offset !== undefined || plot.offset !== undefined
+        ? { offset: override?.offset ?? plot.offset }
+        : {}),
       ...(override?.fillColor !== undefined || fill?.color !== undefined
         ? { fillColor: override?.fillColor ?? fill?.color }
         : {}),

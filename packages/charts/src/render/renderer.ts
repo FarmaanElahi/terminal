@@ -4,17 +4,26 @@ import { drawingCapabilities, effectiveDrawingStyle, isDrawingVisibleForTimefram
 import { timeTicks } from "../core/scale.js";
 import { isMonthOrLongerTimeframe } from "../core/timeframe.js";
 import { paintPriceSeries } from "./price-series.js";
-import { drawStudyBands, drawStudyEvaluations, layoutStudyPriceLabels, studyPriceLabels } from "./study-renderer.js";
+import {
+  drawStudyBackgrounds,
+  drawStudyBands,
+  drawStudyEvaluations,
+  drawStudySyntheticSeries,
+  layoutStudyPriceLabels,
+  resolvedStudyBarColors,
+  studyPriceLabels,
+} from "./study-renderer.js";
 import type { StudyPriceLabel } from "./study-renderer.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
-import type { StudyEvaluation } from "../core/study-types.js";
+import type { StudyBarColorOverride, StudyEvaluation } from "../core/study-types.js";
 import type { CompareOverlay } from "../core/compare.js";
 import { alertConstantLevel } from "@terminal/alerts-core";
 import type { AlertDefinition } from "@terminal/alerts-core";
 import { alertLineChip, alertLineChipVisible } from "../core/alert-line.js";
 import type { AlertLineChip } from "../core/alert-line.js";
 import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
+import { barSlotWidth } from "./bar-width.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
   Bar,
@@ -676,11 +685,122 @@ export function drawGrid(ctx: CanvasRenderingContext2D, state: RenderState): voi
   ctx.stroke();
 }
 
+function drawCompareOverlays(
+  ctx: CanvasRenderingContext2D,
+  state: RenderState,
+  xFor: (index: number) => number,
+  yFor: (price: number) => number,
+): void {
+  const { bars, visible, timeScale, priceScale } = state;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(
+    state.layout.plotLeft ?? 0,
+    state.layout.main.top,
+    state.layout.plotRight - (state.layout.plotLeft ?? 0),
+    Math.max(0, Math.min(state.layout.main.bottom, state.layout.plotBottom) - state.layout.main.top),
+  );
+  ctx.clip();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  for (const overlay of state.compareOverlays) {
+    const byTime = new Map(overlay.bars?.map((bar) => [bar.t, bar]) ?? []);
+    const closeByTime = new Map(overlay.points.map((point) => [point.t, point.value]));
+    if (overlay.renderType === "line" || !overlay.renderType) {
+      ctx.beginPath();
+      let started = false;
+      for (let index = visible.from; index <= visible.to; index += 1) {
+        const bar = bars[index];
+        if (!bar) continue;
+        const value = closeByTime.get(bar.t);
+        if (value == null || !Number.isFinite(value)) {
+          started = false;
+          continue;
+        }
+        const x = xFor(index);
+        const y = yFor(value);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, y);
+        }
+      }
+      ctx.strokeStyle = overlay.color;
+      ctx.lineWidth = 1.4;
+      ctx.globalAlpha = 0.9;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      continue;
+    }
+
+    const width = Math.max(1, Math.round(barSlotWidth(timeScale.barSpacing)));
+    for (let index = visible.from; index <= visible.to; index += 1) {
+      const bar = bars[index];
+      if (!bar) continue;
+      const point = byTime.get(bar.t);
+      if (!point || point.close == null) continue;
+      const x = xFor(index);
+
+      if (overlay.renderType === "columns") {
+        const baseline = overlay.baseline ?? priceScale.fromY(state.layout.main.bottom);
+        const y = yFor(point.close);
+        const yBase = yFor(baseline);
+        ctx.fillStyle = overlay.color;
+        ctx.globalAlpha = 0.55;
+        ctx.fillRect(x - width / 2, Math.min(y, yBase), width, Math.max(1, Math.abs(yBase - y)));
+        ctx.globalAlpha = 1;
+        continue;
+      }
+
+      if (point.open == null || point.high == null || point.low == null || point.close == null) continue;
+      const tick = Math.max(2, Math.min(5, timeScale.barSpacing * 0.34));
+      const rising = point.close >= point.open;
+      ctx.strokeStyle = overlay.color;
+      ctx.fillStyle = overlay.color;
+      ctx.globalAlpha = 0.9;
+      if (overlay.renderType === "ohlc") {
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, yFor(point.high));
+        ctx.lineTo(Math.round(x) + 0.5, yFor(point.low));
+        ctx.moveTo(Math.round(x) + 0.5 - tick, yFor(point.open));
+        ctx.lineTo(Math.round(x) + 0.5, yFor(point.open));
+        ctx.moveTo(Math.round(x) + 0.5, yFor(point.close));
+        ctx.lineTo(Math.round(x) + 0.5 + tick, yFor(point.close));
+        ctx.stroke();
+      } else {
+        const top = Math.round(Math.min(yFor(point.open), yFor(point.close)));
+        const body = Math.max(1, Math.round(Math.abs(yFor(point.close) - yFor(point.open))));
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, yFor(point.high));
+        ctx.lineTo(Math.round(x) + 0.5, yFor(point.low));
+        ctx.stroke();
+        if (rising) {
+          ctx.strokeRect(Math.round(x - width / 2) + 0.5, top + 0.5, Math.max(1, width - 1), Math.max(1, body - 1));
+        } else {
+          ctx.fillRect(Math.round(x - width / 2), top, width, body);
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+  ctx.restore();
+}
+
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
   const { layout, theme, priceScale, timeScale, bars, series, options, chartType, visible } = state;
   const { plotRight, main } = layout;
   const plotLeft = layout.plotLeft ?? 0;
   ctx.clearRect(0, 0, layout.width, layout.height);
+
+  // Indicator backgrounds and source-bar colors are computed before the main
+  // series so `bgcolor` sits behind candles and `barcolor` recolors them.
+  drawStudyBackgrounds(ctx, state);
+  const barColors: ReadonlyMap<number, StudyBarColorOverride> | undefined =
+    resolvedStudyBarColors(state.studyEvaluations, series, visible);
 
   if (main.height > 0) {
     ctx.save();
@@ -694,6 +814,9 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
     // Generic volume studies draw into the lower chart band before the price
     // series, so candles/wicks stay legible and the time axis remains shared.
     drawStudyBands(ctx, state);
+    // Synthetic indicator candles/bars are separate series painted beneath the
+    // source chart series, matching the indicator output contract.
+    drawStudySyntheticSeries(ctx, state);
 
     paintPriceSeries({
       ctx,
@@ -709,36 +832,10 @@ export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): voi
       plotRight,
       paneTop: main.top,
       paneBottom: main.bottom,
+      barColors,
     });
 
-    for (const overlay of state.compareOverlays) {
-    const byTime = new Map(overlay.points.map((point) => [point.t, point.value]));
-    ctx.save();
-    ctx.beginPath();
-    let started = false;
-    for (let index = visible.from; index <= visible.to; index += 1) {
-      const bar = bars[index];
-      if (!bar) continue;
-      const value = byTime.get(bar.t);
-      if (value == null || !Number.isFinite(value)) {
-        started = false;
-        continue;
-      }
-      const x = xFor(index);
-      const y = yFor(value);
-      if (!started) {
-        ctx.moveTo(x, y);
-        started = true;
-      } else {
-        ctx.lineTo(x, y);
-      }
-    }
-      ctx.strokeStyle = overlay.color;
-      ctx.lineWidth = 1.4;
-      ctx.globalAlpha = 0.9;
-      ctx.stroke();
-      ctx.restore();
-    }
+    drawCompareOverlays(ctx, state, xFor, yFor);
 
     ctx.restore();
   }

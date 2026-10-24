@@ -94,7 +94,7 @@ describe("chart documents", () => {
           },
         ],
       },
-      compare: [{ id: "spy", symbol: "SPY", normalization: "percent", color: "#fff" }],
+      compare: [{ id: "spy", symbol: "SPY", normalization: "percent", color: "#fff", renderType: "candle" }],
       createdAt: 123,
     });
     const parsed = parseChartDocument(serializeChartDocument(document));

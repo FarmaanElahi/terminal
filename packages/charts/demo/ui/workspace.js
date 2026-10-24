@@ -229,6 +229,7 @@ export function mountWorkspace(options) {
         scaleMode: chart.scaleMode,
         chartTypeOptions: { ...chart.chartTypeOptions },
         studyInstances: cloneStudies(chart.studyInstances),
+        compare: chart.exportState().compare,
         settings: cloneSettings(chart.getSettings()),
         viewport: chart.getViewport(),
         paneLayout: chart.getPaneLayout(),
@@ -970,6 +971,16 @@ export function mountWorkspace(options) {
     const rawOptions = options.chartOptions?.(cell) ?? {};
     rawOptions.storageKey = rawOptions.storageKey ?? storageKeyFor(cell.id);
     const chart = new AtlasChart(host, wrapOptions(rawOptions, cell));
+    if (cell.compare?.length) {
+      chart.setCompareSeries(
+        cell.compare
+          .map((item) => ({
+            ...item,
+            bars: chart.feed.snapshot?.(item.symbol, chart.timeframe) ?? [],
+          }))
+          .filter((item) => item.bars.length > 0),
+      );
+    }
     charts.set(cell.id, chart);
     const legend = createChartLegend({
       cellId: cell.id,

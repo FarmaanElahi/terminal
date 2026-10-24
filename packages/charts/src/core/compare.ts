@@ -3,6 +3,8 @@
 import type { Bar } from "./types.js";
 
 export type CompareNormalization = "percent" | "price" | "difference";
+/** Compare can render scalar closes or the aligned OHLC values it already has. */
+export type CompareRenderType = "line" | "columns" | "ohlc" | "candle";
 
 export interface CompareSeries {
   id: string;
@@ -10,6 +12,7 @@ export interface CompareSeries {
   bars: readonly Bar[];
   color?: string;
   normalization?: CompareNormalization;
+  renderType?: CompareRenderType;
 }
 
 export interface ComparePoint {
@@ -17,12 +20,25 @@ export interface ComparePoint {
   value: number | null;
 }
 
+export interface CompareOhlcPoint {
+  t: number;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+}
+
 export interface CompareOverlay {
   id: string;
   symbol: string;
   color: string;
   normalization: CompareNormalization;
+  renderType: CompareRenderType;
+  /** Baseline used by column rendering (the primary close at the compare origin). */
+  baseline: number | null;
   points: ComparePoint[];
+  bars: CompareOhlcPoint[];
 }
 
 function baseClose(bars: readonly Bar[], from: number): number | null {
@@ -66,25 +82,42 @@ export function buildCompareOverlay(
     ? compareStart.c
     : baseClose(compare.bars, 0);
   const normalization = compare.normalization ?? "percent";
-  const byTime = new Map<number, number>();
+  const byTime = new Map<number, Bar>();
   for (const bar of compare.bars) {
-    if (Number.isFinite(bar.t) && Number.isFinite(bar.c) && bar.c !== 0) byTime.set(bar.t, bar.c);
+    if (Number.isFinite(bar.t) && Number.isFinite(bar.c) && bar.c !== 0) byTime.set(bar.t, bar);
   }
-  const points: ComparePoint[] = primaryBars.map((bar) => {
-    const value = byTime.get(bar.t);
-    if (value == null || primaryBase == null || compareBase == null) return { t: bar.t, value: null };
-    if (normalization === "price") return { t: bar.t, value };
-    if (normalization === "difference") {
-      return { t: bar.t, value: primaryBase + (value - compareBase) };
+
+  const mapValue = (value: number): number | null => {
+    if (primaryBase == null || compareBase == null || !Number.isFinite(value)) return null;
+    if (normalization === "price") return value;
+    if (normalization === "difference") return primaryBase + (value - compareBase);
+    return primaryBase * (1 + (value - compareBase) / Math.abs(compareBase));
+  };
+
+  const bars: CompareOhlcPoint[] = primaryBars.map((bar) => {
+    const comparison = byTime.get(bar.t);
+    if (!comparison) {
+      return { t: bar.t, open: null, high: null, low: null, close: null, volume: null };
     }
-    return { t: bar.t, value: primaryBase * (1 + (value - compareBase) / Math.abs(compareBase)) };
+    return {
+      t: bar.t,
+      open: mapValue(comparison.o),
+      high: mapValue(comparison.h),
+      low: mapValue(comparison.l),
+      close: mapValue(comparison.c),
+      volume: Number.isFinite(comparison.v) ? comparison.v : null,
+    };
   });
+  const points: ComparePoint[] = bars.map((bar) => ({ t: bar.t, value: bar.close }));
   return {
     id: compare.id,
     symbol: compare.symbol,
     color: compare.color ?? "#7DA9D8",
     normalization,
+    renderType: compare.renderType ?? "line",
+    baseline: normalization === "price" ? compareBase : primaryBase,
     points,
+    bars,
   };
 }
 

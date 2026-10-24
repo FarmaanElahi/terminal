@@ -71,6 +71,16 @@ interface StudyExecutionResult {
 }
 ```
 
+### Current output contract
+
+The native runtime now produces the same rich result a future script runtime
+must produce: numeric series, synthetic OHLC series, per-bar colors/dashes/
+text, source `barcolor` component overrides, background flags, static
+levels/fills, and indicator drawing events (`line`, `label`, `box`, `table`).
+A plot declares or implies `valueShape` (`scalar` or `ohlc`); the settings UI
+and compare capability use that shape rather than hardcoded study names.
+Alert operands are restricted to scalar numeric plot outputs.
+
 ### Rules
 
 - The runtime may only produce data, plots, fills, drawings, alerts, logs, and diagnostics. It cannot touch the DOM, network, storage, or the chart instance.

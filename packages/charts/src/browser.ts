@@ -69,14 +69,24 @@ export type {
   ChartTradingSettings,
   GridStyle,
 } from "./core/chart-settings.js";
-export type { CompareSeries } from "./core/compare.js";
+export type { CompareRenderType, CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
 export type { ReplaySnapshot } from "./core/replay.js";
 export type {
+  StudyBand,
+  StudyBarColorOverride,
   StudyConfigWarning,
+  StudyDrawing,
   StudyEvaluation,
   StudyInstance,
+  StudyLabelStyle,
+  StudyMarkerLocation,
+  StudyMarkerShape,
+  StudyOutputType,
+  StudyPlotResult,
+  StudyPlotSchema,
   StudyRuntime,
+  StudyValueShape,
 } from "./core/study-types.js";
 export type { StudyLegendRow } from "./core/study-legend.js";
 export type { TelemetrySink } from "./core/telemetry.js";
@@ -113,9 +123,12 @@ export {
 } from "./render/renderer.js";
 export {
   createStudyScale,
+  drawStudyBackgrounds,
   drawStudyBands,
   drawStudyEvaluations,
+  drawStudySyntheticSeries,
   layoutStudyPriceLabels,
+  resolvedStudyBarColors,
   studyBandRect,
   studyPaneDescriptors,
   studyPriceLabels,

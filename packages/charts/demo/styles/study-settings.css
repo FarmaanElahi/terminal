@@ -11,11 +11,46 @@
 .legend__study-plot.is-hidden { opacity: 0.4; text-decoration: line-through; text-decoration-thickness: 1px; }
 
 .active-study__meta { color: var(--faint); font-size: 9px; white-space: nowrap; }
+.active-study__render-type {
+  width: 76px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 9px;
+}
 .active-study.is-hidden { opacity: 0.55; }
 .active-study.is-warning { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 .study-settings__card { width: min(620px, 100%); }
 .study-settings__body { display: grid; gap: 14px; padding: 14px 0; max-height: 62vh; overflow: auto; }
+.settings-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+}
+.settings-tab {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.settings-tab:hover { color: var(--text); }
+.settings-tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.settings-tab.is-active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); }
+.settings-tab-panel { display: grid; gap: 14px; }
+.settings-tab-panel[hidden] { display: none; }
 .settings-section { display: grid; gap: 6px; }
 .settings-section__title { color: var(--faint); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .settings-section__hint { margin: 0; color: var(--faint); font-size: 10px; line-height: 1.45; }

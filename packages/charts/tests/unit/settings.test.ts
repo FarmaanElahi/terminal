@@ -28,7 +28,7 @@ describe("chart settings", () => {
     expect("volumeOpacity" in merged.appearance).toBe(false);
     expect(merged.statusLine.volume).toBe(true);
     expect(merged.statusLine.titleMode).toBe("symbol");
-    expect(merged.interaction.momentum).toBe(true);
+    expect(merged.interaction.momentum).toBe(false);
   });
 
   it("deep merges every settings group and chart-type options", () => {

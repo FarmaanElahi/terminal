@@ -4,7 +4,7 @@ import { effectiveStudyConfig } from "../core/study-types.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { RenderState } from "./renderer.js";
 import { resolvedStudyPriceLabels } from "./renderer.js";
-import { createStudyScale, normalizedStudyScale, studyBandRect } from "./study-renderer.js";
+import { studyBandRect, studyScaleFor } from "./study-renderer.js";
 import { barSlotWidth, gappedBarSlotWidth } from "./bar-width.js";
 import { studyAreaSegments, studyPlotGlyphs, studyPlotPath } from "./study-plot-path.js";
 
@@ -45,15 +45,21 @@ function pointInPolygon(point: Point, polygon: readonly Point[]): boolean {
   return inside;
 }
 
+function indexAtOffset(state: RenderState, displayIndex: number, offset: number): number {
+  return state.series.studyIndexAt(displayIndex) - Math.trunc(offset);
+}
+
 function plotValues(
   evaluation: StudyEvaluation,
   plotId: string,
   state: RenderState,
+  offset = 0,
 ): (number | null)[] {
   const values: (number | null)[] = [];
+  const output = evaluation.result.plots[plotId];
   for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-    const sourceIndex = state.series.studyIndexAt(index);
-    const value = evaluation.result.plots[plotId]?.values[sourceIndex];
+    const sourceIndex = indexAtOffset(state, index, offset);
+    const value = output?.values?.[sourceIndex] ?? output?.close?.[sourceIndex];
     values.push(value != null && Number.isFinite(value) ? value : null);
   }
   return values;
@@ -90,9 +96,8 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
   const label = hitPriceLabel(state, point);
   if (label) return label;
 
-  const { layout, theme, priceScale, timeScale, series, visible } = state;
+  const { layout, timeScale, visible } = state;
   const plotLeft = layout.plotLeft ?? 0;
-  const mainPane = layout.panes?.find((pane) => pane.main && pane.visible) ?? null;
   const xFor = (offset: number): number => timeScale.xForIndex(visible.from + offset);
 
   // Main-pane bands are painted before the price series; ordinary main and
@@ -119,15 +124,7 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
     if (!pane) continue;
     if (point.x < plotLeft || point.x > layout.plotRight || point.y < pane.top || point.y > pane.bottom) continue;
 
-    const isMainPane = pane === mainPane || pane === layout.main;
-    const scale =
-      evaluation.instance.scaleId === null
-        ? normalizedStudyScale(evaluation, pane, visible, series)
-        : evaluation.instance.scaleId
-          ? state.paneScales?.get(evaluation.instance.scaleId) ?? createStudyScale(evaluation, pane, visible, series)
-          : isMainPane
-            ? priceScale
-            : createStudyScale(evaluation, pane, visible, series);
+    const scale = studyScaleFor(evaluation, pane, state);
     let max = 1;
     if (band) {
       for (const plot of evaluation.definition.plots) {
@@ -147,7 +144,31 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
       const style = config.plots[plot.id];
       if (!style || style.visible === false) continue;
       const type = style.type;
-      const values = plotValues(evaluation, plot.id, state);
+      const values = plotValues(evaluation, plot.id, state, style.offset ?? 0);
+
+      if (type === "marker" || type === "chars") {
+        const size = Math.max(6, style.size ?? plot.size ?? 6);
+        const location = style.markerLocation ?? plot.markerLocation ?? "above_bar";
+        const result = evaluation.result.plots[plot.id];
+        for (let offset = 0; offset < values.length; offset += 1) {
+          const displayIndex = state.visible.from + offset;
+          const bar = state.series.bars[displayIndex];
+          const value = values[offset];
+          const sampleIndex = indexAtOffset(state, displayIndex, style.offset ?? 0);
+          if (type === "marker" && value == null) continue;
+          if (type === "chars" && !result?.texts?.[sampleIndex]) continue;
+          let y: number | null = null;
+          if (location === "absolute") y = value == null ? null : yFor(value);
+          else if (location === "top") y = pane.top + 10;
+          else if (location === "bottom") y = pane.bottom - 10;
+          else if (bar) y = location === "below_bar" ? yFor(bar.l) + 9 : yFor(bar.h) - 9;
+          if (y == null) continue;
+          if (Math.hypot(point.x - xFor(offset), point.y - y) <= size + 4) {
+            return { studyId: evaluation.instance.id, type: evaluation.instance.type, plotId: plot.id, plotType: type, kind: "plot" };
+          }
+        }
+        continue;
+      }
 
       if (type === "columns" || type === "histogram") {
         const widthScale = (style.width ?? 1) / Math.max(0.5, plot.width ?? 1);

@@ -7,7 +7,12 @@
 
 import { SYMBOLS } from "../../src/core/data.js";
 import { resolveStudyColor } from "../../src/core/study-definitions.js";
-import { effectiveStudyConfig } from "../../src/core/study-types.js";
+import {
+  allowedStudyPlotTypes,
+  effectiveStudyConfig,
+  normalizeStudyPlotType,
+  studyPlotIsAlertable,
+} from "../../src/core/study-types.js";
 
 const SOURCE_OPTIONS = ["close", "open", "high", "low", "volume", "hl2", "hlc3", "ohlc4"];
 const PANE_OPTIONS = [
@@ -23,18 +28,46 @@ const SCALE_OPTIONS = [
 ];
 const PLOT_TYPE_OPTIONS = [
   { value: "line", label: "─  Line" },
+  { value: "stepline", label: "┐  Step line" },
   { value: "line-breaks", label: "┄  Line with breaks" },
-  { value: "step", label: "┐  Step line" },
   { value: "step-breaks", label: "┐  Step line with breaks" },
   { value: "step-diamonds", label: "┐◆ Step line with diamonds" },
   { value: "histogram", label: "▥  Histogram" },
-  { value: "cross", label: "×  Cross" },
+  { value: "columns", label: "▮  Columns" },
   { value: "area", label: "◭  Area" },
   { value: "area-breaks", label: "◭  Area with breaks" },
-  { value: "columns", label: "▮  Columns" },
+  { value: "marker", label: "◆  Marker" },
+  { value: "cross", label: "×  Cross" },
   { value: "circles", label: "●  Circles" },
+  { value: "chars", label: "A  Characters" },
+  { value: "ohlc", label: "┼  OHLC bars" },
+  { value: "candle", label: "▮  Candles" },
+  { value: "bgcolor", label: "▧  Background color" },
+  { value: "barcolor", label: "▮  Source bar color" },
 ];
-const FILL_TYPES = new Set(["area", "area-breaks", "band"]);
+const FILL_TYPES = new Set(["area", "area-breaks"]);
+const MARKER_SHAPES = [
+  ["arrow_up", "Arrow up"],
+  ["arrow_down", "Arrow down"],
+  ["triangle_up", "Triangle up"],
+  ["triangle_down", "Triangle down"],
+  ["circle", "Circle"],
+  ["cross", "Cross"],
+  ["xcross", "X cross"],
+  ["square", "Square"],
+  ["diamond", "Diamond"],
+  ["flag", "Flag"],
+  ["label_up", "Label up"],
+  ["label_down", "Label down"],
+];
+const MARKER_LOCATIONS = [
+  ["above_bar", "Above bar"],
+  ["below_bar", "Below bar"],
+  ["top", "Pane top"],
+  ["bottom", "Pane bottom"],
+  ["absolute", "Absolute value"],
+];
+const MARKER_TYPES = new Set(["marker", "chars"]);
 
 function section(title, name, hint) {
   const node = document.createElement("div");
@@ -65,6 +98,71 @@ function row(labelText, control) {
 function colorValue(theme, color, fallback) {
   const resolved = resolveStudyColor(theme, color);
   return resolved.startsWith("#") ? resolved : fallback;
+}
+
+/** Standard three-tab indicator settings shell: Inputs, Style, Visibility. */
+function settingsTabs(container) {
+  const tabBar = document.createElement("div");
+  tabBar.className = "settings-tabs";
+  tabBar.setAttribute("role", "tablist");
+  const panels = {};
+  const buttons = {};
+  for (const [id, label] of [
+    ["inputs", "Inputs"],
+    ["style", "Style"],
+    ["visibility", "Visibility"],
+  ]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "settings-tab";
+    button.id = `study-tab-${id}`;
+    button.dataset.studyTab = id;
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-controls", `study-tab-panel-${id}`);
+    button.setAttribute("aria-selected", id === "inputs" ? "true" : "false");
+    button.tabIndex = id === "inputs" ? 0 : -1;
+    button.textContent = label;
+    tabBar.appendChild(button);
+    buttons[id] = button;
+
+    const panel = document.createElement("div");
+    panel.className = "settings-tab-panel";
+    panel.id = `study-tab-panel-${id}`;
+    panel.dataset.studyTabPanel = id;
+    panel.hidden = id !== "inputs";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", `study-tab-${id}`);
+    panels[id] = panel;
+    container.appendChild(panel);
+  }
+  const activate = (id) => {
+    for (const [candidate, other] of Object.entries(buttons)) {
+      const active = candidate === id;
+      other.classList.toggle("is-active", active);
+      other.setAttribute("aria-selected", active ? "true" : "false");
+      other.tabIndex = active ? 0 : -1;
+      panels[candidate].hidden = !active;
+    }
+    buttons[id]?.focus();
+  };
+  for (const [id, button] of Object.entries(buttons)) {
+    button.addEventListener("click", () => activate(id));
+    button.addEventListener("keydown", (event) => {
+      const order = ["inputs", "style", "visibility"];
+      const current = order.indexOf(id);
+      let next = null;
+      if (event.key === "ArrowLeft") next = order[(current - 1 + order.length) % order.length];
+      else if (event.key === "ArrowRight") next = order[(current + 1) % order.length];
+      else if (event.key === "Home") next = order[0];
+      else if (event.key === "End") next = order[order.length - 1];
+      if (!next) return;
+      event.preventDefault();
+      activate(next);
+    });
+    button.classList.toggle("is-active", id === "inputs");
+  }
+  container.prepend(tabBar);
+  return panels;
 }
 
 function optionsFor(schema) {
@@ -107,7 +205,7 @@ function makeInputControl(schema, value) {
   return control;
 }
 
-function plotRow(definition, plot, current, theme, hasColorOverride) {
+function plotRow(definition, plot, current, theme, hasColorOverride, evaluation) {
   const rowNode = document.createElement("div");
   rowNode.className = "plot-settings";
   rowNode.dataset.plotId = plot.id;
@@ -132,7 +230,14 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
   typeLabel.textContent = "Render type";
   const type = document.createElement("select");
   type.dataset.plotType = plot.id;
+  const allowed = new Set(
+    allowedStudyPlotTypes(plot, evaluation?.result?.plots?.[plot.id]).map((item) =>
+      normalizeStudyPlotType(item)
+    ),
+  );
+  allowed.add(normalizeStudyPlotType(current.type));
   for (const option of PLOT_TYPE_OPTIONS) {
+    if (!allowed.has(normalizeStudyPlotType(option.value))) continue;
     const item = document.createElement("option");
     item.value = option.value;
     item.textContent = option.label;
@@ -193,7 +298,86 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
   opacity.value = String(current.opacity ?? 1);
   opacityLabel.appendChild(opacity);
 
-  grid.append(colorLabel, widthLabel, dashLabel, opacityLabel);
+  const shapeLabel = document.createElement("label");
+  shapeLabel.append(document.createTextNode("Shape"));
+  const shape = document.createElement("select");
+  shape.dataset.plotMarkerShape = plot.id;
+  for (const [value, label] of MARKER_SHAPES) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    shape.appendChild(option);
+  }
+  shape.value = current.markerShape ?? plot.markerShape ?? "circle";
+  shapeLabel.appendChild(shape);
+
+  const locationLabel = document.createElement("label");
+  locationLabel.append(document.createTextNode("Location"));
+  const location = document.createElement("select");
+  location.dataset.plotMarkerLocation = plot.id;
+  for (const [value, label] of MARKER_LOCATIONS) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    location.appendChild(option);
+  }
+  location.value = current.markerLocation ?? plot.markerLocation ?? "above_bar";
+  locationLabel.appendChild(location);
+
+  const sizeLabel = document.createElement("label");
+  sizeLabel.append(document.createTextNode("Size"));
+  const size = document.createElement("input");
+  size.type = "number";
+  size.min = "4";
+  size.max = "48";
+  size.step = "1";
+  size.dataset.plotSize = plot.id;
+  size.value = String(current.size ?? plot.size ?? 6);
+  sizeLabel.appendChild(size);
+
+  const offsetLabel = document.createElement("label");
+  offsetLabel.append(document.createTextNode("Offset"));
+  const offset = document.createElement("input");
+  offset.type = "number";
+  offset.min = "-500";
+  offset.max = "500";
+  offset.step = "1";
+  offset.dataset.plotOffset = plot.id;
+  offset.value = String(current.offset ?? plot.offset ?? 0);
+  offsetLabel.appendChild(offset);
+
+  const textColorLabel = document.createElement("label");
+  textColorLabel.append(document.createTextNode("Text"));
+  const textColor = document.createElement("input");
+  textColor.type = "color";
+  textColor.dataset.plotTextColor = plot.id;
+  textColor.value = colorValue(theme, current.textColor ?? plot.textColor ?? "text", "#dce4e8");
+  textColor.dataset.initialColor = textColor.value;
+  textColor.dataset.colorOverride = current.textColor !== undefined ? "true" : "false";
+  textColorLabel.appendChild(textColor);
+
+  const backgroundColorLabel = document.createElement("label");
+  backgroundColorLabel.append(document.createTextNode("Text bg"));
+  const backgroundColor = document.createElement("input");
+  backgroundColor.type = "color";
+  backgroundColor.dataset.plotBackgroundColor = plot.id;
+  backgroundColor.value = colorValue(theme, current.backgroundColor ?? plot.backgroundColor ?? "chip", "#26323b");
+  backgroundColor.dataset.initialColor = backgroundColor.value;
+  backgroundColor.dataset.colorOverride = current.backgroundColor !== undefined ? "true" : "false";
+  backgroundColorLabel.appendChild(backgroundColor);
+
+  grid.append(
+    colorLabel,
+    widthLabel,
+    dashLabel,
+    opacityLabel,
+    shapeLabel,
+    locationLabel,
+    sizeLabel,
+    offsetLabel,
+    textColorLabel,
+    backgroundColorLabel,
+  );
 
   const fill = definition.fills?.find((item) => item.from === plot.id);
   const fillLabel = document.createElement("label");
@@ -215,7 +399,7 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
   fillOpacity.value = String(current.fillOpacity ?? fill?.opacity ?? 0.7);
   fillOpacityLabel.appendChild(fillOpacity);
 
-  function syncFillVisibility() {
+  function syncOutputVisibility() {
     const applicable = FILL_TYPES.has(type.value) || !!fill;
     rowNode.dataset.fillApplicable = applicable ? "true" : "false";
     if (applicable && !fillLabel.isConnected) grid.append(fillLabel, fillOpacityLabel);
@@ -223,19 +407,36 @@ function plotRow(definition, plot, current, theme, hasColorOverride) {
       fillLabel.remove();
       fillOpacityLabel.remove();
     }
+    const marker = MARKER_TYPES.has(type.value);
+    shapeLabel.hidden = type.value !== "marker";
+    locationLabel.hidden = !marker;
+    sizeLabel.hidden = !marker;
+    textColorLabel.hidden = !marker;
+    backgroundColorLabel.hidden = !marker;
+    rowNode.dataset.markerApplicable = marker ? "true" : "false";
+    rowNode.dataset.alertable = studyPlotIsAlertable(plot, evaluation?.result?.plots?.[plot.id]) ? "true" : "false";
   }
-  type.addEventListener("change", syncFillVisibility);
-  syncFillVisibility();
+  type.addEventListener("change", syncOutputVisibility);
+  syncOutputVisibility();
 
   rowNode.append(head, typeRow, output, grid);
   return rowNode;
 }
 
 /**
- * Render all five sections for an instance. `useDefaults` drives Reset without
- * mutating the live instance.
+ * Render the standard three-tab settings form. Every control is derived from
+ * the study definition (inputs, plots, pane, scale); there is no per-study
+ * settings code in the shell.
  */
-export function buildStudySettingsForm({ container, instance, definition, theme, useDefaults = false, paneLayout = null }) {
+export function buildStudySettingsForm({
+  container,
+  instance,
+  definition,
+  theme,
+  useDefaults = false,
+  paneLayout = null,
+  evaluation = null,
+}) {
   container.innerHTML = "";
   const source = useDefaults
     ? {
@@ -248,12 +449,13 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
       }
     : instance;
   const effective = effectiveStudyConfig(source, definition);
+  const panels = settingsTabs(container);
 
   const inputs = section("Inputs", "inputs", definition.inputs.length ? null : "This study has no inputs.");
   for (const schema of definition.inputs) {
     inputs.appendChild(row(schema.label, makeInputControl(schema, source.inputs[schema.id])));
   }
-  container.appendChild(inputs);
+  panels.inputs.appendChild(inputs);
 
   const style = section(
     "Style",
@@ -262,9 +464,11 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   );
   for (const plot of definition.plots) {
     const override = source.plots?.[plot.id];
-    style.appendChild(plotRow(definition, plot, effective.plots[plot.id], theme, override?.color !== undefined));
+    style.appendChild(
+      plotRow(definition, plot, effective.plots[plot.id], theme, override?.color !== undefined, evaluation),
+    );
   }
-  container.appendChild(style);
+  panels.style.appendChild(style);
 
   const output = section(
     "Output / status",
@@ -304,7 +508,7 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   const precisionValue = source.precision ?? definition.precision ?? null;
   precision.value = precisionValue == null ? "" : String(precisionValue);
   output.appendChild(row("Precision", precision));
-  container.appendChild(output);
+  panels.style.appendChild(output);
 
   const visibility = section("Visibility", "visibility");
   const show = document.createElement("input");
@@ -312,7 +516,7 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   show.dataset.studyVisible = "true";
   show.checked = source.visible !== false;
   visibility.appendChild(row("Show on chart", show));
-  container.appendChild(visibility);
+  panels.visibility.appendChild(visibility);
 
   const pane = section(
     "Pane",
@@ -348,7 +552,7 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   moveNote.className = "settings-section__hint";
   moveNote.textContent = "Relative placement only; pane names are intentionally hidden.";
   pane.appendChild(moveNote);
-  container.appendChild(pane);
+  panels.visibility.appendChild(pane);
 
   const scale = section(
     "Scale",
@@ -413,7 +617,7 @@ export function buildStudySettingsForm({ container, instance, definition, theme,
   warning.dataset.studyWarning = "true";
   warning.hidden = true;
   scale.appendChild(warning);
-  container.appendChild(scale);
+  panels.visibility.appendChild(scale);
 
   function syncWarning() {
     const probe = {
@@ -469,7 +673,35 @@ export function readStudySettingsForm(container) {
     const visible = plot.querySelector("[data-plot-visible]")?.checked;
     const opacity = Number(plot.querySelector("[data-plot-opacity]")?.value ?? 1);
     const type = plot.querySelector("[data-plot-type]")?.value;
-    const patch = { width, dash, visible, opacity, ...(type ? { type } : {}) };
+    const markerShape = plot.querySelector("[data-plot-marker-shape]")?.value;
+    const markerLocation = plot.querySelector("[data-plot-marker-location]")?.value;
+    const sizeText = plot.querySelector("[data-plot-size]")?.value;
+    const offsetText = plot.querySelector("[data-plot-offset]")?.value;
+    const textColorInput = plot.querySelector("[data-plot-text-color]");
+    const backgroundColorInput = plot.querySelector("[data-plot-background-color]");
+    const size = Number(sizeText);
+    const offset = Number(offsetText);
+    const marker = type === "marker";
+    const markerOrChars = marker || type === "chars";
+    const changedTextColor = textColorInput &&
+      (textColorInput.value !== textColorInput.dataset.initialColor ||
+        textColorInput.dataset.colorOverride === "true");
+    const changedBackgroundColor = backgroundColorInput &&
+      (backgroundColorInput.value !== backgroundColorInput.dataset.initialColor ||
+        backgroundColorInput.dataset.colorOverride === "true");
+    const patch = {
+      width,
+      dash,
+      visible,
+      opacity,
+      ...(type ? { type } : {}),
+      ...(marker && markerShape ? { markerShape } : {}),
+      ...(markerOrChars && markerLocation ? { markerLocation } : {}),
+      ...(markerOrChars && sizeText !== undefined && Number.isFinite(size) ? { size } : {}),
+      ...(offsetText !== undefined && Number.isFinite(offset) ? { offset } : {}),
+      ...(markerOrChars && changedTextColor ? { textColor: textColorInput.value } : {}),
+      ...(markerOrChars && changedBackgroundColor ? { backgroundColor: backgroundColorInput.value } : {}),
+    };
     if (colorInput) {
       const changed = colorInput.value !== colorInput.dataset.initialColor;
       if (changed || colorInput.dataset.colorOverride === "true") patch.color = colorInput.value;

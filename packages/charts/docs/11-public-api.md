@@ -129,9 +129,10 @@ applicable settings tabs. Hovered anchors are exposed to the renderer through
 ### Study placement and scales
 
 `StudyInstance` precedence is instance → definition → theme. Every built-in
-exposes inputs and plot schemas; the reference shell generates Inputs, Style,
-Visibility, Pane, and Scale sections from them. Instances also carry internal
-`paneId` and `scaleId` fields (`scaleId: null` means No scale).
+exposes inputs and plot schemas; the reference shell generates three tabs —
+Inputs, Style, and Visibility — entirely from those definitions. Pane and Scale
+controls live under Visibility. Instances also carry internal `paneId` and
+`scaleId` fields (`scaleId: null` means No scale).
 
 - `pane: "auto"` follows the definition's placement. Built-ins declare
   `main` for price overlays and the volume band, and `separate` for
@@ -154,16 +155,38 @@ Visibility, Pane, and Scale sections from them. Instances also carry internal
   arrays, `setStudy`, `setVolumePane`, built-in RSI pane, and hard-coded
   SMA/BB/RSI overlays) is removed. Add/remove/configure generic studies instead.
 
-### Plot render contract
+### Plot/output render contract
 
-`StudyPlotSchema.type` and the per-instance `StudyPlotStyleOverride.type` use
-explicit renderers: `line`, `line-breaks`, `step`, `step-breaks`,
-`step-diamonds`, `histogram`, `cross`, `area`, `area-breaks`, `columns`, and
-`circles`. Legacy `band`, `steps`, and `markers` normalize to `area`, `step`,
-and `circles`. Break variants stop at null/gap values; plain variants bridge
-gaps. Histogram/columns use the shared bar-slot width contract; slot-width
-volume columns use a fixed 1px gap so they remain dense at every zoom level.
-Cross/circles are point glyphs.
+`StudyPlotSchema.type` and the per-instance `StudyPlotStyleOverride.type`
+support the complete indicator output surface:
+
+- series: `line`, `stepline`, `histogram`, `columns`, `area`;
+- synthetic OHLC: `ohlc`, `candle` (painted beneath the source series);
+- glyphs/text: `marker` (with `arrow_up`, `arrow_down`, `triangle_up`,
+  `triangle_down`, `circle`, `cross`, `xcross`, `square`, `diamond`, `flag`,
+  `label_up`, `label_down`) and `chars`;
+- source styling: `bgcolor` and `barcolor`;
+- Atlas break/glyph extensions: `line-breaks`, `step-breaks`,
+  `step-diamonds`, `area-breaks`, `cross`, `circles`.
+
+Legacy `band`, `steps`, and `markers` normalize to `area`, `stepline`, and
+`circles`. A plot may declare `valueShape: "scalar" | "ohlc"`; otherwise the
+result channels (`open`/`high`/`low`/`close`) determine the shape. The
+settings UI only offers renderer switches compatible with that shape, and a
+definition can narrow them with `switchable`.
+
+`StudyPlotResult` carries `values`, per-bar `colors`/`dashes`/`texts`,
+synthetic OHLC arrays, and component-specific `bodyColors`, `wickColors`, and
+`borderColors`. `barcolor` recolors source candles: the whole-bar color is
+portable, while component fields apply where body/wick/border geometry exists;
+a component field wins over the whole color.
+
+Static overlays remain declarative: `levels` for `hline`, `bands` for fixed
+upper/lower bands, `fills` for fill outputs, and `markers` for legacy marker
+events. Indicator-issued drawings use
+`StudyResult.drawings` with `line`, `label`, `box`, and `table` events.
+Drawings are read-only and transient: they are recomputed with the study,
+clipped to the pane, and never persisted or mixed with user drawings.
 
 Indicator-level output settings live on `StudyInstance` and
 `EffectiveStudyConfig`, not on individual plot overrides:
@@ -174,7 +197,18 @@ Indicator-level output settings live on `StudyInstance` and
 - `inputsInStatusLine`: the indicator input summary in legend/status.
 
 Per-plot overrides are limited to render type, color, width, dash, opacity,
-visibility, and fill color/opacity where applicable.
+visibility, marker shape/location/size, text/background colors, rendering
+offset, and fill color/opacity where applicable.
+
+Alerts accept only numeric scalar plot outputs. Synthetic candle/OHLC series,
+markers/chars, bgcolor/barcolor, and drawings are excluded from alert
+descriptors and rejected by the alert resolver.
+
+Forward-compatibility fields accepted by the schema but not yet painted by the
+native renderer: `priceLine`, `connectSparse`, `fillToIntersection`, band
+`source`/`fillWhen`, table `tooltip`/`crosshairReactive`, and
+`StudyLevel.priceAxisLabel`. They are reserved for the scripting/runtime
+phase and are deliberately no-ops today.
 
 ## Events
 

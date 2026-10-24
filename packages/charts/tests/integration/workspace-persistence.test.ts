@@ -168,6 +168,13 @@ describe("workspace persistence integration", () => {
                     }
                   : study,
               ),
+              compare: [{
+                id: "compare-spy",
+                symbol: "SPY",
+                normalization: "percent",
+                color: "#7DA9D8",
+                renderType: "candle",
+              }],
             }
           : cell,
       ),
@@ -175,6 +182,13 @@ describe("workspace persistence integration", () => {
 
     const restored = parseWorkspaceState(serializeWorkspaceState(state));
     const restoredVolume = restored?.cells[1]?.studyInstances.find((study) => study.type === "volume");
+    expect(restored?.cells[1]?.compare).toEqual([{
+      id: "compare-spy",
+      symbol: "SPY",
+      normalization: "percent",
+      color: "#7DA9D8",
+      renderType: "candle",
+    }]);
     expect(restoredVolume).toEqual({
       id: "volume-default",
       type: "volume",

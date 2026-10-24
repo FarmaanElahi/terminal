@@ -159,6 +159,12 @@ describe("study plot hit testing", () => {
     const volumeState = state([volume]);
     const bandY = 200 - (200 / 200) * (layout.volumeHeight - 2);
     expect(hitTestStudyPlot(volumeState, { x: 10, y: bandY })?.studyId).toBe("volume-1");
+
+    const marker = evaluation("marker-test", "marker", [20, null, null]);
+    const markerState = state([marker]);
+    const markerY = priceScale.toY(51) - 9;
+    expect(hitTestStudyPlot(markerState, { x: markerState.timeScale.xForIndex(0), y: markerY })?.plotId).toBe("p");
+    expect(hitTestStudyPlot(markerState, { x: markerState.timeScale.xForIndex(2), y: markerY })).toBeNull();
   });
 
   it("returns the most recently painted overlapping plot and ignores hidden/error studies", () => {

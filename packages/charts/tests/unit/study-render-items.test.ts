@@ -7,9 +7,11 @@ import type { Bar, ChartLayout } from "../../src/core/types.js";
 import { THEMES } from "../../src/render/renderer.js";
 import {
   buildStudyBackgroundItems,
+  buildStudyBandItems,
   buildStudyLevelItems,
   buildStudyProfileItems,
   buildStudyRenderItems,
+  buildStudyLegacyMarkerItems,
   cachedStudyRenderItems,
   drawStudyRenderItems,
 } from "../../src/render/study-renderer.js";
@@ -245,5 +247,31 @@ describe("study profile items", () => {
     drawStudyRenderItems(paint.ctx, items);
     expect(paint.calls).toContain("fillRect");
     expect(paint.calls).toContain("stroke");
+  });
+});
+
+describe("study band and legacy-marker items", () => {
+  it("projects band columns and the band separator", () => {
+    const volume = evaluation("volume", "columns", [100, 200]);
+    volume.definition.band = true;
+    volume.definition.scale = "volume";
+    const band = { top: 160, bottom: 200, height: 40 };
+    const items = buildStudyBandItems(state(volume), volume, band);
+    expect(items.some((item) => item.kind === "column")).toBe(true);
+    expect(items.some((item) => item.kind === "level")).toBe(true);
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("fillRect");
+  });
+
+  it("projects legacy result markers as marker items", () => {
+    const marker = evaluation("markers", "line", [20]);
+    marker.result.markers = [{ index: 0, price: 20, label: "M", shape: "diamond" }];
+    const items = buildStudyLegacyMarkerItems(state(marker), marker, layout.main, priceScale);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind).toBe("marker");
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("fill");
   });
 });

@@ -4,7 +4,7 @@ import { effectiveStudyConfig } from "../core/study-types.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { RenderState } from "./renderer.js";
 import { resolvedStudyPriceLabels } from "./renderer.js";
-import { cachedStudyRenderItems, studyBandRect, studyScaleFor } from "./study-renderer.js";
+import { buildStudyBandItems, cachedStudyRenderItems, studyBandRect, studyScaleFor } from "./study-renderer.js";
 import type { StudyRenderItem } from "./study-renderer.js";
 
 export interface StudyPlotHit {
@@ -100,11 +100,14 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
     const evaluation = state.studyEvaluations[evaluationIndex];
     if (!evaluation || evaluation.error) continue;
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-    if (!config.visible || config.band) continue;
-    const pane = layout.panes?.find((item) => item.id === evaluation.instance.paneId && item.visible) ??
-      (config.pane === "main"
-        ? layout.main
-        : layout.studyPanes.find((item) => item.id === evaluation.instance.id) ?? null);
+    if (!config.visible) continue;
+    const band = config.band;
+    const pane = band
+      ? studyBandRect(layout)
+      : layout.panes?.find((item) => item.id === evaluation.instance.paneId && item.visible) ??
+        (config.pane === "main"
+          ? layout.main
+          : layout.studyPanes.find((item) => item.id === evaluation.instance.id) ?? null);
     if (!pane) continue;
     if (
       point.x < (layout.plotLeft ?? 0) ||
@@ -112,8 +115,9 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
       point.y < pane.top ||
       point.y > pane.bottom
     ) continue;
-    const scale = studyScaleFor(evaluation, pane, state);
-    const items = cachedStudyRenderItems(state, evaluation, pane, scale);
+    const items = band
+      ? buildStudyBandItems(state, evaluation, pane)
+      : cachedStudyRenderItems(state, evaluation, pane, studyScaleFor(evaluation, pane, state));
     const ordered = [...items].sort((a, b) => b.z - a.z);
     for (const item of ordered) {
       const pad = 5;
@@ -134,31 +138,6 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
     }
   }
 
-  // Volume-band fallback: the band is a compact overlay and its columns can be
-  // narrower than the hit-test step at high zoom. A double-click anywhere in a
-  // visible band belongs to that band study before it can reach pane maximize.
-  const bandPane = studyBandRect(layout);
-  if (
-    point.x >= (layout.plotLeft ?? 0) &&
-    point.x <= layout.plotRight &&
-    point.y >= bandPane.top &&
-    point.y <= bandPane.bottom
-  ) {
-    for (const evaluation of [...state.studyEvaluations].reverse()) {
-      if (evaluation.error) continue;
-      const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-      if (!config.visible || !config.band) continue;
-      const plot = evaluation.definition.plots.find((item) => config.plots[item.id]?.visible !== false);
-      if (!plot) continue;
-      return {
-        studyId: evaluation.instance.id,
-        type: evaluation.instance.type,
-        plotId: plot.id,
-        plotType: config.plots[plot.id]?.type ?? plot.type,
-        kind: "plot",
-      };
-    }
-  }
   return null;
 }
 
@@ -178,6 +157,10 @@ function hitRenderItem(item: StudyRenderItem, point: Point): boolean {
   }
   if (item.kind === "glyph") {
     return Math.hypot(point.x - item.x, point.y - item.y) <= item.radius + 3;
+  }
+  if (item.kind === "hit-area") {
+    return point.x >= item.x && point.x <= item.x + item.width &&
+      point.y >= item.y && point.y <= item.y + item.height;
   }
   if (item.kind === "background" || item.kind === "level" || item.kind === "profile") return false;
   return Math.hypot(point.x - item.x, point.y - item.y) <= item.size + 4;

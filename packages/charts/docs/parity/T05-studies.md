@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile render items, and plot item cache implemented; T05b drawings/tables/synthetic/band items and incremental tail pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/legacy-marker render items, and plot item cache implemented; T05b drawings/tables/synthetic items and incremental tail pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1903,22 +1903,26 @@ Implemented the first shared render-item slice for study plots:
 - `buildStudyLevelItems` projects horizontal levels into line/label items.
 - `buildStudyProfileItems` projects profile bins, VAH/VAL, and POC lines into a
   shared profile item.
+- `buildStudyLegacyMarkerItems` projects result-level markers into marker items.
+- `buildStudyBandItems` projects volume-band plots into the same path/area/
+  column/glyph items, adds a hit-only band region, and paints the band separator
+  through the level item. The old band paint/hit fallback was removed.
 
 Coverage and tests:
 
 - `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
-  columns, markers, chars, glyphs, backgrounds, levels, profiles, paint calls,
-  and cache reuse/invalidation.
+  columns, markers, chars, glyphs, backgrounds, levels, profiles, bands,
+  legacy markers, paint calls, and cache reuse/invalidation.
 - `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
   exact projected path.
-- Full suite: 72 files / 557 tests.
-- Visual `study-overlay` remains pixel-identical. The full visual smoke remains
-  4/5 due to the pre-existing `drawing` toolbar baseline drift documented in the
-  worker slice; this render-item slice does not touch that baseline.
+- Full suite: 72 files / 559 tests.
+- Visual `study-overlay` remains pixel-identical after clipping the itemized
+  band to the main pane. The full visual smoke remains 4/5 due to the
+  pre-existing `drawing` toolbar baseline drift documented in the worker slice;
+  this render-item slice does not touch that baseline.
 
 Still pending:
 
-- item variants for bands, synthetic OHLC, indicator drawings, tables, and
-  legacy markers;
+- item variants for synthetic OHLC, indicator drawings, and tables;
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.

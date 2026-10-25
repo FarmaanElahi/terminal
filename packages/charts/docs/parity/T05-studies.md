@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, label/table semantic fields, and plot item cache implemented; T05b incremental tail and exact label/table visual parity pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, label/table semantic fields, plot item cache, and windowed native incremental tail implemented; T05b recursive/worker tail and exact label/table visual parity pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1982,3 +1982,46 @@ Evidence: focused REA `ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daef
 (summary `ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`);
 `study-pane-views` SHA-256 `9bacb54b43b5ee701cca08f7c80a3b3e284f55203b89d3031b7a5dfc8907a581`.
 Static analysis only; no runtime rendering probe.
+
+
+## 18. Windowed native incremental tail (2026-10-25)
+
+Implemented the first incremental-tail slice without pretending every study is
+tail-safe.
+
+- `StudyDefinition.tailLookback(inputs)` marks a study whose latest output can
+  be recomputed from a finite source-bar suffix. It is absent for recursive,
+  session-state, viewport-dependent, profile, and aggregate studies.
+- `StudyEngine` detects append and last-bar replacement, evaluates only
+  `lookback + 2` source bars, and splices the latest values into the previous
+  normalized result arrays. All prior values are retained unchanged.
+- Chart streaming sets an explicit `dataMutation: "append" | "replace"` hint.
+  Other calls use `"none"` and therefore take the full-evaluation path; this
+  avoids treating arbitrary same-length data replacement as a safe tail.
+- Prepend/backfill, symbol/timeframe/session changes, inputs/descriptor changes,
+  viewport-dependent studies, non-series outputs, and recursive studies fall
+  back to full evaluation.
+- Worker evaluation remains full-batch; tail is native-engine only for now.
+- The initial opt-in set is SMA, WMA, VWMA, ALMA, HMA, Bollinger, BBW, BBP,
+  Volume, 52-week high/low, CMF, Stochastic, CCI, ROC, and Williams %R. The
+  parity test compares every marked study's append and replace results against a
+  fresh full evaluation.
+
+Tests:
+
+- `tests/unit/study-tail.test.ts` covers append/replace parity, suffix
+  execution, marked-study coverage, and full fallback for studies without a
+  lookback.
+- `tests/integration/study-tail-chart.test.ts` covers streaming append and
+  replacing the latest bar through `AtlasChart`.
+- Full suite: 74 files / 565 tests.
+- `demo:check`: 638.7 KiB / 640 KiB. Visual `study-overlay` remains identical.
+
+Limitations:
+
+- recursive/checkpointed studies still require full recompute;
+- profiles, levels, bands, drawings, and other non-series outputs always use
+  full evaluation;
+- worker evaluation has no tail protocol yet;
+- the lookback metadata is a contract for windowed studies, not a generic
+  promise that any `calculate` function is tail-safe.

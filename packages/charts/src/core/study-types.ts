@@ -411,6 +411,8 @@ export interface StudyContext {
   visible: VisibleRange;
   /** Caller-owned data/style revision. Used by engine caching, not by formulas. */
   revision?: number | string;
+  /** Optional data mutation hint used to gate incremental tail evaluation. */
+  dataMutation?: "append" | "replace" | "reset" | "none";
 }
 
 export interface StudyDefinition {
@@ -438,6 +440,11 @@ export interface StudyDefinition {
   inputsInStatusLine?: boolean;
   /** Minimum bars required before the first non-null output can appear. */
   warmup: number;
+  /**
+   * Maximum source bars needed to recompute the latest output for a windowed
+   * study. Present only when a suffix recomputation is semantically safe.
+   */
+  tailLookback?: (inputs: StudyInputs) => number;
   /** First finite index per plot at default inputs, when plots differ. */
   plotWarmup?: Readonly<Record<string, number>>;
   /** False for studies with no plot-alert operands (profiles/levels/pivots). */

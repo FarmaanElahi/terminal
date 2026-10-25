@@ -1,6 +1,6 @@
 /** Study evaluation, validation, graph ordering, and worker transport seam. */
 
-import type { StudyConfigWarning, StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
+import type { StudyConfigWarning, StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyPlotResult, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
 import { effectiveStudyConfig } from "./study-types.js";
 import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
 import { formatTimeframe } from "./timeframe.js";
@@ -41,11 +41,21 @@ export interface StudyCacheStats {
   evictions: number;
 }
 
+interface LastStudyEvaluation {
+  baseKey: string;
+  barsLength: number;
+  firstBar: Bar;
+  secondLastBar: Bar | null;
+  lastBar: Bar;
+  evaluation: StudyEvaluation;
+}
+
 export class StudyEngine {
   readonly registry: StudyRegistry;
   readonly runtime: StudyRuntime;
   readonly cacheSize: number;
   private readonly _cache = new Map<string, StudyCacheEntry>();
+  private readonly _last = new Map<string, LastStudyEvaluation>();
   private _hits = 0;
   private _misses = 0;
   private _evictions = 0;
@@ -87,6 +97,15 @@ export class StudyEngine {
         durationMs: 0,
       };
     }
+    const baseKey = this._baseTailKey(instance, definition, inputs, context);
+    const previous = this._last.get(instance.id);
+    if (previous && previous.baseKey === baseKey) {
+      const tail = this._tryTail(instance, definition, inputs, context, previous);
+      if (tail) {
+        this._rememberLast(instance, baseKey, context, tail);
+        return tail;
+      }
+    }
     const cacheKey = this._cacheKey(instance, definition, inputs, context);
     if (this.cacheSize > 0) {
       const cached = this._cache.get(cacheKey);
@@ -94,7 +113,9 @@ export class StudyEngine {
         this._hits += 1;
         this._cache.delete(cacheKey);
         this._cache.set(cacheKey, cached);
-        return { ...cached.evaluation, instance };
+        const evaluation = { ...cached.evaluation, instance };
+        this._rememberLast(instance, baseKey, context, evaluation);
+        return evaluation;
       }
     }
     if (this.cacheSize > 0) this._misses += 1;
@@ -118,6 +139,7 @@ export class StudyEngine {
         durationMs: executed.meta.durationMs,
       };
       this._remember(cacheKey, evaluation);
+      this._rememberLast(instance, baseKey, context, evaluation);
       return evaluation;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -136,6 +158,7 @@ export class StudyEngine {
 
   clearCache(): void {
     this._cache.clear();
+    this._last.clear();
     this._hits = 0;
     this._misses = 0;
     this._evictions = 0;
@@ -143,6 +166,117 @@ export class StudyEngine {
 
   cacheStats(): StudyCacheStats {
     return { size: this._cache.size, hits: this._hits, misses: this._misses, evictions: this._evictions };
+  }
+
+  private _baseTailKey(
+    instance: StudyInstance,
+    definition: StudyDefinition,
+    inputs: StudyInstance["inputs"],
+    context: StudyContext,
+  ): string {
+    return [
+      instance.id,
+      instance.type,
+      definition.id,
+      definition.version ?? "1",
+      JSON.stringify(inputs),
+      context.symbol.symbol,
+      formatTimeframe(context.timeframe),
+      context.session.timezone,
+      definition.viewportDependency ?? "none",
+    ].join("|");
+  }
+
+  private _tryTail(
+    instance: StudyInstance,
+    definition: StudyDefinition,
+    inputs: StudyInstance["inputs"],
+    context: StudyContext,
+    previous: LastStudyEvaluation,
+  ): StudyEvaluation | null {
+    if (!definition.tailLookback) return null;
+    if ((definition.viewportDependency ?? "none") !== "none") return null;
+    const mutation = context.dataMutation;
+    if (mutation === "none" || mutation === "reset") return null;
+    if (previous.evaluation.error) return null;
+    if (hasNonSeries(previous.evaluation.result)) return null;
+    const bars = context.bars;
+    const previousLength = previous.barsLength;
+    if (!bars.length || previousLength < 2) return null;
+    let append: boolean;
+    if (mutation === "append" && bars.length !== previousLength + 1) return null;
+    if (mutation === "replace" && bars.length !== previousLength) return null;
+    if (bars.length === previousLength + 1) {
+      if (!sameBar(bars[0], previous.firstBar) || !sameBar(bars[previousLength - 1], previous.lastBar)) return null;
+      append = true;
+    } else if (bars.length === previousLength) {
+      if (!sameBar(bars[0], previous.firstBar)) return null;
+      if (previousLength >= 2 && !sameBar(bars[previousLength - 2], previous.secondLastBar)) return null;
+      append = false;
+    } else {
+      return null;
+    }
+    let lookback = 0;
+    try {
+      lookback = Math.trunc(definition.tailLookback(inputs));
+    } catch {
+      return null;
+    }
+    if (!Number.isFinite(lookback) || lookback < 1) return null;
+    const suffixLength = Math.min(bars.length, lookback + 2);
+    if (suffixLength >= bars.length) return null;
+    const suffixBars = bars.slice(bars.length - suffixLength);
+    const suffixContext: StudyContext = {
+      ...context,
+      bars: suffixBars,
+      visible: { from: 0, to: suffixLength - 1 },
+    };
+    const runtimeInput: StudyRuntimeInput = {
+      bars: suffixBars,
+      symbol: context.symbol,
+      timeframe: context.timeframe,
+      session: context.session,
+      visible: suffixContext.visible,
+      inputs,
+    };
+    const start = performance.now();
+    try {
+      const executed = this.runtime.execute(definition, runtimeInput);
+      const normalized = normalizeResult(executed.result, suffixLength);
+      if (hasNonSeries(normalized)) return null;
+      const result = mergeTailResult(previous.evaluation.result, normalized, append, previousLength);
+      if (!result) return null;
+      return {
+        instance,
+        definition,
+        result,
+        error: null,
+        warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
+        durationMs: executed.meta.durationMs || performance.now() - start,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private _rememberLast(
+    instance: StudyInstance,
+    baseKey: string,
+    context: StudyContext,
+    evaluation: StudyEvaluation,
+  ): void {
+    const bars = context.bars;
+    const last = bars[bars.length - 1];
+    const first = bars[0];
+    if (!first || !last) return;
+    this._last.set(instance.id, {
+      baseKey,
+      barsLength: bars.length,
+      firstBar: { ...first },
+      secondLastBar: bars.length > 1 ? { ...bars[bars.length - 2]! } : null,
+      lastBar: { ...last },
+      evaluation,
+    });
   }
 
   private _remember(key: string, evaluation: StudyEvaluation): void {
@@ -188,6 +322,69 @@ export class StudyEngine {
       context.session.timezone,
     ].join("|");
   }
+}
+
+const PLOT_SERIES_FIELDS = [
+  "values",
+  "colors",
+  "dashes",
+  "texts",
+  "open",
+  "high",
+  "low",
+  "close",
+  "bodyColors",
+  "wickColors",
+  "borderColors",
+] as const;
+
+function sameBar(a: Bar | undefined, b: Bar | null): boolean {
+  if (!a || !b) return false;
+  return a.t === b.t && a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
+}
+
+function hasNonSeries(result: StudyRuntimeResult["result"]): boolean {
+  return !!(
+    result.fills?.length ||
+    result.markers?.length ||
+    result.levels?.length ||
+    result.bands?.length ||
+    result.profile ||
+    result.drawings?.length
+  );
+}
+
+function mergeTailResult(
+  previous: StudyRuntimeResult["result"],
+  tail: StudyRuntimeResult["result"],
+  append: boolean,
+  previousLength: number,
+): StudyRuntimeResult["result"] | null {
+  const plots: StudyRuntimeResult["result"]["plots"] = {};
+  for (const [id, previousPlot] of Object.entries(previous.plots)) {
+    const tailPlot = tail.plots[id];
+    if (!tailPlot) return null;
+    const next: StudyPlotResult = { values: [] };
+    for (const field of PLOT_SERIES_FIELDS) {
+      const previousSeries = previousPlot[field];
+      const tailSeries = tailPlot[field];
+      if (previousSeries === undefined) {
+        if (tailSeries !== undefined) return null;
+        continue;
+      }
+      if (previousSeries.length !== previousLength) return null;
+      const series = [...previousSeries] as NonNullable<StudyPlotResult[typeof field]>;
+      const lastValue = tailSeries?.length ? tailSeries[tailSeries.length - 1] : null;
+      if (append) (series as unknown[]).push(lastValue);
+      else if (series.length) (series as unknown[])[series.length - 1] = lastValue;
+      (next as unknown as Record<string, unknown>)[field] = series;
+    }
+    plots[id] = next;
+  }
+  for (const id of Object.keys(tail.plots)) {
+    if (!(id in previous.plots)) return null;
+  }
+  return { ...previous, plots };
 }
 
 function placeholderDefinition(id: string): StudyDefinition {

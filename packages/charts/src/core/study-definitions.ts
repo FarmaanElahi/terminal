@@ -185,6 +185,9 @@ function previousSessionLevels(bars: readonly Bar[], index: number, session: Ses
   return null;
 }
 
+const tailWindow = (id: string, fallback: number, extra = 0) =>
+  (inputs: StudyInputs): number => Math.max(2, Math.trunc(numberInput(inputs, id, fallback)) + extra);
+
 const definitions: StudyDefinition[] = [
   {
     id: "sma",
@@ -196,6 +199,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 20,
+    tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
       plots: { sma: nullable(sma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
@@ -224,6 +228,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 20,
+    tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
       plots: { wma: nullable(wma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
@@ -238,6 +243,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 20,
+    tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
       plots: {
         vwma: nullable(vwma(
@@ -286,6 +292,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 22,
+    tailLookback: (inputs) => Math.max(2, Math.trunc(numberInput(inputs, "length", 20) * 2)),
     plotWarmup: { hma: 22 },
     calculate: (context, inputs) => ({
       plots: { hma: nullable(hma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
@@ -301,6 +308,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 9,
+    tailLookback: tailWindow("length", 9),
     calculate: (context, inputs) => ({
       plots: {
         alma: nullable(alma(
@@ -346,6 +354,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 20,
+    tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => {
       const bands = bollinger(
         sourceSeries(context.bars, stringInput(inputs, "source", "close")),
@@ -362,6 +371,7 @@ const definitions: StudyDefinition[] = [
     category: "volatility",
     inputs: [sourceInput, period("length", "Length", 20), period("multiplier", "Std dev", 2, 0, 10)],
     plots: [{ ...line("bbw", "BBW", "series"), format: "percent", valueDomain: "percent", unit: "%", warmup: 19 }],
+    tailLookback: tailWindow("length", 20),
     pane: "separate",
     scale: "percent",
     valueDomain: "percent",
@@ -393,6 +403,7 @@ const definitions: StudyDefinition[] = [
     category: "volatility",
     inputs: [sourceInput, period("length", "Length", 20), period("multiplier", "Std dev", 2, 0, 10)],
     plots: [{ ...line("bbp", "BBP", "accent"), format: "percent", valueDomain: "percent", unit: "%", warmup: 19 }],
+    tailLookback: tailWindow("length", 20),
     pane: "separate",
     scale: "percent",
     valueDomain: "percent",
@@ -487,6 +498,7 @@ const definitions: StudyDefinition[] = [
     scale: "volume",
     band: true,
     warmup: 0,
+    tailLookback: () => 1,
     calculate: (context) => ({
       plots: { volume: numbers(context.bars.map((bar) => bar.v)) },
     }),
@@ -620,6 +632,7 @@ const definitions: StudyDefinition[] = [
     pane: "main",
     scale: "price",
     warmup: 252,
+    tailLookback: tailWindow("length", 252),
     calculate: (context, inputs) => {
       const length = numberInput(inputs, "length", 252);
       return {
@@ -684,6 +697,7 @@ const definitions: StudyDefinition[] = [
     category: "volume",
     inputs: [period("length", "Length", 20)],
     plots: [{ ...histogram("cmf", "CMF", "series"), format: "number", valueDomain: "ratio", unit: "ratio", warmup: 19 }],
+    tailLookback: tailWindow("length", 20),
     pane: "separate",
     scale: "price",
     valueDomain: "ratio",
@@ -899,6 +913,7 @@ const definitions: StudyDefinition[] = [
     pane: "separate",
     scale: "bounded",
     warmup: 14,
+    tailLookback: (inputs) => Math.max(2, Math.trunc(numberInput(inputs, "length", 14) + numberInput(inputs, "smooth", 3))),
     calculate: (context, inputs) => {
       const result = stochastic(context.bars, numberInput(inputs, "length", 14), numberInput(inputs, "smooth", 3));
       return { plots: { k: nullable(result.k), d: nullable(result.d) } };
@@ -930,6 +945,7 @@ const definitions: StudyDefinition[] = [
     category: "momentum",
     inputs: [period("length", "Length", 20)],
     plots: [{ ...line("cci", "CCI", "series"), format: "number", valueDomain: "oscillator", unit: "index", warmup: 19 }],
+    tailLookback: tailWindow("length", 20),
     pane: "separate",
     scale: "price",
     valueDomain: "oscillator",
@@ -1004,6 +1020,7 @@ const definitions: StudyDefinition[] = [
     pane: "separate",
     scale: "percent",
     warmup: 12,
+    tailLookback: tailWindow("length", 12, 1),
     calculate: (context, inputs) => ({
       plots: { roc: nullable(rateOfChange(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 12))) },
     }),
@@ -1029,6 +1046,7 @@ const definitions: StudyDefinition[] = [
     category: "momentum",
     inputs: [period("length", "Length", 14)],
     plots: [{ ...line("wpr", "%R", "series"), format: "number", valueDomain: "oscillator", unit: "%R", warmup: 13 }],
+    tailLookback: tailWindow("length", 14),
     pane: "separate",
     scale: "price",
     valueDomain: "oscillator",

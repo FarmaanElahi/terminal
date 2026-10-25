@@ -606,6 +606,7 @@ export class AtlasChart {
   readonly studyEngine = new StudyEngine();
   private readonly _studyWorker: StudyWorkerClient | null;
   private _studyWorkerToken = 0;
+  private _studyMutation: StudyContext["dataMutation"] = "none";
   studyInstances: StudyInstance[];
   studyEvaluations: StudyEvaluation[] = [];
   paneLayout: PaneLayoutState = createEmptyPaneLayout();
@@ -1734,6 +1735,7 @@ export class AtlasChart {
       session: symbolSession(this.symbol),
       visible,
       revision: `${prepared.revision}|${this.store.revision}|${this.replay?.cursor ?? ""}`,
+      dataMutation: this._studyMutation,
     };
     if (!this._studyWorker) {
       this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
@@ -4936,8 +4938,13 @@ export class AtlasChart {
     const wasAtLatest = this.timeScale.isAtLatest(this._seriesLength());
     const result = this.store.mergeBar(bar);
     if (result === "invalid" || result === "rejected-older") return;
-    this._prepareSeries();
-    this._evaluateStudies();
+    this._studyMutation = result === "appended" ? "append" : "replace";
+    try {
+      this._prepareSeries();
+      this._evaluateStudies();
+    } finally {
+      this._studyMutation = "none";
+    }
     this._updateScales();
     if (result === "appended" && this.layout && wasAtLatest) {
       this.timeScale.firstBar = this._seriesLength() - this.timeScale.visibleCount + this.timeScale.marginRight;

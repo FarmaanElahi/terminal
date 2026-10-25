@@ -43,7 +43,8 @@ import { Telemetry } from "./core/telemetry.js";
 import type { TelemetrySink } from "./core/telemetry.js";
 import { ReplayController } from "./core/replay.js";
 import type { ReplaySnapshot } from "./core/replay.js";
-import { StudyEngine } from "./core/study-engine.js";
+import { StudyEngine, StudyWorkerClient } from "./core/study-engine.js";
+import type { WorkerLike } from "./core/study-engine.js";
 import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
 import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
 import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyScale } from "./core/study-types.js";
@@ -379,6 +380,8 @@ export interface AtlasChartOptions {
   settings?: ChartSettingsPatch;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
+  /** Optional worker for asynchronous study evaluation; main-series paint stays synchronous. */
+  studyWorker?: WorkerLike | null;
   /** Host-level alert provider. The chart renders it but never evaluates it. */
   alertProvider?: AlertProvider | null;
   /** Persisted pane order/heights/collapse/scales. */
@@ -601,6 +604,8 @@ export class AtlasChart {
   scaleMode: PriceScaleMode = "linear";
   chartTypeOptions: ChartTypeOptions;
   readonly studyEngine = new StudyEngine();
+  private readonly _studyWorker: StudyWorkerClient | null;
+  private _studyWorkerToken = 0;
   studyInstances: StudyInstance[];
   studyEvaluations: StudyEvaluation[] = [];
   paneLayout: PaneLayoutState = createEmptyPaneLayout();
@@ -747,6 +752,9 @@ export class AtlasChart {
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.studyInstances = [...(options.studyInstances ?? [])];
+    this._studyWorker = options.studyWorker
+      ? new StudyWorkerClient(options.studyWorker, this.studyEngine)
+      : null;
     this.telemetry = new Telemetry(options.telemetry ?? null);
     this.alertProvider = options.alertProvider ?? null;
     this.themeName = options.theme ?? "dark";
@@ -1727,10 +1735,45 @@ export class AtlasChart {
       visible,
       revision: `${prepared.revision}|${this.store.revision}|${this.replay?.cursor ?? ""}`,
     };
-    this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
-    if (this.layout) {
-      this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
+    if (!this._studyWorker) {
+      this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
+      if (this.layout) {
+        this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
+      }
+      return;
     }
+    const token = ++this._studyWorkerToken;
+    const activeIds = new Set(this.studyInstances.map((instance) => instance.id));
+    this.studyEvaluations = this.studyEvaluations.filter((evaluation) =>
+      activeIds.has(evaluation.instance.id),
+    );
+    void Promise.all(
+      this.studyInstances.map(async (instance) => {
+        try {
+          return await this._studyWorker!.execute(instance, context);
+        } catch (error) {
+          if (error instanceof DOMException && error.name === "AbortError") return null;
+          throw error;
+        }
+      }),
+    )
+      .then((results) => {
+        if (this.destroyed || token !== this._studyWorkerToken) return;
+        this.studyEvaluations = results.filter(
+          (evaluation): evaluation is StudyEvaluation => evaluation !== null,
+        );
+        if (this.layout) {
+          this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
+        }
+        this._legendKey = "";
+        this._updateLegend(this.hover?.index ?? null);
+        this._invalidate("full");
+      })
+      .catch((error: unknown) => {
+        if (this.destroyed || token !== this._studyWorkerToken) return;
+        console.error(error);
+        this._invalidate("full");
+      });
   }
 
   key(): string {
@@ -5049,6 +5092,8 @@ export class AtlasChart {
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
     this.loadToken += 1;
+    this._studyWorkerToken += 1;
+    this._studyWorker?.dispose();
     this._feedAbort?.abort();
     this._feedAbort = null;
     if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);

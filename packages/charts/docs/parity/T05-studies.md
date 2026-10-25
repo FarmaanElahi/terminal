@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; static T05a and T05b cache slice implemented; T05b runtime/worker/profiles pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, and browser worker runtime implemented; T05b incremental tail/render-item integration pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -636,7 +636,9 @@ Atlas current state:
   `chart.ts`. It sends a full copy of `context.bars` per request, has no
   request cancellation/timeout, no revision ID, no transferables, no stale
   response rejection, and `dispose()` clears pending callbacks without resolving
-  them.
+  them. **Superseded by §11–12:** the protocol is hardened and the chart now
+  constructs the client when `studyWorker` is configured; transferables,
+  shared bar buffers, and coalescing remain open.
 - `chart.ts:_evaluateStudies` builds a key containing symbol, timeframe,
   `store.revision`, replay cursor, `visible.from/to`, and every instance's
   inputs/styles/pane/scale (`:1473-1483` baseline; HEAD `1679-1690`). A change to
@@ -971,7 +973,8 @@ Remaining for T05b: G08–G15 (runtime/cache/source-display), G17–G24 and G32�
 ## 5. Implementation plan and T05a log
 
 This section contains the T05a implementation record and the remaining T05b
-design. T05b is not implemented in this round.
+design. T05b is implemented incrementally; see the worker and profile records
+in §11–12 and earlier T05b sections.
 
 ### 5.0 Implementation log — T05a
 
@@ -1037,10 +1040,12 @@ refreshed the 10/8 margin goldens):**
 - SuperTrend direction and Bases base no longer contribute to autoscale or
   alerts.
 
-**Remaining for T05b:** source/display wiring (`studySource`, study-space
-visible, HA/sequence), runtime cache/tail wiring, worker protocol, profiles/
-render items, chart/render integration, live five-study matrix and TV-default
-parity. `demo:check` now passes at 572.3 KiB / 576 KiB; visual smoke is 5/5 and
+**Remaining for T05b at the time of the T05a log:** source/display wiring
+(`studySource`, study-space visible, HA/sequence), runtime cache/tail wiring,
+worker protocol, profiles/render items, chart/render integration, live
+five-study matrix and TV-default parity. Source/display, cache/viewport,
+profiles, the worker protocol, and chart worker wiring have since landed; the
+incremental tail, shared render items, and live parity remain. `demo:check` now passes at 572.3 KiB / 576 KiB; visual smoke is 5/5 and
 repeat 25/25 after the intentional T02 10/8 margin golden refresh. T05a did not
 regenerate any golden.
 
@@ -1582,9 +1587,9 @@ Profile render slice:
 - Manually checked on Meridian with VPVR: 24 bins, POC 53.98, VAH 55.68,
   VAL 48.04.
 
-Remaining T05b: incremental tail splice, worker protocol/cancellation/transfer,
-legend/alert runtime wiring, and chart/render item consumption. Live value/default/alert parity stays blocked by
-the missing five-study matrix.
+Remaining T05b: incremental tail splice, transferable/shared bar transport,
+legend/alert runtime wiring, and chart/render item consumption. Live
+value/default/alert parity stays blocked by the missing five-study matrix.
 
 
 ## 10. Indicator axis labels / price lines blocker (2026-10-25)
@@ -1625,4 +1630,48 @@ per-pane scales.
   requests reject with `AbortError`.
 - Added worker protocol tests for round-trip, timeout, supersede, cancel, abort,
   and native-engine fallback.
-- Worker **chart wiring** and incremental tail splice remain T05b work.
+- Worker **chart wiring** landed in §12; incremental tail splice and transferable
+  bar transport remain T05b work.
+
+
+## 12. T05b worker chart wiring and browser runtime (2026-10-25)
+
+User architecture decision: the main price series, scales, axes, drawings,
+crosshair, and paint stay synchronous. Only study/indicator evaluation moves to
+an optional worker. This is an Atlas responsiveness decision; it is not a claim
+that TradingView uses a browser worker (the T05 analysis identifies its study
+service as server-side).
+
+Implemented:
+
+- `AtlasChartOptions.studyWorker` accepts a `WorkerLike`. With no worker the
+  native synchronous `StudyEngine` path is unchanged.
+- `AtlasChart._evaluateStudies` starts one worker evaluation per study, keeps
+  the current main series interactive, and applies results only when the chart
+  revision token is still current. Removed studies are filtered immediately.
+- `StudyWorkerClient` cancellation, timeout, stale-response dropping, and
+  teardown are used by the chart; `destroy()` invalidates the token, disposes
+  pending requests, and terminates the worker when supported.
+- Worker requests carry the full `SymbolInfo`, `Timeframe`, session, visible
+  range, revision, and bar context. The worker evaluates through
+  `StudyEngine.evaluateOne`, so defaults, input validation, result
+  normalization, warnings, and its LRU cache are identical to the native path.
+- `src/core/study-worker-runtime.ts` exposes `evaluateStudyWorkerRequest` and
+  `installStudyWorkerRuntime`; `src/study-worker.ts` is a dedicated-worker
+  entry and is exported as `@terminal/charts/study-worker`.
+- New integration coverage (`tests/integration/study-worker-chart.test.ts`)
+  verifies synchronous main-series readiness, asynchronous study application,
+  stale-response rejection, evaluation errors, transport failure, worker/native
+  parity, and destroy teardown.
+
+Limitations:
+
+- The Meridian demo does not yet instantiate the worker entry; hosts must bundle
+  `@terminal/charts/study-worker` and pass the worker. Native remains the
+  default.
+- Every request still copies the full bar array and each study is sent
+  separately. Transferables, a shared bar buffer, and request coalescing per
+  data revision remain.
+- Incremental tail splice and shared study render items remain T05b work.
+- Worker timing/budget curves are not yet measured; the T12 targets are still
+  targets.

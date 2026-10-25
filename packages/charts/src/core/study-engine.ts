@@ -1,9 +1,10 @@
 /** Study evaluation, validation, graph ordering, and worker transport seam. */
 
-import type { StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
+import type { StudyConfigWarning, StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
 import { effectiveStudyConfig } from "./study-types.js";
 import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
 import { formatTimeframe } from "./timeframe.js";
+import type { Bar, SessionInfo, SymbolInfo, Timeframe, VisibleRange } from "./types.js";
 
 function validateInputs(definition: StudyDefinition, instance: StudyInstance): string | null {
   for (const schema of definition.inputs) {
@@ -275,14 +276,17 @@ export class StudyGraph {
 
 export interface StudyWorkerRequest {
   requestId: string;
+  /** Chart-local instance id; the worker uses it for deterministic errors. */
+  studyId: string;
   type: string;
-  inputs: Record<string, unknown>;
+  inputs: StudyInstance["inputs"];
   context: {
-    symbol: string;
-    timeframe: string;
-    session: { timezone: string; open: string; close: string; weekdays: number[] };
-    visible: { from: number; to: number };
-    bars: import("./types.js").Bar[];
+    symbol: SymbolInfo;
+    timeframe: Timeframe;
+    session: SessionInfo;
+    visible: VisibleRange;
+    bars: Bar[];
+    revision?: number | string;
   };
 }
 
@@ -290,13 +294,13 @@ export interface StudyWorkerResponse {
   requestId: string;
   result?: StudyRuntimeResult;
   error?: StudyError;
+  warning?: StudyConfigWarning | null;
 }
 
 export interface WorkerLike {
   postMessage(message: StudyWorkerRequest): void;
   terminate?(): void;
   addEventListener?(type: "message", listener: (event: { data: StudyWorkerResponse }) => void): void;
-  onmessage?: ((event: { data: StudyWorkerResponse }) => void) | null;
 }
 
 /**
@@ -347,8 +351,14 @@ export class StudyWorkerClient {
     this.engine = engine;
     this.timeoutMs = Math.max(1, options.timeoutMs ?? 10_000);
     if (worker) {
-      if (worker.addEventListener) worker.addEventListener("message", (event) => this.resolve(event.data));
-      else if ("onmessage" in worker) worker.onmessage = (event) => this.resolve(event.data);
+      if (worker.addEventListener) {
+        worker.addEventListener("message", (event) => this.resolve(event.data));
+      } else {
+        const target = worker as WorkerLike & {
+          onmessage?: ((event: { data: StudyWorkerResponse }) => void) | null;
+        };
+        if ("onmessage" in target) target.onmessage = (event) => this.resolve(event.data);
+      }
     }
   }
 
@@ -377,14 +387,16 @@ export class StudyWorkerClient {
       try {
         this.worker?.postMessage({
           requestId,
+          studyId: instance.id,
           type: instance.type,
           inputs: instance.inputs,
           context: {
-            symbol: context.symbol.symbol,
-            timeframe: formatTimeframe(context.timeframe),
+            symbol: context.symbol,
+            timeframe: context.timeframe,
             session: context.session,
             visible: context.visible,
             bars: [...context.bars],
+            revision: context.revision,
           },
         });
       } catch (error) {
@@ -413,8 +425,8 @@ export class StudyWorkerClient {
         instance: pending.instance,
         definition,
         result: response.result.result,
-        error: null,
-        warning: effectStudyWarning(pending.instance, definition),
+        error: response.error ?? null,
+        warning: response.warning ?? studyWarningFor(pending.instance, definition),
         durationMs: response.result.meta.durationMs,
       });
       return;
@@ -424,7 +436,7 @@ export class StudyWorkerClient {
       definition,
       result: { plots: {} },
       error: response.error ?? { studyId: pending.instance.id, code: "calculate", message: "Worker failed" },
-      warning: effectStudyWarning(pending.instance, definition),
+      warning: response.warning ?? studyWarningFor(pending.instance, definition),
       durationMs: 0,
     });
   }
@@ -457,6 +469,6 @@ export class StudyWorkerClient {
   }
 }
 
-function effectStudyWarning(instance: StudyInstance, definition: StudyDefinition): StudyEvaluation["warning"] {
+function studyWarningFor(instance: StudyInstance, definition: StudyDefinition): StudyEvaluation["warning"] {
   return effectiveStudyConfig(instance, definition).warnings[0] ?? null;
 }

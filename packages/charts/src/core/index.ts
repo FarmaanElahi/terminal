@@ -41,6 +41,7 @@ export * from "./shortcuts.js";
 export * from "./study-definitions.js";
 export * from "./study-alert.js";
 export * from "./study-engine.js";
+export * from "./study-worker-runtime.js";
 export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";

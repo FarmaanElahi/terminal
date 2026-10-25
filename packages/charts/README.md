@@ -17,6 +17,7 @@ Atlas does not bundle third-party chart code, fonts, or assets.
 | `@terminal/charts/core` | headless | Bars, synthetic feed, resampling, data store, scales, indicators, drawings, commands, formatting |
 | `@terminal/charts/browser` | browser | `AtlasChart`, layered Canvas 2D renderer, themes, layout |
 | `@terminal/charts/render` | browser | Low-level painter and layer primitives for custom shells |
+| `@terminal/charts/study-worker` | worker | Optional study-evaluation worker entry for `AtlasChartOptions.studyWorker` |
 
 `core` has no DOM dependency. `browser` and `render` require Canvas 2D.
 The package currently exports TypeScript source, following the
@@ -69,7 +70,9 @@ The migrated reference slice covers:
 - A declarative study framework with 41 native calculators, registry, runtime
   seam, error isolation, graph ordering, generic line/area/histogram/band
   painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
-  a schema-generated settings dialog, and debounced autosave. Volume is a
+  a schema-generated settings dialog, and debounced autosave. An optional
+  browser worker evaluates studies while the main series, scales, and paint stay
+  synchronous; native evaluation remains the default. Volume is a
   generic, removable study instance (main-pane lower band, dedicated 0..max
   volume normalization) in the reference shell. The legacy `StudiesFlags`,
   `computeStudies`, `setStudy`, `setVolumePane`, built-in RSI pane, and
@@ -102,8 +105,8 @@ The migrated reference slice covers:
 
 The standalone Phase 0–5 slice is implemented in this package, with Phase 6
 hardening/verification partially complete. Remaining work is explicitly the
-long tail: Waves 2–4 of the drawing inventory, full exchange calendars, real
-worker scheduling, host-app integration, pixel-diff/cross-browser sign-off,
+long tail: Waves 2–4 of the drawing inventory, full exchange calendars, host worker
+lifecycle/demo wiring, host-app integration, pixel-diff/cross-browser sign-off,
 plugin execution sandbox, and production/legal sign-off. See
 `docs/03-phases.md`, `docs/08-capability-matrix.md`, and
 `docs/09-requirement-implementation-map.md`. Scripting/indicator execution is

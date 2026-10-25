@@ -304,72 +304,159 @@ export interface WorkerLike {
  * supplied. The worker protocol is deliberately plain data so the eventual
  * runtime can be swapped without changing rendering or legend code.
  */
+export interface StudyWorkerClientOptions {
+  /** Maximum time to wait for a worker response. */
+  timeoutMs?: number;
+}
+
+interface PendingStudyRequest {
+  requestId: string;
+  instance: StudyInstance;
+  resolve: (evaluation: StudyEvaluation) => void;
+  reject: (error: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+  cleanup: () => void;
+}
+
+function workerErrorEvaluation(
+  instance: StudyInstance,
+  definition: StudyDefinition,
+  code: StudyError["code"],
+  message: string,
+): StudyEvaluation {
+  return {
+    instance,
+    definition,
+    result: { plots: {} },
+    error: { studyId: instance.id, code, message },
+    warning: null,
+    durationMs: 0,
+  };
+}
+
 export class StudyWorkerClient {
   private readonly worker: WorkerLike | null;
   private readonly engine: StudyEngine;
-  private readonly pending = new Map<string, (response: StudyWorkerResponse) => void>();
+  private readonly timeoutMs: number;
+  private readonly pending = new Map<string, PendingStudyRequest>();
+  private readonly byInstance = new Map<string, string>();
+  private sequence = 0;
 
-  constructor(worker: WorkerLike | null = null, engine = new StudyEngine()) {
+  constructor(worker: WorkerLike | null = null, engine = new StudyEngine(), options: StudyWorkerClientOptions = {}) {
     this.worker = worker;
     this.engine = engine;
+    this.timeoutMs = Math.max(1, options.timeoutMs ?? 10_000);
     if (worker) {
       if (worker.addEventListener) worker.addEventListener("message", (event) => this.resolve(event.data));
       else if ("onmessage" in worker) worker.onmessage = (event) => this.resolve(event.data);
     }
   }
 
-  execute(instance: StudyInstance, context: StudyContext): Promise<StudyEvaluation> {
-    if (!this.worker) {
-      return Promise.resolve(this.engine.evaluateOne(instance, context));
-    }
-    const requestId = `${instance.id}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    return new Promise((resolve) => {
-      this.pending.set(requestId, (response) => {
-        this.pending.delete(requestId);
-        const definition = this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type);
-        const warning = effectiveStudyConfig(instance, definition).warnings[0] ?? null;
-        if (response.result) {
-          resolve({
-            instance,
-            definition,
-            result: response.result.result,
-            error: null,
-            warning,
-            durationMs: response.result.meta.durationMs,
-          });
-        } else {
-          resolve({
-            instance,
-            definition,
-            result: { plots: {} },
-            error: response.error ?? { studyId: instance.id, code: "calculate", message: "Worker failed" },
-            warning,
-            durationMs: 0,
-          });
-        }
-      });
-      this.worker?.postMessage({
-        requestId,
-        type: instance.type,
-        inputs: instance.inputs,
-        context: {
-          symbol: context.symbol.symbol,
-          timeframe: formatTimeframe(context.timeframe),
-          session: context.session,
-          visible: context.visible,
-          bars: [...context.bars],
-        },
-      });
+  execute(instance: StudyInstance, context: StudyContext, signal?: AbortSignal): Promise<StudyEvaluation> {
+    if (!this.worker) return Promise.resolve(this.engine.evaluateOne(instance, context));
+    if (signal?.aborted) return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+    const previous = this.byInstance.get(instance.id);
+    if (previous) this.cancelRequest(previous, "superseded");
+    const requestId = `${instance.id}:${++this.sequence}`;
+    return new Promise<StudyEvaluation>((resolve, reject) => {
+      const definition = this.engine.registry.get(instance.type) ?? placeholderDefinition(instance.type);
+      const onAbort = (): void => this.cancelRequest(requestId, "aborted");
+      const timer = setTimeout(() => {
+        const pending = this.pending.get(requestId);
+        if (!pending) return;
+        this.forget(pending);
+        pending.resolve(workerErrorEvaluation(instance, definition, "timeout", `Study worker timed out after ${this.timeoutMs} ms`));
+      }, this.timeoutMs);
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      this.pending.set(requestId, { requestId, instance, resolve, reject, timer, cleanup });
+      this.byInstance.set(instance.id, requestId);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        this.worker?.postMessage({
+          requestId,
+          type: instance.type,
+          inputs: instance.inputs,
+          context: {
+            symbol: context.symbol.symbol,
+            timeframe: formatTimeframe(context.timeframe),
+            session: context.session,
+            visible: context.visible,
+            bars: [...context.bars],
+          },
+        });
+      } catch (error) {
+        const pending = this.pending.get(requestId);
+        if (!pending) return;
+        this.forget(pending);
+        pending.resolve(workerErrorEvaluation(instance, definition, "calculate", error instanceof Error ? error.message : String(error)));
+      }
     });
   }
 
+  cancel(instanceId: string): boolean {
+    const requestId = this.byInstance.get(instanceId);
+    if (!requestId) return false;
+    this.cancelRequest(requestId, "cancelled");
+    return true;
+  }
+
   private resolve(response: StudyWorkerResponse): void {
-    const callback = this.pending.get(response.requestId);
-    if (callback) callback(response);
+    const pending = this.pending.get(response.requestId);
+    if (!pending) return;
+    this.forget(pending);
+    const definition = this.engine.registry.get(pending.instance.type) ?? placeholderDefinition(pending.instance.type);
+    if (response.result) {
+      pending.resolve({
+        instance: pending.instance,
+        definition,
+        result: response.result.result,
+        error: null,
+        warning: effectStudyWarning(pending.instance, definition),
+        durationMs: response.result.meta.durationMs,
+      });
+      return;
+    }
+    pending.resolve({
+      instance: pending.instance,
+      definition,
+      result: { plots: {} },
+      error: response.error ?? { studyId: pending.instance.id, code: "calculate", message: "Worker failed" },
+      warning: effectStudyWarning(pending.instance, definition),
+      durationMs: 0,
+    });
+  }
+
+  private cancelRequest(requestId: string, reason: "superseded" | "aborted" | "cancelled"): void {
+    const pending = this.pending.get(requestId);
+    if (!pending) return;
+    this.forget(pending);
+    const message =
+      reason === "superseded"
+        ? "Study request superseded"
+        : reason === "aborted"
+          ? "The operation was aborted."
+          : "Study request cancelled";
+    pending.reject(new DOMException(message, "AbortError"));
+  }
+
+  private forget(pending: PendingStudyRequest): void {
+    this.pending.delete(pending.requestId);
+    if (this.byInstance.get(pending.instance.id) === pending.requestId) this.byInstance.delete(pending.instance.id);
+    pending.cleanup();
   }
 
   dispose(): void {
-    this.pending.clear();
+    for (const pending of [...this.pending.values()]) {
+      this.forget(pending);
+      pending.reject(new DOMException("Study worker disposed.", "AbortError"));
+    }
     this.worker?.terminate?.();
   }
+}
+
+function effectStudyWarning(instance: StudyInstance, definition: StudyDefinition): StudyEvaluation["warning"] {
+  return effectiveStudyConfig(instance, definition).warnings[0] ?? null;
 }

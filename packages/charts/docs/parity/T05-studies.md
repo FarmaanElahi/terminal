@@ -1614,3 +1614,15 @@ scales are parked with the indicator-runtime/pane-scale work. Do not claim
 TradingView-level indicator axis/price-line parity until the study output model
 carries those render items through runtime, settings, paint, hit testing, and
 per-pane scales.
+
+
+## 11. T05b worker protocol slice (2026-10-25)
+
+- `StudyWorkerClient` now has monotonic per-instance request ids, supersede
+  cancellation, per-request timeout, `AbortSignal` cancellation, explicit
+  `cancel(instanceId)`, stale-response dropping, and deterministic disposal.
+- Timeout returns a typed `StudyEvaluation` error; superseded/aborted/cancelled
+  requests reject with `AbortError`.
+- Added worker protocol tests for round-trip, timeout, supersede, cancel, abort,
+  and native-engine fallback.
+- Worker **chart wiring** and incremental tail splice remain T05b work.

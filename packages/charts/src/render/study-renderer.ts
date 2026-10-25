@@ -192,6 +192,24 @@ export type StudyRenderItem =
   | (StudyRenderItemBase & {
       kind: "fill";
       polygons: { points: StudyRenderPoint[]; color: string; opacity: number }[];
+    })
+  | (StudyRenderItemBase & {
+      kind: "synthetic";
+      mode: "ohlc" | "candle";
+      center: number;
+      bodyLeft: number;
+      bodyWidth: number;
+      wickLeft: number;
+      wickWidth: number;
+      openY: number;
+      highY: number;
+      lowY: number;
+      closeY: number;
+      bodyColor: string;
+      wickColor: string;
+      borderColor: string;
+      width: number;
+      tick: number;
     });
 
 function styleFor(evaluation: StudyEvaluation, plotId: string): EffectiveStudyPlotStyle | null {
@@ -590,75 +608,6 @@ function outputBarColor(
   return whole ?? fallback;
 }
 
-function drawSyntheticOhlc(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  plot: StudyPlotSchema,
-  yFor: (value: number) => number,
-): void {
-  const style = styleFor(evaluation, plot.id);
-  if (!style || style.visible === false) return;
-  const result = evaluation.result.plots[plot.id];
-  if (!result) return;
-  const tick = Math.max(2, Math.min(5, state.timeScale.barSpacing * 0.34));
-  const opacity = clamp(style.opacity ?? 1, 0, 1);
-  const hpr = horizontalPixelRatio(ctx);
-  ctx.save();
-  ctx.globalAlpha = opacity;
-  ctx.lineWidth = Math.max(1, style.width ?? 1);
-  for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
-    const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
-    const open = finiteSample(result.open, index);
-    const high = finiteSample(result.high, index);
-    const low = finiteSample(result.low, index);
-    const close = finiteSample(result.close, index);
-    if (open == null || high == null || low == null || close == null) continue;
-    const { center, bodyWidth, left, wickLeft, wickWidth } = deviceCandlePixels(
-      state.timeScale.xForIndex(displayIndex),
-      state.timeScale.barSpacing,
-      hpr,
-    );
-    const rise = close >= open;
-    const fallback = rise
-      ? resolveStudyColor(state.theme, style.colorUp ?? style.color)
-      : resolveStudyColor(state.theme, style.colorDown ?? style.color);
-    const color = outputBarColor(result, index, fallback);
-    if (style.type === "ohlc") {
-      const wickColor = outputBarColor(result, index, fallback, "wick");
-      const bodyColor = outputBarColor(result, index, fallback, "body");
-      ctx.fillStyle = wickColor;
-      ctx.fillRect(wickLeft, Math.round(yFor(high)), wickWidth, Math.max(0, Math.round(yFor(low) - yFor(high))));
-      ctx.strokeStyle = bodyColor;
-      ctx.beginPath();
-      ctx.moveTo(center - tick, yFor(open));
-      ctx.lineTo(center, yFor(open));
-      ctx.moveTo(center, yFor(close));
-      ctx.lineTo(center + tick, yFor(close));
-      ctx.stroke();
-      continue;
-    }
-    const bodyColor = outputBarColor(result, index, fallback, "body");
-    const wickColor = outputBarColor(result, index, fallback, "wick");
-    const borderColor = outputBarColor(result, index, fallback, "border");
-    const top = Math.round(Math.min(yFor(open), yFor(close)));
-    const bottom = Math.round(Math.max(yFor(open), yFor(close)));
-    const body = Math.max(1, bottom - top);
-    ctx.fillStyle = wickColor;
-    ctx.fillRect(wickLeft, Math.round(yFor(high)), wickWidth, Math.max(0, Math.round(yFor(low) - yFor(high))));
-    ctx.fillStyle = bodyColor;
-    ctx.fillRect(left, top, Math.max(1, bodyWidth), body);
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = Math.max(0.5, style.width ?? 1);
-    ctx.strokeRect(left + 0.5, top + 0.5, Math.max(1, bodyWidth - 1), Math.max(1, body - 1));
-  }
-  ctx.restore();
-}
-
-/**
- * Tint the background behind each `bgcolor` bar. Main-pane backgrounds are
- * painted before the source series; separate-pane backgrounds before studies.
- */
 export function drawStudyBackgrounds(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
   for (const evaluation of state.studyEvaluations) {
     if (evaluation.error) continue;
@@ -674,6 +623,7 @@ export function drawStudyBackgrounds(ctx: CanvasRenderingContext2D, state: Study
 export function drawStudySyntheticSeries(ctx: CanvasRenderingContext2D, state: StudyPaintState): void {
   const mainPane = state.layout.panes?.find((pane) => pane.main && pane.visible) ?? null;
   if (!mainPane) return;
+  const hpr = horizontalPixelRatio(ctx);
   ctx.save();
   ctx.beginPath();
   ctx.rect(
@@ -693,7 +643,7 @@ export function drawStudySyntheticSeries(ctx: CanvasRenderingContext2D, state: S
       const style = config.plots[plot.id];
       if (!style || style.visible === false) continue;
       if (style.type !== "ohlc" && style.type !== "candle") continue;
-      drawSyntheticOhlc(ctx, state, evaluation, plot, (value) => state.priceScale.toY(value));
+      drawStudyRenderItems(ctx, buildStudySyntheticItems(state, evaluation, plot, state.priceScale, hpr));
     }
   }
   ctx.restore();
@@ -1670,6 +1620,80 @@ export function buildStudyFillItems(
   return items;
 }
 
+export function buildStudySyntheticItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  plot: StudyPlotSchema,
+  scale: PriceScale,
+  hpr: number,
+): StudyRenderItem[] {
+  if (evaluation.error) return [];
+  const style = styleFor(evaluation, plot.id);
+  if (!style || style.visible === false) return [];
+  const mode = style.type;
+  if (mode !== "ohlc" && mode !== "candle") return [];
+  const result = evaluation.result.plots[plot.id];
+  if (!result) return [];
+  const tick = Math.max(2, Math.min(5, state.timeScale.barSpacing * 0.34));
+  const width = Math.max(1, style.width ?? 1);
+  const items: StudyRenderItem[] = [];
+  let z = 0;
+  for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
+    const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
+    const open = finiteSample(result.open, index);
+    const high = finiteSample(result.high, index);
+    const low = finiteSample(result.low, index);
+    const close = finiteSample(result.close, index);
+    if (open == null || high == null || low == null || close == null) continue;
+    const { center, bodyWidth, left, wickLeft, wickWidth } = deviceCandlePixels(
+      state.timeScale.xForIndex(displayIndex),
+      state.timeScale.barSpacing,
+      hpr,
+    );
+    const rise = close >= open;
+    const fallback = rise
+      ? resolveStudyColor(state.theme, style.colorUp ?? style.color)
+      : resolveStudyColor(state.theme, style.colorDown ?? style.color);
+    const bodyColor = outputBarColor(result, index, fallback, "body");
+    const wickColor = outputBarColor(result, index, fallback, "wick");
+    const borderColor = outputBarColor(result, index, fallback, "border");
+    const openY = scale.toY(open);
+    const highY = scale.toY(high);
+    const lowY = scale.toY(low);
+    const closeY = scale.toY(close);
+    items.push({
+      kind: "synthetic",
+      studyId: evaluation.instance.id,
+      type: evaluation.instance.type,
+      plotId: plot.id,
+      plotType: mode,
+      z: z++,
+      bounds: {
+        left: Math.min(left, wickLeft),
+        top: Math.min(highY, lowY),
+        right: Math.max(left + bodyWidth, wickLeft + wickWidth),
+        bottom: Math.max(highY, lowY),
+      },
+      mode,
+      center,
+      bodyLeft: left,
+      bodyWidth,
+      wickLeft,
+      wickWidth,
+      openY,
+      highY,
+      lowY,
+      closeY,
+      bodyColor,
+      wickColor,
+      borderColor,
+      width,
+      tick,
+    });
+  }
+  return items;
+}
+
 interface StudyRenderCacheEntry {
   layout: ChartLayout;
   theme: ChartTheme;
@@ -1852,6 +1876,47 @@ export function drawStudyRenderItems(
         ctx.fill();
       }
       ctx.restore();
+    } else if (item.kind === "synthetic") {
+      ctx.save();
+      ctx.lineWidth = Math.max(1, item.width);
+      if (item.mode === "ohlc") {
+        ctx.fillStyle = item.wickColor;
+        ctx.fillRect(
+          item.wickLeft,
+          Math.round(item.highY),
+          item.wickWidth,
+          Math.max(0, Math.round(item.lowY) - Math.round(item.highY)),
+        );
+        ctx.strokeStyle = item.bodyColor;
+        ctx.beginPath();
+        ctx.moveTo(item.center - item.tick, item.openY);
+        ctx.lineTo(item.center, item.openY);
+        ctx.moveTo(item.center, item.closeY);
+        ctx.lineTo(item.center + item.tick, item.closeY);
+        ctx.stroke();
+      } else {
+        const top = Math.round(Math.min(item.openY, item.closeY));
+        const bottom = Math.round(Math.max(item.openY, item.closeY));
+        const body = Math.max(1, bottom - top);
+        ctx.fillStyle = item.wickColor;
+        ctx.fillRect(
+          item.wickLeft,
+          Math.round(item.highY),
+          item.wickWidth,
+          Math.max(0, Math.round(item.lowY) - Math.round(item.highY)),
+        );
+        ctx.fillStyle = item.bodyColor;
+        ctx.fillRect(item.bodyLeft, top, Math.max(1, item.bodyWidth), body);
+        ctx.strokeStyle = item.borderColor;
+        ctx.lineWidth = Math.max(0.5, item.width);
+        ctx.strokeRect(
+          item.bodyLeft + 0.5,
+          top + 0.5,
+          Math.max(1, item.bodyWidth - 1),
+          Math.max(1, body - 1),
+        );
+      }
+      ctx.restore();
     } else if (item.kind === "marker") {
       drawMarkerShape(
         ctx,
@@ -1909,11 +1974,12 @@ function drawStudy(
   const isMainPane = pane.top === state.layout.main.top && pane.bottom === state.layout.main.bottom;
   drawStudyRenderItems(ctx, cachedStudyRenderItems(state, evaluation, pane, scale));
   if (!isMainPane) {
+    const hpr = horizontalPixelRatio(ctx);
     for (const plot of evaluation.definition.plots) {
       const style = config.plots[plot.id];
       if (!style || style.visible === false) continue;
       if (style.type !== "ohlc" && style.type !== "candle") continue;
-      drawSyntheticOhlc(ctx, state, evaluation, plot, yFor);
+      drawStudyRenderItems(ctx, buildStudySyntheticItems(state, evaluation, plot, scale, hpr));
     }
   }
 

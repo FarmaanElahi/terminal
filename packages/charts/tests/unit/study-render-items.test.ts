@@ -297,7 +297,10 @@ describe("study static bands and fills", () => {
     expect(paint.calls).toContain("fillText");
 
     const filled = evaluation("filled", "line", [10, 20]);
-    filled.definition.plots.push({ id: "q", title: "Q", type: "line", color: "accent" });
+    filled.definition = {
+      ...filled.definition,
+      plots: [...filled.definition.plots, { id: "q", title: "Q", type: "line", color: "accent" }],
+    };
     filled.result.plots.q = { values: [30, 40] };
     filled.definition.fills = [{ from: "p", to: "q", color: "seriesSoft" }];
     const fillItems = buildStudyFillItems(state(filled), filled, priceScale);

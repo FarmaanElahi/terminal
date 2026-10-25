@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker render items, and plot item cache implemented; T05b drawings/tables/synthetic items and incremental tail pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic render items, and plot item cache implemented; T05b drawings/tables items and incremental tail pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1911,12 +1911,16 @@ Implemented the first shared render-item slice for study plots:
   items.
 - `buildStudyFillItems` projects plot fills, including classified above/below
   fills, into polygon items.
+- `buildStudySyntheticItems` projects synthetic OHLC/candle plots into per-bar
+  items; the main synthetic-series phase and separate-pane synthetic plots use
+  the same painter.
 
 Coverage and tests:
 
 - `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
   columns, markers, chars, glyphs, backgrounds, levels, profiles, bands,
-  static bands, fills, legacy markers, paint calls, and cache reuse/invalidation.
+  static bands, fills, synthetic series, legacy markers, paint calls, and cache
+  reuse/invalidation.
 - `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
   exact projected path.
 - Full suite: 72 files / 560 tests.
@@ -1927,6 +1931,6 @@ Coverage and tests:
 
 Still pending:
 
-- item variants for synthetic OHLC, indicator drawings, and tables;
+- item variants for indicator drawings and tables;
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.

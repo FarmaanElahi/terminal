@@ -8,10 +8,12 @@ import { THEMES } from "../../src/render/renderer.js";
 import {
   buildStudyBackgroundItems,
   buildStudyBandItems,
+  buildStudyFillItems,
   buildStudyLevelItems,
   buildStudyProfileItems,
   buildStudyRenderItems,
   buildStudyLegacyMarkerItems,
+  buildStudyStaticBandItems,
   cachedStudyRenderItems,
   drawStudyRenderItems,
 } from "../../src/render/study-renderer.js";
@@ -272,6 +274,36 @@ describe("study band and legacy-marker items", () => {
     expect(items[0]?.kind).toBe("marker");
     const paint = recordingContext();
     drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("fill");
+  });
+});
+
+describe("study static bands and fills", () => {
+  it("projects static bands and fills through the item renderer", () => {
+    const banded = evaluation("bands", "line", [20, 30]);
+    banded.result.bands = [{
+      upper: 30,
+      lower: 20,
+      fillColor: "seriesSoft",
+      lineColor: "muted",
+      label: "Band",
+    }];
+    const bandItems = buildStudyStaticBandItems(state(banded), banded, priceScale);
+    expect(bandItems).toHaveLength(1);
+    expect(bandItems[0]?.kind).toBe("static-band");
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, bandItems);
+    expect(paint.calls).toContain("fillRect");
+    expect(paint.calls).toContain("fillText");
+
+    const filled = evaluation("filled", "line", [10, 20]);
+    filled.definition.plots.push({ id: "q", title: "Q", type: "line", color: "accent" });
+    filled.result.plots.q = { values: [30, 40] };
+    filled.definition.fills = [{ from: "p", to: "q", color: "seriesSoft" }];
+    const fillItems = buildStudyFillItems(state(filled), filled, priceScale);
+    expect(fillItems).toHaveLength(1);
+    expect(fillItems[0]?.kind).toBe("fill");
+    drawStudyRenderItems(paint.ctx, fillItems);
     expect(paint.calls).toContain("fill");
   });
 });

@@ -182,6 +182,16 @@ export type StudyRenderItem =
       y: number;
       width: number;
       height: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "static-band";
+      fill: { x: number; y: number; width: number; height: number; color: string; opacity: number } | null;
+      lines: { x1: number; x2: number; y: number; color: string; width: number; dash: number[] }[];
+      label: { text: string; x: number; y: number; color: string } | null;
+    })
+  | (StudyRenderItemBase & {
+      kind: "fill";
+      polygons: { points: StudyRenderPoint[]; color: string; opacity: number }[];
     });
 
 function styleFor(evaluation: StudyEvaluation, plotId: string): EffectiveStudyPlotStyle | null {
@@ -355,108 +365,6 @@ export function normalizedStudyScale(
   if (!values.length) scale.setPriceRange(0, 1, 0.04);
   else scale.setPriceRange(Math.min(...values), Math.max(...values), 0.06);
   return scale;
-}
-
-function fillBetween(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  from: StudyPlotSchema,
-  to: StudyPlotSchema,
-  yFor: (value: number) => number,
-  fill: StudyFillSchema,
-): void {
-  const color = resolveStudyColor(state.theme, fill.color);
-  const above = fill.aboveColor ? resolveStudyColor(state.theme, fill.aboveColor) : null;
-  const below = fill.belowColor ? resolveStudyColor(state.theme, fill.belowColor) : null;
-
-  if (above && below) {
-    // Classified fills are painted per bar interval. Splitting at the exact
-    // crossing is unnecessary at candle resolution and keeps the path stable.
-    for (let index = state.visible.from + 1; index <= state.visible.to; index += 1) {
-      const previousFrom = valueAt(evaluation, from.id, index - 1, state.series);
-      const previousTo = valueAt(evaluation, to.id, index - 1, state.series);
-      const currentFrom = valueAt(evaluation, from.id, index, state.series);
-      const currentTo = valueAt(evaluation, to.id, index, state.series);
-      if (previousFrom == null || previousTo == null || currentFrom == null || currentTo == null) continue;
-      const x0 = state.timeScale.xForIndex(index - 1);
-      const x1 = state.timeScale.xForIndex(index);
-      ctx.beginPath();
-      ctx.moveTo(x0, yFor(previousFrom));
-      ctx.lineTo(x1, yFor(currentFrom));
-      ctx.lineTo(x1, yFor(currentTo));
-      ctx.lineTo(x0, yFor(previousTo));
-      ctx.closePath();
-      ctx.fillStyle = (previousFrom + currentFrom) / 2 >= (previousTo + currentTo) / 2 ? above : below;
-      ctx.fill();
-    }
-    return;
-  }
-
-  let started = false;
-  for (let index = state.visible.from; index <= state.visible.to; index += 1) {
-    const value = valueAt(evaluation, from.id, index, state.series);
-    if (value == null) {
-      started = false;
-      continue;
-    }
-    const x = state.timeScale.xForIndex(index);
-    if (!started) {
-      ctx.moveTo(x, yFor(value));
-      started = true;
-    } else {
-      ctx.lineTo(x, yFor(value));
-    }
-  }
-  for (let index = state.visible.to; index >= state.visible.from; index -= 1) {
-    const value = valueAt(evaluation, to.id, index, state.series);
-    if (value == null) continue;
-    ctx.lineTo(state.timeScale.xForIndex(index), yFor(value));
-  }
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
-}
-
-function drawStaticBands(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  scale: PriceScale,
-): void {
-  for (const band of evaluation.result.bands ?? []) {
-    const upper = scale.toY(band.upper);
-    const lower = scale.toY(band.lower);
-    const top = Math.min(upper, lower);
-    const bottom = Math.max(upper, lower);
-    ctx.save();
-    if (band.fillColor !== undefined) {
-      ctx.globalAlpha = clamp(band.opacity ?? 0.12, 0, 1);
-      ctx.fillStyle = resolveStudyColor(state.theme, band.fillColor);
-      ctx.fillRect(state.layout.plotLeft ?? 0, top, state.layout.plotRight - (state.layout.plotLeft ?? 0), bottom - top);
-      ctx.globalAlpha = 1;
-    }
-    if (band.lineColor !== undefined) {
-      ctx.strokeStyle = resolveStudyColor(state.theme, band.lineColor);
-      ctx.lineWidth = band.width ?? 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(state.layout.plotLeft ?? 0, Math.round(upper) + 0.5);
-      ctx.lineTo(state.layout.plotRight, Math.round(upper) + 0.5);
-      ctx.moveTo(state.layout.plotLeft ?? 0, Math.round(lower) + 0.5);
-      ctx.lineTo(state.layout.plotRight, Math.round(lower) + 0.5);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    if (band.label) {
-      ctx.fillStyle = resolveStudyColor(state.theme, band.lineColor ?? band.fillColor ?? "muted");
-      ctx.font = `600 10px ${FONT_STACK}`;
-      ctx.textAlign = "right";
-      ctx.textBaseline = "bottom";
-      ctx.fillText(band.label, state.layout.plotRight - 8, top - 3);
-    }
-    ctx.restore();
-  }
 }
 
 function plotValues(
@@ -1623,6 +1531,145 @@ export function buildStudyBandItems(
   return items;
 }
 
+export function buildStudyStaticBandItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  scale: PriceScale,
+): StudyRenderItem[] {
+  const bands = evaluation.result.bands;
+  if (!bands?.length || evaluation.error) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const items: StudyRenderItem[] = [];
+  const left = state.layout.plotLeft ?? 0;
+  let z = 0;
+  for (const band of bands) {
+    const upper = scale.toY(band.upper);
+    const lower = scale.toY(band.lower);
+    const top = Math.min(upper, lower);
+    const bottom = Math.max(upper, lower);
+    const fill = band.fillColor !== undefined
+      ? {
+          x: left,
+          y: top,
+          width: state.layout.plotRight - left,
+          height: bottom - top,
+          color: resolveStudyColor(state.theme, band.fillColor),
+          opacity: clamp(band.opacity ?? 0.12, 0, 1),
+        }
+      : null;
+    const lineColor = band.lineColor;
+    const lines = lineColor !== undefined
+      ? [upper, lower].map((y) => ({
+          x1: left,
+          x2: state.layout.plotRight,
+          y: Math.round(y) + 0.5,
+          color: resolveStudyColor(state.theme, lineColor),
+          width: band.width ?? 1,
+          dash: [4, 4],
+        }))
+      : [];
+    const label = band.label
+      ? {
+          text: band.label,
+          x: state.layout.plotRight - 8,
+          y: top - 3,
+          color: resolveStudyColor(state.theme, band.lineColor ?? band.fillColor ?? "muted"),
+        }
+      : null;
+    items.push({
+      kind: "static-band",
+      studyId: evaluation.instance.id,
+      type: evaluation.instance.type,
+      plotId: "band",
+      plotType: "band",
+      z: z++,
+      bounds: { left, top, right: state.layout.plotRight, bottom },
+      fill,
+      lines,
+      label,
+    });
+  }
+  return items;
+}
+
+export function buildStudyFillItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  scale: PriceScale,
+): StudyRenderItem[] {
+  if (evaluation.error) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const items: StudyRenderItem[] = [];
+  const xFor = (index: number): number => state.timeScale.xForIndex(index);
+  const yFor = (value: number): number => scale.toY(value);
+  let z = 0;
+  for (const fill of evaluation.definition.fills ?? []) {
+    const from = evaluation.definition.plots.find((plot) => plot.id === fill.from);
+    const to = evaluation.definition.plots.find((plot) => plot.id === fill.to);
+    if (!from || !to) continue;
+    const fromStyle = config.plots[from.id];
+    const toStyle = config.plots[to.id];
+    if (fromStyle?.visible === false || toStyle?.visible === false) continue;
+    const color = resolveStudyColor(state.theme, fromStyle?.fillColor ?? fill.color);
+    const above = fill.aboveColor ? resolveStudyColor(state.theme, fill.aboveColor) : null;
+    const below = fill.belowColor ? resolveStudyColor(state.theme, fill.belowColor) : null;
+    const opacity = fromStyle?.fillOpacity ?? fill.opacity ?? 1;
+    const polygons: { points: StudyRenderPoint[]; color: string; opacity: number }[] = [];
+    if (above && below) {
+      for (let index = state.visible.from + 1; index <= state.visible.to; index += 1) {
+        const previousFrom = valueAt(evaluation, from.id, index - 1, state.series);
+        const previousTo = valueAt(evaluation, to.id, index - 1, state.series);
+        const currentFrom = valueAt(evaluation, from.id, index, state.series);
+        const currentTo = valueAt(evaluation, to.id, index, state.series);
+        if (previousFrom == null || previousTo == null || currentFrom == null || currentTo == null) continue;
+        const x0 = xFor(index - 1);
+        const x1 = xFor(index);
+        polygons.push({
+          points: [
+            { x: x0, y: yFor(previousFrom) },
+            { x: x1, y: yFor(currentFrom) },
+            { x: x1, y: yFor(currentTo) },
+            { x: x0, y: yFor(previousTo) },
+          ],
+          color: (previousFrom + currentFrom) / 2 >= (previousTo + currentTo) / 2 ? above : below,
+          opacity,
+        });
+      }
+    } else {
+      const top: StudyRenderPoint[] = [];
+      for (let index = state.visible.from; index <= state.visible.to; index += 1) {
+        const value = valueAt(evaluation, from.id, index, state.series);
+        if (value == null) continue;
+        top.push({ x: xFor(index), y: yFor(value) });
+      }
+      const bottom: StudyRenderPoint[] = [];
+      for (let index = state.visible.to; index >= state.visible.from; index -= 1) {
+        const value = valueAt(evaluation, to.id, index, state.series);
+        if (value == null) continue;
+        bottom.push({ x: xFor(index), y: yFor(value) });
+      }
+      if (top.length && bottom.length) {
+        polygons.push({ points: [...top, ...bottom], color, opacity });
+      }
+    }
+    if (polygons.length) {
+      items.push({
+        kind: "fill",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId: fill.from,
+        plotType: "fill",
+        z: z++,
+        bounds: renderBounds(polygons.flatMap((polygon) => polygon.points)),
+        polygons,
+      });
+    }
+  }
+  return items;
+}
+
 interface StudyRenderCacheEntry {
   layout: ChartLayout;
   theme: ChartTheme;
@@ -1768,6 +1815,43 @@ export function drawStudyRenderItems(
       ctx.restore();
     } else if (item.kind === "hit-area") {
       // Hit-only region; no paint.
+    } else if (item.kind === "static-band") {
+      ctx.save();
+      if (item.fill) {
+        ctx.globalAlpha = item.fill.opacity;
+        ctx.fillStyle = item.fill.color;
+        ctx.fillRect(item.fill.x, item.fill.y, item.fill.width, item.fill.height);
+        ctx.globalAlpha = 1;
+      }
+      for (const line of item.lines) {
+        ctx.strokeStyle = line.color;
+        ctx.lineWidth = line.width;
+        ctx.setLineDash(line.dash);
+        ctx.beginPath();
+        ctx.moveTo(line.x1, line.y);
+        ctx.lineTo(line.x2, line.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      if (item.label) {
+        ctx.fillStyle = item.label.color;
+        ctx.font = `600 10px ${FONT_STACK}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(item.label.text, item.label.x, item.label.y);
+      }
+      ctx.restore();
+    } else if (item.kind === "fill") {
+      ctx.save();
+      for (const polygon of item.polygons) {
+        ctx.globalAlpha = polygon.opacity;
+        ctx.fillStyle = polygon.color;
+        ctx.beginPath();
+        tracePath(ctx, polygon.points);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (item.kind === "marker") {
       drawMarkerShape(
         ctx,
@@ -1818,27 +1902,8 @@ function drawStudy(
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  drawStaticBands(ctx, state, evaluation, scale);
-
-  // Fills first, so strokes stay legible. A fill follows its leading plot's
-  // visibility, color, and opacity overrides.
-  for (const fill of evaluation.definition.fills ?? []) {
-    const from = evaluation.definition.plots.find((plot) => plot.id === fill.from);
-    const to = evaluation.definition.plots.find((plot) => plot.id === fill.to);
-    if (!from || !to) continue;
-    const fromStyle = config.plots[from.id];
-    const toStyle = config.plots[to.id];
-    if (fromStyle?.visible === false || toStyle?.visible === false) continue;
-    ctx.save();
-    ctx.globalAlpha = fromStyle?.fillOpacity ?? fill.opacity ?? 1;
-    ctx.beginPath();
-    fillBetween(ctx, state, evaluation, from, to, yFor, {
-      ...fill,
-      color: fromStyle?.fillColor ?? fill.color,
-    });
-    ctx.restore();
-  }
-
+  drawStudyRenderItems(ctx, buildStudyStaticBandItems(state, evaluation, scale));
+  drawStudyRenderItems(ctx, buildStudyFillItems(state, evaluation, scale));
   drawStudyRenderItems(ctx, buildStudyProfileItems(state, evaluation, pane, scale));
 
   const isMainPane = pane.top === state.layout.main.top && pane.bottom === state.layout.main.bottom;

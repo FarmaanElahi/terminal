@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/legacy-marker render items, and plot item cache implemented; T05b drawings/tables/synthetic items and incremental tail pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker render items, and plot item cache implemented; T05b drawings/tables/synthetic items and incremental tail pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1907,15 +1907,19 @@ Implemented the first shared render-item slice for study plots:
 - `buildStudyBandItems` projects volume-band plots into the same path/area/
   column/glyph items, adds a hit-only band region, and paints the band separator
   through the level item. The old band paint/hit fallback was removed.
+- `buildStudyStaticBandItems` projects static study bands into fill/line/label
+  items.
+- `buildStudyFillItems` projects plot fills, including classified above/below
+  fills, into polygon items.
 
 Coverage and tests:
 
 - `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
   columns, markers, chars, glyphs, backgrounds, levels, profiles, bands,
-  legacy markers, paint calls, and cache reuse/invalidation.
+  static bands, fills, legacy markers, paint calls, and cache reuse/invalidation.
 - `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
   exact projected path.
-- Full suite: 72 files / 559 tests.
+- Full suite: 72 files / 560 tests.
 - Visual `study-overlay` remains pixel-identical after clipping the itemized
   band to the main pane. The full visual smoke remains 4/5 due to the
   pre-existing `drawing` toolbar baseline drift documented in the worker slice;

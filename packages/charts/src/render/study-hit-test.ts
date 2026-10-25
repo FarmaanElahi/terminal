@@ -162,6 +162,12 @@ function hitRenderItem(item: StudyRenderItem, point: Point): boolean {
     return point.x >= item.x && point.x <= item.x + item.width &&
       point.y >= item.y && point.y <= item.y + item.height;
   }
-  if (item.kind === "background" || item.kind === "level" || item.kind === "profile") return false;
+  if (
+    item.kind === "background" ||
+    item.kind === "level" ||
+    item.kind === "profile" ||
+    item.kind === "static-band" ||
+    item.kind === "fill"
+  ) return false;
   return Math.hypot(point.x - item.x, point.y - item.y) <= item.size + 4;
 }

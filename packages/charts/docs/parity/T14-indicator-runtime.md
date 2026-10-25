@@ -99,3 +99,68 @@ it; capability limits and source policy are future work.
 - exact label/table visual/collision parity remains deferred
 - bundle budget is at **639.7 KiB / 640 KiB**, so this track needs code
   splitting or a reviewed budget change before adding a full editor/runtime.
+
+
+## 6. Deepvue source-API research (2026-10-25)
+
+Deepvue's authored indicator artifact is **not** a `calculate()` function.
+
+Observed source contract (captured `deepvue-charts` bundle, SHA-256
+`005fd113941deeac18ba5861b2e7c69f175fce5a16770d130dcadb1742f49b45`;
+REA parent `ev_aaa100c6108b71c2096f1cdd0f22c6305ebbfba8724a1278bbe0e3764b7dc3c9`,
+summary `ev_1eae3edc0fea50a05e9a52b5f681c712578ddc4799632acb11489dbd3868a295`):
+
+```js
+globalThis.indicator = {
+  name, shortName, panel,
+  params,
+  outputs,
+  requiredHistory: ({ params }) => ...,
+  resolve: (params) => ({ /* secondary series requirements */ }),
+  // computeWhileResolving?: true,
+  compute: (bar) => { /* return per-bar outputs */ },
+};
+```
+
+The host compiles the source in QuickJS, validates the metadata, and calls
+`compute(bar)` once per bar. The old `calculate()` path is explicitly rejected:
+
+> “[CustomIndicatorPlugin] calculate()-based indicators are no longer supported.
+> Migrate to the compute(bar) API.”
+
+Observed execution and bridge details:
+
+- `resolve(params)` is separate from compute; the host resolves declared
+  symbol/timeframe/gap/history requirements before/as computation proceeds.
+- `requiredHistory` is a host request for extra warm-up data.
+- `computeWhileResolving` is an optional provisional mode.
+- `bar` exposes current OHLCV/index, `bar.ta.*` helpers, `bar.state`,
+  `bar.set`/`bar.prev`, resolved `bar.symbol`/`bar.tf` accessors, and imperative
+  drawing/table commands.
+- Compute is synchronous per bar; QuickJS supplies the sandbox and limits.
+- Source metadata declares inputs, outputs, panel, and data requirements.
+
+Atlas current source contract is different:
+
+```js
+source: `
+  const values = context.bars.map((bar) => ...);
+  return { plots: { line: { values } } };
+`
+```
+
+It is a full-series `calculate(context, inputs)`-style body, with metadata
+supplied by `registerJavaScriptStudy(spec)`. It has no `compute(bar)` state,
+`bar.ta` helpers, `resolve`, `requiredHistory`, or source-declared metadata.
+
+Decision point:
+
+- Keep the full-series calculate body as the first simple JavaScript authoring
+  surface. It fits Atlas's native `StudyResult` and is easier to reason about for
+  arbitrary array algorithms.
+- If we want Deepvue-like authoring and incremental script behavior, add a
+  separate `compute(bar)` adapter with a bar bridge, state snapshots, TA helpers,
+  and `resolve`/`requiredHistory`. Do not call the current surface
+  Deepvue-compatible or silently pretend it has those capabilities.
+- A hybrid can be additive, but it must normalize both forms to the same
+  `StudyResult` and render-item pipeline.

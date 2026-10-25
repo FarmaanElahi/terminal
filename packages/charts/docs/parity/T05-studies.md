@@ -1749,3 +1749,80 @@ Limits and custom indicators:
   one-to-one capability, not a claim of observed TradingView custom-JS parity.
 - Static analysis cannot prove live hit order, rendered geometry, or custom
   indicator behavior; those still require controlled-replay fixtures.
+
+
+## 14. Deepvue custom-indicator cross-check (2026-10-25)
+
+Question: does the proposed split between data resolution and synchronous
+calculation match an implementation that actually exposes user-authored
+JavaScript indicators, including secondary symbols/timeframes?
+
+Artifacts:
+
+- `deepvue-charts.es-BT-BKB9V.js` — 4,814,057 bytes,
+  SHA-256 `005fd113941deeac18ba5861b2e7c69f175fce5a16770d130dcadb1742f49b45`.
+- `deepvue-charts.pretty.js` — derived readable copy, 7,133,588 bytes,
+  SHA-256 `26cfc75e39334e939e4484bd8127d0f07f3751ab92a6991113342689b6cef68f`.
+  Line numbers below refer to this derived copy.
+- REA application analysis:
+  parent `ev_aaa100c6108b71c2096f1cdd0f22c6305ebbfba8724a1278bbe0e3764b7dc3c9`,
+  summary `ev_1eae3edc0fea50a05e9a52b5f681c712578ddc4799632acb11489dbd3868a295`.
+  Static/shipped-artifact only. REA reported a semantic-graph resource
+  constraint; the findings below are direct source reads from the same captured
+  bundle, not runtime execution.
+
+Observed implementation:
+
+- Custom indicators execute in a QuickJS WASM sandbox. The sandbox runtime sets
+  a CPU interrupt deadline, a 64 MiB memory limit, and a 256 KiB stack limit
+  (`deepvue-charts.pretty.js:24506-24511`). The embedded authoring contract
+  states there is no `window`, DOM, `fetch`, filesystem, or async/timer access
+  in authored code.
+- The indicator authoring API is `globalThis.indicator.compute(bar)`. The old
+  `calculate()` model is explicitly rejected with “calculate()-based indicators
+  are no longer supported” (`:26337`). Compiled sandbox definitions expose a
+  synchronous `compute` and optional `resolve`, `requiredHistory`, and
+  `extendTimeScale` hooks (`:25846-25950`).
+- `resolve(params)` is a separate declaration hook. It returns requirement
+  aliases with `{ symbol?, timeframe?, gaps?, requiredHistory?, historyAnchor? }`;
+  it does not fetch. The host resolver receives `fetchBars`, has abort/cache and
+  alignment logic, and is awaited before the engine is recomputed
+  (`:17991` `resolver.resolve`, `:203937` `fetchBars`, `:29381-29476`
+  `_resolveAndRecomputeWithData`).
+- Compute is a synchronous per-bar loop. `IndicatorEngine._computeRange` sets
+  the bar index and calls `definition.compute(bar)` for each bar in order
+  (`:24002-24370`, `:24357`). It supports append/last-bar incremental paths and
+  cooperative time slicing by yielding between chunks, but `compute(bar)` itself
+  is not async.
+- `computeWhileResolving` is an optional flag. If set, the engine may compute
+  without resolved data and mark the pane range pending; otherwise it waits for
+  `resolve()` and the host fetch before recomputing (`:26590-26600`).
+- Local mutable state is allowed through `bar.state`; output commands such as
+  `bar.line`, `bar.box`, `bar.label`, and `bar.table` are bridge commands
+  collected by the host. They are not direct network/DOM effects.
+- Secondary data is aligned by `gaps: "fill_forward" | "none" | "raw"`, with
+  `requiredHistory` and history anchors. The engine receives pre-aligned
+  datasets via `setResolvedData` before recomputation.
+
+Conclusion:
+
+- Deepvue independently confirms the important architecture: **host data
+  resolution is separate from calculation, and calculation is synchronous**.
+  Fetching is not performed inside `compute(bar)`.
+- It also favors a **per-bar synchronous compute** API for user-authored
+  indicators, rather than an async `calculate()` callback. That is a stronger
+  fit for incremental append/update, bounded state, and `requiredHistory`.
+- Drawing/table emission is an output-command boundary, not a raw host side
+  effect. Local state is allowed but must be deterministic and resettable.
+- `computeWhileResolving` is a UX/latency option, not a reason to make compute
+  async. Atlas can defer it until the resolved-data path is complete.
+
+Atlas implication:
+
+- Keep `calculate`/custom compute synchronous and free of feed/network access.
+- Add a script-local `resolve`/data-requirement phase before evaluation.
+- Use per-bar compute for custom JavaScript indicators; native built-ins can
+  remain array-based internally as long as both produce the same `StudyResult`
+  and chart surfaces.
+- Adopt explicit gaps/history semantics and worker/sandbox limits before
+  claiming Deepvue-level custom-indicator capability.

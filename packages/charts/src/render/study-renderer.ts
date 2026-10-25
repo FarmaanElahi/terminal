@@ -42,6 +42,7 @@ import type {
 } from "../core/types.js";
 
 const FONT_STACK = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
+const MONO_FONT_STACK = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 
 function horizontalPixelRatio(ctx: CanvasRenderingContext2D): number {
   try {
@@ -242,6 +243,9 @@ export type StudyRenderItem =
       lineHeight: number;
       fontSize: number;
       fontWeight: string;
+      fontFamily: string;
+      italic: boolean;
+      tooltip: string | null;
       textAlign: CanvasTextAlign;
       textColor: string;
       backgroundColor: string | null;
@@ -255,8 +259,8 @@ export type StudyRenderItem =
       y: number;
       width: number;
       height: number;
-      cellWidth: number;
-      cellHeight: number;
+      columnWidths: number[];
+      rowHeights: number[];
       rows: number;
       columns: number;
       backgroundColor: string;
@@ -275,9 +279,13 @@ export type StudyRenderItem =
         bottomBorderWidth: number;
         leftBorderColor: string;
         leftBorderWidth: number;
-        text: string;
+        lines: string[];
+        lineHeight: number;
+        font: string;
         textColor: string;
         textAlign: "left" | "center" | "right";
+        verticalAlign: "top" | "middle" | "bottom";
+        tooltip: string | null;
       }[];
     });
 
@@ -1628,7 +1636,9 @@ export function buildStudyDrawingItems(
       const offsetX = drawing.offsetX ?? 0;
       const offsetY = drawing.offsetY ?? 0;
       const fontWeight = drawing.bold ? "700" : String(drawing.fontWeight ?? 500);
-      const font = `${fontWeight} ${size}px ${FONT_STACK}`;
+      const fontFamily = drawing.fontType === "monospace" ? MONO_FONT_STACK : FONT_STACK;
+      const italic = drawing.italic === true;
+      const font = `${italic ? "italic " : ""}${fontWeight} ${size}px ${fontFamily}`;
       if (style === "none") {
         items.push({
           kind: "drawing-label",
@@ -1646,6 +1656,9 @@ export function buildStudyDrawingItems(
           lineHeight,
           fontSize: size,
           fontWeight,
+          fontFamily,
+          italic,
+          tooltip: drawing.tooltip ?? null,
           textAlign: drawing.textAlign ?? "center",
           textColor: resolveStudyColor(state.theme, drawing.textColor ?? drawing.color ?? "text"),
           backgroundColor: null,
@@ -1684,6 +1697,9 @@ export function buildStudyDrawingItems(
         lineHeight,
         fontSize: size,
         fontWeight,
+        fontFamily,
+        italic,
+        tooltip: drawing.tooltip ?? null,
         textAlign: "center",
         textColor: resolveStudyColor(state.theme, drawing.textColor ?? "chipText"),
         backgroundColor: boxed ? resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip) : null,
@@ -1697,14 +1713,57 @@ export function buildStudyDrawingItems(
       const columns = Math.max(1, Math.trunc(drawing.columns));
       const rows = Math.max(1, Math.trunc(drawing.rows));
       const textSize = Math.max(9, drawing.textSize ?? 11);
-      const cellHeight = Math.max(16, textSize + 8);
-      const font = `${textSize}px ${FONT_STACK}`;
-      const cellWidth = Math.max(
-        54,
-        Math.min(160, Math.max(...drawing.cells.map((cell) => measureText(cell.text, font) + 14), 54)),
-      );
-      const width = columns * cellWidth;
-      const height = rows * cellHeight;
+      const availableWidth = state.layout.plotRight - (state.layout.plotLeft ?? 0) - 20;
+      const availableHeight = pane.height - 20;
+      const columnWidths = Array.from({ length: columns }, () => 54);
+      const rowHeights = Array.from({ length: rows }, () => Math.max(16, textSize + 8));
+      const cellData = new Map<string, {
+        lines: string[];
+        lineHeight: number;
+        font: string;
+        textColor: string;
+        textAlign: "left" | "center" | "right";
+        verticalAlign: "top" | "middle" | "bottom";
+        tooltip: string | null;
+        backgroundColor: string | null;
+        bottomBorderColor: string;
+        bottomBorderWidth: number;
+        leftBorderColor: string;
+        leftBorderWidth: number;
+      }>();
+      for (const cell of drawing.cells) {
+        if (cell.merged) continue;
+        const column = Math.max(0, Math.min(columns - 1, Math.trunc(cell.column)));
+        const row = Math.max(0, Math.min(rows - 1, Math.trunc(cell.row)));
+        const fontSize = Math.max(9, cell.fontSize ?? textSize);
+        const family = cell.fontType === "monospace" ? MONO_FONT_STACK : FONT_STACK;
+        const weight = cell.bold ? "700" : "400";
+        const font = `${cell.italic ? "italic " : ""}${weight} ${fontSize}px ${family}`;
+        const lines = cell.text.split("\n");
+        const lineHeight = fontSize * 1.2;
+        const measured = Math.max(54, Math.max(...lines.map((line) => measureText(line, font))) + 14);
+        const width = cell.widthInPercent != null ? availableWidth * cell.widthInPercent / 100 : measured;
+        const height = cell.heightInPercent != null ? availableHeight * cell.heightInPercent / 100 : lines.length * lineHeight + 8;
+        columnWidths[column] = Math.max(columnWidths[column] ?? 54, width);
+        rowHeights[row] = Math.max(rowHeights[row] ?? 16, height);
+        const border = resolveStudyColor(state.theme, drawing.borderColor ?? "separator");
+        cellData.set(`${column}:${row}`, {
+          lines,
+          lineHeight,
+          font,
+          textColor: resolveStudyColor(state.theme, cell.textColor ?? drawing.textColor ?? "chipText"),
+          textAlign: cell.textAlign ?? "left",
+          verticalAlign: cell.verticalAlign ?? "middle",
+          tooltip: cell.tooltip ?? null,
+          backgroundColor: cell.backgroundColor ? resolveStudyColor(state.theme, cell.backgroundColor) : null,
+          bottomBorderColor: cell.bottomBorderColor ? resolveStudyColor(state.theme, cell.bottomBorderColor) : border,
+          bottomBorderWidth: cell.bottomBorderWidth ?? drawing.borderWidth ?? 1,
+          leftBorderColor: cell.leftBorderColor ? resolveStudyColor(state.theme, cell.leftBorderColor) : border,
+          leftBorderWidth: cell.leftBorderWidth ?? drawing.borderWidth ?? 1,
+        });
+      }
+      const width = columnWidths.reduce((sum, value) => sum + value, 0);
+      const height = rowHeights.reduce((sum, value) => sum + value, 0);
       const margin = 12;
       const left =
         drawing.position.endsWith("_left") ? (state.layout.plotLeft ?? 0) + margin :
@@ -1713,26 +1772,32 @@ export function buildStudyDrawingItems(
       const top = drawing.position.startsWith("bottom") ? pane.bottom - height - margin : pane.top + margin;
       const border = resolveStudyColor(state.theme, drawing.borderColor ?? "separator");
       const cells: Extract<StudyRenderItem, { kind: "drawing-table" }>["cells"] = [];
-      for (let row = 0; row < rows; row += 1) {
-        for (let column = 0; column < columns; column += 1) {
-          const cell = drawing.cells.find((item) => item.column === column && item.row === row);
-          const x = left + column * cellWidth;
-          const y = top + row * cellHeight;
+      let cellX = left;
+      for (let column = 0; column < columns; column += 1) {
+        let cellY = top;
+        for (let row = 0; row < rows; row += 1) {
+          const data = cellData.get(`${column}:${row}`);
           cells.push({
-            x,
-            y,
-            width: cellWidth,
-            height: cellHeight,
-            backgroundColor: cell?.backgroundColor ? resolveStudyColor(state.theme, cell.backgroundColor) : null,
-            bottomBorderColor: cell?.bottomBorderColor ? resolveStudyColor(state.theme, cell.bottomBorderColor) : border,
-            bottomBorderWidth: cell?.bottomBorderWidth ?? drawing.borderWidth ?? 1,
-            leftBorderColor: cell?.leftBorderColor ? resolveStudyColor(state.theme, cell.leftBorderColor) : border,
-            leftBorderWidth: cell?.leftBorderWidth ?? drawing.borderWidth ?? 1,
-            text: cell?.text ?? "",
-            textColor: resolveStudyColor(state.theme, cell?.textColor ?? drawing.textColor ?? "chipText"),
-            textAlign: cell?.textAlign ?? "left",
+            x: cellX,
+            y: cellY,
+            width: columnWidths[column] ?? 54,
+            height: rowHeights[row] ?? 16,
+            backgroundColor: data?.backgroundColor ?? null,
+            bottomBorderColor: data?.bottomBorderColor ?? border,
+            bottomBorderWidth: data?.bottomBorderWidth ?? drawing.borderWidth ?? 1,
+            leftBorderColor: data?.leftBorderColor ?? border,
+            leftBorderWidth: data?.leftBorderWidth ?? drawing.borderWidth ?? 1,
+            lines: data?.lines ?? [],
+            lineHeight: data?.lineHeight ?? textSize * 1.2,
+            font: data?.font ?? `${textSize}px ${FONT_STACK}`,
+            textColor: data?.textColor ?? resolveStudyColor(state.theme, drawing.textColor ?? "chipText"),
+            textAlign: data?.textAlign ?? "left",
+            verticalAlign: data?.verticalAlign ?? "middle",
+            tooltip: data?.tooltip ?? null,
           });
+          cellY += rowHeights[row] ?? 16;
         }
+        cellX += columnWidths[column] ?? 54;
       }
       items.push({
         kind: "drawing-table",
@@ -1746,8 +1811,8 @@ export function buildStudyDrawingItems(
         y: top,
         width,
         height,
-        cellWidth,
-        cellHeight,
+        columnWidths,
+        rowHeights,
         rows,
         columns,
         backgroundColor: resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip),
@@ -2011,7 +2076,7 @@ export function drawStudyRenderItems(
       ctx.restore();
     } else if (item.kind === "drawing-label") {
       ctx.save();
-      ctx.font = `${item.fontWeight} ${item.fontSize}px ${FONT_STACK}`;
+      ctx.font = `${item.italic ? "italic " : ""}${item.fontWeight} ${item.fontSize}px ${item.fontFamily}`;
       ctx.textBaseline = "middle";
       ctx.textAlign = item.textAlign;
       if (item.boxed && (item.backgroundColor || item.borderColor)) {
@@ -2039,7 +2104,6 @@ export function drawStudyRenderItems(
       ctx.globalAlpha = 1;
       ctx.strokeStyle = item.borderColor;
       ctx.lineWidth = item.borderWidth;
-      ctx.font = `${Math.max(9, item.cellHeight - 8)}px ${FONT_STACK}`;
       for (const cell of item.cells) {
         if (cell.backgroundColor) {
           ctx.fillStyle = cell.backgroundColor;
@@ -2057,15 +2121,21 @@ export function drawStudyRenderItems(
         ctx.moveTo(cell.x + 0.5, cell.y);
         ctx.lineTo(cell.x + 0.5, cell.y + cell.height);
         ctx.stroke();
-        if (cell.text) {
+        if (cell.lines.length) {
           ctx.fillStyle = cell.textColor;
+          ctx.font = cell.font;
           ctx.textAlign = cell.textAlign;
-          ctx.textBaseline = "middle";
-          ctx.fillText(
-            cell.text,
-            cell.textAlign === "right" ? cell.x + cell.width - 6 : cell.textAlign === "center" ? cell.x + cell.width / 2 : cell.x + 6,
-            cell.y + cell.height / 2,
-          );
+          ctx.textBaseline = cell.verticalAlign === "top" ? "top" : cell.verticalAlign === "bottom" ? "bottom" : "middle";
+          const lineX = cell.textAlign === "right" ? cell.x + cell.width - 6 : cell.textAlign === "center" ? cell.x + cell.width / 2 : cell.x + 6;
+          let lineY = cell.verticalAlign === "top"
+            ? cell.y + 4
+            : cell.verticalAlign === "bottom"
+              ? cell.y + cell.height - 4 - (cell.lines.length - 1) * cell.lineHeight
+              : cell.y + cell.height / 2 - ((cell.lines.length - 1) * cell.lineHeight) / 2;
+          for (const line of cell.lines) {
+            ctx.fillText(line, lineX, lineY);
+            lineY += cell.lineHeight;
+          }
         }
       }
       ctx.strokeStyle = item.borderColor;

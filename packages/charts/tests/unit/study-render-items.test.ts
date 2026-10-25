@@ -318,14 +318,20 @@ describe("study drawing items", () => {
     drawing.result.drawings = [
       { kind: "line", index1: 0, value1: 10, index2: 1, value2: 20, color: "#fff" },
       { kind: "box", left: 0, right: 1, top: 20, bottom: 10, fillColor: "#000" },
-      { kind: "label", index: 0, value: 20, text: "hello", style: "label_up" },
+      { kind: "label", index: 0, value: 20, text: "hello", style: "label_up", fontType: "monospace", italic: true, tooltip: "label tip" },
       {
         kind: "table",
         id: "summary",
         position: "top_right",
         columns: 2,
-        rows: 1,
-        cells: [{ column: 0, row: 0, text: "close" }, { column: 1, row: 0, text: "10" }],
+        rows: 2,
+        cells: [
+          { column: 0, row: 0, text: "close", widthInPercent: 25, heightInPercent: 25, bold: true },
+          { column: 1, row: 0, text: "10", fontType: "monospace", italic: true },
+          { column: 0, row: 1, text: "range", verticalAlign: "top", tooltip: "range tip" },
+          { column: 1, row: 1, text: "a\nb" },
+          { column: 0, row: 1, text: "merged", merged: true },
+        ],
       },
     ];
     const items = buildStudyDrawingItems(
@@ -343,6 +349,17 @@ describe("study drawing items", () => {
     ]);
     const paint = recordingContext();
     drawStudyRenderItems(paint.ctx, items);
+    const label = items.find((item) => item.kind === "drawing-label");
+    expect(label?.kind === "drawing-label" && label.fontFamily).toContain("monospace");
+    expect(label?.kind === "drawing-label" && label.italic).toBe(true);
+    expect(label?.kind === "drawing-label" && label.tooltip).toBe("label tip");
+    const table = items.find((item) => item.kind === "drawing-table");
+    if (table?.kind !== "drawing-table") throw new Error("expected table item");
+    expect(table.columnWidths).toHaveLength(2);
+    expect(table.columnWidths[0]).toBeGreaterThan(100);
+    expect(table.rowHeights[0]).toBeGreaterThan(20);
+    expect(table.cells.some((cell) => cell.lines.length === 2)).toBe(true);
+    expect(table.cells.some((cell) => cell.tooltip === "range tip")).toBe(true);
     expect(paint.calls).toContain("lineTo");
     expect(paint.calls).toContain("fillRect");
     expect(paint.calls).toContain("fillText");

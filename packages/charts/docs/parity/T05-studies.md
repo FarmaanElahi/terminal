@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, and plot item cache implemented; T05b incremental tail and full label/table graphics parity pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, label/table semantic fields, and plot item cache implemented; T05b incremental tail and exact label/table visual parity pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1917,6 +1917,12 @@ Implemented the first shared render-item slice for study plots:
 - `buildStudyDrawingItems` projects indicator-issued line/box/label/table
   graphics into screen-space items. Label/table text measurement is supplied by
   the painter context; the previous drawing-specific paint loop was removed.
+- Tables now support per-cell percentage sizing, merged-cell suppression,
+  per-cell font size/type/weight/italic, vertical alignment, multiline text,
+  and tooltip metadata. Variable column widths and row heights are projected
+  into the item.
+- Labels support monospace/default fonts, italic, text formatting, multiline
+  text, and tooltip metadata.
 
 Coverage and tests:
 
@@ -1934,7 +1940,7 @@ Coverage and tests:
 
 Still pending:
 
-- full TradingView-style label/table graphics parity (see §17);
+- exact TradingView-style label/table visual parity and interaction (see §17);
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.
 
@@ -1961,15 +1967,16 @@ data-space graphics payloads rendered by dedicated pane views:
 
 Atlas status:
 
-- Our itemization preserves the existing Atlas `StudyDrawing` contract:
-  line/box, simple label placement/background, and a table with fixed
-  columns/rows, cell text/borders, frame, and text size.
-- We do **not** yet claim TradingView label/table graphics parity. Missing
-  pieces include arbitrary per-cell font formatting, percentage cell sizing,
-  merged cells, multiline table cell measurement/layout, tooltips, the full
-  label shape/style matrix, and hidden-style/visibility/formatting behavior.
-- The item boundary is correct; these are renderer/data-model parity gaps, not
-  a reason for a separate render path.
+- Atlas now models merged-cell suppression, percentage cell sizing, per-cell
+  font size/type/weight/italic, vertical alignment, multiline cell text, and
+  tooltip metadata. Labels model monospace/default fonts, italic, multiline
+  text, and tooltips.
+- We still do **not** claim exact TradingView label/table visual parity.
+  Remaining work: the full label shape/collision/margin matrix, true spanning
+  cells rather than merged-cell suppression, exact table padding/heights,
+  tooltip interaction/hit testing, and hidden-style/visibility behavior.
+- The item boundary and core drawing semantics are correct; the remaining
+  gaps are renderer/layout/interaction parity, not a separate render path.
 
 Evidence: focused REA `ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daefb946ab37cf`
 (summary `ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`);

@@ -305,6 +305,10 @@ export interface StudyLabelDrawing extends StudyDrawingBase {
   anchorEdgeGap?: number;
   bold?: boolean;
   fontWeight?: number;
+  italic?: boolean;
+  /** Font family family for authored labels. */
+  fontType?: "default" | "monospace";
+  tooltip?: string;
   /** Optional background; omitted labels render plain text. */
   backgroundColor?: string;
 }
@@ -337,6 +341,17 @@ export interface StudyTableCellStyle {
   bottomBorderColor?: string;
   bottomBorderWidth?: number;
   textAlign?: "left" | "center" | "right";
+  verticalAlign?: "top" | "middle" | "bottom";
+  /** Explicit cell width as a percentage of the pane width. */
+  widthInPercent?: number;
+  /** Explicit cell height as a percentage of the pane height. */
+  heightInPercent?: number;
+  /** Cell covered by a merged/spanning cell; it carries no rendered text. */
+  merged?: boolean;
+  fontSize?: number;
+  fontType?: "default" | "monospace";
+  bold?: boolean;
+  italic?: boolean;
   tooltip?: string;
 }
 

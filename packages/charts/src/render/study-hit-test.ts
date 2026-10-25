@@ -168,7 +168,11 @@ function hitRenderItem(item: StudyRenderItem, point: Point): boolean {
     item.kind === "profile" ||
     item.kind === "static-band" ||
     item.kind === "fill" ||
-    item.kind === "synthetic"
+    item.kind === "synthetic" ||
+    item.kind === "drawing-line" ||
+    item.kind === "drawing-box" ||
+    item.kind === "drawing-label" ||
+    item.kind === "drawing-table"
   ) return false;
   return Math.hypot(point.x - item.x, point.y - item.y) <= item.size + 4;
 }

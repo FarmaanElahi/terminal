@@ -210,6 +210,75 @@ export type StudyRenderItem =
       borderColor: string;
       width: number;
       tick: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "drawing-line";
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      color: string;
+      width: number;
+      dash: number[];
+    })
+  | (StudyRenderItemBase & {
+      kind: "drawing-box";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      fillColor: string | null;
+      borderColor: string | null;
+      borderWidth: number;
+      dash: number[];
+    })
+  | (StudyRenderItemBase & {
+      kind: "drawing-label";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      lines: string[];
+      lineHeight: number;
+      fontSize: number;
+      fontWeight: string;
+      textAlign: CanvasTextAlign;
+      textColor: string;
+      backgroundColor: string | null;
+      borderColor: string | null;
+      boxed: boolean;
+      textY: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "drawing-table";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      cellWidth: number;
+      cellHeight: number;
+      rows: number;
+      columns: number;
+      backgroundColor: string;
+      borderColor: string;
+      borderWidth: number;
+      frameColor: string | null;
+      frameWidth: number;
+      textSize: number;
+      cells: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        backgroundColor: string | null;
+        bottomBorderColor: string;
+        bottomBorderWidth: number;
+        leftBorderColor: string;
+        leftBorderWidth: number;
+        text: string;
+        textColor: string;
+        textAlign: "left" | "center" | "right";
+      }[];
     });
 
 function styleFor(evaluation: StudyEvaluation, plotId: string): EffectiveStudyPlotStyle | null {
@@ -647,233 +716,6 @@ export function drawStudySyntheticSeries(ctx: CanvasRenderingContext2D, state: S
     }
   }
   ctx.restore();
-}
-
-function drawDrawingLine(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  drawing: Extract<StudyDrawing, { kind: "line" }>,
-  yFor: (value: number) => number,
-): void {
-  let x1 = state.timeScale.xForIndex(drawing.index1);
-  let x2 = state.timeScale.xForIndex(drawing.index2);
-  let y1 = yFor(drawing.value1);
-  let y2 = yFor(drawing.value2);
-  const extend = drawing.extend ?? "none";
-  if (extend !== "none" && x1 !== x2) {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    if (extend === "left" || extend === "both") {
-      const reach = (x1 - (state.layout.plotLeft ?? 0)) / dx;
-      x1 -= dx * reach;
-      y1 -= dy * reach;
-    }
-    if (extend === "right" || extend === "both") {
-      const reach = (state.layout.plotRight - x2) / dx;
-      x2 += dx * reach;
-      y2 += dy * reach;
-    }
-  }
-  ctx.save();
-  ctx.strokeStyle = resolveStudyColor(state.theme, drawing.color ?? "drawing");
-  ctx.lineWidth = drawing.width ?? 1.5;
-  ctx.setLineDash(drawing.dash ? [...drawing.dash] : []);
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawDrawingBox(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  drawing: Extract<StudyDrawing, { kind: "box" }>,
-  yFor: (value: number) => number,
-): void {
-  const left = state.timeScale.xForIndex(drawing.left);
-  const right = drawing.right === -1 ? state.layout.plotRight : state.timeScale.xForIndex(drawing.right);
-  const top = yFor(drawing.top);
-  const bottom = yFor(drawing.bottom);
-  ctx.save();
-  const x = Math.min(left, right);
-  const y = Math.min(top, bottom);
-  const width = Math.abs(right - left);
-  const height = Math.abs(bottom - top);
-  if (drawing.fillColor) {
-    ctx.fillStyle = resolveStudyColor(state.theme, drawing.fillColor);
-    ctx.fillRect(x, y, width, height);
-  }
-  if (drawing.borderColor) {
-    ctx.strokeStyle = resolveStudyColor(state.theme, drawing.borderColor);
-    ctx.lineWidth = drawing.borderWidth ?? 1;
-    ctx.setLineDash(drawing.borderStyle === "dashed" ? [6, 4] : drawing.borderStyle === "dotted" ? [2, 3] : []);
-    ctx.strokeRect(x, y, width, height);
-  }
-  ctx.restore();
-}
-
-function drawLabelDrawing(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  drawing: Extract<StudyDrawing, { kind: "label" }>,
-  yFor: (value: number) => number,
-): void {
-  const anchorX = state.timeScale.xForIndex(drawing.index);
-  const anchorY = yFor(drawing.value);
-  const size = Math.max(9, drawing.size ?? 11);
-  const lines = drawing.text.split("\n");
-  const lineHeight = size * (drawing.lineHeightFactor ?? 1.2);
-  const style = drawing.style ?? "label_up";
-  const offsetX = drawing.offsetX ?? 0;
-  const offsetY = drawing.offsetY ?? 0;
-  ctx.save();
-  ctx.font = `${drawing.bold ? "700" : String(drawing.fontWeight ?? 500)} ${size}px ${FONT_STACK}`;
-  ctx.textBaseline = "middle";
-  ctx.textAlign = drawing.textAlign ?? "center";
-
-  if (style === "none") {
-    ctx.fillStyle = resolveStudyColor(state.theme, drawing.textColor ?? drawing.color ?? "text");
-    let y = anchorY + offsetY;
-    for (const line of lines) {
-      ctx.fillText(line, anchorX + offsetX, y);
-      y += lineHeight;
-    }
-    ctx.restore();
-    return;
-  }
-
-  const width = Math.max(...lines.map((line) => ctx.measureText(line).width)) + 12;
-  const height = Math.max(size + 6, lines.length * lineHeight + 4);
-  const left =
-    style.includes("left") ? anchorX - width - 8 :
-      style.includes("right") ? anchorX + 8 :
-        anchorX - width / 2;
-  const top =
-    style === "label_down" || style.includes("lower") ? anchorY + 8 :
-      style === "label_up" || style.includes("upper") ? anchorY - height - 8 :
-        anchorY - height / 2;
-  const x = left + offsetX;
-  const y = top + offsetY;
-  if (drawing.backgroundColor || drawing.color) {
-    ctx.fillStyle = resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip);
-    ctx.beginPath();
-    ctx.rect(x, y, width, height);
-    ctx.fill();
-    ctx.strokeStyle = resolveStudyColor(state.theme, drawing.color ?? "drawing");
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  ctx.fillStyle = resolveStudyColor(state.theme, drawing.textColor ?? "chipText");
-  let cursorY = y + height / 2 - ((lines.length - 1) * lineHeight) / 2;
-  ctx.textAlign = "center";
-  for (const line of lines) {
-    ctx.fillText(line, x + width / 2, cursorY);
-    cursorY += lineHeight;
-  }
-  ctx.restore();
-}
-
-function drawTableDrawing(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  pane: PaneRect,
-  drawing: StudyTableDrawing,
-): void {
-  const columns = Math.max(1, Math.trunc(drawing.columns));
-  const rows = Math.max(1, Math.trunc(drawing.rows));
-  const textSize = Math.max(9, drawing.textSize ?? 11);
-  const cellHeight = Math.max(16, textSize + 8);
-  ctx.save();
-  ctx.font = `${textSize}px ${FONT_STACK}`;
-  const cellWidth = Math.max(
-    54,
-    Math.min(
-      160,
-      Math.max(...drawing.cells.map((cell) => ctx.measureText(cell.text).width + 14), 54),
-    ),
-  );
-  const width = columns * cellWidth;
-  const height = rows * cellHeight;
-  const margin = 12;
-  const left =
-    drawing.position.endsWith("_left") ? (state.layout.plotLeft ?? 0) + margin :
-      drawing.position.endsWith("_right") ? state.layout.plotRight - width - margin :
-        (state.layout.plotLeft ?? 0) + (state.layout.plotRight - (state.layout.plotLeft ?? 0) - width) / 2;
-  const top = drawing.position.startsWith("bottom") ? pane.bottom - height - margin : pane.top + margin;
-  ctx.fillStyle = resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip);
-  ctx.globalAlpha = 0.95;
-  ctx.fillRect(left, top, width, height);
-  ctx.globalAlpha = 1;
-  const border = resolveStudyColor(state.theme, drawing.borderColor ?? "separator");
-  ctx.strokeStyle = border;
-  ctx.lineWidth = drawing.borderWidth ?? 1;
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const cell = drawing.cells.find((item) => item.column === column && item.row === row);
-      const x = left + column * cellWidth;
-      const y = top + row * cellHeight;
-      if (cell?.backgroundColor) {
-        ctx.fillStyle = resolveStudyColor(state.theme, cell.backgroundColor);
-        ctx.fillRect(x, y, cellWidth, cellHeight);
-      }
-      const bottomBorder = cell?.bottomBorderColor
-        ? resolveStudyColor(state.theme, cell.bottomBorderColor)
-        : border;
-      const leftBorder = cell?.leftBorderColor
-        ? resolveStudyColor(state.theme, cell.leftBorderColor)
-        : border;
-      ctx.strokeStyle = bottomBorder;
-      ctx.lineWidth = cell?.bottomBorderWidth ?? drawing.borderWidth ?? 1;
-      ctx.beginPath();
-      ctx.moveTo(x, y + cellHeight - 0.5);
-      ctx.lineTo(x + cellWidth, y + cellHeight - 0.5);
-      ctx.stroke();
-      ctx.strokeStyle = leftBorder;
-      ctx.lineWidth = cell?.leftBorderWidth ?? drawing.borderWidth ?? 1;
-      ctx.beginPath();
-      ctx.moveTo(x + 0.5, y);
-      ctx.lineTo(x + 0.5, y + cellHeight);
-      ctx.stroke();
-      if (cell?.text) {
-        ctx.fillStyle = resolveStudyColor(state.theme, cell.textColor ?? drawing.textColor ?? "chipText");
-        ctx.textAlign = cell.textAlign ?? "left";
-        ctx.textBaseline = "middle";
-        ctx.fillText(
-          cell.text,
-          cell.textAlign === "right" ? x + cellWidth - 6 : cell.textAlign === "center" ? x + cellWidth / 2 : x + 6,
-          y + cellHeight / 2,
-        );
-      }
-    }
-  }
-  ctx.strokeStyle = border;
-  ctx.lineWidth = drawing.borderWidth ?? 1;
-  ctx.strokeRect(left + 0.5, top + 0.5, width, height);
-  if (drawing.frameColor) {
-    ctx.strokeStyle = resolveStudyColor(state.theme, drawing.frameColor);
-    ctx.lineWidth = drawing.frameWidth ?? 1;
-    ctx.strokeRect(left + 0.5, top + 0.5, width, height);
-  }
-  ctx.restore();
-}
-
-function drawStudyDrawings(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  pane: PaneRect,
-  yFor: (value: number) => number,
-): void {
-  const ordered = [...(evaluation.result.drawings ?? [])].sort(
-    (a, b) => (a.zOrder ?? 0) - (b.zOrder ?? 0),
-  );
-  for (const drawing of ordered) {
-    if (drawing.kind === "line") drawDrawingLine(ctx, state, drawing, yFor);
-    else if (drawing.kind === "box") drawDrawingBox(ctx, state, drawing, yFor);
-    else if (drawing.kind === "label") drawLabelDrawing(ctx, state, drawing, yFor);
-    else if (drawing.kind === "table") drawTableDrawing(ctx, state, pane, drawing);
-  }
 }
 
 export function buildStudyLegacyMarkerItems(
@@ -1694,6 +1536,233 @@ export function buildStudySyntheticItems(
   return items;
 }
 
+export type StudyMeasureText = (text: string, font: string) => number;
+
+export function buildStudyDrawingItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+  scale: PriceScale,
+  measureText: StudyMeasureText,
+): StudyRenderItem[] {
+  const drawings = evaluation.result.drawings;
+  if (!drawings?.length || evaluation.error) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const items: StudyRenderItem[] = [];
+  const ordered = [...drawings].sort((a, b) => (a.zOrder ?? 0) - (b.zOrder ?? 0));
+  let z = 0;
+  for (const drawing of ordered) {
+    const plotId = drawing.id ?? "drawing";
+    if (drawing.kind === "line") {
+      let x1 = state.timeScale.xForIndex(drawing.index1);
+      let x2 = state.timeScale.xForIndex(drawing.index2);
+      let y1 = scale.toY(drawing.value1);
+      let y2 = scale.toY(drawing.value2);
+      const extend = drawing.extend ?? "none";
+      if (extend !== "none" && x1 !== x2) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        if (extend === "left" || extend === "both") {
+          const reach = (x1 - (state.layout.plotLeft ?? 0)) / dx;
+          x1 -= dx * reach;
+          y1 -= dy * reach;
+        }
+        if (extend === "right" || extend === "both") {
+          const reach = (state.layout.plotRight - x2) / dx;
+          x2 += dx * reach;
+          y2 += dy * reach;
+        }
+      }
+      items.push({
+        kind: "drawing-line",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId,
+        plotType: "drawing-line",
+        z: z++,
+        bounds: { left: Math.min(x1, x2), top: Math.min(y1, y2), right: Math.max(x1, x2), bottom: Math.max(y1, y2) },
+        x1,
+        y1,
+        x2,
+        y2,
+        color: resolveStudyColor(state.theme, drawing.color ?? "drawing"),
+        width: drawing.width ?? 1.5,
+        dash: drawing.dash ? [...drawing.dash] : [],
+      });
+      continue;
+    }
+    if (drawing.kind === "box") {
+      const left = state.timeScale.xForIndex(drawing.left);
+      const right = drawing.right === -1 ? state.layout.plotRight : state.timeScale.xForIndex(drawing.right);
+      const top = scale.toY(drawing.top);
+      const bottom = scale.toY(drawing.bottom);
+      const x = Math.min(left, right);
+      const y = Math.min(top, bottom);
+      items.push({
+        kind: "drawing-box",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId,
+        plotType: "drawing-box",
+        z: z++,
+        bounds: { left: x, top: y, right: x + Math.abs(right - left), bottom: y + Math.abs(bottom - top) },
+        x,
+        y,
+        width: Math.abs(right - left),
+        height: Math.abs(bottom - top),
+        fillColor: drawing.fillColor ? resolveStudyColor(state.theme, drawing.fillColor) : null,
+        borderColor: drawing.borderColor ? resolveStudyColor(state.theme, drawing.borderColor) : null,
+        borderWidth: drawing.borderWidth ?? 1,
+        dash: drawing.borderStyle === "dashed" ? [6, 4] : drawing.borderStyle === "dotted" ? [2, 3] : [],
+      });
+      continue;
+    }
+    if (drawing.kind === "label") {
+      const anchorX = state.timeScale.xForIndex(drawing.index);
+      const anchorY = scale.toY(drawing.value);
+      const size = Math.max(9, drawing.size ?? 11);
+      const lines = drawing.text.split("\n");
+      const lineHeight = size * (drawing.lineHeightFactor ?? 1.2);
+      const style = drawing.style ?? "label_up";
+      const offsetX = drawing.offsetX ?? 0;
+      const offsetY = drawing.offsetY ?? 0;
+      const fontWeight = drawing.bold ? "700" : String(drawing.fontWeight ?? 500);
+      const font = `${fontWeight} ${size}px ${FONT_STACK}`;
+      if (style === "none") {
+        items.push({
+          kind: "drawing-label",
+          studyId: evaluation.instance.id,
+          type: evaluation.instance.type,
+          plotId,
+          plotType: "drawing-label",
+          z: z++,
+          bounds: { left: anchorX + offsetX, top: anchorY + offsetY, right: anchorX + offsetX, bottom: anchorY + offsetY + lines.length * lineHeight },
+          x: anchorX + offsetX,
+          y: anchorY + offsetY,
+          width: 0,
+          height: 0,
+          lines,
+          lineHeight,
+          fontSize: size,
+          fontWeight,
+          textAlign: drawing.textAlign ?? "center",
+          textColor: resolveStudyColor(state.theme, drawing.textColor ?? drawing.color ?? "text"),
+          backgroundColor: null,
+          borderColor: null,
+          boxed: false,
+          textY: anchorY + offsetY,
+        });
+        continue;
+      }
+      const width = Math.max(...lines.map((line) => measureText(line, font))) + 12;
+      const height = Math.max(size + 6, lines.length * lineHeight + 4);
+      const left =
+        style.includes("left") ? anchorX - width - 8 :
+          style.includes("right") ? anchorX + 8 :
+            anchorX - width / 2;
+      const top =
+        style === "label_down" || style.includes("lower") ? anchorY + 8 :
+          style === "label_up" || style.includes("upper") ? anchorY - height - 8 :
+            anchorY - height / 2;
+      const x = left + offsetX;
+      const y = top + offsetY;
+      const boxed = !!(drawing.backgroundColor || drawing.color);
+      items.push({
+        kind: "drawing-label",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId,
+        plotType: "drawing-label",
+        z: z++,
+        bounds: { left: x, top: y, right: x + width, bottom: y + height },
+        x,
+        y,
+        width,
+        height,
+        lines,
+        lineHeight,
+        fontSize: size,
+        fontWeight,
+        textAlign: "center",
+        textColor: resolveStudyColor(state.theme, drawing.textColor ?? "chipText"),
+        backgroundColor: boxed ? resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip) : null,
+        borderColor: boxed ? resolveStudyColor(state.theme, drawing.color ?? "drawing") : null,
+        boxed: true,
+        textY: y + height / 2 - ((lines.length - 1) * lineHeight) / 2,
+      });
+      continue;
+    }
+    if (drawing.kind === "table") {
+      const columns = Math.max(1, Math.trunc(drawing.columns));
+      const rows = Math.max(1, Math.trunc(drawing.rows));
+      const textSize = Math.max(9, drawing.textSize ?? 11);
+      const cellHeight = Math.max(16, textSize + 8);
+      const font = `${textSize}px ${FONT_STACK}`;
+      const cellWidth = Math.max(
+        54,
+        Math.min(160, Math.max(...drawing.cells.map((cell) => measureText(cell.text, font) + 14), 54)),
+      );
+      const width = columns * cellWidth;
+      const height = rows * cellHeight;
+      const margin = 12;
+      const left =
+        drawing.position.endsWith("_left") ? (state.layout.plotLeft ?? 0) + margin :
+          drawing.position.endsWith("_right") ? state.layout.plotRight - width - margin :
+            (state.layout.plotLeft ?? 0) + (state.layout.plotRight - (state.layout.plotLeft ?? 0) - width) / 2;
+      const top = drawing.position.startsWith("bottom") ? pane.bottom - height - margin : pane.top + margin;
+      const border = resolveStudyColor(state.theme, drawing.borderColor ?? "separator");
+      const cells: Extract<StudyRenderItem, { kind: "drawing-table" }>["cells"] = [];
+      for (let row = 0; row < rows; row += 1) {
+        for (let column = 0; column < columns; column += 1) {
+          const cell = drawing.cells.find((item) => item.column === column && item.row === row);
+          const x = left + column * cellWidth;
+          const y = top + row * cellHeight;
+          cells.push({
+            x,
+            y,
+            width: cellWidth,
+            height: cellHeight,
+            backgroundColor: cell?.backgroundColor ? resolveStudyColor(state.theme, cell.backgroundColor) : null,
+            bottomBorderColor: cell?.bottomBorderColor ? resolveStudyColor(state.theme, cell.bottomBorderColor) : border,
+            bottomBorderWidth: cell?.bottomBorderWidth ?? drawing.borderWidth ?? 1,
+            leftBorderColor: cell?.leftBorderColor ? resolveStudyColor(state.theme, cell.leftBorderColor) : border,
+            leftBorderWidth: cell?.leftBorderWidth ?? drawing.borderWidth ?? 1,
+            text: cell?.text ?? "",
+            textColor: resolveStudyColor(state.theme, cell?.textColor ?? drawing.textColor ?? "chipText"),
+            textAlign: cell?.textAlign ?? "left",
+          });
+        }
+      }
+      items.push({
+        kind: "drawing-table",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId,
+        plotType: "drawing-table",
+        z: z++,
+        bounds: { left, top, right: left + width, bottom: top + height },
+        x: left,
+        y: top,
+        width,
+        height,
+        cellWidth,
+        cellHeight,
+        rows,
+        columns,
+        backgroundColor: resolveStudyColor(state.theme, drawing.backgroundColor ?? state.theme.chip),
+        borderColor: border,
+        borderWidth: drawing.borderWidth ?? 1,
+        frameColor: drawing.frameColor ? resolveStudyColor(state.theme, drawing.frameColor) : null,
+        frameWidth: drawing.frameWidth ?? 1,
+        textSize,
+        cells,
+      });
+    }
+  }
+  return items;
+}
+
 interface StudyRenderCacheEntry {
   layout: ChartLayout;
   theme: ChartTheme;
@@ -1917,6 +1986,97 @@ export function drawStudyRenderItems(
         );
       }
       ctx.restore();
+    } else if (item.kind === "drawing-line") {
+      ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.width;
+      ctx.setLineDash(item.dash);
+      ctx.beginPath();
+      ctx.moveTo(item.x1, item.y1);
+      ctx.lineTo(item.x2, item.y2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (item.kind === "drawing-box") {
+      ctx.save();
+      if (item.fillColor) {
+        ctx.fillStyle = item.fillColor;
+        ctx.fillRect(item.x, item.y, item.width, item.height);
+      }
+      if (item.borderColor) {
+        ctx.strokeStyle = item.borderColor;
+        ctx.lineWidth = item.borderWidth;
+        ctx.setLineDash(item.dash);
+        ctx.strokeRect(item.x, item.y, item.width, item.height);
+      }
+      ctx.restore();
+    } else if (item.kind === "drawing-label") {
+      ctx.save();
+      ctx.font = `${item.fontWeight} ${item.fontSize}px ${FONT_STACK}`;
+      ctx.textBaseline = "middle";
+      ctx.textAlign = item.textAlign;
+      if (item.boxed && (item.backgroundColor || item.borderColor)) {
+        ctx.fillStyle = item.backgroundColor ?? "transparent";
+        ctx.fillRect(item.x, item.y, item.width, item.height);
+        if (item.borderColor) {
+          ctx.strokeStyle = item.borderColor;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(item.x, item.y, item.width, item.height);
+        }
+      }
+      ctx.fillStyle = item.textColor;
+      ctx.textAlign = item.boxed ? "center" : item.textAlign;
+      let cursor = item.textY;
+      for (const line of item.lines) {
+        ctx.fillText(line, item.boxed ? item.x + item.width / 2 : item.x, cursor);
+        cursor += item.lineHeight;
+      }
+      ctx.restore();
+    } else if (item.kind === "drawing-table") {
+      ctx.save();
+      ctx.fillStyle = item.backgroundColor;
+      ctx.globalAlpha = 0.95;
+      ctx.fillRect(item.x, item.y, item.width, item.height);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = item.borderColor;
+      ctx.lineWidth = item.borderWidth;
+      ctx.font = `${Math.max(9, item.cellHeight - 8)}px ${FONT_STACK}`;
+      for (const cell of item.cells) {
+        if (cell.backgroundColor) {
+          ctx.fillStyle = cell.backgroundColor;
+          ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
+        }
+        ctx.strokeStyle = cell.bottomBorderColor;
+        ctx.lineWidth = cell.bottomBorderWidth;
+        ctx.beginPath();
+        ctx.moveTo(cell.x, cell.y + cell.height - 0.5);
+        ctx.lineTo(cell.x + cell.width, cell.y + cell.height - 0.5);
+        ctx.stroke();
+        ctx.strokeStyle = cell.leftBorderColor;
+        ctx.lineWidth = cell.leftBorderWidth;
+        ctx.beginPath();
+        ctx.moveTo(cell.x + 0.5, cell.y);
+        ctx.lineTo(cell.x + 0.5, cell.y + cell.height);
+        ctx.stroke();
+        if (cell.text) {
+          ctx.fillStyle = cell.textColor;
+          ctx.textAlign = cell.textAlign;
+          ctx.textBaseline = "middle";
+          ctx.fillText(
+            cell.text,
+            cell.textAlign === "right" ? cell.x + cell.width - 6 : cell.textAlign === "center" ? cell.x + cell.width / 2 : cell.x + 6,
+            cell.y + cell.height / 2,
+          );
+        }
+      }
+      ctx.strokeStyle = item.borderColor;
+      ctx.lineWidth = item.borderWidth;
+      ctx.strokeRect(item.x + 0.5, item.y + 0.5, item.width, item.height);
+      if (item.frameColor) {
+        ctx.strokeStyle = item.frameColor;
+        ctx.lineWidth = item.frameWidth;
+        ctx.strokeRect(item.x + 0.5, item.y + 0.5, item.width, item.height);
+      }
+      ctx.restore();
     } else if (item.kind === "marker") {
       drawMarkerShape(
         ctx,
@@ -1984,7 +2144,16 @@ function drawStudy(
   }
 
   drawStudyRenderItems(ctx, buildStudyLegacyMarkerItems(state, evaluation, pane, scale));
-  drawStudyDrawings(ctx, state, evaluation, pane, yFor);
+  drawStudyRenderItems(
+    ctx,
+    buildStudyDrawingItems(state, evaluation, pane, scale, (text, font) => {
+      ctx.save();
+      ctx.font = font;
+      const width = ctx.measureText(text).width;
+      ctx.restore();
+      return width;
+    }),
+  );
 
   drawStudyRenderItems(ctx, buildStudyLevelItems(state, evaluation, pane, scale));
 

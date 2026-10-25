@@ -8,6 +8,7 @@ import { THEMES } from "../../src/render/renderer.js";
 import {
   buildStudyBackgroundItems,
   buildStudyBandItems,
+  buildStudyDrawingItems,
   buildStudyFillItems,
   buildStudyLevelItems,
   buildStudyProfileItems,
@@ -308,5 +309,42 @@ describe("study static bands and fills", () => {
     expect(fillItems[0]?.kind).toBe("fill");
     drawStudyRenderItems(paint.ctx, fillItems);
     expect(paint.calls).toContain("fill");
+  });
+});
+
+describe("study drawing items", () => {
+  it("projects line, box, label, and table drawings", () => {
+    const drawing = evaluation("drawing", "line", [20]);
+    drawing.result.drawings = [
+      { kind: "line", index1: 0, value1: 10, index2: 1, value2: 20, color: "#fff" },
+      { kind: "box", left: 0, right: 1, top: 20, bottom: 10, fillColor: "#000" },
+      { kind: "label", index: 0, value: 20, text: "hello", style: "label_up" },
+      {
+        kind: "table",
+        id: "summary",
+        position: "top_right",
+        columns: 2,
+        rows: 1,
+        cells: [{ column: 0, row: 0, text: "close" }, { column: 1, row: 0, text: "10" }],
+      },
+    ];
+    const items = buildStudyDrawingItems(
+      state(drawing),
+      drawing,
+      layout.main,
+      priceScale,
+      (text) => text.length * 7,
+    );
+    expect(items.map((item) => item.kind)).toEqual([
+      "drawing-line",
+      "drawing-box",
+      "drawing-label",
+      "drawing-table",
+    ]);
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("lineTo");
+    expect(paint.calls).toContain("fillRect");
+    expect(paint.calls).toContain("fillText");
   });
 });

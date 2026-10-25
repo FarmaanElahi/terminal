@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic render items, and plot item cache implemented; T05b drawings/tables items and incremental tail pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, and plot item cache implemented; T05b incremental tail and full label/table graphics parity pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1914,16 +1914,19 @@ Implemented the first shared render-item slice for study plots:
 - `buildStudySyntheticItems` projects synthetic OHLC/candle plots into per-bar
   items; the main synthetic-series phase and separate-pane synthetic plots use
   the same painter.
+- `buildStudyDrawingItems` projects indicator-issued line/box/label/table
+  graphics into screen-space items. Label/table text measurement is supplied by
+  the painter context; the previous drawing-specific paint loop was removed.
 
 Coverage and tests:
 
 - `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
   columns, markers, chars, glyphs, backgrounds, levels, profiles, bands,
-  static bands, fills, synthetic series, legacy markers, paint calls, and cache
-  reuse/invalidation.
+  static bands, fills, synthetic series, legacy markers, line/box/label/table
+  drawings, paint calls, and cache reuse/invalidation.
 - `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
   exact projected path.
-- Full suite: 72 files / 560 tests.
+- Full suite: 72 files / 561 tests.
 - Visual `study-overlay` remains pixel-identical after clipping the itemized
   band to the main pane. The full visual smoke remains 4/5 due to the
   pre-existing `drawing` toolbar baseline drift documented in the worker slice;
@@ -1931,6 +1934,44 @@ Coverage and tests:
 
 Still pending:
 
-- item variants for indicator drawings and tables;
+- full TradingView-style label/table graphics parity (see §17);
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.
+
+
+## 17. TradingView label/table graphics cross-check (2026-10-25)
+
+The captured `study-pane-views` bundle shows that study labels and tables are
+data-space graphics payloads rendered by dedicated pane views:
+
+- `DwgLabelPaneView` (`study-pane-views@25964`) receives label items with
+  `center`, `y`, shape width/height, vertical offset, text, font/size, bold/
+  italic formatting, label style, text color/border color, text alignment,
+  line spacing, and tooltip. It caches text measurements and computes placement,
+  label height, and style-specific renderers (`xDwg...` classes).
+- `DwgTablePaneView` (`study-pane-views@301066`) receives a table plus cells.
+  Cells carry row/column, optional percentage width/height, multiline text,
+  font size/type/formatting, horizontal/vertical alignment, text/background/
+  border/frame colors, merged state, and tooltip. The view computes cell sizes
+  from percentages or measured text (`_cellWidth`, `_cellHeight`) and renders
+  table/cell borders and frames.
+- The server/graphics contract is data-space; the client view performs text
+  measurement, layout, clipping, and paint. This matches the render-item
+  boundary established in §15.
+
+Atlas status:
+
+- Our itemization preserves the existing Atlas `StudyDrawing` contract:
+  line/box, simple label placement/background, and a table with fixed
+  columns/rows, cell text/borders, frame, and text size.
+- We do **not** yet claim TradingView label/table graphics parity. Missing
+  pieces include arbitrary per-cell font formatting, percentage cell sizing,
+  merged cells, multiline table cell measurement/layout, tooltips, the full
+  label shape/style matrix, and hidden-style/visibility/formatting behavior.
+- The item boundary is correct; these are renderer/data-model parity gaps, not
+  a reason for a separate render path.
+
+Evidence: focused REA `ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daefb946ab37cf`
+(summary `ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`);
+`study-pane-views` SHA-256 `9bacb54b43b5ee701cca08f7c80a3b3e284f55203b89d3031b7a5dfc8907a581`.
+Static analysis only; no runtime rendering probe.

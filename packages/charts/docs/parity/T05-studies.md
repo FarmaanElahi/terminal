@@ -1826,3 +1826,53 @@ Atlas implication:
   and chart surfaces.
 - Adopt explicit gaps/history semantics and worker/sandbox limits before
   claiming Deepvue-level custom-indicator capability.
+
+
+## 15. TradingView server-output vs render boundary (2026-10-25)
+
+Question: does TradingView's native study server return finished drawings/plots,
+and does the client runtime render them?
+
+Observed client contract:
+
+- A native study `data_update` carries `plots` and a required `nonseries`
+  payload: `(0,c.assert)(!!e.params.nonseries, "data.params.nonseries is
+  missing")`. `_onDataUpdate` merges the row data; `_onDataUpdated` asks the
+  owning pane to recalculate and fires a `partial` range update
+  (`59000.b41d687c9d2c6a87c495.js:123824-123960`).
+- On unpack, `_onDataUnpacked` calls `LiveStudyGraphics.applyUpdate` for the
+  non-series graphics payload before `_onDataUpdated`, then
+  `_postProcessGraphics()` rebuilds graphics price/time-axis views
+  (`59000:145914`, `59000:124442`).
+- Study graphics are data-space primitives, not final canvas pixels:
+  `study-pane-views.e7d85f26dc39cebc7346.js` consumes `graphics().dwglines()`,
+  `dwgboxes()`, `dwglabels()`, `dwgpolylines()`, `dwgtables()`,
+  `backgrounds()`, and `horizlines()`, resolves palettes/styles, and projects
+  time/index and price via the chart's time/price scales before drawing
+  (`study-pane-views@17948`, `@22592`, `@32863`, `@39723`, `@60987`, `@67862`).
+- Plot values likewise arrive as per-bar rows and are converted into plot views
+  and renderers. The same view/renderer item arrays own paint and hit testing
+  (see §13).
+
+Conclusion:
+
+- The server returns **study results**: plot rows plus non-series/graphics
+  definitions in data space. It does not return final screen geometry or canvas
+  draw calls.
+- The client runtime is responsible for merging, alignment, scale projection,
+  view/renderer construction, paint, and hit testing.
+- That is the same boundary Atlas should preserve: the calculation/worker side
+  returns `StudyResult` (plots, levels, bands, profiles, drawings, tables); the
+  render layer projects and paints. Do not let the calculation side emit pixels.
+
+Limits and custom indicators:
+
+- No WebSocket frame capture exists; the server-side computation and payload
+  shape are inferred from the client's `data_update` contract and the absence of
+  a native Pine evaluator in the captured bundles.
+- Charting Library custom JS indicators are host/client-executed; they do not
+  use this server study service. Do not conflate the two runtimes.
+- Evidence: focused REA analysis
+  `ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daefb946ab37cf`
+  (summary `ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`);
+  files and hashes as listed in §13.

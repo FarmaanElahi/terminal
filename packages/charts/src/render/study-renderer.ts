@@ -56,7 +56,7 @@ export interface StudyPaintState {
   layout: ChartLayout;
   theme: ChartTheme;
   priceScale: PriceScale;
-  timeScale: { xForIndex(index: number): number; barSpacing: number };
+  timeScale: { xForIndex(index: number): number; barSpacing: number; revision?: number };
   series: PreparedSeries;
   visible: VisibleRange;
   studyEvaluations: readonly StudyEvaluation[];
@@ -1328,6 +1328,73 @@ export function buildStudyRenderItems(
 }
 
 /** Paint the exact items that hit testing consumes. */
+
+interface StudyRenderCacheEntry {
+  layout: ChartLayout;
+  theme: ChartTheme;
+  series: PreparedSeries;
+  seriesRevision: number;
+  timeScale: StudyPaintState["timeScale"];
+  timeRevision: number;
+  barSpacing: number;
+  scale: PriceScale;
+  scaleRevision: number;
+  pane: PaneRect;
+  from: number;
+  to: number;
+  chartType: ChartType;
+  items: StudyRenderItem[];
+}
+
+const studyRenderCache = new WeakMap<StudyEvaluation, StudyRenderCacheEntry>();
+
+/** Reuse one projected item array across paint and pointer hit testing. */
+export function cachedStudyRenderItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+  scale: PriceScale,
+): StudyRenderItem[] {
+  const cached = studyRenderCache.get(evaluation);
+  const timeRevision = state.timeScale.revision ?? 0;
+  if (
+    cached &&
+    cached.layout === state.layout &&
+    cached.theme === state.theme &&
+    cached.series === state.series &&
+    cached.seriesRevision === state.series.revision &&
+    cached.timeScale === state.timeScale &&
+    cached.timeRevision === timeRevision &&
+    cached.barSpacing === state.timeScale.barSpacing &&
+    cached.scale === scale &&
+    cached.scaleRevision === scale.revision &&
+    cached.pane === pane &&
+    cached.from === state.visible.from &&
+    cached.to === state.visible.to &&
+    cached.chartType === state.chartType
+  ) {
+    return cached.items;
+  }
+  const items = buildStudyRenderItems(state, evaluation, pane, scale, 0);
+  studyRenderCache.set(evaluation, {
+    layout: state.layout,
+    theme: state.theme,
+    series: state.series,
+    seriesRevision: state.series.revision,
+    timeScale: state.timeScale,
+    timeRevision,
+    barSpacing: state.timeScale.barSpacing,
+    scale,
+    scaleRevision: scale.revision,
+    pane,
+    from: state.visible.from,
+    to: state.visible.to,
+    chartType: state.chartType,
+    items,
+  });
+  return items;
+}
+
 export function drawStudyRenderItems(
   ctx: CanvasRenderingContext2D,
   items: readonly StudyRenderItem[],
@@ -1434,7 +1501,7 @@ function drawStudy(
   if (evaluation.result.profile) drawProfile(ctx, state, evaluation, pane, scale);
 
   const isMainPane = pane.top === state.layout.main.top && pane.bottom === state.layout.main.bottom;
-  drawStudyRenderItems(ctx, buildStudyRenderItems(state, evaluation, pane, scale, 0));
+  drawStudyRenderItems(ctx, cachedStudyRenderItems(state, evaluation, pane, scale));
   if (!isMainPane) {
     for (const plot of evaluation.definition.plots) {
       const style = config.plots[plot.id];

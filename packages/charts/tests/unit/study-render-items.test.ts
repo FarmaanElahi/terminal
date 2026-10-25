@@ -7,6 +7,7 @@ import type { Bar, ChartLayout } from "../../src/core/types.js";
 import { THEMES } from "../../src/render/renderer.js";
 import {
   buildStudyRenderItems,
+  cachedStudyRenderItems,
   drawStudyRenderItems,
 } from "../../src/render/study-renderer.js";
 
@@ -182,5 +183,18 @@ describe("shared study render items", () => {
     const item = evaluation("line", "line", [10, 20]);
     const items = buildStudyRenderItems(state(item), item, layout.main, priceScale, 1_000_000);
     expect(items.every((entry) => entry.z >= 1_000_000)).toBe(true);
+  });
+});
+
+describe("study render-item cache", () => {
+  it("reuses items until the viewport changes", () => {
+    const item = evaluation("line", "line", [10, 20, 30]);
+    const firstState = state(item);
+    const first = cachedStudyRenderItems(firstState, item, layout.main, priceScale);
+    expect(cachedStudyRenderItems(firstState, item, layout.main, priceScale)).toBe(first);
+
+    const movedState = { ...firstState, visible: { from: 0, to: 1 } };
+    const moved = cachedStudyRenderItems(movedState, item, layout.main, priceScale);
+    expect(moved).not.toBe(first);
   });
 });

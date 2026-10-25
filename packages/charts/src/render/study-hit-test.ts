@@ -4,7 +4,7 @@ import { effectiveStudyConfig } from "../core/study-types.js";
 import type { StudyEvaluation } from "../core/study-types.js";
 import type { RenderState } from "./renderer.js";
 import { resolvedStudyPriceLabels } from "./renderer.js";
-import { buildStudyRenderItems, studyBandRect, studyScaleFor } from "./study-renderer.js";
+import { cachedStudyRenderItems, studyBandRect, studyScaleFor } from "./study-renderer.js";
 import type { StudyRenderItem } from "./study-renderer.js";
 
 export interface StudyPlotHit {
@@ -96,9 +96,7 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
   if (label) return label;
 
   const { layout } = state;
-  const items: StudyRenderItem[] = [];
-
-  for (let evaluationIndex = 0; evaluationIndex < state.studyEvaluations.length; evaluationIndex += 1) {
+  for (let evaluationIndex = state.studyEvaluations.length - 1; evaluationIndex >= 0; evaluationIndex -= 1) {
     const evaluation = state.studyEvaluations[evaluationIndex];
     if (!evaluation || evaluation.error) continue;
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
@@ -115,26 +113,25 @@ export function hitTestStudyPlot(state: RenderState, point: Point): StudyPlotHit
       point.y > pane.bottom
     ) continue;
     const scale = studyScaleFor(evaluation, pane, state);
-    items.push(...buildStudyRenderItems(state, evaluation, pane, scale, evaluationIndex * 1_000_000));
-  }
-
-  items.sort((a, b) => b.z - a.z);
-  for (const item of items) {
-    const pad = 5;
-    if (
-      point.x < item.bounds.left - pad ||
-      point.x > item.bounds.right + pad ||
-      point.y < item.bounds.top - pad ||
-      point.y > item.bounds.bottom + pad
-    ) continue;
-    if (!hitRenderItem(item, point)) continue;
-    return {
-      studyId: item.studyId,
-      type: item.type,
-      plotId: item.plotId,
-      plotType: item.plotType,
-      kind: "plot",
-    };
+    const items = cachedStudyRenderItems(state, evaluation, pane, scale);
+    const ordered = [...items].sort((a, b) => b.z - a.z);
+    for (const item of ordered) {
+      const pad = 5;
+      if (
+        point.x < item.bounds.left - pad ||
+        point.x > item.bounds.right + pad ||
+        point.y < item.bounds.top - pad ||
+        point.y > item.bounds.bottom + pad
+      ) continue;
+      if (!hitRenderItem(item, point)) continue;
+      return {
+        studyId: item.studyId,
+        type: item.type,
+        plotId: item.plotId,
+        plotType: item.plotType,
+        kind: "plot",
+      };
+    }
   }
 
   // Volume-band fallback: the band is a compact overlay and its columns can be

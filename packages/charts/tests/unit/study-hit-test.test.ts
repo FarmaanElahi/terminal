@@ -10,6 +10,7 @@ import type {
 import { THEMES } from "../../src/render/renderer.js";
 import type { RenderState } from "../../src/render/renderer.js";
 import { hitTestStudyPlot } from "../../src/render/study-hit-test.js";
+import { buildStudyRenderItems } from "../../src/render/study-renderer.js";
 import { resolvedStudyPriceLabels } from "../../src/render/renderer.js";
 import type { Bar, ChartLayout } from "../../src/core/types.js";
 import type { PreparedSeries } from "../../src/core/chart-types.js";
@@ -190,5 +191,20 @@ describe("study plot hit testing", () => {
     const hit = hitTestStudyPlot(labeledState, { x: layout.plotRight + 10, y: label.y });
     expect(hit?.studyId).toBe("ema-id");
     expect(hit?.kind).toBe("price-label");
+  });
+});
+
+describe("study render-item hit parity", () => {
+  it("hits the exact path items produced by the paint builder", () => {
+    const line = evaluation("line-test", "line", [10, 20, 30]);
+    const lineState = state([line]);
+    const items = buildStudyRenderItems(lineState, line, layout.main, priceScale, 0);
+    const item = items.find((entry) => entry.kind === "path");
+    if (!item || item.kind !== "path") throw new Error("expected a path item");
+    const a = item.points[0];
+    const b = item.points[1];
+    if (!a || !b) throw new Error("expected path points");
+    const point = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    expect(hitTestStudyPlot(lineState, point)?.plotId).toBe("p");
   });
 });

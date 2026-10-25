@@ -65,9 +65,89 @@ export interface StudyPaintState {
   paneScales?: ReadonlyMap<string, PriceScale>;
 }
 
-function schemaFor(evaluation: StudyEvaluation, plotId: string): StudyPlotSchema | null {
-  return evaluation.definition.plots.find((plot) => plot.id === plotId) ?? null;
+export interface StudyRenderPoint {
+  x: number;
+  y: number;
 }
+
+const PATH_RENDER_TYPES = new Set<EffectiveStudyPlotStyle["type"]>([
+  "line",
+  "line-breaks",
+  "stepline",
+  "step-breaks",
+  "area",
+  "area-breaks",
+]);
+
+export interface StudyRenderBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface StudyRenderItemBase {
+  studyId: string;
+  type: string;
+  plotId: string;
+  plotType: string;
+  z: number;
+  bounds: StudyRenderBounds;
+}
+
+/** Screen-space items shared by study paint and hit testing. */
+export type StudyRenderItem =
+  | (StudyRenderItemBase & {
+      kind: "path";
+      points: StudyRenderPoint[];
+      color: string;
+      width: number;
+      dash: number[];
+    })
+  | (StudyRenderItemBase & {
+      kind: "area";
+      points: StudyRenderPoint[];
+      color: string;
+      opacity: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "column";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      color: string;
+      opacity: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "glyph";
+      x: number;
+      y: number;
+      shape: "circle" | "cross" | "diamond";
+      radius: number;
+      color: string;
+      width: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "marker";
+      x: number;
+      y: number;
+      shape: StudyMarkerShape;
+      size: number;
+      color: string;
+      text: string | null;
+      textColor: string;
+      backgroundColor: string | null;
+    })
+  | (StudyRenderItemBase & {
+      kind: "chars";
+      x: number;
+      y: number;
+      text: string;
+      size: number;
+      color: string;
+      backgroundColor: string | null;
+    });
 
 function styleFor(evaluation: StudyEvaluation, plotId: string): EffectiveStudyPlotStyle | null {
   return effectiveStudyConfig(evaluation.instance, evaluation.definition).plots[plotId] ?? null;
@@ -602,79 +682,6 @@ function drawMarkerShape(
   ctx.restore();
 }
 
-function drawMarkerOutputs(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  plot: StudyPlotSchema,
-  pane: PaneRect,
-  yFor: (value: number) => number,
-): void {
-  const style = styleFor(evaluation, plot.id);
-  if (!style || style.visible === false) return;
-  const result = evaluation.result.plots[plot.id];
-  if (!result) return;
-  const shape = style.markerShape ?? plot.markerShape ?? "circle";
-  const size = Math.max(4, style.size ?? plot.size ?? 6);
-  const location = style.markerLocation ?? plot.markerLocation ?? "above_bar";
-  for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
-    const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
-    const value = finiteSample(result.values, index);
-    if (value == null) continue;
-    const bar = state.series.bars[displayIndex];
-    const y = markerLocation(location, value, bar, yFor, pane);
-    if (y == null) continue;
-    const x = state.timeScale.xForIndex(displayIndex);
-    const color = sample(result.colors, index) ?? resolveStudyColor(state.theme, style.color);
-    const text = sample(result.texts, index) ?? plot.label ?? null;
-    const textColor = style.textColor ? resolveStudyColor(state.theme, style.textColor) : "#0b1014";
-    const backgroundColor = style.backgroundColor
-      ? resolveStudyColor(state.theme, style.backgroundColor)
-      : null;
-    drawMarkerShape(ctx, shape, x, y, size, color, text, textColor, backgroundColor);
-  }
-}
-
-function drawCharsOutputs(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  plot: StudyPlotSchema,
-  pane: PaneRect,
-  yFor: (value: number) => number,
-): void {
-  const style = styleFor(evaluation, plot.id);
-  if (!style || style.visible === false) return;
-  const result = evaluation.result.plots[plot.id];
-  if (!result) return;
-  const size = Math.max(8, style.size ?? plot.size ?? 11);
-  const location = style.markerLocation ?? plot.markerLocation ?? "above_bar";
-  ctx.save();
-  ctx.font = `600 ${size}px ${FONT_STACK}`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
-    const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
-    const text = sample(result.texts, index);
-    if (!text) continue;
-    const value = finiteSample(result.values, index);
-    const bar = state.series.bars[displayIndex];
-    const y = markerLocation(location, value, bar, yFor, pane);
-    if (y == null) continue;
-    const x = state.timeScale.xForIndex(displayIndex);
-    if (style.backgroundColor) {
-      const width = ctx.measureText(text).width + 4;
-      ctx.fillStyle = resolveStudyColor(state.theme, style.backgroundColor);
-      ctx.fillRect(x - width / 2, y - size / 2 - 1, width, size + 2);
-    }
-    ctx.fillStyle = style.textColor
-      ? resolveStudyColor(state.theme, style.textColor)
-      : sample(result.colors, index) ?? resolveStudyColor(state.theme, style.color);
-    ctx.fillText(text, x, y);
-  }
-  ctx.restore();
-}
-
 function outputBarColor(
   result: StudyPlotResult,
   index: number,
@@ -1077,57 +1084,308 @@ function drawLegacyMarkers(
   }
 }
 
-const PATH_PLOT_TYPES = new Set<EffectiveStudyPlotStyle["type"]>([
-  "line",
-  "line-breaks",
-  "stepline",
-  "step-breaks",
-  "area",
-  "area-breaks",
-]);
+function renderBounds(points: readonly StudyRenderPoint[]): StudyRenderBounds {
+  if (!points.length) return { left: 0, top: 0, right: 0, bottom: 0 };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const point of points) {
+    left = Math.min(left, point.x);
+    top = Math.min(top, point.y);
+    right = Math.max(right, point.x);
+    bottom = Math.max(bottom, point.y);
+  }
+  return { left, top, right, bottom };
+}
 
-function drawColoredPlotPath(
-  ctx: CanvasRenderingContext2D,
+function paddedBounds(x: number, y: number, radius: number): StudyRenderBounds {
+  return { left: x - radius, top: y - radius, right: x + radius, bottom: y + radius };
+}
+
+/**
+ * Project one study evaluation into per-plot screen-space items. Paint and hit
+ * testing both consume this builder; neither re-derives plot geometry.
+ */
+export function buildStudyRenderItems(
   state: StudyPaintState,
   evaluation: StudyEvaluation,
-  plot: StudyPlotSchema,
-  style: EffectiveStudyPlotStyle,
-  values: readonly (number | null)[],
-  type: EffectiveStudyPlotStyle["type"],
-  yFor: (value: number) => number,
-  fallbackColor: string,
-): void {
-  if (!PATH_PLOT_TYPES.has(type)) return;
-  const result = evaluation.result.plots[plot.id];
-  const breaks = studyPlotHasBreaks(type);
-  const step = studyPlotIsStep(type);
-  const width = style.width ?? 1.5;
-  const fallbackDash = style.dash === "dashed" ? [6, 4] : style.dash === "dotted" ? [2, 3] : [];
-  let previous: { x: number; y: number } | null = null;
-  ctx.save();
-  ctx.lineWidth = width;
-  for (let offset = 0; offset < values.length; offset += 1) {
-    const value = values[offset];
-    if (value == null || !Number.isFinite(value)) {
-      if (breaks) previous = null;
+  pane: PaneRect,
+  scale: PriceScale,
+  zOrigin = 0,
+): StudyRenderItem[] {
+  if (evaluation.error) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible) return [];
+  const items: StudyRenderItem[] = [];
+  const yFor = (value: number): number => scale.toY(value);
+  const base = scale.toY(0);
+  const xFor = (index: number): number => state.timeScale.xForIndex(index);
+
+  for (let plotIndex = 0; plotIndex < evaluation.definition.plots.length; plotIndex += 1) {
+    const plot = evaluation.definition.plots[plotIndex];
+    if (!plot) continue;
+    const style = config.plots[plot.id];
+    if (!style || style.visible === false) continue;
+    const type = style.type;
+    if (
+      type === "bgcolor" ||
+      type === "barcolor" ||
+      type === "ohlc" ||
+      type === "candle"
+    ) continue;
+    const result = evaluation.result.plots[plot.id];
+    const color = resolveStudyColor(state.theme, style.color ?? plot.color);
+    const values = plotValues(state, evaluation, plot.id, style.offset ?? 0);
+    const zBase = zOrigin + plotIndex * 1000;
+    let sequence = 0;
+    const nextZ = (): number => zBase + sequence++;
+    const common = {
+      studyId: evaluation.instance.id,
+      type: evaluation.instance.type,
+      plotId: plot.id,
+      plotType: type,
+    };
+
+    if (type === "marker" || type === "chars") {
+      const shape = style.markerShape ?? plot.markerShape ?? "circle";
+      const size = Math.max(type === "chars" ? 8 : 4, style.size ?? plot.size ?? (type === "chars" ? 11 : 6));
+      const location = style.markerLocation ?? plot.markerLocation ?? "above_bar";
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const displayIndex = state.visible.from + offset;
+        const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
+        const text = sample(result?.texts, index) ?? plot.label ?? null;
+        if (type === "chars" && !text) continue;
+        const value = finiteSample(result?.values, index);
+        if (type === "marker" && value == null) continue;
+        const bar = state.series.bars[displayIndex];
+        const y = markerLocation(location, value, bar, yFor, pane);
+        if (y == null) continue;
+        const x = xFor(displayIndex);
+        const markerColor = sample(result?.colors, index) ?? color;
+        if (type === "marker") {
+          const textColor = style.textColor ? resolveStudyColor(state.theme, style.textColor) : "#0b1014";
+          const backgroundColor = style.backgroundColor
+            ? resolveStudyColor(state.theme, style.backgroundColor)
+            : null;
+          items.push({
+            ...common,
+            kind: "marker",
+            z: nextZ(),
+            bounds: paddedBounds(x, y, size + 4),
+            x,
+            y,
+            shape,
+            size,
+            color: markerColor,
+            text,
+            textColor,
+            backgroundColor,
+          });
+        } else {
+          const backgroundColor = style.backgroundColor
+            ? resolveStudyColor(state.theme, style.backgroundColor)
+            : null;
+          items.push({
+            ...common,
+            kind: "chars",
+            z: nextZ(),
+            bounds: paddedBounds(x, y, size + 4),
+            x,
+            y,
+            text: text ?? "",
+            size,
+            color: style.textColor
+              ? resolveStudyColor(state.theme, style.textColor)
+              : markerColor,
+            backgroundColor,
+          });
+        }
+      }
       continue;
     }
-    const displayIndex = state.visible.from + offset;
-    const x = state.timeScale.xForIndex(displayIndex);
-    const y = yFor(value);
-    if (previous) {
-      const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
-      ctx.strokeStyle = sample(result?.colors, index) ?? fallbackColor;
-      ctx.setLineDash(sample(result?.dashes, index) ?? fallbackDash);
-      ctx.beginPath();
-      ctx.moveTo(previous.x, previous.y);
-      if (step) ctx.lineTo(x, previous.y);
-      ctx.lineTo(x, y);
-      ctx.stroke();
+
+    if (type === "columns" || type === "histogram") {
+      const widthScale = (style.width ?? 1) / Math.max(0.5, plot.width ?? 1);
+      const width = plot.slotWidth
+        ? gappedBarSlotWidth(state.timeScale.barSpacing, plot.slotGap ?? 0)
+        : barSlotWidth(state.timeScale.barSpacing, widthScale);
+      const opacity = clamp(style.opacity ?? 1, 0, 1) * (type === "histogram" ? 0.7 : 0.85);
+      const colorByDirection =
+        plot.colorByDirection === true &&
+        evaluation.instance.inputs.colorByDirection !== false &&
+        evaluation.instance.plots?.[plot.id]?.color === undefined;
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const value = values[offset];
+        if (value == null) continue;
+        const displayIndex = state.visible.from + offset;
+        const bar = state.series.bars[displayIndex];
+        const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
+        const x = xFor(displayIndex);
+        const y = yFor(value);
+        const directional = value >= 0
+          ? resolveStudyColor(state.theme, style.colorUp ?? style.color ?? plot.color)
+          : resolveStudyColor(state.theme, style.colorDown ?? style.color ?? plot.color);
+        const fill = sample(result?.colors, index)
+          ?? (colorByDirection && bar ? (bar.c >= bar.o ? state.theme.upSoft : state.theme.downSoft) : directional || color);
+        const top = Math.min(y, base);
+        items.push({
+          ...common,
+          kind: "column",
+          z: nextZ(),
+          bounds: { left: x - width / 2, top, right: x + width / 2, bottom: top + Math.abs(base - y) },
+          x: x - width / 2,
+          y: top,
+          width,
+          height: Math.abs(base - y),
+          color: fill,
+          opacity,
+        });
+      }
+      continue;
     }
-    previous = { x, y };
+
+    if (type === "area" || type === "area-breaks") {
+      const baseline = plot.baseline != null ? yFor(plot.baseline) : pane.bottom;
+      const fillColor = resolveStudyColor(state.theme, style.fillColor ?? "seriesSoft");
+      const opacity = clamp(style.fillOpacity ?? 0.7, 0, 1);
+      for (const segment of studyAreaSegments(values, type)) {
+        const first = segment[0];
+        const last = segment[segment.length - 1];
+        if (!first || !last) continue;
+        const points: StudyRenderPoint[] = [
+          { x: xFor(state.visible.from + first.index), y: baseline },
+          ...segment.map((point) => ({ x: xFor(state.visible.from + point.index), y: yFor(point.value) })),
+          { x: xFor(state.visible.from + last.index), y: baseline },
+        ];
+        items.push({
+          ...common,
+          kind: "area",
+          z: nextZ(),
+          bounds: renderBounds(points),
+          points,
+          color: fillColor,
+          opacity,
+        });
+      }
+    }
+
+    const width = style.width ?? 1.5;
+    if (PATH_RENDER_TYPES.has(type)) {
+      const breaks = studyPlotHasBreaks(type);
+      const step = studyPlotIsStep(type);
+      const fallbackDash = style.dash === "dashed" ? [6, 4] : style.dash === "dotted" ? [2, 3] : [];
+      let previous: StudyRenderPoint | null = null;
+      for (let offset = 0; offset < values.length; offset += 1) {
+        const value = values[offset];
+        if (value == null || !Number.isFinite(value)) {
+          if (breaks) previous = null;
+          continue;
+        }
+        const displayIndex = state.visible.from + offset;
+        const x = xFor(displayIndex);
+        const y = yFor(value);
+        if (previous) {
+          const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
+          const points = [
+            previous,
+            ...(step ? [{ x, y: previous.y }] : []),
+            { x, y },
+          ];
+          items.push({
+            ...common,
+            kind: "path",
+            z: nextZ(),
+            bounds: renderBounds(points),
+            points,
+            color: sample(result?.colors, index) ?? color,
+            width,
+            dash: [...(sample(result?.dashes, index) ?? fallbackDash)],
+          });
+        }
+        previous = { x, y };
+      }
+    }
+
+    for (const glyph of studyPlotGlyphs(values, type, xFor, yFor)) {
+      const radius = 2.5 + Math.min(1.5, width * 0.4);
+      items.push({
+        ...common,
+        kind: "glyph",
+        z: nextZ(),
+        bounds: paddedBounds(glyph.x, glyph.y, radius),
+        x: glyph.x,
+        y: glyph.y,
+        shape: glyph.shape,
+        radius,
+        color,
+        width,
+      });
+    }
   }
-  ctx.restore();
+
+  return items;
+}
+
+/** Paint the exact items that hit testing consumes. */
+export function drawStudyRenderItems(
+  ctx: CanvasRenderingContext2D,
+  items: readonly StudyRenderItem[],
+): void {
+  for (const item of items) {
+    if (item.kind === "path") {
+      ctx.save();
+      ctx.lineWidth = item.width;
+      ctx.strokeStyle = item.color;
+      ctx.setLineDash(item.dash);
+      ctx.beginPath();
+      tracePath(ctx, item.points);
+      ctx.stroke();
+      ctx.restore();
+    } else if (item.kind === "area") {
+      ctx.save();
+      ctx.globalAlpha = item.opacity;
+      ctx.fillStyle = item.color;
+      ctx.beginPath();
+      tracePath(ctx, item.points);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else if (item.kind === "column") {
+      ctx.save();
+      ctx.globalAlpha = item.opacity;
+      ctx.fillStyle = item.color;
+      ctx.fillRect(item.x, item.y, item.width, item.height);
+      ctx.restore();
+    } else if (item.kind === "glyph") {
+      drawGlyphs(ctx, [{ x: item.x, y: item.y, shape: item.shape }], item.color, item.width);
+    } else if (item.kind === "marker") {
+      drawMarkerShape(
+        ctx,
+        item.shape,
+        item.x,
+        item.y,
+        item.size,
+        item.color,
+        item.text,
+        item.textColor,
+        item.backgroundColor,
+      );
+    } else {
+      ctx.save();
+      ctx.font = `600 ${item.size}px ${FONT_STACK}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      if (item.backgroundColor) {
+        const width = ctx.measureText(item.text).width + 4;
+        ctx.fillStyle = item.backgroundColor;
+        ctx.fillRect(item.x - width / 2, item.y - item.size / 2 - 1, width, item.size + 2);
+      }
+      ctx.fillStyle = item.color;
+      ctx.fillText(item.text, item.x, item.y);
+      ctx.restore();
+    }
+  }
 }
 
 function drawStudy(
@@ -1140,7 +1398,6 @@ function drawStudy(
   const { theme } = state;
   const yFor = (value: number): number => scale.toY(value);
   const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-  const base = scale.toY(0);
   ctx.save();
   ctx.beginPath();
   ctx.rect(
@@ -1177,78 +1434,14 @@ function drawStudy(
   if (evaluation.result.profile) drawProfile(ctx, state, evaluation, pane, scale);
 
   const isMainPane = pane.top === state.layout.main.top && pane.bottom === state.layout.main.bottom;
-  for (const plot of evaluation.definition.plots) {
-    const style = config.plots[plot.id];
-    if (!style || style.visible === false) continue;
-    const type = style.type ?? normalizeStudyPlotType(plot.type);
-    if (type === "bgcolor" || type === "barcolor") continue;
-    if (type === "marker") {
-      drawMarkerOutputs(ctx, state, evaluation, plot, pane, yFor);
-      continue;
+  drawStudyRenderItems(ctx, buildStudyRenderItems(state, evaluation, pane, scale, 0));
+  if (!isMainPane) {
+    for (const plot of evaluation.definition.plots) {
+      const style = config.plots[plot.id];
+      if (!style || style.visible === false) continue;
+      if (style.type !== "ohlc" && style.type !== "candle") continue;
+      drawSyntheticOhlc(ctx, state, evaluation, plot, yFor);
     }
-    if (type === "chars") {
-      drawCharsOutputs(ctx, state, evaluation, plot, pane, yFor);
-      continue;
-    }
-    if (type === "ohlc" || type === "candle") {
-      if (!isMainPane) drawSyntheticOhlc(ctx, state, evaluation, plot, yFor);
-      continue;
-    }
-
-    const color = resolveStudyColor(theme, style?.color ?? plot.color);
-    const values = plotValues(state, evaluation, plot.id, style?.offset ?? 0);
-    if (type === "columns" || type === "histogram") {
-      const widthScale = (style?.width ?? 1) / Math.max(0.5, plot.width ?? 1);
-      const width = plot.slotWidth
-        ? gappedBarSlotWidth(state.timeScale.barSpacing, plot.slotGap ?? 0)
-        : barSlotWidth(state.timeScale.barSpacing, widthScale);
-      const colorByDirection =
-        plot.colorByDirection === true &&
-        evaluation.instance.inputs.colorByDirection !== false &&
-        evaluation.instance.plots?.[plot.id]?.color === undefined;
-      const result = evaluation.result.plots[plot.id];
-      for (let offset = 0; offset < values.length; offset += 1) {
-        const value = values[offset];
-        if (value == null) continue;
-        const displayIndex = state.visible.from + offset;
-        const bar = state.series.bars[displayIndex];
-        const index = sampleIndex(state.series, displayIndex, style?.offset ?? 0);
-        const x = state.timeScale.xForIndex(displayIndex);
-        const y = yFor(value);
-        const directional = value >= 0
-          ? resolveStudyColor(theme, style?.colorUp ?? style?.color ?? plot.color)
-          : resolveStudyColor(theme, style?.colorDown ?? style?.color ?? plot.color);
-        ctx.fillStyle = sample(result?.colors, index)
-          ?? (colorByDirection && bar ? (bar.c >= bar.o ? theme.upSoft : theme.downSoft) : directional || color);
-        ctx.globalAlpha = clamp(style?.opacity ?? 1, 0, 1) * (type === "histogram" ? 0.7 : 0.85);
-        ctx.fillRect(x - width / 2, Math.min(y, base), width, Math.abs(base - y));
-      }
-      ctx.globalAlpha = 1;
-      continue;
-    }
-
-    const xFor = (offset: number): number => state.timeScale.xForIndex(state.visible.from + offset);
-    if (type === "area" || type === "area-breaks") {
-      const segments = studyAreaSegments(values, type);
-      const baselineY = plot.baseline != null ? yFor(plot.baseline) : pane.bottom;
-      ctx.fillStyle = resolveStudyColor(theme, style?.fillColor ?? "seriesSoft");
-      ctx.globalAlpha = clamp(style?.fillOpacity ?? 0.7, 0, 1);
-      for (const segment of segments) {
-        const first = segment[0];
-        const last = segment[segment.length - 1];
-        if (!first || !last) continue;
-        ctx.beginPath();
-        ctx.moveTo(xFor(first.index), baselineY);
-        for (const point of segment) ctx.lineTo(xFor(point.index), yFor(point.value));
-        ctx.lineTo(xFor(last.index), baselineY);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-    }
-
-    drawColoredPlotPath(ctx, state, evaluation, plot, style, values, type, yFor, color);
-    drawGlyphs(ctx, studyPlotGlyphs(values, type, xFor, yFor), color, style?.width ?? 1.5);
   }
 
   drawLegacyMarkers(ctx, state, evaluation.result.markers, pane, yFor);

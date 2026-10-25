@@ -1,0 +1,186 @@
+import { describe, expect, it } from "vitest";
+
+import type { PreparedSeries } from "../../src/core/chart-types.js";
+import { PriceScale, TimeScale } from "../../src/core/scale.js";
+import type { StudyDefinition, StudyEvaluation, StudyPlotType } from "../../src/core/study-types.js";
+import type { Bar, ChartLayout } from "../../src/core/types.js";
+import { THEMES } from "../../src/render/renderer.js";
+import {
+  buildStudyRenderItems,
+  drawStudyRenderItems,
+} from "../../src/render/study-renderer.js";
+
+const layout: ChartLayout = {
+  width: 600,
+  height: 240,
+  top: 0,
+  plotLeft: 0,
+  plotRight: 500,
+  plotWidth: 500,
+  plotBottom: 210,
+  priceAxisW: 70,
+  timeAxisH: 30,
+  main: { top: 0, bottom: 200, height: 200 },
+  studyPanes: [],
+  volumeHeight: 0,
+};
+
+const priceScale = new PriceScale();
+priceScale.setBounds(0, 200);
+priceScale.setPriceRange(0, 100, 0);
+const timeScale = new TimeScale();
+timeScale.setBounds(0, 500);
+timeScale.barSpacing = 8;
+timeScale.firstBar = 0;
+
+function bars(length: number): Bar[] {
+  return Array.from({ length }, (_, index) => ({
+    t: index,
+    o: 50,
+    h: 51,
+    l: 49,
+    c: 50,
+    v: 10,
+  }));
+}
+
+function series(length: number): PreparedSeries {
+  return {
+    bars: bars(length),
+    studyIndexAt: (index: number) => index,
+  } as unknown as PreparedSeries;
+}
+
+function evaluation(
+  type: string,
+  plotType: StudyPlotType,
+  values: (number | null)[],
+  options: { texts?: (string | null)[]; colors?: (string | null)[]; markerShape?: "circle" | "triangle_up" } = {},
+): StudyEvaluation {
+  const definition: StudyDefinition = {
+    id: type,
+    name: type,
+    shortName: type.toUpperCase(),
+    category: "custom",
+    inputs: [],
+    plots: [{
+      id: "p",
+      title: "Plot",
+      type: plotType,
+      color: "series",
+      markerShape: options.markerShape,
+    }],
+    pane: "main",
+    scale: "price",
+    warmup: 0,
+    calculate: () => ({ plots: { p: { values } } }),
+  };
+  return {
+    instance: { id: type, type, inputs: {} },
+    definition,
+    result: {
+      plots: {
+        p: {
+          values,
+          ...(options.texts ? { texts: options.texts } : {}),
+          ...(options.colors ? { colors: options.colors } : {}),
+        },
+      },
+    },
+    error: null,
+    warning: null,
+    durationMs: 0,
+  };
+}
+
+function state(item: StudyEvaluation): Parameters<typeof buildStudyRenderItems>[0] {
+  const prepared = series(Math.max(item.result.plots.p?.values.length ?? 1, 1));
+  return {
+    layout,
+    theme: THEMES.dark,
+    priceScale,
+    timeScale,
+    series: prepared,
+    visible: { from: 0, to: prepared.bars.length - 1 },
+    studyEvaluations: [item],
+    chartType: "candle",
+  };
+}
+
+function recordingContext(): { ctx: CanvasRenderingContext2D; calls: string[] } {
+  const calls: string[] = [];
+  const ctx = new Proxy({}, {
+    get: (_target, property: string) => {
+      if (property === "canvas") return {};
+      if (property === "measureText") return (text: string) => ({ width: String(text).length * 7 });
+      if (property === "getTransform") return () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+      return () => { calls.push(property); };
+    },
+    set: () => true,
+  }) as unknown as CanvasRenderingContext2D;
+  return { ctx, calls };
+}
+
+describe("shared study render items", () => {
+  it("projects line segments and paints exactly those items", () => {
+    const item = evaluation("line", "line", [10, 20, 30]);
+    const items = buildStudyRenderItems(state(item), item, layout.main, priceScale, 0);
+    const paths = items.filter((entry) => entry.kind === "path");
+    expect(paths).toHaveLength(2);
+    expect(paths[0]?.points[0]).toEqual({ x: timeScale.xForIndex(0), y: priceScale.toY(10) });
+    expect(paths[1]?.points[1]).toEqual({ x: timeScale.xForIndex(2), y: priceScale.toY(30) });
+    expect(paths[0]?.bounds.left).toBe(timeScale.xForIndex(0));
+    expect(paths[1]?.bounds.right).toBe(timeScale.xForIndex(2));
+
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("moveTo");
+    expect(paint.calls).toContain("lineTo");
+    expect(paint.calls).toContain("stroke");
+  });
+
+  it("projects areas, columns, markers, characters, and glyphs", () => {
+    const area = evaluation("area", "area", [10, 20, 30]);
+    const areaItems = buildStudyRenderItems(state(area), area, layout.main, priceScale, 0);
+    expect(areaItems.some((entry) => entry.kind === "area")).toBe(true);
+    expect(areaItems.some((entry) => entry.kind === "path")).toBe(true);
+
+    const columns = evaluation("columns", "columns", [20, 30]);
+    const columnItems = buildStudyRenderItems(state(columns), columns, layout.main, priceScale, 0);
+    const column = columnItems.find((entry) => entry.kind === "column");
+    expect(column?.kind).toBe("column");
+    if (column?.kind === "column") {
+      expect(column.width).toBeGreaterThan(0);
+      expect(column.height).toBeGreaterThan(0);
+    }
+
+    const marker = evaluation("marker", "marker", [20, null], { markerShape: "triangle_up" });
+    const markerItems = buildStudyRenderItems(state(marker), marker, layout.main, priceScale, 0);
+    const markerItem = markerItems.find((entry) => entry.kind === "marker");
+    expect(markerItem?.kind).toBe("marker");
+    if (markerItem?.kind === "marker") {
+      expect(markerItem.shape).toBe("triangle_up");
+      expect(markerItem.bounds.top).toBeLessThan(markerItem.y);
+    }
+
+    const chars = evaluation("chars", "chars", [20], { texts: ["A"] });
+    const charItems = buildStudyRenderItems(state(chars), chars, layout.main, priceScale, 0);
+    expect(charItems.find((entry) => entry.kind === "chars")?.text).toBe("A");
+
+    const circles = evaluation("circles", "circles", [20, 30]);
+    const glyphItems = buildStudyRenderItems(state(circles), circles, layout.main, priceScale, 0);
+    expect(glyphItems.find((entry) => entry.kind === "glyph")?.shape).toBe("circle");
+    expect(glyphItems.some((entry) => entry.kind === "path")).toBe(false);
+
+    const diamonds = evaluation("diamonds", "step-diamonds", [20, 30]);
+    const diamondItems = buildStudyRenderItems(state(diamonds), diamonds, layout.main, priceScale, 0);
+    expect(diamondItems.filter((entry) => entry.kind === "glyph")).toHaveLength(2);
+    expect(diamondItems.some((entry) => entry.kind === "path")).toBe(false);
+  });
+
+  it("orders later plots above earlier plots for hit priority", () => {
+    const item = evaluation("line", "line", [10, 20]);
+    const items = buildStudyRenderItems(state(item), item, layout.main, priceScale, 1_000_000);
+    expect(items.every((entry) => entry.z >= 1_000_000)).toBe(true);
+  });
+});

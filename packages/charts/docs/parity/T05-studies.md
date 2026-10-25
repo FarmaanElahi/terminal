@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, and browser worker runtime implemented; T05b incremental tail/render-item integration pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, and plot render items implemented; T05b graph/profile/table items and incremental tail pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1876,3 +1876,39 @@ Limits and custom indicators:
   `ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daefb946ab37cf`
   (summary `ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`);
   files and hashes as listed in §13.
+
+
+## 16. T05b plot render-item implementation (2026-10-25)
+
+Implemented the first shared render-item slice for study plots:
+
+- `StudyRenderItem` is a screen-space discriminated union for `path`, `area`,
+  `column`, `glyph`, `marker`, and `chars` output.
+- `buildStudyRenderItems` projects one evaluation into per-plot items with
+  bounds, z-order, style, color, dash, opacity, and hit geometry.
+- `drawStudyRenderItems` paints only those items. `drawStudy` now uses it for
+  paths, areas, columns/histograms, glyphs, markers, and character outputs.
+- `hitTestStudyPlot` builds and consumes the same items in reverse z-order.
+  The old independent `drawColoredPlotPath`, `drawMarkerOutputs`,
+  `drawCharsOutputs`, and hit-test geometry branches were removed.
+- Path variants preserve per-bar colors/dashes, step geometry, break behavior,
+  area fills, line/step/circle/cross/diamond outputs, marker locations, and
+  character backgrounds.
+
+Coverage and tests:
+
+- `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
+  columns, markers, chars, glyphs, and paint calls.
+- `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
+  exact projected path.
+- Full suite: 72 files / 553 tests.
+- Visual `study-overlay` remains pixel-identical. The full visual smoke remains
+  4/5 due to the pre-existing `drawing` toolbar baseline drift documented in the
+  worker slice; this render-item slice does not touch that baseline.
+
+Still pending:
+
+- item variants/caching for backgrounds, bands, profiles, levels, synthetic
+  OHLC, indicator drawings, and tables;
+- per-frame item cache and incremental patching;
+- incremental study tail evaluation.

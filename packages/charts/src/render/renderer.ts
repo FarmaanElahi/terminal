@@ -23,7 +23,6 @@ import { BoundCanvas } from "./bound-canvas.js";
 import type { CanvasRenderingInfo } from "./bound-canvas.js";
 import type { LayerId, LayerSnapshot } from "./render-source.js";
 import type { StudyBarColorOverride, StudyEvaluation } from "../core/study-types.js";
-import type { CompareOverlay } from "../core/compare.js";
 import { alertConstantLevel } from "@terminal/alerts-core";
 import type { AlertDefinition } from "@terminal/alerts-core";
 import { alertLineChip, alertLineChipVisible } from "../core/alert-line.js";
@@ -221,7 +220,6 @@ export interface RenderState {
   visible: VisibleRange;
   /** Declarative study framework results, rendered by the generic study pipeline. */
   studyEvaluations: StudyEvaluation[];
-  compareOverlays: CompareOverlay[];
   timeframe: Timeframe;
   /** Exchange timezone used for axis/crosshair labels. */
   timezone?: string;
@@ -745,140 +743,11 @@ export function drawGridPhase(
   }
 }
 
-function drawCompareOverlays(
-  ctx: CanvasRenderingContext2D,
-  state: RenderState,
-  xFor: (index: number) => number,
-  paneId: string,
-): void {
-  const { bars, visible, timeScale } = state;
-  ctx.save();
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-
-  for (const overlay of state.compareOverlays) {
-    if (overlay.paneId !== paneId) continue;
-    if (overlay.paneId !== "main" && !overlay.scaleId) continue;
-    const pane =
-      overlay.paneId === "main"
-        ? { top: state.layout.main.top, bottom: state.layout.main.bottom }
-        : state.layout.panes?.find((item) => item.id === overlay.paneId && item.visible);
-    if (!pane) continue;
-    const scale = overlay.scaleId ? state.paneScales?.get(overlay.scaleId) : state.priceScale;
-    if (!scale) continue;
-    const yFor = (price: number): number => scale.toY(price);
-    const byTime = new Map(overlay.bars?.map((bar) => [bar.t, bar]) ?? []);
-    const closeByTime = new Map(overlay.points.map((point) => [point.t, point.value]));
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(
-      state.layout.plotLeft ?? 0,
-      pane.top,
-      state.layout.plotRight - (state.layout.plotLeft ?? 0),
-      Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top),
-    );
-    ctx.clip();
-
-    if (overlay.renderType === "line" || !overlay.renderType) {
-      ctx.beginPath();
-      let started = false;
-      for (let index = visible.from; index <= visible.to; index += 1) {
-        const bar = bars[index];
-        if (!bar) continue;
-        const value = closeByTime.get(bar.t);
-        if (value == null || !Number.isFinite(value)) {
-          started = false;
-          continue;
-        }
-        const x = xFor(index);
-        const y = yFor(value);
-        if (started) ctx.lineTo(x, y);
-        else {
-          ctx.moveTo(x, y);
-          started = true;
-        }
-      }
-      ctx.strokeStyle = overlay.color;
-      ctx.lineWidth = 1.4;
-      ctx.globalAlpha = 0.9;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      ctx.restore();
-      continue;
-    }
-
-    const width = Math.max(1, Math.round(barSlotWidth(timeScale.barSpacing)));
-    for (let index = visible.from; index <= visible.to; index += 1) {
-      const bar = bars[index];
-      if (!bar) continue;
-      const point = byTime.get(bar.t);
-      if (!point || point.close == null) continue;
-      const x = xFor(index);
-
-      if (overlay.renderType === "columns") {
-        const baseline = overlay.baseline ?? scale.fromY(pane.bottom);
-        const y = yFor(point.close);
-        const yBase = yFor(baseline);
-        ctx.fillStyle = overlay.color;
-        ctx.globalAlpha = 0.55;
-        ctx.fillRect(x - width / 2, Math.min(y, yBase), width, Math.max(1, Math.abs(yBase - y)));
-        ctx.globalAlpha = 1;
-        continue;
-      }
-
-      if (point.open == null || point.high == null || point.low == null || point.close == null) continue;
-      const tick = Math.max(2, Math.min(5, timeScale.barSpacing * 0.34));
-      const rising = point.close >= point.open;
-      ctx.strokeStyle = overlay.color;
-      ctx.fillStyle = overlay.color;
-      ctx.globalAlpha = 0.9;
-      if (overlay.renderType === "ohlc") {
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(x) + 0.5, yFor(point.high));
-        ctx.lineTo(Math.round(x) + 0.5, yFor(point.low));
-        ctx.moveTo(Math.round(x) + 0.5 - tick, yFor(point.open));
-        ctx.lineTo(Math.round(x) + 0.5, yFor(point.open));
-        ctx.moveTo(Math.round(x) + 0.5, yFor(point.close));
-        ctx.lineTo(Math.round(x) + 0.5 + tick, yFor(point.close));
-        ctx.stroke();
-      } else {
-        const top = Math.round(Math.min(yFor(point.open), yFor(point.close)));
-        const body = Math.max(1, Math.round(Math.abs(yFor(point.close) - yFor(point.open))));
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(x) + 0.5, yFor(point.high));
-        ctx.lineTo(Math.round(x) + 0.5, yFor(point.low));
-        ctx.stroke();
-        if (rising) {
-          ctx.strokeRect(Math.round(x - width / 2) + 0.5, top + 0.5, Math.max(1, width - 1), Math.max(1, body - 1));
-        } else {
-          ctx.fillRect(Math.round(x - width / 2), top, width, body);
-        }
-      }
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
   drawStudyBackgrounds(ctx, state);
   drawStudyBands(ctx, state);
-  drawSeriesAndCompare(ctx, state);
-  drawStudyEvaluations(ctx, state);
-}
-
-/**
- * Synthetic study bars, the source price series and compare overlays. The
- * registry splits these from background/band/study-plot sources, but the
- * painter order and geometry are unchanged.
- */
-export function drawSeriesAndCompare(ctx: CanvasRenderingContext2D, state: RenderState): void {
   drawSeriesPhase(ctx, state);
-  drawComparePhase(ctx, state);
+  drawStudyEvaluations(ctx, state);
 }
 
 export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderState): void {
@@ -919,14 +788,6 @@ export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderStat
 
     ctx.restore();
   }
-}
-
-export function drawComparePhase(
-  ctx: CanvasRenderingContext2D,
-  state: RenderState,
-  paneId = "main",
-): void {
-  drawCompareOverlays(ctx, state, (index) => state.timeScale.xForIndex(index), paneId);
 }
 
 function drawingIndexForTime(state: RenderState, time: number): number {

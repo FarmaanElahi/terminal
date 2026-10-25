@@ -102,44 +102,7 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(zeroY).toBeLessThanOrEqual(layout.main.top + layout.main.height);
   });
 
-  it("excludes compare sources when scaleSeriesOnly is enabled", async () => {
-    const chart = await createChart();
-    const compareBars = bars.map((bar) => ({
-      ...bar,
-      o: 1000,
-      h: 1001,
-      l: 999,
-      c: 1000,
-    }));
-    chart.setCompareSeries([{ id: "cmp", symbol: "CMP", bars: compareBars, normalization: "price" }]);
-    flushAnimationFrames();
-    expect(chart.priceScale.max).toBeGreaterThan(500);
 
-    const layout = chart.getPaneLayout();
-    const main = layout.panes.find((pane) => pane.main);
-    const scale = main?.scales.find((item) => item.mode === "price");
-    if (!scale) throw new Error("missing main scale");
-    scale.scaleSeriesOnly = true;
-    chart.setPaneLayout(layout);
-    flushAnimationFrames();
-    expect(chart.priceScale.max).toBeLessThan(200);
-  });
-
-  it("excludes raw-price compare/studies from a drawdown axis", async () => {
-    const chart = await createChart();
-    chart.addStudy("sma", { length: 3 });
-    chart.setCompareSeries([{
-      id: "cmp",
-      symbol: "CMP",
-      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
-      normalization: "price",
-    }]);
-    chart.setChartType("drawdown");
-    flushAnimationFrames();
-    expect(chart.priceScale.mode).toBe("linear");
-    expect(chart.priceScale.max).toBeLessThan(10);
-    expect(chart.priceScale.min).toBeLessThanOrEqual(0);
-  });
 
   it("resolves percent base rightward from a zero first bar", async () => {
     const zeroFirst: Bar[] = [
@@ -271,75 +234,7 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(chart.priceScale.min).toBeCloseTo(persistedMin, 8);
     expect(chart.priceScale.max).toBeCloseTo(persistedMax, 8);
   });
-  it("autoscales independent compare sources on their own pane scale", async () => {
-    const chart = await createChart();
-    const studyId = chart.addStudy("sma");
-    expect(chart.createStudyScale(studyId, "right", "price")).toBe(true);
-    flushAnimationFrames();
-    const study = chart.getStudies().find((instance) => instance.id === studyId);
-    const scaleId = study?.scaleId;
-    if (!scaleId) throw new Error("missing study scale");
 
-    chart.setCompareSeries([{
-      id: "cmp",
-      symbol: "CMP",
-      scaleId,
-      normalization: "price",
-      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
-    }]);
-    flushAnimationFrames();
 
-    const scale = chart.paneScales.get(scaleId);
-    expect(chart.compareOverlays[0]?.scaleId).toBe(scaleId);
-    expect(scale?.max).toBeGreaterThan(1000);
-    expect(chart.priceScale.max).toBeLessThan(200);
-  });
-
-  it("autoscales compare in a separate study pane", async () => {
-    const chart = await createChart();
-    const studyId = chart.addStudy("rsi");
-    expect(chart.createStudyScale(studyId, "right", "price")).toBe(true);
-    flushAnimationFrames();
-    const pane = chart.getPaneLayout().panes.find((item) => !item.main);
-    const scale = pane?.scales.filter((item) => item.side === "right").at(-1) ?? pane?.scales[0];
-    if (!pane || !scale) throw new Error("missing study pane scale");
-
-    chart.setCompareSeries([{
-      id: "cmp",
-      symbol: "CMP",
-      paneId: pane.id,
-      scaleId: scale.id,
-      normalization: "price",
-      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
-    }]);
-    flushAnimationFrames();
-
-    expect(chart.compareOverlays[0]).toMatchObject({ paneId: pane.id, scaleId: scale.id });
-    expect(chart.paneScales.get(scale.id)?.max).toBeGreaterThan(1000);
-    expect(chart.priceScale.max).toBeLessThan(200);
-  });
-
-  it("creates and prunes compare-only panes", async () => {
-    const chart = await createChart();
-    chart.setCompareSeries([{
-      id: "cmp",
-      symbol: "CMP",
-      normalization: "percent",
-      bars: bars.map((bar) => ({ ...bar, o: 1000, h: 1001, l: 999, c: 1000 })),
-    }]);
-    expect(chart.createComparePane("cmp")).toBe(true);
-    flushAnimationFrames();
-    const series = chart.compareSeries[0];
-    if (!series?.paneId || !series.scaleId) throw new Error("missing compare pane target");
-    expect(series.paneId).not.toBe("main");
-    expect(chart.compareOverlays[0]?.paneId).toBe(series.paneId);
-    expect(chart.paneScales.get(series.scaleId)?.max).toBeGreaterThan(1000);
-    expect(chart.renderTargets.some((target) => target.id === `pane:${series.paneId}:compare`)).toBe(true);
-    expect(chart.chartSources.some((entry) => entry.source.id === `compare:${series.paneId}`)).toBe(true);
-
-    chart.setCompareSeries([]);
-    flushAnimationFrames();
-    expect(chart.getPaneLayout().panes.some((pane) => pane.id === series.paneId)).toBe(false);
-  });
 
 });

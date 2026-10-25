@@ -75,7 +75,6 @@ const state = async () =>
       manualScale: chart.priceScale.manual,
       replay: chart.getReplay(),
       genericStudies: chart.getStudyEvaluations().map((evaluation) => evaluation.instance.type),
-      compareOverlays: chart.compareOverlays.map((overlay) => overlay.symbol),
       legacyApi: {
         setStudy: typeof chart.setStudy,
         setVolumePane: typeof chart.setVolumePane,
@@ -1693,7 +1692,7 @@ await page.screenshot({ path: path.join(root, "dist/shot-study-vpvr.png"), fullP
 await page.evaluate((id) => window.__chart.removeStudy(id), report.profileStudy.id);
 await page.waitForTimeout(100);
 
-// Replay foundation and compare overlay.
+// Replay foundation.
 await page.locator("#replay-btn").click();
 await page.waitForTimeout(180);
 report.replayStart = await state();
@@ -1712,93 +1711,6 @@ await page.waitForTimeout(120);
 if (await page.evaluate(() => window.__chart.getReplay()) !== null) {
   throw new Error("Replay did not exit.");
 }
-
-report.compare = await page.evaluate(() => {
-  const chart = window.__chart;
-  const compareBars = chart.store.bars.map((bar) => ({
-    ...bar,
-    c: bar.c * 1.1,
-    o: bar.o * 1.1,
-    h: bar.h * 1.1,
-    l: bar.l * 1.1,
-  }));
-  chart.setCompareSeries([{
-    id: "spy",
-    symbol: "SPY",
-    bars: compareBars,
-    normalization: "percent",
-    renderType: "candle",
-    color: "#7DA9D8",
-  }]);
-  chart.invalidate("full");
-  const overlay = chart.compareOverlays[0];
-  return {
-    overlays: chart.compareOverlays.length,
-    points: overlay?.points.length ?? 0,
-    bars: overlay?.bars.length ?? 0,
-    renderType: overlay?.renderType ?? null,
-    firstOpen: overlay?.bars[0]?.open ?? null,
-  };
-});
-if (report.compare.overlays !== 1 || report.compare.points === 0 ||
-    report.compare.bars !== report.compare.points ||
-    report.compare.renderType !== "candle" || report.compare.firstOpen == null) {
-  throw new Error(`Compare overlay did not build with OHLC capabilities: ${JSON.stringify(report.compare)}`);
-}
-const compareScale = await page.evaluate(() => {
-  const chart = window.__chart;
-  const overlay = chart.compareOverlays[0];
-  const values = (overlay?.bars ?? []).flatMap((bar) => [bar.open, bar.high, bar.low, bar.close])
-    .filter((value) => value != null && Number.isFinite(value));
-  return {
-    low: chart.priceScale.min,
-    high: chart.priceScale.max,
-    overlayLow: values.length ? Math.min(...values) : null,
-    overlayHigh: values.length ? Math.max(...values) : null,
-  };
-});
-if (compareScale.overlayLow == null || compareScale.overlayHigh == null ||
-    compareScale.overlayLow < compareScale.low - 1e-6 ||
-    compareScale.overlayHigh > compareScale.high + 1e-6) {
-  throw new Error(`Compare overlay is clipped by main autoscale: ${JSON.stringify(compareScale)}`);
-}
-await page.screenshot({ path: path.join(root, "dist/shot-compare.png"), fullPage: false });
-await page.evaluate(() => window.__chart.setCompareSeries([]));
-
-// Compare controls in the shell.
-await page.locator("#indicators-btn").click();
-await page.locator("#compare-select").selectOption("SPY");
-await page.locator("#add-compare-btn").click();
-await page.waitForFunction(() => window.__chart.compareSeries.length === 1, { timeout: 5000 });
-const compareCount = await page.evaluate(() => window.__chart.compareSeries.length);
-if (compareCount !== 1) throw new Error("Shell compare control did not add a comparison.");
-await page.locator(".active-study__scale").selectOption("new-price");
-await page.waitForFunction(() => Boolean(window.__chart.compareSeries[0]?.scaleId), { timeout: 5000 });
-const compareScaleTarget = await page.evaluate(() => ({
-  scaleId: window.__chart.compareSeries[0]?.scaleId ?? null,
-  paneId: window.__chart.compareSeries[0]?.paneId ?? null,
-  normalization: window.__chart.compareSeries[0]?.normalization ?? null,
-}));
-if (!compareScaleTarget.scaleId || compareScaleTarget.paneId !== "main" || compareScaleTarget.normalization !== "price") {
-  throw new Error(`Shell compare scale mode did not apply: ${JSON.stringify(compareScaleTarget)}`);
-}
-await page.locator(".active-study__scale").selectOption("same");
-await page.waitForFunction(() => {
-  const series = window.__chart.compareSeries[0];
-  return !series?.scaleId && !series?.paneId;
-}, { timeout: 5000 });
-await page.locator(".active-study__render-type").selectOption("candle");
-await page.waitForTimeout(100);
-const compareRender = await page.evaluate(() => ({
-  series: window.__chart.compareSeries[0]?.renderType ?? null,
-  overlay: window.__chart.compareOverlays[0]?.renderType ?? null,
-}));
-if (compareRender.series !== "candle" || compareRender.overlay !== "candle") {
-  throw new Error(`Shell compare renderer did not switch to candles: ${JSON.stringify(compareRender)}`);
-}
-await page.locator("#clear-compare-btn").click();
-await page.locator("#close-indicators").click();
-await page.waitForTimeout(80);
 
 // Alerts are host-level: provider CRUD, one price-line render cache per chart,
 // explicit trigger delivery, and an event-only crossing evaluator.

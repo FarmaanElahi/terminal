@@ -9,7 +9,6 @@ import { createDrawingSources } from "../core/drawing-source.js";
 import { effectiveDrawingStyle } from "../core/drawings.js";
 import type { RenderState } from "./renderer.js";
 import {
-  drawComparePhase,
   drawDrawings,
   drawGridPhase,
   drawOverlayPhase,
@@ -279,21 +278,6 @@ export interface ChartSourceRegistration {
   readonly view: PaneView;
 }
 
-export function createComparePaneSource(paneId: string, targetId: string): ChartSourceRegistration {
-  if (paneId === "main") throw new Error("main compare source is part of the stage-A set");
-  const source = new ChartSource({
-    id: `compare:${paneId}`,
-    kind: "series",
-    targetId,
-    paneId,
-    zOrder: 1,
-    paint: (ctx, state) => drawComparePhase(ctx, state, paneId),
-  });
-  const view = source.views()[0];
-  if (!view) throw new Error(`Compare source for ${paneId} has no view`);
-  return { source, targetId, view };
-}
-
 export function createChartSources(): readonly ChartSourceRegistration[] {
   const registrations: ChartSourceRegistration[] = [];
   const add = (source: ChartSource): void => {
@@ -322,10 +306,6 @@ export function createChartSources(): readonly ChartSourceRegistration[] {
     items: SERIES_ITEMS, project: SERIES_PROJECT,
     paint: (ctx, state) => drawSeriesPhase(ctx, state),
     hitTest: (point, state, source, scope) => seriesHit(point, state, source, scope),
-  }));
-  add(new ChartSource({
-    id: "compare", kind: "series", targetId: "pane:main:base", zOrder: 1,
-    paint: (ctx, state) => drawComparePhase(ctx, state),
   }));
   add(new ChartSource({
     id: "study-plots", kind: "study", targetId: "pane:main:base", zOrder: 10,

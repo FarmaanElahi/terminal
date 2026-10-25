@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCompareOverlay } from "../../src/core/compare.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "../../src/core/document.js";
 import { MockFeed, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import { ReplayController } from "../../src/core/replay.js";
@@ -34,14 +33,9 @@ describe("chart data → studies → document pipeline", () => {
     expect(evaluations[0]?.result.plots.sma?.values).not.toBe(evaluations[2]?.result.plots.macd?.values);
   });
 
-  it("builds replay, compare, and document state from one fixture", () => {
+  it("builds replay and document state from one fixture", () => {
     const replay = new ReplayController(bars, 399);
     expect(replay.bars).toHaveLength(400);
-    const comparison = bars.map((bar) => ({ ...bar, c: bar.c * 1.05, o: bar.o * 1.05, h: bar.h * 1.05, l: bar.l * 1.05 }));
-    const overlay = buildCompareOverlay(replay.bars, { id: "spy", symbol: "SPY", bars: comparison }, 300);
-    expect(overlay.points).toHaveLength(400);
-    expect(overlay.points.some((point) => point.value != null)).toBe(true);
-
     const document = createChartDocument({
       symbol: "NVDA",
       timeframe: "1D",
@@ -49,10 +43,8 @@ describe("chart data → studies → document pipeline", () => {
       theme: "dark",
       studies: [{ id: "sma-1", type: "sma", inputs: { source: "close", length: 20 } }],
       drawings: { "NVDA|1D": [] },
-      compare: [{ id: "spy", symbol: "SPY", normalization: "percent", color: "#7DA9D8" }],
     });
     const restored = parseChartDocument(serializeChartDocument(document));
     expect(restored?.studies[0]?.inputs["length"]).toBe(20);
-    expect(restored?.compare[0]?.symbol).toBe("SPY");
   });
 });

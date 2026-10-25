@@ -108,7 +108,6 @@ function state(evaluations: StudyEvaluation[]): RenderState {
     chartType: "candle",
     visible: { from: 0, to: prepared.bars.length - 1 },
     studyEvaluations: evaluations,
-    compareOverlays: [],
     timeframe: "1D",
     symbol: "NVDA",
     hover: null,

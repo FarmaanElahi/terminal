@@ -310,15 +310,6 @@ export function mountApp(root) {
           <button type="button" class="btn btn--ghost" id="add-study-btn">Add</button>
         </div>
         <div class="active-studies" id="active-studies"></div>
-        <div class="popover__section-title">Compare</div>
-        <div class="study-add-row">
-          <select id="compare-select" aria-label="Compare symbol">
-            ${SYMBOLS.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
-          </select>
-          <button type="button" class="btn btn--ghost" id="add-compare-btn">Add</button>
-          <button type="button" class="btn btn--ghost" id="clear-compare-btn">Clear</button>
-        </div>
-        <div class="active-studies" id="active-compare"></div>
       </div>
       <div class="popover__foot">Native study calculations power this build. The scripting runtime is a separate decision, deferred until the chart foundation is signed off.</div>
     </div>
@@ -504,10 +495,6 @@ export function mountApp(root) {
   const studySelect = $("study-select");
   const addStudyBtn = $("add-study-btn");
   const activeStudies = $("active-studies");
-  const compareSelect = $("compare-select");
-  const addCompareBtn = $("add-compare-btn");
-  const clearCompareBtn = $("clear-compare-btn");
-  const activeCompare = $("active-compare");
   const studySettingsModal = $("study-settings");
   const studySettingsBody = $("study-settings-body");
   const studySettingsTitle = $("study-settings-title");
@@ -532,7 +519,6 @@ export function mountApp(root) {
   const alertFeed = new MockFeed({ delay: 0 });
   const liveAlertBars = new Map();
   let alertRequestId = 0;
-  let compareRequestId = 0;
   async function loadAlertBars(symbol, parsed) {
     const page = await alertFeed.loadBars({
       symbol,
@@ -737,113 +723,6 @@ export function mountApp(root) {
     }
     updateStudyCount();
     syncStudyAlertBindings();
-  }
-
-  let compareSeries = [];
-  const compareColors = ["#7DA9D8", "#D7A45F", "#8ED4C0", "#E27474"];
-
-  function renderCompare() {
-    if (!activeCompare) return;
-    compareSeries = chart ? [...chart.compareSeries] : [];
-    activeCompare.innerHTML = "";
-    for (const series of compareSeries) {
-      const row = document.createElement("div");
-      row.className = "active-study";
-      const name = document.createElement("span");
-      name.className = "active-study__name";
-      name.textContent = series.symbol;
-      const scaleMode = document.createElement("select");
-      scaleMode.className = "active-study__scale";
-      scaleMode.setAttribute("aria-label", `Scale ${series.symbol} comparison on`);
-      for (const [value, label, disabled] of [
-        ["same", "Same % scale", false],
-        ["new-price", "New price scale", false],
-        ["new-pane", "New pane", false],
-      ]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        option.disabled = disabled;
-        scaleMode.appendChild(option);
-      }
-      scaleMode.value = series.scaleId ? "new-price" : "same";
-      scaleMode.addEventListener("change", () => {
-        if (scaleMode.value === "new-pane") {
-          if (!chart.createComparePane(series.id)) {
-            scaleMode.value = series.scaleId ? "new-price" : "same";
-            toast("Could not create a compare pane");
-            return;
-          }
-          renderCompare();
-          workspace?.scheduleSave();
-          return;
-        }
-        const mainPane = chart.getPaneLayout().panes.find((pane) => pane.main);
-        if (scaleMode.value === "new-price") {
-          const scaleId = mainPane ? chart.createPaneScale(mainPane.id, "right", "price") : null;
-          if (!scaleId) {
-            scaleMode.value = "same";
-            toast("Could not create a compare scale");
-            return;
-          }
-          compareSeries = compareSeries.map((item) =>
-            item.id === series.id
-              ? { ...item, paneId: mainPane?.id ?? "main", scaleId, normalization: "price" }
-              : item
-          );
-        } else {
-          compareSeries = compareSeries.map((item) => {
-            if (item.id !== series.id) return item;
-            const { paneId: _paneId, scaleId: _scaleId, ...rest } = item;
-            return { ...rest, normalization: "percent" };
-          });
-        }
-        chart.setCompareSeries(compareSeries);
-        renderCompare();
-        workspace?.scheduleSave();
-      });
-      const renderType = document.createElement("select");
-      renderType.className = "active-study__render-type";
-      renderType.setAttribute("aria-label", `Render ${series.symbol} comparison as`);
-      for (const [value, label] of [
-        ["line", "Line"],
-        ["columns", "Columns"],
-        ["ohlc", "OHLC"],
-        ["candle", "Candles"],
-      ]) {
-        const option = document.createElement("option");
-        option.value = value;
-        option.textContent = label;
-        renderType.appendChild(option);
-      }
-      renderType.value = series.renderType ?? "line";
-      renderType.addEventListener("change", () => {
-        compareSeries = compareSeries.map((item) =>
-          item.id === series.id ? { ...item, renderType: renderType.value } : item
-        );
-        chart.setCompareSeries(compareSeries);
-        renderCompare();
-        workspace?.scheduleSave();
-      });
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "icon-btn icon-btn--small";
-      remove.setAttribute("aria-label", `Remove ${series.symbol} comparison`);
-      remove.textContent = "×";
-      remove.addEventListener("click", () => {
-        compareSeries = compareSeries.filter((item) => item.id !== series.id);
-        chart.setCompareSeries(compareSeries);
-        renderCompare();
-      });
-      row.append(name, scaleMode, renderType, remove);
-      activeCompare.appendChild(row);
-    }
-  }
-
-  function clearCompare() {
-    compareSeries = [];
-    chart.setCompareSeries([]);
-    renderCompare();
   }
 
   let editingStudyId = null;
@@ -1710,8 +1589,6 @@ export function mountApp(root) {
     chartTypeSelect.value = chart.chartType;
     updateScaleButton(chart.scaleMode);
     renderActiveStudies();
-    compareSeries = [...chart.compareSeries];
-    renderCompare();
     if (drawingSettings) drawingSettings.chart = chart;
     drawingSettings?.render();
     if (chartSettings?.isOpen) chartSettings.close();
@@ -1915,7 +1792,6 @@ export function mountApp(root) {
   updateScaleButton(chart?.scaleMode ?? "linear");
   renderActiveStudies();
   renderAlerts();
-  renderCompare();
   drawingSettings = new DrawingSettingsPanel({
     app,
     shell: chartShell,
@@ -1932,8 +1808,7 @@ export function mountApp(root) {
     },
     onTemplateLoaded: () => {
       renderActiveStudies();
-      renderCompare();
-      setTheme(chart.themeName);
+          setTheme(chart.themeName);
       workspace?.refreshLegends();
       workspace?.scheduleSave();
     },
@@ -1958,8 +1833,7 @@ export function mountApp(root) {
 
   function refreshAfterStateImport() {
     renderActiveStudies();
-    renderCompare();
-    setTheme(chart.themeName);
+      setTheme(chart.themeName);
     workspace?.refreshLegends();
     workspace?.scheduleSave();
   }
@@ -2005,7 +1879,6 @@ export function mountApp(root) {
   workspaceLayoutHint.textContent = workspace.state.cells.length > 1 ? "Drag dividers" : "";
 
   symbolSelect.addEventListener("change", () => {
-    clearCompare();
     chart.setSymbol(symbolSelect.value);
   });
   chartTypeSelect.addEventListener("change", () => chart.setChartType(chartTypeSelect.value));
@@ -2019,7 +1892,6 @@ export function mountApp(root) {
       return;
     }
     setTimeframeSelect(validation.timeframe);
-    clearCompare();
     try {
       chart.setTimeframe(validation.timeframe);
     } catch (error) {
@@ -2109,39 +1981,6 @@ export function mountApp(root) {
     workspace?.scheduleSave();
     toast(`Added ${studySelect.options[studySelect.selectedIndex]?.text ?? "study"}`);
   });
-  addCompareBtn.addEventListener("click", async () => {
-    const symbol = compareSelect.value;
-    if (!symbol || compareSeries.some((series) => series.symbol === symbol)) return;
-    let bars;
-    try {
-      const page = await chart.feed.loadBars({
-        symbol,
-        timeframe: chart.timeframe,
-        firstDataRequest: false,
-        requestId: ++compareRequestId,
-      });
-      bars = page.bars;
-    } catch {
-      bars = [];
-    }
-    if (chart.destroyed || !bars.length) {
-      toast(`No comparison data for ${symbol}`);
-      return;
-    }
-    const series = {
-      id: `compare-${symbol}`,
-      symbol,
-      bars: [...bars],
-      normalization: "percent",
-      renderType: "line",
-      color: compareColors[compareSeries.length % compareColors.length],
-    };
-    compareSeries = [...compareSeries, series];
-    chart.setCompareSeries(compareSeries);
-    renderCompare();
-    toast(`Comparing ${symbol}`);
-  });
-  clearCompareBtn.addEventListener("click", clearCompare);
   replayBtn.addEventListener("click", () => {
     if (chart.getReplay()) exitReplay();
     else startReplay();

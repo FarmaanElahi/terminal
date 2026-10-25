@@ -11,16 +11,6 @@ import type { PaneLayoutState } from "./pane-layout.js";
 import { parsePaneLayout } from "./pane-layout.js";
 import { studyRegistry } from "./study-definitions.js";
 
-export interface CompareDocument {
-  id: string;
-  symbol: string;
-  normalization: "percent" | "price" | "difference";
-  color: string;
-  renderType?: "line" | "columns" | "ohlc" | "candle";
-  paneId?: string;
-  scaleId?: string;
-}
-
 export interface ChartDocumentV1 {
   version: 1;
   symbol: string;
@@ -29,7 +19,6 @@ export interface ChartDocumentV1 {
   theme: string;
   studies: StudyInstance[];
   drawings: Record<string, Drawing[]>;
-  compare: CompareDocument[];
   settings: ChartSettings;
   paneLayout: PaneLayoutState | null;
   createdAt: number;
@@ -42,7 +31,6 @@ export interface ChartDocumentInput {
   theme: string;
   studies?: readonly StudyInstance[];
   drawings?: Record<string, readonly Drawing[]>;
-  compare?: readonly CompareDocument[];
   settings?: ChartSettings;
   paneLayout?: PaneLayoutState | null;
   createdAt?: number;
@@ -77,11 +65,6 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
       ...(instance.plots ? { plots: { ...instance.plots } } : {}),
     })),
     drawings,
-    compare: (input.compare ?? []).map((item) => ({
-      ...item,
-      ...(item.paneId ? { paneId: item.paneId } : {}),
-      ...(item.scaleId ? { scaleId: item.scaleId } : {}),
-    })),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, input.settings ?? {}),
     paneLayout: input.paneLayout
       ? {
@@ -169,33 +152,6 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
           if (bucket.length) drawings[key] = bucket;
         }
       }
-      const compare = Array.isArray(parsed.compare)
-        ? parsed.compare.filter((item): item is CompareDocument => {
-            if (!isRecord(item)) return false;
-            return typeof item.id === "string" && typeof item.symbol === "string";
-          }).map((item) => {
-            const normalization: CompareDocument["normalization"] =
-              item.normalization === "price" || item.normalization === "difference"
-                ? item.normalization
-                : "percent";
-            const renderType: CompareDocument["renderType"] =
-              item.renderType === "line" ||
-              item.renderType === "columns" ||
-              item.renderType === "ohlc" ||
-              item.renderType === "candle"
-                ? item.renderType
-                : undefined;
-            return {
-              id: item.id,
-              symbol: item.symbol,
-              normalization,
-              color: typeof item.color === "string" ? item.color : "#7DA9D8",
-              ...(renderType ? { renderType } : {}),
-              ...(typeof item.paneId === "string" ? { paneId: item.paneId } : {}),
-              ...(typeof item.scaleId === "string" ? { scaleId: item.scaleId } : {}),
-            };
-          })
-        : [];
       return {
         version: 1,
         symbol: parsed.symbol,
@@ -204,7 +160,6 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         theme: typeof parsed.theme === "string" ? parsed.theme : "dark",
         studies,
         drawings,
-        compare,
         settings: parseSettings(parsed.settings),
         paneLayout: isRecord(parsed.paneLayout)
           ? parsePaneLayout(parsed.paneLayout, studies, (type) => studyRegistry.get(type))
@@ -227,7 +182,6 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         theme: typeof parsed.theme === "string" ? parsed.theme : "dark",
         studies: [],
         drawings,
-        compare: [],
         settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
         paneLayout: null,
         createdAt: Date.now(),

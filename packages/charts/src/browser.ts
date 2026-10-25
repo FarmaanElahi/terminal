@@ -85,7 +85,6 @@ export type {
 } from "./core/drawings.js";
 export type { ShortcutDefinition } from "./core/shortcuts.js";
 export type { AlertLineChip } from "./core/alert-line.js";
-export type { CompareRenderType, CompareSeries } from "./core/compare.js";
 export type { ChartDocumentV1 } from "./core/document.js";
 export type { PaneLayoutState, PaneScaleState, PaneState } from "./core/pane-layout.js";
 export type { ReplaySnapshot } from "./core/replay.js";

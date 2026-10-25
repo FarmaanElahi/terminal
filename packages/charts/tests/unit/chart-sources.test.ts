@@ -97,14 +97,13 @@ describe("stage-A chart sources", () => {
       "study-background",
       "study-band",
       "series",
-      "compare",
       "study-plots",
       "drawings",
       "price-lines",
       "crosshair",
     ]);
     const base = chart.registry.viewsForTarget("pane:main:base").map((entry) => entry.sourceId);
-    expect(base).toEqual(["study-background", "study-band", "series", "compare", "study-plots"]);
+    expect(base).toEqual(["study-background", "study-band", "series", "study-plots"]);
     const top = chart.registry.viewsForTarget("pane:main:top").map((entry) => entry.sourceId);
     expect(top).toEqual(["price-lines", "crosshair"]);
     chart.destroy();

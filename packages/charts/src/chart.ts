@@ -55,8 +55,6 @@ import {
 } from "./core/study-types.js";
 import type { StudyLegendRow } from "./core/study-legend.js";
 import { studyLegendRows } from "./core/study-legend.js";
-import { buildCompareOverlay } from "./core/compare.js";
-import type { CompareOverlay, CompareSeries } from "./core/compare.js";
 import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolveChartTheme } from "./core/chart-settings.js";
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createTimelineProjection } from "./core/timeline.js";
@@ -66,7 +64,6 @@ import type { AlertLineChip } from "./core/alert-line.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
 import type { ChartDocumentV1 } from "./core/document.js";
 import {
-  addCompareToPane,
   addPaneRelative,
   MAIN_PANE_ID,
   addPaneScale,
@@ -75,7 +72,6 @@ import {
   moveStudyRelative,
   moveStudyToPane,
   reconcilePaneLayout,
-  removeCompareFromPanes,
   reorderPane,
   resetPaneScaleRange,
   resizePaneBoundary,
@@ -135,7 +131,7 @@ import { InvalidationLevel, InvalidationMask, legacyInvalidationEvent } from "./
 import type { InvalidationEvent, LegacyInvalidation } from "./render/invalidation.js";
 import { PaneViewRegistry, createStageATargets } from "./render/render-source.js";
 import type { FramePlan, FrameScope, RenderTarget, RenderViewport } from "./render/render-source.js";
-import { createChartSources, createComparePaneSource } from "./render/chart-sources.js";
+import { createChartSources } from "./render/chart-sources.js";
 import type { ChartSourceRegistration } from "./render/chart-sources.js";
 import type {
   Bar,
@@ -387,8 +383,6 @@ export interface AtlasChartOptions {
   alertProvider?: AlertProvider | null;
   /** Persisted pane order/heights/collapse/scales. */
   paneLayout?: PaneLayoutState | null;
-  /** Time-aligned comparison overlays. */
-  compare?: CompareSeries[];
   /** Optional shell prompt for text/callout drawings. Return null to cancel. */
   onTextRequest?: (tool: DrawingType) => string | null;
   /**
@@ -488,7 +482,6 @@ export interface ChartCapabilities {
   drawingTools: readonly DrawingType[];
   timeframes: readonly Timeframe[];
   panes: boolean;
-  compare: boolean;
   replay: boolean;
   /** True only when an alert provider is attached. */
   alerts: boolean;
@@ -614,8 +607,6 @@ export class AtlasChart {
   readonly paneScales = new Map<string, PriceScale>();
   maximizedPaneId: string | null = null;
   paneScrollTop = 0;
-  compareSeries: CompareSeries[];
-  compareOverlays: CompareOverlay[] = [];
   replay: ReplayController | null = null;
   readonly alertProvider: AlertProvider | null;
   private _alertDefinitions: AlertDefinition[] = [];
@@ -688,14 +679,12 @@ export class AtlasChart {
   private _preparedCache: PreparedSeries | null = null;
   private _preparedRevision = 0;
   private _studyVisibleKey = "";
-  private _compareKey = "";
   private _handleDrag: HandleDrag | null = null;
   private _drawingEdit: { id: string; session: DrawingEditSession } | null = null;
   private readonly _pointer = new PointerSession();
   private readonly _wheel = new WheelController();
   private readonly _splitter = new SplitterController();
   private _splitterBefore: { layout: PaneLayoutState; boundaryIndex: number } | null = null;
-  private readonly _comparePaneSources = new Map<string, () => void>();
   private readonly _touchPointers = new Map<number, ChartPoint>();
   private _pinch: { startDistance: number; lastScale: number } | null = null;
   private readonly _viewportTransactions: ViewportTransactions;
@@ -758,7 +747,6 @@ export class AtlasChart {
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.studyInstances = [...(options.studyInstances ?? [])];
-    this.compareSeries = [...(options.compare ?? [])];
     this.telemetry = new Telemetry(options.telemetry ?? null);
     this.alertProvider = options.alertProvider ?? null;
     this.themeName = options.theme ?? "dark";
@@ -997,15 +985,6 @@ export class AtlasChart {
       drawings,
       settings: this.settings,
       paneLayout: this.getPaneLayout(),
-      compare: this.compareSeries.map((series) => ({
-        id: series.id,
-        symbol: series.symbol,
-        normalization: series.normalization ?? "percent",
-        color: series.color ?? "#7DA9D8",
-        renderType: series.renderType ?? "line",
-        ...(series.paneId ? { paneId: series.paneId } : {}),
-        ...(series.scaleId ? { scaleId: series.scaleId } : {}),
-      })),
     });
   }
 
@@ -1049,17 +1028,6 @@ export class AtlasChart {
     this.symbol = document.symbol;
     this._feedTimeframeConfig = nextConfig;
     this.timeframe = validation.timeframe;
-    this.compareSeries = document.compare.map((item) => ({
-      id: item.id,
-      symbol: item.symbol,
-      bars: [],
-      normalization: item.normalization,
-      renderType: item.renderType,
-      color: item.color,
-      ...(item.paneId ? { paneId: item.paneId } : {}),
-      ...(item.scaleId ? { scaleId: item.scaleId } : {}),
-    }));
-    for (const series of this.compareSeries) void this._hydrateCompareSeries(series);
     this._syncAlertCache();
     if (configChanged) {
       this.emit("timeframeConfig", {
@@ -1076,7 +1044,6 @@ export class AtlasChart {
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this._prepareSeries();
     this._evaluateStudies(true);
-    this._buildCompareOverlays();
     if (this.layout) this._relayout();
     this._invalidate("full");
     this._persistDrawings();
@@ -1101,163 +1068,11 @@ export class AtlasChart {
     return true;
   }
 
-  private async _hydrateCompareSeries(series: CompareSeries): Promise<void> {
-    const requestId = ++this._feedRequestId;
-    try {
-      const page = await this.feed.loadBars({
-        symbol: series.symbol,
-        timeframe: this.timeframe,
-        firstDataRequest: false,
-        requestId,
-      });
-      if (this.destroyed) return;
-      const target = this.compareSeries.find((item) => item.id === series.id);
-      if (!target) return;
-      target.bars = [...page.bars];
-      this._buildCompareOverlays(true);
-      this._invalidate("full");
-    } catch (error) {
-      if (!this.destroyed) console.error(error);
-    }
-  }
-
-  private _buildCompareOverlays(force = false): void {
-    const from = this._visibleBounds().from;
-    const key = [
-      this.symbol,
-      formatTimeframe(this.timeframe),
-      this.chartType,
-      this.store.revision,
-      this.replay?.cursor ?? "",
-      from,
-      this.compareSeries
-        .map((series) =>
-          [
-            series.id,
-            series.symbol,
-            series.bars.length,
-            series.bars.at(-1)?.t ?? "",
-            series.normalization ?? "percent",
-            series.renderType ?? "line",
-            series.color ?? "",
-            series.paneId ?? "main",
-            series.scaleId ?? "",
-          ].join(":"),
-        )
-        .join("|"),
-    ].join("~");
-    if (!force && key === this._compareKey) return;
-    this._compareKey = key;
-    this.compareOverlays = this.compareSeries.map((series) =>
-      buildCompareOverlay(this._sourceBars(), series, Math.max(0, from)),
-    );
-  }
-
-  setCompareSeries(series: readonly CompareSeries[]): void {
-    this.compareSeries = [...series];
-    const assigned = new Map(
-      series
-        .filter((item) => item.paneId && item.paneId !== MAIN_PANE_ID)
-        .map((item) => [item.id, item.paneId as string] as const),
-    );
-    this.paneLayout = {
-      version: 1,
-      panes: this.paneLayout.panes
-        .map((pane) => {
-          if (pane.main) return pane;
-          const kept = (pane.compareIds ?? []).filter((id) => assigned.get(id) === pane.id);
-          const added = [...assigned.entries()]
-            .filter(([id, paneId]) => paneId === pane.id && !kept.includes(id))
-            .map(([id]) => id);
-          return { ...pane, compareIds: [...kept, ...added] };
-        })
-        .filter((pane) => pane.main || pane.studyIds.length > 0 || (pane.compareIds?.length ?? 0) > 0),
-    };
-    this._syncPaneLayout();
-    const comparePanes = new Set(
-      series
-        .map((item) => item.paneId)
-        .filter((paneId): paneId is string => Boolean(paneId && paneId !== MAIN_PANE_ID)),
-    );
-    for (const paneId of comparePanes) this._ensureComparePaneSource(paneId);
-    for (const [paneId, dispose] of this._comparePaneSources) {
-      if (comparePanes.has(paneId)) continue;
-      dispose();
-      this._comparePaneSources.delete(paneId);
-    }
-    if (this.layout) this._relayout();
-    this._buildCompareOverlays(true);
-    this._invalidate("full");
-  }
-
-  private _ensureComparePaneSource(paneId: string): void {
-    if (paneId === MAIN_PANE_ID || this._comparePaneSources.has(paneId)) return;
-    const targetId = `pane:${paneId}:compare`;
-    let target = this.renderTargets.find((item) => item.id === targetId);
-    if (!target) {
-      target = {
-        id: targetId,
-        kind: "base",
-        paneId,
-        scaleId: null,
-        side: null,
-        layer: "data",
-        clearLevel: InvalidationLevel.Light,
-        channel: "data",
-      };
-      this.renderTargets.push(target);
-      this.registry.registerTarget(target);
-    }
-    const registration = createComparePaneSource(paneId, targetId);
-    this.chartSources.push(registration);
-    const unregisterSource = this.registry.registerSource(registration.source);
-    const unregisterView = this.registry.registerView(
-      registration.source.id,
-      targetId,
-      registration.view,
-    );
-    this._comparePaneSources.set(paneId, () => {
-      unregisterView();
-      unregisterSource();
-      const index = this.chartSources.indexOf(registration);
-      if (index >= 0) this.chartSources.splice(index, 1);
-    });
-  }
-
-  /** Move a compare series into a new compare-only pane. */
-  createComparePane(compareId: string, position: "above" | "below" = "below"): boolean {
-    const series = this.compareSeries.find((item) => item.id === compareId);
-    if (!series) return false;
-    const main = this.paneLayout.panes.find((pane) => pane.main);
-    const referencePaneId =
-      series.paneId && this.paneLayout.panes.some((pane) => pane.id === series.paneId)
-        ? series.paneId
-        : main?.id ?? MAIN_PANE_ID;
-    this.paneLayout = removeCompareFromPanes(this.paneLayout, compareId);
-    const created = addPaneRelative(this.paneLayout, referencePaneId, position);
-    if (!created.paneId || created.paneId === MAIN_PANE_ID) return false;
-    this.paneLayout = addCompareToPane(created.layout, created.paneId, compareId);
-    const scaled = addPaneScale(this.paneLayout, created.paneId, "right", "price");
-    if (!scaled.scaleId) return false;
-    this.paneLayout = scaled.layout;
-    series.paneId = created.paneId;
-    series.scaleId = scaled.scaleId;
-    series.normalization = "price";
-    this._syncPaneLayout();
-    this._ensureComparePaneSource(created.paneId);
-    this._relayout();
-    this._buildCompareOverlays(true);
-    this._invalidate("full");
-    this._persistStateSoon();
-    return true;
-  }
-
   startReplay(cursor?: number): ReplaySnapshot | null {
     if (!this.store.length) return null;
     this.replay = new ReplayController(this.store.bars, cursor);
     this._prepareSeries();
     this._evaluateStudies(true);
-    this._buildCompareOverlays();
     if (this.layout) this._relayout();
     this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this._invalidate("full");
@@ -1269,7 +1084,6 @@ export class AtlasChart {
     this.replay = null;
     this._prepareSeries();
     this._evaluateStudies(true);
-    this._buildCompareOverlays();
     if (this.layout) this._relayout();
     this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this._invalidate("full");
@@ -1281,7 +1095,6 @@ export class AtlasChart {
     const snapshot = this.replay.seek(cursor);
     this._prepareSeries();
     this._evaluateStudies(true);
-    this._buildCompareOverlays();
     if (wasAtRight) this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
     this.timeScale.clampToData(this._seriesLength());
     this._invalidate("full");
@@ -1736,20 +1549,6 @@ export class AtlasChart {
     );
     this.paneLayout = result.layout;
     this.studyInstances = result.studies;
-    const comparePanes = new Set(
-      this.compareSeries
-        .map((series) => series.paneId)
-        .filter(
-          (paneId): paneId is string =>
-            Boolean(paneId && paneId !== MAIN_PANE_ID && this.paneLayout.panes.some((pane) => pane.id === paneId)),
-        ),
-    );
-    for (const paneId of comparePanes) this._ensureComparePaneSource(paneId);
-    for (const [paneId, dispose] of this._comparePaneSources) {
-      if (comparePanes.has(paneId)) continue;
-      dispose();
-      this._comparePaneSources.delete(paneId);
-    }
   }
 
   private _computeLayout(width: number, height: number): ChartLayout {
@@ -2080,8 +1879,7 @@ export class AtlasChart {
         this.timeScale.scrollToLatest(this._seriesLength(), this._defaultVisibleBars());
       }
       this._evaluateStudies(true);
-      this._buildCompareOverlays();
-      this._attachSubscription();
+        this._attachSubscription();
       this._setLoading(false);
       this._invalidate("full");
       this.emit("symbol", { symbol: this.symbol, timeframe: this.timeframe });
@@ -2363,14 +2161,6 @@ export class AtlasChart {
           if (evaluation.instance.scaleId !== scaleState.id) continue;
           values.push(...collectStudyScaleValues(evaluation, visible, this.preparedSeries));
         }
-        for (const overlay of this.compareOverlays) {
-          if (overlay.scaleId !== scaleState.id || overlay.paneId !== pane.id) continue;
-          for (const bar of overlay.bars) {
-            for (const value of [bar.open, bar.high, bar.low, bar.close]) {
-              if (value != null && Number.isFinite(value)) values.push(value);
-            }
-          }
-        }
         if (scaleState.mode === "bounded") {
           scale.setPriceRange(0, 100, 0.04);
         } else if (scaleState.mode === "volume") {
@@ -2399,7 +2189,6 @@ export class AtlasChart {
     if (this.studyInstances.some((instance) => ["vpvr", "vpfr", "svp", "avwap"].includes(instance.type))) {
       this._evaluateStudies();
     }
-    if (this.compareSeries.length) this._buildCompareOverlays();
     const goldenOption = chartTypeOption(this.chartType);
     this.priceScale.labelMode = goldenOption.axisFormat;
     this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
@@ -2427,21 +2216,6 @@ export class AtlasChart {
     const mainScaleState = this._mainScaleState();
     const scaleSeriesOnly = mainScaleState?.scaleSeriesOnly === true;
     if (!scaleSeriesOnly && this.chartType !== "drawdown") {
-      // Compare overlays are already mapped into the primary price domain.
-      for (const overlay of this.compareOverlays) {
-        if (overlay.scaleId !== undefined) continue;
-        if (overlay.baseline != null && Number.isFinite(overlay.baseline)) {
-          low = Math.min(low, overlay.baseline);
-          high = Math.max(high, overlay.baseline);
-        }
-        for (const bar of overlay.bars) {
-          for (const value of [bar.open, bar.high, bar.low, bar.close]) {
-            if (value == null || !Number.isFinite(value)) continue;
-            low = Math.min(low, value);
-            high = Math.max(high, value);
-          }
-        }
-      }
       for (const evaluation of this.studyEvaluations) {
         if (!studyContributesToMainAutoscale(evaluation)) continue;
         if (evaluation.instance.paneId !== MAIN_PANE_ID) continue;
@@ -2599,7 +2373,6 @@ export class AtlasChart {
       chartType: this.chartType,
       visible: this.visible,
       studyEvaluations: this.studyEvaluations,
-      compareOverlays: this.compareOverlays,
       timeframe: this.timeframe,
       timezone: symbolSession(this.symbol).timezone,
       session: symbolSession(this.symbol),
@@ -4062,7 +3835,6 @@ export class AtlasChart {
       panes: this.paneLayout.panes.map((pane) => ({
         ...pane,
         studyIds: [...pane.studyIds],
-        ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
         scales: pane.scales.map((scale) => ({ ...scale })),
       })),
     };
@@ -4930,7 +4702,6 @@ export class AtlasChart {
       drawingTools: DRAWING_TOOLS.map((tool) => tool.type),
       timeframes: [...this._feedTimeframeConfig.supportedTimeframes],
       panes: true,
-      compare: true,
       replay: true,
       alerts: this.alertProvider !== null,
       customStudies: false,
@@ -5199,8 +4970,7 @@ export class AtlasChart {
         this.timeScale.firstBar += added;
         this._prepareSeries();
         this._evaluateStudies(true);
-        this._buildCompareOverlays();
-        this.timeScale.clampToData(this._seriesLength());
+            this.timeScale.clampToData(this._seriesLength());
         this._invalidate("full");
         this._legendKey = "";
         this._updateLegend(this.hover?.index ?? null);
@@ -5279,8 +5049,6 @@ export class AtlasChart {
     this.telemetry.record("chart.destroy", { symbol: this.symbol, timeframe: formatTimeframe(this.timeframe) });
     this.destroyed = true;
     this.loadToken += 1;
-    for (const dispose of this._comparePaneSources.values()) dispose();
-    this._comparePaneSources.clear();
     this._feedAbort?.abort();
     this._feedAbort = null;
     if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);

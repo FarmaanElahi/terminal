@@ -16,7 +16,6 @@ import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, normali
 import type { ChartSettings } from "./chart-settings.js";
 import type { StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
 import type { PaneLayoutState } from "./pane-layout.js";
-import type { CompareDocument } from "./document.js";
 import type { ChartType, Drawing, PriceScaleMode, Timeframe } from "./types.js";
 import { MIN_BAR_SPACING } from "./scale.js";
 import { formatTimeframe, parseTimeframe, timeframeEquals } from "./timeframe.js";
@@ -92,7 +91,6 @@ export interface WorkspaceCellState {
   chartTypeOptions: ChartTypeOptions;
   studyInstances: StudyInstance[];
   /** Compare overlays, rehydrated from the feed on mount. */
-  compare: CompareDocument[];
   settings: ChartSettings;
   viewport: WorkspaceViewport | null;
   /** Per-cell pane order/heights/collapse/scales, persisted with the workspace. */
@@ -220,7 +218,6 @@ function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
     timeframe: typeof cell.timeframe === "string" ? cell.timeframe : { ...cell.timeframe },
     chartTypeOptions: { ...cell.chartTypeOptions },
     studyInstances: cell.studyInstances.map(cloneStudy),
-    compare: (cell.compare ?? []).map((item) => ({ ...item })),
     settings: cloneChartSettings(cell.settings),
     viewport: cell.viewport ? { ...cell.viewport } : null,
     paneLayout: cell.paneLayout
@@ -229,7 +226,6 @@ function cloneCell(cell: WorkspaceCellState): WorkspaceCellState {
           panes: cell.paneLayout.panes.map((pane) => ({
             ...pane,
             studyIds: [...pane.studyIds],
-            ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
             scales: pane.scales.map((scale) => ({ ...scale })),
           })),
         }
@@ -410,7 +406,6 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     scaleMode: "linear",
     chartTypeOptions: {},
     studyInstances: [],
-    compare: [],
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
     viewport: null,
     paneLayout: null,
@@ -422,7 +417,6 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
     ...overrides,
     chartTypeOptions: { ...(overrides.chartTypeOptions ?? {}) },
     studyInstances: studies.map(cloneStudy),
-    compare: (overrides.compare ?? []).map((item) => ({ ...item })),
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, overrides.settings ?? {}),
     viewport: overrides.viewport ? { ...overrides.viewport } : null,
     paneLayout: overrides.paneLayout
@@ -431,7 +425,6 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
           panes: overrides.paneLayout.panes.map((pane) => ({
             ...pane,
             studyIds: [...pane.studyIds],
-            ...(pane.compareIds ? { compareIds: [...pane.compareIds] } : {}),
             scales: pane.scales.map((scale) => ({ ...scale })),
           })),
         }
@@ -633,32 +626,6 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
   const studyInstances = Array.isArray(value.studyInstances)
     ? value.studyInstances.map(parseStudy).filter((study): study is StudyInstance => study !== null)
     : undefined;
-  const compare = Array.isArray(value.compare)
-    ? value.compare
-        .filter((item): item is Record<string, unknown> =>
-          isRecord(item) && typeof item.id === "string" && typeof item.symbol === "string")
-        .map((item): CompareDocument => {
-          const renderType =
-            item.renderType === "line" ||
-            item.renderType === "columns" ||
-            item.renderType === "ohlc" ||
-            item.renderType === "candle"
-              ? item.renderType
-              : "line";
-          return {
-            id: item.id as string,
-            symbol: item.symbol as string,
-            normalization:
-              item.normalization === "price" || item.normalization === "difference"
-                ? item.normalization
-                : "percent",
-            color: typeof item.color === "string" ? item.color : "#7DA9D8",
-            renderType,
-            ...(typeof item.paneId === "string" ? { paneId: item.paneId } : {}),
-            ...(typeof item.scaleId === "string" ? { scaleId: item.scaleId } : {}),
-          };
-        })
-    : undefined;
   const settings = isRecord(value.settings)
     ? normalizeChartSettings(value.settings)
     : mergeChartSettings(DEFAULT_CHART_SETTINGS, {});
@@ -676,7 +643,6 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
       ? { chartTypeOptions: value.chartTypeOptions as ChartTypeOptions }
       : {}),
     ...(studyInstances !== undefined ? { studyInstances } : {}),
-    ...(compare !== undefined ? { compare } : {}),
     settings,
     viewport: parseViewport(value.viewport),
     paneLayout: rawPaneLayout
@@ -693,9 +659,6 @@ function parseCell(value: unknown, index: number, usedIds: Set<string>): Workspa
                   studyIds: Array.isArray(pane.studyIds)
                     ? pane.studyIds.filter((id): id is string => typeof id === "string")
                     : [],
-                  ...(Array.isArray(pane.compareIds)
-                    ? { compareIds: pane.compareIds.filter((id): id is string => typeof id === "string") }
-                    : {}),
                   scales: Array.isArray(pane.scales)
                     ? pane.scales
                         .filter((scale): scale is Record<string, unknown> => isRecord(scale) && typeof scale.id === "string")

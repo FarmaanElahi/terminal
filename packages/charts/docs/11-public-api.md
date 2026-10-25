@@ -13,7 +13,6 @@ const chart = new AtlasChart(hostElement, {
   chartType: "candle",
   theme: "dark",
   studyInstances: [],
-  compare: [],
   persistence: { key: "chart:drawings:v1" },
   onLegend: (payload) => {},
   onStatus: (payload) => {},
@@ -33,7 +32,7 @@ storage reads or writes. `storageKey` is a deprecated alias for
 | `whenReady()` | Resolves after the first usable frame; rejects with `AtlasChartError` on a fatal initial load or `destroy()`. |
 | `on(event, handler)` | Canonical typed subscription; returns an idempotent `Unsubscribe`. The constructor `on<Event>` callbacks remain as a compatibility surface. |
 | `getState()` | Synchronous host-chrome snapshot: `version`, `ready`, `readyState`, `loading`, `symbol`, `timeframe`, `chartType`, `theme`, `viewport`, `panes`, `legend`, `status`, `capabilities`, `persistence`. |
-| `getCapabilities()` | Read-only feature inventory: chart types, study IDs, drawing tools, timeframes, panes/compare/replay/alerts/custom-study support. |
+| `getCapabilities()` | Read-only feature inventory: chart types, study IDs, drawing tools, timeframes, panes/replay/alerts/custom-study support. |
 | `getStudyCatalog()` / `getDrawingTools()` / `getChartTypes()` / `getShortcuts()` | Metadata-only catalogs for host chrome; no calculator or renderer functions. |
 | `getBars()` / `getDrawings()` / `getStudies()` | Read-only snapshots; mutating them does not mutate chart state. |
 | `editor` | Coalesced drawing-edit sub-API: `begin`, `preview`, `commit`, `cancel`, `bounds`, `pointAt`. |
@@ -129,11 +128,10 @@ with the drawing id and type. The reference shell selects it and opens the
 applicable settings tabs. Hovered anchors are exposed to the renderer through
 `RenderState.hoveredHandle`.
 
-### Compare, replay, alerts, and documents
+### Replay, alerts, and documents
 
 | Method | Purpose |
 | --- | --- |
-| `setCompareSeries(series)` | Add aligned compare series with percent/price/difference normalization. |
 | `startReplay(cursor?)` | Hide future bars and recompute prepared series/studies. |
 | `seekReplay(index)` / `stepReplay(delta)` | Move the replay cursor. |
 | `getReplay()` / `stopReplay()` | Snapshot or exit replay. |
@@ -323,10 +321,9 @@ chart-type inputs, returns the scale mode to linear, and restores every group.
 - `DrawingDocument { version: 2, byKey }` (v1 documents are migrated on parse)
 - `DrawingStyle { color, width, dash, fillColor, fillOpacity, text*, arrowSize, extend*, endpoint*, stats* }`
 - `DrawingEditSession` coalesces previews into one before/after snapshot
-- `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, compare, settings, paneLayout }`
+- `ChartDocumentV1 { version, symbol, timeframe, chartType, theme, studies, drawings, settings, paneLayout }`
 - `WorkspaceState { version, layout, cells, activeCellId, sync, tracks }`
 - `WorkspaceCellState` persists its own `paneLayout` per cell; pane layout is not synchronized across cells.
-- `CompareSeries { id, symbol, bars, normalization, color }`
 - `AlertDefinition` from `@terminal/alerts-core`: explicit operands, `crossesAbove|Below|crosses`, trigger mode, display, state, and history metadata.
 - `AlertLineChip { text, lineY, x, y, width, height, trash }` — shared renderer/hit-test geometry.
 - `shouldRevealChartToolbar(point, bounds, options)` / `normalizeLegendCollapsed(value)` — pure per-cell chrome helpers in `core/chart-chrome`.

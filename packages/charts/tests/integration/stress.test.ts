@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { buildCompareOverlay } from "../../src/core/compare.js";
 import { generateDailyBars, normalizeBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import { parseChartDocument } from "../../src/core/document.js";
 import { ReplayController } from "../../src/core/replay.js";
@@ -41,7 +40,7 @@ describe("stress and fuzz", () => {
     expect(evaluations.every((evaluation) => evaluation.durationMs < 1000)).toBe(true);
   });
 
-  it("keeps replay and compare stable across random seeks", () => {
+  it("keeps replay stable across random seeks", () => {
     const replay = new ReplayController(bars, 9_000);
     let seed = 7;
     const random = (): number => {
@@ -54,8 +53,6 @@ describe("stress and fuzz", () => {
       expect(snapshot.cursor).toBe(next);
       expect(replay.bars.length).toBe(next + 1);
     }
-    const overlay = buildCompareOverlay(replay.bars, { id: "spy", symbol: "SPY", bars }, 100);
-    expect(overlay.points.length).toBe(replay.bars.length);
   });
 
   it("rejects malformed documents and leaves valid ones parseable", () => {

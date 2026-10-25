@@ -64,7 +64,7 @@ describe("sessions", () => {
 });
 
 describe("chart documents", () => {
-  it("round trips settings, studies, drawings, and compare metadata", () => {
+  it("round trips settings, studies, and drawings", () => {
     const document = createChartDocument({
       symbol: "NVDA",
       timeframe: "1D",
@@ -94,7 +94,6 @@ describe("chart documents", () => {
           },
         ],
       },
-      compare: [{ id: "spy", symbol: "SPY", normalization: "percent", color: "#fff", renderType: "candle" }],
       createdAt: 123,
     });
     const parsed = parseChartDocument(serializeChartDocument(document));

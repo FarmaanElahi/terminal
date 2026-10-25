@@ -116,7 +116,6 @@ describe("AtlasChart host contract", () => {
     expect(chart.version()).toBe(ATLAS_CHART_API_VERSION);
     expect(chart.getCapabilities()).toMatchObject({
       panes: true,
-      compare: true,
       replay: true,
       alerts: false,
       customStudies: false,

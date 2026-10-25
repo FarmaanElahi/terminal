@@ -1057,7 +1057,12 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 12. **Study panes and visual goldens.** Study panes retain legacy range padding in Step 2; height margins there are Step 2b. The main 10/8 default changed `initial-dark` from `70/44` to `68/46`; the five provisional T12 goldens were refreshed and are stable (25/25).
 13. **Public page volatility.** The live chart is a continuously changing product. Observations are pinned to 2026-10-24 and the listed screenshots; they are not a stable oracle for future builds.
 
-### 9.0 Compare model evidence (REA, 2026-10-25)
+### 9.0 Compare model evidence (REA, 2026-10-25; implementation removed)
+
+> Atlas compare rendering/API was removed on 2026-10-25 to avoid maintaining a
+divergent source. The evidence below is retained for the planned study/indicator
+reimplementation.
+
 
 REA analyzed the captured TradingView bundles (`ev_81af3f8006170d91083f681ad32021a7d3a722f26d62eb874fa79f89700268ae`,
 parent `ev_a6b2bb5ae8b42fc7ce6620b3e483b8e5556a0ada24896597adc70d7079b3cb34`).
@@ -1086,7 +1091,7 @@ main pane by default; compare-as-overlay is a distinct Overlay study with an
 `as-series` price scale. Independent pane/scale UI for standard Compare was not
 observed in this capture.
 
-### 9.0a Compare placement UI evidence (2026-10-25)
+### 9.0a Compare placement UI evidence (historical, 2026-10-25)
 
 A user-provided TradingView screenshot shows the compare symbol row exposing
 three explicit actions:
@@ -1102,7 +1107,7 @@ through the compare row. Compare-only panes are represented by
 restores the main pane. `createComparePane()` provides the engine seam, and
 `paneId`/`scaleId`/`compareIds` round-trip through chart and workspace documents.
 
-### 9.0b Architectural divergence note (2026-10-25)
+### 9.0b Architectural divergence note (historical, 2026-10-25)
 
 The compare placement behavior now matches the observed TradingView modes, but
 the implementation is **not architecture-parity yet**:
@@ -1117,7 +1122,7 @@ the implementation is **not architecture-parity yet**:
   implementation is ready. Current compare placement/rendering remains a
   transitional Atlas divergence, not architectural parity.
 
-### 9.1 Compare scale capability blocker (2026-10-25)
+### 9.1 Compare scale capability blocker (historical, 2026-10-25)
 
 Verified current behavior against the compare/scale code and targeted tests
 (`compare.test.ts`, `scale-runtime.test.ts`, `pipeline.test.ts`):

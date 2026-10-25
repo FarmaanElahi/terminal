@@ -108,7 +108,6 @@ describe("pane scale clipping", () => {
       chartType: "candle",
       visible,
       studyEvaluations: [],
-      compareOverlays: [],
       timeframe: "1D",
       timezone: "UTC",
       symbol: "TEST",

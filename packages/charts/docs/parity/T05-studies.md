@@ -1258,6 +1258,15 @@ Each item carries `displayTargets`, `alertable`, `bounds`, and `paneId`.
 “shared render items for paint/hit” requirement and removes the duplicate
 geometry in `study-hit-test.ts`.
 
+**TradingView adjustment (2026-10-25, §13):** the target is not one chart-wide
+switch over a single geometry union. TradingView creates one pane view per study
+plot; each view owns its item array and returns a plot-type renderer. The
+renderer owns both `draw` and `hitTest` over that array, and composite hit
+testing walks views in reverse with an explicit target priority. Atlas should
+keep the common item envelope below for source/cache ownership, but implement
+per-plot views and renderer-owned draw/hit rather than centralizing all geometry
+in `drawStudyEvaluations`.
+
 #### 5.1.7 Invalidation matrix
 
 | Change | Calculation | Render items | Notes |
@@ -1675,3 +1684,68 @@ Limitations:
 - Incremental tail splice and shared study render items remain T05b work.
 - Worker timing/budget curves are not yet measured; the T12 targets are still
   targets.
+
+
+## 13. TradingView verification for shared study render items (2026-10-25)
+
+Question: does the proposed T05b shared study render-item model match how
+TradingView separates study output, paint, and hit testing?
+
+Evidence: focused REA `analyze_javascript_application` over five captured
+bundles — `study-pane-views.e7d85f26dc39cebc7346.js`, `59000…`,
+`86500…`, `39352…`, and `studies…`. Complete analysis:
+`ev_84e6bc36503605da1e7b64c65d2cbe7a6f77181260325af346daefb946ab37cf`;
+summary view:
+`ev_881f3b6fe55d86507f6b2c3ed3b7192fdbdedf817c4d720bbf8b6c3458802279`.
+Shipped-artifact, static analysis only; 361 files were outside the selected
+scope and runtime behavior was not observed.
+
+Observed:
+
+- Study plots are per-plot pane views. `59000…@119573` `_createViews()` creates
+  plot, fill, band, price-axis, and label views; `usePlotsZOrder` assigns their
+  slots. `study-pane-views` contains multiple views with `_items`, `items()`, and
+  `renderer()`; `86500…@4645` `StudyPaneViewInplaceUpdatable` exposes the same
+  item/renderer contract.
+- Plot renderers own both paint and hit testing over the same item array.
+  `86500…@769` and `@1970` iterate `this._data.items` in `hitTest`; the
+  corresponding `_drawImpl` consumes the same items. `study-pane-views@40810`
+  shows a background/colorer renderer over `items`; its `hitTest` is deliberately
+  null for that output class.
+- Composite hit testing walks child renderers in reverse paint order and keeps
+  the highest `target()` priority, not the first hit (`studies…@19992`). Paint
+  iterates forward.
+- Study views use an in-place update path: they merge invalidation, patch items
+  from a first index, and keep cached renderers; this is the same
+  `StudyPaneViewInplaceUpdatable` contract already recorded in T03.
+- Study item arrays carry a visible item range (for example
+  `visibleItemsRange`) so paint and hit can restrict work to the same window.
+
+Alignment with Atlas:
+
+- **Matches:** per-plot item identity, shared geometry for paint/hit, per-plot
+  z-order, reverse hit order with target priority, cached renderers, and
+  windowed item updates.
+- **Adjustment:** do not make `StudyRenderItem[]` a central chart-wide geometry
+  switch consumed by every plot type. Use a common Atlas item envelope for
+  ownership/caching, but keep per-plot views and plot-type renderers as the
+  draw/hit owners.
+- **Not copied:** TradingView’s built-in studies are server-side Pine results;
+  Atlas calculates locally and optionally in a browser worker. The render/pane
+  contract is the parity target, not the calculation transport.
+
+Limits and custom indicators:
+
+- The captured page is the tradingview.com chart, not the Charting Library
+  distribution. Its bundles do not contain `custom_indicators_getter`.
+- The documented Charting Library custom-indicator contract is host-registered
+  JavaScript (`custom_indicators_getter`, `metainfo`, `constructor.init/main`);
+  native built-ins are Pine studies. They share the study UI/pane contract, but
+  the captured bundles do not prove identical execution or data-access
+  capabilities.
+- `request.security` is a Pine/native-study data feature in the available
+  evidence. We did not observe an equivalent host-JS indicator API. A shared
+  native/script data broker is therefore an explicit Atlas requirement for
+  one-to-one capability, not a claim of observed TradingView custom-JS parity.
+- Static analysis cannot prove live hit order, rendered geometry, or custom
+  indicator behavior; those still require controlled-replay fixtures.

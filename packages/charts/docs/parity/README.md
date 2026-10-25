@@ -14,7 +14,7 @@ Template: `TEMPLATE.md`
 | T03 | Render/invalidation/DPR | complete | PASS | T03a/b + stage-B primitive | T03c pane wiring |
 | T04 | Chart types/volume/themes | pending | — | — | — |
 | T05 | Study runtime/values | complete | CONDITIONAL PASS | T05a + cache/viewport/profile slices | worker/tail; indicator axis/price-line parity blocked |
-| T06 | Panes/compare/sessions/replay | pending | — | compare UI behavior aligned; Atlas compare source is a transitional divergence | compare study-model migration; sessions/replay audit |
+| T06 | Panes/compare/sessions/replay | pending | — | compare UI behavior aligned | compare study-model migration deferred; sessions/replay audit |
 | T07 | Gestures/commands | complete | PASS | T07a/b + history/cursor/splitter/pinch/wheel-mode/collapse | platform/selection polish; no inertia |
 | T08 | Drawings/geometry/tools | complete | CONDITIONAL PASS | T08a/b/c/d; DrawingSource wired | live-gated UI/group/alerts |
 | T09 | UI contract/legend/settings | complete | PASS | committed | plan-gated surfaces |

@@ -1112,9 +1112,10 @@ the implementation is **not architecture-parity yet**:
   pane-scoped `pane:<id>:compare` render target.
 - The pane target currently shares the stage-A `data` layer; it is a bridge, not
   TradingView’s pane-view model.
-- Do not extend this custom compare source further. Next architectural step is
-  a study-like Compare source with a secondary-symbol data input, or an explicit
-  accepted divergence.
+- Do not extend this custom compare source further.
+- The Compare-as-study migration is **deferred** until the study/indicator
+  implementation is ready. Current compare placement/rendering remains a
+  transitional Atlas divergence, not architectural parity.
 
 ### 9.1 Compare scale capability blocker (2026-10-25)
 

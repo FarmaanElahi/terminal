@@ -6,6 +6,9 @@ import type { StudyDefinition, StudyEvaluation, StudyPlotType } from "../../src/
 import type { Bar, ChartLayout } from "../../src/core/types.js";
 import { THEMES } from "../../src/render/renderer.js";
 import {
+  buildStudyBackgroundItems,
+  buildStudyLevelItems,
+  buildStudyProfileItems,
   buildStudyRenderItems,
   cachedStudyRenderItems,
   drawStudyRenderItems,
@@ -196,5 +199,51 @@ describe("study render-item cache", () => {
     const movedState = { ...firstState, visible: { from: 0, to: 1 } };
     const moved = cachedStudyRenderItems(movedState, item, layout.main, priceScale);
     expect(moved).not.toBe(first);
+  });
+});
+
+describe("study background and level items", () => {
+  it("projects background flags into paint items", () => {
+    const background = evaluation("background", "bgcolor", [1, null, 1]);
+    const items = buildStudyBackgroundItems(state(background), background, layout.main);
+    expect(items).toHaveLength(2);
+    expect(items.every((item) => item.kind === "background")).toBe(true);
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("fillRect");
+  });
+
+  it("projects horizontal levels into paint items", () => {
+    const level = evaluation("level", "line", [20]);
+    level.result.levels = [{ value: 20, label: "Level", color: "accent" }];
+    const items = buildStudyLevelItems(state(level), level, layout.main, priceScale);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind).toBe("level");
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("lineTo");
+    expect(paint.calls).toContain("fillText");
+  });
+});
+
+describe("study profile items", () => {
+  it("projects profile bins and value-area lines", () => {
+    const profile = evaluation("profile", "line", []);
+    profile.result.profile = {
+      bins: [
+        { price: 10, volume: 100 },
+        { price: 20, volume: 50 },
+      ],
+      pointOfControl: 10,
+      valueAreaHigh: 20,
+      valueAreaLow: 10,
+    };
+    const items = buildStudyProfileItems(state(profile), profile, layout.main, priceScale);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.kind).toBe("profile");
+    const paint = recordingContext();
+    drawStudyRenderItems(paint.ctx, items);
+    expect(paint.calls).toContain("fillRect");
+    expect(paint.calls).toContain("stroke");
   });
 });

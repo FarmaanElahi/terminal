@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot render items, and plot item cache implemented; T05b graph/profile/table items and incremental tail pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile render items, and plot item cache implemented; T05b drawings/tables/synthetic/band items and incremental tail pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1899,21 +1899,26 @@ Implemented the first shared render-item slice for study plots:
   prepared-series identity/revision, time-scale revision/bar spacing, scale
   identity/revision, pane, visible range, and chart type. The hit path scans
   cached items in reverse z-order.
+- `buildStudyBackgroundItems` projects `bgcolor` cells into background items.
+- `buildStudyLevelItems` projects horizontal levels into line/label items.
+- `buildStudyProfileItems` projects profile bins, VAH/VAL, and POC lines into a
+  shared profile item.
 
 Coverage and tests:
 
 - `tests/unit/study-render-items.test.ts` covers projected paths, area fills,
-  columns, markers, chars, glyphs, paint calls, and cache reuse/invalidation.
+  columns, markers, chars, glyphs, backgrounds, levels, profiles, paint calls,
+  and cache reuse/invalidation.
 - `tests/unit/study-hit-test.test.ts` now includes paint-item/hit parity for the
   exact projected path.
-- Full suite: 72 files / 554 tests.
+- Full suite: 72 files / 557 tests.
 - Visual `study-overlay` remains pixel-identical. The full visual smoke remains
   4/5 due to the pre-existing `drawing` toolbar baseline drift documented in the
   worker slice; this render-item slice does not touch that baseline.
 
 Still pending:
 
-- item variants/caching for backgrounds, bands, profiles, levels, synthetic
-  OHLC, indicator drawings, and tables;
+- item variants for bands, synthetic OHLC, indicator drawings, tables, and
+  legacy markers;
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.

@@ -179,5 +179,6 @@ function hitRenderItem(item: StudyRenderItem, point: Point): boolean {
   if (item.kind === "glyph") {
     return Math.hypot(point.x - item.x, point.y - item.y) <= item.radius + 3;
   }
+  if (item.kind === "background" || item.kind === "level" || item.kind === "profile") return false;
   return Math.hypot(point.x - item.x, point.y - item.y) <= item.size + 4;
 }

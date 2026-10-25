@@ -147,6 +147,32 @@ export type StudyRenderItem =
       size: number;
       color: string;
       backgroundColor: string | null;
+    })
+  | (StudyRenderItemBase & {
+      kind: "background";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      color: string;
+      opacity: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "level";
+      x1: number;
+      x2: number;
+      y: number;
+      color: string;
+      width: number;
+      dash: number[];
+      label: string | null;
+      labelX: number;
+      labelY: number;
+    })
+  | (StudyRenderItemBase & {
+      kind: "profile";
+      bins: { x: number; y: number; width: number; height: number; color: string; opacity: number }[];
+      lines: { x1: number; x2: number; y: number; color: string; dash: number[] }[];
     });
 
 function styleFor(evaluation: StudyEvaluation, plotId: string): EffectiveStudyPlotStyle | null {
@@ -381,54 +407,6 @@ function fillBetween(
   ctx.closePath();
   ctx.fillStyle = color;
   ctx.fill();
-}
-
-function drawProfile(
-  ctx: CanvasRenderingContext2D,
-  state: StudyPaintState,
-  evaluation: StudyEvaluation,
-  pane: PaneRect,
-  scale: PriceScale,
-): void {
-  const profile = evaluation.result.profile;
-  if (!profile || !profile.bins.length) return;
-  const max = Math.max(1, ...profile.bins.map((bin) => bin.volume));
-  const width = Math.max(40, state.layout.plotRight * 0.22);
-  const left = state.layout.plotRight - width - 8;
-  const low = profile.valueAreaLow;
-  const high = profile.valueAreaHigh;
-  const inValueArea = (price: number): boolean =>
-    low != null && high != null && price >= Math.min(low, high) && price <= Math.max(low, high);
-  ctx.save();
-  for (const bin of profile.bins) {
-    const y = scale.toY(bin.price);
-    const barWidth = (bin.volume / max) * width;
-    const active = inValueArea(bin.price);
-    ctx.globalAlpha = active ? 1 : 0.5;
-    ctx.fillStyle = active ? state.theme.accentSoft : state.theme.seriesSoft;
-    ctx.fillRect(state.layout.plotRight - barWidth, y - 1.5, barWidth, 3);
-  }
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = state.theme.accent;
-  ctx.setLineDash([3, 3]);
-  for (const value of [low, high]) {
-    if (value == null) continue;
-    const y = scale.toY(value);
-    ctx.beginPath();
-    ctx.moveTo(left, y);
-    ctx.lineTo(state.layout.plotRight, y);
-    ctx.stroke();
-  }
-  if (profile.pointOfControl != null) {
-    const y = scale.toY(profile.pointOfControl);
-    ctx.strokeStyle = state.theme.accentText;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(left, y);
-    ctx.lineTo(state.layout.plotRight, y);
-    ctx.stroke();
-  }
-  ctx.restore();
 }
 
 function drawStaticBands(
@@ -771,35 +749,7 @@ export function drawStudyBackgrounds(ctx: CanvasRenderingContext2D, state: Study
     if (!config.visible || config.band) continue;
     const pane = paneFor(state.layout, evaluation);
     if (!pane || pane.visible === false) continue;
-    const width = Math.max(1, Math.round(barSlotWidth(state.timeScale.barSpacing)));
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(
-      state.layout.plotLeft ?? 0,
-      pane.top,
-      state.layout.plotRight - (state.layout.plotLeft ?? 0),
-      Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top),
-    );
-    ctx.clip();
-    for (const plot of evaluation.definition.plots) {
-      const style = config.plots[plot.id];
-      if (!style || style.visible === false || style.type !== "bgcolor") continue;
-      const result = evaluation.result.plots[plot.id];
-      if (!result) continue;
-      const hasFlags = result.values.some((value) => value != null);
-      for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
-        const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
-        const flag = finiteSample(result.values, index);
-        if (hasFlags && (flag == null || flag <= 0)) continue;
-        const color = sample(result.colors, index) ?? (hasFlags ? style.color : null);
-        if (!color) continue;
-        const x = state.timeScale.xForIndex(displayIndex) - width / 2;
-        ctx.globalAlpha = clamp(style.opacity ?? 1, 0, 1);
-        ctx.fillStyle = resolveStudyColor(state.theme, color);
-        ctx.fillRect(x, pane.top, width, Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top));
-      }
-    }
-    ctx.restore();
+    drawStudyRenderItems(ctx, buildStudyBackgroundItems(state, evaluation, pane));
   }
 }
 
@@ -1329,6 +1279,159 @@ export function buildStudyRenderItems(
 
 /** Paint the exact items that hit testing consumes. */
 
+export function buildStudyBackgroundItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+): StudyRenderItem[] {
+  if (evaluation.error) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const width = Math.max(1, Math.round(barSlotWidth(state.timeScale.barSpacing)));
+  const height = Math.max(0, Math.min(pane.bottom, state.layout.plotBottom) - pane.top);
+  const items: StudyRenderItem[] = [];
+  let z = 0;
+  for (const plot of evaluation.definition.plots) {
+    const style = config.plots[plot.id];
+    if (!style || style.visible === false || style.type !== "bgcolor") continue;
+    const result = evaluation.result.plots[plot.id];
+    if (!result) continue;
+    const hasFlags = result.values.some((value) => value != null);
+    for (let displayIndex = state.visible.from; displayIndex <= state.visible.to; displayIndex += 1) {
+      const index = sampleIndex(state.series, displayIndex, style.offset ?? 0);
+      const flag = finiteSample(result.values, index);
+      if (hasFlags && (flag == null || flag <= 0)) continue;
+      const color = sample(result.colors, index) ?? (hasFlags ? style.color : null);
+      if (!color) continue;
+      items.push({
+        kind: "background",
+        studyId: evaluation.instance.id,
+        type: evaluation.instance.type,
+        plotId: plot.id,
+        plotType: "bgcolor",
+        z: z++,
+        bounds: {
+          left: state.timeScale.xForIndex(displayIndex) - width / 2,
+          top: pane.top,
+          right: state.timeScale.xForIndex(displayIndex) + width / 2,
+          bottom: pane.top + height,
+        },
+        x: state.timeScale.xForIndex(displayIndex) - width / 2,
+        y: pane.top,
+        width,
+        height,
+        color: resolveStudyColor(state.theme, color),
+        opacity: clamp(style.opacity ?? 1, 0, 1),
+      });
+    }
+  }
+  return items;
+}
+
+export function buildStudyLevelItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+  scale: PriceScale,
+): StudyRenderItem[] {
+  if (evaluation.error || !evaluation.result.levels) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const items: StudyRenderItem[] = [];
+  let z = 0;
+  for (const level of evaluation.result.levels) {
+    const y = scale.toY(level.value);
+    if (y < pane.top || y > pane.bottom) continue;
+    const color = resolveStudyColor(state.theme, level.color ?? "muted");
+    items.push({
+      kind: "level",
+      studyId: evaluation.instance.id,
+      type: evaluation.instance.type,
+      plotId: "",
+      plotType: "level",
+      z: z++,
+      bounds: { left: 0, top: y, right: state.layout.plotRight, bottom: y },
+      x1: 0,
+      x2: state.layout.plotRight,
+      y,
+      color,
+      width: level.width ?? 1,
+      dash: level.dashed === false ? [] : [4, 4],
+      label: level.label ?? null,
+      labelX: state.layout.plotRight - 8,
+      labelY: y - 3,
+    });
+  }
+  return items;
+}
+
+export function buildStudyProfileItems(
+  state: StudyPaintState,
+  evaluation: StudyEvaluation,
+  pane: PaneRect,
+  scale: PriceScale,
+): StudyRenderItem[] {
+  const profile = evaluation.result.profile;
+  if (!profile || evaluation.error || !profile.bins.length) return [];
+  const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
+  if (!config.visible || config.band) return [];
+  const max = Math.max(1, ...profile.bins.map((bin) => bin.volume));
+  const width = Math.max(40, state.layout.plotRight * 0.22);
+  const left = state.layout.plotRight - width - 8;
+  const low = profile.valueAreaLow;
+  const high = profile.valueAreaHigh;
+  const inValueArea = (price: number): boolean =>
+    low != null && high != null && price >= Math.min(low, high) && price <= Math.max(low, high);
+  const bins = profile.bins.map((bin) => {
+    const barWidth = (bin.volume / max) * width;
+    const active = inValueArea(bin.price);
+    return {
+      x: state.layout.plotRight - barWidth,
+      y: scale.toY(bin.price) - 1.5,
+      width: barWidth,
+      height: 3,
+      color: active ? state.theme.accentSoft : state.theme.seriesSoft,
+      opacity: active ? 1 : 0.5,
+    };
+  });
+  const lines: { x1: number; x2: number; y: number; color: string; dash: number[] }[] = [];
+  for (const value of [low, high]) {
+    if (value == null) continue;
+    lines.push({
+      x1: left,
+      x2: state.layout.plotRight,
+      y: scale.toY(value),
+      color: state.theme.accent,
+      dash: [3, 3],
+    });
+  }
+  if (profile.pointOfControl != null) {
+    lines.push({
+      x1: left,
+      x2: state.layout.plotRight,
+      y: scale.toY(profile.pointOfControl),
+      color: state.theme.accentText,
+      dash: [3, 3],
+    });
+  }
+  return [{
+    kind: "profile",
+    studyId: evaluation.instance.id,
+    type: evaluation.instance.type,
+    plotId: "profile",
+    plotType: "profile",
+    z: 0,
+    bounds: {
+      left: Math.min(left, state.layout.plotRight - width),
+      top: pane.top,
+      right: state.layout.plotRight,
+      bottom: pane.bottom,
+    },
+    bins,
+    lines,
+  }];
+}
+
 interface StudyRenderCacheEntry {
   layout: ChartLayout;
   theme: ChartTheme;
@@ -1426,6 +1529,48 @@ export function drawStudyRenderItems(
       ctx.restore();
     } else if (item.kind === "glyph") {
       drawGlyphs(ctx, [{ x: item.x, y: item.y, shape: item.shape }], item.color, item.width);
+    } else if (item.kind === "background") {
+      ctx.save();
+      ctx.globalAlpha = item.opacity;
+      ctx.fillStyle = item.color;
+      ctx.fillRect(item.x, item.y, item.width, item.height);
+      ctx.restore();
+    } else if (item.kind === "level") {
+      ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.width;
+      ctx.setLineDash(item.dash);
+      ctx.beginPath();
+      ctx.moveTo(item.x1, item.y);
+      ctx.lineTo(item.x2, item.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (item.label) {
+        ctx.fillStyle = item.color;
+        ctx.font = `600 10px ${FONT_STACK}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(item.label, item.labelX, item.labelY);
+      }
+      ctx.restore();
+    } else if (item.kind === "profile") {
+      ctx.save();
+      for (const bin of item.bins) {
+        ctx.globalAlpha = bin.opacity;
+        ctx.fillStyle = bin.color;
+        ctx.fillRect(bin.x, bin.y, bin.width, bin.height);
+      }
+      ctx.globalAlpha = 1;
+      for (const line of item.lines) {
+        ctx.strokeStyle = line.color;
+        ctx.setLineDash(line.dash);
+        ctx.beginPath();
+        ctx.moveTo(line.x1, line.y);
+        ctx.lineTo(line.x2, line.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
     } else if (item.kind === "marker") {
       drawMarkerShape(
         ctx,
@@ -1462,7 +1607,6 @@ function drawStudy(
   pane: PaneRect,
   scale: PriceScale,
 ): void {
-  const { theme } = state;
   const yFor = (value: number): number => scale.toY(value);
   const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
   ctx.save();
@@ -1498,7 +1642,7 @@ function drawStudy(
     ctx.restore();
   }
 
-  if (evaluation.result.profile) drawProfile(ctx, state, evaluation, pane, scale);
+  drawStudyRenderItems(ctx, buildStudyProfileItems(state, evaluation, pane, scale));
 
   const isMainPane = pane.top === state.layout.main.top && pane.bottom === state.layout.main.bottom;
   drawStudyRenderItems(ctx, cachedStudyRenderItems(state, evaluation, pane, scale));
@@ -1514,30 +1658,7 @@ function drawStudy(
   drawLegacyMarkers(ctx, state, evaluation.result.markers, pane, yFor);
   drawStudyDrawings(ctx, state, evaluation, pane, yFor);
 
-  if (evaluation.result.levels) {
-    for (const level of evaluation.result.levels) {
-      const y = scale.toY(level.value);
-      if (y < pane.top || y > pane.bottom) continue;
-      ctx.save();
-      const levelColor = resolveStudyColor(theme, level.color ?? "muted");
-      ctx.strokeStyle = levelColor;
-      ctx.lineWidth = level.width ?? 1;
-      ctx.setLineDash(level.dashed === false ? [] : [4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(state.layout.plotRight, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      if (level.label) {
-        ctx.fillStyle = levelColor;
-        ctx.font = `600 10px ${FONT_STACK}`;
-        ctx.textAlign = "right";
-        ctx.textBaseline = "bottom";
-        ctx.fillText(level.label, state.layout.plotRight - 8, y - 3);
-      }
-      ctx.restore();
-    }
-  }
+  drawStudyRenderItems(ctx, buildStudyLevelItems(state, evaluation, pane, scale));
 
   ctx.restore();
 }

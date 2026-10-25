@@ -1,6 +1,7 @@
 /** Worker-side study evaluation runtime. */
 
 import { StudyEngine } from "./study-engine.js";
+import { compileJavaScriptStudy } from "./javascript-study.js";
 import type { StudyWorkerRequest, StudyWorkerResponse } from "./study-engine.js";
 
 export interface StudyWorkerScope {
@@ -26,6 +27,14 @@ export function evaluateStudyWorkerRequest(
   engine: StudyEngine = new StudyEngine(),
 ): StudyWorkerResponse {
   try {
+    const source = request.source ?? request.definition?.source;
+    if (request.definition && source) {
+      const current = engine.registry.get(request.type);
+      if (!current || current.source !== source) {
+        engine.registry.replace(compileJavaScriptStudy({ ...request.definition, source }));
+        engine.clearCache();
+      }
+    }
     const evaluation = engine.evaluateOne(
       { id: request.studyId, type: request.type, inputs: request.inputs },
       request.context,

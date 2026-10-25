@@ -22,6 +22,7 @@ Template: `TEMPLATE.md`
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
 | T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 committed | — |
 | T13 | Hardening/cutover | pending | — | — | — |
+| T14 | Indicator runtime | foundation | — | custom JS + chart-local registry/worker | editor/data broker/PineTS/persistence |
 
 ## Evidence
 

@@ -72,7 +72,9 @@ The migrated reference slice covers:
   painters, profiles, levels, per-instance visibility/pane/scale/plot styles,
   a schema-generated settings dialog, and debounced autosave. An optional
   browser worker evaluates studies while the main series, scales, and paint stay
-  synchronous; native evaluation remains the default. Volume is a
+  synchronous; native evaluation remains the default. Chart-local JavaScript
+  study registration can add host-authored source through the same study/result
+  and render-item pipeline. Volume is a
   generic, removable study instance (main-pane lower band, dedicated 0..max
   volume normalization) in the reference shell. The legacy `StudiesFlags`,
   `computeStudies`, `setStudy`, `setVolumePane`, built-in RSI pane, and

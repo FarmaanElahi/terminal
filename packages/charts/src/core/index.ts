@@ -30,6 +30,7 @@ export * from "./drawing-source.js";
 export * from "./drawings.js";
 export * from "./gestures.js";
 export * from "./indicators.js";
+export * from "./javascript-study.js";
 export * from "./locale.js";
 export * from "./menu.js";
 export * from "./pane-layout.js";

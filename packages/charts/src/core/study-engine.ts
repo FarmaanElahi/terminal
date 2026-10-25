@@ -471,12 +471,18 @@ export class StudyGraph {
   }
 }
 
+export type StudyWorkerDefinition = Omit<StudyDefinition, "calculate">;
+
 export interface StudyWorkerRequest {
   requestId: string;
   /** Chart-local instance id; the worker uses it for deterministic errors. */
   studyId: string;
   type: string;
   inputs: StudyInstance["inputs"];
+  /** Host-authored JavaScript source, evaluated inside the worker. */
+  source?: string;
+  /** Serializable definition metadata for a source-backed study. */
+  definition?: StudyWorkerDefinition;
   context: {
     symbol: SymbolInfo;
     timeframe: Timeframe;
@@ -582,11 +588,16 @@ export class StudyWorkerClient {
       this.byInstance.set(instance.id, requestId);
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
+        const definition = this.engine.registry.get(instance.type);
+        const { calculate: _calculate, ...workerDefinition } = definition ?? {};
         this.worker?.postMessage({
           requestId,
           studyId: instance.id,
           type: instance.type,
           inputs: instance.inputs,
+          ...(definition?.source
+            ? { source: definition.source, definition: workerDefinition as StudyWorkerDefinition }
+            : {}),
           context: {
             symbol: context.symbol,
             timeframe: context.timeframe,

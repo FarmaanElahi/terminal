@@ -1076,6 +1076,11 @@ export class StudyRegistry {
     this.map.set(definition.id, definition);
   }
 
+  /** Replace an existing definition or add it if absent. */
+  replace(definition: StudyDefinition): void {
+    this.map.set(definition.id, definition);
+  }
+
   get(id: string): StudyDefinition | null {
     return this.map.get(id) ?? null;
   }

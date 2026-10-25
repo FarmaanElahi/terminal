@@ -453,6 +453,8 @@ export interface StudyDefinition {
   viewportDependency?: StudyViewportDependency;
   /** Built-in dependency hints for the graph/legend. */
   requires?: readonly string[];
+  /** Source for host-authored JavaScript studies; absent for native studies. */
+  source?: string;
   calculate: (context: StudyContext, inputs: StudyInputs) => StudyResult;
 }
 

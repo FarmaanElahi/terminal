@@ -45,9 +45,11 @@ import { ReplayController } from "./core/replay.js";
 import type { ReplaySnapshot } from "./core/replay.js";
 import { StudyEngine, StudyWorkerClient } from "./core/study-engine.js";
 import type { WorkerLike } from "./core/study-engine.js";
-import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
+import { StudyRegistry, studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
+import { compileJavaScriptStudy } from "./core/javascript-study.js";
+import type { JavaScriptStudySpec } from "./core/javascript-study.js";
 import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
-import type { StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyScale } from "./core/study-types.js";
+import type { StudyContext, StudyDefinition, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyRuntime, StudyScale } from "./core/study-types.js";
 import {
   effectiveStudyConfig,
   normalizeStudyConfig,
@@ -380,6 +382,10 @@ export interface AtlasChartOptions {
   settings?: ChartSettingsPatch;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
+  /** Optional chart-local study registry. Defaults to the built-in registry. */
+  studyRegistry?: StudyRegistry;
+  /** Optional custom native study runtime. */
+  studyRuntime?: StudyRuntime;
   /** Optional worker for asynchronous study evaluation; main-series paint stays synchronous. */
   studyWorker?: WorkerLike | null;
   /** Host-level alert provider. The chart renders it but never evaluates it. */
@@ -603,7 +609,7 @@ export class AtlasChart {
   settings: ChartSettings;
   scaleMode: PriceScaleMode = "linear";
   chartTypeOptions: ChartTypeOptions;
-  readonly studyEngine = new StudyEngine();
+  readonly studyEngine: StudyEngine;
   private readonly _studyWorker: StudyWorkerClient | null;
   private _studyWorkerToken = 0;
   private _studyMutation: StudyContext["dataMutation"] = "none";
@@ -752,6 +758,10 @@ export class AtlasChart {
     this._explicitTimeframe = options.timeframe !== undefined;
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
+    this.studyEngine = new StudyEngine({
+      registry: options.studyRegistry ?? new StudyRegistry(studyRegistry.list()),
+      runtime: options.studyRuntime,
+    });
     this.studyInstances = [...(options.studyInstances ?? [])];
     this._studyWorker = options.studyWorker
       ? new StudyWorkerClient(options.studyWorker, this.studyEngine)
@@ -1554,7 +1564,7 @@ export class AtlasChart {
     const result = reconcilePaneLayout(
       this.paneLayout,
       this.studyInstances,
-      (type) => studyRegistry.get(type),
+      (type) => this.studyEngine.registry.get(type),
     );
     this.paneLayout = result.layout;
     this.studyInstances = result.studies;
@@ -4449,6 +4459,31 @@ export class AtlasChart {
     this.emit("tool", tool);
   }
 
+  /**
+   * Register or replace a definition on this chart only. Custom definitions
+   * are not added to the process-wide built-in registry.
+   */
+  registerStudyDefinition(definition: StudyDefinition): void {
+    this.studyEngine.registry.replace(definition);
+    this.studyEngine.clearCache();
+    this._syncPaneLayout();
+    if (this.studyInstances.some((instance) => instance.type === definition.id)) {
+      this._evaluateStudies(true);
+      this._relayout();
+      this._invalidate("full");
+    }
+  }
+
+  /**
+   * Compile a host-authored JavaScript study body and register it on this chart.
+   * The body receives `(context, inputs)` and must return a StudyResult.
+   */
+  registerJavaScriptStudy(spec: JavaScriptStudySpec): string {
+    const definition = compileJavaScriptStudy(spec);
+    this.registerStudyDefinition(definition);
+    return definition.id;
+  }
+
   setStudies(instances: readonly StudyInstance[]): void {
     this.studyInstances = instances.map((instance) => ({
       ...instance,
@@ -4466,9 +4501,9 @@ export class AtlasChart {
     inputs: Record<string, string | number | boolean | null> = {},
     config: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "paneId" | "scaleId" | "noScale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">> = {},
   ): string {
-    const definition = studyRegistry.get(type);
+    const definition = this.studyEngine.registry.get(type);
     if (!definition) throw new Error(`Unknown study ${type}`);
-    const candidate: StudyInstance = { ...studyRegistry.create(type, inputs), ...config };
+    const candidate: StudyInstance = { ...this.studyEngine.registry.create(type, inputs), ...config };
     const normalized = normalizeStudyConfig(candidate, definition);
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });
@@ -4502,7 +4537,7 @@ export class AtlasChart {
     if (!instance) return [];
     const candidate: StudyInstance = { ...instance, ...patch };
     if (patch.plots !== undefined) candidate.plots = { ...instance.plots, ...patch.plots };
-    const definition = studyRegistry.get(instance.type);
+    const definition = this.studyEngine.registry.get(instance.type);
     const normalized = definition ? normalizeStudyConfig(candidate, definition) : { instance: candidate, warnings: [] };
     if (patch.visible !== undefined) instance.visible = normalized.instance.visible;
     if (patch.pane !== undefined || (patch.scale !== undefined && normalized.instance.pane !== instance.pane)) {
@@ -4743,19 +4778,19 @@ export class AtlasChart {
   getCapabilities(): ChartCapabilities {
     return {
       chartTypes: CHART_TYPE_OPTIONS.map((option) => option.id),
-      studies: studyRegistry.list().map((definition) => definition.id),
+      studies: this.studyEngine.registry.list().map((definition) => definition.id),
       drawingTools: DRAWING_TOOLS.map((tool) => tool.type),
       timeframes: [...this._feedTimeframeConfig.supportedTimeframes],
       panes: true,
       replay: true,
       alerts: this.alertProvider !== null,
-      customStudies: false,
+      customStudies: this.studyEngine.registry.list().some((definition) => studyRegistry.get(definition.id) === null),
     };
   }
 
   /** Metadata only; never exposes `calculate` or renderer functions. */
   getStudyCatalog(): readonly StudyCatalogEntry[] {
-    return studyRegistry.list().map((definition) => ({
+    return this.studyEngine.registry.list().map((definition) => ({
       id: definition.id,
       name: definition.name,
       shortName: definition.shortName,

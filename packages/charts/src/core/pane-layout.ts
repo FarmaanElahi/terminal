@@ -319,10 +319,13 @@ function ensureStudyScale(
   band: boolean,
   forceScale = false,
 ): { layout: PaneLayoutState; scaleId: string | null } {
-  if (study.noScale === true) return { layout, scaleId: null };
+  // A main-pane band study always needs its private normalization scale.
+  // "No scale" is meaningful for ordinary overlays/panes, but not for a band;
+  // honoring it here makes volume bars disappear behind the price scale.
   if (band) {
     return addOverlayScale(layout, pane.id, study.id, mode);
   }
+  if (study.noScale === true) return { layout, scaleId: null };
   if (study.scaleId === null && !forceScale) return { layout, scaleId: null };
 
   const existing = compatibleScale(pane, mode, study.scaleId);

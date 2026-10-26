@@ -615,10 +615,16 @@ export function buildStudySettingsForm({
   pinRight.value = "new-right";
   pinRight.textContent = "New right scale";
   pinSelect.appendChild(pinRight);
-  pinSelect.value = source.scaleId === null ? "no-scale" : source.scaleId ?? "auto";
+  pinSelect.value = definition.band
+    ? "auto"
+    : source.scaleId === null
+      ? "no-scale"
+      : source.scaleId ?? "auto";
   scale.appendChild(row("Pin to scale", pinSelect));
   if (definition.band) {
-    pinSelect.value = "no-scale";
+    // The band owns a private 0..max scale; No scale would hide it behind the
+    // price scale. Keep the disabled control neutral instead.
+    pinSelect.value = "auto";
     pinSelect.disabled = true;
   }
 

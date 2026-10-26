@@ -867,10 +867,12 @@ export function mountApp(root, mountOptions = {}) {
       return;
     }
     chart.updateStudy(editingStudyId, form.inputs);
+    const bandStudy = evaluation.definition.band === true;
     const warnings = chart.updateStudyConfig(editingStudyId, {
       visible: form.visible,
       pane: form.pane,
       scale: form.scale,
+      ...(bandStudy ? { noScale: false } : {}),
       plots: form.plots,
       precision: form.precision,
       labelsOnPriceScale: form.labelsOnPriceScale,
@@ -882,15 +884,17 @@ export function mountApp(root, mountOptions = {}) {
     else if (form.moveTarget === "new-below") chart.moveStudyToNewPane(editingStudyId, "below");
     else if (form.moveTarget === "existing-above") chart.moveStudyToAdjacentPane(editingStudyId, "above");
     else if (form.moveTarget === "existing-below") chart.moveStudyToAdjacentPane(editingStudyId, "below");
-    if (form.pinScale === "no-scale") chart.pinStudyScale(editingStudyId, null);
-    else if (form.pinScale === "new-left") chart.createStudyScale(editingStudyId, "left", form.scale);
-    else if (form.pinScale === "new-right") chart.createStudyScale(editingStudyId, "right", form.scale);
-    else if (form.pinScale && form.pinScale !== "auto") chart.pinStudyScale(editingStudyId, form.pinScale);
+    if (!bandStudy) {
+      if (form.pinScale === "no-scale") chart.pinStudyScale(editingStudyId, null);
+      else if (form.pinScale === "new-left") chart.createStudyScale(editingStudyId, "left", form.scale);
+      else if (form.pinScale === "new-right") chart.createStudyScale(editingStudyId, "right", form.scale);
+      else if (form.pinScale && form.pinScale !== "auto") chart.pinStudyScale(editingStudyId, form.pinScale);
+    }
     renderActiveStudies();
     workspace?.scheduleSave();
     closeStudySettings();
     if (warnings.length) toast(warnings[0]);
-    else toast("Indicator settings applied");
+    else toast("Settings applied");
   }
 
   function resetStudySettings() {

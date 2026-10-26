@@ -4,6 +4,7 @@ import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
 import { createHost, installFakeDom } from "../helpers/fake-dom.js";
 import { generateDailyBars } from "../../src/core/data.js";
+import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
 import type { Bar } from "../../src/core/types.js";
 
 const bars: Bar[] = generateDailyBars("NVDA", 40);
@@ -90,6 +91,101 @@ describe("chart study output integration", () => {
       y: label.y,
     });
     expect(hit).toMatchObject({ studyId: id, plotId: "ema", plotType: "price-label", kind: "price-label" });
+    chart.destroy();
+  });
+
+  it("applies input and plot style changes for every native indicator", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const failures: string[] = [];
+
+    for (const definition of STUDY_DEFINITIONS) {
+      if (definition.id === "compare") continue;
+      const id = chart.addStudy(definition.id);
+      await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
+      const before = chart.getStudies().find((study) => study.id === id);
+      if (!before) {
+        failures.push(`${definition.id}: missing instance`);
+        chart.removeStudy(id);
+        continue;
+      }
+      const input = definition.inputs.find((item) => item.type === "number" || item.type === "boolean");
+      let inputPatch: Record<string, string | number | boolean | null> | null = null;
+      if (input?.type === "number") {
+        const current = Number(before.inputs[input.id] ?? input.default ?? 0);
+        const min = input.min ?? -Infinity;
+        const max = input.max ?? Infinity;
+        const step = input.step && input.step > 1 ? input.step : 1;
+        const next = Math.min(max, Math.max(min, current + step));
+        if (next !== current) inputPatch = { [input.id]: next };
+      } else if (input?.type === "boolean") {
+        inputPatch = { [input.id]: !(before.inputs[input.id] ?? input.default) };
+      }
+      if (inputPatch) chart.updateStudy(id, inputPatch);
+      const plot = definition.plots[0];
+      if (plot) {
+        chart.updateStudyConfig(id, { plots: { [plot.id]: { color: "#ff0000" } } });
+      }
+      const after = chart.getStudies().find((study) => study.id === id);
+      if (inputPatch && Object.entries(inputPatch).some(([key, value]) => after?.inputs[key] !== value)) {
+        failures.push(`${definition.id}: input did not update`);
+      }
+      if (plot && after?.plots?.[plot.id]?.color !== "#ff0000") {
+        failures.push(`${definition.id}: plot color did not update`);
+      }
+      chart.removeStudy(id);
+    }
+
+    expect(failures).toEqual([]);
+    chart.destroy();
+  });
+
+  it("keeps a band study visible through no-scale updates and applies plot color", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const id = chart.addStudy("volume");
+    await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
+
+    chart.pinStudyScale(id, null);
+    chart.updateStudyConfig(id, {
+      noScale: false,
+      plots: { volume: { color: "#ff0000" } },
+    });
+
+    await vi.waitFor(() => {
+      expect(chart.getStudies().find((study) => study.id === id)?.scaleId).not.toBeNull();
+      expect(chart.layout?.volumeHeight ?? 0).toBeGreaterThan(0);
+    });
+    const scene = (chart as unknown as {
+      _studyOutputSources: Map<string, { source: { paintScene: () => { layers: Array<{ family: string; element: { style?: { color?: string } } }> } } }>;
+    })._studyOutputSources.get(id)?.source.paintScene();
+    const valueLayer = scene?.layers.find((layer) => layer.family === "value");
+    expect(valueLayer?.element.style?.color).toBe("#ff0000");
+    chart.destroy();
+  });
+
+  it("re-evaluates native inputs and plot color immediately", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const id = chart.addStudy("sma", { length: 5 });
+    await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
+    const readValues = (): (number | null)[] => {
+      const series = chart.getStudyOutput(id)?.series.find((entry) =>
+        entry.id === "sma" || entry.key === "sma" || entry.family === "value"
+      );
+      return series?.family === "value" ? series.points.slice(-3).map((point) => point.value) : [];
+    };
+    const before = readValues();
+
+    chart.updateStudy(id, { length: 20 });
+    await vi.waitFor(() => expect(readValues()).not.toEqual(before));
+    chart.updateStudyConfig(id, { plots: { sma: { color: "#ff0000" } } });
+    await vi.waitFor(() => {
+      const scene = (chart as unknown as {
+        _studyOutputSources: Map<string, { source: { paintScene: () => { layers: Array<{ family: string; element: { style?: { color?: string } } }> } } }>;
+      })._studyOutputSources.get(id)?.source.paintScene();
+      expect(scene?.layers.find((layer) => layer.family === "value")?.element.style?.color).toBe("#ff0000");
+    });
     chart.destroy();
   });
 

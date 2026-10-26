@@ -1,0 +1,196 @@
+import { expect, test } from "@playwright/test";
+import type { ChartHarness } from "./harness.js";
+import { expectNoConsoleErrors, openChart } from "./harness.js";
+
+type StudySettingsWindow = Window & {
+  __chart: ChartHarness & {
+    addStudy(type: string, inputs?: Record<string, string | number | boolean | null>): string;
+    studyInstances: Array<{
+      id: string;
+      type: string;
+      inputs: Record<string, string | number | boolean | null>;
+      plots?: Record<string, { color?: string }>;
+      scaleId?: string | null;
+      noScale?: boolean;
+    }>;
+    layout: { volumeHeight: number } | null;
+    _studyOutputSources: Map<string, {
+      source: {
+        paintScene: () => {
+          layers: Array<{ family: string; element: { style?: { color?: string } } }>;
+        };
+      };
+    }>;
+  };
+};
+
+function captureErrors(page: import("@playwright/test").Page): string[] {
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.stack ?? error.message}`));
+  return errors;
+}
+
+test("volume settings keep the band visible, apply color, and reload the form state", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  const volumeId = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.studyInstances.find((study) => study.type === "volume")?.id ?? ""
+  );
+  expect(volumeId).not.toBe("");
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, volumeId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await page.evaluate(() => {
+    const color = document.querySelector('[data-plot-color="volume"]') as HTMLInputElement | null;
+    if (color) color.value = "#ff0000";
+  });
+  await page.locator("#apply-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+
+  await expect.poll(() => page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const instance = chart.studyInstances.find((study) => study.id === id);
+    const scene = chart._studyOutputSources.get(id)?.source.paintScene();
+    return {
+      color: instance?.plots?.volume?.color,
+      scaleId: instance?.scaleId,
+      noScale: instance?.noScale,
+      bandHeight: chart.layout?.volumeHeight,
+      renderedColor: scene?.layers.find((layer) => layer.family === "value")?.element.style?.color,
+    };
+  }, volumeId)).toMatchObject({
+    color: "#ff0000",
+    noScale: false,
+    renderedColor: "#ff0000",
+  });
+  const applied = await page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const instance = chart.studyInstances.find((study) => study.id === id);
+    return {
+      scaleId: instance?.scaleId,
+      bandHeight: chart.layout?.volumeHeight,
+    };
+  }, volumeId);
+  expect(applied.scaleId).toBeTruthy();
+  expect(applied.bandHeight ?? 0).toBeGreaterThan(0);
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, volumeId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await expect(page.locator('[data-plot-color="volume"]')).toHaveValue("#ff0000");
+  await page.locator("#cancel-study-settings").click();
+  await expectNoConsoleErrors(errors);
+});
+
+test("native indicator inputs and plot color update without waiting for a new bar", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  const studyId = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.addStudy("sma", { length: 20 })
+  );
+  await page.waitForFunction(
+    (id) => Boolean(document.querySelector(`[data-study-settings="${id}"]`)),
+    studyId,
+  );
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, studyId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await page.evaluate(() => {
+    const length = document.querySelector('[data-study-input="length"]') as HTMLInputElement | null;
+    const color = document.querySelector('[data-plot-color="sma"]') as HTMLInputElement | null;
+    if (length) length.value = "50";
+    if (color) color.value = "#ff0000";
+  });
+  await page.locator("#apply-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+
+  await expect.poll(() => page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const instance = chart.studyInstances.find((study) => study.id === id);
+    const scene = chart._studyOutputSources.get(id)?.source.paintScene();
+    return {
+      length: instance?.inputs.length,
+      color: instance?.plots?.sma?.color,
+      renderedColor: scene?.layers.find((layer) => layer.family === "value")?.element.style?.color,
+    };
+  }, studyId)).toMatchObject({
+    length: 50,
+    color: "#ff0000",
+    renderedColor: "#ff0000",
+  });
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, studyId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await expect(page.locator('[data-study-input="length"]')).toHaveValue("50");
+  await expect(page.locator('[data-plot-color="sma"]')).toHaveValue("#ff0000");
+  await page.locator("#cancel-study-settings").click();
+  await expectNoConsoleErrors(errors);
+});
+test("topbar alignment and settings controls stay on the theme tokens", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  const topbar = await page.evaluate(() => {
+    const selectors = [".brand", ".symbol-control", ".timeframe-control", ".chart-type-control", ".topbar__actions"];
+    return selectors.map((selector) => {
+      const node = document.querySelector(selector);
+      if (!(node instanceof HTMLElement)) return { selector, missing: true };
+      const rect = node.getBoundingClientRect();
+      return { selector, centerY: rect.top + rect.height / 2, height: rect.height };
+    });
+  });
+  const centers = topbar
+    .flatMap((item) => "centerY" in item ? [item.centerY] : [])
+    .filter((value): value is number => typeof value === "number");
+  expect(centers.length).toBeGreaterThan(0);
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+
+  const volumeId = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.studyInstances.find((study) => study.type === "volume")?.id ?? ""
+  );
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, volumeId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await page.locator('[data-study-tab="style"]').click();
+
+  const controls = await page.evaluate(() => {
+    const visible = [...document.querySelectorAll("#study-settings input, #study-settings select")]
+      .filter((node): node is HTMLInputElement | HTMLSelectElement => {
+        if (!(node instanceof HTMLInputElement || node instanceof HTMLSelectElement)) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && node.offsetParent !== null;
+      });
+    return visible.map((node) => {
+      const style = getComputedStyle(node);
+      return {
+        type: node.type,
+        checked: node instanceof HTMLInputElement ? node.checked : false,
+        background: style.backgroundColor,
+        border: style.borderColor,
+        color: style.color,
+      };
+    });
+  });
+  expect(controls.length).toBeGreaterThan(0);
+  expect(new Set(controls.map((control) => control.background)).size).toBe(1);
+  const borders = new Set(controls.map((control) => control.border));
+  expect(borders.size).toBeLessThanOrEqual(2);
+  expect(controls.every((control) => control.background !== "rgba(0, 0, 0, 0)")).toBe(true);
+  expect(controls.every((control) => control.border !== "rgba(0, 0, 0, 0)")).toBe(true);
+  const restingBorder = controls.find((control) => control.type !== "checkbox" || !control.checked)?.border;
+  expect(controls.filter((control) => control.type !== "checkbox" || !control.checked)
+    .every((control) => control.border === restingBorder)).toBe(true);
+
+  await page.locator("#cancel-study-settings").click();
+  await expectNoConsoleErrors(errors);
+});

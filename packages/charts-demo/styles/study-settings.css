@@ -85,6 +85,45 @@
   font-size: 11px;
 }
 .settings-row input[type="checkbox"] { width: auto; height: auto; accent-color: var(--accent); }
+
+/* Native checkboxes bypass the theme in some browsers; normalize the whole
+   settings form so every control shares the same surface and border. */
+#study-settings input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel-2);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+#study-settings input[type="checkbox"]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  transform: scale(0);
+  transition: transform 90ms ease;
+  box-shadow: inset 1em 1em var(--accent);
+  clip-path: polygon(14% 44%, 0 58%, 42% 100%, 100% 18%, 86% 4%, 40% 72%);
+}
+
+#study-settings input[type="checkbox"]:checked {
+  border-color: var(--accent);
+}
+
+#study-settings input[type="checkbox"]:checked::after {
+  transform: scale(1);
+}
+
+#study-settings input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
 .settings-row input[type="color"] { width: 44px; padding: 1px; }
 
 .plot-settings {

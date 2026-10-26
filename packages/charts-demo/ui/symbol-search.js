@@ -102,6 +102,7 @@ export function createSymbolSearch({
   let activeIndex = -1;
   let openState = false;
   let lastFocused = null;
+  let statusText = "";
 
   function focusableNodes() {
     return [...card.querySelectorAll(FOCUSABLE_SELECTOR)]
@@ -157,7 +158,10 @@ export function createSymbolSearch({
     title.className = "symbol-search__empty-title";
     const hint = document.createElement("p");
     hint.className = "symbol-search__empty-hint";
-    if (!items.length) {
+    if (statusText) {
+      title.textContent = statusText;
+      hint.textContent = "The feed is indexing its venues. Results populate as soon as the index is ready.";
+    } else if (!items.length) {
       title.textContent = "No symbols available";
       hint.textContent = "Connect a feed symbol index to start searching this workspace.";
     } else if (query.trim()) {
@@ -259,7 +263,7 @@ export function createSymbolSearch({
       : query || category !== "all"
         ? `${results.length} of ${pluralize(items.length, "symbol")}`
         : pluralize(results.length, "symbol");
-    countEl.textContent = countText;
+    countEl.textContent = statusText || countText;
     syncActiveRow();
   }
 
@@ -310,6 +314,11 @@ export function createSymbolSearch({
     resultsEl.scrollTop = 0;
     input.focus({ preventScroll: true });
     input.setSelectionRange(query.length, query.length);
+  }
+
+  function setStatus(nextStatus = "") {
+    statusText = String(nextStatus ?? "");
+    if (openState) renderResults();
   }
 
   function setItems(nextItems) {
@@ -381,6 +390,7 @@ export function createSymbolSearch({
     open,
     close,
     setItems,
+    setStatus,
     focus() {
       input.focus({ preventScroll: true });
     },

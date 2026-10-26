@@ -117,6 +117,8 @@ export interface WorkspaceState {
 
 export interface CreateWorkspaceOptions {
   defaultCell?: Partial<WorkspaceCellState>;
+  /** Optional per-cell symbol defaults; missing entries use the built-in rotation. */
+  defaultSymbols?: readonly string[];
   count?: number;
 }
 
@@ -436,9 +438,13 @@ export function createCellState(index: number, overrides: Partial<WorkspaceCellS
 
 export function createWorkspaceState(options: CreateWorkspaceOptions = {}): WorkspaceState {
   const count = clamp(Math.round(options.count ?? 1), 1, 9);
-  const cells = Array.from({ length: count }, (_, index) =>
-    createCellState(index, index === 0 ? options.defaultCell : {}),
-  );
+  const cells = Array.from({ length: count }, (_, index) => {
+    const defaultSymbol = options.defaultSymbols?.[index]?.trim();
+    return createCellState(index, {
+      ...(defaultSymbol ? { symbol: defaultSymbol } : {}),
+      ...(index === 0 ? options.defaultCell : {}),
+    });
+  });
   const layout =
     count === 1 ? "1x1"
       : count === 2 ? "1x2"

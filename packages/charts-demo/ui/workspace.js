@@ -120,14 +120,18 @@ function previewMarkup(layout) {
 
 export function mountWorkspace(options) {
   const storage = options.storage === undefined ? safeStorage() : options.storage;
+  const workspaceStorageKey = options.storageKey ?? WORKSPACE_STORAGE_KEY;
   let savedRaw = null;
   try {
-    savedRaw = storage?.getItem(WORKSPACE_STORAGE_KEY) ?? null;
+    savedRaw = storage?.getItem(workspaceStorageKey) ?? null;
   } catch {
     savedRaw = null;
   }
   const saved = parseWorkspaceState(savedRaw);
-  const initial = saved ?? createWorkspaceState({ defaultCell: options.defaults ?? {} });
+  const initial = saved ?? createWorkspaceState({
+    defaultCell: options.defaults ?? {},
+    defaultSymbols: options.defaultSymbols,
+  });
   let state = initial;
   let saveTimer = null;
   let destroyed = false;
@@ -240,7 +244,7 @@ export function mountWorkspace(options) {
   function saveNow() {
     if (!storage || destroyed) return;
     try {
-      storage.setItem(WORKSPACE_STORAGE_KEY, serializeWorkspaceState(captureState()));
+      storage.setItem(workspaceStorageKey, serializeWorkspaceState(captureState()));
     } catch {
       // Quota/private mode: keep the in-memory workspace usable.
     }
@@ -1116,7 +1120,7 @@ export function mountWorkspace(options) {
     router.setActive(state.activeCellId);
     if (storage) {
       try {
-        storage.removeItem(WORKSPACE_STORAGE_KEY);
+        storage.removeItem(workspaceStorageKey);
         const keys = [];
         for (let index = 0; index < storage.length; index += 1) {
           const key = storage.key(index);

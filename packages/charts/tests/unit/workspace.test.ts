@@ -45,6 +45,20 @@ describe("workspace layout state", () => {
     expect(layoutCellCount(workspaceLayout("3x3"), 4)).toBe(5);
   });
 
+  it("supports per-cell default symbols for provider-backed workspaces", () => {
+    const state = createWorkspaceState({
+      defaultSymbols: ["BTCUSDT", "ETHUSDT", "SOLUSDT"],
+      defaultCell: { timeframe: "1h" },
+      count: 3,
+    });
+    expect(state.cells.map((cell) => cell.symbol)).toEqual([
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+    ]);
+    expect(state.cells[0]?.timeframe).toBe("1h");
+  });
+
   it("preserves existing cells and creates only the missing tail", () => {
     const initial = createWorkspaceState();
     const first = initial.cells[0]!;

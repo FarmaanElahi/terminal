@@ -35,9 +35,11 @@ import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.
 import { createContextMenu } from "./context-menu.js";
 import { icon } from "./icons.js";
 import { createSymbolSearch } from "./symbol-search.js";
+import { symbolItemsFromDescriptors } from "./symbol-catalog.js";
 import { DEMO_SYMBOL_SEARCH_ITEMS } from "./symbol-search-data.js";
+import { MarketDataFeed } from "../../charts/src/core/market-data-feed.js";
+import { BinanceProvider } from "../../charts/src/providers/binance.js";
 import { createWorkerFromSource } from "../workers.js";
-import { DemoFeed } from "../live-feed.js";
 
 const PLATFORM =
   typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
@@ -50,6 +52,19 @@ const TOOL_META = [
 ];
 
 const SYMBOL_SEARCH_TRIGGER = /^[\p{L}\p{N}]$/u;
+const POPULAR_BINANCE_SYMBOLS = [
+  "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT",
+  "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT", "BCHUSDT",
+  "TRXUSDT", "TONUSDT", "SHIBUSDT",
+];
+
+function orderPopularSymbols(items) {
+  const rank = new Map(POPULAR_BINANCE_SYMBOLS.map((ticker, index) => [ticker, index]));
+  return [...items].sort((left, right) =>
+    (rank.get(left.ticker) ?? Number.MAX_SAFE_INTEGER) -
+    (rank.get(right.ticker) ?? Number.MAX_SAFE_INTEGER)
+  );
+}
 const THEME_ORDER = ["dark", "light", "high-contrast", "colorblind"];
 const THEME_LABELS = {
   dark: "Dark",
@@ -66,6 +81,14 @@ export function mountApp(root, mountOptions = {}) {
   const scripting = mountOptions.scripting ?? null;
   const scriptLabel = scripting?.label ?? "Pine";
   const savedTheme = safeStorageGet("meridian:theme") || "dark";
+  const deterministic = navigator.webdriver ||
+    new URLSearchParams(window.location.search).has("static");
+  const staticFeed = deterministic ? new MockFeed() : null;
+  const liveFeed = deterministic
+    ? null
+    : new MarketDataFeed({
+        providers: { binance: new BinanceProvider() },
+      });
   const app = document.createElement("div");
   app.className = "app";
   app.dataset.theme = savedTheme;
@@ -188,7 +211,7 @@ export function mountApp(root, mountOptions = {}) {
 
         <div class="chart-loading is-hidden" id="chart-loading">
           <span class="spinner" aria-hidden="true"></span>
-          <span id="loading-label">Loading NVDA · 1D</span>
+          <span id="loading-label">Loading market data…</span>
         </div>
 
       </section>
@@ -1768,17 +1791,11 @@ plot(close, "Close")
 
   function chartOptionsForCell(cell) {
     const scriptEngine = scripting?.createEngine?.() ?? null;
-    const deterministic = navigator.webdriver || new URLSearchParams(window.location.search).has("static");
     const studyWorker = deterministic
       ? null
       : createWorkerFromSource(globalThis.__ATLAS_STUDY_WORKER_SOURCE__);
-    // The reference page runs a synthetic tick source so the persistent Pine
-    // session and native study worker are exercised continuously. Playwright
-    // and `?static` keep the deterministic MockFeed for screenshots.
-    const demoFeed =
-      !navigator.webdriver && !new URLSearchParams(window.location.search).has("static")
-        ? new DemoFeed()
-        : null;
+    // The normal reference page is a real provider feed. Playwright and
+    // `?static` use the deterministic MockFeed so screenshots stay stable.
     return {
       symbol: cell.symbol,
       timeframe: cell.timeframe,
@@ -1789,7 +1806,7 @@ plot(close, "Close")
       studyInstances: cell.studyInstances,
       paneLayout: cell.paneLayout,
       alertProvider,
-      ...(demoFeed ? { feed: demoFeed } : {}),
+      feed: deterministic ? staticFeed : liveFeed,
       ...(scriptEngine ? { scriptEngines: [scriptEngine] } : {}),
       ...(studyWorker ? { studyWorker } : {}),
       persistence: { key: cell.id === "cell-1" ? "meridian:drawings:v1" : `meridian:drawings:v1:${cell.id}` },
@@ -1924,10 +1941,14 @@ plot(close, "Close")
     count: workspaceCount,
     defaults: {
       theme: savedTheme,
-      symbol: "NVDA",
-      timeframe: "1D",
+      symbol: deterministic ? "NVDA" : "BTCUSDT",
+      timeframe: deterministic ? "1D" : "1h",
       chartType: "candle",
     },
+    defaultSymbols: deterministic
+      ? undefined
+      : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT"],
+    storageKey: deterministic ? undefined : "meridian:workspace:binance:v1",
     chartOptions: chartOptionsForCell,
     onIndicatorMenu: (cellId, studyId, point, plotId = null) => {
       if (workspace.activeCellId !== cellId) workspace.activate(cellId);
@@ -1998,13 +2019,28 @@ plot(close, "Close")
   app.appendChild(chartSettings.root);
 
   const symbolSearch = createSymbolSearch({
-    items: DEMO_SYMBOL_SEARCH_ITEMS,
+    items: deterministic ? DEMO_SYMBOL_SEARCH_ITEMS : [],
     onSelect: (item) => {
       const target = workspace?.activeChart ?? chart;
-      target?.setSymbol(item.ticker);
+      const symbol = item.provider && item.provider !== "demo"
+        ? `${item.provider.toUpperCase()}:${item.ticker}`
+        : item.ticker;
+      target?.setSymbol(symbol);
     },
   });
   app.appendChild(symbolSearch.root);
+  if (liveFeed) {
+    symbolSearch.setStatus("Loading Binance symbols…");
+    void liveFeed.symbols()
+      .then((descriptors) => {
+        symbolSearch.setItems(orderPopularSymbols(symbolItemsFromDescriptors(descriptors)));
+        symbolSearch.setStatus("");
+      })
+      .catch((error) => {
+        console.warn("Binance symbol index unavailable", error);
+        symbolSearch.setStatus("Binance symbols unavailable");
+      });
+  }
 
   /**
    * Explicit entry point for a later top-bar search icon. Auto-open already

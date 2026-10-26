@@ -38,13 +38,14 @@ top-bar search icon is intentionally not wired yet; call
 `openSymbolSearch(seed?)` in `ui/ui.js` (also exposed as
 `window.__openSymbolSearch`) when that control lands.
 
-The palette ranks ticker, name, venue, and keyword matches, renders only the
-categories present in the catalog, and applies a selection through the active
-workspace cell's `chart.setSymbol(...)` path. `ui/symbol-catalog.js` is
-DOM-free; `symbolItemsFromDescriptors()` maps provider/feed symbol descriptors
-into the same index for a future live catalog. Curated crypto/ETF rows are
-catalog examples only; their bars still come from the synthetic demo feed and
-the catalog carries no prices.
+The normal reference page uses one shared `MarketDataFeed` with the Binance
+Spot provider. The palette hydrates from the feed's complete Binance symbol
+index and searches locally, so every Binance Spot symbol is available without a
+per-symbol request. Selection applies through the active workspace cell's
+`chart.setSymbol("BINANCE:TICKER")` path, which loads real Binance klines and
+live kline updates. Playwright/`?static` keep the deterministic MockFeed and a
+curated catalog so screenshots stay stable; those catalog examples carry no
+prices and are not used by the normal provider-backed page.
 
 ## Checks
 

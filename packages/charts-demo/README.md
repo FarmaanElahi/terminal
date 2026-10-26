@@ -26,6 +26,26 @@ the same synthetic feed. Pine and native studies therefore run against a
 continuously changing host feed. Add `?static` to the URL, or run Playwright, to
 keep the deterministic `MockFeed` used by the visual baselines.
 
+## Symbol search
+
+Typing any printable letter or number while focus is outside a form field,
+editable region, or open dialog opens the symbol palette and seeds it with that
+character. This is deliberately automatic: the first character is consumed by
+search instead of selecting a single-letter drawing/chart shortcut (`V`, `T`,
+`H`, `F`, …). Modifier chords (`Cmd`/`Ctrl`/`Alt`), Escape, arrows, Enter, Tab,
+and typing inside existing forms or dialogs keep their normal behavior. A
+top-bar search icon is intentionally not wired yet; call
+`openSymbolSearch(seed?)` in `ui/ui.js` (also exposed as
+`window.__openSymbolSearch`) when that control lands.
+
+The palette ranks ticker, name, venue, and keyword matches, renders only the
+categories present in the catalog, and applies a selection through the active
+workspace cell's `chart.setSymbol(...)` path. `ui/symbol-catalog.js` is
+DOM-free; `symbolItemsFromDescriptors()` maps provider/feed symbol descriptors
+into the same index for a future live catalog. Curated crypto/ETF rows are
+catalog examples only; their bars still come from the synthetic demo feed and
+the catalog carries no prices.
+
 ## Checks
 
 ```bash

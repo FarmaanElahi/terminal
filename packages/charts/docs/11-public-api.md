@@ -55,6 +55,53 @@ storage reads or writes. `storageKey` is a deprecated alias for
 | `pushBar(bar)` | Append or update the latest bar and evaluate alerts. |
 | `appendBar(bar)` / `updateBar(bar)` | Aliases for streaming adapters. |
 
+### Market-data feeds and providers
+
+The chart talks to a `ChartFeed`. For live/provider-backed data, use
+`MarketDataFeed`; register venue adapters into it and pass the feed to the chart.
+A chart never registers providers or calls a provider directly.
+
+```ts
+import { AtlasChart } from "@terminal/charts";
+import { MarketDataFeed } from "@terminal/charts/core";
+import { BinanceProvider } from "@terminal/charts/providers/binance";
+
+const feed = new MarketDataFeed({
+  providers: { binance: new BinanceProvider() },
+});
+
+const chart = new AtlasChart(host, {
+  feed,
+  symbol: "BINANCE:BTCUSDT",
+  timeframe: "1h",
+});
+```
+
+| Feed member | Purpose |
+| --- | --- |
+| `registerProvider(name, provider)` | Add/replace a venue adapter, preserving registration order. |
+| `unregisterProvider(name)` / `hasProvider(name)` / `getProvider(name)` | Provider lifecycle. |
+| `providers()` | Capabilities, timeframes, index state, symbol count, and index errors. |
+| `symbols(provider?)` | Indexed symbols with owning-provider annotations; builds indexes on demand. |
+| `resolve(symbol)` | Resolve `PROVIDER:TICKER`, `LISTING:TICKER`, or a bare indexed ticker to `{ provider, ticker }`. |
+| `ready()` | Wait for all symbol indexes to settle. |
+| `onProvidersChanged(listener)` | Observe registration/index changes; hosts may refresh timeframe config or reload. |
+| `destroy()` | Abort feed-owned history requests and polling. |
+
+Provider contract (`MarketDataProvider`):
+
+- required: `getBars(ticker, timeframe, range)`;
+- optional: `listSymbols`, `getSymbolInfo`, `subscribe`, `info`, `getCalendar`,
+  `configure`, `capabilitiesFor`, `resolveSymbolIcon`;
+- only `subscribe` supplies native live bars; otherwise the feed polls
+  `getBars({ limit: 2 })`;
+- all live and historical bars are complete OHLCV bars with open-time in UTC ms.
+
+The Binance sample is public-data-only, requires no API key, and supports native
+Spot klines and kline WebSocket streams. See
+[`20-market-data-providers.md`](./20-market-data-providers.md) for the full
+contract, routing rules, limitations, and conformance matrix.
+
 ### Viewport
 
 | Method | Purpose |

@@ -9,6 +9,8 @@
     "./core": "./src/core/index.ts",
     "./browser": "./src/browser.ts",
     "./render": "./src/render/renderer.ts",
+    "./providers": "./src/providers/index.ts",
+    "./providers/binance": "./src/providers/binance.ts",
     "./study-worker": "./src/study-worker.ts"
   },
   "scripts": {

@@ -146,6 +146,8 @@ export function normalizeBars(bars: readonly Bar[]): Bar[] {
   const byTime = new Map<number, Bar>();
   for (const bar of bars) {
     if (
+      bar == null ||
+      typeof bar !== "object" ||
       !Number.isFinite(bar.t) ||
       !Number.isFinite(bar.o) ||
       !Number.isFinite(bar.h) ||

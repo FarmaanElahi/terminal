@@ -20,6 +20,8 @@ export interface ResolvedSymbolInfo {
   ticker?: string;
   name?: string;
   exchange?: string;
+  currency?: string;
+  type?: string;
   timezone?: string;
   session?: SessionInfo;
   priceFormat?: PriceFormatInfo;

@@ -17,6 +17,7 @@ Atlas does not bundle third-party chart code, fonts, or assets.
 | `@terminal/charts/core` | headless | Bars, synthetic feed, resampling, data store, scales, indicators, drawings, commands, formatting |
 | `@terminal/charts/browser` | browser | `AtlasChart`, layered Canvas 2D renderer, themes, layout |
 | `@terminal/charts/render` | browser | Low-level painter and layer primitives for custom shells |
+| `@terminal/charts/providers/binance` | browser + headless | Binance Spot `MarketDataProvider` sample |
 | `@terminal/charts/study-worker` | worker | Optional study-evaluation worker entry for `AtlasChartOptions.studyWorker` |
 
 `core` has no DOM dependency. `browser` and `render` require Canvas 2D.
@@ -33,6 +34,11 @@ The migrated reference slice covers:
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
   resampling, a bounded range cache, coalesced range requests, 50k-bar fixtures,
   and a streaming-tick helper.
+- A provider-neutral `MarketDataFeed` with a lazily indexed provider registry,
+  provider-qualified `PROVIDER:TICKER` / listing-prefix / bare-symbol routing, history
+  forwarding, cancellation, live subscriptions, and polling fallback. A
+  Binance Spot sample provider adds public klines, symbol metadata, pagination,
+  and a kline WebSocket.
 - All twenty chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
   bars, classic HLC, high-low, line, line with markers, step line, area, HLC
   area, columns, baseline, Drawdowns, Renko, line break, Kagi, point & figure,
@@ -193,6 +199,7 @@ engine.
 - [Study runtime decision](docs/07-study-runtime.md)
 - [Capability matrix](docs/08-capability-matrix.md)
 - [Multi-chart workspace](docs/13-workspace.md)
+- [Market-data feeds and providers](docs/20-market-data-providers.md)
 
 ## Next split (when needed)
 

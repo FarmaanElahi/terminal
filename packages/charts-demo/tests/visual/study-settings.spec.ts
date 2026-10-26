@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { ChartHarness } from "./harness.js";
-import { expectNoConsoleErrors, openChart } from "./harness.js";
+import { CHART_URL, expectNoConsoleErrors, openChart } from "./harness.js";
 
 type StudySettingsWindow = Window & {
   __chart: ChartHarness & {
@@ -12,6 +12,7 @@ type StudySettingsWindow = Window & {
       plots?: Record<string, { color?: string }>;
       scaleId?: string | null;
       noScale?: boolean;
+      inputsInStatusLine?: boolean;
     }>;
     layout: { volumeHeight: number } | null;
     _studyOutputSources: Map<string, {
@@ -196,3 +197,97 @@ test("topbar alignment and settings controls stay on the theme tokens", async ({
   await page.locator("#cancel-study-settings").click();
   await expectNoConsoleErrors(errors);
 });
+test("persisted plot color and input flags survive reload", async ({ page }) => {
+  const errors = captureErrors(page);
+  await page.goto(CHART_URL, { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(
+    () => Boolean((window as unknown as StudySettingsWindow).__chart),
+    null,
+    { timeout: 30_000 },
+  );
+  await page.evaluate(() => (window as unknown as StudySettingsWindow).__chart.whenReady());
+  const studyId = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.addStudy("sma", { length: 20 })
+  );
+  await page.waitForFunction(
+    (id) => Boolean(document.querySelector(`[data-study-settings="${id}"]`)),
+    studyId,
+  );
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, studyId);
+  await page.waitForFunction(() =>
+    !(document.querySelector("#study-settings") as HTMLElement | null)?.hidden
+  );
+  await page.evaluate(() => {
+    const length = document.querySelector('[data-study-input="length"]') as HTMLInputElement | null;
+    const color = document.querySelector('[data-plot-color="sma"]') as HTMLInputElement | null;
+    const inputs = document.querySelector('[data-study-inputs-in-status-line]') as HTMLInputElement | null;
+    if (length) length.value = "50";
+    if (color) color.value = "#b54ba8";
+    if (inputs) inputs.checked = true;
+  });
+  await page.locator("#apply-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+  await page.evaluate(() => (window as unknown as { __workspace?: { scheduleSave: () => void } }).__workspace?.scheduleSave());
+  await page.waitForTimeout(700);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(
+    () => Boolean((window as unknown as StudySettingsWindow).__chart),
+    null,
+    { timeout: 30_000 },
+  );
+  await page.evaluate(() => (window as unknown as StudySettingsWindow).__chart.whenReady());
+  await page.waitForTimeout(400);
+
+  const restored = await page.evaluate(() => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const instance = chart.studyInstances.find((study) => study.type === "sma");
+    if (!instance) return null;
+    const scene = chart._studyOutputSources.get(instance.id)?.source.paintScene();
+    return {
+      id: instance.id,
+      inputsInStatusLine: instance.inputsInStatusLine,
+      length: instance.inputs.length,
+      sceneColor: scene?.layers.find((layer) => layer.family === "value")?.element.style?.color,
+      legendText: document.querySelector(`[data-study-id="${instance.id}"]`)?.textContent,
+    };
+  });
+  expect(restored).not.toBeNull();
+  expect(restored?.inputsInStatusLine).toBe(true);
+  expect(restored?.length).toBe(50);
+  expect(restored?.sceneColor).toBe("#b54ba8");
+  expect(restored?.legendText).toContain("50");
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, restored!.id);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await expect(page.locator('[data-plot-color="sma"]')).toHaveValue("#b54ba8");
+  await expect(page.locator('[data-study-input="length"]')).toHaveValue("50");
+  await expect(page.locator('[data-study-inputs-in-status-line]')).toBeChecked();
+
+  await page.evaluate(() => {
+    const color = document.querySelector('[data-plot-color="sma"]') as HTMLInputElement | null;
+    if (color) color.value = "#00ff00";
+  });
+  await page.locator("#apply-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const instance = chart.studyInstances.find((study) => study.type === "sma");
+    if (!instance) return null;
+    return chart._studyOutputSources.get(instance.id)?.source.paintScene()
+      ?.layers.find((layer) => layer.family === "value")?.element.style?.color;
+  })).toBe("#00ff00");
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, restored!.id);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await expect(page.locator('[data-plot-color="sma"]')).toHaveValue("#00ff00");
+  await page.locator("#cancel-study-settings").click();
+  await expectNoConsoleErrors(errors);
+});
+

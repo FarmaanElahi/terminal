@@ -164,6 +164,29 @@ describe("chart study output integration", () => {
     chart.destroy();
   });
 
+  it("runtime plot styles win over persisted output styles", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const id = chart.addStudy("sma", { length: 20 });
+    await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
+    const elementId = chart.getStudyOutput(id)?.series[0]?.id;
+    expect(elementId).toBeTruthy();
+    const instance = (chart as unknown as { studyInstances: Array<{
+      id: string;
+      outputStyles?: Record<string, { color?: string }>;
+    }> }).studyInstances.find((study) => study.id === id);
+    if (!instance || !elementId) throw new Error("missing study instance");
+    instance.outputStyles = { [elementId]: { color: "#0000ff" } };
+    chart.updateStudyConfig(id, { plots: { sma: { color: "#ff0000" } } });
+    await vi.waitFor(() => {
+      const scene = (chart as unknown as {
+        _studyOutputSources: Map<string, { source: { paintScene: () => { layers: Array<{ family: string; element: { style?: { color?: string } } }> } } }>;
+      })._studyOutputSources.get(id)?.source.paintScene();
+      expect(scene?.layers.find((layer) => layer.family === "value")?.element.style?.color).toBe("#ff0000");
+    });
+    chart.destroy();
+  });
+
   it("re-evaluates native inputs and plot color immediately", async () => {
     const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
     await chart.whenReady();

@@ -807,21 +807,22 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyS
   }
   for (const plot of definition.plots) {
     const override = instance.plots?.[plot.id];
+    const persisted = instance.outputStyles?.[plot.id];
     const fill = definition.fills?.find((item) => item.from === plot.id);
-    const type = normalizeStudyPlotType(override?.type ?? plot.type);
+    const type = normalizeStudyPlotType(override?.type ?? persisted?.render ?? plot.type);
     const markerShape =
       override?.markerShape ??
       plot.markerShape ??
       (type === "cross" ? "cross" : type === "circles" ? "circle" : type === "marker" ? "circle" : undefined);
     plots[plot.id] = {
       type,
-      color: override?.color ?? plot.color,
+      color: override?.color ?? persisted?.color ?? plot.color,
       ...(plot.colorUp !== undefined ? { colorUp: plot.colorUp } : {}),
       ...(plot.colorDown !== undefined ? { colorDown: plot.colorDown } : {}),
-      width: override?.width ?? plot.width ?? 1.5,
-      dash: override?.dash ?? "solid",
-      visible: override?.visible ?? true,
-      opacity: override?.opacity ?? 1,
+      width: override?.width ?? persisted?.width ?? plot.width ?? 1.5,
+      dash: override?.dash ?? persisted?.lineStyle ?? "solid",
+      visible: override?.visible ?? instance.outputVisibility?.[plot.id] !== false,
+      opacity: override?.opacity ?? persisted?.opacity ?? 1,
       ...(markerShape ? { markerShape } : {}),
       ...(override?.markerLocation ?? plot.markerLocation
         ? { markerLocation: override?.markerLocation ?? plot.markerLocation }

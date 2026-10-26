@@ -6,6 +6,7 @@ import {
   applyPersistedPresentation,
   assertSupportedStudyDocument,
   parsePersistedStudyInstance,
+  instanceToPersistedStudy,
   persistedStudyToInstance,
   serializePersistedStudyInstance,
 } from "../../src/core/study-model/persistence.js";
@@ -13,7 +14,9 @@ import { calculateNativeStudyOutput } from "../../src/study-native/adapter.js";
 import { assembleStudyRun } from "../../src/core/study-model/index.js";
 import { generateDailyBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import type { PersistedStudyInstance } from "../../src/core/study-model/persistence.js";
+import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import type { StudyContext, StudyDefinition } from "../../src/core/study-types.js";
+import { studyRegistry } from "../../src/core/study-definitions.js";
 
 const bars = generateDailyBars("NVDA", 40);
 const context: StudyContext = {
@@ -127,6 +130,26 @@ describe("persisted study instance", () => {
       { ...persisted, styleOverrides: {}, outputVisibility: { [id]: false } },
     );
     expect(hidden.output.series).toHaveLength(0);
+  });
+
+  it("restores persisted plot styles into the effective settings config", () => {
+    const definition = studyRegistry.get("sma");
+    expect(definition).toBeTruthy();
+    if (!definition) return;
+    const instance = {
+      ...studyRegistry.create("sma", { length: 20 }),
+      plots: { sma: { color: "#b54ba8" } },
+    };
+    const stored = instanceToPersistedStudy(instance);
+    const restored = persistedStudyToInstance(stored);
+    expect(restored.plots).toBeUndefined();
+    expect(effectiveStudyConfig(restored, definition).plots.sma?.color).toBe("#b54ba8");
+
+    const updated = effectiveStudyConfig({
+      ...restored,
+      plots: { sma: { color: "#00ff00" } },
+    }, definition);
+    expect(updated.plots.sma?.color).toBe("#00ff00");
   });
 
   it("rejects legacy OHLC and Compare documents", () => {

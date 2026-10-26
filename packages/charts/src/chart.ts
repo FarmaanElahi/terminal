@@ -64,7 +64,7 @@ import { StudyDataError, planRequirement, seriesKey } from "./core/study-model/d
 import type { WorkerLike } from "./core/study-engine.js";
 import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
 import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
-import type { StudyBarColorOverride, StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyRuntime, StudyScale, StudySchema } from "./core/study-types.js";
+import type { StudyBarColorOverride, StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyPlotType, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyRuntime, StudyScale, StudySchema } from "./core/study-types.js";
 import {
   effectiveStudyConfig,
   normalizeStudyConfig,
@@ -2527,6 +2527,7 @@ export class AtlasChart {
       this._hideStudyOutputSource(instance.id);
       return;
     }
+    this._adoptOutputStyleOverrides(instance, rawOutput);
     const output = this._applyStudyInstanceStyle(rawOutput, instance);
     const definition = this._studyDefinition(instance.type);
     const band = definition !== null && effectiveStudyConfig(instance, definition).band;
@@ -2585,6 +2586,49 @@ export class AtlasChart {
     }
   }
 
+  /**
+   * Persisted chart documents key presentation overrides by stable output-element
+   * id, while workspace documents use plot ids. Normalize both into the runtime
+   * `plots` overrides so settings, legend, and renderer share one source of truth.
+   */
+  private _adoptOutputStyleOverrides(instance: StudyInstance, output: StudyOutput): void {
+    if (!instance.outputStyles) return;
+    const definition = this._studyDefinition(instance.type);
+    if (!definition) return;
+    const elements = [
+      ...output.series,
+      ...output.markers,
+      ...output.overlays,
+      ...output.drawings,
+      ...output.barColors,
+      ...output.profiles,
+    ];
+    const plots = { ...(instance.plots ?? {}) };
+    const remaining = { ...instance.outputStyles };
+    let changed = false;
+    for (const plot of definition.plots) {
+      const element = elements.find((item) => "key" in item && item.key === plot.id);
+      if (!element) continue;
+      const persisted = instance.outputStyles[element.id] ?? instance.outputStyles[plot.id];
+      if (!persisted) continue;
+      const current = plots[plot.id] ?? {};
+      plots[plot.id] = {
+        ...(persisted.render !== undefined ? { type: persisted.render as StudyPlotType } : {}),
+        ...(persisted.color !== undefined ? { color: persisted.color } : {}),
+        ...(persisted.width !== undefined ? { width: persisted.width } : {}),
+        ...(persisted.opacity !== undefined ? { opacity: persisted.opacity } : {}),
+        ...(persisted.lineStyle !== undefined ? { dash: persisted.lineStyle } : {}),
+        ...current,
+      };
+      delete remaining[element.id];
+      delete remaining[plot.id];
+      changed = true;
+    }
+    if (!changed) return;
+    instance.plots = plots;
+    instance.outputStyles = Object.keys(remaining).length ? remaining : undefined;
+  }
+
   private _applyStudyInstanceStyle(output: StudyOutput, instance: StudyInstance): StudyOutput {
     const overrides = instance.plots ?? {};
     const outputOverrides = instance.outputStyles ?? {};
@@ -2592,7 +2636,7 @@ export class AtlasChart {
     const styleElement = <T extends { id: string; key?: string; display?: { pane?: boolean; priceScale?: boolean; legend?: boolean; dataWindow?: boolean } }>(element: T): T | null => {
       const key = element.key;
       const override = key ? overrides[key] : undefined;
-      const outputOverride = outputOverrides[element.id];
+      const outputOverride = outputOverrides[element.id] ?? (key ? outputOverrides[key] : undefined);
       if (outputVisibility[element.id] === false || override?.visible === false) return null;
       if (!override && !outputOverride) return element;
       const next = { ...element } as T & {
@@ -2600,6 +2644,25 @@ export class AtlasChart {
         display?: Record<string, boolean>;
         render?: string;
       };
+      // Persisted output-element styles are the fallback. Runtime plot styles
+      // are the current settings and must win when both are present.
+      if (outputOverride) {
+        if (outputOverride.render !== undefined && "render" in next) next.render = outputOverride.render;
+        if (outputOverride.display !== undefined) next.display = { ...outputOverride.display };
+        if (outputOverride.zOrder !== undefined && "zOrder" in next) next.zOrder = outputOverride.zOrder;
+        if (outputOverride.color !== undefined || outputOverride.width !== undefined || outputOverride.lineStyle !== undefined) {
+          if (next.style && typeof next.style === "object") {
+            const style = { ...next.style };
+            if (outputOverride.color !== undefined) style.color = outputOverride.color;
+            if (outputOverride.width !== undefined) style.width = outputOverride.width;
+            if (outputOverride.opacity !== undefined) style.opacity = outputOverride.opacity;
+            if (outputOverride.lineStyle !== undefined) style.lineStyle = outputOverride.lineStyle;
+            next.style = style;
+          } else if (outputOverride.color !== undefined) {
+            (next as T & { color?: string }).color = outputOverride.color;
+          }
+        }
+      }
       if (override?.display !== undefined) {
         next.display = {
           pane: (override?.display & 1) !== 0,
@@ -2632,23 +2695,6 @@ export class AtlasChart {
                 : override.type === "stepline"
                   ? "step"
                   : override.type;
-      }
-      if (outputOverride) {
-        if (outputOverride.render !== undefined && "render" in next) next.render = outputOverride.render;
-        if (outputOverride.display !== undefined) next.display = { ...outputOverride.display };
-        if (outputOverride.zOrder !== undefined && "zOrder" in next) next.zOrder = outputOverride.zOrder;
-        if (outputOverride.color !== undefined || outputOverride.width !== undefined || outputOverride.lineStyle !== undefined) {
-          if (next.style && typeof next.style === "object") {
-            const style = { ...next.style };
-            if (outputOverride.color !== undefined) style.color = outputOverride.color;
-            if (outputOverride.width !== undefined) style.width = outputOverride.width;
-            if (outputOverride.opacity !== undefined) style.opacity = outputOverride.opacity;
-            if (outputOverride.lineStyle !== undefined) style.lineStyle = outputOverride.lineStyle;
-            next.style = style;
-          } else if (outputOverride.color !== undefined) {
-            (next as T & { color?: string }).color = outputOverride.color;
-          }
-        }
       }
       return next;
     };

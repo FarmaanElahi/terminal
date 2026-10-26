@@ -20,6 +20,7 @@ import type {
   ValueSeriesOutput,
 } from "../types.js";
 import type { StudyRenderLayer, StudyRenderScene, StudyRenderTarget, StudyRenderFamily } from "./renderer.js";
+import { resolveStudyColor } from "../../study-definitions.js";
 import type { StudyTimeline } from "./timeline.js";
 
 export interface StudyCanvasState {
@@ -277,6 +278,10 @@ function setDash(ctx: CanvasRenderingContext2D, style: "solid" | "dashed" | "dot
   else ctx.setLineDash([]);
 }
 
+function paintColor(theme: ChartTheme, color: string | undefined, fallback: string): string {
+  return color === undefined ? fallback : resolveStudyColor(theme, color);
+}
+
 function paintBackground(
   ctx: CanvasRenderingContext2D,
   background: BackgroundOutput,
@@ -290,7 +295,7 @@ function paintBackground(
     const x2 = timeToX(state, run.to);
     if (x1 === null || x2 === null) continue;
     const half = state.timeScale.barSpacing / 2;
-    ctx.fillStyle = run.color;
+    ctx.fillStyle = paintColor(state.theme, run.color, state.theme.series);
     ctx.fillRect(x1 - half, pane.top, Math.max(1, x2 - x1), pane.height);
   }
 }
@@ -305,7 +310,7 @@ function paintValue(
   const pane = state.paneForPane(layer.paneId);
   if (pane === null) return;
   const baseline = series.baseline ?? 0;
-  const color = series.style.color;
+  const color = paintColor(state.theme, series.style.color, state.theme.series);
   const width = Math.max(1, series.style.width);
   const isColumns = series.render === "histogram" || series.render === "columns";
   const isGlyph = series.render === "circles" || series.render === "cross";
@@ -315,7 +320,7 @@ function paintValue(
 
   ctx.lineWidth = width;
   ctx.strokeStyle = color;
-  ctx.fillStyle = series.style.fillColor ?? color;
+  ctx.fillStyle = paintColor(state.theme, series.style.fillColor, color);
   ctx.globalAlpha = series.style.opacity ?? 1;
   setDash(ctx, series.style.lineStyle);
 
@@ -327,10 +332,13 @@ function paintValue(
       if (x === null) continue;
       const y = scale.toY(point.value);
       const baseY = scale.toY(baseline);
-      ctx.fillStyle = point.color
-        ?? (series.style.colorByDirection
+      ctx.fillStyle = paintColor(
+        state.theme,
+        point.color,
+        series.style.colorByDirection
           ? point.value >= baseline ? state.theme.up : state.theme.down
-          : color);
+          : color,
+      );
       ctx.globalAlpha = (series.style.opacity ?? 1) * (series.style.fillOpacity ?? 0.85);
       ctx.fillRect(x - barWidth / 2, Math.min(y, baseY), barWidth, Math.max(1, Math.abs(y - baseY)));
     }
@@ -344,7 +352,7 @@ function paintValue(
       if (x === null) continue;
       const y = scale.toY(point.value);
       const radius = series.style.pointSize ?? 4;
-      ctx.fillStyle = point.color ?? color;
+      ctx.fillStyle = paintColor(state.theme, point.color, color);
       if (series.render === "circles") {
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -407,7 +415,7 @@ function paintValue(
         ctx.lineTo(last.x, scale.toY(baseline));
         ctx.lineTo(first.x, scale.toY(baseline));
         ctx.closePath();
-        ctx.fillStyle = series.style.fillColor ?? color;
+        ctx.fillStyle = paintColor(state.theme, series.style.fillColor, color);
         ctx.globalAlpha = (series.style.opacity ?? 1) * (series.style.fillOpacity ?? 0.16);
         ctx.fill();
         ctx.globalAlpha = series.style.opacity ?? 1;
@@ -418,7 +426,7 @@ function paintValue(
       const point = segment[index];
       if (previous === undefined || point === undefined) continue;
       ctx.beginPath();
-      ctx.strokeStyle = point.color ?? color;
+      ctx.strokeStyle = paintColor(state.theme, point.color, color);
       ctx.setLineDash(point.dash !== undefined ? [...point.dash] : series.style.lineStyle === "dashed" ? [5, 3] : series.style.lineStyle === "dotted" ? [1, 3] : []);
       ctx.moveTo(previous.x, previous.y);
       ctx.lineTo(point.x, point.y);
@@ -427,7 +435,7 @@ function paintValue(
     if (series.render === "stepDiamonds") {
       ctx.setLineDash([]);
       for (const point of segment) {
-        ctx.fillStyle = point.color ?? color;
+        ctx.fillStyle = paintColor(state.theme, point.color, color);
         ctx.beginPath();
         ctx.moveTo(point.x, point.y - 3);
         ctx.lineTo(point.x + 3, point.y);
@@ -454,8 +462,12 @@ function paintCandle(
   for (const point of series.points) {
     const x = timeToX(state, point.time);
     if (x === null) continue;
-    const bodyColor = point.color ?? (point.close >= point.open ? series.style.up : series.style.down);
-    const wickColor = point.wickColor ?? bodyColor;
+    const bodyColor = paintColor(
+      state.theme,
+      point.color,
+      paintColor(state.theme, point.close >= point.open ? series.style.up : series.style.down, state.theme.text),
+    );
+    const wickColor = paintColor(state.theme, point.wickColor, bodyColor);
     const high = scale.toY(point.high);
     const low = scale.toY(point.low);
     const open = scale.toY(point.open);
@@ -521,10 +533,10 @@ function paintMarker(
       y,
       point.shape ?? marker.style.shape,
       point.size ?? marker.style.size ?? "normal",
-      point.color ?? marker.style.color,
+      paintColor(state.theme, point.color ?? marker.style.color, state.theme.accent),
     );
     if (point.text !== undefined && point.text.length > 0) {
-      ctx.fillStyle = marker.style.textColor ?? state.theme.text;
+      ctx.fillStyle = paintColor(state.theme, marker.style.textColor, state.theme.text);
       ctx.font = `11px "Avenir Next", sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -674,11 +686,11 @@ function paintFill(
     ctx.closePath();
     if (style?.topColor !== undefined && style?.bottomColor !== undefined) {
       const gradient = ctx.createLinearGradient(0, y1, 0, y2);
-      gradient.addColorStop(0, style.topColor);
-      gradient.addColorStop(1, style.bottomColor);
+      gradient.addColorStop(0, paintColor(state.theme, style.topColor, state.theme.accentSoft));
+      gradient.addColorStop(1, paintColor(state.theme, style.bottomColor, state.theme.accentSoft));
       ctx.fillStyle = gradient;
     } else {
-      ctx.fillStyle = style?.color ?? fill.color ?? state.theme.accentSoft;
+      ctx.fillStyle = paintColor(state.theme, style?.color ?? fill.color, state.theme.accentSoft);
     }
     ctx.globalAlpha = fill.opacity ?? 0.2;
     ctx.fill();
@@ -696,11 +708,11 @@ function paintBand(
   const lower = scale.toY(band.lower);
   const x1 = state.layout.plotLeft;
   const x2 = state.layout.plotRight;
-  ctx.fillStyle = band.fillColor ?? state.theme.accentSoft;
+  ctx.fillStyle = paintColor(state.theme, band.fillColor, state.theme.accentSoft);
   ctx.globalAlpha = band.opacity ?? 0.1;
   ctx.fillRect(x1, Math.min(upper, lower), Math.max(1, x2 - x1), Math.max(1, Math.abs(lower - upper)));
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = band.lineColor ?? state.theme.accent;
+  ctx.strokeStyle = paintColor(state.theme, band.lineColor, state.theme.accent);
   ctx.lineWidth = band.width ?? 1;
   setDash(ctx, "solid");
   ctx.beginPath();
@@ -728,7 +740,7 @@ function paintPriceLine(
   const pane = state.paneForPane(layer.paneId);
   if (pane === null) return;
   const y = scale.toY(priceLine.price);
-  ctx.strokeStyle = priceLine.color ?? state.theme.muted;
+  ctx.strokeStyle = paintColor(state.theme, priceLine.color, state.theme.muted);
   ctx.lineWidth = priceLine.width ?? 1;
   setDash(ctx, priceLine.lineStyle);
   ctx.beginPath();
@@ -773,7 +785,7 @@ function paintDrawingLine(
   const x1 = coordToX(state, line.xloc, line.x1);
   const x2 = coordToX(state, line.xloc, line.x2);
   if (x1 === null || x2 === null) return;
-  ctx.strokeStyle = line.color ?? state.theme.drawing;
+  ctx.strokeStyle = paintColor(state.theme, line.color, state.theme.drawing);
   ctx.lineWidth = line.width;
   setDash(ctx, line.style);
   ctx.beginPath();
@@ -795,17 +807,17 @@ function paintDrawingBox(
   const top = scale.toY(box.top);
   const bottom = scale.toY(box.bottom);
   if (box.bgColor !== undefined) {
-    ctx.fillStyle = box.bgColor;
+    ctx.fillStyle = paintColor(state.theme, box.bgColor, state.theme.bg);
     ctx.fillRect(left, Math.min(top, bottom), Math.max(1, right - left), Math.max(1, Math.abs(bottom - top)));
   }
   if (box.borderColor !== undefined) {
-    ctx.strokeStyle = box.borderColor;
+    ctx.strokeStyle = paintColor(state.theme, box.borderColor, state.theme.separator);
     ctx.lineWidth = box.borderWidth;
     setDash(ctx, box.borderStyle);
     ctx.strokeRect(left, Math.min(top, bottom), Math.max(1, right - left), Math.max(1, Math.abs(bottom - top)));
   }
   if (box.text !== undefined) {
-    ctx.fillStyle = box.textColor ?? state.theme.text;
+    ctx.fillStyle = paintColor(state.theme, box.textColor, state.theme.text);
     ctx.font = `${fontSize(box.textSize)}px "Avenir Next", sans-serif`;
     ctx.textAlign = box.hAlign;
     ctx.textBaseline = "middle";
@@ -844,10 +856,10 @@ function paintDrawingLabel(
   const width = Math.max(4, ctx.measureText(text).width + 8);
   const height = fontSize(label.size) + 8;
   if (label.noFill !== true) {
-    ctx.fillStyle = label.color ?? state.theme.drawing;
+    ctx.fillStyle = paintColor(state.theme, label.color, state.theme.drawing);
     ctx.fillRect(x - width / 2, y - height - 4, width, height);
   }
-  ctx.fillStyle = label.textColor ?? state.theme.text;
+  ctx.fillStyle = paintColor(state.theme, label.textColor, state.theme.text);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, x, y - height / 2 - 4);
@@ -874,10 +886,10 @@ function paintPolyline(
   }
   if (drawing.closed) ctx.closePath();
   if (drawing.fillColor !== undefined) {
-    ctx.fillStyle = drawing.fillColor;
+    ctx.fillStyle = paintColor(state.theme, drawing.fillColor, state.theme.accentSoft);
     ctx.fill();
   }
-  ctx.strokeStyle = drawing.lineColor ?? state.theme.drawing;
+  ctx.strokeStyle = paintColor(state.theme, drawing.lineColor, state.theme.drawing);
   ctx.lineWidth = drawing.lineWidth;
   setDash(ctx, drawing.lineStyle);
   ctx.stroke();
@@ -904,7 +916,7 @@ function paintLinefill(
   ctx.lineTo(second.x2, second.y2);
   ctx.lineTo(second.x1, second.y1);
   ctx.closePath();
-  ctx.fillStyle = linefill.color ?? state.theme.accentSoft;
+  ctx.fillStyle = paintColor(state.theme, linefill.color, state.theme.accentSoft);
   ctx.fill();
 }
 
@@ -925,9 +937,9 @@ function paintTable(
   if (table.position.startsWith("middle")) y = pane.top + (pane.height - height) / 2;
   else if (table.position.startsWith("bottom")) y = pane.bottom - height - 8;
 
-  ctx.fillStyle = table.bgColor ?? state.theme.bg;
+  ctx.fillStyle = paintColor(state.theme, table.bgColor, state.theme.bg);
   ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = table.frameColor ?? state.theme.separator;
+  ctx.strokeStyle = paintColor(state.theme, table.frameColor, state.theme.separator);
   ctx.lineWidth = table.frameWidth;
   ctx.strokeRect(x, y, width, height);
 
@@ -967,15 +979,15 @@ function paintTable(
       const cw = cellWidth * spanColumns;
       const ch = cellHeight * spanRows;
       if (cell.bgColor !== undefined) {
-        ctx.fillStyle = cell.bgColor;
+        ctx.fillStyle = paintColor(state.theme, cell.bgColor, state.theme.bg);
         ctx.fillRect(cx, cy, cw, ch);
       }
-      ctx.strokeStyle = table.borderColor ?? state.theme.separator;
+      ctx.strokeStyle = paintColor(state.theme, table.borderColor, state.theme.separator);
       ctx.lineWidth = table.borderWidth;
       ctx.setLineDash([]);
       ctx.strokeRect(cx, cy, cw, ch);
       if (cell.text !== undefined) {
-        ctx.fillStyle = cell.textColor ?? state.theme.text;
+        ctx.fillStyle = paintColor(state.theme, cell.textColor, state.theme.text);
         ctx.font = `${fontSize(cell.textSize)}px "Avenir Next", sans-serif`;
         ctx.textAlign = cell.hAlign;
         ctx.textBaseline = "middle";

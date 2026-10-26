@@ -181,6 +181,8 @@ import type {
   VisibleRange,
 } from "./core/types.js";
 
+/** Distinct theme tokens used when a new plot would repeat an existing color. */
+const STUDY_COLOR_PALETTE = ["series", "sma20", "sma50", "rsi", "up", "down"] as const;
 const TOOLS = new Set<ChartTool>(["cursor", ...DRAWING_TOOLS.map((tool) => tool.type)]);
 
 /**
@@ -746,6 +748,7 @@ export class AtlasChart {
     return this._indicatorRegistry.instances();
   }
   studyEvaluations: StudyEvaluation[] = [];
+  private _studyPaletteCursor = 0;
   paneLayout: PaneLayoutState = createEmptyPaneLayout();
   readonly paneScales = new Map<string, PriceScale>();
   maximizedPaneId: string | null = null;
@@ -6019,7 +6022,15 @@ export class AtlasChart {
   ): string {
     const definition = this.studyEngine.registry.get(type);
     if (!definition) throw new Error(`Unknown study ${type}`);
-    const candidate: StudyInstance = { ...this.studyEngine.registry.create(type, inputs), ...config };
+    const plots = this._autoStudyPlots(definition);
+    for (const [plotId, style] of Object.entries(config.plots ?? {})) {
+      plots[plotId] = { ...(plots[plotId] ?? {}), ...style };
+    }
+    const candidate: StudyInstance = {
+      ...this.studyEngine.registry.create(type, inputs),
+      ...config,
+      ...(Object.keys(plots).length ? { plots } : {}),
+    };
     const normalized = normalizeStudyConfig(candidate, definition);
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });
@@ -6032,6 +6043,61 @@ export class AtlasChart {
     this.telemetry.record("study.add", { detail: type });
     this._persistStateSoon();
     return normalized.instance.id;
+  }
+
+  private _usedStudyColors(): Set<string> {
+    const used = new Set<string>();
+    for (const instance of this.studyInstances) {
+      const definition = this._studyDefinition(instance.type);
+      if (!definition) continue;
+      const config = effectiveStudyConfig(instance, definition);
+      for (const plot of Object.values(config.plots)) {
+        used.add(resolveStudyColor(this.theme, plot.color));
+      }
+    }
+    return used;
+  }
+
+  private _nextStudyColor(used: Set<string>): string {
+    const palette = STUDY_COLOR_PALETTE.filter((token, index, all) =>
+      all.findIndex((candidate) => resolveStudyColor(this.theme, candidate) === resolveStudyColor(this.theme, token)) === index
+    );
+    for (let offset = 0; offset < palette.length; offset += 1) {
+      const index = (this._studyPaletteCursor + offset) % palette.length;
+      const token = palette[index]!;
+      if (!used.has(resolveStudyColor(this.theme, token))) {
+        this._studyPaletteCursor = (index + 1) % palette.length;
+        return token;
+      }
+    }
+    const token = palette[this._studyPaletteCursor % palette.length]!;
+    this._studyPaletteCursor = (this._studyPaletteCursor + 1) % palette.length;
+    return token;
+  }
+
+  private _autoStudyPlots(definition: StudySchema): NonNullable<StudyInstance["plots"]> {
+    if (!definition.plots.length) return {};
+    const used = this._usedStudyColors();
+    const plots: NonNullable<StudyInstance["plots"]> = {};
+    const assignedByDefault = new Map<string, string | null>();
+    for (const plot of definition.plots) {
+      if (assignedByDefault.has(plot.color)) {
+        const assigned = assignedByDefault.get(plot.color);
+        if (assigned) plots[plot.id] = { color: assigned };
+        continue;
+      }
+      const resolved = resolveStudyColor(this.theme, plot.color);
+      if (!used.has(resolved)) {
+        used.add(resolved);
+        assignedByDefault.set(plot.color, null);
+        continue;
+      }
+      const color = this._nextStudyColor(used);
+      used.add(resolveStudyColor(this.theme, color));
+      assignedByDefault.set(plot.color, color);
+      plots[plot.id] = { color };
+    }
+    return plots;
   }
 
   updateStudy(id: string, inputs: Record<string, string | number | boolean | null>): void {

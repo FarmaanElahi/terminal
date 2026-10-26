@@ -4,7 +4,8 @@ import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
 import { createHost, installFakeDom } from "../helpers/fake-dom.js";
 import { generateDailyBars } from "../../src/core/data.js";
-import { STUDY_DEFINITIONS } from "../../src/core/study-definitions.js";
+import { STUDY_DEFINITIONS, resolveStudyColor } from "../../src/core/study-definitions.js";
+import { effectiveStudyConfig } from "../../src/core/study-types.js";
 import type { Bar } from "../../src/core/types.js";
 
 const bars: Bar[] = generateDailyBars("NVDA", 40);
@@ -229,4 +230,30 @@ describe("chart study output integration", () => {
     chart.destroy();
   });
 
+  it("rotates new indicator colors away from plots already on the chart", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const ids = [
+      chart.addStudy("ema", { length: 8 }),
+      chart.addStudy("ema", { length: 21 }),
+      chart.addStudy("ema", { length: 55 }),
+    ];
+    const colors = ids.map((id) => {
+      const instance = chart.studyInstances.find((item) => item.id === id)!;
+      const definition = STUDY_DEFINITIONS.find((item) => item.id === instance.type)!;
+      const config = effectiveStudyConfig(instance, definition);
+      const plot = Object.values(config.plots).find((item) => item.visible !== false)!;
+      return resolveStudyColor(chart.theme, plot.color);
+    });
+    expect(new Set(colors).size).toBe(3);
+    expect(colors).not.toContain("#000000");
+
+    const bands = chart.addStudy("bollinger");
+    const bandInstance = chart.studyInstances.find((item) => item.id === bands)!;
+    const bandDefinition = STUDY_DEFINITIONS.find((item) => item.id === "bollinger")!;
+    const bandConfig = effectiveStudyConfig(bandInstance, bandDefinition);
+    expect(bandConfig.plots.upper?.color).toBe(bandConfig.plots.lower?.color);
+    expect(bandConfig.plots.middle?.color).not.toBe(bandConfig.plots.upper?.color);
+    chart.destroy();
+  });
 });

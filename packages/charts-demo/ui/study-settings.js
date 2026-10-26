@@ -98,7 +98,18 @@ function row(labelText, control) {
 
 function colorValue(theme, color, fallback) {
   const resolved = resolveStudyColor(theme, color);
-  return resolved.startsWith("#") ? resolved : fallback;
+  if (/^#[0-9a-f]{6}$/i.test(resolved)) return resolved;
+  if (/^#[0-9a-f]{3}$/i.test(resolved)) {
+    return `#${resolved.slice(1).split("").map((part) => part + part).join("")}`;
+  }
+  const rgb = /^rgba?\(([^)]+)\)$/i.exec(resolved);
+  if (rgb) {
+    const [r, g, b] = rgb[1].split(/[,\s/]+/).map(Number);
+    if ([r, g, b].every((value) => Number.isFinite(value))) {
+      return `#${[r, g, b].map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  return fallback;
 }
 
 /** Standard three-tab indicator settings shell: Inputs, Style, Visibility. */

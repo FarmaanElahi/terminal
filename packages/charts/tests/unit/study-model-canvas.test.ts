@@ -36,6 +36,7 @@ function recordingContext(
   calls: string[],
   layerCalls: Map<string, string[]>,
   currentLayer: () => string | null,
+  styles: string[] = [],
 ): CanvasRenderingContext2D {
   const gradient = { addColorStop: () => {} };
   const record = (name: string): void => {
@@ -66,13 +67,29 @@ function recordingContext(
     measureText: (text: string) => ({ width: String(text).length * 7 }),
     createLinearGradient: () => gradient,
     globalAlpha: 1,
-    fillStyle: "",
-    strokeStyle: "",
     lineWidth: 1,
     font: "",
     textAlign: "left",
     textBaseline: "alphabetic",
   };
+  let fillStyle = "";
+  let strokeStyle = "";
+  Object.defineProperties(context, {
+    fillStyle: {
+      get: () => fillStyle,
+      set: (value: string) => {
+        fillStyle = value;
+        styles.push(value);
+      },
+    },
+    strokeStyle: {
+      get: () => strokeStyle,
+      set: (value: string) => {
+        strokeStyle = value;
+        styles.push(value);
+      },
+    },
+  });
   return context as unknown as CanvasRenderingContext2D;
 }
 
@@ -748,5 +765,60 @@ describe("study-model canvas renderer", () => {
     expect(activeBackdrop?.primaryBarsProvider).toBeNull();
     expect(activeBackdrop?.timelineCache).toBeNull();
     expect(() => chart.registerStudyModelSource(source)).toThrow("destroyed");
+  });
+
+  it("resolves study color tokens before painting canvas styles", () => {
+    const validated = validateOutput(loadRun().output);
+    if (validated.value === null) throw new Error("fixture output did not validate");
+    const output = structuredClone(validated.value);
+    const valueSeries = output.series.find((series) => series.family === "value");
+    if (!valueSeries || valueSeries.family !== "value") throw new Error("missing value series");
+    valueSeries.style.color = "sma20";
+    const timeline = createStudyTimeline([
+      output.barSpace.startTime,
+      output.barSpace.startTime + output.barSpace.intervalMs,
+      output.barSpace.startTime + output.barSpace.intervalMs * 2,
+      output.barSpace.endTime,
+    ]);
+    const scene = buildStudyRenderScene(output, {
+      paneId: "study-pane",
+      scaleId: "study-scale",
+      pricePaneId: "price-pane",
+      priceScaleId: "price-scale",
+    });
+    const studyScale = new PriceScale({ id: "study-scale", domain: "price", format: "number" });
+    studyScale.setBounds(420, 140);
+    studyScale.setPriceRange(-20, 220, 0);
+    const styleValues: string[] = [];
+    paintStudyRenderScene({
+      ctx: recordingContext([], new Map(), () => null, styleValues),
+      scene,
+      layout: {
+        width: 800,
+        height: 600,
+        top: 0,
+        plotLeft: 60,
+        plotRight: 760,
+        plotWidth: 700,
+        plotBottom: 560,
+        priceAxisW: 40,
+        timeAxisH: 40,
+        main: { top: 0, bottom: 420, height: 420 },
+        studyPanes: [{ id: "study-pane", title: "Study", top: 420, bottom: 560, height: 140 }],
+        volumeHeight: 0,
+      } as ChartLayout,
+      theme: THEMES.dark as ChartTheme,
+      timeline,
+      visible: { from: 0, to: 3 },
+      timeScale: {
+        xForIndex: (index: number) => 60 + index * 80,
+        barSpacing: 80,
+      },
+      paneForPane: () => ({ top: 420, bottom: 560, height: 140 }),
+      scaleForPane: () => studyScale,
+      bars: primaryBars(output),
+    });
+    expect(styleValues).toContain(THEMES.dark.sma20);
+    expect(styleValues).not.toContain("sma20");
   });
 });

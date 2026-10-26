@@ -15,6 +15,7 @@ type StudySettingsWindow = Window & {
       inputsInStatusLine?: boolean;
     }>;
     layout: { volumeHeight: number } | null;
+    theme: Record<string, string>;
     _studyOutputSources: Map<string, {
       source: {
         paintScene: () => {
@@ -291,3 +292,62 @@ test("persisted plot color and input flags survive reload", async ({ page }) => 
   await expectNoConsoleErrors(errors);
 });
 
+test("new indicators rotate colors and show the effective color before editing", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  const ids = await page.evaluate(() => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    return [
+      chart.addStudy("ema", { length: 8 }),
+      chart.addStudy("ema", { length: 21 }),
+      chart.addStudy("ema", { length: 55 }),
+    ];
+  });
+  await page.waitForFunction(
+    (studyIds) => studyIds.every((id) => Boolean(document.querySelector(`[data-study-settings="${id}"]`))),
+    ids,
+  );
+
+  const inputs: string[] = [];
+  for (const id of ids) {
+    await page.evaluate((studyId) => {
+      (document.querySelector(`[data-study-settings="${studyId}"]`) as HTMLButtonElement | null)?.click();
+    }, id);
+    await expect(page.locator("#study-settings")).toBeVisible();
+    const expected = await page.evaluate((studyId) => {
+      const chart = (window as unknown as StudySettingsWindow).__chart;
+      const scene = chart._studyOutputSources.get(studyId)?.source.paintScene();
+      const color = scene?.layers.find((layer) => layer.family === "value")?.element.style?.color;
+      if (!color) return null;
+      return color.startsWith("#") || color.startsWith("rgb") ? color : chart.theme[color] ?? color;
+    }, id);
+    expect(expected).toMatch(/^#[0-9a-f]{6}$/i);
+    const input = await page.locator('[data-plot-color="ema"]').inputValue();
+    expect(input.toLowerCase()).toBe(expected?.toLowerCase());
+    inputs.push(input);
+    await page.locator("#cancel-study-settings").click();
+    await expect(page.locator("#study-settings")).toBeHidden();
+  }
+  expect(new Set(inputs).size).toBe(ids.length);
+  expect(inputs).not.toContain("#000000");
+
+  const bollinger = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.addStudy("bollinger")
+  );
+  await page.waitForFunction(
+    (id) => Boolean(document.querySelector(`[data-study-settings="${id}"]`)),
+    bollinger,
+  );
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, bollinger);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  const upper = await page.locator('[data-plot-color="upper"]').inputValue();
+  const middle = await page.locator('[data-plot-color="middle"]').inputValue();
+  const lower = await page.locator('[data-plot-color="lower"]').inputValue();
+  expect(upper).toBe(lower);
+  expect(upper).not.toBe(middle);
+  await page.locator("#cancel-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+  await expectNoConsoleErrors(errors);
+});

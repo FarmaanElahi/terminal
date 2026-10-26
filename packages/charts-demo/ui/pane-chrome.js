@@ -156,8 +156,6 @@ export function createPaneChrome(options) {
     row.dataset.studyId = study.id;
     row.tabIndex = 0;
     row.setAttribute("role", "group");
-    const dot = document.createElement("span");
-    dot.className = "chart-legend__study-dot legend__study-dot";
     const label = document.createElement("span");
     label.className = "chart-legend__study-label legend__study-label legend__study-title";
     const inputs = document.createElement("span");
@@ -171,8 +169,8 @@ export function createPaneChrome(options) {
     menu.tabIndex = 0;
     menu.title = "Indicator actions";
     menu.innerHTML = icon("more", 12);
-    row.append(dot, label, inputs, fallback, menu);
-    const entry = { row, dot, label, inputs, fallback, menu, plots: new Map(), studyId: study.id };
+    row.append(label, inputs, fallback, menu);
+    const entry = { row, label, inputs, fallback, menu, plots: new Map(), studyId: study.id };
 
     const openMenu = (point, plotId = null) => onIndicatorMenu(study.id, point, plotId);
     menu.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -237,7 +235,6 @@ export function createPaneChrome(options) {
         ? `${study.label}: ${study.warning}`
         : study.label;
     entry.row.setAttribute("aria-label", `${study.label} indicator`);
-    entry.dot.style.background = study.color;
     entry.label.textContent = study.label;
     const showInputs = visibility.inputs && !!study.inputsLabel;
     entry.inputs.textContent = showInputs ? `(${study.inputsLabel})` : "";

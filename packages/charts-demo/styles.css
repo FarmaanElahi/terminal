@@ -558,7 +558,6 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .legend__study { display: inline-flex; align-items: center; gap: 5px; }
 .legend__study b { color: var(--text); font-weight: 600; }
-.legend__study-dot { width: 5px; height: 5px; border-radius: 50%; }
 
 /* ---------- chart overlay chrome ---------- */
 .chart-loading {

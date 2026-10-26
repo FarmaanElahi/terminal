@@ -201,14 +201,6 @@
   min-height: 16px;
 }
 
-.chart-legend__study-dot {
-  flex: 0 0 auto;
-  align-self: center;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
 .chart-legend__study-label {
   flex: 0 1 auto;
   min-width: 0;

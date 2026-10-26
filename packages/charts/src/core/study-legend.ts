@@ -142,9 +142,10 @@ function outputLegendRow(
     const style = config.plots[plot.id];
     const element = findOutputElement(output, plot.id);
     const raw = element === null ? null : rawValueAt(output, element, time);
-    const color = element === null
-      ? resolveStudyColor(theme, style?.color ?? plot.color)
-      : resolveStudyColor(theme, elementColor(element, style?.color ?? plot.color));
+    const color = resolveStudyColor(
+      theme,
+      style?.color ?? (element === null ? plot.color : elementColor(element, plot.color)),
+    );
     return {
       id: plot.id,
       title: plot.title,

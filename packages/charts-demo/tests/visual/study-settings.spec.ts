@@ -106,8 +106,10 @@ test("native indicator inputs and plot color update without waiting for a new ba
   await page.evaluate(() => {
     const length = document.querySelector('[data-study-input="length"]') as HTMLInputElement | null;
     const color = document.querySelector('[data-plot-color="sma"]') as HTMLInputElement | null;
+    const inputsInLegend = document.querySelector('[data-study-inputs-in-status-line]') as HTMLInputElement | null;
     if (length) length.value = "50";
     if (color) color.value = "#ff0000";
+    if (inputsInLegend) inputsInLegend.checked = true;
   });
   await page.locator("#apply-study-settings").click();
   await expect(page.locator("#study-settings")).toBeHidden();

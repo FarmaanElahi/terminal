@@ -3728,7 +3728,7 @@ export class AtlasChart {
       bar.v,
       change,
       chartValue,
-      genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.paneId ?? ""}:${study.band}:${study.scale}:${study.inputsLabel ?? ""}:${study.warning ?? ""}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}`).join(",")}`).join(";"),
+      genericStudies.map((study) => `${study.id}:${study.label}:${study.visible}:${study.paneId ?? ""}:${study.band}:${study.scale}:${study.inputsLabel ?? ""}:${study.warning ?? ""}:${study.color}:${study.plots.map((plot) => `${plot.id}=${plot.value}:${plot.visible}:${plot.color}`).join(",")}`).join(";"),
     ].join("|");
     if (key === this._legendKey) return;
     this._legendKey = key;

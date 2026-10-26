@@ -254,6 +254,16 @@ describe("generic study legend", () => {
     expect(rows[0]?.color.startsWith("#")).toBe(true);
   });
 
+  it("uses plot style overrides for legend colors", () => {
+    const evaluation = engine.evaluateOne({
+      ...studyRegistry.create("ema", { length: 10 }),
+      plots: { ema: { color: "#ff0000" } },
+    }, context);
+    const row = studyLegendRows([withOutput(evaluation)], THEMES.dark, 120)[0];
+    expect(row?.color).toBe("#ff0000");
+    expect(row?.plots[0]?.color).toBe("#ff0000");
+  });
+
   it("exposes authoritative pane ownership and band status", () => {
     const attached = engine.evaluateOne({
       ...studyRegistry.create("ema"),

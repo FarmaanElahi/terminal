@@ -43,6 +43,11 @@ export interface MarketDataFeedOptions {
   timeframeConfig?: FeedTimeframeConfigInput;
   /** Poll cadence for providers without `subscribe`; 0 disables the fallback. */
   pollIntervalMs?: number;
+  /**
+   * Leave an unresolved history request pending until a provider registers
+   * (Vela-style parking). Defaults to true. Set false for fail-fast hosts/tests.
+   */
+  parkUnresolved?: boolean;
 }
 
 export interface FeedResolveOptions {
@@ -86,6 +91,7 @@ function abortError(): DOMException {
 export class MarketDataFeed implements ChartFeed {
   private readonly registry = new ProviderRegistry();
   private readonly options: MarketDataFeedOptions;
+  private readonly parkUnresolved: boolean;
   /** Numeric request IDs are chart-owned. A set keeps colliding IDs safe. */
   private readonly requests = new Map<number, Set<FeedRequest>>();
   /** Live cleanup functions grouped by the provider that owns them. */
@@ -93,6 +99,7 @@ export class MarketDataFeed implements ChartFeed {
 
   constructor(options: MarketDataFeedOptions = {}) {
     this.options = options;
+    this.parkUnresolved = options.parkUnresolved !== false;
     for (const [name, provider] of Object.entries(options.providers ?? {})) {
       this.registry.register(name, provider);
     }
@@ -227,12 +234,19 @@ export class MarketDataFeed implements ChartFeed {
 
     try {
       if (controller.signal.aborted) throw abortError();
-      const resolved = await this.resolveForRequest(
+      let resolved = await this.resolveForRequest(
         request.symbol,
         request.provider,
         controller.signal,
       );
       if (controller.signal.aborted) throw abortError();
+      if (!resolved && this.parkUnresolved) {
+        resolved = await this.waitForResolvable(
+          request.symbol,
+          request.provider,
+          controller.signal,
+        );
+      }
       if (!resolved) {
         throw new ProviderError(
           `No registered provider serves "${request.symbol}".`,
@@ -402,6 +416,39 @@ export class MarketDataFeed implements ChartFeed {
     } finally {
       if (onAbort) signal.removeEventListener("abort", onAbort);
     }
+  }
+
+  private async waitForResolvable(
+    symbol: string,
+    provider: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ResolvedSymbol> {
+    for (;;) {
+      if (signal.aborted) throw abortError();
+      const resolved = await this.resolveForRequest(symbol, provider, signal);
+      if (resolved) return resolved;
+      await this.waitForRegistryChange(signal);
+    }
+  }
+
+  private waitForRegistryChange(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(abortError());
+    return new Promise<void>((resolve, reject) => {
+      const off = this.registry.onChange(() => {
+        cleanup();
+        resolve();
+      });
+      const onAbort = (): void => {
+        cleanup();
+        reject(abortError());
+      };
+      const cleanup = (): void => {
+        off();
+        signal.removeEventListener("abort", onAbort);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    });
   }
 
   private configFromProvider(info: ProviderInfo | undefined): FeedTimeframeConfigInput {

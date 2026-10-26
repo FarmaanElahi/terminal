@@ -300,14 +300,39 @@ describe("market data feed", () => {
     expect(getBars).toHaveBeenCalledTimes(calls);
   });
 
-  it("rejects a symbol no provider serves", async () => {
-    const feed = new MarketDataFeed();
+  it("rejects a symbol no provider serves when parking is disabled", async () => {
+    const feed = new MarketDataFeed({ parkUnresolved: false });
     await expect(feed.loadBars({
       symbol: "NOPE",
       timeframe: "1m",
       firstDataRequest: true,
       requestId: 1,
     })).rejects.toBeInstanceOf(ProviderError);
+  });
+
+  it("parks an unresolved request until a provider is registered", async () => {
+    const feed = new MarketDataFeed();
+    let settled = false;
+    const pending = feed.loadBars({
+      symbol: "BINANCE:BTCUSDT",
+      timeframe: "1m",
+      firstDataRequest: true,
+      requestId: 12,
+    });
+    void pending.finally(() => {
+      settled = true;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    feed.registerProvider("binance", fixtureProvider({
+      getBars: async () => [bar(1, 10)],
+    }));
+    await expect(pending).resolves.toMatchObject({
+      requestId: 12,
+      bars: [{ t: 1, c: 10 }],
+    });
   });
 
   it("aggregates provider summaries and symbols", async () => {

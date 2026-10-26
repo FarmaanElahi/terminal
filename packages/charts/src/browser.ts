@@ -8,6 +8,7 @@ export type {
   AtlasChartReadyState,
   AtlasChartState,
   ChartCapabilities,
+  ChartDataControl,
   ChartFeed,
   CrosshairPayload,
   DrawingsPayload,

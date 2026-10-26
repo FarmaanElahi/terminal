@@ -1,4 +1,4 @@
-import { DataStore, MockFeed, SYMBOL_INFO, symbolSession } from "./core/data.js";
+import { DataStore, SYMBOL_INFO, symbolSession } from "./core/data.js";
 import { PriceScale, TimeScale, timeTicks } from "./core/scale.js";
 import {
   expandFlatPriceRange,
@@ -9,6 +9,10 @@ import {
 import type { ScaleMode } from "./core/scale-model.js";
 import { chartTypeOption, isChartType, isCloseOnlyChartType, studySourceForChartType, CHART_TYPE_OPTIONS } from "./core/chart-types.js";
 import type { BarPage, ChartFeed } from "./core/feed.js";
+import { MarketDataFeed } from "./core/market-data-feed.js";
+import type { FeedResolveOptions } from "./core/market-data-feed.js";
+import type { MarketDataProvider, ProviderInfo, SymbolDescriptor } from "./core/provider.js";
+import type { ProviderSummary, ResolvedSymbol } from "./core/provider-registry.js";
 import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
@@ -132,6 +136,7 @@ import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
 import { defaultVisibleBars, formatTimeframe, parseScriptTimeframe, timeframeEquals, timeframeStepMs } from "./core/timeframe.js";
 import {
+  normalizeFeedTimeframeConfig,
   resolveFeedTimeframeConfig,
   timeframeConfigEquals,
   validateTimeframe as validateTimeframeRequest,
@@ -413,7 +418,51 @@ interface ScriptStudyRuntime {
   suspended?: boolean;
 }
 
+/**
+ * Vela-style control surface for the chart-owned market data feed.
+ *
+ * `registerProvider` is available when the chart owns a `MarketDataFeed`
+ * (the default) or when the host passes one explicitly. A plain custom
+ * `ChartFeed` manages its own routing and exposes no provider registry.
+ */
+export interface ChartDataControl {
+  readonly feed: ChartFeed;
+  readonly ownsFeed: boolean;
+  readonly canRegisterProviders: boolean;
+  registerProvider(name: string, provider: MarketDataProvider): ChartDataControl;
+  unregisterProvider(name: string): boolean;
+  hasProvider(name: string): boolean;
+  getProvider(name: string): MarketDataProvider | undefined;
+  providers(): ProviderSummary[];
+  symbols(provider?: string): Promise<SymbolDescriptor[]>;
+  symbolsNow(provider?: string): SymbolDescriptor[];
+  resolve(symbol: string, options?: FeedResolveOptions): Promise<ResolvedSymbol | null>;
+  resolveNow(symbol: string, options?: FeedResolveOptions): ResolvedSymbol | null;
+  canonicalSymbol(symbol: string): string | null;
+  displayPrefix(symbol: string): string | null;
+  ready(): Promise<void>;
+  onProvidersChanged(listener: () => void): () => void;
+}
+
+function pendingFeedTimeframeConfig(timeframe: Timeframe): FeedTimeframeConfig {
+  return normalizeFeedTimeframeConfig({
+    supportedTimeframes: [timeframe],
+    defaultTimeframe: timeframe,
+    allowCustomIntervals: false,
+    baseTimeframe: timeframe,
+    supportsTicks: true,
+    supportsVolumeBars: true,
+    supportsRangeBars: true,
+    trades: true,
+  });
+}
+
 export interface AtlasChartOptions {
+  /**
+   * Optional custom chart feed. When omitted the chart owns a
+   * `MarketDataFeed`; register providers through `chart.data`.
+   * When supplied, this feed overrides the internal one.
+   */
   feed?: ChartFeed;
   symbol?: string;
   timeframe?: Timeframe;
@@ -664,6 +713,11 @@ export class AtlasChart {
   readonly host: HTMLElement;
   readonly options: AtlasChartOptions;
   readonly feed: ChartFeed;
+  readonly data: ChartDataControl;
+  private readonly _providerFeed: MarketDataFeed | null;
+  private readonly _ownsFeed: boolean;
+  private _initialFeedPending = false;
+  private _initialLoadScheduled = false;
   private _feedTimeframeConfig: FeedTimeframeConfig;
   symbol: string;
   timeframe: Timeframe;
@@ -832,16 +886,21 @@ export class AtlasChart {
   constructor(host: HTMLElement, options: AtlasChartOptions = {}) {
     this.host = host;
     this.options = options;
-    this.feed = options.feed ?? new MockFeed();
+    const feed = options.feed ?? new MarketDataFeed();
+    this.feed = feed;
+    this._providerFeed = feed instanceof MarketDataFeed ? feed : null;
+    this._ownsFeed = options.feed == null;
     this.symbol = options.symbol ?? "NVDA";
-    this._feedTimeframeConfig = resolveFeedTimeframeConfig(
-      this.feed,
-      this.symbol,
-      options.timeframe ?? "1D",
-    );
-    this.timeframe = options.timeframe ?? this._feedTimeframeConfig.defaultTimeframe;
     this._explicitSymbol = options.symbol !== undefined;
     this._explicitTimeframe = options.timeframe !== undefined;
+    this._initialFeedPending = this._providerFeed != null &&
+      this._providerFeed.providers().length === 0;
+    const initialTimeframe = options.timeframe ?? "1D";
+    this._feedTimeframeConfig = this._initialFeedPending
+      ? pendingFeedTimeframeConfig(initialTimeframe)
+      : resolveFeedTimeframeConfig(this.feed, this.symbol, initialTimeframe);
+    this.timeframe = options.timeframe ?? this._feedTimeframeConfig.defaultTimeframe;
+    this.data = this._createDataControl();
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.studyEngine = new StudyEngine({
@@ -960,7 +1019,7 @@ export class AtlasChart {
     this._syncAlertCache();
     if (options.paneLayout) this.paneLayout = options.paneLayout;
     this._syncPaneLayout();
-    this._refreshFeedTimeframeConfig(false);
+    if (!this._initialFeedPending) this._refreshFeedTimeframeConfig(false);
     this._loadStoredDrawings();
     this._applyViewportSettings();
 
@@ -1001,10 +1060,91 @@ export class AtlasChart {
     this._observeResize();
     this._updateCursor();
     this._readyState = "loading";
+    if (!this._initialFeedPending) this._startInitialLoad();
+  }
 
+  private _createDataControl(): ChartDataControl {
+    const control: ChartDataControl = {
+      feed: this.feed,
+      ownsFeed: this._ownsFeed,
+      canRegisterProviders: this._providerFeed != null,
+      registerProvider: (name, provider) => {
+        this._registerProvider(name, provider);
+        return control;
+      },
+      unregisterProvider: (name) => this._unregisterProvider(name),
+      hasProvider: (name) => this._providerFeed?.hasProvider(name) ?? false,
+      getProvider: (name) => this._providerFeed?.getProvider(name),
+      providers: () => this._providerFeed?.providers() ?? [],
+      symbols: (provider) => this._providerFeed?.symbols(provider) ?? Promise.resolve([]),
+      symbolsNow: (provider) => this._providerFeed?.symbolsNow(provider) ?? [],
+      resolve: (symbol, options) => this._providerFeed?.resolve(symbol, options) ?? Promise.resolve(null),
+      resolveNow: (symbol, options) => this._providerFeed?.resolveNow(symbol, options) ?? null,
+      canonicalSymbol: (symbol) => this._providerFeed?.canonicalSymbol(symbol) ?? null,
+      displayPrefix: (symbol) => this._providerFeed?.displayPrefix(symbol) ?? null,
+      ready: () => this._providerFeed?.ready() ?? Promise.resolve(),
+      onProvidersChanged: (listener) =>
+        this._providerFeed?.onProvidersChanged(listener) ?? (() => {}),
+    };
+    return control;
+  }
+
+  private _registerProvider(name: string, provider: MarketDataProvider): void {
+    if (this.destroyed) {
+      throw new AtlasChartError("destroy", "Cannot register a provider on a destroyed chart.");
+    }
+    const feed = this._providerFeed;
+    if (!feed) {
+      throw new AtlasChartError(
+        "feed",
+        "Provider registration requires the chart-owned MarketDataFeed. A custom ChartFeed manages its own providers.",
+        { recoverable: true },
+      );
+    }
+    feed.registerProvider(name, provider);
+
+    if (this._initialFeedPending) {
+      if (!this._initialLoadScheduled) {
+        this._initialLoadScheduled = true;
+        // A microtask lets a host register several providers in one turn before
+        // the first load commits to a default provider.
+        queueMicrotask(() => {
+          this._initialLoadScheduled = false;
+          if (this.destroyed) return;
+          if (!feed.providers().length) {
+            this._initialFeedPending = true;
+            return;
+          }
+          this._initialFeedPending = false;
+          this._refreshFeedTimeframeConfig(true);
+          if (!this._explicitTimeframe) {
+            this.timeframe = this._feedTimeframeConfig.defaultTimeframe;
+          }
+          this._startInitialLoad();
+        });
+      }
+      return;
+    }
+
+    const changed = this._refreshFeedTimeframeConfig(true);
+    if (changed) this._startInitialLoad();
+  }
+
+  private _unregisterProvider(name: string): boolean {
+    const feed = this._providerFeed;
+    if (!feed) return false;
+    const removed = feed.unregisterProvider(name);
+    if (removed) {
+      const changed = this._refreshFeedTimeframeConfig(true);
+      if (changed) this._startInitialLoad();
+    }
+    return removed;
+  }
+
+  private _startInitialLoad(): void {
+    if (this.destroyed || this._initialFeedPending) return;
     void this.loadData().catch((error: unknown) => {
-      const chartError = toAtlasChartError(error, "feed");
-      this._failReady(chartError);
+      this._failReady(toAtlasChartError(error, "feed"));
     });
   }
 
@@ -1517,6 +1657,7 @@ export class AtlasChart {
   }
 
   private _refreshFeedTimeframeConfig(emitEvent: boolean): boolean {
+    if (this._initialFeedPending) return false;
     const previous = this._feedTimeframeConfig;
     const next = resolveFeedTimeframeConfig(this.feed, this.symbol, this.timeframe);
     const configChanged = !timeframeConfigEquals(previous, next);
@@ -2779,6 +2920,7 @@ export class AtlasChart {
     resetViewport?: boolean;
     viewport?: ViewportSnapshot | null;
   } = {}): Promise<void> {
+    if (this._initialFeedPending) return;
     const token = ++this.loadToken;
     this._detachSubscription();
     this.feed.cancelBars?.(this._feedRequestId);
@@ -6585,6 +6727,7 @@ export class AtlasChart {
     this._backfillAbort?.abort();
     this._backfillAbort = null;
     this._detachSubscription();
+    if (this._ownsFeed) this._providerFeed?.destroy();
     this._readyState = "destroyed";
     if (!this._readySettled) {
       this._readySettled = true;

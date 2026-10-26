@@ -36,9 +36,10 @@ The migrated reference slice covers:
   and a streaming-tick helper.
 - A provider-neutral `MarketDataFeed` with a lazily indexed provider registry,
   provider-qualified `PROVIDER:TICKER` / listing-prefix / bare-symbol routing, history
-  forwarding, cancellation, live subscriptions, and polling fallback. A
-  Binance Spot sample provider adds public klines, symbol metadata, pagination,
-  and a kline WebSocket.
+  forwarding, cancellation, live subscriptions, and polling fallback. The chart
+  owns this feed by default, so `chart.data.registerProvider(...)` works without
+  passing a feed; a supplied feed overrides it. A Binance Spot sample provider
+  adds public klines, symbol metadata, pagination, and a kline WebSocket.
 - All twenty chart types: candles, CandleVolume, hollow candles, OHLC bars, HLC
   bars, classic HLC, high-low, line, line with markers, step line, area, HLC
   area, columns, baseline, Drawdowns, Renko, line break, Kagi, point & figure,

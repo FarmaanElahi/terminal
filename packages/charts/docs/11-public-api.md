@@ -6,10 +6,11 @@ This is the handoff API for the standalone engine. The host integration layer is
 
 ```ts
 import { AtlasChart } from "@terminal/charts";
+import { BinanceProvider } from "@terminal/charts/providers/binance";
 
 const chart = new AtlasChart(hostElement, {
-  symbol: "NVDA",
-  timeframe: "1D",
+  symbol: "BINANCE:BTCUSDT",
+  timeframe: "1h",
   chartType: "candle",
   theme: "dark",
   studyInstances: [],
@@ -19,7 +20,15 @@ const chart = new AtlasChart(hostElement, {
   onSelection: (payload) => {},
   onAlert: (events) => {},
 });
+
+chart.data.registerProvider("binance", new BinanceProvider());
+await chart.whenReady();
 ```
+
+Omitting `feed` creates a chart-owned `MarketDataFeed`. The initial load is
+parked until a provider resolves the symbol. Supplying `feed` overrides the
+internal feed; provider registration is available only when that feed is a
+`MarketDataFeed`. A plain custom `ChartFeed` manages its own routing.
 
 Persistence is opt-in. Omitting `persistence` (or passing `false`) performs no
 storage reads or writes. `storageKey` is a deprecated alias for
@@ -101,6 +110,27 @@ The Binance sample is public-data-only, requires no API key, and supports native
 Spot klines and kline WebSocket streams. See
 [`20-market-data-providers.md`](./20-market-data-providers.md) for the full
 contract, routing rules, limitations, and conformance matrix.
+
+### Provider feed control
+
+`chart.data` is the Vela-style control surface for the chart-owned feed.
+
+| Member | Purpose |
+| --- | --- |
+| `feed` | The active `ChartFeed` (internal or host-supplied). |
+| `ownsFeed` | True when the chart created the feed internally. |
+| `canRegisterProviders` | True for a `MarketDataFeed`; false for a plain custom feed. |
+| `registerProvider(name, provider)` | Register/replace a provider and resume a parked load. Returns `chart.data`. |
+| `unregisterProvider(name)` / `hasProvider(name)` / `getProvider(name)` | Provider lifecycle. |
+| `providers()` | Provider capabilities, index state, symbol counts, and errors. |
+| `symbols(provider?)` / `symbolsNow(provider?)` | Indexed symbols; the async form builds indexes. |
+| `resolve(symbol)` / `resolveNow(symbol)` | Resolve `PROVIDER:TICKER`, listing prefixes, and bare indexed tickers. |
+| `canonicalSymbol(symbol)` / `displayPrefix(symbol)` | Canonical display forms. |
+| `ready()` | Wait for provider indexes. |
+| `onProvidersChanged(listener)` | Observe registration/index settlement. |
+
+The default `MarketDataFeed` parks unresolved history requests until a provider
+registers. Set `parkUnresolved: false` only for fail-fast hosts.
 
 ### Viewport
 

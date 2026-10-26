@@ -125,9 +125,40 @@ Those are separate layers. In particular, quotes must not be forced through
 
 ## 2.1 API
 
+The chart owns a feed by default, so a host can register providers without
+constructing or passing a feed:
+
+```ts
+const chart = new AtlasChart(host, {
+  symbol: "BINANCE:BTCUSDT",
+  timeframe: "1h",
+});
+
+chart.data.registerProvider("binance", new BinanceProvider());
+await chart.whenReady();
+```
+
+`chart.data` is the provider-registry control surface:
+
+```ts
+chart.data.registerProvider(name, provider);
+chart.data.unregisterProvider(name);
+chart.data.providers();
+chart.data.symbols();
+chart.data.resolve(symbol);
+chart.data.ready();
+```
+
+If no feed is supplied, the chart creates an internal `MarketDataFeed` and parks
+the initial load until a provider resolves the symbol. A supplied `feed` always
+overrides the internal feed. If it is another `MarketDataFeed`, `chart.data`
+still exposes registration; if it is a plain custom `ChartFeed`, provider
+registration is rejected and the custom feed remains authoritative.
+
+The explicit feed form remains available:
+
 ```ts
 const feed = new MarketDataFeed();
-
 feed.registerProvider("binance", new BinanceProvider());
 const chart = new AtlasChart(host, {
   feed,
@@ -177,6 +208,8 @@ timeframeConfigForSymbol(symbol);
 - A provider without `listSymbols`, or one whose enumeration fails, is still
   reachable by explicit prefix. A sole such provider may be used leniently for a
   bare primary load.
+- `MarketDataFeed` parks an unresolved history request by default until a
+  provider registers. Set `parkUnresolved: false` for fail-fast behavior.
 - The feed exposes provider index errors through `providers()`; it does not
   crash the chart if one venue is down.
 

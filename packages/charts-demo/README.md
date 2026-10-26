@@ -43,7 +43,8 @@ Spot provider. The palette hydrates from the feed's complete Binance symbol
 index and searches locally, so every Binance Spot symbol is available without a
 per-symbol request. Selection applies through the active workspace cell's
 `chart.setSymbol("BINANCE:TICKER")` path, which loads real Binance klines and
-live kline updates. Playwright/`?static` keep the deterministic MockFeed and a
+live kline updates. Provider-resolved crypto logos render in the result avatars
+with initials as the fallback; only visible rows request icons. Playwright/`?static` keep the deterministic MockFeed and a
 curated catalog so screenshots stay stable; those catalog examples carry no
 prices and are not used by the normal provider-backed page.
 

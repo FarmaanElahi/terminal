@@ -144,10 +144,12 @@
 }
 
 .symbol-search__avatar {
+  position: relative;
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
+  overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
   border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 14%, var(--panel-2));
@@ -155,6 +157,29 @@
   font-size: 13px;
   font-weight: 700;
   line-height: 1;
+}
+
+.symbol-search__avatar-fallback {
+  position: relative;
+  z-index: 0;
+  font: inherit;
+}
+
+.symbol-search__avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  border-radius: inherit;
+  background: var(--panel-2);
+  object-fit: contain;
+  z-index: 1;
+}
+
+.symbol-search__avatar.has-icon {
+  background: var(--panel-2);
+  color: transparent;
 }
 
 .symbol-search__avatar--etfs {

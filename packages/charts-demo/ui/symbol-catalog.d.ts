@@ -20,6 +20,8 @@ export interface SymbolSearchItem {
   category?: string;
   /** Owning data provider, when known. */
   provider?: string;
+  /** Provider-owned logo URL, when available. */
+  iconUrl?: string;
   /** Additional search terms. */
   keywords?: readonly string[];
 }
@@ -44,6 +46,7 @@ export interface SymbolDescriptorLike {
   market?: string;
   currency?: string;
   baseCurrency?: string;
+  iconUrl?: string;
 }
 
 export declare const SYMBOL_SEARCH_CATEGORIES: readonly SymbolSearchCategory[];

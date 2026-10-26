@@ -67,6 +67,8 @@ export interface SymbolDescriptor {
   session?: SessionInfo;
   dataStatus?: string;
   hasEmptyBars?: boolean;
+  /** Provider-owned logo URL; the shell falls back to initials when absent. */
+  iconUrl?: string;
   supportedTimeframes?: readonly Timeframe[];
 }
 

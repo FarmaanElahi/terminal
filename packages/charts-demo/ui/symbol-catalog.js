@@ -10,6 +10,7 @@
  *     type: "crypto",                    // free-form provider type
  *     category: "crypto",                // optional explicit category override
  *     provider: "binance",               // owning data provider, when known
+ *     iconUrl: "https://…/BTC.png",     // provider-owned logo, optional
  *     keywords: ["btc", "bitcoin"]       // extra search terms
  *   }
  *
@@ -137,12 +138,14 @@ export function normalizeSymbolSearchItems(items) {
     if (seen.has(key)) continue;
     seen.add(key);
     const explicitCategory = normalizeText(raw.category);
+    const iconUrl = text(raw.iconUrl ?? raw.icon ?? raw.logoUrl);
     const item = {
       ticker,
       name: text(raw.name ?? raw.description) || ticker,
       exchange,
       type: text(raw.type) || "unknown",
       provider,
+      ...(iconUrl ? { iconUrl } : {}),
       keywords: keywordList(raw.keywords),
     };
     if (CATEGORY_IDS.has(explicitCategory) && explicitCategory !== "all") {
@@ -299,6 +302,7 @@ export function symbolItemsFromDescriptors(descriptors, providerFallback = "") {
       type: text(descriptor.type ?? descriptor.market) || "unknown",
       category: category || undefined,
       provider,
+      ...(text(descriptor.iconUrl) ? { iconUrl: text(descriptor.iconUrl) } : {}),
       keywords: [
         descriptor.group,
         descriptor.market,

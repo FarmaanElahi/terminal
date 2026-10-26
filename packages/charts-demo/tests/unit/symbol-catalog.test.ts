@@ -138,6 +138,7 @@ describe("symbol catalog", () => {
         market: "spot",
         currency: "USDT",
         baseCurrency: "BTC",
+        iconUrl: "https://crypto-icons.ledger.com/BTC.png",
       },
       {
         ticker: "AAPL",
@@ -157,6 +158,7 @@ describe("symbol catalog", () => {
       exchange: "Binance",
       type: "crypto",
       provider: "binance",
+      iconUrl: "https://crypto-icons.ledger.com/BTC.png",
     });
     expect(items[0]?.keywords).toEqual(expect.arrayContaining(["Crypto", "spot", "USDT", "BTC", "Binance"]));
     expect(items[1]).toMatchObject({

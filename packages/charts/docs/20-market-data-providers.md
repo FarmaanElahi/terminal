@@ -521,6 +521,8 @@ No aggregation in the sample. An unsupported timeframe raises
   base/quote assets, tick size, price scale, and UTC timezone.
 - `getSymbolInfo` uses the cached index when present, otherwise a single-symbol
   `exchangeInfo` request.
+- `resolveSymbolIcon` maps the descriptor's base asset to the CORS-clean Ledger
+  crypto icon CDN; the shell falls back to initials when an asset has no icon.
 - Symbol enumeration is cached; failed enumeration is retryable.
 
 ## 4.5 Live behavior

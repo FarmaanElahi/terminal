@@ -149,6 +149,15 @@ function decimalPlaces(value: string): number {
   return normalized.slice(dot + 1).replace(/0+$/, "").length;
 }
 
+/** Base asset for the provider-owned crypto icon CDN. */
+function iconBaseOf(symbol: SymbolDescriptor): string {
+  const base = symbol.baseCurrency?.trim();
+  if (base) return base;
+  const fromDescription = symbol.description?.split("/")[0]?.trim();
+  if (fromDescription) return fromDescription.replace(/\s+Perpetual$/i, "");
+  return symbol.ticker.replace(/[-_/]?(USDT|USDC|USD1|USDS|BUSD|USD|EUR)$/i, "");
+}
+
 function descriptorOf(symbol: BinanceSymbol): SymbolDescriptor {
   const tickSize = priceFilterOf(symbol)?.tickSize;
   const minTick = tickSize != null ? Number(tickSize) : undefined;
@@ -334,6 +343,11 @@ export class BinanceProvider implements MarketDataProvider {
       supportedTimeframes: descriptor.supportedTimeframes,
       dataStatus: "streaming",
     };
+  }
+
+  resolveSymbolIcon(symbol: SymbolDescriptor): string | undefined {
+    const base = iconBaseOf(symbol).trim().toUpperCase();
+    return base ? `https://crypto-icons.ledger.com/${encodeURIComponent(base)}.png` : undefined;
   }
 
   subscribe(

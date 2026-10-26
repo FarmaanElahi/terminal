@@ -260,4 +260,20 @@ describe("provider registry", () => {
     expect(registry.canonicalSymbol(resolved)).toBe("NYSE:FOO");
     expect(registry.displayPrefix(resolved)).toBe("NYSE");
   });
-})
+
+  it("annotates indexed symbols with provider-owned icon URLs", async () => {
+    const registry = new ProviderRegistry().register("icons", provider({
+      listSymbols: async () => [{ ticker: "BTCUSDT", baseCurrency: "BTC" }],
+      resolveSymbolIcon: (symbol) => `https://icons.test/${symbol.baseCurrency}.png`,
+    }));
+
+    await expect(registry.symbols()).resolves.toEqual([
+      {
+        ticker: "BTCUSDT",
+        baseCurrency: "BTC",
+        provider: "icons",
+        iconUrl: "https://icons.test/BTC.png",
+      },
+    ]);
+  });
+});

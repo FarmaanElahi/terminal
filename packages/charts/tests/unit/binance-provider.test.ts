@@ -399,4 +399,16 @@ describe("binance provider", () => {
       vi.useRealTimers();
     }
   });
-})
+
+  it("resolves crypto logos from the base asset", () => {
+    const provider = new BinanceProvider({ fetch: vi.fn() as unknown as typeof fetch });
+    expect(provider.resolveSymbolIcon({
+      ticker: "BTCUSDT",
+      baseCurrency: "BTC",
+      description: "BTC / USDT",
+    })).toBe("https://crypto-icons.ledger.com/BTC.png");
+    expect(provider.resolveSymbolIcon({ ticker: "ETHUSDT" })).toBe(
+      "https://crypto-icons.ledger.com/ETH.png",
+    );
+  });
+});

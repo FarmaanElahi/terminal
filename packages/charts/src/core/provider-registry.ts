@@ -226,11 +226,11 @@ export class ProviderRegistry {
       const entry = this.entries.get(normalizeProviderName(rawName));
       if (!entry) return [];
       await this.ensureIndex(entry);
-      return entry.descriptors.map((symbol) => ({ ...symbol, provider: entry.name }));
+      return entry.descriptors.map((symbol) => this.annotateSymbol(entry, symbol));
     }
     await this.ready();
     return [...this.entries.values()].flatMap((entry) =>
-      entry.descriptors.map((symbol) => ({ ...symbol, provider: entry.name }))
+      entry.descriptors.map((symbol) => this.annotateSymbol(entry, symbol))
     );
   }
 
@@ -242,7 +242,7 @@ export class ProviderRegistry {
           (entry): entry is RegistryEntry => entry != null,
         );
     return entries.flatMap((entry) =>
-      entry.descriptors.map((symbol) => ({ ...symbol, provider: entry.name }))
+      entry.descriptors.map((symbol) => this.annotateSymbol(entry, symbol))
     );
   }
 
@@ -342,6 +342,17 @@ export class ProviderRegistry {
   onChange(listener: () => void): () => void {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+
+  private annotateSymbol(entry: RegistryEntry, symbol: SymbolDescriptor): SymbolDescriptor {
+    const descriptor: SymbolDescriptor = { ...symbol, provider: entry.name };
+    try {
+      const iconUrl = entry.provider.resolveSymbolIcon?.(descriptor);
+      if (iconUrl) descriptor.iconUrl = iconUrl;
+    } catch {
+      // Icons are decorative; a provider resolver must never break search.
+    }
+    return descriptor;
   }
 
   private candidateOrder(defaultProvider?: string | null): string[] {

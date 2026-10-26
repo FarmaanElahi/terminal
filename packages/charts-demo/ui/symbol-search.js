@@ -94,6 +94,20 @@ export function createSymbolSearch({
   const chips = root.querySelector(".symbol-search__chips");
   const resultsEl = root.querySelector(".symbol-search__results");
   const countEl = root.querySelector(`#${countId}`);
+  const logoObserver = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const logo = entry.target.querySelector("img[data-src]");
+          if (!(logo instanceof HTMLImageElement)) continue;
+          const src = logo.dataset.src;
+          if (!src) continue;
+          delete logo.dataset.src;
+          logo.src = src;
+          logoObserver?.unobserve(entry.target);
+        }
+      }, { root: resultsEl, rootMargin: "160px" })
+    : null;
 
   let items = normalizeSymbolSearchItems(initialItems);
   let query = "";
@@ -215,6 +229,7 @@ export function createSymbolSearch({
     } else if (activeIndex < 0 || activeIndex >= results.length) {
       activeIndex = 0;
     }
+    logoObserver?.disconnect();
     resultsEl.replaceChildren();
     if (!results.length) {
       renderEmptyState();
@@ -230,7 +245,28 @@ export function createSymbolSearch({
         const avatar = document.createElement("span");
         avatar.className = `symbol-search__avatar symbol-search__avatar--${itemCategory}`;
         avatar.setAttribute("aria-hidden", "true");
-        avatar.textContent = initialFor(item.ticker);
+        const fallback = document.createElement("span");
+        fallback.className = "symbol-search__avatar-fallback";
+        fallback.textContent = initialFor(item.ticker);
+        avatar.appendChild(fallback);
+        if (item.iconUrl) {
+          const logo = document.createElement("img");
+          logo.alt = "";
+          logo.loading = "lazy";
+          logo.decoding = "async";
+          logo.dataset.src = item.iconUrl;
+          logo.addEventListener("load", () => {
+            fallback.remove();
+            avatar.classList.add("has-icon");
+          });
+          logo.addEventListener("error", () => logo.remove());
+          avatar.appendChild(logo);
+          if (logoObserver) logoObserver.observe(avatar);
+          else {
+            logo.src = item.iconUrl;
+            delete logo.dataset.src;
+          }
+        }
         const copy = document.createElement("span");
         copy.className = "symbol-search__copy";
         const ticker = document.createElement("span");

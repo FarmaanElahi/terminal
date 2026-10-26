@@ -116,9 +116,9 @@ node .parity-evidence/gate-b/harness.mjs
 Untracked (not part of the committed T00.1 diff yet):
 
 ```text
- packages/charts/docs/19-tradingview-parity-execution.md
+ packages/charts/docs/19-reference-platform-parity-execution.md
  packages/charts/docs/parity/                 (T00 contract + analysis + sibling dossiers)
- packages/charts/scripts/parity/capture-tradingview.mjs
+ packages/charts/scripts/parity/capture-reference.mjs
  packages/charts/tests/helpers/
  packages/charts/tests/integration/host-contract.test.ts
  packages/charts/tests/unit/lifecycle.test.ts
@@ -153,7 +153,7 @@ Untracked (not part of the committed T00.1 diff yet):
   Both are consistent with the typed-error/lifecycle goal; demo verification
   shows no regression.
 - No dead code or copied assets were found. `docs/parity/` contains Markdown
-  only; the only executable parity script is a local TradingView capture tool
+  only; the only executable parity script is a local reference platform capture tool
   that writes to `.parity-evidence/`.
 
 ---

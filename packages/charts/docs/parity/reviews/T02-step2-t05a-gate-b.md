@@ -668,6 +668,6 @@ goldens are intentional and unchanged by the B1 fix.
 
 **Clean-room:** this review used the repository's tests, the working tree, and
 temporary probes under git-ignored `.parity-evidence/t02-step2-t05a/`. No
-TradingView code, assets, screenshots, or wording was copied into the
+reference platform code, assets, screenshots, or wording was copied into the
 repository. No REA call was needed for this runtime/static gate. The only
 durable repository write is this document.

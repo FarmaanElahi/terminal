@@ -4,7 +4,7 @@
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T05)  
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T05)  
 **Source baseline:** `0392189` for all `chart.ts` G-row citations. Current HEAD is `5e086f9`; only `src/chart.ts` differs (+454/−24). See the revision pin in §2.1.  
 **Correction round:** 2026-10-24; applies Gate A review W1–W22 and P0-1–P0-6, then T05a static implementation.  
 **Date:** 2026-10-24  
@@ -15,7 +15,7 @@
 > page load in §2.3 proves only that the public chart loaded; it is not a study
 > matrix. The separate T09 capture (`t09-live/`, one RSI add) is **not T05
 > evidence**, does not cover five studies, and is **not a substitute**. No Atlas
-> default may be changed to a TradingView default, and no live value/default/
+> default may be changed to a reference platform default, and no live value/default/
 > legend/pane/alert parity may be claimed, until that matrix exists. Static
 > descriptor/taxonomy, source/display, runtime/cache/tail, worker, units/scale,
 > profile, render-item, and alert-policy work are authorized after these P0
@@ -38,9 +38,9 @@
 
 - The 41 Atlas studies: formula, warm-up, null/`na` behavior, inputs/defaults, plot
   types, pane/scale, units, legend values, and alertability.
-- TradingView's distinction between the chart's **source series** and its
+- Reference platform's distinction between the chart's **source series** and its
   **display series**, and what studies evaluate against.
-- How TradingView excludes hidden/structural outputs from scale, legend, price
+- How reference platform excludes hidden/structural outputs from scale, legend, price
   labels, crosshair, and alerts.
 - The incremental-tail model and the worker/service boundary.
 - The target `StudyRuntime` / per-study cache / shared render-item model for Atlas.
@@ -53,14 +53,14 @@
   panes/replay/compare (T06), persistence (T10), drawing interaction (T08).
 - Public API freeze (T00). This document states the study-runtime contract T00
   should expose, not final public names.
-- Copying TradingView code, assets, screenshots, or proprietary study source.
+- Copying reference platform code, assets, screenshots, or proprietary study source.
   Only behavior and public formulas are used.
 
 ### Questions this track must answer
 
 1. For each of the 41 Atlas studies: formula source, warm-up, null behavior,
    inputs/defaults, plot types, pane/scale, units, legend values, alerts.
-2. How does TradingView distinguish source series from display series for studies?
+2. How does reference platform distinguish source series from display series for studies?
 3. How are hidden/structural outputs excluded from scale and alerts?
 4. Incremental-tail and worker model: what is recomputed on append/update/config
    change?
@@ -71,8 +71,8 @@
 This round used:
 
 - Static reading of the pinned, git-ignored capture under
-  `.parity-evidence/tradingview/2026-10-24/` (bundle SHA-256 + byte offsets).
-- Public TradingView Help Center and Pine Script documentation for formulas and
+  `.parity-evidence/reference-platform/2026-10-24/` (bundle SHA-256 + byte offsets).
+- Public reference platform Help Center and Pine Script documentation for formulas and
   defaults where fetched.
 - Direct reading of Atlas `src/core/study-*`, `src/render/study-*`, `src/chart.ts`,
   and `tests/unit/study-*`.
@@ -89,7 +89,7 @@ claim below depends on executing target code.
 
 ### 2.1 Pinned artifacts
 
-Paths are relative to `.parity-evidence/tradingview/2026-10-24/` unless stated.
+Paths are relative to `.parity-evidence/reference-platform/2026-10-24/` unless stated.
 Hashes were re-checked with `shasum -a 256`. `network.json` independently records
 the same URL/bytes/hash for each script.
 
@@ -147,29 +147,29 @@ against the actual implementation tree, not this table alone.
 | E6 | Focused REA graph over `js/tpo-study…`: 7 modules, 4,360 AST nodes, 59 findings | `ev_5444ffae3133290779d7a8028a84d47f69e87a15e99e768bc096151306eb42fb` | shipped-artifact | derived | Same |
 | E7 | Focused REA graph over `js/volume-footprint-study…`: 4 modules, 4,572 AST nodes, 41 findings | `ev_a349bf65c1f655c30d5c0a6cdb2f7c2a7f9886afb339fad2f86a29d66bdf7028` | shipped-artifact | derived | Same |
 | E8 | Live public chart loaded: AAPL (BATS), 1D, last 347.73, −0.14%; chart canvas, “Indicators, metrics, and strategies”, “Candles”, “1 day” present; a transient “Got it!” onboarding modal was observed; no login wall | Scenario `ev_75f2ad6b6c6f7b2460f8d9973a9f98ff37dbccdf37641d20d2a81e246a9fb7eb`; page inspect `ev_be2b2c7e2c155dae234528e2b9967207de316e5df8a73195b9c7564ad6b9627e`; accessibility names `ev_26f79b948b0f22510211e568074d0562755510b4fd06b75af41f0127fcc1158e` | controlled-replay | observed | **No study added; no settings/legend/pane values observed.** The five-study live matrix is missing. The T09 `t09-live/` capture is not T05 evidence and is not a substitute |
-| E8b | Live parity status: **BLOCKED** | Gate A review §6.2–§6.3; this dossier §2.3/§7 | controlled-replay + analyst-inference | observed (absence) | No five-study value/settings/legend/pane/alert matrix; no Atlas-vs-TradingView numerical comparison exists |
-| E9 | TradingView built-in study metadata is requested from the chart API at runtime; the client slices a `metainfo` array instead of shipping complete study definitions | `46014:648` `requestMetadata`, `46014:680` `metainfo.slice`, `46014:480` `requestMetaInfo` | shipped-artifact | observed (static) | Proves metadata delivery, not the server's formula implementation |
-| E10 | Legacy built-in study IDs are mapped to Pine standard-study IDs (`STD;…`), e.g. `BB@tv-basicstudies → STD;Bollinger_Bands`, `CMF@tv-basicstudies → STD;Chaikin_Money_Flow`, `VWAP@tv-basicstudies → STD;VWAP` | `studies:76347` (`pineIdForJavaId`), `studies:76759`, `studies:76967`, `studies:79215` | shipped-artifact | observed (static) | Mapping proves identity, not formula/inputs; some IDs are legacy charting-library names. `STD;Volume` is absent from the captured map |
+| E8b | Live parity status: **BLOCKED** | Gate A review §6.2–§6.3; this dossier §2.3/§7 | controlled-replay + analyst-inference | observed (absence) | No five-study value/settings/legend/pane/alert matrix; no Atlas-vs-reference platform numerical comparison exists |
+| E9 | reference platform built-in study metadata is requested from the chart API at runtime; the client slices a `metainfo` array instead of shipping complete study definitions | `46014:648` `requestMetadata`, `46014:680` `metainfo.slice`, `46014:480` `requestMetaInfo` | shipped-artifact | observed (static) | Proves metadata delivery, not the server's formula implementation |
+| E10 | Legacy built-in study IDs are mapped to Pine standard-study IDs (`STD;…`), e.g. `BB@reference-basicstudies → STD;Bollinger_Bands`, `CMF@reference-basicstudies → STD;Chaikin_Money_Flow`, `VWAP@reference-basicstudies → STD;VWAP` | `studies:76347` (`pineIdForJavaId`), `studies:76759`, `studies:76967`, `studies:79215` | shipped-artifact | observed (static) | Mapping proves identity, not formula/inputs; some IDs are legacy charting-library names. `STD;Volume` is absent from the captured map |
 | E11 | Plot taxonomy includes visual and non-visual types; each plot has a display-target bitmask | `2408:20445` `StudyPlotDisplayTarget`; `2408:20847` `isNonVisualPlot`; `2408:21128` `isPlotWithTechnicalValues`; `2408:20575` `isAlertConditionPlot` | shipped-artifact | observed (static) | Enums are inert literals; no execution proof |
 | E12 | The study data source consumes incremental plot rows plus a separate non-series payload, a last-bar flag, and a first-updated index; it asks the affected pane to recalculate | `59000:124087` `_onDataUpdated`, `59000:123835` `data.params.nonseries`, `59000:124442` `firstUpdatedTimePointIndex`, `59000:124588` `dataRangeUpdated`, `22240:672644` `recalculatePane` | shipped-artifact | observed (client contract); server behavior inferred | No WebSocket frame capture; server-side recompute scope is inferred. `StudyStatusType` also has `Undefined` |
 | E13 | Bar-colorer plots are a distinct output class that recolors the main series; inputs can be hidden when their plots are hidden; inputs whose plots are all `display=None` are skipped in titles | `59000:91036` `isBarColorerPlot`, `59000:161716` `hideWhenPlotsHidden`, `59000:124961` `_skippedTitleInputs` | shipped-artifact | observed (static) | No live settings dialog observed |
 | E14 | Legend/price-label formatting is plot- and study-aware; alert identity is collected from study dependencies | `59000:97731` `priceLabelText`, `59000:131332` `studyFormatter`, `59000:89685` `stateForAlert`, `59000:89870` `idForAlert` | shipped-artifact | observed (static) | Exact chart-level legend settings not observed. The per-plot `PriceScale` label gate is inferred, not directly quoted at a locator |
-| E15 | TradingView profiles expose POC/VAH/VAL, developing POC/VA, up/down volume and value-area colors; TPO exposes row size, ticks/row, initial balance, splits/merges and POC/VAH/VAL extensions; Volume Footprint exposes buy/sell/delta, percentages, session CVD, POC, HL range and open interest | `studies:150117` `graphics.horizlines`, `studies:152047` `developingPoc`, `studies:152146` `valueAreaColorUp`; `tpo:408` `extendPOC`, `tpo:420` `extendTpoVah`, `tpo:435` `extendTpoVal`, `tpo:929` `blockSize`, `tpo:9983` `ticksPerRow`, `tpo:4096` `initialBalanceHigh`; `volume-footprint:8443` `maxDelta`, `:8606` `sessionCVD`, `:8691` `pocPrice` | shipped-artifact | observed (static) | These are chart-style/study UIs, not the Atlas 41; no live values |
-| E16 | Atlas registers exactly 41 studies with unique IDs and defaults | `src/core/study-definitions.ts:183-928`; `tests/unit/studies.test.ts:19-32` | analyst-inference (source) | observed | Source is the baseline, not TradingView behavior |
+| E15 | reference platform profiles expose POC/VAH/VAL, developing POC/VA, up/down volume and value-area colors; TPO exposes row size, ticks/row, initial balance, splits/merges and POC/VAH/VAL extensions; Volume Footprint exposes buy/sell/delta, percentages, session CVD, POC, HL range and open interest | `studies:150117` `graphics.horizlines`, `studies:152047` `developingPoc`, `studies:152146` `valueAreaColorUp`; `tpo:408` `extendPOC`, `tpo:420` `extendTpoVah`, `tpo:435` `extendTpoVal`, `tpo:929` `blockSize`, `tpo:9983` `ticksPerRow`, `tpo:4096` `initialBalanceHigh`; `volume-footprint:8443` `maxDelta`, `:8606` `sessionCVD`, `:8691` `pocPrice` | shipped-artifact | observed (static) | These are chart-style/study UIs, not the Atlas 41; no live values |
+| E16 | Atlas registers exactly 41 studies with unique IDs and defaults | `src/core/study-definitions.ts:183-928`; `tests/unit/studies.test.ts:19-32` | analyst-inference (source) | observed | Source is the baseline, not reference platform behavior |
 | E17 | Atlas evaluates studies against raw source bars and ignores `PreparedSeries.studySource`; Heikin Ashi is marked `"source"` despite producing display bars | `src/chart.ts:1493-1499` (baseline `0392189`; HEAD `1699-1705`); `src/core/chart-types.ts:132`, `:192-196`, `:581`; T01 §3.4, G8, G10 | analyst-inference (source) | observed | T01 already owns the data-layer finding; T05 owns the study consequence |
-| E18 | Atlas scale/format logic clips signed and out-of-range study values; several studies are labelled with the wrong unit | `src/render/study-scale.ts:65-81`; `src/render/study-renderer.ts:155-197`; `src/core/study-types.ts:593-611`; numeric probe in §2.5 | analyst-inference (source + local execution) | observed | Probe used Atlas's generated fixture, not TradingView values |
+| E18 | Atlas scale/format logic clips signed and out-of-range study values; several studies are labelled with the wrong unit | `src/render/study-scale.ts:65-81`; `src/render/study-renderer.ts:155-197`; `src/core/study-types.ts:593-611`; numeric probe in §2.5 | analyst-inference (source + local execution) | observed | Probe used Atlas's generated fixture, not reference platform values |
 | E19 | Atlas recomputes all studies on every store revision, symbol/timeframe change, replay cursor change, or config change; with a viewport study present, pan/zoom also triggers a full recompute of all studies | `src/chart.ts:1473-1503`, `:3891-3899`, `:1738-1746` (baseline `0392189`; HEAD `1679-1705`, `4303-4311`, `2001-2008`) | analyst-inference (source) | observed | No profiling; timing not measured. Pan/zoom without a viewport study does not call `_evaluateStudies` |
 | E20 | Atlas has a worker transport seam but no worker is used by the chart; the seam lacks cancellation, timeout, revision identity and transfer | `src/core/study-engine.ts:186-284` | analyst-inference (source) | observed | Tests cover only native fallback |
 | E21 | Atlas tests cover registration, alignment, a few formulas, profile bounds, alert type filtering and hit-testing, but not warm-up tables, gaps, zero division, units, source/display studies, or incremental parity | `tests/unit/studies.test.ts`, `study-math.test.ts`, `study-outputs.test.ts`, `study-plots.test.ts`, `study-alert.test.ts`, `study-hit-test.test.ts`, `study-config.test.ts` | analyst-inference (source) | observed | Test intent is not behavior proof. `study-config.test.ts` is present but not a warm-up/source/worker test |
-| E22 | Public formulas/defaults used below | SMA <https://www.tradingview.com/support/solutions/43000696841-simple-moving-average/>; RSI <https://www.tradingview.com/support/solutions/43000502338-relative-strength-index-rsi/>; Keltner <https://www.tradingview.com/support/solutions/43000502266-keltner-channels-kc/>; VWAP <https://www.tradingview.com/support/solutions/43000502018-volume-weighted-average-price-vwap/>; non-standard chart data <https://www.tradingview.com/pine-script-docs/concepts/non-standard-charts-data/>; visible-bar FAQ <https://www.tradingview.com/pine-script-docs/faq/general/>; Pine reference <https://www.tradingview.com/pine-script-reference/v6/> | external-service | observed for fetched pages; derived for Pine reference | Help pages describe Pine implementations, not necessarily the exact built-in server version; several defaults were not fetched |
-| E23 | Numeric probe: first non-null index and value ranges for all 41 Atlas studies on a 400-bar generated NVDA daily fixture | Local read-only esbuild+Node probe against `src/core` (commands in §6); outputs summarized in §2.5; independently reproduced by the Gate A review §4 | analyst-inference (local execution) | observed | Fixture is synthetic; not a TradingView comparison; no durable file |
+| E22 | Public formulas/defaults used below | SMA <#reference-documentation>; RSI <#reference-documentation>; Keltner <#reference-documentation>; VWAP <#reference-documentation>; non-standard chart data <#reference-documentation>; visible-bar FAQ <#reference-documentation>; Pine reference <#reference-documentation> | external-service | observed for fetched pages; derived for Pine reference | Help pages describe Pine implementations, not necessarily the exact built-in server version; several defaults were not fetched |
+| E23 | Numeric probe: first non-null index and value ranges for all 41 Atlas studies on a 400-bar generated NVDA daily fixture | Local read-only esbuild+Node probe against `src/core` (commands in §6); outputs summarized in §2.5; independently reproduced by the Gate A review §4 | analyst-inference (local execution) | observed | Fixture is synthetic; not a reference platform comparison; no durable file |
 | E24 | Gate A review of this dossier | `docs/parity/reviews/T05-analysis.md` (CONDITIONAL PASS; W1–W22, P0-1–P0-6) | historical-reference | observed | Review is read-only; its REA IDs were not dereferenced here under execution-board rule 3 |
 
 ### 2.3 Live observation record
 
 | Item | Observation | Evidence | Confidence |
 | --- | --- | --- | --- |
-| Page / symbol | `https://www.tradingview.com/chart/`, AAPL, BATS, 1D, last 347.73, −0.14% | E8 | observed |
+| Page / symbol | `#reference-documentation AAPL, BATS, 1D, last 347.73, −0.14% | E8 | observed |
 | Chart surface | Canvas chart, 1D/5D/1M/…, Candles, “Indicators, metrics, and strategies”, Settings, Compare, Create alert | E8 | observed |
 | Onboarding | A transient “Look first / Then leap.” modal with “Got it!” was observed in the live session; it is not present in the retained static HTML, so treat it as a transient pre-capture state | E8 | observed (transient) |
 | Study add | Not completed. The click on “Indicators, metrics, and strategies” was interrupted before a study could be selected | E8 | observed (failure) |
@@ -181,12 +181,12 @@ against the actual implementation tree, not this table alone.
 **Consequence: live parity is BLOCKED.** The “live spot-check at least 5 studies”
 verifier item in the execution board is **not satisfied** by this round. The
 41-study table below is a static/doc-derived model, not a live-verified matrix.
-Any row that depends on a TradingView default rather than Atlas source is marked
+Any row that depends on a reference platform default rather than Atlas source is marked
 `M` or `L`, never `H`.
 
 The separate T09 capture (`t09-live/`, one RSI add plus settings/legend/alert
 screens) is **not T05 evidence**. It is not a five-study matrix, contains no
-Atlas-vs-TradingView numerical comparison, and was produced under T09's scope.
+Atlas-vs-reference platform numerical comparison, and was produced under T09's scope.
 It may reduce future live work, but it cannot be cited for T05 value/default/
 legend/pane/alert parity and does not unblock the gate.
 
@@ -194,17 +194,17 @@ legend/pane/alert parity and does not unblock the gate.
 
 | Topic | URL | Use |
 | --- | --- | --- |
-| SMA formula/inputs; default length 9, source close, offset 0 | <https://www.tradingview.com/support/solutions/43000696841-simple-moving-average/> | SMA, and default-length contrast with Atlas 20 |
-| RSI formula (Wilder RMA), default length 14, source close, divergence/smoothing inputs | <https://www.tradingview.com/support/solutions/43000502338-relative-strength-index-rsi/> | RSI formula/defaults |
-| Keltner Channels: 20 EMA basis, ATR bands, multiplier, source, use-EMA, bands style, ATR length | <https://www.tradingview.com/support/solutions/43000502266-keltner-channels-kc/> | Keltner gaps |
-| VWAP: typical price, cumulative volume, anchor period, source default hlc3, offset, bands | <https://www.tradingview.com/support/solutions/43000502018-volume-weighted-average-price-vwap/> | VWAP/AVWAP gaps |
-| Non-standard charts data; HA/Renko/Kagi/P&F/line-break synthetic values | <https://www.tradingview.com/pine-script-docs/concepts/non-standard-charts-data/> | Source vs display |
-| “Get real OHLC price on a Heikin Ashi chart”: `close` is the visible bar | <https://www.tradingview.com/pine-script-docs/faq/general/> | Studies evaluate display bars |
-| Pine `ta.*` reference (sma, ema, rsi, macd, atr, stoch, cci, dmi, tsi, roc, wpr, obv, etc.) | <https://www.tradingview.com/pine-script-reference/v6/> | Formula identities for studies not individually fetched |
-| Charting Library indicators / `createStudy` / `getStudyInputs` | <https://www.tradingview.com/charting-library-docs/latest/ui_elements/indicators/> | Study instance/input contract |
-| Strategy fills on non-standard charts (why “standard OHLC” is an order-fill option, not a study source) | <https://www.tradingview.com/support/solutions/43000481029-strategy-produces-unrealistic-results-on-non-standard-chart-types-heikin-ashi-renko-etc/> | Prevents a common source/display mistake |
+| SMA formula/inputs; default length 9, source close, offset 0 | <#reference-documentation> | SMA, and default-length contrast with Atlas 20 |
+| RSI formula (Wilder RMA), default length 14, source close, divergence/smoothing inputs | <#reference-documentation> | RSI formula/defaults |
+| Keltner Channels: 20 EMA basis, ATR bands, multiplier, source, use-EMA, bands style, ATR length | <#reference-documentation> | Keltner gaps |
+| VWAP: typical price, cumulative volume, anchor period, source default hlc3, offset, bands | <#reference-documentation> | VWAP/AVWAP gaps |
+| Non-standard charts data; HA/Renko/Kagi/P&F/line-break synthetic values | <#reference-documentation> | Source vs display |
+| “Get real OHLC price on a Heikin Ashi chart”: `close` is the visible bar | <#reference-documentation> | Studies evaluate display bars |
+| Pine `ta.*` reference (sma, ema, rsi, macd, atr, stoch, cci, dmi, tsi, roc, wpr, obv, etc.) | <#reference-documentation> | Formula identities for studies not individually fetched |
+| Charting Library indicators / `createStudy` / `getStudyInputs` | <#reference-documentation> | Study instance/input contract |
+| Strategy fills on non-standard charts (why “standard OHLC” is an order-fill option, not a study source) | <#reference-documentation> | Prevents a common source/display mistake |
 
-### 2.5 Local numeric probe (Atlas, not TradingView)
+### 2.5 Local numeric probe (Atlas, not reference platform)
 
 Command shape (read-only; temporary bundle outside the repo):
 
@@ -261,16 +261,16 @@ Value-range probe (same fixture, default inputs):
 | `obv` | −1.152 B … 1.172 B | `volume` → 0..max | Negative half clipped |
 | `cho` | −99.3 M … 88.2 M | `volume` → 0..max | Negative half clipped |
 | `bases` | 0 … 0 | `percent` | Flag 0/1 formatted as percent; no positive sample on this fixture |
-| `bbp` | −27.21 … 118.79 | `percent` | Atlas ×100; TV %B is normally a 0..1 ratio |
-| `bbw` | 7.71 … 38.19 | `percent` | Atlas ×100; TV width may be a ratio or percent (ambiguous) |
+| `bbp` | −27.21 … 118.79 | `percent` | Atlas ×100; reference %B is normally a 0..1 ratio |
+| `bbw` | 7.71 … 38.19 | `percent` | Atlas ×100; reference width may be a ratio or percent (ambiguous) |
 | `cmf` | −0.392 … 0.326 | `percent` | Ratio −1..1 printed with `%` |
 | `macd` | −3.44 … 3.69 | `percent` | Price difference printed with `%` |
 | `supertrend.direction` | 0 … 1 | `price` (main) | Structural flag is alertable and enters scale collection |
 
-These are Atlas facts, not TradingView parity claims. They define the numeric
+These are Atlas facts, not reference platform parity claims. They define the numeric
 fixtures in §5.3.
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.1 Study lifecycle: metadata, calculation, and rendering are separate
 
@@ -282,9 +282,9 @@ Observed client contract:
    migration and UI logic, not a complete static table of all study formulas and
    defaults.
 2. **Built-ins are Pine standard studies.** The legacy-ID → `STD;…` map
-   (`studies:76347`) identifies e.g. `BB@tv-basicstudies` as
-   `STD;Bollinger_Bands`, `CMF@tv-basicstudies` as `STD;Chaikin_Money_Flow`,
-   `VWAP@tv-basicstudies` as `STD;VWAP`. No local `BB`/`CMF`/`VWAP` formula was
+   (`studies:76347`) identifies e.g. `BB@reference-basicstudies` as
+   `STD;Bollinger_Bands`, `CMF@reference-basicstudies` as `STD;Chaikin_Money_Flow`,
+   `VWAP@reference-basicstudies` as `STD;VWAP`. No local `BB`/`CMF`/`VWAP` formula was
    identified in the focused bundles; the mapping plus runtime metadata is
    consistent with server-side calculation, but this is an inference, not a
    runtime observation.
@@ -328,20 +328,20 @@ T01 establishes the data-layer model; T05 consumes it:
   series. Renko, line break, Kagi, P&F, Heikin Ashi and Range therefore produce
   one series object whose bars are the **display** bars. User and built-in
   studies attach to that same series (T01 §3.4, E3/E12/E16).
-- Pine's `close` is the visible bar, not the raw feed bar. TradingView's own FAQ
+- Pine's `close` is the visible bar, not the raw feed bar. Reference platform's own FAQ
   says: on an HA/Renko/Kagi/PriceBreak chart, `close` is the synthetic chart
   value; `request.security` with the real ticker is required to get raw OHLC
-  (<https://www.tradingview.com/pine-script-docs/faq/general/>).
+  (<#reference-documentation>).
 - The “Using standard OHLC” option is a **strategy order-fill** option, not a
   study-source switch
-  (<https://www.tradingview.com/support/solutions/43000481029-strategy-produces-unrealistic-results-on-non-standard-chart-types-heikin-ashi-renko-etc/>).
+  (<#reference-documentation>).
 - Consequence: `studySource` is a property of the **prepared series**, not of a
   study. It is `"display"` for every bar-set style (including HA) and `"source"`
   for bar-aligned, non-transformed styles. T01 lists drawdown as Atlas-only,
   source-domain; price-domain studies must not be flattened onto a percent axis
   (T01 §3.4).
 
-TradingView display behavior that follows from this:
+reference platform display behavior that follows from this:
 
 - Study values, legend values, hover OHLCV, and drawings all read the display
   series. T01's live HA/Renko evidence shows the legend displaying HA OHLC and
@@ -402,7 +402,7 @@ T01 handoff, explicitly:
 
 ### 3.3 Output taxonomy, hidden outputs, and structural exclusion
 
-TradingView does not model outputs as “a line with a boolean visible”. It models
+reference platform does not model outputs as “a line with a boolean visible”. It models
 a **plot type** plus a **display-target bitmask**:
 
 `StudyPlotDisplayTarget` (`2408:20445`):
@@ -441,7 +441,7 @@ Helpers and their exact meaning:
   series and invalidates the main-series bar-style cache; it is not a pane plot
   and must not be autoscaled or alerted as a numeric series.
 - `isAlertConditionPlot` identifies `alertcondition` (`2408:20575`): a
-  non-visual, alert-only output. This is the TradingView mechanism for an alert
+  non-visual, alert-only output. This is the reference platform mechanism for an alert
   that is not a drawable plot.
 - `hideWhenPlotsHidden` (`59000:161716`) hides an input when all plots it
   controls are hidden. `_skippedTitleInputs` (`59000:124961`) removes inputs whose
@@ -456,7 +456,7 @@ Helpers and their exact meaning:
 What this implies for scale/alerts/legend:
 
 - **Scale:** the pane autoscale should include only visible pane plots that are
-  numeric and not non-visual. TradingView's price-overlay candidate path explicitly
+  numeric and not non-visual. Reference platform's price-overlay candidate path explicitly
   filters `isPlotWithTechnicalValues` and `display & Pane` (`22240:602216`).
   The autoscale path is not directly quoted, so this is **inferred** for scale,
   but the same taxonomy and `display` gate are the only consistent model.
@@ -497,7 +497,7 @@ Atlas current state:
 
 ### 3.4 Units, formatting, legend values
 
-TradingView separates **value domain** from **presentation format**:
+reference platform separates **value domain** from **presentation format**:
 
 - `studyFormatter(format, priceScale, symbolInfo, precision, false)` is called
   with the study `format` and again with per-plot `format` overrides
@@ -533,13 +533,13 @@ Atlas current state:
   bases (0/1 flag) prints `%`; low-priced symbols lose precision; study-level
   precision is clamped to 0..4 (`precisionOrNull`).
 - The legend's `value` is the first visible plot, or profile POC. It does not
-  expose VAH/VAL, developing POC/VA, or multiple profile rows. TV profile
+  expose VAH/VAL, developing POC/VA, or multiple profile rows. reference profile
   summaries expose POC, VAH, VAL, HL range, VA range, total volume/TPO and more
   (E15).
 
 ### 3.5 Alert boundary
 
-Observed TradingView pieces:
+Observed reference platform pieces:
 
 - `alertcondition` is a plot type (`2408:20575`), non-visual by taxonomy
   (`2408:20847`), and is the alert-only output path.
@@ -616,10 +616,10 @@ Observed client contract (E12):
 - Errors go through `study_error`/`_onStudyError` and `StudyStatusType.Error`.
 - `clearData`/`restart`/`stop` are explicit lifecycle operations.
 
-Inference: TradingView's “worker” is a **server-side study service**, not a
+Inference: reference platform's “worker” is a **server-side study service**, not a
 browser worker. The browser's job is merge + pane recalc + paint. This matters
 because Atlas should not copy a “send all bars to a Worker” design if the goal is
-TradingView-like incremental behavior; it should copy the **incremental result
+reference platform-like incremental behavior; it should copy the **incremental result
 contract** (changed range, last-bar flag, non-series payload, revision).
 
 Atlas current state:
@@ -656,7 +656,7 @@ Atlas current state:
 
 ### 3.7 Pane, scale, and profile model
 
-TradingView (pane placement inferred from the profile graphics contract and
+reference platform (pane placement inferred from the profile graphics contract and
 standard chart behavior; not live-observed this round):
 
 - Price studies overlay the main pane; oscillators use a separate pane; volume is
@@ -681,7 +681,7 @@ Atlas current state:
   `profile && plots.length === 0` to use bin prices as the vertical range
   (`study-renderer.ts:168-173`), so the pane is visually a price pane, but the
   declaration/legend still says `volume` and the pane is separate. This is an
-  architectural mismatch with TV's price-pane overlay model.
+  architectural mismatch with reference's price-pane overlay model.
 - `drawProfile` (`study-renderer.ts:306-334`) draws bins as horizontal bars
   right-aligned to `plotRight`, with width `Math.max(40, plotRight * 0.22)` (22%
   of the right-edge coordinate, not 22% of pane width), a dashed POC line, and
@@ -696,7 +696,7 @@ Atlas current state:
   `svp` uses the same range as VPVR. None split by session. `vpfr` is not a
   user-drawn fixed range.
 - `avwap` anchors at `visible.from`, so panning changes the anchor and the whole
-  AVWAP line. TV Anchored VWAP is a drawing anchored at a user-selected bar.
+  AVWAP line. reference Anchored VWAP is a drawing anchored at a user-selected bar.
 - `pivots` computes levels only for the last bar from the previous session
   (`study-definitions.ts:680-695`, `previousSessionLevels:155-181`); it does not
   draw per-session step lines, and only P/R1/R2/S1/S2 exist (no R3/S3, mids,
@@ -723,7 +723,7 @@ Notation:
 - **Alert**: `Y` scalar and mechanically alertable; `Y*` mechanically allowed but
   structural/unit/scale risk; `N` no scalar plot.
 - **Conf**: `H` high (source formula + standard/doc identity), `M` medium
-  (TV mapping/default partly inferred), `L` low (no direct TV equivalent or
+  (reference mapping/default partly inferred), `L` low (no direct reference equivalent or
   unstable behavior).
 
 Formula source key:
@@ -741,56 +741,56 @@ Formula source key:
 
 #### 3.8.1 Moving averages
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sma` | SMA (`STD;SMA`) | `sma` | 20/19 | S=close, L=20 (TV doc default 9) | L | main/price | price | Y | H |
-| `ema` | EMA (`STD;EMA`) | `ema` | 20/19 | S=close, L=20 (TV default 9, unverified) | L | main/price | price | Y | H |
-| `wma` | WMA (`STD;WMA`) | `wma` | 20/19 | S=close, L=20 (TV default 9, unverified) | L | main/price | price | Y | H |
+| `sma` | SMA (`STD;SMA`) | `sma` | 20/19 | S=close, L=20 (reference doc default 9) | L | main/price | price | Y | H |
+| `ema` | EMA (`STD;EMA`) | `ema` | 20/19 | S=close, L=20 (reference default 9, unverified) | L | main/price | price | Y | H |
+| `wma` | WMA (`STD;WMA`) | `wma` | 20/19 | S=close, L=20 (reference default 9, unverified) | L | main/price | price | Y | H |
 | `vwma` | VWMA (`STD;VWMA`) | `vwma` | 20/19 | S=close, L=20 | L | main/price | price | Y | H |
-| `dema` | DEMA (`STD;DEMA`) | `dema` | 40/38 | S=close, L=20 (TV default 9, unverified) | L | main/price | price | Y | H |
-| `tema` | TEMA (`STD;TEMA`) | `tema` | 60/57 | S=close, L=20 (TV default 9, unverified) | L | main/price | price | Y | H |
+| `dema` | DEMA (`STD;DEMA`) | `dema` | 40/38 | S=close, L=20 (reference default 9, unverified) | L | main/price | price | Y | H |
+| `tema` | TEMA (`STD;TEMA`) | `tema` | 60/57 | S=close, L=20 (reference default 9, unverified) | L | main/price | price | Y | H |
 | `hma` | Hull MA (`STD;Hull%1MA`) | `hma` | 22/22 | S=close, L=20 | L | main/price | price | Y | H |
-| `alma` | ALMA (TV built-in; exact `STD;` id not captured) | `alma` | 9/8 | S=close, L=9, offset=85 (%), sigma=6 (TV offset 0.85, sigma 6) | L | main/price | price | Y | M |
-| `gmma` | GMMA (TV built-in; exact `STD;` id not captured) | `ema` loop | 72/11,23,35,47,59,71 | S=close; fixed 12,24,36,48,60,72 (TV GMMA uses 12 EMAs, lengths 3–60) | 6L | main/price | price | Y | M |
+| `alma` | ALMA (reference built-in; exact `STD;` id not captured) | `alma` | 9/8 | S=close, L=9, offset=85 (%), sigma=6 (reference offset 0.85, sigma 6) | L | main/price | price | Y | M |
+| `gmma` | GMMA (reference built-in; exact `STD;` id not captured) | `ema` loop | 72/11,23,35,47,59,71 | S=close; fixed 12,24,36,48,60,72 (reference GMMA uses 12 EMAs, lengths 3–60) | 6L | main/price | price | Y | M |
 
 Notes: all Atlas MA defaults are 20 except ALMA 9; the SMA help page explicitly
-says TV's default length is 9. Do not change Atlas defaults merely to match TV
+says reference's default length is 9. Do not change Atlas defaults merely to match reference
 without a product decision; record the difference and make defaults explicit per
 study. HMA's declared 20 is below its first valid 22. GMMA is not a six-line
-study in TV.
+study in reference.
 
 #### 3.8.2 Volatility and bands
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `bollinger` | Bollinger Bands (`STD;Bollinger_Bands`) | `bollinger` | 20/19 | S=close, L=20, mult=2 | 3L + fill | main/price | price | Y | H |
-| `bbw` | Bollinger Bands Width (`STD;Bollinger_Bands_Width`) | `bollinger` then `(upper−lower)/abs(middle)*100` | 20/19 | S=close, L=20, mult=2 | L | sep/percent | Atlas `%`; TV width ratio/percent ambiguous | Y | M |
-| `bbp` | Bollinger Bands %B (`STD;Bollinger_Bands_B`) | `(source−lower)/(upper−lower)*100` | 20/19 | S=close, L=20, mult=2 | L | sep/percent | Atlas `%`; TV %B normally 0..1 ratio | Y | M |
-| `keltner` | Keltner Channels (`STD;Keltner_Channels`) | `keltner` | 20/19 | L=20, mult=2 (TV: EMA basis, separate ATR length, source, use-EMA, bands style) | 3L + fill | main/price | price | Y | M |
-| `supertrend` | SuperTrend (TV built-in; exact `STD;` id not captured) | `superTrend` | 10/9 (line), 0 (direction) | L=10, mult=3 | L + C* | main/price | price + structural flag | Y (line only) | M |
+| `bbw` | Bollinger Bands Width (`STD;Bollinger_Bands_Width`) | `bollinger` then `(upper−lower)/abs(middle)*100` | 20/19 | S=close, L=20, mult=2 | L | sep/percent | Atlas `%`; reference width ratio/percent ambiguous | Y | M |
+| `bbp` | Bollinger Bands %B (`STD;Bollinger_Bands_B`) | `(source−lower)/(upper−lower)*100` | 20/19 | S=close, L=20, mult=2 | L | sep/percent | Atlas `%`; reference %B normally 0..1 ratio | Y | M |
+| `keltner` | Keltner Channels (`STD;Keltner_Channels`) | `keltner` | 20/19 | L=20, mult=2 (reference: EMA basis, separate ATR length, source, use-EMA, bands style) | 3L + fill | main/price | price | Y | M |
+| `supertrend` | SuperTrend (reference built-in; exact `STD;` id not captured) | `superTrend` | 10/9 (line), 0 (direction) | L=10, mult=3 | L + C* | main/price | price + structural flag | Y (line only) | M |
 | `psar` | PSAR (`STD;PSAR`) | `parabolicSar` | 2/0 | step=2%, max=20% | L | main/price | price | Y | H |
 
-Notes: `keltner` uses the same `length` for the EMA and ATR; TV exposes a
+Notes: `keltner` uses the same `length` for the EMA and ATR; reference exposes a
 separate ATR length (commonly 10) and a bands-style choice. `supertrend`'s
 `direction` columns are a structural flag on a price pane; they are currently
-alertable and included in scale collection. TV draws SuperTrend as a step-like
+alertable and included in scale collection. reference draws SuperTrend as a step-like
 line with up/down coloring, not as a price-pane column series. PSAR is normally
 plotted as dots/markers, not a connected line.
 
 #### 3.8.3 Volume
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `volume` | Volume (chart series/indicator; no mapped `STD;` ID in captured map) | `bar.v` | 0/0 | colorByDirection=true (TV: color based on bar up/down or bar color; optional volume MA) | C | main band/volume | volume | Y | H |
-| `vwap` | VWAP (`STD;VWAP`) | `volumeWeightedAveragePrice(bars, 0)` | 1/0 | S=close input exists but is **ignored**; math uses hlc3; anchor fixed 0 (TV: anchor Session/Week/…, source hlc3, bands 1–3) | L | main/price | price | Y | M |
-| `avwap` | Anchored VWAP drawing (not an indicator) | `volumeWeightedAveragePrice(bars, anchor)` | 1/0 | anchor=first-bar (default) or visible-start; anchorTime selects a fixed bar (TV: user-selected bar) | L | main/price | price | Y (stable anchor) | L |
+| `volume` | Volume (chart series/indicator; no mapped `STD;` ID in captured map) | `bar.v` | 0/0 | colorByDirection=true (reference: color based on bar up/down or bar color; optional volume MA) | C | main band/volume | volume | Y | H |
+| `vwap` | VWAP (`STD;VWAP`) | `volumeWeightedAveragePrice(bars, 0)` | 1/0 | S=close input exists but is **ignored**; math uses hlc3; anchor fixed 0 (reference: anchor Session/Week/…, source hlc3, bands 1–3) | L | main/price | price | Y | M |
+| `avwap` | Anchored VWAP drawing (not an indicator) | `volumeWeightedAveragePrice(bars, anchor)` | 1/0 | anchor=first-bar (default) or visible-start; anchorTime selects a fixed bar (reference: user-selected bar) | L | main/price | price | Y (stable anchor) | L |
 | `obv` | OBV (`STD;On_Balance_Volume`) | `onBalanceVolume` | 1/0 | none | L | sep/price | cumulative volume (signed) | Y | H |
 | `cmf` | Chaikin Money Flow (`STD;Chaikin_Money_Flow`) | `chaikinMoneyFlow` | 20/19 | L=20 | H | sep/price | ratio −1..1 | Y | H |
 | `cho` | Chaikin Oscillator (`STD;Chaikin_Oscillator`) | `chaikinOscillator` | 10/9 | fast=3, slow=10 | L | sep/price | AD units (signed) | Y | H |
 
 Notes: Atlas `vwap` ignores its `source` input and never resets at a session
 boundary; it is an all-history cumulative VWAP using `(h+l+c)/3` (hlc3) regardless
-of the `source` value. TV's default anchor is Session and its default source is
+of the `source` value. reference's default anchor is Session and its default source is
 `hlc3`; bands are part of the indicator. T05a changed AVWAP's default to a stable
 `first-bar` anchor with an optional `anchorTime`; `visible-start` remains an
 explicit option but is not the default. T05a moved OBV/CHO to signed price-domain
@@ -798,11 +798,11 @@ auto-scale, so negative values are no longer clipped.
 
 #### 3.8.4 Profiles
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `vpvr` | Visible Range Volume Profile | `volumeProfile` typical price bins | 1/none | rows=24 (TV: rows/ticks-per-row, value area %, placement, width, POC/VA lines) | profile | sep/volume | price axis + volume magnitude | N | M |
-| `vpfr` | Fixed Range Volume Profile (drawing/indicator) | `volumeProfile` over `to−lookback` | 1/none | rows=24, lookback=120 (TV: user-drawn fixed range) | profile | sep/volume | price axis + volume magnitude | N | L |
-| `svp` | Session Volume Profile | `volumeProfile` over visible range | 1/none | rows=24 (TV: per-session blocks, session split/merge, VA %) | profile | sep/volume | price axis + volume magnitude | N | L |
+| `vpvr` | Visible Range Volume Profile | `volumeProfile` typical price bins | 1/none | rows=24 (reference: rows/ticks-per-row, value area %, placement, width, POC/VA lines) | profile | sep/volume | price axis + volume magnitude | N | M |
+| `vpfr` | Fixed Range Volume Profile (drawing/indicator) | `volumeProfile` over `to−lookback` | 1/none | rows=24, lookback=120 (reference: user-drawn fixed range) | profile | sep/volume | price axis + volume magnitude | N | L |
+| `svp` | Session Volume Profile | `volumeProfile` over visible range | 1/none | rows=24 (reference: per-session blocks, session split/merge, VA %) | profile | sep/volume | price axis + volume magnitude | N | L |
 
 Notes: all three share one implementation and differ only in range. `svp` is not
 session-aware. Value area uses `<=70%` and excludes the crossing bin. There are
@@ -816,13 +816,13 @@ added.”
 
 #### 3.8.5 Breadth and session
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `highlow52` | 52 Week High/Low (TV built-in not confirmed) | `rollingHigh/Low(252)` | 252/251 | lookback=252 bars (TV: 52-week calendar/period semantics unverified) | 2L | main/price | price | Y | M |
-| `levels` | No direct TV built-in | all-history high/low + pivot(last close) | 1/none | none | 5 levels | main/price | price | N | L |
-| `pivots` | Pivot Points Standard (`STD;Pivot%1Points%1Standard`) | `previousSessionLevels` + classic formulas | 1/none | none (TV: method, timeframe, P/R1–R3/S1–S3, mids) | 5 levels | main/price | price | N | M |
-| `orb` | No direct TV built-in | first N bars of each session high/low | 3/0 | bars=3 (TV: no built-in ORB) | 2L | main/price | price | Y | L |
-| `bases` | No direct TV built-in (Deepvue-style) | `baseSeries` `(highestClose−lowestClose)/abs(close) <= tol` | 20/19 | lookback=20, tolerance=2% | C* | sep/price | 0/1 flag | N | L |
+| `highlow52` | 52 Week High/Low (reference built-in not confirmed) | `rollingHigh/Low(252)` | 252/251 | lookback=252 bars (reference: 52-week calendar/period semantics unverified) | 2L | main/price | price | Y | M |
+| `levels` | No direct reference built-in | all-history high/low + pivot(last close) | 1/none | none | 5 levels | main/price | price | N | L |
+| `pivots` | Pivot Points Standard (`STD;Pivot%1Points%1Standard`) | `previousSessionLevels` + classic formulas | 1/none | none (reference: method, timeframe, P/R1–R3/S1–S3, mids) | 5 levels | main/price | price | N | M |
+| `orb` | No direct reference built-in | first N bars of each session high/low | 3/0 | bars=3 (reference: no built-in ORB) | 2L | main/price | price | Y | L |
+| `bases` | No direct reference built-in (legacy platform-style) | `baseSeries` `(highestClose−lowestClose)/abs(close) <= tol` | 20/19 | lookback=20, tolerance=2% | C* | sep/price | 0/1 flag | N | L |
 
 Notes: `pivots` only draws the last bar's previous-session levels, not a
 per-session step series. `levels` is O(n) per evaluation and has only five
@@ -833,27 +833,27 @@ no bases it emits all zeros, which is also a scale edge case.
 
 #### 3.8.6 Trend/cloud
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ichimoku` | Ichimoku Cloud (`STD;Ichimoku%1Cloud`) | `average(rollingHigh/Low)` + `shiftForward(base)` | 77/8,25,51,77 | conversion=9, base=26, span=52 (TV: displacement 26, chikou) | 4L + fill | main/price | price | Y | M |
+| `ichimoku` | Ichimoku Cloud (`STD;Ichimoku%1Cloud`) | `average(rollingHigh/Low)` + `shiftForward(base)` | 77/8,25,51,77 | conversion=9, base=26, span=52 (reference: displacement 26, chikou) | 4L + fill | main/price | price | Y | M |
 
 Notes: no chikou/lagging span; no forward projection beyond the last bar; spanB
-first valid at 77 while declared warm-up is 52. TV's cloud is projected 26 bars
+first valid at 77 while declared warm-up is 52. reference's cloud is projected 26 bars
 ahead and includes the lagging span.
 
 #### 3.8.7 Momentum
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `rsi` | RSI (`STD;RSI`) | `rsi` (Wilder) | 14/14 | S=close, L=14 (TV: smoothing/divergence inputs) | L | sep/bounded | 0..100 | Y | H |
-| `macd` | MACD (`STD;MACD`) | `macd` | 35/25,33,33 | S=close, fast=12, slow=26, signal=9 (TV: simple-MA toggles) | 2L + H | sep/price | price difference | Y | H |
-| `stochastic` | Stochastic (`STD;Stochastic`) | `stochastic` | 14/13,15 | L=14, smooth=3 (TV: %K/%D smoothing inputs) | 2L | sep/bounded | 0..100 | Y | H |
+| `rsi` | RSI (`STD;RSI`) | `rsi` (Wilder) | 14/14 | S=close, L=14 (reference: smoothing/divergence inputs) | L | sep/bounded | 0..100 | Y | H |
+| `macd` | MACD (`STD;MACD`) | `macd` | 35/25,33,33 | S=close, fast=12, slow=26, signal=9 (reference: simple-MA toggles) | 2L + H | sep/price | price difference | Y | H |
+| `stochastic` | Stochastic (`STD;Stochastic`) | `stochastic` | 14/13,15 | L=14, smooth=3 (reference: %K/%D smoothing inputs) | 2L | sep/bounded | 0..100 | Y | H |
 | `stochrsi` | Stochastic RSI (`STD;Stochastic_RSI`) | `stochasticOf(rsi(...))` | 29/27,29 | rsiLength=14, L=14, smooth=3 | 2L | sep/bounded | 0..100 | Y | M |
 | `cci` | CCI (`STD;CCI`) | `cci` | 20/19 | L=20 | L | sep/price | unbounded index | Y | H |
 | `dmi` | DMI (`STD;DMI`) | `adx` | 27/27 | L=14 | 3L | sep/bounded | 0..100 | Y | H |
-| `tsi` | TSI (TV built-in; exact `STD;` id not captured) | `tsi` | 38/37 | S=close, long=25, short=13 | L | sep/price | −100..100 | Y | H |
+| `tsi` | TSI (reference built-in; exact `STD;` id not captured) | `tsi` | 38/37 | S=close, long=25, short=13 | L | sep/price | −100..100 | Y | H |
 | `roc` | ROC (`STD;ROC`) | `rateOfChange` | 12/12 | S=close, L=12 | H | sep/percent | % | Y | H |
-| `crsi` | Connors RSI (`STD;Connors_RSI`) | `compositeRsi` | 100/100 | S=close (TV: RSI length 3, streak 2, rank 100) | L | sep/bounded | 0..100 | Y | H |
+| `crsi` | Connors RSI (`STD;Connors_RSI`) | `compositeRsi` | 100/100 | S=close (reference: RSI length 3, streak 2, rank 100) | L | sep/bounded | 0..100 | Y | H |
 | `wpr` | Williams %R (`STD;Willams_R`) | `williamsR` | 14/13 | L=14 | L | sep/price | −100..0 | Y | H |
 
 Notes: T05a fixed the old StochRSI window (K/D now 27/29), moved MACD/CMF to
@@ -863,7 +863,7 @@ pre-T05a behavior is retained in §2.5 for comparison. See §5.0.
 
 #### 3.8.8 ATR
 
-| Study (id) | TV counterpart | Formula | Warm-up decl/first | Inputs (Atlas; TV delta) | Plots | Pane/scale | Units | Alert | Conf |
+| Study (id) | reference counterpart | Formula | Warm-up decl/first | Inputs (Atlas; reference delta) | Plots | Pane/scale | Units | Alert | Conf |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `atr` | ATR (`STD;Average_True_Range`) | `atr` (Wilder) | 14/13 | L=14 | L | sep/price | price | Y | H |
 
@@ -882,12 +882,12 @@ pre-T05a behavior is retained in §2.5 for comparison. See §5.0.
    (OBV), and AD units (CHO). `bounded` assumes 0..100 for every bounded study.
 3. **Structural outputs are first-class plots.** `supertrend.direction` and
    `bases.base` are columns with numeric values, included in scale collection and
-   alertable. TV would model these as non-visual/technical or as style metadata.
+   alertable. reference would model these as non-visual/technical or as style metadata.
 4. **Profiles are a separate subsystem in Atlas but a price-pane overlay family
-   in TV.** The current `StudyResult.profile` (bins/POC/VAH/VAL) is a good start
+   in reference.** The current `StudyResult.profile` (bins/POC/VAH/VAL) is a good start
    but lacks row size, value-area configuration, developing values, and session
    splitting.
-5. **TV's client is a merge/render client; Atlas's client is the calculator.**
+5. **reference's client is a merge/render client; Atlas's client is the calculator.**
    This is the root of the runtime gap: Atlas has no incremental result contract,
    so every append/config change is a full recompute; with a viewport study
    present, pan/zoom also becomes a full recompute.
@@ -905,7 +905,7 @@ existing.
 
 | ID | File/function | Current behavior | Required change | Test |
 | --- | --- | --- | --- | --- |
-| G01 P0 | `src/core/study-types.ts:23-45` `StudyPlotType` | Visual types + `bgcolor`/`barcolor`; no `alertcondition`, `data`, `dataoffset`, palette/colorer variants | Add the TV plot taxonomy needed by Atlas: visual, colorer/bar-colorer, data/dataoffset, alertcondition; normalize legacy names | `study-taxonomy.test.ts` |
+| G01 P0 | `src/core/study-types.ts:23-45` `StudyPlotType` | Visual types + `bgcolor`/`barcolor`; no `alertcondition`, `data`, `dataoffset`, palette/colorer variants | Add the reference plot taxonomy needed by Atlas: visual, colorer/bar-colorer, data/dataoffset, alertcondition; normalize legacy names | `study-taxonomy.test.ts` |
 | G02 P0 | `study-types.ts:99-148` `StudyPlotSchema` | Per-plot `format` exists (`:146`) and is used by legend/price labels, but there is no `display` bitmask, `alertable`, `version`, `isPriceStudy`, or ratio/flag domain; the pane scale ignores `format` | Add descriptor metadata; default display `All`; explicit `alertable`; versioned descriptors; enforce format in the scale/paint path | `study-descriptor.test.ts` |
 | G03 P0 | `study-types.ts:568-584` `studyPlotContributesToScale`, `studyPlotIsAlertable` | Type heuristics; `columns` allowed; hidden/structural outputs not considered | Classify by descriptor metadata + display target; exclude non-visual/structural; explicit alert conditions | `study-output-policy.test.ts` |
 | G04 P1 | `study-types.ts:593-611` `formatStudyValue` | Formatter chosen by `StudyScale`; fixed 2 decimals/percent/bounded | Split value domain (`price/percent/ratio/volume/count/flag`) from format (`price/percent/volume/number`); use symbol price precision and study/plot format | `study-format.test.ts` |
@@ -937,13 +937,13 @@ existing.
 | G20 P0 | `study-definitions.ts:480-500` `avwap` | Anchor `visible.from` changes on pan | Anchor by bar time/id; stable across viewport; interactive anchor in T08 | `study-avwap.test.ts` |
 | G21 P1 | `study-definitions.ts:645-668` `ichimoku` | No chikou; forward spans truncated | Add lagging span; project spans forward 26 bars in render/result; warm-up per plot | `study-ichimoku.test.ts` |
 | G22 P1 | `study-definitions.ts:671-695` `pivots` | Last bar only; 5 levels; O(n) scan | Per-session step series; P/R1–R3/S1–S3 + mids/methods; cache session levels | `study-pivots.test.ts` |
-| G23 P1 | `study-definitions.ts:310-327` `gmma` | 6 EMAs at 12/24/36/48/60/72 | 12 EMAs at TV GMMA lengths; short/long color groups | `study-gmma.test.ts` |
+| G23 P1 | `study-definitions.ts:310-327` `gmma` | 6 EMAs at 12/24/36/48/60/72 | 12 EMAs at reference GMMA lengths; short/long color groups | `study-gmma.test.ts` |
 | G24 P1 | `study-definitions.ts:404-418` `keltner` | ATR period = EMA length; no source/MA/bands style | Separate ATR length (default 10), source, EMA/SMA toggle, ATR/high-low bands | `study-keltner.test.ts` |
 | G25 **P0** | `study-definitions.ts:420-433` `supertrend` | Direction columns on a main price pane; alertable; `collectStudyScaleValues` includes 0/1, so the main price axis includes 0 | Model direction as non-visual/structural; exclude from scale and alerts **before** broader render-item work; plot line as step/colored | `study-supertrend.test.ts` |
 | G26 P1 | `study-definitions.ts:739-756` `bases` | 0/1 flag on percent scale | Count/flag domain; format as boolean/flag; no percent axis | `study-bases.test.ts` |
 | G27 P1 | `study-definitions.ts:773-790` `macd` | `percent` scale | Price-difference domain; no `%`; optional zero line | `study-macd-units.test.ts` |
 | G28 P1 | `study-definitions.ts:617-629` `cmf` | `percent` scale | Ratio domain (−1..1); no `%` unless a percent variant is explicit | `study-cmf-units.test.ts` |
-| G29 P1 | `study-definitions.ts:353-401` `bbw/bbp` | ×100 and `%` | Decide TV-compatible ratio vs percent; expose unit in descriptor; fixtures | `study-bb-units.test.ts` |
+| G29 P1 | `study-definitions.ts:353-401` `bbw/bbp` | ×100 and `%` | Decide reference-compatible ratio vs percent; expose unit in descriptor; fixtures | `study-bb-units.test.ts` |
 | G30 P0 | `study-definitions.ts:605-643` `obv/cho` | `volume` scale forces 0..max | Signed autoscale (min..max) for cumulative/oscillator series | `study-signed-scale.test.ts` |
 | G31 P0 | `study-definitions.ts:824-927` `cci/tsi/wpr` | `bounded` forces 0..100 | Per-study domain: CCI auto, TSI −100..100, WPR −100..0 | `study-bounded-domains.test.ts` |
 | G32 P1 | `study-definitions.ts:556-573` `highlow52` | Rolling 252 bars | Define 52-week semantics by timeframe/session; or rename to “252-bar high/low” | `study-52w.test.ts` |
@@ -958,7 +958,7 @@ existing.
 | G36 P1 | `study-renderer.ts:306-334` `drawProfile` | Bins right-aligned to `plotRight` with width `max(40, plotRight*0.22)` + dashed POC only | VAH/VAL lines, value-area shading, developing POC/VA, placement/width, per-session blocks | `study-profile-render.test.ts` |
 | G37 P1 | `study-legend.ts:48-135` `studyLegendRows` | Lists hidden plots; primary value only; profile POC only | Honor per-plot display targets; omit hidden plots from status line; expose VAH/VAL/POC rows; use descriptor format | `study-legend.test.ts` |
 | G38 P0 | `study-alert.ts:65-144` `createStudyPlotResolver` | Full recompute per alert; `visible {0,last}`; structural plots allowed; AVWAP anchor changes from `visible.from` to bar 0; profiles have no plots | Reuse runtime/cache with a stable alert context: full history for scalar studies, stable anchor identity for AVWAP, no live viewport, no profile operands until a profile plot model exists; enforce alertable descriptor; reject structural/hidden | `study-alert-policy.test.ts` |
-| G39 P1 | `src/render/study-renderer.ts:1282-1327` `studyPriceLabels`; getter `chart.ts:3658` baseline / `3948` HEAD | Study-level labels; main pane only | Per-plot `PriceScale` display target; support separate-pane labels if TV does | `study-price-labels.test.ts` |
+| G39 P1 | `src/render/study-renderer.ts:1282-1327` `studyPriceLabels`; getter `chart.ts:3658` baseline / `3948` HEAD | Study-level labels; main pane only | Per-plot `PriceScale` display target; support separate-pane labels if reference does | `study-price-labels.test.ts` |
 | G40 P2 | `src/render/study-scale.ts:65-81` `applyStudyScaleRange` | Unused duplicate of renderer scale logic; bounded/volume rules wrong | Delete or make it the single scale implementation used by renderer and chart | `study-scale-single-source.test.ts` |
 | G41 P0 | `study-math.ts:288-348` `adx` | Emits a single DX as ADX at index 14 (`dxCount === 1 → adxOut[i] = dx`), then simple-averages DX until index 27 and Wilder-smooths after | Default to standard Wilder: null through index 26; seed ADX at 27 with the mean of DX[14..27]; Wilder recurrence after 27. Do not keep the single-DX seed unless a product decision explicitly changes the declared warm-up and documents it. Add a fixture for first-valid ADX and seed value | `study-adx.test.ts` |
 
@@ -1043,7 +1043,7 @@ refreshed the 10/8 margin goldens):**
 **Remaining for T05b at the time of the T05a log:** source/display wiring
 (`studySource`, study-space visible, HA/sequence), runtime cache/tail wiring,
 worker protocol, profiles/render items, chart/render integration, live
-five-study matrix and TV-default parity. Source/display, cache/viewport,
+five-study matrix and reference-default parity. Source/display, cache/viewport,
 profiles, the worker protocol, and chart worker wiring have since landed; the
 incremental tail, shared render items, and live parity remain. `demo:check` now passes at 572.3 KiB / 576 KiB; visual smoke is 5/5 and
 repeat 25/25 after the intentional T02 10/8 margin golden refresh. T05a did not
@@ -1192,7 +1192,7 @@ tailStart = max(0, changedFrom - maxWarmup - checkpointInterval)
   `firstValidIndex`/`lastValidIndex`, and return `updatedFrom = tailStart`,
   `lastBar = true`.
 - If the append changes length, `tailStart` is still valid; if a prepend/backfill
-  occurs, invalidate full (T01 E15 shows TradingView reloading studies on
+  occurs, invalidate full (T01 E15 shows reference platform reloading studies on
   count-based backfill).
 - Viewport-dependent studies are not tailed on pan:
   - `vpvr`, `vpfr`, `svp`: **append or replace also requires a full aggregate
@@ -1258,8 +1258,8 @@ Each item carries `displayTargets`, `alertable`, `bounds`, and `paneId`.
 “shared render items for paint/hit” requirement and removes the duplicate
 geometry in `study-hit-test.ts`.
 
-**TradingView adjustment (2026-10-25, §13):** the target is not one chart-wide
-switch over a single geometry union. TradingView creates one pane view per study
+**reference platform adjustment (2026-10-25, §13):** the target is not one chart-wide
+switch over a single geometry union. Reference platform creates one pane view per study
 plot; each view owns its item array and returns a plot-type renderer. The
 renderer owns both `draw` and `hitTest` over that array, and composite hit
 testing walks views in reverse with an explicit target priority. Atlas should
@@ -1352,18 +1352,18 @@ For every study, assert:
 
 | Ambiguity | Why it matters | Next probe |
 | --- | --- | --- |
-| TV flat-series RSI (50 vs 100 vs `na`) | Atlas returns 50; TV may return 100/`na` | Add RSI to a flat synthetic symbol; read last value |
-| TV Stochastic when high=low | Atlas returns 50; TV may return `na` | Flat 20-bar window; read %K |
-| TV BBW/BBP ×100 vs ratio | Atlas units and pane labels differ | Add BBW/BBP; read legend/axis values |
-| TV POC tie rule and value-area inclusion | Profile parity | Add VPVR to a known distribution; read POC/VAH/VAL |
-| TV SVP session boundaries | Atlas has no session profile | Add SVP on an intraday chart; inspect session blocks |
-| TV VWAP anchor/bands/source | Atlas is all-history close-based | Add VWAP; inspect settings and values on 1D/5m |
-| TV Keltner ATR default (10 vs 20) | Atlas bands too wide/narrow | Add KC; inspect ATR Length |
-| TV GMMA lengths | Atlas six lines vs TV twelve | Add GMMA; count lines/colors |
-| TV 52W semantics | Atlas uses 252 bars | Add 52W; inspect inputs/timeframe |
-| TV study source on HA/Renko | Atlas uses raw source | Add SMA to HA/Renko; compare to display closes |
-| TV hidden-plot alert policy | Atlas may expose structural outputs | Hide a plot; inspect alert condition list |
-| TV precision/price format | Atlas fixed 2 decimals | Add study on a low-priced symbol; read axis/legend |
+| reference flat-series RSI (50 vs 100 vs `na`) | Atlas returns 50; reference may return 100/`na` | Add RSI to a flat synthetic symbol; read last value |
+| reference Stochastic when high=low | Atlas returns 50; reference may return `na` | Flat 20-bar window; read %K |
+| reference BBW/BBP ×100 vs ratio | Atlas units and pane labels differ | Add BBW/BBP; read legend/axis values |
+| reference POC tie rule and value-area inclusion | Profile parity | Add VPVR to a known distribution; read POC/VAH/VAL |
+| reference SVP session boundaries | Atlas has no session profile | Add SVP on an intraday chart; inspect session blocks |
+| reference VWAP anchor/bands/source | Atlas is all-history close-based | Add VWAP; inspect settings and values on 1D/5m |
+| reference Keltner ATR default (10 vs 20) | Atlas bands too wide/narrow | Add KC; inspect ATR Length |
+| reference GMMA lengths | Atlas six lines vs reference twelve | Add GMMA; count lines/colors |
+| reference 52W semantics | Atlas uses 252 bars | Add 52W; inspect inputs/timeframe |
+| reference study source on HA/Renko | Atlas uses raw source | Add SMA to HA/Renko; compare to display closes |
+| reference hidden-plot alert policy | Atlas may expose structural outputs | Hide a plot; inspect alert condition list |
+| reference precision/price format | Atlas fixed 2 decimals | Add study on a low-priced symbol; read axis/legend |
 
 #### 5.3.5 Flat-series and zero-denominator policy
 
@@ -1372,7 +1372,7 @@ This policy must be decided before formula fixtures are frozen; it is currently
 
 | Case | Atlas today | Required decision | Fixture |
 | --- | --- | --- | --- |
-| RSI, avgGain = avgLoss = 0 | returns `50` (`indicators.ts:103-105`) | Keep 50, or return 100/`na` per chosen TV behavior; document in descriptor | Flat 20-bar series; assert every finite RSI |
+| RSI, avgGain = avgLoss = 0 | returns `50` (`indicators.ts:103-105`) | Keep 50, or return 100/`na` per chosen reference behavior; document in descriptor | Flat 20-bar series; assert every finite RSI |
 | Stochastic, high = low | returns `50` (`study-definitions.ts:145`) | Keep 50 or `na`; do not silently change both Stoch and StochRSI | Flat 20-bar window |
 | WPR, high = low | returns `null` (`study-math.ts:450`) | Keep `null`; assert no division | Flat 20-bar window |
 | CCI, mean deviation = 0 | returns `null` (`study-math.ts:277`) | Keep `null` or 0; assert | Flat 20-bar window |
@@ -1383,7 +1383,7 @@ This policy must be decided before formula fixtures are frozen; it is currently
 | ADX, trSum = 0 | skips DI/ADX (`study-math.ts:328`) | Keep `null` until valid TR; assert | Flat bars with zero range |
 
 Do not change these values as part of a “warm-up fix.” Each row needs its own
-fixture and, for TV parity, a live read from the five-study matrix or a dedicated
+fixture and, for reference parity, a live read from the five-study matrix or a dedicated
 flat-symbol probe.
 
 ### 5.4 Performance budgets (proposed)
@@ -1425,7 +1425,7 @@ applied to the wrong bars and indices.
 
 ```bash
 # bundle identity
-cd .parity-evidence/tradingview/2026-10-24/js
+cd .parity-evidence/reference-platform/2026-10-24/js
 shasum -a 256 studies.*.js 59000.*.js 46014.*.js 2408.*.js 22240.*.js \
   study-pane-views.*.js tpo-study.*.js volume-footprint-study.*.js
 
@@ -1474,9 +1474,9 @@ pnpm run demo:check
 
 - **The five-study live matrix.** Live settings/inputs/defaults, legend values,
   pane scale, price labels, and alert condition lists remain unobserved.
-- TradingView numerical values for the same fixture (no Atlas-vs-TV comparison).
+- Reference platform numerical values for the same fixture (no Atlas-vs-reference comparison).
 - The chosen flat-series/zero-denominator policy and the ADX seed behavior
-  against TradingView.
+  against reference platform.
 - Worker timing/parity.
 - Visual/DPR goldens.
 - Any performance measurement.
@@ -1487,18 +1487,18 @@ pnpm run demo:check
 | Unknown | Why it matters | Next probe |
 | --- | --- | --- |
 | U1: No live study matrix | The 41-table defaults/pane/units are doc/source-derived, not live-verified; the execution board's 5-study spot-check is unmet. **Live value/default/alert parity is BLOCKED.** T09's one-RSI capture is not a substitute | Add 5 studies (SMA, RSI, MACD, BB, VWAP), capture settings + legend + pane at a pinned symbol/timeframe/time; repeat on HA and Renko |
-| U2: TV formulas are server-side Pine `STD;` studies, not shipped | Public docs describe Pine implementations, not the exact server version; formulas may differ in smoothing/`na` details | Compare live values to local implementations on a known fixture; record version/date |
-| U3: Most TV default inputs were not fetched | Atlas defaults (20) differ from TV (e.g. SMA 9); changing them blindly could break Atlas product expectations | Fetch the Help Center page per study; record default, min/max, source options |
-| U4: TV autoscale hidden-plot policy is inferred | Atlas currently includes structural plots; a wrong exclusion could hide legitimate levels | Add a study with a hidden plot and a visible plot; compare pane autoscale |
-| U5: TV profile row size/value-area defaults and POC tie rule are unverified | Atlas profile values may not match; value-area boundary is currently wrong | Add VPVR/SVP; read POC/VAH/VAL and settings; construct a tie fixture |
-| U6: TV alert policy on hidden/structural outputs is inferred | Atlas may allow alerts on `direction`/`base` that TV would not | Open Create Alert on a study with a hidden plot; inspect condition list |
-| U7: TV server incremental protocol is inferred | Atlas may over- or under-recompute; tail correctness depends on changed-range semantics | Capture WebSocket frames while appending/replacing a bar; identify `data_update`, `nonseries`, `lastBar` |
+| U2: reference formulas are server-side Pine `STD;` studies, not shipped | Public docs describe Pine implementations, not the exact server version; formulas may differ in smoothing/`na` details | Compare live values to local implementations on a known fixture; record version/date |
+| U3: Most reference default inputs were not fetched | Atlas defaults (20) differ from reference (e.g. SMA 9); changing them blindly could break Atlas product expectations | Fetch the Help Center page per study; record default, min/max, source options |
+| U4: reference autoscale hidden-plot policy is inferred | Atlas currently includes structural plots; a wrong exclusion could hide legitimate levels | Add a study with a hidden plot and a visible plot; compare pane autoscale |
+| U5: reference profile row size/value-area defaults and POC tie rule are unverified | Atlas profile values may not match; value-area boundary is currently wrong | Add VPVR/SVP; read POC/VAH/VAL and settings; construct a tie fixture |
+| U6: reference alert policy on hidden/structural outputs is inferred | Atlas may allow alerts on `direction`/`base` that reference would not | Open Create Alert on a study with a hidden plot; inspect condition list |
+| U7: reference server incremental protocol is inferred | Atlas may over- or under-recompute; tail correctness depends on changed-range semantics | Capture WebSocket frames while appending/replacing a bar; identify `data_update`, `nonseries`, `lastBar` |
 | U8: Atlas tests do not cover gaps/units/source/worker | The current green suite can hide the defects in §2.5 | Add the §5.3 fixtures before formula changes |
 | U9: No performance data | The 50k/50-study budget is unproven; full recompute may already be acceptable at current sizes | Benchmark full vs tail at 50k/50 studies |
 | U10: No visual/DPR goldens for study plots | Paint/hit parity and profile visuals are unverified | Add DPR 1/2 goldens for line/hist/columns/profile/levels |
-| U11: TV `studySource` for drawdown is Atlas-specific | Applying display bars to drawdown could flatten price studies onto a percent axis | Decide with T02; keep drawdown `"source"` unless proven otherwise |
+| U11: reference `studySource` for drawdown is Atlas-specific | Applying display bars to drawdown could flatten price studies onto a percent axis | Decide with T02; keep drawdown `"source"` unless proven otherwise |
 | U12: `StudyGraph`/`requires` is dead code | Either dependencies matter for multi-study composition or the path should be removed | Confirm no product dependency; delete or implement |
-| U13: TV ADX seed parity | Atlas now uses standard Wilder (first ADX 27); TV's built-in DMI may differ in seed/warm-up | Add DMI live; read first non-empty ADX and settings; compare to the new fixture |
+| U13: reference ADX seed parity | Atlas now uses standard Wilder (first ADX 27); reference's built-in DMI may differ in seed/warm-up | Add DMI live; read first non-empty ADX and settings; compare to the new fixture |
 | U14: Flat-series/zero-denominator policy | RSI 50 vs 100/`na`, Stochastic 50 vs `na`, WPR/CCI `null` are unverified; changing them without a policy breaks fixtures | Add flat/zero-range/zero-volume symbols; read the five-study legend values |
 
 ### Confidence summary
@@ -1506,10 +1506,10 @@ pnpm run demo:check
 - **High:** Atlas source behavior, 41 registry/defaults, plot taxonomy and display
   bitmask, full-recompute paths, scale/unit defects, profile limitations, worker
   seam limitations.
-- **Medium:** TV formula/default mapping where a public doc or Pine reference was
+- **Medium:** reference formula/default mapping where a public doc or Pine reference was
   available; source/display model (T01 + Pine docs); pane/profile model.
-- **Low:** TV live study values/settings, exact TV defaults for unstudied
-  indicators, TV alert policy on hidden outputs, TV server incremental protocol,
+- **Low:** reference live study values/settings, exact reference defaults for unstudied
+  indicators, reference alert policy on hidden outputs, reference server incremental protocol,
   profile tie/value-area rules.
 
 ## 8. Verifier verdict
@@ -1522,7 +1522,7 @@ parity remains **BLOCKED**.
 **Date:** 2026-10-24  
 **Discrepancies:** P0-1…P0-6 applied in this round; W1–W22 citation/wording fixes applied; T09 capture explicitly excluded as a substitute.  
 **Repro commands:** see §6.1.  
-**Accepted residual risks:** live parity and TV defaults remain unverified.
+**Accepted residual risks:** live parity and reference defaults remain unverified.
 
 Verifier checklist:
 
@@ -1550,12 +1550,12 @@ Verifier checklist:
   `chart.ts`/`render/*`/demo/`apps/web` edit and no commit.
 - [ ] Live study spot-check is either completed or explicitly accepted as a
   blocker (currently the latter; T09 is not a substitute).
-- [ ] No TradingView code/assets/screenshots copied into the repository.
+- [ ] No reference platform code/assets/screenshots copied into the repository.
 
 **Gate status:** T05 analysis is conditionally passed; P0-2b is applied and static
 T05a is implemented. T05b remains: source/display wiring, runtime cache/tail,
 worker, profiles/render items, and chart/render integration. The execution-board
-live gate is still **not** met: the five-study matrix and TV-default parity are
+live gate is still **not** met: the five-study matrix and reference-default parity are
 blocked.
 
 
@@ -1615,7 +1615,7 @@ Verified against the renderer, settings, and targeted tests
 - **Per-pane / multiple indicator scales:** the engine supports `paneId`/
   `scaleId`, creates pane scales, auto-ranges studies by `scaleId`, and the axis
   painter draws ticks for each pane scale. The UI can pin a study to a new
-  left/right scale. This is partial capability, not full TradingView parity.
+  left/right scale. This is partial capability, not full reference platform parity.
 - **Indicator price lines / levels:** only studies that explicitly emit
   `result.levels` get horizontal dashed lines inside the pane. There is no
   generic per-plot price line, right-axis level chip, or settings control for
@@ -1625,7 +1625,7 @@ Verified against the renderer, settings, and targeted tests
 
 **Blocker:** full indicator value labels, price lines, and independent per-plot
 scales are parked with the indicator-runtime/pane-scale work. Do not claim
-TradingView-level indicator axis/price-line parity until the study output model
+reference platform-level indicator axis/price-line parity until the study output model
 carries those render items through runtime, settings, paint, hit testing, and
 per-pane scales.
 
@@ -1648,7 +1648,7 @@ per-pane scales.
 User architecture decision: the main price series, scales, axes, drawings,
 crosshair, and paint stay synchronous. Only study/indicator evaluation moves to
 an optional worker. This is an Atlas responsiveness decision; it is not a claim
-that TradingView uses a browser worker (the T05 analysis identifies its study
+that reference platform uses a browser worker (the T05 analysis identifies its study
 service as server-side).
 
 Implemented:
@@ -1686,10 +1686,10 @@ Limitations:
   targets.
 
 
-## 13. TradingView verification for shared study render items (2026-10-25)
+## 13. Reference platform verification for shared study render items (2026-10-25)
 
 Question: does the proposed T05b shared study render-item model match how
-TradingView separates study output, paint, and hit testing?
+reference platform separates study output, paint, and hit testing?
 
 Evidence: focused REA `analyze_javascript_application` over five captured
 bundles — `study-pane-views.e7d85f26dc39cebc7346.js`, `59000…`,
@@ -1730,13 +1730,13 @@ Alignment with Atlas:
   switch consumed by every plot type. Use a common Atlas item envelope for
   ownership/caching, but keep per-plot views and plot-type renderers as the
   draw/hit owners.
-- **Not copied:** TradingView’s built-in studies are server-side Pine results;
+- **Not copied:** reference platform’s built-in studies are server-side Pine results;
   Atlas calculates locally and optionally in a browser worker. The render/pane
   contract is the parity target, not the calculation transport.
 
 Limits and custom indicators:
 
-- The captured page is the tradingview.com chart, not the Charting Library
+- The captured page is the reference-platform.com chart, not the Charting Library
   distribution. Its bundles do not contain `custom_indicators_getter`.
 - The documented Charting Library custom-indicator contract is host-registered
   JavaScript (`custom_indicators_getter`, `metainfo`, `constructor.init/main`);
@@ -1746,12 +1746,12 @@ Limits and custom indicators:
 - `request.security` is a Pine/native-study data feature in the available
   evidence. We did not observe an equivalent host-JS indicator API. A shared
   native/script data broker is therefore an explicit Atlas requirement for
-  one-to-one capability, not a claim of observed TradingView custom-JS parity.
+  one-to-one capability, not a claim of observed reference platform custom-JS parity.
 - Static analysis cannot prove live hit order, rendered geometry, or custom
   indicator behavior; those still require controlled-replay fixtures.
 
 
-## 14. Deepvue custom-indicator cross-check (2026-10-25)
+## 14. Legacy platform custom-indicator cross-check (2026-10-25)
 
 Question: does the proposed split between data resolution and synchronous
 calculation match an implementation that actually exposes user-authored
@@ -1759,9 +1759,9 @@ JavaScript indicators, including secondary symbols/timeframes?
 
 Artifacts:
 
-- `deepvue-charts.es-BT-BKB9V.js` — 4,814,057 bytes,
+- `legacy-platform-charts.es-BT-BKB9V.js` — 4,814,057 bytes,
   SHA-256 `005fd113941deeac18ba5861b2e7c69f175fce5a16770d130dcadb1742f49b45`.
-- `deepvue-charts.pretty.js` — derived readable copy, 7,133,588 bytes,
+- `legacy-platform-charts.pretty.js` — derived readable copy, 7,133,588 bytes,
   SHA-256 `26cfc75e39334e939e4484bd8127d0f07f3751ab92a6991113342689b6cef68f`.
   Line numbers below refer to this derived copy.
 - REA application analysis:
@@ -1775,7 +1775,7 @@ Observed implementation:
 
 - Custom indicators execute in a QuickJS WASM sandbox. The sandbox runtime sets
   a CPU interrupt deadline, a 64 MiB memory limit, and a 256 KiB stack limit
-  (`deepvue-charts.pretty.js:24506-24511`). The embedded authoring contract
+  (`legacy-platform-charts.pretty.js:24506-24511`). The embedded authoring contract
   states there is no `window`, DOM, `fetch`, filesystem, or async/timer access
   in authored code.
 - The indicator authoring API is `globalThis.indicator.compute(bar)`. The old
@@ -1806,7 +1806,7 @@ Observed implementation:
 
 Conclusion:
 
-- Deepvue independently confirms the important architecture: **host data
+- Legacy platform independently confirms the important architecture: **host data
   resolution is separate from calculation, and calculation is synchronous**.
   Fetching is not performed inside `compute(bar)`.
 - It also favors a **per-bar synchronous compute** API for user-authored
@@ -1825,12 +1825,12 @@ Atlas implication:
   remain array-based internally as long as both produce the same `StudyResult`
   and chart surfaces.
 - Adopt explicit gaps/history semantics and worker/sandbox limits before
-  claiming Deepvue-level custom-indicator capability.
+  claiming legacy platform-level custom-indicator capability.
 
 
-## 15. TradingView server-output vs render boundary (2026-10-25)
+## 15. Reference platform server-output vs render boundary (2026-10-25)
 
-Question: does TradingView's native study server return finished drawings/plots,
+Question: does reference platform's native study server return finished drawings/plots,
 and does the client runtime render them?
 
 Observed client contract:
@@ -1940,12 +1940,12 @@ Coverage and tests:
 
 Still pending:
 
-- exact TradingView-style label/table visual parity and interaction (see §17);
+- exact reference-platform-style label/table visual parity and interaction (see §17);
 - full graphics item variants and incremental patching;
 - incremental study tail evaluation.
 
 
-## 17. TradingView label/table graphics cross-check (2026-10-25)
+## 17. Reference platform label/table graphics cross-check (2026-10-25)
 
 The captured `study-pane-views` bundle shows that study labels and tables are
 data-space graphics payloads rendered by dedicated pane views:
@@ -1971,7 +1971,7 @@ Atlas status:
   font size/type/weight/italic, vertical alignment, multiline cell text, and
   tooltip metadata. Labels model monospace/default fonts, italic, multiline
   text, and tooltips.
-- We still do **not** claim exact TradingView label/table visual parity.
+- We still do **not** claim exact reference platform label/table visual parity.
   Remaining work: tooltip interaction/hit testing and hidden-style/visibility
   behavior. Label bubble/shape metrics, table cell metrics, and true merged
   spans are implemented.

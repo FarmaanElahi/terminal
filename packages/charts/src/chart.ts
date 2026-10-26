@@ -179,7 +179,7 @@ import type {
 const TOOLS = new Set<ChartTool>(["cursor", ...DRAWING_TOOLS.map((tool) => tool.type)]);
 
 /**
- * TradingView price-scale margins are fractions of pane height. Atlas's
+ * reference platform price-scale margins are fractions of pane height. Atlas's
  * legacy `margins.topPercent/bottomPercent` defaults were range percentages;
  * Step 2 maps the legacy 20/20 pair to the documented 10/8 height defaults.
  * T09/T10 should replace this bridge with explicit height-margin fields.
@@ -3132,7 +3132,7 @@ export class AtlasChart {
   }
 
   /**
-   * Apply the asymmetric TradingView mode-conversion policy to the one raw
+   * Apply the asymmetric reference platform mode-conversion policy to the one raw
    * main-scale range. Entering percent/indexed discards manual; leaving
    * percent/indexed and normal<->log convert or fall back to autoscale.
    */
@@ -3979,7 +3979,7 @@ export class AtlasChart {
     this._emitPaneLayoutPayload(false);
   }
 
-  /** Zoom while holding the right edge fixed (TradingView plain wheel). */
+  /** Zoom while holding the right edge fixed (reference platform plain wheel). */
   private _zoomAtRightEdge(factor: number): boolean {
     const length = this._seriesLength();
     if (!length || !Number.isFinite(factor) || factor <= 0) return false;

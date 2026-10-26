@@ -1548,12 +1548,12 @@ Rules:
 
 | System | Core model | What we take | What we reject |
 | --- | --- | --- | --- |
-| TradingView | Plot metadata plus grouped OHLC records, host datafeed, built-in studies | Explicit OHLC grouping, host symbol resolution, Compare as a study | Plot-index/first-four inference, chart-side injection, unobservable server internals |
-| Vela | Renderer-neutral `SeriesSpec` union plus overlays/drawings/trades | Multiple candle series, drawing families, worker request/response | Zero-filled OHLC, native path without a general secondary resolver, bundling data and presentation |
-| DeepVue | Output map plus separate Compare plugin and aligned/raw data | Raw/aligned data split, multiple display types, output family inventory | Plugin-owned chart data/scales, key-only schema |
+| reference platform | Plot metadata plus grouped OHLC records, host datafeed, built-in studies | Explicit OHLC grouping, host symbol resolution, Compare as a study | Plot-index/first-four inference, chart-side injection, unobservable server internals |
+| reference model | Renderer-neutral `SeriesSpec` union plus overlays/drawings/trades | Multiple candle series, drawing families, worker request/response | Zero-filled OHLC, native path without a general secondary resolver, bundling data and presentation |
+| legacy platform | Output map plus separate Compare plugin and aligned/raw data | Raw/aligned data split, multiple display types, output family inventory | Plugin-owned chart data/scales, key-only schema |
 | Atlas current | Scalar plots plus optional OHLC arrays plus chart Compare cache | Existing renderers and scale/pane contracts | Optional OHLC arrays, shape inference, `_injectCompareResults()` |
 
-### 12.1 TradingView / Charting Library
+### 12.1 reference platform / Charting Library
 
 Observed from the public Advanced Charts API, the local Charting Library
 runtime, and captured shipped bundles:
@@ -1587,9 +1587,9 @@ Rejected:
 - hidden chart-side data injection;
 - any reliance on unobservable server internals.
 
-### 12.2 Vela
+### 12.2 reference model
 
-Observed from the local Vela source:
+Observed from the local reference model source:
 
 - `IndicatorModel` is a renderer-neutral aggregate of `series`, `fills`,
   `backgrounds`, `priceLines`, drawing families, `barColors`, and `trades`;
@@ -1616,7 +1616,7 @@ Rejected:
 - bundling data and presentation into one series object without a separate
   resolved-data contract.
 
-### 12.3 DeepVue
+### 12.3 legacy platform
 
 Observed from the captured bundle:
 
@@ -1671,20 +1671,20 @@ secondary data requirements, or study persistence.
 
 ### 12.6 Evidence inventory
 
-- Vela source: `src/core/model/indicator.ts`, `series.ts`, `scene.ts`,
+- Reference model source: `src/core/model/indicator.ts`, `series.ts`, `scene.ts`,
   `drawings.ts`, `trades.ts`.
-- Vela Pine bridge: `vela-pinets/src/pinets/toScene.ts`.
-- Vela worker/data path: `vela-pinets/src/pinets-worker/protocol.ts`,
-  `vela-pinets/src/pinets/runtime.ts`.
-- DeepVue captured bundle: `deepvue_js/deepvue-charts.pretty.js`.
-- TradingView public Advanced Charts documentation:
-  <https://www.tradingview.com/charting-library-docs/latest/>.
-- TradingView Pine reference (plot, plotcandle, plotbar, plotshape, plotchar,
+- Reference model Pine bridge: `reference-pine/src/pinets/toScene.ts`.
+- Reference model worker/data path: `reference-pine/src/pinets-worker/protocol.ts`,
+  `reference-pine/src/pinets/runtime.ts`.
+- Legacy platform captured bundle: `legacy-platform_js/legacy-platform-charts.pretty.js`.
+- Reference platform public Advanced Charts documentation:
+  <#reference-documentation>.
+- Reference platform Pine reference (plot, plotcandle, plotbar, plotshape, plotchar,
   plotarrow, bgcolor, barcolor, fill, hline, drawings, tables, alerts):
-  <https://www.tradingview.com/pine-script-reference/v6/>.
-- TradingView captured live bundles under
-  `.parity-evidence/tradingview/2026-10-24-live/js/`.
-- TradingView Charting Library runtime probe: Compare insertion, timeframe
+  <#reference-documentation>.
+- Reference platform captured live bundles under
+  `.parity-evidence/reference-platform/2026-10-24-live/js/`.
+- Reference platform Charting Library runtime probe: Compare insertion, timeframe
   change, `resolveSymbol`, `getBars`, `subscribeBars`.
 - No charting-runtime artifact was available for “Equella.”
 

@@ -1,9 +1,9 @@
-# Plot and drawing architecture — independent TradingView comparison
+# Plot and drawing architecture — independent reference platform comparison
 
-- **Reviewer:** independent render/RE subagent (TradingView runtime evidence + Atlas probes)
+- **Reviewer:** independent render/RE subagent (reference platform runtime evidence + Atlas probes)
 - **Atlas commit:** `61e506b` + uncommitted phase changes
 - **Verdict:** aligned with follow-ups; no unresolved blocker after remediation
-- **Evidence:** captured TradingView chart bundles + `window.__chart` probes
+- **Evidence:** captured reference platform chart bundles + `window.__chart` probes
   (streaming study update, 17-study frame cost, 100-drawing cost, hidden-plot
   scale, compare autoscale).
 
@@ -11,20 +11,20 @@
 
 - Studies calculate in `core`; renderers consume data; panes/scales are DOM-free.
 - Drawings are plain data, not canvas objects.
-- Layer split is close to TradingView: opaque grid/data plus transparent
+- Layer split is close to reference platform: opaque grid/data plus transparent
   drawings/overlay; panes share the chart canvas background.
 - Invalidation is rAF-driven and frame-atomic; wick/body geometry now shares a
   device pixel center.
 - Indicator drawings are transient, owner-less by design, and cannot leak into
   user drawing persistence.
 
-## Structural deltas from TradingView
+## Structural deltas from reference platform
 
-TradingView makes each study a **data source with pane views, renderers, and
+reference platform makes each study a **data source with pane views, renderers, and
 renderer-owned hit tests**. Atlas has study **results** plus one centralized
 renderer and a parallel hit-test implementation.
 
-TradingView makes drawings **first-class sources** with owner, z-order, pane,
+reference platform makes drawings **first-class sources** with owner, z-order, pane,
 hit test, and persisted line-tool state. Atlas has flat `Drawing[]` records and
 a chart-controller hit test.
 

@@ -10,14 +10,14 @@ correction round.
 **Artifact SHA-256:** `1b4de5a34c9e98554fbb1ddcd56bc1e354ac2f9351a4d19aee80380887fb16db`
 (corrected revision; first-round review hash `2c4216c0ee27c0a6af664a8600c8453cdf7779077a182a15da2c826c3a2f98ba`)
 **Baseline:** `039218970ff4a959203dd70b1c4edfade78d4904` (`0392189`)
-**Execution board:** `packages/charts/docs/19-tradingview-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
-**Baseline evidence doc:** `packages/charts/docs/parity/evidence/tradingview-baseline.md` (`fa66803476b052ed8bab7c230940f8870e48907a0fe8e15c12d3dfbaaa0532aa`)
+**Execution board:** `packages/charts/docs/19-reference-platform-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
+**Baseline evidence doc:** `packages/charts/docs/parity/evidence/reference-platform-baseline.md` (`fa66803476b052ed8bab7c230940f8870e48907a0fe8e15c12d3dfbaaa0532aa`)
 **Reviewer:** independent verifier, fresh context
 **Date:** 2026-10-24
 **Review mode:** initial review + correction-round re-check. No source, test,
 config, app, analysis, or execution-board edits. The only durable write is this
 review. Temporary live probes and JSON live under git-ignored
-`.parity-evidence/tradingview/2026-10-24-live/`.
+`.parity-evidence/reference-platform/2026-10-24-live/`.
 
 > **Workspace integrity note.** While this review ran, another process modified the
 > working tree (`packages/charts/src/chart.ts`, `renderer.ts`, `browser.ts`,
@@ -38,7 +38,7 @@ review. Temporary live probes and JSON live under git-ignored
 through P0-9 and P1-1 through P1-6 corrections from the first-round review. The
 core static geometry/ownership model and the Atlas gap map are supported. T08
 may proceed to implementation for the authorized scope below; the live-only
-items remain explicitly blocked. No new TradingView capture is required for the
+items remain explicitly blocked. No new reference platform capture is required for the
 static corrections, and no new REA run was required because the corrections are
 textual applications of the already-pinned evidence.
 
@@ -240,17 +240,17 @@ git show 0392189:packages/charts/src/core/document.ts
 
 # Independent live gate (anonymous; no login, no paywall bypass)
 cd packages/charts
-node /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24-live/verify-live.mjs
-node /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24-live/verify-live-api.mjs
+node /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24-live/verify-live.mjs
+node /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24-live/verify-live-api.mjs
 ```
 
 Raw review outputs:
 
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.json`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live-api.json`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.png`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.mjs`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live-api.mjs`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.json`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live-api.json`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.png`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.mjs`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live-api.mjs`
 
 ### 2.2 Artifact identity
 
@@ -364,7 +364,7 @@ and circle are not among them.
 shape is created. No bypass was used.**
 
 Independent anonymous probe, 2026-10-24T08:38–08:39Z, headless Chromium
-1440×1000, DPR 1, en-US, UTC, `https://www.tradingview.com/chart/`:
+1440×1000, DPR 1, en-US, UTC, `#reference-documentation
 
 | Step | Observed |
 | --- | --- |
@@ -375,7 +375,7 @@ Independent anonymous probe, 2026-10-24T08:38–08:39Z, headless Chromium
 | `await chart.createShape({time, price}, {shape:"trend_line"})` | rejected: `Error: Cannot create "trend_line" shape`; `shapesAfter: []` |
 | `await chart.createMultipointShape([p0,p1], {shape:"trend_line"})` | rejected: `Error: Cannot create "trend_line" shape`; `shapesAfter: []` |
 
-Screenshot: `.parity-evidence/tradingview/2026-10-24-live/verify-live.png`.
+Screenshot: `.parity-evidence/reference-platform/2026-10-24-live/verify-live.png`.
 The screenshot shows the modal over the live AAPL 1D chart and no trendline.
 
 **Evidence-quality note.** The analyst's `probe-id.json` records
@@ -399,7 +399,7 @@ No source edits were made by this review.
 ## 3. Claims confirmed
 
 - **Tool inventory and mapping.** The runtime shape map has 99 keys; the 14
-  Wave-1 Atlas tools map to the cited TV keys and internal class names. The
+  Wave-1 Atlas tools map to the cited reference keys and internal class names. The
   live rail has the cited eight groups and quick buttons, and the Trend tools
   menu order matches (Trendline, Ray, Info line, Extended line, Trend angle,
   Horizontal line, Horizontal ray, Vertical line, Crossline; then Channels;
@@ -484,7 +484,7 @@ No source edits were made by this review.
 | **P0-2** | **High** | §3.2 ellipse “Handles: 3 anchors”. | `line-tool-ellipse` pane view builds `v = [p0, p1, radiusPoint, oppositeRadiusPoint]` and appends all four to `createLineAnchor({points:v})`; `setPoint` handles indices 0–3. Source points = 3; interactive handles = **4**. | **Rejected.** Change the row to “3 source points; 4 handles (axis p0/p1, radius p2, opposite radius p3).” |
 | **P0-3** | **Medium** | §3.4: “Anchor handles … are drawn only when the source is selected and anchors are visible.” | `22240` @ 1047458: `areAnchorsVisible(){return(this.isHoveredSource()&&!this.isLocked()\|\|this.isSelectedSource())&&this.isEditMode()}`. | **Rejected.** Handles are visible on hover **or** selection (and not when locked). Update §3.4/§3.6 and the hover golden. |
 | **P0-4** | **Medium** | §3.8: “one integer `zorder` per source.” | `22240` module `978344` (`newLineToolZOrder`) allocates in 10,000 blocks and rounds to 3 decimals; `zOrderStep` can be fractional (`Math.floor(1e3*o)/1e3`). Persisted `zorder` is a number. | **Weakened.** “Numeric zorder; 10,000-block allocation; 0.001 fractional steps; normalize on load.” The proposed `zOrder: number` contract is already right. |
-| **P0-5** | **Medium** | §3.5: “Straight tools use `max(line tolerance, ceil(lineWidth/2))`”; “mouse picking is about twice as loose as TradingView's on lines.” | `98550` @ 24519 generic line: `interactionTolerance().line + linewidth/2`; vertical line: `t + linewidth/2`; polyline: `Math.max(line, Math.ceil(linewidth/2))`; channel: `interactionTolerance().line` with no width term. For a 2 px line, TV is ~4 px vs Atlas 6 px (1.5×), not uniformly 2×. | **Weakened.** Replace the blanket formula with the per-renderer table; say “~1.5× on 2 px generic lines, 2× where the renderer omits the width term.” |
+| **P0-5** | **Medium** | §3.5: “Straight tools use `max(line tolerance, ceil(lineWidth/2))`”; “mouse picking is about twice as loose as reference platform's on lines.” | `98550` @ 24519 generic line: `interactionTolerance().line + linewidth/2`; vertical line: `t + linewidth/2`; polyline: `Math.max(line, Math.ceil(linewidth/2))`; channel: `interactionTolerance().line` with no width term. For a 2 px line, reference is ~4 px vs Atlas 6 px (1.5×), not uniformly 2×. | **Weakened.** Replace the blanket formula with the per-renderer table; say “~1.5× on 2 px generic lines, 2× where the renderer omits the width term.” |
 | **P0-6** | **Medium** | §3.12: “It does not silently reinterpret a wrong anchor count.” | `line-tool-arc` `migrateVersion(1)` adds a third point to a 2-point v1 arc; `line-tool-ellipse` `migrateVersion(1)` rewrites a 2-point v1 ellipse into 3 points. API creation does validate exact counts (`Wrong points count for ...`). | **Weakened.** Scope the sentence to current-version/API validation; add a v1→v2 migration note and use the same precedent in the Atlas v3 migration plan. |
 | **P0-7** | **Medium** | §2.1/§2.3: “eleven lazy-loaded line-tool chunks”; “13 files fetched”; table has 13 rows; claims about `37225` and circle. | `tools/` has 16 files. `network3.json` has exactly 11 line-tool responses (the 11 analyzed). `37225` and circle are not in the 11-source REA run or `network3`; `comment`, `horizontal-ray`, `trend-angle` are unpinned. Text comes from `22240`; ray/arrow counts are inherited from an uncaptured base. | **Weakened provenance.** Add a manifest with captured/pinned/analyzed status; either add capture hashes for the extras or remove/qualify claims that depend on them. |
 | **P0-8** | **Medium** | §3.2 polyline “no coordinate tab in settings”; §3.11 text/callout alert support; §3.6 group pivot/rotation. | No live settings capture; text/callout have no `canHasAlert` override (likely false); group transform math/pivot was not traced. | **Live-only; do not present as observed.** Move to §9 with a “live gate” status, not a behavior fact. |
@@ -530,7 +530,7 @@ right but overgeneralized; “Overstated” means the wording must change.
 | 17 | `demo/ui/context-menu.js:681,835-896` | single clipboard, array-order visual order, no groups | One `drawingClipboard`; `moveDrawingOrder` forward/backward; no group menu. | Confirmed. |
 | 18 | `packages/alerts-core/src/types.ts:18`; `demo/ui/ui.js` | alert UI creates price/plot only; Atlas has no drawing alert | `AlertType` is `price` or `plot`; only `alertType: "price"`/`"plot"` at creation sites. | Confirmed. |
 
-**Alert matrix cross-check (TradingView side).** This is the key place where the
+**Alert matrix cross-check (reference platform side).** This is the key place where the
 Atlas gap map is right but the behavior model is wrong:
 
 | Tool | `canHasAlert` in analyzed chunks | Dossier says | Correct Gate A statement |
@@ -568,15 +568,15 @@ cannot supply the latter.
 | **Handles** (count, roles, cursors, radii, visibility) | Strong: `createLineAnchor` data per tool; 6/13 radius; selected stroke; hovered-or-selected visibility; rectangle 8; channel 6; ellipse 4 | **Partially.** Counts/roles/radii are static-sufficient; exact hit sum and selected/hovered paint are not observed. | Implement code-derived handle model; do not claim pixel parity for hover/selected states until live. | Per-tool handle matrix; ellipse 4-handle probe; rectangle/channel role probes; selected/hover goldens after live. |
 | **Hover** | Partial: hovered point index, `areAnchorsVisible`, cursor type, hit target. Exact hover outline/price labels not observed. | **Yes** for visual parity; **no** for hit model. | Implement hover hit model; mark visual parity live-only. | Hover-state golden and a11y announce after live; hit probe now. |
 | **Selection** | Strong for single/group model: selection renderer, `selectedStrokeWidth`, group expansion docs, Ctrl/⌘-click/marquee docs. | **Partial** for group outline/marquee visuals. | Implement selection set + group expansion; visual parity live-only. | Selection mutation tests; marquee/group outline goldens after live. |
-| **Settings** | Partial: property definitions, tabs, wrap 200, defaults; exact dialog layout/labels/tab order not observed. | **Yes.** | Do not claim TV settings parity; build Atlas settings from the spec table. | Settings transaction tests; live tab/label comparison only after capture. |
+| **Settings** | Partial: property definitions, tabs, wrap 200, defaults; exact dialog layout/labels/tab order not observed. | **Yes.** | Do not claim reference settings parity; build Atlas settings from the spec table. | Settings transaction tests; live tab/label comparison only after capture. |
 | **Z-order** | Strong: numeric allocation, operations, group subtree, object-tree order concept. | **Partial** for object-tree visual order and drag reorder. | Implement numeric authoritative z-order; object-tree parity live-only. | Paint/hit/reload z-order tests; mutation test changes `zOrder` and asserts order. |
 | **Lock/hide** | Strong for hit behavior/global modes; object-tree restore path/UI not observed. | **Partial** for restore UI. | Implement locked/hidden behavior; UI restore parity live-only. | Locked/hidden hit matrix; object-tree restore golden after live. |
 | **Group transform pivot/scale** | Not established. The group model, same-pane assert, and subtree selection exist; the transform math/pivot does not. | **Yes.** | **Block group transform math** until a live group move or an explicit Atlas product decision. | Group move/scale tests only after the pivot/scale rule is specified; do not guess. |
 | **Text/callout alerts** | Static says **no** (no `canHasAlert` override; base false). | **Yes** to confirm the build; not needed to conclude “do not add alerts” for the analyzed build. | Do not add drawing alerts for text/callout; keep `stateForAlert()` null and the alert menu absent. | Alert matrix test asserts null/no menu for text/callout; revisit only with live evidence. |
 | **Ray/arrow alerts** | Static says likely yes via uncaptured `LineToolTrendLine`; not proven. | **Yes** (or capture the shared base chunk). | Do not claim ray/arrow alert parity until the base chunk is captured or live-probed. | Alert matrix test pending; mark “unverified” in the spec table. |
 | **Pane-local projection** | Medium-strong: docs say indicator panels; `paneForSource` and pane views exist; exact study-pane scale/clip not observed. | **Partial.** | Implement owner/pane projection with the owning pane's price scale; exact clip parity live-only. | Main + 2 study pane projection/clip tests; live RSI-pane probe before final parity. |
-| **Multi-select** | Docs: Ctrl/⌘-click, marquee, homogeneous selection. Atlas code: single `selectedId`, no selection set. TV code: selection API exists. | **No** for the model; **partial** for platform modifiers/visuals. | Implement selection set + marquee; platform parity live-optional. | Multi-select/group undo tests; modifier matrix after live. |
-| **Magnet / 45° snap** | Static shows availability flags (`snapTo45DegreesAvailable`), not exact screen/price math or magnet thresholds. | **Yes** for exact parity. | Implement Atlas-defined snap/magnet; do not claim exact TV math. | Snap/magnet probes; live thresholds before parity claim. |
+| **Multi-select** | Docs: Ctrl/⌘-click, marquee, homogeneous selection. Atlas code: single `selectedId`, no selection set. reference code: selection API exists. | **No** for the model; **partial** for platform modifiers/visuals. | Implement selection set + marquee; platform parity live-optional. | Multi-select/group undo tests; modifier matrix after live. |
+| **Magnet / 45° snap** | Static shows availability flags (`snapTo45DegreesAvailable`), not exact screen/price math or magnet thresholds. | **Yes** for exact parity. | Implement Atlas-defined snap/magnet; do not claim exact reference math. | Snap/magnet probes; live thresholds before parity claim. |
 | **Style coalescing** | Partial: property applier/undo batching exists; exact window/merge boundaries not observed. | **Yes** for exact undo counts. | Implement one transaction per gesture/style edit; defer exact merge-window parity. | History fuzz; one-undo-per-gesture tests; live undo-count probe. |
 
 **Bottom line:** static code + docs are enough for the **anchor/geometry model,
@@ -649,7 +649,7 @@ capability, magnet thresholds, and exact style-coalescing boundaries**.
 | Unknown | Decision | Reason |
 | --- | --- | --- |
 | Exact hover/selected visual states | **Accepted** (deferred) | Static hit/visibility model is enough to implement; visuals need a live capture. |
-| Settings layout/labels/tab order | **Accepted** (deferred) | Build Atlas settings from the spec; do not claim TV parity. |
+| Settings layout/labels/tab order | **Accepted** (deferred) | Build Atlas settings from the spec; do not claim reference parity. |
 | Object-tree visual order and drag reorder | **Accepted** (deferred) | Z-order model is static; UI order needs live. |
 | Lock/hide restore path | **Accepted** (deferred) | Hit/global behavior is static; object-tree UI needs live. |
 | Group transform pivot/scale | **Rejected** as an implementation unknown | Must not guess; block group transform math until live or a product decision. |
@@ -723,13 +723,13 @@ PASS** scoped to:
 
 Temporary probes (git-ignored, not committed):
 
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.mjs`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live-api.mjs`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.json`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live-api.json`
-- `.parity-evidence/tradingview/2026-10-24-live/verify-live.png`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.mjs`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live-api.mjs`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.json`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live-api.json`
+- `.parity-evidence/reference-platform/2026-10-24-live/verify-live.png`
 
-No TradingView code, assets, screenshots, or wording were copied into Atlas or
+No reference platform code, assets, screenshots, or wording were copied into Atlas or
 into this review. The screenshots remain local-only and git-ignored. The only
 durable document written by this review is this file. No source, test, config,
 `apps/web`, or analysis-document edits were made.

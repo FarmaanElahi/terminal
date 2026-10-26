@@ -130,7 +130,7 @@ function paintCandleGlyphs(
       rising ? theme.wickUp ?? candleUpColor(theme) : theme.wickDown ?? candleDownColor(theme),
     );
     // Integer-device candle geometry; body and wick share the exact same
-    // device-pixel center at every DPR, matching TradingView.
+    // device-pixel center at every DPR, matching reference platform.
     const geometry =
       slotScale == null
         ? deviceCandlePixels(x, barSpacing, hpr)
@@ -305,7 +305,7 @@ function paintHighLow(context: PriceSeriesPaintContext): void {
     if (!bar) continue;
     const x = xFor(index);
     if (!inHorizontalRange(x, plotRight)) continue;
-    // TradingView's HiLo series reuses the candle body width (no open/close
+    // reference platform's HiLo series reuses the candle body width (no open/close
     // ticks), so the high-low bar is nearly the full candle slot.
     const geometry = deviceCandlePixels(x, barSpacing, hpr);
     const high = Math.round(yFor(bar.h));

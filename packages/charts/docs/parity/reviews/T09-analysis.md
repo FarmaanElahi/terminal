@@ -21,8 +21,8 @@ edits. The only durable write is this review. Temporary crops and probe output
 are under `.parity-evidence/` or the harness temp directory.
 
 > **Scope note.** I re-read the retained live capture
-> (`.parity-evidence/tradingview/2026-10-24/t09-live/`) and did not open a new
-> authenticated or anonymous TradingView session. All live statements below are
+> (`.parity-evidence/reference-platform/2026-10-24/t09-live/`) and did not open a new
+> authenticated or anonymous reference platform session. All live statements below are
 > checks of the retained DOM/JSON/screenshots, not new observations. REA calls
 > were strictly sequential, one at a time, as required by execution-board
 > rules 1–6. The target bundles were parsed as inert text; no bundle code was
@@ -62,7 +62,7 @@ recorded as P1-17…P1-21 below.
 
 | P0 | Status | Re-check |
 | --- | --- | --- |
-| **P0-1** A/L not “always present” | **Verified** | E10 now says DOM-present but visually revealed on pointer entry, citing `01-initial.png` vs `12b-price-axis-hover.png`; E50 explains the earlier opacity-only read; §3.2 repeats the correction; §5.4.7 and §6.3 record Atlas's always-visible A/L as a deliberate divergence. No remaining claim of TradingView “always present.” |
+| **P0-1** A/L not “always present” | **Verified** | E10 now says DOM-present but visually revealed on pointer entry, citing `01-initial.png` vs `12b-price-axis-hover.png`; E50 explains the earlier opacity-only read; §3.2 repeats the correction; §5.4.7 and §6.3 record Atlas's always-visible A/L as a deliberate divergence. No remaining claim of reference platform “always present.” |
 | **P0-2** Multi-chart paywall | **Verified** | E49 records the modal, free plan = 1 chart/tab, paid plans up to 16 linked charts, `Basic 1` / `Plus 4`; §2.4 gate and paywall matrix, §3.7, and §5.6 all state that multi-cell runtime is unclaimed. No “anonymous multi-cell” claim remains. |
 | **P0-3** Source-row host and collapse | **Verified, one P1 wording residual** | §4 keeps `createChartLegend` as the non-interactive status line; §5.1 separates pane source rows; §5.4.1–§5.4.4 keeps rows pane-local and collapse = values + rows + identity per `docs/05-ui.md`. **P1-17:** §5.4.4 still says collapse state is “per pane”; the cited doc says “per cell.” |
 | **P0-4** Pane-rect dependency | **Verified** | §4 (two rows), §5.1 rule 3, §5.2 `PaneChromeState.rect` / `panes.chrome`, §7 Phase 0, and §9 all state that `panes.layout` has no pixels, that overlay positioning is blocked until T00/T03 adds the public rect path, and that `chart-ui` must degrade rather than measure the canvas. |
@@ -149,7 +149,7 @@ rectangles), and several bundle-wiring/label errors.
 ## 1. REA verification record
 
 All calls used the same extracted capture root:
-`/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24`
+`/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24`
 (`format: "directory"`). The root directory digest reported by REA was
 `61e6641f46e0d9892781426144f4fb6566c8238a3d76c3abc558ac7bbcfb7b71`;
 each selected file's own digest matches §2.2 (see §2.1).
@@ -290,9 +290,9 @@ against.
 
 | # | Claim | Finding | Required correction |
 | --- | --- | --- | --- |
-| **P0-1** | E10/§3.2: A/L are “always present (not hover gated)” | **Rejected.** `01-initial.png` has no visible A/L at (1036,807). `12b-price-axis-hover.png` and `16-after-AL.png` show them only after the pointer moves onto the price axis. The 20×22 boxes and labels are real, and the buttons exist in the DOM, but they are visually hover/focus-revealed. The two-pane `y=543`/`y=807` coordinates are DOM boxes of hidden controls, not visible controls in `30-two-panes.png`. | Rewrite E10/§3.2: “present in the DOM at 20×22; revealed on hover/focus (observed after the pointer entered the price axis); no `aria-pressed`.” State explicitly that Atlas's `docs/05-ui.md` always-visible A/L is a deliberate divergence, not TradingView parity. |
+| **P0-1** | E10/§3.2: A/L are “always present (not hover gated)” | **Rejected.** `01-initial.png` has no visible A/L at (1036,807). `12b-price-axis-hover.png` and `16-after-AL.png` show them only after the pointer moves onto the price axis. The 20×22 boxes and labels are real, and the buttons exist in the DOM, but they are visually hover/focus-revealed. The two-pane `y=543`/`y=807` coordinates are DOM boxes of hidden controls, not visible controls in `30-two-panes.png`. | Rewrite E10/§3.2: “present in the DOM at 20×22; revealed on hover/focus (observed after the pointer entered the price axis); no `aria-pressed`.” State explicitly that Atlas's `docs/05-ui.md` always-visible A/L is a deliberate divergence, not reference platform parity. |
 | **P0-2** | §2.4: “Layout change not applied anonymously” | **Rejected as a description of the gate.** `31-multicell.png` is a **plan paywall**: “Your plan has 1 chart per tab limit. But our upgraded plans let you see up to 16 linked charts…” with `Basic 1` / `Plus 4` / `Upgrade now`. The layout did not change because the free plan is limited to one chart per tab, not because of a generic anonymous-session limitation. | Add multi-chart layout to the paywall matrix: free plan = 1 chart/tab; paid plans expose up to 16 linked charts. Multi-cell runtime remains unobserved; do not infer per-cell chrome or sync behavior from the popover alone. |
-| **P0-3** | §4/§5.4.4: “Legend becomes the source host”; “Collapse hides source rows only” | **Conflicts with Atlas's normative UI document and current implementation.** `docs/05-ui.md` §4.3 says indicator rows belong to their pane, **not** the top-left status line; it also says the chevron “collapses value and indicator rows while keeping symbol · timeframe visible,” and the status-line block has `pointer-events: none` with only the collapse button interactive. Current `chart-chrome.css` hides `.chart-legend__primary` and `.chart-legend__studies` on collapse. T09 instead proposes interactive source rows in the status line and a collapse that hides source rows only (TradingView behavior). | Choose one model before implementation: (a) keep Atlas's pane-local indicator rows and add actions there, leaving the status line non-interactive; or (b) adopt the TradingView per-pane legend and update `docs/05-ui.md` (row ownership, pointer events, collapse behavior, per-cell persistence). Do not leave both models normative. |
+| **P0-3** | §4/§5.4.4: “Legend becomes the source host”; “Collapse hides source rows only” | **Conflicts with Atlas's normative UI document and current implementation.** `docs/05-ui.md` §4.3 says indicator rows belong to their pane, **not** the top-left status line; it also says the chevron “collapses value and indicator rows while keeping symbol · timeframe visible,” and the status-line block has `pointer-events: none` with only the collapse button interactive. Current `chart-chrome.css` hides `.chart-legend__primary` and `.chart-legend__studies` on collapse. T09 instead proposes interactive source rows in the status line and a collapse that hides source rows only (reference platform behavior). | Choose one model before implementation: (a) keep Atlas's pane-local indicator rows and add actions there, leaving the status line non-interactive; or (b) adopt the reference platform per-pane legend and update `docs/05-ui.md` (row ownership, pointer events, collapse behavior, per-cell persistence). Do not leave both models normative. |
 | **P0-4** | §5.1 rule 3: position DOM overlays from `getState().panes.layout` rects only | **Unimplementable as written.** `PaneState` currently has only `id`, `height` hint, `collapsed`, `main`, `studyIds`, `scales`; there is no `top`/`height` in CSS pixels/`plotLeft`/`plotRight`. The proposed `PaneChromeState` has rects but §5.2 does not say where they are read from, and the rule says “if a rect is missing it must degrade, not recompute.” A `chart-ui` package cannot position a pane overlay without either a public rect source or measuring the canvas, and the latter violates the zero-layout-math rule. | Add an explicit public read path: e.g. `getState().panes.chrome: PaneChromeState[]` with viewport-space rects, plus a documented update event on resize/scroll/maximize. Make `chart-ui` degrade on missing rects. Then rule 3 is testable. |
 | **P0-5** | E36/§3.3: visibility **and position** persist under `ChartSettingsKey.FavoriteDrawingToolbarVisibility`; “position key is shared with favorites visibility” | **Rejected.** Visibility uses `FavoriteDrawingToolbarVisibility` (`sessionThenLocal`, 8321/8361). Position uses a separate `chart.favoriteDrawingsPosition` key (`positionSettingsKey`, 12173). The limitation “Position key is shared with favorites visibility” is wrong. | Split the claim: visibility key vs position key. Record both offsets. Do not describe them as one key. |
 | **P0-6** | E40: “Study visibility is modeled as `VisibilityType`” | **Rejected as an interpretation.** `VisibilityType.AlwaysOff` at 173131 belongs to `currencyUnitMetricVisibilityProperty` / `metricConversionEnabled` (currency/unit metric visibility). Study interval visibility is `properties().childs().visible` + `isActualInterval()` (e.g. 70213, 114845, 159705). `StudyPlotDisplayTarget` is correctly identified. | Replace E40 with the `visible` + `isActualInterval()` model, or drop the `VisibilityType` sentence. Do not cite `VisibilityType` as the interval-visibility model in §3.5. |
@@ -305,7 +305,7 @@ against.
 | # | Claim | Finding | Required correction |
 | --- | --- | --- | --- |
 | P1-1 | E6: lower pane legend contains “`1 · Vol · 50.16 M · ∅`” at 842×24 | The lower strip in `30-two-panes.png` shows `Vol` plus eye/settings/trash/more and **no** index badge, value, or `∅`. The exact text is not reproducible from any retained JSON. The 24 px height and pane-local/no-identity structure are confirmed. | Keep the structural claim; remove the exact string and the 842×24 measurement unless the `twopane.mjs` stdout is retained. |
-| P1-2 | E13: “Two small pane-level affordances appear just above the divider at the pane’s top-right” | The two small icons in `30-two-panes.png` are the TradingView watermark (lightning + `E`), not pane controls. No pane-level controls are visible in the retained capture. | Drop the affordance sentence or retain the `twopane.mjs` `paneControls` output. Keep the confirmed “no pane name/header band” claim. |
+| P1-2 | E13: “Two small pane-level affordances appear just above the divider at the pane’s top-right” | The two small icons in `30-two-panes.png` are the reference platform watermark (lightning + `E`), not pane controls. No pane-level controls are visible in the retained capture. | Drop the affordance sentence or retain the `twopane.mjs` `paneControls` output. Keep the confirmed “no pane name/header band” claim. |
 | P1-3 | E34/§10: desktop A/L `aria-label` is “build drift vs the pinned bundle” | **Unsupported.** `network.json` shows the captured desktop page loaded exactly `price-scale-mode-buttons-renderer.21606e41802b8bcfb486.js` with the same SHA-256 (200, 4,288 bytes). The pinned renderer's `isAnyMobile` gate explains why that component omits the label on desktop, but the live button's class (`priceScaleModeButton-tzk2lJM6 priceScaleMode`) does not match the renderer's inner-button class (`… priceScaleModeButtons__button-_mS3UChv`), so the live control is plausibly a different renderer path. Either way, the same build was served; “build drift” is unsupported. | Reword as “the pinned mobile renderer omits `aria-label` on desktop; the live desktop DOM exposes it, so a different renderer path or an accessibility layer supplies it.” Do not use this as evidence of build drift. |
 | P1-4 | E32: `removeCustomWidgetFromLayerBlock` | The method is `_destroyCustomWidgetFromLayerBlock` (134579). There is no `removeCustomWidgetFromLayerBlock`. The claim also duplicates `addCustomWidgetToLegend`. | Correct the method name and remove the duplicate. |
 | P1-5 | E39: alert button double gate at 40684–41884 / 60961–61676 | `runOrSignInWithWall`/`REGWALL_ALERT` are at 41726/41750, but the `isFeaturesetEnabled("alerts")` guard is at 57920, outside both ranges. | Add 57920 or widen the range. |
@@ -337,7 +337,7 @@ contains the P0 conflicts above. Spot-check results:
 | **Legend row actions / a11y** | `role=group` → `role=toolbar`, inline actions, focus-within | Current row is `role=group`, `tabIndex=0`, one `more`; no inline hide/settings/remove. | **Confirmed.** |
 | **Workspace presets / sync keys** | 9 presets; 7 sync keys; rename `viewport` to `Date range` | 8 presets; 7 sync keys all false by default; `viewport` is the internal key. | **Count wrong (P0-8); rest confirmed.** |
 | **Per-cell chrome** | Legend + axes only | Cells mount legend, chart toolbar, pane chrome (A/L, indicator overlays, pane cluster). | **Wrong.** |
-| **Host adapter ownership** | Copy TradingView's adapter discipline, not its widget-owned chrome | T00 §5 already recommends the same; T08 uses the same bundle as evidence. | **Confirmed and consistent with T00/T08.** |
+| **Host adapter ownership** | Copy reference platform's adapter discipline, not its widget-owned chrome | T00 §5 already recommends the same; T08 uses the same bundle as evidence. | **Confirmed and consistent with T00/T08.** |
 | **`studyLegendRows` delta** | Needs flags/inputs/one-row-per-plot | Already returns all of those. | **Overstated.** |
 | **`getState` legend model** | None exists | `genericStudies` exists in `LegendPayload` and is passed to pane chrome. | **Overstated.** |
 
@@ -349,15 +349,15 @@ what gets built:
    legend model.” These are different products.
 2. `docs/05-ui.md` §4.3: collapse hides “value and indicator rows.” T09 §5.4.4:
    “Collapse hides source rows only; identity stays.” Current code hides values
-   and studies. TradingView hides only the study row and keeps values (confirmed
-   in `20-legend-collapsed.png`). T09 is proposing TradingView behavior without
+   and studies. Reference platform hides only the study row and keeps values (confirmed
+   in `20-legend-collapsed.png`). T09 is proposing reference platform behavior without
    updating Atlas's document.
 3. `docs/05-ui.md` §4.3: status line is `pointer-events: none` with only the
    collapse button interactive. T09's hover/focus row actions require pointer
    events and focusable controls in that block.
 4. `docs/05-ui.md` §4.3: “Every visible pane shows a compact A and L.” That is
-   an intentional divergence from TradingView's hover-gated A/L; T09 currently
-   claims the opposite (that TradingView is always-visible) and does not record
+   an intentional divergence from reference platform's hover-gated A/L; T09 currently
+   claims the opposite (that reference platform is always-visible) and does not record
    the divergence.
 
 ---
@@ -368,7 +368,7 @@ what gets built:
 host-owned shell/chrome, an optional DOM-only `@terminal/chart-ui`, and the chart
 package owning canvas, scales, axes, and interaction state. This is consistent
 with T00 §5.3 (the hybrid model: canvas + optional UI package) and with T08's
-drawing boundary. The TradingView lesson T09 extracts — a read-only adapter over
+drawing boundary. The reference platform lesson T09 extracts — a read-only adapter over
 the active chart with explicit subscription release — is the right one to copy,
 not widget-owned rendering.
 
@@ -400,7 +400,7 @@ not widget-owned rendering.
    shown as required. Keep `getState().legend` stable; add
    `getState().legendSources` or `panes[].legend` as a separate optional field;
    mark every new capability optional with defaults.
-4. **Time-axis ownership is unresolved.** T09 observes that TradingView puts
+4. **Time-axis ownership is unresolved.** T09 observes that reference platform puts
    range presets, timezone, `Go to`, and `ADJ` on the time-axis row (chart-owned)
    while Atlas currently keeps them as host chrome. §5.1 has no row for this
    strip, and the “host owns page header/rail/status bar” row does not resolve
@@ -430,7 +430,7 @@ not widget-owned rendering.
 ### P0 — blocking
 
 1. **Rewrite E10/§3.2 A/L visibility.** Mark the buttons as hover/focus-revealed
-   in TradingView, retain the 20×22/aria/click evidence, and record Atlas's
+   in reference platform, retain the 20×22/aria/click evidence, and record Atlas's
    always-visible A/L as a deliberate divergence.
 2. **Add the multi-chart plan paywall.** Update §2.4 and the paywall boundary:
    free plan = 1 chart/tab; paid plans up to 16 linked charts; multi-cell runtime
@@ -519,7 +519,7 @@ No new live capture or REA run is required; the existing evidence is sufficient.
 
 ```bash
 # Bundle identity (all eight must match §2.1)
-cd .parity-evidence/tradingview/2026-10-24
+cd .parity-evidence/reference-platform/2026-10-24
 shasum -a 256 js/chart-widget-gui.1704d20e4e7969de2039.js \
   js/chart-toolbar-hosts.e36ef993444d94763214.js \
   js/header-toolbar.170e27bbdc8363a24a78.js \
@@ -548,7 +548,7 @@ print(b[12080:12320].decode())
 PY
 
 # Live capture hashes (thirteen must match §2.1)
-cd .parity-evidence/tradingview/2026-10-24/t09-live
+cd .parity-evidence/reference-platform/2026-10-24/t09-live
 shasum -a 256 legend.json chrome.json layout2.json axis2.json panes.json \
   rail3.json addstudy.json 30-two-panes.png 26-layout.png \
   11-study-tab-visibility.png 21-legend-context.png 28-study-more.png \

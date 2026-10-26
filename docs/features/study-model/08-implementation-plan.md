@@ -10,7 +10,7 @@ Atlas already has a scale model, a pane model, a renderer, and a scripting-engin
 port. The study output model is the missing boundary.
 
 The implementation does **not** start by renaming fields in the current Atlas
-`StudyResult` / `ScriptModel`, or by copying Vela's `IndicatorModel`. It starts from
+`StudyResult` / `ScriptModel`, or by copying reference model's `IndicatorModel`. It starts from
 [03 — Return model](./03-return-model.md), builds a validator and a hand-built
 fixture, then projects that model into the existing scale/pane/renderer. Only
 after that does an engine adapter produce it.
@@ -34,7 +34,7 @@ This order is deliberate:
 | Renderer layer interfaces and chart types | **Reuse** | The renderer paints data-space items; it should not learn a new engine. |
 | Indicator instance/Volume/Compare placement policy | **Reuse** | Compare is a normal study; special policy stays in the indicator feature. |
 | Atlas data feed / provider registry | **Reuse as the gateway backend** | The host already owns data; add a study-facing cache/dedupe layer. |
-| Current Atlas `StudyResult` / `ScriptModel`; Vela `IndicatorModel` as reference | **Replace** | Their output fields conflate schema, placement, and values. |
+| Current Atlas `StudyResult` / `ScriptModel`; reference model `IndicatorModel` as reference | **Replace** | Their output fields conflate schema, placement, and values. |
 | Current per-plot OHLC / `valueShape` / Compare cache | **Delete** | They are the failure modes the new boundary removes. |
 
 ## 3. What is new

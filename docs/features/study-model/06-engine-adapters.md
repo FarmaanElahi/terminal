@@ -130,7 +130,7 @@ reusable. It does not change PineTS.
 Multiple calls produce multiple elements. There is no “one plot per study”
 assumption.
 
-**Deliberate delta:** the existing Vela Pine adapter maps
+**Deliberate delta:** the existing reference model Pine adapter maps
 `plotshape`/`plotchar`/`plotarrow` to `DrawingLabel` output. This model maps
 those plot constructs to `MarkerOutput` and reserves `DrawingLabel` for
 `label.new`. That matches the language distinction (plot vs drawing) and gives
@@ -218,9 +218,9 @@ series engine for Atlas. The adapter consumes their behavior.
 | `toScene` | Rewrite against `StudyOutputDraft`; do not carry optional OHLC arrays or index-aligned assumptions. |
 | `ChartPane` / renderer hooks | Not part of the adapter. |
 
-## 4. TradingView-style adapter
+## 4. reference-platform-style adapter
 
-### 4.1 What “TradingView-style” means
+### 4.1 What “reference-platform-style” means
 
 It means an engine whose study model is already **data-space**, not pixels:
 
@@ -231,7 +231,7 @@ It means an engine whose study model is already **data-space**, not pixels:
 The captured client contract supports this: a native study `data_update`
 carries `plots` plus a `nonseries` graphics payload; the client applies the
 graphics update, builds pane views, and projects time/price before painting.
-This is an observed client contract, not a claim about TradingView's server
+This is an observed client contract, not a claim about reference platform's server
 internals.
 
 The minified bundle was debugged with REA, not read as source. The analysis
@@ -248,7 +248,7 @@ static syntax is not runtime proof. REA evidence:
 
 ### 4.2 Adapter
 
-A TradingView-style adapter:
+A reference-platform-style adapter:
 
 1. Reads the study's input/metainfo schema into `PreparedStudy`.
 2. Runs the study over the supplied bars (or asks the host to run a
@@ -387,7 +387,7 @@ be documented when their actual interface is available.
       not.
 - [ ] A Pine `table.merge_cells` region renders once.
 - [ ] A Pine streaming tick does not duplicate a plot point or a drawing.
-- [ ] A TradingView-style data-space payload with final screen coordinates is
+- [ ] A reference-platform-style data-space payload with final screen coordinates is
       rejected.
 - [ ] A native study returns the same output shape as a script study.
 - [ ] A native bespoke layer is not present in `StudyOutput`.

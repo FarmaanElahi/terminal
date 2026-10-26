@@ -54,7 +54,7 @@ fix, §0 supersedes them.
 | Mode conversion | **Verified** | §3.1 now says entering percent/indexed forces autoscale, clears log/lock, invalidates the range, and **discards** a manual range; leaving converts the current range back but does not restore the manual range; normal↔log converts; percent/indexed→log converts through prices; percent↔indexed forces auto. This matches `22240:454530`, `22240:479192`, and `22240:478533`. Tests S25b–S25d were added. |
 | Zero-log policy | **Verified** | §3.3, §3.11, §5.2 invariant 8, and S09 now agree: `toLog(0)=0`, finite zero is included in log autoscale, NaN/Infinity are excluded/reported, and percent/indexed skip only when no valid base exists. The explicit `1e-25`/`1e-15` cutoffs are stated; no general epsilon clamp remains claimed. |
 | Last-price chip model | **Verified and scoped** | §3.9/claim row now describe the filled main `+27.77%` chip, the outlined secondary `+11.06%` label at a different coordinate, and the dark `+4.87%` crosshair chip. The unsupported “pinned to pane edge” claim is removed; off-screen policy is explicitly unresolved. Step 4 is gated on identifying the secondary source, deciding off-screen behavior, specifying second/third lines and collision reservation, and accepting the T02/T03 boundary (§5.4). |
-| Compare/drawdown | **Verified** | Claim row added (labelled `analyst-inference`), gap-map rows cover drawdown autoscale and `buildCompareOverlay`’s `primaryBase`, and S46/S46b test raw-price study/compare on percent/drawdown axes. The Atlas-specific nature (no TV equivalent) is stated. |
+| Compare/drawdown | **Verified** | Claim row added (labelled `analyst-inference`), gap-map rows cover drawdown autoscale and `buildCompareOverlay`’s `primaryBase`, and S46/S46b test raw-price study/compare on percent/drawdown axes. The Atlas-specific nature (no reference equivalent) is stated. |
 | T02/T03 boundary | **Verified** | §5.4: T02 owns scale state, transform/format, tick/label/chip policy, and pure helpers (`selectPriceTicks`, `selectTimeTicks`, `layoutAxisLabels`, `chipGeometry`); T03 owns render targets, paint order, layer splitting, and the `drawGrid`/`drawOverlay` render-source split. No second painter policy. |
 | Stale line refs | **Verified** | `_manualRange` is now `chart.ts:642`, `drawOverlay` is `renderer.ts:1330`, the manual branch is `chart.ts:2068`, and `drawGrid` price labels are `renderer.ts:592`. These match `c04a8e9`/current HEAD; no scale-semantic drift from T00.1. |
 
@@ -107,7 +107,7 @@ git diff --stat 0392189..c04a8e9 -- \
 git diff 0392189..c04a8e9 -- packages/charts/src/chart.ts | \
   grep -E '^[+-].*(scale|Scale|manual|Manual|margin|Margin|tick|Tick|axis|Axis|viewport|Viewport|barSpacing|rightOffset)'
 
-cd .parity-evidence/tradingview/2026-10-24/js
+cd .parity-evidence/reference-platform/2026-10-24/js
 stat -f '%z %N' 22240* 39352* 23411* 78312* \
   chart-renderer* main_chart* price-scale-mode-buttons*
 shasum -a 256 22240* 39352* 23411* 78312* \
@@ -309,7 +309,7 @@ Entering log converts the range; leaving log converts back or enables auto if
 the log range is not finite.
 
 This matters for the dossier’s reset table (§5.3) and the gap-map requirement
-“preserve/convert range on mode change.” Either match TV (force autoscale on
+“preserve/convert range on mode change.” Either match reference (force autoscale on
 entering percent/indexed) or record an intentional Atlas departure. Add a test
 for manual range → percent/indexed → normal.
 
@@ -318,12 +318,12 @@ for manual range → percent/indexed → normal.
 The behavior model and test matrix disagree with the design invariant:
 
 - §3.11 correctly says zero maps to 0 logical; `toLog(0)=0`.
-- S09 says “sign-preserving, finite; no `1e-9` clamp,” which matches TV.
+- S09 says “sign-preserving, finite; no `1e-9` clamp,” which matches reference.
 - §5.2 invariant 8 says “zero/NaN are skipped from autoscale and reported.”
 
-TV’s autoscale includes `toLog(0)=0` in the source range; it does not skip a
+reference’s autoscale includes `toLog(0)=0` in the source range; it does not skip a
 zero price. Pick one policy and apply it to the model, the gap map, and S09:
-implement TV’s `toLog(0)=0`, or document an Atlas-only skip and change the
+implement reference’s `toLog(0)=0`, or document an Atlas-only skip and change the
 claim/test. This is a real semantic contradiction, not a line offset.
 
 ### 4.4 P0/P1 — last-price chip
@@ -409,7 +409,7 @@ should match it.
 | `_persistPaneScale` / `_manualRange` | `chart.ts:2383`; `:642` (doc says 491) | ✓ writes projected `scale.min/max`; `_manualRange` is a second copy and is raw in `_panPriceByPixels`, projected in the fallback path. Line ref stale by baseline; behavior matches |
 | A/L controls | `chart.ts:1617`, `:1638`, `:1662` | ✓ one A/L per pane, primary right scale only; log boolean; main L changes global `scaleMode` |
 | `setScaleMode` | `chart.ts:4025` | ✓ clears `_manualRange`, clears live manual, resets main pane range; only linear/log/percent |
-| `_updateAxisDrag` | `chart.ts:3035` | ✓ price uses `exp(Δy·0.006)` around center; time uses `exp(Δx·0.006)` + `zoomAt` at cursor. Time direction is inverted vs TV (drag right zooms in) |
+| `_updateAxisDrag` | `chart.ts:3035` | ✓ price uses `exp(Δy·0.006)` around center; time uses `exp(Δx·0.006)` + `zoomAt` at cursor. Time direction is inverted vs reference (drag right zooms in) |
 | `_handleDoubleClick` | `chart.ts:2802` | ✓ price-axis hit resets/auto; time-axis hit ignored |
 | `_handleWheel` | `chart.ts:2755` | ✓ axis wheel `exp(−Δy·0.0015)`; plot wheel 10% steps via `classifyWheel` |
 | `fitContent` | `chart.ts:4326` | ✓ includes `marginLeft+marginRight` (5+5); clears manual range |
@@ -454,7 +454,7 @@ and treat indexed as a plain-number formatter.
 ### 6.3 A/L and scale state
 
 **Direction correct, state incomplete.** The model has one A/L state per scale,
-full mode, left/right, margins, lock, align, invert—good. It omits TV’s
+full mode, left/right, margins, lock, align, invert—good. It omits reference’s
 `scaleSeriesOnly`, `autoScaleDisabled`, and percentage/log-disabled capability
 flags, and does not state that lock/PnF force autoScale off and disable
 percent/indexed/log. Add these or explicitly declare them out of scope; the
@@ -506,7 +506,7 @@ HEAD without re-reading the scale model.
    log↔normal convert. Update §3.1, §3.6, §4.2, §5.3, S25, and add a
    normal→percent/indexed manual-range test.
 3. **Resolve the zero-log policy:** align §3.11, S09, and invariant 8. Either
-   implement TV’s `toLog(0)=0` (recommended) or document an Atlas-only skip;
+   implement reference’s `toLog(0)=0` (recommended) or document an Atlas-only skip;
    do not claim both.
 4. **Fix the last-price chip model:** remove or prove “pinned to the pane
    edge”; model the second/last-visible-bar chip, multi-line opposite-mode
@@ -574,7 +574,7 @@ HEAD without re-reading the scale model.
 **Yes for Step 1; gated for Steps 2 and 4.** The core scale model, transforms,
 autoscale, tick logic, time mapping, and gesture semantics are supported by
 reproducible artifact and live evidence. T00.1 did not change them. No new
-TradingView capture is required for the core; a small fixture/probe for the
+reference platform capture is required for the core; a small fixture/probe for the
 offscreen/secondary chip and the Step 2 mode-conversion tests close the
 remaining live gaps.
 

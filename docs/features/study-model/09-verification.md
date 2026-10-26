@@ -9,7 +9,7 @@
 This is a **document verification**, not an implementation verification. It
 checks:
 
-- that every claimed Vela behavior is supported by its source;
+- that every claimed reference model behavior is supported by its source;
 - that every required output family can be represented in the proposed model;
 - that multiple plots, multiple candle series, markers, and drawings are
   distinct and complete;
@@ -17,36 +17,36 @@ checks:
   than hand-waved;
 - that the engine abstraction is not redesigned;
 - that the return model is genuinely engine-independent;
-- that TradingView claims are labeled observed, documented, inferred, or
+- that reference platform claims are labeled observed, documented, inferred, or
   unknown.
 
-No Atlas or Vela code was executed for this pass. Confidence and limitations are
+No Atlas or reference model code was executed for this pass. Confidence and limitations are
 stated in §10.
 
 ## 2. Sources read
 
-### Vela
+### Reference model
 
 | File | What was checked |
 | --- | --- |
-| `vela/src/core/ports/ScriptingEngine.ts` | Port shape, prepare/execute/session, capabilities, handlers, data gateway, history state, context snapshot. |
-| `vela/src/core/model/indicator.ts` | `IndicatorModel` as a data return; fields that conflate definition/placement/output. |
-| `vela/src/core/model/series.ts` | Value series kinds, candle series, marker series, display surfaces, scale membership. |
-| `vela/src/core/model/scene.ts` | `Scene`, panes, fills, backgrounds, price lines. |
-| `vela/src/core/model/drawings.ts` | Line/box/label/polyline/linefill/table shapes and coordinates. |
-| `vela/src/core/model/trades.ts` | Trade execution marker fields. |
-| `vela/src/core/model/patch.ts` | Value vs schema patches; full drawing/trade snapshots. |
-| `vela/src/core/model/strategy.ts` | Neutral strategy account state and round trips. |
-| `vela/src/core/engine/EngineOrchestrator.ts` | Session creation, model application, pane stamping, value patch, blanking, context pull. |
-| `vela/src/core/engine/inspect.ts` | Renderer-independent family counts. |
-| `vela/src/core/native-indicators/NativeIndicator.ts` | Native emit subset, bespoke `pushData` layer, capabilities. |
-| `vela-pinets/src/pinets/PineEngine.ts` | Static/live session, backfill deferral, context. |
-| `vela-pinets/src/pinets/runtime.ts` | Context normalization, plot/warning/alert mapping, live provider, dedupe, stream. |
-| `vela-pinets/src/pinets/toScene.ts` | Plot/candle/marker/fill/background/hline/drawing/strategy mapping. |
-| `vela-pinets/src/pinets/normalizeContext.ts` | Declaration detection, context drift, duplicate timestamps, strategy ledger. |
-| `vela-pinets/src/pinets/drawings.ts` | Live drawing containers, deleted objects, table merges. |
-| `vela-pinets/src/pinets-worker/PineWorkerEngine.ts` | Worker session, bar snapshots, pending-run coalescing, data requests. |
-| `vela-pinets/src/pinets-worker/protocol.ts` | Serializable message protocol. |
+| `reference-source/src/core/ports/ScriptingEngine.ts` | Port shape, prepare/execute/session, capabilities, handlers, data gateway, history state, context snapshot. |
+| `reference-source/src/core/model/indicator.ts` | `IndicatorModel` as a data return; fields that conflate definition/placement/output. |
+| `reference-source/src/core/model/series.ts` | Value series kinds, candle series, marker series, display surfaces, scale membership. |
+| `reference-source/src/core/model/scene.ts` | `Scene`, panes, fills, backgrounds, price lines. |
+| `reference-source/src/core/model/drawings.ts` | Line/box/label/polyline/linefill/table shapes and coordinates. |
+| `reference-source/src/core/model/trades.ts` | Trade execution marker fields. |
+| `reference-source/src/core/model/patch.ts` | Value vs schema patches; full drawing/trade snapshots. |
+| `reference-source/src/core/model/strategy.ts` | Neutral strategy account state and round trips. |
+| `reference-source/src/core/engine/EngineOrchestrator.ts` | Session creation, model application, pane stamping, value patch, blanking, context pull. |
+| `reference-source/src/core/engine/inspect.ts` | Renderer-independent family counts. |
+| `reference-source/src/core/native-indicators/NativeIndicator.ts` | Native emit subset, bespoke `pushData` layer, capabilities. |
+| `reference-pine/src/pinets/PineEngine.ts` | Static/live session, backfill deferral, context. |
+| `reference-pine/src/pinets/runtime.ts` | Context normalization, plot/warning/alert mapping, live provider, dedupe, stream. |
+| `reference-pine/src/pinets/toScene.ts` | Plot/candle/marker/fill/background/hline/drawing/strategy mapping. |
+| `reference-pine/src/pinets/normalizeContext.ts` | Declaration detection, context drift, duplicate timestamps, strategy ledger. |
+| `reference-pine/src/pinets/drawings.ts` | Live drawing containers, deleted objects, table merges. |
+| `reference-pine/src/pinets-worker/PineWorkerEngine.ts` | Worker session, bar snapshots, pending-run coalescing, data requests. |
+| `reference-pine/src/pinets-worker/protocol.ts` | Serializable message protocol. |
 | `pinets/src/PineTS.class.ts` | Pagination, stream loop, state snapshots, rollback, tail update. |
 | `pinets/src/Context.class.ts` | Drawing rollback and context state. |
 | `pinets/src/namespaces/Plots.ts` | Plot/fill/hline/bgcolor/barcolor/plotcandle/plotshape behavior. |
@@ -62,16 +62,16 @@ stated in §10.
 | `docs/features/indicator/00-first-principles.md` | Requirements, output families, the boundary failure this set corrects. |
 | `docs/features/indicator/README.md` | Instance/placement/Volume/Compare policy. |
 | `packages/charts/docs/parity/T14-indicator-runtime-architecture.md` | Requirement/data/worker model and its output notice. |
-| `packages/charts/docs/parity/T14-indicator-runtime-capabilities.md` | Deepvue/Pine capability matrix, limits, gaps/lookahead. |
-| `packages/charts/docs/parity/T05-studies.md` §15–§17 | TradingView client study data-space contract, labels/tables. |
+| `packages/charts/docs/parity/T14-indicator-runtime-capabilities.md` | legacy platform/Pine capability matrix, limits, gaps/lookahead. |
+| `packages/charts/docs/parity/T05-studies.md` §15–§17 | reference platform client study data-space contract, labels/tables. |
 | `packages/charts/src/core/study-types.ts` | Current output contract and the legacy fields to delete. |
 | `packages/charts/src/core/script-engine.ts` | Current engine port and `ScriptModel` conflation. |
 | `packages/charts-pinets/src/pine/scene.ts`, `normalize.ts` | Existing Pine mapping and normalization. |
 
-### TradingView probe artifacts
+### Reference platform probe artifacts
 
 Captured runtime probes exist under
-`.parity-evidence/tradingview/2026-10-24-live/` (`probe-create.json`,
+`.parity-evidence/reference-platform/2026-10-24-live/` (`probe-create.json`,
 `probe-id.json`, `probe-shapes.json`, `runtime-constants.json`, plus the captured
 client bundles). They cover client runtime/drawing behavior, not study
 computation. There is no server-side study probe, so any claim about server
@@ -81,30 +81,30 @@ Minified client code was not read as source. The REA JavaScript application
 workflow analyzed the selected `js/97858...js` bundle; the parent evidence is
 `ev_e2e2c550160cc1947e33a3b4d12a9a14b77465d6590a868f8cf81f4da18eef81`.
 Coverage is partial (unselected bundle files remain unknown), and static syntax
-is not runtime proof. DeepVue's minified bundle is a candidate for the same
+is not runtime proof. Legacy platform's minified bundle is a candidate for the same
 workflow but was not re-run in this pass.
 
 ### Key source ranges
 
 | Source | Ranges checked |
 | --- | --- |
-| Vela `ScriptingEngine.ts` | 43–216 (prepared script, capabilities, request, handlers, session, port). |
-| Vela `indicator.ts` | 36–129 (model fields and conflation). |
-| Vela `series.ts` | 14–152 (series kinds, candle/marker series, display, scale membership). |
-| Vela `scene.ts` | 77–90 (scene families). |
-| Vela `drawings.ts` | 24–236 (drawing shapes/coordinates). |
-| Vela `trades.ts` | 10–28 (trade marker fields). |
-| Vela `patch.ts` | 7–73 (value/schema patches, full drawing/trade snapshots). |
-| Vela `strategy.ts` | 11–76 (account state, round trips). |
-| Vela `EngineOrchestrator.ts` | 2349–2421 (session), 2905–2981 (apply), 3023–3039 (pane stamping), 3217–3257 (value patch). |
-| Vela `NativeIndicator.ts` | 19–73 (native output/context), 109–163 (descriptor). |
-| Vela-pinets `PineEngine.ts` | 89–220 (static/live/backfill). |
-| Vela-pinets `runtime.ts` | 236–314 (run/model), 404–447 (klines), 516–579 (live stream). |
-| Vela-pinets `toScene.ts` | 26–152 (plot/family mapping), 211–239 (series), 330–343 (per-point color/value mapping). |
-| Vela-pinets `normalizeContext.ts` | 47–58 (dedupe), 81–117 (context). |
-| Vela-pinets `drawings.ts` | 39–44 (live objects), 375–399 (merges). |
-| Vela-pinets `PineWorkerEngine.ts` | 140–183 (execute), 197–239 (bar changes), 263–310 (data/context). |
-| Vela-pinets `protocol.ts` | 24–76 (serializable messages). |
+| reference model `ScriptingEngine.ts` | 43–216 (prepared script, capabilities, request, handlers, session, port). |
+| reference model `indicator.ts` | 36–129 (model fields and conflation). |
+| reference model `series.ts` | 14–152 (series kinds, candle/marker series, display, scale membership). |
+| reference model `scene.ts` | 77–90 (scene families). |
+| reference model `drawings.ts` | 24–236 (drawing shapes/coordinates). |
+| reference model `trades.ts` | 10–28 (trade marker fields). |
+| reference model `patch.ts` | 7–73 (value/schema patches, full drawing/trade snapshots). |
+| reference model `strategy.ts` | 11–76 (account state, round trips). |
+| reference model `EngineOrchestrator.ts` | 2349–2421 (session), 2905–2981 (apply), 3023–3039 (pane stamping), 3217–3257 (value patch). |
+| reference model `NativeIndicator.ts` | 19–73 (native output/context), 109–163 (descriptor). |
+| reference-pine `PineEngine.ts` | 89–220 (static/live/backfill). |
+| reference-pine `runtime.ts` | 236–314 (run/model), 404–447 (klines), 516–579 (live stream). |
+| reference-pine `toScene.ts` | 26–152 (plot/family mapping), 211–239 (series), 330–343 (per-point color/value mapping). |
+| reference-pine `normalizeContext.ts` | 47–58 (dedupe), 81–117 (context). |
+| reference-pine `drawings.ts` | 39–44 (live objects), 375–399 (merges). |
+| reference-pine `PineWorkerEngine.ts` | 140–183 (execute), 197–239 (bar changes), 263–310 (data/context). |
+| reference-pine `protocol.ts` | 24–76 (serializable messages). |
 | PineTS `PineTS.class.ts` | 555–699 (paginated/stream), 872–924 (tail restore/rollback). |
 | PineTS `Context.class.ts` | 643–647 (drawing rollback). |
 | PineTS `Plots.ts` | 148–459 (plot/fill/hline/bgcolor/barcolor/candle/shape). |
@@ -117,7 +117,7 @@ workflow but was not re-run in this pass.
 Minified client code was debugged with the REA JavaScript application workflow,
 not read as if it were source:
 
-- TradingView `js/97858.de0dbfc0a641fb184c9f.js` (85 KB; selected file SHA-256
+- Reference platform `js/97858.de0dbfc0a641fb184c9f.js` (85 KB; selected file SHA-256
   `a85a6422e208211639d7bba7eff3ba3833b4d3f0c92338a232884f23fdb50baa`, within
   captured directory SHA-256
   `ea72fc7792a0e978c8eb4cc1778ddb25d9057857b1a9895da3d619b831e0fba4`)
@@ -132,8 +132,8 @@ not read as if it were source:
 - Coverage is partial by construction: the selected source path is parsed as
   inert text; unselected bundle files remain unknown. This evidence supports
   the **client contract** only, never server internals.
-- DeepVue's minified bundle is a candidate for the same workflow; this pass did
-  not re-run it. Any DeepVue claim remains subject to that pass.
+- Legacy platform's minified bundle is a candidate for the same workflow; this pass did
+  not re-run it. Any legacy platform claim remains subject to that pass.
 
 ### Searches
 
@@ -149,28 +149,28 @@ not read as if it were source:
 | --- | --- | --- | --- | --- |
 | 1 | `IndicatorModel` is a return value, not a runtime. | `indicator.ts` defines only data fields; `ScriptingEngine.execute` returns an `ExecutionSession`; `onModel(model)` receives the return. | **Source-verified** | High |
 | 2 | The engine owns preparation, execution, streaming, and snapshots. | `ScriptingEngine.ts` `prepare`/`execute`/`ExecutionSession`; `PineEngine.ts` live/static paths; `PineTS` stream loop. | **Source-verified** | High |
-| 3 | Vela can carry multiple value series and multiple candle series in one model. | `series.ts` `SeriesSpec[]`; `CandleSeries`; `toScene` loops all plots and emits multiple series. | **Source-verified** | High |
-| 4 | Vela models markers as a series kind, not a distinct family. | `series.ts` `SeriesKind` includes `markers`; `MarkerSeries`. | **Source-verified** | High |
-| 5 | Vela's Pine adapter maps `plotshape` to labels, not the `markers` series kind. | `toScene.ts` `case 'markers'` pushes `markersToLabels`; `markersToLabels` returns `DrawingLabel[]`. | **Source-verified** | High |
-| 6 | Vela separates drawings from series. | `drawings.ts`; `IndicatorModel.lines/boxes/labels/...`; `Scene` drawings. | **Source-verified** | High |
-| 7 | Vela supports engine-initiated secondary data through a host gateway. | `FetchSeries`; `ExecutionRequest.fetchSeries`; `EngineOrchestrator.fetchSeries`; `PineWorkerEngine.serveFetch`. | **Source-verified** | High |
-| 8 | Vela worker requests are request/response and serializable. | `protocol.ts` `fetchSeries`/`fetchSeriesResult`; comments on plain data; `PineWorkerEngine`. | **Source-verified** | High |
-| 9 | Vela's Pine engine defers stateful runs during backfill. | `PineEngine.ts` `historyState === 'backfill'` defers; `notifyBars('complete')` starts; static `deferred`. | **Source-verified** | High |
+| 3 | reference model can carry multiple value series and multiple candle series in one model. | `series.ts` `SeriesSpec[]`; `CandleSeries`; `toScene` loops all plots and emits multiple series. | **Source-verified** | High |
+| 4 | reference model models markers as a series kind, not a distinct family. | `series.ts` `SeriesKind` includes `markers`; `MarkerSeries`. | **Source-verified** | High |
+| 5 | reference model's Pine adapter maps `plotshape` to labels, not the `markers` series kind. | `toScene.ts` `case 'markers'` pushes `markersToLabels`; `markersToLabels` returns `DrawingLabel[]`. | **Source-verified** | High |
+| 6 | reference model separates drawings from series. | `drawings.ts`; `IndicatorModel.lines/boxes/labels/...`; `Scene` drawings. | **Source-verified** | High |
+| 7 | reference model supports engine-initiated secondary data through a host gateway. | `FetchSeries`; `ExecutionRequest.fetchSeries`; `EngineOrchestrator.fetchSeries`; `PineWorkerEngine.serveFetch`. | **Source-verified** | High |
+| 8 | reference model worker requests are request/response and serializable. | `protocol.ts` `fetchSeries`/`fetchSeriesResult`; comments on plain data; `PineWorkerEngine`. | **Source-verified** | High |
+| 9 | reference model's Pine engine defers stateful runs during backfill. | `PineEngine.ts` `historyState === 'backfill'` defers; `notifyBars('complete')` starts; static `deferred`. | **Source-verified** | High |
 | 10 | The Pine adapter deduplicates PineTS streaming plot points by time. | `normalizeContext.ts` `dedupeByTime`, last point per timestamp. | **Source-verified** | High |
 | 11 | PineTS rolls back drawings on re-execution. | `PineTS.class.ts` `rollbackDrawings(processedUpToIdx)`; `Context.rollbackDrawings`; `LineHelper.rollbackFromBar`. | **Source-verified** | High |
 | 12 | PineTS snapshots variable/strategy state and restores it for the tail. | `PineTS.class.ts` `_snapshotVarState` / `_restoreVarState`; strategy snapshot/restore; `updateTail`. | **Source-verified** | High |
-| 13 | Vela has neutral strategy account state and round trips. | `strategy.ts` `StrategyState`/`StrategyTrade`; `trades.ts` fill markers. | **Source-verified** | High |
-| 14 | Vela's native path emits a subset of the same model and has a bespoke layer escape hatch. | `NativeIndicator.ts` `NativeIndicatorOutput`; `pushData`; orchestrator `buildNativeModel`. | **Source-verified** | High |
-| 15 | Vela mutates a model with `paneId` and sends full drawing/trade snapshots in value patches. | `EngineOrchestrator.placeModel` stamps `paneId`; `modelToValuePatch` includes full drawings/trades. | **Source-verified** | High |
-| 16 | Vela's `IndicatorModel` carries input schemas/values and placement fields. | `indicator.ts` fields `paneId`, `ownScale`, `anchorTime`, `inputs`, `inputValues`, `props`, `propValues`. | **Source-verified** | High |
-| 17 | TradingView study results are data-space, and the client projects them. | T05 §15; REA `ev_e2e2c550...` analysis of `js/97858` shows the study state shape `{ data, nonseriesindexes, graphics }`; client applies graphics and projects time/price. | **Observed** (captured client contract + REA) | High for client |
-| 18 | TradingView computes native studies on a server, not in the captured client. | T05 §15: no native Pine evaluator identified in the analyzed client bundles; server computation is inferred from the client contract. | **Inferred** | Medium |
+| 13 | reference model has neutral strategy account state and round trips. | `strategy.ts` `StrategyState`/`StrategyTrade`; `trades.ts` fill markers. | **Source-verified** | High |
+| 14 | reference model's native path emits a subset of the same model and has a bespoke layer escape hatch. | `NativeIndicator.ts` `NativeIndicatorOutput`; `pushData`; orchestrator `buildNativeModel`. | **Source-verified** | High |
+| 15 | reference model mutates a model with `paneId` and sends full drawing/trade snapshots in value patches. | `EngineOrchestrator.placeModel` stamps `paneId`; `modelToValuePatch` includes full drawings/trades. | **Source-verified** | High |
+| 16 | reference model's `IndicatorModel` carries input schemas/values and placement fields. | `indicator.ts` fields `paneId`, `ownScale`, `anchorTime`, `inputs`, `inputValues`, `props`, `propValues`. | **Source-verified** | High |
+| 17 | reference platform study results are data-space, and the client projects them. | T05 §15; REA `ev_e2e2c550...` analysis of `js/97858` shows the study state shape `{ data, nonseriesindexes, graphics }`; client applies graphics and projects time/price. | **Observed** (captured client contract + REA) | High for client |
+| 18 | reference platform computes native studies on a server, not in the captured client. | T05 §15: no native Pine evaluator identified in the analyzed client bundles; server computation is inferred from the client contract. | **Inferred** | Medium |
 | 19 | Pine `request.security` has independent `gaps` and `lookahead` controls. | Public Pine docs; T14 capability audit; PineTS `security.ts` implements both. | **Documented + source-verified in PineTS** | High |
 | 20 | Atlas has no RSP/5DS study runtime; the existing engine is PineTS. | Repository search; the PineTS adapter is the only study engine found. | **Assumption** | Medium |
 | 21 | The current Atlas contract conflates output with schema/placement. | `study-types.ts` `StudyPlotResult` OHLC arrays; `script-engine.ts` `ScriptModel` carries `study` + `result` + inputs. | **Source-verified** | High |
-| 22 | Time-keyed output is a deliberate delta from Vela's index-aligned model. | Vela `SeriesPoint`/`CandleSeries` are index-aligned with `anchorTime`; this model keys by `time` and host-stamps `barSpace.startIndex`. | **Design decision** | High (rationale), migration risk |
-| 23 | Markers vs drawings is a deliberate delta from Vela's Pine adapter. | Vela uses `DrawingLabel` for `plotshape`; this model uses `MarkerOutput`. | **Design decision** | Medium; needs visual tests |
-| 24 | Profiles are representable but not implemented in Vela's neutral model. | Vela model has no profile family; Atlas old contract has a single `profile`; this model has `ProfileOutput[]`. | **Design extension** | Medium |
+| 22 | Time-keyed output is a deliberate delta from reference model's index-aligned model. | reference model `SeriesPoint`/`CandleSeries` are index-aligned with `anchorTime`; this model keys by `time` and host-stamps `barSpace.startIndex`. | **Design decision** | High (rationale), migration risk |
+| 23 | Markers vs drawings is a deliberate delta from reference model's Pine adapter. | reference model uses `DrawingLabel` for `plotshape`; this model uses `MarkerOutput`. | **Design decision** | Medium; needs visual tests |
+| 24 | Profiles are representable but not implemented in reference model's neutral model. | reference model model has no profile family; Atlas old contract has a single `profile`; this model has `ProfileOutput[]`. | **Design extension** | Medium |
 | 25 | Compare can be modeled as a normal secondary-series study. | Old `00-first-principles` §10.4; generic `fetchSeries`; scale mode lease. | **Design** | High, needs integration test |
 
 ## 4. Output family coverage
@@ -241,7 +241,7 @@ the model has a field, the consumer reads it, and there is an acceptance case.
 - An absorbed cell must not render; the origin spans.
 - The renderer measures text and lays out; the model does not supply pixels.
 
-**Result:** representable; acceptance A10/B09; matches TradingView's data-space
+**Result:** representable; acceptance A10/B09; matches reference platform's data-space
 label/table contract (T05 §17).
 
 ### 5.5 Streaming tick with a drawing on the forming bar
@@ -252,7 +252,7 @@ label/table contract (T05 §17).
 - Plot points are deduped by time; the last value/color wins.
 - The host replaces drawings atomically.
 
-**Result:** specified; acceptance D01/D02; Vela source supports the same pattern
+**Result:** specified; acceptance D01/D02; reference model source supports the same pattern
 (`rollbackDrawings`, full drawing snapshots).
 
 ### 5.6 Backfill prepend with a bar-index drawing
@@ -271,16 +271,16 @@ label/table contract (T05 §17).
 | Area | Check | Result |
 | --- | --- | --- |
 | Worker prepare | Prepared schemas + token are serializable; token opaque. | Specified in [02 §11](./02-execution-and-engine-seam.md#11-worker-transport) and [05 §10](./05-streaming-lifecycle-and-state.md#10-worker-protocol). |
-| Worker bars | Full snapshot or live tail; worker reconstructs canonical array. | Specified; matches Vela worker protocol. |
+| Worker bars | Full snapshot or live tail; worker reconstructs canonical array. | Specified; matches reference model worker protocol. |
 | Worker output | Plain `StudyOutputDraft`; host stamps and validates. | Specified. |
-| Worker data | Request/response with correlation id; main owns cache/network. | Specified; matches Vela `fetchSeries` round-trip. |
+| Worker data | Request/response with correlation id; main owns cache/network. | Specified; matches reference model `fetchSeries` round-trip. |
 | Worker stale | `generation`/`runId` reject old results. | Specified. |
 | Worker limits | Payload/time/memory limits; no truncation. | Specified in [07 §12](./07-consumers.md#12-limits). |
 | Data cache | Raw cache keyed by provider/symbol/timeframe/session/adjustments/range. | Specified; no study-specific cache. |
 | Data alignment | Engine-owned policy object; host returns raw bars. | Specified; does not force Pine semantics on other engines. |
 | Data missing | `strict`/`na`/`hold`; no zero/close/first-four. | Specified. |
-| Streaming tail | Snapshot before last bar; restore; re-execute. | Specified; Vela/PineTS source supports. |
-| Drawing rollback | Engine removes drawings at/after re-executed bar; output is full set. | Specified; Vela source supports. |
+| Streaming tail | Snapshot before last bar; restore; re-execute. | Specified; reference model/PineTS source supports. |
+| Drawing rollback | Engine removes drawings at/after re-executed bar; output is full set. | Specified; reference model source supports. |
 | Plot dedupe | Last point per time; strict ascending; duplicates rejected. | Specified; PineTS source supports. |
 | Backfill | Defer stateful engines; progressive may mark partial. | Specified; Pine source supports. |
 | Replay | Cut bars; no future; alerts suppressed by default. | Specified. |
@@ -329,18 +329,18 @@ The only namespaced engine data is `StudyRun.engine`; it never affects drawing.
 
 | Decision | Evidence | Confidence |
 | --- | --- | --- |
-| Split the scene (`StudyOutput`) from the run record (`StudyRun`). | Vela's `onModel` carries the scene; alerts/context are separate handlers; Atlas consumers need different sidecars. | High |
-| Make bar time canonical and keep index only for explicit coordinates. | Vela's index-aligned model needs `anchorTime`; prepends and worker suffixes make an offset fragile. Time is already the host's canonical identity. | Medium-high |
-| Make markers a distinct family. | Vela has a `markers` series kind, but its Pine adapter maps `plotshape` to labels. The distinction matches the construct: plot vs drawing. | Medium; visual tests required |
-| Emit a complete draft scene per run; patch on the host. | Vela emits a full model on every run and builds value patches by id; drawings/trades are full snapshots. | High |
-| Replace drawings wholesale. | Vela's value patch carries full drawing/trade snapshots. | High |
+| Split the scene (`StudyOutput`) from the run record (`StudyRun`). | reference model's `onModel` carries the scene; alerts/context are separate handlers; Atlas consumers need different sidecars. | High |
+| Make bar time canonical and keep index only for explicit coordinates. | reference model's index-aligned model needs `anchorTime`; prepends and worker suffixes make an offset fragile. Time is already the host's canonical identity. | Medium-high |
+| Make markers a distinct family. | reference model has a `markers` series kind, but its Pine adapter maps `plotshape` to labels. The distinction matches the construct: plot vs drawing. | Medium; visual tests required |
+| Emit a complete draft scene per run; patch on the host. | reference model emits a full model on every run and builds value patches by id; drawings/trades are full snapshots. | High |
+| Replace drawings wholesale. | reference model's value patch carries full drawing/trade snapshots. | High |
 | Keep the engine port shape. | The existing port already has prepare/execute/session/handlers/capabilities; the `PreparedStudy` payload changes, but the methods remain. | High |
-| Keep data in the host gateway. | Vela's `fetchSeries` and worker request/response; host cache/network ownership. | High |
-| Put alerts/strategy on the run, not the scene. | Alerts are events; strategy is account state. Vela keeps them on handlers/context. | High |
+| Keep data in the host gateway. | reference model's `fetchSeries` and worker request/response; host cache/network ownership. | High |
+| Put alerts/strategy on the run, not the scene. | Alerts are events; strategy is account state. Reference model keeps them on handlers/context. | High |
 | Persist configuration only. | Scale/pane docs already separate persisted/runtime/derived state; output is recomputed. | High |
 | Treat Compare as a normal study. | Old first-principles §10.4; generic gateway + placement + scale mode. | High; integration test pending |
 
-## 9. TradingView semantics: observed vs inferred
+## 9. Reference platform semantics: observed vs inferred
 
 | Claim | Evidence | Status |
 | --- | --- | --- |
@@ -357,27 +357,27 @@ The only namespaced engine data is `StudyRun.engine`; it never affects drawing.
 
 Public references used for the documented Pine behavior:
 
-- <https://www.tradingview.com/pine-script-docs/concepts/other-timeframes-and-data/>
-- <https://www.tradingview.com/pine-script-docs/concepts/repainting/>
-- <https://www.tradingview.com/pine-script-docs/writing/limitations/>
-- <https://www.tradingview.com/pine-script-docs/concepts/bar-states/>
-- <https://www.tradingview.com/charting-library-docs/>
+- <#reference-documentation>
+- <#reference-documentation>
+- <#reference-documentation>
+- <#reference-documentation>
+- <#reference-documentation>
 
-We do not claim access to TradingView server internals. Where the document
+We do not claim access to reference platform server internals. Where the document
 needs server semantics, it marks the claim inferred or unknown.
 
 ## 10. Confidence and limitations
 
 | Area | Confidence | Limitation |
 | --- | --- | --- |
-| Vela model structure | **High** | Read from source; no runtime execution. |
-| Vela engine/session behavior | **High** | Static source reading; no live probe of Vela or PineTS. |
+| reference model model structure | **High** | Read from source; no runtime execution. |
+| reference model engine/session behavior | **High** | Static source reading; no live probe of reference model or PineTS. |
 | PineTS rollback/backfill and adapter dedupe | **High** | Source-verified; no execution of a streaming fixture in this pass. |
 | Atlas scale/pane integration | **Medium** | Scale/pane docs are canonical but implementation was not re-verified. |
 | Pine adapter mapping | **Medium** | Mapping logic exists; the new marker-vs-label choice needs visual tests. |
-| TradingView semantics | **Medium** | Public docs + captured client contract + REA of a minified client bundle; server internals unavailable. |
-| Time-keyed model vs Vela's index alignment | **Medium** | Rationale is strong; migration and payload size are unmeasured. |
-| Worker protocol | **High** | Mirrors Vela; no actual worker round-trip in this pass. |
+| reference platform semantics | **Medium** | Public docs + captured client contract + REA of a minified client bundle; server internals unavailable. |
+| Time-keyed model vs reference model's index alignment | **Medium** | Rationale is strong; migration and payload size are unmeasured. |
+| Worker protocol | **High** | Mirrors reference model; no actual worker round-trip in this pass. |
 | Persistence | **Medium** | Target design; current persistence/migration behavior not executed. |
 | Profiles / calculation timeframe | **Low–Medium** | Modeled but not implemented or probed. |
 
@@ -389,13 +389,13 @@ integration.**
 
 | Gap | Why it matters | Next probe / owner |
 | --- | --- | --- |
-| No runtime execution of Vela/PineTS/Atlas in this pass. | Source reading cannot prove painting or performance. | Build hand-built fixtures and a fake engine; run the acceptance matrix. |
-| `plotshape`/`plotchar`/`plotarrow` mapped to markers, while Vela's Pine adapter uses labels. | Visual differences in bubbles, text, and hit testing. | Side-by-side visual fixtures; decide marker vs label per construct. |
+| No runtime execution of reference model/PineTS/Atlas in this pass. | Source reading cannot prove painting or performance. | Build hand-built fixtures and a fake engine; run the acceptance matrix. |
+| `plotshape`/`plotchar`/`plotarrow` mapped to markers, while reference model's Pine adapter uses labels. | Visual differences in bubbles, text, and hit testing. | Side-by-side visual fixtures; decide marker vs label per construct. |
 | `show_last` connected-line segment and `offset` slot retiming. | Easy to be one bar off. | Golden fixtures against Pine behavior. |
 | `bar_index` host stamping across prepends. | Drawing drift. | Prepend test with index and time drawings. |
-| Profiles are modeled but not implemented in Vela. | Volume/VPVR migration risk. | One profile fixture end to end; scale contribution test. |
+| Profiles are modeled but not implemented in reference model. | Volume/VPVR migration risk. | One profile fixture end to end; scale contribution test. |
 | Calculation-timeframe compute is modeled but not detailed. | A real engine may need it. | Prototype with a second-timeframe fixture; keep out of v1 if possible. |
-| Native bespoke layers (Vela `pushData`) are excluded. | Atlas Volume may need a custom layer or a profile/columns output. | Decide Volume's representation before deleting the layer path. |
+| Native bespoke layers (reference model `pushData`) are excluded. | Atlas Volume may need a custom layer or a profile/columns output. | Decide Volume's representation before deleting the layer path. |
 | Worker output size for large drawings/trades. | UI stalls. | Stress fixture; measure structured-clone cost; consider transport delta later. |
 | RSP/5DS interface unknown. | Adapter may be blocked. | Obtain the external API; otherwise mark non-conformant. |
 | Persistence migration policy. | Old documents exist. | Confirm reject-vs-export product decision; no silent migration. |
@@ -510,7 +510,7 @@ prove the case; a visual check is required for paint.
 | G04 | Pine: strategy/alerts. | Trades, account state, alert events. | Integration |
 | G05 | Native. | Same output shape; bespoke layer excluded. | Unit |
 | G06 | Hand-built fixture (no engine). | Valid output; every family; no engine/runtime fields. | Unit |
-| G07 | TradingView-style payload with screen coordinates. | Rejected. | Unit |
+| G07 | reference-platform-style payload with screen coordinates. | Rejected. | Unit |
 | G08 | Pine in-process vs worker. | Same output (ignore engine/timing). | Worker |
 
 ### H — Compare
@@ -529,7 +529,7 @@ prove the case; a visual check is required for paint.
 
 The document set passes the **structural** verification:
 
-- every claimed Vela behavior cited above is supported by its source;
+- every claimed reference model behavior cited above is supported by its source;
 - every required family has a representation, consumer, and acceptance case;
 - multiple plots, multiple candle series, markers, and drawings are distinct;
 - worker, data, streaming, rollback, snapshots, and persistence are specified;

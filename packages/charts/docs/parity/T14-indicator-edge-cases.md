@@ -15,18 +15,18 @@
 | bgcolor/barcolor | done | barcolor recolors the body only; explicit wick/border colors remain; non-price output |
 | fills | done | plot fills, per-bar colors, vertical gradients, `fillgaps`, and `show_last` |
 | hlines/bands | done | levels/bands contribute scale |
-| labels | done | TradingView text metrics, size table, bubble/arrow/shape styles, yloc, text formatting, outline/no-fill, hover tooltips |
+| labels | done | reference platform text metrics, size table, bubble/arrow/shape styles, yloc, text formatting, outline/no-fill, hover tooltips |
 | lines/boxes | done | core drawing + renderer; line arrow styles, box extend, text metrics, alignment, wrap, clipping |
 | polylines | done | points, straight/curved segments, closed fills, and arrow line styles |
 | linefills | done | core drawing + renderer + scale anchors |
-| tables | done | TradingView cell metrics, font sizes, nine positions, alignment, merged spans, cell tooltips |
+| tables | done | reference platform cell metrics, font sizes, nine positions, alignment, merged spans, cell tooltips |
 | alerts | done | emitted through engine alerts |
 | strategy trades | done | entry/exit markers, PnL labels, main-pane pixel headroom; open trades show entry only |
 
 ## Data and requests
 
 - `request.security`: done through host `fetchSeries`; tail requests refresh on
-  each primary stream tick, with Vela-style close-time alignment. Secondary
+  each primary stream tick, with reference model-style close-time alignment. Secondary
   series are not independently subscribed.
 - `request.security_lower_tf`: done through the host gateway; explicit
   aggregate-on-chart-timeline parity fixture added.
@@ -79,7 +79,7 @@ draws them only on the main price pane:
 - markers clamp to the pane edge with label headroom; trade execution
   time/price stays the anchor when there is space.
 
-## TradingView-backed follow-up audit
+## Reference platform-backed follow-up audit
 
 Verified and now implemented: `force_overlay`, curved polylines and arrow line
 styles, variable-height `plotarrow`, fill color series/gradients/`fillgaps`,
@@ -89,9 +89,9 @@ future drawing coordinate policy. Tables have no crosshair-reactive mode in
 Pine; that is not a parity item. `show_last`/`offset` applies to plot and fill
 functions, not drawing objects.
 
-## TradingView text metrics
+## Reference platform text metrics
 
-Indicator text uses TradingView's chart font, independent of the Meridian UI font:
+Indicator text uses reference platform's chart font, independent of the Meridian UI font:
 
 ```text
 "Trebuchet MS", Roboto, Ubuntu, sans-serif
@@ -126,9 +126,9 @@ from the Pine `table.merges` payload; the origin cell carries
 
 ## Barcolor semantics
 
-Vela's canvas renderer documents the TradingView behavior: `barcolor()` recolors the
+reference model's canvas renderer documents the reference platform behavior: `barcolor()` recolors the
 bar body (up/down color); the wick keeps its configured or direction color, and the
-border keeps its configured color. If a border color is unconfigured, Vela lets it
+border keeps its configured color. If a border color is unconfigured, reference model lets it
 inherit the body tint instead of forcing a direction-colored outline. Atlas now
 resolves `barcolor` into `bodyColor` only; `wickColor`/`borderColor` are left to the
 chart theme. Pine `plotcandle` component colors remain independent.

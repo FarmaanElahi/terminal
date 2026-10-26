@@ -3,7 +3,7 @@
  *
  * Price axes use the damped ratio around the captured range centre; the time
  * axis scales spacing while keeping the right edge fixed. Percent/indexed price
- * scales are a no-op, matching TradingView. The controller returns the next
+ * scales are a no-op, matching reference platform. The controller returns the next
  * range/spacing and AtlasChart applies it (live) inside a history transaction.
  */
 

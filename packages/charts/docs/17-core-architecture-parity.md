@@ -2,7 +2,7 @@
 
 **Status:** independent architecture review for the core charting library  
 **Scope:** `packages/charts` core, render, chart controller, demo shell, and the `@terminal/alerts-core` boundary  
-**Reference:** captured public TradingView bundles and runtime probes in `REPORT.md` + `evidence/`  
+**Reference:** captured public reference platform bundles and runtime probes in `REPORT.md` + `evidence/`  
 **Atlas baseline:** `61e506b` plus the current uncommitted working tree  
 **Review date:** 2026-10-24
 
@@ -16,7 +16,7 @@ Status vocabulary: **Aligned** = mechanism and user-visible behavior match at th
 
 Severity: **Blocker** = wrong values/broken flow/release claim that cannot be made; **High** = major parity gap or architecture blocker for the next phase; **Medium** = important gap with a workaround; **Low** = polish.
 
-This review inspected the source and tests, ran `pnpm test` (41 files, 308 tests pass) and `pnpm typecheck` (pass), and used two pure probes for the percent-format and left-gutter tick issues. It did **not** re-run the 5,984-line browser matrix; the recorded `verify-final.log` was reviewed. TradingView claims come from the captured bundles, not from a fresh live session.
+This review inspected the source and tests, ran `pnpm test` (41 files, 308 tests pass) and `pnpm typecheck` (pass), and used two pure probes for the percent-format and left-gutter tick issues. It did **not** re-run the 5,984-line browser matrix; the recorded `verify-final.log` was reviewed. Reference platform claims come from the captured bundles, not from a fresh live session.
 
 ---
 
@@ -60,15 +60,15 @@ A sixth production risk is the **data boundary** (single `load`, no ranges/subsc
 
 | Source | Establishes | Limits |
 | --- | --- | --- |
-| TV bundles `22240…`, `39352…`, `98550…`, `61048…`, `59105…` (hashes in `evidence/README.md`) | Canvas topology, invalidation levels, candle geometry, wheel/zoom/thresholds, time-scale limits, price-scale modes, chart-style inventory, style-study options, source/pane-view classes | One public A/B build captured 2026-10-24; pretty copies are reading aids, not original source. |
+| reference bundles `22240…`, `39352…`, `98550…`, `61048…`, `59105…` (hashes in `evidence/README.md`) | Canvas topology, invalidation levels, candle geometry, wheel/zoom/thresholds, time-scale limits, price-scale modes, chart-style inventory, style-study options, source/pane-view classes | One public A/B build captured 2026-10-24; pretty copies are reading aids, not original source. |
 | `REPORT.md` §§1–5 | One rAF per burst, full base repaint, 8,768/8,768 aligned candle pairs, DPR code path, 5 px drag, desktop inertia off | Headless DPR emulation did not populate device-pixel content box; DPR conclusions rest on shipped code. |
 | `evidence/*.json` | Atlas candle call geometry, scheduling, drag/wheel, hidden-plot scale, compare autoscale, 17-study/100-drawing costs | Selected demo sizes, not the full 50k/100-study envelope. |
 | Atlas source/tests | Current implementation and contracts | Working tree is uncommitted; line numbers are current at review time. |
 | Independent probes | `pnpm test` 308 pass; `pnpm typecheck` pass; reproduced left-gutter tick truncation and percent-format/transform mismatch | Browser matrix not re-run; recorded log reviewed. |
 
-**Confidence:** high for Atlas behavior and captured TV candle/scheduling/gesture/scale facts; medium for TV study dependency/caching internals, exact drawing inventory mapping, and time-axis drag; low for HA study evaluation on TV (downloaded chunks show `haStyle`/`showRealLastPrice`, but not the full study data path) and all ~97 drawing hit geometries.
+**Confidence:** high for Atlas behavior and captured reference candle/scheduling/gesture/scale facts; medium for reference study dependency/caching internals, exact drawing inventory mapping, and time-axis drag; low for HA study evaluation on reference (downloaded chunks show `haStyle`/`showRealLastPrice`, but not the full study data path) and all ~97 drawing hit geometries.
 
-The captured TV engine uses an opaque base + transparent top canvas per pane, axis canvases, `none/cursor/light/full` invalidation masks, one rAF, full base repaint, bitmap-space `hpr/vpr`, one integer candle center with parity widths, price modes Regular/Percentage/Indexed-to-100/Log, time scale min 0.5/max width÷2/rounded index/`rightBarStaysOnScroll`, chart styles including VolCandle/Range/SVP/TPO/VolFootprint, and style studies with `boxSize`/`atrLength`/`percentageLTP`/`wicks`/`sources`/`reversalAmount`/`oneStepBackBuilding`/`lb`. Drawings and studies are `DataSource`/`LineDataSource` objects with pane views/renderers, not flat records painted by one switch (`22240…:21117`, `:21200`, `:21857`; `39352…:1826`, `:2366`).
+The captured reference engine uses an opaque base + transparent top canvas per pane, axis canvases, `none/cursor/light/full` invalidation masks, one rAF, full base repaint, bitmap-space `hpr/vpr`, one integer candle center with parity widths, price modes Regular/Percentage/Indexed-to-100/Log, time scale min 0.5/max width÷2/rounded index/`rightBarStaysOnScroll`, chart styles including VolCandle/Range/SVP/TPO/VolFootprint, and style studies with `boxSize`/`atrLength`/`percentageLTP`/`wicks`/`sources`/`reversalAmount`/`oneStepBackBuilding`/`lb`. Drawings and studies are `DataSource`/`LineDataSource` objects with pane views/renderers, not flat records painted by one switch (`22240…:21117`, `:21200`, `:21857`; `39352…:1826`, `:2366`).
 
 ---
 
@@ -76,7 +76,7 @@ The captured TV engine uses an opaque base + transparent top canvas per pane, ax
 
 ### 3.1 Surface, frame, geometry
 
-| Subsystem | Current Atlas architecture | TradingView reference | Parity | Gaps / behaviors | Severity | Required change |
+| Subsystem | Current Atlas architecture | Reference platform | Parity | Gaps / behaviors | Severity | Required change |
 | --- | --- | --- | --- | --- | --- | --- |
 | Layer stack | Four chart-wide canvases (`grid`, `data`, `drawings`, `overlay`), overlay is pointer target (`renderer.ts:384`). | Base+top per pane, axis canvases, corner (`REPORT.md` §1.1). | Partial | No pane-local base/top; axis overlays and pane-level invalidation impossible without repainting more. | High | Add pane-local layer ownership or per-pane paint targets behind the source registry. |
 | DPR/bitmap | Backing `round(css*dpr)`, transform `dpr`, CSS `100%`, DPR capped 2 (`renderer.ts:409`; `chart.ts:1596`). | Exact bitmap/media ratios, device-pixel-content-box, bitmap-space drawing (`61048…:163`). | Partial | No exact `hpr/vpr`; CSS/backing stretch; vertical edges CSS-rounded; DPR 3 unsupported. | High | Track exact CSS/bitmap sizes; set explicit style sizes; device snap all primitives; raise cap after goldens. |
@@ -90,7 +90,7 @@ The captured TV engine uses an opaque base + transparent top canvas per pane, ax
 
 ### 3.2 Data, chart types, scales, interaction
 
-| Subsystem | Current Atlas architecture | TradingView reference | Parity | Gaps / behaviors | Severity | Required change |
+| Subsystem | Current Atlas architecture | Reference platform | Parity | Gaps / behaviors | Severity | Required change |
 | --- | --- | --- | --- | --- | --- | --- |
 | Bar/store | `Bar{t,o,h,l,c,v}`; one array capped 50k; `setBars` slices tail; `append` shifts (`data.ts:577`). | Plot rows/data layer, range requests, leases, per-series model. | Partial | No turnover/trades/extra/corporate actions/symbol metadata; O(n) append at cap; no per-symbol store. | High | Chunked store, per-bar revision, range leases, optional fields. |
 | Normalization/streaming | `normalizeBars` repairs envelope/dedupes (`data.ts:144`); `pushBar` upserts and re-evaluates (`chart.ts:3891`). | Streaming last-bar updates/finalization, coalesced frames. | Partial | No interval finalization, out-of-order merge, stale/reconnect; full study re-eval per push. | High | Feed session with request tokens, finalization, gap policy, stale status, incremental tail. |
@@ -102,11 +102,11 @@ The captured TV engine uses an opaque base + transparent top canvas per pane, ax
 | Pane scale ownership | Per-pane `scales[]`, primary right A/L, pin/reject incompatible (`pane-layout.ts:89`; `chart.ts:1432`, `:3040`). | Left/right scales, existing/new/no scale, per-pane state. | Partial | A/L primary-only; same-side crowd; percent format-only; no indexed/invert; drawings main-only. | High | Per-scale controls/gutters; explicit scale API; pane/scale drawing ownership. |
 | Pan | 5 px Manhattan; total delta; ±500-bar clamp; price pan manual range (`chart.ts:2320`, `:2712`). | 5 px Manhattan, sync model, full repaint, no desktop inertia. | Aligned | Price pan writes pane + `_manualRange`; no axis lock/lock-all. | Medium | Consolidate range; add axis lock. |
 | Zoom/wheel | 32/120 normalization, 3:1 lock, 10% cap, nearest anchor, axis wheel (`gestures.ts:30`; `chart.ts:2486`). | Same normalization/10% cap/cursor anchor/right-bar rule. | Aligned | Time-axis wheel ignored; time-axis drag zooms; no trackpad distinction beyond ctrl/meta. | Medium | Define time-axis policy; verify drag; expose settings. |
-| Touch/inertia | Inertia removed; pointer pinch and splitter implemented (`chart.ts`; `interaction/`). | Desktop and mobile; TV mobile kinetic constants differ. | Missing inertia | No long-press/tap crosshair; no touch hit slop; no kinetic scroll. | Medium | Add long-press/slop; decide whether kinetic is in scope. |
+| Touch/inertia | Inertia removed; pointer pinch and splitter implemented (`chart.ts`; `interaction/`). | Desktop and mobile; reference mobile kinetic constants differ. | Missing inertia | No long-press/tap crosshair; no touch hit slop; no kinetic scroll. | Medium | Add long-press/slop; decide whether kinetic is in scope. |
 
 ### 3.3 Studies, drawings, UI, boundaries
 
-| Subsystem | Current Atlas architecture | TradingView reference | Parity | Gaps / behaviors | Severity | Required change |
+| Subsystem | Current Atlas architecture | Reference platform | Parity | Gaps / behaviors | Severity | Required change |
 | --- | --- | --- | --- | --- | --- | --- |
 | Study definition/runtime | Inputs/plots/fills/pane/scale/warmup/calculate (`study-types.ts:300`); engine maps instances (`study-engine.ts:38`); sync native. | Study as source with plot list/pane view/legend values/visible-range recalculation (`22240…:12506`, `:23497`). | Partial | Graph unused, no incremental/worker/future projection/compile lifecycle; full main-thread recompute. | High | Revision cache, dependency graph, incremental tail, worker, debounced visible pass. |
 | Study outputs | Scalar/OHLC, colors/dashes/text, synthetic OHLC, source colors, bg/barcolor, markers/chars, levels/bands/fills, profile, transient drawings (`study-types.ts:140`). | Plot list/display targets/styles/pane. | Partial | No custom renderer; closed plot union; no-op fields (`priceLine`, `fillToIntersection`, `crosshairReactive`, band `source`/`fillWhen`). | Medium | Implement or reject reserved fields; renderer plugins; output/unit validation. |
@@ -123,9 +123,9 @@ The captured TV engine uses an opaque base + transparent top canvas per pane, ax
 
 ## 4. Chart-type inventory
 
-All 20 IDs resolve through `CHART_TYPE_RENDERERS` (`price-series.ts:728`). Captured TV styles include the Atlas set plus Range, SVP, TPO, VolFootprint (`22240…:24397`).
+All 20 IDs resolve through `CHART_TYPE_RENDERERS` (`price-series.ts:728`). Captured reference styles include the Atlas set plus Range, SVP, TPO, VolFootprint (`22240…:24397`).
 
-| Chart type | Current Atlas | TradingView reference | Parity | User-visible gap / required behavior | Severity |
+| Chart type | Current Atlas | Reference platform | Parity | User-visible gap / required behavior | Severity |
 | --- | --- | --- | --- | --- | --- |
 | Candle | Device center/parity; wick/body `fillRect`; border `strokeRect` (`price-series.ts:104`–`176`). | One center, parity widths, `fillRect`, inner-border fills (`REPORT.md` §1.6). | Partial | Horizontal good; vertical edges CSS-rounded; hollow `strokeRect`; no density fallback. | High |
 | CandleVolume | Same painter as candle (`price-series.ts:695`); volume only if a study is added. | `ChartStyle.VolCandle` with volume. | Divergent | Shows no volume; must paint it automatically or be removed from picker. | Blocker |
@@ -200,7 +200,7 @@ Implemented: 14 tools (`src/core/drawings.ts:40`). Atlas target: ~97 across 12 c
 - **Worker unused:** `StudyWorkerClient` falls back to `evaluateOne` (`:233`); no bundled worker, cancellation, or transferables.
 - **Full recompute:** `calculate` runs over all bars; `pushBar` re-evaluates; add/update forces; no per-study revision/tail.
 - **No future projection:** `normalizeResult` slices to context length (`:140`); Ichimoku cannot extend past the last bar; no `maxOffset` contract.
-- **Ad-hoc visible-range policy:** profiles re-evaluate from `_updateScales` (`chart.ts:1744`); others only on explicit calls; no debounced pass like TV `recalcVisibleRangeStudies` (`22240…:13632`).
+- **Ad-hoc visible-range policy:** profiles re-evaluate from `_updateScales` (`chart.ts:1744`); others only on explicit calls; no debounced pass like reference `recalcVisibleRangeStudies` (`22240…:13632`).
 - **Dead schema:** `priceLine`, `fillToIntersection`, `crosshairReactive`, band `source`/`fillWhen` accepted but no-op; a script author will assume they work.
 - **Unit metadata wrong:** MACD declares `scale:"percent"` (`study-definitions.ts:780`), so axis/legend formats price differences with `%`; CMF/BASE also use percent.
 
@@ -281,11 +281,11 @@ Each row states the user-visible behavior that must be true. “Evidence” is c
 
 ### F1. The controller and painter order are the root coupling
 
-`AtlasChart` owns feed, data, prepared series, scales, panes, studies, compare, drawings, selection, pointer state, pan/pinch, axis drag, alerts, replay, persistence, keyboard, a11y, and frame orchestration. `renderer.ts` paints fixed categories. TradingView’s `DataSource`/`LineDataSource` + pane views give every source identity, revision, pane, z-order, renderer, and hit test (`22240…:21117`, `:21200`; `39352…:1826`, `:2366`). Atlas needs that seam before more inventory: `RenderSource {id, kind, paneId, scaleId, zOrder, revision, paint, hitTest, invalidate}`. The controller becomes a coordinator, not the place where every feature edits.
+`AtlasChart` owns feed, data, prepared series, scales, panes, studies, compare, drawings, selection, pointer state, pan/pinch, axis drag, alerts, replay, persistence, keyboard, a11y, and frame orchestration. `renderer.ts` paints fixed categories. Reference platform’s `DataSource`/`LineDataSource` + pane views give every source identity, revision, pane, z-order, renderer, and hit test (`22240…:21117`, `:21200`; `39352…:1826`, `:2366`). Atlas needs that seam before more inventory: `RenderSource {id, kind, paneId, scaleId, zOrder, revision, paint, hitTest, invalidate}`. The controller becomes a coordinator, not the place where every feature edits.
 
 ### F2. Invalidation must be source-aware
 
-Four booleans force full repaints. TV masks distinguish cursor/light/full plus pane/source/axis bits (`22240…:1570`, `:15375`). Define `InvalidationMask {level, panes, sources, axes, layout}` and a reason→mask table. Crosshair = cursor; study style = light + source + pane; tick = light + series + dependent studies; symbol = full. This is prerequisite for render caches and scripting.
+Four booleans force full repaints. reference masks distinguish cursor/light/full plus pane/source/axis bits (`22240…:1570`, `:15375`). Define `InvalidationMask {level, panes, sources, axes, layout}` and a reason→mask table. Crosshair = cursor; study style = light + source + pane; tick = light + series + dependent studies; symbol = full. This is prerequisite for render caches and scripting.
 
 ### F3. DPR needs exact ratios and device-space primitives
 
@@ -412,7 +412,7 @@ Preserve bundle hashes/line refs, before/after probes, goldens/diffs, dirty-laye
 | Alerts | `packages/alerts-core/src/*`; `src/core/alert-line.ts`; `src/core/study-alert.ts` |
 | UI | `demo/ui/*`, `demo/styles/*`, `scripts/verify.mjs` |
 
-### B. TradingView evidence index
+### B. Reference platform evidence index
 
 | Claim | Evidence |
 | --- | --- |
@@ -444,8 +444,8 @@ Preserve bundle hashes/line refs, before/after probes, goldens/diffs, dirty-laye
 
 ### D. Open validation questions
 
-1. Does TV evaluate HA studies on HA OHLC or raw OHLC? `haStyle` proves a dual display, not the study data path.
-2. Does dragging the TV time axis scroll or zoom? Atlas zooms; captured probes cover plot drag/wheel, not the axis strip.
+1. Does reference evaluate HA studies on HA OHLC or raw OHLC? `haStyle` proves a dual display, not the study data path.
+2. Does dragging the reference time axis scroll or zoom? Atlas zooms; captured probes cover plot drag/wheel, not the axis strip.
 3. Exact hit tolerance/handle set for each drawing tool; Atlas uses 6 px and anchors only.
 4. Does pane percent scale mean percent change, indexed-to-100, or formatting of percent-valued outputs? Atlas conflates them.
 5. Exact vertical body/hollow-border device rules at DPR 1.25/1.5; the capture proves device-space drawing but did not audit vertical edges.

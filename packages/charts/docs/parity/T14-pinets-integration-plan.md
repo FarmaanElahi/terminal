@@ -304,7 +304,7 @@ Pine. For each supported overlap case:
 6. Compare re-run/append behavior.
 
 Native-only indicators use the native engine directly. PineTS is intentionally
-not a full TradingView clone; do not claim parity for unsupported
+not a full reference platform clone; do not claim parity for unsupported
 request.*/strategy/drawing features.
 
 ## 7.1 Implemented parity matrix

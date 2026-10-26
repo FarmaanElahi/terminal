@@ -10,7 +10,7 @@ Baseline: core 592 tests, Pine addon 45, demo 16, visual smoke 5.
 - Pine inputs/props, source references, workspace persistence
 - Plots/OHLC, fills, levels, bands, backgrounds, barcolors, markers/chars
 - Labels, lines, boxes, tables, linefills
-- TradingView text metrics and merged table spans
+- Reference platform text metrics and merged table spans
 - Strategy entry/exit/PnL markers
 - Pine library imports through a host `importResolver`, including worker
   round-trip and imported enum options
@@ -24,14 +24,14 @@ Baseline: core 592 tests, Pine addon 45, demo 16, visual smoke 5.
 
 ## Active follow-ups
 
-The verified TradingView support batch is complete. Remaining small follow-ups:
+The verified reference platform support batch is complete. Remaining small follow-ups:
 
 1. **Box `extend` propagation** — renderer support is in place; PineTS's
    box-extend value still needs a fixture or upstream fix.
 2. **Future drawing coordinates** — bar-index/time projection is supported; the
    time scale still needs an explicit future-range policy for off-screen points.
 3. **Compare indicator** — not implemented. It must wait for the scale/pane
-   ownership redesign in `T02a-scale-redesign.md`; a TradingView-like Compare
+   ownership redesign in `T02a-scale-redesign.md`; a reference platform-like Compare
    needs a study-like indicator with symbol input, normalization, scale
    placement, legend, feed hydration, and add/remove UI.
 
@@ -43,7 +43,7 @@ The verified TradingView support batch is complete. Remaining small follow-ups:
   revisit with the alert-system redesign.
 - Source-library management UI. Engine-level imports are done; the demo editor
   does not manage libraries yet.
-- Independent secondary subscriptions. Keep the Vela model: secondary tails
+- Independent secondary subscriptions. Keep the reference model model: secondary tails
   refresh when the primary stream advances.
 
 ## Backlog — host/deployment
@@ -57,7 +57,7 @@ The verified TradingView support batch is complete. Remaining small follow-ups:
 
 PineTS hardcodes these request families as unsupported:
 `request.financial`, `dividends`, `splits`, `earnings`, `economic`,
-`currency_rate`, `quandl`, and `seed`. Vela has no data-feed hook for them;
+`currency_rate`, `quandl`, and `seed`. Reference model has no data-feed hook for them;
 `request.*` methods themselves call `unsupportedRequest`. Adding fields to
 `ResolvedSymbolInfo` will not activate them. There is no Atlas data-feed hook
 for them; a real implementation needs upstream PineTS request methods (or an

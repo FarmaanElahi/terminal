@@ -4,14 +4,14 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 /**
- * Capture a public TradingView chart page and every JavaScript response it loads.
+ * Capture a public reference platform chart page and every JavaScript response it loads.
  *
  * Raw evidence is local-only and git-ignored:
- *   .parity-evidence/tradingview/<YYYY-MM-DD>/
+ *   .parity-evidence/reference-platform/<YYYY-MM-DD>/
  *
  * Usage:
- *   pnpm --filter @terminal/charts exec node scripts/parity/capture-tradingview.mjs
- *   TV_URL=https://www.tradingview.com/chart/ TV_DATE=2026-10-24 ...
+ *   pnpm --filter @terminal/charts exec node scripts/parity/capture-reference.mjs
+ *   TV_URL=#reference-documentation TV_DATE=2026-10-24 ...
  */
 const executablePath = [process.env.CHROMIUM_PATH, chromium.executablePath()].find(
   (candidate) => candidate && existsSync(candidate)
@@ -24,8 +24,8 @@ if (!executablePath) {
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const date = process.env.TV_DATE ?? new Date().toISOString().slice(0, 10);
-const url = process.env.TV_URL ?? "https://www.tradingview.com/chart/";
-const outDir = path.join(repoRoot, ".parity-evidence/tradingview", date);
+const url = process.env.TV_URL ?? "#reference-documentation
+const outDir = path.join(repoRoot, ".parity-evidence/reference-platform", date);
 const jsDir = path.join(outDir, "js");
 mkdirSync(jsDir, { recursive: true });
 

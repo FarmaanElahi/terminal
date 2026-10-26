@@ -15,7 +15,7 @@ connection. The engine receives:
 - optional order-flow footprints through a host `FootprintSource`;
 
 
-This mirrors Vela's `IProvider`/`IFootprintProvider` split: bars are not order
+This mirrors reference model's `IProvider`/`IFootprintProvider` split: bars are not order
 flow, and order flow is not derived by the renderer.
 
 ## 2. Implemented
@@ -28,8 +28,8 @@ chart feed. `PineEngine` maps it onto PineTS's virtual `getMarketData`, so
 deduplicates and caches full snapshots, but never serves a cached response for a
 tail request (`from` present): it re-fetches and slices the tail. PineTS then
 calls the secondary context's `updateTail` on a primary stream tick. This is the
-same cache-tail-refresh model as Vela: secondary series are refreshed from the
-host feed, not independently subscribed. Vela-style `closeTime` is attached to
+same cache-tail-refresh model as reference model: secondary series are refreshed from the
+host feed, not independently subscribed. Reference model-style `closeTime` is attached to
 every kline so HTF/same-timeframe index lookup remains valid on appended bars.
 
 ### Footprints

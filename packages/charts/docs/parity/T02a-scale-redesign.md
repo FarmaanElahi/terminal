@@ -11,14 +11,14 @@ scale, Compare placement, scale ownership/cleanup, and the scale model needed
 before Compare is implemented.
 
 This note replaces the informal "scale redesign" parking item with a concrete
-contract. It is intentionally narrower than full TradingView pixel parity: it
+contract. It is intentionally narrower than full reference platform pixel parity: it
 defines the scale/ownership behavior first.
 
 ## 1. Evidence
 
 ### Documentation baseline
 
-TradingView's public Charting Library documentation establishes the placement
+reference platform's public Charting Library documentation establishes the placement
 model:
 
 - Price scale modes are **Normal, Logarithmic, Percentage, IndexedTo100**
@@ -40,20 +40,20 @@ model:
   **New pane**. Same % switches the vertical axis to percent and bases both
   lines at 0% on the first visible bar.
 - Volume is a built-in special case: its bars are anchored to the bottom of the
-  main pane and scaled to a relative fraction of pane height. TradingView's Pine
+  main pane and scaled to a relative fraction of pane height. Reference platform's Pine
   FAQ describes ~30% as the target for volume-style scripts; the live built-in
   Volume measured 25% on 2026-10-26 (see below). Treat 20–30% as a tuning range,
   not a fixed specification. Volume does not contribute volume units to the
   price autoscale.
 
-### Verified against a live TradingView chart
+### Verified against a live reference platform chart
 
-An anonymous public chart (`https://www.tradingview.com/chart/`) was observed
+An anonymous public chart (`#reference-documentation) was observed
 through REA/CDP on 2026-10-26. The target and screenshots are retained as
 `ev_47cd6cc543ebf8fa157362bb45863470cf5508d4f36a811fa1ef8b6ea85de705`
 (target), `ev_57dd9b8f3132fd46ec382269bf94923c27ed5f273ea079f36609510995a810b8`
 (normal), and `ev_ed9cdd14a980f94e91fcc8afa0607c54c7800f191797049d13233b632aa86203`
-(percent). The captured TradingView bundles were separately analyzed with REA
+(percent). The captured reference platform bundles were separately analyzed with REA
 (`ev_fd4d0c854b1189b7a28f1bb9439597666b009556348616d6372d96f358992986`,
 summary `ev_6aa8e10819b97747a02abf33ad02ca5efc1c92c310c73d792cd90ee94c87ae55`).
 
@@ -95,13 +95,13 @@ Limits of this verification:
 - The observed 25% Volume height is one chart/theme state, not a universal
   constant. The design should keep the height configurable.
 
-The same distinction appears in Vela's local implementation:
+The same distinction appears in reference model's local implementation:
 
 - `VolumeIndicator` has `paneHint: 'price'`, `overlay: true`, and emits a
   bespoke layer payload;
 - its own comment states the columns use their own scale so volume units never
   touch the price autoscale;
-- Vela's `NativeIndicatorDescriptor` supports a pane-axis override and a
+- Reference model's `NativeIndicatorDescriptor` supports a pane-axis override and a
   `paneAxis: 'none'`/categorical axis for non-value visuals.
 
 ## 2. Required model
@@ -145,7 +145,7 @@ layers work.
 
 ### 2.1 Runtime architecture — one standard scale
 
-The live probe corrected the design. TradingView does not have a separate
+The live probe corrected the design. Reference platform does not have a separate
 "scale state" object plus a projection-only `PriceScale`. It has **one scale
 object** used for the main scale, newly created left/right scales, and the
 hidden Volume scale. That object owns its sources, main source, mode,
@@ -225,7 +225,7 @@ class PriceScale {
   /** Hidden overlay scales are real scales with no axis and no pane slot. */
   axisVisible: boolean;
   overlay?: {
-    heightFraction: number;       // observed TV default: 0.25
+    heightFraction: number;       // observed reference default: 0.25
     normalization: "visible-max" | "fixed";
   };
 
@@ -259,7 +259,7 @@ class PriceScale {
 }
 ```
 
-This is the same division of responsibility as the live TradingView scale:
+This is the same division of responsibility as the live reference platform scale:
 source membership, projection, autoscale, and axis formatting all belong to the
 scale object.
 
@@ -465,8 +465,8 @@ percent scale.
 - Scales can be created and pinned, but ownership/ref-count cleanup is missing.
 - Hidden/overlay scales exist only as the volume band special case, not as a
   general scale kind. The current band is also much shorter than the live
-  TradingView reference: Atlas clamps it to roughly 14% of pane height
-  (26–84 px in the current renderer), while the observed TradingView chart used
+  Reference platform: Atlas clamps it to roughly 14% of pane height
+  (26–84 px in the current renderer), while the observed reference platform chart used
   25% (76 px of 304 px).
 - There is no eight-scale limit or overflow-to-no-scale policy.
 - No ownership for a Compare-forced main percent transform.

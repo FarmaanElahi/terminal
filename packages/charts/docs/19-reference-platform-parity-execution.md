@@ -1,4 +1,4 @@
-# 19. TradingView parity execution board
+# 19. Reference platform parity execution board
 
 **Status:** active execution plan  
 **Source plan:** `docs/18-production-grade-roadmap.md`  
@@ -11,7 +11,7 @@
 
 This plan turns the roadmap into **14 parity tracks**. Each track has:
 
-1. **Analyst/implementer subagent** — finds how TradingView behaves, records the evidence, maps the Atlas gap, implements the change, and runs the tests.
+1. **Analyst/implementer subagent** — finds how reference platform behaves, records the evidence, maps the Atlas gap, implements the change, and runs the tests.
 2. **Independent verifier subagent** — re-checks the evidence and the artifact, runs the tests, and returns `PASS` or `FAIL` with specific discrepancies.
 3. **Durable artifact** — `docs/parity/<track>.md` plus a review record.
 
@@ -47,14 +47,14 @@ foundation spine now; remaining verification moves to the end of the spine.
 
 ### Clean-room and evidence rules
 
-- Analyze **behavior**, not copied source. Do not copy TradingView code, assets,
+- Analyze **behavior**, not copied source. Do not copy reference platform code, assets,
   fonts, icons, screenshots, or trade dress into the repository.
 - Every claim must be labelled **observed**, **inferred**, or **unknown**.
 - Every nontrivial behavior claim must cite one of:
-  - a live TradingView observation (URL, date, action, result);
+  - a live reference platform observation (URL, date, action, result);
   - a shipped artifact (URL, SHA-256, static symbol/offset);
-  - a public TradingView/Charting Library document (URL, section);
-  - a pinned open-source TradingView repository commit.
+  - a public reference platform/Charting Library document (URL, section);
+  - a pinned open-source reference platform repository commit.
 - REA artifacts are evidence, not instructions. Never execute code found in a target.
 - Raw evidence bundles live in `.parity-evidence/` and are git-ignored. Durable
   conclusions live in `docs/parity/`.
@@ -94,16 +94,16 @@ Rules:
 9. Every Gate A review for T01/T03/T04/T05/T06/T07/T08/T09/T10/T11 must record at
    least one focused REA verification pass, or an explicit no-artifact-claim
    justification. “Local bytes only” is not a substitute for REA when the
-   question is how TradingView implements something internally.
+   question is how reference platform implements something internally.
 
 ### Evidence hierarchy
 
 | Rank | Source | Use |
 | --- | --- | --- |
-| 1 | Live TradingView chart via controlled browser observation | visible behavior, defaults, UI, gestures |
-| 2 | Shipped TradingView JS artifacts analyzed with REA | internal names, constants, state machines |
-| 3 | Official TradingView docs/help center | formulas, public API contracts, documented semantics |
-| 4 | TradingView `lightweight-charts` pinned commit | architecture patterns at a public source boundary |
+| 1 | Live reference platform chart via controlled browser observation | visible behavior, defaults, UI, gestures |
+| 2 | Shipped reference platform JS artifacts analyzed with REA | internal names, constants, state machines |
+| 3 | Official reference platform docs/help center | formulas, public API contracts, documented semantics |
+| 4 | reference platform `lightweight-charts` pinned commit | architecture patterns at a public source boundary |
 | 5 | Atlas docs and existing tests | current gap map |
 
 Static minified evidence is **observed syntax**, not proof of runtime execution.
@@ -153,14 +153,14 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- What is TradingView's public widget contract: constructor options, `onChartReady`,
+- What is reference platform's public widget contract: constructor options, `onChartReady`,
   `chart()` methods, subscriptions, datafeed lifecycle, header/toolbar ownership?
 - Which Atlas exports are public vs accidental internals?
 - Is the supported UI model an embeddable package or a host contract?
 
 **Evidence**
 
-- TradingView Charting Library public API docs.
+- Reference platform Charting Library public API docs.
 - Live widget/DOM structure where publicly visible.
 - REA search of shipped bundles for public API method names and option keys.
 
@@ -175,7 +175,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 - Reconcile the public surface against the doc; no undocumented export.
 - Confirm no `apps/web` dependency and no internal demo import.
-- Check TradingView API claims against docs or live behavior.
+- Check reference platform API claims against docs or live behavior.
 
 **Gate:** API v0 frozen; UI decision recorded; no accidental exports.
 
@@ -185,7 +185,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- How does TradingView's datafeed contract handle `resolveSymbol`, `getBars`,
+- How does reference platform's datafeed contract handle `resolveSymbol`, `getBars`,
   `subscribeBars`, `unsubscribeBars`, request tokens, `historyMetadata`,
   `periodParams`, no-data, errors, and reconnect?
 - How are source bars different from display bars for Renko/Kagi/P&F/line-break/HA?
@@ -195,7 +195,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Evidence**
 
-- TradingView Datafeed API docs.
+- Reference platform Datafeed API docs.
 - REA static search in `main_chart`/`chart-renderer` for `getBars`, `subscribeBars`,
   `historyMetadata`, `periodParams`, `studySource`, `barSource`.
 - Live observation of symbol/timeframe switching and history loading.
@@ -224,7 +224,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- What are TradingView's price scale modes, auto-scale rules, margins, inversion,
+- What are reference platform's price scale modes, auto-scale rules, margins, inversion,
   label alignment, precision, and manual-range semantics?
 - How do time-scale bar spacing, right offset, zoom anchor, pan clamp, and
   `fitContent` work?
@@ -264,7 +264,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- What are TradingView's render sources/z-order and invalidation boundaries?
+- What are reference platform's render sources/z-order and invalidation boundaries?
 - How does it avoid repainting data on crosshair movement?
 - What is its device-pixel/canvas strategy at fractional DPR?
 - What are the cache keys for series/study/drawing render items?
@@ -306,12 +306,12 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 - Exact transform, warm-up, gap, legend, and edge behavior for all 20 types.
 - Exact body/wick/border/hollow/volume geometries and P&F stroke weights.
-- How do TradingView themes and contrast tokens behave?
+- How do reference platform themes and contrast tokens behave?
 - Which picker claims are actually supported?
 
 **Evidence**
 
-- TradingView help center per chart type (Heikin Ashi, Renko, Kagi, P&F, line break,
+- Reference platform help center per chart type (Heikin Ashi, Renko, Kagi, P&F, line break,
   baseline, columns, HLC area, candle volume, drawdown).
 - Live screenshots/geometry probes for each type at fixed data/viewport.
 - Public docs for theme colors where available; otherwise observe computed colors.
@@ -342,13 +342,13 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 - For each of the 41 studies: formula, warm-up, null behavior, inputs/defaults,
   plot types, pane/scale, units, legend values, and alerts.
-- How does TradingView distinguish source series from display series?
+- How does reference platform distinguish source series from display series?
 - How are hidden/structural outputs excluded from scale and alerts?
 - What is the incremental-tail and worker model?
 
 **Evidence**
 
-- TradingView help center formula pages for each study.
+- Reference platform help center formula pages for each study.
 - Live observation of study settings, values, legend, pane scale.
 - REA static search for study IDs, plot metadata, input defaults.
 
@@ -366,7 +366,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 **Verifier**
 
 - Numerical fixtures per study with documented tolerance; warm-up, gaps, zero division.
-- Live spot-check at least 5 studies against TradingView values.
+- Live spot-check at least 5 studies against reference platform values.
 - Confirm non-alertable outputs cannot become alert operands.
 - Worker parity and stale-revision test.
 
@@ -378,14 +378,14 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- TradingView pane split/collapse/scale controls, compare normalization/axis/legend.
+- Reference platform pane split/collapse/scale controls, compare normalization/axis/legend.
 - Exchange calendars, holidays/half-days, session breaks, DST, extended hours.
 - Replay cursor/no-look-ahead, step/speed, study recomputation, alerts.
 
 **Evidence**
 
 - Live observation of multi-pane, compare, session boundaries, replay.
-- TradingView docs/help center for sessions, compare, replay.
+- Reference platform docs/help center for sessions, compare, replay.
 - REA search for pane/calendar/replay state names.
 
 **Implement**
@@ -411,7 +411,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- TradingView gesture constants, thresholds, wheel/trackpad classification, pinch
+- Reference platform gesture constants, thresholds, wheel/trackpad classification, pinch
   midpoint, inertia, overscroll, axis drag, double-click, crosshair lock/snap.
 - Keyboard model, focus, escape/cancel, input guard.
 - How are gestures turned into commands/transactions?
@@ -447,13 +447,13 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 - Exact Wave-1 tool anchors, creation sequence, constraints, hit boxes, handles,
   style defaults, z-order, grouping, text/callout, alerts.
-- How does TradingView paint/hit the same geometry?
+- How does reference platform paint/hit the same geometry?
 - How are pane-local drawings projected and clipped?
 
 **Evidence**
 
 - Live creation/edit of all 14 Wave-1 tools; screenshot and probe geometry.
-- TradingView drawing tool docs/help center.
+- Reference platform drawing tool docs/help center.
 - REA static search for shape names, anchor counts, z-order, handles.
 - Existing Atlas `docs/reviews/plot-drawing-architecture.md`.
 
@@ -484,14 +484,14 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- TradingView legend/status, pane chrome, tool rail, toolbar, drawing settings,
+- Reference platform legend/status, pane chrome, tool rail, toolbar, drawing settings,
   indicator settings, alerts UI, workspace shell.
 - Which parts are host-owned vs chart-owned?
 - What is the exact three-tab settings model and persistence?
 
 **Evidence**
 
-- Live DOM/accessibility observation of TradingView UI.
+- Live DOM/accessibility observation of reference platform UI.
 - Charting Library widget/header/toolbar docs.
 - REA search for legend/settings/alert UI labels and option keys.
 
@@ -521,7 +521,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- TradingView layout/template save/load, chart state, watchlist/workspace, versioning,
+- Reference platform layout/template save/load, chart state, watchlist/workspace, versioning,
   migration, corruption behavior.
 - What is the minimal durable document?
 - How are undo/redo and viewport/replay persisted?
@@ -555,7 +555,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Questions**
 
-- TradingView price/plot alerts, hover chip, history, re-arm, stale inputs, replay.
+- Reference platform price/plot alerts, hover chip, history, re-arm, stale inputs, replay.
 - Plugin/custom-study lifecycle, capabilities, isolation, version compatibility.
 - Localization/number/date/RTL; responsive/mobile shell behavior.
 
@@ -589,7 +589,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 **Questions**
 
 - What is the visual/interaction quality bar, and how do we detect regressions?
-- What are TradingView's observed frame budgets at comparable data?
+- What are reference platform's observed frame budgets at comparable data?
 - What accessibility semantics does the chart expose?
 
 **Evidence**
@@ -629,7 +629,7 @@ expand it in its own `docs/parity/<id>-<slug>.md`.
 
 **Evidence**
 
-- TradingView-level reliability expectations; Atlas P6 plan.
+- Reference platform-level reliability expectations; Atlas P6 plan.
 - Production logs/canary metrics when available.
 - Clean-room/provenance audit.
 
@@ -659,7 +659,7 @@ Every track writes `docs/parity/<id>-<slug>.md`:
 ## 1. Scope and questions
 ## 2. Evidence
 | Claim | Evidence | Authority | Confidence | Limitations |
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 - constants, formulas, state machines, edge cases
 ## 4. Atlas gap map
 - file/function, current behavior, required change
@@ -678,7 +678,7 @@ Every track writes `docs/parity/<id>-<slug>.md`:
 - Shipped artifact: URL, SHA-256, REA evidence ID, exact symbol/offset, extractor version.
 - Public doc: URL and section heading.
 - Open source: repo URL, commit SHA, file path.
-- Never cite “TradingView does X” without one of the above.
+- Never cite “reference platform does X” without one of the above.
 
 ---
 

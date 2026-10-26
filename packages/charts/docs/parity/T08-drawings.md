@@ -4,14 +4,14 @@
 **Owner:** T08 research sub-agent  
 **Verifier:** independent verifier (conditional Gate A PASS, final)  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F5)  
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T08)  
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T08)  
 **Baseline:** `0392189` (`charts`)  
 **Gate A review:** `docs/parity/reviews/T08-analysis.md` (conditional PASS; errata applied)  
 **T08a:** shared geometry and ownership authority committed (`600f3e7`).
 **T08b:** geometry-native paint/hit integration committed.
 **T08c:** geometry-native pending preview and tool-hint metadata committed.
 **T08a demo budget:** 600 KiB retained (T08a alone 594.7 KiB; combined T07b tree 611.4 KiB fails separately)
-**Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` and `.parity-evidence/tradingview/2026-10-24-live/` (both git-ignored)
+**Raw evidence:** `.parity-evidence/reference-platform/2026-10-24/` and `.parity-evidence/reference-platform/2026-10-24-live/` (both git-ignored)
 
 ---
 
@@ -35,14 +35,14 @@
 - Wave 2–4 tools (fib/gann/patterns/pitchforks/forecasting/volume/brush/icon
   families), scripting/Pine ownership, and the 97-tool expansion itself.
 - Implementing any change in this round. This dossier is analysis only.
-- Copying TradingView code, assets, screenshots, or templates. All statements
+- Copying reference platform code, assets, screenshots, or templates. All statements
   below describe behavior, constants, and contracts only.
 
 ### Questions
 
 1. What are the exact Wave-1 anchors, creation sequence, constraints, hit boxes,
    handles, style defaults, z-order, grouping, text/callout, and alert behavior?
-2. How does TradingView paint and hit-test the same geometry?
+2. How does reference platform paint and hit-test the same geometry?
 3. How are pane-local drawings projected and clipped?
 4. How do multi-select/group transforms, transactions, undo, and style
    coalescing work?
@@ -62,16 +62,16 @@
   bundles were not analyzed. The baseline capture did not include the
   tool-class chunks because the public page had not opened a drawing tool yet;
   the chunks were resolved through the page's webpack chunk map and fetched
-  from `static.tradingview.com` on 2026-10-24. Their byte identities are
+  from `reference artifact host` on 2026-10-24. Their byte identities are
   recorded below.
 - **Controlled replay (live):** headless Chromium, 1440×1000, DPR 1, en-US,
-  UTC, anonymous session on `https://www.tradingview.com/chart/`. Toolbar DOM,
+  UTC, anonymous session on `#reference-documentation Toolbar DOM,
   menu labels, hotkey hints, API surface, and paywall state were observed.
 - **Controlled replay (Atlas):** source inspection at `0392189` via
   `git show 0392189:<path>`; prior Atlas probes in
   `docs/reviews/plot-drawing-architecture.md`. The working tree was dirty with
   unrelated changes during review, so line citations are baseline-only.
-- **Public contract:** TradingView Help Center and Charting Library API docs.
+- **Public contract:** reference platform Help Center and Charting Library API docs.
 - **Not done:** logged-in live creation/editing. The anonymous public chart
   gates drawing creation behind an account (see 2.4). No attempt was made to
   bypass that gate.
@@ -97,7 +97,7 @@
 | Composite hit precedence is the numeric `HitTarget` enum | `98550.671928…js` composite `hitTest`: reverse renderer iteration, replace only when `target() > current.target()` | `shipped-artifact` | observed | Enum values: `MovePointBackground=1`, `Regular=2`, `MovePoint=3`, `ChangePoint=4` |
 | Z-order is a numeric value, not an integer | `22240.69a6062e…js` `newLineToolZOrder`: 10,000-block allocation, 0.001 fractional steps; persisted `zorder` is a number | `shipped-artifact` | observed | “Above existing” derivation from allocation path |
 | Groups are first-class, nestable behind `nestedDrawingsGroupsEnabled`, named, and own a subtree | `22240…js` group state serializer and `createGroup` assert; Charting Library `LineToolsGroupState`; Help Center nested groups article | `shipped-artifact`, `external-service` | observed | Nested groups are feature-flagged; group transform pivot not verified |
-| Multi-select is Ctrl/⌘-click or Ctrl/⌘-drag marquee | Help Center “How to select several objects”; TradingView multiselect blog | `external-service` | observed | Exact modifier on all platforms is documented, not live-tested |
+| Multi-select is Ctrl/⌘-click or Ctrl/⌘-drag marquee | Help Center “How to select several objects”; reference platform multiselect blog | `external-service` | observed | Exact modifier on all platforms is documented, not live-tested |
 | Drawings can live in indicator panes and are projected/clipped per pane | Help Center drawing-tools article; `paneForSource` and pane view code | `external-service`, `shipped-artifact` | derived | Not observed live (paywall) |
 | Drawing alerts are per-tool opt-in | `10092` base `canHasAlert(){return!1}`; `97858` line-tool base has no override; tool chunks: trendline/hline/vline/channel true, rectangle `alerts` flag, crossline false; ellipse/triangle/arc/polyline/text/callout no override | `shipped-artifact` | observed | Ray/arrow base chunk uncaptured; unverified |
 | Atlas has dead ownership metadata and duplicated paint/hit geometry | Atlas source at `0392189` (`core/types.ts`, `core/drawings.ts`, `render/renderer.ts`, `chart.ts`) | `historical-reference` | observed | Source inspection only |
@@ -105,7 +105,7 @@
 
 ### 2.3 Artifact identity
 
-Baseline capture bundles (from `docs/parity/evidence/tradingview-baseline.md`):
+Baseline capture bundles (from `docs/parity/evidence/reference-platform-baseline.md`):
 
 | Bundle | SHA-256 |
 | --- | --- |
@@ -127,7 +127,7 @@ Focused live bundles (all SHA-256):
 | `js/97858.de0dbfc0a641fb184c9f.js` | 85,332 | `a85a6422e208211639d7bba7eff3ba3833b4d3f0c92338a232884f23fdb50baa` | Line-tool alert binding/state |
 
 Lazy-loaded tool files (fetched 2026-10-24 from
-`https://static.tradingview.com/static/bundles/`; `tools/` contains 16 files):
+`#reference-documentation `tools/` contains 16 files):
 
 | File | Bytes | SHA-256 | `network3` capture | 11-source REA | Notes |
 | --- | ---: | --- | --- | --- | --- |
@@ -196,7 +196,7 @@ Observed, 2026-10-24:
    “Unlock all drawings for your analysis … Join for free to access trendline
    and every other drawing tool.” No shape was created; `getAllShapes()`
    returned `[]`; `getLineToolsState()` returned empty `sources`/`groups`;
-   `TradingViewApi.selectLineTool("trend_line")` left the selected tool at
+   `reference platformApi.selectLineTool("trend_line")` left the selected tool at
    `cursor`.
 5. The public API surface was otherwise observable and read-only useful:
    `createShape`/`createMultipointShape`, `getAllShapes`, `getShapeById`,
@@ -224,34 +224,34 @@ shape names and options are used as the public contract.
 
 | Topic | URL | Used for |
 | --- | --- | --- |
-| Drawing tools overview | https://www.tradingview.com/support/solutions/43000703396-drawing-tools-available-on-tradingview | Tool families, indicator-pane drawings, magnet/lock/hide/keep-drawing behavior |
-| Arc | https://www.tradingview.com/support/solutions/43000516989/ | Border/background style, visibility |
-| Ellipse | https://www.tradingview.com/support/solutions/43000516988/ | Shift-to-circle, border/background |
-| Rectangle | https://www.tradingview.com/support/solutions/43000516984/ | Shape family/style |
-| Parallel channel | https://www.tradingview.com/support/solutions/43000518117/ | Channel family/style |
-| Polyline | https://www.tradingview.com/support/solutions/43000516986/ | Polyline family/style |
-| Triangle | https://www.tradingview.com/support/solutions/43000516814/ | Triangle family/style |
-| Arrow | https://www.tradingview.com/support/solutions/43000518134-arrow/ | Arrow family/style |
-| Text | https://www.tradingview.com/support/solutions/43000516983/ | Text tool |
-| Callout | https://www.tradingview.com/support/solutions/43000516978/ | Callout tool |
-| Ray | https://www.tradingview.com/support/solutions/43000518113/ | Ray tool |
-| Horizontal line | https://www.tradingview.com/support/solutions/43000518124/ | Horizontal line |
-| Vertical line | https://www.tradingview.com/support/solutions/43000518093/ | Vertical line |
-| Crossline | https://www.tradingview.com/support/solutions/43000477747/ | Crossline |
-| Multi-select | https://www.tradingview.com/support/solutions/43000537219-how-to-select-several-objects | Ctrl/⌘-click and marquee selection |
-| Nested groups | https://www.tradingview.com/support/solutions/43000795451-how-to-create-nested-groups-of-drawings | Object Tree grouping and nesting |
-| Multipoint shape API | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.CreateMultipointShapeOptions | Shape keys, lock/selection/save/undo, ownerStudyId, text, z-order, overrides |
-| Shape options base | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.CreateShapeOptionsBase | Shared creation options |
-| Line tool state | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.LineToolState | Persisted source state |
-| Group state | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.LineToolsGroupState | id/name/parentGroupId/symbol |
-| Z-order operations | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.AvailableZOrderOperations | Available bring/send operations |
-| Chart API | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IChartWidgetApi | createShape, z-order, selection, properties |
-| Selection API | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ISelectionApi | Selection add/set/remove/contains |
-| Shape groups API | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IShapesGroupControllerApi | Group controller contract |
+| Drawing tools overview | #reference-documentation | Tool families, indicator-pane drawings, magnet/lock/hide/keep-drawing behavior |
+| Arc | #reference-documentation | Border/background style, visibility |
+| Ellipse | #reference-documentation | Shift-to-circle, border/background |
+| Rectangle | #reference-documentation | Shape family/style |
+| Parallel channel | #reference-documentation | Channel family/style |
+| Polyline | #reference-documentation | Polyline family/style |
+| Triangle | #reference-documentation | Triangle family/style |
+| Arrow | #reference-documentation | Arrow family/style |
+| Text | #reference-documentation | Text tool |
+| Callout | #reference-documentation | Callout tool |
+| Ray | #reference-documentation | Ray tool |
+| Horizontal line | #reference-documentation | Horizontal line |
+| Vertical line | #reference-documentation | Vertical line |
+| Crossline | #reference-documentation | Crossline |
+| Multi-select | #reference-documentation | Ctrl/⌘-click and marquee selection |
+| Nested groups | #reference-documentation | Object Tree grouping and nesting |
+| Multipoint shape API | #reference-documentation | Shape keys, lock/selection/save/undo, ownerStudyId, text, z-order, overrides |
+| Shape options base | #reference-documentation | Shared creation options |
+| Line tool state | #reference-documentation | Persisted source state |
+| Group state | #reference-documentation | id/name/parentGroupId/symbol |
+| Z-order operations | #reference-documentation | Available bring/send operations |
+| Chart API | #reference-documentation | createShape, z-order, selection, properties |
+| Selection API | #reference-documentation | Selection add/set/remove/contains |
+| Shape groups API | #reference-documentation | Group controller contract |
 
 ---
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.1 Tool inventory and toolbar
 
@@ -259,7 +259,7 @@ The website runtime shape map contains 99 keys, including cursors and utility
 modes; the roadmap's “97-tool” figure is the drawing-tool expansion estimate,
 not a raw key count. The 14 Wave-1 Atlas tools map as follows:
 
-| Atlas type | TradingView shape key | Internal line-tool name | Toolbar location |
+| Atlas type | reference platform shape key | Internal line-tool name | Toolbar location |
 | --- | --- | --- | --- |
 | `trendline` | `trend_line` | `LineToolTrendLine` | Trend tools → Lines; quick button |
 | `ray` | `ray` | `LineToolRay` | Trend tools → Lines |
@@ -351,7 +351,7 @@ Observed/derived behavior:
   Deselecting an empty text/callout removes it. Atlas instead asks the host for
   a string before creating the drawing; cancelling returns to the cursor tool.
 - **Cancel** (Escape) drops pending anchors without creating a drawing. Atlas
-  does this. TradingView also exits the active tool after a committed drawing
+  does this. Reference platform also exits the active tool after a committed drawing
   unless “Keep drawing” is enabled; Atlas always returns to the cursor.
 - **Locked drawings** cannot start a handle/body drag and return `Regular`
   hit targets; they can still be selected. Hidden drawings are not painted or
@@ -360,7 +360,7 @@ Observed/derived behavior:
 
 ### 3.4 How paint and hit test share geometry
 
-TradingView does not have a separate hit-test implementation per tool. Each
+reference platform does not have a separate hit-test implementation per tool. Each
 line tool has a pane view. The pane view transforms the source's data points
 into media coordinates, constructs renderer data, and appends renderers
 (fill/stroke, text, anchors, alerts) to a composite. Paint calls each
@@ -423,7 +423,7 @@ Renderer rules observed in tool chunks:
 
 Atlas uses a single `tolerance = 6` for every tool, a 10 px handle radius, and
 a fixed text box (`max(44, width)`, height `textSize + 11`). This is neither the
-mouse nor the touch contract. For a 2 px generic line, TradingView's mouse band
+mouse nor the touch contract. For a 2 px generic line, reference platform's mouse band
 is about 4 px versus Atlas 6 px (≈1.5×); the gap is ≈2× where the renderer
 omits the width term. Atlas has no touch-specific mode.
 
@@ -466,7 +466,7 @@ Constraints observed:
 
 ### 3.7 Style defaults
 
-TradingView's drawing defaults are per tool, not one global palette. Width is
+reference platform's drawing defaults are per tool, not one global palette. Width is
 2 for all stroked Wave-1 tools; the shared default constant is 2.
 “Transparency” is the stored property; effective paint opacity is
 approximately `1 − transparency/100` before any explicit alpha color is
@@ -488,7 +488,7 @@ applied.
 | Callout | border `#0097A7` | 2 | background `rgba(0,151,167,0.7)`; transparency 50 | white 14 px; wrap off, width 200 |
 
 Line ends are `Normal`, `Arrow`, or `Circle` only. Atlas adds `square`; that is
-an Atlas extension, not a TradingView parity claim.
+an Atlas extension, not a reference platform parity claim.
 
 Atlas's single `DEFAULT_DRAWING_STYLE` is materially different: color `null`
 resolved from the theme, width 1.5, text size 11, fill opacity 0.1, and
@@ -661,7 +661,7 @@ enabled; non-alertable tools return `null`/no menu; ray/arrow stay unverified.
 
 ### 3.12 Persistence and state shape
 
-- TradingView persists line tools as a map of `sources` keyed by id plus a map
+- Reference platform persists line tools as a map of `sources` keyed by id plus a map
   of `groups`. A source record includes id, type, owner source, points/state,
   z-order, optional group id, symbol/currency/unit, and optional alert id.
 - A group record includes id, name, symbol, currency/unit, and optional parent
@@ -743,14 +743,14 @@ methods or a widened patch contract.
    are simplified shapes. Two of them (`ellipse`, `arc`) are different
    constructions, not just missing options.
 2. **Hit truth:** Atlas has one 6 px tolerance and duplicated predicates.
-   TradingView is 3 px mouse / 13 px touch on lines, with typed targets and
+   reference platform is 3 px mouse / 13 px touch on lines, with typed targets and
    fill-aware hit regions.
 3. **Ordering truth:** Atlas paints/hits array order while persisting an unused
    `zOrder`. Any future sort by `zOrder` will reorder existing charts.
 4. **Ownership truth:** `paneId`/`groupId`/`owner` are inert. Multi-pane
    drawings, groups, and script ownership cannot be implemented correctly until
    these fields drive projection, selection, and persistence.
-5. **Text truth:** Atlas has a prompt, not an editor; TradingView has inline
+5. **Text truth:** Atlas has a prompt, not an editor; reference platform has inline
    editing, wrapping, empty-removal, measured boxes, and callout bubbles.
 6. **Transaction truth:** Atlas has one-drawing edit sessions but no history
    macros; group moves, multi-delete, and z-order need transactions.
@@ -925,7 +925,7 @@ The source is not a canvas object and must not own DOM or renderer state.
 - Creation, hit test, selection, and z-order are pane-local. Cross-pane drag is
   either rejected or becomes an explicit `moveDrawingToPane` transaction.
 - Remove `DrawingAnchor.paneId` in v3; one pane per drawing, matching
-  TradingView's non-cross-pane model.
+  reference platform's non-cross-pane model.
 - The `owner` field must either filter user vs indicator/study drawings at the
   persistence and hit boundaries, or be removed. Do not keep an inert `owner`.
 
@@ -958,7 +958,7 @@ The source is not a canvas object and must not own DOM or renderer state.
 - `DrawingSource.stateForAlert()` returns shape-specific geometry: confirmed
   line tools return a price line; rectangle returns a zone. Channel's band
   representation is an Atlas design choice to validate, not an observed
-  TradingView payload.
+  reference platform payload.
 - Store `alertId` on the drawing. On move/edit, synchronize geometry; on
   delete, detach or stale the alert. Crossline remains non-alertable.
 - Gate on read-only, alerts feature, owner-source `canHasAlertOnLineTools`, and
@@ -1040,7 +1040,7 @@ opposite-radius handle hover/selected case. Baseline matrix:
 
 Golden rules:
 
-- Pixel/SSIM tolerance documented per scenario; no screenshots from TradingView
+- Pixel/SSIM tolerance documented per scenario; no screenshots from reference platform
   are stored or compared. Goldens are Atlas-only behavior records.
 - Every golden has a companion geometry/hit probe so a visual change without a
   geometry change fails.
@@ -1231,7 +1231,7 @@ Golden rules:
 
 - No Atlas visual changes this round.
 - No Atlas DPR/a11y run this round.
-- TradingView live screenshots are local-only and are not committed.
+- Reference platform live screenshots are local-only and are not committed.
 
 ### Analysis gate status
 
@@ -1255,7 +1255,7 @@ pinned for the authorized phases; exact visual parity may still need live.
 | --- | --- | --- | --- |
 | Logged-in creation/editing behavior for all 14 tools | Live gate | The primary live evidence is blocked; anchors are from code, not observed UX | Authenticated browser session; capture creation, handles, hover, selection, settings |
 | Hover (not selected) and selected visual states | Live gate | Handle visibility model is static, but exact hover outline/price labels are not observed | Hover-only and selected golden matrix; hover-state assertion in §6.4 |
-| Settings layout/labels/tab order | Live gate | Atlas must not claim TradingView settings parity without a capture | Settings tab/label snapshot test; settings golden after live |
+| Settings layout/labels/tab order | Live gate | Atlas must not claim reference platform settings parity without a capture | Settings tab/label snapshot test; settings golden after live |
 | Object-tree visual order and drag reorder | Live gate | Numeric z-order is static; object-tree UI order/restore needs live | Z-order mutation test; object-tree golden after live |
 | Lock/hide + object-tree restore path | Live gate | Hit/global modes are static; restore UI is not observed | Locked/hidden hit matrix; object-tree restore golden after live |
 | Group transform pivot and rotation rules | **Blocked** (live gate) | Must not guess the transform math/pivot | Live group move with two differently sized drawings; record pivot/scale and undo count; **or** explicit Atlas product decision |
@@ -1270,7 +1270,7 @@ pinned for the authorized phases; exact visual parity may still need live.
 | Pane assignment rules for study-attached drawings | Partial live gate | Owner/pane model is docs+code; exact study-pane scale/clip is unobserved | Main + 2 study pane projection/clip tests; live RSI-pane probe |
 | Whether studies and drawings truly interleave in one z-order | Live gate | Affects overlap parity; Atlas paints separate layers | Live overlap study/drawing; object-tree order; pixel probe |
 | Website build vs Charting Library contract differences | Accepted static distinction | Shape names/contracts are shared, not identical builds | Keep the distinction; pin both artifact builds |
-| Future whitespace and bar-index anchoring | Accepted design risk | Atlas stores timestamps; TV stores index+price | Live draw into future space; scroll/reload/prepend data; v3 anchor design |
+| Future whitespace and bar-index anchoring | Accepted design risk | Atlas stores timestamps; reference stores index+price | Live draw into future space; scroll/reload/prepend data; v3 anchor design |
 | Alert stale/ownership rules when attached to a study | Partial static | Needed for production-grade alerts; binding code is captured | Focused artifact trace + live probe |
 
 Residual risk after correction: moderate on exact geometry constants
@@ -1379,7 +1379,7 @@ Authorized Wave-1 constructions:
 
 | Tool | Geometry |
 | --- | --- |
-| Ellipse | 3 source points (axis p0/p1, radius p2); 4 handles including derived opposite-radius p3; rotated ellipse. The opposite-radius cursor uses a neutral geometry cursor; the exact TradingView `PaneCursorType` token remains live-gated. |
+| Ellipse | 3 source points (axis p0/p1, radius p2); 4 handles including derived opposite-radius p3; rotated ellipse. The opposite-radius cursor uses a neutral geometry cursor; the exact reference platform `PaneCursorType` token remains live-gated. |
 | Arc | 3 points; circular arc through the points (no Bézier control point); arc fill |
 | Channel | 3 points; 7 ratio levels; 6 handles; base/far/median roles; fill |
 | Rectangle | 2 points; 8 handles; box + fill |

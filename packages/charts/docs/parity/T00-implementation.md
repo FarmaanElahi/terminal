@@ -173,7 +173,7 @@ Targeted new tests:
 multichart/workspace checks still pass. The bundle remains under budget with
 ~9.7 KiB headroom.
 
-No live TradingView observation was required for T00.1; this slice is source/
+No live reference platform observation was required for T00.1; this slice is source/
 contract implementation. T12 owns live/standalone verification.
 
 ---

@@ -6,7 +6,7 @@
 **Artifact SHA-256:** `29d7549e1d9de937aac52d707676eec8515560042ff346010791e850ebe5c7b1`
 **Round-1 verdict:** FAIL (superseded by §0; retained in §11)
 **Baseline:** `039218970ff4a959203dd70b1c4edfade78d4904` (`0392189`)
-**Execution board:** `packages/charts/docs/19-tradingview-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
+**Execution board:** `packages/charts/docs/19-reference-platform-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
 **Reviewer:** independent verifier, fresh context
 **Date:** 2026-10-24
 **Review mode:** read-only. No source, test, config, app, or analysis-document edits. The only durable write is this review. Temporary probe scripts and raw JSON live under git-ignored `.parity-evidence/review/t07/`.
@@ -48,7 +48,7 @@ hashes still match the captured bytes; the durable probe
 | **P1-7** | **Verified** | E1a/E1b, E18 price-axis double-click observed, E20 macOS Ctrl+wheel plain zoom; §3.6/§10 updated. |
 | **P1-8** | **Verified** | G3 partial notch model, G17 shell ownership, G11 preemption, and G1 current-crossing wording (“up to threshold px; 6 px at the current `>=5` threshold and 6 px after the fix”) are corrected. |
 | **P1-9** | **Verified** | G19 records the `_handleLostCapture` armed-phase early return; M46 requires cancelling the armed phase. |
-| **P1-10** | **Verified** | §3.9/G10/M57 separate `pressSelect(downPoint)` from `releaseClick`; the reducer does not re-resolve at the up point. M57 is labelled **D2** as an Atlas design rule, not a measured TV claim. |
+| **P1-10** | **Verified** | §3.9/G10/M57 separate `pressSelect(downPoint)` from `releaseClick`; the reducer does not re-resolve at the up point. M57 is labelled **D2** as an Atlas design rule, not a measured reference claim. |
 | **P1-11** | **Verified** | §6.4 adds the `core/history.ts` port, nested-owner rule, selection revision, multi-pane snapshot, 1,000 ms price-wheel/no-merge drag policy, T03 invalidation intents, and T08 `sourceDrag*`/`toolCreate*` boundary. |
 | **P1-12** | **Verified** | Matrix adds M1–M4b/M7/M7b/M23–M25/M32/M35/M46/M55–M58; §9 acceptance covers 4/5/6 px, D1, down-point selection, double-click, cancel, and undo. |
 | **P2-13** | **Verified** | G13 `CommandStack` at `:725`. |
@@ -65,7 +65,7 @@ hashes still match the captured bytes; the durable probe
 | X4 | E9 `fl()` offset | E9 now cites 65,438; the bar-spacing claim is unchanged. |
 | X5 | G23 ownership | G23 reconciles T07 engine controller + host adapter, T06 layout math, and T09 shell placement; `workspace.js` is a thin adapter, not a second implementation. |
 | X6 | M7b and §3.3 press/release conflation | M7b is labelled D1; §3.3 says press-selection is applied at pointerdown and release-click is eligible only at 0–4 px, suppressed at 5 px. |
-| X7 | M57 no-re-resolve rule | §3.9, M57, §5.3, and §9 label it **D2 (Atlas design)**, not a measured TV parity claim. |
+| X7 | M57 no-re-resolve rule | §3.9, M57, §5.3, and §9 label it **D2 (Atlas design)**, not a measured reference parity claim. |
 
 **Remaining blocker:** none. The §12 prerequisites are implementation gates,
 not analysis-gate blockers.
@@ -99,12 +99,12 @@ behavior unknown.
 > The findings below are the round-1 FAIL review, retained for audit. The final
 > decision is §0: PASS.
 
-T07's **TradingView behavior model is mostly supported**, but it is not ready
+T07's **reference platform behavior model is mostly supported**, but it is not ready
 for implementation. The wheel pipeline, axis formulas, magnet threshold,
 keyboard model, cursor set, and transaction shape all reproduce. Three defects
 are material to this track:
 
-1. **The selection model is contradictory.** TradingView runs its selection
+1. **The selection model is contradictory.** reference platform runs its selection
    macro on **pointerdown**. A 5 px press on a selectable source selects it; a
    6 px press selects it *and* then starts the scroll; and a main-pane plot
    click selected the main series (`_seriesId`) in the captured build rather
@@ -154,7 +154,7 @@ re-reviewed against the same evidence.
 ### 2.1 Commands
 
 ```bash
-cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24
+cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24
 shasum -a 256 \
   js/22240.69a6062e1d9b14715f04.js \
   js/main_chart.567b79df292f502504e5.js \
@@ -245,7 +245,7 @@ dossier's directory and exact `source_paths`, with `detail: "summary"`:
 
 | Run | Input | Source paths | Evidence ID | Parent |
 | --- | --- | --- | --- | --- |
-| Combined 3-file | `.parity-evidence/tradingview/2026-10-24`, `format: directory` | `js/22240…js`, `js/main_chart…js`, `js/chart-widget-gui…js` | `ev_d8b266b4a31751e7e9dd7039164844b7edd08770381809941965c7419b1e9e5b` | `ev_0520a0c04ee2dafb4d8269c52f631de1d63d89ac5c4d79931553d2860b55a53c` |
+| Combined 3-file | `.parity-evidence/reference-platform/2026-10-24`, `format: directory` | `js/22240…js`, `js/main_chart…js`, `js/chart-widget-gui…js` | `ev_d8b266b4a31751e7e9dd7039164844b7edd08770381809941965c7419b1e9e5b` | `ev_0520a0c04ee2dafb4d8269c52f631de1d63d89ac5c4d79931553d2860b55a53c` |
 | 22240-only | same | `js/22240…js` | `ev_6407ba9cf9522b658470554d2d3bc0d6cb5fbc81dd540978c008a94eb4664ce9` | `ev_c2563bada91a5da8c3d2f66da28bf77e60b5b6ae97e055682294abc5892639f4` |
 
 ### 3.2 Counts
@@ -313,7 +313,7 @@ merge flag” is safe; generalizing it to all scale gestures is not yet proven.
 ### 4.1 Method
 
 Independent Playwright/CDP runs against
-`https://www.tradingview.com/chart/?symbol=AAPL`, 1440×900, DPR 1, en-US, UTC,
+`#reference-documentation 1440×900, DPR 1, en-US, UTC,
 reduced motion. State was read through the page-exposed
 `_exposed_chartWidgetCollection` handle. For the click boundary, the pane
 widget's `mouseClickEvent` and internal `_mouseClickOrTapEvent` were wrapped
@@ -377,8 +377,8 @@ selection” (§3.9, §5.3, M7). The release-click handler is skipped at 5–6 p
 press-selection is a separate path that still runs.
 
 **Impact on Atlas:** Atlas selects drawings on **pointerdown** in
-`_handlePointerDown` (handle/body), so the 6 px source case matches TV. The
-divergence is the plot/main-series click: TV selected `_seriesId` on
+`_handlePointerDown` (handle/body), so the 6 px source case matches reference. The
+divergence is the plot/main-series click: reference selected `_seriesId` on
 pointerdown; Atlas's `_selectAt` on pointerup clears when no drawing is hit.
 M1/M7 need to define which selection state is expected. G10/§6.3 must separate
 press-selection/clear from release-click; the 5 px pan threshold itself does
@@ -448,9 +448,9 @@ The dossier's trackpad-pinch unknown should record this.
 
 The price-axis result confirms the dossier's *inferred* claim and the static
 price-axis handler (`_mouseDoubleClickOrDoubleTapEvent` calls `reset()`). The
-plot result confirms the dossier's TV claim “double-click on the plot does not
+plot result confirms the dossier's reference claim “double-click on the plot does not
 reset the viewport.” It also confirms that Atlas's current `toggleMaximizePane`
-is the TV-shaped behavior, not `resetView()` (see G6).
+is the reference-shaped behavior, not `resetView()` (see G6).
 
 ### 4.7 Geometry, cursor, and keyboard
 
@@ -493,7 +493,7 @@ shortcut documentation, and the bundle's `ArrowRight → +1`, `Meta+ArrowUp →
 **§3.9 / §5.3 / M1 / M7 — “selection happens on click only” / “a drag never changes selection” / “empty plot clears selection.”**
 Rejected in part. E1's 5 px click is supported for source selection; what fails
 is the “selection happens on click only” / “a drag never changes selection”
-model. TV runs `_handleSelectionMouseDownAndGetJustDeselectedSource`
+model. reference runs `_handleSelectionMouseDownAndGetJustDeselectedSource`
 on **pointerdown**: a 5 px press on Volume selects it, a 6 px press selects it
 *and* starts the scroll, and a main-pane plot click selected the main series
 (`_seriesId`) rather than an empty selection. M1's
@@ -538,8 +538,8 @@ reset (`_handleDoubleClick` has no `inTimeAxis` branch; M23 has no G row).
 | --- | --- | --- |
 | G3 “no `/100` notch model” | `zoomFactor` already divides `deltaY` by 100; line/page are converted to px first, so zoom notches are partly correct. The pan path is the one that uses raw px. | “The notch model exists only for zoom; pan uses raw px. Unify both and fix line/page pan scaling.” |
 | G17 “partially consumed by `chart.ts`” | At baseline, `chart.ts` has **no** `core/shortcuts` import; the registry is consumed by `demo/ui/ui.js` and `context-menu.js`, not the engine. | “The shell consumes it; the engine consumes none. Make it the single matcher for both.” (The working tree now imports `SHORTCUTS` due to concurrent T00 work; re-check after rebase.) |
-| G11 “no pinch gating against axis/handle drags” | The second-pointer block sets `panning`, `_axisDrag`, and `_handleDrag` to null, so pinch **preempts** them. There is no explicit gate, but there is no simultaneous conflict either. | “Pinch preempts axis/handle rather than gating; add the TV-style start guard and price two-point scale.” |
-| G15 / M32 pane-separator double-click | §3.5 says TV pane separators have no double-click reset (only chart-layout splitters reset); M32 expects “Equalize neighbours” on the pane splitter. Atlas does equalize. | Either TV supports it (fix §3.5) or it is an Atlas-only divergence (label M32 as such). Do not present both as parity. |
+| G11 “no pinch gating against axis/handle drags” | The second-pointer block sets `panning`, `_axisDrag`, and `_handleDrag` to null, so pinch **preempts** them. There is no explicit gate, but there is no simultaneous conflict either. | “Pinch preempts axis/handle rather than gating; add the reference-style start guard and price two-point scale.” |
+| G15 / M32 pane-separator double-click | §3.5 says reference pane separators have no double-click reset (only chart-layout splitters reset); M32 expects “Equalize neighbours” on the pane splitter. Atlas does equalize. | Either reference supports it (fix §3.5) or it is an Atlas-only divergence (label M32 as such). Do not present both as parity. |
 | E6 “price-axis double-click inferred” | Static `reset()` and live reset both confirm it. | Upgrade to observed; keep M22. |
 | E15 “no overscroll/rubber/spring” | The negative search is bounded and the dossier labels it inferred, but §3.3 states “There is no vertical rubber band” more strongly, and the execution board still says “Implement: Overscroll/spring.” | “No overscroll found in the captured build by a bounded string search; not a runtime proof. Recommend no spring unless product explicitly asks; reconcile the board bullet.” |
 | “up to a 5 px jump” (G1) | Atlas applies the full delta at the crossing: 5 px at the current `>=5` threshold and 6 px at a 6 px crossing. The dossier's “up to 5 px” understates the current 6 px case. | “Up to `threshold` px (6 px after the fix), not 5 px.” |
@@ -569,17 +569,17 @@ current worktree is not used.
 | G2 | `core/gestures.ts:45` `classifyWheel` | Per-event 3:1 on normalized px; Shift pan uses `dx = dy` only when `dx===0`; no accumulator | Confirmed | Add 100 ms totals and non-mac swap/negate. |
 | G3 | `core/gestures.ts:32` `normalizeWheelDelta` | Line 32 / page 120 px; no `/100`; `zoomFactor` does `/100` | **Partial** | Pan is raw px; zoom already uses notches. |
 | G4 | `chart.ts:2486` `_handleWheel` | Pan `-decision.dx` (1:1); zoom `zoomAt(factor, point.x)`; price wheel `exp(-dy*.0015)` clamp .2–5 | Confirmed | Add 80 px/notch, plain right-offset vs Mod anchor, 15 px price-wheel anchor. |
-| G5 | `chart.ts:2766` `_updateAxisDrag` | Price `exp(Δy*.006)` half-range; time `exp(Δx*.006)` then `zoomAt` | Confirmed | TV time formula is inverted in sign; fix and test direction. |
+| G5 | `chart.ts:2766` `_updateAxisDrag` | Price `exp(Δy*.006)` half-range; time `exp(Δx*.006)` then `zoomAt` | Confirmed | reference time formula is inverted in sign; fix and test direction. |
 | G6 | `chart.ts:2533` `_handleDoubleClick` | Drawing/study settings; price-scale reset; `toggleMaximizePane` for any inside-plot pane; `resetView` unreachable; no time-axis branch; no Mod variant | **Rejected** | Keep maximize; add Mod+collapse and time-axis reset; delete the resetView claim. |
 | G7 | `chart.ts:2788` `_handleKeyDown` | Hardcoded; tag guard; Shift+arrows crosshair; arrows 52 px; `+/-` 1.18; no `matchShortcut` import | Confirmed | Drive from `SHORTCUTS`/`matchShortcut`; 1 bar; repeat; Mod zoom; drawing move. |
 | G8 | `chart.ts:2137` `_dataPointAt` | 7 px magnet to OHLC of the x-index bar | Confirmed | Add 50 px weak / strong / study plots. |
-| G9 | `chart.ts:2029` `_updateCursor` | `grab`/`grabbing`; alert-trash `pointer`; handle `default`; drawing body `move`; else `crosshair` | Confirmed | Match TV's `pointer`/`ns-resize`/`ew-resize`/`text`/`eraser`/`zoom-in`/`none`. |
-| G10 | `chart.ts:2163` `_handlePointerDown` | Separate `panning`/`_axisDrag`/`_handleDrag`/`_pinch`; drawings select on pointerdown; plot click clears on pointerup via `_selectAt` | **Partial** | Introduce one session; separate press-selection/clear from release-click. TV selects `_seriesId` on a main-pane plot click; M1 expects empty. |
+| G9 | `chart.ts:2029` `_updateCursor` | `grab`/`grabbing`; alert-trash `pointer`; handle `default`; drawing body `move`; else `crosshair` | Confirmed | Match reference's `pointer`/`ns-resize`/`ew-resize`/`text`/`eraser`/`zoom-in`/`none`. |
+| G10 | `chart.ts:2163` `_handlePointerDown` | Separate `panning`/`_axisDrag`/`_handleDrag`/`_pinch`; drawings select on pointerdown; plot click clears on pointerup via `_selectAt` | **Partial** | Introduce one session; separate press-selection/clear from release-click. reference selects `_seriesId` on a main-pane plot click; M1 expects empty. |
 | G11 | `chart.ts:2692` `_updatePinch` | Zooms at midpoint and pans by midpoint translation; second pointer clears pan/axis/handle; no price two-point scale; no `handleScale.pinch` option | **Partial** | Preemption exists; explicit gating and price pinch missing. |
 | G12 | `chart.ts:2733` `_startInertia` | `momentum` opt-in; `-6..6 px/ms`; 140 ms half-life; reduced-motion guard | Confirmed | Keep opt-in; do not copy a DPR-scaled kinetic model. |
 | G13 | `core/drawings.ts:725` `CommandStack` (cited 734) | `run/undo/redo/clear`; unbounded arrays; no begin/commit/abort/merge | Confirmed | Class starts at 725; 734 is inside it. Add transactions and a bound. |
 | G14 | `chart.ts:2459` `_cancelInteraction` | Clears pan/axis/handle/pinch; reverts handle; drops pending; pan viewport not reverted | Confirmed | Add transaction cancel semantics; lost-capture armed guard below. |
-| G15 | `demo/ui/pane-chrome.js:365` splitter | Host pointer drag; per-move delta; no undo; keyboard ±16; double-click equalize; engine `PANE_MIN_HEIGHT=72` | Confirmed | TV clamps at 30 px; add one undo, Escape/blur cancel, touch select-then-drag. Workspace splitter not covered. |
+| G15 | `demo/ui/pane-chrome.js:365` splitter | Host pointer drag; per-move delta; no undo; keyboard ±16; double-click equalize; engine `PANE_MIN_HEIGHT=72` | Confirmed | reference clamps at 30 px; add one undo, Escape/blur cancel, touch select-then-drag. Workspace splitter not covered. |
 | G16 | `demo/ui/ui.js:1930/1932` context menu | Shell `app` contextmenu; engine emits nothing; no right-click tool cancel | Confirmed | Engine emits surface+hit; right-click cancels creation/zoom. |
 | G17 | `core/shortcuts.ts:383` `SHORTCUTS` | Complete registry; consumed by `demo/ui/ui.js`/`context-menu.js`; baseline `chart.ts` imports none | **Partial** | “Partially” should be “shell consumes, engine does not.” The concurrent worktree now imports `SHORTCUTS` (likely T00); rebase. |
 | G18 | `chart.ts:1518` `_bind` | Pointer/wheel/dblclick on overlay canvas; keydown on host; no contextmenu | Confirmed | Bind per surface or route by hit surface. |
@@ -698,7 +698,7 @@ splitter or explicitly defer it to T09.
 3. Selection snapshots (§8.5).
 4. Style coalescing/merge windows: T08's 350 ms style debounce is a separate
    policy from the transaction merge window (T07 suggests 400 ms; the observed
-   TV price-scale merge is 1000 ms). Pick one policy per command class; do not
+   reference price-scale merge is 1000 ms). Pick one policy per command class; do not
    let each track invent one.
 5. `source-drag`/`box-select` phase names and ownership.
 
@@ -786,7 +786,7 @@ ownership dispute.
 | “5 px is a click” | **Confirmed for source selection** | 5 px press selects the Volume source; 6 px press selects and scrolls. The release-click handler is suppressed at 5–6, a separate path. |
 | Empty-plot click clears selection (M1) | **Rejected / needs clarification** | A main-pane plot click selected `_seriesId`, not an empty selection. Define what “empty” means and whether main-series selection counts. |
 | “Kinetic scaling by DPR” | **Rejected** | Divisor is bar spacing. |
-| 400 ms merge window | **Rejected for parity** | TV's price-wheel command merges within 1000 ms; the price-axis drag does not set the merge flag. Use 1000 ms for the wheel and decide the drag policy separately. |
+| 400 ms merge window | **Rejected for parity** | reference's price-wheel command merges within 1000 ms; the price-axis drag does not set the merge flag. Use 1000 ms for the wheel and decide the drag policy separately. |
 | “No overscroll/spring” as a hard fact | **Weakened** | Bounded string search only; no runtime clamp-edge probe. Keep it as an inferred negative, not a guarantee. |
 
 **Clean-room:** this review read target bytes and observed target behavior; it
@@ -805,7 +805,7 @@ review document contains only behavior descriptions and short constants.
 
 **Material discrepancies:**
 
-1. §3.9/§5.3/M1/M7: TV selects on pointerdown; a 5 px/6 px press on a source
+1. §3.9/§5.3/M1/M7: reference selects on pointerdown; a 5 px/6 px press on a source
    selects it (6 px also scrolls), and a main-pane plot click selected
    `_seriesId` rather than empty. The dossier's “drag never changes selection”
    and M1's `hasSelection=false` need correction. (The 5 px click itself is
@@ -826,6 +826,6 @@ review document contains only behavior descriptions and short constants.
 
 **Round-1 disposition (superseded by §0):** no, not at round 1. The round-1
 model was close and the evidence base sound, but the dossier needed the P0
-corrections and a focused re-review. No new TradingView capture was required.
+corrections and a focused re-review. No new reference platform capture was required.
 The re-check in §0 now records PASS after those corrections and the seven
 errata.

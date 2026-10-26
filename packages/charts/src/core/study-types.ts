@@ -30,7 +30,7 @@ export type StudyScaleContribution = "auto" | "none" | "price";
 /** How a study depends on the visible range or a stable anchor. */
 export type StudyViewportDependency = "none" | "visible-range" | "anchor";
 
-/** TradingView-compatible display-target bitmask. */
+/** reference-compatible display-target bitmask. */
 export const StudyPlotDisplayTarget = {
   None: 0,
   Pane: 1,
@@ -43,7 +43,7 @@ export const StudyPlotDisplayTarget = {
 export type StudyPlotDisplayTarget = number;
 
 /**
- * Explicit plot/output renderers. The first group mirrors Deepvue's authored
+ * Explicit plot/output renderers. The first group mirrors legacy platform's authored
  * output model; `line-breaks`/`step-breaks`/`step-diamonds`/`area-breaks`
  * are Atlas extensions. `band`/`steps`/`markers` remain accepted legacy names.
  */
@@ -71,7 +71,7 @@ export type StudyPlotType =
   | "markers";
 export type NormalizedStudyPlotType = Exclude<StudyPlotType, "band" | "steps" | "markers" | "step">;
 
-/** Deepvue-compatible marker shapes. */
+/** legacy platform-compatible marker shapes. */
 export type StudyMarkerShape =
   | "arrow_up"
   | "arrow_down"
@@ -86,12 +86,12 @@ export type StudyMarkerShape =
   | "label_up"
   | "label_down";
 
-/** Deepvue-compatible marker/character locations. */
+/** legacy platform-compatible marker/character locations. */
 export type StudyMarkerLocation = "above_bar" | "below_bar" | "top" | "bottom" | "absolute";
 
 /**
  * Positioned-label styles. Bubble labels use the `label_*` family; the
- * remaining entries are TradingView/Pine shape-label and text-label styles.
+ * remaining entries are reference platform/Pine shape-label and text-label styles.
  */
 export type StudyLabelStyle =
   | "label_up"
@@ -251,7 +251,7 @@ export interface StudyLevel {
   valueParam?: string;
 }
 
-/** Static horizontal band output (Deepvue `band`). */
+/** Static horizontal band output (legacy platform `band`). */
 export interface StudyBand {
   upper: number;
   lower: number;

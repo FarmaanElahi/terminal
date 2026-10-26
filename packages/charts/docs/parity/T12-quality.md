@@ -4,12 +4,12 @@
 **Owner:** T12 research (analysis-only round)  
 **Verifier:** Gate A reviewer — PASS (2026-10-24)  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F8, P6)  
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T12)  
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T12)  
 **Gate A review:** `docs/parity/reviews/T12-analysis.md` (CONDITIONAL PASS; fixes 1–10 applied; final PASS 2026-10-24)  
 **Baseline:** `0392189` for the gap map; chart code unchanged since `215cf03`; docs HEAD `e9205bc`  
 **Measurement build:** `packages/charts/dist/atlas-chart.html` (566.3 KiB, built 2026-10-24)  
 **Local-only evidence:** `.parity-evidence/verify-t12/` (git-ignored; no target assets committed)  
-**Clean-room:** behavior and measurements only. TradingView screenshots were inspected locally and are not committed. No source, test, config, app, or capture file was modified.
+**Clean-room:** behavior and measurements only. Reference platform screenshots were inspected locally and are not committed. No source, test, config, app, or capture file was modified.
 
 ---
 
@@ -34,14 +34,14 @@
 - Re-deriving chart-type semantics (T04), drawing geometry (T08), study math
   (T05), UI chrome parity (T09), persistence model (T10), or release cutover
   (T13). T12 measures and gates those tracks; it does not replace their specs.
-- Treating TradingView as a pixel source. The live site is not reproducible and
+- Treating reference platform as a pixel source. The live site is not reproducible and
   its data changes between loads (§2.3, E8).
 
 ### Questions
 
 | # | Question | Answer location |
 | --- | --- | --- |
-| Q1 | What is TradingView's visual/interaction quality bar? | §3.1–§3.4 |
+| Q1 | What is reference platform's visual/interaction quality bar? | §3.1–§3.4 |
 | Q2 | How do we make goldens deterministic and non-brittle? | §5 |
 | Q3 | What accessibility semantics and tests are required? | §6 |
 | Q4 | What are comparable frame budgets, and what should be measured? | §7 |
@@ -53,14 +53,14 @@
 
 1. Static source read of the chart, renderer, demo, tests, CI, and existing
    evidence at `215cf03`/`e9205bc`.
-2. Controlled live probes of `https://www.tradingview.com/chart/` in headless
+2. Controlled live probes of `#reference-documentation in headless
    Chromium 156 at 1440×1000, DPR 1, `en-US`, `UTC`, anonymous.
 3. Controlled Atlas probes against the built `file://` page at 1440×960 and
    mobile device descriptors, DPR 1/2/3, with 2k and 50k bars, 50 studies, 500
    drawings, CPU 4×.
 4. Determinism experiments: repeated screenshots in the same page, across
-   reloads, across DPRs, across Chromium/WebKit, and against live TradingView.
-5. Public documentation for the TradingView Charting Library accessibility
+   reloads, across DPRs, across Chromium/WebKit, and against live reference platform.
+5. Public documentation for the reference platform Charting Library accessibility
    contract and the Lightweight Charts accessibility plugin.
 
 ---
@@ -77,7 +77,7 @@
 | Browser (unavailable) | Firefox 157.0 — launch failed, §8.1 |
 | Atlas viewport | 1440×960 (chart host 1070×852); mobile descriptors Pixel 7 / iPhone 13 / iPad 7 |
 | Atlas fixture | Deterministic demo feed, 2,000 bars (`NVDA` 1D) unless stated; synthetic 50k fixture for stress |
-| TradingView viewport | 1440×1000 (pane 970×891); anonymous, no account, no saved layout |
+| reference platform viewport | 1440×1000 (pane 970×891); anonymous, no account, no saved layout |
 | Timezone / locale | `UTC` for raw timestamps, `America/New_York` for Atlas session runs, `en-US` |
 | CPU throttle | CDP `Emulation.setCPUThrottlingRate` 1× and 4× |
 | Raw evidence | `.parity-evidence/verify-t12/*.json`, `*.log`; screenshots local-only |
@@ -86,14 +86,14 @@
 
 | ID | Claim | Evidence | Authority | Confidence | Limitations |
 | --- | --- | --- | --- | --- | --- |
-| E1 | TradingView chart widget is 7 canvases (pane base/top, price-axis base/top, time-axis base/top, corner); page total 21 canvases | `tv-structure.json` | `controlled-replay` | observed | Anonymous public chart; watchlist adds unrelated canvases |
-| E2 | TradingView pane is 970×891 at 1440×1000; price axis 64 px, time axis 28 px | `tv-structure.json` | `controlled-replay` | observed | One viewport/theme |
-| E3 | TradingView light tokens: bg `#FFFFFF`, grid `#D1D1D1`, up `#089981`/wick `#92D2CC`, down `#F23645`/wick `#F7A9A7`, crosshair `#9C9C9C` | `tv-stable-1.png`, `tv-crosshair-a.png` pixel histograms | `controlled-replay` | observed | Dark theme not reachable anonymously |
-| E4 | TradingView crosshair is dashed, snaps to a bar, updates legend OHLC, shows price/time chips; a ~1.2 s press-and-hold opens a detailed OHLC/volume popup | `tv-crosshair-a.png`, `tv-hold.png`, `tv-probe4.json` | `controlled-replay` | observed | Timing threshold inferred from 1.2 s hold |
-| E5 | TradingView has no Tab stops in the chart page until `Alt+Z`; `Alt+Z` enters a keyboard navigation mode, after which Tab/arrow moves focus and Enter activates | `tv-probe2.json` tab order, `altz.log`, `tv-altz.png` | `controlled-replay` | observed | Public site, not the embeddable widget |
-| E6 | TradingView exposes the chart as `role="region"` named “Chart #1”; the pane canvas has `aria-label="Chart for BATS:AAPL, 1 day"` but no tabindex/role; 26 `aria-live` nodes exist elsewhere on the page | `tv-probe2.json`, `tv-probe3.json` | `controlled-replay` | observed | AX tree of the full app, not only the chart |
-| E7 | TradingView at DPR 1/2 ran pan/crosshair/zoom with no long tasks; 4× CPU still produced 16.7 ms rAF cadence | `compare-perf.json`, `tv-probe2.json` | `controlled-replay` | observed | Headless rAF is vsync-locked; CPU time is the useful signal |
-| E8 | Live TradingView pixels and data are not reproducible: a 20×18 px badge differed on 0.037% of pixels between captures, and the visible quote changed across loads (266.80 → 347.73 → 294.30) | `determinism.json`; `tv-crosshair-a.png`, `tv-drawing.png`, `tv-hold.png` | `controlled-replay` | observed | Market data and widget state are external |
+| E1 | reference platform chart widget is 7 canvases (pane base/top, price-axis base/top, time-axis base/top, corner); page total 21 canvases | `reference-structure.json` | `controlled-replay` | observed | Anonymous public chart; watchlist adds unrelated canvases |
+| E2 | reference platform pane is 970×891 at 1440×1000; price axis 64 px, time axis 28 px | `reference-structure.json` | `controlled-replay` | observed | One viewport/theme |
+| E3 | reference platform light tokens: bg `#FFFFFF`, grid `#D1D1D1`, up `#089981`/wick `#92D2CC`, down `#F23645`/wick `#F7A9A7`, crosshair `#9C9C9C` | `reference-stable-1.png`, `reference-crosshair-a.png` pixel histograms | `controlled-replay` | observed | Dark theme not reachable anonymously |
+| E4 | reference platform crosshair is dashed, snaps to a bar, updates legend OHLC, shows price/time chips; a ~1.2 s press-and-hold opens a detailed OHLC/volume popup | `reference-crosshair-a.png`, `reference-hold.png`, `reference-probe4.json` | `controlled-replay` | observed | Timing threshold inferred from 1.2 s hold |
+| E5 | reference platform has no Tab stops in the chart page until `Alt+Z`; `Alt+Z` enters a keyboard navigation mode, after which Tab/arrow moves focus and Enter activates | `reference-probe2.json` tab order, `altz.log`, `reference-altz.png` | `controlled-replay` | observed | Public site, not the embeddable widget |
+| E6 | reference platform exposes the chart as `role="region"` named “Chart #1”; the pane canvas has `aria-label="Chart for BATS:AAPL, 1 day"` but no tabindex/role; 26 `aria-live` nodes exist elsewhere on the page | `reference-probe2.json`, `reference-probe3.json` | `controlled-replay` | observed | AX tree of the full app, not only the chart |
+| E7 | reference platform at DPR 1/2 ran pan/crosshair/zoom with no long tasks; 4× CPU still produced 16.7 ms rAF cadence | `compare-perf.json`, `reference-probe2.json` | `controlled-replay` | observed | Headless rAF is vsync-locked; CPU time is the useful signal |
+| E8 | Live reference platform pixels and data are not reproducible: a 20×18 px badge differed on 0.037% of pixels between captures, and the visible quote changed across loads (266.80 → 347.73 → 294.30) | `determinism.json`; `reference-crosshair-a.png`, `reference-drawing.png`, `reference-hold.png` | `controlled-replay` | observed | Market data and widget state are external |
 | E9 | Atlas renders 4 canvases at 1070×852 DPR 1; backing exactly 2140×1704 at DPR 2; at DPR 3 the backing stays 2140×1704 (fixed 2× cap) while the screenshot is 3×, i.e. CSS upscaling | `atlas-probe.json`, `determinism.json`, `dpr3.json` | `controlled-replay` | observed | Chromium; WebKit same at DPR 1/2; DPR 3 not separately re-probed in WebKit |
 | E10 | Atlas host is `role="application"`, `tabindex="0"`, named, with a polite/atomic live region; canvases are `aria-hidden`; AX tree has 0 canvas nodes and 1 application node | `atlas-probe.json`, `ax-tree.log`, `ax-tree2.log` | `controlled-replay` | observed | Demo sets the host label; core default is generic |
 | E11 | Atlas chart host passes axe with 0 violations; axe reports 21 DOM nodes whose contrast it cannot resolve (canvas pixels are out of scope); full page has 3 violations and the settings dialog has 3 more | `axe-scoped.log`, `axe-nodes.log`, `axe-dialog.log` | `controlled-replay` | observed | axe-core 4.10.2; “incomplete” is not a pass for canvas content |
@@ -107,11 +107,11 @@
 | E18 | Current visual suite captures 65 screenshots at DPR 1 and records hashes, but has no baseline comparison, scenario metadata, DPR variants, or browser variants | `dist/visual-manifest.json`, `scripts/verify.mjs` | `shipped-artifact` | observed | The manifest hashes 65/65 current files, so it is internally consistent |
 | E19 | Atlas commit light-theme capture contains two axis labels drawn on top of each other (`50.00` and `50.00%`) at the main/RSI pane boundary | `shot-theme-light.png`, crop `crop-collision2.png` | `shipped-artifact` | observed | Exact verify scenario is not recorded; see §14 U6 |
 | E20 | Atlas docs already require deterministic fixtures, DPR 1/2, three viewports, and a golden manifest; no code implements the policy | `docs/02-rendering.md` §18, `docs/04-testing.md` §7, `docs/04-testing.md` §3.3 | `shipped-artifact` | observed | Doc test counts drift (203 vs current 300) |
-| E21 | Charting Library documents `Alt+Z` keyboard entry, Tab/arrow navigation, WCAG 2.2 AA color claim, VoiceOver/Narrator/JAWS/NVDA support, and opt-in ARIA descriptions (English only) | TradingView accessibility docs | `external-service` | observed | Vendor claim; not independently audited |
+| E21 | Charting Library documents `Alt+Z` keyboard entry, Tab/arrow navigation, WCAG 2.2 AA color claim, VoiceOver/Narrator/JAWS/NVDA support, and opt-in ARIA descriptions (English only) | reference platform accessibility docs | `external-service` | observed | Vendor claim; not independently audited |
 | E22 | Lightweight Charts has no built-in accessibility and ships an opt-in plugin covering keyboard navigation, ARIA markup, and screen-reader announcements | Lightweight Charts a11y tutorial / v5.2.1 release | `external-service` | observed | Reference model, not the Advanced Charts product; the `dataScope: 'visible'` detail was not confirmed on the tutorial page |
 | E23 | Light theme `--faint` is `#988F7F` on `#F7F4EC` = 2.91:1 (venue/exchange text); `pane-indicator__menu` is 17×15 | `dom-probe.json`, token math | `controlled-replay` | observed | Same light-token family as E11/B2; measured from CSS variables, not canvas pixels |
 
-### 2.3 Live TradingView measurements
+### 2.3 Live reference platform measurements
 
 **Anatomy (1440×1000, DPR 1, anonymous):**
 
@@ -130,7 +130,7 @@ DPR behavior at 2× and 3× is already recorded in T03: pane `970×891 → 1940�
 
 **Visual tokens (light theme, sampled from rendered pixels):**
 
-| Token | TradingView | Contrast |
+| Token | reference platform | Contrast |
 | --- | --- | --- |
 | Background | `#FFFFFF` | — |
 | Grid | `#D1D1D1` | 1.53:1 on white (decorative) |
@@ -140,7 +140,7 @@ DPR behavior at 2× and 3× is already recorded in T03: pane `970×891 → 1940�
 | Crosshair | `#9C9C9C`, dashed | 2.75:1 on white |
 | Price-axis label font | ~11 px, system stack | — |
 
-TradingView uses a two-tone candle (saturated body, pastel wick). Atlas deliberately uses one hue per direction. This is a visual-quality difference, not a correctness defect; it belongs in the reviewed golden set, not in a pixel-parity claim.
+reference platform uses a two-tone candle (saturated body, pastel wick). Atlas deliberately uses one hue per direction. This is a visual-quality difference, not a correctness defect; it belongs in the reviewed golden set, not in a pixel-parity claim.
 
 **Keyboard and accessibility model:**
 
@@ -149,7 +149,7 @@ TradingView uses a two-tone candle (saturated body, pastel wick). Atlas delibera
 - `Alt+Z` enters navigation mode; focus lands on the symbol button
   (`tabindex="0"`), and Tab/arrow moves through the toolbar; Enter activates.
 - The focus ring is a high-contrast blue/red double ring around the focused
-  control (`tv-altz.png`).
+  control (`reference-altz.png`).
 - The pane canvas is not focusable and has no `role`; only an `aria-label`.
 - Charting Library docs state keyboard navigation is available (Alt+Z default,
   Tab with `accessible_keyboard_shortcuts`), color is WCAG 2.2 AA, and screen
@@ -220,20 +220,20 @@ The stress fixture adds 50 studies on top of the default volume band, so the
 evaluations count is 51. The requirement is “50 studies”; the extra band makes
 the measurement conservative.
 
-**CPU per interaction-second (same protocol as TradingView):**
+**CPU per interaction-second (same protocol as reference platform):**
 
 | Target | DPR | Pan task/s | Per MP | Crosshair task/s | Per MP |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| TradingView | 1 | 0.472 | 0.547 | 0.371 | 0.429 |
+| reference platform | 1 | 0.472 | 0.547 | 0.371 | 0.429 |
 | Atlas | 1 | 0.230 | 0.241 | 0.155 | 0.163 |
-| TradingView | 2 | 0.724 | 0.837 | 0.420 | 0.485 |
+| reference platform | 2 | 0.724 | 0.837 | 0.420 | 0.485 |
 | Atlas | 2 | 0.320 | 0.335 | 0.209 | 0.219 |
 
 Atlas uses ≈2.3× less main-thread CPU per megapixel for pan and ≈2.6× less for
 crosshair at DPR 1, and ≈2.5×/2.2× at DPR 2. Both figures include page chrome
-(watchlist/sidebar on TradingView, workspace panel on Atlas), not only the chart
+(watchlist/sidebar on reference platform, workspace panel on Atlas), not only the chart
 canvas. This is the most defensible “comparable budget” statement available
-without a TradingView 50k dataset: Atlas has more headroom, not less, at
+without a reference platform 50k dataset: Atlas has more headroom, not less, at
 comparable pixel area.
 
 ### 2.5 Determinism experiments
@@ -245,8 +245,8 @@ comparable pixel area.
 | Atlas DPR 2, same page + reloads | 100% | 0% | 0% | 0% | 0 | none |
 | Atlas DPR 3, same page + reloads | 100% | 0% | 0% | 0% | 0 | none |
 | `shot-initial.png` vs fresh capture | 99.989% | 0.0107% (148 px) | — | — | 110 | 27×9 px clock only |
-| TradingView, same page, 3 captures | 99.963% | 0.037% | 0.033% | 0% | 4–18 | 20×18 px badge |
-| TradingView, fresh vs reload | 99.963% | 0.037% | 0.033% | 0% | 14 | same badge |
+| reference platform, same page, 3 captures | 99.963% | 0.037% | 0.033% | 0% | 4–18 | 20×18 px badge |
+| reference platform, fresh vs reload | 99.963% | 0.037% | 0.033% | 0% | 14 | same badge |
 | Atlas Chromium vs WebKit, DPR 1 | 99.065% | 0.644% | 0.396% | 0.266% | 218 | text/edges |
 | Atlas Chromium vs WebKit, DPR 2 | 99.528% | 0.337% | 0.296% | 0.222% | 218 | text/edges |
 
@@ -257,7 +257,7 @@ Conclusions:
    DPR 3 is deterministic but not a true 3× raster (see E9).
 2. **Cross-engine: per-engine baselines or a tolerant structural compare.**
    A 0.1% threshold would fail legitimate WebKit output.
-3. **Dynamic chrome must be masked, not tolerated globally.** The TradingView
+3. **Dynamic chrome must be masked, not tolerated globally.** The reference platform
    badge and the Atlas clock are tiny, but a global 0.1% threshold would hide
    real regressions elsewhere.
 4. **Fonts are the largest portability risk.** The chart hardcodes
@@ -278,18 +278,18 @@ Conclusions:
 - `mobile.log` `touchPan` row: synthetic pointer dispatch fails
   `setPointerCapture` without an active pointer. Real CDP touch pan is in
   `touch.log` (1855 → 1814.46 in the review; 1855 → 1915.81 in the author run).
-- `tv-crosshair-a.png`: the price/time chips are obscured by the onboarding
+- `reference-crosshair-a.png`: the price/time chips are obscured by the onboarding
   tooltip; they are observed-but-not-retained. The dashed crosshair and legend
   OHLC are retained.
 
 ### 2.6 Public references
 
-- TradingView Charting Library accessibility:
-  <https://www.tradingview.com/charting-library-docs/latest/configuration/accessibility>
+- Reference platform Charting Library accessibility:
+  <#reference-documentation>
   — Alt+Z keyboard entry, Tab/arrow navigation, WCAG 2.2 AA claim, screen-reader
   support, opt-in ARIA descriptions (English only).
 - Lightweight Charts accessibility tutorial and v5.2.1 accessibility plugin:
-  <https://tradingview.github.io/lightweight-charts/tutorials/a11y/intro>
+  <#reference-documentation>
   — explicitly no built-in accessibility; the plugin packages keyboard
   navigation, ARIA markup, announcements, and `dataScope: 'visible'`.
 - T03 render dossier for DPR/hpr/vpr and paint-count evidence.
@@ -300,7 +300,7 @@ Conclusions:
 
 ---
 
-## 3. TradingView behavior model and quality bar
+## 3. Reference platform behavior model and quality bar
 
 ### 3.1 Anatomy and geometry
 
@@ -320,12 +320,12 @@ golden cannot assume per-pane canvas boundaries.
 
 A chart passes the visual bar when all of the following hold at DPR 1, 2, and 3:
 
-| # | Invariant | TradingView evidence | Atlas current |
+| # | Invariant | reference platform evidence | Atlas current |
 | --- | --- | --- | --- |
 | V1 | 1 px grid/axis strokes land on half-pixels, no blur | Observed crisp 1 px grid; T03/T07 device-pixel work | Implemented (`Math.round(x)+0.5`); verified visually |
 | V2 | Candle body and wick share one device-pixel center | T07 candle geometry | Implemented (`bar-width.ts`) |
 | V3 | Backing store equals CSS × effective DPR, no CSS stretch | T03 DPR matrix | Implemented up to the fixed 2× cap |
-| V4 | Axis labels never overlap each other, chips, or the last-price label | Observed 27 price labels; TV skips near last price | Mostly; one collision in the committed light capture (E19) |
+| V4 | Axis labels never overlap each other, chips, or the last-price label | Observed 27 price labels; reference skips near last price | Mostly; one collision in the committed light capture (E19) |
 | V5 | Text roles meet WCAG AA; chart marks meet 3:1 where meaningful | Vendor claims WCAG 2.2 AA | Dark passes; light fails on muted axis/legend text (§6) |
 | V6 | Crosshair is visually distinct but subordinate to data | `#9C9C9C` dashed on white | Implemented; Atlas crosshair contrast is higher |
 | V7 | Theme switch repaints every layer with one coherent palette | Observed theme classes on the widget | Canvas yes; demo chrome can drift (§6) |
@@ -333,7 +333,7 @@ A chart passes the visual bar when all of the following hold at DPR 1, 2, and 3:
 | V9 | Pane boundaries, splitters, and headers align to integer pixels | Observed pane stack | Implemented; needs DPR goldens |
 | V10 | Watermark, volume band, and legend do not occlude the last bar | Observed | Implemented; 320 px layout overlaps (§3.6) |
 
-TradingView's two-tone candle (body `#089981`, wick `#92D2CC`) is a deliberate
+reference platform's two-tone candle (body `#089981`, wick `#92D2CC`) is a deliberate
 depth cue (inferred from the rendered palette; no vendor spec was read). Atlas
 uses one colour per direction. Do not add a pixel-parity gate for this; record
 it as an intentional visual difference in the golden review.
@@ -359,15 +359,15 @@ Surface-specific bar (observed live unless marked “docs”):
 | I3 | Wheel is normalized and axis-locked; zoom pins the bar under the cursor | docs/16 |
 | I4 | Sub-bar crosshair movement repaints only the top layer; bar-boundary movement repaints base | T03 paint matrix |
 | I5 | Crosshair snaps to nearest bar; horizontal line is pane-local | Live observation; T02 |
-| I6 | Long press (desktop) opens detailed values; touch long-press enters tracking | Live observation (`tv-hold.png`); docs/16 |
+| I6 | Long press (desktop) opens detailed values; touch long-press enters tracking | Live observation (`reference-hold.png`); docs/16 |
 | I7 | Escape cancels pending drawing/selection/drag; blur/cancel never leaves a stuck drag | Atlas reliability probe (E17) |
 | I8 | Keyboard can pan, zoom, inspect, draw, undo; shortcuts are ignored in inputs | Atlas probe (E12) |
 | I9 | A modal traps focus and restores it to the trigger on close | Atlas probe (E12) |
-| I10 | Focus is always visible with ≥3:1 contrast against its background | TradingView uses a high-contrast double ring; Atlas light `#2F6EB5` is 4.27:1 on the app and 4.75:1 on the chart; dark is 9.23:1 |
+| I10 | Focus is always visible with ≥3:1 contrast against its background | reference platform uses a high-contrast double ring; Atlas light `#2F6EB5` is 4.27:1 on the app and 4.75:1 on the chart; dark is 9.23:1 |
 
 ### 3.4 Accessibility model
 
-TradingView's public chart uses a **mode-based** keyboard model: nothing in the
+reference platform's public chart uses a **mode-based** keyboard model: nothing in the
 chart is tabbable until `Alt+Z`; then the toolbar becomes a keyboard-navigable
 region. The canvas has only an `aria-label`; there is no semantic data mirror
 for the series. The Charting Library adds optional ARIA descriptions behind
@@ -395,7 +395,7 @@ The public chart at 0.86 MP, DPR 1, default data used 0.37–0.47 task-seconds p
 interaction-second, with no long tasks, and still held 16.7 ms under 4× CPU.
 Atlas at 0.95 MP uses 0.16–0.23 task-seconds per interaction-second, and its
 50k/50-study/500-drawing stress renders in 4.3–5.1 ms p95 at DPR 1
-(12.4–13.1 ms at 4×). The quality bar is therefore not “match TradingView's
+(12.4–13.1 ms at 4×). The quality bar is therefore not “match reference platform's
 milliseconds”; it is:
 
 - long-task median 0 >50 ms during pan/zoom/crosshair; allow one outlier per
@@ -601,7 +601,7 @@ generated from timestamps.
 | Cross-engine (if not using per-engine baselines) | ≤0.75% of pixels >8; ≤0.4% >32; **max channel ≤64** | ≤1 px; axes/legend/last-bar crops: ≤0.25% >8, 0 px bbox shift, no missing primitive (colour-region count within ±2%) | Structural smoke only, with a written waiver |
 | Test font missing | **Fail** — do not compare | n/a | Always |
 | Responsive layout | No overlap between text boxes; no clipped text; no horizontal overflow | Exact DOM rects for shell | 320–1440 |
-| Live TradingView reference | Never pixel-gated | Qualitative checklist only | Analysis |
+| Live Reference platform | Never pixel-gated | Qualitative checklist only | Analysis |
 
 The region bounds are deliberately stricter than the global percentage: a
 missing candle row, shifted axis, or omitted last-price chip must fail even when
@@ -1200,7 +1200,7 @@ the OFL (Inter) font and re-baselines.
 
 **Goldens:** five 1070×852 chart-host PNGs under
 `tests/visual/baselines/chromium/`. They are provisional and must be refreshed
-after T03 exact DPR and T09 theme tokens. Atlas captures only; no TradingView
+after T03 exact DPR and T09 theme tokens. Atlas captures only; no reference platform
 asset is committed. R7 changed only the setup path for `chart-type-switch` to
 `chart.setChartType("line")`; all five baselines remained byte-identical. The
 `selectOption` UI path is covered by the separate non-golden
@@ -1252,7 +1252,7 @@ deviation from the §11 work item.
 | Negative control: missing golden with `CI=1` | Fails; no baseline written |
 | `pnpm --filter @terminal/charts test:unit` (Gate A baseline) | 39 files, 300 tests passed, 3.15 s |
 | `pnpm --filter @terminal/charts demo:size` | 566.3 KiB / 576 KiB (decision: raise to 600 in T12.5) |
-| `node .parity-evidence/verify-t12/determinism.mjs` | Atlas 100% identical at DPR 1/2/3; TV 99.963% |
+| `node .parity-evidence/verify-t12/determinism.mjs` | Atlas 100% identical at DPR 1/2/3; reference 99.963% |
 | `node .parity-evidence/verify-t12/stress-perf.mjs` | 50k+51+500 p95 4.3–5.1 ms DPR 1; 12.4–13.1 ms at 4×; one 64 ms outlier in 5 DPR-2 reruns |
 | `node .parity-evidence/verify-t12/reliability.mjs` | pointercancel/blur/resize/DPR/storage-write pass; does **not** test storage reads |
 | `node .parity-evidence/verify-t12/atlas-probe.mjs` | axe host 0 violations; 21 DOM nodes unresolved; storage-read failure (`storageFailure`) |
@@ -1272,7 +1272,7 @@ deviation from the §11 work item.
   dark focus 9.23:1.
 - Keyboard: pan/zoom/inspect/draw/undo pass; host is Tab press 33 (36th static
   focusable); modal trap/restore pass (8 logged samples); shortcut guard pass.
-- Axe: chart host 0 violations; full page 3; dialog 3; TV chart region 2; 21 DOM
+- Axe: chart host 0 violations; full page 3; dialog 3; reference chart region 2; 21 DOM
   contrast nodes axe could not resolve, canvas pixels out of scope.
 - Mobile: DPR ratio 2 on DPR 2.625/3 devices; 28×28 tools; 20×16 legend toggle;
   17×15 indicator menu; real touch pan in `touch.log`.
@@ -1296,7 +1296,7 @@ node .parity-evidence/verify-t12/atlas-probe.mjs
 The verifier should also confirm the 33rd-Tab-stop trace, the 4.27:1 light focus
 ring, the 2.91:1 light `--faint` pair, the 17×15 indicator menu, and the retained
 core-size probe. Spot-check two goldens at 2× zoom (axes, legend, last bar) and
-confirm no TradingView asset is committed.
+confirm no reference platform asset is committed.
 
 ---
 
@@ -1304,8 +1304,8 @@ confirm no TradingView asset is committed.
 
 | ID | Unknown | Why it matters | Next probe | Confidence |
 | --- | --- | --- | --- | --- |
-| U1 | TradingView dark theme palette and exact tokens | Cannot compare dark-theme quality or contrast | Profile → Appearance → Dark with a test account; sample pixels | Low |
-| U2 | TradingView at 50k bars / 50 studies / 500 drawings | The current perf comparison is at ~120 visible bars | Load a symbol with long history or the Charting Library fixture | Low |
+| U1 | reference platform dark theme palette and exact tokens | Cannot compare dark-theme quality or contrast | Profile → Appearance → Dark with a test account; sample pixels | Low |
+| U2 | reference platform at 50k bars / 50 studies / 500 drawings | The current perf comparison is at ~120 visible bars | Load a symbol with long history or the Charting Library fixture | Low |
 | U3 | Real iOS WKWebView / Android WebView behavior | Emulation does not cover safe areas, GPU, memory | BrowserStack/LambdaTest on 2 devices each | Low |
 | U4 | Firefox canvas/DPR behavior | No measurement; launch failed locally | Run in official Playwright Docker image | Low |
 | U5 | Fractional DPR 1.25/1.5 goldens | T03 requires exact hpr/vpr; goldens currently 1/2/3 and the 1.25 probe is not in the matrix | Add 1.25 Chromium and 1.5 WebKit scenarios after T03 lands; do not claim them now | Medium |
@@ -1322,7 +1322,7 @@ Residual risk after this analysis:
   text contrast fails AA (**T09**); label collisions are not gated (**T02**).
 - **Medium:** DPR 2× cap softens mobile and desktop DPR 3 (**T03**); study batch
   stalls (**T05**); Firefox/mobile real devices unmeasured; font portability.
-- **Low:** cross-engine AA noise; live TradingView data changes; dark-theme
+- **Low:** cross-engine AA noise; live reference platform data changes; dark-theme
   palette unknown.
 - **Closed:** light focus ring is not a defect (4.27/4.75:1); no T09 token
   change. The 1.93:1 figure was a mixed chart/shell theme measurement.
@@ -1348,10 +1348,10 @@ in §2.5 and §8.3 now read 1814.46.
 3. Accessibility: chart host axe 0 violations; light axis 3.79:1; light
    `--faint` 2.91:1; focus 4.27:1; host is Tab press 33; keyboard script passes.
 4. Screenshot inventory: 65 files, manifest hashes 65/65.
-5. Clean-room: no TradingView asset committed; `git status` shows only the T12
+5. Clean-room: no reference platform asset committed; `git status` shows only the T12
    document plus other tracks' files.
 
-**Ready for implementation:** yes. No new live TradingView capture is required.
+**Ready for implementation:** yes. No new live reference platform capture is required.
 The blockers in §4.5 remain product work owned by T02/T03/T05/T09/T10/T00.2 and
 gated by T12.2–T12.4; the implementation/final gates are not started.
 

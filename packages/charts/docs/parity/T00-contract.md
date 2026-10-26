@@ -4,7 +4,7 @@
 **Owner:** research sub-agent (T00)  
 **Verifier:** pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md`  
-**Execution board:** `docs/19-tradingview-parity-execution.md`  
+**Execution board:** `docs/19-reference-platform-parity-execution.md`  
 **Baseline:** `0392189`  
 **Analysis date:** 2026-10-24
 
@@ -14,7 +14,7 @@
 
 ### In scope
 
-- TradingView’s public **Charting Library widget contract**: construction, readiness,
+- Reference platform’s public **Charting Library widget contract**: construction, readiness,
   `chart()` / `activeChart()`, chart methods, event subscriptions, datafeed
   lifecycle, header/toolbar/legend ownership, custom studies, versioning and
   deprecation.
@@ -30,7 +30,7 @@
 
 - Implementing any API change, test, build change, or demo change.
 - Re-analyzing all 365 captured bundles. Only exact source paths were selected.
-- Copying TradingView code, assets, fonts, icons, screenshots, or trade dress.
+- Copying reference platform code, assets, fonts, icons, screenshots, or trade dress.
 - Claims about runtime behavior that were not observed or documented. The live
   browser was unavailable in this session (see §2.3).
 
@@ -38,7 +38,7 @@
 
 | ID | Question |
 | --- | --- |
-| Q1 | What is TradingView’s public widget contract: constructor options, `onChartReady`, `chart()` methods, event subscriptions, datafeed lifecycle, header/toolbar ownership, custom study API, versioning/deprecation? |
+| Q1 | What is reference platform’s public widget contract: constructor options, `onChartReady`, `chart()` methods, event subscriptions, datafeed lifecycle, header/toolbar ownership, custom study API, versioning/deprecation? |
 | Q2 | Which Atlas exports in `src/browser.ts` are genuinely public versus accidental internals? |
 | Q3 | Should the supported UI model be an embeddable UI package or a headless chart with a documented host contract? |
 | Q4 | What lifecycle/ownership guarantees does the host need: create/destroy, datafeed subscription, event unsubscribe, resize, persistence? |
@@ -50,7 +50,7 @@
   eight bundles. No whole-capture call was made. Each result is a static
   shipped-artifact observation; bundle bootstrap code was not executed.
 - Public behavior comes from official Charting Library docs (latest, v26–v32
-  selector visible) and from the in-repo TradingView host in `apps/web`.
+  selector visible) and from the in-repo reference platform host in `apps/web`.
 - The live chart could not be observed: the desktop browser was not connected
   (`browser.tabs.open` returned `browser.disconnected`). The pinned page capture
   from 2026-10-24 is used as `historical-reference`, and is explicitly not
@@ -75,10 +75,10 @@
 | E6 | `js/59105.a2b87494facb37679f7a.js` | `8c4d2fdcc8338082ee93d9dc61f2f1a77ccc48ce0bae6424c8d7f06a2a38e4e5` | `ev_bd9bf975d70c0178258cc4a66ef6908b0e39fd12444a9c581b9381aed3bc7317` (parent `ev_ae3a9d9c953f5aa1da43a19460796d72c5d97273cdc93c32d311346a334d5aae`) | 343,246 B; 228 modules; 91,744 nodes; 3,653 findings | Minified; chart-page API class, not proof of standalone widget wrapper execution |
 | E7 | `js/22240.69a6062e1d9b14715f04.js` | `5d998c7add3317cb1426f64f11c12306469eb78b5bdbd5c03f12e1a0f0952318` | `ev_da40d53cd17ab04e42ea5cc0a53261725488f1fef87298f3c705ce694f937894` (parent `ev_f9d0f75cb3c17236f167f21d3bfd544180744542a93252d26ed3134c70731a87`) | 1,361,192 B; 236 modules; 340,669 nodes; 3,219 findings | Minified; static only; largest bundle |
 | E8 | `js/chart-toolbar-hosts.e36ef993444d94763214.js` | `60534a2370f227c48dcf9040b9badab0dbe2634d2d2db1a3c88e7d1e799ef8a7` | `ev_f6a17ba20e28fb72099ea2b4e672a7251c86d88fdb7745218bab7fe5c2887fdb` (parent `ev_dfbe980ba5b035873c3006e6cc9bedd0d7291a820d4e4f3e0e7239a1cc2c5be1`) | 9,792 B; 4 modules; 2,642 nodes; 26 findings | Minified; one build |
-| E9 | Captured public chart page, 2026-10-24 | `page.html` `004875d13627cf796f3183e2b89cd5ca94426889da3482814cb4f315e70be940`; `page.txt` `5551154006e7f89c23f0888027fa7348e10dda613fc34423f2d5150bc899fcf9`; `page.png` `52c75f7d61905e8e343bb20919793e9c7ddd4d714f37488a668199363167171d`; `network.json` `5762a10f25012f7e8248cef49a5c9a5557fbd5774f3ee7c3b170eb5831acffdc` | n/a (capture, not REA) | 365 JS responses, 15,921,052 B; 1440×1000, DPR 1, en-US, UTC | Full tradingview.com app, not the standalone Charting Library widget; capture not live |
+| E9 | Captured public chart page, 2026-10-24 | `page.html` `004875d13627cf796f3183e2b89cd5ca94426889da3482814cb4f315e70be940`; `page.txt` `5551154006e7f89c23f0888027fa7348e10dda613fc34423f2d5150bc899fcf9`; `page.png` `52c75f7d61905e8e343bb20919793e9c7ddd4d714f37488a668199363167171d`; `network.json` `5762a10f25012f7e8248cef49a5c9a5557fbd5774f3ee7c3b170eb5831acffdc` | n/a (capture, not REA) | 365 JS responses, 15,921,052 B; 1440×1000, DPR 1, en-US, UTC | Full reference-platform.com app, not the standalone Charting Library widget; capture not live |
 
-Raw capture root: `/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24/`
-(git-ignored). Capture metadata: `docs/parity/evidence/tradingview-baseline.md`.
+Raw capture root: `/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24/`
+(git-ignored). Capture metadata: `docs/parity/evidence/reference-platform-baseline.md`.
 
 ### 2.1a Atlas source identity (git blob SHA-1 at `0392189`)
 
@@ -102,18 +102,18 @@ execution.
 
 | Document | URL | Sections used |
 | --- | --- | --- |
-| Widget Constructor | `https://www.tradingview.com/charting-library-docs/latest/core_concepts/Widget-Constructor/` | Advanced Charts parameters; Widget configuration; Chart configuration; Data configuration; Chart size; UI customization; Chart features; Indicators and drawings; Saving and loading chart |
-| Widget methods | `https://www.tradingview.com/charting-library-docs/latest/core_concepts/widget-methods/` | `onChartReady`; `chart`; `activeChart`; `subscribe`/`unsubscribe`; `applyOverrides`; `setSymbol`; `changeTheme` |
-| Datafeed API | `https://www.tradingview.com/charting-library-docs/latest/connecting_data/Datafeed-API/` | Asynchronous callbacks; `onReady`; `resolveSymbol`; `getBars`; `subscribeBars`; `unsubscribeBars`; Sequence diagrams |
-| Featuresets | `https://www.tradingview.com/charting-library-docs/latest/customization/Featuresets` | How to use; Simple and complex featuresets; Visibility of controls and visual elements |
-| Custom indicators | `https://www.tradingview.com/charting-library-docs/latest/custom_studies/` | Add indicators; Indicator object |
-| Saving and loading | `https://www.tradingview.com/charting-library-docs/latest/saving_loading/` | Chart layouts; Implementation; Save charts automatically; Restore last saved chart |
-| Update the library | `https://www.tradingview.com/charting-library-docs/latest/releases/Update-Library` | Check a library version; Review release notes |
-| `IChartWidgetApi` | `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IChartWidgetApi/` | Chart method inventory |
-| `IChartingLibraryWidget` | `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IChartingLibraryWidget/` | Widget method inventory |
-| `IDatafeedChartApi` | `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IDatafeedChartApi/` | Datafeed method inventory |
-| `ISubscription` | `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ISubscription/` | Event subscription shape |
-| `SubscribeEventsMap` | `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.SubscribeEventsMap/` | Widget event names |
+| Widget Constructor | `#reference-documentation | Advanced Charts parameters; Widget configuration; Chart configuration; Data configuration; Chart size; UI customization; Chart features; Indicators and drawings; Saving and loading chart |
+| Widget methods | `#reference-documentation | `onChartReady`; `chart`; `activeChart`; `subscribe`/`unsubscribe`; `applyOverrides`; `setSymbol`; `changeTheme` |
+| Datafeed API | `#reference-documentation | Asynchronous callbacks; `onReady`; `resolveSymbol`; `getBars`; `subscribeBars`; `unsubscribeBars`; Sequence diagrams |
+| Featuresets | `#reference-documentation | How to use; Simple and complex featuresets; Visibility of controls and visual elements |
+| Custom indicators | `#reference-documentation | Add indicators; Indicator object |
+| Saving and loading | `#reference-documentation | Chart layouts; Implementation; Save charts automatically; Restore last saved chart |
+| Update the library | `#reference-documentation | Check a library version; Review release notes |
+| `IChartWidgetApi` | `#reference-documentation | Chart method inventory |
+| `IChartingLibraryWidget` | `#reference-documentation | Widget method inventory |
+| `IDatafeedChartApi` | `#reference-documentation | Datafeed method inventory |
+| `ISubscription` | `#reference-documentation | Event subscription shape |
+| `SubscribeEventsMap` | `#reference-documentation | Widget event names |
 
 ### 2.2 Claim matrix
 
@@ -128,30 +128,30 @@ execution.
 | 7 | `charting_library_base` composes `header_widget`, `legend_widget`, `left_toolbar`, `right_toolbar`, `control_bar`, `timeframes_toolbar`, `context_menus`, `property_pages`, `header_saveload`, `object_tree_legend_mode`, and related featuresets. | E5 line 3 col 11041 | `shipped-artifact` | `observed` | Feature registry; exact product gating not observed |
 | 8 | Toolbar hosts are separate adapters over the active chart: read-only watched values, commands (`undo`, `redo`, `removeAll*`, `zoomOut`, `resetScales`), chart-settings/dialog openers, drawing-tool state, `release()`, and `onAboutToBeDestroyed` cleanup. | E8 module `483858`, `createChartToolbarHosts` | `shipped-artifact` | `observed` | Minified; one build; no execution |
 | 9 | The widget constructor accepts container/library path/datafeed/chart/data/size/UI/features/studies/save-load options, including `enabled_features`, `disabled_features`, `overrides`, `custom_indicators_getter`, `save_load_adapter`, `load_last_chart`, `auto_save_delay`, `saved_data`, `settings_adapter`, `autosize`. | Widget Constructor docs | `external-service` | `observed` | Official docs latest; captured page build may differ |
-| 10 | `onChartReady` runs after all data is loaded and other methods should be called only after it; `chart(index?)` and `activeChart()` return `IChartWidgetApi`; widget `subscribe`/`unsubscribe` and chart event subscriptions are separate. | Widget methods docs | `external-service` | `observed` | Docs apply to Charting Library, not the tradingview.com page |
+| 10 | `onChartReady` runs after all data is loaded and other methods should be called only after it; `chart(index?)` and `activeChart()` return `IChartWidgetApi`; widget `subscribe`/`unsubscribe` and chart event subscriptions are separate. | Widget methods docs | `external-service` | `observed` | Docs apply to Charting Library, not the reference-platform.com page |
 | 11 | Datafeed callbacks must be asynchronous; bars are ascending; daily/weekly/monthly time is 00:00 UTC; `countBack` is more important than `[from,to)`; `noData` stops further requests; same-time realtime bar replaces the whole last bar; historical bars cannot be updated without a cache reset. | Datafeed API docs, sections “Asynchronous callbacks”, “getBars”, “subscribeBars” | `external-service` | `observed` | Documented contract; not runtime-tested here |
 | 12 | `subscribeBars`/`unsubscribeBars` pair by an opaque `listenerGuid`; multiple subscriptions can coexist during symbol/resolution switches; the library can call them in any order and with delay. | Datafeed API docs, “Multiple subscriptions”/“unsubscribeBars” | `external-service` | `observed` | Documented contract |
 | 13 | The widget owns header, legend, toolbars, panes, dialogs and context menus by default; the host controls them through featuresets such as `header_widget`, `header_saveload`, `left_toolbar`, `right_toolbar`, `legend_widget`, `timeframes_toolbar`, `control_bar`, `property_pages`, `context_menus`. | Featuresets docs; E5 | `external-service` + `shipped-artifact` | `observed` | Docs list simple featuresets; the bundle contains ~189 simple feature keys, not all documented |
 | 14 | Custom indicators are registered through `custom_indicators_getter(PineJS) => Promise<CustomIndicator[]>`; each has `name`, `metainfo`, and `constructor` with `init()`/`main()`; Pine Script is not supported. | Custom indicators docs, “Add indicators” | `external-service` | `observed` | Docs contract; no runtime test |
-| 15 | Library versioning uses `TradingView.version()`, versioned docs (v26–v32 visible) and release notes with breaking changes; hosts are expected to pin and review releases. | Update library docs, “Check a library version”, “Review release notes” | `external-service` | `observed` | No exact captured-page semver |
+| 15 | Library versioning uses `reference platform.version()`, versioned docs (v26–v32 visible) and release notes with breaking changes; hosts are expected to pin and review releases. | Update library docs, “Check a library version”, “Review release notes” | `external-service` | `observed` | No exact captured-page semver |
 | 16 | The captured page DOM contains `header-toolbar-*` controls, `drawing-toolbar`, `legend`, `pane`, `pane-top-canvas`, `pane-widget-chart-gui-wrapper`, right `widgetbar-wrap`, and page layout areas (`layout__area--top/left/center/right`). | E9 `page.html:370` | `historical-reference` | `observed` | Site chrome and widget chrome are mixed; not the standalone widget |
 | 17 | At baseline `0392189`, Atlas `src/browser.ts` exported 136 names and `src/index.ts` exposed 574. Browser entry included 41 render exports, of which 38 were non-contract internals. T00.1 adds lifecycle/catalog types; T00.2 re-counts and freezes the allowlist. | E10; temporary d.ts + TS checker | `analyst-inference` | `observed` | Baseline counts; exact current count in `T00-implementation.md` / T00.2 |
 | 18 | At baseline `0392189`, `AtlasChart` had 157 public members including the constructor: 109 methods, 46 public properties, and 1 public getter. T00.1 adds lifecycle/catalog methods and `editor`; T00.2 re-counts. | E10 `chart.d.ts` | `analyst-inference` | `observed` | Baseline `0392189`; declaration output |
 | 19 | Public facade declarations reference **30 type names not exported from `browser.ts`**; four more are reachable only through a non-exported type (`DrawingStyle`/`DrawingAnchor` via `Drawing`; `PaneState`/`PaneScaleState` via `PaneLayoutState`). | E10 `chart.d.ts` vs `browser.ts`; TS compiler API | `analyst-inference` | `observed` | Structural typing can hide the gap at call sites; exact split in §4.2 |
 | 20 | At baseline `0392189`, no unit test imported `src/browser.ts`; there was no export-surface snapshot, boundary lint, or type-level public API fixture. T00.1 added `tests/unit/public-api.test.ts`; the full d.ts allowlist and C2 fixture remain T00.2. | `grep` over `tests/`; E10 | `analyst-inference` | `observed` | Baseline claim; current status in `T00-implementation.md` |
-| 21 | The demo UI is 8,182 lines and imports `../../src/*` directly; `apps/web` has a real TradingView widget host but no Atlas host. | E10 demo files; `ChartWidget.tsx:237–311` | `analyst-inference` | `observed` | Repo-local; external consumers unknown |
+| 21 | The demo UI is 8,182 lines and imports `../../src/*` directly; `apps/web` has a real reference platform widget host but no Atlas host. | E10 demo files; `ChartWidget.tsx:237–311` | `analyst-inference` | `observed` | Repo-local; external consumers unknown |
 | 22 | Live observation was not performed **in the T00 session**: the desktop browser is disconnected. | `browser.tabs.open` → `browser.disconnected` | `analyst-inference` | `observed` | T00-session limitation, not a program-wide blocker; sibling tracks have controlled-replay captures; T12 owns live/standalone verification |
 
 ### 2.3 Live observation status
 
 | Item | Result |
 | --- | --- |
-| URL | `https://www.tradingview.com/chart/` |
+| URL | `#reference-documentation |
 | Attempt | `browser.tabs.open({ url, focus: false })` |
 | Result | `[browser.disconnected] No desktop browser is connected to this session.` |
 | Fallback | Pinned 2026-10-24 capture (`page.html`, `page.txt`, `page.png`, `network.json`) from headless Chromium 1440×1000, DPR 1, en-US, UTC |
 | What the capture proves | Shipped bytes and public page DOM at that time; visible labels AAPL/1D/Indicators/Alert/Replay/Save/Trade/OHLC/Vol |
-| What it does not prove | Standalone Charting Library widget behavior, `new TradingView.widget`, `onChartReady` timing, constructor validation, live interactions |
+| What it does not prove | Standalone Charting Library widget behavior, `new reference platform.widget`, `onChartReady` timing, constructor validation, live interactions |
 | Login/posting | None; observation-only intent; no credentials used |
 
 The live browser was unavailable **in the T00 session**. This is not a
@@ -166,13 +166,13 @@ behavior; see §7.
 # 1. Inspect capture identities
 python3 - <<'PY'
 import json
-for e in json.load(open('.parity-evidence/tradingview/2026-10-24/network.json')):
+for e in json.load(open('.parity-evidence/reference-platform/2026-10-24/network.json')):
     if any(k in e['url'] for k in ['chart-renderer','main_chart','chart-widget-gui','header-toolbar','chart-toolbar-hosts','59105','69484','22240']):
         print(e['url'].split('/')[-1], e['bytes'], e['sha256'])
 PY
 
 # 2. Focused REA analysis (one bundle per call; never the whole directory)
-#    input_path: .parity-evidence/tradingview/2026-10-24
+#    input_path: .parity-evidence/reference-platform/2026-10-24
 #    format: directory
 #    source_paths: ["js/59105.a2b87494facb37679f7a.js"]
 #    detail: summary
@@ -200,11 +200,11 @@ git hash-object packages/charts/src/browser.ts packages/charts/src/chart.ts \
 
 ---
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.1 Widget construction, readiness, lifecycle
 
-TradingView’s public model is an **embeddable widget that owns its UI**, configured
+reference platform’s public model is an **embeddable widget that owns its UI**, configured
 at construction and controlled imperatively after readiness.
 
 | Area | Constructor options (documented) | Behavior |
@@ -221,7 +221,7 @@ at construction and controlled imperatively after readiness.
 
 Readiness and lifecycle:
 
-1. `new TradingView.widget(options)` creates the widget.
+1. `new reference platform.widget(options)` creates the widget.
 2. `widget.onChartReady(callback)` runs when all data is loaded and the widget is
    ready. The docs explicitly say to call other widget methods only after this
    callback. E7 corroborates a single `emitOnce("onChartReady")` after readiness
@@ -323,7 +323,7 @@ names.
 
 ### 3.4 Header, toolbar, and legend ownership
 
-TradingView’s default is **widget-owned chrome**:
+reference platform’s default is **widget-owned chrome**:
 
 - Header: symbol search, resolutions, chart type, settings, indicators, compare,
   undo/redo, quick search, fullscreen, screenshot.
@@ -359,7 +359,7 @@ alone cannot prove which component owns the header in the standalone library.
 
 Ownership summary:
 
-| Surface | TradingView owner | Host control |
+| Surface | reference platform owner | Host control |
 | --- | --- | --- |
 | Container/page layout | Host | Host |
 | Header | Widget | `header_widget` + subsets, `header_widget_buttons_mode`, `header_widget_dom_node` |
@@ -373,18 +373,18 @@ Ownership summary:
 | Theme/format | Host-configured, widget-applied | `theme`, `custom_themes`, `overrides`, `custom_formatters` |
 
 **Atlas implication:** Atlas currently has no chrome in the package; all parity UI
-is in `demo/ui` and imports `../../src/*`. That is neither TradingView’s
+is in `demo/ui` and imports `../../src/*`. That is neither reference platform’s
 widget-owned model nor a documented host contract. T00 must choose one; §5.3
 recommends a host contract plus an optional UI package.
 
 ### 3.5 Custom study API
 
 Documented flow. The snippet below is an **illustrative API shape**, paraphrased
-from public documentation; it is not copied library code, and no TradingView
+from public documentation; it is not copied library code, and no reference platform
 asset, font, icon, or screenshot is added to the repository.
 
 ```ts
-new TradingView.widget({
+new reference platform.widget({
   custom_indicators_getter: function (PineJS) {
     return Promise.resolve([
       {
@@ -422,7 +422,7 @@ contract.
 
 ### 3.6 Versioning and deprecation
 
-- `TradingView.version()` returns the library version; the docs show a version
+- `reference platform.version()` returns the library version; the docs show a version
   selector for v26–v32 and require reading release notes for breaking changes.
 - The library is distributed from a private repository and is not
   redistributable; hosts pin a version and test upgrades.
@@ -441,11 +441,11 @@ discipline, and no built-artifact contract. API v0 should add a version constant
 and method, a written deprecation window, and treat the document schema as a
 separate versioned contract.
 
-### 3.7 TradingView → Atlas contract map
+### 3.7 reference platform → Atlas contract map
 
-| TradingView concept | Observed/documented behavior | Atlas v0 equivalent (recommended) |
+| reference platform concept | Observed/documented behavior | Atlas v0 equivalent (recommended) |
 | --- | --- | --- |
-| `new TradingView.widget(options)` | Widget creates chrome inside host container | `new AtlasChart(host, options)` creates canvases + interaction only; host chrome |
+| `new reference platform.widget(options)` | Widget creates chrome inside host container | `new AtlasChart(host, options)` creates canvases + interaction only; host chrome |
 | `onChartReady(cb)` | Fires after data loaded and widget ready | `await chart.whenReady()` + `"ready"` event |
 | `widget.chart()` / `activeChart()` | Returns chart API; multi-chart index | `AtlasChart` instance is the chart; host maps cells to instances |
 | `widget.subscribe(event, cb)` | Widget event bus with unsubscribe | `chart.on(event, cb): Unsubscribe` |
@@ -459,7 +459,7 @@ separate versioned contract.
 | `custom_indicators_getter` | Host-registered JS studies | Deferred; built-in catalog only in v0 |
 | `enabled_features` / `disabled_features` | String featuresets gate UI/behavior | Host-owned UI; `getCapabilities()` read-only |
 | `applyOverrides` / `overrides` | String-key property map | `setSettings(patch)` typed settings |
-| `TradingView.version()` | Version string + release notes | `AtlasChart.version()` / `ATLAS_CHART_API_VERSION` |
+| `reference platform.version()` | Version string + release notes | `AtlasChart.version()` / `ATLAS_CHART_API_VERSION` |
 
 ---
 
@@ -587,7 +587,7 @@ package collapse and public-property privatization.
 | `src/chart.ts:304–324` vs `docs/11-public-api.md:215–232` | Event names `alerts`/`timeframeConfig` exist but docs omit them; payload map absent | One typed `AtlasChartEventMap`; generate/check docs | Docs sync C11 |
 | `src/chart.ts:326–371` | No `instanceId`, `locale`, `timezone`, `persistence`, `onReady`, `features` | Add host identity/persistence/ready options; defer locale/timezone to P5 | Options type test C2 |
 | `src/core/chart-settings.ts:153–177` | `trading`/`events` placeholders are public settings | Remove from public type or mark unsupported; keep internal for demo | Settings test C10 |
-| `apps/web/.../ChartWidget.tsx:237–311` | Real TV host flows; no Atlas host | Build an Atlas host fixture with ready/setSymbol/setResolution/createStudy/save/load/subscribe/remove | Host fixture C12 |
+| `apps/web/.../ChartWidget.tsx:237–311` | Real reference host flows; no Atlas host | Build an Atlas host fixture with ready/setSymbol/setResolution/createStudy/save/load/subscribe/remove | Host fixture C12 |
 | `README.md` package boundaries | Claims `/core` and `/render` public and “Everything below” | Rewrite to v0 contract; no internals | Docs check C11 |
 | `tests/` | At baseline, no `browser.ts` import, export snapshot, or boundary lint. T00.1 added `public-api`, `lifecycle`, and `host-contract` tests; boundary lint and the full C2 fixture remain T00.2. | Add C1–C12 | CI |
 
@@ -619,8 +619,8 @@ package collapse and public-property privatization.
 
 - Read `src/browser.ts`, `src/index.ts`, `src/chart.ts`, `package.json`,
   `docs/11-public-api.md`, `docs/17-core-architecture-parity.md`,
-  `docs/18-production-grade-roadmap.md`, `docs/19-tradingview-parity-execution.md`.
-- Inspected the in-repo TradingView host:
+  `docs/18-production-grade-roadmap.md`, `docs/19-reference-platform-parity-execution.md`.
+- Inspected the in-repo reference platform host:
   `apps/web/src/client/components/chart/ChartWidget.tsx:237–311`.
 - Selected eight exact bundles for REA analysis; recorded evidence IDs and
   hashes in §2.1.
@@ -913,13 +913,13 @@ here means no host chrome, not no DOM).**
 
 **Why this model**
 
-- `apps/web` already has a React shell and a real TradingView host
+- `apps/web` already has a React shell and a real reference platform host
   (`ChartWidget.tsx`), so a framework-specific UI package would fight the
   existing host. A host contract lets the React app adopt Atlas without
   rewriting its shell.
 - The demo UI is 8,182 lines and imports `../../src/*`; packaging it as-is would
   freeze demo structure and design at the same moment the API is least stable.
-- TradingView can ship widget-owned UI because it has a mature contract and a
+- Reference platform can ship widget-owned UI because it has a mature contract and a
   featureset registry; Atlas has neither yet. Copying the UI model now would
   lock in the wrong boundary.
 - T09 still needs a parity UI deliverable. The recommended path is a separate
@@ -931,11 +931,11 @@ here means no host chrome, not no DOM).**
 
 | Model | Pros | Cons | Verdict |
 | --- | --- | --- | --- |
-| Embeddable UI inside `@terminal/charts` | Parity UI out of the box; one test target; matches TradingView’s default | Bundle/CSS/design lock-in; React/vanilla duplication; slows API freeze; risks trade-dress copying; conflicts with `apps/web` | Reject for v0 |
+| Embeddable UI inside `@terminal/charts` | Parity UI out of the box; one test target; matches reference platform’s default | Bundle/CSS/design lock-in; React/vanilla duplication; slows API freeze; risks trade-dress copying; conflicts with `apps/web` | Reject for v0 |
 | Canvas-only + host contract | Small, framework-free; fits `apps/web`; fastest API freeze; clear ownership | Every host builds chrome; T09 must ship a separate UI; requires metadata/layout APIs | **Recommended v0** |
 | Hybrid: canvas + optional `@terminal/chart-ui` | Keeps v0 small; gives parity UI later; one public boundary for UI | Two packages to maintain; UI package must be tested against the contract | **Recommended target after v0** |
 
-TradingView comparison: TradingView’s default is the embeddable model, but its
+reference platform comparison: reference platform’s default is the embeddable model, but its
 toolbar host is a separate adapter (`createChartToolbarHosts`, E8) with
 `release()` and `onAboutToBeDestroyed`. Atlas should adopt the **adapter
 discipline** without adopting the **widget-owned chrome** in v0.
@@ -1010,9 +1010,9 @@ T01–T11 and testable in T12.
     a half-applied state. `reload()`/`importState()` reject or return a typed
     failure; they do not silently swallow.
 
-TradingView comparison: points 2, 5, 6, 7, and 8 correspond to `onChartReady`,
+reference platform comparison: points 2, 5, 6, 7, and 8 correspond to `onChartReady`,
 `remove()`, `listenerGuid`, `autosize`, and `save_load_adapter`; points 3–4 are
-stricter than TradingView because Atlas exposes a single `on()` rather than
+stricter than reference platform because Atlas exposes a single `on()` rather than
 multiple delegate APIs.
 
 ### 5.5 Implementation plan (not executed)
@@ -1039,7 +1039,7 @@ public catalogs first gives the demo a legal path off internals.
 | Decision | Choice | Consequence |
 | --- | --- | --- |
 | Version | API v0 ships as `0.1.0`; semver; `1.0.0` only after P1–P5 gates | Hosts can adopt with a clear pre-1.0 warning; no “production-grade” claim from version alone |
-| Compatibility | Additive within a 0.x minor; deprecate for one minor with a runtime warning; remove in the next minor | Mirrors TradingView’s warn-then-remove pattern without freezing a premature 1.0 |
+| Compatibility | Additive within a 0.x minor; deprecate for one minor with a runtime warning; remove in the next minor | Mirrors reference platform’s warn-then-remove pattern without freezing a premature 1.0 |
 | Public entry | One root entry; `./core` and `./render` are not contracts | No accidental import of renderer/model internals; internal source paths remain for repo tests |
 | UI | Host contract in v0; optional `@terminal/chart-ui` after v0 | T09 owns parity chrome; `apps/web` keeps its React shell |
 | Release gate | C1–C12 plus T12 golden/browser/a11y/perf evidence | No track claims parity from a screenshot, a test count, or a static string match |
@@ -1101,8 +1101,8 @@ T12 owns the measurement harness; T00 only defines the contract tests.
 
 | Unknown | Why it matters | Next probe | Confidence |
 | --- | --- | --- | --- |
-| Exact TradingView library version used by the captured page | Method availability and feature defaults vary by version (v26–v32) | Load `TradingView.version()` in a controlled standalone library session; or pin a licensed release | Low |
-| Standalone widget wrapper behavior (`new TradingView.widget`, `onChartReady`, `remove`) | The capture is the tradingview.com app, not the Charting Library bundle | Obtain a licensed standalone `charting_library` build and run a controlled scenario | Low |
+| Exact reference platform library version used by the captured page | Method availability and feature defaults vary by version (v26–v32) | Load `reference platform.version()` in a controlled standalone library session; or pin a licensed release | Low |
+| Standalone widget wrapper behavior (`new reference platform.widget`, `onChartReady`, `remove`) | The capture is the reference-platform.com app, not the Charting Library bundle | Obtain a licensed standalone `charting_library` build and run a controlled scenario | Low |
 | Whether `chartReady()` is a public promise API | `apps/web` uses it as a fallback, but docs only describe `onChartReady` | Check the current `IChartingLibraryWidget` API page / test in a standalone build | Medium |
 | Exact `ISubscription.subscribe(observer, callback, replay)` semantics | Atlas `on()` should decide whether to replay last value | Docs/API page + controlled probe | Medium |
 | Whether the header belongs inside the standalone widget or only the site shell | UI ownership decision depends on the product boundary | Standalone widget scenario at 1440×1000 | Medium |
@@ -1149,9 +1149,9 @@ Verifier checklist:
       destroy cleanup, no events after destroy.
 - [ ] Re-run one feed scenario (C6): slow old response cannot overwrite newer
       data; subscribe/unsubscribe pair by ID.
-- [ ] Check the TradingView claims in §3 against at least two public doc URLs and
+- [ ] Check the reference platform claims in §3 against at least two public doc URLs and
       one E1–E8 bundle.
-- [ ] Confirm no TradingView code/assets/fonts/icons/screenshots were copied
+- [ ] Confirm no reference platform code/assets/fonts/icons/screenshots were copied
       into `docs/parity/T00-contract.md` or the repo.
 - [ ] Confirm `apps/web` does not import `@terminal/charts` internals and that
       the package export map matches §5.2.

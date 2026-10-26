@@ -93,7 +93,7 @@ describe("candle pixel geometry", () => {
     }
   });
 
-  it("uses TradingView full-slot width at spacing 6", () => {
+  it("uses reference platform full-slot width at spacing 6", () => {
     const body = paint("candle", 6).find((rect) => rect.width > 1);
     expect(body?.width).toBe(5);
   });

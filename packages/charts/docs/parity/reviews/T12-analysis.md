@@ -6,7 +6,7 @@
 **Artifact reviewed:** `packages/charts/docs/parity/T12-quality.md`
 **Artifact SHA-256:** `ae3aada9516efdd952e8ee2ac4468504c003ec7f09323c0dc8930c8bd6608c74` (85,752 bytes; supersedes `ff698f14219c97bc4844421661e2dd4a602f32ef43611be6b278faabadfc78d3`, 70,639 bytes)
 **Baseline:** `039218970ffa4a959203dd70b1c4edfade78d4904` (`0392189`); source unchanged since `215cf03`; docs HEAD `e9205bc5acd2d7d07a2ebd47cb44b32551030b66`
-**Execution board:** `packages/charts/docs/19-tradingview-parity-execution.md`
+**Execution board:** `packages/charts/docs/19-reference-platform-parity-execution.md`
 **Reviewer:** independent verifier, fresh context
 **Date:** 2026-10-24
 **Re-check scope:** only the changed sections and corrected numbers were re-read. Memory, touch-pan, Tab-order, contrast, and core-bundle probes were re-run or re-derived; the unchanged round-1 measurements below still stand.
@@ -56,7 +56,7 @@ The B1–B11 fixes stay with their named owners; T12 owns the gates and detector
 
 ### 0.4 Residual unknowns accepted
 
-Accepted: U1 (TV dark palette), U2 (TV 50k dataset — order-of-magnitude only), U3 (real iOS/Android webviews — cloud device farm), U4 (Firefox — official Playwright image), U5 (fractional DPR 1.25/1.5 — after T03), U6 (exact E19 scenario — T02 policy + T12.1 detector), U7 (screen reader — manual script), U8 (GPU AA — per-engine baselines/waiver), U9 (50-study realism — chunk regardless), U10 (demo theme ownership — T09/T10), U11 (legal/provenance — no target assets committed). These bound the claims; none is a Gate A blocker.
+Accepted: U1 (reference dark palette), U2 (reference 50k dataset — order-of-magnitude only), U3 (real iOS/Android webviews — cloud device farm), U4 (Firefox — official Playwright image), U5 (fractional DPR 1.25/1.5 — after T03), U6 (exact E19 scenario — T02 policy + T12.1 detector), U7 (screen reader — manual script), U8 (GPU AA — per-engine baselines/waiver), U9 (50-study realism — chunk regardless), U10 (demo theme ownership — T09/T10), U11 (legal/provenance — no target assets committed). These bound the claims; none is a Gate A blocker.
 
 ### 0.5 Round-1 measurement table (unchanged and still valid)
 
@@ -76,10 +76,10 @@ Accepted: U1 (TV dark palette), U2 (TV 50k dataset — order-of-magnitude only),
 | Stress 4× p95 | 12.4–13.1 ms DPR 1; 13.3–14.1 ms DPR 2 | 13.1 ms; 13.3 ms | ✅ |
 | Post-GC heap | 8.0 MB @50k; 62.2–62.4 MB @stress | 8.0 MB; 62.4 MB | ✅ |
 | Study adds | 48.2 p50 / 86–93 p95 / 2.38–2.41 s batch | 48.0–48.5 / 86.3–93.1 / 2.38–2.41 s | ✅ |
-| TradingView anatomy | 7 canvases; 970×891; 64/28 axes | structure JSON matches | ✅ |
-| TradingView tokens | grid/up/down/crosshair | pixel histograms match | ✅ |
+| reference platform anatomy | 7 canvases; 970×891; 64/28 axes | structure JSON matches | ✅ |
+| reference platform tokens | grid/up/down/crosshair | pixel histograms match | ✅ |
 | Alt+Z keyboard | no Tab stops, then navigation | `altz.log` matches | ✅ |
-| TV axe | 2 violations | `tv-probe3.json` matches | ✅ |
+| reference axe | 2 violations | `reference-probe3.json` matches | ✅ |
 | Core bundle | 254.2 min / 72.3 gzip / 61.5 brotli | 253.1 / 71.2 / 61.5 (within ~1.5%) | ✅ |
 | Demo cap | 600 KiB decision | 566.3 KiB current; 33.7 KiB headroom | ✅ |
 
@@ -101,12 +101,12 @@ All probes were run on the same host class the dossier cites: Apple M5, 16 GB, m
 | 8 | `node .parity-evidence/t12-review/memory-probe.mjs` (corrected: one `heapAfter50k` assignment) | Post-GC: baseline 2.8 MB; **50k 8.0 MB** (fixture retained); +50 studies 62.8 MB; +500 drawings 62.4 MB. Load 50k 9–12.3 ms; 50 adds p50 48 / p95 86–93 / max 102–119 ms / total 2.38–2.41 s. The earlier 62.2 MB “50k” was the after-studies value; see §3.4. |
 | 9 | `node .parity-evidence/t12-review/touch-probe.mjs` | Real CDP touch pan on Pixel-7 emulation: firstBar 1855 → 1814.46, no errors. |
 | 10 | Firefox `browserType.launch` | Same failure: `Could not find profile folder`, Nightly 157 build. |
-| 11 | Pixel diff (`PIL`) on retained captures | Atlas DPR 1/2/3 stable vs reload: 0 differing pixels. Chromium↔WebKit: 0.644%/0.396%/0.266% (>2/>8/>32) at DPR 1; 0.337/0.296/0.222 at DPR 2; max 218. TV badge bbox 20×18. |
+| 11 | Pixel diff (`PIL`) on retained captures | Atlas DPR 1/2/3 stable vs reload: 0 differing pixels. Chromium↔WebKit: 0.644%/0.396%/0.266% (>2/>8/>32) at DPR 1; 0.337/0.296/0.222 at DPR 2; max 218. reference badge bbox 20×18. |
 | 12 | JS `measureText('MMMMM 0123456789')` at 12 px | Avenir Next 125.76, Arial 120.05, Liberation Sans 116.35, Helvetica Neue 122.32. |
 | 13 | Scoped axe on `#chart-host` (dark + light) | 0 violations; incomplete: 1 `aria-prohibited-attr`, 21 `color-contrast`; 16 passes. |
 | 14 | Core bundle probe (`esbuild src/browser.ts`) | 253.1 KiB minified / 71.2 KiB gzip; dossier 254.2/72.3. Within ~1.5%; exact probe not retained. |
 
-Not re-run: `determinism.mjs` (it re-probes live TradingView), the live-TradingView portions of `compare-perf.mjs`, and the screen-reader script. Their retained JSON/screenshots were inspected; the Atlas halves were re-derived from byte hashes/pixels. See §8.
+Not re-run: `determinism.mjs` (it re-probes live reference platform), the live-reference platform portions of `compare-perf.mjs`, and the screen-reader script. Their retained JSON/screenshots were inspected; the Atlas halves were re-derived from byte hashes/pixels. See §8.
 
 ---
 
@@ -132,16 +132,16 @@ Not re-run: `determinism.mjs` (it re-probes live TradingView), the live-TradingV
 - **WebKit is a real secondary engine.** `matrix.json` shows the same 4-canvas/1070×852 geometry, the same live text, keyboard pan, and p95 1–2 ms; screenshots are 900×600 and 1800×1200 like Chromium.
 - **Firefox is not runnable here.** Reproduced the same launch failure with a blank launch, not an Atlas load. This is correctly classified as environment/install, not an Atlas failure.
 
-### 2.3 TradingView quality bar
+### 2.3 reference platform quality bar
 
 - **Anatomy.** First 7 canvases are pane base/top (970×891), price base/top (64×891), time base/top (970×28), corner (64×28); chart origin x=56, y=42; 21 canvases in the page. Exact.
 - **Tokens.** Pixel histograms contain `#FFFFFF` background, `#D1D1D1` grid, `#089981`/`#92D2CC` up body/wick, `#F23645`/`#F7A9A7` down body/wick, `#9C9C9C` crosshair. Contrast ratios 1.53/3.57/3.90/2.75 are correct.
-- **Crosshair and long-press.** `tv-crosshair-a.png` shows a dashed crosshair; `tv-hold.png` shows the floating Open/High/Low/Close/Change/Vol popup. The 1.2 s threshold is correctly labelled inferred.
-- **Keyboard model.** `altz.log`: before Alt+Z the active element is `BODY`; after Alt+Z it is the `AAPL` button with `tabindex="0"`, and Tab/ArrowRight/ArrowDown/Enter move/activate. `tv-probe2.json` has `chartTab: null`, `chartRole: null`.
-- **AX/ARIA.** `tv-probe2.json`: one `region` named “Chart #1”, pane canvas `aria-label="Chart for BATS:AAPL, 1 day"`, 26 `aria-live` nodes; no chart canvas role/tabindex.
-- **Axe.** `tv-probe3.json`: 2 violations (`color-contrast` on the SELL button, `image-alt` on the logo), 13 passes, 15 incomplete contrast nodes. Exact.
-- **TV performance.** `tv-probe2.json` `perf4x` still shows 16.7 ms rAF cadence, 0 frames over 33 ms, taskDuration 0.653 s; `compare-perf.json` reproduces 0.472/0.724 pan task/s and 0.371/0.420 crosshair task/s at DPR 1/2.
-- **TV non-determinism.** 20×18 badge diff, 0.037% of pixels, max channel 4–18; the dossier's exact bbox and percentage reproduce.
+- **Crosshair and long-press.** `reference-crosshair-a.png` shows a dashed crosshair; `reference-hold.png` shows the floating Open/High/Low/Close/Change/Vol popup. The 1.2 s threshold is correctly labelled inferred.
+- **Keyboard model.** `altz.log`: before Alt+Z the active element is `BODY`; after Alt+Z it is the `AAPL` button with `tabindex="0"`, and Tab/ArrowRight/ArrowDown/Enter move/activate. `reference-probe2.json` has `chartTab: null`, `chartRole: null`.
+- **AX/ARIA.** `reference-probe2.json`: one `region` named “Chart #1”, pane canvas `aria-label="Chart for BATS:AAPL, 1 day"`, 26 `aria-live` nodes; no chart canvas role/tabindex.
+- **Axe.** `reference-probe3.json`: 2 violations (`color-contrast` on the SELL button, `image-alt` on the logo), 13 passes, 15 incomplete contrast nodes. Exact.
+- **reference performance.** `reference-probe2.json` `perf4x` still shows 16.7 ms rAF cadence, 0 frames over 33 ms, taskDuration 0.653 s; `compare-perf.json` reproduces 0.472/0.724 pan task/s and 0.371/0.420 crosshair task/s at DPR 1/2.
+- **reference non-determinism.** 20×18 badge diff, 0.037% of pixels, max channel 4–18; the dossier's exact bbox and percentage reproduce.
 - **Public docs.** Re-fetched the Charting Library accessibility page: Alt+Z default, Tab with `accessible_keyboard_shortcuts`, Tab/arrow navigation, WCAG 2.2 AA claim, VoiceOver/Narrator/JAWS/NVDA, opt-in `aria_crosshair_price_description` / `aria_detailed_chart_descriptions`, English only. E21 is supported. The Lightweight Charts tutorial page confirms no built-in accessibility and a ready-made plugin covering keyboard navigation, ARIA markup, and announcements; the dossier's specific `dataScope: 'visible'` detail was not on that page and remains unverified.
 
 ### 2.4 Atlas performance
@@ -155,7 +155,7 @@ Not re-run: `determinism.mjs` (it re-probes live TradingView), the live-TradingV
 - **Study add.** Re-run p50 48.0–48.5 ms, p95 86.3–93.1 ms, max 102–117 ms, 50-add total 2.38–2.41 s. The dossier's 48.2/90.7/2.38 s is accurate. The 2.4 s monolithic task is real and unavoidable in the current synchronous loop.
 - **Load 50k.** 9–12.3 ms. Exact.
 - **Post-GC stress heap.** 62.4 MB; dossier 61.9. Confirmed. Non-GC heap is unstable (82–368 MB across runs), so the dossier's insistence on post-GC measurement is correct.
-- **CPU per interaction-second.** `compare-perf.json` reproduces 0.230/0.320 pan task/s and 0.155/0.209 crosshair task/s for Atlas, 0.472/0.724 and 0.371/0.420 for TV. The per-MP ratios (≈2.3×/2.6×) calculate correctly.
+- **CPU per interaction-second.** `compare-perf.json` reproduces 0.230/0.320 pan task/s and 0.155/0.209 crosshair task/s for Atlas, 0.472/0.724 and 0.371/0.420 for reference. The per-MP ratios (≈2.3×/2.6×) calculate correctly.
 
 ### 2.5 Accessibility failures (excluding the false focus-ring item)
 
@@ -276,7 +276,7 @@ Severity reflects the effect on the T12 quality gate, not on the analysis.
 
 - Same-engine exact (0 pixels, 0 px geometry) is supported by the byte-identical captures.
 - Cross-engine 0.75% >8 / 0.4% >32 is supported by measured 0.396%/0.266% (DPR 1) and 0.296%/0.222% (DPR 2); the dossier's rejection of a 0.1% threshold is correct.
-- Responsive overlap/clipping rules and the “never pixel-gate live TradingView” rule are right.
+- Responsive overlap/clipping rules and the “never pixel-gate live reference platform” rule are right.
 - **Round-1 weakness resolved:** the cross-engine row now caps max channel at **64** and adds axes/legend/last-bar region bounds (≤0.25% >8, 0 px bbox shift, no missing primitive), so a handful of 255-diff pixels or a missing candle row cannot hide under the global percentage. The measured cross-engine max is 218; a raw cross-engine compare therefore fails the cap by design, and per-engine baselines remain the default.
 - **Round-1 weakness resolved:** a missing test font now **fails** the comparison rather than comparing fallback metrics.
 
@@ -318,7 +318,7 @@ The plan is T12.0–T12.5, ordered with dependencies and gate mapping. It is imp
 
 **Tolerance policy:** present and specific (§5.3). It answers “what passes” and “when”, is tied to measured noise, and now includes max channel ≤64, region bounds, and a missing-font failure.
 
-**Proprietary assets:** the plan is clean. It explicitly says TradingView screenshots are inspected locally and not committed; all captures live under git-ignored `.parity-evidence/`; no target asset appears in `git status` or `git ls-files`. The only committed reference material is behavioral prose/constants.
+**Proprietary assets:** the plan is clean. It explicitly says reference platform screenshots are inspected locally and not committed; all captures live under git-ignored `.parity-evidence/`; no target asset appears in `git status` or `git ls-files`. The only committed reference material is behavioral prose/constants.
 
 **Phase-ownership verdict:** compliant with the requested **T00.2/T02/T03/T09/T12/T13** mapping. B1→T10/T12.4, B2/B4→T09/T12.2, B3→T02/T12.1, B7→T05/T12.3, B11→T00.2/T12.4, B6→T03/T12.4. Implementation may proceed subject to the phase dependencies in §0.3.
 
@@ -349,8 +349,8 @@ All ten fixes are applied and verified in §0.1. No further analysis changes are
 
 | ID | Unknown | Decision | Reason |
 | --- | --- | --- | --- |
-| U1 | TradingView dark palette | **Accepted** | Not needed for the light-theme quality bar; do not claim dark parity. |
-| U2 | TradingView 50k/50/500 | **Accepted, narrowed** | The comparison is at ~120 visible bars; use it for order-of-magnitude headroom only, not parity. |
+| U1 | reference platform dark palette | **Accepted** | Not needed for the light-theme quality bar; do not claim dark parity. |
+| U2 | reference platform 50k/50/500 | **Accepted, narrowed** | The comparison is at ~120 visible bars; use it for order-of-magnitude headroom only, not parity. |
 | U3 | Real iOS/Android webviews | **Accepted as a coverage gap** | Emulation reproduced the DPR cap and targets but not safe areas/momentum/GPU. Keep B8 open. |
 | U4 | Firefox canvas/DPR | **Accepted as environment** | Launch failure reproduced; must be green in the official Playwright image before the matrix is called green. |
 | U5 | Fractional DPR 1.25/1.5 | **Accepted** | T03 owns exact hpr/vpr; add the scenarios when T03 lands. The contradictory §5.1 mention is fixed in this revision. |
@@ -361,14 +361,14 @@ All ten fixes are applied and verified in §0.1. No further analysis changes are
 | U10 | Theme ownership in the demo | **Accepted, narrowed** | Demo storage owns theme; chart `setTheme` is not persisted. Separate in T09/T10. |
 | U11 | Legal/provenance | **Accepted** | No target asset is tracked; keep the evidence tree git-ignored and review before any baseline is committed. |
 
-Additional accepted limitations of this review: no live TradingView re-probe (retained captures/structure JSON inspected), no screen reader, no real mobile devices, no Firefox run, no independent `determinism.mjs` (Atlas byte hashes and pixel diffs were recomputed instead). None of these changes the Gate A verdict.
+Additional accepted limitations of this review: no live reference platform re-probe (retained captures/structure JSON inspected), no screen reader, no real mobile devices, no Firefox run, no independent `determinism.mjs` (Atlas byte hashes and pixel diffs were recomputed instead). None of these changes the Gate A verdict.
 
 ---
 
 ## 9. Clean-room and workspace
 
 - `git status` shows only `docs/parity/README.md` modified and `T02-scales.md` / `T12-quality.md` / this `T12-analysis.md` untracked. No source, test, config, or app file was touched.
-- No `.png` is tracked under `docs/`; `.parity-evidence/` and `dist/` are git-ignored. No TradingView screenshot or asset is committed.
+- No `.png` is tracked under `docs/`; `.parity-evidence/` and `dist/` are git-ignored. No reference platform screenshot or asset is committed.
 - `demo:check` regenerated ignored `dist/` screenshots and the manifest. That is a build artifact, not a source change; the diff against `repro-initial.png` uses the regenerated capture.
 - Temporary probes and JSON are under `.parity-evidence/t12-review/`; the author's evidence under `.parity-evidence/verify-t12/` was not overwritten.
 - This review contains behavior descriptions and short constants only; no target code, screenshot, or wording was copied into Atlas.
@@ -385,8 +385,8 @@ The round-1 conditions are closed: the false focus-ring blocker is removed, the 
 
 **Remaining Gate A blockers:** none. The implementation blockers B1–B9 and B11 remain real and are owned by T10/T09/T02/T05/T03/T00.2/T12.4; T12 gates them. One editorial typo (`1914.46` → `1814.46` in §2.5/§8.3) is non-blocking.
 
-**May T12 proceed?** **Yes.** T12.0 may start immediately; T12.1–T12.5 follow the dependencies in §0.3. The product fixes remain with T10, T09, T02, T05, T03, T00.2, and T12.4/T12.5 gate them. No new live TradingView capture is required.
+**May T12 proceed?** **Yes.** T12.0 may start immediately; T12.1–T12.5 follow the dependencies in §0.3. The product fixes remain with T10, T09, T02, T05, T03, T00.2, and T12.4/T12.5 gate them. No new live reference platform capture is required.
 
-**Residual unknowns:** §8 and §0.4; all are accepted as bounds on the claims (TV dark palette, TV 50k dataset, real devices, Firefox until the CI image is green, fractional DPR after T03, exact E19 scenario, screen-reader quality, GPU AA, 50-study realism, demo theme ownership, legal/provenance).
+**Residual unknowns:** §8 and §0.4; all are accepted as bounds on the claims (reference dark palette, reference 50k dataset, real devices, Firefox until the CI image is green, fractional DPR after T03, exact E19 scenario, screen-reader quality, GPU AA, 50-study realism, demo theme ownership, legal/provenance).
 
 **Repro commands.** Author's: §13.3 of `T12-quality.md`. Verifier's: `.parity-evidence/t12-review/{stress-perf-rerun,stress-dpr2-repeat,atlas-probe-rerun,a11y-probe,memory-probe,touch-probe,tab-trace}.mjs`; raw results in the same directory. `pnpm --filter @terminal/charts test:unit`, `demo:size`, and `demo:check` were run directly.

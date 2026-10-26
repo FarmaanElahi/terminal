@@ -69,7 +69,7 @@ tests/visual/baselines/chromium/<scenario-id>.png
 ```
 
 They are **provisional** and must be regenerated after T03 exact DPR and T09
-theme tokens land. They are Atlas screenshots only; no TradingView asset may be
+theme tokens land. They are Atlas screenshots only; no reference platform asset may be
 committed.
 
 Storage policy: Tier A baselines stay in git while the set is ≤20 MB; move to

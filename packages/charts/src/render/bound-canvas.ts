@@ -1,7 +1,7 @@
 /**
  * Exact device-pixel canvas binding.
  *
- * The observer path mirrors the shipped TradingView structure: prefer
+ * The observer path mirrors the shipped reference platform structure: prefer
  * ResizeObserver's device-pixel-content-box, fall back to DPR media queries
  * plus edge-snapped client rects. Ratios are always derived from
  * bitmap/media, never from a rounded DPR.

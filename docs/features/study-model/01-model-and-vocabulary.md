@@ -91,7 +91,7 @@ cancellation. It never sits *inside* the return model.
 
 ### 2.1 Naming rule
 
-Vela's `IndicatorModel` is the reference name for `StudyOutput`; Atlas currently
+reference model's `IndicatorModel` is the reference name for `StudyOutput`; Atlas currently
 spells its return `ScriptModel` / `StudyResult`. It is the **return**, not
 the runtime. A type that has `prepare`, `execute`, or `notifyBars` is a runtime;
 a type that has only data is a return. Do not blur the two by adding methods or
@@ -391,7 +391,7 @@ them.
 | `ScriptingEngine` port, registry, capabilities | Existing, canonical | Reused. The payload changes; the seam does not. |
 | Renderer layer interfaces | Existing, canonical | The renderer receives a validated output and paints it. |
 | Indicator instance, Volume, Compare policy | Existing, partly canonical | Reused for placement/special policy; output goes through this model. |
-| Old Atlas `StudyResult` / `ScriptModel`; Vela `IndicatorModel` as reference | Migration input | Replaced family by family, with no compatibility reader. |
+| Old Atlas `StudyResult` / `ScriptModel`; reference model `IndicatorModel` as reference | Migration input | Replaced family by family, with no compatibility reader. |
 
 ## 8. Invariants
 

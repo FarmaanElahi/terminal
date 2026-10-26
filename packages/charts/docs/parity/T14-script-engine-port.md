@@ -66,7 +66,7 @@ gateway.
 
 ## 4. Port
 
-The port mirrors the Vela `ScriptingEngine` surface:
+The port mirrors the reference model `ScriptingEngine` surface:
 
 - `prepare(reference, instanceId)`
 - `execute(request, handlers)`
@@ -112,7 +112,7 @@ synthetic `StudyDefinition` for script studies.
 - Unified `getStudyCatalog()` with native/script `kind` and `engine` fields.
 - `IndicatorEvaluationCoordinator` for native/script evaluation merge.
 - Per-chart `ScriptDataBroker` for secondary-series cache/dedupe; tail requests
-  refresh on primary ticks, matching Vela's cache-tail model.
+  refresh on primary ticks, matching reference model's cache-tail model.
 - Script references persisted with the study instance (`StudyInstance.script`)
   and restored through the chart document.
 - Removal of the prototype full-series JavaScript study path and the
@@ -125,7 +125,7 @@ synthetic `StudyDefinition` for script studies.
 - Persistent Pine sessions: `PineEngine` uses PineTS `stream()` with a
   provider that serves the chart's current bars as a deduped tail; the worker
   holds the same session and receives tail-only bar messages. History backfill,
-  viewport restarts, and input restarts follow the Vela model.
+  viewport restarts, and input restarts follow the reference model model.
 - Script hide/show suspension and `complete` backfill notification.
 - Pine strategy fills render as main-pane entry/exit markers with pixel
   headroom; `ScriptModel.trades` flows through `StudyEvaluation.trades`.

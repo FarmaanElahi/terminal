@@ -23,7 +23,7 @@ export interface WheelAxisTarget {
   min: number;
   max: number;
   height: number;
-  /** Percent/indexed scales do not scale in TradingView. */
+  /** Percent/indexed scales do not scale in reference platform. */
   percent: boolean;
 }
 

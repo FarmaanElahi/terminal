@@ -1,18 +1,18 @@
 /**
- * TradingView-compatible text metrics shared by study labels, tables, boxes,
+ * reference-compatible text metrics shared by study labels, tables, boxes,
  * markers, and text marks.
  *
- * The constants and layout rules here come from TradingView's shipped chart
+ * The constants and layout rules here come from reference platform's shipped chart
  * renderer. Keep them independent of the surrounding Atlas chart typography:
- * indicator text uses the TradingView chart font, not the application UI font.
+ * indicator text uses the reference platform chart font, not the application UI font.
  */
 
 export const STUDY_FONT_STACK = '"Trebuchet MS", Roboto, Ubuntu, sans-serif';
 export const STUDY_MONO_FONT_STACK = "monospace";
 
-/** TradingView's normal label font size in CSS pixels. */
+/** reference platform's normal label font size in CSS pixels. */
 export const STUDY_LABEL_NORMAL_SIZE = 12;
-/** TradingView's normal table/box font size in CSS pixels. */
+/** reference platform's normal table/box font size in CSS pixels. */
 export const STUDY_TABLE_NORMAL_SIZE = 14;
 
 export type StudyMeasureText = (text: string, font: string) => number;
@@ -28,9 +28,9 @@ export interface StudyLabelTextMetrics {
   lineStep: number;
   textWidth: number;
   textHeight: number;
-  /** Horizontal bubble padding, from TradingView's label stepX. */
+  /** Horizontal bubble padding, from reference platform's label stepX. */
   stepX: number;
-  /** Vertical bubble padding, from TradingView's label stepY. */
+  /** Vertical bubble padding, from reference platform's label stepY. */
   stepY: number;
 }
 
@@ -71,7 +71,7 @@ export function studyFont(
   return `${bold ? "bold " : ""}${italic ? "italic " : ""}${Math.max(1, fontSize)}px ${family}`;
 }
 
-/** TradingView splits text only on explicit line breaks. */
+/** reference platform splits text only on explicit line breaks. */
 export function splitStudyText(text: string): string[] {
   return text.split(/[^\S\r\n]*(?:\r\n|\r|\n)/);
 }
@@ -81,7 +81,7 @@ export function studyLineSpacing(fontSize: number): number {
 }
 
 /**
- * TradingView label text layout.
+ * reference platform label text layout.
  *
  * label font size = label size * 0.24
  * line spacing   = round(font size / 6)
@@ -167,7 +167,7 @@ export function studyLabelPresetFontSize(size: "auto" | "tiny" | "small" | "norm
 }
 
 /**
- * TradingView table cell metrics.
+ * reference platform table cell metrics.
  *
  * width  = widest line + 2*font/3 + 2*borderWidth
  * height = lines*font + 2*font/3 + 2*borderWidth
@@ -234,7 +234,7 @@ export function wrapStudyText(
 }
 
 /**
- * Box auto font sizing approximates TradingView's lower-bound search:
+ * Box auto font sizing approximates reference platform's lower-bound search:
  * start at 90% of the available height, then shrink until the measured text
  * fits both box dimensions.
  */

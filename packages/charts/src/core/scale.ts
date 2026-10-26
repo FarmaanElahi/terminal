@@ -633,7 +633,7 @@ export class PriceScale {
  */
 export const MIN_BAR_SPACING = 0.5;
 
-/** TradingView max spacing: at least two bars visible unless low-density mode. */
+/** reference platform max spacing: at least two bars visible unless low-density mode. */
 export function maxBarSpacingForWidth(plotWidth: number, lowDensityBars = false): number {
   const width = Number.isFinite(plotWidth) && plotWidth > 0 ? plotWidth : 1;
   return Math.max(MIN_BAR_SPACING, width / (lowDensityBars ? 1 : 2));
@@ -711,7 +711,7 @@ export class TimeScale {
 
   /** Zoom around a pixel x, keeping the bar under the cursor fixed. */
   zoomAt(factor: number, anchorX: number, length: number): boolean {
-    // Pin the nearest bar center under the cursor, matching TradingView. A
+    // Pin the nearest bar center under the cursor, matching reference platform. A
     // fractional anchor makes bar-spacing changes churn subpixel phases.
     const anchorIndex = Math.round(this.indexForX(anchorX));
     const nextSpacing = this.clampBarSpacing(this.barSpacing * factor);

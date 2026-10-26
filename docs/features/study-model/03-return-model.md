@@ -1217,7 +1217,7 @@ No consumer needs to know which engine produced it.
 
 ## 15. What is not in the return
 
-This table covers the Vela reference model **and** the Atlas legacy model. The
+This table covers the reference model **and** the Atlas legacy model. The
 Atlas-specific deletion map is in
 [08 — Implementation plan](./08-implementation-plan.md#7-deletion-map).
 

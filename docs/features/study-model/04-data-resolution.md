@@ -155,7 +155,7 @@ The gateway returns **raw, timeframe-separate bars**, not already-aligned
 values. Alignment is language semantics:
 
 - Pine `request.security` has `gaps` and `lookahead` controls;
-- a TradingView-style engine may use a different merge;
+- a reference-platform-style engine may use a different merge;
 - an external engine may use its own `as-of` primitive;
 - a native engine may aggregate explicitly.
 

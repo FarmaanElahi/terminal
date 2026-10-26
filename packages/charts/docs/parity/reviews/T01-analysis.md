@@ -6,7 +6,7 @@ re-check” below.
 **Reviewed:** 2026-10-24, baseline `0392189`; first review + correction round
 **Reviewer:** fresh-context Gate A verifier
 **Artifact:** `packages/charts/docs/parity/T01-data.md`
-**Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` (git-ignored)
+**Raw evidence:** `.parity-evidence/reference-platform/2026-10-24/` (git-ignored)
 **Constraint:** read-only review. No source, test, config, app, or analysis-document
 changes were made by this review. The only durable output is this file; temporary
 scripts and captures are under `.parity-evidence/`.
@@ -36,7 +36,7 @@ non-blocking clarifications below.
 | §8.5 dataset/window separation and no-resubscribe test | §3.5, §3.6, G3/G7, §5.1, §5.2, §5.3 | **Verified.** `datasetEpoch` is symbol/resolution/currency-adjustment/chart-style only. Backfill/prepend changes `windowRevision` and must not change `datasetEpoch` or resubscribe. The “Backfill subscription” and “Backfill does not resubscribe” tests are present. |
 | §8.6 cancellation | §3.6, G1, G15, §5.2, §5.3 | **Verified.** `loadBars` takes `signal?: AbortSignal` or the feed exposes `cancelBars(requestId)`; `FeedRequestManager` gains `cancel()`; the gate is explicitly “no superseded request remains in flight and no stale result is applied.” |
 | §8.7 `studySource` wording | §4, G8, root-cause summary | **Verified.** It now says `studySource` is ignored by the evaluation path but drives `studyIndexAt` sampling in the view; no “never read” claim remains. |
-| §8.8 G16 aliases | G16 | **Verified.** It notes `60m`→`1h` already exists, bare `60` is rejected, and bare TradingView IDs are added only if the contract requires them. |
+| §8.8 G16 aliases | G16 | **Verified.** It notes `60m`→`1h` already exists, bare `60` is rejected, and bare reference platform IDs are added only if the contract requires them. |
 | §8.9 `PreparedSeries.revision` / T00 | §5.2 step 4, §5.3, §5.4, docs table | **Verified.** T00 approval is required; the public API doc and minimal fixtures/optional-field options are named. |
 | §8.10 doc/test list | §5.3, §5.4 | **Verified.** HA study source, HA/Renko display legend, `updateLast` revision, stale catch, backfill prepend, no-resubscribe, reconnect, and no-abandoned-request tests are listed; the doc-conflict table covers 02/05/08/17/11/04. |
 | §8.11 E12/E13 minor fixes | E12, E13, E14 | **Verified.** E12 distinguishes frame-receipt lag from embedded `t_ms` and says the 300 count comes from `create_series`; E13 is resolution/tag only and says the style swap is E16; E14 notes capture-local `sds_sym_*` names. |
@@ -51,7 +51,7 @@ non-blocking clarifications below.
    `windowRevision` is identity only. The plan already has monotonic request IDs,
    so this is a wording/contract clarification, not a new model.
 2. **E15’s limitation still says “whole-window re-send is a contract requirement.”**
-   The public TradingView docs require older bars/`countBack`, not a full-window
+   The public reference platform docs require older bars/`countBack`, not a full-window
    re-send, and T01 §7 says not to assume the response shape. Change this phrase to
    “not observed; not assumed” to remove the internal contradiction. This does not
    affect the plan, which already treats the response as unknown.
@@ -104,7 +104,7 @@ remain.
 Command:
 
 ```bash
-cd .parity-evidence/tradingview/2026-10-24/js
+cd .parity-evidence/reference-platform/2026-10-24/js
 shasum -a 256 \
   main_chart.567b79df292f502504e5.js \
   chart-renderer.76c284d6bf44b2659fc0.js \
@@ -134,7 +134,7 @@ Reproduction used the exact paths and order recorded in the analyst's parent
 Evidence, format `directory`:
 
 ```text
-input_path: .parity-evidence/tradingview/2026-10-24
+input_path: .parity-evidence/reference-platform/2026-10-24
 source_paths:
   js/main_chart.567b79df292f502504e5.js
   js/chart-renderer.76c284d6bf44b2659fc0.js
@@ -194,12 +194,12 @@ Raw bytes in `37039` contain the inert literal map at webpack module `983945`
 
 | Chart style | Bar-set study | Basic study version |
 | --- | --- | --- |
-| `ChartStyle.Renko` | `BarSetRenko@tv-prostudies` | 73 |
-| `ChartStyle.LineBreak` | `BarSetPriceBreak@tv-prostudies` | 34 |
-| `ChartStyle.Kagi` | `BarSetKagi@tv-prostudies` | 73 |
-| `ChartStyle.PnF` | `BarSetPnF@tv-prostudies` | 73 |
-| `ChartStyle.HeikinAshi` | `BarSetHeikenAshi@tv-basicstudies` | 60 |
-| `ChartStyle.Range` | `BarSetRange@tv-basicstudies` | 72 |
+| `ChartStyle.Renko` | `BarSetRenko@reference-prostudies` | 73 |
+| `ChartStyle.LineBreak` | `BarSetPriceBreak@reference-prostudies` | 34 |
+| `ChartStyle.Kagi` | `BarSetKagi@reference-prostudies` | 73 |
+| `ChartStyle.PnF` | `BarSetPnF@reference-prostudies` | 73 |
+| `ChartStyle.HeikinAshi` | `BarSetHeikenAshi@reference-basicstudies` | 60 |
+| `ChartStyle.Range` | `BarSetRange@reference-basicstudies` | 72 |
 
 The same map is present in `js/4455.e4e6a86858eb961f72eb.js`
 (`427e1e355dff864393ab072ea98429bbd96d7a15fa63ee827d07bf62f7f9b536`).
@@ -210,9 +210,9 @@ The same map is present in `js/4455.e4e6a86858eb961f72eb.js`
 Live corroboration from `out5.json`:
 
 - HA style resolve uses
-  `"type":"BarSetHeikenAshi@tv-basicstudies-60!"` and re-points `sds_sym_3`;
+  `"type":"BarSetHeikenAshi@reference-basicstudies-60!"` and re-points `sds_sym_3`;
 - Renko style resolve re-points `sds_sym_4`; an unauthorized Renko dataset returns
-  `study_not_auth:BarSetRenko@tv-prostudies-78`.
+  `study_not_auth:BarSetRenko@reference-prostudies-78`.
 
 The claim “HA is `BarSetHeikenAshi` and not special-cased as a source series” is
 supported by the map, the reverse map, and the live resolve. The negative half is
@@ -242,7 +242,7 @@ presentation. Mark E4 **confirmed but narrow**.
 
 ## 3. Public contract verification
 
-Checked against the cited TradingView Charting Library pages:
+Checked against the cited reference platform Charting Library pages:
 
 - `IDatafeedChartApi.getBars(symbolInfo, resolution, periodParams, onResult, onError)`
   — signature matches.
@@ -382,18 +382,18 @@ Observed at relative times from the capture start:
   window. Old bars are not incrementally merged. (In `out5`, `sds_sym_3` is the
   HA series and `sds_sym_4` the Renko series; these are different capture
   sessions, so the symbol names are not comparable across files.)
-- Offline window +43.765 s to +48.791 s: the main `data.tradingview.com` socket
+- Offline window +43.765 s to +48.791 s: the main `reference data host` socket
   remains open; `~h~5` and `~h~6` heartbeats arrive 10 s apart after the window;
   no reconnect/reset sequence. A pushstream socket closes during the window, but
   the data socket does not. E18 is confirmed for the data socket.
 
 ### 5.3 `out5.json` / `out6.json` — style swap, auth failure, backfill
 
-- HA `resolve_symbol` uses `BarSetHeikenAshi@tv-basicstudies-60!`; Renko uses
+- HA `resolve_symbol` uses `BarSetHeikenAshi@reference-basicstudies-60!`; Renko uses
   `BarSetRenko` and re-points `sds_sym_4`; both are series symbol objects, as E16
   says.
 - Series errors at +30.201 s and +31.319 s:
-  `series_error … "study_not_auth:BarSetRenko@tv-prostudies-78"`; the client then
+  `series_error … "study_not_auth:BarSetRenko@reference-prostudies-78"`; the client then
   issues `modify_series` with `"D"` (tags `s5`/`s7`) and completes. E17 is
   confirmed.
 - Renko legend at the default view: O 160 / H 168 / L 160 / C 168, Vol 1.26 B;
@@ -524,7 +524,7 @@ there are non-blocking.
 7. **Correct the `studySource` summary.** Say it is ignored by
    `_evaluateStudies`, not “never read.”
 8. **Correct the G16 alias wording.** `60m`→`1h` already exists; bare `60` is
-   rejected. Add bare TradingView resolution IDs to `parseTimeframe` if the feed
+   rejected. Add bare reference platform resolution IDs to `parseTimeframe` if the feed
    contract must accept them.
 9. **Coordinate the public type change.** `PreparedSeries.revision` is exported
    via `src/browser.ts`; T00 must bless it. Update `docs/11-public-api.md` and the
@@ -547,7 +547,7 @@ there are non-blocking.
 - `onResetCacheNeededCallback` full vs visible-range reload scope.
 - Duplicate display times for sequence bars; the proposed index-first policy is a
   valid design choice.
-- Renko volume semantics; the current Atlas split is not TradingView-equivalent
+- Renko volume semantics; the current Atlas split is not reference platform-equivalent
   and remains an explicit unknown.
 - `data_status`/`has_empty_bars`/`session_holidays` behavior.
 - Native reconnect behavior: the offline emulation did not sever the data socket;
@@ -596,7 +596,7 @@ changes with T04/T08/T09/T00, not reasons to reject the model.
 
 ```bash
 # Hashes
-cd .parity-evidence/tradingview/2026-10-24/js
+cd .parity-evidence/reference-platform/2026-10-24/js
 shasum -a 256 main_chart.567b79df292f502504e5.js \
   chart-renderer.76c284d6bf44b2659fc0.js \
   studies.6e4807d695c2b31d2cde.js \
@@ -605,7 +605,7 @@ shasum -a 256 main_chart.567b79df292f502504e5.js \
   37039.38ff228cdb38623088b8.js
 
 # E2 reproduction (REA)
-# input_path: .parity-evidence/tradingview/2026-10-24
+# input_path: .parity-evidence/reference-platform/2026-10-24
 # format: directory
 # source_paths: the five paths in §2.2, in that order
 # result: ev_3ec9bdb7…c80c; 338 modules; 135,077 AST nodes

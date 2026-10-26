@@ -28,20 +28,20 @@
 | Did the required focused REA passes complete? | **Yes** — six of six, no hang, no timeout, no retry. |
 | Do the pinned bundles and `network.json` agree? | **Yes** — all eight §2.1 hashes match local bytes and `network.json`. |
 | Are the dossier's REA statistics reproducible? | **Yes in the corrected artifact** — the prior version's “712 module nodes” was wrong; E2 now adopts the reproduced **81 modules / 53,821 AST / 521 findings**, and the other five bundles match exactly. |
-| Is the TradingView output taxonomy / display-bitmask model supported? | **Yes** — enum values, `isNonVisualPlot`, `isPlotWithTechnicalValues`, `isBarColorerPlot`, `isAlertConditionPlot`, `hideWhenPlotsHidden`, `_skippedTitleInputs` all resolve to the quoted code. |
+| Is the reference platform output taxonomy / display-bitmask model supported? | **Yes** — enum values, `isNonVisualPlot`, `isPlotWithTechnicalValues`, `isBarColorerPlot`, `isAlertConditionPlot`, `hideWhenPlotsHidden`, `_skippedTitleInputs` all resolve to the quoted code. |
 | Are all 41 Atlas studies present with the claimed IDs/inputs/plots/pane/scale/warm-up/alertability? | **Yes** — 41/41 exactly once; all rows reproduced by a local probe. |
 | Are the specific HMA/Ichimoku/StochRSI claims correct? | **Yes** — first finite HMA 22, Ichimoku Span B 77, StochRSI %K 14. |
 | Are the Atlas units/scale/runtime/profile/alert defects real? | **Yes** — reproduced from source and numeric probe. |
 | Is the live study matrix sufficient? | **No** — no study was added in T05's retained page; no settings, legend values, pane values, or alert dialog. A separate T09 capture has one RSI add, but it is not T05 evidence and is not a five-study value matrix. |
 | Did the P0 re-check pass? | **5 of 6 fully; P0-2 partial** — the revision split is present, but residual P0-2b remains (AVWAP still carries the visible range; profile append/replace matrix says “Tail”). |
-| Can implementation start? | **Yes, except the cache/viewport-dependent slice.** Static descriptor/taxonomy, source/display, units/scale, profile, render-item, and alert-policy work may start; the cache/viewport-dependent slice waits for P0-2b. Live parity and TV-default changes remain blocked. |
+| Can implementation start? | **Yes, except the cache/viewport-dependent slice.** Static descriptor/taxonomy, source/display, units/scale, profile, render-item, and alert-policy work may start; the cache/viewport-dependent slice waits for P0-2b. Live parity and reference-default changes remain blocked. |
 
 **Verdict rationale.** The dossier's core static model is sound and unusually well
-grounded: the TradingView side is confirmed from the pinned bytes, and the Atlas side is
+grounded: the reference platform side is confirmed from the pinned bytes, and the Atlas side is
 confirmed both by source reading and by an independent numeric probe that reproduces the
 dossier's warm-up and range table. The blocks are not “the model is wrong.” They are:
 
-1. the execution-board live item (“spot-check at least 5 studies against TradingView
+1. the execution-board live item (“spot-check at least 5 studies against reference platform
    values”) is unmet, so no live-parity claim can pass;
 2. the proposed cache/revision design still contains one AVWAP contradiction:
    `viewportRevision` includes the live visible range for `"anchor"` (P0-2b); the
@@ -112,7 +112,7 @@ otherwise static work may start outside the cache/viewport-dependent slice.
 ### 1.1 Calls
 
 All calls used the same root:
-`/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24`,
+`/Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24`,
 `format: "directory"`, `detail: "summary"`, `integrity_policy` default (`fail`), and
 `analysis_timeout_ms: 60000`. `source_paths` are relative to that root.
 
@@ -156,7 +156,7 @@ This review observed two different root digests for the same path:
 - `61e6641f46e0d9892781426144f4fb6566c8238a3d76c3abc558ac7bbcfb7b71` on calls 1–2;
 - `320ebdd2317011189446719745b60ae6a7723a7c557255962aa5678addfd4f72` on calls 3–6.
 
-`.parity-evidence/tradingview/2026-10-24/t09-live/MANIFEST.txt` and `study3tabs.txt` were
+`.parity-evidence/reference-platform/2026-10-24/t09-live/MANIFEST.txt` and `study3tabs.txt` were
 written at 19:10 local, in the same window; the root digest changed between calls 2 and 3,
 consistent with those writes. The capture root is therefore mutable and its digest is not a
 durable cross-time identity. The dossier already says this (“directory digest
@@ -180,16 +180,16 @@ The same snapshot difference explains the dossier's “366 inventoried files wer
 
 The following are confirmed by this review, with the evidence type noted. “Confirmed” means
 the quoted behavior is present in the pinned bytes or in Atlas source; it does not upgrade a
-TradingView inference into a runtime observation.
+reference platform inference into a runtime observation.
 
 ### 2.1 Study lifecycle and metadata
 
 **C1. Metainfo is requested at runtime, not shipped as a complete table.** `46014:480`
 `requestMetaInfo()` awaits `this._chartApi.requestMetadata()` and takes
 `e.params[1].metainfo.slice()` at `46014:648-680`. The legacy-ID → Pine map is present
-(`studies:76347` `pineIdForJavaId`), including `BB@tv-basicstudies → STD;Bollinger_Bands`
-(`studies:76733/76759`), `CMF@tv-basicstudies → STD;Chaikin_Money_Flow`
-(`studies:76940/76967`), and `VWAP@tv-basicstudies → STD;VWAP` (`studies:79187/79210`).
+(`studies:76347` `pineIdForJavaId`), including `BB@reference-basicstudies → STD;Bollinger_Bands`
+(`studies:76733/76759`), `CMF@reference-basicstudies → STD;Chaikin_Money_Flow`
+(`studies:76940/76967`), and `VWAP@reference-basicstudies → STD;VWAP` (`studies:79187/79210`).
 Confirmed E9/E10.
 
 **C2. The client receives incremental plot rows plus a separate non-series payload.**
@@ -260,7 +260,7 @@ quoted at a locator; the dossier's statement about it is an inference (W13).
 
 ### 2.3 Units, formatting, legend
 
-**C11. TradingView separates study/plot format from value domain.** `59000:131332` calls
+**C11. Reference platform separates study/plot format from value domain.** `59000:131332` calls
 `studyFormatter(metaInfo.format, priceScale, symbolInfo, precision, false)`; per-plot
 `ohlcPlots`/`styles` choose their own formatter. Confirmed E14. The exact chart-level
 `showStudyValues`/`showLegendValues` gates are not quoted, but the per-plot display gate is.
@@ -408,7 +408,7 @@ Source search is empty for those concepts. `StudyPlotType` has visual types plus
 `bgcolor`/`barcolor`; `StudyPlotSchema` has `visible` only via instance overrides; no
 `alertable`/`display`/`version`. Confirmed G01/G02/G03.
 
-**C26. The TradingView profile/TPO/footprint property surfaces are present.** Confirmed from
+**C26. The reference platform profile/TPO/footprint property surfaces are present.** Confirmed from
 the pinned bytes: `studies:150117` `graphics.horizlines`, `studies:152047`
 `developingPoc`/`developingVA`, `studies:152146` `valueAreaColorUp/Down`/`histogramBox`;
 `tpo:408/420/435` `extendPOC`/`extendTpoVah`/`extendTpoVal`, `tpo:929` `blockSize`,
@@ -416,7 +416,7 @@ the pinned bytes: `studies:150117` `graphics.horizlines`, `studies:152047`
 poor-high/low properties; `volume-footprint:8443` `maxDelta`, `:8606` `sessionCVD`, `:8691`
 `pocPrice`, `:7783` buy/sell volume percentages, and `openInterest`/`highLowRange`
 properties. Confirmed E15. The Atlas 41 do not include TPO or Volume Footprint; these are
-TradingView chart-style/study surfaces, correctly treated by the dossier as profile-model
+reference platform chart-style/study surfaces, correctly treated by the dossier as profile-model
 evidence, not as Atlas parity rows.
 
 ---
@@ -436,16 +436,16 @@ evidence, not as Atlas parity rows.
 | W9 | §3.6 (lines 538-539) | “Every pan/zoom recomputes every study” is too broad. Pan calls `_evaluateStudies` only through `_updateScales`, and `_updateScales` gates on the presence of a viewport study (`vpvr/vpfr/svp/avwap`). With one present, pan/zoom does trigger a full recompute of **all** studies; without one, pan does not recompute. | P1 wording | State the conditional: “with any viewport-dependent study present, every pan/zoom triggers a full recompute of all studies; the key includes `visible.from/to`.” |
 | W10 | §3.4 / G39 | “Only the legend uses `plot.format`” is wrong: `studyPriceLabels` also uses it (`study-renderer.ts:1317`). The pane axis is the part that ignores it. | P2 wording | Say “legend and price labels use `plot.format`; the pane axis uses `StudyScale`.” |
 | W11 | §3.7 / G36 | `drawProfile` width is `Math.max(40, state.layout.plotRight * 0.22)`, i.e. 22 % of the right-edge coordinate, not 22 % of the pane/plot width. | P2 wording | Correct the geometry description. |
-| W12 | §3.3 (lines 390-393) | The dossier conflates legend and floating tooltip: `StudyChartFloatingTooltipValuesProvider` accepts `StatusLine` **or** `Pane`; the TV legend provider at `59000:27941` accepts `StatusLine` only. | P1 wording | Split “legend/status” into the two providers. |
+| W12 | §3.3 (lines 390-393) | The dossier conflates legend and floating tooltip: `StudyChartFloatingTooltipValuesProvider` accepts `StatusLine` **or** `Pane`; the reference legend provider at `59000:27941` accepts `StatusLine` only. | P1 wording | Split “legend/status” into the two providers. |
 | W13 | §3.3 price labels | The per-plot `isPlotVisibleAt(plotName, PriceScale)` gate is stated as observed, but the only quoted locator (`59000:97731`) builds the label text. The `PriceScale` gate is plausible but not directly evidenced at a locator. | P1 epistemic | Mark the per-plot `PriceScale` gate “inferred” or add the exact price-axis-view locator. |
 | W14 | §3.3 / `22240:602216` | The code filters `!isPlotWithTechnicalValues && isPlotVisibleAt(Pane)` on a price-overlay/force-overlay candidate path. That supports the Pane/technical-values filter, but the “crosshair magnet” attribution is not demonstrated by this locator. | P2 epistemic | Cite it as “price-overlay candidate filter”; if magnet is claimed, add a magnet-path locator. |
 | W15 | §3.8.7 `dmi` note (line 747) | The dossier records “first finite ADX is 14” but frames 27 as merely “conservative.” The code emits a **single DX** as ADX at index 14 (`dxCount === 1 → adxOut[i] = dx`) and only averages over subsequent bars. That is not a standard Wilder ADX before the smoothing window fills. This is a behavioral defect, not just a warm-up declaration. **Second pass:** G41 added; §2.5/§3.8.7 now call it a defect and target standard Wilder first ADX 27. | **P0 math** | Add a gap row: first ADX must be after `period` DX values (or explicitly document the single-DX seed if the product chooses it); add a fixture asserting the first valid ADX and the seed value. |
 | W16 | §3.8.5 `bases` (line 709) | `baseSeries` looks at the highest/lowest **close** over the lookback, not bar high/low. The formula `(high−low)/abs(close)` is ambiguous and can be implemented as bar-range compression by mistake. | P1 formula | State “highest/lowest close over the lookback” explicitly. |
-| W17 | §3.8.3 `vwap` (line 674) | The dossier says the `source` input is ignored, which is true, but does not state that the current math uses `hlc3` typical price. An implementer fixing the ignored input could wire `close` and change values. | P1 formula | Add: “Atlas currently uses `(h+l+c)/3` regardless of the `source` input; TV's default source is hlc3.” |
+| W17 | §3.8.3 `vwap` (line 674) | The dossier says the `source` input is ignored, which is true, but does not state that the current math uses `hlc3` typical price. An implementer fixing the ignored input could wire `close` and change values. | P1 formula | Add: “Atlas currently uses `(h+l+c)/3` regardless of the `source` input; reference's default source is hlc3.” |
 | W18 | §5.1.2–§5.1.3, §5.1.7 | The revision/cache design is internally inconsistent: `studyRevision` includes `canonical(instance.plots)` (style/display), yet the text says style-only changes must not change the calculation revision; §5.1.3 says a `visible` change **reuses** the result, while §5.1.4 and the invalidation matrix say viewport studies **recompute** on viewport change. Implemented literally, either plot colors invalidate calculations or VPVR/VPFR/SVP/AVWAP never update on pan. **Second pass:** the split is now present, but `viewportRevision` still includes `visibleRangeInStudySpace` for `"anchor"`, so AVWAP still recomputes on pan; residual **P0-2b**. | **P0 design** | Define `calcRevision` (prepared revision, descriptor version, inputs; no style/display), `renderRevision` (style/display/theme/viewport/layout/DPR), and a per-study `viewportDependency` flag whose resolved range is part of the calc key. Reconcile §5.1.3 with §5.1.4/§5.1.7. |
 | W19 | §3.2 target `StudyContext` (lines 307-313) | The snippet omits `symbol`, `timeframe`, `session`, and `inputs`, yet `pivots` and `orb` depend on `session`, and every study needs inputs. If T00 implements the snippet literally, session studies break. | P1 design | Show the complete context or label the snippet “additions only.” |
 | W20 | §3.5 / G38 | G38 says “pass chart source/visible” to the alert resolver. That would make AVWAP alerts pan-dependent again, contradicting the stable-anchor requirement in G20 and the viewport-independent policy the track is trying to establish. **Second pass:** G38 is corrected to full history for scalar studies + stable anchor for AVWAP + no live viewport; the remaining cache-formula issue is P0-2b. | **P0 design** | Alerts must use a stable study evaluation context: a fixed anchor identity for AVWAP, a defined full-history range for scalar studies, and no profile operands. Do not pass the live viewport into alert evaluation. |
-| W21 | §3.8.3 `volume` (line 673) | TV counterpart `STD;Volume` is not in the captured legacy→Pine map (`STD;Volume` and `Volume@tv-basicstudies` are both absent). Volume is a chart series/indicator, not a mapped standard study. **Second pass:** the volume row is qualified; remaining mentions are explicit absence statements. | P1 mapping | Remove the specific `STD;Volume` ID or mark it “no mapped standard study; volume is a series.” |
+| W21 | §3.8.3 `volume` (line 673) | reference counterpart `STD;Volume` is not in the captured legacy→Pine map (`STD;Volume` and `Volume@reference-basicstudies` are both absent). Volume is a chart series/indicator, not a mapped standard study. **Second pass:** the volume row is qualified; remaining mentions are explicit absence statements. | P1 mapping | Remove the specific `STD;Volume` ID or mark it “no mapped standard study; volume is a series.” |
 | W22 | §3.8.5 `bases` / G26 | `bases` is a close-series compression flag on a percent scale; the dossier's “0…0” fixture is one sample. The gap is correctly identified, but the table's “high−low” wording is imprecise (W16). | P2 wording | See W16. |
 
 **Net effect.** No core behavioral model is rejected. The rejected/weakened items are
@@ -466,7 +466,7 @@ A read-only esbuild+Node probe imported the actual `src/core` modules, built
 ran `StudyEngine.evaluateOne` for every definition. It recorded each study's ID, pane,
 scale, warm-up, inputs/defaults, plot types, first finite index, min/max, scale contribution,
 alertability, and formatted extremes. Commands are in Appendix A. This independently
-reproduces the dossier's §2.5 and §3.8 numbers; it is not a TradingView comparison.
+reproduces the dossier's §2.5 and §3.8 numbers; it is not a reference platform comparison.
 
 The registry and the dossier table both contain **41 unique IDs, with no missing or extra
 row**. The table below is machine-generated from the probe. “First” is the first finite
@@ -492,7 +492,7 @@ plot array.
 | `keltner` | main/price | 20 / upper:19, middle:19, lower:19 | 3× line + fill | Y | ✓ |
 | `supertrend` | main/price | 10 / line:9, direction:0 | line + columns | Y* | ✓ |
 | `psar` | main/price | 2 / psar:0 | line | Y | ✓ |
-| `volume` | main/volume | 0 / volume:0 | columns | Y | ✓ (TV ID W21) |
+| `volume` | main/volume | 0 / volume:0 | columns | Y | ✓ (reference ID W21) |
 | `vwap` | main/price | 1 / vwap:0 | line | Y | ✓ (W17) |
 | `avwap` | main/price | 1 / avwap:0 | line | Y | ✓ |
 | `vpvr` | separate/volume | 1 / profile | profile | N | ✓ |
@@ -521,7 +521,7 @@ plot array.
 
 `Y*` follows the dossier's convention: mechanically alertable but structural/unit/scale
 risk. All 41 IDs, panes, scales, plot types, input defaults (where the dossier lists them),
-and warm-up declarations match. The only row-level defects are the TV counterpart for
+and warm-up declarations match. The only row-level defects are the reference counterpart for
 `volume` (W21) and the under-described `dmi`/ADX behavior (W15). The `bases` formula is
 correctly identified as a 0/1 flag, but its “high−low” wording is imprecise (W16).
 
@@ -529,10 +529,10 @@ correctly identified as a 0/1 flag, but its “high−low” wording is imprecis
 
 - **Moving averages:** all defaults 20 except ALMA 9. HMA's declared 20 is below the first
   finite 22; DEMA/TEMA declare 2×/3× length and first appear at 2(L−1)/3(L−1). GMMA is six
-  EMAs (12…72), not TV's twelve (3…60). These match the dossier.
+  EMAs (12…72), not reference's twelve (3…60). These match the dossier.
 - **Volatility/bands:** Bollinger/Keltner are 3-line + fill; BBW/BBP are ×100 and `%`;
   Supertrend mixes a price line with an alertable 0/1 column; PSAR is a connected line in
-  Atlas (TV uses dots). All match.
+  Atlas (reference uses dots). All match.
 - **Volume:** Volume is a 0..max column study; VWAP is an all-history hlc3 cumulative series
   with an ignored `source` input; AVWAP anchors at `visible.from`; OBV/CHO are signed but
   volume-scaled; CMF is a ratio on a percent scale. All match.
@@ -629,11 +629,11 @@ The dossier is correct that it has:
 - no legend values;
 - no pane/scale values;
 - no alert dialog/condition list;
-- no TradingView numerical comparison for any Atlas study.
+- no reference platform numerical comparison for any Atlas study.
 
 The execution board's T05 verifier item — “Live spot-check at least 5 studies against
-TradingView values” — is therefore **unmet**. This is not a paperwork gap: every row in
-§3.8 that depends on a TradingView default rather than an Atlas source is marked `M`/`L` for
+reference platform values” — is therefore **unmet**. This is not a paperwork gap: every row in
+§3.8 that depends on a reference platform default rather than an Atlas source is marked `M`/`L` for
 that reason, and the dossier is explicit about it.
 
 A separate T09 capture now exists in the same root (`t09-live/`): it includes `19-after-add-rsi.png`,
@@ -647,11 +647,11 @@ used to claim T05 live parity.
 ### 6.3 Decision
 
 **Blocking for live parity; not blocking for the static model/runtime.** The Atlas defects
-that T05 asks to fix are proven from Atlas source and an independent probe; the TradingView
+that T05 asks to fix are proven from Atlas source and an independent probe; the reference platform
 **client** runtime contract is proven from the pinned bytes (server-side calculation remains
 an explicit inference). Waiting for a full live matrix before writing the
 descriptor/cache/render-item/scale/profile code would not change those facts.
-But no one may claim “study values match TradingView,” change Atlas defaults to TV defaults,
+But no one may claim “study values match reference platform,” change Atlas defaults to reference defaults,
 or close the T05 gate until the five-study matrix exists. This is the conditional-pass
 boundary: static work proceeds, live claims do not.
 
@@ -665,7 +665,7 @@ boundary: static work proceeds, live claims do not.
 Retarget G16 to `study-definitions.ts:128-149`; G39 to
 `study-renderer.ts:1282-1327`; G14 to the chosen `chart.ts` revision. Remove or qualify
 `STD;Volume`. Without this, three implementation tasks point at the wrong file and the
-`volume` TV mapping is unsupported.
+`volume` reference mapping is unsupported.
 
 **P0-2. Reconcile the revision/cache design (W18).**
 Split calculation and presentation revisions. `calcRevision` should contain the prepared
@@ -697,14 +697,14 @@ is P1; this is a visible correctness bug in every Supertrend chart. Make the exc
 of the first structural-output change, before the broader render-item work.
 
 **P0-6. Keep live parity and defaults blocked.**
-Do not change Atlas defaults (SMA 9 etc.), claim TV formula parity, or claim live legend/
+Do not change Atlas defaults (SMA 9 etc.), claim reference formula parity, or claim live legend/
 pane/alert behavior until the five-study matrix exists. Record the T09 capture as a separate
 non-substitute.
 
 ### P1 — should land with the design work
 
 - **P1-1.** State that Atlas VWAP uses `hlc3` today; when fixing the ignored `source` input,
-  preserve the TV default source or make the change explicit (W17).
+  preserve the reference default source or make the change explicit (W17).
 - **P1-2.** Correct the `bases` wording to “highest/lowest close over the lookback” (W16).
 - **P1-3.** Fix E2's module count and the root-digest reproducibility note (W1/W2).
 - **P1-4.** Split legend vs floating-tooltip gating (W12); mark the per-plot `PriceScale`
@@ -727,25 +727,25 @@ non-substitute.
 
 | Unknown | Why it matters | Next probe |
 | --- | --- | --- |
-| TV study formulas are server-side Pine `STD;` studies, not shipped | The exact smoothing/`na`/seed behavior of the TV server version is not proven by the client | Compare live values on a pinned fixture; record site/version/date |
-| TV default inputs | Atlas defaults differ (SMA 20 vs TV 9); changing them blindly is a product change | Fetch the help page per study; capture the settings dialog for the five-study matrix |
-| TV flat-series behavior (RSI/Stochastic/WPR/CCI/BB/CMF) | Atlas returns 50/`null`/skips; TV may return `na` or a different value; fixtures depend on it | Add flat/zero-range/zero-volume symbols and read the legend |
-| TV hidden/structural alert policy | Atlas currently allows `direction`/`base`; TV may not | Open Create Alert on a study with hidden and visible plots; read the condition list |
-| TV autoscale hidden-plot policy | The dossier's scale exclusion is inferred from taxonomy; a wrong rule could hide legitimate levels | Add a multi-plot study with one hidden plot; compare the pane range |
-| TV profile value-area/POC tie/row size | Atlas uses `<=70 %` excluding the crossing bin and typical-price bins; TV may differ | Add VPVR/SVP; read POC/VAH/VAL and the settings |
-| TV server incremental protocol (`data_update`, `nonseries`, `lastBar`, firstUpdated) | The client contract is proven; the server's actual changed-range semantics are not | Capture WebSocket frames while appending/replacing a bar |
-| TV study source on HA/Renko live values | Atlas uses raw source; the dossier relies on T01's live HA/Renko legend evidence, not a study-value comparison | Add SMA to HA and Renko; compare the study values to display closes |
-| TV `STD;Volume` / volume-as-series | The captured map has no `STD;Volume`; the dossier's row is unsupported | Live-add volume; inspect its settings/identity; or remove the ID |
-| TV ADX seed/warm-up | Atlas emits a single DX as ADX at 14; TV's built-in DMI may differ | Add DMI; read the first non-empty ADX and the settings |
-| TV drawdown `studySource` | T01 says drawdown is Atlas-only/source-domain; forcing display could flatten price studies onto a percent axis | Decide with T01/T02; keep `"source"` until proven otherwise |
+| reference study formulas are server-side Pine `STD;` studies, not shipped | The exact smoothing/`na`/seed behavior of the reference server version is not proven by the client | Compare live values on a pinned fixture; record site/version/date |
+| reference default inputs | Atlas defaults differ (SMA 20 vs reference 9); changing them blindly is a product change | Fetch the help page per study; capture the settings dialog for the five-study matrix |
+| reference flat-series behavior (RSI/Stochastic/WPR/CCI/BB/CMF) | Atlas returns 50/`null`/skips; reference may return `na` or a different value; fixtures depend on it | Add flat/zero-range/zero-volume symbols and read the legend |
+| reference hidden/structural alert policy | Atlas currently allows `direction`/`base`; reference may not | Open Create Alert on a study with hidden and visible plots; read the condition list |
+| reference autoscale hidden-plot policy | The dossier's scale exclusion is inferred from taxonomy; a wrong rule could hide legitimate levels | Add a multi-plot study with one hidden plot; compare the pane range |
+| reference profile value-area/POC tie/row size | Atlas uses `<=70 %` excluding the crossing bin and typical-price bins; reference may differ | Add VPVR/SVP; read POC/VAH/VAL and the settings |
+| reference server incremental protocol (`data_update`, `nonseries`, `lastBar`, firstUpdated) | The client contract is proven; the server's actual changed-range semantics are not | Capture WebSocket frames while appending/replacing a bar |
+| reference study source on HA/Renko live values | Atlas uses raw source; the dossier relies on T01's live HA/Renko legend evidence, not a study-value comparison | Add SMA to HA and Renko; compare the study values to display closes |
+| reference `STD;Volume` / volume-as-series | The captured map has no `STD;Volume`; the dossier's row is unsupported | Live-add volume; inspect its settings/identity; or remove the ID |
+| reference ADX seed/warm-up | Atlas emits a single DX as ADX at 14; reference's built-in DMI may differ | Add DMI; read the first non-empty ADX and the settings |
+| reference drawdown `studySource` | T01 says drawdown is Atlas-only/source-domain; forcing display could flatten price studies onto a percent axis | Decide with T01/T02; keep `"source"` until proven otherwise |
 | Worker timing/parity, tail correctness, visual/DPR goldens | No implementation exists; the budgets are targets, not measurements | Benchmark full vs tail; compare native/worker arrays at `1e-9`/`1e-6`; add DPR goldens |
-| Profile session/TPO/footprint semantics in Atlas | Atlas has no session profile or TPO/footprint study; TV evidence is for future scope | Product decision; do not add scope silently |
+| Profile session/TPO/footprint semantics in Atlas | Atlas has no session profile or TPO/footprint study; reference evidence is for future scope | Product decision; do not add scope silently |
 
 ---
 
 ## 9. Gate decision
 
-**Gate A static model: PASS WITH CORRECTIONS.** The TradingView output taxonomy, display
+**Gate A static model: PASS WITH CORRECTIONS.** The reference platform output taxonomy, display
 bitmask, hidden/structural helpers, metainfo/STD mapping, incremental client contract, and
 the Atlas 41-study registry/defects are confirmed. The core model is not speculative.
 P0-1/P0-3/P0-4/P0-5/P0-6 are verified; P0-2 has residual P0-2b (AVWAP viewport key;
@@ -758,7 +758,7 @@ it. The separate T09 capture is not a substitute.
 **Overall verdict: CONDITIONAL PASS (narrow).** T05 may proceed with non-live study
 descriptor/taxonomy, source/display, units/scale, profile, render-item, and alert-policy
 work. The cache/viewport-dependent slice waits for P0-2b. It may not claim live parity, change Atlas
-defaults to unverified TV defaults, or close the track until the live matrix exists.
+defaults to unverified reference defaults, or close the track until the live matrix exists.
 
 **Conditions of the pass:**
 
@@ -779,7 +779,7 @@ defaults to unverified TV defaults, or close the track until the live matrix exi
 
 ```bash
 # Bundle identity (all eight §2.1 bundles, including the 2408/22240 support bundles)
-cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24/js
+cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24/js
 shasum -a 256 studies.6e4807d695c2b31d2cde.js 59000.b41d687c9d2c6a87c495.js \
   46014.0643dcf4a37ade3d3c27.js study-pane-views.e7d85f26dc39cebc7346.js \
   tpo-study.9db25e45fde52b0894c1.js volume-footprint-study.0f6414246ce97456dcf3.js \
@@ -829,10 +829,10 @@ MCP server.
 - **Remaining blockers:** (1) **P0-2b** — remove `visibleRangeInStudySpace` from the
   `"anchor"` branch of `viewportRevision`, correct the checklist, and make the append/replace
   rows a full aggregate recompute for `visible-range` profiles; (2) live five-study
-  matrix missing; (3) flat-series/zero-denominator and ADX-vs-TV policy remains live-blocked;
+  matrix missing; (3) flat-series/zero-denominator and ADX-vs-reference policy remains live-blocked;
   (4) the shared worktree has concurrent T02 scale source/test edits, so re-run `chart.ts`
   locators at the implementation tree; T05 itself added no source/test/config/app change.
 - **May T05 static work start?** Yes, for non-live descriptor/taxonomy, source/display,
   units/scale, profile, render-item, and alert-policy work. No for the cache/viewport-dependent slice
-  until P0-2b; no for live value/default/legend/pane/alert parity or TV-default changes
+  until P0-2b; no for live value/default/legend/pane/alert parity or reference-default changes
   until the five-study matrix exists.

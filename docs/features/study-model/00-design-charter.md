@@ -95,19 +95,19 @@ If any consumer needs to ask "which engine made this?", the model is wrong.
 
 ## 6. Reference behavior is evidence, not authority
 
-Vela is the primary structural reference because its model is renderer-neutral
+reference model is the primary structural reference because its model is renderer-neutral
 and gives broad structural coverage of the output families. Its source is read
 directly; it is not reverse engineered. PineTS is the existing Atlas implementation and is preserved, not
-replaced. TradingView is the semantic reference: public Pine documentation,
+replaced. Reference platform is the semantic reference: public Pine documentation,
 captured client bundles, and the existing capability audit. We do not claim
-access to TradingView server internals, and we do not copy a behavior merely
+access to reference platform server internals, and we do not copy a behavior merely
 because it is observed.
 
 Evidence categories used in this set:
 
 | Category | Meaning |
 | --- | --- |
-| **Source-verified** | Read in Vela, PineTS, or Atlas source. |
+| **Source-verified** | Read in reference model, PineTS, or Atlas source. |
 | **REA-verified** | Derived from a minified captured artifact using the REA analysis workflow; the artifact digest and evidence id are recorded. |
 | **Documented** | Stated in public Pine/Advanced Charts documentation. |
 | **Captured** | Observed in a captured client bundle or runtime probe; client contract, not server internals. |
@@ -118,9 +118,9 @@ Evidence categories used in this set:
 
 The evidence method is part of the claim:
 
-- **Readable source** (Vela, PineTS, Atlas) is read directly. Do not prettify,
+- **Readable source** (reference model, PineTS, Atlas) is read directly. Do not prettify,
   de-minify, or infer around it.
-- **Minified or bundled artifacts** (TradingView, DeepVue, other shipped
+- **Minified or bundled artifacts** (reference platform, legacy platform, other shipped
   clients) are debugged with REA, not treated as readable source. Record the
   artifact digest, selected source path, evidence id, and coverage limits.
 - A raw string match in a minified bundle is a **captured syntax observation**;

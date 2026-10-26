@@ -100,7 +100,7 @@ describe("scale", () => {
     expect(scale.barSpacing).toBe(18);
   });
 
-  it("clamps bar spacing to two visible bars and the TradingView minimum", () => {
+  it("clamps bar spacing to two visible bars and the reference platform minimum", () => {
     const scale = new TimeScale();
     scale.setBounds(0, 800);
     scale.barSpacing = 10;
@@ -169,7 +169,7 @@ describe("scale", () => {
     expect(scale.firstBar).toBe(-500);
   });
 
-  it("maps TradingView height margins to pixel bounds", () => {
+  it("maps reference platform height margins to pixel bounds", () => {
     const scale = new PriceScale();
     scale.setBounds(0, 100);
     scale.setPriceRangeWithHeightMargins(100, 200, 0.1, 0.08);

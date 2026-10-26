@@ -194,7 +194,7 @@ The host applies drawings atomically per run:
 - patch: replace the drawing set in full;
 - never merge a new drawing delta into an old set by position.
 
-Vela's value patch uses the same pattern: drawings are full snapshots per tick
+reference model's value patch uses the same pattern: drawings are full snapshots per tick
 because the set is small and already final. Adopt that rule.
 
 ## 7. Plot deduplication

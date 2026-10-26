@@ -7,8 +7,8 @@
 **Previous artifact SHA-256:** `03958d65c3a7d27447c3c38a4a177af57109eeaf699e3ccc61085d4508f4b7d6`
 **Correction round:** F1–F11 applied; final re-check in §12.
 **Baseline:** `0392189` (`039218970ff4a959203dd70b1c4edfade78d4904`)
-**Execution board:** `packages/charts/docs/19-tradingview-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
-**Baseline evidence:** `packages/charts/docs/parity/evidence/tradingview-baseline.md` (`fa66803476b052ed8bab7c230940f8870e48907a0fe8e15c12d3dfbaaa0532aa`)
+**Execution board:** `packages/charts/docs/19-reference-platform-parity-execution.md` (`41320c5df45138cf051fe0497518ec9a2cdd55068306066d6fb93d255b057c36`)
+**Baseline evidence:** `packages/charts/docs/parity/evidence/reference-platform-baseline.md` (`fa66803476b052ed8bab7c230940f8870e48907a0fe8e15c12d3dfbaaa0532aa`)
 **Reviewer:** independent verifier, fresh context
 **Date:** 2026-10-24
 **Review mode:** read-only. No source, test, config, app, or analysis-document edits.
@@ -67,10 +67,10 @@ What is not in doubt:
 cd /Users/farmaan/Public/Code/terminal-charts
 git rev-parse HEAD
 shasum -a 256 packages/charts/docs/parity/T03-render.md \
-  packages/charts/docs/19-tradingview-parity-execution.md \
-  packages/charts/docs/parity/evidence/tradingview-baseline.md
+  packages/charts/docs/19-reference-platform-parity-execution.md \
+  packages/charts/docs/parity/evidence/reference-platform-baseline.md
 
-cd .parity-evidence/tradingview/2026-10-24/js
+cd .parity-evidence/reference-platform/2026-10-24/js
 shasum -a 256 22240.69a6062e1d9b14715f04.js \
   10092.70cacd274cf1bfba0c53.js 61048.b8723c3821cd58e57010.js \
   39352.3680b0534170e40db4e9.js 59105.a2b87494facb37679f7a.js \
@@ -169,7 +169,7 @@ Literal byte reads at the cited offsets also reproduce the enum, the
 
 ### 2.7 Pinned open-source reference
 
-The pinned `tradingview/lightweight-charts@b2ce010e4ad59f6556c9ed60e2b2b30feccdd2d1`
+The pinned `reference-platform/lightweight-charts@b2ce010e4ad59f6556c9ed60e2b2b30feccdd2d1`
 files were fetched and read:
 
 - `src/model/invalidate-mask.ts` has the same `None=0, Cursor=1, Light=2,
@@ -297,7 +297,7 @@ first/six-move numbers could be reproduced only for sub-bar moves; its
 | Playwright `deviceScaleFactor: 2` (no force) | 2 | 970×891 | **970×891** | **970×891 (CSS px)** | 1 / 1 |
 
 The last row is the important quirk: Playwright DPR emulation reports
-`devicePixelContentBoxSize` in CSS pixels, and TradingView follows the observer,
+`devicePixelContentBoxSize` in CSS pixels, and reference platform follows the observer,
 producing a 1× backing store despite `devicePixelRatio === 2`. The
 `--force-device-scale-factor` path reports true device pixels. This confirms the
 dossier's explanation and its "binding trusts the observer, not
@@ -619,7 +619,7 @@ Anyone re-running must use `git show HEAD:...`.
 cd /Users/farmaan/Public/Code/terminal-charts
 git rev-parse HEAD
 shasum -a 256 packages/charts/docs/parity/T03-render.md
-cd .parity-evidence/tradingview/2026-10-24
+cd .parity-evidence/reference-platform/2026-10-24
 shasum -a 256 js/{22240,10092,61048,39352,59105,86500,59000,studies,chart-renderer,main_chart}*.js
 python3 - <<'PY'
 import json, hashlib

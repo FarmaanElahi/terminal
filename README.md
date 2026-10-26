@@ -31,7 +31,7 @@ Then load `apps/extension/dist` as an unpacked extension in Chrome.
 
 ## Data source
 
-The extension connects to a TradingView WebSocket proxy:
+The extension connects to a reference platform WebSocket proxy:
 
 - Production (default): `wss://tv-realtime.devfarmaan.workers.dev/ws`
 - Local dev: `ws://localhost:8787/ws` (override in Settings)

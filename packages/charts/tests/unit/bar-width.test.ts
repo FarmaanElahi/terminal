@@ -40,7 +40,7 @@ describe("shared bar-slot width", () => {
     expect(fullBarSlotWidth(0.4)).toBe(1);
   });
 
-  it("matches TradingView candle widths across spacing and DPR", () => {
+  it("matches reference platform candle widths across spacing and DPR", () => {
     const expected: Record<number, [number, number, number]> = {
       4: [3, 3, 6],
       6: [5, 7, 10],
@@ -75,7 +75,7 @@ describe("shared bar-slot width", () => {
     }
   });
 
-  it("matches TradingView bar and slot geometry", () => {
+  it("matches reference platform bar and slot geometry", () => {
     expect(deviceBarPixels(50, 8, 1)).toMatchObject({ left: 50, width: 1, tick: 2 });
     expect(deviceBarPixels(50, 20, 1)).toMatchObject({ left: 48, width: 5, tick: 8 });
     expect(deviceBarPixels(50, 8, 2)).toMatchObject({ left: 49, width: 2, tick: 3 });

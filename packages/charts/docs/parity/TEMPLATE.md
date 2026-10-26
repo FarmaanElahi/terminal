@@ -4,7 +4,7 @@
 **Owner:**  
 **Verifier:**  
 **Roadmap:** `docs/18-production-grade-roadmap.md`  
-**Execution board:** `docs/19-tradingview-parity-execution.md`
+**Execution board:** `docs/19-reference-platform-parity-execution.md`
 
 ## 1. Scope and questions
 
@@ -22,7 +22,7 @@ Authority: `shipped-artifact`, `controlled-replay`, `historical-reference`,
 `external-service`, `analyst-inference`. Confidence: `observed`, `derived`,
 `inferred`.
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 - Constants, formulas, state machines, defaults, edge cases.
 - What happens on cancel, error, resize, reload, stale input.

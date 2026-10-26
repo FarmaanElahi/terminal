@@ -7,7 +7,7 @@
  * `fetchSeries` gateway. This keeps the chart core independent of any concrete
  * runtime and makes the adapter a separate deployment/licensing unit.
  *
- * The shape intentionally mirrors Vela's public ScriptingEngine port:
+ * The shape intentionally mirrors reference model's public ScriptingEngine port:
  * prepare() is data-free and async; execute() returns a session synchronously
  * and streams models through handlers. Only the neutral model vocabulary is
  * Atlas-specific.

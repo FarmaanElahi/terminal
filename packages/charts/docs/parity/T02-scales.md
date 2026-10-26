@@ -4,7 +4,7 @@
 **Owner:** research sub-agent (T02 analyst)  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T02-analysis.md`); Step 1 Gate B review (`docs/parity/reviews/T02-step1-gate-b.md`)
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F2, P2 axes)  
-**Execution board:** `docs/19-tradingview-parity-execution.md`  
+**Execution board:** `docs/19-reference-platform-parity-execution.md`  
 **Behavior baseline:** `0392189`; line numbers checked at `c04a8e9`
 
 ## 1. Scope and questions
@@ -25,7 +25,7 @@
 - Study mathematics and study definitions (T05).
 - Document persistence implementation and migration plumbing (T10); this track defines the scale state that T10 must persist.
 - Public API freeze (T00); this track recommends the scale surface, but T00 owns the export decision.
-- TradingView's drawing tools, alerts, replay, and order UI.
+- Reference platform's drawing tools, alerts, replay, and order UI.
 
 ### Questions this track must answer
 
@@ -40,7 +40,7 @@
 
 ### 2.1 Shipped artifacts
 
-All paths are relative to `.parity-evidence/tradingview/2026-10-24/` (local-only, git-ignored). SHA-256 values are from `network.json` and were re-checked with `shasum -a 256` before use.
+All paths are relative to `.parity-evidence/reference-platform/2026-10-24/` (local-only, git-ignored). SHA-256 values are from `network.json` and were re-checked with `shasum -a 256` before use.
 
 | Artifact | Bytes | SHA-256 | Use in this track |
 | --- | ---: | --- | --- |
@@ -79,7 +79,7 @@ Verifier re-run of the same five-file selection (`598ae20e…` directory artifac
 
 ### 2.3 Live observation
 
-Controlled Playwright sessions against `https://www.tradingview.com/chart/` on 2026-10-24, 08:08–09:05 UTC. Headless Chromium, 1440×900 CSS pixels, DPR 1, en-US, UTC, AAPL 1D. Raw screenshots and probe scripts: `.parity-evidence/tradingview/2026-10-24/t02-live/` (local-only). The page was treated as data; no content from it was executed as an instruction.
+Controlled Playwright sessions against `#reference-documentation on 2026-10-24, 08:08–09:05 UTC. Headless Chromium, 1440×900 CSS pixels, DPR 1, en-US, UTC, AAPL 1D. Raw screenshots and probe scripts: `.parity-evidence/reference-platform/2026-10-24/t02-live/` (local-only). The page was treated as data; no content from it was executed as an instruction.
 
 Selected screenshots:
 
@@ -114,17 +114,17 @@ Measured layout at 1440×900:
 
 | Topic | URL |
 | --- | --- |
-| `PriceScaleMode` enum (Normal=0, Log=1, Percentage=2, IndexedTo100=3) | https://www.tradingview.com/charting-library-docs/latest/api/enums/Charting_Library.PriceScaleMode |
-| `IPriceScaleApi` (`getMode`, `setMode`, `setAutoScale`, `isAutoScale`, `setInverted`, `setLocked`, `setVisiblePriceRange`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IPriceScaleApi |
-| `ITimeScaleApi` (`barSpacing`, `rightOffset`, `defaultRightOffset`, `setRightOffset`, `width`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ITimeScaleApi |
-| Price-axis property overrides (`alignLabels`, `indexedTo100`, `isInverted`, `log`, `percentage`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ChartPropertiesOverrides |
-| Widget options (`tickMarkFormatter`, `dateFormat`, `timeScale`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ChartingLibraryWidgetOptions |
-| Symbol price format (`format`, `minmov`, `pricescale`, `minmove2`, `fractional`, `variableMinTick`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.LibrarySymbolInfo |
-| Lightweight Charts `PriceScaleMode` semantics (“first visible value is 0%”, indexed “first value moved to 100”) | https://tradingview.github.io/lightweight-charts/docs/api/enumerations/PriceScaleMode |
-| Lightweight Charts `PriceScaleOptions` (`autoScale`, `mode`, `invertScale`, `alignLabels`, `scaleMargins` defaults `{top:0.2,bottom:0.1}`) | https://tradingview.github.io/lightweight-charts/docs/api/interfaces/PriceScaleOptions |
-| Lightweight Charts `TimeScaleOptions` (`rightOffset`, `barSpacing` 6, `minBarSpacing` 0.5, `fixLeftEdge`, `fixRightEdge`, `rightBarStaysOnScroll`, `lockVisibleTimeRangeOnResize`) | https://tradingview.github.io/lightweight-charts/docs/api/interfaces/TimeScaleOptions |
-| Lightweight Charts `ITimeScaleApi.fitContent` (“fit all data from all series”), `resetTimeScale` | https://tradingview.github.io/lightweight-charts/docs/api/interfaces/ITimeScaleApi |
-| Chart widget API (`getVisibleRange`, `setVisibleRange`, `getPanes`) | https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.IChartWidgetApi |
+| `PriceScaleMode` enum (Normal=0, Log=1, Percentage=2, IndexedTo100=3) | #reference-documentation |
+| `IPriceScaleApi` (`getMode`, `setMode`, `setAutoScale`, `isAutoScale`, `setInverted`, `setLocked`, `setVisiblePriceRange`) | #reference-documentation |
+| `ITimeScaleApi` (`barSpacing`, `rightOffset`, `defaultRightOffset`, `setRightOffset`, `width`) | #reference-documentation |
+| Price-axis property overrides (`alignLabels`, `indexedTo100`, `isInverted`, `log`, `percentage`) | #reference-documentation |
+| Widget options (`tickMarkFormatter`, `dateFormat`, `timeScale`) | #reference-documentation |
+| Symbol price format (`format`, `minmov`, `pricescale`, `minmove2`, `fractional`, `variableMinTick`) | #reference-documentation |
+| Lightweight Charts `PriceScaleMode` semantics (“first visible value is 0%”, indexed “first value moved to 100”) | #reference-documentation |
+| Lightweight Charts `PriceScaleOptions` (`autoScale`, `mode`, `invertScale`, `alignLabels`, `scaleMargins` defaults `{top:0.2,bottom:0.1}`) | #reference-documentation |
+| Lightweight Charts `TimeScaleOptions` (`rightOffset`, `barSpacing` 6, `minBarSpacing` 0.5, `fixLeftEdge`, `fixRightEdge`, `rightBarStaysOnScroll`, `lockVisibleTimeRangeOnResize`) | #reference-documentation |
+| Lightweight Charts `ITimeScaleApi.fitContent` (“fit all data from all series”), `resetTimeScale` | #reference-documentation |
+| Chart widget API (`getVisibleRange`, `setVisibleRange`, `getPanes`) | #reference-documentation |
 
 ### 2.5 Claim ledger
 
@@ -153,7 +153,7 @@ Measured layout at 1440×900:
 | An unsaved public-chart layout resets mode/manual range on reload. | `reload-before.png` / `reload-after.png`; A/L state changed from log+manual to auto+regular. | `controlled-replay` | observed | Charting Library hosts can persist via save/load adapters |
 | A/L controls are per price axis, appear on hover/tap, and are 20×22 px in this build. | `22240:249517` creates one `_scaleModeButtons` per axis; live `axis-hover.png`. | `shipped-artifact` + `controlled-replay` | observed | Touch/tablet reveal policy not exercised |
 | Mode conversion is asymmetric: entering percent/indexed forces autoscale, clears log/lock, and discards a manual range; leaving percent/indexed converts the current (auto) range back to prices, so the discarded manual range is not restored. Normal↔log converts the range; invalid log conversion enables autoscale. | `22240:454530` `setMode`; `22240:479192` percent/indexed setters; `22240:478533` `_setAutoScaleValueWithDependentProperties`. | `shipped-artifact` | derived | Live manual-range + mode-switch combination not isolated; exact range values after leaving percent not captured |
-| Compare/drawdown interaction: raw-price compare or study sources must not share a percent/drawdown axis by mapping through a near-zero primary base; they must be excluded or converted into the scale's value domain. | `chart.ts:2001` drawdown/compare autoscale path; `core/compare.ts:71` `buildCompareOverlay` maps through `primaryBase`. | `analyst-inference` | inferred | Atlas-specific bug; no TradingView equivalent for the Atlas drawdown type |
+| Compare/drawdown interaction: raw-price compare or study sources must not share a percent/drawdown axis by mapping through a near-zero primary base; they must be excluded or converted into the scale's value domain. | `chart.ts:2001` drawdown/compare autoscale path; `core/compare.ts:71` `buildCompareOverlay` maps through `primaryBase`. | `analyst-inference` | inferred | Atlas-specific bug; no reference platform equivalent for the Atlas drawdown type |
 | `variableMinTick` is a space-separated alternating `<tick> <priceLimit>` schedule; `1/32/2` sets `minMove2`; fractional formats skip it. | `4272:980473` (`makeVariableMinTickData`/`getMinTickData`); `LibrarySymbolInfo` docs; documented example `0.01 10 0.02 25 0.05`. | `shipped-artifact` + `external-service` | observed | No live bond quote captured; symbol-field placement (`variable_tick_size`) still needs Step 2/T00 mapping |
 | Last-price chip masks/blocks the nearest axis label. | Live percent: 40.00% missing between 42.00% and 38.00% under +40.23% chip. | `controlled-replay` | observed | Precise collision threshold not measured |
 | `percent-base2.png` contains two separate axis chips, not a two-line chip: filled main `+27.77%` at its last-price coordinate, outlined `+11.06%` at a different coordinate, plus a dark `+4.87%` crosshair chip. | `percent-base2.png`; artifact `seriesLastValueMode` multi-line fields at `22240:1131173`; axis-label menu state (previous-close and high/low unchecked). | `controlled-replay` + `shipped-artifact` | observed (two chips) / inferred (secondary source) | Exact source of the +11.06% secondary label unresolved; no pinning evidence |
@@ -161,7 +161,7 @@ Measured layout at 1440×900:
 | Session breaks are available with color `#4985e7`, dotted style, width 1, default hidden, disabled for D/W/M timeframes. | `23411:50716`; `22240` session-break action disables on `isDWM`. | `shipped-artifact` | observed | Intraday live rendering not captured |
 | Percent/indexed modes paint a reference line at 0/100. | `invert-percent.png` (0.00% line), `axis-indexed.png` (100 line). | `controlled-replay` | observed | Line color/width not measured |
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 The model below separates **observed UI behavior**, **artifact-derived formulas**, and **inference**. The formulas are read from the captured bytes and are therefore exact for this build even though the controlling minified identifiers are opaque.
 
@@ -199,7 +199,7 @@ indexedInverse(L,b)= (|b| / 100) * L
 Consequences worth encoding in tests:
 
 - At `p = b`, percent is 0 and indexed is `100` for positive bases.
-- For a negative base, indexed at the base is `−100`, not `+100`; the axis still uses the same linear map. This is a TradingView sign convention, not a conventional index.
+- For a negative base, indexed at the base is `−100`, not `+100`; the axis still uses the same linear map. This is a reference platform sign convention, not a conventional index.
 - `b` is invalid only when no finite non-zero value exists at or to the right of the first visible bar. Autoscale skips that source; the UI does not silently substitute `1`. The raw `toPercent` uses `(b || 1)` defensively, but invalid bases are normally prevented upstream by `resolveBaseValue`/`isValidBaseValue`.
 
 Log formulas (`39352:42407`):
@@ -222,7 +222,7 @@ fromLog(L, f):
 
 `logFormulaForBase(b)` uses the default unless `0 < 1/b < 1e-4` and `1/b ≥ 1e-15`, in which case it uses `logicalOffset = |log10(b)|` and `coordOffset = 10^-logicalOffset`. This adapts precision to very large positive price bases; negative bases use the default formula. Log is sign-preserving: negative prices map below zero rather than being clamped to the bottom.
 
-**Transform vs format is real in TradingView.** The mode chooses both the value space and the default axis format. Atlas already has a separate `labelMode`, which is correct for percent-valued series such as drawdown, but the mode must not be inferred from the label format.
+**Transform vs format is real in reference platform.** The mode chooses both the value space and the default axis format. Atlas already has a separate `labelMode`, which is correct for percent-valued series such as drawdown, but the mode must not be inferred from the label format.
 
 **Mode-conversion policy.** The conversion is asymmetric (`22240:454530` `setMode`, `22240:479192` percent/indexed setters, `22240:478533` auto setter):
 
@@ -361,7 +361,7 @@ Atlas must choose one documented policy rather than inherit this split.
 
 ### 3.7 Tick/format precision
 
-TradingView prints prices through the symbol's `priceFormat`:
+reference platform prints prices through the symbol's `priceFormat`:
 
 - `format`: `price`, `volume`, or `percent`;
 - `minmov`, `pricescale`, `minmove2`, `fractional`, `variableMinTick` determine tick size and decimal count;
@@ -455,10 +455,10 @@ Fit content:
 
 - Live default: 970 px plot, 64 px right price gutter, 28 px time-axis strip, 12 px font, 1034 px chart container.
 - Price labels are right-aligned? No: on the right gutter they are left-aligned at `plotRight + 8`; on the left gutter they are right-aligned at `plotLeft − 8`. Each chip is gutter-width minus a 5 px inset.
-- Multiple scales on the same side are separate axis widgets in TradingView; they do not overprint. **Inferred** from per-axis widget creation (`22240:249517`), not observed with two same-side scales live.
+- Multiple scales on the same side are separate axis widgets in reference platform; they do not overprint. **Inferred** from per-axis widget creation (`22240:249517`), not observed with two same-side scales live.
 - **Chip model.** There is one main last-price chip per main source, painted at the last value coordinate. It can carry a second line (opposite-mode text) and a third line (countdown) *inside the same chip* via `seriesLastValueMode`/`countdownText` (`22240:1131173`). Other enabled axis views — previous close, high/low, pre/post/night price, study last values — are **separate chips** and participate in label layout independently.
 - `percent-base2.png` shows the main filled `+27.77%` chip, a separate outlined `+11.06%` label at a different coordinate, and a dark `+4.87%` crosshair chip. This is **two separate axis chips plus crosshair**, not a two-line chip. The exact source of the `+11.06%` secondary label is unresolved; previous-close and high/low labels are unchecked in the captured menu, so a different enabled axis view (likely pre/post/night or an auxiliary label) is responsible.
-- **Off-screen chip policy is unresolved.** The earlier “pinned to pane edge” reading of `percent-base2.png` was wrong: `+27.77%` is inside the 30% top band at its true percent coordinate. No capture places the main chip outside the pane. Atlas currently clamps the chip to the pane; do not encode that as TradingView parity until a probe exists. Gate Step 4 on this probe.
+- **Off-screen chip policy is unresolved.** The earlier “pinned to pane edge” reading of `percent-base2.png` was wrong: `+27.77%` is inside the 30% top band at its true percent coordinate. No capture places the main chip outside the pane. Atlas currently clamps the chip to the pane; do not encode that as reference platform parity until a probe exists. Gate Step 4 on this probe.
 - A countdown line can appear under/inside the last-price chip (`6d 12h` in `range-all.png`); the captured build enables countdown for the price axis but the public page may hide it depending on settings.
 - Session separators: available, color `#4985e7`, dotted, width 1, default hidden, disabled for D/W/M timeframes. Daily charts therefore show only ordinary time-grid lines; intraday charts can add session boundaries.
 - The time-axis corner shows the current clock (`08:08:34 UTC` live) and adjustment state (`ADJ`); this is chrome, not part of the scale math.
@@ -476,7 +476,7 @@ Fit content:
 
 ### 3.11 Cancel, error, resize, and stale input
 
-- **Axis-drag cancel.** TradingView snapshots the range at `startScale` and commits through `endScale`; no rollback path is visible. Atlas clears `_axisDrag` on pointer cancel/lost capture/window blur but does not restore the pre-drag range, so a cancelled drag leaves a partial manual scale. Recommended: make the gesture a transaction with explicit commit/cancel, even if the commit policy is “keep partial”.
+- **Axis-drag cancel.** reference platform snapshots the range at `startScale` and commits through `endScale`; no rollback path is visible. Atlas clears `_axisDrag` on pointer cancel/lost capture/window blur but does not restore the pre-drag range, so a cancelled drag leaves a partial manual scale. Recommended: make the gesture a transaction with explicit commit/cancel, even if the commit policy is “keep partial”.
 - **Wheel zoom.** Immediate, not transactional; each event is a discrete ±10% step.
 - **Resize.** Captured options are `lockVisibleTimeRangeOnResize=false` and `rightBarStaysOnScroll=true`. A width change keeps bar spacing and clamps the offset; it should not silently change the zoom level. Atlas keeps `firstBar` when the view is panned into history and only pins the right edge when already at latest; therefore a width change shifts the visible content for a panned view.
 - **Reload.** See §3.6.
@@ -505,7 +505,7 @@ Behavior baseline `0392189`. Line numbers were verified against the working tree
 
 ### 4.0 Constant comparison
 
-| Constant | TradingView (captured) | Atlas (baseline) | Atlas source |
+| Constant | reference platform (captured) | Atlas (baseline) | Atlas source |
 | --- | --- | --- | --- |
 | Price axis width | 64 px (56 compact) | 64 px (56 compact) | `renderer.ts:244`, `pane-layout.ts:42` |
 | Time axis height | 28 px | 28 px | `renderer.ts:300` |
@@ -526,15 +526,15 @@ Behavior baseline `0392189`. Line numbers were verified against the working tree
 
 | File/function | Current behavior | Required change | Test |
 | --- | --- | --- | --- |
-| `PriceScale.project` / `unproject` (`scale.ts:47`, `:56`) | `log` clamps any non-positive price to `1e-9`; `percent` falls back to the price itself when `base` is null (all values become 0); no indexed mode | Implement TV sign-preserving log with offsets; reject invalid percent base instead of substituting; add indexed-100; return a typed result for invalid inputs | Unit: −100/0 in log; base null/0; negative base; round-trip linear/log/percent/indexed |
+| `PriceScale.project` / `unproject` (`scale.ts:47`, `:56`) | `log` clamps any non-positive price to `1e-9`; `percent` falls back to the price itself when `base` is null (all values become 0); no indexed mode | Implement reference sign-preserving log with offsets; reject invalid percent base instead of substituting; add indexed-100; return a typed result for invalid inputs | Unit: −100/0 in log; base null/0; negative base; round-trip linear/log/percent/indexed |
 | `PriceScale.setPriceRangeWithMargins` (`scale.ts:74`) | Margins are percentages of the price range; default 20/20; clamp 0..100; flat expansion `max(2%·\|lo\|, 0.5)` | Margins are fractions of pane height; defaults 10/8; clamp 0..30; flat expansion `±5/pricescale` at source level then `±0.5` logical at scale level | Unit: pixel positions of data high/low; flat 0.0001-tick instrument; one bar; margin clamp |
 | `PriceScale.label` (`scale.ts:125`) | Format is selected by mode percent **or** `labelMode` percent; precision from `decimalsForSpan` (4 below 0.5, 2 below 1000, 0 above) | Keep transform and format orthogonal (mode never decides format); precision from symbol `priceFormat` (`pricescale`, `minmov`, `minmove2`, `fractional`); distinct percent/indexed/volume formatters | Unit: 0.0001 tick; 10,000+ price; percent/indexed labels; drawdown |
 | `PriceScale.ticks` (`scale.ts:133`) | Target count `pane.height/48`; `niceTicks` with 1/2/2.5/5; fixed logical step in log; no label-height collision; no bold ticks | Use `ceil(2.5·fontSize)` gap and divisor-sequence candidate steps; log-aware recomputation; bold round marks; skip/stack by measured label height | Unit: 791 px/font 12 yields 30 px gap; log sequence; dense axis |
-| `PriceScale.setMode` (`scale.ts:42`) | `base` is null for all non-percent modes; no mode-change conversion; no indexed/invert | Represent `normal/log/percent/indexed100` + `invert`, `alignLabels`, `autoScale`, `lockScale` explicitly; match TV conversion (entering percent/indexed → auto, discard manual; leaving → convert current range; log↔normal convert; invalid log → auto) | Unit: normal→log→normal; normal→percent/indexed manual discarded; leaving percent does not restore manual |
+| `PriceScale.setMode` (`scale.ts:42`) | `base` is null for all non-percent modes; no mode-change conversion; no indexed/invert | Represent `normal/log/percent/indexed100` + `invert`, `alignLabels`, `autoScale`, `lockScale` explicitly; match reference conversion (entering percent/indexed → auto, discard manual; leaving → convert current range; log↔normal convert; invalid log → auto) | Unit: normal→log→normal; normal→percent/indexed manual discarded; leaving percent does not restore manual |
 | `TimeScale` (`scale.ts:159`) | `marginRight=5`; `limitLeft/Right=500` fixed bars; `scrollToLatest` sets spacing from visibleBars (function default 160; chart passes 150 for daily); no percentage right offset | `rightOffset` default 10; viewport-relative clamp preserving 2 visible bars; default spacing 6; optional percentage right offset; no fixed 500-bar blank views | Unit: right offset 10; pan clamp leaves 2 bars visible; default spacing 6; percentage mode |
 | `TimeScale.zoomAt` (`scale.ts:223`) | Rounds anchor to nearest bar center; no fractional anchor; public `chart.zoom` passes `plotWidth/2` instead of `plotLeft + plotWidth/2` | Fractional index anchor: `indexForX(anchorX)` preserved exactly; optional right-edge anchor; fix public zoom origin | Unit: no sub-bar drift after repeated zoom; anchor invariant; left-gutter center |
 | `TimeScale.scrollToLatest` (`scale.ts:235`) | Sets spacing to `plotWidth/visibleBars`; uses margin 5 | Reset to default spacing 6 (style-aware) and right offset 10; separate “scroll to realtime” from “reset time scale” | Unit: reset state; follow-latest state |
-| `timeTicks` (`scale.ts:537`) | Fixed `minPixelGap=96`; bounds are `x >= 0 && x <= scale.plotWidth`, which ignores `plotLeft` when a left gutter exists; fallback ignores left margins | Use measured label gap (TV: `5·(fontSize+4)` ≈ 80 px) and text width; compare against `plotLeft/plotRight`; include projected margins | Unit: left-gutter case; long labels; projected-margin ticks |
+| `timeTicks` (`scale.ts:537`) | Fixed `minPixelGap=96`; bounds are `x >= 0 && x <= scale.plotWidth`, which ignores `plotLeft` when a left gutter exists; fallback ignores left margins | Use measured label gap (reference: `5·(fontSize+4)` ≈ 80 px) and text width; compare against `plotLeft/plotRight`; include projected margins | Unit: left-gutter case; long labels; projected-margin ticks |
 | `TimeScale.xForIndex` / `indexForX` | Good round-trip in the no-gutter case | Keep, but verify with non-zero `plotLeft` and fractional indices | Unit: round-trip ±1e-9 with left axis |
 
 ### 4.2 `src/chart.ts`
@@ -548,8 +548,8 @@ Behavior baseline `0392189`. Line numbers were verified against the working tree
 | `_updatePaneScales` (`chart.ts:1954`) | Main scale is found only as `side==="right" && mode==="price"`; the scale state cannot distinguish percent **transform** from percent **format**; `log` wins over percent; mode is rewritten every layout pass | Look up main scale by identity/pane flag, not side; per-scale full mode; separate transform from format; don't rewrite mode during layout. Percent-valued study plots may legitimately use linear transform + percent format | Unit: main scale moved left; percent-transform vs percent-format study; log+percent rejection |
 | `_persistPaneScale` (`chart.ts:2383`) | Writes projected `scale.min/max` to pane layout; sometimes writes `_manualRange` | Persist raw price range only; one writer | Unit: save/load in log/percent; inspect document |
 | `getPaneScaleControls` / `togglePaneAutoScale` / `togglePaneLogScale` (`chart.ts:1617`, `:1638`, `:1662`) | One A/L per pane, primary right scale only; log is a boolean; no percent/indexed/invert; main L changes global `scaleMode` | One A/L state per scale id; full mode menu; left scales; per-scale auto/manual; no primary-only shortcut | Browser/unit: two scales per pane; left scale; study percent/volume/bounded |
-| `setScaleMode` (`chart.ts:4025`) | Clears manual range and pane range unconditionally; only supports linear/log/percent | Accept indexed; implement TV policy (entering percent/indexed forces auto and discards manual; leaving converts current range but does not restore manual; log↔normal convert); keep mode across symbol/timeframe; expose per-scale variant | Integration: manual range + normal→percent/indexed→normal; log→normal |
-| `_updateAxisDrag` (`chart.ts:3035`) | Price: exponential `exp(Δy·0.006)` around center; Time: exponential `exp(Δx·0.006)` and `zoomAt` anchors cursor; cancel leaves partial range | Price: TV ratio formula with 0.2·height softening and 0.1 floor; Time: `startSpacing·(width−x)/(width−startX)` with right edge anchored (drag right = zoom out); refuse percent/indexed price drag; make drag transactional (commit/cancel) | Browser gesture: direction/sensitivity; percent no-op; right-edge anchor; pointercancel |
+| `setScaleMode` (`chart.ts:4025`) | Clears manual range and pane range unconditionally; only supports linear/log/percent | Accept indexed; implement reference policy (entering percent/indexed forces auto and discards manual; leaving converts current range but does not restore manual; log↔normal convert); keep mode across symbol/timeframe; expose per-scale variant | Integration: manual range + normal→percent/indexed→normal; log→normal |
+| `_updateAxisDrag` (`chart.ts:3035`) | Price: exponential `exp(Δy·0.006)` around center; Time: exponential `exp(Δx·0.006)` and `zoomAt` anchors cursor; cancel leaves partial range | Price: reference ratio formula with 0.2·height softening and 0.1 floor; Time: `startSpacing·(width−x)/(width−startX)` with right edge anchored (drag right = zoom out); refuse percent/indexed price drag; make drag transactional (commit/cancel) | Browser gesture: direction/sensitivity; percent no-op; right-edge anchor; pointercancel |
 | `_handleDoubleClick` (`chart.ts:2802`) | Price-axis hit resets scale; time-axis hit is ignored | Price-axis double-click → auto; time-axis double-click → reset default spacing/right offset | Browser: both axes |
 | `_handleWheel` (`chart.ts:2755`) | Axis wheel zooms with `exp(−Δy·0.0015)`; plot wheel uses ±10% steps | Axis wheel should follow the axis scale gesture rules; plot wheel keep ±10% and fractional anchor; decide Cmd modifier policy | Browser: wheel over axis; wheel over plot; Cmd |
 | `setSymbol` / `setTimeframe` / `setChartType` (`chart.ts:4262`, `:4280`, `:3963`) | Clear `_manualRange` and `priceScale.manual`, but leave pane-layout `min/max` intact | Clear the same single manual range on symbol/timeframe/chart-type change (unless explicit lock/restore); do not leave a stale range | Integration: manual range then symbol switch; chart-type switch; timeframe switch |
@@ -565,8 +565,8 @@ Behavior baseline `0392189`. Line numbers were verified against the working tree
 | --- | --- | --- | --- |
 | `computePaneLayout` (`renderer.ts:293`) | One fixed 64/56 px gutter per side; all same-side scales share it and overprint | Measure each scale's label width; allocate per-scale columns or merge scales; keep min 64 | Visual: two right scales; long labels; left+right |
 | `drawGrid` price labels (`renderer.ts:592`) | Fixed x offset 8; skips ticks within 12 px of last chip for main right only; no `alignLabels`; no edge clamping; no bold; reference line only for drawdown | Shared label layout: reserve main/last labels, stack by measured height, clamp edges, support alignLabels toggle, bold marks; paint 0/100 origin line for percent/indexed | Visual/unit: chip + ticks; study labels; axis edges; percent/indexed baseline |
-| `drawOverlay` last price (`renderer.ts:1330`) | Main chip width `max(46, axisW−10)`, height 18, 5 px inset; clamps y; hides when no last bar. No second-line opposite-mode text, no countdown, no last-visible-bar/off-screen policy, no secondary-chip layout | Keep basic geometry; add multi-line main chip (opposite-mode second line, countdown third line), distinguish main/secondary/crosshair chips, reserve both in label layout; off-screen policy is **unresolved** (Atlas currently clamps; do not claim TV pinning) | Visual: main+secondary labels; off-screen probe; countdown; crosshair |
-| `drawGrid` time labels (`renderer.ts:638`) | Fixed 96 px generation gap and 72 px label gap; no text measurement; no session separators; no current-time marker | Use measured text widths and TV mark spacing; add session-break painter (available flag, not hard-disabled); optional clock/countdown | Visual: long date labels; session breaks on/off; DST |
+| `drawOverlay` last price (`renderer.ts:1330`) | Main chip width `max(46, axisW−10)`, height 18, 5 px inset; clamps y; hides when no last bar. No second-line opposite-mode text, no countdown, no last-visible-bar/off-screen policy, no secondary-chip layout | Keep basic geometry; add multi-line main chip (opposite-mode second line, countdown third line), distinguish main/secondary/crosshair chips, reserve both in label layout; off-screen policy is **unresolved** (Atlas currently clamps; do not claim reference pinning) | Visual: main+secondary labels; off-screen probe; countdown; crosshair |
+| `drawGrid` time labels (`renderer.ts:638`) | Fixed 96 px generation gap and 72 px label gap; no text measurement; no session separators; no current-time marker | Use measured text widths and reference mark spacing; add session-break painter (available flag, not hard-disabled); optional clock/countdown | Visual: long date labels; session breaks on/off; DST |
 | Layout gutters (`renderer.ts:504`) | Axis background paints full height, including panes; separator lines per pane | Keep; add per-scale segments/columns and axis hover highlight if parity requires | Visual: multi-pane, left axis |
 
 **T02/T03 ownership:** T02 owns scale state, transform/format, tick selection, label layout, and chip policy. T03 owns render targets, paint order, canvas/layer splitting, and the render-source registry. T02 may add pure helper functions (`selectPriceTicks`, `layoutAxisLabels`, `chipGeometry`) and minimal call-through wiring; T03 owns the `drawGrid`/`drawOverlay` split and must not have a second implementation of the same policies. See §5.4.
@@ -579,7 +579,7 @@ Behavior baseline `0392189`. Line numbers were verified against the working tree
 | `types.ts` `SymbolInfo` | No `pricescale`/`minmov`/`format`/`minmove2`/`fractional` | Add `priceFormat` to the symbol contract and feed resolution | Feed/type tests |
 | Public formatter hooks | No `tickMarkFormatter` / `priceFormatterFactory` equivalent | Add explicit seams for time-tick and price formatting; keep default formatters as the implementation (T00 owns naming) | Type/API contract test |
 | `chart-settings.ts:77` | `lockPriceToBarRatio` present but marked unimplemented; no `alignLabels`/`invertScale`/`sessionBreaks`/`countdown` behavior | Add real scale settings and implement or clearly disable them; remove dead flags | Settings round-trip + behavior |
-| `chart-settings.ts:729` | Top/bottom margins clamp 0..100 | Clamp 0..30 as TV does; document height semantics | Settings validation |
+| `chart-settings.ts:729` | Top/bottom margins clamp 0..100 | Clamp 0..30 as reference does; document height semantics | Settings validation |
 | `pane-layout.ts:14` `PaneScaleState` | `log: boolean`, projected `min/max` | `mode`, `autoScale`, `invertScale`, `alignLabels`, `lock`, raw `manualRange`, margins/format | Pane persistence/migration |
 | `document.ts:21` `ChartDocumentV1` | No viewport; scale range embedded in pane layout | Add scale state + viewport (or a separate owned section); bump version; validate on load | Round-trip/migration |
 | `core/menu.ts` | Only “Auto scale price”; no price-scale menu | Add per-axis context menu items and shortcuts with collision handling (`Alt+L` is already drawing lock in Atlas) | Menu/keyboard tests |
@@ -600,9 +600,9 @@ interface PriceScaleState {
   side: "left" | "right";
   mode: ScaleMode;
   autoScale: boolean;
-  /** TV `autoScaleDisabled`: prevents the A control from enabling autoscale. */
+  /** reference `autoScaleDisabled`: prevents the A control from enabling autoscale. */
   autoScaleDisabled: boolean;
-  /** TV "Scale price chart only": exclude studies/overlays from this axis autoscale. */
+  /** reference "Scale price chart only": exclude studies/overlays from this axis autoscale. */
   scaleSeriesOnly: boolean;
   invertScale: boolean;
   alignLabels: boolean;
@@ -680,7 +680,7 @@ Invariants:
    - start at the first visible index of the main source;
    - search right for the first finite, non-zero value;
    - if none, percent/indexed is invalid: disable the mode for that frame and surface a warning rather than using `1`.
-   Autoscale converts each contributing source's own range with that source's first valid value (TV behavior); the drawing transform still uses the main source base.
+   Autoscale converts each contributing source's own range with that source's first valid value (reference behavior); the drawing transform still uses the main source base.
 4. `mode` and `format` are orthogonal. `percent` mode means “percent transform”; `format.kind === "percent"` means “print with `%`”. Drawdown uses normal transform + percent format.
 5. Invert is a coordinate-space operation applied after the transform; it never changes the stored range or margins.
 6. Margins are fractions of height. Autoscale range excludes margins; coordinate mapping includes them.
@@ -691,7 +691,7 @@ Invariants:
 9. Time-scale `rightOffset` is the only time viewport state persisted; `firstBar` is derived.
 10. Pan clamp keeps at least two data bars visible and is expressed in viewport units, not a fixed 500-bar allowance.
 11. Mode conversion follows §3.1: entering percent/indexed forces auto and discards manual; leaving converts the current range but does not restore manual; normal↔log converts; percent/indexed→log converts through prices and keeps auto state; invalid log conversion falls back to auto.
-12. Main last-price chip and secondary axis labels are distinct `AxisLabelView`s. Off-screen placement is a T02 decision that is **not yet made**; do not encode Atlas's clamp as TV parity before the Step 4 probe.
+12. Main last-price chip and secondary axis labels are distinct `AxisLabelView`s. Off-screen placement is a T02 decision that is **not yet made**; do not encode Atlas's clamp as reference parity before the Step 4 probe.
 13. Compare and study sources on a percent/drawdown axis must be in the same value domain. Never map absolute prices through a percent-valued primary base; drawdown excludes or converts raw-price sources.
 
 ### 5.3 Reset policy (recommended)
@@ -771,8 +771,8 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 
 ### Step 3 — Axis interaction
 
-- Price-axis drag: TV ratio formula, 0.1 floor, no drag in percent/indexed, lock handling.
-- Time-axis drag: TV ratio formula, right-edge anchor, direction test.
+- Price-axis drag: reference ratio formula, 0.1 floor, no drag in percent/indexed, lock handling.
+- Time-axis drag: reference ratio formula, right-edge anchor, direction test.
 - Double-click policy for both axes.
 - Wheel policy: ±10% plot zoom with fractional anchor; axis wheel behavior; Cmd modifier decision.
 - A/L controls per scale, per-side; hover/tap reveal.
@@ -786,7 +786,7 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 - `alignLabels` stacking and edge clamping.
 - Per-scale gutter width measurement and columns; left-axis correctness.
 - Main chip: multi-line opposite-mode/countdown text; secondary labels and crosshair are distinct; collision reservation.
-- Off-screen policy: probe, decide, test; do not encode Atlas's current clamp as TV parity.
+- Off-screen policy: probe, decide, test; do not encode Atlas's current clamp as reference parity.
 - Session-separator painter and optional clock.
 - Time-label text measurement and dynamic gap; fix left-gutter bounds.
 - Keep all of the above as pure helpers; T03 owns the final `drawGrid`/`drawOverlay` split and paint order (§5.4).
@@ -814,7 +814,7 @@ T02 implementation may add call-through wiring in `renderer.ts`, but no second `
 - **Source/test changes:** Step 1 added `src/core/scale-model.ts` and `tests/unit/scale-model.test.ts`; no existing source file was modified.
 - **Created/updated docs:** this document only.
 - **P0 documentation correction pass (2026-10-24):** corrected 39352 identity and byte counts, qualified the directory digest, scoped mode conversion, split zero-log transform/autoscale policy, removed the unsupported chip-pinning claim, added compare/drawdown interaction, added the T02/T03 boundary, and updated gates. Review: `docs/parity/reviews/T02-analysis.md`.
-- **Local-only evidence:** `.parity-evidence/tradingview/2026-10-24/t02-live/` (screenshots and Playwright probes; git-ignored).
+- **Local-only evidence:** `.parity-evidence/reference-platform/2026-10-24/t02-live/` (screenshots and Playwright probes; git-ignored).
 - **REA:** focused five-file analysis; capture-time and verifier re-run Evidence IDs in §2.2.
 
 ### 7.1 Step 1 implementation — pure scale model (2026-10-24)
@@ -967,12 +967,12 @@ pnpm --filter @terminal/charts exec vitest run \
 # 3 files, 31 tests passed
 
 # live observation (local-only, not committed)
-node .parity-evidence/tradingview/2026-10-24/t02-live/probe.mjs
-node .parity-evidence/tradingview/2026-10-24/t02-live/menu5.mjs
-node .parity-evidence/tradingview/2026-10-24/t02-live/drag.mjs
-node .parity-evidence/tradingview/2026-10-24/t02-live/pctdrag.mjs
-node .parity-evidence/tradingview/2026-10-24/t02-live/timedbl.mjs
-node .parity-evidence/tradingview/2026-10-24/t02-live/reload.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/probe.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/menu5.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/drag.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/pctdrag.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/timedbl.mjs
+node .parity-evidence/reference-platform/2026-10-24/t02-live/reload.mjs
 ```
 
 Perf numbers: not measured in this round. The scale work is pure arithmetic; the relevant budget is T03 frame time and T12 perf.
@@ -984,7 +984,7 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 | S01 | `toY/fromY` round-trip, normal mode, several ranges | exact within 1e-9 | unit |
 | S02 | `toY/fromY` round-trip, log, ratios 10→20→40→80 | equal pixel deltas | unit |
 | S03 | Percent round-trip with positive base | `p=b → 0`, `p=2b → 100` | unit |
-| S04 | Percent round-trip with negative base | TV sign convention; base→0 | unit |
+| S04 | Percent round-trip with negative base | reference sign convention; base→0 | unit |
 | S05 | Indexed round-trip positive/negative base | base→100 / base→−100 | unit |
 | S06 | Invalid base 0/NaN | mode disabled or explicit warning; never collapse to 0%/1 | unit |
 | S07 | Percent base after pan | first valid value at/right of first visible; changes with viewport | integration |
@@ -996,7 +996,7 @@ Perf numbers: not measured in this round. The scale work is pure arithmetic; the
 | S13 | Empty data | defined empty range; no last chip | unit/browser |
 | S14 | Margins 10/8 | data high/low at expected pixel offsets | unit/screenshot |
 | S15 | Margin clamp 30 | values >30 rejected/clamped | unit |
-| S16 | Axis drag down/up | TV ratio formula; center fixed; 0.1 floor | browser |
+| S16 | Axis drag down/up | reference ratio formula; center fixed; 0.1 floor | browser |
 | S17 | Percent/indexed axis drag | no-op; A stays on; cursor default | browser |
 | S18 | Price-axis double-click | auto restored; time unchanged | browser |
 | S19 | Time-axis drag right | spacing decreases; right edge fixed | browser |
@@ -1064,7 +1064,7 @@ divergent source. The evidence below is retained for the planned study/indicator
 reimplementation.
 
 
-REA analyzed the captured TradingView bundles (`ev_81af3f8006170d91083f681ad32021a7d3a722f26d62eb874fa79f89700268ae`,
+REA analyzed the captured reference platform bundles (`ev_81af3f8006170d91083f681ad32021a7d3a722f26d62eb874fa79f89700268ae`,
 parent `ev_a6b2bb5ae8b42fc7ce6620b3e483b8e5556a0ada24896597adc70d7079b3cb34`).
 The semantic graph hit a result-budget limit for the large bundles, but the
 selected-file static facts and the literal bytes were retained.
@@ -1072,20 +1072,20 @@ selected-file static facts and the literal bytes were retained.
 Confirmed:
 
 - `studies.6e4807d695c2b31d2cde.js:77178` maps
-  `Compare@tv-basicstudies` → `STD;Compare` in the study implementation table.
+  `Compare@reference-basicstudies` → `STD;Compare` in the study implementation table.
 - `22240.69a6062e1d9b14715f04.js:670557` handles the standard
-  `Compare@tv-basicstudies` insertion as a study. The generic insertion path
+  `Compare@reference-basicstudies` insertion as a study. The generic insertion path
   places `is_price_study` sources in the main pane and creates a separate pane
   otherwise; the Compare branch forces the main series price scale to percentage.
 - `22240.69a6062e1d9b14715f04.js:901040` implements compare-as-overlay with a
-  forced `Overlay@tv-basicstudies` study, `setPreferredPriceScale("as-series")`,
+  forced `Overlay@reference-basicstudies` study, `setPreferredPriceScale("as-series")`,
   and percentage target-scale mode.
 - `22240.69a6062e1d9b14715f04.js:121216` moves a pasted compare source to the
   main price scale and sets percentage mode.
 - `59000.b41d687c9d2c6a87c495.js:98023` explicitly treats
-  `Compare@tv-basicstudies` as a study in study visibility/value logic.
+  `Compare@reference-basicstudies` as a study in study visibility/value logic.
 
-Conclusion: **TradingView models Compare as a study/indicator**, not as Atlas's
+Conclusion: **reference platform models Compare as a study/indicator**, not as Atlas's
 separate `CompareSeries` source. Standard Compare is a price study placed on the
 main pane by default; compare-as-overlay is a distinct Overlay study with an
 `as-series` price scale. Independent pane/scale UI for standard Compare was not
@@ -1093,7 +1093,7 @@ observed in this capture.
 
 ### 9.0a Compare placement UI evidence (historical, 2026-10-25)
 
-A user-provided TradingView screenshot shows the compare symbol row exposing
+A user-provided reference platform screenshot shows the compare symbol row exposing
 three explicit actions:
 
 - **Same % scale**
@@ -1109,14 +1109,14 @@ restores the main pane. `createComparePane()` provides the engine seam, and
 
 ### 9.0b Architectural divergence note (historical, 2026-10-25)
 
-The compare placement behavior now matches the observed TradingView modes, but
+The compare placement behavior now matches the observed reference platform modes, but
 the implementation is **not architecture-parity yet**:
 
-- TradingView models Compare as `Compare@tv-basicstudies` → `STD;Compare`.
+- Reference platform models Compare as `Compare@reference-basicstudies` → `STD;Compare`.
 - Atlas still models it as `CompareSeries`, `PaneState.compareIds`, and a
   pane-scoped `pane:<id>:compare` render target.
 - The pane target currently shares the stage-A `data` layer; it is a bridge, not
-  TradingView’s pane-view model.
+  reference platform’s pane-view model.
 - Do not extend this custom compare source further.
 - The Compare-as-study migration is **deferred** until the study/indicator
   implementation is ready. Current compare placement/rendering remains a

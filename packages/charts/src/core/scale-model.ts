@@ -142,7 +142,7 @@ export function resolveBaseValue(
 }
 
 /**
- * TradingView log formula for a base price. Large positive bases shrink the
+ * reference platform log formula for a base price. Large positive bases shrink the
  * coordinate offset so the logical space retains precision.
  */
 export function logFormulaForBase(base: number | null | undefined): LogFormula {
@@ -161,7 +161,7 @@ export function logFormulaForBase(base: number | null | undefined): LogFormula {
 }
 
 /**
- * Sign-preserving log transform with TradingView's offsets.
+ * Sign-preserving log transform with reference platform's offsets.
  * `toLog(0)` is exactly 0. Non-finite prices return `null`.
  */
 export function toLog(
@@ -276,7 +276,7 @@ export function isFlatRange(range: ScaleRange): boolean {
 }
 
 /**
- * TV series-level flat expansion: a source with one price (or one bar) gets
+ * reference series-level flat expansion: a source with one price (or one bar) gets
  * `+/- 5 / pricescale`. Non-flat ranges are returned unchanged.
  */
 export function expandFlatPriceRange(
@@ -291,7 +291,7 @@ export function expandFlatPriceRange(
 }
 
 /**
- * TV scale-level flat expansion: a merged logical range that is still flat
+ * reference scale-level flat expansion: a merged logical range that is still flat
  * gets `+/- 0.5` logical units. Non-flat ranges are returned unchanged.
  */
 export function expandFlatLogicalRange(

@@ -652,7 +652,7 @@ Acceptance cases:
 
 | Question | Why it matters | Current position |
 | --- | --- | --- |
-| Should `priceLine` contribute to scale by default? | TradingView hlines often appear on the axis. | Only with `axisLabel` or explicit opt-in. |
+| Should `priceLine` contribute to scale by default? | reference platform hlines often appear on the axis. | Only with `axisLabel` or explicit opt-in. |
 | Should markers be alertable? | Some studies use a marker condition as an alert. | No; alert the value series that drives the marker. |
 | Should profiles be in the legend? | They are often hidden. | No. |
 | Should style overrides be per family or per element? | Element ids are stable; family defaults are simpler. | Per element, with family defaults. |

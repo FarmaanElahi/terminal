@@ -3,7 +3,7 @@
 **Status:** research / architecture input, no implementation  
 **Date:** 2026-10-25  
 **Purpose:** inventory the capability surface that a first-class indicator
-runtime needs, using TradingView Pine Script, Deepvue’s authored JavaScript
+runtime needs, using reference platform Pine Script, legacy platform’s authored JavaScript
 runtime, and PineTS as references. This is broader than data alignment.
 
 **Companion reviews:**
@@ -16,19 +16,19 @@ runtime, and PineTS as references. This is broader than data alignment.
 
 ## 1. Sources and limits
 
-### Deepvue
+### Legacy platform
 
 Captured application bundle:
 
-- `deepvue-charts.es-BT-BKB9V.js` — 4,814,057 bytes,
+- `legacy-platform-charts.es-BT-BKB9V.js` — 4,814,057 bytes,
   SHA-256 `005fd113941deeac18ba5861b2e7c69f175fce5a16770d130dcadb1742f49b45`
-- `deepvue-charts.pretty.js` — 7,133,588 bytes,
+- `legacy-platform-charts.pretty.js` — 7,133,588 bytes,
   SHA-256 `26cfc75e39334e939e4484bd8127d0f07f3751ab92a6991113342689b6cef68f`
 
 REA parent `ev_aaa100c6108b71c2096f1cdd0f22c6305ebbfba8724a1278bbe0e3764b7dc3c9`,
 summary `ev_1eae3edc0fea50a05e9a52b5f681c712578ddc4799632acb11489dbd3868a295`.
 The bundle embeds a 58,570-character authoring reference at
-`deepvue-charts.pretty.js:170325` (the `JCe` string), plus implementation paths
+`legacy-platform-charts.pretty.js:170325` (the `JCe` string), plus implementation paths
 listed below. This is static/shipped-artifact analysis, not a live behavioral
 test.
 
@@ -44,22 +44,22 @@ Key implementation locations:
 - calculation-timeframe handling: `:27482-27517`, `:28902`
 - sandbox limits: `:24506-24511` (also captured in `T05-studies.md` §14)
 
-### TradingView
+### Reference platform
 
 Public Pine Script v6 documentation:
 
 - Other timeframes and data:
-  <https://www.tradingview.com/pine-script-docs/concepts/other-timeframes-and-data/>
+  <#reference-documentation>
 - Bar states:
-  <https://www.tradingview.com/pine-script-docs/concepts/bar-states/>
+  <#reference-documentation>
 - Limitations:
-  <https://www.tradingview.com/pine-script-docs/writing/limitations/>
+  <#reference-documentation>
 - Repainting:
-  <https://www.tradingview.com/pine-script-docs/concepts/repainting/>
+  <#reference-documentation>
 - Sessions:
-  <https://www.tradingview.com/pine-script-docs/concepts/sessions/>
+  <#reference-documentation>
 
-TradingView Pine executes in TradingView’s cloud environment, not in the
+reference platform Pine executes in reference platform’s cloud environment, not in the
 browser. The public behavior is documented; the internal server implementation
 is not available. Claims below are documentation-level, not internal
 reverse-engineering claims.
@@ -85,13 +85,13 @@ The runtime is not one API. It is at least six layers:
    catalog, versions, save/apply, replay, alerts, permissions
 ```
 
-A runtime that gets only layer 2 right will still fail as a product. Deepvue’s
+A runtime that gets only layer 2 right will still fail as a product. Legacy platform’s
 own authoring reference is mostly a layer 1/3/4/5 contract; its data layer is
 only one part.
 
 ---
 
-## 3. Deepvue authored runtime inventory
+## 3. Legacy platform authored runtime inventory
 
 ### 3.1 Definition and lifecycle
 
@@ -152,7 +152,7 @@ History and intermediates:
 
 ### 3.4 TA library
 
-Deepvue exposes a large host-managed TA surface on `bar.ta` and on resolved
+legacy platform exposes a large host-managed TA surface on `bar.ta` and on resolved
 accessors’ `.ta`:
 
 - moving averages: SMA, EMA, WMA, RMA/SMMA, VWMA, DEMA, TEMA, HMA, ALMA, SWMA
@@ -205,7 +205,7 @@ Observed semantics:
   `series.*`, `.ta.*`.
 - No accessor `.prev`, `.set`, `.state`, or `.params`.
 - Completion is not guaranteed by alignment; `fill_forward` is not proof of a
-  completed higher-timeframe bar. Deepvue explicitly documents this limitation.
+  completed higher-timeframe bar. Legacy platform explicitly documents this limitation.
 
 Additional data classes:
 
@@ -217,7 +217,7 @@ Additional data classes:
 
 ### 3.6 Calculation timeframe
 
-Deepvue has an additional layer beyond secondary accessors:
+legacy platform has an additional layer beyond secondary accessors:
 
 - `calculationTimeframe` / `calculationTimeframes` metadata
 - `calculationGaps: "fill_forward" | "none"`
@@ -231,7 +231,7 @@ That distinction must be in Atlas’s contract.
 
 ### 3.7 Outputs
 
-Deepvue’s authored output schema includes:
+legacy platform’s authored output schema includes:
 
 - numeric: line, stepline, histogram, columns, area, OHLC, candle
 - markers, chars, bgcolor, barcolor
@@ -260,7 +260,7 @@ are not yet defined.
 
 ---
 
-## 4. TradingView Pine capability inventory
+## 4. Reference platform Pine capability inventory
 
 ### 4.1 Execution and bar state
 
@@ -299,7 +299,7 @@ Important controls:
 
 This is the dimension that was missing from the earlier Atlas design.
 
-TradingView has two independent controls:
+reference platform has two independent controls:
 
 - `gaps`:
   - `gaps_off` (default): fill missing requested values with the latest
@@ -317,14 +317,14 @@ Higher timeframe request behavior differs between historical and realtime bars.
 alignment mode. `barstate.isconfirmed` is not reliable inside
 `request.security`.
 
-Deepvue’s `gaps` tri-state is not identical to Pine’s model:
+legacy platform’s `gaps` tri-state is not identical to Pine’s model:
 
 - `fill_forward` vs `none` roughly covers the gap-fill axis.
 - `raw` controls whether TA sees chart-aligned samples or original secondary
   bars.
 - completion/partial semantics are a separate concern and are explicitly not
   guaranteed.
-- Deepvue does not expose Pine’s full lookahead model.
+- Legacy platform does not expose Pine’s full lookahead model.
 
 ### 4.4 Inputs
 
@@ -369,7 +369,7 @@ Pine exposes:
 - arrays/matrices/maps up to 100,000 elements
 - chart bar limits 5,000–40,000 depending on plan
 
-### 4.8 What TradingView does not give you
+### 4.8 What reference platform does not give you
 
 - no browser execution for Pine
 - no arbitrary network/file/DOM access
@@ -386,7 +386,7 @@ Legend: **Yes** = exposed in the authored/runtime contract; **Partial** =
 limited or indirect; **No** = not exposed; **?** = not established by the
 evidence.
 
-| Capability | TradingView Pine | Deepvue authored | Atlas current |
+| Capability | reference platform Pine | legacy platform authored | Atlas current |
 |---|---|---|---|
 | Per-bar compute | Yes | Yes | No (full-series body) |
 | Historical sequential compute | Yes | Yes | Native batch only |

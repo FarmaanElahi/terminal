@@ -4,11 +4,11 @@
 **Owner:** T10 research sub-agent
 **Verifier:** unassigned
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F7, P5)
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T10)
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T10)
 **Baseline:** `0392189`; T00.1 host contract at `215cf03`
 **Source inspected:** `d3d6b0f` (working tree; persistence sources unchanged since
 `c04a8e9`)
-**Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` (git-ignored)
+**Raw evidence:** `.parity-evidence/reference-platform/2026-10-24/` (git-ignored)
 
 ---
 
@@ -16,7 +16,7 @@
 
 ### In scope
 
-- TradingView chart layout save/load, chart/indicator/drawing templates, user
+- Reference platform chart layout save/load, chart/indicator/drawing templates, user
   settings, autosave, restore-last-chart, and cross-device storage semantics.
 - The durable document model: required vs optional fields, versioning,
   migration, unknown-field policy, corruption fallback, and import/export
@@ -32,9 +32,9 @@
 
 - Any implementation in this round. This dossier is analysis only; no source,
   test, config, `apps/web`, or commit was changed.
-- TradingView's internal layout JSON schema, bundle-level migration code, and
+- Reference platform's internal layout JSON schema, bundle-level migration code, and
   save/load UI internals. REA is blocked by the project hang policy (§2.1), so
-  this dossier makes **no internal TradingView implementation claims**.
+  this dossier makes **no internal reference platform implementation claims**.
 - Alert product semantics (T11), plugin/localization/responsive work (T11),
   exact visual goldens (T12), and server backend implementation (host).
 - Watchlist product UI. The watchlist is treated as a host user-settings
@@ -42,7 +42,7 @@
 
 ### Questions
 
-1. How does TradingView model layout/template save/load, chart state,
+1. How does reference platform model layout/template save/load, chart state,
    watchlist/workspace, and cross-device behavior?
 2. What is the minimal durable document? How are versioning, migration,
    corruption fallback, and unknown fields handled?
@@ -57,7 +57,7 @@
 
 | Term | Meaning |
 | --- | --- |
-| **Layout** | Durable chart content: symbol, interval, chart type, studies, drawings, panes, settings, compare. In TradingView, a layout is one chart (Advanced Charts) or a group of charts (Trading Platform). |
+| **Layout** | Durable chart content: symbol, interval, chart type, studies, drawings, panes, settings, compare. In reference platform, a layout is one chart (Advanced Charts) or a group of charts (Trading Platform). |
 | **Template** | A reusable subset: chart style (main-series/pane/scale colors), indicator set/settings, or one drawing tool's properties. A template is not a layout. |
 | **Document** | A serialized envelope with a kind discriminator, schema version, metadata, and content. |
 | **Workspace** | Multi-cell composition: layout preset, ordered cells, active cell, splitter tracks, sync flags, per-cell chart documents/session. |
@@ -66,7 +66,7 @@
 
 ### Key findings
 
-1. TradingView separates **layout**, **templates**, and **user settings**. A
+1. Reference platform separates **layout**, **templates**, and **user settings**. A
    layout is durable chart content; the visible time range is explicitly not
    part of it; chart/indicator/drawing templates are reusable subsets; watchlist
    and UI preferences are user settings. The host owns storage through an
@@ -106,24 +106,24 @@
   `js/main_chart.567b79df292f502504e5.js` was started, hung, and was interrupted
   per the board's REA concurrency/hang policy. No further REA calls were made.
   There are **no REA evidence IDs** for T10.
-- Because the board now requires REA for internal TradingView implementation
-  claims, this dossier deliberately limits TradingView claims to:
+- Because the board now requires REA for internal reference platform implementation
+  claims, this dossier deliberately limits reference platform claims to:
   - public Charting Library documentation (`external-service`),
   - direct observation of the anonymous chart DOM/screenshot (`controlled-replay`),
   - artifact identity and narrow service-name/logger checks on local bytes
     (`shipped-artifact`, supplementary; no schema or behavior inference).
-- No behavioral claim about TradingView internals is made. The only byte-level
-  TradingView observations are artifact identity and narrow service-name/logger
+- No behavioral claim about reference platform internals is made. The only byte-level
+  reference platform observations are artifact identity and narrow service-name/logger
   presence, used only to describe what the capture does and does not contain.
   Atlas claims are read directly from the repository (`historical-reference`).
 - **Explicit no-artifact-claim justification:** the T10 behavior model answers
   "what does the public contract promise and what is directly observable?" It
-  does not answer "how does TradingView implement layout versioning, migration,
+  does not answer "how does reference platform implement layout versioning, migration,
   corruption recovery, or autosave triggers internally?" Those remain unknown
   (§8) and require a focused REA pass on the lazy save/load chunks if Gate A
   demands them. This is a blocker, not a waiver.
 - Public docs were read on 2026-10-24 from
-  `https://www.tradingview.com/charting-library-docs/latest/`:
+  `#reference-documentation
   - `saving_loading`, `saving_loading/save-load-adapter`,
   - `saving_loading/low-level-api`,
   - `saving_loading/save-load-rest-api` and `.../chart-layout-methods`,
@@ -134,7 +134,7 @@
   - `IChartingLibraryWidget`, `ChartData`, `ChartTemplateContent`,
   - `SavedStateMetaInfo`.
 - Live observation is the anonymous capture already in
-  `.parity-evidence/tradingview/2026-10-24/`: `page.html`, `page.png`,
+  `.parity-evidence/reference-platform/2026-10-24/`: `page.html`, `page.png`,
   `page.txt`, `network.json`. No login, no Save/Load click, and no template menu
   was opened. The anonymous page's actual save path is therefore **not
   observed**; gating is stated as likely, not proven.
@@ -151,8 +151,8 @@
 - Targeted tests were run against the current tree; results are in §7.
 
 **Confidence summary:** Atlas source behavior is `observed` (source plus
-probes). TradingView public-contract claims are `observed` from documentation or
-direct UI. TradingView internal persistence behavior is `unknown`; no claim in
+probes). Reference platform public-contract claims are `observed` from documentation or
+direct UI. Reference platform internal persistence behavior is `unknown`; no claim in
 this dossier depends on it. Derived recommendations are marked `inferred` where
 they go beyond the public contract.
 
@@ -160,7 +160,7 @@ they go beyond the public contract.
 
 | ID | Claim | Evidence | Authority | Confidence | Limitations |
 | --- | --- | --- | --- | --- | --- |
-| E1 | A TradingView chart layout contains drawings, indicators, and chart settings such as colors and styles; the visible time range is explicitly **not** included and the library always displays the most recent data | `saving_loading` docs, "Chart layouts" | `external-service` | observed | Product docs; no schema |
+| E1 | A reference platform chart layout contains drawings, indicators, and chart settings such as colors and styles; the visible time range is explicitly **not** included and the library always displays the most recent data | `saving_loading` docs, "Chart layouts" | `external-service` | observed | Product docs; no schema |
 | E2 | Layouts are saved/loaded through built-in header buttons; `header_saveload` hides them; the save shortcut is `Ctrl/Cmd+S` by default | `saving_loading`; Featuresets `header_saveload`, `save_shortcut` | `external-service` | observed | Anonymous page save not exercised |
 | E3 | Chart templates are main-series/pane/scale color/style sets, available in Trading Platform only, gated by `chart_template_storage` | `saving_loading` "Chart templates"; Featuresets | `external-service` | observed | Not available in Advanced Charts |
 | E4 | Indicator templates contain applied indicators and their settings **except precision**, gated by `study_templates`; low-level `createStudyTemplate`/`applyStudyTemplate` accept `saveSymbol`/`saveInterval` | `saving_loading`; `low-level-api` | `external-service` | observed | Exact template JSON not documented |
@@ -227,7 +227,7 @@ Local string extraction from
 - Entries are `{ date, level, message, category }`.
 
 This is diagnostic logging, not chart layout persistence. It is **not**
-evidence that TradingView chart layouts are stored in IndexedDB, and it must not
+evidence that reference platform chart layouts are stored in IndexedDB, and it must not
 be described as such.
 
 ### 2.5 Atlas probes (current tree)
@@ -294,7 +294,7 @@ changes):
 
 ---
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.1 Vocabulary and document kinds
 
@@ -325,8 +325,8 @@ The public contract has three storage approaches:
 
 | Approach | What it stores | Who owns UI | Notes |
 | --- | --- | --- | --- |
-| REST API | Layouts, study templates, drawings, drawing templates | TradingView UI | Predefined endpoints; host implements server |
-| API handlers (`save_load_adapter`) | Same, with custom auth/error logic | TradingView UI | Host implements `IExternalSaveLoadAdapter` |
+| REST API | Layouts, study templates, drawings, drawing templates | reference platform UI | Predefined endpoints; host implements server |
+| API handlers (`save_load_adapter`) | Same, with custom auth/error logic | reference platform UI | Host implements `IExternalSaveLoadAdapter` |
 | Low-level API | Layouts and indicator templates | Host UI | `widget.save()` / `widget.load()`; no chart templates |
 
 Key contract facts:
@@ -350,7 +350,7 @@ Key contract facts:
 
 ### 3.3 Autosave, explicit save, and restore
 
-TradingView separates the **signal** from the **write**:
+reference platform separates the **signal** from the **write**:
 
 1. Set `auto_save_delay` in seconds. It reduces the frequency of
    `onAutoSaveNeeded` calls.
@@ -452,8 +452,8 @@ What is **not** public and not observed:
   chart.
 - Cross-device conflict resolution (last write, version check, merge, or error).
 
-These are unknowns, not "TradingView drops unknown fields" claims. The only
-defensible design statement is: TradingView keeps layout content opaque to the
+These are unknowns, not "reference platform drops unknown fields" claims. The only
+defensible design statement is: reference platform keeps layout content opaque to the
 host, so the library can evolve it without a host-visible migration contract.
 Atlas exposes its document publicly, so Atlas must own that contract explicitly.
 
@@ -490,10 +490,10 @@ undo history.
 
 ### 3.10 Persistence matrix: what persists
 
-Legend: **TV** = TradingView public behavior; **Atlas now** = current Atlas
+Legend: **reference** = reference platform public behavior; **Atlas now** = current Atlas
 behavior at `d3d6b0f`; **Target** = proposed T10 contract.
 
-| Field | TV | Atlas now: single chart | Atlas now: workspace cell | Atlas now: persisted where | Target |
+| Field | reference | Atlas now: single chart | Atlas now: workspace cell | Atlas now: persisted where | Target |
 | --- | --- | --- | --- | --- | --- |
 | Symbol | Yes (layout metadata/content; `symbol` option can override on restore) | `exportState` yes | Yes | Chart state + workspace | Chart document |
 | Timeframe/resolution | Yes | Yes | Yes | Chart state + workspace | Chart document |
@@ -531,7 +531,7 @@ behavior at `d3d6b0f`; **Target** = proposed T10 contract.
 Optional, product-decided:
 
 - theme name,
-- viewport (session; TradingView explicitly excludes it from layout),
+- viewport (session; reference platform explicitly excludes it from layout),
 - replay cursor/speed (session; never `playing`),
 - `legendCollapsed`, selection, active tool,
 - name/createdAt/updatedAt/revision.
@@ -577,7 +577,7 @@ Rules:
 2. **Version is per document kind.** Chart, workspace, drawings, and user
    settings version independently. Do not reuse one number across kinds.
 3. **Transport version is separate.** Adapter protocol version (if any) is not
-   the document version; TradingView's `charts_storage_api_version` is the model.
+   the document version; reference platform's `charts_storage_api_version` is the model.
 4. **Same-major compatibility.** Adding optional fields is backward-compatible;
    removing, renaming, or changing semantics requires a major bump. Readers
    preserve unknown fields under `extensions` (or per-section extension bags)
@@ -681,7 +681,7 @@ Current Atlas behavior in the "Now" column; target behavior in "Required".
 | Study outputs | Recomputed | Never persisted | Recomputed | Not persisted | Not persisted |
 | Templates | Host/T11 product | Host adapter | Host adapter | Full chart doc misnamed "template" | Style/study/drawing templates as distinct kinds; layout export separate |
 
-**One authority does not mean one blob.** TradingView itself has one adapter
+**One authority does not mean one blob.** reference platform itself has one adapter
 interface but several scopes (layout, study template, drawing template, separate
 drawings, user settings). Atlas should copy that shape: one coordinator/adapter
 contract, multiple explicitly typed document kinds, and no field owned by two
@@ -729,7 +729,7 @@ concurrency. The package should expose a typed conflict; it should not merge.
 
 ### 3.15 Autosave vs explicit save (proposed)
 
-| Concern | TradingView | Atlas now | Target |
+| Concern | reference platform | Atlas now | Target |
 | --- | --- | --- | --- |
 | Explicit save | Header Save / `saveChartToServer`; can throw | No save API; demo template download only | `save(): Promise<SaveResult>`; host UI; typed result |
 | Autosave | Opt-in; `auto_save_delay` + `onAutoSaveNeeded` + host save | Chart 200 ms debounce; workspace 260 ms; always on | Opt-in auto-save with configurable delay; same coordinator |
@@ -926,7 +926,7 @@ accepts v1/v2 and silently upgrades v1 output.
    duplicate `persistence.key` values collide.
 9. **No cross-device or cross-tab contract.** Synchronous `Storage` cannot
    support a server adapter; no revision/conflict handling.
-10. **Terminology is wrong.** The demo's "chart template" is a full layout; TV's
+10. **Terminology is wrong.** The demo's "chart template" is a full layout; reference's
     chart template is a style subset. This will confuse consumers and tests.
 
 ### 4.5 What already works
@@ -1090,7 +1090,7 @@ testable exit and no phase depends on a later contract decision.
 - Product decisions:
   - Is theme per-chart, per-workspace, or per-user? Current triple ownership must
     collapse to one.
-  - Is viewport persisted by default, opt-in, or never? TradingView excludes it
+  - Is viewport persisted by default, opt-in, or never? Reference platform excludes it
     from layout; Atlas workspace currently persists it. Decide product default.
   - Is replay persisted? T06 owns the replay contract; T10 only provides an
     optional session field if T06 asks.
@@ -1165,7 +1165,7 @@ testable exit and no phase depends on a later contract decision.
 - Restore after bars/layout are ready (reuse/replace the demo retry logic).
 - Clamp against data; clear replay on symbol/timeframe change; never restore
   `playing=true`.
-- Make `includeViewport`/`includeReplay` explicit; document that TradingView
+- Make `includeViewport`/`includeReplay` explicit; document that reference platform
   layout excludes visible range, so this is a product extension.
 - Exit: viewport/replay matrix; no blank/overscrolled chart.
 
@@ -1231,7 +1231,7 @@ testable exit and no phase depends on a later contract decision.
 
 - No Atlas visual changes this round.
 - No Atlas DPR/a11y run this round.
-- TradingView live screenshot is local-only (`page.png`), not committed.
+- Reference platform live screenshot is local-only (`page.png`), not committed.
 
 ### Analysis gate status
 
@@ -1247,17 +1247,17 @@ testable exit and no phase depends on a later contract decision.
 
 | Unknown | Why it matters | Next probe |
 | --- | --- | --- |
-| TradingView layout JSON schema and field list | Determines whether Atlas's document is comparable; current comparison is semantic only | Focused REA on save/load chunks when REA is stable; capture a real layout via low-level `save()` in a licensed demo |
-| TV layout version/migration rules | Atlas must not invent a migration contract that conflicts with consumer expectations | REA/capture multiple library versions and diff layout output |
-| TV corruption/fallback behavior | "No blank chart" is an Atlas requirement, but parity behavior is unknown | Controlled corrupt `saved_data`/`load()` probe in a licensed demo |
-| TV unknown-field/forward-compat behavior | Atlas needs a policy; TV may preserve or drop | Capture a layout, inject an unknown field, reload |
-| TV autosave trigger inventory | `auto_save_delay` only reduces events; which actions fire is undocumented | Instrument `onAutoSaveNeeded` in a licensed demo across symbol/style/drawing changes |
-| TV cross-device conflict policy | Host adapter may need revision/conflict semantics | Two-client save experiment against a controlled backend |
-| TV template content schema/migration | Chart template has a version field but no migration docs | REA/capture chart template content versions |
-| TV whether alerts/replay/active cell are in layout | Directly affects the "what persists" matrix | Licensed save/load diff of those states |
-| TV watchlist storage keys/cross-tab mechanism | Only relevant if Atlas adds a watchlist | Inspect docs/devtools in a licensed session |
+| reference platform layout JSON schema and field list | Determines whether Atlas's document is comparable; current comparison is semantic only | Focused REA on save/load chunks when REA is stable; capture a real layout via low-level `save()` in a licensed demo |
+| reference layout version/migration rules | Atlas must not invent a migration contract that conflicts with consumer expectations | REA/capture multiple library versions and diff layout output |
+| reference corruption/fallback behavior | "No blank chart" is an Atlas requirement, but parity behavior is unknown | Controlled corrupt `saved_data`/`load()` probe in a licensed demo |
+| reference unknown-field/forward-compat behavior | Atlas needs a policy; reference may preserve or drop | Capture a layout, inject an unknown field, reload |
+| reference autosave trigger inventory | `auto_save_delay` only reduces events; which actions fire is undocumented | Instrument `onAutoSaveNeeded` in a licensed demo across symbol/style/drawing changes |
+| reference cross-device conflict policy | Host adapter may need revision/conflict semantics | Two-client save experiment against a controlled backend |
+| reference template content schema/migration | Chart template has a version field but no migration docs | REA/capture chart template content versions |
+| reference whether alerts/replay/active cell are in layout | Directly affects the "what persists" matrix | Licensed save/load diff of those states |
+| reference watchlist storage keys/cross-tab mechanism | Only relevant if Atlas adds a watchlist | Inspect docs/devtools in a licensed session |
 | Atlas product decision: theme scope | Triple ownership cannot be resolved by code alone | Product/T09/T11 decision |
-| Atlas product decision: viewport/replay persistence | TV excludes viewport from layout; Atlas workspace persists it | Product/T02/T06 decision |
+| Atlas product decision: viewport/replay persistence | reference excludes viewport from layout; Atlas workspace persists it | Product/T02/T06 decision |
 | Atlas migration rollout for existing demo users | Legacy keys are ambiguous and may contain duplicates | Design migration + backup; test with captured demo storage |
 | Storage size limits in real browsers | 9 cells × 500 drawings can exceed localStorage | Measure UTF-16 bytes; consider IndexedDB/server adapter |
 | Cross-tab behavior | No `storage` listener today; two tabs overwrite | Browser probe; decide last-write vs conflict |
@@ -1283,13 +1283,13 @@ git rev-parse HEAD
 vitest run tests/unit/workspace.test.ts tests/unit/pane-persistence.test.ts \
   tests/integration/workspace-persistence.test.ts tests/unit/settings.test.ts \
   tests/unit/timeframe-storage.test.ts tests/integration/host-contract.test.ts
-shasum -a 256 .parity-evidence/tradingview/2026-10-24/page.html \
-  .parity-evidence/tradingview/2026-10-24/js/main_chart.567b79df292f502504e5.js
+shasum -a 256 .parity-evidence/reference-platform/2026-10-24/page.html \
+  .parity-evidence/reference-platform/2026-10-24/js/main_chart.567b79df292f502504e5.js
 ```
 
 **Accepted residual risks:**
 
-- No internal TradingView verification (REA blocked). Gate A must either accept
+- No internal reference platform verification (REA blocked). Gate A must either accept
   the explicit no-artifact-claim justification or block for a focused REA pass.
 - No logged-in save/template/cross-device observation.
 - No implementation; all Atlas gaps are proposals, not verified fixes.

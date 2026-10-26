@@ -8,7 +8,7 @@
 **License:** AGPL-3.0-only, with a commercial license option
 
 PineTS is relevant because it is a serious attempt to run Pine Script outside
-TradingView. It also exposes several capabilities that Atlas still needs. It is
+reference platform. It also exposes several capabilities that Atlas still needs. It is
 not, however, a drop-in replacement for the runtime we are defining.
 
 ---
@@ -107,7 +107,7 @@ PineTS does not render a chart. It produces:
 - `context.result`: returned object arrays
 - `context.warnings` and `context.alerts`
 
-A host chart adapter (Vela) maps these to a renderer. This is a sensible
+A host chart adapter (reference model) maps these to a renderer. This is a sensible
 calculation/render boundary, but it is not a typed output schema. Plot identity
 is title-keyed, with collision suffixes; there is no declarative output
 contract equivalent to Atlas’s `StudyResult`.
@@ -131,7 +131,7 @@ contract equivalent to Atlas’s `StudyResult`.
 
 ## 2. How PineTS implements `request.security`
 
-This is the most important part to compare with Deepvue and Atlas.
+This is the most important part to compare with legacy platform and Atlas.
 
 ### 2.1 Architecture
 
@@ -171,7 +171,7 @@ Key source paths:
   data loading are not separated.
 - **Limits are request-level.** Up to 40 unique secondary contexts, and up to
   100,000 `calc_bars_count`.
-- **`gaps` and `lookahead` are implemented**, but not Deepvue’s raw/aligned
+- **`gaps` and `lookahead` are implemented**, but not legacy platform’s raw/aligned
   accessor model and not a general data-requirement model.
 - **Only `security`, `security_lower_tf`, and `footprint` have data behind
   them.** `currency_rate`, `dividends`, `earnings`, `economic`, `financial`,
@@ -211,7 +211,7 @@ PineTS is **not a sandbox**.
 - There is no CPU, memory, or wall-clock sandbox around script execution. Loop
   guards (500,000 default), collection limits (100,000), request limits (40), and
   `calc_bars_count` limits are runtime guards, not isolation.
-- A host can run PineTS in a Web Worker (Vela has a `PineWorkerEngine`), but the
+- A host can run PineTS in a Web Worker (reference model has a `PineWorkerEngine`), but the
   worker itself is not a capability sandbox for same-origin JavaScript.
 - Provider calls are host code; the script can request data through the runtime,
   but it does not receive a general `fetch` API.
@@ -276,7 +276,7 @@ per-study data lease, and no cross-study data sharing.
    - It is not a substitute for a sandbox.
 
 8. **Test discipline**
-   - The project treats TradingView as the behavioral oracle and tests real
+   - The project treats reference platform as the behavioral oracle and tests real
      indicators.
    - This is the right standard for our parity work.
 
@@ -287,7 +287,7 @@ per-study data lease, and no cross-study data sharing.
 1. **Lazy data fetching inside execution**
    - `request.security` discovers needs while the script is running.
    - Atlas should extract requirements in a plan phase, load them, then compute.
-   - This is the main architectural difference from Deepvue and the one we
+   - This is the main architectural difference from legacy platform and the one we
      should preserve.
 
 2. **Whole-script secondary execution**
@@ -410,4 +410,4 @@ The PineTS review strengthens the existing direction:
    secondaries, `new Function`, title-keyed outputs?
 5. Do we use PineTS fixtures as a behavioral oracle for Pine parity?
 6. Does Atlas need native Pine compatibility at all in the first runtime
-   version, or is a Deepvue-like JS source sufficient?
+   version, or is a legacy platform-like JS source sufficient?

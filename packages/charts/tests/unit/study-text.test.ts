@@ -8,8 +8,8 @@ import {
 
 const measure = (text: string): number => text.length * 7;
 
-describe("TradingView study text metrics", () => {
-  it("lays out label text with TradingView's line and bubble metrics", () => {
+describe("reference platform study text metrics", () => {
+  it("lays out label text with reference platform's line and bubble metrics", () => {
     const metrics = studyLabelTextMetrics("AB\nC", 12, "sans-serif", measure);
     expect(metrics.lines).toEqual(["AB", "C"]);
     expect(metrics.fontSize).toBe(12);
@@ -21,7 +21,7 @@ describe("TradingView study text metrics", () => {
     expect(metrics.stepY).toBe(5);
   });
 
-  it("uses TradingView table padding and line height", () => {
+  it("uses reference platform table padding and line height", () => {
     const metrics = studyTableCellMetrics("Cell", 14, "sans-serif", 1, measure);
     expect(metrics.lines).toEqual(["Cell"]);
     expect(metrics.lineHeight).toBe(14);

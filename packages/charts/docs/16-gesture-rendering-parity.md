@@ -1,21 +1,21 @@
-# Gesture and candle-render parity with TradingView
+# Gesture and candle-render parity with reference platform
 
 Status: implemented parity hotfix and scheduling/gesture alignment.
 
 ## Evidence source
 
-A separate reverse-engineering pass captured the public TradingView chart
+A separate reverse-engineering pass captured the public reference platform chart
 runtime and compared it with Atlas:
 
-- TradingView chart widget/model and lightweight-charts renderers (374 JS
+- Reference platform chart widget/model and lightweight-charts renderers (374 JS
   bundles; relevant bundles `22240…`, `39352…`, `98550…`, `61048…`, `59105…`).
 - Live probes: one pan frame, fast wheel bursts, drag threshold, and
   rAF/paint counts.
-- Crop comparisons of TradingView and Atlas candle wick/body centers.
+- Crop comparisons of reference platform and Atlas candle wick/body centers.
 - Full evidence bundle in the scratch investigation; key findings are recorded
   below.
 
-## TradingView behavior observed
+## Reference platform behavior observed
 
 ### Scheduling
 
@@ -39,7 +39,7 @@ runtime and compared it with Atlas:
 
 ### Candle geometry
 
-TradingView computes one integer device-space center per candle:
+reference platform computes one integer device-space center per candle:
 
 ```js
 const candleWidth = alignedCandlestickWidth(slot * scaleCoeff, hpr);
@@ -75,7 +75,7 @@ body jumped relative to its wick. At DPR 2 the error was a full device pixel.
 
 - `bar-width.ts`: added `candlePixels()` and `deviceCandlePixels()`. The device
   helper parity-matches body and wick widths using the canvas horizontal pixel
-  ratio, TradingView's key alignment rule.
+  ratio, reference platform's key alignment rule.
 - `price-series.ts`: candle and column painters use integer device width/left
   geometry converted back to CSS space for the scaled canvas transform; wicks
   are crisp `fillRect` segments; body top/bottom are integer.
@@ -89,7 +89,7 @@ body jumped relative to its wick. At DPR 2 the error was a full device pixel.
 
 ## Chart-type width parity
 
-TradingView computes candle body width from the **full bar slot**, not a fixed
+reference platform computes candle body width from the **full bar slot**, not a fixed
 0.66 ratio and not a 13 px cap:
 
 ```js
@@ -128,12 +128,12 @@ candles; both remain only for the separate study-column width contract.
 
 - Horizontal body/wick geometry now maps to integer device widths and a shared
   device center. Vertical candle/body edges are still rounded in CSS space;
-  TradingView also rounds them to device pixels. This does not affect the
+  reference platform also rounds them to device pixels. This does not affect the
   wick/body horizontal desync.
-- Pointer capture is used instead of TradingView's document mouse listeners.
+- Pointer capture is used instead of reference platform's document mouse listeners.
   This is a modern equivalent and does not affect the candle geometry.
 - Kinetic-scroll constants remain an opt-in host setting; desktop defaults to
-  off to match TradingView.
+  off to match reference platform.
 - Point & figure X/O stroke weights are still approximate; slot width, down
   column ratio, and box geometry are matched.
 - Vertical OHLC/HLC ticks are integer-device aligned but not yet audited at

@@ -1,13 +1,13 @@
-# TradingView baseline evidence — 2026-10-24
+# Reference platform baseline evidence — 2026-10-24
 
 **Status:** captured, local-only raw evidence  
-**Target:** public TradingView chart, `https://www.tradingview.com/chart/`  
+**Target:** public reference platform chart, `#reference-documentation  
 **Captured:** 2026-10-24, headless Chromium, 1440x1000, DPR 1, en-US, UTC  
-**Raw evidence:** `.parity-evidence/tradingview/2026-10-24/` (git-ignored)
+**Raw evidence:** `.parity-evidence/reference-platform/2026-10-24/` (git-ignored)
 
 ## Why this exists
 
-The public TradingView chart loads a large, minified webpack application. The
+The public reference platform chart loads a large, minified webpack application. The
 capture gives every track a stable artifact set for static inspection without
 guessing at URLs or relying on a different deployment later. It is evidence of
 **shipped bytes**, not proof that any specific code path executed.
@@ -58,13 +58,13 @@ of the entire directory.
 
 ```bash
 # 1. Capture live page and scripts (Playwright)
-pnpm --filter @terminal/charts exec node scripts/parity/capture-tradingview.mjs
+pnpm --filter @terminal/charts exec node scripts/parity/capture-reference.mjs
 
 # 2. List bundle identities
-cat .parity-evidence/tradingview/2026-10-24/network.json
+cat .parity-evidence/reference-platform/2026-10-24/network.json
 
 # 3. Focused REA analysis
-#    input_path: .parity-evidence/tradingview/2026-10-24
+#    input_path: .parity-evidence/reference-platform/2026-10-24
 #    format: directory
 #    source_paths: ["js/studies.6e4807d695c2b31d2cde.js"]
 ```

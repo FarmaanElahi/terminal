@@ -1,6 +1,6 @@
-# TradingView parity dossiers
+# Reference platform parity dossiers
 
-Execution board: `../19-tradingview-parity-execution.md`  
+Execution board: `../19-reference-platform-parity-execution.md`  
 Roadmap: `../18-production-grade-roadmap.md`  
 Template: `TEMPLATE.md`
 
@@ -26,8 +26,8 @@ Template: `TEMPLATE.md`
 
 ## Evidence
 
-- `evidence/tradingview-baseline.md` — captured 2026-10-24 baseline.
-- Raw capture: `.parity-evidence/tradingview/2026-10-24/` (git-ignored).
+- `evidence/reference-platform-baseline.md` — captured 2026-10-24 baseline.
+- Raw capture: `.parity-evidence/reference-platform/2026-10-24/` (git-ignored).
 - Reviews: `reviews/`.
 
 ## Status rules

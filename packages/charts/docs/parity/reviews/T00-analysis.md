@@ -5,7 +5,7 @@
 **Artifact reviewed:** `packages/charts/docs/parity/T00-contract.md`
 **Artifact SHA-256:** `3f10bb00c0beae51570533ed6a646cf73f6f59945318197db12f5d44cb7e55a2`
 **Baseline:** `0392189` (`039218970ff4a959203dd70b1c4edfade78d4904`)
-**Execution board:** `packages/charts/docs/19-tradingview-parity-execution.md` (`41320c5d…7c36`)
+**Execution board:** `packages/charts/docs/19-reference-platform-parity-execution.md` (`41320c5d…7c36`)
 **Reviewer:** independent verifier, fresh context
 **Date:** 2026-10-24
 **Review mode:** read-only. No source, test, config, app, or analysis-document edits.
@@ -40,7 +40,7 @@ not wrong counts, wrong code claims, or a wrong direction. They are listed in
 ### 2.1 Command
 
 ```bash
-cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24
+cd /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24
 for f in js/chart-renderer.*.js js/main_chart.*.js js/chart-widget-gui.*.js \
          js/header-toolbar.*.js js/69484.*.js js/59105.*.js js/22240.*.js \
          js/chart-toolbar-hosts.*.js; do
@@ -110,7 +110,7 @@ Three focused `analyze_javascript_application` calls were re-run with the
 dossier's parameters:
 
 ```text
-input_path: /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/tradingview/2026-10-24
+input_path: /Users/farmaan/Public/Code/terminal-charts/.parity-evidence/reference-platform/2026-10-24
 format: directory
 detail: summary
 source_paths: ["js/59105.a2b87494facb37679f7a.js"]
@@ -183,7 +183,7 @@ listed in §8/F3:
 | `header_widget` shows the header panel and Symbol Search | Featuresets → header_widget | Confirmed. |
 | Custom indicators via `custom_indicators_getter(PineJS) => Promise<CustomIndicator[]>`; `name`, `metainfo`, `constructor.init/main`; Pine Script unsupported | Custom indicators | Confirmed. |
 | Save/load: host implements REST/API handlers/low-level storage; widget owns Save/Load UI unless `header_saveload` disabled; `auto_save_delay` + `onAutoSaveNeeded` + `saveChartToServer`; `saved_data` / `load_last_chart` | Saving and loading | Confirmed. |
-| Versioning via `TradingView.version()`, versioned docs, release notes, pin-and-review | Update the library | Confirmed; v26–v32 selector present, private repo and non-redistributable stated. |
+| Versioning via `reference platform.version()`, versioned docs, release notes, pin-and-review | Update the library | Confirmed; v26–v32 selector present, private repo and non-redistributable stated. |
 
 **Docs verdict:** the public-contract model in §3 is supported. The only
 factual slips are `chartsCount` scope and the `remove()` citation.
@@ -293,9 +293,9 @@ All rows were checked against source at `0392189`; no source file is modified.
 | 12 | DPR capped at 2; minimum 220×240 | `chart.ts:1620–1622` | Confirmed |
 | 13 | 20 `onX` event callbacks, no disposer, no ready promise | `chart.ts:326–371`: 20 event callbacks **plus** `onTextRequest` = 21 `on*` option keys; no `whenReady`, `on(`, `version` | Confirmed, count wording off by one |
 | 14 | Docs list 18 event names, omitting `alerts` and `timeframeConfig` | `docs/11-public-api.md:215–217` lists 18; `AtlasChartEventName` at `chart.ts:305–324` has 20 incl. both | Confirmed |
-| 15 | No browser.ts test, export snapshot, or boundary lint | 0 test files reference `browser`; `tests/unit` has no public-api test; `scripts/parity` has only `capture-tradingview.mjs` | Confirmed |
+| 15 | No browser.ts test, export snapshot, or boundary lint | 0 test files reference `browser`; `tests/unit` has no public-api test; `scripts/parity` has only `capture-reference.mjs` | Confirmed |
 | 16 | Demo UI imports `../../src/*` | 34 imports across 8 `demo/ui` files | Confirmed |
-| 17 | `apps/web` has a TV host but no Atlas host | `ChartWidget.tsx` constructs `window.TradingView.widget`; 0 references to `@terminal/charts` or `AtlasChart` | Confirmed |
+| 17 | `apps/web` has a reference host but no Atlas host | `ChartWidget.tsx` constructs `window.reference platform.widget`; 0 references to `@terminal/charts` or `AtlasChart` | Confirmed |
 | 18 | `trading`/`events` are public placeholder settings | `core/chart-settings.ts:153–177`; neither is read in `chart.ts` | Confirmed |
 | 19 | README claims `/core` and `/render` public and “Everything below” | `README.md:16–21` | Confirmed |
 
@@ -332,7 +332,7 @@ The dossier explicitly redefines “headless” as “no host chrome, not no DOM
 | Study/drawing/chart-type/shortcut metadata | Read-only catalog | `@terminal/charts`, host renders | Yes |
 
 There is **no contradiction**. The optional UI package renders chrome only; it
-does not take ownership of canvas or scales. TradingView's widget-owned model is
+does not take ownership of canvas or scales. Reference platform's widget-owned model is
 a deliberate divergence, recorded with tradeoffs in §5.3, not a copied default.
 
 ### 7.2 Conditions for the decision to remain coherent
@@ -443,7 +443,7 @@ are released; that is the more important contradiction. (C12)
 
 **F12 — Clean-room note.** The §3.5 custom-indicator snippet is a paraphrase of a
 public docs example. Mark it “illustrative API shape, not copied library code”
-and keep TradingView assets/screenshots out of git. No asset was found in the
+and keep reference platform assets/screenshots out of git. No asset was found in the
 repository; `.parity-evidence/` is git-ignored and untracked.
 
 ---
@@ -452,8 +452,8 @@ repository; `.parity-evidence/` is git-ignored and untracked.
 
 | Unknown | Verdict | Reason |
 | --- | --- | --- |
-| Exact TradingView library version behind the capture | **Accept** | Capture is the public app, not a licensed release; version mapping is genuinely unknowable from the capture. |
-| Standalone widget wrapper behavior (`new TradingView.widget`, `onChartReady`, `remove`) | **Accept** | No licensed standalone build. The dossier uses docs for this and says so. The v0 direction does not depend on copying it. |
+| Exact reference platform library version behind the capture | **Accept** | Capture is the public app, not a licensed release; version mapping is genuinely unknowable from the capture. |
+| Standalone widget wrapper behavior (`new reference platform.widget`, `onChartReady`, `remove`) | **Accept** | No licensed standalone build. The dossier uses docs for this and says so. The v0 direction does not depend on copying it. |
 | Whether `chartReady()` is a public promise API | **Accept, with wording fix** | `apps/web` prefers it; docs only promise `onChartReady`. Keep as unknown. (C7) |
 | `ISubscription.subscribe(observer, callback, replay)` semantics | **Accept** | Docs/API page needed; does not change the `on()` + `Unsubscribe` decision. |
 | Header ownership inside the standalone widget | **Accept, narrowed** | Docs say `header_widget` is on by default and shows the header panel. The dossier's “site chrome vs widget chrome” caution is correct for the capture. The v0 decision does not depend on resolving it. |
@@ -499,7 +499,7 @@ repository; `.parity-evidence/` is git-ignored and untracked.
 
 ```bash
 # 1. Bundle identity
-cd .parity-evidence/tradingview/2026-10-24
+cd .parity-evidence/reference-platform/2026-10-24
 shasum -a 256 js/{chart-renderer,main_chart,chart-widget-gui,header-toolbar,69484,59105,22240,chart-toolbar-hosts}.*.js
 stat -f%z js/*.js
 

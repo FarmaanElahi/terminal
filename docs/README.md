@@ -62,4 +62,3 @@ canonical contract.
 | [`CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md`](./CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md) | Cloudflare-specific architecture notes. |
 | [`DO_TIMER_REMOVAL_PLAN.md`](./DO_TIMER_REMOVAL_PLAN.md) | Durable Object timer removal plan. |
 | [`UPSTOX_V3_INTEGRATION_AND_TIMELINE_GUIDE.md`](./UPSTOX_V3_INTEGRATION_AND_TIMELINE_GUIDE.md) | Upstox v3 integration guide. |
-| [`VELA_RESEARCH_AND_INTEGRATION_GUIDE.md`](./VELA_RESEARCH_AND_INTEGRATION_GUIDE.md) | Vela research and integration notes. |

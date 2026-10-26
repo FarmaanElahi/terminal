@@ -4,7 +4,7 @@
 **Owner:** T07 research (analysis-only round)  
 **Verifier:** pending re-check  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F1, F5, P3, R18, R21)  
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T07)  
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T07)  
 **Gate A review:** `docs/parity/reviews/T07-analysis.md` (original verdict FAIL; re-check PASS conditional, 2026-10-24)  
 **Baseline:** `039218970ff4a959203dd70b1c4edfade78d4904` (`0392189`)  
 **Supersedes:** `T07-gestures.md` SHA-256 `e4362881bfd7ea10eb3145cd1474ad21b778c07da6af95a0b0d1124f3a8b96b9` (the Gate A-reviewed version)
@@ -47,7 +47,7 @@ one durable document (this file) plus the probe artifact under
 | X4 | E9's `fl()` offset was off by two bytes | §2.2 E9 now cites 65,438 |
 | X5 | G23 contradicted §1/§6.6/Step 4 on workspace-splitter ownership | §4 G23 now says T07 owns the engine controller/host adapter, T06 layout math, T09 shell placement |
 | X6 | M7b was not labelled as an Atlas divergence; §3.3 conflated press-selection with release-click | §5.1 M7b labelled D1; §3.3 distinguishes press-selection from 0–4/5 px release-click eligibility |
-| X7 | M57's no-re-resolve rule is an Atlas design decision, not a measured TV claim | §3.9, §5.1, §5.3, and §9 label it D2 (Atlas design) |
+| X7 | M57's no-re-resolve rule is an Atlas design decision, not a measured reference claim | §3.9, §5.1, §5.3, and §9 label it D2 (Atlas design) |
 
 ---
 
@@ -99,8 +99,8 @@ one durable document (this file) plus the probe artifact under
 
 ### Method and authority split
 
-- **Shipped artifact:** the pinned TradingView capture
-  `.parity-evidence/tradingview/2026-10-24/`, primarily
+- **Shipped artifact:** the pinned reference platform capture
+  `.parity-evidence/reference-platform/2026-10-24/`, primarily
   `js/22240.69a6062e1d9b14715f04.js` (full Charting Library widget),
   cross-checked against `js/main_chart.567b79df292f502504e5.js` and
   `js/chart-widget-gui.1704d20e4e7969de2039.js`.
@@ -135,7 +135,7 @@ code, assets, screenshots or wording were copied into Atlas.
 Focused REA analysis of the three primary bundles:
 
 - Evidence ID: `ev_2561b70c2f6eb59956485e0bfa070f073352c113c31038a423ec2c34816df679`
-- Call parameters: `input_path=.parity-evidence/tradingview/2026-10-24`,
+- Call parameters: `input_path=.parity-evidence/reference-platform/2026-10-24`,
   `format=directory`,
   `source_paths=[js/22240…, js/main_chart…, js/chart-widget-gui…]`,
   `detail=summary`, `max_semantic_nodes=120000`,
@@ -171,14 +171,14 @@ Live evidence:
 - Chromium via CDP, 1440x900, DPR 1, en-US, UTC, reduced motion.
 - Chart geometry (both runs, identical): pane 970x791 at (56,42); price axis
   64x791 at (1026,42); time axis 970x28 at (56,833).
-- Live target: `https://www.tradingview.com/chart/?symbol=AAPL`
+- Live target: `#reference-documentation
 
 Public documentation consulted:
 
 - Keyboard shortcut contract and overrides:
-  `https://www.tradingview.com/charting-library-docs/latest/configuration/Shortcuts.md`
+  `#reference-documentation
 - Widget options interface (scroll/scale behavior switches):
-  `https://www.tradingview.com/charting-library-docs/latest/api/interfaces/Charting_Library.ChartingLibraryWidgetOptions/`
+  `#reference-documentation
 
 ### 2.2 Claims
 
@@ -200,7 +200,7 @@ Public documentation consulted:
 | E13 | Cursors: pane default `crosshair`; selectable source hover `pointer`; drag `grabbing`; price axis `ns-resize`; time axis `ew-resize`; text `text`; tool cursors `eraser`/`zoom-in`/`dot`/`none`. | `22240` 269,659; live pane/axis/drag cursors. | `shipped-artifact` + `controlled-replay` | observed | Cursor class names are internal. |
 | E14 | Viewport gestures are snapshot transactions: start/end pairs push one undo command when state changed; drag pan is inside an undo macro. **Price-wheel commands merge within 1,000 ms; the price-axis drag does not set the merge flag.** | `22240` 519,735, 702,722, 816,935; merge at 257,151. | `shipped-artifact` | observed | Time-scale merge policy not proven (see §10). |
 | E15 | No overscroll, rubber band or spring was found by a bounded string search. | Negative search for `overscroll`/`rubber`/`spring`/`elastic` in `22240`. | `shipped-artifact` | inferred | Bounded search only; no clamp-edge runtime probe. |
-| E16 | Public shortcut contract: key-code bindings (v31+), `onShortcut`, `setShortcutsEnabled`; help dialog is host-provided. | Shortcuts documentation (URL in §2.1). | `external-service` | observed | Docs describe the library, not tradingview.com exactly. |
+| E16 | Public shortcut contract: key-code bindings (v31+), `onShortcut`, `setShortcutsEnabled`; help dialog is host-provided. | Shortcuts documentation (URL in §2.1). | `external-service` | observed | Docs describe the library, not reference-platform.com exactly. |
 | E17 | Price-axis wheel **shifts the anchor by 15 px per notch**, then applies the same damped price formula. | `22240` 241,521; verifier §4.5: 86.66 → 84.371 (predicted 0.9736). | `shipped-artifact` + `controlled-replay` | observed | Single notch; fractional notches not measured. |
 | E18 | Price-axis double-click resets the price scale to auto. | Verifier §4.6: manual 119.147 → auto 106.22; static `reset()`. | `controlled-replay` + `shipped-artifact` | observed | Single pane, APL 1D. |
 | E19 | A main-pane plot click with no drawing/study hit selected the **main series (`_seriesId`)**, not an empty selection, in the captured build. | Verifier §4.2 (`selection-volume-raw`). | `controlled-replay` | observed | One build/one symbol; selection payload shape not fully mapped. |
@@ -229,11 +229,11 @@ Public documentation consulted:
 
 ---
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.1 Units and state
 
-TradingView keeps independent gesture states per pane: **scrolling** (pan),
+reference platform keeps independent gesture states per pane: **scrolling** (pan),
 **scaling** (axis drag), **pinching**, and **tracking** (touch crosshair).
 A `PaneWidgetsSharedState` arbitrates which pane owns the active touch/scroll and
 suppresses gestures on other panes. Pinch preempts pan/axis/handle state on
@@ -291,7 +291,7 @@ IDLE
   pointerdown (button 0, inside plot)
     -> PRESSED        hit-test at the DOWN point and run press-selection:
                       - source/handle hit: select it (drawing or study)
-                      - no source: main series selected in TV; Atlas clears (D1)
+                      - no source: main series selected in reference; Atlas clears (D1)
                       begin pointer session, record down point
   move, Manhattan(|Σdx|,|Σdy|) <= 5
     -> PRESSED        ignore movement; press-selection already applied at
@@ -305,7 +305,7 @@ IDLE
   pointerup
     -> IDLE           end transaction
                       release-click path runs only if no scroll and no tool
-                      creation consumed the gesture; TV suppresses it at >=5 px
+                      creation consumed the gesture; reference suppresses it at >=5 px
                       else start kinetic (mobile only)
   pointercancel / lostpointercapture / window blur / outside down
     -> IDLE           abort or end the transaction; source drags restore state
@@ -326,7 +326,7 @@ scroll-update routine (which starts scrolling on the first *later* move at a
 different coordinate). That is why reading the scroll routine alone suggests
 "no threshold"; the measured 5 px gate is authoritative.
 
-For plumbing, TradingView uses **document-level mouse/touch listeners** rather
+For plumbing, reference platform uses **document-level mouse/touch listeners** rather
 than pointer capture in the chart bundle: no `pointercancel`,
 `lostpointercapture` or `blur` handlers were found in `22240`. The page-level
 generic draggable in `main_chart` does use pointer capture and handles
@@ -450,14 +450,14 @@ the chart, Alt+Z starts keyboard navigation.
   selection model (`selectedId`) and no data-source/series selection target;
   `selection` events carry only `{hasSelection}`. Atlas therefore keeps
   "click on a plot point with no drawing clears the drawing selection". This is
-  not TV parity for a main-pane plot click and is recorded as such in M1 and
+  not reference parity for a main-pane plot click and is recorded as such in M1 and
   §12. If T00/T08 later introduce a series/source selection model, revisit D1.
 - Atlas currently resolves the release-click selection at the **up point**
-  (`_handlePointerUp` → `_selectAt(point)`), while TV's press-selection uses the
+  (`_handlePointerUp` → `_selectAt(point)`), while reference's press-selection uses the
   **down point**. **Atlas design D2:** the reducer runs `pressSelect` at the
   down point and `releaseClick` only when eligible; the release action does not
   re-resolve selection at the up point. This no-re-resolve rule is a deliberate
-  Atlas choice, not a measured TV behavior (TV's release-click hit-tests at the
+  Atlas choice, not a measured reference behavior (reference's release-click hit-tests at the
   release point).
 
 **Transactions**
@@ -534,27 +534,27 @@ accurate at the baseline.
 | G2 | `src/core/gestures.ts:45` `classifyWheel` | Per-event 3:1 on normalized px; Shift pan uses `dx = dy` only when `dx===0`; no accumulator | Accumulate with 100 ms reset; 3:1 on totals (skip when a total is zero); non-mac Shift swap+negate; mac ignore Shift; keep both under 3:1 | Unit: sequences, diagonal, gap reset |
 | G3 | `src/core/gestures.ts:32` `normalizeWheelDelta` | **Partial notch model:** `zoomFactor` already divides by 100, but pan consumes raw px; line/page are converted to px first | Unify on notches: pan 80 px/notch, zoom `s/10` per notch; keep line/page conversion consistent | Unit: exact equivalence table |
 | G4 | `src/chart.ts:2486` `_handleWheel` | Plot pan uses 1 px per raw delta; zoom always anchors at nearest bar; price wheel `exp(−Δy·0.0015)` clamp 0.2–5 | Pan 80 px/notch; plain zoom keeps right offset, Mod zoom anchors at cursor; price axis = 15 px/notch + damped ratio | Integration: offset/spacing plain vs Mod |
-| G5 | `src/chart.ts:2766` `_updateAxisDrag` | Price `exp(Δy·0.006)` half-range. Time `exp(Δx·0.006)` then `zoomAt(cursor)` (sign inverted vs TV) | Price damped ratio around centre, auto off. Time `(W−x)/(W−startX)` with right edge preserved | Unit: formula goldens; integration: 60 px ratio |
+| G5 | `src/chart.ts:2766` `_updateAxisDrag` | Price `exp(Δy·0.006)` half-range. Time `exp(Δx·0.006)` then `zoomAt(cursor)` (sign inverted vs reference) | Price damped ratio around centre, auto off. Time `(W−x)/(W−startX)` with right edge preserved | Unit: formula goldens; integration: 60 px ratio |
 | G6 | `src/chart.ts:2533` `_handleDoubleClick` | Already `toggleMaximizePane` for any inside-plot point; `resetView()` is unreachable; no Mod collapse; no time-axis branch | Keep maximize; add Mod+double-click collapse; **delete the resetView claim**; time-axis reset is G25 | Integration: single/multi pane, Mod |
 | G7 | `src/chart.ts:2788` `_handleKeyDown` | Hardcoded handler; tag guard; arrows 52 px; `+/-` 1.18 instant; Shift+arrows crosshair; no `matchShortcut` | Drive from registry; Arrow = 1 bar (300/100 ms repeat); Mod+Arrow zoom; arrows move selected drawing; body-focus guard; keep a11y keys behind a mode | Unit: registry/event parity; integration |
 | G8 | `src/chart.ts:2137` `_dataPointAt` | Fixed 7 px magnet to OHLC of the hovered bar | Weak 50 px / strong always; include study plots when enabled; expose mode; apply to measure/tool/move | Unit: 49/50/51 px; integration |
-| G9 | `src/chart.ts:2029` `_updateCursor` | `grab`/`grabbing`, `pointer` for alert trash, `default` for handle, `move` for body, else `crosshair` | Match TV: `pointer` for selectable sources, `grabbing`, `text`, `eraser`, `zoom-in`, resize variants, `none` | Integration: cursor matrix |
+| G9 | `src/chart.ts:2029` `_updateCursor` | `grab`/`grabbing`, `pointer` for alert trash, `default` for handle, `move` for body, else `crosshair` | Match reference: `pointer` for selectable sources, `grabbing`, `text`, `eraser`, `zoom-in`, resize variants, `none` | Integration: cursor matrix |
 | G10 | `src/chart.ts:2163` `_handlePointerDown` | Separate nullable states; drawings select on pointerdown; plot **release-click** clears at the up point; no press-selection abstraction | One session; `pressSelect(downPoint)` + `releaseClick(eligible)`; use down point; define D1 for no drawing/study plot clicks | Unit: reducer; integration: 4/5/6 px, M57 |
-| G11 | `src/chart.ts:2692` `_updatePinch` | Zooms at midpoint **and** pans by midpoint translation; second pointer **preempts** axis/handle (sets them null); no TV start guard; no price two-point scale | Add TV start guard and cumulative scale; anchor at midpoint only; add price two-point scale if axes pinch is required | Integration: two-pointer harness |
+| G11 | `src/chart.ts:2692` `_updatePinch` | Zooms at midpoint **and** pans by midpoint translation; second pointer **preempts** axis/handle (sets them null); no reference start guard; no price two-point scale | Add reference start guard and cumulative scale; anchor at midpoint only; add price two-point scale if axes pinch is required | Integration: two-pointer harness |
 | G12 | Inertia | Removed from Atlas; no momentum setting or kinetic phase | Not in scope unless mobile feel is prioritized | No inertia claim |
 | G13 | History | `CommandStack` removed; `core/history.ts` is the only port, with bounded stack, transactions, merge keys/windows, abort, and selection hooks | Keep one history implementation | Unit: transaction lifecycle, merge, abort |
 | G14 | `src/chart.ts:2459` `_cancelInteraction` | Clears pan/axis/handle/pinch; reverts handle drag; drops pending; pan viewport not reverted | Keep; add transaction abort/commit policy; make idempotent | Unit: cancel twice; integration: blur |
-| G15 | `demo/ui/pane-chrome.js:365` splitter | Host pointer drag; per-move delta; no undo; keyboard ±16; double-click equalizes; engine clamps at `PANE_MIN_HEIGHT=72` (TV 30) | Engine splitter controller; decide 30 vs 72; one undo; touch select-then-drag; Escape/blur cancel | Integration: drag, clamp, undo, cancel |
+| G15 | `demo/ui/pane-chrome.js:365` splitter | Host pointer drag; per-move delta; no undo; keyboard ±16; double-click equalizes; engine clamps at `PANE_MIN_HEIGHT=72` (reference 30) | Engine splitter controller; decide 30 vs 72; one undo; touch select-then-drag; Escape/blur cancel | Integration: drag, clamp, undo, cancel |
 | G16 | `demo/ui/ui.js:1930` context menu | Shell document listener; engine emits nothing; no right-click tool cancel | Engine emits `contextmenu` with surface+hit; shell renders; right-click cancels creation/zoom | Integration: right-click during creation |
 | G17 | `src/core/shortcuts.ts:383` `SHORTCUTS` | At baseline: complete registry, **consumed by the shell (`demo/ui/ui.js`, `context-menu.js`), not by `chart.ts`** | Make it the single matcher for engine and shell; export conflict report; host renders help | Unit: every engine binding resolves; no conflicts |
 | G18 | `src/chart.ts:1518` `_bind` | Pointer/wheel/dblclick on overlay canvas; keydown on host; no `contextmenu` | Bind per surface or route by hit surface; add context menu; keep capture semantics | Integration: listener inventory |
 | G19 | `src/chart.ts:2440` cancel paths | Handles `pointercancel`, `lostpointercapture`, `pointerleave`, `blur`, `beforeunload`; **`_handleLostCapture` returns early when `panning && !panning.moved`**, so an armed drag is not cancelled; no `visibilitychange` | Cancel armed phase on lost capture; add visibilitychange; keep idempotence | Integration: M46, hidden tab |
 | G20 | `src/chart.ts:2712` `_panPriceByPixels` | Writes `_manualRange`, emits pane payload, `_persistStateSoon` every move | Coalesce persistence to gesture end; one undo | Unit: persist once; integration |
-| G21 | `src/chart.ts` (no equivalent) | **Crosshair lock missing.** TV has a vertical `ByTime` lock (`ChartCrosshairLockVerticalCursor`) | Add `crosshairLock: {type:"ByTime", time} \| null`; toggle action + context-menu entry; render locked line; clear on symbol/timeframe change | Unit: lock state; integration: toggle, pan, change timeframe |
+| G21 | `src/chart.ts` (no equivalent) | **Crosshair lock missing.** reference has a vertical `ByTime` lock (`ChartCrosshairLockVerticalCursor`) | Add `crosshairLock: {type:"ByTime", time} \| null`; toggle action + context-menu entry; render locked line; clear on symbol/timeframe change | Unit: lock state; integration: toggle, pan, change timeframe |
 | G22 | `src/chart.ts` (no equivalent) | **Touch long-press/tracking missing.** No long-press timer or tracking phase; touch drag always pans | Add long-press timer (`trackCrosshairOnlyAfterLongTap`), tracking phase that suppresses pan, 5 px double-tap slop, cancel on move/outside | Integration: touch tap/hold/move/cancel |
 | G23 | `demo/ui/workspace.js` (layout splitter) | Shell-owned today: pointer capture, cancel, double-click reset, keyboard; no undo. **Ownership: T07 engine splitter controller + host adapter; T06 layout math; T09 shell placement** | Move interaction into the engine controller; keep `workspace.js` as a thin adapter; one undo; no second implementation | Integration: drag, reset, undo, cancel |
-| G24 | n/a (deferred) | **Overscroll/spring absent in TV by bounded search; Atlas clamps.** No model exists | **Deferred to T02** (viewport physics/clamp) and removed from T07's promise. T07 only wires gestures if T02 defines one. No spring by default | None for T07; T02 model test |
-| G25 | `src/chart.ts:2533` `_handleDoubleClick` | **No time-axis double-click branch**; a time-axis double-click returns early (not inside plot, no study, no scale hit) | Reset the time scale on time-axis double-click (TV handler) | Integration: M23 |
+| G24 | n/a (deferred) | **Overscroll/spring absent in reference by bounded search; Atlas clamps.** No model exists | **Deferred to T02** (viewport physics/clamp) and removed from T07's promise. T07 only wires gestures if T02 defines one. No spring by default | None for T07; T02 model test |
+| G25 | `src/chart.ts:2533` `_handleDoubleClick` | **No time-axis double-click branch**; a time-axis double-click returns early (not inside plot, no study, no scale hit) | Reset the time scale on time-axis double-click (reference handler) | Integration: M23 |
 
 ---
 
@@ -564,14 +564,14 @@ accurate at the baseline.
 
 Legend: **P0** must ship for the P3 gate, **P1** next, **P2** optional/parity
 detail. "Assert" is an observable invariant. **D1** = Atlas's deliberate
-divergence for no drawing/study plot clicks (drawing selection clears; TV selects
-the main series). **D2** = Atlas design decision, not a TV parity claim:
+divergence for no drawing/study plot clicks (drawing selection clears; reference selects
+the main series). **D2** = Atlas design decision, not a reference parity claim:
 selection resolves at the down point and release-click does not re-resolve it at
 the up point.
 
 | ID | Input | Surface | Expected | Assert | Pri |
 | --- | --- | --- | --- | --- | --- |
-| M1 | Click 0–4 px | Plot, no drawing/study hit | TV selects `_seriesId`; **Atlas D1: clears drawing selection** | `selectedId=null`; one `selection {hasSelection:false}` | P0 |
+| M1 | Click 0–4 px | Plot, no drawing/study hit | reference selects `_seriesId`; **Atlas D1: clears drawing selection** | `selectedId=null`; one `selection {hasSelection:false}` | P0 |
 | M2 | Press 0–4 px | Drawing | Select on press | `selectedId` set at pointerdown | P0 |
 | M3 | Press 4 px | Selectable source | **Selects on press**; release-click fires; no pan | `selectedId` set; one selection event; no offset change | P0 |
 | M4 | Press 5 px | Selectable source | **Selects on press**; release-click suppressed; no pan | `selectedId` set; `panning.moved=false`; no offset change | P0 |
@@ -579,7 +579,7 @@ the up point.
 | M5 | Drag horizontal | Plot | Time pans 1:1 | `rightOffset` delta × spacing = Δx | P0 |
 | M6 | Drag vertical | Plot | Price pans 1:1, manual scale | price range shifts by Δy/H·range | P0 |
 | M7 | Drag from unselected source | Plot | Selection on press; no release re-selection; one undo | selection set; undo +1; no second selection event | P0 |
-| M7b | Drag from empty plot | Plot | **D1:** no selection change (TV selects `_seriesId` on press); one undo | selection unchanged; undo +1 | P0 |
+| M7b | Drag from empty plot | Plot | **D1:** no selection change (reference selects `_seriesId` on press); one undo | selection unchanged; undo +1 | P0 |
 | M8 | Wheel Δy=100 | Plot | Zoom out 10%, right offset fixed | spacing ×0.9; rightOffset equal | P0 |
 | M9 | Wheel Δy=−100 | Plot | Zoom in 10%, right offset fixed | spacing ×1.1 | P0 |
 | M10 | Wheel Δy=1000 | Plot | One 10% step only | spacing ×0.9 | P0 |
@@ -589,7 +589,7 @@ the up point.
 | M14 | Wheel Δx=50, Δy=50 | Plot | Pan **and** zoom | both change | P1 |
 | M15 | Two wheel events 150 ms apart, opposing Δx | Plot | Accumulator reset; no stale axis lock | direction follows second event | P1 |
 | M16 | Mod+wheel | Plot | Zoom anchored at cursor | index under cursor ±0.5 bar | P0 |
-| M17 | Shift+wheel (non-mac) | Plot | Horizontal pan, direction = −Δy | sign matches TV | P1 |
+| M17 | Shift+wheel (non-mac) | Plot | Horizontal pan, direction = −Δy | sign matches reference | P1 |
 | M18 | Wheel Δy=−100 | Price axis | Price zooms; time untouched; **15 px/notch anchor** | price ratio matches 15 px formula; spacing equal | P0 |
 | M19 | Wheel | Time axis | Ignored | no state change | P0 |
 | M20 | Drag 60 px | Price axis | Damped ratio, auto off, one undo | range ratio = formula (1.1217 at H=791); undo +1 | P0 |
@@ -604,7 +604,7 @@ the up point.
 | M29 | Hover | Drawing | `pointer` cursor | computed cursor | P0 |
 | M30 | Hover | Price/time axis | `ns-resize`/`ew-resize` | computed cursor | P0 |
 | M31 | Drag | Pane splitter | Live resize, min clamp, one undo | min height; undo +1 | P0 |
-| M32 | Double-click | Pane splitter | **Atlas-only divergence:** equalizes neighbours; TV pane separator has no reset (only layout splitter) | heights equal; label divergence | P2 |
+| M32 | Double-click | Pane splitter | **Atlas-only divergence:** equalizes neighbours; reference pane separator has no reset (only layout splitter) | heights equal; label divergence | P2 |
 | M33 | Touch tap | Plot | Select; no crosshair until long press | selection; no tracking | P0 |
 | M34 | Touch drag | Plot | Pan | rightOffset delta | P0 |
 | M35 | Touch long-press + move | Plot | Tracking mode, no pan (G22) | hover index changes; offset equal | P1 |
@@ -834,7 +834,7 @@ stack) is rejected because it creates two histories.
 - One matcher: `matchShortcut(event, { scope, typing, definitions })` from
   `core/shortcuts.ts`. Engine bindings must exist in the registry, and a test
   must assert that every engine-handled id resolves and has no conflict.
-- Focus model: keep the host `tabindex=0` (better for embedding than TV's
+- Focus model: keep the host `tabindex=0` (better for embedding than reference's
   `activeElement === body`), but gate on `host.contains(activeElement) ||
   activeElement === body`, and always allow Escape to cancel even if focus
   moved to a chart-owned control.
@@ -907,7 +907,7 @@ Sequenced to respect the `chart.ts` ownership order
 
 - Files: `interaction/axis-controller.ts`, `interaction/splitter-controller.ts`,
   `src/chart.ts`, `demo/ui/pane-chrome.js`, `demo/ui/workspace.js` (adapter).
-- Work: TV formulas, 15 px/notch price wheel, minimum-pane policy (TV 30 vs
+- Work: reference formulas, 15 px/notch price wheel, minimum-pane policy (reference 30 vs
   Atlas 72), one undo, keyboard resize, touch select-then-drag, workspace
   splitter adapter.
 - Gate: M18/M20/M21/M31/M32/M56; formula goldens.
@@ -1112,9 +1112,9 @@ No visual/DPR claims are made in this round; T03 owns render evidence.
 | Long-press timeout and slop | Touch crosshair activation | Touch device or CDP touch emulation with timed hold |
 | Kinetic parameter semantics and feel | Atlas uses a different decay model | Device probe; constants are `.2/7/.997/15`, bar-spacing-normalized in v5 |
 | Time-scale wheel undo merge | Only the price-scale 1,000 ms merge is proven | Inspect `startScaleTime/endScaleTime` command; live undo count |
-| Whether Atlas should roll back a pan on blur | TV has no blur handler; Atlas keeps the last frame | Product decision recorded in §6.3/§6.4 |
+| Whether Atlas should roll back a pan on blur | reference has no blur handler; Atlas keeps the last frame | Product decision recorded in §6.3/§6.4 |
 | Trackpad pinch on macOS | Ctrl+wheel is plain zoom (right offset fixed), not anchored; a true pinch may use another path | Live: synthetic pinch or a device trackpad; confirm whether anchoring is expected |
-| Main-series selection semantics | TV selected `_seriesId`; Atlas D1 clears. If Atlas gains a source model, this must change | T00/T08 model decision |
+| Main-series selection semantics | reference selected `_seriesId`; Atlas D1 clears. If Atlas gains a source model, this must change | T00/T08 model decision |
 | Cross-pane pinch ownership details | Only static gating was read | Two-pointer harness on a multi-pane layout |
 | Overscroll existence at clamp edges | Bounded string search cannot prove no runtime effect | Runtime probe pushing past the first/last bar; otherwise keep "no spring" |
 
@@ -1129,7 +1129,7 @@ Confidence summary:
 - **Low / inferred:** long-press timing, trackpad-pinch path, overscroll
   absence at runtime.
 
-Residual risk: the capture is one public page build; TradingView ships often.
+Residual risk: the capture is one public page build; reference platform ships often.
 Constants are pinned by SHA-256 and must be re-verified if the capture is
 refreshed. REA semantic coverage was partial, so every constant is backed by a
 byte offset in a digest-pinned artifact rather than by the semantic graph alone.

@@ -4,9 +4,9 @@
 **Owner:** T03 research sub-agent
 **Verifier:** independent verifier (Gate A review: `docs/parity/reviews/T03-analysis.md`)
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F3)
-**Execution board:** `docs/19-tradingview-parity-execution.md` (T03)
+**Execution board:** `docs/19-reference-platform-parity-execution.md` (T03)
 **Baseline:** `0392189` for evidence line references; T03a starts from `0cdc087`; T03b starts from `da93788`. Re-checks must use committed blobs, not the dirty worktree.
-**Evidence window:** 2026-10-24, public TradingView chart + captured bundles
+**Evidence window:** 2026-10-24, public reference platform chart + captured bundles
 **Correction round:** 2026-10-24, docs/design only; fixes F1–F11 applied
 **T03a:** 2026-10-24, render-source/invalidation/DPR foundation; committed `da93788`
 **T03b:** 2026-10-24, source migration and item/projection caches; committed `6672757`
@@ -16,7 +16,7 @@
 
 ### In scope
 
-- TradingView canvas topology and the render-source / pane-view model.
+- Reference platform canvas topology and the render-source / pane-view model.
 - Source z-order and the boundaries of each invalidation class.
 - The cursor-only paint path: where it stops and why the target sometimes repaints the base redundantly.
 - Device-pixel and canvas strategy at DPR 1, 1.25, 2, 3.
@@ -30,14 +30,14 @@
 - Study math and study output correctness (T05).
 - Drawing tool inventory and geometry correctness beyond render-source seams (T08).
 - Feed/range-request behavior (T01) and chart-type transforms (T04).
-- Any claim about live TradingView behavior not supported by the capture, the focused artifacts, or the local controlled replay.
+- Any claim about live reference platform behavior not supported by the capture, the focused artifacts, or the local controlled replay.
 
 ### Questions
 
 | ID | Question |
 | --- | --- |
 | Q1 | What render sources and z-order levels exist, and where are their invalidation boundaries? |
-| Q2 | How does TradingView avoid repainting data when only the crosshair moves? |
+| Q2 | How does reference platform avoid repainting data when only the crosshair moves? |
 | Q3 | What is the device-pixel/canvas strategy at fractional DPR (1, 1.25, 2, 3)? |
 | Q4 | What are the cache keys for series/study/drawing render items? |
 | Q5 | How are paint and hit-testing kept consistent? |
@@ -69,7 +69,7 @@ Review §7.3 seams are covered by: target/clear (§4.4), multi-target views (§4
 
 ### 2.1 Artifact identity
 
-All bundles are from `.parity-evidence/tradingview/2026-10-24/js/` (git-ignored). SHA-256 is over the exact captured bytes.
+All bundles are from `.parity-evidence/reference-platform/2026-10-24/js/` (git-ignored). SHA-256 is over the exact captured bytes.
 
 | Bundle | Bytes | SHA-256 | Role in this track |
 | --- | ---: | --- | --- |
@@ -85,7 +85,7 @@ All bundles are from `.parity-evidence/tradingview/2026-10-24/js/` (git-ignored)
 | `main_chart.567b79df292f502504e5.js` | 124,364 | `7f54fb968e55668d78a81428795507dba1ec60ce97c724ed93e5e12c6eb1bf8b` | App bootstrap; negative result: no render loop |
 
 Capture root digest (directory artifact): `ba1ba1cf9492b1678b7fcc72a48811c2e6f30494e3c806d96667024d0a07ae3f`.
-`network.json` independently records the same file SHA-256 values and the public `static.tradingview.com/static/bundles/...` URLs.
+`network.json` independently records the same file SHA-256 values and the public `reference artifact host/static/bundles/...` URLs.
 
 ### 2.2 Evidence ledger
 
@@ -105,12 +105,12 @@ Offsets are character indices in the decoded bundle for the recorded SHA; they a
 | Sources sort by ascending `zorder()` inside each pass; custom layers are Background/Foreground/Topmost; the multipane comparator special-cases above-series sources and pane index; reserved label/event/line-tool/alert bands start at 10,000,001 | `39352…@38371` (`sortSources`), `22240…@304586` | `shipped-artifact` | observed | Per-study `usePlotsZOrder` mapping observed in code, not visually |
 | Study plot and filled-area views receive explicit z-order slots when `usePlotsZOrder` is set | `59000…@119567` (`_createViews`) | `shipped-artifact` | derived | Slot-to-visual mapping not exercised live |
 | Crosshair is a data source painted on the pane top canvas, after `topPaneViews`; active line tools paint above it | `22240…@284075`, `@303935` | `shipped-artifact` | observed | Line-tool renderer bundle is not in the capture |
-| Sub-bar crosshair movement produced **zero** operations on the pane base canvas; bar-boundary and leave paths produced **1,173 base fillRects + 1 full composite clear** with **0 changed base pixels** | Live probe `2026-10-24`, JSON retained at `.parity-evidence/verify-t03/tv-hover-matrix.json`, `tv-leave-matrix.json`, `tv-pixels.json` | `controlled-replay` | observed | Public chart, AAPL 1D, headless Chromium; header/outside leave varied with prior hover state |
-| An 8-step pan drag produced `11,232` base fills, `10` full composite clears and `14` top clears in the verifier run; the analyst run produced `10,085 / 9 / 13` | `.parity-evidence/verify-t03/tv-base-ops.json` | `controlled-replay` | observed | Frame/step-count dependent; not a universal per-step number |
+| Sub-bar crosshair movement produced **zero** operations on the pane base canvas; bar-boundary and leave paths produced **1,173 base fillRects + 1 full composite clear** with **0 changed base pixels** | Live probe `2026-10-24`, JSON retained at `.parity-evidence/verify-t03/reference-hover-matrix.json`, `reference-leave-matrix.json`, `reference-pixels.json` | `controlled-replay` | observed | Public chart, AAPL 1D, headless Chromium; header/outside leave varied with prior hover state |
+| An 8-step pan drag produced `11,232` base fills, `10` full composite clears and `14` top clears in the verifier run; the analyst run produced `10,085 / 9 / 13` | `.parity-evidence/verify-t03/reference-base-ops.json` | `controlled-replay` | observed | Frame/step-count dependent; not a universal per-step number |
 | Bitmap sizing prefers `ResizeObserver` with `{box:"device-pixel-content-box"}`; fallback listens to DPR changes and snaps both element edges to device pixels | REA `ev_d4c600c0ae1cd73cf80e63c069c3a031d455a5b1e8f33ee433641bdda0713532`; `61048…@5477`, `@6312` | `shipped-artifact` | observed | Browser support matrix not tested |
 | `hpr`/`vpr` are derived as `bitmapSize / mediaSize`, not from `window.devicePixelRatio`; media scope applies `scale(hpr,vpr)` | `61048…@7950`; `59105…@318512` (`getBindingRenderingInfo`) | `shipped-artifact` | observed | Ratios can be slightly non-uniform at fractional DPR |
-| Measured backing stores: DPR 2 → 1940×1782; DPR 1.25 → 1213×1115; DPR 3 → 2910×2676 for a 970×~891 CSS pane; resize round-trips exactly | Live probe (`tv-force-dpr-*.json`, `tv-resize-*.json`) | `controlled-replay` | observed | Headless Chromium with `--force-device-scale-factor`; real-device matrix still open |
-| Candle widths are computed in bitmap space with parity matching; wick width is parity-matched to the body; line widths use `floor(pixelRatio)` | REA `ev_4d74417f299cbdf104186a3b9f82ef94c390d96fcbce470e011a2cdc9f4cae03`; `39352…@70129`; `studies…@22088`, `@22446` | `shipped-artifact` | observed | Formula behavior verified against Atlas's existing port, not pixel-diffed against TV |
+| Measured backing stores: DPR 2 → 1940×1782; DPR 1.25 → 1213×1115; DPR 3 → 2910×2676 for a 970×~891 CSS pane; resize round-trips exactly | Live probe (`reference-force-dpr-*.json`, `reference-resize-*.json`) | `controlled-replay` | observed | Headless Chromium with `--force-device-scale-factor`; real-device matrix still open |
+| Candle widths are computed in bitmap space with parity matching; wick width is parity-matched to the body; line widths use `floor(pixelRatio)` | REA `ev_4d74417f299cbdf104186a3b9f82ef94c390d96fcbce470e011a2cdc9f4cae03`; `39352…@70129`; `studies…@22088`, `@22446` | `shipped-artifact` | observed | Formula behavior verified against Atlas's existing port, not pixel-diffed against reference |
 | Series pane views cache item arrays behind an `_invalidated` flag and rebuild lazily in `renderer()` | `39352…@90472`, `@90932` | `shipped-artifact` | observed | Item rebuild triggers are spread across event wiring |
 | Study views ignore `HoverChange`, merge `{firstIndex, clearData}` per data source, patch items from `firstIndex`, and rebuild fully only on shape change/clear | REA `ev_4d74417f299cbdf104186a3b9f82ef94c390d96fcbce470e011a2cdc9f4cae03`; `86500…@11789`, `@12621`, `@12828` | `shipped-artifact` | observed | Base class behavior; individual study overrides not all inspected |
 | Renderers own both `draw` and `hitTest` over the same item list; composite hit test walks renderers in reverse and prefers higher `target()` priority | `39352…@70129`; `studies…` composite renderer; live code read | `shipped-artifact` | observed | Hit priority values not fully enumerated |
@@ -118,16 +118,16 @@ Offsets are character indices in the decoded bundle for the recorded SHA; they a
 | Atlas caps DPR at 2 and uses a uniform `setTransform(dpr)` against a rounded backing store | `chart.ts:1622`, `renderer.ts:409`–`:433` | `analyst-inference` | observed | Direct source read |
 | Atlas has no render-source registry, typed mask, or render-item cache | `src/render`, `src/chart.ts` search; `tests/` inventory | `analyst-inference` | observed | Direct source read |
 | Pinned open-source reference reproduces the same enum, per-pane mask and base/top paint guard; the product build adds price-scale maps, pane-order and legend-layout fields | lightweight-charts commit `b2ce010e4ad59f6556c9ed60e2b2b30feccdd2d1` (`v5.2.1`), `src/model/invalidate-mask.ts`, `src/gui/pane-widget.ts` | `historical-reference` | observed | Open-source subset; not proof of the proprietary product's full behavior |
-| Official docs describe bitmap vs media coordinate spaces, z-order (below/same/above series), and integer bitmap snapping | [Canvas rendering target](https://tradingview.github.io/lightweight-charts/docs/plugins/canvas-rendering-target), [Pixel perfect rendering](https://tradingview.github.io/lightweight-charts/docs/plugins/pixel-perfect-rendering), [Series primitives](https://tradingview.github.io/lightweight-charts/docs/plugins/series-primitives) | `external-service` | observed | Docs are for Lightweight Charts, not the Advanced Charts product |
+| Official docs describe bitmap vs media coordinate spaces, z-order (below/same/above series), and integer bitmap snapping | [Canvas rendering target](#reference-documentation), [Pixel perfect rendering](#reference-documentation), [Series primitives](#reference-documentation) | `external-service` | observed | Docs are for Lightweight Charts, not the Advanced Charts product |
 
 ### 2.3 Live observation method and measurements
 
-Capture baseline: headless Chromium, 1440×1000, DPR 1, en-US, UTC (the committed capture). For T03, two additional local-only probes were run against `https://www.tradingview.com/chart/`:
+Capture baseline: headless Chromium, 1440×1000, DPR 1, en-US, UTC (the committed capture). For T03, two additional local-only probes were run against `#reference-documentation
 
 1. **Layer/paint probe** — wrap every 2D context returned by `HTMLCanvasElement.prototype.getContext`, count `clearRect`, `fillRect`, `strokeRect`, `fill`, `stroke`, `fillText`, `drawImage` and `setTransform` per canvas, then drive pointer moves and a pan drag. Identify full-canvas clears separately from ordinary primitives.
 2. **DPR probe** — launch Chromium with `--force-device-scale-factor=N`, read pane canvas `width`/`height`, CSS box, inline style and a `ResizeObserver({box:"device-pixel-content-box"})` reading; repeat after viewport resize and restore.
 
-Both scripts and raw JSON are local-only; no screenshots or target assets are committed. Importantly, Playwright's `deviceScaleFactor` option emulates DPR but in headless Chromium reports `devicePixelContentBoxSize` in CSS pixels; `--force-device-scale-factor` reports true device pixels. That explains the earlier baseline note that "headless DPR emulation did not populate the device-pixel content box" — it populated it with media pixels. TradingView followed the box in both cases, which is itself evidence that the binding trusts the observer, not `window.devicePixelRatio`.
+Both scripts and raw JSON are local-only; no screenshots or target assets are committed. Importantly, Playwright's `deviceScaleFactor` option emulates DPR but in headless Chromium reports `devicePixelContentBoxSize` in CSS pixels; `--force-device-scale-factor` reports true device pixels. That explains the earlier baseline note that "headless DPR emulation did not populate the device-pixel content box" — it populated it with media pixels. Reference platform followed the box in both cases, which is itself evidence that the binding trusts the observer, not `window.devicePixelRatio`.
 
 **DPR matrix (main pane, 1440×1000 viewport):**
 
@@ -154,26 +154,26 @@ Resize round-trip at DPR 2: `970×891 → 1940×1782`, `710×751 → 1420×1502`
 | leave to header / far outside | 0 or 1,173 | 0 or 1 | 0 | 0 or 1 | prior hover state/frame dependent |
 | pan drag, 8 steps | 11,232 | 10 | 0 | 14 | one full clear-and-redraw per data frame |
 
-The pattern is reproducible: sub-bar cursor motion is top-only; bar-boundary and leave paths repaint the full base. A pixel diff across the same move shows **0 changed base pixels** and **1,283 changed top pixels** (`tv-pixels.json`: the base pixel hash is identical before, during and after hover). The base repaint is therefore redundant work with identical output, not a visible data redraw.
+The pattern is reproducible: sub-bar cursor motion is top-only; bar-boundary and leave paths repaint the full base. A pixel diff across the same move shows **0 changed base pixels** and **1,283 changed top pixels** (`reference-pixels.json`: the base pixel hash is identical before, during and after hover). The base repaint is therefore redundant work with identical output, not a visible data redraw.
 
 The exact mask producer was not instrumented. The base repaint correlates with the hovered-bar/source change, and those frames pass the `> Cursor` guard (at least `Light`). The guard and top-canvas separation are real; "cursor movement is always `Cursor`" is not.
 
-Axis behavior follows the same split (`tv-axis-matrix.json`): sub-bar moves repaint only `price-axis-2` and `time-axis-2`; bar-boundary/leave frames repaint `price-axis-1` (27 labels), `pane-base` (1,173 fills) and, on a leave to the time axis, `time-axis-1` (8 labels).
+Axis behavior follows the same split (`reference-axis-matrix.json`): sub-bar moves repaint only `price-axis-2` and `time-axis-2`; bar-boundary/leave frames repaint `price-axis-1` (27 labels), `pane-base` (1,173 fills) and, on a leave to the time axis, `time-axis-1` (8 labels).
 
 Pan counts are step/frame dependent: the verifier run produced `11,232 / 10 / 14`; the analyst run produced `10,085 / 9 / 13`. Both are the same behavior, not a stable per-step constant.
 
-**Retained local evidence:** `.parity-evidence/verify-t03/` contains `probe.mjs`, `hover-matrix.mjs`, `axis-matrix.mjs`, `leave-matrix.mjs`, `pixels.mjs`, `dpr.mjs`, `dpr-mode.mjs`, and the matching `tv-*.json` files. The directory is git-ignored; no screenshots or target assets are committed.
+**Retained local evidence:** `.parity-evidence/verify-t03/` contains `probe.mjs`, `hover-matrix.mjs`, `axis-matrix.mjs`, `leave-matrix.mjs`, `pixels.mjs`, `dpr.mjs`, `dpr-mode.mjs`, and the matching `reference-*.json` files. The directory is git-ignored; no screenshots or target assets are committed.
 
 ### 2.4 Public and pinned references
 
-- Canvas target / media vs bitmap / pixel ratios: <https://tradingview.github.io/lightweight-charts/docs/plugins/canvas-rendering-target>
-- Integer bitmap snapping helpers (`positionsLine`, `positionsBox`, default widths): <https://tradingview.github.io/lightweight-charts/docs/plugins/pixel-perfect-rendering>
-- Primitive views, renderers and z-order (`below`, `normal`, `top`): <https://tradingview.github.io/lightweight-charts/docs/plugins/series-primitives>
-- Pane primitives: <https://tradingview.github.io/lightweight-charts/docs/plugins/pane-primitives>
-- Pinned architecture reference: `tradingview/lightweight-charts@b2ce010e4ad59f6556c9ed60e2b2b30feccdd2d1` (`v5.2.1`), files `src/model/invalidate-mask.ts`, `src/gui/pane-widget.ts`, `src/gui/canvas-utils.ts`, `src/renderers/ipane-renderer.ts`, `src/model/pane-hit-test.ts` (all fetched from the pinned commit, not `master`).
+- Canvas target / media vs bitmap / pixel ratios: <#reference-documentation>
+- Integer bitmap snapping helpers (`positionsLine`, `positionsBox`, default widths): <#reference-documentation>
+- Primitive views, renderers and z-order (`below`, `normal`, `top`): <#reference-documentation>
+- Pane primitives: <#reference-documentation>
+- Pinned architecture reference: `reference-platform/lightweight-charts@b2ce010e4ad59f6556c9ed60e2b2b30feccdd2d1` (`v5.2.1`), files `src/model/invalidate-mask.ts`, `src/gui/pane-widget.ts`, `src/gui/canvas-utils.ts`, `src/renderers/ipane-renderer.ts`, `src/model/pane-hit-test.ts` (all fetched from the pinned commit, not `master`).
 - Ordering caveat: the pinned reference's top pass is `clear → crosshair → top views`; the product build is `clear → top views → crosshair → active line tools`. §3.3 uses the product order; the pinned reference is a subset, not an exact ordering match.
 
-## 3. TradingView behavior model
+## 3. Reference platform behavior model
 
 ### 3.0 Answers at a glance
 
@@ -989,12 +989,12 @@ and painter consumption of projected items. Those remain T03c integration.
 
 ### Local-only runtime evidence (F9)
 
-- Capture: `.parity-evidence/tradingview/2026-10-24/` (page.html, page.txt, page.png, network.json, 365 JS).
+- Capture: `.parity-evidence/reference-platform/2026-10-24/` (page.html, page.txt, page.png, network.json, 365 JS).
 - Corrected cursor/pixel/axis/pan evidence: `.parity-evidence/verify-t03/`:
   - scripts: `probe.mjs`, `hover-matrix.mjs`, `axis-matrix.mjs`, `leave-matrix.mjs`, `pixels.mjs`, `dpr.mjs`, `dpr-mode.mjs`;
-  - JSON: `tv-hover-matrix.json`, `tv-leave-matrix.json`, `tv-pixels.json`, `tv-axis-matrix.json`, `tv-base-ops.json`, `tv-dpr-1.25.json`, `tv-dpr-2.json`, `tv-force3.json`, `tv-emul2.json`.
+  - JSON: `reference-hover-matrix.json`, `reference-leave-matrix.json`, `reference-pixels.json`, `reference-axis-matrix.json`, `reference-base-ops.json`, `reference-dpr-1.25.json`, `reference-dpr-2.json`, `reference-force3.json`, `reference-emul2.json`.
 - These are git-ignored, local-only artifacts; no screenshots or target assets are committed. Gate B should re-run them with `node .parity-evidence/verify-t03/probe.mjs` (and the specific matrix scripts) against the same public build.
-- Original analyst probes and JSON are retained under `.parity-evidence/verify-t03/analyst/` (`tv-render-probe.mjs`, `tv-force-dpr.mjs`, `tv-resize.mjs`, `tv-layers.mjs`, matching `tv-*.json`). The reviewer's root-level scripts are the primary reproduction path because they separate sub-bar, bar-boundary, leave and pixel-diff cases.
+- Original analyst probes and JSON are retained under `.parity-evidence/verify-t03/analyst/` (`reference-render-probe.mjs`, `reference-force-dpr.mjs`, `reference-resize.mjs`, `reference-layers.mjs`, matching `reference-*.json`). The reviewer's root-level scripts are the primary reproduction path because they separate sub-bar, bar-boundary, leave and pixel-diff cases.
 
 ### Limitations of this evidence
 

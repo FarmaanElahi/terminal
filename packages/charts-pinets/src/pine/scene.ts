@@ -533,7 +533,7 @@ function lineStyle(value: unknown): {
   return { dash: [], style: "solid", ...(arrow ? { arrow } : {}) };
 }
 
-/** The plot's |value| ceiling plus its pixel-height window (TradingView defaults 5…100). */
+/** The plot's |value| ceiling plus its pixel-height window (reference platform defaults 5…100). */
 function arrowScaleOf(plot: PinePlot): { maxAbs: number; minH: number; maxH: number } {
   let maxAbs = 0;
   for (const point of plot.data) {

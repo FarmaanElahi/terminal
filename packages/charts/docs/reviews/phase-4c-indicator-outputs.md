@@ -9,7 +9,7 @@
 
 ## Scope
 
-- Deepvue-compatible output surface: `line`, `stepline`, `histogram`, `columns`,
+- Legacy platform-compatible output surface: `line`, `stepline`, `histogram`, `columns`,
   `area`, `ohlc`, `candle`, `marker`, `chars`, `bgcolor`, `barcolor`; static
   `hline`/`band`/`fill`; transient indicator drawings `line`/`label`/`box`/`table`.
 - Per-bar color/dash/text, synthetic OHLC, source body/wick/border colors,
@@ -17,7 +17,7 @@
 - Scalar-vs-OHLC capability gating for renderer switches; compare OHLC overlay.
 - Three definition-generated settings tabs: Inputs, Style, Visibility.
 - Alerts restricted to numeric scalar plot outputs; both operands reconciled.
-- Candle wick/body pixel parity and gesture constants aligned to captured TradingView behavior.
+- Candle wick/body pixel parity and gesture constants aligned to captured reference platform behavior.
 
 ## Evidence
 
@@ -34,7 +34,7 @@
 
 | Requirement | Expected behavior | Observed evidence | Status |
 | --- | --- | --- | --- |
-| Deepvue output types | Series, glyph, text, source-color, and synthetic outputs render or are explicitly structural | Renderers and schema in `study-types.ts`, `study-renderer.ts`; browser/unit probes | Pass |
+| legacy platform output types | Series, glyph, text, source-color, and synthetic outputs render or are explicitly structural | Renderers and schema in `study-types.ts`, `study-renderer.ts`; browser/unit probes | Pass |
 | Sparse markers | Null samples hide markers and marker labels | `drawMarkerOutputs` + hit-test regression test | Pass |
 | Glyph-only plots | Circles/cross/step-diamonds never connect with a path | `PATH_PLOT_TYPES` gate; reviewer screenshots | Pass |
 | bgcolor | Flags and colors-only results tint only intended bars | `drawStudyBackgrounds`; structural smoke test | Pass |

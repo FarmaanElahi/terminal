@@ -9,7 +9,7 @@ out of scope for this phase.
 **Date:** 2026-10-25
 
 This note answers one question: which Pine outputs should expand an indicator
-pane's price range, and where Atlas differs from TradingView/Vela.
+pane's price range, and where Atlas differs from reference platform/reference model.
 
 ## 1. Short answer
 
@@ -32,23 +32,23 @@ Examples:
   coordinate and does contribute.
 - `plotarrow`: arrow direction/height are relative; it does not distort the
   chart scale.
-- `hline`: the fixed level contributes in Vela and in observed TradingView
+- `hline`: the fixed level contributes in reference model and in observed reference platform
   behavior, even though it has no status-line/Data Window value.
 - `bgcolor` / `barcolor` / fills: do not contribute by themselves.
-- Drawings: Vela folds visible price-bearing drawings into the pane range.
+- Drawings: reference model folds visible price-bearing drawings into the pane range.
 - Tables: do not contribute.
 - Marker series and trade markers: no data-range contribution; trade markers
   use pixel headroom only.
 
-## 2. TradingView evidence
+## 2. Reference platform evidence
 
 ### Plots
 
-From TradingView's Plots documentation:
+From reference platform's Plots documentation:
 
 - "Only the plotted values serve in the calculation of the y range of the
   script's visual space."
-  <https://www.tradingview.com/pine-script-docs/visuals/plots/>
+  <#reference-documentation>
 - `plot.style_columns` and `plot.style_histogram` "Always include the value of
   histbase in the y scale."
 - `display.none`: "the hidden plot does not affect the scale of the script's
@@ -64,16 +64,16 @@ input.
 
 ### Shapes and characters
 
-From TradingView's Visuals Overview:
+From reference platform's Visuals Overview:
 
 - `plotshape()` / `plotchar()` can use relative or absolute chart positions.
 - Relative positions are `abovebar`, `belowbar`, `top`, and `bottom`.
 - Absolute position uses the `series` value as the **price coordinate**.
-- TradingView explicitly says relative positioning "can plot series values at a
+- Reference platform explicitly says relative positioning "can plot series values at a
   different scale than the chart bars without interfering with the chart
   scale"; using absolute positioning with a 0/1 debug series "would distort the
   main price scale".
-  <https://www.tradingview.com/pine-script-docs/visuals/overview/>
+  <#reference-documentation>
 
 Implication:
 
@@ -86,26 +86,26 @@ Implication:
 
 ### Hlines and fills
 
-TradingView says a horizontal level's only output is the drawn line and it has
+reference platform says a horizontal level's only output is the drawn line and it has
 no status-line/price-scale/Data Window value. It does not explicitly document
 its y-range participation. In practice, a far-away `hline()` can resize the
-chart, and Vela models hlines as `priceLines` that are folded into autoscale.
+chart, and reference model models hlines as `priceLines` that are folded into autoscale.
 
 Fills have no value of their own; they connect plots/hlines. Their visual
 extent follows the anchors, not a separate series.
 
 ### Drawings
 
-TradingView says drawings do not display numeric results in the status line,
+reference platform says drawings do not display numeric results in the status line,
 price scale, Data Window, or hover readouts. That is a **readout/export**
-statement, not an autoscale statement. Vela's renderer supplies the concrete
+statement, not an autoscale statement. Reference model's renderer supplies the concrete
 autoscale behavior below.
 
-## 3. Vela implementation
+## 3. Reference model implementation
 
 ### Marker series are excluded
 
-`vela/src/renderers/native/core/autoscale.ts`:
+`reference-source/src/renderers/native/core/autoscale.ts`:
 
 - `computePaneScale()` considers candles/bars, non-overlay series, price lines,
   and a supplied drawings range.
@@ -113,7 +113,7 @@ autoscale behavior below.
 - It handles candle/bar and line-like series only.
 - `MarkerSeries` is not line-like, so markers never contribute numeric values.
 
-`vela/src/core/model/series.ts`:
+`reference-source/src/core/model/series.ts`:
 
 - `SeriesKind` has `markers` as a distinct kind.
 - `considerSeries` is only called for line-like or candle/bar kinds.
@@ -121,7 +121,7 @@ autoscale behavior below.
 
 ### Relative vs absolute markers
 
-Vela maps Pine `plotshape` / `plotchar` to **labels**, not marker series
+reference model maps Pine `plotshape` / `plotchar` to **labels**, not marker series
 (`toScene.ts` → `markersToLabels`).
 
 `DrawingSceneRenderer.priceRange()` then decides:
@@ -146,7 +146,7 @@ becomes a price-scale value.
 
 Tables are not in `DrawingSet`; they do not contribute.
 
-### Other Vela rules
+### Other reference model rules
 
 - `priceLines` (including hlines and `trackprice`) contribute their fixed price.
 - Histogram/column series include `style.base` (default 0).
@@ -209,7 +209,7 @@ Reproduction in Meridian:
 - Add a Pine indicator with one relative `plotshape`: `min ≈ -6.01`, `max ≈ 81.65`
 - Add a barcolor-only indicator: range unchanged
 
-This was not TradingView/Vela behavior; the mapping bug is fixed and the
+This was not reference platform/reference model behavior; the mapping bug is fixed and the
 marker-only browser probe now leaves the scale unchanged.
 
 ### Other gaps
@@ -232,7 +232,7 @@ Do not make the rule "ignore all markers" blindly.
    - relative locations: no scale value;
    - absolute location: contribute the price coordinate;
    - above/below: optionally use bar high/low plus pixel margin for label
-     visibility, matching Vela.
+     visibility, matching reference model.
 3. Exclude marker/chars from scalar scale by default, with an explicit
    absolute-price opt-in.
 4. Add `histbase` to histogram/column scale values.

@@ -5,7 +5,7 @@
 **Owner:** Chart platform  
 **Last updated:** 2026-10-26  
 **Depends on:** [Scale](../scale/README.md), [Pane](../pane/README.md)  
-**Supersedes:** the runtime/return boundary in [Indicator first principles](../indicator/00-first-principles.md); the output section of `T14-indicator-runtime-architecture.md`; Atlas `ScriptModel` / `StudyResult` and Vela's reference `IndicatorModel` output contracts  
+**Supersedes:** the runtime/return boundary in [Indicator first principles](../indicator/00-first-principles.md); the output section of `T14-indicator-runtime-architecture.md`; Atlas `ScriptModel` / `StudyResult` and reference model's reference `IndicatorModel` output contracts  
 **Superseded by:** —
 
 ## 1. What this feature is
@@ -25,7 +25,7 @@ deliberately built around that separation.
 
 ## 2. The correction
 
-Vela's `IndicatorModel` is a **return value**, not a runtime. Atlas currently
+reference model's `IndicatorModel` is a **return value**, not a runtime. Atlas currently
 spells its return `ScriptModel` / `StudyResult`; both are migration input.
 
 It is plain data: titles, series, overlays, drawings, trades. It has no
@@ -40,7 +40,7 @@ The runtime is the scripting engine:
 ```text
 ScriptingEngine
   ├─ PineEngine / PineWorkerEngine   (PineTS, existing)
-  ├─ a TradingView-style adapter
+  ├─ a reference-platform-style adapter
   ├─ a native study adapter
   └─ a future external adapter
 ```
@@ -56,12 +56,12 @@ The canonical names in this feature are:
 
 | Old name | Canonical name | Meaning |
 | --- | --- | --- |
-| Vela `IndicatorModel` | `StudyOutput` | The declarative scene one run produces. |
+| reference model `IndicatorModel` | `StudyOutput` | The declarative scene one run produces. |
 | (none) | `StudyRun` | Host record: one `StudyOutput` plus run identity, alerts, warnings, strategy state, and data trace. |
 | `ScriptingEngine` | `ScriptingEngine` | The runtime port. Unchanged in shape. |
 | `ExecutionSession` | `StudySession` | The live control surface. Unchanged in shape. |
 
-Vela's `IndicatorModel` may survive only as a reference/migration alias. It is
+reference model's `IndicatorModel` may survive only as a reference/migration alias. It is
 not the name of the runtime and must not regain runtime fields.
 
 The scene alone is not the whole return. One execution returns a **run**: the
@@ -143,7 +143,7 @@ events from the return contract.
 | [03 — Return model](./03-return-model.md) | The complete `StudyOutput` / `StudyRun` type model, every output family, identity, coordinates, and invariants. |
 | [04 — Data resolution](./04-data-resolution.md) | Primary, secondary, lower-timeframe, footprint, cache, alignment, prefetch, lazy requests, and limits. |
 | [05 — Streaming, lifecycle, and state](./05-streaming-lifecycle-and-state.md) | Run causes, tail re-execution, backfill, rollback, dedupe, snapshots, checkpoints, replay, and stale rejection. |
-| [06 — Engine adapters](./06-engine-adapters.md) | The existing Pine/PineTS adapter, TradingView-style mapping, and native adapter without changing engine internals. |
+| [06 — Engine adapters](./06-engine-adapters.md) | The existing Pine/PineTS adapter, reference-platform-style mapping, and native adapter without changing engine internals. |
 | [07 — Consumers](./07-consumers.md) | Renderer, legend, data window, scale, pane, alerts, strategy, persistence, validation, limits, versioning, inspection. |
 | [08 — Implementation plan](./08-implementation-plan.md) | From-scratch build order; what is reused from scale/pane/engine; migration input only; exit criteria. |
 | [09 — Verification](./09-verification.md) | Acceptance matrix, source verification, confidence, limitations, and remaining gaps. |
@@ -184,5 +184,5 @@ for the disposition of each.
 Implementation must not start from the old model and rename fields. It starts
 from the model and validator in [03](./03-return-model.md), then adds a
 projector, then adapters. The [09 — Verification](./09-verification.md) document
-records what has been checked against Vela and public TradingView semantics and
+records what has been checked against reference model and public reference platform semantics and
 what remains unverified.

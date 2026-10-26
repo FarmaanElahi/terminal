@@ -53,7 +53,7 @@ Keep the authoritative log in the project wiki or `docs/evidence/`; do not rely 
 - Canvas 2D, main-thread rendering, five layers, no WebGL/workers for the core chart.
 - A 50k-bar cap and a large built-in catalog.
 - 20 chart types, 41 built-in studies, ~97 drawing tools across 12 categories, 45 exported plugin classes.
-- A TradingView-shaped but independent API and UI; default plugins/config behavior.
+- A reference-shaped but independent API and UI; default plugins/config behavior.
 - Common workflows: pan/zoom, crosshair, drawings, indicators, compare, replay, alerts, templates, import/export.
 
 ### 2.2 Inferred (must be validated)

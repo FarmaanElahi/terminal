@@ -2,7 +2,7 @@
  * Shared bar-slot geometry for price bodies and column-based studies.
  *
  * `barSlotWidth` remains the study/column width contract. Candles and bar
- * glyphs use the TradingView-aligned helpers below, which are based on the
+ * glyphs use the reference-aligned helpers below, which are based on the
  * full bar slot rather than a fixed ratio.
  */
 export const BAR_WIDTH_RATIO = 0.66;
@@ -29,7 +29,7 @@ export function gappedBarSlotWidth(barSpacing: number, gap = 1): number {
 }
 
 /**
- * TradingView's candle body width in device pixels.
+ * reference platform's candle body width in device pixels.
  *
  * `t` is the full bar slot in CSS px (barSpacing * scaleCoeff); `hpr` is the
  * bitmap/media ratio. There is deliberately no maximum width cap.
@@ -51,7 +51,7 @@ export function alignedCandlestickWidth(t: number, hpr = 1): number {
 }
 
 /**
- * TradingView's candle wick width in device pixels. The wick is 1 CSS px for
+ * reference platform's candle wick width in device pixels. The wick is 1 CSS px for
  * normal spacing, widens for very large slots, and always matches the body's
  * parity so both share a center.
  */
@@ -90,7 +90,7 @@ export function candlePixels(x: number, barSpacing: number, scale = 1): {
 }
 
 /**
- * Integer-device-pixel candle geometry. TradingView computes candle widths
+ * Integer-device-pixel candle geometry. reference platform computes candle widths
  * and centers in the canvas bitmap coordinate space and parity-matches body
  * and wick widths. Returning CSS-space equivalents lets the existing scaled
  * canvas context paint exact device pixels without a separate transform pass.
@@ -132,7 +132,7 @@ export interface DeviceBarPixels {
 }
 
 /**
- * OHLC/HLC bar geometry. TradingView bars are filled high-low rectangles at
+ * OHLC/HLC bar geometry. reference platform bars are filled high-low rectangles at
  * 30% of the slot, not candle bodies; ticks extend to 1.5x the bar width.
  */
 export function deviceBarPixels(

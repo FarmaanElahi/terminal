@@ -385,7 +385,9 @@ export class BinanceProvider implements MarketDataProvider {
       this.descriptors.set(descriptor.ticker, descriptor);
       descriptors.push(descriptor);
     }
-    return descriptors.sort((a, b) => a.ticker.localeCompare(b.ticker));
+    // Preserve Binance's venue order: major pairs lead the index and search
+    // results, while the full 1,300+ Spot universe remains available.
+    return descriptors;
   }
 
   private async fetchForward(

@@ -46,15 +46,26 @@ describe("provider registry", () => {
     });
   });
 
-  it("routes an explicit provider without building its symbol index", async () => {
-    const listSymbols = vi.fn(async () => []);
-    const registry = new ProviderRegistry().register("binance", provider({ listSymbols }));
+  it("routes an explicit provider that has no symbol index", async () => {
+    const registry = new ProviderRegistry().register("binance", provider());
 
     const resolved = await registry.resolveAsync("BINANCE:BTCUSDT");
 
     expect(resolved).toEqual({ provider: "binance", ticker: "BTCUSDT" });
-    expect(listSymbols).not.toHaveBeenCalled();
-    expect(registry.summaries()[0]?.indexState).toBe("idle");
+    expect(registry.summaries()[0]?.indexState).toBe("unsupported");
+  });
+
+  it("builds the complete symbol index eagerly on registration", async () => {
+    const listSymbols = vi.fn(async () => [{ ticker: "BTCUSDT" }]);
+    const registry = new ProviderRegistry().register("binance", provider({ listSymbols }));
+
+    expect(listSymbols).toHaveBeenCalledTimes(1);
+    expect(registry.summaries()[0]?.indexState).toBe("loading");
+    await registry.ready();
+    expect(registry.summaries()[0]).toMatchObject({
+      indexState: "ready",
+      symbolCount: 1,
+    });
   });
 
   it("builds the index lazily for bare symbols and uses descriptor spelling", async () => {

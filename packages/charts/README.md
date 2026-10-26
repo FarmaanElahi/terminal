@@ -34,7 +34,7 @@ The migrated reference slice covers:
 - Deterministic synthetic daily bars for four symbols, with weekly and monthly
   resampling, a bounded range cache, coalesced range requests, 50k-bar fixtures,
   and a streaming-tick helper.
-- A provider-neutral `MarketDataFeed` with a lazily indexed provider registry,
+- A provider-neutral `MarketDataFeed` with an eagerly indexed provider registry,
   provider-qualified `PROVIDER:TICKER` / listing-prefix / bare-symbol routing, history
   forwarding, cancellation, live subscriptions, and polling fallback. The chart
   owns this feed by default, so `chart.data.registerProvider(...)` works without

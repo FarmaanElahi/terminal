@@ -202,9 +202,10 @@ timeframeConfigForSymbol(symbol);
 - `registerProvider` is synchronous and returns the feed for chaining.
 - It records registration order. Re-registering the same normalized name replaces
   the provider while preserving its position.
-- Symbol enumeration is **lazy**: `listSymbols()` is called when required by:
-  `symbols()`, `resolve()` for a bare or listing-prefixed symbol, or `ready()`.
-  Explicit `PROVIDER:TICKER` routing does not trigger an index build.
+- Symbol enumeration is **eager**: registering a provider starts one
+  `listSymbols()` pass and the feed keeps that complete index for local
+  routing/search. `symbols()` and `ready()` await the in-flight index.
+  Explicit `PROVIDER:TICKER` routing still works while the index is loading.
 - A provider without `listSymbols`, or one whose enumeration fails, is still
   reachable by explicit prefix. A sole such provider may be used leniently for a
   bare primary load.
@@ -213,8 +214,11 @@ timeframeConfigForSymbol(symbol);
 - The feed exposes provider index errors through `providers()`; it does not
   crash the chart if one venue is down.
 
-The lazy index is deliberate: Binance's `exchangeInfo` response is large, and a
-chart opened as `BINANCE:BTCUSDT` should not download the full symbol universe.
+The full index is deliberate: Binance's `exchangeInfo` response is fetched once,
+stored by the feed, and searched locally by the shell/autocomplete. Bare-symbol
+resolution checks indexes in registration order and stops at the first match, so
+a huge lower-priority venue does not delay a provider whose index already
+resolved the symbol.
 
 ## 2.3 History pipeline
 
@@ -323,7 +327,7 @@ crypto intervals for an unresolved equity symbol. A configured
 - listing-prefix routing;
 - ambiguous bare symbol → first registered provider wins;
 - symbol enumeration aggregation with provider annotation;
-- lazy index behavior, retry after index failure, and malformed descriptors;
+- eager index behavior, retry after index failure, and malformed descriptors;
 - colliding chart-local request IDs in one shared feed;
 - `countBack → limit`, range forwarding, request ID, `noData`;
 - normalization of unsorted/duplicate/malformed bars and non-array payloads;

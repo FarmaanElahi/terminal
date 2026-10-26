@@ -91,7 +91,7 @@ const chart = new AtlasChart(host, {
 | `registerProvider(name, provider)` | Add/replace a venue adapter, preserving registration order. |
 | `unregisterProvider(name)` / `hasProvider(name)` / `getProvider(name)` | Provider lifecycle. |
 | `providers()` | Capabilities, timeframes, index state, symbol count, and index errors. |
-| `symbols(provider?)` | Indexed symbols with owning-provider annotations; builds indexes on demand. |
+| `symbols(provider?)` | Complete indexed symbols with owning-provider annotations. |
 | `resolve(symbol)` | Resolve `PROVIDER:TICKER`, `LISTING:TICKER`, or a bare indexed ticker to `{ provider, ticker }`. |
 | `ready()` | Wait for all symbol indexes to settle. |
 | `onProvidersChanged(listener)` | Observe registration/index changes; hosts may refresh timeframe config or reload. |
@@ -123,7 +123,7 @@ contract, routing rules, limitations, and conformance matrix.
 | `registerProvider(name, provider)` | Register/replace a provider and resume a parked load. Returns `chart.data`. |
 | `unregisterProvider(name)` / `hasProvider(name)` / `getProvider(name)` | Provider lifecycle. |
 | `providers()` | Provider capabilities, index state, symbol counts, and errors. |
-| `symbols(provider?)` / `symbolsNow(provider?)` | Indexed symbols; the async form builds indexes. |
+| `symbols(provider?)` / `symbolsNow(provider?)` | Complete indexed symbols; the async form waits for in-flight indexes. |
 | `resolve(symbol)` / `resolveNow(symbol)` | Resolve `PROVIDER:TICKER`, listing prefixes, and bare indexed tickers. |
 | `canonicalSymbol(symbol)` / `displayPrefix(symbol)` | Canonical display forms. |
 | `ready()` | Wait for provider indexes. |

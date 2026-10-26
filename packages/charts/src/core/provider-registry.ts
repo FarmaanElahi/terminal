@@ -159,10 +159,14 @@ export class ProviderRegistry {
       byTicker: null,
       prefixIndex: null,
       indexPromise: null,
-      indexState: typeof provider.listSymbols === "function" ? "idle" : "unsupported",
+      indexState: typeof provider.listSymbols === "function" ? "loading" : "unsupported",
     };
     // `Map.set` keeps the original position when the key already exists.
     this.entries.set(name, entry);
+    if (typeof provider.listSymbols === "function") {
+      // One complete venue index per registration, searched locally afterwards.
+      void this.ensureIndex(entry);
+    }
     this.notify();
     return this;
   }
@@ -294,13 +298,22 @@ export class ProviderRegistry {
     return null;
   }
 
-  /** Resolve after building any indexes needed by the symbol form. */
+  /** Resolve after building only the indexes needed to reach the first match. */
   async resolveAsync(raw: string, options: ResolveOptions = {}): Promise<ResolvedSymbol | null> {
     const { prefix } = parseProviderSymbol(raw);
     if (prefix && this.entries.has(normalizeProviderName(prefix))) {
       return this.resolve(raw, options);
     }
-    await this.ready();
+    // Bare and listing-prefix symbols build indexes in candidate order and stop
+    // at the first provider that can serve the symbol. A low-priority venue
+    // with a huge symbol universe must not delay the primary provider's load.
+    for (const name of this.candidateOrder(options.defaultProvider)) {
+      const entry = this.entries.get(name);
+      if (!entry) continue;
+      await this.ensureIndex(entry);
+      const resolved = this.resolve(raw, options);
+      if (resolved) return resolved;
+    }
     return this.resolve(raw, options);
   }
 

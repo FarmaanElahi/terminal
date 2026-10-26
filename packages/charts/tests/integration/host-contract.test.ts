@@ -58,7 +58,7 @@ describe("AtlasChart host contract", () => {
     expect(before.legend).toBeNull();
     expect(before.panes.layout.panes.length).toBeGreaterThan(0);
     expect(before.persistence.enabled).toBe(false);
-    expect(before.capabilities.studies.length).toBe(41);
+    expect(before.capabilities.studies.length).toBe(42);
     expect(before.capabilities.drawingTools.length).toBe(14);
     expect(before.capabilities.chartTypes.length).toBe(20);
     expect(before.capabilities.customStudies).toBe(false);
@@ -75,7 +75,7 @@ describe("AtlasChart host contract", () => {
     expect(after.status.bars).toBe(bars.length);
     expect(after.status.symbol).toBe("NVDA");
     expect(after.viewport.to).toBeGreaterThanOrEqual(0);
-    expect(after.panes.layout.version).toBe(1);
+    expect(after.panes.layout.version).toBe(2);
     expect(after.panes.scaleControls.length).toBeGreaterThan(0);
     expect(chart.getBars()).toHaveLength(bars.length);
 
@@ -123,7 +123,7 @@ describe("AtlasChart host contract", () => {
     expect(chart.getCapabilities().timeframes).toContain("1D");
 
     const studies = chart.getStudyCatalog();
-    expect(studies).toHaveLength(41);
+    expect(studies).toHaveLength(42);
     const sma = studies.find((study) => study.id === "sma");
     expect(sma).toBeDefined();
     expect(sma?.inputs.length).toBeGreaterThan(0);

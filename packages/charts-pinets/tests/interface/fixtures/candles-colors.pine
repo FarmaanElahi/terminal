@@ -1,0 +1,12 @@
+//@version=6
+indicator("Interface candle and color outputs", overlay = true)
+
+up = close >= open
+bodyColor = up ? color.green : color.red
+wickColor = up ? color.lime : color.maroon
+borderColor = up ? color.teal : color.orange
+
+plotcandle(open, high, low, close, "Synthetic candle", color = bodyColor, wickcolor = wickColor, bordercolor = borderColor)
+plotbar(open, high, low, close, "OHLC bars", color = close >= open ? color.blue : color.fuchsia)
+barcolor(up ? color.green : color.red)
+bgcolor(up ? color.new(color.blue, 85) : na)

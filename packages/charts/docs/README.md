@@ -2,6 +2,16 @@
 
 This folder documents the chart engine and its standalone reference shell. The implementation is intentionally provider-neutral: the same contracts can be embedded in a host application later without importing host code here.
 
+The canonical feature specifications live in the repository-level
+[`docs/features/`](../../../docs/features/README.md). The documents here are
+engine history, implementation notes, and evidence.
+
+For indicator outputs, start with
+[`docs/features/indicator/00-first-principles.md`](../../../docs/features/indicator/00-first-principles.md).
+`07-study-runtime.md` and `11-public-api.md` describe the runtime seam and the
+current surface; their optional-OHLC descriptions are removed, not carried
+forward.
+
 Internal codenames used by older documents are historical labels only. The canonical handoff documents are `09-requirement-implementation-map.md`, `10-final-audit.md`, and `11-public-api.md`; they describe the requirement, implementation, and test evidence without relying on a product name.
 
 | Document | Purpose |

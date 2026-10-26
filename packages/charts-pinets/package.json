@@ -1,0 +1,25 @@
+{
+  "name": "@terminal/charts-pinets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "description": "PineTS scripting-engine addon for Atlas charts (separate AGPL boundary)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker/index.ts",
+    "./worker/entry": "./src/worker/entry.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@terminal/charts": "workspace:*",
+    "pinets": "^0.13.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}

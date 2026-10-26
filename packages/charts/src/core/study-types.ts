@@ -1,7 +1,10 @@
 /** Declarative study contracts shared by native calculations, renderers, and the runtime seam. */
 
-import type { Bar, SessionInfo, SymbolInfo, Timeframe, VisibleRange } from "./types.js";
+import type { Bar, PriceScaleMode, SessionInfo, SymbolInfo, Timeframe, VisibleRange } from "./types.js";
+import type { ScriptReference } from "./script-engine.js";
 import { formatCompact } from "./utils.js";
+import type { StudyDataRequirement } from "./study-model/data/gateway.js";
+import type { StudyOutput, StudyOutputDraft } from "./study-model/types.js";
 
 export type StudyCategory =
   | "trend"
@@ -22,6 +25,8 @@ export type StudyValueDomain = "price" | "percent" | "ratio" | "volume" | "count
 export type StudyValueFormat = "price" | "percent" | "volume" | "number";
 /** Output class used by scale/legend/alert policy. */
 export type StudyOutputKind = "series" | "structural" | "colorer" | "data" | "alertcondition";
+/** Whether a plot's numeric values belong on the pane's price/percent/volume scale. */
+export type StudyScaleContribution = "auto" | "none" | "price";
 /** How a study depends on the visible range or a stable anchor. */
 export type StudyViewportDependency = "none" | "visible-range" | "anchor";
 
@@ -84,7 +89,10 @@ export type StudyMarkerShape =
 /** Deepvue-compatible marker/character locations. */
 export type StudyMarkerLocation = "above_bar" | "below_bar" | "top" | "bottom" | "absolute";
 
-/** Deepvue-compatible positioned-label styles. */
+/**
+ * Positioned-label styles. Bubble labels use the `label_*` family; the
+ * remaining entries are TradingView/Pine shape-label and text-label styles.
+ */
 export type StudyLabelStyle =
   | "label_up"
   | "label_down"
@@ -95,14 +103,23 @@ export type StudyLabelStyle =
   | "label_lower_right"
   | "label_upper_left"
   | "label_upper_right"
+  | "arrow_up"
+  | "arrow_down"
+  | "triangle_up"
+  | "triangle_down"
+  | "circle"
+  | "cross"
+  | "xcross"
+  | "diamond"
+  | "flag"
+  | "square"
+  | "text_outline"
   | "none";
 
 /** Complete indicator output surface: plot series, static overlays, and drawings. */
 export type StudyOverlayType = "hline" | "band" | "fill";
 export type StudyDrawingType = "line" | "label" | "box" | "table";
 export type StudyOutputType = NormalizedStudyPlotType | StudyOverlayType | StudyDrawingType;
-
-export type StudyValueShape = "scalar" | "ohlc" | "none";
 
 export type StudyInputValue = number | string | boolean | null;
 export type StudyInputs = Record<string, StudyInputValue>;
@@ -142,7 +159,7 @@ export interface StudyPlotSchema {
   markerLocation?: StudyMarkerLocation;
   /** Marker, character, or label size in CSS pixels. */
   size?: number;
-  /** Static marker/character label; per-bar text comes from `StudyPlotResult.texts`. */
+  /** Static marker/character label; per-bar text comes from the neutral series text channel. */
   label?: string;
   textColor?: string;
   backgroundColor?: string;
@@ -151,12 +168,6 @@ export interface StudyPlotSchema {
   labelStyle?: StudyLabelStyle;
   /** Rendering-only displacement in bars. Positive moves right. */
   offset?: number;
-  /**
-   * Data shape supplied by the study. Scalar outputs can use line/column/
-   * marker families; OHLC outputs can additionally render candle/OHLC bars.
-   * Inferred from the result when omitted.
-   */
-  valueShape?: StudyValueShape;
   /** Optional allow-list for per-instance renderer switching. */
   switchable?: readonly StudyPlotType[];
   /** Area baseline in output units. Defaults to zero. */
@@ -173,14 +184,29 @@ export interface StudyPlotSchema {
   display?: StudyPlotDisplayTarget;
   /** Explicit alert policy; defaults to the scalar-series heuristic. */
   alertable?: boolean;
+  /** Pine `force_overlay`: paint on the main price pane regardless of study pane. */
+  overlay?: boolean;
   /** Structural output that must not affect autoscale or alerts. */
   structural?: boolean;
+  /**
+   * Explicit autoscale policy. `auto` uses the plot type; `none` excludes it;
+   * `price` includes it even for presentation types that carry a price anchor
+   * (for example an absolute-price marker).
+   */
+  scaleContribution?: StudyScaleContribution;
   /** Value semantics for formatting/parity. */
   valueDomain?: StudyValueDomain;
   /** Human-readable unit, e.g. "%", "ratio", "price", "volume", "flag". */
   unit?: string;
   /** First finite index for this plot at default inputs, if known. */
   warmup?: number;
+}
+
+export interface StudyFillGradient {
+  topValue: number;
+  bottomValue: number;
+  topColor: string;
+  bottomColor: string;
 }
 
 export interface StudyFillSchema {
@@ -191,31 +217,18 @@ export interface StudyFillSchema {
   /** Optional semantic fill colors; when set, `color` is the fallback. */
   aboveColor?: string;
   belowColor?: string;
+  /** Per-bar fill colors, aligned to the chart bars. Null means no fill. */
+  colors?: (string | null)[];
+  /** Per-bar vertical gradients, aligned to the chart bars. */
+  gradient?: (StudyFillGradient | null)[];
+  /** Continue the fill across missing anchor values. */
+  fillgaps?: boolean;
+  /** Pine `force_overlay` for a fill whose anchors are force-overlaid. */
+  overlay?: boolean;
+  /** Limit the fill to the latest N bars. */
+  showLast?: number;
   /** Stop the fill at the series intersection instead of extending to the edge. */
   fillToIntersection?: boolean;
-}
-
-export interface StudyPlotResult {
-  /**
-   * Numeric series aligned to `bars`; null marks a warm-up/gap. Structural
-   * outputs (barcolor/bgcolor) may use an empty array or a visibility flag.
-   */
-  values: (number | null)[];
-  /** Per-bar color overrides for line/step/histogram/columns/area/marker/chars. */
-  colors?: (string | null)[];
-  /** Per-bar dash patterns; undefined falls back to the plot style. */
-  dashes?: (readonly number[] | null)[];
-  /** Per-bar text for `chars` and label-style outputs. */
-  texts?: (string | null)[];
-  /** Synthetic OHLC series for `candle`/`ohlc` outputs. */
-  open?: (number | null)[];
-  high?: (number | null)[];
-  low?: (number | null)[];
-  close?: (number | null)[];
-  /** Component-specific source-bar recolor overrides for `barcolor`/`candle`. */
-  bodyColors?: (string | null)[];
-  wickColors?: (string | null)[];
-  borderColors?: (string | null)[];
 }
 
 /** Fully resolved source-bar color override, used by the main-series painter. */
@@ -224,16 +237,6 @@ export interface StudyBarColorOverride {
   bodyColor?: string;
   wickColor?: string;
   borderColor?: string;
-}
-
-export interface StudyMarker {
-  index: number;
-  price?: number;
-  label?: string;
-  color?: string;
-  shape?: StudyMarkerShape;
-  location?: StudyMarkerLocation;
-  size?: number;
 }
 
 export interface StudyLevel {
@@ -262,124 +265,6 @@ export interface StudyBand {
   fillWhen?: "above" | "below";
 }
 
-/** Common identity for indicator-issued drawing events (still transient). */
-export interface StudyDrawingBase {
-  /** Stable within one evaluation; used for future crosshair/tooltip targeting. */
-  id?: string;
-  /** Paint order within the study output. */
-  zOrder?: number;
-  /** Optional pane ownership; defaults to the study pane. */
-  paneId?: string;
-  owner?: "indicator";
-}
-
-/** Indicator-issued drawing events are recomputed with the study, never persisted as user drawings. */
-export interface StudyLineDrawing extends StudyDrawingBase {
-  kind: "line";
-  index1: number;
-  value1: number;
-  index2: number;
-  value2: number;
-  color?: string;
-  width?: number;
-  dash?: readonly number[];
-  extend?: "none" | "left" | "right" | "both";
-}
-
-export interface StudyLabelDrawing extends StudyDrawingBase {
-  kind: "label";
-  index: number;
-  value: number;
-  text: string;
-  color?: string;
-  textColor?: string;
-  size?: number;
-  style?: StudyLabelStyle;
-  offsetX?: number;
-  offsetY?: number;
-  textAlign?: "left" | "center" | "right";
-  lineHeightFactor?: number;
-  collisionGroup?: string;
-  collisionWindowBars?: number;
-  collisionGap?: number;
-  anchorEdgeGap?: number;
-  bold?: boolean;
-  fontWeight?: number;
-  italic?: boolean;
-  /** Font family family for authored labels. */
-  fontType?: "default" | "monospace";
-  tooltip?: string;
-  /** Optional background; omitted labels render plain text. */
-  backgroundColor?: string;
-}
-
-export interface StudyBoxDrawing extends StudyDrawingBase {
-  kind: "box";
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  fillColor?: string;
-  borderColor?: string;
-  borderWidth?: number;
-  borderStyle?: "solid" | "dashed" | "dotted";
-}
-
-export type StudyTablePosition =
-  | "top_left"
-  | "top_center"
-  | "top_right"
-  | "bottom_left"
-  | "bottom_center"
-  | "bottom_right";
-
-export interface StudyTableCellStyle {
-  textColor?: string;
-  backgroundColor?: string;
-  leftBorderColor?: string;
-  leftBorderWidth?: number;
-  bottomBorderColor?: string;
-  bottomBorderWidth?: number;
-  textAlign?: "left" | "center" | "right";
-  verticalAlign?: "top" | "middle" | "bottom";
-  /** Explicit cell width as a percentage of the pane width. */
-  widthInPercent?: number;
-  /** Explicit cell height as a percentage of the pane height. */
-  heightInPercent?: number;
-  /** Cell covered by a merged/spanning cell; it carries no rendered text. */
-  merged?: boolean;
-  fontSize?: number;
-  fontType?: "default" | "monospace";
-  bold?: boolean;
-  italic?: boolean;
-  tooltip?: string;
-}
-
-export interface StudyTableCell extends StudyTableCellStyle {
-  column: number;
-  row: number;
-  text: string;
-}
-
-export interface StudyTableDrawing extends StudyDrawingBase {
-  kind: "table";
-  id: string;
-  position: StudyTablePosition;
-  columns: number;
-  rows: number;
-  cells: readonly StudyTableCell[];
-  borderColor?: string;
-  borderWidth?: number;
-  frameColor?: string;
-  frameWidth?: number;
-  textSize?: number;
-  textColor?: string;
-  backgroundColor?: string;
-  crosshairReactive?: boolean;
-}
-
-export type StudyDrawing = StudyLineDrawing | StudyLabelDrawing | StudyBoxDrawing | StudyTableDrawing;
-
 export interface StudyProfileBin {
   price: number;
   volume: number;
@@ -392,17 +277,6 @@ export interface StudyProfile {
   valueAreaLow: number | null;
 }
 
-export interface StudyResult {
-  plots: Record<string, StudyPlotResult>;
-  fills?: StudyFillSchema[];
-  markers?: StudyMarker[];
-  levels?: StudyLevel[];
-  bands?: StudyBand[];
-  profile?: StudyProfile;
-  /** Indicator-issued line/label/box/table drawing events. */
-  drawings?: StudyDrawing[];
-}
-
 export interface StudyContext {
   bars: readonly Bar[];
   symbol: SymbolInfo;
@@ -413,9 +287,12 @@ export interface StudyContext {
   revision?: number | string;
   /** Optional data mutation hint used to gate incremental tail evaluation. */
   dataMutation?: "append" | "replace" | "reset" | "none";
+  /** Host-resolved secondary-series snapshots keyed by requirement key. */
+  secondary?: ReadonlyMap<string, readonly Bar[]>;
 }
 
-export interface StudyDefinition {
+/** Renderer/settings metadata shared by native and engine-backed studies. */
+export interface StudySchema {
   id: string;
   name: string;
   shortName: string;
@@ -440,11 +317,6 @@ export interface StudyDefinition {
   inputsInStatusLine?: boolean;
   /** Minimum bars required before the first non-null output can appear. */
   warmup: number;
-  /**
-   * Maximum source bars needed to recompute the latest output for a windowed
-   * study. Present only when a suffix recomputation is semantically safe.
-   */
-  tailLookback?: (inputs: StudyInputs) => number;
   /** First finite index per plot at default inputs, when plots differ. */
   plotWarmup?: Readonly<Record<string, number>>;
   /** False for studies with no plot-alert operands (profiles/levels/pivots). */
@@ -453,9 +325,44 @@ export interface StudyDefinition {
   viewportDependency?: StudyViewportDependency;
   /** Built-in dependency hints for the graph/legend. */
   requires?: readonly string[];
-  /** Source for host-authored JavaScript studies; absent for native studies. */
-  source?: string;
-  calculate: (context: StudyContext, inputs: StudyInputs) => StudyResult;
+}
+
+/** Native calculator output. Values are still aligned to the context bars. */
+export interface NativeSeriesData {
+  values: readonly (number | null)[];
+  colors?: readonly (string | null)[];
+  dashes?: readonly (readonly number[] | null)[];
+  texts?: readonly (string | null)[];
+}
+
+export type NativeSeries = readonly (number | null)[] | NativeSeriesData;
+
+/** Neutral native result: no per-plot OHLC arrays or result-level visuals. */
+export interface NativeStudyResult {
+  series: Record<string, NativeSeries>;
+  levels?: readonly StudyLevel[];
+  bands?: readonly StudyBand[];
+  profile?: StudyProfile;
+}
+
+/** Normalized native result stored on an evaluation. */
+export interface NativeEvaluationResult {
+  series: Record<string, NativeSeriesData>;
+  levels?: readonly StudyLevel[];
+  bands?: readonly StudyBand[];
+  profile?: StudyProfile;
+}
+
+/** A native study: renderer schema plus a full-series calculator. */
+export interface StudyDefinition extends StudySchema {
+  /**
+   * Maximum source bars needed to recompute the latest output for a windowed
+   * study. Present only when a suffix recomputation is semantically safe.
+   */
+  tailLookback?: (inputs: StudyInputs) => number;
+  /** Declarative host data needs; the host resolves/re-runs, never the study. */
+  dataRequirements?: (inputs: StudyInputs) => readonly StudyDataRequirement[];
+  calculate: (context: StudyContext, inputs: StudyInputs) => NativeStudyResult;
 }
 
 export interface StudyPlotStyleOverride {
@@ -486,13 +393,28 @@ export interface StudyConfigWarning {
   message: string;
 }
 
+/** Presentation override keyed by stable output element id. */
+export interface StudyOutputStyleOverride {
+  render?: string;
+  color?: string;
+  width?: number;
+  opacity?: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
+  display?: { pane?: boolean; priceScale?: boolean; legend?: boolean; dataWindow?: boolean };
+  zOrder?: number;
+}
+
 export interface StudyInstance {
   /** Stable instance id, not the study type id. */
   id: string;
   type: string;
   /** Descriptor revision the instance was created against, when known. */
   descriptorVersion?: string;
+  /** Source reference for script-engine instances; absent for native studies. */
+  script?: ScriptReference;
   inputs: StudyInputs;
+  /** Declaration-property overrides for script-engine instances. */
+  props?: StudyInputs;
   visible?: boolean;
   pane?: StudyPane;
   scale?: StudyScale;
@@ -508,6 +430,10 @@ export interface StudyInstance {
   valuesInStatusLine?: boolean;
   inputsInStatusLine?: boolean;
   plots?: Record<string, StudyPlotStyleOverride>;
+  /** Neutral presentation overrides keyed by stable output element id. */
+  outputStyles?: Record<string, StudyOutputStyleOverride>;
+  /** Neutral per-element visibility keyed by stable output element id. */
+  outputVisibility?: Record<string, boolean>;
   /** Optional revision metadata; not wired to chart evaluation in T05a. */
   revision?: StudyRevisionMetadata;
 }
@@ -541,8 +467,11 @@ export interface StudyError {
 
 export interface StudyEvaluation {
   instance: StudyInstance;
-  definition: StudyDefinition;
-  result: StudyResult;
+  definition: StudySchema;
+  /** Neutral output before host identity/bar-space stamping. */
+  outputDraft?: StudyOutputDraft;
+  /** Host-stamped neutral output for chart consumers. */
+  output?: StudyOutput;
   error: StudyError | null;
   /** Non-fatal configuration problem; the study remains rendered with a safe placement. */
   warning: StudyConfigWarning | null;
@@ -603,22 +532,6 @@ export function normalizeStudyPlotType(type: StudyPlotType | string | undefined)
   }
 }
 
-/**
- * Resolve what data a plot supplies. Native studies can declare the shape up
- * front; runtime results are inspected so compare/OHLC studies can expose
- * additional renderers without a second schema.
- */
-export function studyPlotValueShape(
-  plot: StudyPlotSchema,
-  result?: StudyPlotResult,
-): StudyValueShape {
-  if (plot.valueShape) return plot.valueShape;
-  if (result && (result.open || result.high || result.low || result.close)) return "ohlc";
-  if (plot.type === "candle" || plot.type === "ohlc") return "ohlc";
-  if (plot.type === "bgcolor" || plot.type === "barcolor") return "none";
-  return "scalar";
-}
-
 const SCALAR_SWITCH_TYPES: readonly StudyPlotType[] = [
   "line",
   "stepline",
@@ -646,13 +559,23 @@ const OHLC_SWITCH_TYPES: readonly StudyPlotType[] = [
   "area-breaks",
 ];
 
+/** Data shape for renderer switching and alert eligibility. */
+export function studyPlotValueShape(
+  plot: StudyPlotSchema,
+  result?: NativeSeriesData,
+): "scalar" | "ohlc" | "none" {
+    if (plot.type === "candle" || plot.type === "ohlc") return "ohlc";
+  if (plot.type === "bgcolor" || plot.type === "barcolor") return "none";
+  return "scalar";
+}
+
 /**
  * Renderer switches that make sense for a plot's data shape. A definition may
  * narrow this further with `plot.switchable`.
  */
 export function allowedStudyPlotTypes(
   plot: StudyPlotSchema,
-  result?: StudyPlotResult,
+  result?: NativeSeriesData,
 ): readonly StudyPlotType[] {
   const shape = studyPlotValueShape(plot, result);
   if (shape === "none") return [plot.type];
@@ -684,18 +607,32 @@ export function studyPlotIsStructural(plot: StudyPlotSchema): boolean {
 /** Resolved display-target bitmask; non-visual outputs default to None. */
 export function studyPlotDisplay(plot: StudyPlotSchema): StudyPlotDisplayTarget {
   if (plot.display !== undefined) return plot.display;
-  return studyPlotIsNonVisual(plot) ? StudyPlotDisplayTarget.None : StudyPlotDisplayTarget.All;
+  if (studyPlotIsNonVisual(plot)) {
+    // Colorers still paint in the pane by default; structural/data/alert outputs
+    // have no pane visual.
+    return studyPlotOutputKind(plot) === "colorer" ? StudyPlotDisplayTarget.Pane : StudyPlotDisplayTarget.None;
+  }
+  return StudyPlotDisplayTarget.All;
 }
 
-/** Presentation-only outputs must not influence price/percent/volume autoscale. */
+/** Price-bearing outputs must not influence price/percent/volume autoscale
+ * unless they are visible on the pane or price scale. */
 export function studyPlotContributesToScale(plot: StudyPlotSchema): boolean {
+  if (plot.scaleContribution === "none") return false;
   if (studyPlotIsNonVisual(plot) || studyPlotIsStructural(plot)) return false;
-  return studyPlotDisplay(plot) !== StudyPlotDisplayTarget.None;
+  const display = studyPlotDisplay(plot);
+  if ((display & (StudyPlotDisplayTarget.Pane | StudyPlotDisplayTarget.PriceScale)) === 0) return false;
+  if (plot.scaleContribution === "price") return true;
+  // Relative markers/chars use a trigger series (usually 0/1); they are not
+  // price coordinates. Absolute markers opt in with scaleContribution: "price".
+  const type = normalizeStudyPlotType(plot.type);
+  if (type === "marker" || type === "chars") return false;
+  return true;
 }
 
 export function studyPlotIsAlertable(
   plot: StudyPlotSchema,
-  result?: StudyPlotResult,
+  result?: NativeSeriesData,
   renderedType?: NormalizedStudyPlotType,
 ): boolean {
   if (studyPlotValueShape(plot, result) !== "scalar") return false;
@@ -715,10 +652,10 @@ export function studyPlotIsAlertable(
  * and instance visibility can be tested without editing chart.ts.
  */
 export function studyPlotIsAlertableForInstance(
-  definition: StudyDefinition,
+  definition: StudySchema,
   instance: StudyInstance,
   plotId: string,
-  result?: StudyPlotResult,
+  result?: NativeSeriesData,
 ): boolean {
   if (instance.visible === false) return false;
   const plot = definition.plots.find((item) => item.id === plotId);
@@ -732,14 +669,14 @@ export function studyPlotIsAlertableForInstance(
 }
 
 /** First finite index for a plot at default inputs. */
-export function studyPlotWarmup(definition: StudyDefinition, plotId: string): number {
+export function studyPlotWarmup(definition: StudySchema, plotId: string): number {
   return definition.plotWarmup?.[plotId]
     ?? definition.plots.find((plot) => plot.id === plotId)?.warmup
     ?? definition.warmup;
 }
 
 /** Value semantics for a study; `scale` is only a pane-axis fallback. */
-export function studyValueDomain(definition: StudyDefinition): StudyValueDomain {
+export function studyValueDomain(definition: StudySchema): StudyValueDomain {
   if (definition.valueDomain) return definition.valueDomain;
   if (definition.scale === "percent") return "percent";
   if (definition.scale === "volume") return "volume";
@@ -774,7 +711,7 @@ function hashStudyKey(parts: readonly string[]): string {
  * anchor identity affect calcRevision exactly as documented in T05 §5.1.2.
  */
 export function studyRevisionMetadata(
-  definition: StudyDefinition,
+  definition: StudySchema,
   instance: StudyInstance,
   context: StudyRevisionContext = {},
 ): StudyRevisionMetadata {
@@ -856,7 +793,7 @@ export interface EffectiveStudyConfig {
   warnings: StudyConfigWarning[];
 }
 
-export function effectiveStudyConfig(instance: StudyInstance, definition: StudyDefinition): EffectiveStudyConfig {
+export function effectiveStudyConfig(instance: StudyInstance, definition: StudySchema): EffectiveStudyConfig {
   const plots: EffectiveStudyConfig["plots"] = {};
   const warnings: StudyConfigWarning[] = [];
   const knownPlots = new Set(definition.plots.map((plot) => plot.id));
@@ -965,7 +902,7 @@ export function studyUsesVolumeBand(evaluation: StudyEvaluation): boolean {
 
 export function normalizeStudyConfig(
   instance: StudyInstance,
-  definition: StudyDefinition,
+  definition: StudySchema,
 ): { instance: StudyInstance; warnings: StudyConfigWarning[] } {
   const config = effectiveStudyConfig(instance, definition);
   const needsPaneNormalization = config.warnings.some((warning) => warning.code === "pane-scale");
@@ -990,10 +927,11 @@ export interface StudyRuntimeInput {
   session: SessionInfo;
   visible: VisibleRange;
   inputs: StudyInputs;
+  secondary?: ReadonlyMap<string, readonly Bar[]>;
 }
 
 export interface StudyRuntimeResult {
-  result: StudyResult;
+  result: NativeStudyResult;
   meta: { runtime: string; version: string; durationMs: number };
 }
 

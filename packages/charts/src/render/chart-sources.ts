@@ -14,12 +14,6 @@ import {
   drawOverlayPhase,
   drawSeriesPhase,
 } from "./renderer.js";
-import {
-  drawStudyBackgrounds,
-  drawStudyBands,
-  drawStudyEvaluations,
-} from "./study-renderer.js";
-import { hitTestStudyPlot } from "./study-hit-test.js";
 import { KeyedCache, itemCacheKey, projectionCacheKey } from "./render-cache.js";
 import type {
   PaneRenderer,
@@ -204,19 +198,6 @@ function seriesHit(
   };
 }
 
-function studyHit(point: ChartPoint, state: RenderState, source: ChartSource): RenderHit | null {
-  const hit = hitTestStudyPlot(state, point);
-  return hit
-    ? {
-        targetId: "",
-        sourceId: source.id,
-        itemId: `${hit.studyId}:${hit.plotId}`,
-        zOrder: source.zOrder,
-        priority: 20,
-        distance: 0,
-      }
-    : null;
-}
 
 function drawingHit(point: ChartPoint, state: RenderState, source: ChartSource): RenderHit | null {
   const projection = {
@@ -294,24 +275,10 @@ export function createChartSources(): readonly ChartSourceRegistration[] {
     paint: (ctx, state) => drawGridPhase(ctx, state, "axes"),
   }));
   add(new ChartSource({
-    id: "study-background", kind: "study", targetId: "pane:main:base", zOrder: -800,
-    paint: (ctx, state) => drawStudyBackgrounds(ctx, state),
-  }));
-  add(new ChartSource({
-    id: "study-band", kind: "study", targetId: "pane:main:base", zOrder: -700,
-    paint: (ctx, state) => drawStudyBands(ctx, state),
-  }));
-  add(new ChartSource({
     id: "series", kind: "series", targetId: "pane:main:base", zOrder: 0,
     items: SERIES_ITEMS, project: SERIES_PROJECT,
     paint: (ctx, state) => drawSeriesPhase(ctx, state),
     hitTest: (point, state, source, scope) => seriesHit(point, state, source, scope),
-  }));
-  add(new ChartSource({
-    id: "study-plots", kind: "study", targetId: "pane:main:base", zOrder: 10,
-    viewportFree: false, items: STUDY_ITEMS,
-    paint: (ctx, state) => drawStudyEvaluations(ctx, state),
-    hitTest: (point, state, source) => studyHit(point, state, source),
   }));
   add(new ChartSource({
     id: "drawings", kind: "drawing", targetId: "pane:main:drawings", zOrder: 100,

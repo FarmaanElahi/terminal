@@ -15,7 +15,7 @@ const study: StudyDefinition = {
   pane: "main",
   scale: "price",
   warmup: 0,
-  calculate: () => ({ plots: {} }),
+  calculate: () => ({ series: {} }),
 };
 
 describe("platform seams", () => {

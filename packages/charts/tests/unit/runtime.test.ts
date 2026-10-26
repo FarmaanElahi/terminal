@@ -100,10 +100,8 @@ describe("chart documents", () => {
     expect(parsed).toEqual(document);
   });
 
-  it("migrates drawing-only v0 documents and rejects invalid input", () => {
-    const migrated = parseChartDocument(JSON.stringify({ version: 0, byKey: { "NVDA|1D": [] } }));
-    expect(migrated?.version).toBe(1);
-    expect(migrated?.symbol).toBe("NVDA");
+  it("rejects old document schemas and invalid input", () => {
+    expect(parseChartDocument(JSON.stringify({ version: 0, byKey: { "NVDA|1D": [] } }))).toBeNull();
     expect(parseChartDocument("nope")).toBeNull();
     expect(parseChartDocument(JSON.stringify({ version: 99 }))).toBeNull();
   });

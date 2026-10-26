@@ -1,5 +1,12 @@
 # Study / scripting runtime: deferred decision
 
+> **Output-model notice:** The runtime seam and evaluation criteria in this
+> document remain useful. The “current output contract” section is historical:
+> optional per-plot OHLC arrays, single-value shape inference, and the old
+> `StudyResult` sidecar bag are removed by
+> [`docs/features/indicator/00-first-principles.md`](../../../docs/features/indicator/00-first-principles.md).
+> Do not implement a new indicator output family against this document.
+
 **Status: deliberately undecided.**
 The chart engine can ship its 41 built-in studies with native calculations. A scripting runtime is a separate product capability with its own license, security, compatibility, and operational risks. Do **not** block the chart recreation on this choice.
 

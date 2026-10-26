@@ -6,6 +6,7 @@ import {
   PANE_MIN_HEIGHT,
   addPaneRelative,
   addPaneScale,
+  chooseScaleSide,
   addStudyToPane,
   createEmptyPaneLayout,
   deletePane,
@@ -44,14 +45,15 @@ describe("pane layout contract", () => {
     const ema = result.studies.find((item) => item.id === "ema");
     const rsi = result.studies.find((item) => item.id === "rsi");
     expect(volume?.paneId).toBe(MAIN_PANE_ID);
-    expect(volume?.scaleId).toBeNull();
+    expect(volume?.scaleId).toBeTruthy();
+    expect(result.layout.panes[0]?.overlayScales?.vol?.id).toBe(volume?.scaleId);
     expect(ema?.paneId).not.toBe(MAIN_PANE_ID);
     expect(ema?.scaleId).toBeTruthy();
     expect(rsi?.paneId).not.toBe(ema?.paneId);
     const emaPane = result.layout.panes.find((pane) => pane.id === ema?.paneId);
-    expect(emaPane?.scales.find((scale) => scale.id === ema?.scaleId)?.mode).toBe("price");
+    expect(emaPane?.scales.find((scale) => scale.id === ema?.scaleId)?.domain).toBe("price");
     const rsiPane = result.layout.panes.find((pane) => pane.id === rsi?.paneId);
-    expect(rsiPane?.scales.find((scale) => scale.id === rsi?.scaleId)?.mode).toBe("bounded");
+    expect(rsiPane?.scales.find((scale) => scale.id === rsi?.scaleId)?.domain).toBe("bounded");
   });
 
   it("moves studies relatively, removes empty panes, and keeps the main pane", () => {
@@ -126,8 +128,8 @@ describe("pane layout contract", () => {
     );
     const pane = result.layout.panes.find((item) => item.id === result.studies[0]?.paneId)!;
     const right = pane.scales[0]!;
-    expect(scaleModeCompatible(right.mode, "price")).toBe(true);
-    expect(scaleModeCompatible(right.mode, "percent")).toBe(false);
+    expect(scaleModeCompatible(right, "price")).toBe(true);
+    expect(scaleModeCompatible(right, "percent")).toBe(false);
 
     const added = addPaneScale(result.layout, pane.id, "left", "percent");
     expect(added.layout.panes.find((item) => item.id === pane.id)?.scales).toHaveLength(2);
@@ -145,12 +147,19 @@ describe("pane layout contract", () => {
     );
     expect(noScale.studies[0]?.scaleId).toBeNull();
 
-    const pinned = setPaneScaleRange(noScale.layout, pane.id, added.scaleId, 10, 90);
-    expect(pinned.panes.find((item) => item.id === pane.id)?.scales[1]?.min).toBe(10);
+    const reattached = reconcilePaneLayout(
+      result.layout,
+      [{ ...result.studies[0]!, scale: "percent", scaleId: added.scaleId }],
+      getDefinition,
+    );
+    const percentScale = reattached.studies[0]?.scaleId;
+    if (!percentScale) throw new Error("expected percent scale");
+    const pinned = setPaneScaleRange(reattached.layout, pane.id, percentScale, 10, 90);
+    expect(pinned.panes.find((item) => item.id === pane.id)?.scales.find((item) => item.id === percentScale)?.manualRange?.min).toBe(10);
 
     const incompatible = reconcilePaneLayout(
-      noScale.layout,
-      [{ ...noScale.studies[0]!, scale: "percent", scaleId: right.id }],
+      reattached.layout,
+      [{ ...reattached.studies[0]!, scale: "percent", scaleId: right.id }],
       getDefinition,
     );
     expect(incompatible.studies[0]?.scaleId).not.toBe(right.id);
@@ -158,6 +167,73 @@ describe("pane layout contract", () => {
       .find((item) => item.id === incompatible.studies[0]?.paneId)
       ?.scales.find((scale) => scale.id === incompatible.studies[0]?.scaleId);
     expect(incompatibleScale?.mode).toBe("percent");
+  });
+
+  it("chooses the less-populated side and enforces eight visible scales", () => {
+    let layout = createEmptyPaneLayout();
+    const main = layout.panes[0]!;
+    expect(chooseScaleSide(main)).toBe("left");
+    for (let index = 0; index < 7; index += 1) {
+      const created = addPaneScale(layout, MAIN_PANE_ID, index % 2 === 0 ? "right" : "left", "price");
+      expect(created.scaleId).toBeTruthy();
+      layout = created.layout;
+    }
+    expect(layout.panes[0]?.scales).toHaveLength(8);
+    const ninth = addPaneScale(layout, MAIN_PANE_ID, "right", "price");
+    expect(ninth.scaleId).toBe("");
+    expect(ninth.layout.panes[0]?.scales).toHaveLength(8);
+  });
+
+  it("stores a main-pane volume source on a hidden overlay scale", () => {
+    const result = reconcilePaneLayout(
+      createEmptyPaneLayout(),
+      [study("vol", "volume", { pane: "main", scale: "volume" })],
+      getDefinition,
+    );
+    const main = result.layout.panes.find((pane) => pane.main);
+    const volume = result.studies[0];
+    expect(volume?.scaleId).toBeTruthy();
+    expect(main?.scales.some((scale) => scale.id === volume?.scaleId)).toBe(false);
+    expect(main?.overlayScales?.vol?.id).toBe(volume?.scaleId);
+    expect(main?.overlayScales?.vol?.axisVisible).toBe(false);
+    expect(main?.overlayScales?.vol?.domain).toBe("volume");
+  });
+
+  it("migrates a version-1 pane scale to the version-2 snapshot model", () => {
+    const v1 = {
+      version: 1,
+      panes: [{
+        id: "pane-1",
+        height: 200,
+        collapsed: false,
+        main: false,
+        studyIds: [],
+        scales: [{
+          id: "legacy-percent",
+          side: "right",
+          mode: "percent",
+          log: true,
+          min: 10,
+          max: 20,
+          scaleSeriesOnly: true,
+        }],
+      }],
+    };
+    const migrated = parsePaneLayout(
+      v1,
+      [study("ema-1", "ema", { paneId: "pane-1", pane: "separate", scale: "percent", scaleId: "legacy-percent" })],
+      getDefinition,
+    );
+    const scale = migrated.panes.find((pane) => pane.id === "pane-1")?.scales[0];
+    expect(migrated.version).toBe(2);
+    expect(scale).toMatchObject({
+      id: "legacy-percent",
+      domain: "price",
+      mode: "percent",
+      format: "percent",
+      manualRange: { min: 10, max: 20 },
+      scaleSeriesOnly: true,
+    });
   });
 
   it("honors an explicit No-scale choice for a volume pane", () => {

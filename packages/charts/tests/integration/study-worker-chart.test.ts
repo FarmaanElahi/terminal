@@ -6,6 +6,8 @@ import type { StudyWorkerRequest, StudyWorkerResponse, WorkerLike } from "../../
 import { evaluateStudyWorkerRequest } from "../../src/core/study-worker-runtime.js";
 import type { Bar } from "../../src/core/types.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
+import type { StudyOutputDraft } from "../../src/core/study-model/types.js";
 
 const bars: Bar[] = Array.from({ length: 24 }, (_, index) => ({
   t: Date.UTC(2024, 0, 1 + index),
@@ -60,13 +62,44 @@ function harness(options: { auto?: boolean; failPost?: boolean } = {}): WorkerHa
   };
 }
 
+function workerDraft(value: number): StudyOutputDraft {
+  return {
+    contractVersion: "atlas.study-output/1",
+    meta: { title: "SMA", overlay: true, legend: true },
+    barSpace: {
+      startIndex: 0,
+      endIndex: bars.length - 1,
+      startTime: bars[0]!.t,
+      endTime: bars[bars.length - 1]!.t,
+      intervalMs: bars[1]!.t - bars[0]!.t,
+      chartBarCount: bars.length,
+      completeness: "complete",
+    },
+    series: [{
+      id: "sma",
+      key: "sma",
+      title: "SMA",
+      pane: "price",
+      scale: "auto",
+      family: "value",
+      render: "line",
+      points: bars.map((bar) => ({ time: bar.t, value })),
+      style: { color: "#2962ff", width: 1.5, lineStyle: "solid" },
+    }],
+    markers: [],
+    overlays: [],
+    drawings: [],
+    barColors: [],
+    trades: [],
+    profiles: [],
+  };
+}
+
 function workerResponse(request: StudyWorkerRequest, value: number): StudyWorkerResponse {
   return {
     requestId: request.requestId,
-    result: {
-      result: { plots: { sma: { values: bars.map(() => value) } } },
-      meta: { runtime: "worker", version: "1.0.0", durationMs: 2 },
-    },
+    outputDraft: workerDraft(value),
+    durationMs: 2,
     warning: null,
   };
 }
@@ -105,7 +138,7 @@ describe("AtlasChart study worker wiring", () => {
     const evaluation = chart.getStudyEvaluations()[0]!;
     expect(evaluation.instance.id).toBe(id);
     expect(evaluation.error).toBeNull();
-    expect(evaluation.result.plots.sma?.values[0]).toBe(11);
+    expect(seriesMap(evaluation).sma?.values[0]).toBe(11);
     chart.destroy();
   });
 
@@ -123,7 +156,7 @@ describe("AtlasChart study worker wiring", () => {
     fake.respond(latest, workerResponse(latest, 222));
     await vi.waitFor(() => expect(chart.getStudyEvaluations()).toHaveLength(1));
 
-    const values = chart.getStudyEvaluations()[0]?.result.plots.sma?.values ?? [];
+    const values = seriesMap(chart.getStudyEvaluations()[0]).sma?.values ?? [];
     expect(values[0]).toBe(222);
     chart.destroy();
   });
@@ -157,14 +190,14 @@ describe("AtlasChart study worker wiring", () => {
   it("matches the native study result through the real worker runtime", async () => {
     const native = await readyChart();
     native.addStudy("sma", { length: 3 });
-    const expected = native.getStudyEvaluations()[0]?.result.plots.sma?.values;
+    const expected = seriesMap(native.getStudyEvaluations()[0]).sma?.values;
 
     const fake = harness({ auto: true });
     const workerChart = await readyChart(fake.worker);
     workerChart.addStudy("sma", { length: 3 });
     await vi.waitFor(() => expect(workerChart.getStudyEvaluations()).toHaveLength(1));
 
-    expect(workerChart.getStudyEvaluations()[0]?.result.plots.sma?.values).toEqual(expected);
+    expect(seriesMap(workerChart.getStudyEvaluations()[0]).sma?.values).toEqual(expected);
     native.destroy();
     workerChart.destroy();
   });

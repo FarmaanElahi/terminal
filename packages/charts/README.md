@@ -20,6 +20,9 @@ Atlas does not bundle third-party chart code, fonts, or assets.
 | `@terminal/charts/study-worker` | worker | Optional study-evaluation worker entry for `AtlasChartOptions.studyWorker` |
 
 `core` has no DOM dependency. `browser` and `render` require Canvas 2D.
+`study-worker` is the optional native-study worker entry; pass it through
+`AtlasChartOptions.studyWorker`. Streaming-capable script engines open their
+persistent session before the first tick; there is no static chart mode.
 The package currently exports TypeScript source, following the
 `@terminal/shared` convention, and is consumed by the workspace bundler.
 
@@ -123,16 +126,16 @@ packages/charts/
   src/chart.ts    AtlasChart controller, input, commands, events
   src/browser.ts  Browser-only public exports
   src/index.ts    Convenience export of core + browser
-  demo/           Meridian reference shell (plain ESM JS, not product code)
+  (Meridian demo lives in packages/charts-demo)
   tests/unit/     DOM-free deterministic unit suites
   tests/integration/ Cross-module pipeline and stress suites
-  scripts/        Self-contained demo build + Playwright verification
+  scripts/        Parity tooling
   docs/           Architecture, rendering, phases, testing, UI, risks, runtime
 ```
 
-The demo is deliberately outside `src/` and outside the package exports. It is
-a consumer of the engine, not part of the public library surface. It stays in
-plain ESM JavaScript so the shell does not blur the package's typed source.
+The Meridian demo is a separate consumer package, `@terminal/charts-demo`.
+It is not part of `@terminal/charts` exports or source, and it is the only
+place that bundles the PineTS addon and AGPL runtime.
 
 ## Develop
 
@@ -148,12 +151,13 @@ Or run the pieces:
 ```bash
 pnpm --filter @terminal/charts typecheck
 pnpm --filter @terminal/charts test
-pnpm --filter @terminal/charts demo:check
+pnpm --filter @terminal/charts-demo demo:check
 ```
 
-`demo:build` writes `packages/charts/dist/atlas-chart.html`, a self-contained,
-minified artifact with the bundled engine, shell, and CSS. It opens directly
-from `file://`; no development server is required.
+`demo:build` writes `packages/charts-demo/dist/atlas-chart.html`, a
+self-contained, minified artifact with the bundled engine, Meridian shell,
+Pine engine, and CSS. The demo package is separate so the chart core stays
+engine-only and PineTS/AGPL never enters `@terminal/charts`.
 
 `demo:verify` drives the built artifact with Playwright and checks the initial
 paint, pan, zoom, crosshair, all fourteen drawing tools, keyboard-only drawing,

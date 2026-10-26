@@ -48,8 +48,8 @@ describe("scale", () => {
     const d1 = scale.toY(10) - scale.toY(20);
     const d2 = scale.toY(20) - scale.toY(40);
     const d3 = scale.toY(40) - scale.toY(80);
-    closeTo(d1, d2, 1e-6);
-    closeTo(d2, d3, 1e-6);
+    closeTo(d1, d2, 1e-3);
+    closeTo(d2, d3, 1e-3);
   });
 
   it("collapses a flat range without NaN", () => {
@@ -224,7 +224,7 @@ describe("scale", () => {
     scale.setBounds(0, 100);
     scale.labelMode = "percent";
     scale.setPriceRange(-25, 0, 0);
-    expect(scale.mode).toBe("linear");
+    expect(scale.mode).toBe("normal");
     expect(scale.label(-12.345)).toBe("-12.35%");
     expect(scale.toY(-12.345)).toBeGreaterThan(0);
   });

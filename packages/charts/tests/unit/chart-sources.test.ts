@@ -89,21 +89,18 @@ function scopeFor(chart: AtlasChart, state: RenderState, targetId: string): Rend
 }
 
 describe("stage-A chart sources", () => {
-  it("registers grid/axis/series/studies/drawings/overlay in stack order", async () => {
+  it("registers core chart sources in stack order", async () => {
     const chart = await readyChart();
     expect(chart.chartSources.map((entry) => entry.source.id)).toEqual([
       "grid",
       "axis",
-      "study-background",
-      "study-band",
       "series",
-      "study-plots",
       "drawings",
       "price-lines",
       "crosshair",
     ]);
     const base = chart.registry.viewsForTarget("pane:main:base").map((entry) => entry.sourceId);
-    expect(base).toEqual(["study-background", "study-band", "series", "study-plots"]);
+    expect(base).toEqual(["series"]);
     const top = chart.registry.viewsForTarget("pane:main:top").map((entry) => entry.sourceId);
     expect(top).toEqual(["price-lines", "crosshair"]);
     chart.destroy();

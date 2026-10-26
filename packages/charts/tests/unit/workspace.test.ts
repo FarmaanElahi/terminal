@@ -113,6 +113,32 @@ describe("workspace layout state", () => {
     expect(restored?.cells[2]?.viewport).toEqual({ firstBar: 42.5, barSpacing: 9.25, rightOffset: 4 });
   });
 
+  it("persists script references and declaration props without source", () => {
+    const state = createWorkspaceState({
+      defaultCell: {
+        studyInstances: [
+          {
+            id: "script-1",
+            type: "script:pine:sma",
+            script: { engine: "pine", scriptId: "sma", revision: "3" },
+            inputs: { length: 20 },
+            props: { overlay: true },
+          },
+        ],
+      },
+    });
+    const raw = serializeWorkspaceState(state);
+    expect(raw).not.toContain("//@version");
+    const restored = parseWorkspaceState(raw);
+    expect(restored?.cells[0]?.studyInstances[0]).toMatchObject({
+      id: "script-1",
+      type: "script:pine:sma",
+      script: { engine: "pine", scriptId: "sma", revision: "3" },
+      inputs: { length: 20 },
+      props: { overlay: true },
+    });
+  });
+
   it("persists per-cell legend collapse state", () => {
     let state = resizeWorkspace(createWorkspaceState(), "2x2");
     expect(state.cells.every((cell) => cell.legendCollapsed === false)).toBe(true);
@@ -182,33 +208,6 @@ describe("workspace default studies", () => {
     expect(typesOf(grown.cells[2]!)).toEqual(["volume"]);
   });
 
-  it("migrates the old separate-pane volume default to the main band", () => {
-    const legacy = {
-      version: 1,
-      layout: "1x1",
-      activeCellId: "cell-1",
-      cells: [{
-        id: "cell-1",
-        symbol: "NVDA",
-        timeframe: "1D",
-        chartType: "candle",
-        studyInstances: [{
-          id: "volume-default",
-          type: "volume",
-          inputs: {},
-          visible: true,
-          pane: "separate",
-          scale: "volume",
-        }],
-        settings: { appearance: { volumeUp: "#ff0000", volumeOpacity: 0.3 } },
-      }],
-    };
-    const restored = parseWorkspaceState(JSON.stringify(legacy));
-    expect(restored?.cells[0]?.studyInstances[0]?.pane).toBe("main");
-    expect(restored?.cells[0]?.studyInstances[0]?.scale).toBe("volume");
-    expect("volumeUp" in (restored?.cells[0]?.settings.appearance ?? {})).toBe(false);
-    expect("volumeOpacity" in (restored?.cells[0]?.settings.appearance ?? {})).toBe(false);
-  });
 });
 
 describe("workspace synchronization", () => {

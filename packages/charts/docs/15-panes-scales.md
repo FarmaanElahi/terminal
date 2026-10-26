@@ -1,5 +1,9 @@
 # Panes and scales
 
+> **Historical:** this document describes the previous pane/scale contract. The
+> canonical scale contract is now
+> [`docs/features/scale/`](../../../docs/features/scale/README.md).
+
 This document describes the frozen pane/scale contract implemented in `packages/charts`. The model is DOM-free (`src/core/pane-layout.ts`); the renderer, chart controller and reference shell consume it.
 
 ## Pane model

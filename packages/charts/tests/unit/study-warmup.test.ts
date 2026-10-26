@@ -5,6 +5,7 @@ import { studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
 import { studyPlotWarmup } from "../../src/core/study-types.js";
 import type { StudyContext, StudyEvaluation } from "../../src/core/study-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 const bars = generateDailyBars("NVDA", 400);
 const context: StudyContext = {
@@ -17,7 +18,7 @@ const context: StudyContext = {
 const engine = new StudyEngine();
 
 function firstFinite(evaluation: StudyEvaluation, plotId: string): number {
-  const values = evaluation.result.plots[plotId]?.values ?? [];
+  const values = seriesMap(evaluation)[plotId]?.values ?? [];
   return values.findIndex((value) => value != null && Number.isFinite(value));
 }
 
@@ -53,6 +54,6 @@ describe("study warm-up metadata and behavior", () => {
     expect(firstFinite(evaluation, "k")).toBe(27);
     expect(firstFinite(evaluation, "d")).toBe(29);
     // The old implementation emitted a synthetic 50 at the first RSI value.
-    expect(evaluation.result.plots.k?.values[14] ?? null).toBeNull();
+    expect(seriesMap(evaluation).k?.values[14] ?? null).toBeNull();
   });
 });

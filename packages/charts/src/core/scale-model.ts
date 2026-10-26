@@ -1,12 +1,9 @@
 /**
- * Pure price-scale model for the T02 parity work.
+ * Pure scale transforms and formatting helpers.
  *
- * This module deliberately has no DOM, chart, renderer, pane-layout, or
- * persistence dependencies. It defines the value-space types and pure
- * transforms that Step 2 can wire into the chart controller.
- *
- * The legacy `PriceScale` class in `scale.ts` remains the active runtime for
- * Step 1. `ScaleMode` uses `"normal"`; Step 2 maps legacy `"linear"` to it.
+ * The runtime scale is `PriceScale` in `scale.ts`. This module deliberately has
+ * no DOM, chart, renderer, pane-layout, or persistence dependencies; it holds
+ * the value-space math that the scale and tests share.
  */
 
 export type ScaleMode = "normal" | "log" | "percent" | "indexed100";
@@ -24,7 +21,7 @@ export interface LogFormula {
   coordOffset: number;
 }
 
-/** Default TradingView log formula for normal price bases. */
+/** Default log formula for normal price bases. */
 export const DEFAULT_LOG_FORMULA: Readonly<LogFormula> = Object.freeze({
   logicalOffset: 4,
   coordOffset: 1e-4,
@@ -92,84 +89,6 @@ export interface ScaleMargins {
   bottom: number;
 }
 
-export interface ScaleCapabilities {
-  log: boolean;
-  percent: boolean;
-  indexed100: boolean;
-  lock: boolean;
-}
-
-export interface PriceScaleState {
-  id: string;
-  paneId: string;
-  side: ScaleSide;
-  mode: ScaleMode;
-  autoScale: boolean;
-  /** TV `autoScaleDisabled`: prevents the A control from enabling autoscale. */
-  autoScaleDisabled: boolean;
-  /** TV "Scale price chart only": exclude studies/overlays from autoscale. */
-  scaleSeriesOnly: boolean;
-  invertScale: boolean;
-  alignLabels: boolean;
-  lockPriceToBarRatio: boolean;
-  /** Capability flags; lock/PnF force auto and disable these modes. */
-  capabilities: ScaleCapabilities;
-  margins: ScaleMargins;
-  /** Raw price units. `null` means autoscale. Never projected. */
-  manualRange: ScaleRange | null;
-  /** Formatting is independent of the transform. */
-  format: PriceFormat;
-}
-
-export interface TimeScaleState {
-  /** Default 6, clamped to 0.5..width/2. */
-  barSpacing: number;
-  /** Bars after the last bar; default 10. */
-  rightOffset: number;
-  /** Optional percentage right offset (default 5) when enabled. */
-  rightOffsetPercent?: number;
-}
-
-export interface ScaleTick {
-  /** Logical value on the current scale. */
-  logical: number;
-  /** Price after inverse transform. */
-  price: number;
-  /** Coordinate from the ScaleView implementation. */
-  y: number;
-  label: string;
-  /** TradingView-style emphasis for round tick values. */
-  bold?: boolean;
-}
-
-export interface AxisLabelView {
-  kind: "last" | "secondary" | "crosshair";
-  y: number;
-  /** Main last-price chips may carry up to three lines. */
-  lines: readonly string[];
-  /** Off-screen policy is unresolved; see T02-scales §5.4. */
-  offscreen: boolean;
-  sourceId?: string;
-}
-
-/**
- * Runtime projection contract. Implementations own mapping and tick/label
- * layout; Step 2 supplies the chart-backed view.
- */
-export interface ScaleView {
-  state: PriceScaleState;
-  bounds: { top: number; height: number };
-  /** Derived from state + visible sources + margins; never persisted. */
-  logicalRange: ScaleRange;
-  toY(price: number): number;
-  fromY(y: number): number;
-  /** First valid value at/right of the first visible bar. */
-  base: number | null;
-  ticks(targetPx: number): ScaleTick[];
-  label(price: number): string;
-  labels(): AxisLabelView[];
-}
-
 export type ModeChangeEffect =
   | "none"
   | "force-autoscale"
@@ -178,8 +97,7 @@ export type ModeChangeEffect =
   | "convert-through-price";
 
 /**
- * Documented TradingView mode-conversion policy, encoded as pure metadata.
- * Step 2 wires this into the chart; Step 1 only exposes it.
+ * Mode-conversion policy for a manual range.
  *
  * - entering percent/indexed forces autoscale and discards a manual range;
  * - leaving percent/indexed converts the current range but does not restore

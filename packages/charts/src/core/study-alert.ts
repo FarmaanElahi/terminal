@@ -11,13 +11,14 @@ import {
 import { SYMBOL_INFO, symbolSession } from "./data.js";
 import { parseTimeframe } from "./timeframe.js";
 import { studyRegistry } from "./study-definitions.js";
-import { studyPlotIsAlertable, studyPlotIsAlertableForInstance } from "./study-types.js";
-import type { StudyDefinition, StudyEvaluation, StudyInstance } from "./study-types.js";
+import { normalizeStudyPlotType, studyPlotIsAlertable } from "./study-types.js";
+import { calculateNativeStudyOutput } from "../study-native/adapter.js";
+import type { StudyEvaluation, StudyInstance, StudySchema } from "./study-types.js";
 import type { Bar, VisibleRange } from "./types.js";
 
 /** Inputs that affect study math. Presentation inputs (color) are excluded. */
 export function studyInputsForAlert(
-  definition: StudyDefinition,
+  definition: StudySchema,
   instance: StudyInstance,
 ): AlertStudyInputs {
   const inputs: AlertStudyInputs = {};
@@ -29,7 +30,7 @@ export function studyInputsForAlert(
   return inputs;
 }
 
-export function studyInputsHash(definition: StudyDefinition, instance: StudyInstance): string {
+export function studyInputsHash(definition: StudySchema, instance: StudyInstance): string {
   return computeStudyInputsHash(definition.id, studyInputsForAlert(definition, instance));
 }
 
@@ -52,7 +53,7 @@ export function createStudyPlotOperand(
 
 /** Stable anchor identity for anchored studies; empty for ordinary studies. */
 export function studyAlertAnchorId(
-  definition: StudyDefinition,
+  definition: StudySchema,
   instance: StudyInstance,
 ): string | null {
   if (definition.viewportDependency !== "anchor") return null;
@@ -80,8 +81,19 @@ export function studyInstancePlotIsAlertable(
   ) {
     return false;
   }
-  const plot = evaluation.result.plots[plotId];
-  return studyPlotIsAlertableForInstance(evaluation.definition, evaluation.instance, plotId, plot);
+  if (evaluation.instance.visible === false) return false;
+  const plot = evaluation.output?.series.find((series) => series.key === plotId)
+    ?? evaluation.output?.series.find((series) => series.id === plotId);
+  if (!plot) return false;
+  const schema = evaluation.definition.plots.find((item) => item.id === plotId);
+  if (!schema) return false;
+  const override = evaluation.instance.plots?.[plotId];
+  if (override?.visible === false) return false;
+  return studyPlotIsAlertable(
+    schema,
+    undefined,
+    override?.type ? normalizeStudyPlotType(override.type) : undefined,
+  );
 }
 
 export function alertIsInChartScope(
@@ -141,7 +153,9 @@ export function createStudyPlotResolver(): StudyPlotResolver {
       }));
       const visible: VisibleRange = { from: 0, to: Math.max(0, bars.length - 1) };
       try {
-        const result = definition.calculate(
+        const result = calculateNativeStudyOutput(
+          definition,
+          { id: request.studyType, type: request.studyType, inputs: { ...request.inputs } },
           {
             bars,
             symbol: symbolInfo,
@@ -149,9 +163,10 @@ export function createStudyPlotResolver(): StudyPlotResolver {
             session: symbolSession(request.symbol),
             visible,
           },
-          { ...request.inputs },
         );
-        const plot = result.plots[request.plotId];
+        const plot = result.output.series.find(
+          (series) => series.key === request.plotId || series.id === request.plotId,
+        );
         const schema = definition.plots.find((item) => item.id === request.plotId);
         if (!plot || !schema) {
           return {
@@ -161,7 +176,7 @@ export function createStudyPlotResolver(): StudyPlotResolver {
             },
           };
         }
-        if (!studyPlotIsAlertable(schema, plot)) {
+        if (plot.family !== "value") {
           return {
             error: {
               code: "invalid-inputs",
@@ -170,7 +185,7 @@ export function createStudyPlotResolver(): StudyPlotResolver {
           };
         }
         return {
-          values: plot.values ?? [],
+          values: plot.points.map((point) => point.value),
           inputsHash: computeStudyInputsHash(request.studyType, request.inputs),
         };
       } catch (error) {

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import { STUDY_DEFINITIONS, STUDY_DEFINITIONS as defs, StudyRegistry, studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
-import type { StudyContext, StudyDefinition, StudyInstance, StudyResult, StudyRuntime, StudyRuntimeResult } from "../../src/core/study-types.js";
+import type { NativeSeriesData, StudyContext, StudyDefinition, StudyInstance, StudyRuntime, StudyRuntimeResult } from "../../src/core/study-types.js";
+import { seriesMap } from "../helpers/study-output.js";
 import type { Bar } from "../../src/core/types.js";
 
 function bars(length: number): Bar[] {
@@ -61,16 +62,9 @@ function expectValuesClose(actual: unknown, expected: unknown, path = "root"): v
   expect(actual, path).toEqual(expected);
 }
 
-function values(result: StudyResult): unknown {
+function values(result: Record<string, NativeSeriesData>): unknown {
   return Object.fromEntries(
-    Object.entries(result.plots).map(([id, plot]) => [id, {
-      values: plot.values,
-      colors: plot.colors,
-      open: plot.open,
-      high: plot.high,
-      low: plot.low,
-      close: plot.close,
-    }]),
+    Object.entries(result).map(([id, data]) => [id, { values: data.values, colors: data.colors }]),
   );
 }
 
@@ -91,13 +85,13 @@ describe("incremental study tail", () => {
       engine.evaluateOne(call, context(first));
       const tailAppend = engine.evaluateOne(call, context(appended));
       const fullAppend = new StudyEngine().evaluateOne(call, context(appended));
-      expectValuesClose(values(tailAppend.result), values(fullAppend.result), `${definition.id} append`);
+      expectValuesClose(values(seriesMap(tailAppend)), values(seriesMap(fullAppend)), `${definition.id} append`);
 
       const replaceEngine = new StudyEngine();
       replaceEngine.evaluateOne(call, context(first));
       const tailReplace = replaceEngine.evaluateOne(call, context(replaced));
       const fullReplace = new StudyEngine().evaluateOne(call, context(replaced));
-      expectValuesClose(values(tailReplace.result), values(fullReplace.result), `${definition.id} replace`);
+      expectValuesClose(values(seriesMap(tailReplace)), values(seriesMap(fullReplace)), `${definition.id} replace`);
     }
   });
 
@@ -116,7 +110,7 @@ describe("incremental study tail", () => {
       tailLookback: () => 3,
       calculate: (ctx) => {
         lengths.push(ctx.bars.length);
-        return { plots: { p: { values: ctx.bars.map((bar) => bar.c) } } };
+        return { series: { p: { values: ctx.bars.map((bar) => bar.c) } } };
       },
     };
     const registry = new StudyRegistry([definition]);
@@ -143,7 +137,7 @@ describe("incremental study tail", () => {
       warmup: 0,
       calculate: (ctx) => {
         lengths.push(ctx.bars.length);
-        return { plots: { p: { values: ctx.bars.map((bar) => bar.c) } } };
+        return { series: { p: { values: ctx.bars.map((bar) => bar.c) } } };
       },
     };
     const engine = new StudyEngine({ registry: new StudyRegistry([definition]) });

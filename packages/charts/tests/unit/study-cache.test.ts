@@ -31,7 +31,7 @@ const definition: StudyDefinition = {
   scale: "price",
   warmup: 0,
   calculate: (context) => ({
-    plots: { value: { values: context.bars.map((bar) => bar.c) } },
+    series: { value: { values: context.bars.map((bar) => bar.c) } },
   }),
 };
 
@@ -40,7 +40,7 @@ function makeRuntime(): StudyRuntime {
     id: "spy",
     version: "1",
     execute: vi.fn((): StudyRuntimeResult => ({
-      result: { plots: { value: { values: bars.map((bar) => bar.c) } } },
+      result: { series: { value: { values: bars.map((bar) => bar.c) } } },
       meta: { runtime: "spy", version: "1", durationMs: 0 },
     })),
   };

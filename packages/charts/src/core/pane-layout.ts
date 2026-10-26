@@ -1,31 +1,23 @@
 /**
- * DOM-free pane/scale layout contract.
+ * DOM-free pane layout contract.
  *
- * Panes are ordered top-to-bottom and never named in the UI. A pane exists only
- * while it contains at least one study; the main price pane is the sole
- * non-removable pane. Heights are pixel hints normalized against the current
- * chart cell, with a scroll extent when the minimum stack exceeds the cell.
+ * A pane owns its visible scales, hidden overlay scales, and source ids. The
+ * main pane always exists. Heights are pixel hints normalized against the
+ * current chart cell, with a scroll extent when the minimum stack exceeds the
+ * cell.
  */
 
 import { effectiveStudyConfig } from "./study-types.js";
-import type { StudyDefinition, StudyInstance, StudyScale } from "./study-types.js";
-import type { PaneScaleMode, PaneScaleSide } from "./types.js";
+import type { StudyInstance, StudyScale, StudySchema } from "./study-types.js";
+import type { ScaleMode, ScaleRange, ScaleSide } from "./scale-model.js";
+import type {
+  PriceScaleFormat,
+  PriceScaleSnapshot,
+  ScaleDomain,
+} from "./scale-source.js";
+import type { PaneScaleMode } from "./types.js";
 
-export interface PaneScaleState {
-  id: string;
-  side: PaneScaleSide;
-  mode: PaneScaleMode;
-  /** Use logarithmic projection for price/percent scales. */
-  log: boolean;
-  /**
-   * Manual range in **raw price units** (Step 2). Null means autoscale.
-   * Legacy documents stored projected units here; T10 owns the migration.
-   */
-  min: number | null;
-  max: number | null;
-  /** Exclude studies/overlays from this scale's autoscale. Default false. */
-  scaleSeriesOnly?: boolean;
-}
+export type PaneScaleState = PriceScaleSnapshot;
 
 export interface PaneState {
   id: string;
@@ -34,11 +26,15 @@ export interface PaneState {
   collapsed: boolean;
   main: boolean;
   studyIds: string[];
+  /** Visible scales only. Overlay scales live in overlayScales. */
   scales: PaneScaleState[];
+  /** Hidden overlay scales keyed by source id. */
+  overlayScales?: Record<string, PaneScaleState>;
+  mainSourceId?: string | null;
 }
 
 export interface PaneLayoutState {
-  version: 1;
+  version: 2;
   panes: PaneState[];
 }
 
@@ -49,11 +45,14 @@ export interface PaneLayoutMetrics {
 }
 
 export const MAIN_PANE_ID = "main";
+export const MAIN_SERIES_SOURCE_ID = "_seriesId";
+export const MAIN_SCALE_ID = "scale-main-price";
 export const PANE_MIN_HEIGHT = 72;
 export const PANE_HEADER_HEIGHT = 26;
 export const PANE_GAP = 0;
 export const PANE_SCALE_AXIS_WIDTH = 64;
 export const PANE_SCALE_AXIS_WIDTH_COMPACT = 56;
+export const PANE_VISIBLE_SCALE_LIMIT = 8;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -67,17 +66,90 @@ function finite(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-export function paneScaleMode(mode: StudyScale): PaneScaleMode {
-  return mode;
+function copyScale(scale: PriceScaleSnapshot): PriceScaleSnapshot {
+  return {
+    ...scale,
+    margins: { ...scale.margins },
+    manualRange: scale.manualRange ? { ...scale.manualRange } : null,
+    ...(scale.overlay
+      ? {
+          overlay: {
+            ...scale.overlay,
+            ...(scale.overlay.fixedRange ? { fixedRange: { ...scale.overlay.fixedRange } } : {}),
+          },
+        }
+      : {}),
+  };
 }
 
-export function scaleModeCompatible(scaleMode: PaneScaleMode, studyMode: StudyScale): boolean {
-  return scaleMode === studyMode;
+export function createScaleSnapshot(
+  id: string,
+  side: ScaleSide,
+  domain: ScaleDomain,
+  mode: ScaleMode = "normal",
+  format: PriceScaleFormat = "price",
+  axisVisible = true,
+): PriceScaleSnapshot {
+  return {
+    id,
+    side,
+    mode,
+    format,
+    domain,
+    axisVisible,
+    mainSourceId: null,
+    alignLabels: true,
+    autoScale: true,
+    lockScale: false,
+    scaleSeriesOnly: false,
+    invert: false,
+    margins: { top: 0.1, bottom: 0.08 },
+    manualRange: null,
+  };
+}
+
+export function studyScaleSpec(mode: StudyScale): {
+  domain: ScaleDomain;
+  mode: ScaleMode;
+  format: PriceScaleFormat;
+} {
+  switch (mode) {
+    case "percent":
+      return { domain: "price", mode: "percent", format: "percent" };
+    case "bounded":
+      return { domain: "bounded", mode: "normal", format: "number" };
+    case "volume":
+      return { domain: "volume", mode: "normal", format: "volume" };
+    case "price":
+    default:
+      return { domain: "price", mode: "normal", format: "price" };
+  }
+}
+
+export function scaleModeCompatible(scale: PriceScaleSnapshot, studyMode: StudyScale): boolean {
+  switch (studyMode) {
+    case "percent":
+      return scale.domain === "price" && scale.mode === "percent";
+    case "bounded":
+      return scale.domain === "bounded";
+    case "volume":
+      return scale.domain === "volume";
+    case "price":
+    default:
+      return scale.domain === "price" && (scale.mode === "normal" || scale.mode === "log");
+  }
+}
+
+export function paneScaleMode(mode: StudyScale): StudyScale {
+  return mode;
 }
 
 function uniqueScaleId(layout: PaneLayoutState, prefix: string): string {
   const used = new Set<string>();
-  for (const pane of layout.panes) for (const scale of pane.scales) used.add(scale.id);
+  for (const pane of layout.panes) {
+    for (const scale of pane.scales) used.add(scale.id);
+    for (const scale of Object.values(pane.overlayScales ?? {})) used.add(scale.id);
+  }
   let index = 1;
   let id = `${prefix}-${index}`;
   while (used.has(id)) {
@@ -87,8 +159,30 @@ function uniqueScaleId(layout: PaneLayoutState, prefix: string): string {
   return id;
 }
 
-function createScale(layout: PaneLayoutState, prefix: string, side: PaneScaleSide, mode: PaneScaleMode): PaneScaleState {
-  return { id: uniqueScaleId(layout, prefix), side, mode, log: false, min: null, max: null, scaleSeriesOnly: false };
+export function paneVisibleScales(pane: PaneState): PriceScaleSnapshot[] {
+  return pane.scales.filter((scale) => scale.axisVisible !== false);
+}
+
+export function paneOverlayScales(pane: PaneState): PriceScaleSnapshot[] {
+  return Object.values(pane.overlayScales ?? {});
+}
+
+export function paneAllScales(pane: PaneState): PriceScaleSnapshot[] {
+  return [...pane.scales, ...paneOverlayScales(pane)];
+}
+
+export function visibleScaleCount(pane: PaneState): number {
+  return pane.scales.filter((scale) => scale.axisVisible !== false).length;
+}
+
+export function chooseScaleSide(pane: PaneState): ScaleSide {
+  const left = pane.scales.filter((scale) => scale.axisVisible !== false && scale.side === "left").length;
+  const right = pane.scales.filter((scale) => scale.axisVisible !== false && scale.side === "right").length;
+  return left < right ? "left" : "right";
+}
+
+export function canCreateVisibleScale(pane: PaneState): boolean {
+  return visibleScaleCount(pane) < PANE_VISIBLE_SCALE_LIMIT;
 }
 
 export function createMainPane(): PaneState {
@@ -98,12 +192,14 @@ export function createMainPane(): PaneState {
     collapsed: false,
     main: true,
     studyIds: [],
-    scales: [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null, scaleSeriesOnly: false }],
+    scales: [createScaleSnapshot(MAIN_SCALE_ID, "right", "price", "normal", "price")],
+    overlayScales: {},
+    mainSourceId: MAIN_SERIES_SOURCE_ID,
   };
 }
 
 export function createEmptyPaneLayout(): PaneLayoutState {
-  return { version: 1, panes: [createMainPane()] };
+  return { version: 2, panes: [createMainPane()] };
 }
 
 export function nextPaneId(layout: PaneLayoutState): string {
@@ -126,58 +222,132 @@ export function scaleById(
   paneId: string,
   scaleId: string,
 ): PaneScaleState | null {
-  return paneById(layout, paneId)?.scales.find((scale) => scale.id === scaleId) ?? null;
+  const pane = paneById(layout, paneId);
+  if (!pane) return null;
+  return pane.scales.find((scale) => scale.id === scaleId)
+    ?? pane.overlayScales?.[scaleId]
+    ?? Object.values(pane.overlayScales ?? {}).find((scale) => scale.id === scaleId)
+    ?? null;
 }
 
-export function addPaneScale(
+function addScaleSnapshot(
   layout: PaneLayoutState,
   paneId: string,
-  side: PaneScaleSide,
-  mode: PaneScaleMode,
+  scale: PriceScaleSnapshot,
+  overlayKey?: string,
 ): { layout: PaneLayoutState; scaleId: string } {
   const pane = paneById(layout, paneId);
   if (!pane) return { layout, scaleId: "" };
-  const scale = createScale(layout, `scale-${paneId}-${side}`, side, mode);
   return {
     layout: {
       ...layout,
-      panes: layout.panes.map((item) =>
-        item.id === paneId ? { ...item, scales: [...item.scales, scale] } : item,
-      ),
+      panes: layout.panes.map((item) => {
+        if (item.id !== paneId) return item;
+        if (overlayKey) {
+          return {
+            ...item,
+            overlayScales: { ...(item.overlayScales ?? {}), [overlayKey]: scale },
+          };
+        }
+        return { ...item, scales: [...item.scales, scale] };
+      }),
     },
     scaleId: scale.id,
   };
 }
 
-function compatibleScale(pane: PaneState, mode: PaneScaleMode, requestedId?: string | null): PaneScaleState | null {
+export function addPaneScale(
+  layout: PaneLayoutState,
+  paneId: string,
+  side: ScaleSide,
+  mode: StudyScale,
+): { layout: PaneLayoutState; scaleId: string } {
+  const pane = paneById(layout, paneId);
+  if (!pane || !canCreateVisibleScale(pane)) return { layout, scaleId: "" };
+  const spec = studyScaleSpec(mode);
+  const scale = createScaleSnapshot(
+    uniqueScaleId(layout, `scale-${paneId}-${side}`),
+    side,
+    spec.domain,
+    spec.mode,
+    spec.format,
+  );
+  return addScaleSnapshot(layout, paneId, scale);
+}
+
+function addOverlayScale(
+  layout: PaneLayoutState,
+  paneId: string,
+  sourceId: string,
+  mode: StudyScale,
+): { layout: PaneLayoutState; scaleId: string } {
+  const pane = paneById(layout, paneId);
+  if (!pane) return { layout, scaleId: "" };
+  const existing = pane.overlayScales?.[sourceId];
+  if (existing) return { layout, scaleId: existing.id };
+  const spec = studyScaleSpec(mode);
+  const scale = createScaleSnapshot(
+    uniqueScaleId(layout, `scale-overlay-${paneId}`),
+    "right",
+    spec.domain,
+    spec.mode,
+    spec.format,
+    false,
+  );
+  scale.overlay = { heightFraction: 0.25, normalization: "visible-max" };
+  scale.mainSourceId = sourceId;
+  return addScaleSnapshot(layout, paneId, scale, sourceId);
+}
+
+function compatibleScale(
+  pane: PaneState,
+  studyMode: StudyScale,
+  requestedId?: string | null,
+): PriceScaleSnapshot | null {
   if (requestedId) {
-    const requested = pane.scales.find((scale) => scale.id === requestedId);
-    if (requested && scaleModeCompatible(requested.mode, mode)) return requested;
+    const requested = paneAllScales(pane).find((scale) => scale.id === requestedId);
+    if (requested && scaleModeCompatible(requested, studyMode)) return requested;
   }
-  return pane.scales.find((scale) => scaleModeCompatible(scale.mode, mode)) ?? null;
+  return paneAllScales(pane).find((scale) => scaleModeCompatible(scale, studyMode)) ?? null;
 }
 
 function ensureStudyScale(
   layout: PaneLayoutState,
   pane: PaneState,
   study: StudyInstance,
-  mode: PaneScaleMode,
+  mode: StudyScale,
   band: boolean,
   forceScale = false,
 ): { layout: PaneLayoutState; scaleId: string | null } {
-  if (band) return { layout, scaleId: null };
   if (study.noScale === true) return { layout, scaleId: null };
+  if (band) {
+    return addOverlayScale(layout, pane.id, study.id, mode);
+  }
   if (study.scaleId === null && !forceScale) return { layout, scaleId: null };
+
   const existing = compatibleScale(pane, mode, study.scaleId);
   if (existing) return { layout, scaleId: existing.id };
-  const created = addPaneScale(layout, pane.id, "right", mode);
-  return { layout: created.layout, scaleId: created.scaleId };
+
+  if (canCreateVisibleScale(pane)) {
+    const side = chooseScaleSide(pane);
+    const spec = studyScaleSpec(mode);
+    const scale = createScaleSnapshot(
+      uniqueScaleId(layout, `scale-${pane.id}-${side}`),
+      side,
+      spec.domain,
+      spec.mode,
+      spec.format,
+    );
+    scale.mainSourceId = study.id;
+    return addScaleSnapshot(layout, pane.id, scale);
+  }
+  return addOverlayScale(layout, pane.id, study.id, mode);
 }
 
 function studyPlacement(
   layout: PaneLayoutState,
   study: StudyInstance,
-  definition: StudyDefinition | null,
+  definition: StudySchema | null,
 ): { layout: PaneLayoutState; paneId: string; scaleId: string | null } {
   const initialConfig = definition ? effectiveStudyConfig(study, definition) : null;
   let paneId = study.paneId && paneById(layout, study.paneId) ? study.paneId : "";
@@ -207,6 +377,8 @@ function studyPlacement(
       main: false,
       studyIds: [],
       scales: [],
+      overlayScales: {},
+      mainSourceId: null,
     };
     nextLayout = { ...nextLayout, panes: [...nextLayout.panes, pane] };
     paneId = newId;
@@ -217,45 +389,92 @@ function studyPlacement(
     pane: pane.main ? "main" : "separate",
   };
   const config = definition ? effectiveStudyConfig(probe, definition) : null;
-  const mode: PaneScaleMode = config?.scale ?? study.scale ?? "price";
+  const mode: StudyScale = config?.scale ?? study.scale ?? "price";
   const band = pane.main && (config?.band ?? false);
-  // A volume study in the main band carries `scaleId: null` because the band
-  // uses private normalization. Moving it into a pane must create a real pane
-  // scale rather than interpreting that null as an explicit No-scale choice.
+  // A legacy main-band volume source may carry scaleId: null. Moving it into a
+  // real pane must create a volume scale, not become an explicit No Scale.
   const forceScale = !pane.main && definition?.band === true && study.scaleId === null && study.noScale !== true;
   const scaleResult = ensureStudyScale(nextLayout, pane, probe, mode, band, forceScale);
   nextLayout = scaleResult.layout;
   return { layout: nextLayout, paneId, scaleId: scaleResult.scaleId };
 }
 
+function paneMainSource(pane: PaneState, studies: readonly StudyInstance[]): string | null {
+  if (pane.main) return MAIN_SERIES_SOURCE_ID;
+  return studies.find((study) => study.paneId === pane.id)?.id ?? null;
+}
+
+function cleanupLayout(
+  layout: PaneLayoutState,
+  studies: readonly StudyInstance[],
+): PaneLayoutState {
+  const byId = new Map(studies.map((study) => [study.id, study]));
+  const panes = layout.panes
+    .map((pane) => {
+      const ids = pane.studyIds.filter((id) => byId.has(id));
+      const referenced = new Set(ids.map((id) => byId.get(id)?.scaleId).filter((id): id is string => !!id));
+      const scales = pane.scales.filter(
+        (scale) => scale.id === MAIN_SCALE_ID || referenced.has(scale.id),
+      );
+      const overlay = Object.fromEntries(
+        Object.entries(pane.overlayScales ?? {}).filter(
+          ([sourceId, scale]) => ids.includes(sourceId) && referenced.has(scale.id),
+        ),
+      );
+      return {
+        ...pane,
+        studyIds: ids,
+        scales,
+        overlayScales: overlay,
+        mainSourceId: paneMainSource({ ...pane, studyIds: ids }, studies),
+      };
+    })
+    .filter((pane) => pane.main || pane.studyIds.length > 0);
+  return { ...layout, panes };
+}
+
 /**
  * Reconcile study membership after add/remove/config changes. Empty non-main
- * panes are removed, scale assignments are repaired, and every study receives
- * a paneId/scaleId. Maximize state is intentionally not part of this state.
+ * panes and unreferenced scales are removed, and every study receives a
+ * paneId/scaleId.
  */
 export function reconcilePaneLayout(
   input: PaneLayoutState | null | undefined,
   studies: readonly StudyInstance[],
-  getDefinition: (type: string) => StudyDefinition | null | undefined,
+  getDefinition: (type: string) => StudySchema | null | undefined,
 ): { layout: PaneLayoutState; studies: StudyInstance[] } {
-  let layout: PaneLayoutState = input?.version === 1
-    ? { version: 1, panes: input.panes.map((pane) => ({ ...pane, studyIds: [], scales: pane.scales.map((scale) => ({ ...scale })) })) }
+  let layout: PaneLayoutState = input?.version === 2
+    ? {
+        version: 2,
+        panes: input.panes.map((pane) => ({
+          ...pane,
+          studyIds: [],
+          scales: pane.scales.map(copyScale),
+          overlayScales: Object.fromEntries(
+            Object.entries(pane.overlayScales ?? {}).map(([key, scale]) => [key, copyScale(scale)]),
+          ),
+        })),
+      }
     : createEmptyPaneLayout();
   if (!layout.panes.some((pane) => pane.id === MAIN_PANE_ID)) {
     layout = { ...layout, panes: [createMainPane(), ...layout.panes] };
   }
   layout = {
     ...layout,
-    panes: layout.panes.map((pane) => ({
-      ...pane,
-      main: pane.id === MAIN_PANE_ID,
-      studyIds: [],
-      scales: pane.main
+    panes: layout.panes.map((pane) => {
+      const scales = pane.main
         ? pane.scales.length
           ? pane.scales
-          : [{ id: "scale-main-price", side: "right", mode: "price", log: false, min: null, max: null, scaleSeriesOnly: false }]
-        : pane.scales,
-    })),
+          : [createScaleSnapshot(MAIN_SCALE_ID, "right", "price", "normal", "price")]
+        : pane.scales;
+      return {
+        ...pane,
+        main: pane.id === MAIN_PANE_ID,
+        studyIds: [],
+        scales,
+        overlayScales: pane.overlayScales ?? {},
+      };
+    }),
   };
   const updated: StudyInstance[] = [];
   for (const study of studies) {
@@ -276,10 +495,7 @@ export function reconcilePaneLayout(
     updated.push(nextStudy);
     pane.studyIds.push(study.id);
   }
-  layout = {
-    ...layout,
-    panes: layout.panes.filter((pane) => pane.main || pane.studyIds.length > 0),
-  };
+  layout = cleanupLayout(layout, updated);
   return { layout, studies: updated };
 }
 
@@ -298,6 +514,8 @@ export function addPaneRelative(
     main: false,
     studyIds: [],
     scales: [],
+    overlayScales: {},
+    mainSourceId: null,
   };
   const index = layout.panes.indexOf(pane);
   const panes = [...layout.panes];
@@ -309,15 +527,19 @@ export function removeStudyFromPanes(layout: PaneLayoutState, studyId: string): 
   return {
     ...layout,
     panes: layout.panes
-      .map((pane) => ({ ...pane, studyIds: pane.studyIds.filter((id) => id !== studyId) }))
+      .map((pane) => ({
+        ...pane,
+        studyIds: pane.studyIds.filter((id) => id !== studyId),
+        overlayScales: Object.fromEntries(
+          Object.entries(pane.overlayScales ?? {}).filter(([sourceId]) => sourceId !== studyId),
+        ),
+      }))
       .filter((pane) => pane.main || pane.studyIds.length > 0),
   };
 }
 
 export function addStudyToPane(layout: PaneLayoutState, studyId: string, paneId: string): PaneLayoutState {
   if (!paneById(layout, paneId)) return layout;
-  // Detach first without pruning so an empty destination pane survives until
-  // the study has been inserted.
   const detached: PaneLayoutState = {
     ...layout,
     panes: layout.panes.map((pane) => ({
@@ -443,24 +665,27 @@ export function setPaneScaleRange(
   min: number | null,
   max: number | null,
 ): PaneLayoutState {
+  // Manual range in **raw price units**; projected values are derived.
+  const manualRange: ScaleRange | null =
+    min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)
+      ? null
+      : { min, max };
   return {
     ...layout,
-    panes: layout.panes.map((pane) =>
-      pane.id === paneId
-        ? {
-            ...pane,
-            scales: pane.scales.map((scale) =>
-              scale.id === scaleId
-                ? {
-                    ...scale,
-                    min: min == null || !Number.isFinite(min) ? null : min,
-                    max: max == null || !Number.isFinite(max) ? null : max,
-                  }
-                : scale,
-            ),
-          }
-        : pane,
-    ),
+    panes: layout.panes.map((pane) => {
+      if (pane.id !== paneId) return pane;
+      const update = (scale: PriceScaleSnapshot): PriceScaleSnapshot =>
+        scale.id === scaleId
+          ? { ...scale, manualRange, autoScale: manualRange === null }
+          : scale;
+      return {
+        ...pane,
+        scales: pane.scales.map(update),
+        overlayScales: Object.fromEntries(
+          Object.entries(pane.overlayScales ?? {}).map(([key, scale]) => [key, update(scale)]),
+        ),
+      };
+    }),
   };
 }
 
@@ -509,7 +734,12 @@ export function setPaneScaleLog(
             ...pane,
             scales: pane.scales.map((scale) =>
               scale.id === scaleId
-                ? { ...scale, log: log === true, min: null, max: null }
+                ? {
+                    ...scale,
+                    mode: log && scale.domain === "price" ? "log" : "normal",
+                    manualRange: null,
+                    autoScale: true,
+                  }
                 : scale,
             ),
           }
@@ -575,39 +805,141 @@ export function normalizePaneHeights(
   };
 }
 
+function parseScale(value: unknown): PriceScaleSnapshot | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  const side: ScaleSide = value.side === "left" ? "left" : "right";
+  const mode: ScaleMode =
+    value.mode === "log" || value.mode === "percent" || value.mode === "indexed100"
+      ? value.mode
+      : "normal";
+  const format: PriceScaleFormat =
+    value.format === "percent" || value.format === "volume" || value.format === "number"
+      ? value.format
+      : "price";
+  const domain: ScaleDomain =
+    value.domain === "ratio" || value.domain === "volume" || value.domain === "bounded" || value.domain === "flag"
+      ? value.domain
+      : "price";
+  const manualRange = isRecord(value.manualRange)
+    && typeof value.manualRange.min === "number"
+    && Number.isFinite(value.manualRange.min)
+    && typeof value.manualRange.max === "number"
+    && Number.isFinite(value.manualRange.max)
+    && value.manualRange.max > value.manualRange.min
+    ? { min: value.manualRange.min, max: value.manualRange.max }
+    : null;
+  const overlay = isRecord(value.overlay)
+    ? {
+        heightFraction: clamp(finite(value.overlay.heightFraction, 0.25), 0.05, 0.5),
+        normalization: value.overlay.normalization === "fixed" ? "fixed" as const : "visible-max" as const,
+        ...(isRecord(value.overlay.fixedRange)
+          && typeof value.overlay.fixedRange.min === "number"
+          && typeof value.overlay.fixedRange.max === "number"
+          ? { fixedRange: { min: value.overlay.fixedRange.min, max: value.overlay.fixedRange.max } }
+          : {}),
+      }
+    : undefined;
+  return {
+    id: value.id,
+    side,
+    mode,
+    format,
+    domain,
+    axisVisible: value.axisVisible !== false,
+    ...(overlay ? { overlay } : {}),
+    mainSourceId: typeof value.mainSourceId === "string" ? value.mainSourceId : null,
+    alignLabels: value.alignLabels !== false,
+    autoScale: value.autoScale !== false && manualRange === null,
+    lockScale: value.lockScale === true,
+    scaleSeriesOnly: value.scaleSeriesOnly === true,
+    invert: value.invert === true,
+    margins: isRecord(value.margins)
+      ? {
+          top: clamp(finite(value.margins.top, 0.1), 0, 0.3),
+          bottom: clamp(finite(value.margins.bottom, 0.08), 0, 0.3),
+        }
+      : { top: 0.1, bottom: 0.08 },
+    manualRange,
+  };
+}
+
+function migrateV1Scale(value: unknown): PriceScaleSnapshot | null {
+  if (!isRecord(value) || typeof value.id !== "string") return null;
+  const oldMode = value.mode === "percent" || value.mode === "bounded" || value.mode === "volume"
+    ? value.mode
+    : "price";
+  const spec = studyScaleSpec(oldMode);
+  const log = value.log === true && oldMode === "price";
+  const manualRange = typeof value.min === "number"
+    && Number.isFinite(value.min)
+    && typeof value.max === "number"
+    && Number.isFinite(value.max)
+    && value.max > value.min
+    ? { min: value.min, max: value.max }
+    : null;
+  return {
+    id: value.id,
+    side: value.side === "left" ? "left" : "right",
+    mode: log ? "log" : spec.mode,
+    format: spec.format,
+    domain: spec.domain,
+    axisVisible: true,
+    mainSourceId: typeof value.mainSourceId === "string" ? value.mainSourceId : null,
+    alignLabels: true,
+    autoScale: manualRange === null,
+    lockScale: false,
+    scaleSeriesOnly: value.scaleSeriesOnly === true,
+    invert: false,
+    margins: { top: 0.1, bottom: 0.08 },
+    manualRange,
+  };
+}
+
+function copyPane(pane: PaneState): PaneState {
+  return {
+    ...pane,
+    studyIds: [],
+    scales: pane.scales.map(copyScale),
+    overlayScales: Object.fromEntries(
+      Object.entries(pane.overlayScales ?? {}).map(([key, scale]) => [key, copyScale(scale)]),
+    ),
+  };
+}
+
 export function parsePaneLayout(
   value: unknown,
   studies: readonly StudyInstance[],
-  getDefinition: (type: string) => StudyDefinition | null | undefined,
+  getDefinition: (type: string) => StudySchema | null | undefined,
 ): PaneLayoutState {
-  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.panes)) {
+  if (!isRecord(value) || !Array.isArray(value.panes)) {
     return reconcilePaneLayout(createEmptyPaneLayout(), studies, getDefinition).layout;
   }
+  const version = value.version === 1 ? 1 : 2;
   const panes: PaneState[] = [];
   const usedPaneIds = new Set<string>();
   for (const raw of value.panes.slice(0, 100)) {
     if (!isRecord(raw) || typeof raw.id !== "string" || usedPaneIds.has(raw.id)) continue;
     usedPaneIds.add(raw.id);
-    const scales: PaneScaleState[] = [];
+    const scales: PriceScaleSnapshot[] = [];
     const usedScaleIds = new Set<string>();
     if (Array.isArray(raw.scales)) {
       for (const rawScale of raw.scales.slice(0, 32)) {
-        if (!isRecord(rawScale) || typeof rawScale.id !== "string" || usedScaleIds.has(rawScale.id)) continue;
-        const side = rawScale.side === "left" ? "left" : "right";
-        const mode =
-          rawScale.mode === "percent" || rawScale.mode === "bounded" || rawScale.mode === "volume"
-            ? rawScale.mode
-            : "price";
-        usedScaleIds.add(rawScale.id);
-        scales.push({
-          id: rawScale.id,
-          side,
-          mode,
-          log: rawScale.log === true,
-          min: typeof rawScale.min === "number" && Number.isFinite(rawScale.min) ? rawScale.min : null,
-          max: typeof rawScale.max === "number" && Number.isFinite(rawScale.max) ? rawScale.max : null,
-          scaleSeriesOnly: rawScale.scaleSeriesOnly === true,
-        });
+        const scale = version === 1 ? migrateV1Scale(rawScale) : parseScale(rawScale);
+        if (!scale || usedScaleIds.has(scale.id)) continue;
+        usedScaleIds.add(scale.id);
+        scales.push(scale);
+      }
+    }
+    const overlayScales: Record<string, PriceScaleSnapshot> = {};
+    if (isRecord(raw.overlayScales)) {
+      for (const [sourceId, rawScale] of Object.entries(raw.overlayScales).slice(0, 32)) {
+        const scale = version === 1
+          ? (isRecord(rawScale) ? migrateV1Scale(rawScale) : null)
+          : parseScale(rawScale);
+        if (scale && !usedScaleIds.has(scale.id)) {
+          usedScaleIds.add(scale.id);
+          overlayScales[sourceId] = scale;
+        }
       }
     }
     panes.push({
@@ -617,11 +949,15 @@ export function parsePaneLayout(
       main: raw.id === MAIN_PANE_ID,
       studyIds: [],
       scales,
+      overlayScales,
+      mainSourceId: typeof raw.mainSourceId === "string" ? raw.mainSourceId : null,
     });
   }
   const layout: PaneLayoutState = {
-    version: 1,
+    version: 2,
     panes: panes.length ? panes : [createMainPane()],
   };
   return reconcilePaneLayout(layout, studies, getDefinition).layout;
 }
+
+export { copyPane as copyPaneState };

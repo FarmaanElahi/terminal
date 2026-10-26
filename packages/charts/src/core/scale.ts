@@ -1,6 +1,26 @@
 import { clamp, formatCompact, formatPrice, formatPercent, formatTimeTickLabel, niceTicks } from "./utils.js";
 import { parseClock, zonedParts } from "./session.js";
 import { isSecondsTimeframe, timeframeUnit } from "./timeframe.js";
+import {
+  EMPTY_SCALE_RANGE,
+  isValidBaseValue,
+  logFormulaForBase,
+  logicalToPrice,
+  normalizeScaleRange,
+  priceToLogical,
+  type ScaleMargins,
+  type ScaleMode,
+  type ScaleRange,
+  type ScaleSide,
+} from "./scale-model.js";
+import type {
+  ModeLeaseState,
+  PriceScaleFormat,
+  PriceScaleSnapshot,
+  ScaleDomain,
+  ScaleOverlaySpec,
+  ScaleSource,
+} from "./scale-source.js";
 import type {
   Bar,
   ChartLayout,
@@ -13,163 +33,545 @@ import type {
   VisibleRange,
 } from "./types.js";
 
+export type {
+  ModeLeaseState,
+  PriceScaleFormat,
+  PriceScaleSnapshot,
+  ScaleDomain,
+  ScaleOverlaySpec,
+  ScaleSource,
+} from "./scale-source.js";
+
 /**
- * Price -> pixel mapping. The scale always interpolates linearly over a
- * *transformed* range; `mode` changes the transform:
- *   linear  : value = price
- *   log     : value = ln(price)
- *   percent : value = (price / base - 1) * 100
- * This keeps toY/fromY to a single pair of formulas and makes percent scaling
- * anchor-able to the first visible bar.
+ * Standard price scale.
+ *
+ * The scale owns its sources, projection mode, label format, visibility, raw
+ * manual range, and projected pixel range. It deliberately has no chart or
+ * renderer dependency: a pane owns the scale, and a renderer paints its axis.
  */
+export type PriceScaleOptions = Partial<Omit<PriceScaleSnapshot, "id">> & {
+  id?: string;
+};
+
+function normalizeScaleMode(mode: ScaleMode | PriceScaleMode): ScaleMode {
+  return mode === "linear" ? "normal" : mode;
+}
+
+function normalizedOverlay(spec: ScaleOverlaySpec): ScaleOverlaySpec {
+  const fixed = spec.fixedRange
+    ? normalizeScaleRange(spec.fixedRange.min, spec.fixedRange.max) ?? undefined
+    : undefined;
+  return {
+    ...spec,
+    heightFraction: clamp(spec.heightFraction, 0.05, 0.5),
+    fixedRange: fixed,
+  };
+}
+
+function copyRange(range: ScaleRange | null): ScaleRange | null {
+  return range ? { min: range.min, max: range.max } : null;
+}
+
 export class PriceScale {
+  readonly id: string;
+  side: ScaleSide;
+  mode: ScaleMode = "normal";
+  format: PriceScaleFormat = "price";
+  domain: ScaleDomain = "price";
+
+  /** Hidden overlays have no axis view and do not consume a visible-scale slot. */
+  axisVisible = true;
+  overlay?: ScaleOverlaySpec;
+
+  sources: ScaleSource[] = [];
+  mainSourceId: string | null = null;
+
+  autoScale = true;
+  lockScale = false;
+  scaleSeriesOnly = false;
+  invert = false;
+  alignLabels = true;
+  margins: ScaleMargins = { top: 0.1, bottom: 0.08 };
+
+  /** Raw units. `null` means autoscale. Never projected. */
+  manualRange: ScaleRange | null = null;
+
+  /** Projected pixel range. Derived; never persisted. */
   top = 0;
   height = 1;
   min = 0;
   max = 1;
-  mode: PriceScaleMode = "linear";
+
+  /** Percent/indexed reference for the current frame. Derived. */
   base: number | null = null;
-  /** Format labels as prices, percentages, or compact volume independently of the transform. */
-  labelMode: "price" | "percent" | "volume" = "price";
-  /** True after a user drag-to-scale operation. */
-  manual = false;
-  /** Monotonic projection revision for render-cache keys. */
   revision = 0;
+
+  private _paneTop = 0;
+  private _paneHeight = 1;
+  private _lease: ModeLeaseState | null = null;
+
+  constructor(options: PriceScaleOptions = {}) {
+    this.id = options.id ?? "scale-main-price";
+    this.side = options.side ?? "right";
+    this.mode = normalizeScaleMode(options.mode ?? "normal");
+    this.format = options.format ?? "price";
+    this.domain = options.domain ?? "price";
+    this.axisVisible = options.axisVisible ?? !options.overlay;
+    this.overlay = options.overlay ? normalizedOverlay(options.overlay) : undefined;
+    this.mainSourceId = options.mainSourceId ?? null;
+    this.autoScale = options.autoScale ?? true;
+    this.lockScale = options.lockScale ?? false;
+    this.scaleSeriesOnly = options.scaleSeriesOnly ?? false;
+    this.invert = options.invert ?? false;
+    this.alignLabels = options.alignLabels ?? true;
+    if (options.margins) this.setMargins(options.margins.top, options.margins.bottom);
+    if (options.manualRange) {
+      const range = normalizeScaleRange(options.manualRange.min, options.manualRange.max);
+      if (range) {
+        this.manualRange = range;
+        this.autoScale = false;
+        this._setProjectedFromRaw(range, "range", 0, 0);
+      }
+    }
+    this._applyGeometry();
+  }
+
+  /**
+   * Compatibility alias for the old formatter field. New code should use
+   * `format`.
+   */
+  get labelMode(): "price" | "percent" | "volume" {
+    return this.format === "number" ? "price" : this.format;
+  }
+
+  set labelMode(value: "price" | "percent" | "volume") {
+    this.setFormat(value);
+  }
+
+  /** Compatibility projection of auto/manual state. */
+  get manual(): boolean {
+    return !this.autoScale || this.manualRange !== null;
+  }
+
+  set manual(value: boolean) {
+    if (value) this.autoScale = false;
+    else this.clearManualRange();
+  }
 
   private _touch(): void {
     this.revision += 1;
   }
 
-  setBounds(top: number, height: number): void {
-    if (this.top !== top || this.height !== Math.max(1, height)) this._touch();
-    this.top = top;
-    this.height = Math.max(1, height);
+  private _applyGeometry(): void {
+    const paneHeight = Math.max(1, this._paneHeight);
+    if (this.overlay) {
+      const height = Math.max(1, paneHeight * clamp(this.overlay.heightFraction, 0.05, 0.5));
+      this.top = this._paneTop + paneHeight - height;
+      this.height = height;
+    } else {
+      this.top = this._paneTop;
+      this.height = paneHeight;
+    }
   }
 
-  setMode(mode: PriceScaleMode, base: number | null = null): void {
-    const nextBase = mode === "percent" ? base : null;
-    if (this.mode !== mode || this.base !== nextBase) this._touch();
+  setBounds(top: number, height: number): void {
+    const nextTop = Number.isFinite(top) ? top : this._paneTop;
+    const nextHeight = Math.max(1, Number.isFinite(height) ? height : this._paneHeight);
+    const changed = this._paneTop !== nextTop || this._paneHeight !== nextHeight;
+    this._paneTop = nextTop;
+    this._paneHeight = nextHeight;
+    const beforeTop = this.top;
+    const beforeHeight = this.height;
+    this._applyGeometry();
+    if (changed || beforeTop !== this.top || beforeHeight !== this.height) this._touch();
+  }
+
+  setPaneGeometry(top: number, height: number): void {
+    this.setBounds(top, height);
+  }
+
+  setOverlay(overlay: ScaleOverlaySpec | undefined): void {
+    this.overlay = overlay ? normalizedOverlay(overlay) : undefined;
+    if (overlay) this.axisVisible = false;
+    this._applyGeometry();
+    this._touch();
+  }
+
+  setFormat(format: PriceScaleFormat): void {
+    if (this.format === format) return;
+    this.format = format;
+    this._touch();
+  }
+
+  setMargins(top: number, bottom: number): void {
+    let nextTop = clamp(Number.isFinite(top) ? top : this.margins.top, 0, 0.3);
+    let nextBottom = clamp(Number.isFinite(bottom) ? bottom : this.margins.bottom, 0, 0.3);
+    if (nextTop + nextBottom > 0.95) {
+      const scale = 0.95 / (nextTop + nextBottom);
+      nextTop *= scale;
+      nextBottom *= scale;
+    }
+    if (this.margins.top !== nextTop || this.margins.bottom !== nextBottom) {
+      this.margins = { top: nextTop, bottom: nextBottom };
+      this._touch();
+    }
+  }
+
+  setMode(mode: ScaleMode | PriceScaleMode, base: number | null = null): void {
+    this._lease = null;
+    this._applyMode(normalizeScaleMode(mode), base);
+  }
+
+  private _applyMode(mode: ScaleMode, base: number | null): void {
+    const nextBase = mode === "percent" || mode === "indexed100" ? base : null;
+    const changed = this.mode !== mode || this.base !== nextBase;
     this.mode = mode;
     this.base = nextBase;
-  }
-
-  project(price: number): number {
-    if (this.mode === "log") return Math.log(Math.max(price, 1e-9));
-    if (this.mode === "percent") {
-      const base = this.base && Math.abs(this.base) > 1e-9 ? this.base : price;
-      return (price / base - 1) * 100;
+    if (this.manualRange) {
+      const projected = this._projectRange(this.manualRange);
+      if (projected) {
+        this.min = projected.min;
+        this.max = projected.max;
+      } else {
+        this.manualRange = null;
+        this.autoScale = true;
+      }
     }
-    return price;
+    if (changed) this._touch();
   }
 
-  unproject(value: number): number {
-    if (this.mode === "log") return Math.exp(value);
-    if (this.mode === "percent") {
-      const base = this.base && Math.abs(this.base) > 1e-9 ? this.base : 1;
-      return (value / 100 + 1) * base;
+  leaseMode(ownerId: string, mode: ScaleMode, format: PriceScaleFormat): void {
+    if (!ownerId) return;
+    if (!this._lease) {
+      this._lease = {
+        owners: new Set<string>(),
+        restoreMode: this.mode,
+        restoreFormat: this.format,
+      };
     }
-    return value;
+    this._lease.owners.add(ownerId);
+    this._applyMode(normalizeScaleMode(mode), this.base);
+    this.format = format;
+    this._touch();
   }
 
-  /**
-   * Autoscale using TradingView-style margins expressed as fractions of pane
-   * height. The data range occupies `1 - topFraction - bottomFraction` of the
-   * pane; the rest is padding above/below.
-   */
+  releaseMode(ownerId: string): boolean {
+    const lease = this._lease;
+    if (!lease || !lease.owners.has(ownerId)) return false;
+    lease.owners.delete(ownerId);
+    if (lease.owners.size > 0) return true;
+    this._lease = null;
+    this._applyMode(lease.restoreMode, this.base);
+    this.format = lease.restoreFormat;
+    this._touch();
+    return true;
+  }
+
+  attach(source: ScaleSource): void {
+    if (!source.id) throw new Error("Scale source must have an id");
+    if (this.sources.some((item) => item.id === source.id)) {
+      throw new Error(`Scale source already attached: ${source.id}`);
+    }
+    if (source.domain !== this.domain) {
+      throw new Error(`Source ${source.id} domain ${source.domain} is incompatible with ${this.domain}`);
+    }
+    this.sources.push(source);
+    if (!this.mainSourceId) this.mainSourceId = source.id;
+    this._touch();
+  }
+
+  detach(sourceId: string): boolean {
+    const index = this.sources.findIndex((source) => source.id === sourceId);
+    if (index < 0) return false;
+    this.sources.splice(index, 1);
+    if (this.mainSourceId === sourceId) {
+      this.mainSourceId = this.sources[0]?.id ?? null;
+    }
+    this._touch();
+    return true;
+  }
+
+  setMainSource(sourceId: string | null): boolean {
+    if (sourceId !== null && !this.sources.some((source) => source.id === sourceId)) return false;
+    if (this.mainSourceId !== sourceId) {
+      this.mainSourceId = sourceId;
+      this._touch();
+    }
+    return true;
+  }
+
+  setAutoScale(enabled: boolean): void {
+    if (!enabled) {
+      if (!this.manualRange) {
+        const raw = this._currentRawRange();
+        if (raw) this.manualRange = raw;
+      }
+      this.autoScale = false;
+      this.lockScale = false;
+      this._touch();
+      return;
+    }
+    const changed = !this.autoScale || this.manualRange !== null || this.lockScale;
+    this.autoScale = true;
+    this.manualRange = null;
+    this.lockScale = false;
+    if (changed) this._touch();
+  }
+
+  setLockScale(enabled: boolean): void {
+    if (this.lockScale === enabled) return;
+    this.lockScale = enabled;
+    this._touch();
+  }
+
+  setScaleSeriesOnly(enabled: boolean): void {
+    if (this.scaleSeriesOnly === enabled) return;
+    this.scaleSeriesOnly = enabled;
+    this._touch();
+  }
+
+  setInvert(enabled: boolean): void {
+    if (this.invert === enabled) return;
+    this.invert = enabled;
+    this._touch();
+  }
+
+  setAlignLabels(enabled: boolean): void {
+    if (this.alignLabels === enabled) return;
+    this.alignLabels = enabled;
+    this._touch();
+  }
+
+  /** Autoscale with margins expressed as fractions of pane height. */
   setPriceRangeWithHeightMargins(
     minPrice: number,
     maxPrice: number,
     topFraction = 0.1,
     bottomFraction = 0.08,
   ): void {
-    let lo = this.project(minPrice);
-    let hi = this.project(maxPrice);
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-      lo = 0;
-      hi = 1;
-    }
-    if (hi < lo) [lo, hi] = [hi, lo];
-    if (hi - lo < 1e-9) {
-      const delta = Math.max(Math.abs(lo) * 0.02, 0.5);
-      lo -= delta;
-      hi += delta;
-    }
-    const top = clamp(topFraction, 0, 0.3);
-    const bottom = clamp(bottomFraction, 0, 0.3);
-    const visible = Math.max(0.05, 1 - top - bottom);
-    const range = hi - lo;
-    this.min = lo - (range * bottom) / visible;
-    this.max = hi + (range * top) / visible;
-    this.manual = false;
-    this._touch();
+    this._setAutoscaleState();
+    const range = normalizeScaleRange(minPrice, maxPrice);
+    if (!range) return;
+    this._setProjectedFromRaw(range, "height", topFraction, bottomFraction);
   }
 
-  /** Give the scale a price range. Padding is a fraction of the range. */
+  /** Legacy range-padding autoscale; padding is a fraction of the raw range. */
   setPriceRange(minPrice: number, maxPrice: number, padding = 0.08): void {
-    this.setPriceRangeWithMargins(minPrice, maxPrice, padding * 100, padding * 100);
+    this._setAutoscaleState();
+    const range = normalizeScaleRange(minPrice, maxPrice);
+    if (!range) return;
+    this._setProjectedFromRaw(range, "padding", padding, padding);
   }
 
-  /**
-   * Autoscale with independent top/bottom margins expressed as percentages of
-   * the visible price range. Manual ranges use setManualRange and are untouched.
-   */
+  /** Legacy asymmetric range-padding autoscale, in percent of the range. */
   setPriceRangeWithMargins(
     minPrice: number,
     maxPrice: number,
     topPercent = 20,
     bottomPercent = 20,
   ): void {
-    let lo = this.project(minPrice);
-    let hi = this.project(maxPrice);
+    this._setAutoscaleState();
+    const range = normalizeScaleRange(minPrice, maxPrice);
+    if (!range) return;
+    this._setProjectedFromRaw(
+      range,
+      "padding",
+      clamp(topPercent, 0, 100) / 100,
+      clamp(bottomPercent, 0, 100) / 100,
+    );
+  }
+
+  private _setAutoscaleState(): void {
+    this.autoScale = true;
+    this.manualRange = null;
+    this.lockScale = false;
+  }
+
+  private _projectRange(range: ScaleRange): ScaleRange | null {
+    const lo = this.project(range.min);
+    const hi = this.project(range.max);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+    return lo <= hi ? { min: lo, max: hi } : { min: hi, max: lo };
+  }
+
+  private _setProjectedFromRaw(
+    raw: ScaleRange,
+    layout: "range" | "padding" | "height",
+    top: number,
+    bottom: number,
+  ): void {
+    const projected = this._projectRange(raw);
+    let lo = projected ? projected.min : raw.min;
+    let hi = projected ? projected.max : raw.max;
     if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-      lo = 0;
-      hi = 1;
+      lo = EMPTY_SCALE_RANGE.min;
+      hi = EMPTY_SCALE_RANGE.max;
     }
     if (hi < lo) [lo, hi] = [hi, lo];
-    if (hi - lo < 1e-9) {
+    const span = hi - lo;
+    if (span < 1e-9) {
       const delta = Math.max(Math.abs(lo) * 0.02, 0.5);
       lo -= delta;
       hi += delta;
     }
-    const range = hi - lo;
-    const top = Math.max(0, Math.min(100, topPercent)) / 100;
-    const bottom = Math.max(0, Math.min(100, bottomPercent)) / 100;
-    this.min = lo - range * bottom;
-    this.max = hi + range * top;
-    this.manual = false;
+    const dataSpan = hi - lo;
+    if (layout === "height") {
+      const topFraction = clamp(top, 0, 0.3);
+      const bottomFraction = clamp(bottom, 0, 0.3);
+      const visible = Math.max(0.05, 1 - topFraction - bottomFraction);
+      this.min = lo - (dataSpan * bottomFraction) / visible;
+      this.max = hi + (dataSpan * topFraction) / visible;
+    } else {
+      const topFraction = clamp(top, 0, 1);
+      const bottomFraction = clamp(bottom, 0, 1);
+      this.min = lo - dataSpan * bottomFraction;
+      this.max = hi + dataSpan * topFraction;
+    }
     this._touch();
   }
 
-  /** User-driven vertical zoom or pan; survives autoscale until cleared. */
+  private _currentRawRange(): ScaleRange | null {
+    if (!Number.isFinite(this.min) || !Number.isFinite(this.max) || this.max <= this.min) return null;
+    return normalizeScaleRange(this.unproject(this.min), this.unproject(this.max));
+  }
+
+  /** User-driven vertical zoom or pan. Stored in raw units. */
   setManualRange(minPrice: number, maxPrice: number, padding = 0): void {
-    this.setPriceRange(minPrice, maxPrice, padding);
-    this.manual = true;
+    const range = normalizeScaleRange(minPrice, maxPrice);
+    if (!range) return;
+    let min = range.min;
+    let max = range.max;
+    if (padding > 0) {
+      const delta = (max - min) * padding;
+      min -= delta;
+      max += delta;
+    }
+    this.manualRange = { min, max };
+    this.autoScale = false;
+    this.lockScale = false;
+    this._setProjectedFromRaw(this.manualRange, "range", 0, 0);
   }
 
   clearManualRange(): void {
-    if (this.manual) this._touch();
-    this.manual = false;
+    const changed = !this.autoScale || this.manualRange !== null || this.lockScale;
+    this.autoScale = true;
+    this.manualRange = null;
+    this.lockScale = false;
+    if (changed) this._touch();
+  }
+
+  /** Canonical name for returning to autoscale. */
+  resetRange(): void {
+    this.clearManualRange();
+  }
+
+  /** Recompute the projected range from sources, manual state, or overlay policy. */
+  recalculate(visible: VisibleRange): void {
+    if (this.lockScale) return;
+    if (this.overlay) {
+      this._recalculateOverlay(visible);
+      return;
+    }
+    if (this.manualRange) {
+      this._setProjectedFromRaw(this.manualRange, "range", 0, 0);
+      return;
+    }
+    if (!this.autoScale) return;
+
+    const eligible = this._eligibleSources();
+    const ranges = eligible
+      .map((source) => {
+        const range = source.rawRange(visible);
+        return range ? normalizeScaleRange(range.min, range.max) : null;
+      })
+      .filter((range): range is ScaleRange => range !== null);
+
+    this.base = this.mode === "percent" || this.mode === "indexed100"
+      ? this._resolveBase(eligible, visible)
+      : null;
+
+    if (!ranges.length) {
+      this._setProjectedFromRaw({ min: 0, max: 1 }, "height", this.margins.top, this.margins.bottom);
+      return;
+    }
+    const raw = ranges.reduce(
+      (acc, range) => ({ min: Math.min(acc.min, range.min), max: Math.max(acc.max, range.max) }),
+      { min: Infinity, max: -Infinity },
+    );
+    this._setProjectedFromRaw(raw, "height", this.margins.top, this.margins.bottom);
+  }
+
+  private _recalculateOverlay(visible: VisibleRange): void {
+    const ranges = this._eligibleSources()
+      .map((source) => source.rawRange(visible))
+      .filter((range): range is ScaleRange => range !== null);
+    let max = 0;
+    for (const range of ranges) {
+      if (Number.isFinite(range.max)) max = Math.max(max, range.max);
+      if (Number.isFinite(range.min)) max = Math.max(max, range.min);
+    }
+    this.base = null;
+    this.autoScale = true;
+    this.manualRange = null;
+    this._setProjectedFromRaw({ min: 0, max: Math.max(max, 1) }, "range", 0, 0);
+  }
+
+  private _eligibleSources(): ScaleSource[] {
+    const eligible = this.sources.filter((source) => source.visible && source.domain === this.domain);
+    if (!this.scaleSeriesOnly) return eligible;
+    return eligible.filter((source) => source.id === this.mainSourceId);
+  }
+
+  private _resolveBase(sources: readonly ScaleSource[], visible: VisibleRange): number | null {
+    const ordered = this.mainSourceId
+      ? [...sources].sort((a, b) => (a.id === this.mainSourceId ? -1 : b.id === this.mainSourceId ? 1 : 0))
+      : sources;
+    for (const source of ordered) {
+      const value = source.firstVisibleValue(visible);
+      if (isValidBaseValue(value)) return value;
+    }
+    return null;
+  }
+
+  project(price: number): number {
+    const logical = priceToLogical(price, this.mode, this.base, logFormulaForBase(this.base));
+    return logical === null ? price : logical;
+  }
+
+  unproject(value: number): number {
+    const price = logicalToPrice(value, this.mode, this.base, logFormulaForBase(this.base));
+    return price === null ? value : price;
   }
 
   toY(price: number): number {
     const value = this.project(price);
-    const t = (value - this.min) / (this.max - this.min);
-    return this.top + (1 - t) * this.height;
+    const span = this.max - this.min;
+    const t = span === 0 ? 0.5 : (value - this.min) / span;
+    const y = this.invert
+      ? this.top + t * this.height
+      : this.top + (1 - t) * this.height;
+    return Number.isFinite(y) ? y : this.top;
   }
 
   fromY(y: number): number {
-    const t = 1 - (y - this.top) / this.height;
+    const t = this.invert
+      ? (y - this.top) / this.height
+      : 1 - (y - this.top) / this.height;
     return this.unproject(this.min + t * (this.max - this.min));
   }
 
   priceSpan(): number {
-    return Math.abs(this.unproject(this.max) - this.unproject(this.min));
+    const span = Math.abs(this.unproject(this.max) - this.unproject(this.min));
+    return Number.isFinite(span) && span > 0 ? span : 1;
   }
 
   label(value: number): string {
-    if (this.labelMode === "volume") return formatCompact(this.unproject(value));
-    if (this.mode === "percent" || this.labelMode === "percent") {
+    if (this.format === "volume") return formatCompact(this.unproject(value));
+    if (this.format === "percent" || this.mode === "percent") {
       return formatPercent(value, 2);
+    }
+    if (this.format === "number") {
+      return formatPrice(value, Math.max(1, Math.abs(this.max - this.min)));
     }
     return formatPrice(this.unproject(value), this.priceSpan());
   }
@@ -184,6 +586,43 @@ export class PriceScale {
         const price = this.unproject(value);
         return { value, price, y: this.toY(price), label: this.label(value) };
       });
+  }
+
+  toState(): PriceScaleSnapshot {
+    return {
+      id: this.id,
+      side: this.side,
+      mode: this.mode,
+      format: this.format,
+      domain: this.domain,
+      axisVisible: this.axisVisible,
+      ...(this.overlay ? { overlay: normalizedOverlay(this.overlay) } : {}),
+      mainSourceId: this.mainSourceId,
+      alignLabels: this.alignLabels,
+      autoScale: this.autoScale,
+      lockScale: this.lockScale,
+      scaleSeriesOnly: this.scaleSeriesOnly,
+      invert: this.invert,
+      margins: { ...this.margins },
+      manualRange: copyRange(this.manualRange),
+    };
+  }
+
+  static fromState(
+    state: PriceScaleSnapshot,
+    sources: readonly ScaleSource[] = [],
+  ): PriceScale {
+    const scale = new PriceScale({
+      ...state,
+      manualRange: copyRange(state.manualRange),
+      ...(state.overlay ? { overlay: normalizedOverlay(state.overlay) } : {}),
+      margins: { ...state.margins },
+    });
+    for (const source of sources) scale.attach(source);
+    if (scale.mainSourceId && !scale.sources.some((source) => source.id === scale.mainSourceId)) {
+      scale.mainSourceId = scale.sources[0]?.id ?? null;
+    }
+    return scale;
   }
 }
 

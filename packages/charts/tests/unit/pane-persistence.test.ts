@@ -75,7 +75,7 @@ describe("pane persistence and migration", () => {
     expect(parsed?.paneLayout?.panes.map((pane) => pane.id)).toEqual(layout.panes.map((pane) => pane.id));
     const emaPane = parsed?.paneLayout?.panes.find((pane) => pane.studyIds.includes("ema-1"));
     expect(emaPane?.collapsed).toBe(true);
-    expect(emaPane?.scales[0]).toMatchObject({ min: 12.5, max: 34.5, side: "right", mode: "price", log: true });
+    expect(emaPane?.scales[0]).toMatchObject({ manualRange: { min: 12.5, max: 34.5 }, side: "right", mode: "log" });
     const ema = parsed?.studies.find((study) => study.id === "ema-1");
     expect(ema?.paneId).toBe(emaPane?.id);
     expect(ema?.scaleId).toBe(emaPane?.scales[0]?.id);
@@ -119,20 +119,19 @@ describe("pane persistence and migration", () => {
     const parsed = parseChartDocument(serializeChartDocument(document));
     const study = parsed?.studies.find((item) => item.id === "volume-pane");
     expect(study?.scaleId).toBeNull();
-    expect(study?.noScale).toBe(true);
   });
 
   it("persists pane layout per workspace cell without cross-cell sync", () => {
-    const { layout } = persistedLayout();
+    const { layout, studies } = persistedLayout();
     let workspace = createWorkspaceState({ count: 2 });
-    workspace = updateWorkspaceCell(workspace, "cell-1", { paneLayout: layout });
+    workspace = updateWorkspaceCell(workspace, "cell-1", { paneLayout: layout, studyInstances: studies });
     const restored = parseWorkspaceState(serializeWorkspaceState(workspace));
     expect(restored).not.toBeNull();
     const one = restored?.cells.find((cell) => cell.id === "cell-1")?.paneLayout;
     const two = restored?.cells.find((cell) => cell.id === "cell-2")?.paneLayout;
     expect(one?.panes.map((pane) => pane.id)).toEqual(layout.panes.map((pane) => pane.id));
     expect(one?.panes.find((pane) => pane.id !== MAIN_PANE_ID)?.collapsed).toBe(true);
-    expect(one?.panes.find((pane) => pane.id !== MAIN_PANE_ID)?.scales[0]?.log).toBe(true);
+    expect(one?.panes.find((pane) => pane.id !== MAIN_PANE_ID)?.scales[0]?.mode).toBe("log");
     expect(two).toBeNull();
   });
 });

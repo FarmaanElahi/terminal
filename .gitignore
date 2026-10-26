@@ -15,7 +15,7 @@ wrangler.local.jsonc
 .claude
 test-results
 playwright-report
-packages/charts/tests/visual/artifacts/
+packages/charts-demo/tests/visual/artifacts/
 *.tsbuildinfo
 .wrangler
 scratch/

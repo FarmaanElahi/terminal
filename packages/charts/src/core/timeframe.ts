@@ -120,6 +120,27 @@ export function parseTimeframe(value: unknown): Timeframe | null {
   return parseIntervalString(raw);
 }
 
+/**
+ * Parse a scripting-engine timeframe. Pine accepts bare minutes ("60") and
+ * single-unit aliases ("D", "W", "M"); those never reach the chart feed
+ * unchanged. Invalid values return null so the host can reject them.
+ */
+export function parseScriptTimeframe(value: unknown): Timeframe | null {
+  if (typeof value === "string") {
+    const raw = value.trim();
+    if (/^[0-9]+$/.test(raw)) {
+      const minutes = Number(raw);
+      if (!Number.isSafeInteger(minutes) || minutes <= 0) return null;
+      if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60}h` as Timeframe;
+      return `${minutes}m` as Timeframe;
+    }
+    if (raw === "D") return "1D";
+    if (raw === "W") return "1W";
+    if (raw === "M") return "1M";
+  }
+  return parseTimeframe(value);
+}
+
 /** Parse with a deterministic fallback for storage boundaries. */
 export function normalizeTimeframe(value: unknown, fallback: Timeframe = "1D"): Timeframe {
   return parseTimeframe(value) ?? parseTimeframe(fallback) ?? "1D";

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { PriceScale, TimeScale } from "../../src/core/scale.js";
 import type { PaneLayoutState } from "../../src/core/pane-layout.js";
+import { createScaleSnapshot } from "../../src/core/pane-layout.js";
 import type { ChartPoint, VisibleRange } from "../../src/core/types.js";
 import { computePaneLayout, drawGrid, THEMES } from "../../src/render/renderer.js";
 import type { RenderState } from "../../src/render/renderer.js";
@@ -49,7 +50,7 @@ function gridContext(recorded: RecordedText[]): CanvasRenderingContext2D {
 describe("pane scale clipping", () => {
   it("clips each left/right scale label to its pane's gutter segment", () => {
     const paneLayout: PaneLayoutState = {
-      version: 1,
+      version: 2,
       panes: [
         {
           id: "main",
@@ -58,9 +59,10 @@ describe("pane scale clipping", () => {
           main: true,
           studyIds: [],
           scales: [
-            { id: "main-right", side: "right", mode: "price", log: false, min: null, max: null },
-            { id: "main-left", side: "left", mode: "price", log: false, min: null, max: null },
+            createScaleSnapshot("main-right", "right", "price"),
+            createScaleSnapshot("main-left", "left", "price"),
           ],
+          overlayScales: {},
         },
         {
           id: "pane-1",
@@ -68,7 +70,8 @@ describe("pane scale clipping", () => {
           collapsed: false,
           main: false,
           studyIds: ["ema"],
-          scales: [{ id: "pane-right", side: "right", mode: "price", log: false, min: null, max: null }],
+          scales: [createScaleSnapshot("pane-right", "right", "price")],
+          overlayScales: {},
         },
       ],
     };

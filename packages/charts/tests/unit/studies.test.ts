@@ -5,6 +5,7 @@ import { NativeStudyRuntime, STUDY_DEFINITIONS, StudyRegistry, studyRegistry } f
 import { StudyEngine, StudyGraph, StudyWorkerClient } from "../../src/core/study-engine.js";
 import type { StudyContext, StudyDefinition } from "../../src/core/study-types.js";
 import { effectiveStudyConfig } from "../../src/core/study-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 const bars = generateDailyBars("NVDA", 320);
 const context: StudyContext = {
@@ -16,10 +17,10 @@ const context: StudyContext = {
 };
 
 describe("study framework", () => {
-  it("registers all 41 built-ins with unique ids and valid defaults", () => {
-    expect(STUDY_DEFINITIONS).toHaveLength(41);
+  it("registers all 42 built-ins with unique ids and valid defaults", () => {
+    expect(STUDY_DEFINITIONS).toHaveLength(42);
     const ids = STUDY_DEFINITIONS.map((definition) => definition.id);
-    expect(new Set(ids).size).toBe(41);
+    expect(new Set(ids).size).toBe(42);
     for (const definition of STUDY_DEFINITIONS) {
       expect(definition.name.length).toBeGreaterThan(0);
       const emitsStructuredData =
@@ -34,18 +35,20 @@ describe("study framework", () => {
   it("evaluates every built-in without throwing and preserves aligned output", () => {
     const engine = new StudyEngine();
     for (const definition of STUDY_DEFINITIONS) {
+      // Compare's plot is hydrated from the chart feed after native evaluation.
+      if (definition.id === "compare") continue;
       const instance = studyRegistry.create(definition.id);
       const evaluation = engine.evaluateOne(instance, context);
       expect(evaluation.error, `${definition.id}: ${evaluation.error?.message ?? ""}`).toBeNull();
       for (const plot of definition.plots) {
-        const values = evaluation.result.plots[plot.id]?.values;
+        const values = seriesMap(evaluation)[plot.id]?.values;
         expect(values, `${definition.id}.${plot.id} missing`).toBeDefined();
         expect(values?.length).toBe(bars.length);
         expect(values?.some((value) => value != null && Number.isFinite(value)), `${definition.id}.${plot.id} has no finite values`).toBe(true);
       }
       if (definition.category === "profile") {
-        expect(evaluation.result.profile?.bins.length).toBeGreaterThan(0);
-        expect(evaluation.result.profile?.pointOfControl).not.toBeNull();
+        expect(profileOutput(evaluation)?.bins.length).toBeGreaterThan(0);
+        expect(profileOutput(evaluation)?.pointOfControl).not.toBeNull();
       }
     }
   });
@@ -53,12 +56,12 @@ describe("study framework", () => {
   it("computes representative formulas against the source series", () => {
     const engine = new StudyEngine();
     const smaInstance = studyRegistry.create("sma");
-    const smaResult = engine.evaluateOne(smaInstance, context).result.plots.sma?.values ?? [];
+    const smaResult = seriesMap(engine.evaluateOne(smaInstance, context)).sma?.values ?? [];
     const expected = bars.slice(0, 20).reduce((sum, bar) => sum + bar.c, 0) / 20;
     expect(smaResult[18]).toBeNull();
     expect(smaResult[19]).toBeCloseTo(expected, 8);
 
-    const macdResult = engine.evaluateOne(studyRegistry.create("macd"), context).result.plots;
+    const macdResult = seriesMap(engine.evaluateOne(studyRegistry.create("macd"), context));
     const macdLine = macdResult.macd?.values ?? [];
     const signal = macdResult.signal?.values ?? [];
     const histogram = macdResult.histogram?.values ?? [];
@@ -66,7 +69,7 @@ describe("study framework", () => {
     expect(index).toBeGreaterThan(0);
     expect(histogram[index]).toBeCloseTo((macdLine[index] ?? 0) - (signal[index] ?? 0), 8);
 
-    const rsiResult = engine.evaluateOne(studyRegistry.create("rsi"), context).result.plots.rsi?.values ?? [];
+    const rsiResult = seriesMap(engine.evaluateOne(studyRegistry.create("rsi"), context)).rsi?.values ?? [];
     for (const value of rsiResult) {
       if (value != null) {
         expect(value).toBeGreaterThanOrEqual(0);
@@ -74,7 +77,7 @@ describe("study framework", () => {
       }
     }
 
-    const atrResult = engine.evaluateOne(studyRegistry.create("atr"), context).result.plots.atr?.values ?? [];
+    const atrResult = seriesMap(engine.evaluateOne(studyRegistry.create("atr"), context)).atr?.values ?? [];
     for (const value of atrResult) {
       if (value != null) expect(value).toBeGreaterThan(0);
     }
@@ -82,7 +85,7 @@ describe("study framework", () => {
 
   it("exposes profile point of control and value area inside the range", () => {
     const evaluation = new StudyEngine().evaluateOne(studyRegistry.create("vpvr"), context);
-    const profile = evaluation.result.profile;
+    const profile = profileOutput(evaluation);
     expect(profile).not.toBeUndefined();
     if (!profile) throw new Error("expected a profile");
     expect(profile.pointOfControl).not.toBeNull();
@@ -97,11 +100,11 @@ describe("study framework", () => {
     const engine = new StudyEngine();
     const unknown = engine.evaluateOne({ id: "x", type: "does-not-exist", inputs: {} }, context);
     expect(unknown.error?.code).toBe("not-found");
-    expect(unknown.result.plots).toEqual({});
+    expect(seriesMap(unknown)).toEqual({});
 
     const invalid = engine.evaluateOne({ id: "y", type: "sma", inputs: { length: 0 } }, context);
     expect(invalid.error?.code).toBe("invalid-input");
-    expect(invalid.result.plots).toEqual({});
+    expect(seriesMap(invalid)).toEqual({});
   });
 
   it("resolves per-instance visibility, pane, scale, and plot styles", () => {
@@ -138,7 +141,7 @@ describe("study framework", () => {
       pane: "main",
       scale: "price",
       warmup: 0,
-      calculate: () => ({ plots: {} }),
+      calculate: () => ({ series: {} }),
     };
     const dependent: StudyDefinition = {
       ...base,
@@ -172,7 +175,7 @@ describe("study framework", () => {
     const client = new StudyWorkerClient();
     const evaluation = await client.execute(studyRegistry.create("ema"), context);
     expect(evaluation.error).toBeNull();
-    expect(evaluation.result.plots.ema?.values.length).toBe(bars.length);
+    expect(seriesMap(evaluation).ema?.values.length).toBe(bars.length);
     client.dispose();
   });
 });

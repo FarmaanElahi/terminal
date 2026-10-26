@@ -1,9 +1,11 @@
 /** Study evaluation, validation, graph ordering, and worker transport seam. */
 
-import type { StudyConfigWarning, StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, StudyPlotResult, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
+import type { StudyConfigWarning, StudyContext, StudyDefinition, StudyError, StudyEvaluation, StudyInstance, NativeEvaluationResult, NativeSeriesData, StudyRuntimeResult, StudyRuntime, StudyRuntimeInput } from "./study-types.js";
 import { effectiveStudyConfig } from "./study-types.js";
 import { StudyRegistry, nativeStudyRuntime, studyRegistry } from "./study-definitions.js";
 import { formatTimeframe } from "./timeframe.js";
+import { nativeStudyResultToOutput } from "../study-native/adapter.js";
+import type { StudyOutputDraft } from "./study-model/types.js";
 import type { Bar, SessionInfo, SymbolInfo, Timeframe, VisibleRange } from "./types.js";
 
 function validateInputs(definition: StudyDefinition, instance: StudyInstance): string | null {
@@ -32,6 +34,7 @@ export interface StudyEngineOptions {
 interface StudyCacheEntry {
   key: string;
   evaluation: StudyEvaluation;
+  native: NativeEvaluationResult;
 }
 
 export interface StudyCacheStats {
@@ -48,6 +51,7 @@ interface LastStudyEvaluation {
   secondLastBar: Bar | null;
   lastBar: Bar;
   evaluation: StudyEvaluation;
+  native: NativeEvaluationResult;
 }
 
 export class StudyEngine {
@@ -76,7 +80,6 @@ export class StudyEngine {
       return {
         instance,
         definition: placeholderDefinition(instance.type),
-        result: { plots: {} },
         error: { studyId: instance.id, code: "not-found", message: `Unknown study type ${instance.type}` },
         warning: null,
         durationMs: 0,
@@ -91,7 +94,6 @@ export class StudyEngine {
       return {
         instance,
         definition,
-        result: { plots: {} },
         error: { studyId: instance.id, code: "invalid-input", message: validation },
         warning: null,
         durationMs: 0,
@@ -102,8 +104,8 @@ export class StudyEngine {
     if (previous && previous.baseKey === baseKey) {
       const tail = this._tryTail(instance, definition, inputs, context, previous);
       if (tail) {
-        this._rememberLast(instance, baseKey, context, tail);
-        return tail;
+        this._rememberLast(instance, baseKey, context, tail.evaluation, tail.native);
+        return tail.evaluation;
       }
     }
     const cacheKey = this._cacheKey(instance, definition, inputs, context);
@@ -114,7 +116,7 @@ export class StudyEngine {
         this._cache.delete(cacheKey);
         this._cache.set(cacheKey, cached);
         const evaluation = { ...cached.evaluation, instance };
-        this._rememberLast(instance, baseKey, context, evaluation);
+        this._rememberLast(instance, baseKey, context, evaluation, cached.native);
         return evaluation;
       }
     }
@@ -126,32 +128,33 @@ export class StudyEngine {
       session: context.session,
       visible: context.visible,
       inputs,
+      ...(context.secondary ? { secondary: context.secondary } : {}),
     };
     const start = performance.now();
     try {
       const executed: StudyRuntimeResult = this.runtime.execute(definition, input, signal);
+      const native = normalizeResult(executed.result, context.bars.length);
       const evaluation: StudyEvaluation = {
         instance,
         definition,
-        result: normalizeResult(executed.result, context.bars.length),
+        outputDraft: nativeStudyResultToOutput(definition, instance, context, native).output,
         error: null,
         warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: executed.meta.durationMs,
       };
-      this._remember(cacheKey, evaluation);
-      this._rememberLast(instance, baseKey, context, evaluation);
+      this._remember(cacheKey, evaluation, native);
+      this._rememberLast(instance, baseKey, context, evaluation, native);
       return evaluation;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const evaluation: StudyEvaluation = {
         instance,
         definition,
-        result: { plots: {} },
         error: { studyId: instance.id, code: "calculate", message },
         warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
         durationMs: performance.now() - start,
       };
-      this._remember(cacheKey, evaluation);
+      this._remember(cacheKey, evaluation, { series: {} });
       return evaluation;
     }
   }
@@ -193,13 +196,13 @@ export class StudyEngine {
     inputs: StudyInstance["inputs"],
     context: StudyContext,
     previous: LastStudyEvaluation,
-  ): StudyEvaluation | null {
+  ): { evaluation: StudyEvaluation; native: NativeEvaluationResult } | null {
     if (!definition.tailLookback) return null;
     if ((definition.viewportDependency ?? "none") !== "none") return null;
     const mutation = context.dataMutation;
     if (mutation === "none" || mutation === "reset") return null;
     if (previous.evaluation.error) return null;
-    if (hasNonSeries(previous.evaluation.result)) return null;
+    if (hasNonSeries(previous.native)) return null;
     const bars = context.bars;
     const previousLength = previous.barsLength;
     if (!bars.length || previousLength < 2) return null;
@@ -238,21 +241,25 @@ export class StudyEngine {
       session: context.session,
       visible: suffixContext.visible,
       inputs,
+      ...(context.secondary ? { secondary: context.secondary } : {}),
     };
     const start = performance.now();
     try {
       const executed = this.runtime.execute(definition, runtimeInput);
       const normalized = normalizeResult(executed.result, suffixLength);
       if (hasNonSeries(normalized)) return null;
-      const result = mergeTailResult(previous.evaluation.result, normalized, append, previousLength);
-      if (!result) return null;
+      const native = mergeTailResult(previous.native, normalized, append, previousLength);
+      if (!native) return null;
       return {
-        instance,
-        definition,
-        result,
-        error: null,
-        warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
-        durationMs: executed.meta.durationMs || performance.now() - start,
+        evaluation: {
+          instance,
+          definition,
+          outputDraft: nativeStudyResultToOutput(definition, instance, context, native).output,
+          error: null,
+          warning: effectiveStudyConfig(instance, definition).warnings[0] ?? null,
+          durationMs: executed.meta.durationMs || performance.now() - start,
+        },
+        native,
       };
     } catch {
       return null;
@@ -264,6 +271,7 @@ export class StudyEngine {
     baseKey: string,
     context: StudyContext,
     evaluation: StudyEvaluation,
+    native: NativeEvaluationResult,
   ): void {
     const bars = context.bars;
     const last = bars[bars.length - 1];
@@ -276,13 +284,14 @@ export class StudyEngine {
       secondLastBar: bars.length > 1 ? { ...bars[bars.length - 2]! } : null,
       lastBar: { ...last },
       evaluation,
+      native,
     });
   }
 
-  private _remember(key: string, evaluation: StudyEvaluation): void {
+  private _remember(key: string, evaluation: StudyEvaluation, native: NativeEvaluationResult): void {
     if (this.cacheSize <= 0) return;
     if (this._cache.has(key)) this._cache.delete(key);
-    this._cache.set(key, { key, evaluation });
+    this._cache.set(key, { key, evaluation, native });
     while (this._cache.size > this.cacheSize) {
       const oldest = this._cache.keys().next().value as string | undefined;
       if (oldest === undefined) break;
@@ -324,67 +333,54 @@ export class StudyEngine {
   }
 }
 
-const PLOT_SERIES_FIELDS = [
-  "values",
-  "colors",
-  "dashes",
-  "texts",
-  "open",
-  "high",
-  "low",
-  "close",
-  "bodyColors",
-  "wickColors",
-  "borderColors",
-] as const;
+const SERIES_FIELDS = ["values", "colors", "dashes", "texts"] as const;
 
 function sameBar(a: Bar | undefined, b: Bar | null): boolean {
   if (!a || !b) return false;
   return a.t === b.t && a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
 }
 
-function hasNonSeries(result: StudyRuntimeResult["result"]): boolean {
-  return !!(
-    result.fills?.length ||
-    result.markers?.length ||
-    result.levels?.length ||
-    result.bands?.length ||
-    result.profile ||
-    result.drawings?.length
-  );
+function hasNonSeries(result: NativeEvaluationResult): boolean {
+  return !!(result.levels?.length || result.bands?.length || result.profile);
 }
 
 function mergeTailResult(
-  previous: StudyRuntimeResult["result"],
-  tail: StudyRuntimeResult["result"],
+  previous: NativeEvaluationResult,
+  tail: NativeEvaluationResult,
   append: boolean,
   previousLength: number,
-): StudyRuntimeResult["result"] | null {
-  const plots: StudyRuntimeResult["result"]["plots"] = {};
-  for (const [id, previousPlot] of Object.entries(previous.plots)) {
-    const tailPlot = tail.plots[id];
-    if (!tailPlot) return null;
-    const next: StudyPlotResult = { values: [] };
-    for (const field of PLOT_SERIES_FIELDS) {
-      const previousSeries = previousPlot[field];
-      const tailSeries = tailPlot[field];
-      if (previousSeries === undefined) {
-        if (tailSeries !== undefined) return null;
+): NativeEvaluationResult | null {
+  const series: NativeEvaluationResult["series"] = {};
+  for (const [id, previousSeries] of Object.entries(previous.series)) {
+    const tailSeries = tail.series[id];
+    if (!tailSeries) return null;
+    const previousData = seriesData(previousSeries);
+    const tailData = seriesData(tailSeries);
+    const next: NativeSeriesData = { values: [] };
+    for (const field of SERIES_FIELDS) {
+      const previousValues = previousData[field];
+      const tailValues = tailData[field];
+      if (previousValues === undefined) {
+        if (tailValues !== undefined) return null;
         continue;
       }
-      if (previousSeries.length !== previousLength) return null;
-      const series = [...previousSeries] as NonNullable<StudyPlotResult[typeof field]>;
-      const lastValue = tailSeries?.length ? tailSeries[tailSeries.length - 1] : null;
-      if (append) (series as unknown[]).push(lastValue);
-      else if (series.length) (series as unknown[])[series.length - 1] = lastValue;
-      (next as unknown as Record<string, unknown>)[field] = series;
+      if (previousValues.length !== previousLength) return null;
+      const values = [...previousValues] as unknown[];
+      const lastValue = tailValues?.length ? tailValues[tailValues.length - 1] : null;
+      if (append) values.push(lastValue);
+      else if (values.length) values[values.length - 1] = lastValue;
+      (next as unknown as Record<string, unknown>)[field] = values;
     }
-    plots[id] = next;
+    series[id] = next;
   }
-  for (const id of Object.keys(tail.plots)) {
-    if (!(id in previous.plots)) return null;
+  for (const id of Object.keys(tail.series)) {
+    if (!(id in previous.series)) return null;
   }
-  return { ...previous, plots };
+  return { ...previous, series };
+}
+
+function seriesData(series: StudyRuntimeResult["result"]["series"][string]): NativeSeriesData {
+  return Array.isArray(series) ? { values: series as readonly (number | null)[] } : series as NativeSeriesData;
 }
 
 function placeholderDefinition(id: string): StudyDefinition {
@@ -398,7 +394,7 @@ function placeholderDefinition(id: string): StudyDefinition {
     pane: "main",
     scale: "price",
     warmup: 0,
-    calculate: () => ({ plots: {} }),
+    calculate: () => ({ series: {} }),
   };
 }
 
@@ -406,35 +402,22 @@ function normalizedSeries<T>(series: readonly T[] | undefined, length: number): 
   return Array.isArray(series) ? series.slice(0, length) : undefined;
 }
 
-function normalizeResult(result: StudyRuntimeResult["result"], length: number): StudyRuntimeResult["result"] {
-  const plots: StudyRuntimeResult["result"]["plots"] = {};
-  for (const [id, plot] of Object.entries(result.plots)) {
-    const values = normalizedSeries(plot.values, length);
-    const colors = normalizedSeries(plot.colors, length);
-    const dashes = normalizedSeries(plot.dashes, length);
-    const texts = normalizedSeries(plot.texts, length);
-    const open = normalizedSeries(plot.open, length);
-    const high = normalizedSeries(plot.high, length);
-    const low = normalizedSeries(plot.low, length);
-    const close = normalizedSeries(plot.close, length);
-    const bodyColors = normalizedSeries(plot.bodyColors, length);
-    const wickColors = normalizedSeries(plot.wickColors, length);
-    const borderColors = normalizedSeries(plot.borderColors, length);
-    plots[id] = {
+function normalizeResult(result: StudyRuntimeResult["result"], length: number): NativeEvaluationResult {
+  const series: NativeEvaluationResult["series"] = {};
+  for (const [id, raw] of Object.entries(result.series)) {
+    const data = seriesData(raw);
+    const values = normalizedSeries(data.values, length);
+    const colors = normalizedSeries(data.colors, length);
+    const dashes = normalizedSeries(data.dashes, length);
+    const texts = normalizedSeries(data.texts, length);
+    series[id] = {
       values: values ?? [],
       ...(colors ? { colors } : {}),
       ...(dashes ? { dashes } : {}),
       ...(texts ? { texts } : {}),
-      ...(open ? { open } : {}),
-      ...(high ? { high } : {}),
-      ...(low ? { low } : {}),
-      ...(close ? { close } : {}),
-      ...(bodyColors ? { bodyColors } : {}),
-      ...(wickColors ? { wickColors } : {}),
-      ...(borderColors ? { borderColors } : {}),
     };
   }
-  return { ...result, plots };
+  return { ...result, series };
 }
 
 /** Topological ordering for study instances that declare built-in dependencies. */
@@ -471,18 +454,12 @@ export class StudyGraph {
   }
 }
 
-export type StudyWorkerDefinition = Omit<StudyDefinition, "calculate">;
-
 export interface StudyWorkerRequest {
   requestId: string;
   /** Chart-local instance id; the worker uses it for deterministic errors. */
   studyId: string;
   type: string;
   inputs: StudyInstance["inputs"];
-  /** Host-authored JavaScript source, evaluated inside the worker. */
-  source?: string;
-  /** Serializable definition metadata for a source-backed study. */
-  definition?: StudyWorkerDefinition;
   context: {
     symbol: SymbolInfo;
     timeframe: Timeframe;
@@ -490,12 +467,14 @@ export interface StudyWorkerRequest {
     visible: VisibleRange;
     bars: Bar[];
     revision?: number | string;
+    secondary?: Record<string, Bar[]>;
   };
 }
 
 export interface StudyWorkerResponse {
   requestId: string;
-  result?: StudyRuntimeResult;
+  outputDraft?: StudyOutputDraft;
+  durationMs?: number;
   error?: StudyError;
   warning?: StudyConfigWarning | null;
 }
@@ -534,7 +513,6 @@ function workerErrorEvaluation(
   return {
     instance,
     definition,
-    result: { plots: {} },
     error: { studyId: instance.id, code, message },
     warning: null,
     durationMs: 0,
@@ -588,16 +566,11 @@ export class StudyWorkerClient {
       this.byInstance.set(instance.id, requestId);
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        const definition = this.engine.registry.get(instance.type);
-        const { calculate: _calculate, ...workerDefinition } = definition ?? {};
         this.worker?.postMessage({
           requestId,
           studyId: instance.id,
           type: instance.type,
           inputs: instance.inputs,
-          ...(definition?.source
-            ? { source: definition.source, definition: workerDefinition as StudyWorkerDefinition }
-            : {}),
           context: {
             symbol: context.symbol,
             timeframe: context.timeframe,
@@ -605,6 +578,11 @@ export class StudyWorkerClient {
             visible: context.visible,
             bars: [...context.bars],
             revision: context.revision,
+            ...(context.secondary
+              ? { secondary: Object.fromEntries(
+                  [...context.secondary].map(([key, bars]) => [key, [...bars]]),
+                ) }
+              : {}),
           },
         });
       } catch (error) {
@@ -628,21 +606,20 @@ export class StudyWorkerClient {
     if (!pending) return;
     this.forget(pending);
     const definition = this.engine.registry.get(pending.instance.type) ?? placeholderDefinition(pending.instance.type);
-    if (response.result) {
+    if (response.outputDraft) {
       pending.resolve({
         instance: pending.instance,
         definition,
-        result: response.result.result,
+        outputDraft: response.outputDraft,
         error: response.error ?? null,
         warning: response.warning ?? studyWarningFor(pending.instance, definition),
-        durationMs: response.result.meta.durationMs,
+        durationMs: response.durationMs ?? 0,
       });
       return;
     }
     pending.resolve({
       instance: pending.instance,
       definition,
-      result: { plots: {} },
       error: response.error ?? { studyId: pending.instance.id, code: "calculate", message: "Worker failed" },
       warning: response.warning ?? studyWarningFor(pending.instance, definition),
       durationMs: 0,

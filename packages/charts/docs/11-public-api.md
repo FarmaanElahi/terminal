@@ -173,6 +173,13 @@ controls live under Visibility. Instances also carry internal `paneId` and
 
 ### Plot/output render contract
 
+> **Output-model notice:** This section documents the current compatibility
+> surface. The canonical target is
+> [`docs/features/indicator/00-first-principles.md`](../../../docs/features/indicator/00-first-principles.md).
+> In the target model, plots are scalar channels, OHLC is an explicit product
+> with four channel IDs, and optional per-plot OHLC arrays/shape inference are
+> removed. There is no compatibility reader or writer.
+
 `StudyPlotSchema.type` and the per-instance `StudyPlotStyleOverride.type`
 support the complete indicator output surface:
 

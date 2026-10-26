@@ -7,16 +7,8 @@ import type { DrawingGeometry, DrawingPrimitive, DrawingProjection } from "../co
 import { timeTicks } from "../core/scale.js";
 import { isMonthOrLongerTimeframe } from "../core/timeframe.js";
 import { paintPriceSeries } from "./price-series.js";
-import {
-  drawStudyBackgrounds,
-  drawStudyBands,
-  drawStudyEvaluations,
-  drawStudySyntheticSeries,
-  layoutStudyPriceLabels,
-  resolvedStudyBarColors,
-  studyPriceLabels,
-} from "./study-renderer.js";
-import type { StudyPriceLabel } from "./study-renderer.js";
+import { layoutStudyPriceLabels, studyPriceLabels } from "./study-output-labels.js";
+import type { StudyPriceLabel } from "./study-output-labels.js";
 import type { ChartTypeOptions, PreparedSeries } from "../core/chart-types.js";
 import type { PriceScale, TimeScale } from "../core/scale.js";
 import { BoundCanvas } from "./bound-canvas.js";
@@ -27,7 +19,7 @@ import { alertConstantLevel } from "@terminal/alerts-core";
 import type { AlertDefinition } from "@terminal/alerts-core";
 import { alertLineChip, alertLineChipVisible } from "../core/alert-line.js";
 import type { AlertLineChip } from "../core/alert-line.js";
-import { normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
+import { MAIN_SCALE_ID, normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
 import { barSlotWidth } from "./bar-width.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
@@ -42,6 +34,7 @@ import type {
   HoverState,
   PaneLayoutRect,
   PaneRect,
+  PaneScaleMode,
   PaneScaleRect,
   PendingPreview,
   ScreenPoint,
@@ -220,6 +213,8 @@ export interface RenderState {
   visible: VisibleRange;
   /** Declarative study framework results, rendered by the generic study pipeline. */
   studyEvaluations: StudyEvaluation[];
+  /** Study-model bar-color layers, already resolved to display indices. */
+  studyModelBarColors?: ReadonlyMap<number, StudyBarColorOverride>;
   timeframe: Timeframe;
   /** Exchange timezone used for axis/crosshair labels. */
   timezone?: string;
@@ -286,7 +281,7 @@ export function computeLayout(
     timeAxisH,
     main: { top, bottom: mainBottom, height: mainBottom - top },
     studyPanes: panes,
-    volumeHeight: clamp((mainBottom - top) * 0.14, 26, 84),
+    volumeHeight: clamp((mainBottom - top) * 0.25, 26, 120),
   };
 }
 
@@ -307,13 +302,21 @@ export function computePaneLayout(
   const plotBottom = Math.max(80, height - timeAxisH);
   const visibleIds = new Set(visiblePaneIds(paneLayout, maximizedPaneId));
   const sourcePanes = paneLayout.panes.filter((pane) => visibleIds.has(pane.id));
-  const metrics = normalizePaneHeights({ version: 1, panes: sourcePanes }, Math.max(0, plotBottom - top));
+  const metrics = normalizePaneHeights({ version: 2, panes: sourcePanes }, Math.max(0, plotBottom - top));
   const visiblePanes = metrics.layout.panes;
-  const hasLeft = visiblePanes.some((pane) => !pane.collapsed && pane.scales.some((scale) => scale.side === "left"));
-  const hasRight = visiblePanes.some((pane) => !pane.collapsed && pane.scales.some((scale) => scale.side === "right"));
+  const visibleScales = (pane: PaneLayoutState["panes"][number]) =>
+    pane.scales.filter((scale) => scale.axisVisible !== false);
+  const maxLeftScales = visiblePanes.reduce(
+    (max, pane) => Math.max(max, visibleScales(pane).filter((scale) => scale.side === "left").length),
+    0,
+  );
+  const maxRightScales = visiblePanes.reduce(
+    (max, pane) => Math.max(max, visibleScales(pane).filter((scale) => scale.side === "right").length),
+    0,
+  );
   const axisW = width < 720 ? 56 : 64;
-  const leftAxisW = hasLeft ? axisW : 0;
-  const rightAxisW = hasRight ? axisW : 0;
+  const leftAxisW = maxLeftScales * axisW;
+  const rightAxisW = maxRightScales * axisW;
   const plotLeft = leftAxisW;
   const plotRight = Math.max(plotLeft + 40, width - rightAxisW);
   const plotWidth = Math.max(1, plotRight - plotLeft);
@@ -325,17 +328,42 @@ export function computePaneLayout(
     const paneTop = cursor;
     const paneBottom = paneTop + pane.height;
     const visible = !pane.collapsed && paneBottom > top && paneTop < plotBottom;
-    const scales: PaneScaleRect[] = pane.scales.map((scale) => ({
-      id: scale.id,
-      side: scale.side,
-      mode: scale.mode,
-      log: scale.log,
-      min: scale.min,
-      max: scale.max,
-      top: paneTop,
-      bottom: paneBottom,
-      height: pane.height,
-    }));
+    const ordered = [...visibleScales(pane)].sort((a, b) => {
+      const mainA = a.id === MAIN_SCALE_ID ? 0 : 1;
+      const mainB = b.id === MAIN_SCALE_ID ? 0 : 1;
+      return mainA - mainB;
+    });
+    let leftIndex = 0;
+    let rightIndex = 0;
+    const scales: PaneScaleRect[] = ordered.map((scale) => {
+      const axisIndex = scale.side === "left" ? leftIndex++ : rightIndex++;
+      const axisX = scale.side === "left"
+        ? axisIndex * axisW
+        : plotRight + axisIndex * axisW;
+      const mode: PaneScaleMode = scale.domain === "volume"
+        ? "volume"
+        : scale.domain === "bounded"
+          ? "bounded"
+          : scale.mode === "percent"
+            ? "percent"
+            : "price";
+      return {
+        id: scale.id,
+        side: scale.side,
+        mode,
+        log: scale.mode === "log",
+        min: scale.manualRange?.min ?? null,
+        max: scale.manualRange?.max ?? null,
+        domain: scale.domain,
+        format: scale.format,
+        axisVisible: scale.axisVisible !== false,
+        axisX,
+        axisWidth: axisW,
+        top: paneTop,
+        bottom: paneBottom,
+        height: pane.height,
+      };
+    });
     panes.push({
       id: pane.id,
       main: pane.main,
@@ -373,7 +401,7 @@ export function computePaneLayout(
     main,
     studyPanes,
     panes,
-    volumeHeight: main.height ? clamp(main.height * 0.14, 26, 84) : 0,
+    volumeHeight: main.height ? clamp(main.height * 0.25, 26, 120) : 0,
     scrollExtent,
     paneScrollTop,
   };
@@ -493,8 +521,50 @@ function createLayer(
   return { bound, canvas: bound.canvas, ctx: bound.ctx };
 }
 
+function alignedTickLabels(
+  ticks: readonly { y: number; label: string }[],
+  top: number,
+  bottom: number,
+  gap: number,
+): { y: number; label: string }[] {
+  const placed: { y: number; label: string }[] = [];
+  let last = -Infinity;
+  for (const tick of [...ticks].sort((a, b) => a.y - b.y)) {
+    const y = Math.max(tick.y, last + gap);
+    if (y > bottom) continue;
+    if (y < top) continue;
+    placed.push({ y, label: tick.label });
+    last = y;
+  }
+  return placed;
+}
+
+function primaryPriceAxis(layout: ChartLayout): { x: number; width: number } {
+  const pane = layout.panes?.find((item) => item.main);
+  const scale =
+    pane?.scales.find((item) => item.side === "right" && item.axisVisible) ??
+    pane?.scales.find((item) => item.axisVisible);
+  return {
+    x: scale?.axisX ?? layout.plotRight,
+    width: scale?.axisWidth ?? layout.priceAxisW,
+  };
+}
+
 function priceLabel(scale: PriceScale, price: number): string {
   return scale.label(scale.project(price));
+}
+
+function mergeBarColorOverrides(
+  base: ReadonlyMap<number, StudyBarColorOverride> | undefined,
+  extra: ReadonlyMap<number, StudyBarColorOverride> | undefined,
+): ReadonlyMap<number, StudyBarColorOverride> | undefined {
+  if (base === undefined) return extra;
+  if (extra === undefined) return base;
+  const merged = new Map(base);
+  for (const [index, override] of extra) {
+    merged.set(index, { ...(merged.get(index) ?? {}), ...override });
+  }
+  return merged;
 }
 
 function drawAlertTrash(ctx: CanvasRenderingContext2D, chip: AlertLineChip, color: string): void {
@@ -629,32 +699,32 @@ export function drawGridPhase(
       if (!scale) continue;
       const paneHeight = Math.max(0, Math.min(pane.bottom, plotBottom) - pane.top);
       if (paneHeight <= 0) continue;
+      const axisX = scaleRect.axisX ?? (scaleRect.side === "left" ? 0 : plotRight);
+      const axisWidth = scaleRect.axisWidth ?? (scaleRect.side === "left" ? leftAxisW : rightAxisW);
       ctx.save();
       ctx.beginPath();
-      ctx.rect(
-        scaleRect.side === "left" ? 0 : plotRight,
-        pane.top,
-        scaleRect.side === "left" ? leftAxisW : rightAxisW,
-        paneHeight,
-      );
+      ctx.rect(axisX, pane.top, axisWidth, paneHeight);
       ctx.clip();
-      for (const tick of scale.ticks(Math.max(3, Math.floor(pane.height / 48)))) {
-        if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) continue;
-        if (
+      const candidates = scale.ticks(Math.max(3, Math.floor(pane.height / 48))).filter((tick) => {
+        if (tick.y < pane.top + 8 || tick.y > pane.bottom - 8 || tick.y > plotBottom - 8) return false;
+        return !(
           scaleRect.side === "right" &&
           pane.main &&
           lastPriceY != null &&
           Math.abs(tick.y - lastPriceY) < 12
-        ) {
-          continue;
-        }
-        ctx.fillStyle = theme.muted;
+        );
+      });
+      const labels = scale.alignLabels
+        ? alignedTickLabels(candidates, pane.top + 8, Math.min(pane.bottom, plotBottom) - 8, 13)
+        : candidates.map((tick) => ({ y: tick.y, label: tick.label }));
+      ctx.fillStyle = theme.muted;
+      for (const tick of labels) {
         if (scaleRect.side === "left") {
           ctx.textAlign = "right";
-          ctx.fillText(tick.label, plotLeft - 8, tick.y);
+          ctx.fillText(tick.label, axisX + axisWidth - 8, tick.y);
         } else {
           ctx.textAlign = "left";
-          ctx.fillText(tick.label, plotRight + 8, tick.y);
+          ctx.fillText(tick.label, axisX + 8, tick.y);
         }
       }
       ctx.restore();
@@ -744,10 +814,7 @@ export function drawGridPhase(
 }
 
 export function drawData(ctx: CanvasRenderingContext2D, state: RenderState): void {
-  drawStudyBackgrounds(ctx, state);
-  drawStudyBands(ctx, state);
   drawSeriesPhase(ctx, state);
-  drawStudyEvaluations(ctx, state);
 }
 
 export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderState): void {
@@ -755,8 +822,7 @@ export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderStat
   const { plotRight, main } = layout;
   const plotLeft = layout.plotLeft ?? 0;
 
-  const barColors: ReadonlyMap<number, StudyBarColorOverride> | undefined =
-    resolvedStudyBarColors(state.studyEvaluations, series, visible);
+  const barColors: ReadonlyMap<number, StudyBarColorOverride> | undefined = state.studyModelBarColors;
 
   if (main.height > 0) {
     ctx.save();
@@ -766,8 +832,6 @@ export function drawSeriesPhase(ctx: CanvasRenderingContext2D, state: RenderStat
 
     const xFor = (index: number): number => timeScale.xForIndex(index);
     const yFor = (price: number): number => priceScale.toY(price);
-
-    drawStudySyntheticSeries(ctx, state);
 
     paintPriceSeries({
       ctx,
@@ -1268,7 +1332,8 @@ export function drawOverlayPhase(
   phase: OverlayPhase,
 ): void {
   const { layout, theme, priceScale, timeScale, hover, lastBar } = state;
-  const { width, plotRight, plotBottom, main, priceAxisW } = layout;
+  const { width, plotRight, plotBottom, main } = layout;
+  const mainAxis = primaryPriceAxis(layout);
   const plotLeft = layout.plotLeft ?? 0;
   if (!lastBar) return;
   const drawPrice = phase === "price";
@@ -1306,19 +1371,19 @@ export function drawOverlayPhase(
 
     if (showPriceLabel && !hoverNearCurrent) {
       const label = priceLabel(priceScale, lastBar.c);
-      const chipW = Math.max(46, priceAxisW - 10);
+      const chipW = Math.max(46, mainAxis.width - 10);
       const chipH = 18;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(plotRight, main.top, priceAxisW, Math.min(main.bottom, layout.plotBottom) - main.top);
+      ctx.rect(mainAxis.x, main.top, mainAxis.width, Math.min(main.bottom, layout.plotBottom) - main.top);
       ctx.clip();
-      roundRect(ctx, plotRight + 5, y - chipH / 2, chipW, chipH, 3);
+      roundRect(ctx, mainAxis.x + 5, y - chipH / 2, chipW, chipH, 3);
       ctx.fillStyle = lastPriceColor;
       ctx.fill();
       ctx.fillStyle = theme.accentText;
       ctx.textAlign = "center";
       ctx.font = `600 10.5px ${FONT_STACK}`;
-      ctx.fillText(label, plotRight + 5 + chipW / 2, y);
+      ctx.fillText(label, mainAxis.x + 5 + chipW / 2, y);
       ctx.font = `11px ${FONT_STACK}`;
       ctx.restore();
     }
@@ -1330,13 +1395,13 @@ export function drawOverlayPhase(
   if (indicatorLabels.length) {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(plotRight, main.top, priceAxisW, Math.min(main.bottom, layout.plotBottom) - main.top);
+    ctx.rect(mainAxis.x, main.top, mainAxis.width, Math.min(main.bottom, layout.plotBottom) - main.top);
     ctx.clip();
     for (const label of indicatorLabels) {
       const chipH = 14;
-      const chipW = Math.max(48, priceAxisW - 10);
+      const chipW = Math.max(48, mainAxis.width - 10);
       const chipY = label.y - chipH / 2;
-      roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
+      roundRect(ctx, mainAxis.x + 5, chipY, chipW, chipH, 3);
       ctx.fillStyle = theme.chip;
       ctx.fill();
       ctx.strokeStyle = label.color;
@@ -1345,7 +1410,7 @@ export function drawOverlayPhase(
       ctx.fillStyle = label.color;
       ctx.textAlign = "center";
       ctx.font = `600 9.5px ${FONT_STACK}`;
-      ctx.fillText(label.text, plotRight + 5 + chipW / 2, label.y);
+      ctx.fillText(label.text, mainAxis.x + 5 + chipW / 2, label.y);
       ctx.font = `11px ${FONT_STACK}`;
     }
     ctx.restore();
@@ -1467,20 +1532,20 @@ export function drawOverlayPhase(
         const label = priceLabel(priceScale, priceScale.fromY(hover.y));
 
         const chipH = 18;
-        const chipW = Math.max(52, priceAxisW - 10);
+        const chipW = Math.max(52, mainAxis.width - 10);
         const paneBottom = Math.min(main.bottom, layout.plotBottom);
         const chipY = clamp(hover.y - chipH / 2, main.top + 1, Math.max(main.top + 1, paneBottom - chipH - 1));
         ctx.save();
         ctx.beginPath();
-        ctx.rect(plotRight, main.top, priceAxisW, paneBottom - main.top);
+        ctx.rect(mainAxis.x, main.top, mainAxis.width, paneBottom - main.top);
         ctx.clip();
-        roundRect(ctx, plotRight + 5, chipY, chipW, chipH, 3);
+        roundRect(ctx, mainAxis.x + 5, chipY, chipW, chipH, 3);
         ctx.fillStyle = theme.crosshairLabelBackground ?? theme.chip;
         ctx.fill();
         ctx.fillStyle = theme.chipText;
         ctx.textAlign = "center";
         ctx.font = `600 10.5px ${FONT_STACK}`;
-        ctx.fillText(label, plotRight + 5 + chipW / 2, chipY + chipH / 2);
+        ctx.fillText(label, mainAxis.x + 5 + chipW / 2, chipY + chipH / 2);
         ctx.font = `11px ${FONT_STACK}`;
         ctx.restore();
       }

@@ -44,27 +44,45 @@ import type { TelemetrySink } from "./core/telemetry.js";
 import { ReplayController } from "./core/replay.js";
 import type { ReplaySnapshot } from "./core/replay.js";
 import { StudyEngine, StudyWorkerClient } from "./core/study-engine.js";
+import { IndicatorRegistry } from "./core/indicator-registry.js";
+import { IndicatorEvaluationCoordinator } from "./core/indicator-evaluation-coordinator.js";
+import type { IndicatorRecord } from "./core/indicator-registry.js";
+import { ScriptingEngineHost, ScriptingEngineRegistry, mergeScriptInputs } from "./core/script-engine.js";
+import { ScriptDataBroker } from "./core/script-data-broker.js";
+import type { ScriptDataBrokerOptions } from "./core/script-data-broker.js";
+import type { ContextSelect, EngineAlert, EngineCapabilities, EngineContextSnapshot, ExecutionHandlers, ExecutionSession, FootprintBar, InputValue, LowerTimeframeSeries, PreparedScript, ScriptReference, ScriptingEngine } from "./core/script-engine.js";
+import type {
+  StudyDataPrefetchOptions,
+  StudyDataRequirement,
+  StudyDataTraceEntry,
+} from "./core/study-model/data/gateway.js";
+import { StudyDataError, planRequirement, seriesKey } from "./core/study-model/data/gateway.js";
 import type { WorkerLike } from "./core/study-engine.js";
-import { StudyRegistry, studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
-import { compileJavaScriptStudy } from "./core/javascript-study.js";
-import type { JavaScriptStudySpec } from "./core/javascript-study.js";
+import { studyRegistry, resolveStudyColor } from "./core/study-definitions.js";
 import { createStudyPlotOperand, studyInputsHash } from "./core/study-alert.js";
-import type { StudyContext, StudyDefinition, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyRuntime, StudyScale } from "./core/study-types.js";
+import type { StudyBarColorOverride, StudyContext, StudyEvaluation, StudyInstance, StudyPlotSchema, StudyCategory, StudyFillSchema, StudyInputSchema, StudyPane, StudyRuntime, StudyScale, StudySchema } from "./core/study-types.js";
 import {
   effectiveStudyConfig,
   normalizeStudyConfig,
-  studyContributesToMainAutoscale,
   studyPlotIsAlertable,
 } from "./core/study-types.js";
 import type { StudyLegendRow } from "./core/study-legend.js";
+import { StudyModelRenderSource, resolveStudyModelBarColorOverrides } from "./core/study-model/consumers/render-source.js";
+import { buildStudyRenderScene } from "./core/study-model/consumers/renderer.js";
+import { createStudyScaleSources } from "./core/study-model/consumers/scale.js";
+import { createStudyTimeline } from "./core/study-model/consumers/timeline.js";
+import { assembleStudyRun } from "./core/study-model/assemble.js";
+import type { StudyOutput, StudyOutputDraft } from "./core/study-model/types.js";
 import { studyLegendRows } from "./core/study-legend.js";
 import { DEFAULT_CHART_SETTINGS, cloneChartSettings, mergeChartSettings, resolveChartTheme } from "./core/chart-settings.js";
 import type { ChartSettings, ChartSettingsPatch } from "./core/chart-settings.js";
 import { createTimelineProjection } from "./core/timeline.js";
 import type { TimelineProjection } from "./core/timeline.js";
 import { alertLineChip, alertLineChipVisible } from "./core/alert-line.js";
+import { studyBandRect } from "./render/study-band.js";
 import type { AlertLineChip } from "./core/alert-line.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "./core/document.js";
+import { instanceToPersistedStudy, persistedStudyToInstance } from "./core/study-model/persistence.js";
 import type { ChartDocumentV1 } from "./core/document.js";
 import {
   addPaneRelative,
@@ -86,10 +104,9 @@ import {
   visiblePaneIds,
 } from "./core/pane-layout.js";
 import type { PaneLayoutState, PaneScaleState } from "./core/pane-layout.js";
-import type { StudyPriceLabel } from "./render/study-renderer.js";
-import { collectStudyScaleValues } from "./render/study-scale.js";
-import { hitTestStudyPlot } from "./render/study-hit-test.js";
-import type { StudyPlotHit } from "./render/study-hit-test.js";
+import type { ScaleSource } from "./core/scale-source.js";
+import type { StudyPriceLabel } from "./render/study-output-labels.js";
+import type { StudyPlotHit } from "./render/study-output-hit.js";
 import {
   DRAWING_TOOLS,
   DrawingEditSession,
@@ -113,7 +130,7 @@ import { createDrawingSources } from "./core/drawing-source.js";
 import { SHORTCUTS } from "./core/shortcuts.js";
 import type { ShortcutDefinition } from "./core/shortcuts.js";
 import { clamp, formatPercent } from "./core/utils.js";
-import { defaultVisibleBars, formatTimeframe, timeframeEquals } from "./core/timeframe.js";
+import { defaultVisibleBars, formatTimeframe, parseScriptTimeframe, timeframeEquals, timeframeStepMs } from "./core/timeframe.js";
 import {
   resolveFeedTimeframeConfig,
   timeframeConfigEquals,
@@ -370,7 +387,31 @@ export type AtlasChartEventName =
   | "drawingSettings"
   | "studySettings"
   | "timeframeConfig"
-  | "paneLayout";
+  | "paneLayout"
+  | "studies"
+  | "studyAlert"
+
+export interface AddScriptStudyOptions {
+  /** Optional stable instance id (used when restoring a workspace). */
+  id?: string;
+  reference: ScriptReference;
+  inputs?: Record<string, InputValue>;
+  props?: Record<string, InputValue>;
+  config?: Partial<Pick<StudyInstance, "visible" | "pane" | "scale" | "paneId" | "scaleId" | "noScale" | "plots" | "precision" | "labelsOnPriceScale" | "valuesInStatusLine" | "inputsInStatusLine">>;
+}
+
+interface ScriptStudyRuntime {
+  prepared: PreparedScript;
+  definition: StudySchema;
+  reference: ScriptReference;
+  instance: StudyInstance;
+  session: ExecutionSession;
+  /** Budget identity for the current engine invocation. */
+  dataRunId: string;
+  dataRunSeq: number;
+  /** Hidden instances keep their schema/model but do not execute. */
+  suspended?: boolean;
+}
 
 export interface AtlasChartOptions {
   feed?: ChartFeed;
@@ -382,11 +423,16 @@ export interface AtlasChartOptions {
   settings?: ChartSettingsPatch;
   /** Declarative study instances from the generic study framework. */
   studyInstances?: StudyInstance[];
-  /** Optional chart-local study registry. Defaults to the built-in registry. */
-  studyRegistry?: StudyRegistry;
   /** Optional custom native study runtime. */
   studyRuntime?: StudyRuntime;
-  /** Optional worker for asynchronous study evaluation; main-series paint stays synchronous. */
+  /** Optional scripting engines registered for this chart. */
+  scriptEngines?: readonly ScriptingEngine[];
+  /**
+   * Host overrides for script-study secondary data: cache limits, budgets,
+   * timeout, lower-timeframe loader and footprint loader.
+   */
+  studyData?: ScriptDataBrokerOptions;
+  /** Optional worker for asynchronous native-study evaluation; main-series paint stays synchronous. */
   studyWorker?: WorkerLike | null;
   /** Host-level alert provider. The chart renders it but never evaluates it. */
   alertProvider?: AlertProvider | null;
@@ -419,6 +465,9 @@ export interface AtlasChartOptions {
   onStudySettings?: (payload: StudySettingsPayload) => void;
   onScale?: (mode: PriceScaleMode) => void;
   onAlert?: (events: AlertEvent[]) => void;
+  /** Fired when a script indicator emits an engine alert event. */
+  onStudyAlert?: (alert: EngineAlert) => void;
+  /** Fired after a script indicator updates its model/schema. */
   /** Provider-backed alert definitions were created/updated/deleted. */
   onAlerts?: (payload: AlertsPayload) => void;
   onSettings?: (settings: ChartSettings) => void;
@@ -426,6 +475,8 @@ export interface AtlasChartOptions {
   onViewport?: (payload: ViewportPayload) => void;
   onDrawings?: (payload: DrawingsPayload) => void;
   onPaneLayout?: (payload: PaneLayoutPayload) => void;
+  /** Fired whenever the evaluated study list changes, including worker completion. */
+  onStudies?: (evaluations: readonly StudyEvaluation[]) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -483,6 +534,11 @@ export interface AtlasChartEventMap {
   studySettings: StudySettingsPayload;
   timeframeConfig: TimeframeConfigPayload;
   paneLayout: PaneLayoutPayload;
+  /** Evaluated study list, including async worker completion. */
+  studies: readonly StudyEvaluation[];
+  /** A script indicator emitted an alert event. */
+  studyAlert: EngineAlert;
+  /** A script indicator produced a new model/schema. */
 }
 
 export interface ChartCapabilities {
@@ -495,6 +551,8 @@ export interface ChartCapabilities {
   /** True only when an alert provider is attached. */
   alerts: boolean;
   customStudies: boolean;
+  /** Registered scripting-engine language ids, in registration order. */
+  scriptEngines: readonly string[];
 }
 
 export interface AtlasChartState {
@@ -529,6 +587,10 @@ export interface DrawingEditor {
 
 export interface StudyCatalogEntry {
   id: string;
+  /** Execution path for the catalog entry. */
+  kind: "native" | "script";
+  /** Native or the scripting-engine language id. */
+  engine: string;
   name: string;
   shortName: string;
   category: StudyCategory;
@@ -540,6 +602,8 @@ export interface StudyCatalogEntry {
   band: boolean;
   warmup: number;
   requires: readonly string[];
+  /** Engine limits/abilities for script entries; absent for native studies. */
+  capabilities?: EngineCapabilities;
 }
 
 export interface DrawingToolInfo extends DrawingToolDefinition {
@@ -613,7 +677,20 @@ export class AtlasChart {
   private readonly _studyWorker: StudyWorkerClient | null;
   private _studyWorkerToken = 0;
   private _studyMutation: StudyContext["dataMutation"] = "none";
-  studyInstances: StudyInstance[];
+  private readonly _indicatorRegistry = new IndicatorRegistry();
+  private readonly _scriptEngines = new ScriptingEngineRegistry();
+  private readonly _scriptSessions = new Map<string, ScriptStudyRuntime>();
+  private readonly _scriptDefinitions = new Map<string, StudySchema>();
+  private readonly _evaluations = new IndicatorEvaluationCoordinator();
+  private readonly _secondaryLoads = new Set<string>();
+  private readonly _secondaryFailures = new Set<string>();
+  private readonly _compareModeOwners = new Set<string>();
+  private _compareModeRestore: PriceScaleMode | null = null;
+  private readonly _scriptDataBroker: ScriptDataBroker;
+  private readonly _scriptHost: ScriptingEngineHost;
+  get studyInstances(): StudyInstance[] {
+    return this._indicatorRegistry.instances();
+  }
   studyEvaluations: StudyEvaluation[] = [];
   paneLayout: PaneLayoutState = createEmptyPaneLayout();
   readonly paneScales = new Map<string, PriceScale>();
@@ -712,6 +789,7 @@ export class AtlasChart {
   private _stateStorageKey: string;
   private _persistTimer: ReturnType<typeof setTimeout> | null = null;
   private _a11y: HTMLElement | null = null;
+  private _studyTooltip: HTMLDivElement | null = null;
   private readonly _explicitSymbol: boolean;
   private readonly _explicitTimeframe: boolean;
 
@@ -719,6 +797,14 @@ export class AtlasChart {
   readonly editor: DrawingEditor;
 
   private readonly _listeners = new Map<AtlasChartEventName, Set<(payload: unknown) => void>>();
+  private readonly _studyModelSources = new Map<string, StudyModelRenderSource>();
+  private readonly _studyModelSourceCleanups = new Map<string, () => void>();
+  private readonly _studyOutputs = new Map<string, StudyOutput>();
+  private readonly _studyOutputSequences = new Map<string, number>();
+  private readonly _studyOutputSources = new Map<string, {
+    source: StudyModelRenderSource;
+    cleanup: () => void;
+  }>();
   private _legendPayload: LegendPayload | null = null;
   private _readyState: AtlasChartReadyState = "idle";
   private readonly _readyPromise: Promise<void>;
@@ -759,10 +845,33 @@ export class AtlasChart {
     this.chartType = isChartType(options.chartType) ? options.chartType : "candle";
     this.chartTypeOptions = copyChartTypeOptions(options.chartTypeOptions);
     this.studyEngine = new StudyEngine({
-      registry: options.studyRegistry ?? new StudyRegistry(studyRegistry.list()),
+      registry: studyRegistry,
       runtime: options.studyRuntime,
     });
-    this.studyInstances = [...(options.studyInstances ?? [])];
+    for (const engine of options.scriptEngines ?? []) this._scriptEngines.register(engine);
+    this._scriptDataBroker = new ScriptDataBroker(
+      (query) => this._loadScriptSeries(query),
+      {
+        ...(options.studyData ?? {}),
+        loadLowerTimeframe: options.studyData?.loadLowerTimeframe
+          ?? (async (query) => this._loadScriptLowerTimeframe(query)),
+        closedThrough: options.studyData?.closedThrough
+          ?? (() => this._scriptClosedThrough()),
+      },
+    );
+    this._scriptHost = new ScriptingEngineHost(this._scriptEngines, {
+      getBars: () => this._sourceBars(),
+      getMarket: () => this._scriptMarket(),
+      getVisibleRange: () => this._scriptVisibleRange(),
+      fetchSeries: (symbol, timeframe, range, runId) => this._fetchScriptSeries(symbol, timeframe, range, runId),
+      fetchLowerTimeframe: (symbol, timeframe, range, runId) => this._fetchScriptLowerTimeframe(symbol, timeframe, range, runId),
+      ...(options.studyData?.loadFootprint
+        ? { fetchFootprint: (symbol: string, timeframe: string, range: { from?: number; to?: number; limit?: number; session?: string }, runId?: string) => this._fetchScriptFootprint(symbol, timeframe, range, runId) }
+        : {}),
+    });
+    const initialStudies = options.studyInstances ?? [];
+    this._replaceStudyInstances(this._nativeStudyInstances(initialStudies));
+    this._restoreScriptInstances(this._scriptStudyInstances(initialStudies));
     this._studyWorker = options.studyWorker
       ? new StudyWorkerClient(options.studyWorker, this.studyEngine)
       : null;
@@ -915,6 +1024,13 @@ export class AtlasChart {
       "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;";
     this.host.appendChild(live);
     this._a11y = live;
+    const tooltip = document.createElement("div");
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.hidden = true;
+    tooltip.style.cssText =
+      "position:fixed;z-index:30;max-width:320px;padding:5px 8px;border-radius:3px;border:1px solid rgba(127,144,155,.45);box-shadow:0 4px 14px rgba(0,0,0,.28);font:11px/1.35 Avenir,Helvetica,Arial,sans-serif;white-space:pre-wrap;pointer-events:none;";
+    this.host.appendChild(tooltip);
+    this._studyTooltip = tooltip;
   }
 
   private _announce(text: string): void {
@@ -947,11 +1063,7 @@ export class AtlasChart {
     this.chartTypeOptions = copyChartTypeOptions(document.settings.symbol.chartTypeOptions);
     this.scaleMode = document.settings.scales.mode;
     this.theme = resolveChartTheme(THEMES[this.themeName] ?? THEMES.dark, this.settings);
-    this.studyInstances = document.studies.map((instance) => ({
-      ...instance,
-      inputs: { ...instance.inputs },
-      ...(instance.plots ? { plots: { ...instance.plots } } : {}),
-    }));
+    this._replaceStudyInstances(document.studies.map(persistedStudyToInstance));
     if (document.paneLayout) this.paneLayout = document.paneLayout;
     this.chartType = isChartType(document.chartType) ? document.chartType : this.chartType;
   }
@@ -1000,7 +1112,10 @@ export class AtlasChart {
       timeframe: this.timeframe,
       chartType: this.chartType,
       theme: this.themeName,
-      studies: this.studyInstances,
+      studies: this.studyInstances.map((instance) => instanceToPersistedStudy(instance, {
+        ...(this.studyEngine.registry.get(instance.type)?.version ? { definitionVersion: this.studyEngine.registry.get(instance.type)!.version } : {}),
+        ...(this._studyOutputs.get(instance.id) ? { output: this._studyOutputs.get(instance.id)! } : {}),
+      })),
       drawings,
       settings: this.settings,
       paneLayout: this.getPaneLayout(),
@@ -1020,7 +1135,11 @@ export class AtlasChart {
     const configChanged = !timeframeConfigEquals(this._feedTimeframeConfig, nextConfig);
     this.drawingsByKey.clear();
     for (const [key, bucket] of Object.entries(document.drawings)) this.drawingsByKey.set(key, bucket);
-    this.studyInstances = document.studies.map((instance) => ({ ...instance, inputs: { ...instance.inputs } }));
+    this._clearScriptStudies();
+    this._clearStudyData();
+    const imported = document.studies.map(persistedStudyToInstance);
+    this._replaceStudyInstances(this._nativeStudyInstances(imported));
+    this._restoreScriptInstances(this._scriptStudyInstances(imported));
     // TODO(T10): legacy pane min/max were projected scale units. Step 2 stores
     // raw price units in the existing pane-layout shape; the final migration
     // must convert old documents without bumping the schema version here.
@@ -1047,6 +1166,7 @@ export class AtlasChart {
     this.symbol = document.symbol;
     this._feedTimeframeConfig = nextConfig;
     this.timeframe = validation.timeframe;
+    this._clearStudyData();
     this._syncAlertCache();
     if (configChanged) {
       this.emit("timeframeConfig", {
@@ -1062,6 +1182,7 @@ export class AtlasChart {
     }
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this._prepareSeries();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     if (this.layout) this._relayout();
     this._invalidate("full");
@@ -1089,6 +1210,7 @@ export class AtlasChart {
 
   startReplay(cursor?: number): ReplaySnapshot | null {
     if (!this.store.length) return null;
+    this._clearStudyData();
     this.replay = new ReplayController(this.store.bars, cursor);
     this._prepareSeries();
     this._evaluateStudies(true);
@@ -1100,6 +1222,7 @@ export class AtlasChart {
 
   stopReplay(): void {
     if (!this.replay) return;
+    this._clearStudyData();
     this.replay = null;
     this._prepareSeries();
     this._evaluateStudies(true);
@@ -1110,6 +1233,7 @@ export class AtlasChart {
 
   seekReplay(cursor: number): ReplaySnapshot | null {
     if (!this.replay) return null;
+    this._clearStudyData();
     const wasAtRight = this.timeScale.isAtLatest(this._seriesLength());
     const snapshot = this.replay.seek(cursor);
     this._prepareSeries();
@@ -1261,7 +1385,7 @@ export class AtlasChart {
   getStudyAlertDescriptor(studyInstanceId: string): StudyAlertDescriptor | null {
     const evaluation = this.studyEvaluations.find((item) => item.instance.id === studyInstanceId);
     if (!evaluation) return null;
-    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0, this.preparedSeries.bars.map((bar) => bar.t));
     const row = rows.find((item) => item.id === studyInstanceId);
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
     return {
@@ -1270,7 +1394,8 @@ export class AtlasChart {
       studyName: row?.label ?? evaluation.definition.shortName,
       plots: evaluation.definition.plots
         .filter((plot) =>
-          studyPlotIsAlertable(plot, evaluation.result.plots[plot.id], config.plots[plot.id]?.type),
+          evaluation.output?.series.some((series) => series.key === plot.id || series.id === plot.id)
+          && studyPlotIsAlertable(plot, undefined, config.plots[plot.id]?.type),
         )
         .map((plot) => ({
           id: plot.id,
@@ -1286,7 +1411,11 @@ export class AtlasChart {
     if (!evaluation) return null;
     const plot = evaluation.definition.plots.find((item) => item.id === plotId);
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
-    if (!plot || !studyPlotIsAlertable(plot, evaluation.result.plots[plot.id], config.plots[plot.id]?.type)) {
+    if (
+      !plot
+      || !evaluation.output?.series.some((series) => series.key === plot.id || series.id === plot.id)
+      || !studyPlotIsAlertable(plot, undefined, config.plots[plot.id]?.type)
+    ) {
       return null;
     }
     const descriptor = this.getStudyAlertDescriptor(studyInstanceId);
@@ -1303,7 +1432,7 @@ export class AtlasChart {
     studyName: string;
     inputsHash: string;
   }[] {
-    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0, this.preparedSeries.bars.map((bar) => bar.t));
     const timeframe = formatTimeframe(this.timeframe);
     return this.studyEvaluations.map((evaluation) => ({
       symbol: this.symbol,
@@ -1320,7 +1449,7 @@ export class AtlasChart {
     if (!this.alertProvider || !this._alertEvents.length) return [];
     const timeframe = formatTimeframe(this.timeframe);
     const definitions = new Map(this._alertDefinitions.map((definition) => [definition.id, definition]));
-    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0);
+    const rows = studyLegendRows(this.studyEvaluations, this.theme, 0, this.preparedSeries.bars.map((bar) => bar.t));
     const markers: AlertMarker[] = [];
     for (const event of this._alertEvents) {
       const definition = definitions.get(event.alertId);
@@ -1380,7 +1509,10 @@ export class AtlasChart {
       this.drawings = this.drawingsByKey.get(this.key()) ?? [];
       this.selectedId = null;
     }
-    if (changed) void this.loadData();
+    if (changed) {
+      this._clearStudyData();
+        void this.loadData();
+    }
     return this._feedTimeframeConfig;
   }
 
@@ -1560,14 +1692,491 @@ export class AtlasChart {
     return this.replay ? this.replay.bars : this.store.bars;
   }
 
+  private _allStudyDefinitions(): StudySchema[] {
+    return [...this.studyEngine.registry.list(), ...this._scriptDefinitions.values()];
+  }
+
+  private _scriptMarket(): { symbol: string; timeframe: Timeframe; symbolInfo: import("./core/types.js").SymbolInfo; chartStyle: ChartType } {
+    const base = SYMBOL_INFO[this.symbol] ?? {
+      symbol: this.symbol,
+      name: this.symbol,
+      exchange: "SIM",
+      currency: "USD",
+      type: "equity" as const,
+    };
+    return {
+      symbol: this.symbol,
+      timeframe: this.timeframe,
+      symbolInfo: { ...base, session: symbolSession(this.symbol) },
+      chartStyle: this.chartType,
+    };
+  }
+
+  private _scriptVisibleRange(): { left: number; right: number } | undefined {
+    const bars = this._sourceBars();
+    if (!bars.length) return undefined;
+    const from = Math.max(0, Math.min(bars.length - 1, this.visible.from));
+    const to = Math.max(from, Math.min(bars.length - 1, this.visible.to));
+    return { left: bars[from]!.t, right: bars[to]!.t };
+  }
+
+  private async _fetchScriptSeries(
+    symbol: string,
+    timeframe: Timeframe,
+    range: { from?: number; to?: number; limit?: number; session?: string; adjustments?: "raw" | "split" | "dividend" },
+    runId?: string,
+  ): Promise<readonly Bar[]> {
+    const parsed = parseScriptTimeframe(timeframe);
+    if (parsed === null) throw new Error(`Invalid script timeframe "${String(timeframe)}".`);
+    const primarySymbol = symbol.length === 0 || symbol === "chart" || symbol === this.symbol;
+    const canonicalPrimary = range.session === undefined && range.adjustments === undefined;
+    if (primarySymbol && canonicalPrimary && timeframeEquals(parsed, this.timeframe)) {
+      return sliceScriptBars(this._sourceBars(), range);
+    }
+    return this._scriptDataBroker.load({ symbol, timeframe: parsed, ...range, ...(runId !== undefined ? { runId } : {}) });
+  }
+
+  /**
+   * Latest time the chart can prove is closed. A live or static feed alone is
+   * not proof: a static feed may still deliver a provisional last bar and
+   * pushBar can replace one. Only replay (a host-owned historical snapshot) and
+   * an explicit host closedThrough provider are cacheable boundaries.
+   */
+  private _scriptClosedThrough(): number | undefined {
+    if (this.replay === null) return undefined;
+    const bars = this._sourceBars();
+    const last = bars[bars.length - 1];
+    if (last === undefined) return undefined;
+    return last.t + (timeframeStepMs(this.timeframe) ?? 1);
+  }
+
+  private async _fetchScriptLowerTimeframe(
+    symbol: string,
+    timeframe: string,
+    range: { from?: number; to?: number; limit?: number; session?: string; adjustments?: "raw" | "split" | "dividend" },
+    runId?: string,
+  ): Promise<LowerTimeframeSeries> {
+    const parsed = parseScriptTimeframe(timeframe);
+    if (parsed === null) throw new Error(`Invalid script lower timeframe "${String(timeframe)}".`);
+    return this._scriptDataBroker.loadLowerTimeframe({
+      symbol,
+      timeframe: parsed,
+      ...range,
+      ...(runId !== undefined ? { runId } : {}),
+    });
+  }
+
+  private async _fetchScriptFootprint(
+    symbol: string,
+    timeframe: string,
+    range: { from?: number; to?: number; limit?: number; session?: string; adjustments?: "raw" | "split" | "dividend" },
+    runId?: string,
+  ): Promise<readonly FootprintBar[]> {
+    const parsed = parseScriptTimeframe(timeframe);
+    if (parsed === null) throw new Error(`Invalid script footprint timeframe "${String(timeframe)}".`);
+    return this._scriptDataBroker.loadFootprint({
+      symbol,
+      timeframe: parsed,
+      ...range,
+      ...(runId !== undefined ? { runId } : {}),
+    });
+  }
+
+  private async _loadScriptLowerTimeframe(query: {
+    symbol: string;
+    timeframe: Timeframe;
+    from?: number;
+    to?: number;
+    limit?: number;
+    session?: string;
+    adjustments?: "raw" | "split" | "dividend";
+    signal?: AbortSignal;
+  }): Promise<LowerTimeframeSeries> {
+    const bars = await this._loadScriptSeries(query);
+    return {
+      symbol: query.symbol,
+      timeframe: formatTimeframe(query.timeframe),
+      bars,
+    };
+  }
+
+  /** Raw data requests made through the script-study gateway. */
+  getScriptDataTrace(): readonly StudyDataTraceEntry[] {
+    return this._scriptDataBroker.trace;
+  }
+
+  /**
+   * Resolve declarative secondary-data requirements before the next study run.
+   * A miss during execution still falls back to a lazy request.
+   */
+  prefetchScriptData(
+    requirements: readonly StudyDataRequirement[],
+    options: StudyDataPrefetchOptions = {},
+  ): Promise<readonly StudyDataTraceEntry[]> {
+    return this._scriptDataBroker.prefetch(requirements, {
+      primarySymbol: this.symbol,
+      primaryTimeframe: this.timeframe,
+      primaryBars: this._sourceBars(),
+      ...options,
+    });
+  }
+
+  /** Move the accumulated data trace into a host run record. */
+  drainScriptDataTrace(): StudyDataTraceEntry[] {
+    return this._scriptDataBroker.drainTrace();
+  }
+
+  /** Cancel in-flight script secondary-data requests without dropping snapshots. */
+  cancelScriptDataRequests(reason = "Chart script data requests cancelled"): void {
+    this._scriptDataBroker.cancelAll(reason);
+  }
+
+  getScriptDataRevision(): number {
+    return this._scriptDataBroker.revision;
+  }
+
+  private _mainScaleId(): string {
+    return this._mainScaleState()?.id ?? "scale-main-price";
+  }
+
+  private _isCompareOnMainScale(instance: StudyInstance): boolean {
+    return instance.type === "compare"
+      && instance.paneId === MAIN_PANE_ID
+      && instance.scaleId === this._mainScaleId()
+      && instance.noScale !== true;
+  }
+
+  /**
+   * Keep the main scale's percent lease aligned with the set of Same % Compare
+   * instances. New scale/new pane Compare never acquire this lease.
+   */
+  private _syncCompareLease(): void {
+    const desired = this.studyInstances.filter((instance) => this._isCompareOnMainScale(instance));
+    const desiredIds = new Set(desired.map((instance) => instance.id));
+    const restore = this._compareModeRestore;
+    for (const id of [...this._compareModeOwners]) {
+      if (desiredIds.has(id)) continue;
+      this._compareModeOwners.delete(id);
+      this.priceScale.releaseMode(id);
+    }
+    if (!desired.length) {
+      if (this._compareModeOwners.size === 0 && restore) {
+        this._compareModeRestore = null;
+        this.scaleMode = restore;
+        this.settings.scales.mode = restore;
+        this.priceScale.setMode(restore, null);
+        this.emit("scale", restore);
+        this.emit("settings", this.getSettings());
+      }
+      return;
+    }
+    if (this._compareModeOwners.size === 0) {
+      this._compareModeRestore = restore ?? this.scaleMode;
+    }
+    for (const instance of desired) {
+      if (this._compareModeOwners.has(instance.id)) continue;
+      this._compareModeOwners.add(instance.id);
+      this.priceScale.leaseMode(instance.id, "percent", "percent");
+    }
+    this.scaleMode = "percent";
+    this.settings.scales.mode = "percent";
+    this.emit("scale", "percent");
+    this.emit("settings", this.getSettings());
+  }
+
+  private async _loadScriptSeries(query: {
+    symbol: string;
+    timeframe: Timeframe;
+    from?: number;
+    to?: number;
+    limit?: number;
+    session?: string;
+    adjustments?: "raw" | "split" | "dividend";
+    provider?: string;
+    fields?: readonly string[];
+    signal?: AbortSignal;
+  }): Promise<readonly Bar[]> {
+    const page = await this.feed.loadBars({
+      symbol: query.symbol,
+      timeframe: query.timeframe,
+      ...(query.from !== undefined ? { from: query.from } : {}),
+      ...(query.to !== undefined ? { to: query.to } : {}),
+      ...(query.limit !== undefined ? { countBack: query.limit } : {}),
+      ...(query.provider !== undefined ? { provider: query.provider } : {}),
+      ...(query.session !== undefined ? { session: query.session } : {}),
+      ...(query.adjustments !== undefined ? { adjustments: query.adjustments } : {}),
+      ...(query.fields !== undefined ? { fields: query.fields } : {}),
+      ...(query.signal !== undefined ? { signal: query.signal } : {}),
+      firstDataRequest: false,
+      requestId: ++this._feedRequestId,
+    });
+    return page.bars;
+  }
+
+  private _studyDefinition(type: string): StudySchema | null {
+    return this.studyEngine.registry.get(type) ?? this._scriptDefinitions.get(type) ?? null;
+  }
+
+  private _scriptInputs(inputs: StudyInstance["inputs"]): Record<string, InputValue> {
+    const values: Record<string, InputValue> = {};
+    for (const [key, value] of Object.entries(inputs)) {
+      if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") {
+        values[key] = value;
+      }
+    }
+    return values;
+  }
+
+  private _scriptEvaluation(
+    instance: StudyInstance,
+    definition: StudySchema,
+  ): StudyEvaluation {
+    return {
+      instance,
+      definition,
+      ...(this._studyOutputs.get(instance.id) ? { output: this._studyOutputs.get(instance.id) } : {}),
+      error: null,
+      warning: null,
+      durationMs: 0,
+    };
+  }
+
+  private _scriptSchemaFromOutput(runtime: ScriptStudyRuntime, draft: StudyOutputDraft): StudySchema {
+    const prepared = runtime.prepared.study;
+    const plotIdForElement = new Map<string, string>();
+    const plots: StudyPlotSchema[] = [];
+    for (const series of draft.series) {
+      const id = series.key ?? series.id;
+      plotIdForElement.set(series.id, id);
+      if (series.family === "value") {
+        plots.push({
+          id,
+          title: series.title,
+          type: valuePlotType(series.render),
+          color: series.style.color,
+          width: series.style.width,
+          ...(series.pane === "price" ? { overlay: true } : {}),
+          ...(series.scale === "none" ? { scaleContribution: "none" as const } : {}),
+        });
+      } else {
+        plots.push({
+          id,
+          title: series.title,
+          type: series.render === "ohlcBar" ? "ohlc" : "candle",
+          color: series.style.up,
+          colorUp: series.style.up,
+          colorDown: series.style.down,
+          ...(series.pane === "price" ? { overlay: true } : {}),
+        });
+      }
+    }
+    for (const marker of draft.markers) {
+      const id = marker.key ?? marker.id;
+      plotIdForElement.set(marker.id, id);
+      plots.push({
+        id,
+        title: marker.title,
+        type: marker.style.shape === "none" ? "marker" : "chars",
+        color: marker.style.color,
+        markerShape: markerShape(marker.style.shape),
+        markerLocation: markerLocation(marker.points[0]?.position),
+        ...(marker.pane === "price" ? { overlay: true } : {}),
+      });
+    }
+    const fills: StudyFillSchema[] = [];
+    for (const overlay of draft.overlays) {
+      if (overlay.family !== "fill") continue;
+      if (overlay.from.kind !== "series" || overlay.to.kind !== "series") continue;
+      const from = plotIdForElement.get(overlay.from.seriesId);
+      const to = plotIdForElement.get(overlay.to.seriesId);
+      if (!from || !to) continue;
+      fills.push({
+        from,
+        to,
+        color: overlay.color ?? "#2962ff",
+        ...(overlay.opacity !== undefined ? { opacity: overlay.opacity } : {}),
+        ...(overlay.pane === "price" ? { overlay: true } : {}),
+      });
+    }
+    const schema: StudySchema = {
+      ...prepared,
+      id: runtime.instance.type,
+      name: draft.meta.title,
+      shortName: draft.meta.shortTitle ?? prepared.shortName,
+      inputs: prepared.inputs,
+      plots: plots.length ? plots : prepared.plots,
+      ...(fills.length ? { fills } : prepared.fills ? { fills: prepared.fills } : {}),
+      pane: draft.meta.overlay ? "main" : prepared.pane,
+    };
+    const previous = this._scriptDefinitions.get(runtime.instance.type);
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(schema)) {
+      this._scriptDefinitions.set(runtime.instance.type, schema);
+      runtime.definition = schema;
+    }
+    return schema;
+  }
+
+  private _startScriptSession(runtime: ScriptStudyRuntime): void {
+    runtime.session.stop();
+    this._bumpScriptDataRun(runtime);
+    if (this.destroyed || runtime.instance.visible === false) {
+      runtime.suspended = true;
+      return;
+    }
+    runtime.suspended = false;
+    const handlers: ExecutionHandlers = {
+      onOutput: (draft) => {
+        if (this.destroyed) return;
+        const schema = this._scriptSchemaFromOutput(runtime, draft);
+        const evaluation = this._scriptEvaluation(runtime.instance, schema);
+        this._evaluations.setScript(runtime.instance.id, evaluation);
+        this.studyEvaluations = [
+          ...this.studyEvaluations.filter((item) => item.instance.id !== runtime.instance.id),
+          evaluation,
+        ];
+        this._publishStudyOutput(runtime.instance, draft, this._sourceBars());
+        if (this.layout) this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
+        this._legendKey = "";
+        this._updateLegend(this.hover?.index ?? null);
+        this._invalidate("full");
+      },
+      onWarning: (warning) => {
+        this.telemetry.record("study.warning", { detail: warning.message });
+      },
+      onAlert: (alert) => {
+        this.telemetry.record("study.alert", { detail: alert.message });
+        this.emit("studyAlert", alert);
+      },
+      onError: (error) => {
+        if (this.destroyed) return;
+        const evaluation: StudyEvaluation = {
+          instance: runtime.instance,
+          definition: runtime.definition,
+          error: { studyId: runtime.instance.id, code: "calculate", message: error.message },
+          warning: null,
+          durationMs: 0,
+        };
+        this._evaluations.setScript(runtime.instance.id, evaluation);
+        this.studyEvaluations = [
+          ...this.studyEvaluations.filter((item) => item.instance.id !== runtime.instance.id),
+          evaluation,
+        ];
+        this._invalidate("full");
+      },
+    };
+    const engine = this._scriptEngines.get(runtime.prepared.language);
+    // Atlas keeps one persistent script session from the initial load onward;
+    // no tick is required to produce the first model.
+    const live = engine?.capabilities.streaming === true;
+    runtime.session = this._scriptHost.execute(
+      runtime.prepared,
+      runtime.instance.id,
+      this._scriptInputs(runtime.instance.inputs),
+      handlers,
+      {
+        props: this._scriptInputs(runtime.instance.props ?? {}),
+        mode: live ? "live" : "static",
+        historyState: "complete",
+        runId: () => runtime.dataRunId,
+      },
+    );
+  }
+
+  private _notifyScriptSessions(reason?: "backfill" | "complete"): void {
+    for (const runtime of this._scriptSessions.values()) {
+      if (runtime.suspended) continue;
+      this._bumpScriptDataRun(runtime);
+      runtime.session.notifyBars(reason);
+    }
+  }
+
+  private _bumpScriptDataRun(runtime: ScriptStudyRuntime): void {
+    runtime.dataRunSeq += 1;
+    runtime.dataRunId = `script:${runtime.instance.id}:${runtime.dataRunSeq}`;
+    this._scriptDataBroker.resetBudget(runtime.dataRunId);
+  }
+
+  private _setScriptVisibleRange(): void {
+    const range = this._scriptVisibleRange();
+    if (!range) return;
+    for (const runtime of this._scriptSessions.values()) {
+      if (!runtime.suspended) runtime.session.setVisibleRange(range);
+    }
+  }
+
+  private _restartScriptSessions(): void {
+    for (const runtime of this._scriptSessions.values()) this._startScriptSession(runtime);
+  }
+
+  private _setScriptVisibility(id: string): void {
+    const runtime = this._scriptSessions.get(id);
+    if (!runtime) return;
+    if (runtime.instance.visible === false) {
+      runtime.session.stop();
+      runtime.suspended = true;
+      return;
+    }
+    if (runtime.suspended) this._startScriptSession(runtime);
+  }
+
+  private _reconcileStudyInstances(instances: readonly StudyInstance[]): void {
+    this._indicatorRegistry.reconcile(instances, (type) => this._studyDefinition(type));
+    for (const runtime of this._scriptSessions.values()) {
+      const record = this._indicatorRegistry.get(runtime.instance.id);
+      if (record) runtime.instance = record.instance;
+    }
+  }
+
+
+  private _restoreScriptInstances(instances: readonly StudyInstance[]): void {
+    for (const instance of instances) {
+      if (!instance.script) continue;
+      const config = { ...instance };
+      delete (config as { script?: unknown }).script;
+      void this.addScriptStudy({
+        id: instance.id,
+        reference: instance.script,
+        inputs: this._scriptInputs(instance.inputs),
+        props: this._scriptInputs(instance.props ?? {}),
+        config,
+      }).catch((error: unknown) => {
+        this.telemetry.record("study.error", { detail: error instanceof Error ? error.message : String(error) });
+      });
+    }
+  }
+
+  private _clearScriptStudies(): void {
+    for (const runtime of this._scriptSessions.values()) runtime.session.stop();
+    this._scriptDataBroker.cancelAll("Script sessions stopped");
+    this._scriptSessions.clear();
+    this._evaluations.clearScripts();
+    this._scriptDefinitions.clear();
+  }
+
+  private _nativeInstances(): StudyInstance[] {
+    return this.studyInstances.filter((instance) => this._indicatorRegistry.get(instance.id)?.kind === "native");
+  }
+
+  private _nativeStudyInstances(instances: readonly StudyInstance[]): StudyInstance[] {
+    return instances.filter((instance) => !instance.script);
+  }
+
+  private _scriptStudyInstances(instances: readonly StudyInstance[]): StudyInstance[] {
+    return instances.filter((instance) => !!instance.script);
+  }
+
+  private _replaceStudyInstances(instances: readonly StudyInstance[]): void {
+    this._indicatorRegistry.replaceNative(instances, (type) => this.studyEngine.registry.get(type));
+  }
+
   private _syncPaneLayout(): void {
     const result = reconcilePaneLayout(
       this.paneLayout,
       this.studyInstances,
-      (type) => this.studyEngine.registry.get(type),
+      (type) => this._studyDefinition(type),
     );
     this.paneLayout = result.layout;
-    this.studyInstances = result.studies;
+    this._reconcileStudyInstances(result.studies);
   }
 
   private _computeLayout(width: number, height: number): ChartLayout {
@@ -1619,7 +2228,7 @@ export class AtlasChart {
     }
     this.timeScale.setBounds(layout.plotLeft, layout.plotWidth);
     this.priceScale.setBounds(layout.main.top, layout.main.height);
-    this._updatePaneScales();
+    this._syncPaneScales();
     this._emitPaneLayoutPayload(true);
   }
 
@@ -1648,7 +2257,7 @@ export class AtlasChart {
     const pane = this.paneLayout.panes.find((item) => item.id === paneId);
     if (!pane) return null;
     const scale =
-      pane.scales.find((item) => item.side === "right" && (item.mode === "price" || item.mode === "percent")) ??
+      pane.scales.find((item) => item.side === "right" && item.domain === "price") ??
       pane.scales.find((item) => item.side === "right") ??
       pane.scales[0] ??
       null;
@@ -1660,17 +2269,17 @@ export class AtlasChart {
     return this.paneLayout.panes.map((pane) => {
       const primary = this._primaryPaneScale(pane.id);
       const scale = primary?.scale ?? null;
-      const hasRange = scale?.min != null && scale.max != null;
-      const canLog = !!scale && (pane.main
+      const hasRange = !!scale?.manualRange;
+      const canLog = !!scale && scale.domain === "price" && (pane.main
         ? this.chartType !== "drawdown"
-        : scale.mode === "price" || scale.mode === "percent");
+        : true);
       return {
         paneId: pane.id,
         scaleId: scale?.id ?? null,
         auto: !hasRange,
-        log: pane.main && scale?.mode === "price"
+        log: pane.main
           ? this.scaleMode === "log"
-          : scale?.log === true,
+          : scale?.mode === "log",
         canLog,
       };
     });
@@ -1682,7 +2291,7 @@ export class AtlasChart {
     const primary = this._primaryPaneScale(paneId);
     if (!pane || !primary) return false;
     const { scale } = primary;
-    if (scale.min == null || scale.max == null) {
+    if (!scale.manualRange) {
       const live = pane.main ? this.priceScale : this.paneScales.get(scale.id);
       const raw = live ? this._rawRange(live) : null;
       if (!live || !raw) return false;
@@ -1715,6 +2324,279 @@ export class AtlasChart {
     return true;
   }
 
+  private _clearStudyOutputs(): void {
+    for (const entry of this._studyOutputSources.values()) entry.cleanup();
+    this._studyOutputSources.clear();
+    this._studyOutputs.clear();
+    this._studyOutputSequences.clear();
+  }
+
+  private _hideStudyOutputSource(instanceId: string): void {
+    const entry = this._studyOutputSources.get(instanceId);
+    if (!entry) return;
+    entry.cleanup();
+    this._studyOutputSources.delete(instanceId);
+  }
+
+  private _removeStudyOutput(instanceId: string): void {
+    const entry = this._studyOutputSources.get(instanceId);
+    if (entry) {
+      entry.cleanup();
+      this._studyOutputSources.delete(instanceId);
+    }
+    this._studyOutputs.delete(instanceId);
+    this._studyOutputSequences.delete(instanceId);
+  }
+
+  private _publishStudyOutput(
+    instance: StudyInstance,
+    draft: StudyOutputDraft,
+    bars: readonly Bar[],
+  ): StudyOutput | null {
+    const sequence = this._studyOutputSequences.get(instance.id) ?? 0;
+    const run = assembleStudyRun(draft, {
+      instanceId: instance.id,
+      runId: `chart:${instance.id}:${sequence}`,
+      sequence,
+      cause: "initial",
+      mode: "static",
+      dataRevision: `${this.store.revision}|${this._scriptDataBroker.revision}`,
+      barTimes: bars.map((bar) => bar.t),
+      startedAt: Date.now(),
+    });
+    if (run.run === null) {
+      for (const diagnostic of run.diagnostics) {
+        this.telemetry.record("study.error", { detail: `${diagnostic.code}: ${diagnostic.message}` });
+      }
+      return null;
+    }
+    this._studyOutputSequences.set(instance.id, sequence + 1);
+    this._studyOutputs.set(instance.id, run.run.output);
+    const evaluation = this.studyEvaluations.find((item) => item.instance.id === instance.id);
+    if (evaluation) evaluation.output = run.run.output;
+    this._syncStudyOutputSource(instance, run.run.output);
+    this._legendKey = "";
+    this._invalidate("full");
+    return run.run.output;
+  }
+
+  private _syncStudyOutputSource(instance: StudyInstance, rawOutput: StudyOutput): void {
+    if (!this.layout) return;
+    if (instance.visible === false) {
+      this._hideStudyOutputSource(instance.id);
+      return;
+    }
+    const output = this._applyStudyInstanceStyle(rawOutput, instance);
+    const definition = this._studyDefinition(instance.type);
+    const band = definition !== null && effectiveStudyConfig(instance, definition).band;
+    const bandPaneId = `volume-band:${instance.id}`;
+    const paneId = band ? bandPaneId : instance.paneId ?? MAIN_PANE_ID;
+    const scaleId = instance.scaleId === null ? null : instance.scaleId ?? this._mainScaleId();
+    const placement = {
+      paneId,
+      scaleId,
+      pricePaneId: band ? bandPaneId : MAIN_PANE_ID,
+      priceScaleId: band ? scaleId ?? this._mainScaleId() : this._mainScaleId(),
+    };
+    const scene = buildStudyRenderScene(output, placement);
+    let entry = this._studyOutputSources.get(instance.id);
+    if (!entry) {
+      const source = new StudyModelRenderSource(`study-output:${instance.id}`, scene, {
+        paneId: placement.paneId,
+        scaleId: placement.scaleId,
+        targetId: "pane:main:base",
+        zOrder: 500,
+        paneForPane: (paneId) => {
+          if (paneId === bandPaneId) return this.layout ? studyBandRect(this.layout) : null;
+          if (paneId === MAIN_PANE_ID) return this.layout?.main ?? null;
+          return this.layout?.panes?.find((pane) => pane.id === paneId) ?? null;
+        },
+        scaleForLayer: (layer) => {
+          const id = layer.scaleId ?? (layer.paneIntent === "price" ? this._mainScaleId() : null);
+          return (id ? this.paneScales.get(id) : null)
+            ?? (layer.paneIntent === "price" ? this.priceScale : null)
+            ?? this.priceScale;
+        },
+        valueForLayer: (layer, value, visible) => {
+          void layer;
+          const projection = this._studyOutputProjection(instance, output);
+          if (!projection) return value;
+          return projection(value, visible) ?? value;
+        },
+        primaryBars: () => this.preparedSeries.bars,
+      });
+      source.setPrimaryBarsProvider(
+        () => this.preparedSeries.bars,
+        () => `${this.store.revision}|${this.preparedSeries.revision}`,
+      );
+      try {
+        const cleanup = this.registerStudyModelSource(source);
+        entry = { source, cleanup };
+        this._studyOutputSources.set(instance.id, entry);
+      } catch (error) {
+        this.telemetry.record("study.error", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+    } else {
+      entry.source.setScene(scene);
+    }
+  }
+
+  private _applyStudyInstanceStyle(output: StudyOutput, instance: StudyInstance): StudyOutput {
+    const overrides = instance.plots ?? {};
+    const outputOverrides = instance.outputStyles ?? {};
+    const outputVisibility = instance.outputVisibility ?? {};
+    const styleElement = <T extends { id: string; key?: string; display?: { pane?: boolean; priceScale?: boolean; legend?: boolean; dataWindow?: boolean } }>(element: T): T | null => {
+      const key = element.key;
+      const override = key ? overrides[key] : undefined;
+      const outputOverride = outputOverrides[element.id];
+      if (outputVisibility[element.id] === false || override?.visible === false) return null;
+      if (!override && !outputOverride) return element;
+      const next = { ...element } as T & {
+        style?: Record<string, unknown>;
+        display?: Record<string, boolean>;
+        render?: string;
+      };
+      if (override?.display !== undefined) {
+        next.display = {
+          pane: (override?.display & 1) !== 0,
+          priceScale: (override?.display & 4) !== 0,
+          legend: (override?.display & 8) !== 0,
+          dataWindow: (override?.display & 2) !== 0,
+        };
+      }
+      if (next.style && typeof next.style === "object") {
+        const style = { ...next.style };
+        if (override?.color !== undefined) style.color = override?.color;
+        if (override?.width !== undefined) style.width = override?.width;
+        if (override?.dash !== undefined) style.lineStyle = override?.dash;
+        if (override?.opacity !== undefined) style.opacity = override?.opacity;
+        if (override?.fillColor !== undefined) style.fillColor = override?.fillColor;
+        if (override?.size !== undefined) style.size = override?.size <= 8 ? "tiny" : override?.size <= 10 ? "small" : override?.size <= 13 ? "normal" : override?.size <= 17 ? "large" : "huge";
+        next.style = style;
+      } else if (override?.color !== undefined) {
+        (next as T & { color?: string }).color = override?.color;
+      }
+      if (override?.type !== undefined && "render" in next) {
+        next.render = override.type === "line-breaks"
+          ? "lineBreaks"
+          : override.type === "step-breaks"
+            ? "stepBreaks"
+            : override.type === "step-diamonds"
+              ? "stepDiamonds"
+              : override.type === "area-breaks"
+                ? "areaBreaks"
+                : override.type === "stepline"
+                  ? "step"
+                  : override.type;
+      }
+      if (outputOverride) {
+        if (outputOverride.render !== undefined && "render" in next) next.render = outputOverride.render;
+        if (outputOverride.display !== undefined) next.display = { ...outputOverride.display };
+        if (outputOverride.zOrder !== undefined && "zOrder" in next) next.zOrder = outputOverride.zOrder;
+        if (outputOverride.color !== undefined || outputOverride.width !== undefined || outputOverride.lineStyle !== undefined) {
+          if (next.style && typeof next.style === "object") {
+            const style = { ...next.style };
+            if (outputOverride.color !== undefined) style.color = outputOverride.color;
+            if (outputOverride.width !== undefined) style.width = outputOverride.width;
+            if (outputOverride.opacity !== undefined) style.opacity = outputOverride.opacity;
+            if (outputOverride.lineStyle !== undefined) style.lineStyle = outputOverride.lineStyle;
+            next.style = style;
+          } else if (outputOverride.color !== undefined) {
+            (next as T & { color?: string }).color = outputOverride.color;
+          }
+        }
+      }
+      return next;
+    };
+    const map = <T extends { id: string; key?: string }>(items: readonly T[]): T[] =>
+      items.flatMap((item) => {
+        const next = styleElement(item);
+        return next === null ? [] : [next];
+      });
+    return {
+      ...output,
+      series: map(output.series),
+      markers: map(output.markers),
+      overlays: map(output.overlays),
+      drawings: map(output.drawings),
+      barColors: map(output.barColors),
+      trades: map(output.trades),
+      profiles: map(output.profiles),
+    };
+  }
+
+  private _syncNativeStudyOutputs(
+    evaluations: readonly StudyEvaluation[],
+    context: StudyContext,
+  ): void {
+    for (const evaluation of evaluations) {
+      if (evaluation.error) {
+        this._removeStudyOutput(evaluation.instance.id);
+        continue;
+      }
+      if (!evaluation.outputDraft) continue;
+      const published = this._publishStudyOutput(evaluation.instance, evaluation.outputDraft, context.bars);
+      if (published) evaluation.output = published;
+    }
+  }
+
+  private _clearStudyData(): void {
+    this._secondaryLoads.clear();
+    this._secondaryFailures.clear();
+    this._scriptDataBroker.clear();
+  }
+
+  private _secondaryContext(
+    instances: readonly StudyInstance[],
+    context: StudyContext,
+  ): ReadonlyMap<string, readonly Bar[]> {
+    const secondary = new Map<string, readonly Bar[]>();
+    for (const instance of instances) {
+      const definition = this.studyEngine.registry.get(instance.type);
+      const requirements = definition?.dataRequirements?.(instance.inputs) ?? [];
+      for (const requirement of requirements) {
+        const request = planRequirement(requirement, {
+          primarySymbol: context.symbol.symbol,
+          primaryTimeframe: context.timeframe,
+          primaryBars: context.bars,
+          runId: `study:${instance.id}`,
+        });
+        if (request === null) {
+          secondary.set(requirement.key, context.bars);
+          continue;
+        }
+        const key = seriesKey(request);
+        if (this._secondaryFailures.has(key)) continue;
+        const bars = this._scriptDataBroker.peek(request);
+        if (bars !== undefined) {
+          secondary.set(requirement.key, bars);
+          continue;
+        }
+        if (this._secondaryLoads.has(key)) continue;
+        this._secondaryLoads.add(key);
+        void this._scriptDataBroker.loadRequest(request).then(() => {
+          this._secondaryLoads.delete(key);
+          if (this.destroyed) return;
+          this.studyEngine.clearCache();
+          this._studyVisibleKey = "";
+          this._legendKey = "";
+          this._evaluateStudies(true);
+          this._invalidate("full");
+        }, (error: unknown) => {
+          this._secondaryLoads.delete(key);
+          this._secondaryFailures.add(key);
+          if (error instanceof StudyDataError) {
+            this.telemetry.record("study.error", { detail: `${error.code}: ${error.message}` });
+          }
+        });
+      }
+    }
+    return secondary;
+  }
+
   private _evaluateStudies(force = false): void {
     const visible = this._visibleBounds();
     const prepared = this.preparedSeries;
@@ -1744,23 +2626,35 @@ export class AtlasChart {
       timeframe: this.timeframe,
       session: symbolSession(this.symbol),
       visible,
-      revision: `${prepared.revision}|${this.store.revision}|${this.replay?.cursor ?? ""}`,
+      revision: `${prepared.revision}|${this.store.revision}|${this.replay?.cursor ?? ""}|${this._scriptDataBroker.revision}`,
       dataMutation: this._studyMutation,
     };
+    const nativeInstances = this._nativeInstances();
+    for (const [instanceId, output] of this._studyOutputs) {
+      const instance = this.studyInstances.find((item) => item.id === instanceId);
+      if (instance) this._syncStudyOutputSource(instance, output);
+    }
+    context.secondary = this._secondaryContext(nativeInstances, context);
+    this._setScriptVisibleRange();
     if (!this._studyWorker) {
-      this.studyEvaluations = this.studyEngine.evaluate(this.studyInstances, context);
+      this.studyEvaluations = this._evaluations.merge(this.studyEngine.evaluate(nativeInstances, context));
+      this._syncNativeStudyOutputs(
+        this.studyEvaluations.filter((evaluation) => nativeInstances.some((item) => item.id === evaluation.instance.id)),
+        context,
+      );
+      this.emit("studies", this.studyEvaluations);
       if (this.layout) {
         this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
       }
       return;
     }
     const token = ++this._studyWorkerToken;
-    const activeIds = new Set(this.studyInstances.map((instance) => instance.id));
-    this.studyEvaluations = this.studyEvaluations.filter((evaluation) =>
-      activeIds.has(evaluation.instance.id),
+    const activeIds = new Set(nativeInstances.map((instance) => instance.id));
+    this.studyEvaluations = this.studyEvaluations.filter(
+      (evaluation) => activeIds.has(evaluation.instance.id) || this._scriptSessions.has(evaluation.instance.id),
     );
     void Promise.all(
-      this.studyInstances.map(async (instance) => {
+      nativeInstances.map(async (instance) => {
         try {
           return await this._studyWorker!.execute(instance, context);
         } catch (error) {
@@ -1771,9 +2665,14 @@ export class AtlasChart {
     )
       .then((results) => {
         if (this.destroyed || token !== this._studyWorkerToken) return;
-        this.studyEvaluations = results.filter(
-          (evaluation): evaluation is StudyEvaluation => evaluation !== null,
+        this.studyEvaluations = this._evaluations.merge(
+          results.filter((evaluation): evaluation is StudyEvaluation => evaluation !== null),
         );
+        this._syncNativeStudyOutputs(
+          this.studyEvaluations.filter((evaluation) => nativeInstances.some((item) => item.id === evaluation.instance.id)),
+          context,
+        );
+        this.emit("studies", this.studyEvaluations);
         if (this.layout) {
           this._applyLayout(this._computeLayout(this.layout.width, this.layout.height));
         }
@@ -1919,6 +2818,9 @@ export class AtlasChart {
       if (token !== this.loadToken || this.destroyed || controller.signal.aborted) return;
       this.store.setBars(bars);
       this._prepareSeries();
+      this._clearStudyData();
+      this._restartScriptSessions();
+      this._syncCompareLease();
       this._evaluateStudies(true);
       this.selectedId = null;
       this.pending = null;
@@ -2037,6 +2939,80 @@ export class AtlasChart {
   }
 
   /**
+   * Register a model-study scene source on an existing stage-A target.
+   *
+   * The host calls `source.setScene(next)` and then `chart.invalidate("data")`.
+   * The source paints through the normal frame planner and layer stack.
+   */
+  registerStudyModelSource(source: StudyModelRenderSource): () => void {
+    if (this.destroyed) {
+      throw new Error("Cannot register a study model source on a destroyed chart");
+    }
+    if (this._studyModelSources.has(source.id)) {
+      throw new Error(`Study model source "${source.id}" is already registered`);
+    }
+    const view = source.views()[0];
+    if (!view) {
+      throw new Error(`Study model source "${source.id}" has no view`);
+    }
+    const target = this.renderTargets.find((entry) => entry.id === view.targetId);
+    if (!target || target.layer !== "data") {
+      throw new Error(`Study model source "${source.id}" must target the data layer`);
+    }
+    const backdrop = source.createPriceBackdrop(`${source.id}:price-backdrop`);
+    let unregisterBackdrop: (() => void) | null = null;
+    let unregisterBackdropSource: (() => void) | null = null;
+    if (backdrop !== null) {
+      const backdropView = backdrop.views()[0];
+      if (backdropView === undefined) {
+        throw new Error(`Study model source "${backdrop.id}" has no view`);
+      }
+      unregisterBackdropSource = this.registry.registerSource(backdrop);
+      try {
+        unregisterBackdrop = this.registry.registerView(backdrop.id, backdropView.targetId, backdropView);
+      } catch (error) {
+        unregisterBackdropSource();
+        throw error;
+      }
+    }
+    let unregisterSource: () => void;
+    try {
+      unregisterSource = this.registry.registerSource(source);
+    } catch (error) {
+      unregisterBackdrop?.();
+      unregisterBackdropSource?.();
+      throw error;
+    }
+    let unregisterView: () => void;
+    try {
+      unregisterView = this.registry.registerView(source.id, view.targetId, view);
+    } catch (error) {
+      unregisterSource();
+      unregisterBackdrop?.();
+      unregisterBackdropSource?.();
+      throw error;
+    }
+    const provider = () => this._sourceBars();
+    const revision = () => this.preparedSeries.revision;
+    source.setPrimaryBarsProvider(provider, revision);
+    backdrop?.setPrimaryBarsProvider(provider, revision);
+    this._studyModelSources.set(source.id, source);
+    const cleanup = (): void => {
+      this._studyModelSources.delete(source.id);
+      this._studyModelSourceCleanups.delete(source.id);
+      source.release();
+      unregisterView();
+      unregisterSource();
+      unregisterBackdrop?.();
+      unregisterBackdropSource?.();
+      if (!this.destroyed) this.invalidate("data");
+    };
+    this._studyModelSourceCleanups.set(source.id, cleanup);
+    this.invalidate("data");
+    return cleanup;
+  }
+
+  /**
    * Typed invalidation seam for hosts and future render sources. Hover stays
    * top-only by default; pass affectsBase=true only when a source changes
    * pixels on the base target.
@@ -2122,7 +3098,7 @@ export class AtlasChart {
     const pane = this.paneLayout.panes.find((item) => item.main);
     if (!pane) return null;
     return (
-      pane.scales.find((scale) => scale.mode === "price" || scale.mode === "percent") ??
+      pane.scales.find((scale) => scale.domain === "price") ??
       pane.scales[0] ??
       null
     );
@@ -2130,9 +3106,10 @@ export class AtlasChart {
 
   private _mainManualRange(): { min: number; max: number } | null {
     const scale = this._mainScaleState();
-    if (!scale || scale.min == null || scale.max == null) return null;
-    if (!Number.isFinite(scale.min) || !Number.isFinite(scale.max) || scale.max <= scale.min) return null;
-    return { min: scale.min, max: scale.max };
+    if (!scale?.manualRange) return null;
+    if (!Number.isFinite(scale.manualRange.min) || !Number.isFinite(scale.manualRange.max)) return null;
+    if (scale.manualRange.max <= scale.manualRange.min) return null;
+    return { min: scale.manualRange.min, max: scale.manualRange.max };
   }
 
   private _clearMainManualRange(): void {
@@ -2178,141 +3155,245 @@ export class AtlasChart {
     this._clearMainManualRange();
   }
 
-  private _updatePaneScales(): void {
-    this.paneScales.clear();
-    if (!this.layout) return;
-    const panes = this.layout.panes ?? [];
-    const mainScale = this._mainScaleState();
-    if (mainScale) this.paneScales.set(mainScale.id, this.priceScale);
-    const evaluations = new Map(this.studyEvaluations.map((evaluation) => [evaluation.instance.id, evaluation]));
-    const visible = this._visibleBounds();
-    for (const pane of panes) {
-      if (!pane.visible) continue;
-      const statePane = this.paneLayout.panes.find((item) => item.id === pane.id);
-      for (const scaleRect of pane.scales) {
-        const scaleState = statePane?.scales.find((scale) => scale.id === scaleRect.id) ?? scaleRect;
-        if (mainScale && scaleState.id === mainScale.id) continue;
-        let scale = this.paneScales.get(scaleState.id);
-        if (!scale) {
-          scale = new PriceScale();
-          this.paneScales.set(scaleState.id, scale);
+  private _mainSeriesSource(): ScaleSource {
+    return {
+      id: "_seriesId",
+      domain: "price",
+      visible: true,
+      rawRange: (range) => {
+        const bars = this.preparedSeries.bars;
+        const closeOnly = isCloseOnlyChartType(this.chartType);
+        let low = Infinity;
+        let high = -Infinity;
+        for (let index = range.from; index <= range.to; index += 1) {
+          const bar = bars[index];
+          if (!bar) continue;
+          if (closeOnly) {
+            low = Math.min(low, bar.c);
+            high = Math.max(high, bar.c);
+          } else {
+            low = Math.min(low, bar.l);
+            high = Math.max(high, bar.h);
+          }
         }
-        scale.setBounds(pane.top, pane.height);
-        scale.mode =
-          scaleState.log && scaleState.mode !== "bounded" && scaleState.mode !== "volume"
-            ? "log"
-            : "linear";
-        scale.labelMode =
-          scaleState.mode === "volume" ? "volume" : scaleState.mode === "percent" ? "percent" : "price";
-        if (scaleState.min != null && scaleState.max != null && scaleState.max > scaleState.min) {
-          // Pane min/max are raw price units in Step 2.
-          scale.setManualRange(scaleState.min, scaleState.max);
-          continue;
+        if (this.chartType === "drawdown") {
+          low = Math.min(low, 0);
+          high = Math.max(high, 0);
         }
-        const values: number[] = [];
-        for (const studyId of pane.studyIds) {
-          const evaluation = evaluations.get(studyId);
-          if (!evaluation || evaluation.error || evaluation.instance.visible === false) continue;
-          if (evaluation.instance.scaleId !== scaleState.id) continue;
-          values.push(...collectStudyScaleValues(evaluation, visible, this.preparedSeries));
+        return Number.isFinite(low) && Number.isFinite(high) ? { min: low, max: high } : null;
+      },
+      firstVisibleValue: (range) => {
+        const bars = this.preparedSeries.bars;
+        for (let index = range.from; index <= range.to; index += 1) {
+          const value = bars[index]?.c;
+          if (value != null && Number.isFinite(value)) return value;
         }
-        if (scaleState.mode === "bounded") {
-          scale.setPriceRange(0, 100, 0.04);
-        } else if (scaleState.mode === "volume") {
-          scale.setPriceRange(0, Math.max(1, ...values), 0.04);
-        } else if (values.length) {
-          // Study panes retain the pre-Step-2 range padding so their painters
-          // and hit-test geometry stay stable; main-scale autoscale owns the
-          // height-margin behavior in Step 2.
-          const range = expandFlatPriceRange(
-            { min: Math.min(...values), max: Math.max(...values) },
-            100,
-          );
-          scale.setPriceRange(range.min, range.max, 0.08);
-        } else {
-          scale.setPriceRange(0, 1, 0.04);
-        }
-      }
-    }
+        return null;
+      },
+    };
   }
 
-  private _updateScales(): void {
-    if (!this.layout) return;
-    const bars = this.preparedSeries.bars;
-    const visible = this._visibleBounds();
-    this.visible = visible;
-    if (this.studyInstances.some((instance) => ["vpvr", "vpfr", "svp", "avwap"].includes(instance.type))) {
-      this._evaluateStudies();
+  private _studyOutputScaleSourcesFor(
+    instance: StudyInstance,
+    output: StudyOutput,
+  ): ReturnType<typeof createStudyScaleSources> {
+    const definition = this._studyDefinition(instance.type);
+    if (!definition) return [];
+    const config = effectiveStudyConfig(instance, definition);
+    const studyDomain = config.scale === "volume"
+      ? "volume" as const
+      : config.scale === "bounded"
+        ? "bounded" as const
+        : "price" as const;
+    const scaleId = instance.scaleId === null ? null : instance.scaleId ?? this._mainScaleId();
+    const hidden = new Set<string>();
+    for (const element of [
+      ...output.series,
+      ...output.markers,
+      ...output.overlays,
+      ...output.drawings,
+      ...output.barColors,
+      ...output.trades,
+      ...output.profiles,
+    ]) {
+      if (instance.outputVisibility?.[element.id] === false) hidden.add(element.id);
+      const key = "key" in element ? element.key : undefined;
+      if (key && instance.plots?.[key]?.visible === false) hidden.add(element.id);
     }
-    const goldenOption = chartTypeOption(this.chartType);
-    this.priceScale.labelMode = goldenOption.axisFormat;
-    this.priceScale.setBounds(this.layout.main.top, this.layout.main.height);
+    const sources = createStudyScaleSources(output, {
+      timeline: createStudyTimeline(this.preparedSeries.bars.map((bar) => bar.t)),
+      placement: {
+        paneId: instance.paneId ?? MAIN_PANE_ID,
+        scaleId,
+        pricePaneId: MAIN_PANE_ID,
+        priceScaleId: scaleId,
+      },
+      domain: studyDomain,
+      priceDomain: config.band || config.scale === "volume" ? studyDomain : "price",
+    }).filter((source) => !hidden.has(source.elementId));
+    const projection = this._studyOutputProjection(instance, output);
+    if (!projection) return sources;
+    return sources.map((source) => ({
+      ...source,
+      rawRange: (visible: VisibleRange) => {
+        const range = source.rawRange(visible);
+        if (!range) return null;
+        const min = projection(range.min, visible);
+        const max = projection(range.max, visible);
+        if (min === null || max === null) return null;
+        return { min: Math.min(min, max), max: Math.max(min, max) };
+      },
+      firstVisibleValue: (visible: VisibleRange) => {
+        const value = source.firstVisibleValue(visible);
+        return value === null ? null : projection(value, visible);
+      },
+    }));
+  }
 
-    const strict = this._strictVisibleRange();
-    const closeOnly = isCloseOnlyChartType(this.chartType);
-    let low = Infinity;
-    let high = -Infinity;
-    for (let i = strict.from; i <= strict.to; i += 1) {
-      const bar = bars[i];
-      if (!bar) continue;
-      if (closeOnly) {
-        low = Math.min(low, bar.c);
-        high = Math.max(high, bar.c);
-      } else {
-        low = Math.min(low, bar.l);
-        high = Math.max(high, bar.h);
-      }
-    }
-    if (this.chartType === "drawdown") {
-      low = Math.min(low, 0);
-      high = Math.max(high, 0);
-    }
-
-    const mainScaleState = this._mainScaleState();
-    const scaleSeriesOnly = mainScaleState?.scaleSeriesOnly === true;
-    if (!scaleSeriesOnly && this.chartType !== "drawdown") {
-      for (const evaluation of this.studyEvaluations) {
-        if (!studyContributesToMainAutoscale(evaluation)) continue;
-        if (evaluation.instance.paneId !== MAIN_PANE_ID) continue;
-        if (!mainScaleState || evaluation.instance.scaleId !== mainScaleState.id) continue;
-        for (const value of collectStudyScaleValues(evaluation, strict, this.preparedSeries)) {
-          low = Math.min(low, value);
-          high = Math.max(high, value);
+  private _studyOutputProjection(
+    instance: StudyInstance,
+    output: StudyOutput,
+  ): ((value: number, visible: VisibleRange) => number | null) | null {
+    if (instance.type !== "compare" || !this._compareModeOwners.has(instance.id)) return null;
+    const primaryBars = this.preparedSeries.bars;
+    const series = output.series.find((item) => item.family === "value");
+    if (!series || series.family !== "value") return null;
+    let cachedKey = "";
+    let cachedPrimary: number | null = null;
+    let cachedSecondary: number | null = null;
+    return (value, visible) => {
+      const key = `${visible.from}:${visible.to}`;
+      if (key !== cachedKey) {
+        cachedKey = key;
+        cachedPrimary = this._resolveMainBase(primaryBars, visible);
+        const from = primaryBars[visible.from]?.t ?? -Infinity;
+        const to = primaryBars[visible.to]?.t ?? Infinity;
+        cachedSecondary = null;
+        for (const point of series.points) {
+          if (point.time < from) continue;
+          if (point.time > to) break;
+          if (point.value !== null && Number.isFinite(point.value)) {
+            cachedSecondary = point.value;
+            break;
+          }
         }
       }
+      if (cachedPrimary === null || cachedSecondary === null || cachedSecondary === 0) return null;
+      return (cachedPrimary * value) / cachedSecondary;
+    };
+  }
+
+  private _syncPaneScales(): void {
+    if (!this.layout) return;
+    const visible = this._visibleBounds();
+    const strict = this._strictVisibleRange();
+    this.visible = visible;
+    if (this.studyInstances.some((instance) => ["vpvr", "vpfr", "svp", "avwap", "compare"].includes(instance.type))) {
+      this._evaluateStudies();
+    }
+    const evaluations = new Map(this.studyEvaluations.map((evaluation) => [evaluation.instance.id, evaluation]));
+    const nextScales = new Map<string, PriceScale>();
+    const goldenOption = chartTypeOption(this.chartType);
+    const mainScaleState = this._mainScaleState();
+    const mainSnapshotId = mainScaleState?.id ?? "scale-main-price";
+
+    for (const pane of this.paneLayout.panes) {
+      const paneRect = this.layout.panes?.find((item) => item.id === pane.id);
+      const snapshots: { snapshot: PaneScaleState; overlay: boolean }[] = [
+        ...pane.scales.map((snapshot) => ({ snapshot, overlay: false })),
+        ...Object.values(pane.overlayScales ?? {}).map((snapshot) => ({ snapshot, overlay: true })),
+      ];
+      for (const entry of snapshots) {
+        const { snapshot, overlay } = entry;
+        if (!overlay && snapshot.axisVisible === false) continue;
+        let scale = snapshot.id === mainSnapshotId
+          ? this.priceScale
+          : nextScales.get(snapshot.id) ?? this.paneScales.get(snapshot.id) ?? new PriceScale({ id: snapshot.id });
+        const mainLeased = snapshot.id === mainSnapshotId && this._compareModeOwners.size > 0;
+        scale.side = snapshot.side;
+        if (!mainLeased) scale.mode = snapshot.mode;
+        if (!mainLeased) scale.format = snapshot.format;
+        scale.domain = snapshot.domain;
+        scale.axisVisible = snapshot.axisVisible !== false;
+        scale.mainSourceId = snapshot.mainSourceId;
+        scale.alignLabels = snapshot.alignLabels;
+        scale.autoScale = snapshot.autoScale;
+        scale.lockScale = snapshot.lockScale;
+        scale.scaleSeriesOnly = snapshot.scaleSeriesOnly;
+        scale.invert = snapshot.invert;
+        scale.margins = { ...snapshot.margins };
+        scale.manualRange = snapshot.manualRange ? { ...snapshot.manualRange } : null;
+        if (overlay && snapshot.overlay) {
+          scale.setOverlay(snapshot.overlay);
+        } else {
+          scale.setOverlay(undefined);
+          scale.axisVisible = snapshot.axisVisible !== false;
+        }
+        if (paneRect) {
+          scale.setBounds(paneRect.top, paneRect.height);
+        }
+
+        for (const source of [...scale.sources]) scale.detach(source.id);
+        if (snapshot.id === mainSnapshotId) {
+          if (!mainLeased) {
+            scale.mode = this.chartType === "drawdown"
+              ? "normal"
+              : this.scaleMode === "linear"
+                ? "normal"
+                : this.scaleMode;
+            scale.format = goldenOption.axisFormat;
+          }
+          scale.margins = this._scaleMargins();
+          scale.attach(this._mainSeriesSource());
+          for (const evaluation of this.studyEvaluations) {
+            if (evaluation.instance.visible === false || evaluation.error) continue;
+            const current = this.studyInstances.find((item) => item.id === evaluation.instance.id) ?? evaluation.instance;
+            if (evaluation.output) {
+              const config = effectiveStudyConfig(current, evaluation.definition);
+              if (config.band || config.scale === "volume") continue;
+              for (const source of this._studyOutputScaleSourcesFor(current, evaluation.output)) {
+                if (source.scaleId !== snapshot.id || source.domain !== snapshot.domain) continue;
+                scale.attach(source);
+              }
+              continue;
+            }
+            continue;
+          }
+        } else {
+          for (const studyId of pane.studyIds) {
+            const evaluation = evaluations.get(studyId);
+            if (!evaluation || evaluation.error || evaluation.instance.visible === false) continue;
+            const current = this.studyInstances.find((item) => item.id === evaluation.instance.id) ?? evaluation.instance;
+            if (current.scaleId !== snapshot.id) continue;
+            if (evaluation.output) {
+              for (const source of this._studyOutputScaleSourcesFor(current, evaluation.output)) {
+                if (source.scaleId !== snapshot.id || source.domain !== snapshot.domain) continue;
+                scale.attach(source);
+              }
+              continue;
+            }
+          }
+        }
+
+        scale.recalculate(snapshot.id === mainSnapshotId ? strict : visible);
+        if (snapshot.domain === "bounded" && !snapshot.manualRange) {
+          scale.setPriceRange(0, 100, 0.04);
+        }
+        nextScales.set(snapshot.id, scale);
+      }
     }
 
-    const base = this._resolveMainBase(bars, strict);
-    const requestedMode = this.chartType === "drawdown" ? "linear" : this.scaleMode;
-    // Percent/indexed need a valid base. Do not fall back to 1; use the normal
-    // transform for this frame when no base exists.
-    const mode = requestedMode === "percent" && base == null ? "linear" : requestedMode;
-    this.priceScale.setMode(mode, base);
-    const margins = this._scaleMargins();
+    this.paneScales.clear();
+    for (const [id, scale] of nextScales) this.paneScales.set(id, scale);
+    if (!this.paneScales.has("scale-main-price")) this.paneScales.set("scale-main-price", this.priceScale);
 
-    // The raw pane range is the only manual owner. Apply it before any empty
-    // viewport fallback so panning past the last bar cannot replace a stored
-    // manual range with the autoscale placeholder.
-    if (mainScaleState?.min != null && mainScaleState.max != null && mainScaleState.max > mainScaleState.min) {
-      this.priceScale.setManualRange(mainScaleState.min, mainScaleState.max);
-      return;
+    const mainPane = this.paneLayout.panes.find((pane) => pane.main);
+    const volumeOverlay = Object.values(mainPane?.overlayScales ?? {})
+      .find((scale) => scale.domain === "volume" && scale.axisVisible === false);
+    const liveVolumeScale = volumeOverlay ? this.paneScales.get(volumeOverlay.id) : null;
+    if (liveVolumeScale && this.layout) {
+      this.layout.volumeHeight = Math.max(8, Math.min(liveVolumeScale.height, this.layout.main.height));
     }
-
-    if (!Number.isFinite(low) || !Number.isFinite(high)) {
-      this.priceScale.setPriceRangeWithHeightMargins(-0.5, 0.5, margins.top, margins.bottom);
-      return;
-    }
-
-    const range =
-      this.chartType === "drawdown"
-        ? { min: low, max: high }
-        : expandFlatPriceRange({ min: low, max: high }, 100);
-    this.priceScale.setPriceRangeWithHeightMargins(
-      range.min,
-      range.max,
-      margins.top,
-      margins.bottom,
-    );
   }
 
   private _frame(): void {
@@ -2321,8 +3402,7 @@ export class AtlasChart {
     try {
       const { grid, data } = this.dirty;
       if (grid || data) {
-        this._updateScales();
-        this._updatePaneScales();
+        this._syncPaneScales();
       }
 
       const mask = this._mask;
@@ -2428,6 +3508,7 @@ export class AtlasChart {
       chartType: this.chartType,
       visible: this.visible,
       studyEvaluations: this.studyEvaluations,
+      studyModelBarColors: this._studyModelBarColorOverrides(),
       timeframe: this.timeframe,
       timezone: symbolSession(this.symbol).timezone,
       session: symbolSession(this.symbol),
@@ -2446,6 +3527,15 @@ export class AtlasChart {
       screenFor: (drawing) =>
         screenPoints(drawing, this.timeScale, this.priceScale, (t) => this.getIndexForTime(t)),
     };
+  }
+
+  private _studyModelBarColorOverrides(): ReadonlyMap<number, StudyBarColorOverride> | undefined {
+    if (this._studyModelSources.size === 0) return undefined;
+    return resolveStudyModelBarColorOverrides(
+      [...this._studyModelSources.values()],
+      this.preparedSeries,
+      this.visible,
+    );
   }
 
   private _defaultLegendIndex(): number {
@@ -2478,7 +3568,7 @@ export class AtlasChart {
         ? formatPercent(chartValue, 2)
         : null;
     const studyIndex = prepared.studyIndexAt(displayIndex);
-    const genericStudies = studyLegendRows(this.studyEvaluations, this.theme, studyIndex);
+    const genericStudies = studyLegendRows(this.studyEvaluations, this.theme, studyIndex, this.preparedSeries.bars.map((bar) => bar.t));
     const key = [
       prepared.revision,
       this.symbol,
@@ -2669,7 +3759,52 @@ export class AtlasChart {
     }
     const bodyChanged = drawingId !== this._hoveredDrawingId;
     this._hoveredDrawingId = drawingId;
+    this._updateStudyTooltip(point);
     if (hoverChanged || bodyChanged) this._updateCursor();
+  }
+
+  private _updateStudyTooltip(point: ChartPoint | null): void {
+    const tooltip = this._studyTooltip;
+    if (!tooltip) return;
+    const hasModelTooltip = [...this._studyOutputs.values()].some((output) =>
+      output.drawings.some((drawing) =>
+        drawing.family === "label"
+          ? !!drawing.tooltip
+          : drawing.family === "table" && drawing.cells.some((row) => row.some((cell) => !!cell?.tooltip)),
+      ),
+    );
+    const hasTooltip = hasModelTooltip;
+    if (!point || !hasTooltip || !this._insidePlot(point)) {
+      tooltip.hidden = true;
+      return;
+    }
+    const modelHit = this._studyOutputElementAt(point);
+    let text: string | null = null;
+    if (modelHit) {
+      const element = modelHit.element;
+      if ("family" in element && element.family === "label" && element.tooltip) {
+        text = element.tooltip;
+      } else if ("family" in element && element.family === "table") {
+        const tooltips = element.cells.flatMap((row) => row.flatMap((cell) => cell?.tooltip ? [cell.tooltip as string] : []));
+        text = tooltips.length ? tooltips.join("\n") : null;
+      }
+    }
+    if (!text) {
+      tooltip.hidden = true;
+      return;
+    }
+    const rect = this.host.getBoundingClientRect();
+    const approxWidth = Math.min(320, Math.max(80, text.length * 6.2));
+    const left = point.x + 14 + approxWidth > rect.width
+      ? rect.left + point.x - approxWidth - 12
+      : rect.left + point.x + 14;
+    tooltip.textContent = text;
+    tooltip.style.background = this.theme.chip;
+    tooltip.style.color = this.theme.chipText;
+    tooltip.style.borderColor = this.theme.separator;
+    tooltip.style.left = `${Math.max(4, left)}px`;
+    tooltip.style.top = `${Math.max(4, rect.top + point.y + 14)}px`;
+    tooltip.hidden = false;
   }
 
   private _clearDrawingHover(): void {
@@ -2718,7 +3853,13 @@ export class AtlasChart {
       (item) => item.visible && point.y >= item.top && point.y <= item.bottom,
     );
     if (!pane) return null;
-    const scaleRect = pane.scales.find((scale) => scale.side === side);
+    const scaleRect = pane.scales.find(
+      (scale) =>
+        scale.side === side &&
+        scale.axisVisible !== false &&
+        point.x >= scale.axisX &&
+        point.x <= scale.axisX + scale.axisWidth,
+    );
     if (!scaleRect) return null;
     const scale = this.paneScales.get(scaleRect.id) ?? (pane.main && side === "right" ? this.priceScale : null);
     if (!scale) return null;
@@ -2802,9 +3943,9 @@ export class AtlasChart {
     const state = pane?.scales.find((item) => item.id === scaleId);
     if (!state) return null;
     const live = this._scaleById(scaleId);
-    const autoScale = state.min == null || state.max == null;
-    const min = autoScale && live ? live.unproject(live.min) : (state.min ?? 0);
-    const max = autoScale && live ? live.unproject(live.max) : (state.max ?? 0);
+    const autoScale = state.manualRange == null;
+    const min = autoScale && live ? live.unproject(live.min) : (state.manualRange?.min ?? 0);
+    const max = autoScale && live ? live.unproject(live.max) : (state.manualRange?.max ?? 0);
     return { paneId, scaleId, autoScale, min, max };
   }
 
@@ -3506,9 +4647,84 @@ export class AtlasChart {
   }
 
   /** Public hit-test seam for hosts and verification harnesses. */
+  private _studyOutputElementAt(point: ChartPoint): {
+    output: StudyOutput;
+    instance: StudyInstance;
+    elementId: string;
+    element: StudyOutput["series"][number]
+      | StudyOutput["markers"][number]
+      | StudyOutput["overlays"][number]
+      | StudyOutput["drawings"][number]
+      | StudyOutput["barColors"][number]
+      | StudyOutput["trades"][number]
+      | StudyOutput["profiles"][number];
+  } | null {
+    if (!this.layout) return null;
+    const chartState = {
+      layout: this.layout,
+      theme: this.theme,
+      timeScale: this.timeScale,
+      visible: this.visible,
+      bars: this.preparedSeries.bars,
+      priceScale: this.priceScale,
+      paneScales: this.paneScales,
+    };
+    const scope = { target: { id: "pane:main:base" }, chartState } as never;
+    for (const [instanceId, entry] of [...this._studyOutputSources.entries()].reverse()) {
+      const hit = entry.source.hitTest(point, scope);
+      if (!hit) continue;
+      const output = this._studyOutputs.get(instanceId);
+      const instance = this.studyInstances.find((item) => item.id === instanceId);
+      if (!output || !instance) continue;
+      const element = [
+        ...output.series,
+        ...output.markers,
+        ...output.overlays,
+        ...output.drawings,
+        ...output.barColors,
+        ...output.trades,
+        ...output.profiles,
+      ].find((item) => item.id === hit.itemId);
+      if (element) return { output, instance, elementId: hit.itemId ?? element.id, element };
+    }
+    return null;
+  }
+
+  private _studyPriceLabelAt(point: ChartPoint): StudyPriceLabel | null {
+    if (!this.layout) return null;
+    if (point.x < this.layout.plotRight || point.x > this.layout.width) return null;
+    return this.getStudyPriceLabels().find((label) => Math.abs(point.y - label.y) <= 9) ?? null;
+  }
+
+  private _hitTestStudyOutput(point: ChartPoint): StudyPlotHit | null {
+    const label = this._studyPriceLabelAt(point);
+    if (label) {
+      const instance = this.studyInstances.find((item) => item.id === label.studyId);
+      return {
+        studyId: label.studyId,
+        type: instance?.type ?? "",
+        plotId: label.plotId,
+        plotType: "price-label",
+        kind: "price-label",
+      };
+    }
+    const hit = this._studyOutputElementAt(point);
+    if (!hit) return null;
+    const element = hit.element;
+    const family = "family" in element ? element.family : "value";
+    const render = "render" in element && typeof element.render === "string" ? element.render : family;
+    return {
+      studyId: hit.instance.id,
+      type: hit.instance.type,
+      plotId: "key" in element && element.key ? element.key : element.id,
+      plotType: family === "value" ? render : family,
+      kind: "plot",
+    };
+  }
+
   hitTestStudy(point: ChartPoint): StudyPlotHit | null {
     if (!this.layout) return null;
-    return hitTestStudyPlot(this._renderState(), point);
+    return this._hitTestStudyOutput(point);
   }
 
   private _continueDrawing(event: PointerEvent, point: ChartPoint): void {
@@ -3886,11 +5102,22 @@ export class AtlasChart {
 
   getPaneLayout(): PaneLayoutState {
     return {
-      version: 1,
+      version: 2,
       panes: this.paneLayout.panes.map((pane) => ({
         ...pane,
         studyIds: [...pane.studyIds],
-        scales: pane.scales.map((scale) => ({ ...scale })),
+        scales: pane.scales.map((scale) => ({
+          ...scale,
+          margins: { ...scale.margins },
+          manualRange: scale.manualRange ? { ...scale.manualRange } : null,
+        })),
+        overlayScales: Object.fromEntries(
+          Object.entries(pane.overlayScales ?? {}).map(([key, scale]) => [key, {
+            ...scale,
+            margins: { ...scale.margins },
+            manualRange: scale.manualRange ? { ...scale.manualRange } : null,
+          }]),
+        ),
       })),
     };
   }
@@ -3898,6 +5125,7 @@ export class AtlasChart {
   setPaneLayout(layout: PaneLayoutState): void {
     this.paneLayout = layout;
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -3912,6 +5140,7 @@ export class AtlasChart {
     study.pane = pane.main ? "main" : "separate";
     this.paneLayout = moveStudyToPane(this.paneLayout, studyId, paneId);
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -3928,6 +5157,7 @@ export class AtlasChart {
     study.pane = "separate";
     this.paneLayout = moved.layout;
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -3952,6 +5182,7 @@ export class AtlasChart {
       study.scaleId = null;
       study.noScale = true;
       this._syncPaneLayout();
+      this._syncCompareLease();
       this._evaluateStudies(true);
       this._relayout();
       this._invalidate("full");
@@ -3962,11 +5193,12 @@ export class AtlasChart {
     const scale = pane?.scales.find((item) => item.id === scaleId);
     if (!pane || !scale) return false;
     const requestedMode = study.scale ?? "price";
-    if (!scaleModeCompatible(scale.mode, requestedMode)) return false;
+    if (!scaleModeCompatible(scale, requestedMode)) return false;
     study.scaleId = scaleId;
-    study.scale = scale.mode;
+    study.scale = requestedMode;
     study.noScale = false;
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4001,6 +5233,7 @@ export class AtlasChart {
     study.scale = mode;
     study.noScale = false;
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4042,8 +5275,11 @@ export class AtlasChart {
     if (!removed.removedStudyIds.length && removed.layout === this.paneLayout) return false;
     const removedIds = new Set(removed.removedStudyIds);
     this.paneLayout = removed.layout;
-    this.studyInstances = this.studyInstances.filter((study) => !removedIds.has(study.id));
+    for (const id of removedIds) {
+      this._indicatorRegistry.remove(id);
+    }
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4459,41 +5695,133 @@ export class AtlasChart {
     this.emit("tool", tool);
   }
 
-  /**
-   * Register or replace a definition on this chart only. Custom definitions
-   * are not added to the process-wide built-in registry.
-   */
-  registerStudyDefinition(definition: StudyDefinition): void {
-    this.studyEngine.registry.replace(definition);
-    this.studyEngine.clearCache();
-    this._syncPaneLayout();
-    if (this.studyInstances.some((instance) => instance.type === definition.id)) {
-      this._evaluateStudies(true);
-      this._relayout();
-      this._invalidate("full");
-    }
-  }
-
-  /**
-   * Compile a host-authored JavaScript study body and register it on this chart.
-   * The body receives `(context, inputs)` and must return a StudyResult.
-   */
-  registerJavaScriptStudy(spec: JavaScriptStudySpec): string {
-    const definition = compileJavaScriptStudy(spec);
-    this.registerStudyDefinition(definition);
-    return definition.id;
-  }
-
   setStudies(instances: readonly StudyInstance[]): void {
-    this.studyInstances = instances.map((instance) => ({
+    this._clearScriptStudies();
+    this._clearStudyOutputs();
+    this._clearStudyData();
+    this._restoreScriptInstances(this._scriptStudyInstances(instances));
+    this._replaceStudyInstances(this._nativeStudyInstances(instances).map((instance) => ({
       ...instance,
       inputs: { ...instance.inputs },
       ...(instance.plots ? { plots: { ...instance.plots } } : {}),
-    }));
+    })));
+    this._syncPaneLayout();
+    this._syncCompareLease();
+    this._evaluateStudies(true);
+    this._relayout();
+    this._invalidate("full");
+  }
+
+  /** Register a scripting engine for this chart. Last registration wins. */
+  registerScriptEngine(engine: ScriptingEngine): this {
+    this._scriptEngines.register(engine);
+    return this;
+  }
+
+  /** Remove an engine; existing script records keep their prepared artifacts. */
+  unregisterScriptEngine(language: string): boolean {
+    return this._scriptEngines.unregister(language);
+  }
+
+  /** Read-only, structured-cloneable engine context for one script indicator. */
+  async getScriptContext(
+    id: string,
+    select?: ContextSelect,
+  ): Promise<EngineContextSnapshot | null> {
+    const runtime = this._scriptSessions.get(id);
+    if (!runtime?.session.getContext) return null;
+    return runtime.session.getContext(select);
+  }
+
+  /**
+   * Register a script-backed indicator from a stable reference. Source is
+   * resolved by the engine; tokens stay in memory. Rendering uses the same
+   * study evaluation path as native indicators.
+   */
+  async addScriptStudy(options: AddScriptStudyOptions): Promise<string> {
+    const reference = options.reference;
+    const instanceId = options.id ?? this._indicatorRegistry.nextId("script");
+    if (this._indicatorRegistry.get(instanceId)) throw new Error(`Indicator ${instanceId} already exists.`);
+    const prepared = await this._scriptHost.prepare(reference.engine, reference, instanceId);
+    if (this.destroyed) throw new Error("Chart destroyed while preparing script indicator.");
+    const type = `script:${reference.engine}:${reference.scriptId}`;
+    const definition: StudySchema = { ...prepared.study, id: type };
+    this._scriptDefinitions.set(type, definition);
+    const inputs = mergeScriptInputs(prepared.inputs, options.inputs);
+    // Persist only explicit declaration-prop overrides. Engine defaults are
+    // reconstructed by prepare/execute and must not bloat workspace state.
+    const props = options.props && Object.keys(options.props).length ? options.props : undefined;
+    const candidate: StudyInstance = {
+      id: instanceId,
+      type,
+      script: reference,
+      inputs,
+      ...(props ? { props } : {}),
+      ...(options.config ?? {}),
+    };
+    const normalized = normalizeStudyConfig(candidate, definition);
+    const record = this._indicatorRegistry.addScript(normalized.instance, reference, prepared);
+    const noop: ExecutionSession = {
+      stop: () => undefined,
+      update: () => undefined,
+      setVisibleRange: () => undefined,
+      notifyBars: () => undefined,
+      getContext: async () => null,
+    };
+    const runtime: ScriptStudyRuntime = {
+      prepared,
+      definition,
+      reference,
+      instance: record.instance,
+      session: noop,
+      dataRunId: `script:${instanceId}:0`,
+      dataRunSeq: 0,
+    };
+    this._scriptSessions.set(instanceId, runtime);
+    this._evaluations.setScript(instanceId, this._scriptEvaluation(normalized.instance, definition));
+    this._startScriptSession(runtime);
     this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
+    this.telemetry.record("study.add", { detail: type });
+    this._persistStateSoon();
+    return instanceId;
+  }
+
+  /**
+   * Add a Compare source with one of the three canonical placements.
+   * Hydration is asynchronous; the study remains visible with empty values
+   * until the secondary feed responds.
+   */
+  addCompare(
+    symbol: string,
+    placement: "same-percent" | "new-scale" | "new-pane" = "same-percent",
+  ): string | null {
+    const clean = symbol.trim();
+    if (!clean) return null;
+    let id: string;
+    if (placement === "new-pane") {
+      id = this.addStudy("compare", { symbol: clean }, { pane: "separate", scale: "price" });
+    } else if (placement === "new-scale") {
+      id = this.addStudy("compare", { symbol: clean }, { pane: "main", scale: "price", scaleId: null });
+      if (!this.createStudyScale(id, "right", "price")) {
+        this.pinStudyScale(id, null);
+      }
+    } else {
+      id = this.addStudy("compare", { symbol: clean }, {
+        pane: "main",
+        scale: "price",
+        scaleId: this._mainScaleId(),
+      });
+    }
+    this._syncCompareLease();
+    this._evaluateStudies(true);
+    this._relayout();
+    this._invalidate("full");
+    this.telemetry.record("study.add", { detail: `compare:${placement}` });
+    this._persistStateSoon();
+    return id;
   }
 
   addStudy(
@@ -4508,7 +5836,7 @@ export class AtlasChart {
     for (const warning of normalized.warnings) {
       this.telemetry.record("study.warning", { detail: warning.message });
     }
-    this.studyInstances.push(normalized.instance);
+    this._indicatorRegistry.addNative(normalized.instance, definition);
     this._syncPaneLayout();
     this._evaluateStudies(true);
     this._relayout();
@@ -4522,6 +5850,33 @@ export class AtlasChart {
     const instance = this.studyInstances.find((item) => item.id === id);
     if (!instance) return;
     instance.inputs = { ...instance.inputs, ...inputs };
+    const runtime = this._scriptSessions.get(id);
+    if (runtime) {
+      runtime.instance = instance;
+      this._bumpScriptDataRun(runtime);
+      runtime.session.update(this._scriptInputs(instance.inputs));
+    }
+    this._scriptDataBroker.resetBudget(`study:${id}`);
+    this._evaluateStudies(true);
+    this._relayout();
+    this._invalidate("full");
+    this._persistStateSoon();
+  }
+
+  /** Update declaration-property overrides for a script-backed indicator. */
+  updateStudyProps(id: string, props: Record<string, string | number | boolean | null>): void {
+    const instance = this.studyInstances.find((item) => item.id === id);
+    if (!instance?.script) return;
+    instance.props = { ...(instance.props ?? {}), ...props };
+    const runtime = this._scriptSessions.get(id);
+    if (runtime) {
+      runtime.instance = instance;
+      this._bumpScriptDataRun(runtime);
+      runtime.session.update(
+        this._scriptInputs(instance.inputs),
+        this._scriptInputs(instance.props),
+      );
+    }
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4537,7 +5892,7 @@ export class AtlasChart {
     if (!instance) return [];
     const candidate: StudyInstance = { ...instance, ...patch };
     if (patch.plots !== undefined) candidate.plots = { ...instance.plots, ...patch.plots };
-    const definition = this.studyEngine.registry.get(instance.type);
+    const definition = this._studyDefinition(instance.type);
     const normalized = definition ? normalizeStudyConfig(candidate, definition) : { instance: candidate, warnings: [] };
     if (patch.visible !== undefined) instance.visible = normalized.instance.visible;
     if (patch.pane !== undefined || (patch.scale !== undefined && normalized.instance.pane !== instance.pane)) {
@@ -4558,6 +5913,8 @@ export class AtlasChart {
       this.telemetry.record("study.warning", { detail: warning.message });
     }
     this._syncPaneLayout();
+    this._syncCompareLease();
+    if (patch.visible !== undefined) this._setScriptVisibility(id);
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4566,8 +5923,20 @@ export class AtlasChart {
   }
 
   removeStudy(id: string): void {
-    this.studyInstances = this.studyInstances.filter((instance) => instance.id !== id);
+    this._removeStudyOutput(id);
+    const record = this._indicatorRegistry.get(id);
+    if (record?.kind === "script") {
+      const runtime = this._scriptSessions.get(id);
+      runtime?.session.stop();
+      this._scriptSessions.delete(id);
+      this._evaluations.removeScript(id);
+      if (![...this._scriptSessions.values()].some((item) => item.instance.type === record.instance.type)) {
+        this._scriptDefinitions.delete(record.instance.type);
+      }
+    }
+    this._indicatorRegistry.remove(id);
     this._syncPaneLayout();
+    this._syncCompareLease();
     this._evaluateStudies(true);
     this._relayout();
     this._invalidate("full");
@@ -4578,6 +5947,15 @@ export class AtlasChart {
   duplicateStudy(id: string): string | null {
     const source = this.studyInstances.find((instance) => instance.id === id);
     if (!source) return null;
+    if (source.type === "compare") {
+      const symbol = typeof source.inputs.symbol === "string" ? source.inputs.symbol : "";
+      const placement = source.pane === "separate"
+        ? "new-pane"
+        : source.scaleId === this._mainScaleId()
+          ? "same-percent"
+          : "new-scale";
+      return this.addCompare(symbol, placement);
+    }
     return this.addStudy(source.type, { ...source.inputs }, {
       visible: source.visible,
       pane: source.pane,
@@ -4595,8 +5973,26 @@ export class AtlasChart {
     });
   }
 
+  /** Unified workspace records for native and script indicators. */
+  getIndicatorRecords(): readonly IndicatorRecord[] {
+    return this._indicatorRegistry.all();
+  }
+
+  getIndicatorRecord(id: string): IndicatorRecord | undefined {
+    return this._indicatorRegistry.get(id);
+  }
+
   getStudyEvaluations(): readonly StudyEvaluation[] {
     return this.studyEvaluations;
+  }
+
+  /** Host-stamped neutral output for one study instance, when available. */
+  getStudyOutput(instanceId: string): StudyOutput | null {
+    return this._studyOutputs.get(instanceId) ?? null;
+  }
+
+  getStudyOutputs(): readonly StudyOutput[] {
+    return [...this._studyOutputs.values()];
   }
 
   /** Indicator-level price-axis labels currently eligible for painting. */
@@ -4683,6 +6079,13 @@ export class AtlasChart {
 
   setScaleMode(mode: PriceScaleMode): void {
     if (!["linear", "log", "percent"].includes(mode)) return;
+    // A deliberate user mode change supersedes Same % Compare leases. The
+    // Compare instances remain bound; they simply stop forcing percent.
+    const compareLeaseCleared = this._compareModeOwners.size > 0;
+    if (compareLeaseCleared) {
+      this._compareModeOwners.clear();
+      this._compareModeRestore = null;
+    }
     this._applyModeRangePolicy(this.scaleMode, mode);
     this.scaleMode = mode;
     this.settings.scales.mode = mode;
@@ -4693,6 +6096,7 @@ export class AtlasChart {
     const raw = this._mainManualRange();
     if (raw) this.priceScale.setManualRange(raw.min, raw.max);
     else this.priceScale.clearManualRange();
+    if (compareLeaseCleared) this._evaluateStudies(true);
     this._emitPaneLayoutPayload(false);
     this._invalidate("full");
     this.emit("scale", mode);
@@ -4778,20 +6182,38 @@ export class AtlasChart {
   getCapabilities(): ChartCapabilities {
     return {
       chartTypes: CHART_TYPE_OPTIONS.map((option) => option.id),
-      studies: this.studyEngine.registry.list().map((definition) => definition.id),
+      studies: this._allStudyDefinitions().map((definition) => definition.id),
       drawingTools: DRAWING_TOOLS.map((tool) => tool.type),
       timeframes: [...this._feedTimeframeConfig.supportedTimeframes],
       panes: true,
       replay: true,
       alerts: this.alertProvider !== null,
-      customStudies: this.studyEngine.registry.list().some((definition) => studyRegistry.get(definition.id) === null),
+      customStudies: this._scriptDefinitions.size > 0,
+      scriptEngines: this._scriptEngines.list().map((engine) => engine.language),
     };
   }
 
   /** Metadata only; never exposes `calculate` or renderer functions. */
   getStudyCatalog(): readonly StudyCatalogEntry[] {
-    return this.studyEngine.registry.list().map((definition) => ({
+    const nativeEntries = this.studyEngine.registry.list().map((definition) => this._catalogEntry(definition, "native", "native"));
+    const scriptEntries = [...this._scriptDefinitions.values()].map((definition) => {
+      const runtime = [...this._scriptSessions.values()].find((item) => item.instance.type === definition.id);
+      const engine = runtime ? this._scriptEngines.get(runtime.reference.engine) : null;
+      return this._catalogEntry(definition, "script", runtime?.reference.engine ?? "unknown", engine?.capabilities);
+    });
+    return [...nativeEntries, ...scriptEntries];
+  }
+
+  private _catalogEntry(
+    definition: StudySchema,
+    kind: "native" | "script",
+    engine: string,
+    capabilities?: EngineCapabilities,
+  ): StudyCatalogEntry {
+    return {
       id: definition.id,
+      kind,
+      engine,
       name: definition.name,
       shortName: definition.shortName,
       category: definition.category,
@@ -4809,7 +6231,8 @@ export class AtlasChart {
       band: definition.band ?? false,
       warmup: definition.warmup,
       requires: [...(definition.requires ?? [])],
-    }));
+      ...(capabilities ? { capabilities } : {}),
+    };
   }
 
   getDrawingTools(): readonly DrawingToolInfo[] {
@@ -4844,6 +6267,10 @@ export class AtlasChart {
     const requestedMode = patch.scales?.mode;
     const modeChanged = requestedMode !== undefined && requestedMode !== this.scaleMode;
     const previousMode = this.scaleMode;
+    if (modeChanged && this._compareModeOwners.size) {
+      this._compareModeOwners.clear();
+      this._compareModeRestore = null;
+    }
     const previousLength = this._seriesLength();
     const wasAtLatest = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
 
@@ -4895,6 +6322,10 @@ export class AtlasChart {
   }
 
   resetSettings(): void {
+    if (this._compareModeOwners.size) {
+      this._compareModeOwners.clear();
+      this._compareModeRestore = null;
+    }
     const previousLength = this._seriesLength();
     const wasAtRight = previousLength ? this.timeScale.isAtLatest(previousLength) : true;
     this.settings = cloneChartSettings(DEFAULT_CHART_SETTINGS);
@@ -4935,6 +6366,7 @@ export class AtlasChart {
     const viewport = !resetViewport && this._seriesLength() ? this.getViewport() : null;
     this.replay = null;
     this.symbol = symbol;
+    this._clearStudyData();
     this._refreshFeedTimeframeConfig(true);
     this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
@@ -4956,6 +6388,7 @@ export class AtlasChart {
     this._persistDrawings();
     this.replay = null;
     this.timeframe = validation.timeframe;
+    this._clearStudyData();
     this._syncAlertCache();
     this.drawings = this.drawingsByKey.get(this.key()) ?? [];
     this.selectedId = null;
@@ -4977,10 +6410,11 @@ export class AtlasChart {
     try {
       this._prepareSeries();
       this._evaluateStudies();
+      this._notifyScriptSessions();
     } finally {
       this._studyMutation = "none";
     }
-    this._updateScales();
+    this._syncPaneScales();
     if (result === "appended" && this.layout && wasAtLatest) {
       this.timeScale.firstBar = this._seriesLength() - this.timeScale.visibleCount + this.timeScale.marginRight;
     }
@@ -5001,7 +6435,9 @@ export class AtlasChart {
         timeframe: this.timeframe,
         onBar: (bar) => this.pushBar(bar),
         onResetCacheNeeded: () => {
-          if (!this.destroyed) void this.loadData({ quiet: true }).catch(() => undefined);
+          if (this.destroyed) return;
+          this._clearStudyData();
+                void this.loadData({ quiet: true }).catch(() => undefined);
         },
       });
       this._subscriptionKey = key;
@@ -5050,11 +6486,13 @@ export class AtlasChart {
         const added = this.store.prepend(page.bars);
         if (page.metadata?.noData || added === 0) {
           this._backfillExhausted = true;
+          this._notifyScriptSessions("complete");
           return;
         }
         this.timeScale.firstBar += added;
         this._prepareSeries();
         this._evaluateStudies(true);
+        this._notifyScriptSessions("backfill");
             this.timeScale.clampToData(this._seriesLength());
         this._invalidate("full");
         this._legendKey = "";
@@ -5136,6 +6574,11 @@ export class AtlasChart {
     this.loadToken += 1;
     this._studyWorkerToken += 1;
     this._studyWorker?.dispose();
+    for (const cleanup of [...this._studyModelSourceCleanups.values()]) cleanup();
+    this._studyModelSources.clear();
+    this._studyModelSourceCleanups.clear();
+    this._clearScriptStudies();
+    this._clearStudyData();
     this._feedAbort?.abort();
     this._feedAbort = null;
     if (this._backfillAbort) this.feed.cancelBars?.(this._backfillRequestId);
@@ -5174,6 +6617,8 @@ export class AtlasChart {
     this.layers.destroy();
     this._a11y?.remove();
     this._a11y = null;
+    this._studyTooltip?.remove();
+    this._studyTooltip = null;
     this._storage = null;
     if (this._hostRole === null) this.host.removeAttribute("role");
     else this.host.setAttribute("role", this._hostRole);
@@ -5183,3 +6628,69 @@ export class AtlasChart {
     else this.host.setAttribute("tabindex", this._hostTabIndex);
   }
 }
+
+
+function sliceScriptBars(
+  bars: readonly Bar[],
+  range: { from?: number; to?: number; limit?: number },
+): readonly Bar[] {
+  let selected = bars;
+  if (range.from !== undefined) selected = selected.filter((bar) => bar.t >= range.from!);
+  if (range.to !== undefined) selected = selected.filter((bar) => bar.t < range.to!);
+  if (range.limit !== undefined) {
+    if (!Number.isInteger(range.limit) || range.limit < 0) {
+      throw new StudyDataError("invalid", "Data range limit must be a non-negative integer");
+    }
+    if (range.limit === 0) return [];
+    if (selected.length > range.limit) selected = selected.slice(-range.limit);
+  }
+  return selected;
+}
+
+const VALUE_PLOT_TYPES: Record<string, StudyPlotSchema["type"]> = {
+  line: "line",
+  step: "stepline",
+  area: "area",
+  histogram: "histogram",
+  columns: "columns",
+  circles: "circles",
+  cross: "cross",
+  lineBreaks: "line-breaks",
+  areaBreaks: "area-breaks",
+  stepBreaks: "step-breaks",
+  stepDiamonds: "step-diamonds",
+};
+
+function valuePlotType(render: string): StudyPlotSchema["type"] {
+  return VALUE_PLOT_TYPES[render] ?? "line";
+}
+
+function markerShape(shape: string | undefined): StudyPlotSchema["markerShape"] {
+  switch (shape) {
+    case "arrowUp": return "arrow_up";
+    case "arrowDown": return "arrow_down";
+    case "triangleUp": return "triangle_up";
+    case "triangleDown": return "triangle_down";
+    case "labelUp": return "label_up";
+    case "labelDown": return "label_down";
+    case "circle":
+    case "square":
+    case "diamond":
+    case "cross":
+    case "xcross":
+    case "flag":
+      return shape;
+    default:
+      return undefined;
+  }
+}
+
+function markerLocation(position: string | undefined): StudyPlotSchema["markerLocation"] {
+  switch (position) {
+    case "aboveBar": return "above_bar";
+    case "belowBar": return "below_bar";
+    case "absolute": return "absolute";
+    default: return undefined;
+  }
+}
+

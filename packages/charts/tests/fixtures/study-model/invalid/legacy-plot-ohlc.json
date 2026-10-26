@@ -1,0 +1,41 @@
+{
+  "contractVersion": "atlas.study-output/1",
+  "instanceId": "study-legacy-1",
+  "revision": {
+    "runId": "run-legacy-1",
+    "sequence": 0,
+    "dataRevision": "data-legacy-1"
+  },
+  "meta": {
+    "title": "Legacy Plot Shape",
+    "overlay": false
+  },
+  "barSpace": {
+    "startIndex": 0,
+    "endIndex": 1,
+    "startTime": 1704067200000,
+    "endTime": 1704067260000,
+    "intervalMs": 60000,
+    "chartBarCount": 2,
+    "completeness": "complete"
+  },
+  "plots": {
+    "price": {
+      "title": "Price",
+      "type": "candle",
+      "valueShape": "ohlc",
+      "values": [101, 102],
+      "open": [100, 101],
+      "high": [102, 103],
+      "low": [99, 100],
+      "close": [101, 102]
+    }
+  },
+  "series": [],
+  "markers": [],
+  "overlays": [],
+  "drawings": [],
+  "barColors": [],
+  "trades": [],
+  "profiles": []
+}

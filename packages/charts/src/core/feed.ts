@@ -36,6 +36,14 @@ export interface BarRequest {
   /** Exclusive end in milliseconds. */
   to?: number;
   countBack?: number;
+  /** Optional provider routing selected by a study data request. */
+  provider?: string;
+  /** Optional session selector; the provider resolves its meaning. */
+  session?: string;
+  /** Optional corporate-action policy. */
+  adjustments?: "raw" | "split" | "dividend";
+  /** Optional requested fields; a feed may ignore fields it always returns. */
+  fields?: readonly string[];
   firstDataRequest: boolean;
   requestId: number;
   signal?: AbortSignal;

@@ -1,6 +1,6 @@
 # T05 — Study runtime and values
 
-**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, label/table semantic fields, plot item cache, and windowed native incremental tail implemented; T05b recursive/worker tail and exact label/table visual parity pending
+**Status:** conditional Gate A PASS; P0-2b applied; T05a, cache/viewport/profile, worker protocol, chart worker wiring, browser worker runtime, plot/background/level/profile/band/fill/static-band/legacy-marker/synthetic/drawing/table render items, label/table semantic fields, merged table spans, plot item cache, and windowed native incremental tail implemented; T05b recursive/worker tail and tooltip interaction parity pending
 **Owner:** research sub-agent  
 **Verifier:** independent Gate A review (`docs/parity/reviews/T05-analysis.md`); re-check pending  
 **Roadmap:** `docs/18-production-grade-roadmap.md` (F4, P4 studies)  
@@ -1972,9 +1972,9 @@ Atlas status:
   tooltip metadata. Labels model monospace/default fonts, italic, multiline
   text, and tooltips.
 - We still do **not** claim exact TradingView label/table visual parity.
-  Remaining work: the full label shape/collision/margin matrix, true spanning
-  cells rather than merged-cell suppression, exact table padding/heights,
-  tooltip interaction/hit testing, and hidden-style/visibility behavior.
+  Remaining work: tooltip interaction/hit testing and hidden-style/visibility
+  behavior. Label bubble/shape metrics, table cell metrics, and true merged
+  spans are implemented.
 - The item boundary and core drawing semantics are correct; the remaining
   gaps are renderer/layout/interaction parity, not a separate render path.
 

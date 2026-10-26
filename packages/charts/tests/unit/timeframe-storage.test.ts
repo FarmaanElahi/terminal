@@ -68,13 +68,12 @@ describe("timeframe storage contract", () => {
       timeframe: "0m",
       chartType: "candle",
     }))).toBeNull();
-    const legacyDrawingOnly = parseChartDocument(JSON.stringify({
+    expect(parseChartDocument(JSON.stringify({
       version: 0,
       byKey: {},
       symbol: "MSFT",
       timeframe: "1W",
-    }));
-    expect(legacyDrawingOnly?.timeframe).toBe("1W");
+    }))).toBeNull();
   });
 
   it("persists per-cell timeframes as canonical workspace strings", () => {

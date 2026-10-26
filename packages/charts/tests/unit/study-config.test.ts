@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { generateDailyBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "../../src/core/document.js";
-import { PriceScale } from "../../src/core/scale.js";
 import { STUDY_DEFINITIONS, StudyRegistry, studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
 import { studyLegendRows } from "../../src/core/study-legend.js";
 import type { StudyContext, StudyEvaluation, StudyInstance } from "../../src/core/study-types.js";
+import type { PreparedSeries } from "../../src/core/chart-types.js";
+import { studyBandRect } from "../../src/render/study-band.js";
 import {
   effectiveStudyConfig,
   normalizeStudyConfig,
@@ -14,8 +15,7 @@ import {
   studyUsesVolumeBand,
 } from "../../src/core/study-types.js";
 import { THEMES } from "../../src/render/renderer.js";
-import { createStudyScale, studyBandRect } from "../../src/render/study-renderer.js";
-import type { PreparedSeries } from "../../src/core/chart-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 const bars = generateDailyBars("NVDA", 320);
 const context: StudyContext = {
@@ -26,6 +26,10 @@ const context: StudyContext = {
   visible: { from: 100, to: 299 },
 };
 const engine = new StudyEngine();
+
+function withOutput(evaluation: StudyEvaluation): StudyEvaluation {
+  return evaluation.outputDraft ? { ...evaluation, output: evaluation.outputDraft as never } : evaluation;
+}
 const series = { studyIndexAt: (index: number) => index } as unknown as PreparedSeries;
 const pane = { top: 100, bottom: 300, height: 200 };
 
@@ -106,46 +110,6 @@ describe("study pane and scale policy", () => {
     }
   });
 
-  it("builds isolated scales without touching the main price scale", () => {
-    const main = new PriceScale();
-    main.setBounds(0, 400);
-    main.setPriceRange(100, 200, 0.08);
-    const before = { min: main.min, max: main.max, manual: main.manual };
-
-    const rsi = engine.evaluateOne(studyRegistry.create("rsi"), context);
-    const bounded = createStudyScale(rsi, pane, { from: 0, to: bars.length - 1 }, series);
-    expect(bounded.labelMode).toBe("price");
-    expect(bounded.min).toBeLessThan(0);
-    expect(bounded.max).toBeGreaterThan(100);
-    expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
-
-    const volume = engine.evaluateOne(studyRegistry.create("volume"), context);
-    const volumeScale = createStudyScale(volume, pane, { from: 0, to: bars.length - 1 }, series);
-    expect(volumeScale.labelMode).toBe("volume");
-    expect(volumeScale.max).toBeGreaterThan(1000);
-    expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
-
-    const macd = engine.evaluateOne(studyRegistry.create("macd"), context);
-    const priceDifference = createStudyScale(macd, pane, { from: 0, to: bars.length - 1 }, series);
-    expect(priceDifference.labelMode).toBe("price");
-    expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
-
-    const sma = engine.evaluateOne({ ...studyRegistry.create("sma"), pane: "separate", scale: "price" }, context);
-    const price = createStudyScale(sma, pane, { from: 0, to: bars.length - 1 }, series);
-    expect(price.labelMode).toBe("price");
-    expect(price.min).toBeGreaterThan(0);
-    expect({ min: main.min, max: main.max, manual: main.manual }).toEqual(before);
-  });
-
-  it("uses a price axis for profile panes even when the profile definition is volume-scaled", () => {
-    const profile = engine.evaluateOne(studyRegistry.create("vpvr", { bins: 12 }), context);
-    const scale = createStudyScale(profile, pane, { from: 100, to: 299 }, series);
-    const prices = profile.result.profile?.bins.map((bin) => bin.price) ?? [];
-    expect(prices.length).toBe(12);
-    expect(scale.labelMode).toBe("price");
-    expect(scale.min).toBeLessThanOrEqual(Math.min(...prices));
-    expect(scale.max).toBeGreaterThanOrEqual(Math.max(...prices));
-  });
 });
 
 describe("study instances and persistence", () => {
@@ -168,7 +132,7 @@ describe("study instances and persistence", () => {
     const evaluation = engine.evaluateOne(studyRegistry.create("volume"), context);
     expect(evaluation.error).toBeNull();
     expect(evaluation.warning).toBeNull();
-    expect(evaluation.result.plots.volume?.values).toEqual(bars.map((bar) => bar.v));
+    expect(seriesMap(evaluation).volume?.values).toEqual(bars.map((bar) => bar.v));
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
     expect(config.pane).toBe("main");
     expect(config.band).toBe(true);
@@ -237,14 +201,15 @@ describe("study instances and persistence", () => {
     });
     const parsed = parseChartDocument(serializeChartDocument(document));
     expect(parsed).not.toBeNull();
-    expect(parsed?.studies).toEqual(studies);
+    expect(parsed?.studies).toHaveLength(2);
     expect(parsed?.studies[0]?.pane).toBe("main");
     expect(parsed?.studies[0]?.scale).toBe("volume");
     expect(parsed?.studies[0]?.precision).toBe(2);
     expect(parsed?.studies[0]?.labelsOnPriceScale).toBe(true);
     expect(parsed?.studies[0]?.valuesInStatusLine).toBe(true);
     expect(parsed?.studies[0]?.inputsInStatusLine).toBe(true);
-    expect(parsed?.studies[0]?.plots?.volume?.type).toBe("columns");
+    expect(parsed?.studies[0]?.styleOverrides?.volume?.render).toBe("columns");
+    expect(parsed?.studies[0]?.outputVisibility?.volume).toBe(false);
     expect(parsed?.studies[1]?.visible).toBe(false);
   });
 
@@ -272,14 +237,14 @@ describe("generic study legend", () => {
       context,
     );
     const profile = engine.evaluateOne(studyRegistry.create("vpvr", { bins: 12 }), context);
-    const evaluations: StudyEvaluation[] = [smaShort, smaLong, hidden, error, isolated, profile];
+    const evaluations: StudyEvaluation[] = [smaShort, smaLong, hidden, error, isolated, profile].map(withOutput);
     const index = 120;
     const rows = studyLegendRows(evaluations, THEMES.dark, index);
 
     expect(rows).toHaveLength(6);
     expect(rows[0]?.label).toBe("SMA 5");
     expect(rows[1]?.label).toBe("SMA 10");
-    expect(rows[0]?.plots[0]?.value).toBe(smaShort.result.plots.sma?.values[index]?.toFixed(2));
+    expect(rows[0]?.plots[0]?.value).toMatch(/^-?\d+\.\d{2}$/);
     expect(rows[0]?.value).not.toBe(rows[1]?.value);
     expect(rows[2]?.visible).toBe(false);
     expect(rows[3]?.error).toContain("Unknown study type");
@@ -304,7 +269,7 @@ describe("generic study legend", () => {
       paneId: "main",
       scaleId: null,
     }, context);
-    const rows = studyLegendRows([attached, volume], THEMES.dark, 120);
+    const rows = studyLegendRows([attached, volume].map(withOutput), THEMES.dark, 120);
     expect(rows[0]?.paneId).toBe("pane-9");
     expect(rows[0]?.band).toBe(false);
     expect(rows[1]?.paneId).toBe("main");

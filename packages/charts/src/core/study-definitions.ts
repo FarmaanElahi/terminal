@@ -31,11 +31,12 @@ import {
 } from "./study-math.js";
 import type { Bar, ChartTheme, SessionInfo } from "./types.js";
 import { sessionDateKey } from "./session.js";
+import { buildCompareStudyOutput } from "./study-model/compare.js";
 import type {
   StudyDefinition,
   StudyInputs,
   StudyPlotSchema,
-  StudyResult,
+  NativeStudyResult,
   StudyRuntime,
   StudyRuntimeInput,
   StudyRuntimeResult,
@@ -201,7 +202,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
-      plots: { sma: nullable(sma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { sma: nullable(sma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -215,7 +216,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 20,
     calculate: (context, inputs) => ({
-      plots: { ema: nullable(ema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { ema: nullable(ema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -230,7 +231,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
-      plots: { wma: nullable(wma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { wma: nullable(wma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -245,7 +246,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     tailLookback: tailWindow("length", 20),
     calculate: (context, inputs) => ({
-      plots: {
+      series: {
         vwma: nullable(vwma(
           sourceSeries(context.bars, stringInput(inputs, "source", "close")),
           context.bars.map((bar) => bar.v),
@@ -265,7 +266,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 40,
     calculate: (context, inputs) => ({
-      plots: { dema: nullable(dema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { dema: nullable(dema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -279,7 +280,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 60,
     calculate: (context, inputs) => ({
-      plots: { tema: nullable(tema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { tema: nullable(tema(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -295,7 +296,7 @@ const definitions: StudyDefinition[] = [
     tailLookback: (inputs) => Math.max(2, Math.trunc(numberInput(inputs, "length", 20) * 2)),
     plotWarmup: { hma: 22 },
     calculate: (context, inputs) => ({
-      plots: { hma: nullable(hma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
+      series: { hma: nullable(hma(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -310,7 +311,7 @@ const definitions: StudyDefinition[] = [
     warmup: 9,
     tailLookback: tailWindow("length", 9),
     calculate: (context, inputs) => ({
-      plots: {
+      series: {
         alma: nullable(alma(
           sourceSeries(context.bars, stringInput(inputs, "source", "close")),
           numberInput(inputs, "length", 9),
@@ -334,9 +335,9 @@ const definitions: StudyDefinition[] = [
     warmup: 72,
     calculate: (context, inputs) => {
       const source = sourceSeries(context.bars, stringInput(inputs, "source", "close"));
-      const plots: StudyResult["plots"] = {};
-      for (const length of [12, 24, 36, 48, 60, 72]) plots[`ema${length}`] = nullable(ema(source, length));
-      return { plots };
+      const series: NativeStudyResult["series"] = {};
+      for (const length of [12, 24, 36, 48, 60, 72]) series[`ema${length}`] = nullable(ema(source, length));
+      return { series };
     },
   },
   {
@@ -361,7 +362,7 @@ const definitions: StudyDefinition[] = [
         numberInput(inputs, "length", 20),
         numberInput(inputs, "multiplier", 2),
       );
-      return { plots: { upper: nullable(bands.upper), middle: nullable(bands.middle), lower: nullable(bands.lower) } };
+      return { series: { upper: nullable(bands.upper), middle: nullable(bands.middle), lower: nullable(bands.lower) } };
     },
   },
   {
@@ -393,7 +394,7 @@ const definitions: StudyDefinition[] = [
         if (upper == null || lower == null || middle == null || middle === 0) continue;
         values[index] = ((upper - lower) / Math.abs(middle)) * 100;
       }
-      return { plots: { bbw: { values } } };
+      return { series: { bbw: { values } } };
     },
   },
   {
@@ -422,7 +423,7 @@ const definitions: StudyDefinition[] = [
         if (upper == null || lower == null || current == null || upper === lower) continue;
         values[index] = ((current - lower) / (upper - lower)) * 100;
       }
-      return { plots: { bbp: { values } } };
+      return { series: { bbp: { values } } };
     },
   },
   {
@@ -438,7 +439,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     calculate: (context, inputs) => {
       const result = keltner(context.bars, numberInput(inputs, "length", 20), numberInput(inputs, "multiplier", 2));
-      return { plots: { upper: nullable(result.upper), middle: nullable(result.middle), lower: nullable(result.lower) } };
+      return { series: { upper: nullable(result.upper), middle: nullable(result.middle), lower: nullable(result.lower) } };
     },
   },
   {
@@ -468,7 +469,7 @@ const definitions: StudyDefinition[] = [
     plotWarmup: { line: 9, direction: 0 },
     calculate: (context, inputs) => {
       const result = superTrend(context.bars, numberInput(inputs, "length", 10), numberInput(inputs, "multiplier", 3));
-      return { plots: { line: nullable(result.line), direction: numbers(result.direction) } };
+      return { series: { line: nullable(result.line), direction: numbers(result.direction) } };
     },
   },
   {
@@ -482,7 +483,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 2,
     calculate: (context, inputs) => ({
-      plots: { psar: nullable(parabolicSar(context.bars, numberInput(inputs, "step", 2) / 100, numberInput(inputs, "max", 20) / 100)) },
+      series: { psar: nullable(parabolicSar(context.bars, numberInput(inputs, "step", 2) / 100, numberInput(inputs, "max", 20) / 100)) },
     }),
   },
   {
@@ -500,7 +501,7 @@ const definitions: StudyDefinition[] = [
     warmup: 0,
     tailLookback: () => 1,
     calculate: (context) => ({
-      plots: { volume: numbers(context.bars.map((bar) => bar.v)) },
+      series: { volume: numbers(context.bars.map((bar) => bar.v)) },
     }),
   },
   {
@@ -514,7 +515,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 1,
     calculate: (context) => ({
-      plots: { vwap: nullable(volumeWeightedAveragePrice(context.bars, 0)) },
+      series: { vwap: nullable(volumeWeightedAveragePrice(context.bars, 0)) },
     }),
   },
   {
@@ -554,7 +555,7 @@ const definitions: StudyDefinition[] = [
       } else if (stringInput(inputs, "anchor", "first-bar") === "visible-start") {
         anchor = context.visible.from;
       }
-      return { plots: { avwap: nullable(volumeWeightedAveragePrice(context.bars, anchor)) } };
+      return { series: { avwap: nullable(volumeWeightedAveragePrice(context.bars, anchor)) } };
     },
   },
   {
@@ -572,7 +573,7 @@ const definitions: StudyDefinition[] = [
     viewportDependency: "visible-range",
     warmup: 1,
     calculate: (context, inputs) => ({
-      plots: {},
+      series: {},
       profile: volumeProfile(
         context.bars,
         numberInput(inputs, "bins", 24),
@@ -598,7 +599,7 @@ const definitions: StudyDefinition[] = [
     calculate: (context, inputs) => {
       const end = context.visible.to;
       return {
-        plots: {},
+        series: {},
         profile: volumeProfile(context.bars, numberInput(inputs, "bins", 24), Math.max(0, end - numberInput(inputs, "lookback", 120)), end),
       };
     },
@@ -618,7 +619,7 @@ const definitions: StudyDefinition[] = [
     viewportDependency: "visible-range",
     warmup: 1,
     calculate: (context, inputs) => ({
-      plots: {},
+      series: {},
       profile: volumeProfile(context.bars, numberInput(inputs, "bins", 24), context.visible.from, context.visible.to),
     }),
   },
@@ -636,7 +637,7 @@ const definitions: StudyDefinition[] = [
     calculate: (context, inputs) => {
       const length = numberInput(inputs, "length", 252);
       return {
-        plots: {
+        series: {
           high: nullable(rollingHigh(context.bars.map((bar) => bar.h), length)),
           low: nullable(rollingLow(context.bars.map((bar) => bar.l), length)),
         },
@@ -659,12 +660,12 @@ const definitions: StudyDefinition[] = [
     calculate: (context) => {
       const bars = context.bars;
       const last = bars[bars.length - 1];
-      if (!last) return { plots: {}, levels: [] };
+      if (!last) return { series: {}, levels: [] };
       const high = Math.max(...bars.map((bar) => bar.h));
       const low = Math.min(...bars.map((bar) => bar.l));
       const pivot = (high + low + last.c) / 3;
       return {
-        plots: {},
+        series: {},
         levels: [
           { value: pivot, label: "P", color: "accent" },
           { value: pivot + (high - low), label: "R1", color: "down" },
@@ -688,7 +689,7 @@ const definitions: StudyDefinition[] = [
     unit: "volume",
     warmup: 1,
     plotWarmup: { obv: 0 },
-    calculate: (context) => ({ plots: { obv: numbers(onBalanceVolume(context.bars)) } }),
+    calculate: (context) => ({ series: { obv: numbers(onBalanceVolume(context.bars)) } }),
   },
   {
     id: "cmf",
@@ -706,7 +707,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     plotWarmup: { cmf: 19 },
     calculate: (context, inputs) => ({
-      plots: { cmf: nullable(chaikinMoneyFlow(context.bars, numberInput(inputs, "length", 20))) },
+      series: { cmf: nullable(chaikinMoneyFlow(context.bars, numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -723,7 +724,7 @@ const definitions: StudyDefinition[] = [
     warmup: 10,
     plotWarmup: { cho: 9 },
     calculate: (context, inputs) => ({
-      plots: { cho: nullable(chaikinOscillator(context.bars, numberInput(inputs, "fast", 3), numberInput(inputs, "slow", 10))) },
+      series: { cho: nullable(chaikinOscillator(context.bars, numberInput(inputs, "fast", 3), numberInput(inputs, "slow", 10))) },
     }),
   },
   {
@@ -752,7 +753,7 @@ const definitions: StudyDefinition[] = [
       const base = average(rollingHigh(high, numberInput(inputs, "base", 26)), rollingLow(low, numberInput(inputs, "base", 26)));
       const spanA = shiftForward(average(conversion, base), numberInput(inputs, "base", 26));
       const spanB = shiftForward(average(rollingHigh(high, numberInput(inputs, "span", 52)), rollingLow(low, numberInput(inputs, "span", 52))), numberInput(inputs, "base", 26));
-      return { plots: { tenkan: nullable(conversion), kijun: nullable(base), spanA: nullable(spanA), spanB: nullable(spanB) } };
+      return { series: { tenkan: nullable(conversion), kijun: nullable(base), spanA: nullable(spanA), spanB: nullable(spanB) } };
     },
   },
   {
@@ -771,10 +772,10 @@ const definitions: StudyDefinition[] = [
     calculate: (context) => {
       const lastIndex = context.bars.length - 1;
       const previous = previousSessionLevels(context.bars, lastIndex, context.session);
-      if (!previous) return { plots: {}, levels: [] };
+      if (!previous) return { series: {}, levels: [] };
       const pivot = (previous.high + previous.low + previous.close) / 3;
       return {
-        plots: {},
+        series: {},
         levels: [
           { value: pivot, label: "P", color: "accent" },
           { value: 2 * pivot - previous.low, label: "R1", color: "down" },
@@ -823,7 +824,7 @@ const definitions: StudyDefinition[] = [
           low[index] = sessionLow;
         }
       }
-      return { plots: { high: { values: high }, low: { values: low } } };
+      return { series: { high: { values: high }, low: { values: low } } };
     },
   },
   {
@@ -852,7 +853,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     plotWarmup: { base: 19 },
     calculate: (context, inputs) => ({
-      plots: {
+      series: {
         base: nullable(baseSeries(
           context.bars.map((bar) => bar.c),
           numberInput(inputs, "lookback", 20),
@@ -872,7 +873,7 @@ const definitions: StudyDefinition[] = [
     scale: "bounded",
     warmup: 14,
     calculate: (context, inputs) => ({
-      plots: { rsi: nullable(rsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 14))) },
+      series: { rsi: nullable(rsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 14))) },
     }),
   },
   {
@@ -900,7 +901,7 @@ const definitions: StudyDefinition[] = [
         numberInput(inputs, "slow", 26),
         numberInput(inputs, "signal", 9),
       );
-      return { plots: { macd: nullable(result.macd), signal: nullable(result.signal), histogram: nullable(result.histogram) } };
+      return { series: { macd: nullable(result.macd), signal: nullable(result.signal), histogram: nullable(result.histogram) } };
     },
   },
   {
@@ -916,7 +917,7 @@ const definitions: StudyDefinition[] = [
     tailLookback: (inputs) => Math.max(2, Math.trunc(numberInput(inputs, "length", 14) + numberInput(inputs, "smooth", 3))),
     calculate: (context, inputs) => {
       const result = stochastic(context.bars, numberInput(inputs, "length", 14), numberInput(inputs, "smooth", 3));
-      return { plots: { k: nullable(result.k), d: nullable(result.d) } };
+      return { series: { k: nullable(result.k), d: nullable(result.d) } };
     },
   },
   {
@@ -935,7 +936,7 @@ const definitions: StudyDefinition[] = [
     calculate: (context, inputs) => {
       const source = rsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "rsiLength", 14));
       const result = stochasticOf(source, numberInput(inputs, "length", 14), numberInput(inputs, "smooth", 3));
-      return { plots: { k: nullable(result.k), d: nullable(result.d) } };
+      return { series: { k: nullable(result.k), d: nullable(result.d) } };
     },
   },
   {
@@ -954,7 +955,7 @@ const definitions: StudyDefinition[] = [
     warmup: 20,
     plotWarmup: { cci: 19 },
     calculate: (context, inputs) => ({
-      plots: { cci: nullable(cci(context.bars, numberInput(inputs, "length", 20))) },
+      series: { cci: nullable(cci(context.bars, numberInput(inputs, "length", 20))) },
     }),
   },
   {
@@ -968,7 +969,7 @@ const definitions: StudyDefinition[] = [
     scale: "price",
     warmup: 14,
     calculate: (context, inputs) => ({
-      plots: { atr: nullable(atr(context.bars, numberInput(inputs, "length", 14))) },
+      series: { atr: nullable(atr(context.bars, numberInput(inputs, "length", 14))) },
     }),
   },
   {
@@ -983,7 +984,7 @@ const definitions: StudyDefinition[] = [
     warmup: 27,
     calculate: (context, inputs) => {
       const result = adx(context.bars, numberInput(inputs, "length", 14));
-      return { plots: { plus: nullable(result.plusDi), minus: nullable(result.minusDi), adx: nullable(result.adx) } };
+      return { series: { plus: nullable(result.plusDi), minus: nullable(result.minusDi), adx: nullable(result.adx) } };
     },
   },
   {
@@ -1001,7 +1002,7 @@ const definitions: StudyDefinition[] = [
     warmup: 38,
     plotWarmup: { tsi: 37 },
     calculate: (context, inputs) => ({
-      plots: {
+      series: {
         tsi: nullable(tsi(
           sourceSeries(context.bars, stringInput(inputs, "source", "close")),
           numberInput(inputs, "long", 25),
@@ -1022,7 +1023,7 @@ const definitions: StudyDefinition[] = [
     warmup: 12,
     tailLookback: tailWindow("length", 12, 1),
     calculate: (context, inputs) => ({
-      plots: { roc: nullable(rateOfChange(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 12))) },
+      series: { roc: nullable(rateOfChange(sourceSeries(context.bars, stringInput(inputs, "source", "close")), numberInput(inputs, "length", 12))) },
     }),
   },
   {
@@ -1036,7 +1037,7 @@ const definitions: StudyDefinition[] = [
     scale: "bounded",
     warmup: 100,
     calculate: (context, inputs) => ({
-      plots: { crsi: nullable(compositeRsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")))) },
+      series: { crsi: nullable(compositeRsi(sourceSeries(context.bars, stringInput(inputs, "source", "close")))) },
     }),
   },
   {
@@ -1055,8 +1056,43 @@ const definitions: StudyDefinition[] = [
     warmup: 14,
     plotWarmup: { wpr: 13 },
     calculate: (context, inputs) => ({
-      plots: { wpr: nullable(williamsR(context.bars, numberInput(inputs, "length", 14))) },
+      series: { wpr: nullable(williamsR(context.bars, numberInput(inputs, "length", 14))) },
     }),
+  },
+  {
+    id: "compare",
+    name: "Compare",
+    shortName: "CMP",
+    category: "custom",
+    inputs: [{ id: "symbol", label: "Symbol", type: "symbol", default: "SPY" }],
+    plots: [line("compare", "Compare", "accent", 2)],
+    pane: "main",
+    scale: "price",
+    valueDomain: "price",
+    precision: 2,
+    warmup: 0,
+    dataRequirements: (inputs) => {
+      const symbol = typeof inputs.symbol === "string" ? inputs.symbol.trim() : "";
+      return symbol
+        ? [{ key: `compare:${symbol}`, kind: "series", symbol, timeframe: "chart" }]
+        : [];
+    },
+    calculate: (context, inputs) => {
+      const symbol = typeof inputs.symbol === "string" ? inputs.symbol.trim() : "";
+      if (!symbol) return { series: { compare: { values: context.bars.map(() => null) } } };
+      const secondary = context.secondary?.get(`compare:${symbol}`) ?? [];
+      const output = buildCompareStudyOutput(context.bars, secondary, { symbol });
+      const series = output.output.series[0];
+      return {
+        series: {
+          compare: {
+            values: series?.family === "value"
+              ? series.points.map((point) => point.value)
+              : context.bars.map(() => null),
+          },
+        },
+      };
+    },
   },
 ];
 
@@ -1122,6 +1158,7 @@ export class NativeStudyRuntime implements StudyRuntime {
         timeframe: input.timeframe,
         session: input.session,
         visible: input.visible,
+        ...(input.secondary ? { secondary: input.secondary } : {}),
       },
       input.inputs,
     );

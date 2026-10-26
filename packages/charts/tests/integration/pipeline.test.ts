@@ -6,6 +6,7 @@ import { ReplayController } from "../../src/core/replay.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
 import { studyRegistry } from "../../src/core/study-definitions.js";
 import type { StudyContext } from "../../src/core/study-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 describe("chart data → studies → document pipeline", () => {
   const bars = new MockFeed({ count: 500, delay: 0 }).barsFor("NVDA", "1D");
@@ -28,9 +29,9 @@ describe("chart data → studies → document pipeline", () => {
     const evaluations = engine.evaluate(instances, context);
     expect(evaluations).toHaveLength(4);
     expect(evaluations.every((evaluation) => evaluation.error == null)).toBe(true);
-    expect(evaluations[0]?.result.plots.sma?.values.length).toBe(bars.length);
-    expect(evaluations[3]?.result.profile?.bins.length).toBe(20);
-    expect(evaluations[0]?.result.plots.sma?.values).not.toBe(evaluations[2]?.result.plots.macd?.values);
+    expect(seriesMap(evaluations[0]).sma?.values.length).toBe(bars.length);
+    expect(profileOutput(evaluations[3])?.bins.length).toBe(20);
+    expect(seriesMap(evaluations[0]).sma?.values).not.toBe(seriesMap(evaluations[2]).macd?.values);
   });
 
   it("builds replay and document state from one fixture", () => {

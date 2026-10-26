@@ -9,6 +9,7 @@ import {
 } from "../../src/core/study-alert.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
 import type { StudyContext } from "../../src/core/study-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 const bars = generateDailyBars("NVDA", 300);
 
@@ -57,7 +58,7 @@ describe("study alert bridge", () => {
       session: SESSION_INFO,
       visible: { from: 0, to: bars.length - 1 },
     };
-    const chartValues = engine.evaluate([instance], context)[0]?.result.plots.ema?.values ?? [];
+    const chartValues = seriesMap(engine.evaluate([instance], context)[0]).ema?.values ?? [];
     expect(result.values.at(-1)).toBe(chartValues.at(-1));
   });
 

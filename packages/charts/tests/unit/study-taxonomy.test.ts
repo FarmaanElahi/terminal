@@ -14,6 +14,7 @@ import {
   studyValueDomain,
 } from "../../src/core/study-types.js";
 import type { StudyContext } from "../../src/core/study-types.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 const bars = generateDailyBars("NVDA", 200);
 const context: StudyContext = {
@@ -68,6 +69,31 @@ describe("study descriptor and output taxonomy", () => {
     expect(studyPlotContributesToScale(supertrend.plots[0]!)).toBe(true);
   });
 
+  it("scales price-bearing plots but not relative markers or hidden surfaces", () => {
+    const relative = {
+      id: "marker",
+      title: "Marker",
+      type: "marker" as const,
+      color: "accent",
+      markerLocation: "above_bar" as const,
+      scaleContribution: "none" as const,
+    };
+    const absolute = {
+      id: "absolute",
+      title: "Absolute marker",
+      type: "marker" as const,
+      color: "accent",
+      markerLocation: "absolute" as const,
+      scaleContribution: "price" as const,
+    };
+    const line = { id: "line", title: "Line", type: "line" as const, color: "series" };
+    expect(studyPlotContributesToScale(relative)).toBe(false);
+    expect(studyPlotContributesToScale(absolute)).toBe(true);
+    expect(studyPlotContributesToScale({ ...line, display: StudyPlotDisplayTarget.DataWindow })).toBe(false);
+    expect(studyPlotContributesToScale({ ...line, display: StudyPlotDisplayTarget.Pane })).toBe(true);
+    expect(studyPlotContributesToScale({ ...line, scaleContribution: "none" })).toBe(false);
+  });
+
   it("keeps ordinary scalar plots alertable and rejects hidden/structural instances", () => {
     const rsi = studyRegistry.get("rsi");
     const supertrend = studyRegistry.get("supertrend");
@@ -77,14 +103,14 @@ describe("study descriptor and output taxonomy", () => {
 
     const rsiEvaluation = engine.evaluateOne(studyRegistry.create("rsi"), context);
     const stEvaluation = engine.evaluateOne(studyRegistry.create("supertrend"), context);
-    expect(studyPlotIsAlertableForInstance(rsi, rsiEvaluation.instance, "rsi", rsiEvaluation.result.plots.rsi)).toBe(true);
-    expect(studyPlotIsAlertableForInstance(supertrend, stEvaluation.instance, "direction", stEvaluation.result.plots.direction)).toBe(false);
-    expect(studyPlotIsAlertableForInstance(rsi, { ...rsiEvaluation.instance, visible: false }, "rsi", rsiEvaluation.result.plots.rsi)).toBe(false);
+    expect(studyPlotIsAlertableForInstance(rsi, rsiEvaluation.instance, "rsi", seriesMap(rsiEvaluation).rsi)).toBe(true);
+    expect(studyPlotIsAlertableForInstance(supertrend, stEvaluation.instance, "direction", seriesMap(stEvaluation).direction)).toBe(false);
+    expect(studyPlotIsAlertableForInstance(rsi, { ...rsiEvaluation.instance, visible: false }, "rsi", seriesMap(rsiEvaluation).rsi)).toBe(false);
     expect(studyPlotIsAlertableForInstance(
       rsi,
       { ...rsiEvaluation.instance, plots: { rsi: { visible: false } } },
       "rsi",
-      rsiEvaluation.result.plots.rsi,
+      seriesMap(rsiEvaluation).rsi,
     )).toBe(false);
   });
 

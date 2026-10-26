@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { AtlasChart } from "../../src/chart.js";
 import type { ChartFeed } from "../../src/chart.js";
 import type { PaneLayoutState, PaneScaleState } from "../../src/core/pane-layout.js";
+import { toLog } from "../../src/core/scale-model.js";
 import type { Bar } from "../../src/core/types.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 
@@ -40,7 +41,7 @@ async function createChart(options: ConstructorParameters<typeof AtlasChart>[1] 
 
 function mainScale(chart: AtlasChart): PaneScaleState {
   const pane = chart.getPaneLayout().panes.find((item) => item.main);
-  const scale = pane?.scales.find((item) => item.mode === "price" || item.mode === "percent");
+  const scale = pane?.scales.find((item) => item.domain === "price");
   if (!scale) throw new Error("missing main scale");
   return scale;
 }
@@ -48,10 +49,10 @@ function mainScale(chart: AtlasChart): PaneScaleState {
 function setManualRange(chart: AtlasChart, min: number, max: number): void {
   const layout: PaneLayoutState = chart.getPaneLayout();
   const pane = layout.panes.find((item) => item.main);
-  const scale = pane?.scales.find((item) => item.mode === "price" || item.mode === "percent");
+  const scale = pane?.scales.find((item) => item.domain === "price");
   if (!pane || !scale) throw new Error("missing main scale");
-  scale.min = min;
-  scale.max = max;
+  scale.manualRange = { min, max };
+  scale.autoScale = false;
   chart.setPaneLayout(layout);
   flushAnimationFrames();
 }
@@ -124,34 +125,30 @@ describe("T02 Step 2 runtime autoscale", () => {
   it("discards manual range on entering percent and does not restore it on leaving", async () => {
     const chart = await createChart();
     setManualRange(chart, 100, 200);
-    expect(mainScale(chart).min).toBe(100);
+    expect(mainScale(chart).manualRange?.min).toBe(100);
 
     chart.setScaleMode("percent");
     flushAnimationFrames();
     expect(chart.priceScale.mode).toBe("percent");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(mainScale(chart).manualRange).toBeNull();
     expect(chart.priceScale.manual).toBe(false);
 
     chart.setScaleMode("linear");
     flushAnimationFrames();
-    expect(chart.priceScale.mode).toBe("linear");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(chart.priceScale.mode).toBe("normal");
+    expect(mainScale(chart).manualRange).toBeNull();
     expect(chart.priceScale.manual).toBe(false);
 
     setManualRange(chart, 100, 200);
     chart.setSettings({ scales: { mode: "percent" } });
     flushAnimationFrames();
     expect(chart.priceScale.mode).toBe("percent");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(mainScale(chart).manualRange).toBeNull();
 
     chart.setSettings({ scales: { mode: "linear" } });
     flushAnimationFrames();
-    expect(chart.priceScale.mode).toBe("linear");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(chart.priceScale.mode).toBe("normal");
+    expect(mainScale(chart).manualRange).toBeNull();
   });
 
   it("converts a manual range across normal<->log", async () => {
@@ -161,16 +158,16 @@ describe("T02 Step 2 runtime autoscale", () => {
     chart.setScaleMode("log");
     flushAnimationFrames();
     expect(chart.priceScale.mode).toBe("log");
-    expect(mainScale(chart).min).toBe(100);
-    expect(mainScale(chart).max).toBe(200);
-    expect(chart.priceScale.min).toBeCloseTo(Math.log(100), 8);
-    expect(chart.priceScale.max).toBeCloseTo(Math.log(200), 8);
+    expect(mainScale(chart).manualRange?.min).toBe(100);
+    expect(mainScale(chart).manualRange?.max).toBe(200);
+    expect(chart.priceScale.min).toBeCloseTo(toLog(100) ?? Number.NaN, 8);
+    expect(chart.priceScale.max).toBeCloseTo(toLog(200) ?? Number.NaN, 8);
 
     chart.setScaleMode("linear");
     flushAnimationFrames();
-    expect(chart.priceScale.mode).toBe("linear");
-    expect(mainScale(chart).min).toBe(100);
-    expect(mainScale(chart).max).toBe(200);
+    expect(chart.priceScale.mode).toBe("normal");
+    expect(mainScale(chart).manualRange?.min).toBe(100);
+    expect(mainScale(chart).manualRange?.max).toBe(200);
     expect(chart.priceScale.min).toBeCloseTo(100, 8);
     expect(chart.priceScale.max).toBeCloseTo(200, 8);
   });
@@ -179,23 +176,46 @@ describe("T02 Step 2 runtime autoscale", () => {
     const chart = await createChart();
     setManualRange(chart, 100, 200);
     chart.setSymbol("MSFT");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(mainScale(chart).manualRange).toBeNull();
     await chart.loadData();
     flushAnimationFrames();
 
     setManualRange(chart, 100, 200);
     chart.setTimeframe("1W");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(mainScale(chart).manualRange).toBeNull();
     await chart.loadData();
     flushAnimationFrames();
 
     setManualRange(chart, 100, 200);
     chart.setChartType("line");
-    expect(mainScale(chart).min).toBeNull();
-    expect(mainScale(chart).max).toBeNull();
+    expect(mainScale(chart).manualRange).toBeNull();
     flushAnimationFrames();
+  });
+
+  it("keeps a manual range through streaming replace and append updates", async () => {
+    const chart = await createChart();
+    setManualRange(chart, 100, 200);
+    const latest = bars[bars.length - 1]!;
+
+    chart.pushBar({ ...latest, c: latest.c + 1, h: latest.h + 2 });
+    flushAnimationFrames();
+    expect(mainScale(chart).manualRange).toEqual({ min: 100, max: 200 });
+    expect(chart.priceScale.min).toBeCloseTo(100, 8);
+    expect(chart.priceScale.max).toBeCloseTo(200, 8);
+
+    chart.pushBar({
+      ...latest,
+      t: latest.t + 86_400_000,
+      o: latest.c,
+      h: latest.c + 2,
+      l: latest.c - 1,
+      c: latest.c + 1,
+    });
+    flushAnimationFrames();
+    expect(mainScale(chart).manualRange).toEqual({ min: 100, max: 200 });
+    expect(chart.priceScale.min).toBeCloseTo(100, 8);
+    expect(chart.priceScale.max).toBeCloseTo(200, 8);
+    expect(chart.getPaneScaleControls().find((control) => control.paneId === "main")?.auto).toBe(false);
   });
 
   it("keeps a manual range when the strict viewport is empty and persists it on a gesture", async () => {
@@ -209,30 +229,74 @@ describe("T02 Step 2 runtime autoscale", () => {
     expect(chart.priceScale.manual).toBe(true);
     expect(chart.priceScale.min).toBeCloseTo(100, 8);
     expect(chart.priceScale.max).toBeCloseTo(200, 8);
-    expect(mainScale(chart).min).toBe(100);
-    expect(mainScale(chart).max).toBe(200);
+    expect(mainScale(chart).manualRange?.min).toBe(100);
+    expect(mainScale(chart).manualRange?.max).toBe(200);
     expect(chart.getPaneScaleControls().find((control) => control.paneId === "main")?.auto).toBe(false);
 
     // A price gesture after the empty pan must persist the shifted raw range,
     // not the -0.5..0.5 empty-viewport fallback.
     (chart as unknown as { _panPriceByPixels(dy: number): void })._panPriceByPixels(10);
     const persisted = mainScale(chart);
-    expect(persisted.min).toBeGreaterThan(90);
-    expect(persisted.max).toBeGreaterThan(200);
-    expect(persisted.min).not.toBeCloseTo(-0.5, 3);
-    expect(persisted.max).not.toBeCloseTo(0.5, 3);
+    expect(persisted.manualRange?.min).toBeGreaterThan(90);
+    expect(persisted.manualRange?.max).toBeGreaterThan(200);
+    expect(persisted.manualRange?.min).not.toBeCloseTo(-0.5, 3);
+    expect(persisted.manualRange?.max).not.toBeCloseTo(0.5, 3);
     expect(chart.priceScale.manual).toBe(true);
 
-    const persistedMin = persisted.min;
-    const persistedMax = persisted.max;
+    const persistedMin = persisted.manualRange?.min;
+    const persistedMax = persisted.manualRange?.max;
     if (persistedMin == null || persistedMax == null) {
       throw new Error("manual range was not persisted");
     }
     flushAnimationFrames();
-    expect(mainScale(chart).min).toBeCloseTo(persistedMin, 8);
-    expect(mainScale(chart).max).toBeCloseTo(persistedMax, 8);
+    expect(mainScale(chart).manualRange?.min).toBeCloseTo(persistedMin, 8);
+    expect(mainScale(chart).manualRange?.max).toBeCloseTo(persistedMax, 8);
     expect(chart.priceScale.min).toBeCloseTo(persistedMin, 8);
     expect(chart.priceScale.max).toBeCloseTo(persistedMax, 8);
+  });
+
+
+  it("places study scales in separate axis columns and keeps main autoscale independent", async () => {
+    const chart = await createChart();
+    const ema = chart.addStudy("ema");
+    flushAnimationFrames();
+    const mainPane = chart.paneLayout.panes.find((pane) => pane.main);
+    expect(mainPane?.scales).toHaveLength(1);
+    expect(chart.priceScale.sources.map((source) => source.id).some((id) => id.startsWith(`${ema}:`))).toBe(true);
+
+    expect(chart.createStudyScale(ema, "right", "price")).toBe(true);
+    flushAnimationFrames();
+    const pane = chart.paneLayout.panes.find((item) => item.main);
+    const scales = pane?.scales ?? [];
+    expect(scales).toHaveLength(2);
+    expect(scales.filter((scale) => scale.side === "right")).toHaveLength(2);
+    const emaScaleId = scales.find((scale) => scale.id !== "scale-main-price")?.id;
+    if (!emaScaleId) throw new Error("missing study scale");
+    expect(chart.paneScales.get(emaScaleId)?.sources.map((source) => source.id).some((id) => id.startsWith(`${ema}:`))).toBe(true);
+    expect(chart.priceScale.sources.map((source) => source.id).some((id) => id.startsWith(`${ema}:`))).toBe(false);
+
+    const layoutPane = chart.layout?.panes?.find((item) => item.main);
+    expect(layoutPane?.scales).toHaveLength(2);
+    expect(layoutPane?.scales.map((scale) => scale.axisX)).toEqual([
+      layoutPane?.plotRight,
+      (layoutPane?.plotRight ?? 0) + 64,
+    ]);
+    expect(chart.layout?.rightAxisW).toBe(128);
+  });
+
+  it("keeps main-pane volume on a hidden overlay outside price autoscale", async () => {
+    const chart = await createChart();
+    const volume = chart.addStudy("volume");
+    flushAnimationFrames();
+    const mainPane = chart.paneLayout.panes.find((pane) => pane.main);
+    const overlay = mainPane?.overlayScales?.[volume];
+    if (!overlay) throw new Error("missing volume overlay scale");
+    expect(mainPane?.scales.some((scale) => scale.id === overlay.id)).toBe(false);
+    expect(overlay.axisVisible).toBe(false);
+    expect(overlay.domain).toBe("volume");
+    expect(chart.priceScale.sources.map((source) => source.id)).not.toContain(volume);
+    expect(chart.paneScales.get(overlay.id)?.sources.map((source) => source.id).some((id) => id.startsWith(`${volume}:`))).toBe(true);
+    expect(chart.layout?.panes?.find((pane) => pane.main)?.scales.some((scale) => scale.id === overlay.id)).toBe(false);
   });
 
 

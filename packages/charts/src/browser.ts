@@ -93,7 +93,6 @@ export type {
   StudyBarColorOverride,
   StudyCategory,
   StudyConfigWarning,
-  StudyDrawing,
   StudyEvaluation,
   StudyFillSchema,
   StudyInputSchema,
@@ -103,11 +102,9 @@ export type {
   StudyMarkerShape,
   StudyOutputType,
   StudyPane,
-  StudyPlotResult,
   StudyPlotSchema,
   StudyRuntime,
   StudyScale,
-  StudyValueShape,
 } from "./core/study-types.js";
 export type { StudyLegendRow } from "./core/study-legend.js";
 export type { TelemetrySink } from "./core/telemetry.js";
@@ -156,21 +153,10 @@ export {
   paintPriceSeries,
   resolvedStudyPriceLabels,
 } from "./render/renderer.js";
-export {
-  createStudyScale,
-  drawStudyBackgrounds,
-  drawStudyBands,
-  drawStudyEvaluations,
-  drawStudySyntheticSeries,
-  layoutStudyPriceLabels,
-  resolvedStudyBarColors,
-  studyBandRect,
-  studyPaneDescriptors,
-  studyPriceLabels,
-} from "./render/study-renderer.js";
-export type { StudyLabelReservation, StudyPriceLabel } from "./render/study-renderer.js";
-export { hitTestStudyPlot } from "./render/study-hit-test.js";
-export type { StudyPlotHit } from "./render/study-hit-test.js";
+export { layoutStudyPriceLabels, studyPriceLabels } from "./render/study-output-labels.js";
+export type { StudyLabelReservation, StudyPriceLabel } from "./render/study-output-labels.js";
+export { studyBandRect } from "./render/study-band.js";
+export type { StudyPlotHit } from "./render/study-output-hit.js";
 export {
   studyAreaSegments,
   studyPlotGlyphs,

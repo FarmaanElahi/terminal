@@ -175,7 +175,7 @@ describe("workspace persistence integration", () => {
 
     const restored = parseWorkspaceState(serializeWorkspaceState(state));
     const restoredVolume = restored?.cells[1]?.studyInstances.find((study) => study.type === "volume");
-    expect(restoredVolume).toEqual({
+    expect(restoredVolume).toMatchObject({
       id: "volume-default",
       type: "volume",
       inputs: { colorByDirection: false },
@@ -186,7 +186,9 @@ describe("workspace persistence integration", () => {
       labelsOnPriceScale: true,
       valuesInStatusLine: false,
       inputsInStatusLine: true,
-      plots: { volume: { type: "columns", color: "#ff0000", opacity: 0.4 } },
+      outputStyles: { volume: { render: "columns", color: "#ff0000", opacity: 0.4 } },
+      paneId: "main",
+      scaleId: null,
     });
   });
 

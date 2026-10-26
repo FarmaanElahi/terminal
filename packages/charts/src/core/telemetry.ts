@@ -14,6 +14,7 @@ export type TelemetryEventType =
   | "study.add"
   | "study.warning"
   | "study.error"
+  | "study.alert"
   | "alert.triggered"
   | "replay.seek";
 

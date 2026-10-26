@@ -13,6 +13,11 @@ packages/
   charts/         Atlas chart engine: headless core, Canvas renderer, reference shell
 ```
 
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Scale feature specification](docs/features/scale/README.md)
+
 ## Develop
 
 ```bash

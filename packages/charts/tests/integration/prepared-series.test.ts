@@ -5,6 +5,7 @@ import type { ChartFeed } from "../../src/chart.js";
 import { toHeikinAshi } from "../../src/core/chart-types.js";
 import type { Bar } from "../../src/core/types.js";
 import { createHost, installFakeDom } from "../helpers/fake-dom.js";
+import { profileOutput, seriesMap } from "../helpers/study-output.js";
 
 function makeBars(count = 60): Bar[] {
   const bars: Bar[] = [];
@@ -72,7 +73,7 @@ describe("prepared series, study source, and legend", () => {
     chart.addStudy("sma", { length: 3 });
 
     const sourceEvaluation = chart.getStudyEvaluations()[0];
-    const sourceValues = sourceEvaluation?.result.plots.sma?.values ?? [];
+    const sourceValues = seriesMap(sourceEvaluation).sma?.values ?? [];
     const sourceSma = sma(bars.map((bar) => bar.c), 3);
     expect(sourceValues[sourceValues.length - 1]).toBeCloseTo(sourceSma[sourceSma.length - 1] ?? 0);
 
@@ -85,7 +86,7 @@ describe("prepared series, study source, and legend", () => {
     expect(prepared.revision).toBeGreaterThan(sourceRevision);
 
     const evaluation = chart.getStudyEvaluations()[0];
-    const values = evaluation?.result.plots.sma?.values ?? [];
+    const values = seriesMap(evaluation).sma?.values ?? [];
     expect(values).toHaveLength(haBars.length);
     const expected = sma(haBars.map((bar) => bar.c), 3);
     expect(values[values.length - 1]).toBeCloseTo(expected[expected.length - 1] ?? 0);
@@ -120,7 +121,7 @@ describe("prepared series, study source, and legend", () => {
     const prepared = chart.preparedSeries;
     expect(prepared.studySource).toBe("display");
     expect(prepared.bars.length).toBeGreaterThan(0);
-    const values = chart.getStudyEvaluations()[0]?.result.plots.sma?.values ?? [];
+    const values = seriesMap(chart.getStudyEvaluations()[0]).sma?.values ?? [];
     const expected = sma(prepared.bars.map((bar) => bar.c), 3);
     expect(values).toHaveLength(prepared.bars.length);
     expect(values[values.length - 1]).toBeCloseTo(expected[expected.length - 1] ?? 0);
@@ -146,18 +147,18 @@ describe("prepared series, study source, and legend", () => {
     chart.addStudy("sma", { length: 3 });
 
     const candleRevision = chart.preparedSeries.revision;
-    const candleValue = chart.getStudyEvaluations()[0]?.result.plots.sma?.values.at(-1);
+    const candleValue = seriesMap(chart.getStudyEvaluations()[0]).sma?.values.at(-1);
     chart.setChartType("renko");
     const renkoRevision = chart.preparedSeries.revision;
     const renkoLength = chart.preparedSeries.bars.length;
-    const renkoValue = chart.getStudyEvaluations()[0]?.result.plots.sma?.values.at(-1);
+    const renkoValue = seriesMap(chart.getStudyEvaluations()[0]).sma?.values.at(-1);
     expect(renkoRevision).toBeGreaterThan(candleRevision);
     expect(renkoValue).not.toBe(candleValue);
 
     chart.setChartTypeOptions({ renkoBrickSize: 20 });
     expect(chart.preparedSeries.revision).toBeGreaterThan(renkoRevision);
     expect(chart.preparedSeries.bars.length).not.toBe(renkoLength);
-    expect(chart.getStudyEvaluations()[0]?.result.plots.sma?.values.at(-1)).not.toBe(renkoValue);
+    expect(seriesMap(chart.getStudyEvaluations()[0]).sma?.values.at(-1)).not.toBe(renkoValue);
 
     const beforeCandle = chart.preparedSeries.revision;
     chart.setChartType("candle");
@@ -179,7 +180,7 @@ describe("prepared series, study source, and legend", () => {
 
     const prepared = chart.preparedSeries;
     expect(prepared.studySource).toBe("source");
-    const values = chart.getStudyEvaluations()[0]?.result.plots.sma?.values ?? [];
+    const values = seriesMap(chart.getStudyEvaluations()[0]).sma?.values ?? [];
     const expected = sma(bars.map((bar) => bar.c), 5);
     expect(values).toHaveLength(bars.length);
     expect(values[values.length - 1]).toBeCloseTo(expected[expected.length - 1] ?? 0);

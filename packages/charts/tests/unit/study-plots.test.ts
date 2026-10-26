@@ -5,7 +5,7 @@ import { PriceScale } from "../../src/core/scale.js";
 import { studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
 import { studyLegendRows } from "../../src/core/study-legend.js";
-import type { StudyContext, StudyInstance } from "../../src/core/study-types.js";
+import type { StudyContext, StudyEvaluation, StudyInstance } from "../../src/core/study-types.js";
 import {
   allowedStudyPlotTypes,
   effectiveStudyConfig,
@@ -18,7 +18,7 @@ import { THEMES } from "../../src/render/renderer.js";
 import {
   layoutStudyPriceLabels,
   studyPriceLabels,
-} from "../../src/render/study-renderer.js";
+} from "../../src/render/study-output-labels.js";
 import {
   studyAreaSegments,
   studyPlotGlyphs,
@@ -36,7 +36,11 @@ const context: StudyContext = {
   visible: { from: 100, to: 299 },
 };
 const engine = new StudyEngine();
-const series = { studyIndexAt: (index: number) => index } as unknown as PreparedSeries;
+
+function withOutput(evaluation: StudyEvaluation): StudyEvaluation {
+  return evaluation.outputDraft ? { ...evaluation, output: evaluation.outputDraft as never } : evaluation;
+}
+const series = { bars, studyIndexAt: (index: number) => index } as unknown as PreparedSeries;
 const xFor = (index: number): number => index * 10;
 const yFor = (value: number): number => 400 - value * 2;
 
@@ -74,7 +78,6 @@ describe("study plot renderer contract", () => {
     expect(studyPlotValueShape(scalar)).toBe("scalar");
     expect(studyPlotValueShape(ohlc)).toBe("ohlc");
     expect(studyPlotValueShape({ ...scalar, type: "barcolor" as const })).toBe("none");
-    expect(studyPlotValueShape(scalar, { values: [], open: [1], high: [2], low: [0], close: [1] })).toBe("ohlc");
 
     expect(allowedStudyPlotTypes(scalar)).toContain("marker");
     expect(allowedStudyPlotTypes(scalar)).not.toContain("candle");
@@ -108,7 +111,7 @@ describe("study plot renderer contract", () => {
       pane: "main" as const,
       scale: "price" as const,
       warmup: 0,
-      calculate: () => ({ plots: { p: { values: [] } } }),
+      calculate: () => ({ series: { p: { values: [] } } }),
     };
     const config = effectiveStudyConfig({ id: "m", type: "marker-test", inputs: {} }, definition);
     expect(config.plots.p?.type).toBe("marker");
@@ -195,7 +198,7 @@ describe("indicator-level output settings", () => {
       valuesInStatusLine: true,
       inputsInStatusLine: true,
     }, context);
-    const row = studyLegendRows([evaluation], THEMES.dark, 120)[0];
+    const row = studyLegendRows([withOutput(evaluation)], THEMES.dark, 120)[0];
     expect(row?.precision).toBe(3);
     expect(row?.valuesInStatusLine).toBe(true);
     expect(row?.inputsInStatusLine).toBe(true);
@@ -203,11 +206,11 @@ describe("indicator-level output settings", () => {
     expect(row?.plots[0]?.type).toBe("line");
     expect(row?.plots[0]?.value).toMatch(/^\d+\.\d{3}$/);
 
-    const silent = studyLegendRows([engine.evaluateOne({
+    const silent = studyLegendRows([withOutput(engine.evaluateOne({
       ...studyRegistry.create("ema", { length: 10 }),
       valuesInStatusLine: false,
       inputsInStatusLine: false,
-    }, context)], THEMES.dark, 120)[0];
+    }, context))], THEMES.dark, 120)[0];
     expect(silent?.valuesInStatusLine).toBe(false);
     expect(silent?.inputsInStatusLine).toBe(false);
     expect(silent?.inputsLabel).toBeUndefined();
@@ -220,14 +223,14 @@ describe("indicator-level output settings", () => {
     const ema = studyRegistry.get("ema");
     if (!ema) throw new Error("missing EMA");
 
-    const off = engine.evaluateOne({ ...studyRegistry.create("ema"), labelsOnPriceScale: false }, context);
+    const off = withOutput(engine.evaluateOne({ ...studyRegistry.create("ema"), labelsOnPriceScale: false }, context));
     expect(studyPriceLabels([off], THEMES.dark, { from: 100, to: 299 }, series, priceScale, layout)).toEqual([]);
 
-    const on = engine.evaluateOne({
+    const on = withOutput(engine.evaluateOne({
       ...studyRegistry.create("ema"),
       labelsOnPriceScale: true,
       precision: 3,
-    }, context);
+    }, context));
     const labels = studyPriceLabels([on], THEMES.dark, { from: 100, to: 299 }, series, priceScale, layout);
     expect(labels).toHaveLength(1);
     expect(labels[0]?.plotId).toBe("ema");
@@ -240,10 +243,10 @@ describe("indicator-level output settings", () => {
     const priceScale = new PriceScale();
     priceScale.setBounds(layout.main.top, layout.main.height);
     priceScale.setPriceRange(0, 200, 0);
-    const evaluation = engine.evaluateOne({
+    const evaluation = withOutput(engine.evaluateOne({
       ...studyRegistry.create("ema"),
       labelsOnPriceScale: true,
-    }, context);
+    }, context));
     const labels = studyPriceLabels([evaluation], THEMES.dark, { from: 100, to: 299 }, series, priceScale, layout);
     if (!labels[0]) throw new Error("expected a label");
     const placed = layoutStudyPriceLabels(

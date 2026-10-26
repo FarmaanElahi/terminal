@@ -6,10 +6,17 @@ import { isChartType } from "./chart-types.js";
 import { formatTimeframe, parseTimeframe } from "./timeframe.js";
 import type { ChartSettings } from "./chart-settings.js";
 import { DEFAULT_CHART_SETTINGS, mergeChartSettings, normalizeChartSettings } from "./chart-settings.js";
-import type { StudyInputValue, StudyInstance, StudyPlotStyleOverride } from "./study-types.js";
+import type { StudyInstance } from "./study-types.js";
+import type { ScriptReference } from "./script-engine.js";
 import type { PaneLayoutState } from "./pane-layout.js";
 import { parsePaneLayout } from "./pane-layout.js";
 import { studyRegistry } from "./study-definitions.js";
+import {
+  instanceToPersistedStudy,
+  parsePersistedStudyInstance,
+  persistedStudyToInstance,
+} from "./study-model/persistence.js";
+import type { PersistedStudyInstance } from "./study-model/persistence.js";
 
 export interface ChartDocumentV1 {
   version: 1;
@@ -17,7 +24,7 @@ export interface ChartDocumentV1 {
   timeframe: Timeframe;
   chartType: ChartType;
   theme: string;
-  studies: StudyInstance[];
+  studies: PersistedStudyInstance[];
   drawings: Record<string, Drawing[]>;
   settings: ChartSettings;
   paneLayout: PaneLayoutState | null;
@@ -29,7 +36,7 @@ export interface ChartDocumentInput {
   timeframe: Timeframe;
   chartType: ChartType;
   theme: string;
-  studies?: readonly StudyInstance[];
+  studies?: readonly (StudyInstance | PersistedStudyInstance)[];
   drawings?: Record<string, readonly Drawing[]>;
   settings?: ChartSettings;
   paneLayout?: PaneLayoutState | null;
@@ -59,20 +66,33 @@ export function createChartDocument(input: ChartDocumentInput): ChartDocumentV1 
     timeframe: formatTimeframe(input.timeframe),
     chartType: input.chartType,
     theme: input.theme,
-    studies: (input.studies ?? []).map((instance) => ({
-      ...instance,
-      inputs: { ...instance.inputs },
-      ...(instance.plots ? { plots: { ...instance.plots } } : {}),
-    })),
+    studies: (input.studies ?? []).map((study) =>
+      "definitionId" in study ? study : instanceToPersistedStudy(study)
+    ),
     drawings,
     settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, input.settings ?? {}),
     paneLayout: input.paneLayout
       ? {
-          version: 1,
+          version: 2,
           panes: input.paneLayout.panes.map((pane) => ({
             ...pane,
             studyIds: [...pane.studyIds],
-            scales: pane.scales.map((scale) => ({ ...scale })),
+            scales: pane.scales.map((scale) => ({
+              ...scale,
+              margins: { ...scale.margins },
+              manualRange: scale.manualRange ? { ...scale.manualRange } : null,
+            })),
+            ...(pane.overlayScales
+              ? {
+                  overlayScales: Object.fromEntries(
+                    Object.entries(pane.overlayScales).map(([key, scale]) => [key, {
+                      ...scale,
+                      margins: { ...scale.margins },
+                      manualRange: scale.manualRange ? { ...scale.manualRange } : null,
+                    }]),
+                  ),
+                }
+              : {}),
           })),
         }
       : null,
@@ -84,37 +104,12 @@ export function serializeChartDocument(document: ChartDocumentV1): string {
   return JSON.stringify(document);
 }
 
-function parseStudy(value: unknown): StudyInstance | null {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.type !== "string") return null;
-  if (!isRecord(value.inputs)) return null;
-  const inputs: Record<string, StudyInputValue> = {};
-  for (const [key, input] of Object.entries(value.inputs)) {
-    if (input == null || typeof input === "number" || typeof input === "string" || typeof input === "boolean") {
-      inputs[key] = input ?? null;
-    }
+function parseStudy(value: unknown): PersistedStudyInstance | null {
+  try {
+    return parsePersistedStudyInstance(value);
+  } catch {
+    return null;
   }
-  return {
-    id: value.id,
-    type: value.type,
-    inputs,
-    ...(typeof value.visible === "boolean" ? { visible: value.visible } : {}),
-    ...(value.pane === "main" || value.pane === "separate" || value.pane === "auto" ? { pane: value.pane } : {}),
-    ...(value.scale === "price" || value.scale === "percent" || value.scale === "bounded" || value.scale === "volume"
-      ? { scale: value.scale }
-      : {}),
-    ...(typeof value.paneId === "string" && value.paneId.length <= 80 ? { paneId: value.paneId } : {}),
-    ...(value.scaleId === null || (typeof value.scaleId === "string" && value.scaleId.length <= 80)
-      ? { scaleId: value.scaleId as string | null }
-      : {}),
-    ...(typeof value.noScale === "boolean" ? { noScale: value.noScale } : {}),
-    ...(value.precision === null || (typeof value.precision === "number" && Number.isFinite(value.precision))
-      ? { precision: value.precision }
-      : {}),
-    ...(typeof value.labelsOnPriceScale === "boolean" ? { labelsOnPriceScale: value.labelsOnPriceScale } : {}),
-    ...(typeof value.valuesInStatusLine === "boolean" ? { valuesInStatusLine: value.valuesInStatusLine } : {}),
-    ...(typeof value.inputsInStatusLine === "boolean" ? { inputsInStatusLine: value.inputsInStatusLine } : {}),
-    ...(isRecord(value.plots) ? { plots: value.plots as Record<string, StudyPlotStyleOverride> } : {}),
-  };
 }
 
 function parseDrawingBucket(value: unknown): Drawing[] {
@@ -129,7 +124,7 @@ function parseSettings(value: unknown): ChartSettings {
   return normalizeChartSettings(value);
 }
 
-/** Parse v1 and migrate a small v0 shape used by early drawing-only exports. */
+/** Parse the current chart document schema. Old schemas are rejected. */
 export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
   if (!raw) return null;
   try {
@@ -143,8 +138,9 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
       if (!timeframe) return null;
       if (!isChartType(parsed.chartType)) return null;
       const studies = Array.isArray(parsed.studies)
-        ? parsed.studies.map(parseStudy).filter((study): study is StudyInstance => study !== null)
+        ? parsed.studies.map(parseStudy).filter((study): study is PersistedStudyInstance => study !== null)
         : [];
+      const runtimeStudies = studies.map(persistedStudyToInstance);
       const drawings: Record<string, Drawing[]> = {};
       if (isRecord(parsed.drawings)) {
         for (const [key, value] of Object.entries(parsed.drawings)) {
@@ -162,29 +158,9 @@ export function parseChartDocument(raw: string | null): ChartDocumentV1 | null {
         drawings,
         settings: parseSettings(parsed.settings),
         paneLayout: isRecord(parsed.paneLayout)
-          ? parsePaneLayout(parsed.paneLayout, studies, (type) => studyRegistry.get(type))
+          ? parsePaneLayout(parsed.paneLayout, runtimeStudies, (type) => studyRegistry.get(type))
           : null,
         createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now(),
-      };
-    }
-    // v0: drawing-only document { version: 0|undefined, byKey: {...} }
-    if (isRecord(parsed.byKey)) {
-      const drawings: Record<string, Drawing[]> = {};
-      for (const [key, value] of Object.entries(parsed.byKey)) {
-        const bucket = parseDrawingBucket(value);
-        if (bucket.length) drawings[key] = bucket;
-      }
-      return {
-        version: 1,
-        symbol: typeof parsed.symbol === "string" ? parsed.symbol : "NVDA",
-        timeframe: parseTimeframe(parsed.timeframe) ?? "1D",
-        chartType: typeof parsed.chartType === "string" ? (parsed.chartType as ChartType) : "candle",
-        theme: typeof parsed.theme === "string" ? parsed.theme : "dark",
-        studies: [],
-        drawings,
-        settings: mergeChartSettings(DEFAULT_CHART_SETTINGS, {}),
-        paneLayout: null,
-        createdAt: Date.now(),
       };
     }
     return null;

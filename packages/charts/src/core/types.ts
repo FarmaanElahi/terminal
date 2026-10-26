@@ -206,10 +206,16 @@ export type PaneScaleMode = "price" | "percent" | "bounded" | "volume";
 export interface PaneScaleRect extends PaneRect {
   id: string;
   side: PaneScaleSide;
+  /** Legacy presentation mode used by the renderer until it reads domain/format. */
   mode: PaneScaleMode;
   log: boolean;
   min: number | null;
   max: number | null;
+  domain: "price" | "ratio" | "volume" | "bounded" | "flag";
+  format: "price" | "percent" | "volume" | "number";
+  axisVisible: boolean;
+  axisX: number;
+  axisWidth: number;
 }
 
 export interface PaneLayoutRect extends PaneRect {

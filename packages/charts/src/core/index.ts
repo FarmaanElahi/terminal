@@ -30,7 +30,10 @@ export * from "./drawing-source.js";
 export * from "./drawings.js";
 export * from "./gestures.js";
 export * from "./indicators.js";
-export * from "./javascript-study.js";
+export * from "./script-engine.js";
+export * from "./indicator-evaluation-coordinator.js";
+export * from "./indicator-registry.js";
+export * from "./script-data-broker.js";
 export * from "./locale.js";
 export * from "./menu.js";
 export * from "./pane-layout.js";
@@ -43,6 +46,7 @@ export * from "./study-definitions.js";
 export * from "./study-alert.js";
 export * from "./study-engine.js";
 export * from "./study-worker-runtime.js";
+export * from "./study-model/index.js";
 export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";
@@ -59,6 +63,7 @@ export {
   isTimeframe,
   normalizeTimeframe,
   normalizeTimeframeList,
+  parseScriptTimeframe,
   parseTimeframe,
   timeframeAmount,
   timeframeEquals,

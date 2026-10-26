@@ -22,7 +22,7 @@ Template: `TEMPLATE.md`
 | T11 | Alerts/plugins/localization/responsive | pending | — | — | — |
 | T12 | Goldens/a11y/perf/browser | complete | PASS | T12.0 committed | — |
 | T13 | Hardening/cutover | pending | — | — | — |
-| T14 | Indicator runtime | foundation | — | custom JS + chart-local registry/worker | editor/data broker/PineTS/persistence |
+| T14 | Indicator runtime | script host + Pine addon | — | scripting-engine port, per-chart native/script records, script host/model bridge, schema split, secondary broker, persisted refs, dynamic schema, hide/show + backfill lifecycle, separate PineTS package with in-process/worker engines, fills/levels/markers/drawings, 13-case Pine overlap parity, Meridian Pine registration demo | linefill/polyline fidelity, source entitlement policy, worker browser build; native studies are not ported en masse |
 
 ## Evidence
 

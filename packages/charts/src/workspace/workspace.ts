@@ -128,6 +128,7 @@ export class AtlasWorkspace {
       persist: resolved.persist,
       persistKey: resolved.persistKey,
       defaults: this.stateDefaults(),
+      seeds: resolved.cells,
       hooks: {
         onError: (error) => this.reportError(error),
         onCreated: (meta) => this.emitter.emit("workspace:created", { meta }),

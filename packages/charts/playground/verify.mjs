@@ -26,7 +26,7 @@ try {
   });
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
 
-  await page.goto(pathToFileURL(htmlPath).href, { waitUntil: "networkidle" });
+  await page.goto(`${pathToFileURL(htmlPath).href}?static`, { waitUntil: "networkidle" });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => window.__workspacePlayground?.workspace.ready === true);
@@ -34,6 +34,9 @@ try {
   const initial = await page.evaluate(() => {
     const workspace = window.__workspacePlayground.workspace;
     return {
+      feedMode: window.__workspacePlayground.feedMode,
+      feedStatus: document.querySelector("[data-playground-feed-mode]")?.textContent ?? "",
+      symbols: workspace.getState().cells.map((cell) => cell.symbol),
       cells: workspace.cells().length,
       charts: workspace.cells().filter((cell) => !!cell.chart).length,
       headers: document.querySelectorAll("[data-atlas-workspace-header]").length,
@@ -44,6 +47,9 @@ try {
       headerThemeControls: document.querySelectorAll('[data-atlas-workspace-header] [data-playground-action="theme"]').length,
     };
   });
+  assert.equal(initial.feedMode, "sim", "static verification must use MockFeed");
+  assert.ok(initial.feedStatus.startsWith("SIM · MockFeed"), "expected SIM feed status");
+  assert.deepEqual(initial.symbols, ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"]);
   assert.equal(initial.headers, 1, "expected exactly one shared header");
   assert.equal(initial.cells, 4, "expected four workspace cells");
   assert.equal(initial.charts, 4, "expected four mounted charts");

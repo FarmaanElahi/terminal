@@ -136,6 +136,30 @@ describe("workspace grid and cells", () => {
     workspace.destroy();
   });
 
+  it("applies construction cell seeds to the initial workspace document", async () => {
+    const workspace = new AtlasWorkspace(createHost(), {
+      feed: fakeFeed(),
+      layout: { rows: 2, cols: 2 },
+      timeframe: "1h",
+      cells: [
+        { symbol: "BTCUSDT" },
+        { symbol: "ETHUSDT" },
+        { symbol: "BNBUSDT" },
+        { symbol: "SOLUSDT" },
+      ],
+    });
+    await workspace.whenReady();
+    expect(workspace.getState().cells.map((cell) => cell.symbol)).toEqual([
+      "BTCUSDT",
+      "ETHUSDT",
+      "BNBUSDT",
+      "SOLUSDT",
+    ]);
+    expect(workspace.getState().cells.every((cell) => cell.timeframe === "1h")).toBe(true);
+    expect(workspace.getState().activeCellId).toBe("cell-1");
+    workspace.destroy();
+  });
+
   it("supports a 4x4 layout with all sixteen cells mounted", async () => {
     const workspace = new AtlasWorkspace(createHost(), { feed: fakeFeed() });
     await workspace.whenReady();

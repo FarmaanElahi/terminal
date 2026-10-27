@@ -8,6 +8,9 @@
  */
 
 import { MockFeed } from "@terminal/charts";
+import { MarketDataFeed } from "@terminal/charts/core";
+import { BinanceProvider } from "@terminal/charts/providers/binance";
+import { UpstoxProvider } from "@terminal/charts/providers/upstox";
 import {
   AtlasWorkspace,
   registerDockPanel,
@@ -15,6 +18,9 @@ import {
 } from "@terminal/charts/workspace";
 
 const THEME_KEY = "atlas.playground.theme";
+const UPSTOX_TOKEN_KEY = "meridian:upstox:token";
+const DEFAULT_SYMBOLS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"];
+const DEFAULT_TIMEFRAME = "1h";
 const LAYOUTS = [
   { rows: 2, cols: 2 },
   { rows: 1, cols: 1 },
@@ -69,6 +75,20 @@ registerWidgetAction({
 });
 
 export function mountPlayground(root) {
+  const deterministic = navigator.webdriver || new URLSearchParams(window.location.search).has("static");
+  const feedMode = deterministic ? "sim" : "live";
+  const feedLabel = deterministic ? "SIM · MockFeed" : "LIVE · Binance/Upstox";
+  const liveFeed = deterministic
+    ? null
+    : new MarketDataFeed({
+        providers: {
+          binance: new BinanceProvider(),
+          upstox: new UpstoxProvider({ accessToken: readUpstoxToken() }),
+        },
+        parkUnresolved: false,
+      });
+  const feed = liveFeed ?? new MockFeed();
+
   const shell = document.createElement("div");
   shell.className = "playground";
   shell.innerHTML = `
@@ -84,7 +104,7 @@ export function mountPlayground(root) {
         <button type="button" data-playground-action="shortcuts">Shortcuts</button>
         <button type="button" data-playground-action="replay">Replay</button>
       </div>
-      <div class="playground__status" data-playground-status>Loading…</div>
+      <div class="playground__status" data-playground-status data-playground-feed-mode="${feedMode}">${feedLabel} · Loading…</div>
     </header>
     <main class="playground__host" aria-label="Atlas workspace"></main>
   `;
@@ -99,10 +119,15 @@ export function mountPlayground(root) {
   const workspace = new AtlasWorkspace(host, {
     theme: readTheme(),
     layout: LAYOUTS[0],
-    symbol: "NVDA",
-    timeframe: "1D",
+    symbol: DEFAULT_SYMBOLS[0],
+    timeframe: DEFAULT_TIMEFRAME,
     chartType: "candle",
-    feed: new MockFeed(),
+    cells: DEFAULT_SYMBOLS.map((symbol) => ({
+      symbol,
+      timeframe: DEFAULT_TIMEFRAME,
+      chartType: "candle",
+    })),
+    feed,
     persist: true,
   });
   let layoutIndex = 0;
@@ -114,7 +139,7 @@ export function mountPlayground(root) {
     themeButton.textContent = `Theme: ${theme}`;
     layoutButton.textContent = `Layout: ${layout.rows}×${layout.cols}`;
     replayButton.textContent = workspace.replay.state().active ? "Replay: stop" : "Replay";
-    status.textContent = `${workspace.cells().length} cells · ${workspace.workspaces.active().name}`;
+    status.textContent = `${feedLabel} · ${workspace.cells().length} cells · ${workspace.workspaces.active().name}`;
   };
 
   workspace.on("ready", render);
@@ -128,7 +153,7 @@ export function mountPlayground(root) {
   workspace.on("replay:start", render);
   workspace.on("replay:stop", render);
   workspace.on("error", ({ error }) => {
-    status.textContent = `Error: ${error.message}`;
+    status.textContent = `${feedLabel} · Error: ${error.message}`;
   });
 
   themeButton?.addEventListener("click", () => {
@@ -160,8 +185,10 @@ export function mountPlayground(root) {
   return {
     workspace,
     host,
+    feedMode,
     destroy() {
       workspace.destroy();
+      liveFeed?.destroy();
       shell.remove();
     },
   };
@@ -180,6 +207,14 @@ function writeTheme(theme) {
     localStorage.setItem(THEME_KEY, theme);
   } catch {
     // The playground remains usable when storage is unavailable.
+  }
+}
+
+function readUpstoxToken() {
+  try {
+    return localStorage.getItem(UPSTOX_TOKEN_KEY) ?? undefined;
+  } catch {
+    return undefined;
   }
 }
 

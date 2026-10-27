@@ -15,7 +15,7 @@ import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
-import { Scheduler } from "./Scheduler.js";
+import { Scheduler } from "./scheduler.js";
 
 const LAYERS: readonly RenderLayer[] = ["grid", "data", "drawings", "overlay"];
 const ALL: RenderInvalidation = {

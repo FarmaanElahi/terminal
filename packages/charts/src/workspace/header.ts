@@ -637,7 +637,11 @@ export class WorkspaceHeader {
       const remove = this.button("remove-indicator", "Remove", `Remove ${label.textContent}`);
       remove.setAttribute("data-atlas-indicator-remove", instance.id);
       remove.addEventListener("click", () => {
-        chart?.removeStudy(instance.id);
+        try {
+          this.workspace.removeIndicator(instance.id);
+        } catch (error) {
+          this.workspace.notifyError(error instanceof Error ? error : new Error(String(error)));
+        }
         this.renderIndicatorsPopover();
         this.refresh();
       });
@@ -665,8 +669,9 @@ export class WorkspaceHeader {
       item.style.textAlign = "left";
       item.addEventListener("click", () => {
         try {
-          chart?.addStudy(entry.id);
-        } catch {
+          this.workspace.addIndicator(entry.id);
+        } catch (error) {
+          this.workspace.notifyError(error instanceof Error ? error : new Error(String(error)));
           return;
         }
         this.renderIndicatorsPopover();

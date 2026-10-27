@@ -336,6 +336,16 @@ export class AtlasWorkspace {
     this.activeCellImpl().setChartType(type);
   }
 
+  addIndicator(type: string): void {
+    this.assertAlive("ws.addIndicator");
+    this.activeCellImpl().addIndicator(type);
+  }
+
+  removeIndicator(id: string): void {
+    this.assertAlive("ws.removeIndicator");
+    this.activeCellImpl().removeIndicator(id);
+  }
+
   setSyncFlag(key: keyof WorkspaceSync, value: boolean): void {
     this.assertAlive("ws.setSyncFlag");
     if (!(key in this.state.sync)) throw new Error(`Unknown sync flag "${String(key)}".`);

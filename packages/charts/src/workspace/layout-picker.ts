@@ -82,7 +82,7 @@ export class WorkspaceLayoutPicker {
     popover.style.borderRadius = "8px";
     popover.style.background = "var(--atlas-surface, #171a21)";
     popover.style.border = "1px solid var(--atlas-border, #2d3440)";
-    popover.style.boxShadow = "0 16px 40px rgba(0, 0, 0, 0.4)";
+    popover.style.boxShadow = "var(--atlas-shadow, 0 18px 50px rgba(0, 0, 0, 0.45))";
     popover.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault?.();

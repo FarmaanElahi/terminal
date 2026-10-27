@@ -128,6 +128,7 @@ export class AtlasWorkspace {
       persist: resolved.persist,
       persistKey: resolved.persistKey,
       defaults: this.stateDefaults(),
+      seeds: resolved.cells,
       hooks: {
         onError: (error) => this.reportError(error),
         onCreated: (meta) => this.emitter.emit("workspace:created", { meta }),
@@ -984,40 +985,64 @@ function parseFavorites(values: readonly string[] | undefined): Timeframe[] {
 
 function applyThemeTokens(root: HTMLElement, theme: ThemeName): void {
   root.setAttribute("data-atlas-theme", theme);
+  // Chrome tokens mirror the chart THEMES palette so canvas, header, and dock
+  // surfaces stay in one visual system. Hosts can still override any token.
   const palette = theme === "light"
     ? {
-        surface: "#ffffff",
-        text: "#1d2430",
-        border: "#d6dce6",
-        header: "#f4f6fa",
-        panel: "#ffffff",
-        cell: "#ffffff",
-        dock: "#f4f6fa",
-        rail: "#eef2f8",
-        button: "#eef2f8",
+        surface: "#f8f5ed",
+        text: "#20272c",
+        border: "#d8d1c3",
+        header: "#f8f5ed",
+        panel: "#f8f5ed",
+        cell: "#f7f4ec",
+        dock: "#f8f5ed",
+        rail: "#ffffff",
+        button: "#ffffff",
         input: "#ffffff",
-        accent: "#2f6eb5",
-        accentSoft: "#eaf1ff",
-        toast: "#ffffff",
-        cellActive: "#2f6eb5",
-        cellRibbon: "#2f6eb5",
+        accent: "#a56a25",
+        accentSoft: "rgba(165, 106, 37, 0.10)",
+        accentText: "#fff9ee",
+        toast: "#f8f5ed",
+        cellActive: "#a56a25",
+        cellRibbon: "#a56a25",
+        workspaceBorder: "#d8d1c3",
+        layoutCell: "#ffffff",
+        dockActive: "rgba(165, 106, 37, 0.10)",
+        muted: "#68747b",
+        faint: "#988f7f",
+        borderSoft: "#e6dfd2",
+        up: "#177f63",
+        upSoft: "rgba(23, 127, 99, 0.12)",
+        scrim: "rgba(58, 48, 32, 0.24)",
+        shadow: "0 18px 50px rgba(58, 48, 32, 0.18)",
       }
     : {
-        surface: "#171a21",
-        text: "#e7eaf0",
-        border: "#2d3440",
-        header: "#141820",
-        panel: "#171a21",
-        cell: "#0f1218",
-        dock: "#12161d",
-        rail: "#10131a",
-        button: "#202735",
-        input: "#10131a",
-        accent: "#4c8dff",
-        accentSoft: "#1d2636",
-        toast: "#202735",
-        cellActive: "#4c8dff",
-        cellRibbon: "#4c8dff",
+        surface: "#10161c",
+        text: "#e5ebee",
+        border: "#24303a",
+        header: "#10161c",
+        panel: "#10161c",
+        cell: "#0c1116",
+        dock: "#10161c",
+        rail: "#161f27",
+        button: "#161f27",
+        input: "#161f27",
+        accent: "#d7a45f",
+        accentSoft: "rgba(215, 164, 95, 0.13)",
+        accentText: "#181006",
+        toast: "#10161c",
+        cellActive: "#d7a45f",
+        cellRibbon: "#d7a45f",
+        workspaceBorder: "#24303a",
+        layoutCell: "#161f27",
+        dockActive: "rgba(215, 164, 95, 0.13)",
+        muted: "#8998a3",
+        faint: "#5c6c77",
+        borderSoft: "#1a242c",
+        up: "#52c7a4",
+        upSoft: "rgba(82, 199, 164, 0.14)",
+        scrim: "rgba(3, 6, 9, 0.56)",
+        shadow: "0 18px 50px rgba(0, 0, 0, 0.45)",
       };
   setToken(root, "--atlas-surface", palette.surface);
   setToken(root, "--atlas-text", palette.text);
@@ -1027,13 +1052,24 @@ function applyThemeTokens(root: HTMLElement, theme: ThemeName): void {
   setToken(root, "--atlas-cell-background", palette.cell);
   setToken(root, "--atlas-dock-background", palette.dock);
   setToken(root, "--atlas-dock-rail", palette.rail);
+  setToken(root, "--atlas-dock-active", palette.dockActive);
   setToken(root, "--atlas-button", palette.button);
   setToken(root, "--atlas-input", palette.input);
   setToken(root, "--atlas-accent", palette.accent);
   setToken(root, "--atlas-accent-soft", palette.accentSoft);
+  setToken(root, "--atlas-accent-text", palette.accentText);
   setToken(root, "--atlas-toast", palette.toast);
   setToken(root, "--atlas-cell-active", palette.cellActive);
   setToken(root, "--atlas-cell-ribbon", palette.cellRibbon);
+  setToken(root, "--atlas-workspace-border", palette.workspaceBorder);
+  setToken(root, "--atlas-layout-cell", palette.layoutCell);
+  setToken(root, "--atlas-muted", palette.muted);
+  setToken(root, "--atlas-faint", palette.faint);
+  setToken(root, "--atlas-border-soft", palette.borderSoft);
+  setToken(root, "--atlas-up", palette.up);
+  setToken(root, "--atlas-up-soft", palette.upSoft);
+  setToken(root, "--atlas-scrim", palette.scrim);
+  setToken(root, "--atlas-shadow", palette.shadow);
   root.style.color = `var(--atlas-text, ${palette.text})`;
 }
 

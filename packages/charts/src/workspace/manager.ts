@@ -6,10 +6,12 @@
  * reported through hooks and never reject interactive calls.
  */
 
+import { cloneChartSettings } from "../core/chart-settings.js";
 import { createMemoryStorage, workspaceStorageKey, WORKSPACE_INDEX_STORAGE_KEY } from "./storage.js";
 import type { AtlasStorage } from "./storage.js";
 import {
   cloneWorkspaceState,
+  createDefaultCellState,
   createDefaultWorkspaceState,
   parseWorkspaceState,
   serializeWorkspaceState,
@@ -18,7 +20,7 @@ import {
 import type { WorkspaceLayout, WorkspaceState, WorkspaceStateDefaults } from "./state.js";
 import { DEFAULT_WORKSPACE_DEFAULTS } from "./state.js";
 import { toError } from "./errors.js";
-import type { CreateWorkspaceInput, WorkspaceMeta } from "./types.js";
+import type { CreateWorkspaceInput, WorkspaceCellSeed, WorkspaceMeta } from "./types.js";
 
 const INDEX_VERSION = 1 as const;
 
@@ -42,6 +44,7 @@ type WorkspaceManagerOptions = {
   persist?: boolean;
   persistKey?: string | null;
   defaults?: WorkspaceStateDefaults;
+  seeds?: readonly WorkspaceCellSeed[];
   hooks?: WorkspaceManagerHooks;
 };
 
@@ -50,6 +53,7 @@ export class WorkspaceManager {
   private readonly persist: boolean;
   private readonly indexKey: string;
   private readonly defaults: WorkspaceStateDefaults;
+  private readonly seeds: readonly WorkspaceCellSeed[];
   private readonly hooks: WorkspaceManagerHooks;
   private readonly states = new Map<string, WorkspaceState>();
   private index: WorkspaceIndexDocument = {
@@ -65,6 +69,7 @@ export class WorkspaceManager {
     this.persist = options.persist !== false;
     this.indexKey = options.persistKey ?? WORKSPACE_INDEX_STORAGE_KEY;
     this.defaults = options.defaults ?? DEFAULT_WORKSPACE_DEFAULTS;
+    this.seeds = options.seeds ?? [];
     this.hooks = options.hooks ?? {};
   }
 
@@ -265,6 +270,7 @@ export class WorkspaceManager {
       timeframe: input.timeframe ?? this.defaults.timeframe,
       chartType: input.chartType ?? this.defaults.chartType,
     });
+    applyCellSeeds(state, this.seeds, this.defaults);
     this.index.workspaces.push(meta);
     if (activate || !this.index.activeId) this.index.activeId = meta.id;
     this.states.set(meta.id, state);
@@ -383,6 +389,51 @@ function normalizeLayout(layout: WorkspaceLayout): WorkspaceLayout {
     rows: clampGridSize(layout.rows),
     cols: clampGridSize(layout.cols),
   };
+}
+
+function applyCellSeeds(
+  state: WorkspaceState,
+  seeds: readonly WorkspaceCellSeed[],
+  defaults: WorkspaceStateDefaults,
+): void {
+  if (seeds.length === 0) return;
+  const used = new Set(state.cells.map((cell) => cell.id));
+  seeds.forEach((seed, index) => {
+    let cell = state.cells[index];
+    if (!cell) {
+      const id = nextCellId(used);
+      cell = createDefaultCellState(id, defaults);
+      state.cells.push(cell);
+      used.add(id);
+    }
+    if (typeof seed.symbol === "string" && seed.symbol.trim()) cell.symbol = seed.symbol.trim();
+    if (seed.timeframe !== undefined) cell.timeframe = seed.timeframe;
+    if (seed.chartType !== undefined) cell.chartType = seed.chartType;
+    if (seed.settings) cell.settings = cloneChartSettings(seed.settings);
+    if (seed.chartTypeOptions) cell.chartTypeOptions = { ...seed.chartTypeOptions };
+    if (seed.studies) cell.studies = JSON.parse(JSON.stringify(seed.studies)) as WorkspaceState["cells"][number]["studies"];
+    if (seed.drawings) cell.drawings = JSON.parse(JSON.stringify(seed.drawings)) as WorkspaceState["cells"][number]["drawings"];
+    if (seed.paneLayout !== undefined) {
+      cell.paneLayout = seed.paneLayout
+        ? JSON.parse(JSON.stringify(seed.paneLayout)) as WorkspaceState["cells"][number]["paneLayout"]
+        : null;
+    }
+    if (seed.viewport !== undefined) cell.viewport = seed.viewport ? { ...seed.viewport } : null;
+    if (typeof seed.legendCollapsed === "boolean") cell.legendCollapsed = seed.legendCollapsed;
+    if (seed.ext) cell.ext = JSON.parse(JSON.stringify(seed.ext)) as Record<string, unknown>;
+  });
+  if (!state.cells.some((cell) => cell.id === state.activeCellId)) {
+    const active = state.cells[0];
+    if (active) state.activeCellId = active.id;
+  }
+}
+
+function nextCellId(used: Set<string>): string {
+  for (let index = 1; index <= 16; index += 1) {
+    const id = `cell-${index}`;
+    if (!used.has(id)) return id;
+  }
+  throw new Error("A workspace cannot contain more than 16 cells.");
 }
 
 function cloneMeta(meta: WorkspaceMeta): WorkspaceMeta {

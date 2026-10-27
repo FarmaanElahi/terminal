@@ -58,8 +58,8 @@ export class NativeRenderer implements IChartRenderer {
   private readonly backend: IRenderBackend;
   private readonly events = new AtlasEmitter<RendererEventMap>();
   private readonly sceneBuilder = new SceneBuilder();
-  /** Indexed by layer number; slot 0 is unused because 0 means no layer. */
-  private readonly layers: RenderSurface[] = [];
+  /** Bottom-to-top layer surfaces. */
+  private layers: RenderSurface[] = [];
   private readonly scheduler = new Scheduler<RenderLayer>((layers) => {
     this.renderFrame(layers);
   });
@@ -78,20 +78,19 @@ export class NativeRenderer implements IChartRenderer {
       height: Math.max(1, container.clientHeight || 1),
       dpr: devicePixelRatio(),
     };
-    LAYERS.forEach((layer, index) => {
+    this.layers = LAYERS.map((layer, index) => {
       const surface = this.backend.createSurface(layer, container, size);
       surface.canvas.style.zIndex = String(index + 1);
       surface.canvas.style.pointerEvents =
         layer === RENDER_LAYER_OVERLAY ? "auto" : "none";
-      this.layers[layer] = surface;
+      return surface;
     });
     this.layout = computeChartLayout(size.width, size.height);
   }
 
   resize(size: RendererSize): void {
-    for (const layer of LAYERS) {
-      const surface = this.layers[layer];
-      if (surface) this.backend.resizeSurface(surface, size);
+    for (const surface of this.layers) {
+      this.backend.resizeSurface(surface, size);
     }
     this.layout = computeChartLayout(size.width, size.height);
   }
@@ -127,11 +126,10 @@ export class NativeRenderer implements IChartRenderer {
 
   destroy(): void {
     this.scheduler.cancel();
-    for (const layer of LAYERS) {
-      const surface = this.layers[layer];
-      if (surface) this.backend.destroySurface(surface);
+    for (const surface of this.layers) {
+      this.backend.destroySurface(surface);
     }
-    this.layers.length = 0;
+    this.layers = [];
     this.events.clear();
   }
 
@@ -140,12 +138,9 @@ export class NativeRenderer implements IChartRenderer {
     if (!state || !this.layout) return;
     const from = Math.min(...dirty);
     const scene = this.sceneBuilder.build(state);
-    for (const layer of LAYERS) {
-      if (layer < from) continue;
-      const surface = this.layers[layer];
-      if (surface) {
-        this.backend.render(surface, scene, this.layout, this._theme, layer);
-      }
+    for (const surface of this.layers) {
+      if (surface.id < from) continue;
+      this.backend.render(surface, scene, this.layout, this._theme, surface.id);
     }
   }
 }

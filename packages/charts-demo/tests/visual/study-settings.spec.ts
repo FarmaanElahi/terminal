@@ -310,6 +310,7 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
     });
     const settings = document.querySelector<HTMLElement>(".pane-chrome__settings");
     const settingsRect = settings?.getBoundingClientRect();
+    const settingsIcon = settings?.querySelector("svg")?.getBoundingClientRect();
     return {
       host: { left: host.left, top: host.top, right: host.right, bottom: host.bottom },
       plotRight: host.left + (layout.plotRight ?? 0),
@@ -322,12 +323,16 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
           top: settingsRect.top,
           right: settingsRect.right,
           bottom: settingsRect.bottom,
+          iconCentered: !!settingsIcon &&
+            Math.abs((settingsIcon.left + settingsIcon.width / 2) - (settingsRect.left + settingsRect.width / 2)) < 0.5 &&
+            Math.abs((settingsIcon.top + settingsIcon.height / 2) - (settingsRect.top + settingsRect.height / 2)) < 0.5,
         }
         : null,
     };
   });
   expect(geometry).not.toBeNull();
   expect(geometry!.settings?.visible).toBe(true);
+  expect(geometry!.settings?.iconCentered).toBe(true);
   expect(geometry!.settings!.left).toBeGreaterThan(geometry!.host.right - 40);
   expect(geometry!.settings!.right).toBeLessThanOrEqual(geometry!.host.right + 0.5);
   expect(geometry!.panes.every((pane) => pane.opacity === "0")).toBe(true);

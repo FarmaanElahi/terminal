@@ -632,6 +632,9 @@
   color: var(--text);
   background: color-mix(in srgb, var(--text) 8%, var(--pane-axis-bg, var(--chart-bg)));
 }
+.pane-chrome__settings svg {
+  display: block;
+}
 .pane-chrome__button {
   display: grid;
   place-items: center;

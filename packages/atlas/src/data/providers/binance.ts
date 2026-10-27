@@ -6,9 +6,9 @@
  * `MarketDataFeed`.
  *
  * Verified public endpoints (2026-10-27):
- *   GET https://api.binance.com/api/v3/exchangeInfo
- *   GET https://api.binance.com/api/v3/klines
- *   WSS wss://stream.binance.com:9443/ws/<symbol>@kline_<interval>
+ *   GET https://data-api.binance.vision/api/v3/exchangeInfo
+ *   GET https://data-api.binance.vision/api/v3/klines
+ *   WSS wss://data-stream.binance.vision/ws/<symbol>@kline_<interval>
  */
 
 import type { Bar, SessionInfo, Timeframe } from "../../core/types.js";
@@ -25,8 +25,8 @@ import { ProviderError } from "../../core/ports/MarketDataProvider.js";
 import { formatTimeframe } from "../../core/timeframe.js";
 import { normalizeBars } from "../../core/data/normalize.js";
 
-const REST_BASE = "https://api.binance.com/api/v3";
-const WS_BASE = "wss://stream.binance.com:9443/ws";
+const REST_BASE = "https://data-api.binance.vision/api/v3";
+const WS_BASE = "wss://data-stream.binance.vision/ws";
 const MAX_KLINE_LIMIT = 1000;
 const DEFAULT_LIMIT = 1000;
 const CRYPTO_SESSION: SessionInfo = {
@@ -107,9 +107,9 @@ export interface WebSocketLike {
 export type WebSocketFactory = (url: string) => WebSocketLike | null;
 
 export interface BinanceProviderOptions {
-  /** REST root, normally `https://api.binance.com/api/v3`. */
+  /** REST root, normally `https://data-api.binance.vision/api/v3`. */
   restBaseUrl?: string;
-  /** WebSocket root, normally `wss://stream.binance.com:9443/ws`. */
+  /** WebSocket root, normally `wss://data-stream.binance.vision/ws`. */
   wsBaseUrl?: string;
   fetch?: typeof fetch;
   webSocketFactory?: WebSocketFactory;

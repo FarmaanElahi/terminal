@@ -20,7 +20,7 @@ export type {
   MarketDataRequest,
 } from "./core/ports/MarketDataFeed.js";
 export type {
-  RenderScene,
+  ChartState,
   IChartRenderer,
   RenderInvalidation,
   RendererCapabilities,

@@ -1,4 +1,5 @@
-import type { RendererLayout, RenderScene } from "../../../core/ports/IChartRenderer.js";
+import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type { RenderScene } from "../scene/SceneBuilder.js";
 import type { Bar } from "../../../core/types.js";
 
 export interface NativeTimeTick {

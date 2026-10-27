@@ -1,5 +1,5 @@
 import type {
-  RenderScene,
+  ChartState,
   IChartRenderer,
   RendererCapabilities,
   RendererEventMap,
@@ -24,7 +24,7 @@ export class FakeRenderer implements IChartRenderer {
   };
 
   container: HTMLElement | null = null;
-  readonly scenes: RenderScene[] = [];
+  readonly states: ChartState[] = [];
   readonly invalidations: Array<RenderInvalidation | undefined> = [];
   readonly sizes: RendererSize[] = [];
   mounts = 0;
@@ -42,8 +42,8 @@ export class FakeRenderer implements IChartRenderer {
     this.sizes.push(size);
   }
 
-  render(scene: RenderScene, invalidation?: RenderInvalidation): RendererFrame {
-    this.scenes.push(scene);
+  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame {
+    this.states.push(state);
     this.invalidations.push(invalidation);
     this.frames += 1;
     const frame = { frame: this.frames, durationMs: 0, painted: ["fake"] };

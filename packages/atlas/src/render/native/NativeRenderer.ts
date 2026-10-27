@@ -1,6 +1,6 @@
 import type {
+  ChartState,
   RendererLayout,
-  RenderScene,
   IChartRenderer,
   RendererCapabilities,
   RendererEventMap,
@@ -16,6 +16,7 @@ import { paintCandles } from "./painters/candles.js";
 import { paintGrid } from "./painters/grid.js";
 import { createProjection } from "./painters/projection.js";
 import { computeChartLayout } from "./layout.js";
+import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { NATIVE_THEMES } from "./theme.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 
@@ -48,9 +49,10 @@ export class NativeRenderer implements IChartRenderer {
 
   private readonly backend: IRenderBackend;
   private readonly events = new AtlasEmitter<RendererEventMap>();
+  private readonly sceneBuilder = new SceneBuilder();
   private surface: RenderSurface | null = null;
   private _theme: AtlasTheme = "dark";
-  private lastScene: RenderScene | null = null;
+  private lastState: ChartState | null = null;
   private layout: RendererLayout | null = null;
   private frames = 0;
   private lastFrameMs = 0;
@@ -75,8 +77,9 @@ export class NativeRenderer implements IChartRenderer {
     this.layout = computeChartLayout(size.width, size.height);
   }
 
-  render(scene: RenderScene, invalidation?: RenderInvalidation): RendererFrame {
-    this.lastScene = scene;
+  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame {
+    this.lastState = state;
+    const scene = this.sceneBuilder.build(state);
     const started = now();
     const dirty =
       invalidation === undefined ||
@@ -115,7 +118,7 @@ export class NativeRenderer implements IChartRenderer {
   setTheme(theme: AtlasTheme): void {
     if (this._theme === theme) return;
     this._theme = theme;
-    if (this.lastScene) this.render(this.lastScene);
+    if (this.lastState) this.render(this.lastState);
     this.events.emit("theme:changed", { theme });
   }
 

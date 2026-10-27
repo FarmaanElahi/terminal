@@ -61,8 +61,7 @@ describe("Atlas entry", () => {
     await atlas.ready();
 
     expect(renderer.mounts).toBe(1);
-    expect(renderer.scenes.at(-1)?.bars).toHaveLength(3);
-    expect(renderer.scenes.at(-1)?.bars).toHaveLength(3);
+    expect(renderer.states.at(-1)?.bars).toHaveLength(3);
     expect(feed.requests).toEqual([
       { symbol: "BTCUSDT", timeframe: "1h" },
     ]);

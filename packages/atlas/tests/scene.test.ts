@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SceneBuilder } from "../src/core/scene/SceneBuilder.js";
+import { SceneBuilder } from "../src/render/native/scene/SceneBuilder.js";
 import type { Bar } from "../src/core/types.js";
 
 const BARS: readonly Bar[] = [

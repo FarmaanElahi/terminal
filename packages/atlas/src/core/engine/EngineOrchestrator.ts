@@ -1,8 +1,7 @@
 import { AtlasEmitter } from "../util/events.js";
 import type { AtlasEventMap } from "../util/events.js";
 import type { Bar, RendererSize, Timeframe } from "../types.js";
-import type { IChartRenderer, RenderInvalidation, RenderScene } from "../ports/IChartRenderer.js";
-import { SceneBuilder } from "../scene/SceneBuilder.js";
+import type { ChartState, IChartRenderer, RenderInvalidation } from "../ports/IChartRenderer.js";
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
 import type { ScriptingEngine } from "../ports/ScriptingEngine.js";
 
@@ -36,7 +35,6 @@ export class EngineOrchestrator {
   private readonly feed: MarketDataFeed;
   private readonly options: EngineOptions;
   private readonly engineByLanguage = new Map<string, ScriptingEngine>();
-  private readonly sceneBuilder = new SceneBuilder();
   private revision = 0;
   private readonly readyPromise: Promise<void>;
 
@@ -93,7 +91,7 @@ export class EngineOrchestrator {
 
   render(invalidation?: RenderInvalidation): void {
     if (this.destroyed) return;
-    this.renderer.render(this.scene(), invalidation);
+    this.renderer.render(this.state(), invalidation);
   }
 
   emit<K extends keyof AtlasEventMap>(event: K, payload: AtlasEventMap[K]): void {
@@ -137,11 +135,11 @@ export class EngineOrchestrator {
     if (initial) this.events.emit("ready", { bars });
   }
 
-  private scene(): RenderScene {
-    return this.sceneBuilder.build({
+  private state(): ChartState {
+    return {
       bars: this._bars,
       visibleRange: null,
       revision: this.revision,
-    });
+    };
   }
 }

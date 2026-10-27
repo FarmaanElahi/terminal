@@ -40,7 +40,7 @@ describe("AtlasWorkspace", () => {
 
     expect(workspace.cells).toHaveLength(1);
     expect(workspace.atlas).toBeInstanceOf(Atlas);
-    expect(renderer.scenes.at(-1)?.bars).toHaveLength(2);
+    expect(renderer.states.at(-1)?.bars).toHaveLength(2);
     expect(container.children).toHaveLength(1);
     expect(container.children[0]?.className).toBe("atlas-workspace");
     expect(container.children[0]?.children).toHaveLength(1);

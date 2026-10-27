@@ -1,21 +1,22 @@
-import type { RenderScene } from "../ports/IChartRenderer.js";
-import type { Bar, VisibleRange } from "../types.js";
+import type { ChartState } from "../../../core/ports/IChartRenderer.js";
+import type { Bar, VisibleRange } from "../../../core/types.js";
 
 const DEFAULT_VISIBLE_BARS = 120;
 
-/** The engine state the scene is derived from in this slice. */
-export interface SceneState {
+/** Renderer-owned scene. The engine never sees this type. */
+export interface RenderScene {
   bars: readonly Bar[];
   visibleRange: VisibleRange | null;
   revision: number;
 }
 
 /**
- * Pure state -> content projection. Pixel layout is renderer-owned and is not
- * part of this builder. It holds references; it does not copy bars.
+ * Renderer-owned state -> scene projection. It holds references; it does not
+ * copy bars. Panes, series, studies, drawings, and overlays are added here as
+ * their capabilities land.
  */
 export class SceneBuilder {
-  build(state: SceneState): RenderScene {
+  build(state: ChartState): RenderScene {
     return {
       bars: state.bars,
       visibleRange: state.visibleRange ?? defaultVisibleRange(state.bars),

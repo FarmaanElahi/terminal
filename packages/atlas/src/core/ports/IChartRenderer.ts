@@ -101,7 +101,7 @@ export interface RendererCapabilities {
  * Renderer-agnostic input for this slice. Fields are added as render
  * capabilities land; arrays are references, never per-frame copies.
  */
-export interface RenderScene {
+export interface ChartState {
   bars: readonly Bar[];
   visibleRange: VisibleRange | null;
   revision: number;
@@ -127,7 +127,7 @@ export interface IChartRenderer {
 
   mount(container: HTMLElement): void;
   resize(size: RendererSize): void;
-  render(scene: RenderScene, invalidation?: RenderInvalidation): RendererFrame;
+  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame;
   setTheme(theme: AtlasTheme): void;
   on<K extends keyof RendererEventMap>(
     event: K,

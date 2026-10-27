@@ -12,7 +12,10 @@ import type { ChartSettings } from "../core/chart-settings.js";
 import type { ChartTypeOptions } from "../core/chart-types.js";
 import { DRAWING_DOCUMENT_VERSION, parseDrawingDocument } from "../core/drawings.js";
 import type { StudyInstance } from "../core/study-types.js";
+import type { InputValue } from "../core/script-engine.js";
+import { resolveWorkspaceScript } from "./script-registry.js";
 import type { ChartType, Timeframe } from "../core/types.js";
+import type { StoredIndicator } from "./indicator.js";
 import type { WorkspaceCellState } from "./state.js";
 import type { ThemeName } from "./theme.js";
 import type { WorkspaceCell } from "./types.js";
@@ -43,6 +46,8 @@ export class WorkspaceCellImpl implements WorkspaceCell {
   private readonly hooks: WorkspaceCellHooks;
   private cellState: WorkspaceCellState;
   private unsubscribers: (() => void)[] = [];
+  private skippedScripts: StoredIndicator[] = [];
+  private suppressStudiesCapture = false;
   private loading = false;
   chart: AtlasChart | null = null;
 
@@ -120,6 +125,7 @@ export class WorkspaceCellImpl implements WorkspaceCell {
   mount(): void {
     if (this.chart) return;
     const feed = this.hooks.getFeed();
+    this.suppressStudiesCapture = true;
     try {
       const chart = new AtlasChart(this.chartHost, {
         ...(feed ? { feed } : {}),
@@ -135,6 +141,7 @@ export class WorkspaceCellImpl implements WorkspaceCell {
       });
       this.chart = chart;
       this.subscribe(chart);
+      void this.restoreScriptStudies(chart);
       chart.importDrawings(JSON.stringify(this.cellState.drawings));
       if (this.cellState.viewport) {
         const viewport = this.cellState.viewport;
@@ -147,14 +154,15 @@ export class WorkspaceCellImpl implements WorkspaceCell {
           });
       }
     } catch (error) {
+      this.suppressStudiesCapture = false;
       this.hooks.error(this, error instanceof Error ? error : new Error(String(error)));
     }
   }
 
-  unmount(): void {
+  unmount(capture = true): void {
     const chart = this.chart;
     if (!chart) return;
-    this.captureFromChart(chart);
+    if (capture) this.captureFromChart(chart);
     for (const unsubscribe of this.unsubscribers) unsubscribe();
     this.unsubscribers = [];
     this.chart = null;
@@ -175,6 +183,13 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.refreshMetadata();
 
     const chart = this.chart;
+    if (chart && JSON.stringify(previous.studies) !== JSON.stringify(next.studies)) {
+      this.skippedScripts = [];
+      this.unmount(false);
+      this.mount();
+      this.hooks.stateChanged(this);
+      return;
+    }
     if (chart) {
       if (previous.symbol !== next.symbol) chart.setSymbol(next.symbol);
       if (previous.timeframe !== next.timeframe) chart.setTimeframe(next.timeframe);
@@ -205,6 +220,35 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.element.setAttribute("aria-selected", active ? "true" : "false");
     this.ribbon.style.opacity = active ? "1" : "0";
     this.element.style.boxShadow = active ? "inset 0 0 0 1px var(--atlas-cell-active, #4c8dff)" : "";
+  }
+
+  addIndicator(type: string): void {
+    const chart = this.chart;
+    if (!chart) return;
+    let addedId: string | null = null;
+    chart.history.run({
+      label: `Add ${type}`,
+      do: () => {
+        addedId = chart.addStudy(type);
+      },
+      undo: () => {
+        if (addedId) chart.removeStudy(addedId);
+      },
+    });
+    this.captureStudies(chart, true);
+  }
+
+  removeIndicator(id: string): void {
+    this.skippedScripts = this.skippedScripts.filter((study) => study.id !== id);
+    const chart = this.chart;
+    if (!chart) return;
+    const before = cloneStudyInstances(chart.studyInstances);
+    chart.history.run({
+      label: "Remove indicator",
+      do: () => chart.removeStudy(id),
+      undo: () => chart.setStudies(before),
+    });
+    this.captureStudies(chart, true);
   }
 
   setSymbol(symbol: string): void {
@@ -367,6 +411,48 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.refreshMetadata();
   }
 
+  private async restoreScriptStudies(chart: AtlasChart): Promise<void> {
+    this.skippedScripts = [];
+    for (const stored of this.cellState.studies) {
+      if (stored.kind !== "script" || !stored.scriptId) continue;
+      const resolution = await resolveWorkspaceScript(stored.scriptId, stored.scriptVersion);
+      if (this.chart !== chart) return;
+      if (!resolution) {
+        this.skippedScripts.push({ ...stored, inputs: { ...stored.inputs } });
+        this.hooks.error(
+          this,
+          new Error(`Indicator script ${stored.scriptId}${stored.scriptVersion ? `@${stored.scriptVersion}` : ""} is missing or incompatible; it was skipped.`),
+        );
+        continue;
+      }
+      chart.registerScriptEngine(resolution.engine);
+      try {
+        await chart.addScriptStudy({
+          id: stored.id,
+          reference: {
+            ...resolution.reference,
+            scriptId: stored.scriptId,
+            ...(stored.scriptVersion ? { revision: stored.scriptVersion } : {}),
+          },
+          inputs: stored.inputs as Record<string, InputValue>,
+          config: {
+            visible: stored.visible,
+            ...(stored.paneId ? { paneId: stored.paneId } : {}),
+            scaleId: stored.scaleId,
+            ...(stored.plots ? { plots: stored.plots as StudyInstance["plots"] } : {}),
+          },
+        });
+      } catch (error) {
+        if (this.chart !== chart) return;
+        this.skippedScripts.push({ ...stored, inputs: { ...stored.inputs } });
+        this.hooks.error(this, error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+    if (this.chart !== chart) return;
+    this.suppressStudiesCapture = false;
+    this.captureStudies(chart, true);
+  }
+
   private nativeStudyInstances(): StudyInstance[] {
     const instances: StudyInstance[] = [];
     for (const stored of this.cellState.studies) {
@@ -385,8 +471,9 @@ export class WorkspaceCellImpl implements WorkspaceCell {
   }
 
   private captureStudies(chart: AtlasChart, notify: boolean): void {
+    if (this.suppressStudiesCapture) return;
     const catalog = new Map(chart.getStudyCatalog().map((entry) => [entry.id, entry]));
-    this.cellState.studies = chart.studyInstances.map((instance) => {
+    const active: StoredIndicator[] = chart.studyInstances.map((instance): StoredIndicator => {
       const definition = catalog.get(instance.type);
       return {
         id: instance.id,
@@ -405,6 +492,11 @@ export class WorkspaceCellImpl implements WorkspaceCell {
         ...(instance.plots ? { plots: { ...instance.plots } } : {}),
       };
     });
+    const activeIds = new Set(active.map((study) => study.id));
+    this.cellState.studies = [
+      ...active,
+      ...this.skippedScripts.filter((study) => !activeIds.has(study.id)),
+    ];
     if (notify) this.hooks.stateChanged(this);
   }
 
@@ -415,4 +507,8 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.element.setAttribute("aria-label", `Chart cell ${this.id}, ${this.cellState.symbol}`);
     this.ribbon.textContent = this.id;
   }
+}
+
+function cloneStudyInstances(instances: readonly StudyInstance[]): StudyInstance[] {
+  return JSON.parse(JSON.stringify(instances)) as StudyInstance[];
 }

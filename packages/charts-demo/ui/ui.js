@@ -62,6 +62,8 @@ const POPULAR_BINANCE_SYMBOLS = [
   "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT", "BCHUSDT",
   "TRXUSDT", "TONUSDT", "SHIBUSDT",
 ];
+const LIVE_WORKSPACE_SYMBOLS = POPULAR_BINANCE_SYMBOLS.slice(0, 9);
+const DEMO_SYMBOL_SET = new Set(SYMBOLS.map((symbol) => symbol.toUpperCase()));
 
 function orderPopularSymbols(items) {
   const rank = new Map(POPULAR_BINANCE_SYMBOLS.map((ticker, index) => [ticker, index]));
@@ -97,7 +99,12 @@ export function mountApp(root, mountOptions = {}) {
           binance: new BinanceProvider(),
           upstox: new UpstoxProvider({ accessToken: upstoxToken }),
         },
+        // The live page registers every provider at startup. Once the indexes
+        // settle, an unknown saved symbol should fail visibly instead of
+        // parking the chart in "loading" forever.
+        parkUnresolved: false,
       });
+  const symbolChoices = deterministic ? SYMBOLS : LIVE_WORKSPACE_SYMBOLS;
   const app = document.createElement("div");
   app.className = "app";
   app.dataset.theme = savedTheme;
@@ -121,7 +128,7 @@ export function mountApp(root, mountOptions = {}) {
       <div class="symbol-control">
         <span class="symbol-control__dot" aria-hidden="true"></span>
         <select id="symbol-select" class="symbol-control__select" aria-label="Symbol">
-          ${SYMBOLS.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
+          ${symbolChoices.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
         </select>
         <span class="symbol-control__chev" aria-hidden="true">${icon("chevron", 14)}</span>
       </div>
@@ -364,7 +371,7 @@ export function mountApp(root, mountOptions = {}) {
         <div class="popover__section-title">Compare</div>
         <div class="study-add-row">
           <select id="compare-symbol" aria-label="Compare symbol">
-            ${SYMBOLS.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
+            ${symbolChoices.map((symbol) => `<option value="${symbol}">${symbol}</option>`).join("")}
           </select>
           <select id="compare-placement" aria-label="Compare placement">
             <option value="same-percent">Same %</option>
@@ -1954,13 +1961,17 @@ plot(close, "Close")
     count: workspaceCount,
     defaults: {
       theme: savedTheme,
-      symbol: deterministic ? "NVDA" : "BTCUSDT",
+      symbol: deterministic ? "NVDA" : LIVE_WORKSPACE_SYMBOLS[0],
       timeframe: deterministic ? "1D" : "1h",
       chartType: "candle",
     },
-    defaultSymbols: deterministic
+    defaultSymbols: deterministic ? undefined : LIVE_WORKSPACE_SYMBOLS,
+    sanitizeSymbol: deterministic
       ? undefined
-      : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT", "ADAUSDT", "AVAXUSDT", "LINKUSDT"],
+      : (symbol, index) => {
+          if (!DEMO_SYMBOL_SET.has(symbol.toUpperCase())) return symbol;
+          return LIVE_WORKSPACE_SYMBOLS[index % LIVE_WORKSPACE_SYMBOLS.length] ?? "BTCUSDT";
+        },
     storageKey: deterministic ? undefined : "meridian:workspace:binance:v1",
     chartOptions: chartOptionsForCell,
     onIndicatorMenu: (cellId, studyId, point, plotId = null) => {
@@ -2035,6 +2046,26 @@ plot(close, "Close")
   });
   app.appendChild(chartSettings.root);
 
+  function reconcileLiveWorkspace() {
+    if (!liveFeed || !workspace) return;
+    const cells = workspace.state.cells;
+    let changed = false;
+    for (const [index, cell] of cells.entries()) {
+      const target = workspace.getChart(cell.id);
+      if (!target || target.destroyed) continue;
+      const current = target.symbol;
+      if (!current || liveFeed.resolveNow(current)) continue;
+      const fallback = LIVE_WORKSPACE_SYMBOLS[index % LIVE_WORKSPACE_SYMBOLS.length] ?? "BTCUSDT";
+      console.warn(`[workspace] "${current}" is not available; loading "${fallback}" instead.`);
+      target.setSymbol(fallback);
+      const staleOption = [...symbolSelect.options].find((option) => option.value === current);
+      staleOption?.remove();
+      toast(`"${current}" is not available in the live feed. Loaded ${fallback}.`);
+      changed = true;
+    }
+    if (changed) workspace.saveNow();
+  }
+
   const symbolSearch = createSymbolSearch({
     items: deterministic ? DEMO_SYMBOL_SEARCH_ITEMS : [],
     ...(liveFeed ? {
@@ -2066,6 +2097,7 @@ plot(close, "Close")
       .then((descriptors) => {
         symbolSearch.setItems(orderPopularSymbols(symbolItemsFromDescriptors(descriptors)));
         symbolSearch.setStatus("");
+        reconcileLiveWorkspace();
       })
       .catch((error) => {
         console.warn("Provider symbol index unavailable", error);

@@ -213,6 +213,21 @@ describe("market data feed", () => {
     expect(missing).toEqual({ results: [], total: 0 });
   });
 
+  it("fails an unknown live symbol instead of parking when configured fail-fast", async () => {
+    const feed = new MarketDataFeed({
+      providers: { fixture: fixtureProvider({ listSymbols: async () => [] }) },
+      parkUnresolved: false,
+    });
+    await feed.ready();
+
+    await expect(feed.loadBars({
+      symbol: "NVDA",
+      timeframe: "1h",
+      firstDataRequest: true,
+      requestId: 1,
+    })).rejects.toMatchObject({ code: "unknown-symbol" });
+  });
+
   it("aborts in-flight history through cancelBars", async () => {
     let started = false;
     const provider = fixtureProvider({

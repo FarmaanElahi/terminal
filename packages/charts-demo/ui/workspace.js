@@ -12,6 +12,7 @@ import {
   planWorkspaceSync,
   resetWorkspaceTrackSizes,
   resizeWorkspace,
+  sanitizeWorkspaceSymbols,
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
@@ -127,7 +128,10 @@ export function mountWorkspace(options) {
   } catch {
     savedRaw = null;
   }
-  const saved = parseWorkspaceState(savedRaw);
+  let saved = parseWorkspaceState(savedRaw);
+  if (saved && options.sanitizeSymbol) {
+    saved = sanitizeWorkspaceSymbols(saved, options.sanitizeSymbol);
+  }
   const initial = saved ?? createWorkspaceState({
     defaultCell: options.defaults ?? {},
     defaultSymbols: options.defaultSymbols,

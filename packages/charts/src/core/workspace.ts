@@ -526,6 +526,26 @@ export function updateWorkspaceCell(
   return changed ? { ...state, cells } : state;
 }
 
+/**
+ * Replace restored cell symbols that a host cannot route (for example demo
+ * tickers restored into a live-provider workspace). The resolver returns the
+ * same symbol to keep it or a replacement to rewrite it.
+ */
+export function sanitizeWorkspaceSymbols(
+  state: WorkspaceState,
+  resolve: (symbol: string, index: number, cell: WorkspaceCellState) => string | null | undefined,
+): WorkspaceState {
+  let changed = false;
+  const cells = state.cells.map((cell, index) => {
+    const next = resolve(cell.symbol, index, cell);
+    const symbol = typeof next === "string" ? next.trim() : "";
+    if (!symbol || symbol === cell.symbol) return cell;
+    changed = true;
+    return { ...cell, symbol };
+  });
+  return changed ? { ...state, cells } : state;
+}
+
 export function setWorkspaceSyncFlag(
   state: WorkspaceState,
   key: WorkspaceSyncKey,

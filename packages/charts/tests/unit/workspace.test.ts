@@ -15,6 +15,7 @@ import {
   reconcileTrackSizes,
   resetWorkspaceTrackSizes,
   resizeWorkspace,
+  sanitizeWorkspaceSymbols,
   serializeWorkspaceState,
   setWorkspaceActive,
   setWorkspaceSyncFlag,
@@ -57,6 +58,25 @@ describe("workspace layout state", () => {
       "SOLUSDT",
     ]);
     expect(state.cells[0]?.timeframe).toBe("1h");
+  });
+
+  it("sanitizes restored symbols without touching routable cells", () => {
+    const state = createWorkspaceState({
+      defaultSymbols: ["NVDA", "RELIANCE", "AAPL", "BTCUSDT"],
+      count: 4,
+    });
+    const sanitized = sanitizeWorkspaceSymbols(state, (symbol, index) =>
+      symbol === "RELIANCE" ? symbol : ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"][index]
+    );
+    expect(sanitized.cells.map((cell) => cell.symbol)).toEqual([
+      "BTCUSDT",
+      "RELIANCE",
+      "SOLUSDT",
+      "XRPUSDT",
+    ]);
+    expect(sanitized.cells[1]).toBe(state.cells[1]);
+    expect(sanitizeWorkspaceSymbols(state, (symbol) => symbol)).toBe(state);
+    expect(sanitizeWorkspaceSymbols(state, () => "  ")).toBe(state);
   });
 
   it("preserves existing cells and creates only the missing tail", () => {

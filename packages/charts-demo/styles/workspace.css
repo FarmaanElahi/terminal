@@ -561,7 +561,7 @@
 .pane-indicator__fallback { margin-left: auto; padding-right: 2px; }
 .pane-chrome__scale-controls {
   position: absolute;
-  right: -56px;
+  left: calc(100% + var(--pane-axis-width, 64px) / 2);
   bottom: 4px;
   z-index: 3;
   display: flex;
@@ -571,6 +571,7 @@
   border: 0;
   border-radius: 4px;
   background: var(--pane-axis-bg, var(--chart-bg));
+  transform: translateX(-50%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 90ms ease;
@@ -599,8 +600,6 @@
   cursor: pointer;
 }
 .pane-chrome__scale-button:hover:not(:disabled) {
-  border-color: var(--line);
-  background: var(--panel-2);
   color: var(--text);
 }
 .pane-chrome__scale-button.is-active {
@@ -614,7 +613,7 @@
 }
 .pane-chrome__settings {
   position: absolute;
-  right: 6px;
+  right: max(6px, calc((var(--pane-axis-width, 64px) - 22px) / 2));
   bottom: 3px;
   z-index: 4;
   display: grid;

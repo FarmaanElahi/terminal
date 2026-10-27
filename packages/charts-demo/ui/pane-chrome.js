@@ -376,6 +376,7 @@ export function createPaneChrome(options) {
 
   function syncAxisSurface() {
     root.style.setProperty("--pane-axis-bg", chart.theme.axis);
+    root.style.setProperty("--pane-axis-width", `${chart.layout?.priceAxisW ?? 0}px`);
   }
 
   function refreshPositions() {

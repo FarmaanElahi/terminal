@@ -348,6 +348,7 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
     return {
       host: { left: host.left, top: host.top, right: host.right, bottom: host.bottom },
       plotRight: host.left + (layout.plotRight ?? 0),
+      axisCenter: (host.left + (layout.plotRight ?? 0) + host.right) / 2,
       axis: hexToRgb(chart.theme.axis),
       panes,
       settings: settings && settingsRect
@@ -357,6 +358,7 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
           top: settingsRect.top,
           right: settingsRect.right,
           bottom: settingsRect.bottom,
+          centerX: (settingsRect.left + settingsRect.right) / 2,
           iconCentered: !!settingsIcon &&
             Math.abs((settingsIcon.left + settingsIcon.width / 2) - (settingsRect.left + settingsRect.width / 2)) < 0.5 &&
             Math.abs((settingsIcon.top + settingsIcon.height / 2) - (settingsRect.top + settingsRect.height / 2)) < 0.5,
@@ -367,7 +369,7 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
   expect(geometry).not.toBeNull();
   expect(geometry!.settings?.visible).toBe(true);
   expect(geometry!.settings?.iconCentered).toBe(true);
-  expect(geometry!.settings!.left).toBeGreaterThan(geometry!.host.right - 40);
+  expect(geometry!.settings!.centerX).toBeCloseTo(geometry!.axisCenter, 1);
   expect(geometry!.settings!.right).toBeLessThanOrEqual(geometry!.host.right + 0.5);
   expect(geometry!.panes.every((pane) => pane.opacity === "0")).toBe(true);
 
@@ -396,6 +398,7 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
       return {
         opacity: style.opacity,
         background: style.backgroundColor,
+        centerX: (rect.left + rect.right) / 2,
         left: rect.left,
         right: rect.right,
         bottom: rect.bottom,
@@ -405,11 +408,19 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
   };
   const mainControls = await hoverPane(mainPane);
   expect(mainControls).toMatchObject({ opacity: "1", background: geometry!.axis, onTop: true });
+  expect(mainControls!.centerX).toBeCloseTo(geometry!.axisCenter, 1);
   expect(mainControls!.left).toBeGreaterThanOrEqual(geometry!.plotRight);
   expect(mainControls!.bottom).toBeLessThanOrEqual(geometry!.settings!.top);
+  for (const action of ["auto", "log"] as const) {
+    const button = page.locator(`.pane-chrome__pane[data-pane-id="${mainPane!.id}"] [data-pane-scale-action="${action}"]`);
+    const background = await button.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await button.hover();
+    expect(await button.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(background);
+  }
 
   const lastControls = await hoverPane(lastPane);
   expect(lastControls).toMatchObject({ opacity: "1", background: geometry!.axis, onTop: true });
+  expect(lastControls!.centerX).toBeCloseTo(geometry!.axisCenter, 1);
   expect(lastControls!.bottom).toBeLessThanOrEqual(geometry!.settings!.top);
   expect(await page.evaluate(() => {
     const panes = [...document.querySelectorAll<HTMLElement>(".pane-chrome__pane")];

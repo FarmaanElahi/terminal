@@ -10,8 +10,10 @@ import { CHART_TYPE_OPTIONS } from "../core/chart-types.js";
 import { formatTimeframe, parseTimeframe, timeframeEquals, timeframeLabel } from "../core/timeframe.js";
 import type { ChartType, Timeframe } from "../core/types.js";
 import { WorkspaceLayoutPicker } from "./layout-picker.js";
+import { registeredWidgetActions } from "./registry.js";
 import type { WorkspaceLayout, WorkspaceSync } from "./state.js";
 import type { ThemeName } from "./theme.js";
+import type { WidgetActionContext } from "./widget-action.js";
 import type { Unsubscribe } from "./types.js";
 import type { AtlasWorkspace } from "./workspace.js";
 
@@ -31,6 +33,7 @@ export class WorkspaceHeader {
   private readonly timeframePopover: HTMLElement;
   private readonly chartTypeSelect: HTMLSelectElement;
   private readonly actionsSlot: HTMLElement;
+  private readonly rightActionsSlot: HTMLElement;
   private readonly layoutPicker: WorkspaceLayoutPicker;
   private readonly indicatorsButton: HTMLButtonElement;
   private readonly indicatorsPopover: HTMLElement;
@@ -44,6 +47,7 @@ export class WorkspaceHeader {
   private openPopover: HeaderPopover | null = null;
   private returnFocus: HTMLElement | null = null;
   private timeframeError: HTMLElement | null = null;
+  private timeframeCustomInput: HTMLInputElement | null = null;
   private theme: ThemeName;
   private destroyed = false;
 
@@ -187,6 +191,14 @@ export class WorkspaceHeader {
     right.style.gap = "4px";
     element.appendChild(right);
 
+    const rightActions = this.document.createElement("div");
+    rightActions.setAttribute("data-atlas-header-actions-right", "");
+    rightActions.style.display = "flex";
+    rightActions.style.alignItems = "center";
+    rightActions.style.gap = "4px";
+    right.appendChild(rightActions);
+    this.rightActionsSlot = rightActions;
+
     this.layoutPicker = new WorkspaceLayoutPicker({
       document: this.document,
       layout: workspace.getLayout(),
@@ -284,7 +296,112 @@ export class WorkspaceHeader {
     this.layoutPicker.setEnabled(!this.workspace.isSingleChartMode());
     this.syncActiveChart(chart);
     this.refreshUndoRedo();
+    this.renderWidgetActions();
     if (this.openPopover === "replay") this.renderReplayPopover();
+  }
+
+  openSymbolSearch(query?: string): void {
+    if (this.openPopover !== "symbol") {
+      this.togglePopover("symbol", this.symbolButton, this.symbolPopover, this.symbolInput);
+    }
+    this.symbolInput.value = query ?? "";
+    this.symbolInput.focus();
+  }
+
+  openIntervalPalette(seed?: string): void {
+    if (this.openPopover !== "timeframe") {
+      this.togglePopover("timeframe", this.timeframeButton, this.timeframePopover, this.timeframePopover);
+    }
+    if (seed !== undefined && this.timeframeCustomInput) {
+      this.timeframeCustomInput.value = seed;
+      this.timeframeCustomInput.focus();
+    }
+  }
+
+  private renderWidgetActions(): void {
+    clearChildren(this.actionsSlot);
+    clearChildren(this.rightActionsSlot);
+    const cell = this.workspace.activeCell;
+    const chart = cell.chart;
+    if (!chart) return;
+    const context = this.widgetContext();
+    if (!context) return;
+    const actions = [...registeredWidgetActions()].sort((a, b) => {
+      const order = (a.order ?? 0) - (b.order ?? 0);
+      return order !== 0 ? order : a.id.localeCompare(b.id);
+    });
+    for (const action of actions) {
+      let visible = true;
+      try {
+        visible = action.when ? action.when(context) : true;
+      } catch {
+        visible = false;
+      }
+      if (!visible) continue;
+      const button = this.document.createElement("button");
+      button.type = "button";
+      button.setAttribute("data-atlas-widget-action", action.id);
+      button.setAttribute("aria-label", action.label);
+      button.setAttribute("title", action.label);
+      if (action.iconOnly) {
+        const glyph = actionGlyph(action.icon);
+        button.textContent = glyph ?? action.label;
+        button.style.width = "26px";
+        button.style.height = "24px";
+        button.style.padding = "0";
+      } else {
+        button.textContent = action.label;
+        button.style.padding = "4px 7px";
+      }
+      button.style.borderRadius = "5px";
+      button.style.border = "1px solid var(--atlas-border, #2d3440)";
+      button.style.background = "var(--atlas-button, #202735)";
+      button.style.color = "inherit";
+      button.style.cursor = "pointer";
+      button.style.fontSize = "12px";
+      button.addEventListener("click", () => {
+        const fresh = this.widgetContext();
+        if (!fresh) return;
+        try {
+          if (action.when && !action.when(fresh)) return;
+          action.run(fresh);
+        } catch (error) {
+          this.workspace.notifyError(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      const target = action.align === "right" ? this.rightActionsSlot : this.actionsSlot;
+      target.appendChild(button);
+    }
+  }
+
+  private widgetContext(): WidgetActionContext | null {
+    let cell;
+    try {
+      cell = this.workspace.activeCell;
+    } catch {
+      return null;
+    }
+    const chart = cell.chart;
+    if (!chart) return null;
+    return {
+      workspace: this.workspace,
+      activeCell: cell,
+      chart,
+      symbol: cell.symbol,
+      timeframe: cell.timeframe,
+      chartType: cell.chartType,
+      setSymbol: (symbol) => this.workspace.setSymbol(symbol),
+      setTimeframe: (timeframe) => this.workspace.setTimeframe(timeframe),
+      setChartType: (chartType) => this.workspace.setChartType(chartType),
+      setLayout: (layout) => this.workspace.setLayout(layout),
+      openDock: (id) => this.workspace.docks.open(id),
+      closeDock: (placement) => this.workspace.docks.close(placement),
+      openWorkspacePicker: () => this.workspace.workspaces.openPicker(),
+      replay: this.workspace.replay,
+      toast: (message) => this.workspace.toast(message),
+      requestSave: () => this.workspace.requestSave(),
+      host: this.workspace.getHost(),
+    };
   }
 
   setTheme(theme: ThemeName): void {
@@ -472,6 +589,7 @@ export class WorkspaceHeader {
     error.style.color = "#ffb4b4";
     this.timeframePopover.appendChild(error);
     this.timeframeError = error;
+    this.timeframeCustomInput = input;
   }
 
   private setTimeframeError(message: string | null): void {
@@ -721,6 +839,20 @@ export class WorkspaceHeader {
 
 function clearChildren(element: HTMLElement): void {
   while (element.children[0]) element.removeChild(element.children[0]);
+}
+
+function actionGlyph(icon: string): string | null {
+  const glyphs: Record<string, string> = {
+    search: "⌕",
+    settings: "⚙",
+    journal: "J",
+    chart: "▤",
+    list: "≡",
+    bookmark: "★",
+    plus: "+",
+    refresh: "↻",
+  };
+  return glyphs[icon] ?? null;
 }
 
 function setDisabled(button: HTMLButtonElement, disabled: boolean): void {

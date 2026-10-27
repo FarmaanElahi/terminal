@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { generateDailyBars, SESSION_INFO, SYMBOL_INFO } from "../../src/core/data.js";
+import { ema, sma } from "../../src/core/indicators.js";
 import { createChartDocument, parseChartDocument, serializeChartDocument } from "../../src/core/document.js";
 import { STUDY_DEFINITIONS, StudyRegistry, studyRegistry } from "../../src/core/study-definitions.js";
 import { StudyEngine } from "../../src/core/study-engine.js";
@@ -125,19 +126,42 @@ describe("study instances and persistence", () => {
     expect(volume.pane).toBe("main");
     expect(volume.scale).toBe("volume");
     expect(volume.warmup).toBe(0);
-    expect(volume.inputs.map((input) => input.id)).toEqual(["colorByDirection"]);
+    expect(volume.inputs.map((input) => input.id)).toEqual(["colorByDirection", "maType", "maLength", "showMA"]);
     expect(volume.plots[0]?.type).toBe("columns");
     expect(volume.plots[0]?.slotWidth).toBe(true);
     expect(volume.plots[0]?.slotGap).toBe(1);
+    expect(volume.plots[0]?.opacity).toBe(0.5);
+    expect(volume.plots[1]?.type).toBe("line");
+    expect(volume.plots[1]?.color).toBe("series");
+    expect(volume.plots[1]?.opacity).toBe(0.5);
     const evaluation = engine.evaluateOne(studyRegistry.create("volume"), context);
     expect(evaluation.error).toBeNull();
     expect(evaluation.warning).toBeNull();
-    expect(seriesMap(evaluation).volume?.values).toEqual(bars.map((bar) => bar.v));
+    const volumes = bars.map((bar) => bar.v);
+    expect(seriesMap(evaluation).volume?.values).toEqual(volumes);
+    expect(seriesMap(evaluation).volume?.colors).toEqual(
+      bars.map((bar) => (bar.c >= bar.o ? "up" : "down")),
+    );
+    expect(seriesMap(evaluation).ma?.values).toEqual(sma(volumes, 20));
     const config = effectiveStudyConfig(evaluation.instance, evaluation.definition);
     expect(config.pane).toBe("main");
     expect(config.band).toBe(true);
+    expect(config.plots.volume?.opacity).toBe(0.5);
+    expect(config.plots.ma?.opacity).toBe(0.5);
     expect(studyUsesVolumeBand(evaluation)).toBe(true);
     expect(studyContributesToMainAutoscale(evaluation)).toBe(false);
+
+    const emaEval = engine.evaluateOne({
+      ...studyRegistry.create("volume"),
+      inputs: { maType: "EMA", maLength: 5 },
+    }, context);
+    expect(seriesMap(emaEval).ma?.values).toEqual(ema(volumes, 5));
+
+    const noMa = engine.evaluateOne({
+      ...studyRegistry.create("volume"),
+      inputs: { showMA: false },
+    }, context);
+    expect(seriesMap(noMa).ma).toBeUndefined();
   });
 
   it("keeps the volume band inside the main chart pane", () => {

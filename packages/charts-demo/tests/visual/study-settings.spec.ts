@@ -19,7 +19,14 @@ type StudySettingsWindow = Window & {
     _studyOutputSources: Map<string, {
       source: {
         paintScene: () => {
-          layers: Array<{ family: string; element: { style?: { color?: string } } }>;
+          layers: Array<{
+            family: string;
+            element: {
+              key?: string;
+              style?: { color?: string; opacity?: number };
+              points?: Array<{ color?: string }>;
+            };
+          }>;
         };
       };
     }>;
@@ -43,10 +50,31 @@ test("volume settings keep the band visible, apply color, and reload the form st
   );
   expect(volumeId).not.toBe("");
 
+  const volumeScene = await page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const layers = chart._studyOutputSources.get(id)?.source.paintScene().layers ?? [];
+    return layers
+      .filter((layer) => layer.family === "value")
+      .map((layer) => ({
+        key: layer.element.key,
+        opacity: layer.element.style?.opacity,
+        colors: [...new Set((layer.element.points ?? []).flatMap((point) => point.color ? [point.color] : []))],
+      }));
+  }, volumeId);
+  expect(volumeScene).toEqual(expect.arrayContaining([
+    expect.objectContaining({ key: "volume", opacity: 0.5, colors: expect.arrayContaining(["up", "down"]) }),
+    expect.objectContaining({ key: "ma", opacity: 0.5 }),
+  ]));
+
   await page.evaluate((id) => {
     (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
   }, volumeId);
   await expect(page.locator("#study-settings")).toBeVisible();
+  await expect(page.locator('[data-study-input="maType"]')).toHaveValue("SMA");
+  await expect(page.locator('[data-study-input="maLength"]')).toHaveValue("20");
+  await expect(page.locator('[data-study-input="showMA"]')).toBeChecked();
+  await expect(page.locator('[data-plot-opacity="volume"]')).toHaveValue("0.5");
+  await expect(page.locator('[data-plot-opacity="ma"]')).toHaveValue("0.5");
   await page.evaluate(() => {
     const color = document.querySelector('[data-plot-color="volume"]') as HTMLInputElement | null;
     if (color) color.value = "#ff0000";

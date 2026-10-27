@@ -26,6 +26,7 @@ const definition: StudyDefinition = {
     type: "line",
     color: "#2962ff",
     width: 2,
+    opacity: 0.5,
   }],
   fills: [{ from: "close", to: "close", color: "#2962ff33" }],
   pane: "separate",
@@ -64,6 +65,10 @@ describe("native study output adapter", () => {
     expect(result.output.series).toHaveLength(1);
     expect(result.output.series[0]?.family).toBe("value");
     expect(result.output.series[0]?.family === "value" ? result.output.series[0].render : null).toBe("line");
+    const firstOutput = result.output.series[0];
+    expect(firstOutput?.family).toBe("value");
+    if (firstOutput?.family !== "value") throw new Error("missing value series");
+    expect(firstOutput.style.opacity).toBe(0.5);
     expect(result.output.overlays.some((overlay) => overlay.family === "priceLine")).toBe(true);
     expect(result.output.overlays.some((overlay) => overlay.family === "band")).toBe(true);
     expect(result.output.profiles).toHaveLength(1);

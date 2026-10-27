@@ -143,6 +143,8 @@ export interface StudyPlotSchema {
   colorUp?: string;
   colorDown?: string;
   width?: number;
+  /** Default output opacity; instance settings can override it. */
+  opacity?: number;
   /** Optional fill partner, e.g. a band lower/upper plot. */
   fillTo?: string;
   fillColor?: string;
@@ -822,7 +824,7 @@ export function effectiveStudyConfig(instance: StudyInstance, definition: StudyS
       width: override?.width ?? persisted?.width ?? plot.width ?? 1.5,
       dash: override?.dash ?? persisted?.lineStyle ?? "solid",
       visible: override?.visible ?? instance.outputVisibility?.[plot.id] !== false,
-      opacity: override?.opacity ?? persisted?.opacity ?? 1,
+      opacity: override?.opacity ?? persisted?.opacity ?? plot.opacity ?? 1,
       ...(markerShape ? { markerShape } : {}),
       ...(override?.markerLocation ?? plot.markerLocation
         ? { markerLocation: override?.markerLocation ?? plot.markerLocation }

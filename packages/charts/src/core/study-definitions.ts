@@ -493,16 +493,48 @@ const definitions: StudyDefinition[] = [
     category: "volume",
     inputs: [
       { id: "colorByDirection", label: "Color by direction", type: "boolean", default: true },
+      {
+        id: "maType",
+        label: "MA type",
+        type: "enum",
+        default: "SMA",
+        options: ["SMA", "EMA"],
+      },
+      period("maLength", "MA length", 20, 1, 500),
+      { id: "showMA", label: "Show MA", type: "boolean", default: true },
     ],
-    plots: [{ ...columns("volume", "Volume", "series"), colorByDirection: true, slotWidth: true, slotGap: 1 }],
+    plots: [
+      { ...columns("volume", "Volume", "series"), opacity: 0.5, slotWidth: true, slotGap: 1 },
+      { ...line("ma", "MA", "series"), opacity: 0.5, warmup: 20 },
+    ],
     pane: "main",
     scale: "volume",
     band: true,
     warmup: 0,
-    tailLookback: () => 1,
-    calculate: (context) => ({
-      series: { volume: numbers(context.bars.map((bar) => bar.v)) },
-    }),
+    tailLookback: (inputs) => booleanInput(inputs, "showMA", true)
+      ? Math.max(2, Math.trunc(numberInput(inputs, "maLength", 20)) + 1)
+      : 1,
+    calculate: (context, inputs) => {
+      const volumes = context.bars.map((bar) => bar.v);
+      const colorByDirection = booleanInput(inputs, "colorByDirection", true);
+      const showMA = booleanInput(inputs, "showMA", true);
+      const maLength = Math.max(1, Math.trunc(numberInput(inputs, "maLength", 20)));
+      const series: NativeStudyResult["series"] = {
+        volume: {
+          ...numbers(volumes),
+          ...(colorByDirection
+            ? { colors: context.bars.map((bar) => bar.c >= bar.o ? "up" : "down") }
+            : {}),
+        },
+      };
+      if (showMA) {
+        const values = stringInput(inputs, "maType", "SMA").toUpperCase() === "EMA"
+          ? ema(volumes, maLength)
+          : sma(volumes, maLength);
+        series.ma = nullable(values);
+      }
+      return { series };
+    },
   },
   {
     id: "vwap",

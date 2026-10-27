@@ -217,6 +217,7 @@ class NativeSceneBuilder {
         color: plot.color,
         width: plot.width ?? 1.5,
         lineStyle: "solid" as const,
+        ...(plot.opacity !== undefined ? { opacity: plot.opacity } : {}),
       },
       ...(plot.baseline !== undefined ? { baseline: plot.baseline } : {}),
     };

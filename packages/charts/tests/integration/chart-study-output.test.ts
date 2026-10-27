@@ -74,7 +74,7 @@ describe("chart study output integration", () => {
     await chart.whenReady();
     const id = chart.addStudy("volume");
     await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
-    expect(chart.getStudyOutput(id)?.series).toHaveLength(1);
+    expect(chart.getStudyOutput(id)?.series).toHaveLength(2);
     chart.destroy();
   });
 

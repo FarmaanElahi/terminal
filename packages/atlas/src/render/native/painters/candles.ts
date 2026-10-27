@@ -1,11 +1,11 @@
 import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { RenderScene } from "../scene/SceneBuilder.js";
-import type { IRenderBackend } from "../backend/IRenderBackend.js";
+import type { ICanvas2DContext } from "../backend/ICanvas2DContext.js";
 import type { NativeTheme } from "../theme.js";
 import type { NativeProjection } from "./projection.js";
 
 export function paintCandles(
-  backend: IRenderBackend,
+  backend: ICanvas2DContext,
   scene: RenderScene,
   layout: RendererLayout,
   projection: NativeProjection,

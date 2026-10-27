@@ -1,5 +1,13 @@
-import type { RendererSize } from "../../../core/types.js";
+import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type { AtlasTheme, RendererSize } from "../../../core/types.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
+import type { ICanvas2DContext } from "./ICanvas2DContext.js";
+import { paintAxes } from "../painters/axes.js";
+import { paintCandles } from "../painters/candles.js";
+import { paintGrid } from "../painters/grid.js";
+import { createProjection } from "../painters/projection.js";
+import type { RenderScene } from "../scene/SceneBuilder.js";
+import { NATIVE_THEMES } from "../theme.js";
 
 class CanvasSurface implements RenderSurface {
   readonly id: string;
@@ -35,7 +43,8 @@ class CanvasSurface implements RenderSurface {
 }
 
 /** Canvas 2D implementation of the native render backend. */
-export class Canvas2DBackend implements IRenderBackend {
+export class Canvas2DBackend implements IRenderBackend, ICanvas2DContext {
+  readonly kind = "canvas2d" as const;
   private current: CanvasSurface | null = null;
 
   createSurface(id: string, container: HTMLElement, size: RendererSize): RenderSurface {
@@ -53,6 +62,25 @@ export class Canvas2DBackend implements IRenderBackend {
   destroySurface(surface: RenderSurface): void {
     if (this.current === surface) this.current = null;
     surface.canvas.remove();
+  }
+
+  render(
+    surface: RenderSurface,
+    scene: RenderScene,
+    layout: RendererLayout,
+    theme: AtlasTheme,
+  ): void {
+    if (!(surface instanceof CanvasSurface) || !surface.context) return;
+    const tokens = NATIVE_THEMES[theme];
+    this.begin(surface);
+    this.clear(tokens.background);
+    const projection = createProjection(scene, layout);
+    if (projection) {
+      paintGrid(this, layout, projection, tokens);
+      paintCandles(this, scene, layout, projection, tokens);
+      paintAxes(this, layout, projection, tokens);
+    }
+    this.end();
   }
 
   begin(surface: RenderSurface): void {

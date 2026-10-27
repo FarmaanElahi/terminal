@@ -11,13 +11,8 @@ import type {
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
-import { paintAxes } from "./painters/axes.js";
-import { paintCandles } from "./painters/candles.js";
-import { paintGrid } from "./painters/grid.js";
-import { createProjection } from "./painters/projection.js";
 import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
-import { NATIVE_THEMES } from "./theme.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 
 function now(): number {
@@ -87,18 +82,8 @@ export class NativeRenderer implements IChartRenderer {
       invalidation.data === true ||
       invalidation.drawings === true ||
       invalidation.overlay === true;
-    if (this.surface && dirty) {
-      const theme = NATIVE_THEMES[this._theme];
-      this.backend.begin(this.surface);
-      this.backend.clear(theme.background);
-      const layout = this.layout;
-      const projection = layout ? createProjection(scene, layout) : null;
-      if (layout && projection) {
-        paintGrid(this.backend, layout, projection, theme);
-        paintCandles(this.backend, scene, layout, projection, theme);
-        paintAxes(this.backend, layout, projection, theme);
-      }
-      this.backend.end();
+    if (this.surface && this.layout && dirty) {
+      this.backend.render(this.surface, scene, this.layout, this._theme);
     }
     this.frames += 1;
     this.lastFrameMs = now() - started;

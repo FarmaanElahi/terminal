@@ -1,9 +1,9 @@
 /**
  * Atlas workspace surface.
  *
- * Phase 0 owns construction, the loading shell, lifecycle events, and shared
- * feed ownership. State, cells, header, docks, keymap, theme propagation, and
- * replay are exposed as typed seams that later phases replace.
+ * The workspace owns state, persistence, shared chrome, cells, docks, keymap,
+ * replay, and extension points. Chart instances remain the per-cell rendering
+ * and data surface.
  */
 
 import type { ChartFeed } from "../core/feed.js";
@@ -19,7 +19,16 @@ import { WorkspaceManager } from "./manager.js";
 import { resolveWorkspaceOptions } from "./options.js";
 import type { AtlasWorkspaceOptions, ResolvedWorkspaceOptions } from "./options.js";
 import type { WorkspaceReplayController } from "./replay.js";
-import type { WorkspaceLayout, WorkspaceState } from "./state.js";
+import {
+  cloneWorkspaceState,
+  createDefaultWorkspaceState,
+  normalizeWorkspaceState,
+} from "./state.js";
+import type {
+  WorkspaceLayout,
+  WorkspaceState,
+  WorkspaceStateDefaults,
+} from "./state.js";
 import type { ThemeName } from "./theme.js";
 import type { Unsubscribe, WorkspaceCell } from "./types.js";
 import { createDocksStub, createKeymapStub, createReplayStub } from "./stubs.js";
@@ -27,6 +36,7 @@ import { createDocksStub, createKeymapStub, createReplayStub } from "./stubs.js"
 const ROOT_CLASS = "atlas-workspace";
 const LOADING_CLASS = "atlas-workspace__loading";
 const BODY_CLASS = "atlas-workspace__body";
+const SAVE_DEBOUNCE_MS = 500;
 
 interface FeedSetup {
   feed: ChartFeed | null;
@@ -46,6 +56,9 @@ export class AtlasWorkspace {
   private readonly ownedFeed: MarketDataFeed | null;
   private readonly setupError: Error | null;
   private readonly readyPromise: Promise<void>;
+  private state: WorkspaceState;
+  private activeWorkspaceId: string | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private loading: HTMLElement | null = null;
   private body: HTMLElement | null = null;
   private destroyed = false;
@@ -65,6 +78,7 @@ export class AtlasWorkspace {
     this.host = host;
     this.document = resolveDocument(host);
     this.options = resolved;
+    this.state = createDefaultWorkspaceState(this.stateDefaults());
     this.root = this.createShell();
     this.renderLoadingShell();
     host.appendChild(this.root);
@@ -78,18 +92,26 @@ export class AtlasWorkspace {
       storage: resolved.storage,
       persist: resolved.persist,
       persistKey: resolved.persistKey,
+      defaults: this.stateDefaults(),
+      hooks: {
+        onError: (error) => this.reportError(error),
+        onCreated: (meta) => this.emitter.emit("workspace:created", { meta }),
+        onRenamed: (meta) => this.emitter.emit("workspace:renamed", { meta }),
+        onDeleted: (meta) => this.emitter.emit("workspace:deleted", { id: meta.id }),
+        onActiveChanged: (meta) => this.activateWorkspace(meta.id),
+      },
     });
     this.keymap = createKeymapStub(this);
     this.docks = createDocksStub(this);
     this.replay = createReplayStub(this);
 
-    this.readyPromise = Promise.resolve().then(() => this.finishReady());
+    this.readyPromise = Promise.resolve().then(() => this.initializeWorkspace());
     // A caller may never observe readiness when setup fails; mark the rejection
     // handled while still returning the original promise from whenReady().
     void this.readyPromise.catch(() => {});
   }
 
-  /** Resolves after the foundation shell is ready. Rejects on fatal setup failure. */
+  /** Resolves after state restoration and the initial workspace shell are ready. */
   whenReady(): Promise<void> {
     return this.readyPromise;
   }
@@ -115,15 +137,26 @@ export class AtlasWorkspace {
   }
 
   getState(): WorkspaceState {
-    throw notImplemented("ws.getState", "Phase 1");
+    this.assertAlive("ws.getState");
+    return cloneWorkspaceState(this.state);
   }
 
-  applyState(_state: WorkspaceState): void {
-    throw notImplemented("ws.applyState", "Phase 1");
+  applyState(state: WorkspaceState): void {
+    this.assertAlive("ws.applyState");
+    const parsed = normalizeWorkspaceState(state);
+    if (!parsed) {
+      this.reportError(new Error("applyState rejected a malformed workspace document."));
+      return;
+    }
+    for (const warning of parsed.warnings) this.reportError(new Error(warning));
+    this.state = parsed.state;
+    this.scheduleStateChange();
+    this.emitter.emit("layout:changed", { layout: { ...this.state.layout } });
   }
 
   getLayout(): WorkspaceLayout {
-    throw notImplemented("ws.getLayout", "Phase 2");
+    this.assertAlive("ws.getLayout");
+    return { ...this.state.layout };
   }
 
   setLayout(_layout: { rows: number; cols: number }): void {
@@ -164,6 +197,7 @@ export class AtlasWorkspace {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.flushState();
     this.destroyed = true;
     this.isReady = false;
     try {
@@ -180,16 +214,94 @@ export class AtlasWorkspace {
     }
   }
 
-  private finishReady(): void {
+  private async initializeWorkspace(): Promise<void> {
     if (this.destroyed) return;
     if (this.setupError) {
       this.setShellState("error");
       this.emitter.emit("error", { error: this.setupError });
       throw this.setupError;
     }
+
+    try {
+      await this.workspaces.initialize(this.options.workspaceId ?? undefined);
+      const meta = this.workspaces.active();
+      this.activeWorkspaceId = meta.id;
+      this.state = await this.workspaces.loadState(meta.id);
+    } catch (error) {
+      const failure = toError(error);
+      if (!this.destroyed) {
+        this.setShellState("error");
+        this.emitter.emit("error", { error: failure });
+      }
+      throw failure;
+    }
+
+    if (this.destroyed) return;
     this.isReady = true;
     this.setShellState("ready");
     this.emitter.emit("ready", { workspace: this });
+  }
+
+  private async activateWorkspace(id: string): Promise<void> {
+    if (this.destroyed) return;
+    if (this.activeWorkspaceId && this.activeWorkspaceId !== id) this.flushState();
+    this.activeWorkspaceId = id;
+    this.state = await this.workspaces.loadState(id);
+    if (this.destroyed) return;
+    this.emitter.emit("workspace:switched", { meta: this.workspaces.active() });
+    this.emitStateChanged();
+  }
+
+  private scheduleStateChange(): void {
+    if (this.destroyed) return;
+    if (this.saveTimer !== null) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.emitStateChanged();
+      this.persistState();
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  private emitStateChanged(): void {
+    if (this.destroyed) return;
+    this.emitter.emit("state:changed", { state: cloneWorkspaceState(this.state) });
+  }
+
+  private persistState(): void {
+    if (!this.activeWorkspaceId || this.destroyed) return;
+    void this.workspaces.saveState(this.activeWorkspaceId, cloneWorkspaceState(this.state));
+  }
+
+  private flushState(): void {
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.activeWorkspaceId) {
+      void this.workspaces.saveState(this.activeWorkspaceId, cloneWorkspaceState(this.state));
+    }
+  }
+
+  private reportError(error: Error): void {
+    if (this.destroyed) return;
+    this.emitter.emit("error", { error });
+  }
+
+  private assertAlive(method: string): void {
+    if (this.destroyed) throw new WorkspaceDestroyedError(method);
+  }
+
+  private stateDefaults(): WorkspaceStateDefaults {
+    const layout = this.options.layout === false
+      ? { rows: 1, cols: 1 }
+      : { ...this.options.layout };
+    return {
+      layout,
+      header: this.options.header,
+      symbol: this.options.symbol,
+      timeframe: this.options.timeframe,
+      chartType: this.options.chartType,
+    };
   }
 
   private createShell(): HTMLElement {

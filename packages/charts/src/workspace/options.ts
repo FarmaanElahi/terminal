@@ -37,16 +37,18 @@ export interface ResolvedWorkspaceOptions {
   theme: ThemeName;
   header: boolean;
   layout: WorkspaceLayout | false;
-  symbol: string | undefined;
-  timeframe: Timeframe | undefined;
+  symbol: string;
+  timeframe: Timeframe;
   chartType: ChartType;
   providers: Record<string, () => MarketDataProvider>;
   feed: ChartFeed | undefined;
   cells: readonly WorkspaceCellSeed[];
-  autofocus: boolean | undefined;
+  autofocus: boolean;
 }
 
 const DEFAULT_LAYOUT: WorkspaceLayout = { rows: 1, cols: 1 };
+const DEFAULT_SYMBOL = "NVDA";
+const DEFAULT_TIMEFRAME: Timeframe = "1D";
 
 export function resolveWorkspaceOptions(
   options: AtlasWorkspaceOptions = {},
@@ -74,13 +76,13 @@ export function resolveWorkspaceOptions(
     theme,
     header: options.header ?? true,
     layout: layout === false ? false : { rows: layout.rows, cols: layout.cols },
-    symbol: options.symbol,
-    timeframe: options.timeframe,
+    symbol: options.symbol ?? DEFAULT_SYMBOL,
+    timeframe: options.timeframe ?? DEFAULT_TIMEFRAME,
     chartType,
     providers: { ...(options.providers ?? {}) },
     feed: options.feed,
     cells: options.cells ? [...options.cells] : [],
-    autofocus: options.autofocus,
+    autofocus: options.autofocus ?? true,
   };
 }
 

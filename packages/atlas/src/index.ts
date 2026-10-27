@@ -26,7 +26,6 @@ export type {
   RenderLayer,
   RendererCapabilities,
   RendererEventMap,
-  RendererFrame,
   RendererHit,
   RendererHitKind,
   RendererLabel,

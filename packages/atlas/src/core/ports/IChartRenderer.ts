@@ -109,15 +109,9 @@ export interface ChartState {
   revision: number;
 }
 
-export interface RendererFrame {
-  frame: number;
-  durationMs: number;
-  painted: readonly string[];
-}
-
 export interface RendererEventMap {
   "theme:changed": { theme: AtlasTheme };
-  frame: RendererFrame;
+  frame: { frame: number; painted: readonly RenderLayer[] };
   error: { error: Error };
 }
 
@@ -129,7 +123,7 @@ export interface IChartRenderer {
 
   mount(container: HTMLElement): void;
   resize(size: RendererSize): void;
-  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame;
+  render(state: ChartState, invalidation?: RenderInvalidation): void;
   setTheme(theme: AtlasTheme): void;
   on<K extends keyof RendererEventMap>(
     event: K,

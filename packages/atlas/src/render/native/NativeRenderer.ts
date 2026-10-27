@@ -5,7 +5,6 @@ import type {
   RenderLayer,
   RendererCapabilities,
   RendererEventMap,
-  RendererFrame,
   RendererLayout,
   RendererStats,
 } from "../../core/ports/IChartRenderer.js";
@@ -94,22 +93,17 @@ export class NativeRenderer implements IChartRenderer {
     this.layout = computeChartLayout(size.width, size.height);
   }
 
-  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame {
+  render(state: ChartState, invalidation?: RenderInvalidation): void {
     this.lastState = state;
     this.pendingState = state;
     this.mergeInvalidation(invalidation);
     this.scheduler.schedule();
-    return {
-      frame: this.frames,
-      durationMs: 0,
-      painted: [],
-    };
   }
 
   /** Paint the pending frame immediately. Useful for tests and forced frames. */
-  flush(): RendererFrame | null {
+  flush(): void {
     const state = this.pendingState;
-    if (!state || !this.layout) return null;
+    if (!state || !this.layout) return;
     const invalidation = this.pendingInvalidation;
     this.pendingState = null;
     this.pendingInvalidation = {};
@@ -127,13 +121,7 @@ export class NativeRenderer implements IChartRenderer {
     this.frames += 1;
     this.lastFrameMs = now() - started;
     this.lastPainted = painted;
-    const frame = {
-      frame: this.frames,
-      durationMs: this.lastFrameMs,
-      painted,
-    };
-    this.events.emit("frame", frame);
-    return frame;
+    this.events.emit("frame", { frame: this.frames, painted });
   }
 
   get theme(): AtlasTheme {

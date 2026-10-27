@@ -3,7 +3,6 @@ import type {
   IChartRenderer,
   RendererCapabilities,
   RendererEventMap,
-  RendererFrame,
   RenderInvalidation,
 } from "../../src/core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../src/core/types.js";
@@ -42,13 +41,11 @@ export class FakeRenderer implements IChartRenderer {
     this.sizes.push(size);
   }
 
-  render(state: ChartState, invalidation?: RenderInvalidation): RendererFrame {
+  render(state: ChartState, invalidation?: RenderInvalidation): void {
     this.states.push(state);
     this.invalidations.push(invalidation);
     this.frames += 1;
-    const frame = { frame: this.frames, durationMs: 0, painted: ["fake"] };
-    this.events.emit("frame", frame);
-    return frame;
+    this.events.emit("frame", { frame: this.frames, painted: ["data"] });
   }
 
   get theme(): AtlasTheme {

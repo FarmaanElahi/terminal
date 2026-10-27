@@ -17,6 +17,7 @@ import type { WorkspaceKeymap } from "./keymap.js";
 import { WorkspaceEmitter } from "./lifecycle.js";
 import { WorkspaceManager } from "./manager.js";
 import { resolveWorkspaceOptions } from "./options.js";
+import { WorkspacePicker } from "./picker.js";
 import type { AtlasWorkspaceOptions, ResolvedWorkspaceOptions } from "./options.js";
 import type { WorkspaceReplayController } from "./replay.js";
 import {
@@ -59,6 +60,7 @@ export class AtlasWorkspace {
   private state: WorkspaceState;
   private activeWorkspaceId: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private picker: WorkspacePicker | null = null;
   private loading: HTMLElement | null = null;
   private body: HTMLElement | null = null;
   private destroyed = false;
@@ -99,7 +101,15 @@ export class AtlasWorkspace {
         onRenamed: (meta) => this.emitter.emit("workspace:renamed", { meta }),
         onDeleted: (meta) => this.emitter.emit("workspace:deleted", { id: meta.id }),
         onActiveChanged: (meta) => this.activateWorkspace(meta.id),
+        onOpenPicker: () => {
+          if (!this.destroyed) this.picker?.open();
+        },
       },
+    });
+    this.picker = new WorkspacePicker({
+      host: this.root,
+      manager: this.workspaces,
+      theme: resolved.theme,
     });
     this.keymap = createKeymapStub(this);
     this.docks = createDocksStub(this);
@@ -200,6 +210,8 @@ export class AtlasWorkspace {
     this.flushState();
     this.destroyed = true;
     this.isReady = false;
+    this.picker?.destroy();
+    this.picker = null;
     try {
       this.root.remove();
     } finally {

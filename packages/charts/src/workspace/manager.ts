@@ -34,6 +34,7 @@ export interface WorkspaceManagerHooks {
   onRenamed?(meta: WorkspaceMeta): void;
   onDeleted?(meta: WorkspaceMeta): void;
   onActiveChanged?(meta: WorkspaceMeta): void | Promise<void>;
+  onOpenPicker?(): void;
 }
 
 type WorkspaceManagerOptions = {
@@ -201,7 +202,10 @@ export class WorkspaceManager {
   }
 
   openPicker(): void {
-    throw new Error("WorkspaceManager.openPicker is not implemented in Phase 1; planned for Phase 2.");
+    if (!this.hooks.onOpenPicker) {
+      throw new Error("No workspace picker is attached to this manager.");
+    }
+    this.hooks.onOpenPicker();
   }
 
   private async doInitialize(preferredId?: string): Promise<void> {

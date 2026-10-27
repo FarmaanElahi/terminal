@@ -16,7 +16,12 @@ type StudySettingsWindow = Window & {
       noScale?: boolean;
       inputsInStatusLine?: boolean;
     }>;
-    layout: { volumeHeight: number; panes?: Array<{ id: string; main: boolean }> } | null;
+    layout: {
+      volumeHeight: number;
+      plotRight?: number;
+      priceAxisW?: number;
+      panes?: Array<{ id: string; main: boolean; top: number; bottom: number; plotRight: number }>;
+    } | null;
     paneLayout: { panes: Array<{ id: string; studyIds: string[]; scales: Array<{ id: string; domain: string }> }> };
     theme: Record<string, string>;
     _studyOutputSources: Map<string, {
@@ -276,44 +281,111 @@ test("topbar alignment and settings controls stay on the theme tokens", async ({
   await expectNoConsoleErrors(errors);
 });
 
-test("pane scale controls sit over the price scale at the pane corner", async ({ page }) => {
+test("scale controls stay hidden until the price scale is hovered", async ({ page }) => {
   const errors = captureErrors(page);
   await openChart(page);
   await page.evaluate(() => (window as unknown as StudySettingsWindow).__chart.addStudy("rsi"));
   await page.waitForFunction(() => document.querySelectorAll(".pane-chrome__scale-controls").length >= 2);
 
-  const result = await page.evaluate(() => {
+  const geometry = await page.evaluate(() => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
     const host = document.querySelector("#chart-host")?.getBoundingClientRect();
-    if (!host) return null;
+    const layout = chart.layout;
+    if (!host || !layout?.panes) return null;
+    const hexToRgb = (value: string) => {
+      const hex = value.replace("#", "");
+      return `rgb(${parseInt(hex.slice(0, 2), 16)}, ${parseInt(hex.slice(2, 4), 16)}, ${parseInt(hex.slice(4, 6), 16)})`;
+    };
+    const panes = layout.panes.map((pane) => {
+      const wrapper = document.querySelector<HTMLElement>(`.pane-chrome__pane[data-pane-id="${pane.id}"]`);
+      const controls = wrapper?.querySelector<HTMLElement>(".pane-chrome__scale-controls");
+      return {
+        id: pane.id,
+        main: pane.main,
+        top: host.top + pane.top,
+        bottom: host.top + pane.bottom,
+        axisX: host.left + pane.plotRight + (layout.priceAxisW ?? 0) / 2,
+        opacity: controls ? getComputedStyle(controls).opacity : null,
+      };
+    });
+    const settings = document.querySelector<HTMLElement>(".pane-chrome__settings");
+    const settingsRect = settings?.getBoundingClientRect();
     return {
-      hostRight: host.right,
-      controls: [...document.querySelectorAll<HTMLElement>(".pane-chrome__scale-controls")].map((node) => {
-        const pane = node.closest(".pane-chrome__pane")?.getBoundingClientRect();
-        const rect = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return {
-          paneRight: pane?.right ?? 0,
-          paneBottom: pane?.bottom ?? 0,
-          left: rect.left,
-          right: rect.right,
-          bottom: rect.bottom,
-          background: style.backgroundColor,
-          onTop: hit === node || (hit !== null && node.contains(hit)),
-        };
-      }),
+      host: { left: host.left, top: host.top, right: host.right, bottom: host.bottom },
+      plotRight: host.left + (layout.plotRight ?? 0),
+      axis: hexToRgb(chart.theme.axis),
+      panes,
+      settings: settings && settingsRect
+        ? {
+          visible: getComputedStyle(settings).opacity !== "0" && (settings.getClientRects().length ?? 0) > 0,
+          left: settingsRect.left,
+          top: settingsRect.top,
+          right: settingsRect.right,
+          bottom: settingsRect.bottom,
+        }
+        : null,
     };
   });
-  expect(result).not.toBeNull();
-  expect(result!.controls.length).toBeGreaterThanOrEqual(2);
-  for (const control of result!.controls) {
-    expect(control.left).toBeGreaterThanOrEqual(control.paneRight - 1);
-    expect(control.right).toBeLessThanOrEqual(result!.hostRight + 0.5);
-    expect(control.bottom).toBeLessThanOrEqual(control.paneBottom);
-    expect(control.bottom).toBeGreaterThan(control.paneBottom - 12);
-    expect(control.background).not.toMatch(/rgba\([^)]*,\s*0(?:\.\d+)?\)$/);
-    expect(control.onTop).toBe(true);
-  }
+  expect(geometry).not.toBeNull();
+  expect(geometry!.settings?.visible).toBe(true);
+  expect(geometry!.settings!.left).toBeGreaterThan(geometry!.host.right - 40);
+  expect(geometry!.settings!.right).toBeLessThanOrEqual(geometry!.host.right + 0.5);
+  expect(geometry!.panes.every((pane) => pane.opacity === "0")).toBe(true);
+
+  const mainPane = geometry!.panes.find((pane) => pane.main);
+  const lastPane = geometry!.panes[geometry!.panes.length - 1];
+  expect(mainPane).toBeDefined();
+  expect(lastPane).toBeDefined();
+  const hoverPane = async (pane: typeof mainPane) => {
+    await page.mouse.move(pane!.axisX, pane!.bottom - 20);
+    await page.waitForFunction(
+      (paneId) => {
+        const wrapper = document.querySelector<HTMLElement>(`.pane-chrome__pane[data-pane-id="${paneId}"]`);
+        const controls = wrapper?.querySelector<HTMLElement>(".pane-chrome__scale-controls");
+        if (!wrapper || !controls) return false;
+        return wrapper.classList.contains("is-scale-hovered") && getComputedStyle(controls).opacity === "1";
+      },
+      pane!.id,
+    );
+    return page.evaluate((paneId) => {
+      const wrapper = document.querySelector<HTMLElement>(`.pane-chrome__pane[data-pane-id="${paneId}"]`);
+      const node = wrapper?.querySelector<HTMLElement>(".pane-chrome__scale-controls");
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return {
+        opacity: style.opacity,
+        background: style.backgroundColor,
+        left: rect.left,
+        right: rect.right,
+        bottom: rect.bottom,
+        onTop: hit === node || (hit !== null && node.contains(hit)),
+      };
+    }, pane!.id);
+  };
+  const mainControls = await hoverPane(mainPane);
+  expect(mainControls).toMatchObject({ opacity: "1", background: geometry!.axis, onTop: true });
+  expect(mainControls!.left).toBeGreaterThanOrEqual(geometry!.plotRight);
+  expect(mainControls!.bottom).toBeLessThanOrEqual(geometry!.settings!.top);
+
+  const lastControls = await hoverPane(lastPane);
+  expect(lastControls).toMatchObject({ opacity: "1", background: geometry!.axis, onTop: true });
+  expect(lastControls!.bottom).toBeLessThanOrEqual(geometry!.settings!.top);
+  expect(await page.evaluate(() => {
+    const panes = [...document.querySelectorAll<HTMLElement>(".pane-chrome__pane")];
+    return panes.filter((pane) => pane.classList.contains("is-scale-hovered")).length;
+  })).toBe(1);
+
+  await page.mouse.move(geometry!.host.left + 40, geometry!.host.top + 40);
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<HTMLElement>(".pane-chrome__scale-controls")].every((node) => getComputedStyle(node).opacity === "0")
+  );
+
+  await page.locator(".pane-chrome__settings").click();
+  await expect(page.locator("#chart-settings")).toBeVisible();
+  await page.locator("#cancel-chart-settings").click();
+  await expect(page.locator("#chart-settings")).toBeHidden();
   await expectNoConsoleErrors(errors);
 });
 

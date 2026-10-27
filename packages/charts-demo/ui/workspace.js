@@ -142,6 +142,7 @@ export function mountWorkspace(options) {
   const pendingLegend = new Map();
   const onIndicatorMenu = options.onIndicatorMenu ?? (() => {});
   const onIndicatorSettings = options.onIndicatorSettings ?? (() => {});
+  const onChartSettings = options.onChartSettings ?? (() => {});
   const router = new WorkspaceSyncRouter();
   router.setActive(state.activeCellId);
 
@@ -993,6 +994,7 @@ export function mountWorkspace(options) {
       statusElement: legend.element,
       onIndicatorMenu: (studyId, point) => onIndicatorMenu(cell.id, studyId, point),
       onIndicatorSettings: (studyId) => onIndicatorSettings(cell.id, studyId),
+      onChartSettings: () => onChartSettings(cell.id),
     });
     host.appendChild(paneChrome.element);
     paneChrome.sync({

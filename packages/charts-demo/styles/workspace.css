@@ -568,10 +568,17 @@
   align-items: center;
   gap: 4px;
   padding: 2px;
-  border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  background: var(--chart-bg);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  border: 0;
+  border-radius: 4px;
+  background: var(--pane-axis-bg, var(--chart-bg));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
+}
+.pane-chrome__pane.is-scale-hovered .pane-chrome__scale-controls,
+.pane-chrome__scale-controls:hover,
+.pane-chrome__scale-controls:focus-within {
+  opacity: 1;
   pointer-events: auto;
 }
 .pane-chrome__scale-controls[hidden] { display: none; }
@@ -604,6 +611,26 @@
 .pane-chrome__scale-button:disabled {
   opacity: 0.35;
   cursor: default;
+}
+.pane-chrome__settings {
+  position: absolute;
+  right: 6px;
+  bottom: 3px;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--pane-axis-bg, var(--chart-bg));
+  color: var(--muted);
+  pointer-events: auto;
+}
+.pane-chrome__settings:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, var(--pane-axis-bg, var(--chart-bg)));
 }
 .pane-chrome__button {
   display: grid;

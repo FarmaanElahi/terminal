@@ -1963,6 +1963,10 @@ plot(close, "Close")
       if (workspace.activeCellId !== cellId) workspace.activate(cellId);
       openStudySettings(studyId);
     },
+    onChartSettings: (cellId) => {
+      if (workspace?.activeCellId !== cellId) workspace?.activate(cellId);
+      chartSettings?.open();
+    },
     onActiveChange: (cell) => syncShellToActive(cell),
     onDetachChrome: () => {
       for (const node of overlayNodes) chartShell.appendChild(node);

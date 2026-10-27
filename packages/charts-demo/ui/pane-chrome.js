@@ -33,6 +33,7 @@ export function createPaneChrome(options) {
     statusElement = null,
     onIndicatorMenu = () => {},
     onIndicatorSettings = () => {},
+    onChartSettings = () => {},
   } = options;
   const root = document.createElement("div");
   root.className = "pane-chrome";
@@ -41,6 +42,20 @@ export function createPaneChrome(options) {
   const splitterLayer = document.createElement("div");
   splitterLayer.className = "pane-chrome__splitters";
   root.appendChild(splitterLayer);
+
+  const settingsButton = document.createElement("button");
+  settingsButton.type = "button";
+  settingsButton.className = "pane-chrome__settings";
+  settingsButton.innerHTML = icon("gear", 14);
+  settingsButton.title = "Chart settings";
+  settingsButton.setAttribute("aria-label", "Chart settings");
+  settingsButton.addEventListener("pointerdown", (event) => event.stopPropagation());
+  settingsButton.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onChartSettings();
+  });
+  root.appendChild(settingsButton);
 
   const scrollbar = document.createElement("div");
   scrollbar.className = "pane-chrome__scrollbar";
@@ -54,6 +69,7 @@ export function createPaneChrome(options) {
   const studyNodes = new Map();
   let currentStudies = [];
   let hoveredPaneId = null;
+  let scaleHoveredPaneId = null;
   let splitterNodes = [];
   let splitterKey = "";
   let scrollDrag = null;
@@ -295,6 +311,7 @@ export function createPaneChrome(options) {
   }
 
   function applySettings(settings = chart.getSettings()) {
+    syncAxisSurface();
     const status = settings?.statusLine ?? {};
     for (const entry of paneNodes.values()) {
       entry.indicators.classList.toggle("chart-legend--hide-study-titles", status.indicatorTitles === false);
@@ -348,6 +365,17 @@ export function createPaneChrome(options) {
     for (const [id, entry] of paneNodes) {
       entry.wrapper.classList.toggle("is-hovered", id === paneId);
     }
+  }
+
+  function setScaleHoveredPane(paneId) {
+    scaleHoveredPaneId = paneId;
+    for (const [id, entry] of paneNodes) {
+      entry.wrapper.classList.toggle("is-scale-hovered", id === paneId);
+    }
+  }
+
+  function syncAxisSurface() {
+    root.style.setProperty("--pane-axis-bg", chart.theme.axis);
   }
 
   function refreshPositions() {
@@ -456,12 +484,14 @@ export function createPaneChrome(options) {
   function sync(payload) {
     const next = layoutPayload(payload);
     if (!next) return;
+    syncAxisSurface();
     const panes = (next.layout.panes ?? []).filter((pane) => pane.visible || pane.collapsed);
     const ids = new Set(panes.map((pane) => pane.id));
     for (const [id, entry] of paneNodes) {
       if (!ids.has(id)) {
         entry.wrapper.remove();
         paneNodes.delete(id);
+        if (scaleHoveredPaneId === id) scaleHoveredPaneId = null;
       }
     }
     const controls = Array.isArray(next.scaleControls)
@@ -510,9 +540,21 @@ export function createPaneChrome(options) {
 
   const onPointerMove = (event) => {
     const rect = chart.host.getBoundingClientRect();
-    setHoveredPane(paneAtControlY(event.clientY - rect.top)?.id ?? null);
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const layout = chart.layout;
+    setHoveredPane(paneAtControlY(y)?.id ?? null);
+    const scalePane = layout?.panes?.find((pane) =>
+      (pane.visible || pane.collapsed) &&
+      y >= pane.top &&
+      y <= pane.bottom &&
+      x >= pane.plotRight &&
+      x <= pane.plotRight + (layout.priceAxisW ?? 0)
+    );
+    setScaleHoveredPane(scalePane?.id ?? null);
   };
   const onPointerLeave = () => {
+    setScaleHoveredPane(null);
     if (!root.contains(document.activeElement)) setHoveredPane(null);
   };
   const onFocusIn = (event) => {

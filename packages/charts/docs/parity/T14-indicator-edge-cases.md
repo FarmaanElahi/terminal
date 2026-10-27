@@ -91,10 +91,10 @@ functions, not drawing objects.
 
 ## Reference platform text metrics
 
-Indicator text uses reference platform's chart font, independent of the Meridian UI font:
+Indicator text uses the chart/application font stack, shared with the Meridian UI:
 
 ```text
-"Trebuchet MS", Roboto, Ubuntu, sans-serif
+"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif
 ```
 
 Label sizes are font sizes, not shape sizes:
@@ -118,8 +118,8 @@ Tables use 10 px pane insets and all nine positions. Box text can auto-fit,
 wrap, align vertically, and clip.
 
 The implementation lives in `packages/charts/src/render/study-text.ts`; the
-renderer consumes its metrics for labels, markers, boxes, tables, and text
-outlines. `packages/charts-pinets/src/pine/scene.ts` preserves label size/yloc/
+shared stack lives in `packages/charts/src/render/fonts.ts`, and the renderer
+consumes the metrics for labels, markers, boxes, tables, and text outlines. `packages/charts-pinets/src/pine/scene.ts` preserves label size/yloc/
 formatting/font family and box/table text properties. Table merges are read
 from the Pine `table.merges` payload; the origin cell carries
 `colSpan`/`rowSpan` and covered cells are suppressed during layout.

@@ -3,11 +3,14 @@
  * markers, and text marks.
  *
  * The constants and layout rules here come from reference platform's shipped chart
- * renderer. Keep them independent of the surrounding Atlas chart typography:
- * indicator text uses the reference platform chart font, not the application UI font.
+ * renderer. The default family follows the chart/application UI font stack so
+ * indicator text stays visually consistent with the shell.
  */
 
-export const STUDY_FONT_STACK = '"Trebuchet MS", Roboto, Ubuntu, sans-serif';
+import type { DrawingTable } from "../core/study-model/types.js";
+import { CHART_FONT_STACK } from "./fonts.js";
+
+export const STUDY_FONT_STACK = CHART_FONT_STACK;
 export const STUDY_MONO_FONT_STACK = "monospace";
 
 /** reference platform's normal label font size in CSS pixels. */
@@ -197,6 +200,60 @@ export function studyTableCellMetrics(
     width: textWidth + 2 * padding + 2 * borderWidth,
     height: lines.length * size + 2 * padding + 2 * borderWidth,
   };
+}
+
+export interface StudyTableLayout {
+  height: number;
+  rowHeights: number[];
+  rowTops: number[];
+}
+
+/**
+ * Shared table height/row layout for painting and hit testing. Row height is
+ * driven by the tallest explicit line block in the row; the total is capped at
+ * reference platform's 160 px table height.
+ */
+export function studyTableLayout(
+  table: Pick<DrawingTable, "rows" | "columns" | "borderWidth" | "cells">,
+  maxHeight = 160,
+  minHeight = 24,
+): StudyTableLayout {
+  const rowCount = Math.max(1, table.rows);
+  const rowHeights = Array.from({ length: rowCount }, () => 20);
+  for (let row = 0; row < rowCount; row += 1) {
+    for (let column = 0; column < table.columns; column += 1) {
+      const cell = table.cells[row]?.[column];
+      if (cell === null || cell === undefined || cell.text === undefined) continue;
+      const size = studyTableFontSize(
+        typeof cell.textSize === "number" ? cell.textSize : studyTablePresetFontSize(cell.textSize),
+      );
+      const lines = splitStudyText(cell.text).length;
+      const textHeight = lines * size;
+      const padding = size / 3;
+      rowHeights[row] = Math.max(
+        rowHeights[row] ?? 0,
+        textHeight + padding * 2 + table.borderWidth * 2,
+      );
+    }
+  }
+  const contentHeight = rowHeights.reduce((sum, value) => sum + value, 0);
+  const height = Math.min(maxHeight, Math.max(minHeight, contentHeight || rowCount * 20));
+  if (contentHeight > 0) {
+    const factor = height / contentHeight;
+    for (let row = 0; row < rowHeights.length; row += 1) {
+      rowHeights[row] = Math.max(1, (rowHeights[row] ?? 0) * factor);
+    }
+  } else {
+    const rowHeight = height / rowCount;
+    for (let row = 0; row < rowHeights.length; row += 1) rowHeights[row] = rowHeight;
+  }
+  const rowTops: number[] = [];
+  let cursor = 0;
+  for (const rowHeight of rowHeights) {
+    rowTops.push(cursor);
+    cursor += rowHeight;
+  }
+  return { height, rowHeights, rowTops };
 }
 
 /** Greedy word wrap used by box text and auto-fit boxes. */

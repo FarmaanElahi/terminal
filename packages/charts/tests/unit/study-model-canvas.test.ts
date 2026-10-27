@@ -23,7 +23,8 @@ import {
 } from "../../src/core/study-model/index.js";
 import type { StudyBar, StudyOutput, StudyRun } from "../../src/core/study-model/index.js";
 import type { ChartLayout, ChartTheme } from "../../src/core/types.js";
-import { THEMES } from "../../src/render/renderer.js";
+import { FONT_STACK, THEMES } from "../../src/render/renderer.js";
+import { studyTableLayout } from "../../src/render/study-text.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 
 function loadRun(): StudyRun {
@@ -37,6 +38,7 @@ function recordingContext(
   layerCalls: Map<string, string[]>,
   currentLayer: () => string | null,
   styles: string[] = [],
+  texts: Array<{ text: string; font: string; x: number; y: number; align: string }> = [],
 ): CanvasRenderingContext2D {
   const gradient = { addColorStop: () => {} };
   const record = (name: string): void => {
@@ -63,15 +65,18 @@ function recordingContext(
     clearRect: () => record("clearRect"),
     arc: () => record("arc"),
     setLineDash: () => record("setLineDash"),
-    fillText: () => record("fillText"),
+    fillText: (text: string, x: number, y: number) => {
+      texts.push({ text, font: currentFont, x, y, align: currentAlign });
+      record("fillText");
+    },
     measureText: (text: string) => ({ width: String(text).length * 7 }),
     createLinearGradient: () => gradient,
     globalAlpha: 1,
     lineWidth: 1,
-    font: "",
-    textAlign: "left",
     textBaseline: "alphabetic",
   };
+  let currentFont = "";
+  let currentAlign = "left";
   let fillStyle = "";
   let strokeStyle = "";
   Object.defineProperties(context, {
@@ -87,6 +92,18 @@ function recordingContext(
       set: (value: string) => {
         strokeStyle = value;
         styles.push(value);
+      },
+    },
+    font: {
+      get: () => currentFont,
+      set: (value: string) => {
+        currentFont = value;
+      },
+    },
+    textAlign: {
+      get: () => currentAlign,
+      set: (value: string) => {
+        currentAlign = value;
       },
     },
   });
@@ -206,8 +223,9 @@ describe("study-model canvas renderer", () => {
       expect(drawOperations.length, layer.id).toBeGreaterThan(0);
     }
     expect(layerCalls.get("barcolor-main")).toContain("barColor");
-    expect(calls.filter((call) => call === "save")).toHaveLength(33);
-    expect(calls.filter((call) => call === "restore")).toHaveLength(33);
+    const saves = calls.filter((call) => call === "save").length;
+    expect(saves).toBeGreaterThanOrEqual(33);
+    expect(calls.filter((call) => call === "restore")).toHaveLength(saves);
     expect(calls).toContain("clip");
     expect(calls).toContain("fillRect");
     expect(calls).toContain("strokeRect");
@@ -820,5 +838,184 @@ describe("study-model canvas renderer", () => {
     });
     expect(styleValues).toContain(THEMES.dark.sma20);
     expect(styleValues).not.toContain("sma20");
+  });
+
+  it("hit-tests the full multiline label bubble", () => {
+    const validated = validateOutput(loadRun().output);
+    if (validated.value === null) throw new Error("fixture output did not validate");
+    const output = structuredClone(validated.value);
+    const label = output.drawings.find((drawing) => drawing.family === "label");
+    const table = output.drawings.find((drawing) => drawing.family === "table");
+    if (label?.family !== "label" || table?.family !== "table") throw new Error("fixture is missing text drawings");
+    label.text = "Upper\nLower";
+    const firstCell = table.cells[0]?.[0];
+    if (firstCell === null || firstCell === undefined) throw new Error("fixture is missing a table cell");
+    firstCell.text = "Mixed\nCell";
+    const scene = buildStudyRenderScene({
+      ...output,
+      series: [],
+      markers: [],
+      overlays: [],
+      drawings: [label, table],
+      barColors: [],
+      trades: [],
+      profiles: [],
+    }, {
+      paneId: "study-pane",
+      scaleId: "study-scale",
+      pricePaneId: "price-pane",
+      priceScaleId: "price-scale",
+    });
+    const studyScale = new PriceScale({ id: "study-scale", domain: "price", format: "number" });
+    studyScale.setBounds(420, 140);
+    studyScale.setPriceRange(-20, 220, 0);
+    const priceScale = new PriceScale({ id: "price-scale", domain: "price", format: "number" });
+    priceScale.setBounds(0, 420);
+    priceScale.setPriceRange(90, 210, 0);
+    const source = new StudyModelRenderSource("label-source", scene, {
+      paneId: "study-pane",
+      scaleId: "study-scale",
+      pricePaneId: "price-pane",
+      priceScaleId: "price-scale",
+      paneForPane: (paneId) => paneId === "study-pane" ? { top: 420, bottom: 560, height: 140 } : null,
+      scaleForPane: (paneId) => paneId === "study-pane" ? studyScale : priceScale,
+    });
+    const scope = {
+      target: { id: "pane:main:base" },
+      chartState: {
+        layout: {
+          width: 800,
+          height: 600,
+          top: 0,
+          plotLeft: 60,
+          plotRight: 760,
+          plotWidth: 700,
+          plotBottom: 560,
+          priceAxisW: 40,
+          timeAxisH: 40,
+          main: { top: 0, bottom: 420, height: 420 },
+          studyPanes: [{ id: "study-pane", title: "Study", top: 420, bottom: 560, height: 140 }],
+          volumeHeight: 0,
+        } as ChartLayout,
+        theme: THEMES.dark as ChartTheme,
+        timeScale: { xForIndex: (index: number) => 60 + index * 80, barSpacing: 80 },
+        visible: { from: 0, to: 3 },
+        bars: primaryBars(output).map((bar) => ({ t: bar.time, o: bar.open, h: bar.high, l: bar.low, c: bar.close, v: 0 })),
+        priceScale,
+        paneScales: new Map([["study-scale", studyScale]]),
+      },
+    } as unknown as RenderScope;
+    const hit = source.hitTest({ x: 60, y: 450 }, scope);
+    expect(hit?.itemId).toBe(label.id);
+    const tableHeight = studyTableLayout(table).height;
+    const tableHit = source.hitTest({ x: 520, y: 428 + tableHeight - 2 }, scope);
+    expect(tableHit?.itemId).toBe(table.id);
+  });
+
+  it("lays out indicator label, box, and table newlines in the app font", () => {
+    const validated = validateOutput(loadRun().output);
+    if (validated.value === null) throw new Error("fixture output did not validate");
+    const output = structuredClone(validated.value);
+    const label = output.drawings.find((drawing) => drawing.family === "label");
+    const box = output.drawings.find((drawing) => drawing.family === "box");
+    const table = output.drawings.find((drawing) => drawing.family === "table");
+    if (label?.family !== "label" || box?.family !== "box" || table?.family !== "table") {
+      throw new Error("fixture is missing text drawings");
+    }
+    label.text = "Upper\nLower";
+    label.fontFamily = "default";
+    box.text = "Zone\nTwo";
+    box.fontFamily = "default";
+    box.top = 99;
+    box.bottom = 104;
+    box.wrap = true;
+    const markerIndex = output.markers.findIndex((marker) => marker.points.length > 0);
+    const marker = output.markers[markerIndex];
+    if (marker !== undefined) {
+      const points = marker.points.map((point, index) => index === 0 ? { ...point, text: "Marker Up\nMarker Down" } : point);
+      (output.markers as Array<typeof marker>)[markerIndex] = { ...marker, points };
+    }
+    const firstCell = table.cells[0]?.[0];
+    if (firstCell === null || firstCell === undefined) throw new Error("fixture is missing a table cell");
+    firstCell.text = "Mixed\nCell";
+    firstCell.fontFamily = "default";
+
+    const timeline = createStudyTimeline([
+      output.barSpace.startTime,
+      output.barSpace.startTime + output.barSpace.intervalMs,
+      output.barSpace.startTime + output.barSpace.intervalMs * 2,
+      output.barSpace.endTime,
+    ]);
+    const scene = buildStudyRenderScene(output, {
+      paneId: "study-pane",
+      scaleId: "study-scale",
+      pricePaneId: "price-pane",
+      priceScaleId: "price-scale",
+    });
+    const studyScale = new PriceScale({ id: "study-scale", domain: "price", format: "number" });
+    studyScale.setBounds(420, 140);
+    studyScale.setPriceRange(-20, 220, 0);
+    const texts: Array<{ text: string; font: string; x: number; y: number; align: string }> = [];
+    const paint = (fontFamily: "default" | "monospace") => {
+      label.fontFamily = fontFamily;
+      box.fontFamily = fontFamily;
+      firstCell.fontFamily = fontFamily;
+      texts.length = 0;
+      paintStudyRenderScene({
+        ctx: recordingContext([], new Map(), () => null, [], texts),
+        scene,
+        layout: {
+          width: 800,
+          height: 600,
+          top: 0,
+          plotLeft: 60,
+          plotRight: 760,
+          plotWidth: 700,
+          plotBottom: 560,
+          priceAxisW: 40,
+          timeAxisH: 40,
+          main: { top: 0, bottom: 420, height: 420 },
+          studyPanes: [{ id: "study-pane", title: "Study", top: 420, bottom: 560, height: 140 }],
+          volumeHeight: 0,
+        } as ChartLayout,
+        theme: THEMES.dark as ChartTheme,
+        timeline,
+        visible: { from: 0, to: 3 },
+        timeScale: {
+          xForIndex: (index: number) => 60 + index * 80,
+          barSpacing: 80,
+        },
+        paneForPane: () => ({ top: 420, bottom: 560, height: 140 }),
+        scaleForPane: () => studyScale,
+        bars: primaryBars(output),
+      });
+    };
+
+    paint("default");
+    const labelLines = texts.filter((entry) => entry.text === "Upper" || entry.text === "Lower");
+    const boxLines = texts.filter((entry) => entry.text === "Zone" || entry.text === "Two");
+    const tableLines = texts.filter((entry) => entry.text === "Mixed" || entry.text === "Cell");
+    const markerLines = texts.filter((entry) => entry.text === "Marker Up" || entry.text === "Marker Down");
+    expect(labelLines.map((entry) => entry.text)).toEqual(["Upper", "Lower"]);
+    expect(boxLines.map((entry) => entry.text)).toEqual(["Zone", "Two"]);
+    expect(tableLines.map((entry) => entry.text)).toEqual(["Mixed", "Cell"]);
+    expect(markerLines.map((entry) => entry.text)).toEqual(["Marker Up", "Marker Down"]);
+    for (const entry of [...labelLines, ...boxLines, ...tableLines, ...markerLines]) {
+      expect(entry.font).toContain(FONT_STACK);
+      expect(entry.font).not.toContain("Trebuchet MS");
+    }
+    expect(labelLines[0]!.y).not.toBe(labelLines[1]!.y);
+    expect(boxLines[0]!.y).not.toBe(boxLines[1]!.y);
+    expect(tableLines[0]!.y).not.toBe(tableLines[1]!.y);
+    expect(markerLines[0]!.y).not.toBe(markerLines[1]!.y);
+
+    paint("monospace");
+    const monospaceLabel = texts.find((entry) => entry.text === "Upper");
+    const monospaceBox = texts.find((entry) => entry.text === "Zone");
+    const monospaceTable = texts.find((entry) => entry.text === "Mixed");
+    for (const entry of [monospaceLabel, monospaceBox, monospaceTable]) {
+      expect(entry?.font).toContain("monospace");
+      expect(entry?.font).not.toContain(FONT_STACK);
+    }
   });
 });

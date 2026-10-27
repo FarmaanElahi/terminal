@@ -1171,7 +1171,7 @@ export class AtlasChart {
     tooltip.setAttribute("role", "tooltip");
     tooltip.hidden = true;
     tooltip.style.cssText =
-      "position:fixed;z-index:30;max-width:320px;padding:5px 8px;border-radius:3px;border:1px solid rgba(127,144,155,.45);box-shadow:0 4px 14px rgba(0,0,0,.28);font:11px/1.35 Avenir,Helvetica,Arial,sans-serif;white-space:pre-wrap;pointer-events:none;";
+      `position:fixed;z-index:30;max-width:320px;padding:5px 8px;border-radius:3px;border:1px solid rgba(127,144,155,.45);box-shadow:0 4px 14px rgba(0,0,0,.28);font:11px/1.35 ${FONT_STACK};white-space:pre-wrap;pointer-events:none;`;
     this.host.appendChild(tooltip);
     this._studyTooltip = tooltip;
   }

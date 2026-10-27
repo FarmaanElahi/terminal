@@ -34,6 +34,13 @@ import type {
   ValueSeriesOutput,
 } from "../types.js";
 import { createStudyTimeline } from "./timeline.js";
+import {
+  studyFontFamily,
+  studyLabelFontSize,
+  studyLabelPresetFontSize,
+  studyLabelTextMetrics,
+  studyTableLayout,
+} from "../../../render/study-text.js";
 
 interface StudyModelChartState {
   layout: ChartLayout;
@@ -644,7 +651,14 @@ function layerBounds(
     } else if (drawing.family === "box") {
       const left = drawing.xloc === "bar_index" ? chart.timeScale.xForIndex(scene.barSpace.startIndex + drawing.left) : xFor(drawing.left);
       const right = drawing.xloc === "bar_index" ? chart.timeScale.xForIndex(scene.barSpace.startIndex + drawing.right) : xFor(drawing.right);
-      if (left !== null && right !== null) points.push({ x: left, y: yForPrice(drawing.top) }, { x: right, y: yForPrice(drawing.bottom) });
+      if (left !== null && right !== null) {
+        const top = yForPrice(drawing.top);
+        const bottom = yForPrice(drawing.bottom);
+        points.push(
+          { x: Math.min(left, right), y: Math.min(top, bottom) },
+          { x: Math.max(left, right), y: Math.max(top, bottom) },
+        );
+      }
     } else if (drawing.family === "label") {
       const x = drawing.xloc === "bar_index" ? chart.timeScale.xForIndex(scene.barSpace.startIndex + drawing.x) : xFor(drawing.x);
       if (x !== null) {
@@ -659,9 +673,17 @@ function layerBounds(
           if (bar !== undefined) y = drawing.yloc === "abovebar" ? yForPrice(bar.h) - 12 : yForPrice(bar.l) + 12;
         }
         const text = drawing.text ?? "";
-        const width = Math.max(8, text.length * 7 + 8);
-        const fontSize = ({ auto: 12, tiny: 9, small: 11, normal: 12, large: 15, huge: 18 } as const)[drawing.size] ?? 12;
-        const height = fontSize + 8;
+        const size = studyLabelFontSize(studyLabelPresetFontSize(drawing.size), chart.timeScale.barSpacing);
+        const metrics = studyLabelTextMetrics(
+          text,
+          size,
+          studyFontFamily(drawing.fontFamily),
+          (line) => line.length * 7,
+          drawing.bold,
+          drawing.italic,
+        );
+        const width = Math.max(8, metrics.textWidth + metrics.stepX * 2);
+        const height = metrics.textHeight + metrics.stepY * 2;
         return { left: x - width / 2, top: y - height - 4, right: x + width / 2, bottom: y + 4 };
       }
     } else if (drawing.family === "polyline") {
@@ -680,7 +702,7 @@ function layerBounds(
   } else if (layer.family === "table") {
     const table = element as DrawingTable;
     const width = Math.min(240, Math.max(80, (chart.layout.plotRight - chart.layout.plotLeft) * 0.4));
-    const height = Math.min(160, Math.max(24, table.rows * 20));
+    const { height } = studyTableLayout(table);
     let left = chart.layout.plotLeft + 8;
     if (table.position.includes("right")) left = chart.layout.plotRight - width - 8;
     else if (table.position.includes("center")) left = chart.layout.plotLeft + (chart.layout.plotRight - chart.layout.plotLeft - width) / 2;

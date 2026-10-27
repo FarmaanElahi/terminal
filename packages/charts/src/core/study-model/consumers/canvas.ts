@@ -21,6 +21,19 @@ import type {
 } from "../types.js";
 import type { StudyRenderLayer, StudyRenderScene, StudyRenderTarget, StudyRenderFamily } from "./renderer.js";
 import { resolveStudyColor } from "../../study-definitions.js";
+import {
+  fitStudyBoxFontSize,
+  studyBoxTextMetrics,
+  studyFont,
+  studyFontFamily,
+  studyLabelFontSize,
+  studyLabelPresetFontSize,
+  studyLabelTextMetrics,
+  studyTableFontSize,
+  studyTableCellMetrics,
+  studyTableLayout,
+  studyTablePresetFontSize,
+} from "../../../render/study-text.js";
 import type { StudyTimeline } from "./timeline.js";
 
 export interface StudyCanvasState {
@@ -261,17 +274,6 @@ function coordToX(
   return state.timeScale.xForIndex(state.scene.barSpace.startIndex + value);
 }
 
-function fontSize(size: "auto" | "tiny" | "small" | "normal" | "large" | "huge" | number): number {
-  if (typeof size === "number") return size;
-  switch (size) {
-    case "tiny": return 9;
-    case "small": return 11;
-    case "large": return 15;
-    case "huge": return 18;
-    default: return 12;
-  }
-}
-
 function setDash(ctx: CanvasRenderingContext2D, style: "solid" | "dashed" | "dotted" | undefined): void {
   if (style === "dashed") ctx.setLineDash([5, 3]);
   else if (style === "dotted") ctx.setLineDash([1, 3]);
@@ -280,6 +282,26 @@ function setDash(ctx: CanvasRenderingContext2D, style: "solid" | "dashed" | "dot
 
 function paintColor(theme: ChartTheme, color: string | undefined, fallback: string): string {
   return color === undefined ? fallback : resolveStudyColor(theme, color);
+}
+
+function measureStudyText(ctx: CanvasRenderingContext2D, text: string, font: string): number {
+  const previous = ctx.font;
+  ctx.font = font;
+  const width = ctx.measureText(text).width;
+  ctx.font = previous;
+  return width;
+}
+
+function paintStudyLines(
+  ctx: CanvasRenderingContext2D,
+  lines: readonly string[],
+  x: number,
+  firstLineCenterY: number,
+  lineStep: number,
+): void {
+  for (let index = 0; index < lines.length; index += 1) {
+    ctx.fillText(lines[index]!, x, firstLineCenterY + index * lineStep);
+  }
 }
 
 function paintBackground(
@@ -537,10 +559,22 @@ function paintMarker(
     );
     if (point.text !== undefined && point.text.length > 0) {
       ctx.fillStyle = paintColor(state.theme, marker.style.textColor, state.theme.text);
-      ctx.font = `11px "Avenir Next", sans-serif`;
+      const metrics = studyLabelTextMetrics(
+        point.text,
+        11,
+        studyFontFamily(undefined),
+        (line, font) => measureStudyText(ctx, line, font),
+      );
+      ctx.font = metrics.font;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(point.text, x, y - 10);
+      paintStudyLines(
+        ctx,
+        metrics.lines,
+        x,
+        y - 10 - (metrics.lines.length - 1) * metrics.lineStep,
+        metrics.lineStep,
+      );
     }
   }
 }
@@ -723,7 +757,7 @@ function paintBand(
   ctx.stroke();
   if (band.label !== undefined) {
     ctx.fillStyle = state.theme.text;
-    ctx.font = '11px "Avenir Next", sans-serif';
+    ctx.font = studyFont(11, studyFontFamily(undefined));
     ctx.textAlign = "left";
     ctx.fillText(band.label, x1 + 4, upper - 4);
   }
@@ -749,7 +783,7 @@ function paintPriceLine(
   ctx.stroke();
   if (priceLine.axisLabel === true) {
     ctx.fillStyle = state.theme.text;
-    ctx.font = '11px "Avenir Next", sans-serif';
+    ctx.font = studyFont(11, studyFontFamily(undefined));
     ctx.textAlign = "right";
     ctx.fillText(priceLine.price.toFixed(2), state.layout.plotRight - 4, y - 4);
   }
@@ -801,27 +835,73 @@ function paintDrawingBox(
   state: StudyCanvasState,
 ): void {
   if (box.xloc === undefined) return;
-  const left = coordToX(state, box.xloc, box.left);
-  const right = coordToX(state, box.xloc, box.right);
-  if (left === null || right === null) return;
-  const top = scale.toY(box.top);
-  const bottom = scale.toY(box.bottom);
+  const rawLeft = coordToX(state, box.xloc, box.left);
+  const rawRight = coordToX(state, box.xloc, box.right);
+  if (rawLeft === null || rawRight === null) return;
+  const rawTop = scale.toY(box.top);
+  const rawBottom = scale.toY(box.bottom);
+  const left = Math.min(rawLeft, rawRight);
+  const right = Math.max(rawLeft, rawRight);
+  const top = Math.min(rawTop, rawBottom);
+  const bottom = Math.max(rawTop, rawBottom);
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
   if (box.bgColor !== undefined) {
     ctx.fillStyle = paintColor(state.theme, box.bgColor, state.theme.bg);
-    ctx.fillRect(left, Math.min(top, bottom), Math.max(1, right - left), Math.max(1, Math.abs(bottom - top)));
+    ctx.fillRect(left, top, width, height);
   }
   if (box.borderColor !== undefined) {
     ctx.strokeStyle = paintColor(state.theme, box.borderColor, state.theme.separator);
     ctx.lineWidth = box.borderWidth;
     setDash(ctx, box.borderStyle);
-    ctx.strokeRect(left, Math.min(top, bottom), Math.max(1, right - left), Math.max(1, Math.abs(bottom - top)));
+    ctx.strokeRect(left, top, width, height);
   }
   if (box.text !== undefined) {
     ctx.fillStyle = paintColor(state.theme, box.textColor, state.theme.text);
-    ctx.font = `${fontSize(box.textSize)}px "Avenir Next", sans-serif`;
+    const family = studyFontFamily(box.fontFamily);
+    const measure = (line: string, font: string): number => measureStudyText(ctx, line, font);
+    const size = box.textSize === "auto"
+      ? fitStudyBoxFontSize(
+        box.text,
+        width,
+        height,
+        family,
+        measure,
+        box.bold,
+        box.italic,
+        box.wrap === true,
+      )
+      : studyTablePresetFontSize(box.textSize);
+    const metrics = studyBoxTextMetrics(
+      box.text,
+      size,
+      family,
+      width,
+      measure,
+      box.bold,
+      box.italic,
+      box.wrap === true,
+    );
+    ctx.font = metrics.font;
     ctx.textAlign = box.hAlign;
     ctx.textBaseline = "middle";
-    ctx.fillText(box.text, (left + right) / 2, (top + bottom) / 2);
+    const textX = box.hAlign === "left"
+      ? left + metrics.padding
+      : box.hAlign === "right"
+        ? right - metrics.padding
+        : (left + right) / 2;
+    const blockHeight = metrics.textHeight;
+    const firstCenter = box.vAlign === "top"
+      ? top + metrics.padding + metrics.fontSize / 2
+      : box.vAlign === "bottom"
+        ? bottom - metrics.padding - blockHeight + metrics.fontSize / 2
+        : top + (height - blockHeight) / 2 + metrics.fontSize / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    paintStudyLines(ctx, metrics.lines, textX, firstCenter, metrics.lineHeight);
+    ctx.restore();
   }
 }
 
@@ -852,9 +932,19 @@ function paintDrawingLabel(
     }
   }
   const text = label.text ?? "";
-  ctx.font = `${fontSize(label.size)}px "Avenir Next", sans-serif`;
-  const width = Math.max(4, ctx.measureText(text).width + 8);
-  const height = fontSize(label.size) + 8;
+  const size = studyLabelFontSize(studyLabelPresetFontSize(label.size), state.timeScale.barSpacing);
+  const family = studyFontFamily(label.fontFamily);
+  const metrics = studyLabelTextMetrics(
+    text,
+    size,
+    family,
+    (line, font) => measureStudyText(ctx, line, font),
+    label.bold,
+    label.italic,
+  );
+  ctx.font = metrics.font;
+  const width = Math.max(4, metrics.textWidth + metrics.stepX * 2);
+  const height = metrics.textHeight + metrics.stepY * 2;
   if (label.noFill !== true) {
     ctx.fillStyle = paintColor(state.theme, label.color, state.theme.drawing);
     ctx.fillRect(x - width / 2, y - height - 4, width, height);
@@ -862,7 +952,13 @@ function paintDrawingLabel(
   ctx.fillStyle = paintColor(state.theme, label.textColor, state.theme.text);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, x, y - height / 2 - 4);
+  paintStudyLines(
+    ctx,
+    metrics.lines,
+    x,
+    y - height - 4 + metrics.stepY + metrics.fontSize / 2,
+    metrics.lineStep,
+  );
 }
 
 function paintPolyline(
@@ -929,22 +1025,11 @@ function paintTable(
   const pane = state.paneForPane(layer.paneId);
   if (pane === null) return;
   const width = Math.min(240, Math.max(80, (state.layout.plotRight - state.layout.plotLeft) * 0.4));
-  const height = Math.min(160, Math.max(24, table.rows * 20));
+  const cellWidth = width / Math.max(1, table.columns);
   let x = state.layout.plotLeft + 8;
   if (table.position.includes("right")) x = state.layout.plotRight - width - 8;
   else if (table.position.includes("center")) x = state.layout.plotLeft + (state.layout.plotRight - state.layout.plotLeft - width) / 2;
-  let y = pane.top + 8;
-  if (table.position.startsWith("middle")) y = pane.top + (pane.height - height) / 2;
-  else if (table.position.startsWith("bottom")) y = pane.bottom - height - 8;
 
-  ctx.fillStyle = paintColor(state.theme, table.bgColor, state.theme.bg);
-  ctx.fillRect(x, y, width, height);
-  ctx.strokeStyle = paintColor(state.theme, table.frameColor, state.theme.separator);
-  ctx.lineWidth = table.frameWidth;
-  ctx.strokeRect(x, y, width, height);
-
-  const cellWidth = width / table.columns;
-  const cellHeight = height / table.rows;
   const mergeAt = (row: number, column: number): { row: number; column: number; columnSpan: number; rowSpan: number } | null => {
     for (const merge of table.merges) {
       if (
@@ -964,6 +1049,18 @@ function paintTable(
     return null;
   };
 
+  const { height, rowHeights, rowTops } = studyTableLayout(table);
+
+  let y = pane.top + 8;
+  if (table.position.startsWith("middle")) y = pane.top + (pane.height - height) / 2;
+  else if (table.position.startsWith("bottom")) y = pane.bottom - height - 8;
+
+  ctx.fillStyle = paintColor(state.theme, table.bgColor, state.theme.bg);
+  ctx.fillRect(x, y, width, height);
+  ctx.strokeStyle = paintColor(state.theme, table.frameColor, state.theme.separator);
+  ctx.lineWidth = table.frameWidth;
+  ctx.strokeRect(x, y, width, height);
+
   for (let row = 0; row < table.rows; row += 1) {
     for (let column = 0; column < table.columns; column += 1) {
       const merge = mergeAt(row, column);
@@ -975,9 +1072,10 @@ function paintTable(
       const spanColumns = merge?.columnSpan ?? 1;
       const spanRows = merge?.rowSpan ?? 1;
       const cx = x + column * cellWidth;
-      const cy = y + row * cellHeight;
+      const cy = y + (rowTops[row] ?? 0);
       const cw = cellWidth * spanColumns;
-      const ch = cellHeight * spanRows;
+      const ch = Array.from({ length: spanRows }, (_, index) => rowHeights[row + index] ?? 0)
+        .reduce((sum, value) => sum + value, 0);
       if (cell.bgColor !== undefined) {
         ctx.fillStyle = paintColor(state.theme, cell.bgColor, state.theme.bg);
         ctx.fillRect(cx, cy, cw, ch);
@@ -988,12 +1086,37 @@ function paintTable(
       ctx.strokeRect(cx, cy, cw, ch);
       if (cell.text !== undefined) {
         ctx.fillStyle = paintColor(state.theme, cell.textColor, state.theme.text);
-        ctx.font = `${fontSize(cell.textSize)}px "Avenir Next", sans-serif`;
+        const size = studyTableFontSize(
+          typeof cell.textSize === "number" ? cell.textSize : studyTablePresetFontSize(cell.textSize),
+        );
+        const metrics = studyTableCellMetrics(
+          cell.text,
+          size,
+          studyFontFamily(cell.fontFamily),
+          table.borderWidth,
+          (line, font) => measureStudyText(ctx, line, font),
+          cell.bold,
+          cell.italic,
+        );
+        ctx.font = metrics.font;
         ctx.textAlign = cell.hAlign;
         ctx.textBaseline = "middle";
-        const textX = cell.hAlign === "left" ? cx + 4 : cell.hAlign === "right" ? cx + cw - 4 : cx + cw / 2;
-        const textY = cell.vAlign === "top" ? cy + 4 : cell.vAlign === "bottom" ? cy + ch - 4 : cy + ch / 2;
-        ctx.fillText(cell.text, textX, textY);
+        const textX = cell.hAlign === "left"
+          ? cx + metrics.padding
+          : cell.hAlign === "right"
+            ? cx + cw - metrics.padding
+            : cx + cw / 2;
+        const firstCenter = cell.vAlign === "top"
+          ? cy + metrics.padding + metrics.fontSize / 2
+          : cell.vAlign === "bottom"
+            ? cy + ch - metrics.padding - metrics.textHeight + metrics.fontSize / 2
+            : cy + (ch - metrics.textHeight) / 2 + metrics.fontSize / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cx, cy, cw, ch);
+        ctx.clip();
+        paintStudyLines(ctx, metrics.lines, textX, firstCenter, metrics.lineHeight);
+        ctx.restore();
       }
     }
   }
@@ -1025,7 +1148,7 @@ function paintTrade(
   ctx.fill();
   if (trade.label !== undefined) {
     ctx.fillStyle = state.theme.text;
-    ctx.font = '10px "Avenir Next", sans-serif';
+    ctx.font = studyFont(10, studyFontFamily(undefined));
     ctx.textAlign = "center";
     ctx.fillText(trade.label, x, y + (trade.side === "buy" ? 14 : -10));
   }

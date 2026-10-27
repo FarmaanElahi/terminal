@@ -21,6 +21,7 @@ import { alertLineChip, alertLineChipVisible } from "../core/alert-line.js";
 import type { AlertLineChip } from "../core/alert-line.js";
 import { MAIN_SCALE_ID, normalizePaneHeights, visiblePaneIds } from "../core/pane-layout.js";
 import { barSlotWidth } from "./bar-width.js";
+import { CHART_FONT_STACK } from "./fonts.js";
 import type { PaneLayoutState } from "../core/pane-layout.js";
 import type {
   Bar,
@@ -55,7 +56,7 @@ export type {
   PriceSeriesPainter,
 } from "./price-series.js";
 
-export const FONT_STACK = '"Avenir Next", Avenir, "Helvetica Neue", Helvetica, Arial, sans-serif';
+export const FONT_STACK = CHART_FONT_STACK;
 
 export type ThemeName = "dark" | "light" | "high-contrast" | "colorblind";
 

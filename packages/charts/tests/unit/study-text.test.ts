@@ -4,6 +4,7 @@ import {
   fitStudyBoxFontSize,
   studyLabelTextMetrics,
   studyTableCellMetrics,
+  studyTableLayout,
 } from "../../src/render/study-text.js";
 
 const measure = (text: string): number => text.length * 7;
@@ -28,6 +29,21 @@ describe("reference platform study text metrics", () => {
     expect(metrics.padding).toBeCloseTo(14 / 3);
     expect(metrics.width).toBeCloseTo(28 + 14 / 3 * 2 + 2);
     expect(metrics.height).toBeCloseTo(14 + 14 / 3 * 2 + 2);
+  });
+
+  it("reserves row height for multiline table cells", () => {
+    const layout = studyTableLayout({
+      rows: 2,
+      columns: 2,
+      borderWidth: 1,
+      cells: [
+        [{ text: "A\nB", textSize: "normal", hAlign: "left", vAlign: "center" }, null],
+        [{ text: "C", textSize: "small", hAlign: "left", vAlign: "center" }, null],
+      ],
+    });
+    expect(layout.height).toBeGreaterThan(40);
+    expect(layout.rowHeights[0]).toBeGreaterThan(layout.rowHeights[1]!);
+    expect(layout.rowTops[1]).toBeCloseTo(layout.rowHeights[0]!);
   });
 
   it("auto-fits box text inside the box bounds", () => {

@@ -16,7 +16,7 @@ Last updated: 2026-10-23 · branch `charts` · code baseline `04411ef` plus the 
 | --- | --- | --- | --- |
 | **P0** | Reference spike complete; production sign-off open | 20 chart types, generic study library, 14 drawing tools, four themes, responsive Meridian shell, 193 unit + 10 integration tests, browser matrix | Signed scope/specs, host adapter, clean-room/legal sign-off, production visual/a11y sign-off |
 | **P1** | Core slice complete; host integration deferred | DataStore/MockFeed/resampling, range cache, in-flight dedupe, 50k fixtures, streaming helper, linear/log/percent scales, manual range, 4-layer renderer, main pane with generic study panes, `AtlasChart` lifecycle, CI | React shell, host adapter v0, production property/race test expansion |
-| **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, main-pane volume band, dark/light/high-contrast/color-blind themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
+| **P2** | 20 of 20 chart types; production exit gate open | `ChartTypeRenderer` contract, prepared-series mappings/cache, Drawdowns, axes/last-price chip collision, main-pane volume band, dark/light themes, P&F density fallback, screenshot matrix | Pixel-diff goldens, full session separators, production performance soak |
 | **P3** | Phase 3 core slice complete; long-tail tools open | Pan/wheel/pinch/axis drag/keyboard crosshair, 14-tool Wave 1, selection/handles/undo/redo, versioned persistence + import/export, focus/aria-live, 10k undo fuzz, 500-drawing stress | Wave 2–4 drawing tools, multi-select/z-order/transactions, legacy drawing import |
 | **P4** | Study/runtime core complete; production sign-off open | 41 native studies with schema/registry/runtime, generic study panes, compare overlays, session helpers, replay foundation, alerts, plugin/runtime seams | Splitters/resizable panes, worker execution, full exchange calendar, profile UX, compare scale controls, production golden/perf sign-off |
 | **P5** | Product-surface slice implemented; host delivery open | Replay controls, price alerts/history, chart templates + state import/export, plugin capability gate, localized formatters, telemetry hook, responsive shell | Host integration, replay alerts, template sharing, CSV/vendor import, plugin execution sandbox, full localization/RTL |
@@ -114,7 +114,7 @@ The spec is the contract used by implementation and tests. It must not quote pro
 - Use it for stakeholder review and as a visual north star for P1/P2.
 
 **Deliverable:** `packages/charts/dist/atlas-chart.html` + screenshots + 193 unit + 10 integration tests.
-**Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light/high-contrast/color-blind, drawings, popover, weekly.
+**Test:** `pnpm --filter @terminal/charts check`; manual review of dark/light, drawings, popover, weekly.
 **Status:** complete in this repo — the spike and local verification are done; the formal performance baseline remains part of the P0 gate.
 
 ### P0-04: Test harness and CI skeleton
@@ -307,7 +307,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 **Completed in this repo:**
 - [x] `ChartTypeRenderer` `prepare`/`paint` contract with per-type options and prepared-series source mappings.
 - [x] 20 of 20 chart types, including Drawdowns and the non-time sequence path (Renko, line break, Kagi, point & figure).
-- [x] Prepared-series cache; basic price/time axes; last-price chip collision avoidance; crosshair chips; generic main-pane volume band and generic RSI study pane; dark/light/high-contrast/color-blind themes.
+- [x] Prepared-series cache; basic price/time axes; last-price chip collision avoidance; crosshair chips; generic main-pane volume band and generic RSI study pane; dark/light themes.
 - [x] Chart-type switching with right-pinned viewport rebase; point & figure density fallback.
 - [ ] Pixel-diff golden matrix, session separators, production performance soak, and formal contrast sign-off.
 
@@ -317,7 +317,7 @@ Nothing in production. The host app gets an integration spike behind a local fla
 - Full price/time axis behavior: tick selection, label collision, precision, last-price chip, session separators, crosshair labels.
 - Volume overlay + separate pane.
 - Legend for raw/derived values, study overlays, compare placeholders.
-- Dark, light, high-contrast, and color-blind-safe palettes.
+- Dark and light palettes.
 - Golden-image suite for each chart type and edge case.
 - Renderer performance instrumentation and budgets.
 
@@ -370,13 +370,13 @@ Each type ships with:
 
 ### P2-05: Theme system
 
-- Resolve tokens for dark/light/high-contrast/color-blind.
+- Resolve tokens for dark/light.
 - CSS variable export for shell; resolved objects for canvas.
 - Contrast validation tests.
 - Theme switch transaction; no stale colors in caches.
 - Optional brand token injection via host.
 
-**Status:** partial — dark/light/high-contrast/color-blind-safe palettes and contrast unit tests exist; CSS variable export, host token injection, and a formal visual sign-off remain open.
+**Status:** partial — dark/light palettes and contrast unit tests exist; CSS variable export, host token injection, and a formal visual sign-off remain open.
 
 ### P2-06: Visual regression and renderer performance
 
@@ -402,7 +402,7 @@ Each type ships with:
 - [ ] Axis behavior under log/percent scales passes; zero/negative inputs handled explicitly.
 - [ ] Reset/DPR/resize/theme changes don't leak or produce blank frames.
 - [ ] Candle chart at 50k bars meets the p95 frame budget; 10k at 8ms.
-- [x] High-contrast and color-blind palettes meet the agreed text/chip contrast targets; hue-separation is documented.
+- [x] Dark and light palettes meet the agreed text/chip contrast targets.
 - [ ] Visual diffs are within threshold; diffs reviewed and artifacts stored. *(Screenshot matrix exists; pixel-diff baseline is pending.)*
 
 ## What changes in the existing app at P2

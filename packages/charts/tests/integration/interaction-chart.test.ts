@@ -133,16 +133,24 @@ describe("chart gesture wiring", () => {
   });
 
   it("keeps the right edge for plain wheel and anchors Mod wheel at the cursor", () => {
+    // Settle any resize/layout frame still queued by chart construction before
+    // capturing the baseline. A late frame between capture and wheel would
+    // change barSpacing and invalidate the semantic 1.1x assertion below.
+    flushAnimationFrames();
+    flushAnimationFrames();
     const before = chart.timeScale.barSpacing;
     const rightBefore = chart.timeScale.firstBar + chart.timeScale.visibleCount;
     wheel(chart, plot.midX, plot.midY, { deltaY: -100 });
+    flushAnimationFrames();
     expect(chart.timeScale.barSpacing).toBeCloseTo(before * 1.1, 6);
     expect(chart.timeScale.firstBar + chart.timeScale.visibleCount).toBeCloseTo(rightBefore, 6);
 
     chart.setViewport({ firstBar: 100, barSpacing: 10 });
     flushAnimationFrames();
+    flushAnimationFrames();
     const indexBefore = chart.timeScale.indexForX(plot.midX);
-    wheel(chart, plot.midX, plot.midY, { deltaY: -100, metaKey: true });
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, ctrlKey: true, metaKey: true });
+    flushAnimationFrames();
     expect(chart.timeScale.indexForX(plot.midX)).toBeCloseTo(indexBefore, 0);
   });
 

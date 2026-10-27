@@ -62,6 +62,34 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
+const workspaceResult = await build({
+  entryPoints: [new URL("workspace-main.js", root).pathname],
+  bundle: true,
+  format: "iife",
+  target: ["es2020"],
+  write: false,
+  sourcemap: false,
+  minify: true,
+  legalComments: "none",
+});
+const workspaceJs = workspaceResult.outputFiles[0].text;
+const workspaceHtml = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Atlas workspace — package demo</title>
+<style>${css}</style>
+</head>
+<body>
+<div id="app"></div>
+<script>${workspaceJs}</script>
+</body>
+</html>`;
+
 await mkdir(outDir, { recursive: true });
 await writeFile(new URL("atlas-chart.html", outDir), html);
+await writeFile(new URL("atlas-workspace.html", outDir), workspaceHtml);
 console.log(`built dist/atlas-chart.html — ${(html.length / 1024).toFixed(1)} KiB`);
+console.log(`built dist/atlas-workspace.html — ${(workspaceHtml.length / 1024).toFixed(1)} KiB`);

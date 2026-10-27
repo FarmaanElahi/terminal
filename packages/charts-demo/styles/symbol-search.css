@@ -1,5 +1,5 @@
 /* Symbol search palette. Every surface, border, and state color resolves from
-   the app theme tokens so dark, light, high-contrast, and colorblind themes all
+   the app theme tokens so dark and light themes all
    inherit the same component styles. */
 
 .symbol-search {

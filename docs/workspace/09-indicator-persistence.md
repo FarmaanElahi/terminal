@@ -29,15 +29,17 @@ A stored instance contains:
 
 - The host owns the script/source library.
 - The workspace stores only the script id, version, and instance state.
-- On restore, the workspace asks the host/registry to resolve each script id.
+- On restore, the workspace asks the host-supplied `AtlasWorkspaceOptions.scriptResolver` to resolve each script id.
+- The resolver is injected per workspace through construction; there is no global resolver registry.
 - The host may resolve synchronously or asynchronously before the workspace is ready.
+- If no resolver is supplied, custom script indicators are skipped with a warning; native indicators continue to restore.
 
 ## Restore behavior
 
 - Resolve native indicators directly from the chart engine.
-- Resolve custom scripts by id and version.
-- If the script id is missing, skip that indicator and emit a warning.
-- If the version is missing or incompatible, skip and emit a warning unless the host supplies a compatible resolved script.
+- Resolve custom scripts by id and version through the injected resolver.
+- If the resolver is absent, returns null, or throws, skip that indicator and emit a warning.
+- If the version is missing or incompatible, the resolver returns null and the indicator is skipped with a warning unless the host supplies a compatible resolution.
 - A skipped indicator is not fatal to the cell or workspace.
 - Restored indicators do not enter the undo history.
 - Restore completes before `whenReady()` resolves when the host can resolve synchronously. Async resolution may complete afterward and emit `state:changed`.

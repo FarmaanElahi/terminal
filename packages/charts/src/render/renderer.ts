@@ -58,9 +58,9 @@ export type {
 
 export const FONT_STACK = CHART_FONT_STACK;
 
-export type ThemeName = "dark" | "light" | "high-contrast" | "colorblind";
+export type ThemeName = "dark" | "light";
 
-export const THEME_NAMES: readonly ThemeName[] = ["dark", "light", "high-contrast", "colorblind"];
+export const THEME_NAMES: readonly ThemeName[] = ["dark", "light"];
 
 export const THEMES: Record<ThemeName, ChartTheme> = {
   dark: {
@@ -124,68 +124,6 @@ export const THEMES: Record<ThemeName, ChartTheme> = {
     drawingAlt: "#3F6FA3",
     chip: "#E6DFD2",
     chipText: "#20272C",
-  },
-  "high-contrast": {
-    bg: "#000000",
-    axis: "#040506",
-    grid: "#2B3038",
-    separator: "#6B7280",
-    text: "#FFFFFF",
-    muted: "#C8D0D8",
-    faint: "#8B97A3",
-    up: "#4DFFB8",
-    down: "#FF6B6B",
-    upSoft: "rgba(77,255,184,0.24)",
-    downSoft: "rgba(255,107,107,0.24)",
-    accent: "#FFD166",
-    accentSoft: "rgba(255,209,102,0.18)",
-    accentText: "#000000",
-    series: "#7DE3FF",
-    seriesSoft: "rgba(125,227,255,0.18)",
-    crosshair: "#FFFFFF",
-    crosshairBg: "#26323B",
-    sma20: "#FFD166",
-    sma50: "#9BB8FF",
-    bbLine: "rgba(155,184,255,0.75)",
-    bbFill: "rgba(155,184,255,0.10)",
-    rsi: "#E5B8FF",
-    rsiFill: "rgba(229,184,255,0.12)",
-    selection: "rgba(255,209,102,0.55)",
-    drawing: "#FFD166",
-    drawingAlt: "#7DE3FF",
-    chip: "#26323B",
-    chipText: "#FFFFFF",
-  },
-  colorblind: {
-    bg: "#0B1014",
-    axis: "#080D11",
-    grid: "#22303A",
-    separator: "#3A4A56",
-    text: "#E8EEF2",
-    muted: "#8FA4B2",
-    faint: "#617887",
-    up: "#56B4E9",
-    down: "#E69F00",
-    upSoft: "rgba(86,180,233,0.22)",
-    downSoft: "rgba(230,159,0,0.22)",
-    accent: "#F0E442",
-    accentSoft: "rgba(240,228,66,0.14)",
-    accentText: "#11150A",
-    series: "#56B4E9",
-    seriesSoft: "rgba(86,180,233,0.16)",
-    crosshair: "#A9B8C2",
-    crosshairBg: "#26323B",
-    sma20: "#F0E442",
-    sma50: "#CC79A7",
-    bbLine: "rgba(204,121,167,0.65)",
-    bbFill: "rgba(204,121,167,0.09)",
-    rsi: "#009E73",
-    rsiFill: "rgba(0,158,115,0.10)",
-    selection: "rgba(240,228,66,0.40)",
-    drawing: "#F0E442",
-    drawingAlt: "#56B4E9",
-    chip: "#26323B",
-    chipText: "#E8EEF2",
   },
 };
 

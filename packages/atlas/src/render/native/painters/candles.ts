@@ -1,4 +1,4 @@
-import type { RenderScene } from "../../../core/ports/IChartRenderer.js";
+import type { RendererLayout, RenderScene } from "../../../core/ports/IChartRenderer.js";
 import type { IRenderBackend } from "../backend/IRenderBackend.js";
 import type { NativeTheme } from "../theme.js";
 import type { NativeProjection } from "./projection.js";
@@ -6,10 +6,11 @@ import type { NativeProjection } from "./projection.js";
 export function paintCandles(
   backend: IRenderBackend,
   scene: RenderScene,
+  layout: RendererLayout,
   projection: NativeProjection,
   theme: NativeTheme,
 ): void {
-  const plot = scene.layout.plot;
+  const plot = layout.plot;
   const count = projection.to - projection.from + 1;
   const spacing = plot.width / count;
   const bodyWidth = Math.max(1, Math.floor(spacing * 0.68));

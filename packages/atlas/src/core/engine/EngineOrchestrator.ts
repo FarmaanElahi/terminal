@@ -41,7 +41,6 @@ export class EngineOrchestrator {
   private readonly readyPromise: Promise<void>;
 
   private _bars: readonly Bar[] = [];
-  private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private destroyed = false;
 
   constructor(
@@ -88,7 +87,6 @@ export class EngineOrchestrator {
 
   resize(size: RendererSize): void {
     if (this.destroyed) return;
-    this.size = size;
     this.renderer.resize(size);
     this.render(FULL_INVALIDATION);
   }
@@ -143,7 +141,6 @@ export class EngineOrchestrator {
     return this.sceneBuilder.build({
       bars: this._bars,
       visibleRange: null,
-      size: this.size,
       revision: this.revision,
     });
   }

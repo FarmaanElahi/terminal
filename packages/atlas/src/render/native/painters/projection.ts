@@ -1,4 +1,4 @@
-import type { RenderScene } from "../../../core/ports/IChartRenderer.js";
+import type { RendererLayout, RenderScene } from "../../../core/ports/IChartRenderer.js";
 import type { Bar } from "../../../core/types.js";
 
 export interface NativeTimeTick {
@@ -17,7 +17,7 @@ export interface NativeProjection {
   yForPrice(price: number): number;
 }
 
-export function createProjection(scene: RenderScene): NativeProjection | null {
+export function createProjection(scene: RenderScene, layout: RendererLayout): NativeProjection | null {
   const range = scene.visibleRange;
   if (!range || range.to < range.from || scene.bars.length === 0) return null;
 
@@ -39,7 +39,7 @@ export function createProjection(scene: RenderScene): NativeProjection | null {
   min -= padding;
   max += padding;
 
-  const plot = scene.layout.plot;
+  const plot = layout.plot;
   const count = to - from + 1;
   const spacing = plot.width / count;
 

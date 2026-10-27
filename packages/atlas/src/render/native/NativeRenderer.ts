@@ -1,4 +1,5 @@
 import type {
+  RendererLayout,
   RenderScene,
   IChartRenderer,
   RendererCapabilities,
@@ -14,6 +15,7 @@ import { paintAxes } from "./painters/axes.js";
 import { paintCandles } from "./painters/candles.js";
 import { paintGrid } from "./painters/grid.js";
 import { createProjection } from "./painters/projection.js";
+import { computeChartLayout } from "./layout.js";
 import { NATIVE_THEMES } from "./theme.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 
@@ -49,6 +51,7 @@ export class NativeRenderer implements IChartRenderer {
   private surface: RenderSurface | null = null;
   private _theme: AtlasTheme = "dark";
   private lastScene: RenderScene | null = null;
+  private layout: RendererLayout | null = null;
   private frames = 0;
   private lastFrameMs = 0;
 
@@ -63,11 +66,13 @@ export class NativeRenderer implements IChartRenderer {
       dpr: devicePixelRatio(),
     };
     this.surface = this.backend.createSurface("chart", container, size);
+    this.layout = computeChartLayout(size.width, size.height);
   }
 
   resize(size: RendererSize): void {
     if (!this.surface) return;
     this.backend.resizeSurface(this.surface, size);
+    this.layout = computeChartLayout(size.width, size.height);
   }
 
   render(scene: RenderScene, invalidation?: RenderInvalidation): RendererFrame {
@@ -83,11 +88,12 @@ export class NativeRenderer implements IChartRenderer {
       const theme = NATIVE_THEMES[this._theme];
       this.backend.begin(this.surface);
       this.backend.clear(theme.background);
-      const projection = createProjection(scene);
-      if (projection) {
-        paintGrid(this.backend, scene, projection, theme);
-        paintCandles(this.backend, scene, projection, theme);
-        paintAxes(this.backend, scene, projection, theme);
+      const layout = this.layout;
+      const projection = layout ? createProjection(scene, layout) : null;
+      if (layout && projection) {
+        paintGrid(this.backend, layout, projection, theme);
+        paintCandles(this.backend, scene, layout, projection, theme);
+        paintAxes(this.backend, layout, projection, theme);
       }
       this.backend.end();
     }

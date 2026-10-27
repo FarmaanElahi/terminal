@@ -1,4 +1,4 @@
-import type { RendererLayout, RendererRect } from "../ports/IChartRenderer.js";
+import type { RendererLayout, RendererRect } from "../../core/ports/IChartRenderer.js";
 
 const TOP = 8;
 const TIME_AXIS_H = 28;

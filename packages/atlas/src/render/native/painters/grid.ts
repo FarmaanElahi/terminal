@@ -1,15 +1,15 @@
-import type { RenderScene } from "../../../core/ports/IChartRenderer.js";
+import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { IRenderBackend } from "../backend/IRenderBackend.js";
 import type { NativeTheme } from "../theme.js";
 import type { NativeProjection } from "./projection.js";
 
 export function paintGrid(
   backend: IRenderBackend,
-  scene: RenderScene,
+  layout: RendererLayout,
   projection: NativeProjection,
   theme: NativeTheme,
 ): void {
-  const { plot, priceAxis, timeAxis } = scene.layout;
+  const { plot, priceAxis, timeAxis } = layout;
 
   backend.setFill(theme.axis);
   backend.fillRect(priceAxis.left, priceAxis.top, priceAxis.width, priceAxis.height);

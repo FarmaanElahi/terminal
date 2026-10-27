@@ -1,6 +1,5 @@
 import type { RenderScene } from "../ports/IChartRenderer.js";
-import { computeChartLayout } from "../layout/chart-layout.js";
-import type { Bar, RendererSize, VisibleRange } from "../types.js";
+import type { Bar, VisibleRange } from "../types.js";
 
 const DEFAULT_VISIBLE_BARS = 120;
 
@@ -8,24 +7,19 @@ const DEFAULT_VISIBLE_BARS = 120;
 export interface SceneState {
   bars: readonly Bar[];
   visibleRange: VisibleRange | null;
-  size: RendererSize;
   revision: number;
 }
 
 /**
- * Pure state -> scene projection. It holds references; it does not copy bars
- * or build per-frame objects. Panes, series, studies, drawings, and overlays
- * are added here as their capabilities land.
+ * Pure state -> content projection. Pixel layout is renderer-owned and is not
+ * part of this builder. It holds references; it does not copy bars.
  */
 export class SceneBuilder {
   build(state: SceneState): RenderScene {
-    const layout = computeChartLayout(state.size.width, state.size.height);
     return {
       bars: state.bars,
       visibleRange: state.visibleRange ?? defaultVisibleRange(state.bars),
       revision: state.revision,
-      layout,
-      panes: layout.panes,
     };
   }
 }

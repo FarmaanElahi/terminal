@@ -105,8 +105,6 @@ export interface RenderScene {
   bars: readonly Bar[];
   visibleRange: VisibleRange | null;
   revision: number;
-  layout: RendererLayout;
-  panes: readonly RendererPaneLayout[];
 }
 
 export interface RendererFrame {

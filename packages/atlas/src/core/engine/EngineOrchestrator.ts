@@ -130,7 +130,7 @@ export class EngineOrchestrator {
     if (this.destroyed) return;
     this._bars = bars;
     this.revision += 1;
-    this.render({ data: true, overlay: true });
+    this.render({ grid: true, data: true, overlay: true });
     this.events.emit("bars:loaded", { bars });
     if (initial) this.events.emit("ready", { bars });
   }

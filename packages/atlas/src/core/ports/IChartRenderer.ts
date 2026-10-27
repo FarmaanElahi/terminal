@@ -74,6 +74,8 @@ export interface RendererStats {
 }
 
 /** Dirty channels. Absent members mean "unchanged". */
+export type RenderLayer = "grid" | "data" | "drawings" | "overlay";
+
 export interface RenderInvalidation {
   grid?: boolean;
   data?: boolean;

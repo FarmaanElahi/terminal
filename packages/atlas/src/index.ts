@@ -23,6 +23,7 @@ export type {
   ChartState,
   IChartRenderer,
   RenderInvalidation,
+  RenderLayer,
   RendererCapabilities,
   RendererEventMap,
   RendererFrame,

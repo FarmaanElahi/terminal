@@ -31,9 +31,12 @@ export type {
   RendererLabel,
   RendererLayout,
   RendererPaneLayout,
+  RendererPaneRect,
+  RendererPaneScale,
   RendererPoint,
   RendererRect,
   RendererScaleHit,
+  RendererStudyPane,
 } from "./core/ports/IChartRenderer.js";
 export {
   RENDER_LAYER_ALL,

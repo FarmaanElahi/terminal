@@ -20,18 +20,61 @@ export interface RendererRect {
   height: number;
 }
 
-export interface RendererPaneLayout {
-  id: string;
-  rect: RendererRect;
+export interface RendererPaneRect {
+  top: number;
+  bottom: number;
+  height: number;
 }
 
-/** Pixel layout owned by the renderer: surface, plot, and pane rectangles. */
+export interface RendererPaneScale extends RendererPaneRect {
+  id: string;
+  side: "left" | "right";
+  mode: "price" | "percent" | "bounded" | "volume";
+  log: boolean;
+  min: number | null;
+  max: number | null;
+  domain: "price" | "ratio" | "volume" | "bounded" | "flag";
+  format: "price" | "percent" | "volume" | "number";
+  axisVisible: boolean;
+  axisX: number;
+  axisWidth: number;
+}
+
+export interface RendererPaneLayout extends RendererPaneRect {
+  id: string;
+  main: boolean;
+  collapsed: boolean;
+  visible: boolean;
+  studyIds: readonly string[];
+  scales: readonly RendererPaneScale[];
+  plotLeft: number;
+  plotRight: number;
+}
+
+export interface RendererStudyPane extends RendererPaneRect {
+  id: string;
+  title: string;
+}
+
+/** Full pixel layout owned by the renderer: panes, plot, axes, and chrome. */
 export interface RendererLayout {
-  surface: RendererRect;
-  plot: RendererRect;
-  priceAxis: RendererRect;
-  timeAxis: RendererRect;
+  width: number;
+  height: number;
+  top: number;
+  plotLeft: number;
+  plotRight: number;
+  plotWidth: number;
+  plotBottom: number;
+  priceAxisW: number;
+  leftAxisW: number;
+  rightAxisW: number;
+  timeAxisH: number;
+  main: RendererPaneRect;
+  studyPanes: readonly RendererStudyPane[];
   panes: readonly RendererPaneLayout[];
+  volumeHeight: number;
+  scrollExtent?: number;
+  paneScrollTop?: number;
 }
 
 export type RendererHitKind =

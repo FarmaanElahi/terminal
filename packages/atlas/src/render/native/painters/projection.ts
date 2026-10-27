@@ -40,9 +40,9 @@ export function createProjection(scene: RenderScene, layout: RendererLayout): Na
   min -= padding;
   max += padding;
 
-  const plot = layout.plot;
+  const { plotLeft, plotWidth, main } = layout;
   const count = to - from + 1;
-  const spacing = plot.width / count;
+  const spacing = plotWidth / count;
 
   return {
     from,
@@ -51,11 +51,11 @@ export function createProjection(scene: RenderScene, layout: RendererLayout): Na
     priceMax: max,
     priceTicks: makePriceTicks(min, max, 5),
     timeTicks: makeTimeTicks(scene.bars, from, to, 5, (index) =>
-      plot.left + (index - from + 0.5) * spacing,
+      plotLeft + (index - from + 0.5) * spacing,
     ),
-    xForIndex: (index) => plot.left + (index - from + 0.5) * spacing,
+    xForIndex: (index) => plotLeft + (index - from + 0.5) * spacing,
     yForPrice: (price) =>
-      plot.top + ((max - price) / (max - min)) * plot.height,
+      main.top + ((max - price) / (max - min)) * main.height,
   };
 }
 

@@ -6,9 +6,14 @@ describe("computeChartLayout", () => {
   it("reserves the price and time axis bands around the plot", () => {
     const layout = computeChartLayout(800, 600);
 
-    expect(layout.plot.width).toBe(736);
-    expect(layout.priceAxis.left).toBe(736);
-    expect(layout.timeAxis.top).toBe(572);
+    expect(layout.plotWidth).toBe(736);
+    expect(layout.priceAxisW).toBe(64);
+    expect(layout.leftAxisW).toBe(0);
+    expect(layout.rightAxisW).toBe(64);
+    expect(layout.plotRight).toBe(736);
+    expect(layout.plotBottom).toBe(572);
+    expect(layout.main.bottom).toBe(572);
     expect(layout.panes[0]?.id).toBe("main");
+    expect(layout.panes[0]?.scales[0]?.axisX).toBe(736);
   });
 });

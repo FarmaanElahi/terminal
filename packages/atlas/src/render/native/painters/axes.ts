@@ -8,7 +8,7 @@ export function paintAxes(
   projection: NativeProjection,
   theme: NativeTheme,
 ): void {
-  const { plot, priceAxis, timeAxis } = layout;
+  const { plotRight, plotBottom, main } = layout;
 
   ctx.font = theme.font;
   ctx.fillStyle = theme.muted;
@@ -17,14 +17,14 @@ export function paintAxes(
   ctx.textBaseline = "middle";
   for (const price of projection.priceTicks) {
     const y = projection.yForPrice(price);
-    if (y < plot.top + 6 || y > plot.top + plot.height - 6) continue;
-    ctx.fillText(formatPrice(price), priceAxis.left + 5, y);
+    if (y < main.top + 6 || y > main.bottom - 6) continue;
+    ctx.fillText(formatPrice(price), plotRight + 5, y);
   }
 
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const tick of projection.timeTicks) {
-    ctx.fillText(tick.label, tick.x, timeAxis.top + 6);
+    ctx.fillText(tick.label, tick.x, plotBottom + 6);
   }
 }
 

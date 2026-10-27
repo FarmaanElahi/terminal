@@ -10,9 +10,8 @@ export function paintCandles(
   projection: NativeProjection,
   theme: NativeTheme,
 ): void {
-  const plot = layout.plot;
   const count = projection.to - projection.from + 1;
-  const spacing = plot.width / count;
+  const spacing = layout.plotWidth / count;
   const bodyWidth = Math.max(1, Math.floor(spacing * 0.68));
 
   ctx.lineWidth = 1;

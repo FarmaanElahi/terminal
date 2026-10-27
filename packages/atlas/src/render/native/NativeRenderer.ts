@@ -19,8 +19,8 @@ import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
-import { computeChartLayout } from "./layout.js";
-import { Scheduler } from "./scheduler.js";
+import { computeChartLayout } from "./core/layout.js";
+import { Scheduler } from "./core/scheduler.js";
 
 /** Bottom-to-top. A repaint starts at one layer and continues up. */
 const LAYERS: readonly RenderLayer[] = [

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { computeChartLayout } from "../src/render/native/layout.js";
+import { computeChartLayout } from "../src/render/native/core/layout.js";
 
 describe("computeChartLayout", () => {
   it("reserves the price and time axis bands around the plot", () => {

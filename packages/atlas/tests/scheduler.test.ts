@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Scheduler } from "../src/render/native/scheduler.js";
+import { Scheduler } from "../src/render/native/core/scheduler.js";
 
 afterEach(() => {
   vi.useRealTimers();

@@ -3,7 +3,7 @@ import type {
   RendererPaneLayout,
   RendererPaneScale,
   RendererStudyPane,
-} from "../../core/ports/IChartRenderer.js";
+} from "../../../core/ports/IChartRenderer.js";
 
 const TOP = 8;
 const TIME_AXIS_H = 28;

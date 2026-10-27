@@ -269,6 +269,11 @@ export class WorkspaceHeader {
       workspace.on("workspace:switched", () => this.refresh()),
       workspace.on("state:changed", () => this.refresh()),
       workspace.on("theme:changed", ({ theme }) => this.setTheme(theme)),
+      workspace.on("replay:start", () => this.refreshReplayState()),
+      workspace.on("replay:step", () => this.refreshReplayState()),
+      workspace.on("replay:tick", () => this.refreshReplayState()),
+      workspace.on("replay:pause", () => this.refreshReplayState()),
+      workspace.on("replay:stop", () => this.refreshReplayState()),
     );
 
     this.layoutPicker.setEnabled(!workspace.isSingleChartMode());
@@ -297,6 +302,10 @@ export class WorkspaceHeader {
     this.syncActiveChart(chart);
     this.refreshUndoRedo();
     this.renderWidgetActions();
+    if (this.openPopover === "replay") this.renderReplayPopover();
+  }
+
+  private refreshReplayState(): void {
     if (this.openPopover === "replay") this.renderReplayPopover();
   }
 

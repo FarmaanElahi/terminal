@@ -30,6 +30,7 @@ import { resolveWorkspaceOptions } from "./options.js";
 import type { AtlasWorkspaceOptions, ResolvedWorkspaceOptions } from "./options.js";
 import { WorkspacePicker } from "./picker.js";
 import type { WorkspaceReplayController } from "./replay.js";
+import { WorkspaceReplay } from "./replay-controller.js";
 import {
   cloneWorkspaceState,
   createDefaultCellState,
@@ -47,7 +48,7 @@ import type {
 import { isThemeName } from "./theme.js";
 import type { ThemeName } from "./theme.js";
 import type { Unsubscribe, WorkspaceCell } from "./types.js";
-import { createDocksStub, createReplayStub } from "./stubs.js";
+import { createDocksStub } from "./stubs.js";
 
 const ROOT_CLASS = "atlas-workspace";
 const LOADING_CLASS = "atlas-workspace__loading";
@@ -89,6 +90,7 @@ export class AtlasWorkspace {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private keymapController: WorkspaceKeymapController | null = null;
+  private replayController: WorkspaceReplay | null = null;
   private loading: HTMLElement | null = null;
   private body: HTMLElement | null = null;
   private suppressSync = 0;
@@ -152,7 +154,13 @@ export class AtlasWorkspace {
     });
     this.keymap = this.keymapController;
     this.docks = createDocksStub(this);
-    this.replay = createReplayStub(this);
+    this.replayController = new WorkspaceReplay({
+      workspace: this,
+      onEvent: (event, state) => {
+        this.emitter.emit(event, { state });
+      },
+    });
+    this.replay = this.replayController;
 
     this.readyPromise = Promise.resolve().then(() => this.initializeWorkspace());
     // A caller may never observe readiness when setup fails; mark the rejection
@@ -327,6 +335,7 @@ export class AtlasWorkspace {
     this.header?.refresh();
     const cell = this.runtimeCells.get(id);
     if (cell) this.emitter.emit("cell:active", { cell });
+    this.replayController?.syncActiveCell();
     this.scheduleStateChange();
   }
 
@@ -457,6 +466,8 @@ export class AtlasWorkspace {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.replayController?.destroy();
+    this.replayController = null;
     this.destroyRuntimeCells();
     this.flushState();
     this.destroyed = true;
@@ -518,6 +529,7 @@ export class AtlasWorkspace {
 
   private async activateWorkspace(id: string): Promise<void> {
     if (this.destroyed) return;
+    this.replayController?.stop();
     if (this.activeWorkspaceId && this.activeWorkspaceId !== id) {
       this.destroyRuntimeCells();
       this.flushState();
@@ -541,6 +553,7 @@ export class AtlasWorkspace {
       this.center?.appendChild(this.grid.element);
     }
     this.refreshGrid();
+    this.replayController?.syncCells();
     if (!this.dockController && this.main) {
       this.dockController = new WorkspaceDockController({
         workspace: this,
@@ -678,6 +691,7 @@ export class AtlasWorkspace {
       }
     }
     this.grid?.setCells(visible);
+    this.replayController?.syncCells();
   }
 
   private refreshActiveVisuals(): void {
@@ -818,9 +832,11 @@ export class AtlasWorkspace {
   private handleCellLoading(cell: WorkspaceCellImpl, loading: boolean): void {
     if (loading) return;
     const pending = this.pendingSync.get(cell.id);
-    if (!pending) return;
-    this.pendingSync.delete(cell.id);
-    for (const action of pending.values()) action();
+    if (pending) {
+      this.pendingSync.delete(cell.id);
+      for (const action of pending.values()) action();
+    }
+    this.replayController?.syncCells();
   }
 
   private visibleCells(): WorkspaceCellImpl[] {

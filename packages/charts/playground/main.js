@@ -54,39 +54,189 @@ const ICON = {
   </svg>`,
 };
 
-registerDockPanel({
-  id: "playground.session",
-  placement: "right",
-  title: "Session",
-  icon: "list",
-  size: 300,
-  minSize: 220,
-  maxSize: 560,
-  resizable: true,
-  pinnable: true,
-  maximizable: true,
-  mount(context, body, header) {
-    const title = document.createElement("div");
-    title.className = "playground-panel__title";
-    title.textContent = "Workspace session";
-    const note = document.createElement("p");
-    note.className = "playground-panel__note";
-    note.textContent = "Docked by the workspace package. Shows the active cell across the shared grid.";
-    const active = document.createElement("div");
-    active.className = "playground-panel__active";
-    active.textContent = `${context.activeCell.id} · ${context.activeCell.symbol} · ${context.activeCell.timeframe}`;
-    body.append(title, note, active);
-    return {
-      onActiveCell(cell) {
-        active.textContent = `${cell.id} · ${cell.symbol} · ${cell.timeframe}`;
+function registerSessionPanel(feedMode, feedLabel) {
+  registerDockPanel({
+    id: "playground.session",
+    placement: "right",
+    title: "Session",
+    icon: "list",
+    size: 320,
+    minSize: 220,
+    maxSize: 560,
+    resizable: true,
+    pinnable: true,
+    maximizable: true,
+    mount(context, body, header) {
+      const panel = document.createElement("section");
+      panel.className = "playground-session";
+      panel.dataset.playgroundSession = "";
+      panel.dataset.playgroundFeedMode = feedMode;
+      panel.innerHTML = `
+        <div class="playground-session__lead">
+          <div class="playground-session__cell-line">
+            <span>Active cell</span>
+            <span class="playground-session__cell" data-playground-session-cell></span>
+          </div>
+          <div class="playground-session__symbol" data-playground-session-symbol></div>
+          <div class="playground-session__meta" data-playground-session-meta></div>
+        </div>
+        <dl class="playground-session__facts">
+          <div class="playground-session__row">
+            <dt>Feed</dt>
+            <dd class="playground-session__feed-value">
+              <span class="playground-session__dot" aria-hidden="true"></span>
+              <span data-playground-session-feed></span>
+            </dd>
+          </div>
+          <div class="playground-session__row">
+            <dt>Layout</dt>
+            <dd data-playground-session-layout></dd>
+          </div>
+          <div class="playground-session__row">
+            <dt>Replay</dt>
+            <dd data-playground-session-replay></dd>
+          </div>
+          <div class="playground-session__row">
+            <dt>Workspace</dt>
+            <dd data-playground-session-workspace></dd>
+          </div>
+        </dl>
+        <section class="playground-session__roster" aria-label="Workspace cells">
+          <div class="playground-session__roster-head">
+            <span>Cells</span>
+            <span data-playground-session-cells></span>
+          </div>
+          <div class="playground-session__roster-list" data-playground-session-roster></div>
+        </section>
+        <div class="playground-session__hint">
+          <kbd>?</kbd>
+          <span>Keyboard shortcuts</span>
+        </div>
+      `;
+      body.appendChild(panel);
+      const cellValue = panel.querySelector("[data-playground-session-cell]");
+      const symbolValue = panel.querySelector("[data-playground-session-symbol]");
+      const metaValue = panel.querySelector("[data-playground-session-meta]");
+      const feedValue = panel.querySelector("[data-playground-session-feed]");
+      const layoutValue = panel.querySelector("[data-playground-session-layout]");
+      const replayValue = panel.querySelector("[data-playground-session-replay]");
+      const workspaceValue = panel.querySelector("[data-playground-session-workspace]");
+      const cellsValue = panel.querySelector("[data-playground-session-cells]");
+      const roster = panel.querySelector("[data-playground-session-roster]");
+      const rosterRows = new Map();
+      let activeCell = context.activeCell;
+
+      const updateRoster = (activeId) => {
+        for (const [id, row] of rosterRows) {
+          const active = id === activeId;
+          row.dataset.active = active ? "true" : "false";
+          row.setAttribute("aria-pressed", active ? "true" : "false");
+        }
+      };
+      const updateRosterAvailability = (visibleCount) => {
+        let index = 0;
+        for (const row of rosterRows.values()) {
+          const visible = index < visibleCount;
+          row.disabled = !visible;
+          row.setAttribute("aria-disabled", visible ? "false" : "true");
+          index += 1;
+        }
+      };
+      const renderRoster = () => {
+        if (!roster) return;
+        roster.replaceChildren();
+        rosterRows.clear();
+        for (const cell of context.workspace.cells()) {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "playground-session__roster-row";
+          row.dataset.playgroundSessionRosterCell = cell.id;
+          const id = document.createElement("span");
+          id.className = "playground-session__roster-id";
+          id.textContent = cell.id;
+          const symbol = document.createElement("span");
+          symbol.className = "playground-session__roster-symbol";
+          symbol.textContent = cell.symbol;
+          const timeframe = document.createElement("span");
+          timeframe.className = "playground-session__roster-timeframe";
+          timeframe.textContent = cell.timeframe;
+          row.append(id, symbol, timeframe);
+          row.addEventListener("click", () => {
+            if (context.workspace.activeCell.id !== cell.id) {
+              context.workspace.setActiveCell(cell.id);
+            }
+          });
+          roster.appendChild(row);
+          rosterRows.set(cell.id, row);
+        }
+        updateRoster(activeCell.id);
+      };
+      const renderActive = (cell) => {
+        activeCell = cell;
+        if (cellValue) cellValue.textContent = cell.id;
+        if (symbolValue) symbolValue.textContent = cell.symbol;
+        if (metaValue) metaValue.textContent = `${cell.timeframe} ${formatChartType(cell.chartType)}`;
+        updateRoster(cell.id);
         header.setTitle(`Session · ${cell.symbol}`);
-      },
-      onOpen() {
-        header.slot.appendChild(active);
-      },
-    };
-  },
-});
+      };
+      const renderState = () => {
+        const layout = context.workspace.getLayout();
+        const replay = context.workspace.replay.state();
+        if (layoutValue) layoutValue.textContent = `${layout.rows} × ${layout.cols}`;
+        updateRosterAvailability(layout.rows * layout.cols);
+        if (replayValue) {
+          replayValue.textContent = replay.active
+            ? replay.playing ? "Playing" : "Paused"
+            : "Off";
+        }
+        if (workspaceValue) workspaceValue.textContent = context.workspace.workspaces.active().name;
+        if (cellsValue) cellsValue.textContent = String(context.workspace.cells().length);
+      };
+
+      if (feedValue) feedValue.textContent = feedLabel;
+      renderRoster();
+      renderActive(activeCell);
+      renderState();
+      const unsubscribe = [
+        context.workspace.on("layout:changed", renderState),
+        context.workspace.on("workspace:switched", () => {
+          renderActive(context.workspace.activeCell);
+          renderRoster();
+          renderState();
+        }),
+        context.workspace.on("workspace:created", () => {
+          renderRoster();
+          renderState();
+        }),
+        context.workspace.on("workspace:renamed", renderState),
+        context.workspace.on("workspace:deleted", () => {
+          renderRoster();
+          renderState();
+        }),
+        context.workspace.on("cell:active", renderState),
+        context.workspace.on("replay:start", renderState),
+        context.workspace.on("replay:step", renderState),
+        context.workspace.on("replay:tick", renderState),
+        context.workspace.on("replay:pause", renderState),
+        context.workspace.on("replay:stop", renderState),
+      ];
+
+      return {
+        onActiveCell(cell) {
+          renderActive(cell);
+        },
+        destroy() {
+          for (const off of unsubscribe) off();
+        },
+      };
+    },
+  });
+}
+
+function formatChartType(chartType) {
+  const labels = { candle: "candles", bar: "bars", line: "line", area: "area" };
+  return labels[chartType] ?? chartType;
+}
 
 registerWidgetAction({
   id: "playground.ping",
@@ -115,6 +265,7 @@ export function mountPlayground(root) {
       });
   const feed = liveFeed ?? new MockFeed();
   const initialTheme = readTheme();
+  registerSessionPanel(feedMode, feedLabel);
 
   const shell = document.createElement("div");
   shell.className = "playground";

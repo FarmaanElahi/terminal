@@ -150,7 +150,7 @@ export class WorkspaceKeymapController implements WorkspaceKeymap {
     panel.style.inset = "0";
     panel.style.zIndex = "80";
     panel.style.display = "flex";
-    panel.style.background = "rgba(0, 0, 0, 0.55)";
+    panel.style.background = "var(--atlas-scrim, rgba(3, 6, 9, 0.56))";
     panel.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault?.();

@@ -124,7 +124,7 @@ export class WorkspacePicker {
     backdrop.setAttribute("data-atlas-picker-backdrop", "");
     backdrop.style.position = "absolute";
     backdrop.style.inset = "0";
-    backdrop.style.background = "rgba(0, 0, 0, 0.52)";
+    backdrop.style.background = "var(--atlas-picker-scrim, rgba(3, 6, 9, 0.56))";
     backdrop.addEventListener("click", () => this.close());
     root.appendChild(backdrop);
 
@@ -141,7 +141,7 @@ export class WorkspacePicker {
     panel.style.background = "var(--atlas-picker-surface, #171a21)";
     panel.style.color = "var(--atlas-picker-text, #e7eaf0)";
     panel.style.border = "1px solid var(--atlas-picker-border, #2d3440)";
-    panel.style.boxShadow = "0 20px 60px rgba(0, 0, 0, 0.45)";
+    panel.style.boxShadow = "var(--atlas-picker-shadow, 0 18px 50px rgba(0, 0, 0, 0.45))";
     panel.addEventListener("click", (event) => event.stopPropagation?.());
     root.appendChild(panel);
 
@@ -495,36 +495,44 @@ function resolveDocument(host: HTMLElement): Document {
 
 function applyTheme(root: HTMLElement, theme: ThemeName): void {
   root.setAttribute("data-atlas-theme", theme);
-  const palette = theme === "light"
+  // The picker inherits the workspace palette. Keep fallbacks so the component
+  // remains legible if a host mounts it without the workspace token root.
+  const fallback = theme === "light"
     ? {
-        surface: "#ffffff",
-        text: "#1d2430",
-        border: "#d6dce6",
-        input: "#f4f6fa",
-        row: "#f7f9fc",
-        active: "#eaf1ff",
-        accent: "#2f6eb5",
-        button: "#eef2f8",
+        surface: "#f8f5ed",
+        text: "#20272c",
+        border: "#d8d1c3",
+        input: "#ffffff",
+        row: "#f7f4ec",
+        active: "rgba(165, 106, 37, 0.10)",
+        accent: "#a56a25",
+        button: "#ffffff",
+        scrim: "rgba(58, 48, 32, 0.24)",
+        shadow: "0 18px 50px rgba(58, 48, 32, 0.18)",
       }
     : {
-        surface: "#171a21",
-        text: "#e7eaf0",
-        border: "#2d3440",
-        input: "#10131a",
-        row: "#141820",
-        active: "#1d2636",
-        accent: "#4c8dff",
-        button: "#202735",
+        surface: "#10161c",
+        text: "#e5ebee",
+        border: "#24303a",
+        input: "#161f27",
+        row: "#0c1116",
+        active: "rgba(215, 164, 95, 0.13)",
+        accent: "#d7a45f",
+        button: "#161f27",
+        scrim: "rgba(3, 6, 9, 0.56)",
+        shadow: "0 18px 50px rgba(0, 0, 0, 0.45)",
       };
-  setToken(root, "--atlas-picker-surface", palette.surface);
-  setToken(root, "--atlas-picker-text", palette.text);
-  setToken(root, "--atlas-picker-border", palette.border);
-  setToken(root, "--atlas-picker-input", palette.input);
-  setToken(root, "--atlas-picker-row", palette.row);
-  setToken(root, "--atlas-picker-active", palette.active);
-  setToken(root, "--atlas-picker-accent", palette.accent);
-  setToken(root, "--atlas-picker-button", palette.button);
-  root.style.color = `var(--atlas-picker-text, ${palette.text})`;
+  setToken(root, "--atlas-picker-surface", `var(--atlas-surface, ${fallback.surface})`);
+  setToken(root, "--atlas-picker-text", `var(--atlas-text, ${fallback.text})`);
+  setToken(root, "--atlas-picker-border", `var(--atlas-border, ${fallback.border})`);
+  setToken(root, "--atlas-picker-input", `var(--atlas-input, ${fallback.input})`);
+  setToken(root, "--atlas-picker-row", `var(--atlas-cell-background, ${fallback.row})`);
+  setToken(root, "--atlas-picker-active", `var(--atlas-accent-soft, ${fallback.active})`);
+  setToken(root, "--atlas-picker-accent", `var(--atlas-accent, ${fallback.accent})`);
+  setToken(root, "--atlas-picker-button", `var(--atlas-button, ${fallback.button})`);
+  setToken(root, "--atlas-picker-scrim", `var(--atlas-scrim, ${fallback.scrim})`);
+  setToken(root, "--atlas-picker-shadow", `var(--atlas-shadow, ${fallback.shadow})`);
+  root.style.color = "var(--atlas-picker-text)";
 }
 
 function setToken(element: HTMLElement, name: string, value: string): void {

@@ -96,7 +96,7 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     ribbon.style.textTransform = "uppercase";
     ribbon.style.opacity = "0";
     ribbon.style.background = "var(--atlas-cell-ribbon, #4c8dff)";
-    ribbon.style.color = "#fff";
+    ribbon.style.color = "var(--atlas-accent-text, #fff)";
     ribbon.textContent = state.id;
     element.appendChild(ribbon);
     this.ribbon = ribbon;

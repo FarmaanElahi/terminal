@@ -1,7 +1,13 @@
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
 import type { MarketDataProvider } from "../ports/MarketDataProvider.js";
+import type { Timeframe } from "../types.js";
 import { isProviderFeed } from "../../data/feed/MultiProviderFeed.js";
 import type { ProviderFeed } from "../../data/feed/MultiProviderFeed.js";
+
+/** The engine-side load operation the data surface drives. */
+export interface MarketDataLoader {
+  load(symbol: string, timeframe?: Timeframe): Promise<void>;
+}
 
 /**
  * Data surface. It operates on the MarketDataFeed port only; when that feed is a
@@ -11,8 +17,16 @@ import type { ProviderFeed } from "../../data/feed/MultiProviderFeed.js";
 export class DataController {
   private readonly registry: ProviderFeed | null;
 
-  constructor(private readonly feed: MarketDataFeed) {
+  constructor(
+    private readonly feed: MarketDataFeed,
+    private readonly loader: MarketDataLoader,
+  ) {
     this.registry = isProviderFeed(feed) ? feed : null;
+  }
+
+  /** Load a symbol through the active feed and push the bars into the engine. */
+  load(symbol: string, timeframe?: Timeframe): Promise<void> {
+    return this.loader.load(symbol, timeframe);
   }
 
   get marketDataFeed(): MarketDataFeed {

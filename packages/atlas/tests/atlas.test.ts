@@ -162,4 +162,47 @@ describe("Atlas data controller", () => {
     expect(atlas.data.unregisterProvider("test")).toBe(true);
     atlas.destroy();
   });
+
+  it("registers dependency providers before the initial load", async () => {
+    const container = asElement(dom.document.createElement("div"));
+    const renderer = new FakeRenderer();
+    const feed = new MultiProviderFeed();
+    const atlas = new Atlas(
+      container,
+      { symbol: "fake:BTCUSDT", timeframe: "1h" },
+      {
+        renderer,
+        dataFeed: feed,
+        providers: { fake: new FakeProvider(BARS) },
+      },
+    );
+
+    await atlas.ready();
+
+    expect(atlas.data.providers()).toEqual(["fake"]);
+    expect(renderer.states.at(-1)?.bars).toHaveLength(BARS.length);
+    atlas.destroy();
+  });
+
+  it("loads a symbol through the data controller", async () => {
+    const container = asElement(dom.document.createElement("div"));
+    const renderer = new FakeRenderer();
+    const feed = new MultiProviderFeed();
+    const atlas = new Atlas(
+      container,
+      {},
+      {
+        renderer,
+        dataFeed: feed,
+        providers: { fake: new FakeProvider(BARS) },
+      },
+    );
+
+    await atlas.ready();
+    expect(renderer.states.at(-1)?.bars).toHaveLength(0);
+
+    await atlas.data.load("fake:BTCUSDT", "1h");
+    expect(renderer.states.at(-1)?.bars).toHaveLength(BARS.length);
+    atlas.destroy();
+  });
 });

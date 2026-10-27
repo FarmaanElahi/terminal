@@ -4,12 +4,13 @@ import { EngineOrchestrator } from "./core/engine/EngineOrchestrator.js";
 import type { AtlasEventMap, Unsubscribe } from "./core/util/events.js";
 import type { IChartRenderer } from "./core/ports/IChartRenderer.js";
 import type { MarketDataFeed } from "./core/ports/MarketDataFeed.js";
+import type { MarketDataProvider } from "./core/ports/MarketDataProvider.js";
 import { PaneController } from "./core/controller/PaneController.js";
 import { RendererController } from "./core/controller/RendererController.js";
 import { ReplayController } from "./core/controller/ReplayController.js";
 import type { ScriptingEngine } from "./core/ports/ScriptingEngine.js";
 import type { AtlasTheme, Bar, RendererSize, Timeframe } from "./core/types.js";
-import { MultiProviderFeed } from "./data/feed/MultiProviderFeed.js";
+import { isProviderFeed, MultiProviderFeed } from "./data/feed/MultiProviderFeed.js";
 import { NativeRenderer } from "./render/native/NativeRenderer.js";
 import { resolveElement } from "./ui/dom.js";
 
@@ -20,6 +21,7 @@ const EVENT_SOURCES: Partial<Record<keyof AtlasEventMap, AtlasEventSource>> = {
 
 /** User-facing construction options. */
 export interface AtlasOptions {
+  /** Provider-qualified symbol, e.g. `binance:BTCUSDT`. */
   symbol?: string;
   timeframe?: Timeframe;
   theme?: AtlasTheme;
@@ -31,6 +33,8 @@ export interface AtlasOptions {
 export interface AtlasDeps {
   renderer?: IChartRenderer;
   dataFeed?: MarketDataFeed;
+  /** Providers registered before the first symbol load. */
+  providers?: Readonly<Record<string, MarketDataProvider>>;
   engines?: readonly ScriptingEngine[];
 }
 
@@ -62,6 +66,11 @@ export class Atlas {
     renderer.setTheme(options.theme ?? "dark");
     renderer.resize(rendererSize(element));
     const feed = deps.dataFeed ?? new MultiProviderFeed();
+    if (isProviderFeed(feed) && deps.providers) {
+      for (const [name, provider] of Object.entries(deps.providers)) {
+        feed.registerProvider(name, provider);
+      }
+    }
     this.orchestrator = new EngineOrchestrator(
       renderer,
       feed,
@@ -70,7 +79,7 @@ export class Atlas {
     );
     this.orchestrator.resize(rendererSize(element));
     this.rendererController = new RendererController(renderer);
-    this.dataController = new DataController(feed);
+    this.dataController = new DataController(feed, this.orchestrator);
     this.paneController = new PaneController(this.orchestrator);
     this.drawingsController = new DrawingsController(this.orchestrator);
     this.replayController = new ReplayController(this.orchestrator);

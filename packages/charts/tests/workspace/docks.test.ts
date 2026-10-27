@@ -5,7 +5,7 @@ import type { Bar } from "../../src/core/types.js";
 import { AtlasWorkspace, registerDockPanel } from "../../src/workspace/index.js";
 import { clearContributionRegistries } from "../../src/workspace/registry.js";
 import type { DockContext, DockPanelLifecycle } from "../../src/workspace/dock.js";
-import { createHost, FakeElement, installFakeDom } from "../helpers/fake-dom.js";
+import { createHost, FakeElement, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 import type { FakeDom, FakeEvent } from "../helpers/fake-dom.js";
 
 const bars: Bar[] = Array.from({ length: 12 }, (_, index) => ({
@@ -290,6 +290,116 @@ describe("workspace docks", () => {
     const upListeners = dom.window.listeners.get("pointerup") ?? new Set();
     for (const listener of upListeners) listener({ type: "pointerup", preventDefault: () => {} } as unknown as FakeEvent);
     expect(workspace.getState().docks.left?.size).toBe(320);
+    workspace.destroy();
+  });
+
+  it("emits dock events only for actual placement transitions", async () => {
+    registerDockPanel({
+      id: "phase5.events.left.a",
+      placement: "left",
+      title: "Events left A",
+      icon: "list",
+      mount: () => lifecycle(),
+    });
+    registerDockPanel({
+      id: "phase5.events.left.b",
+      placement: "left",
+      title: "Events left B",
+      icon: "list",
+      mount: () => lifecycle(),
+    });
+    registerDockPanel({
+      id: "phase5.events.right",
+      placement: "right",
+      title: "Events right",
+      icon: "list",
+      mount: () => lifecycle(),
+    });
+    registerDockPanel({
+      id: "phase5.events.bottom",
+      placement: "bottom",
+      title: "Events bottom",
+      icon: "list",
+      mount: () => lifecycle(),
+    });
+    const host = createHost() as unknown as FakeElement;
+    const workspace = new AtlasWorkspace(host as unknown as HTMLElement, { feed: fakeFeed() });
+    await workspace.whenReady();
+    const events: { type: string; id?: string; placement: string }[] = [];
+    workspace.on("dock:opened", ({ id, placement }) => events.push({ type: "opened", id, placement }));
+    workspace.on("dock:closed", ({ placement }) => events.push({ type: "closed", placement }));
+
+    workspace.docks.open("phase5.events.left.a");
+    expect(events).toEqual([{ type: "opened", id: "phase5.events.left.a", placement: "left" }]);
+    workspace.docks.open("phase5.events.left.a");
+    expect(events).toHaveLength(1);
+
+    workspace.docks.open("phase5.events.left.b");
+    expect(events).toEqual([
+      { type: "opened", id: "phase5.events.left.a", placement: "left" },
+      { type: "closed", placement: "left" },
+      { type: "opened", id: "phase5.events.left.b", placement: "left" },
+    ]);
+
+    workspace.docks.toggle("phase5.events.left.b");
+    expect(events.at(-1)).toEqual({ type: "closed", placement: "left" });
+    workspace.docks.toggle("phase5.events.left.b");
+    expect(events.at(-1)).toEqual({ type: "opened", id: "phase5.events.left.b", placement: "left" });
+
+    workspace.docks.open("phase5.events.right");
+    workspace.docks.open("phase5.events.bottom");
+    const leftCloseCount = events.filter((event) => event.type === "closed" && event.placement === "left").length;
+    workspace.docks.close("left");
+    expect(events.filter((event) => event.type === "closed" && event.placement === "left")).toHaveLength(leftCloseCount + 1);
+    expect(events.filter((event) => event.placement === "bottom" && event.type === "closed")).toHaveLength(0);
+    expect(events.filter((event) => event.placement === "right" && event.type === "closed")).toHaveLength(0);
+
+    workspace.docks.close("right");
+    expect(events.at(-1)).toEqual({ type: "closed", placement: "right" });
+    const afterRightClose = events.length;
+    workspace.docks.close("right");
+    expect(events).toHaveLength(afterRightClose);
+    const beforeDestroy = events.length;
+    workspace.destroy();
+    expect(events).toHaveLength(beforeDestroy);
+  });
+
+  it("coalesces pointermove resizing into one animation frame", async () => {
+    registerDockPanel({
+      id: "phase5.resize.coalesce",
+      placement: "left",
+      title: "Coalesced",
+      icon: "list",
+      size: 280,
+      minSize: 180,
+      maxSize: 500,
+      resizable: true,
+      mount: () => lifecycle(),
+    });
+    const host = createHost() as unknown as FakeElement;
+    const workspace = new AtlasWorkspace(host as unknown as HTMLElement, { feed: fakeFeed() });
+    await workspace.whenReady();
+    workspace.docks.open("phase5.resize.coalesce");
+    const update = vi.spyOn(workspace, "updateDockPlacement");
+    const handle = byAttribute(host, "data-atlas-dock-resize", "left");
+    handle.dispatchEvent({
+      type: "pointerdown",
+      clientX: 300,
+      clientY: 100,
+      preventDefault: () => {},
+    } as unknown as FakeEvent);
+    const moveListeners = dom.window.listeners.get("pointermove") ?? new Set();
+    for (const listener of moveListeners) {
+      listener({ type: "pointermove", clientX: 320, clientY: 100, preventDefault: () => {} } as unknown as FakeEvent);
+      listener({ type: "pointermove", clientX: 360, clientY: 100, preventDefault: () => {} } as unknown as FakeEvent);
+    }
+    expect(update).not.toHaveBeenCalled();
+    flushAnimationFrames();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(workspace.getState().docks.left?.size).toBe(340);
+    const upListeners = dom.window.listeners.get("pointerup") ?? new Set();
+    for (const listener of upListeners) listener({ type: "pointerup", preventDefault: () => {} } as unknown as FakeEvent);
+    expect(update).toHaveBeenCalledTimes(1);
     workspace.destroy();
   });
 

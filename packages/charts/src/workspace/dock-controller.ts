@@ -31,6 +31,8 @@ export interface WorkspaceDockControllerOptions {
   main: HTMLElement;
   body: HTMLElement;
   onError(error: Error): void;
+  onDockOpened(id: string, placement: DockPlacement): void;
+  onDockClosed(placement: DockPlacement): void;
 }
 
 interface MountedPanel {
@@ -51,7 +53,10 @@ export class WorkspaceDockController implements WorkspaceDocks {
   private readonly main: HTMLElement;
   private readonly body: HTMLElement;
   private readonly onError: (error: Error) => void;
+  private readonly onDockOpened: (id: string, placement: DockPlacement) => void;
+  private readonly onDockClosed: (placement: DockPlacement) => void;
   private readonly unsubscribe: Unsubscribe;
+  private resizeCleanup: (() => void) | null = null;
   private readonly mounted = new Map<DockPlacement, MountedPanel>();
   private panels: DockPanelDescriptor[] = [];
   private maximized: DockPlacement | null = null;
@@ -65,6 +70,8 @@ export class WorkspaceDockController implements WorkspaceDocks {
     this.main = options.main;
     this.body = options.body;
     this.onError = options.onError;
+    this.onDockOpened = options.onDockOpened;
+    this.onDockClosed = options.onDockClosed;
     this.unsubscribe = options.workspace.on("cell:active", ({ cell }) => {
       this.activeCell = cell;
       this.notifyActiveCell();
@@ -83,11 +90,14 @@ export class WorkspaceDockController implements WorkspaceDocks {
     const placement = descriptor.placement;
     const state = this.placementState(placement);
     if (state.openId === id) return;
+    const previous = state.openId;
     state.openId = id;
     if (state.size == null) state.size = descriptor.size ?? DEFAULT_SIZE[placement];
     this.maximized = null;
     this.workspace.updateDockPlacement(placement, state);
+    if (previous) this.onDockClosed(placement);
     this.renderPlacement(placement);
+    this.onDockOpened(id, placement);
   }
 
   close(placement: DockPlacement): void {
@@ -98,6 +108,7 @@ export class WorkspaceDockController implements WorkspaceDocks {
     this.maximized = null;
     this.workspace.updateDockPlacement(placement, state);
     this.renderPlacement(placement);
+    this.onDockClosed(placement);
   }
 
   toggle(id: string): void {
@@ -125,6 +136,7 @@ export class WorkspaceDockController implements WorkspaceDocks {
         state.openId = null;
         this.workspace.updateDockPlacement(placement, state);
         this.destroyMounted(placement);
+        this.onDockClosed(placement);
       }
     }
     this.renderAll();
@@ -149,6 +161,8 @@ export class WorkspaceDockController implements WorkspaceDocks {
   }
 
   destroy(): void {
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
     this.unsubscribe();
     if (this.toastTimer !== null) clearTimeout(this.toastTimer);
     this.toastTimer = null;
@@ -397,27 +411,55 @@ export class WorkspaceDockController implements WorkspaceDocks {
       this.workspace.updateDockPlacement(placement, state);
     });
     handle.addEventListener("pointerdown", (event) => {
+      this.resizeCleanup?.();
       const pointer = event as PointerEvent;
       const start = placement === "bottom" ? pointer.clientY : pointer.clientX;
       const startSize = state.size ?? descriptor.size ?? DEFAULT_SIZE[placement];
       const direction = placement === "right" ? -1 : placement === "bottom" ? -1 : 1;
-      const move = (moveEvent: Event) => {
-        const current = moveEvent as PointerEvent;
-        const now = placement === "bottom" ? current.clientY : current.clientX;
-        const min = descriptor.minSize ?? 140;
-        const max = descriptor.maxSize ?? 1000;
-        const next = Math.max(min, Math.min(max, startSize + direction * (now - start)));
+      let pendingSize: number | null = null;
+      let frame: number | null = null;
+      let stopped = false;
+      const applySize = (next: number) => {
         state.size = next;
         if (placement === "bottom") panel.style.height = `${next}px`;
         else panel.style.width = `${next}px`;
         this.applyHostGeometry(placement, descriptor, state);
         this.workspace.updateDockPlacement(placement, state);
       };
-      const up = () => {
+      const schedule = (next: number) => {
+        pendingSize = next;
+        if (frame !== null) return;
+        frame = requestFrame(() => {
+          frame = null;
+          if (stopped || pendingSize === null) return;
+          const value = pendingSize;
+          pendingSize = null;
+          applySize(value);
+        });
+      };
+      const move = (moveEvent: Event) => {
+        if (stopped) return;
+        const current = moveEvent as PointerEvent;
+        const now = placement === "bottom" ? current.clientY : current.clientX;
+        const min = descriptor.minSize ?? 140;
+        const max = descriptor.maxSize ?? 1000;
+        schedule(Math.max(min, Math.min(max, startSize + direction * (now - start))));
+      };
+      const cleanup = () => {
+        stopped = true;
         globalThis.window?.removeEventListener?.("pointermove", move);
         globalThis.window?.removeEventListener?.("pointerup", up);
-        this.requestSave();
+        if (frame !== null) cancelFrame(frame);
+        frame = null;
+        if (this.resizeCleanup === cleanup) this.resizeCleanup = null;
       };
+      const up = () => {
+        const finalSize = pendingSize;
+        pendingSize = null;
+        cleanup();
+        if (finalSize !== null && finalSize !== state.size) applySize(finalSize);
+      };
+      this.resizeCleanup = cleanup;
       globalThis.window?.addEventListener?.("pointermove", move);
       globalThis.window?.addEventListener?.("pointerup", up);
       pointer.preventDefault?.();
@@ -505,6 +547,8 @@ export class WorkspaceDockController implements WorkspaceDocks {
   private destroyMounted(placement: DockPlacement): void {
     const mounted = this.mounted.get(placement);
     if (!mounted) return;
+    this.resizeCleanup?.();
+    this.resizeCleanup = null;
     this.mounted.delete(placement);
     try {
       mounted.lifecycle?.destroy?.();
@@ -645,6 +689,16 @@ class DockHeaderImpl implements DockHeader {
     this.maximizeButton.textContent = maximized ? "❐" : "□";
     this.maximizeButton.setAttribute("aria-label", maximized ? "Restore panel" : "Maximize panel");
   }
+}
+
+function requestFrame(callback: FrameRequestCallback): number {
+  if (typeof requestAnimationFrame === "function") return requestAnimationFrame(callback);
+  return setTimeout(() => callback(Date.now()), 16) as unknown as number;
+}
+
+function cancelFrame(id: number): void {
+  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
+  else clearTimeout(id);
 }
 
 function clonePlacement(state: DockPlacementState | null): DockPlacementState | null {

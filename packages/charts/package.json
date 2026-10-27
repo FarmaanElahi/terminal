@@ -6,6 +6,7 @@
   "description": "Atlas chart engine: framework-free scales, data, studies, drawings, and layered Canvas 2D rendering",
   "exports": {
     ".": "./src/index.ts",
+    "./workspace": "./src/workspace/index.ts",
     "./core": "./src/core/index.ts",
     "./browser": "./src/browser.ts",
     "./render": "./src/render/renderer.ts",

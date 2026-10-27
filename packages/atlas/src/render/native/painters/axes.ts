@@ -1,31 +1,30 @@
 import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
-import type { ICanvas2DContext } from "../backend/ICanvas2DContext.js";
 import type { NativeTheme } from "../theme.js";
 import type { NativeProjection } from "./projection.js";
 
 export function paintAxes(
-  backend: ICanvas2DContext,
+  ctx: CanvasRenderingContext2D,
   layout: RendererLayout,
   projection: NativeProjection,
   theme: NativeTheme,
 ): void {
   const { plot, priceAxis, timeAxis } = layout;
 
-  backend.setFont(theme.font);
-  backend.setFill(theme.muted);
+  ctx.font = theme.font;
+  ctx.fillStyle = theme.muted;
 
-  backend.setTextAlign("left");
-  backend.setTextBaseline("middle");
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
   for (const price of projection.priceTicks) {
     const y = projection.yForPrice(price);
     if (y < plot.top + 6 || y > plot.top + plot.height - 6) continue;
-    backend.fillText(formatPrice(price), priceAxis.left + 5, y);
+    ctx.fillText(formatPrice(price), priceAxis.left + 5, y);
   }
 
-  backend.setTextAlign("center");
-  backend.setTextBaseline("top");
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
   for (const tick of projection.timeTicks) {
-    backend.fillText(tick.label, tick.x, timeAxis.top + 6);
+    ctx.fillText(tick.label, tick.x, timeAxis.top + 6);
   }
 }
 

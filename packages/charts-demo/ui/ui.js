@@ -1,4 +1,10 @@
 /**
+ * Legacy Meridian reference-page shell (atlas-chart.html).
+ *
+ * New workspace integration is `ui/package-workspace-demo.js`, built as
+ * atlas-workspace.html and backed by @terminal/charts/workspace. This shell
+ * keeps the older single-file reference page and its baselines isolated.
+ *
  * Meridian demo shell.
  *
  * Symbol search auto-opens only for A–Z typed while the page/chart is focused.
@@ -10,7 +16,9 @@
  * `openTimeframePalette(seed?)` for explicit triggers; both are exposed on
  * `window`.
  */
-import { mountWorkspace } from "./workspace.js";
+// Legacy reference page only. The package workspace demo lives in
+// ui/package-workspace-demo.js and consumes @terminal/charts/workspace.
+import { mountWorkspace } from "./legacy-workspace.js";
 import { getSharedLocalAlertProvider } from "@terminal/alerts-core/local";
 import { CHART_TYPE_OPTIONS } from "../../charts/src/core/chart-types.js";
 import { DRAWING_TOOLS } from "../../charts/src/core/drawings.js";
@@ -74,12 +82,10 @@ function orderPopularSymbols(items) {
     (rank.get(right.ticker) ?? Number.MAX_SAFE_INTEGER)
   );
 }
-const THEME_ORDER = ["dark", "light", "high-contrast", "colorblind"];
+const THEME_ORDER = ["dark", "light"];
 const THEME_LABELS = {
   dark: "Dark",
   light: "Light",
-  "high-contrast": "High contrast",
-  colorblind: "Color-blind safe",
 };
 
 function scaleLabel(mode) {
@@ -993,7 +999,7 @@ export function mountApp(root, mountOptions = {}) {
     app.dataset.theme = safeTheme;
     document.documentElement.style.colorScheme = safeTheme === "light" ? "light" : "dark";
     const themeIcon =
-      safeTheme === "dark" ? "sun" : safeTheme === "light" ? "moon" : safeTheme === "high-contrast" ? "contrast" : "sliders";
+      safeTheme === "dark" ? "sun" : "moon";
     themeBtn.innerHTML = icon(themeIcon, 17);
     const next = THEME_ORDER[(THEME_ORDER.indexOf(safeTheme) + 1) % THEME_ORDER.length];
     themeBtn.setAttribute("aria-label", `Theme: ${THEME_LABELS[safeTheme]}. Switch to ${THEME_LABELS[next]}`);

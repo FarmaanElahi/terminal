@@ -23,6 +23,9 @@ for (const name of readdirSync(distDir)) {
   if (name.startsWith("shot-") && name.endsWith(".png")) unlinkSync(path.join(distDir, name));
 }
 const url = pathToFileURL(htmlPath).href;
+const workspaceHtmlPath = path.join(root, "dist/atlas-workspace.html");
+if (!existsSync(workspaceHtmlPath)) throw new Error("dist/atlas-workspace.html is missing. Run `pnpm run demo:build` first.");
+const workspaceUrl = pathToFileURL(workspaceHtmlPath).href;
 
 const browser = await chromium.launch({ executablePath, headless: true });
 const installStudyHelpers = () => {
@@ -2030,7 +2033,7 @@ report.afterWeekly = await state();
 
 // Theme matrix.
 report.themes = [];
-for (const theme of ["light", "high-contrast", "colorblind", "dark"]) {
+for (const theme of ["light", "dark"]) {
   await page.locator("#theme-btn").click();
   await page.waitForTimeout(140);
   const current = await state();
@@ -2535,8 +2538,9 @@ await page.evaluate(() => {
   const chart = window.__chart;
   chart.importDrawings(JSON.stringify({ version: 1, byKey: {} }));
 });
+await page.locator('[data-tool="trendline"]').focus();
+await page.keyboard.press("Enter");
 await page.locator("#chart-host").focus();
-await page.keyboard.press("t");
 await page.keyboard.press("Space");
 await page.keyboard.press("Shift+ArrowLeft");
 await page.keyboard.press("Space");
@@ -2551,7 +2555,9 @@ report.keyboardUndo = await state();
 if (report.keyboardUndo.drawings.length !== 0) throw new Error("Keyboard undo did not remove the drawing.");
 
 // Persistence across a reload.
-await page.keyboard.press("t");
+await page.locator('[data-tool="trendline"]').focus();
+await page.keyboard.press("Enter");
+await page.locator("#chart-host").focus();
 await page.keyboard.press("Space");
 await page.keyboard.press("Shift+ArrowLeft");
 await page.keyboard.press("Space");
@@ -2633,7 +2639,7 @@ if (JSON.stringify(persistedShape(afterStudyConfig)) !== JSON.stringify(persiste
   throw new Error("Study instance config did not survive reload.");
 }
 const reloadedEma = afterStudyConfig.find((study) => study.type === "ema");
-if (!reloadedEma || !Object.values(reloadedEma.outputStyles ?? {}).some((style) => style.render === "area") ||
+if (!reloadedEma || reloadedEma.plots?.ema?.type !== "area" ||
     reloadedEma.precision !== 2 || reloadedEma.labelsOnPriceScale !== true ||
     reloadedEma.valuesInStatusLine !== true || reloadedEma.inputsInStatusLine !== true) {
   throw new Error(`Indicator output settings did not survive reload: ${JSON.stringify(reloadedEma)}`);
@@ -3155,6 +3161,22 @@ if (!report.hiddenPlotScale.before || !report.hiddenPlotScale.hidden ||
 }
 
 // Pane-level A/L controls: auto-scale and log are independent per pane.
+async function revealScaleControls(paneId) {
+  const position = await panePage.evaluate((id) => {
+    const chart = window.__chart;
+    const pane = chart.layout?.panes?.find((item) => item.id === id);
+    if (!pane) return null;
+    const rect = chart.host.getBoundingClientRect();
+    return {
+      x: rect.left + chart.layout.plotRight + (chart.layout.priceAxisW ?? 0) / 2,
+      y: rect.top + (pane.top + pane.bottom) / 2,
+    };
+  }, paneId);
+  if (!position) throw new Error(`Cannot reveal scale controls for pane ${paneId}.`);
+  await panePage.mouse.move(position.x, position.y);
+  await panePage.waitForTimeout(100);
+}
+
 const paneControlIds = await panePage.evaluate((emaId) => {
   const chart = window.__chart;
   const panes = chart.getPaneLayout().panes;
@@ -3197,6 +3219,7 @@ if (!initialPaneControls.auto || initialPaneControls.log !== false ||
   throw new Error(`Initial pane A/L state is wrong: ${JSON.stringify(initialPaneControls)}`);
 }
 
+await revealScaleControls(paneControlIds.ema);
 await emaAutoButton.click();
 await panePage.waitForTimeout(180);
 const emaManual = await panePage.evaluate(({ emaId, paneId }) => {
@@ -3219,6 +3242,7 @@ if (emaManual.manualRange == null || emaManual.min == null || emaManual.max == n
     emaManual.control?.auto !== false || emaManual.pressed !== "false") {
   throw new Error(`Pane A did not switch to manual scale: ${JSON.stringify(emaManual)}`);
 }
+await revealScaleControls(paneControlIds.ema);
 await emaAutoButton.click();
 await panePage.waitForTimeout(180);
 const emaAuto = await panePage.evaluate((paneId) => {
@@ -3261,6 +3285,7 @@ if (autoAfterAxisResetAgain.control?.auto !== true || autoAfterAxisResetAgain.pr
 }
 report.paneAutoManualWheel = { autoAfterManualWheel, autoAfterAxisResetAgain };
 
+await revealScaleControls(paneControlIds.ema);
 await emaLogButton.click();
 await panePage.waitForTimeout(180);
 const emaLog = await panePage.evaluate(({ emaId, paneId }) => {
@@ -3281,9 +3306,11 @@ if (emaLog.log !== true || emaLog.mode !== "log" || emaLog.control?.log !== true
     emaLog.mainMode !== "linear" || emaLog.pressed !== "true") {
   throw new Error(`Pane L was not isolated to its pane: ${JSON.stringify(emaLog)}`);
 }
+await revealScaleControls(paneControlIds.ema);
 await emaLogButton.click();
 await panePage.waitForTimeout(160);
 
+await revealScaleControls(paneControlIds.main);
 await mainLogButton.click();
 await panePage.waitForTimeout(180);
 const mainLog = await panePage.evaluate(({ emaPaneId, mainPaneId }) => {
@@ -3305,6 +3332,7 @@ if (mainLog.mainMode !== "log" || mainLog.settingsMode !== "log" ||
     mainLog.emaLog !== false || mainLog.pressed !== "true") {
   throw new Error(`Main pane L was not isolated from the study pane: ${JSON.stringify(mainLog)}`);
 }
+await revealScaleControls(paneControlIds.main);
 await mainLogButton.click();
 await panePage.waitForTimeout(160);
 report.paneScaleControls = { initialPaneControls, emaManual, emaAuto, emaLog, mainLog };
@@ -6006,6 +6034,72 @@ for (const [name, width] of [["tablet", 768], ["mobile", 390], ["small", 320]]) 
   console.log(JSON.stringify({ [name]: { layout, workspaceLayout, errors } }, null, 2));
   await page.close();
 }
+
+// Package workspace demo: @terminal/charts/workspace owns chrome, cells,
+// docks, keymap, replay, theme propagation, and persistence.
+const workspacePage = await browser.newPage({ viewport: { width: 1440, height: 960 }, deviceScaleFactor: 1 });
+const workspaceErrors = [];
+workspacePage.on("console", (message) => {
+  if (message.type() === "error") workspaceErrors.push(message.text());
+});
+workspacePage.on("pageerror", (error) => workspaceErrors.push(error.stack ?? error.message));
+await workspacePage.goto(workspaceUrl, { waitUntil: "networkidle" });
+await workspacePage.evaluate(() => localStorage.clear());
+await workspacePage.reload({ waitUntil: "networkidle" });
+await workspacePage.waitForFunction(() => window.__workspaceDemo?.workspace.ready === true);
+const packageWorkspace = await workspacePage.evaluate(() => ({
+  cells: window.__workspaceDemo.workspace.cells().length,
+  charts: window.__workspaceDemo.workspace.cells().filter((cell) => !!cell.chart).length,
+  headers: document.querySelectorAll("[data-atlas-workspace-header]").length,
+  layout: window.__workspaceDemo.workspace.getLayout(),
+  theme: window.__workspaceDemo.workspace.getTheme(),
+}));
+if (packageWorkspace.headers !== 1 || packageWorkspace.cells !== 4 || packageWorkspace.charts !== 4 ||
+    packageWorkspace.layout.rows !== 2 || packageWorkspace.layout.cols !== 2 || packageWorkspace.theme !== "dark") {
+  throw new Error(`Package workspace demo did not initialize correctly: ${JSON.stringify(packageWorkspace)}`);
+}
+const packageContributions = await workspacePage.evaluate(() => ({
+  dockRail: document.querySelectorAll('[data-atlas-dock-panel="demo.session"]').length,
+  widgetAction: document.querySelectorAll('[data-atlas-widget-action="demo.toast"]').length,
+}));
+if (packageContributions.dockRail !== 1 || packageContributions.widgetAction !== 1) {
+  throw new Error(`Package workspace contributions did not project: ${JSON.stringify(packageContributions)}`);
+}
+await workspacePage.evaluate(() => window.__workspaceDemo.workspace.docks.open("demo.session"));
+await workspacePage.waitForTimeout(80);
+if (await workspacePage.locator('[data-atlas-dock-host="demo.session"]').count() !== 1) {
+  throw new Error("Package workspace dock panel did not mount.");
+}
+await workspacePage.locator('[data-package-action="theme"]').click();
+await workspacePage.waitForTimeout(80);
+const packageTheme = await workspacePage.evaluate(() => window.__workspaceDemo.workspace.getTheme());
+if (packageTheme !== "light") throw new Error("Package workspace theme control did not propagate.");
+await workspacePage.locator('[data-package-action="workspaces"]').click();
+await workspacePage.waitForTimeout(80);
+if (await workspacePage.locator("[data-atlas-workspace-picker]").count() !== 1) {
+  throw new Error("Package workspace picker did not open.");
+}
+await workspacePage.keyboard.press("Escape");
+await workspacePage.locator('[data-package-action="shortcuts"]').click();
+await workspacePage.waitForTimeout(80);
+if (await workspacePage.locator("[data-atlas-shortcuts-panel]").count() !== 1) {
+  throw new Error("Package workspace shortcuts panel did not open.");
+}
+await workspacePage.keyboard.press("Escape");
+await workspacePage.locator('[data-package-action="replay"]').click();
+await workspacePage.waitForTimeout(120);
+const packageReplay = await workspacePage.evaluate(() => window.__workspaceDemo.workspace.replay.state().active);
+if (!packageReplay) throw new Error("Package workspace replay did not start.");
+await workspacePage.locator('[data-package-action="replay"]').click();
+await workspacePage.waitForTimeout(80);
+const packageReplayStopped = await workspacePage.evaluate(() => window.__workspaceDemo.workspace.replay.state().active);
+if (packageReplayStopped) throw new Error("Package workspace replay did not stop.");
+const packageState = await workspacePage.evaluate(() => JSON.stringify(window.__workspaceDemo.workspace.getState()));
+if (/"theme"|"replay"/.test(packageState)) throw new Error("Package workspace state leaked theme or replay.");
+if (workspaceErrors.length) throw new Error(`Package workspace console errors: ${JSON.stringify(workspaceErrors)}`);
+console.log(JSON.stringify({ packageWorkspace: { ...packageWorkspace, theme: packageTheme, replayStarted: packageReplay, replayStopped: packageReplayStopped } }, null, 2));
+await workspacePage.evaluate(() => window.__workspaceDemo.destroy());
+await workspacePage.close();
 
 await browser.close();
 

@@ -6,8 +6,18 @@ Atlas chart engine and the separate PineTS addon.
 ```bash
 pnpm --filter @terminal/charts-demo demo:build
 pnpm --filter @terminal/charts-demo serve
-# open http://localhost:8125/atlas-chart.html
+# open http://localhost:8125/atlas-chart.html (legacy reference page)
+# open http://localhost:8125/atlas-workspace.html (package workspace page)
 ```
+
+## Package workspace page
+
+`atlas-workspace.html` is the migration target for
+`@terminal/charts/workspace`. It mounts the package-owned workspace header,
+grid, cells, docks, keymap, replay, indicators, theme propagation, and
+workspace persistence through the public package API. `ui/legacy-workspace.js`
+is retained only for the older `atlas-chart.html` reference page and its
+baselines; new workspace behavior should not be added there.
 
 ## Pine scripts
 
@@ -55,6 +65,7 @@ pnpm --filter @terminal/charts-demo typecheck
 pnpm --filter @terminal/charts-demo test
 pnpm --filter @terminal/charts-demo demo:check
 pnpm --filter @terminal/charts-demo test:visual:smoke
+pnpm --filter @terminal/charts-demo test:visual:wiring
 ```
 
 The demo is intentionally outside `packages/charts`; it depends on

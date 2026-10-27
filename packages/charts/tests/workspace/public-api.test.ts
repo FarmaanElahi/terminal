@@ -48,8 +48,9 @@ describe("workspace option defaults", () => {
     expect(resolved.providers).toEqual({});
     expect(resolved.cells).toEqual([]);
     expect(resolved.feed).toBeUndefined();
-    expect(resolved.symbol).toBeUndefined();
-    expect(resolved.timeframe).toBeUndefined();
+    expect(resolved.symbol).toBe("NVDA");
+    expect(resolved.timeframe).toBe("1D");
+    expect(resolved.autofocus).toBe(true);
     expect(resolved.workspaceId).toBeNull();
   });
 

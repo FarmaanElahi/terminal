@@ -6,29 +6,40 @@
  * and data surface.
  */
 
+import { DRAWING_DOCUMENT_VERSION } from "../core/drawings.js";
+import { cloneChartSettings } from "../core/chart-settings.js";
 import type { ChartFeed } from "../core/feed.js";
 import { MarketDataFeed } from "../core/market-data-feed.js";
 import type { MarketDataProvider } from "../core/provider.js";
+import { isChartType } from "../core/chart-types.js";
+import { isTimeframe } from "../core/timeframe.js";
 import type { ChartType, Timeframe } from "../core/types.js";
+import { WorkspaceCellImpl } from "./cell.js";
+import type { CellSyncChange, WorkspaceCellHooks } from "./cell.js";
 import type { WorkspaceDocks } from "./dock.js";
 import { notImplemented, toError, WorkspaceDestroyedError } from "./errors.js";
 import type { WorkspaceEvents } from "./events.js";
+import { WorkspaceGrid } from "./grid.js";
 import type { WorkspaceKeymap } from "./keymap.js";
 import { WorkspaceEmitter } from "./lifecycle.js";
 import { WorkspaceManager } from "./manager.js";
 import { resolveWorkspaceOptions } from "./options.js";
-import { WorkspacePicker } from "./picker.js";
 import type { AtlasWorkspaceOptions, ResolvedWorkspaceOptions } from "./options.js";
+import { WorkspacePicker } from "./picker.js";
 import type { WorkspaceReplayController } from "./replay.js";
 import {
   cloneWorkspaceState,
+  createDefaultCellState,
   createDefaultWorkspaceState,
+  isGridSize,
   normalizeWorkspaceState,
 } from "./state.js";
 import type {
+  WorkspaceCellState,
   WorkspaceLayout,
   WorkspaceState,
   WorkspaceStateDefaults,
+  WorkspaceSync,
 } from "./state.js";
 import type { ThemeName } from "./theme.js";
 import type { Unsubscribe, WorkspaceCell } from "./types.js";
@@ -52,17 +63,21 @@ export class AtlasWorkspace {
   private readonly options: ResolvedWorkspaceOptions;
   private readonly root: HTMLElement;
   private readonly emitter = new WorkspaceEmitter<WorkspaceEvents>();
-  /** Shared feed used by every cell; mounted by the grid phase. */
+  /** Shared feed used by every cell. */
   private readonly feed: ChartFeed | null;
   private readonly ownedFeed: MarketDataFeed | null;
   private readonly setupError: Error | null;
   private readonly readyPromise: Promise<void>;
+  private readonly runtimeCells = new Map<string, WorkspaceCellImpl>();
+  private readonly pendingSync = new Map<string, Map<string, () => void>>();
   private state: WorkspaceState;
+  private grid: WorkspaceGrid | null = null;
+  private picker: WorkspacePicker | null = null;
   private activeWorkspaceId: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private picker: WorkspacePicker | null = null;
   private loading: HTMLElement | null = null;
   private body: HTMLElement | null = null;
+  private suppressSync = 0;
   private destroyed = false;
   private isReady = false;
 
@@ -148,6 +163,7 @@ export class AtlasWorkspace {
 
   getState(): WorkspaceState {
     this.assertAlive("ws.getState");
+    this.captureMountedCells();
     return cloneWorkspaceState(this.state);
   }
 
@@ -159,9 +175,23 @@ export class AtlasWorkspace {
       return;
     }
     for (const warning of parsed.warnings) this.reportError(new Error(warning));
+    const previousLayout = this.state.layout;
+    const previousActive = this.state.activeCellId;
+    this.suppressSync += 1;
     this.state = parsed.state;
+    this.ensureCellSlots();
+    this.ensureActiveVisible();
+    this.syncRuntimeCells();
+    if (this.isReady) this.refreshGrid();
+    this.suppressSync -= 1;
     this.scheduleStateChange();
-    this.emitter.emit("layout:changed", { layout: { ...this.state.layout } });
+    if (previousActive !== this.state.activeCellId) {
+      const active = this.runtimeCells.get(this.state.activeCellId);
+      if (active) this.emitter.emit("cell:active", { cell: active });
+    }
+    if (previousLayout.rows !== this.state.layout.rows || previousLayout.cols !== this.state.layout.cols) {
+      this.emitter.emit("layout:changed", { layout: { ...this.state.layout } });
+    }
   }
 
   getLayout(): WorkspaceLayout {
@@ -169,36 +199,99 @@ export class AtlasWorkspace {
     return { ...this.state.layout };
   }
 
-  setLayout(_layout: { rows: number; cols: number }): void {
-    throw notImplemented("ws.setLayout", "Phase 2");
+  setLayout(layout: { rows: number; cols: number }): void {
+    this.assertAlive("ws.setLayout");
+    if (this.options.layout === false) {
+      throw new Error("Layout controls are disabled in single-chart mode.");
+    }
+    if (!isGridSize(layout.rows) || !isGridSize(layout.cols)) {
+      throw new TypeError("Workspace layout rows and cols must be integers from 1 to 4.");
+    }
+    if (layout.rows === this.state.layout.rows && layout.cols === this.state.layout.cols) {
+      return;
+    }
+    const previousActive = this.state.activeCellId;
+    this.state.layout = { rows: layout.rows, cols: layout.cols };
+    this.ensureCellSlots();
+    this.ensureActiveVisible();
+    this.scheduleStateChange();
+    if (this.isReady) {
+      this.syncRuntimeCells();
+      this.refreshGrid();
+    }
+    this.emitter.emit("layout:changed", { layout: { ...this.state.layout } });
+    if (previousActive !== this.state.activeCellId) {
+      const active = this.runtimeCells.get(this.state.activeCellId);
+      if (active) this.emitter.emit("cell:active", { cell: active });
+    }
   }
 
   cells(): WorkspaceCell[] {
-    throw notImplemented("ws.cells", "Phase 2");
+    this.assertAlive("ws.cells");
+    const cells: WorkspaceCell[] = [];
+    for (const cell of this.state.cells) {
+      const runtime = this.runtimeCells.get(cell.id);
+      if (runtime) cells.push(runtime);
+    }
+    return cells;
   }
 
-  getCell(_id: string): WorkspaceCell | null {
-    throw notImplemented("ws.getCell", "Phase 2");
+  getCell(id: string): WorkspaceCell | null {
+    this.assertAlive("ws.getCell");
+    return this.runtimeCells.get(id) ?? null;
   }
 
   get activeCell(): WorkspaceCell {
-    throw notImplemented("ws.activeCell", "Phase 2");
+    this.assertAlive("ws.activeCell");
+    const cell = this.runtimeCells.get(this.state.activeCellId);
+    if (!cell) throw new Error("The active workspace cell is not available.");
+    return cell;
   }
 
-  setActiveCell(_id: string): void {
-    throw notImplemented("ws.setActiveCell", "Phase 2");
+  setActiveCell(id: string): void {
+    this.assertAlive("ws.setActiveCell");
+    if (id === this.state.activeCellId) return;
+    const index = this.state.cells.findIndex((cell) => cell.id === id);
+    if (index < 0 || index >= this.visibleCount()) {
+      throw new Error(`Cell "${id}" is not a visible workspace cell.`);
+    }
+    this.state.activeCellId = id;
+    this.refreshActiveVisuals();
+    const cell = this.runtimeCells.get(id);
+    if (cell) this.emitter.emit("cell:active", { cell });
+    this.scheduleStateChange();
   }
 
-  setSymbol(_symbol: string): void {
-    throw notImplemented("ws.setSymbol", "Phase 2");
+  setSymbol(symbol: string): void {
+    this.assertAlive("ws.setSymbol");
+    const normalized = symbol.trim();
+    if (!normalized) throw new Error("Symbol cannot be empty.");
+    this.activeCellImpl().setSymbol(normalized);
   }
 
-  setTimeframe(_timeframe: Timeframe): void {
-    throw notImplemented("ws.setTimeframe", "Phase 2");
+  setTimeframe(timeframe: Timeframe): void {
+    this.assertAlive("ws.setTimeframe");
+    if (!isTimeframe(timeframe)) throw new Error(`Invalid timeframe "${String(timeframe)}".`);
+    this.activeCellImpl().setTimeframe(timeframe);
   }
 
-  setChartType(_type: ChartType): void {
-    throw notImplemented("ws.setChartType", "Phase 3");
+  setChartType(type: ChartType): void {
+    this.assertAlive("ws.setChartType");
+    if (!isChartType(type)) throw new Error(`Invalid chart type "${String(type)}".`);
+    this.activeCellImpl().setChartType(type);
+  }
+
+  setSyncFlag(key: keyof WorkspaceSync, value: boolean): void {
+    this.assertAlive("ws.setSyncFlag");
+    if (!(key in this.state.sync)) throw new Error(`Unknown sync flag "${String(key)}".`);
+    if (this.state.sync[key] === value) return;
+    this.state.sync[key] = value;
+    this.scheduleStateChange();
+  }
+
+  getSync(): WorkspaceSync {
+    this.assertAlive("ws.getSync");
+    return { ...this.state.sync };
   }
 
   refreshContributions(): void {
@@ -207,11 +300,14 @@ export class AtlasWorkspace {
 
   destroy(): void {
     if (this.destroyed) return;
+    this.destroyRuntimeCells();
     this.flushState();
     this.destroyed = true;
     this.isReady = false;
     this.picker?.destroy();
     this.picker = null;
+    this.grid?.destroy();
+    this.grid = null;
     try {
       this.root.remove();
     } finally {
@@ -249,23 +345,244 @@ export class AtlasWorkspace {
     }
 
     if (this.destroyed) return;
-    this.isReady = true;
     this.setShellState("ready");
+    this.mountWorkspace();
+    this.isReady = true;
     this.emitter.emit("ready", { workspace: this });
   }
 
   private async activateWorkspace(id: string): Promise<void> {
     if (this.destroyed) return;
-    if (this.activeWorkspaceId && this.activeWorkspaceId !== id) this.flushState();
+    if (this.activeWorkspaceId && this.activeWorkspaceId !== id) {
+      this.destroyRuntimeCells();
+      this.flushState();
+    }
     this.activeWorkspaceId = id;
     this.state = await this.workspaces.loadState(id);
     if (this.destroyed) return;
+    if (this.isReady) this.mountWorkspace();
     this.emitter.emit("workspace:switched", { meta: this.workspaces.active() });
     this.emitStateChanged();
   }
 
+  private mountWorkspace(): void {
+    if (!this.body) return;
+    if (!this.grid) {
+      this.grid = new WorkspaceGrid(this.document);
+      this.body.appendChild(this.grid.element);
+    }
+    this.ensureCellSlots();
+    this.syncRuntimeCells();
+    this.refreshGrid();
+  }
+
+  private syncRuntimeCells(): void {
+    const wanted = new Set(this.state.cells.map((cell) => cell.id));
+    for (const [id, cell] of [...this.runtimeCells]) {
+      if (wanted.has(id)) continue;
+      cell.destroy();
+      this.runtimeCells.delete(id);
+      this.pendingSync.delete(id);
+      this.emitter.emit("cell:destroyed", { cell });
+    }
+    for (const cellState of this.state.cells) {
+      const existing = this.runtimeCells.get(cellState.id);
+      if (existing) {
+        existing.setState(cellState);
+        continue;
+      }
+      const cell = new WorkspaceCellImpl(cellState, this.document, this.cellHooks());
+      this.runtimeCells.set(cellState.id, cell);
+      this.emitter.emit("cell:created", { cell });
+    }
+    this.ensureActiveVisible();
+    this.refreshActiveVisuals();
+  }
+
+  private refreshGrid(): void {
+    this.grid?.setLayout(this.state.layout);
+    const visibleCount = this.visibleCount();
+    const visible: WorkspaceCellImpl[] = [];
+    for (let index = 0; index < visibleCount; index += 1) {
+      const stateCell = this.state.cells[index];
+      if (!stateCell) continue;
+      const cell = this.runtimeCells.get(stateCell.id);
+      if (!cell) continue;
+      visible.push(cell);
+      if (!cell.chart) cell.mount();
+      cell.setActiveVisual(cell.id === this.state.activeCellId);
+    }
+    for (const cell of this.runtimeCells.values()) {
+      if (!visible.includes(cell)) {
+        cell.unmount();
+        cell.setActiveVisual(false);
+        this.pendingSync.delete(cell.id);
+      }
+    }
+    this.grid?.setCells(visible);
+  }
+
+  private refreshActiveVisuals(): void {
+    for (const cell of this.runtimeCells.values()) {
+      cell.setActiveVisual(cell.id === this.state.activeCellId);
+    }
+  }
+
+  private ensureCellSlots(): void {
+    const count = this.visibleCount();
+    while (this.state.cells.length < count) {
+      const source = this.activeCellState() ?? this.state.cells[this.state.cells.length - 1];
+      const id = this.nextCellId();
+      const seed = source
+        ? seedCellState(source, id)
+        : createDefaultCellState(id, this.stateDefaults());
+      this.state.cells.push(seed);
+    }
+  }
+
+  private ensureActiveVisible(): void {
+    const count = this.visibleCount();
+    const index = this.state.cells.findIndex((cell) => cell.id === this.state.activeCellId);
+    if (index >= 0 && index < count) return;
+    const next = this.state.cells[Math.min(Math.max(0, count - 1), this.state.cells.length - 1)];
+    if (next) this.state.activeCellId = next.id;
+    else {
+      const seed = createDefaultCellState("cell-1", this.stateDefaults());
+      this.state.cells.push(seed);
+      this.state.activeCellId = seed.id;
+    }
+  }
+
+  private nextCellId(): string {
+    const used = new Set(this.state.cells.map((cell) => cell.id));
+    for (let index = 1; index <= 16; index += 1) {
+      const id = `cell-${index}`;
+      if (!used.has(id)) return id;
+    }
+    throw new Error("A workspace cannot contain more than 16 cells.");
+  }
+
+  private activeCellState(): WorkspaceCellState | undefined {
+    return this.state.cells.find((cell) => cell.id === this.state.activeCellId);
+  }
+
+  private activeCellImpl(): WorkspaceCellImpl {
+    const cell = this.runtimeCells.get(this.state.activeCellId);
+    if (!cell) throw new Error("The active workspace cell is not mounted.");
+    return cell;
+  }
+
+  private visibleCount(): number {
+    return this.state.layout.rows * this.state.layout.cols;
+  }
+
+  private captureMountedCells(): void {
+    // Chart events keep state current; this is a defensive sync for fields that
+    // only change through public chart API calls.
+    for (const cell of this.runtimeCells.values()) {
+      if (cell.chart) cell.state.viewport = cell.chart.getViewport();
+    }
+  }
+
+  private cellHooks(): WorkspaceCellHooks {
+    return {
+      getFeed: () => this.feed,
+      getTheme: () => this.getTheme(),
+      isActive: (id) => id === this.state.activeCellId,
+      isSyncSuppressed: () => this.suppressSync > 0,
+      activate: (id) => {
+        try {
+          this.setActiveCell(id);
+        } catch {
+          // A dormant cell cannot be activated.
+        }
+      },
+      stateChanged: () => this.scheduleStateChange(),
+      loadingChanged: (cell, loading) => this.handleCellLoading(cell, loading),
+      sync: (origin, change) => this.applySync(origin, change),
+      error: (_cell, error) => this.reportError(error),
+    };
+  }
+
+  private applySync(origin: WorkspaceCellImpl, change: CellSyncChange): void {
+    if (!this.isReady || this.suppressSync > 0 || origin.id !== this.state.activeCellId) return;
+    const sync = this.state.sync;
+    const visible = this.visibleCells();
+    for (const target of visible) {
+      if (target.id === origin.id) continue;
+      switch (change.type) {
+        case "symbol":
+          if (sync.symbol) {
+            this.queueCellAction(target, "symbol", () => target.setSymbol(change.symbol));
+          }
+          if (sync.interval) {
+            this.queueCellAction(target, "interval", () => target.setTimeframe(change.timeframe));
+          }
+          break;
+        case "style":
+          if (sync.style) {
+            this.queueCellAction(target, "style", () => target.applyStyle(change.settings));
+          }
+          break;
+        case "time":
+          if (sync.time) {
+            this.queueCellAction(target, "time", () => {
+              target.applyTimeRange(change.fromTime, change.toTime);
+            });
+          }
+          break;
+        case "crosshair":
+          if (sync.crosshair && !target.isLoading) {
+            target.applyCrosshair(change.time);
+          }
+          break;
+      }
+    }
+  }
+
+  private queueCellAction(cell: WorkspaceCellImpl, key: string, action: () => void): void {
+    if (!cell.chart) return;
+    if (!cell.isLoading) {
+      action();
+      return;
+    }
+    let pending = this.pendingSync.get(cell.id);
+    if (!pending) {
+      pending = new Map<string, () => void>();
+      this.pendingSync.set(cell.id, pending);
+    }
+    pending.set(key, action);
+  }
+
+  private handleCellLoading(cell: WorkspaceCellImpl, loading: boolean): void {
+    if (loading) return;
+    const pending = this.pendingSync.get(cell.id);
+    if (!pending) return;
+    this.pendingSync.delete(cell.id);
+    for (const action of pending.values()) action();
+  }
+
+  private visibleCells(): WorkspaceCellImpl[] {
+    const cells: WorkspaceCellImpl[] = [];
+    const count = this.visibleCount();
+    for (let index = 0; index < count; index += 1) {
+      const stateCell = this.state.cells[index];
+      if (!stateCell) continue;
+      const cell = this.runtimeCells.get(stateCell.id);
+      if (cell) cells.push(cell);
+    }
+    return cells;
+  }
+
+  private destroyRuntimeCells(): void {
+    for (const cell of this.runtimeCells.values()) cell.destroy();
+    this.runtimeCells.clear();
+    this.pendingSync.clear();
+    this.grid?.setCells([]);
+  }
+
   private scheduleStateChange(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.isReady) return;
     if (this.saveTimer !== null) clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -364,9 +681,36 @@ export class AtlasWorkspace {
     const body = this.document.createElement("div");
     body.className = BODY_CLASS;
     body.setAttribute("data-atlas-workspace-body", "");
+    body.style.position = "relative";
+    body.style.display = "flex";
+    body.style.flexDirection = "column";
+    body.style.width = "100%";
+    body.style.height = "100%";
+    body.style.minWidth = "0";
+    body.style.minHeight = "0";
+    body.style.overflow = "hidden";
     this.root.appendChild(body);
     this.body = body;
   }
+}
+
+function seedCellState(source: WorkspaceCellState, id: string): WorkspaceCellState {
+  return {
+    id,
+    symbol: source.symbol,
+    timeframe: source.timeframe,
+    chartType: source.chartType,
+    settings: cloneChartSettings(source.settings),
+    chartTypeOptions: { ...source.chartTypeOptions },
+    studies: JSON.parse(JSON.stringify(source.studies)) as WorkspaceCellState["studies"],
+    // New cells never inherit drawings.
+    drawings: { version: DRAWING_DOCUMENT_VERSION, byKey: {} },
+    paneLayout: source.paneLayout
+      ? JSON.parse(JSON.stringify(source.paneLayout)) as WorkspaceCellState["paneLayout"]
+      : null,
+    viewport: null,
+    ...(source.legendCollapsed !== undefined ? { legendCollapsed: source.legendCollapsed } : {}),
+  };
 }
 
 function createFeedSetup(options: ResolvedWorkspaceOptions): FeedSetup {

@@ -72,4 +72,5 @@ pnpm --filter @terminal/charts playground:verify
 Verification loads the built page with `?static`, launches Chromium through
 `playwright-core`, mounts the workspace, checks the header/cells/docks/action/
 picker/shortcuts/theme/replay behavior, verifies the `sim` feed mode and default
-symbols, and confirms theme and replay do not appear in `getState()`.
+symbols, and confirms theme and replay do not appear in `getState()`, and writes dark/light
+screenshots to `playground/screenshots/`.

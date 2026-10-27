@@ -28,6 +28,32 @@ const LAYOUTS = [
   { rows: 4, cols: 4 },
 ];
 
+const ICON = {
+  mark: `<svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+    <rect x="1.5" y="3" width="3.2" height="16" rx="0.5" fill="var(--accent)"/>
+    <rect x="6.9" y="7" width="3.2" height="12" rx="0.5" fill="currentColor" opacity=".42"/>
+    <rect x="12.3" y="5" width="3.2" height="14" rx="0.5" fill="currentColor" opacity=".72"/>
+    <rect x="17.7" y="10" width="3.2" height="9" rx="0.5" fill="currentColor" opacity=".35"/>
+  </svg>`,
+  theme: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+    <circle cx="8" cy="8" r="3.2"/><path d="M8 1.2v1.4M8 13.4v1.4M1.2 8h1.4M13.4 8h1.4M3.2 3.2l1 1M11.8 11.8l1 1M12.8 3.2l-1 1M4.2 11.8l-1 1"/>
+  </svg>`,
+  grid: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+    <rect x="1.5" y="1.5" width="5" height="5"/><rect x="9.5" y="1.5" width="5" height="5"/>
+    <rect x="1.5" y="9.5" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/>
+  </svg>`,
+  layers: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+    <path d="M8 1.8 14 5 8 8.2 2 5 8 1.8Z"/><path d="m2 8 6 3.2L14 8M2 11l6 3.2L14 11"/>
+  </svg>`,
+  keyboard: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+    <rect x="1.5" y="3.5" width="13" height="9" rx="1"/>
+    <path d="M4 6h.1M6.4 6h.1M8.8 6h.1M11.2 6h.1M4 8.2h.1M6.4 8.2h.1M8.8 8.2h.1M11.2 8.2h.1M4 10.4h5"/>
+  </svg>`,
+  replay: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+    <path d="M5 3.2 12.2 8 5 12.8V3.2Z"/>
+  </svg>`,
+};
+
 registerDockPanel({
   id: "playground.session",
   placement: "right",
@@ -45,14 +71,14 @@ registerDockPanel({
     title.textContent = "Workspace session";
     const note = document.createElement("p");
     note.className = "playground-panel__note";
-    note.textContent = "This panel is mounted by the workspace dock controller.";
+    note.textContent = "Docked by the workspace package. Shows the active cell across the shared grid.";
     const active = document.createElement("div");
     active.className = "playground-panel__active";
-    active.textContent = `Active cell: ${context.activeCell.id} · ${context.activeCell.symbol} · ${context.activeCell.timeframe}`;
+    active.textContent = `${context.activeCell.id} · ${context.activeCell.symbol} · ${context.activeCell.timeframe}`;
     body.append(title, note, active);
     return {
       onActiveCell(cell) {
-        active.textContent = `Active cell: ${cell.id} · ${cell.symbol} · ${cell.timeframe}`;
+        active.textContent = `${cell.id} · ${cell.symbol} · ${cell.timeframe}`;
         header.setTitle(`Session · ${cell.symbol}`);
       },
       onOpen() {
@@ -88,36 +114,74 @@ export function mountPlayground(root) {
         parkUnresolved: false,
       });
   const feed = liveFeed ?? new MockFeed();
+  const initialTheme = readTheme();
 
   const shell = document.createElement("div");
   shell.className = "playground";
+  shell.dataset.theme = initialTheme;
+  document.documentElement.dataset.theme = initialTheme;
   shell.innerHTML = `
-    <header class="playground__bar">
-      <div class="playground__brand">
-        <strong>Atlas workspace playground</strong>
-        <span>workspace-first demo</span>
+    <header class="playground__topbar">
+      <div class="playground__brand" aria-label="Atlas workspace playground">
+        <span class="playground__mark">${ICON.mark}</span>
+        <span class="playground__brand-name">Atlas</span>
+        <span class="playground__brand-tag">workspace</span>
       </div>
-      <div class="playground__controls">
-        <button type="button" data-playground-action="theme">Theme: dark</button>
-        <button type="button" data-playground-action="layout">Layout: 2×2</button>
-        <button type="button" data-playground-action="picker">Workspaces</button>
-        <button type="button" data-playground-action="shortcuts">Shortcuts</button>
-        <button type="button" data-playground-action="replay">Replay</button>
+      <span class="playground__rule" aria-hidden="true"></span>
+      <div class="playground__controls" role="toolbar" aria-label="Workspace host controls">
+        <button type="button" data-playground-action="theme" aria-label="Switch to light theme" title="Switch theme">
+          ${ICON.theme}<span class="playground__button-label" data-playground-theme-label>${initialTheme === "dark" ? "Dark" : "Light"}</span>
+        </button>
+        <button type="button" data-playground-action="layout" aria-label="Cycle layout" title="Cycle layout">
+          ${ICON.grid}<span class="playground__button-label" data-playground-layout-label>2×2</span>
+        </button>
+        <button type="button" data-playground-action="picker" aria-label="Open workspace picker" title="Workspaces">
+          ${ICON.layers}<span class="playground__button-label">Workspaces</span>
+        </button>
+        <button type="button" data-playground-action="shortcuts" aria-label="Open keyboard shortcuts" title="Shortcuts">
+          ${ICON.keyboard}<span class="playground__button-label">Shortcuts</span>
+        </button>
+        <button type="button" data-playground-action="replay" aria-label="Start replay" title="Replay">
+          ${ICON.replay}<span class="playground__button-label" data-playground-replay-label>Replay</span>
+        </button>
       </div>
-      <div class="playground__status" data-playground-status data-playground-feed-mode="${feedMode}">${feedLabel} · Loading…</div>
+      <span class="playground__spacer"></span>
+      <div class="playground__feed" data-playground-feed-mode="${feedMode}">
+        <span class="playground__feed-dot" aria-hidden="true"></span>
+        <span data-playground-feed-status>${feedLabel}</span>
+      </div>
     </header>
-    <main class="playground__host" aria-label="Atlas workspace"></main>
+    <main class="playground__stage" aria-label="Atlas workspace"></main>
+    <footer class="playground__statusbar">
+      <span class="playground__status-group">
+        <span class="playground__status-dot" aria-hidden="true"></span>
+        <span data-playground-status>Starting workspace</span>
+      </span>
+      <span class="playground__status-group playground__status-group--right">
+        <span data-playground-active-cell>No active cell</span>
+        <span class="playground__status-sep" aria-hidden="true"></span>
+        <span data-playground-replay-state>Replay off</span>
+      </span>
+    </footer>
   `;
   root.replaceChildren(shell);
-  const host = shell.querySelector(".playground__host");
+  const host = shell.querySelector(".playground__stage");
   const status = shell.querySelector("[data-playground-status]");
+  const activeCellStatus = shell.querySelector("[data-playground-active-cell]");
+  const replayState = shell.querySelector("[data-playground-replay-state]");
   const themeButton = shell.querySelector('[data-playground-action="theme"]');
+  const themeLabel = shell.querySelector("[data-playground-theme-label]");
   const layoutButton = shell.querySelector('[data-playground-action="layout"]');
+  const layoutLabel = shell.querySelector("[data-playground-layout-label]");
   const replayButton = shell.querySelector('[data-playground-action="replay"]');
-  if (!host) throw new Error("Playground host is missing.");
+  const replayLabel = shell.querySelector("[data-playground-replay-label]");
+  const feedStatus = shell.querySelector("[data-playground-feed-status]");
+  if (!host || !status || !themeButton || !layoutButton || !replayButton) {
+    throw new Error("Playground shell is incomplete.");
+  }
 
   const workspace = new AtlasWorkspace(host, {
-    theme: readTheme(),
+    theme: initialTheme,
     layout: LAYOUTS[0],
     symbol: DEFAULT_SYMBOLS[0],
     timeframe: DEFAULT_TIMEFRAME,
@@ -136,10 +200,32 @@ export function mountPlayground(root) {
     if (!workspace.ready) return;
     const theme = workspace.getTheme();
     const layout = workspace.getLayout();
-    themeButton.textContent = `Theme: ${theme}`;
-    layoutButton.textContent = `Layout: ${layout.rows}×${layout.cols}`;
-    replayButton.textContent = workspace.replay.state().active ? "Replay: stop" : "Replay";
-    status.textContent = `${feedLabel} · ${workspace.cells().length} cells · ${workspace.workspaces.active().name}`;
+    const replay = workspace.replay.state();
+    shell.dataset.theme = theme;
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    if (themeLabel) themeLabel.textContent = theme === "dark" ? "Dark" : "Light";
+    themeButton.setAttribute(
+      "aria-label",
+      theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
+    );
+    themeButton.setAttribute("data-playground-theme", theme);
+    if (layoutLabel) layoutLabel.textContent = `${layout.rows}×${layout.cols}`;
+    if (replayLabel) replayLabel.textContent = replay.active ? "Stop" : "Replay";
+    replayButton.setAttribute("aria-label", replay.active ? "Stop replay" : "Start replay");
+    replayButton.setAttribute("data-playground-active", replay.active ? "true" : "false");
+    status.textContent = `${workspace.cells().length} cells · ${workspace.workspaces.active().name}`;
+    status.removeAttribute("data-tone");
+    if (activeCellStatus) {
+      const active = workspace.activeCell;
+      activeCellStatus.textContent = `${active.id} · ${active.symbol} · ${active.timeframe}`;
+    }
+    if (replayState) {
+      replayState.textContent = replay.active
+        ? replay.playing ? "Replay playing" : "Replay paused"
+        : "Replay off";
+    }
+    if (feedStatus) feedStatus.textContent = feedLabel;
   };
 
   workspace.on("ready", render);
@@ -151,18 +237,22 @@ export function mountPlayground(root) {
   workspace.on("workspace:deleted", render);
   workspace.on("cell:active", render);
   workspace.on("replay:start", render);
+  workspace.on("replay:step", render);
+  workspace.on("replay:tick", render);
+  workspace.on("replay:pause", render);
   workspace.on("replay:stop", render);
   workspace.on("error", ({ error }) => {
-    status.textContent = `${feedLabel} · Error: ${error.message}`;
+    status.textContent = error.message;
+    status.setAttribute("data-tone", "error");
   });
 
-  themeButton?.addEventListener("click", () => {
+  themeButton.addEventListener("click", () => {
     const next = workspace.getTheme() === "dark" ? "light" : "dark";
     workspace.setTheme(next);
     writeTheme(next);
     render();
   });
-  layoutButton?.addEventListener("click", () => {
+  layoutButton.addEventListener("click", () => {
     layoutIndex = (layoutIndex + 1) % LAYOUTS.length;
     const layout = LAYOUTS[layoutIndex];
     if (layout) workspace.setLayout(layout);
@@ -174,7 +264,7 @@ export function mountPlayground(root) {
   shell.querySelector('[data-playground-action="shortcuts"]')?.addEventListener("click", () => {
     workspace.keymap.openPanel();
   });
-  replayButton?.addEventListener("click", () => {
+  replayButton.addEventListener("click", () => {
     if (workspace.replay.state().active) workspace.replay.stop();
     else void workspace.replay.start();
     render();

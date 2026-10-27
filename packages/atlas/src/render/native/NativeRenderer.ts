@@ -58,7 +58,8 @@ export class NativeRenderer implements IChartRenderer {
   private readonly backend: IRenderBackend;
   private readonly events = new AtlasEmitter<RendererEventMap>();
   private readonly sceneBuilder = new SceneBuilder();
-  private readonly layers = new Map<RenderLayer, RenderSurface>();
+  /** Indexed by layer number; slot 0 is unused because 0 means no layer. */
+  private readonly layers: RenderSurface[] = [];
   private readonly scheduler = new Scheduler<RenderLayer>((layers) => {
     this.renderFrame(layers);
   });
@@ -82,14 +83,15 @@ export class NativeRenderer implements IChartRenderer {
       surface.canvas.style.zIndex = String(index + 1);
       surface.canvas.style.pointerEvents =
         layer === RENDER_LAYER_OVERLAY ? "auto" : "none";
-      this.layers.set(layer, surface);
+      this.layers[layer] = surface;
     });
     this.layout = computeChartLayout(size.width, size.height);
   }
 
   resize(size: RendererSize): void {
-    for (const surface of this.layers.values()) {
-      this.backend.resizeSurface(surface, size);
+    for (const layer of LAYERS) {
+      const surface = this.layers[layer];
+      if (surface) this.backend.resizeSurface(surface, size);
     }
     this.layout = computeChartLayout(size.width, size.height);
   }
@@ -125,10 +127,11 @@ export class NativeRenderer implements IChartRenderer {
 
   destroy(): void {
     this.scheduler.cancel();
-    for (const surface of this.layers.values()) {
-      this.backend.destroySurface(surface);
+    for (const layer of LAYERS) {
+      const surface = this.layers[layer];
+      if (surface) this.backend.destroySurface(surface);
     }
-    this.layers.clear();
+    this.layers.length = 0;
     this.events.clear();
   }
 
@@ -139,7 +142,7 @@ export class NativeRenderer implements IChartRenderer {
     const scene = this.sceneBuilder.build(state);
     for (const layer of LAYERS) {
       if (layer < from) continue;
-      const surface = this.layers.get(layer);
+      const surface = this.layers[layer];
       if (surface) {
         this.backend.render(surface, scene, this.layout, this._theme, layer);
       }

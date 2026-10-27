@@ -127,7 +127,7 @@ describe("AtlasWorkspace lifecycle", () => {
     expect(workspace.getTheme()).toBe("light");
     expect(() => workspace.setTheme("dark")).toThrow(/Phase 7/);
     expect(workspace.getState().version).toBe(1);
-    expect(() => workspace.keymap.bindings()).toThrow(/Phase 5/);
+    expect(workspace.keymap.bindings().length).toBeGreaterThan(0);
     expect(() => workspace.replay.state()).toThrow(/Phase 8/);
     workspace.destroy();
   });

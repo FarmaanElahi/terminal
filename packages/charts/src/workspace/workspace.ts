@@ -22,6 +22,7 @@ import { notImplemented, toError, WorkspaceDestroyedError } from "./errors.js";
 import type { WorkspaceEvents } from "./events.js";
 import { WorkspaceGrid } from "./grid.js";
 import { WorkspaceHeader } from "./header.js";
+import { WorkspaceKeymapController } from "./keymap-controller.js";
 import type { WorkspaceKeymap } from "./keymap.js";
 import { WorkspaceEmitter } from "./lifecycle.js";
 import { WorkspaceManager } from "./manager.js";
@@ -45,7 +46,7 @@ import type {
 } from "./state.js";
 import type { ThemeName } from "./theme.js";
 import type { Unsubscribe, WorkspaceCell } from "./types.js";
-import { createDocksStub, createKeymapStub, createReplayStub } from "./stubs.js";
+import { createDocksStub, createReplayStub } from "./stubs.js";
 
 const ROOT_CLASS = "atlas-workspace";
 const LOADING_CLASS = "atlas-workspace__loading";
@@ -84,6 +85,8 @@ export class AtlasWorkspace {
   private dockController: WorkspaceDockController | null = null;
   private activeWorkspaceId: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private keymapController: WorkspaceKeymapController | null = null;
   private loading: HTMLElement | null = null;
   private body: HTMLElement | null = null;
   private suppressSync = 0;
@@ -91,7 +94,7 @@ export class AtlasWorkspace {
   private isReady = false;
 
   readonly workspaces: WorkspaceManager;
-  readonly keymap: WorkspaceKeymap;
+  keymap: WorkspaceKeymap;
   docks: WorkspaceDocks;
   readonly replay: WorkspaceReplayController;
 
@@ -135,7 +138,15 @@ export class AtlasWorkspace {
       manager: this.workspaces,
       theme: resolved.theme,
     });
-    this.keymap = createKeymapStub(this);
+    this.keymapController = new WorkspaceKeymapController({
+      workspace: this,
+      host: this.root,
+      document: this.document,
+      onError: (error) => this.reportError(error),
+      openSymbolSearch: (query) => this.header?.openSymbolSearch(query),
+      openIntervalPalette: (seed) => this.header?.openIntervalPalette(seed),
+    });
+    this.keymap = this.keymapController;
     this.docks = createDocksStub(this);
     this.replay = createReplayStub(this);
 
@@ -164,6 +175,40 @@ export class AtlasWorkspace {
 
   getTheme(): ThemeName {
     return this.options.theme;
+  }
+
+  getHost(): HTMLElement {
+    return this.host;
+  }
+
+  notifyError(error: Error): void {
+    this.reportError(error);
+  }
+
+  toast(message: string): void {
+    this.assertAlive("ws.toast");
+    const existing = this.root.children[0];
+    if (existing && existing.hasAttribute("data-atlas-workspace-toast")) existing.remove();
+    const toast = this.document.createElement("div");
+    toast.setAttribute("data-atlas-workspace-toast", "");
+    toast.setAttribute("role", "status");
+    toast.textContent = message;
+    toast.style.position = "absolute";
+    toast.style.bottom = "14px";
+    toast.style.left = "50%";
+    toast.style.transform = "translateX(-50%)";
+    toast.style.zIndex = "140";
+    toast.style.padding = "6px 10px";
+    toast.style.borderRadius = "6px";
+    toast.style.background = "var(--atlas-toast, #202735)";
+    toast.style.color = "var(--atlas-text, #e7eaf0)";
+    toast.style.border = "1px solid var(--atlas-border, #2d3440)";
+    this.root.appendChild(toast);
+    if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      toast.remove();
+      this.toastTimer = null;
+    }, 2600);
   }
 
   setTheme(_theme: ThemeName): void {
@@ -324,6 +369,23 @@ export class AtlasWorkspace {
     this.scheduleStateChange();
   }
 
+  getKeymapOverrides(): Record<string, readonly string[]> {
+    this.assertAlive("ws.getKeymapOverrides");
+    return Object.fromEntries(
+      Object.entries(this.state.keymap.overrides).map(([id, keys]) => [id, [...keys]]),
+    );
+  }
+
+  setKeymapOverrides(overrides: Record<string, readonly string[]>): void {
+    this.assertAlive("ws.setKeymapOverrides");
+    this.state.keymap.overrides = Object.fromEntries(
+      Object.entries(overrides)
+        .filter(([id, keys]) => id.length > 0 && keys.length > 0)
+        .map(([id, keys]) => [id, [...keys]]),
+    );
+    this.scheduleStateChange();
+  }
+
   isSingleChartMode(): boolean {
     return this.options.layout === false;
   }
@@ -378,10 +440,14 @@ export class AtlasWorkspace {
     this.isReady = false;
     this.header?.destroy();
     this.header = null;
+    this.keymapController?.destroy();
+    this.keymapController = null;
     this.dockController?.destroy();
     this.dockController = null;
     this.picker?.destroy();
     this.picker = null;
+    if (this.toastTimer !== null) clearTimeout(this.toastTimer);
+    this.toastTimer = null;
     this.grid?.destroy();
     this.grid = null;
     try {

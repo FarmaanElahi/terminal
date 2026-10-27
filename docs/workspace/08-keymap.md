@@ -2,13 +2,15 @@
 
 ## Principle
 
-Every shortcut belongs to one workspace-owned keymap. There is no second shortcut list in chart code, the header, or a panel.
+Host and plugin shortcuts belong to one workspace-owned keymap. The workspace ships with no default bindings while the command surface is rebuilt; shortcuts are added one at a time through the API.
+
+The chart engine keeps its own keyboard controller for chart-local navigation. It is not mirrored into or changed by the workspace keymap.
 
 ## API
 
 ```ts
 const off = ws.keymap.register({
-  id: "workspace.open-symbol-search",
+  id: "host.open-symbol-search",
   keys: "mod+k",
   label: "Open symbol search",
   category: "Workspace",
@@ -17,9 +19,9 @@ const off = ws.keymap.register({
   run: (ctx) => ctx.openSymbolSearch(),
 });
 
-ws.keymap.unregister("workspace.open-symbol-search");
-ws.keymap.rebind("workspace.open-symbol-search", "mod+shift+k");
-ws.keymap.reset("workspace.open-symbol-search");
+ws.keymap.unregister("host.open-symbol-search");
+ws.keymap.rebind("host.open-symbol-search", "mod+shift+k");
+ws.keymap.reset("host.open-symbol-search");
 ws.keymap.resetAll();
 ws.keymap.bindings();
 ws.keymap.openPanel();
@@ -59,15 +61,19 @@ The top scope wins. Dialog scopes suppress workspace/chart scopes. Typing in an 
 
 ## Default bindings
 
-The workspace registers defaults for:
+Defaults are intentionally empty for now.
 
-- workspace shortcuts;
-- chart shortcuts currently exposed by `@terminal/charts`;
-- dock open/close controls where defined;
-- symbol and interval palettes;
-- shortcuts panel.
+The workspace registers no defaults for:
 
-Chart-level shortcut handlers must be routed through the workspace keymap. Charts must not attach independent document-level keyboard listeners while mounted in a workspace.
+- workspace-level shortcuts;
+- chart shortcuts;
+- dock controls;
+- symbol or interval palettes;
+- the shortcuts panel.
+
+That includes `mod+k`, `?`, and every other chord. Hosts and plugins add shortcuts one by one with `ws.keymap.register()` as the command surface is rebuilt. `bindings()` returns only those host/plugin registrations.
+
+Chart-level keyboard behavior remains in the chart engine's existing keyboard controller and is outside this keymap until it is migrated deliberately.
 
 ## Remapping and conflicts
 
@@ -80,7 +86,7 @@ Chart-level shortcut handlers must be routed through the workspace keymap. Chart
 
 ## Shortcuts panel
 
-`?` opens the workspace shortcuts panel.
+Open the workspace shortcuts panel with `ws.keymap.openPanel()`. There is no default keyboard chord for it. The playground shell exposes it through its Shortcuts button.
 
 Contents:
 
@@ -90,7 +96,7 @@ Contents:
 - reset per binding and reset all;
 - current conflicts.
 
-The panel is the only shortcut reference surface. There is no separate shortcut list in a settings dialog.
+When no bindings are registered, the panel shows a clear empty state explaining that hosts and plugins can register a shortcut with `ws.keymap.register()`. The panel is the shortcut reference for registered host/plugin bindings.
 
 ## Host and plugin registration
 
@@ -120,14 +126,15 @@ interface KeymapContext {
 
 - Keymap overrides live in `workspace.keymap.overrides`.
 - Registered binding descriptors are not persisted.
-- Default bindings are reconstructed by the package.
+- The registered descriptor supplies the reset chord.
 - Unknown override ids are retained but ignored until the binding is registered again.
 
 ## Acceptance
 
-- Every shortcut is listed in one panel.
+- `bindings()` is empty until a host or plugin registers a binding.
+- No default chord, including `mod+k` or `?`, opens the panel or triggers another workspace action.
+- `openPanel()` shows registered bindings, or a clear empty state when there are none.
 - Remapping persists per workspace and survives reload.
 - Conflicts are rejected and visible.
 - Focused inputs do not trigger global shortcuts except explicitly allowed ones.
-- Chart keyboard behavior works through the workspace keymap.
 - Destroying a workspace removes all listeners.

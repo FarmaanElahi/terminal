@@ -1,15 +1,12 @@
 /**
- * One workspace-owned keymap for every shortcut in the workspace.
+ * One workspace-owned keymap for host and plugin shortcuts.
  *
- * Chart shortcut definitions are registered into the same registry. When the
- * chart already handled an event it calls preventDefault, and the workspace
- * keymap defers to it; remapped chart chords are dispatched here instead.
+ * The workspace registers no built-in shortcuts. Hosts and plugins add bindings
+ * one at a time through the public keymap API; the shortcuts panel is opened
+ * explicitly through `ws.keymap.openPanel()`.
  */
 
-import type { AtlasChart } from "../chart.js";
-import { SHORTCUT_AREA_LABELS, SHORTCUTS, isTypingTarget, normalizeShortcut, shortcutFromEvent } from "../core/shortcuts.js";
-import type { ShortcutDefinition } from "../core/shortcuts.js";
-import type { ChartTool } from "../core/types.js";
+import { isTypingTarget, normalizeShortcut, shortcutFromEvent } from "../core/shortcuts.js";
 import type { KeyBinding, KeyScope, KeymapContext, ResolvedKeyBinding, WorkspaceKeymap } from "./keymap.js";
 import type { Unsubscribe } from "./types.js";
 import type { AtlasWorkspace } from "./workspace.js";
@@ -229,90 +226,9 @@ export class WorkspaceKeymapController implements WorkspaceKeymap {
   };
 
   private installDefaults(): void {
-    const defaults: KeyBinding[] = [
-      {
-        id: "workspace.shortcuts",
-        keys: "?",
-        label: "Keyboard shortcuts",
-        category: "Workspace",
-        description: "Open the workspace shortcut registry",
-        scope: "workspace",
-        run: () => this.openPanel(),
-      },
-      {
-        id: "workspace.open-symbol-search",
-        keys: "mod+k",
-        label: "Open symbol search",
-        category: "Workspace",
-        scope: "workspace",
-        run: (ctx) => ctx.openSymbolSearch(),
-      },
-      {
-        id: "workspace.open-interval-palette",
-        keys: "mod+i",
-        label: "Open interval palette",
-        category: "Workspace",
-        scope: "workspace",
-        run: (ctx) => ctx.openIntervalPalette(),
-      },
-    ];
-    for (const binding of defaults) {
-      this.registrations.set(binding.id, { binding, defaultKeys: normalizedKeys(binding.keys) });
-    }
-    for (const shortcut of SHORTCUTS) {
-      if (shortcut.owner !== "engine") continue;
-      const binding: KeyBinding = {
-        id: shortcut.id,
-        keys: shortcut.keys,
-        label: shortcut.label,
-        category: SHORTCUT_AREA_LABELS[shortcut.area],
-        ...(shortcut.description ? { description: shortcut.description } : {}),
-        scope: shortcut.scope === "dialog" ? "dialog" : shortcut.scope,
-        run: (ctx, event) => {
-          if (event.defaultPrevented) return;
-          this.runChartShortcut(ctx.chart, shortcut);
-        },
-      };
-      this.registrations.set(binding.id, { binding, defaultKeys: normalizedKeys(binding.keys) });
-    }
-  }
-
-  private runChartShortcut(chart: AtlasChart, shortcut: ShortcutDefinition): void {
-    switch (shortcut.id) {
-      case "edit.undo":
-        chart.undo();
-        return;
-      case "edit.redo":
-        chart.redo();
-        return;
-      case "chart.zoom-in":
-        chart.zoomIn();
-        return;
-      case "chart.zoom-out":
-        chart.zoomOut();
-        return;
-      case "chart.reset-view":
-        chart.scrollToRealtime();
-        return;
-      case "chart.fit-content":
-        chart.fitContent();
-        return;
-      case "chart.pan-left":
-        chart.panByBars(-3);
-        return;
-      case "chart.pan-right":
-        chart.panByBars(3);
-        return;
-      case "drawing.delete":
-        if (chart.selectedId) chart.removeDrawing(chart.selectedId);
-        return;
-      default:
-        break;
-    }
-    if (shortcut.id.startsWith("tool.")) {
-      const tool = shortcut.id.slice("tool.".length) as ChartTool;
-      chart.setTool(tool);
-    }
+    // Defaults are intentionally empty. Shortcuts are added one at a time by
+    // hosts and plugins through register(), keeping the workspace keymap free
+    // of legacy bindings while the command surface is rebuilt.
   }
 
   private context(event: KeyboardEvent): KeymapContext | null {
@@ -431,6 +347,29 @@ export class WorkspaceKeymapController implements WorkspaceKeymap {
     this.panelError = error;
 
     const bindings = this.bindings();
+    if (bindings.length === 0) {
+      const empty = this.document.createElement("div");
+      empty.setAttribute("data-atlas-shortcuts-empty", "");
+      empty.style.marginTop = "10px";
+      empty.style.padding = "14px";
+      empty.style.border = "1px dashed var(--atlas-border)";
+      empty.style.borderRadius = "2px";
+      empty.style.background = "var(--atlas-input)";
+      const title = this.document.createElement("div");
+      title.textContent = "No shortcuts registered yet.";
+      title.style.fontSize = "12px";
+      title.style.fontWeight = "600";
+      title.style.color = "var(--atlas-text)";
+      const hint = this.document.createElement("div");
+      hint.textContent = "Hosts and plugins can add a binding with ws.keymap.register().";
+      hint.style.marginTop = "4px";
+      hint.style.fontSize = "11px";
+      hint.style.color = "var(--atlas-muted)";
+      empty.appendChild(title);
+      empty.appendChild(hint);
+      panel.appendChild(empty);
+      return;
+    }
     const groups = new Map<string, ResolvedKeyBinding[]>();
     for (const binding of bindings) {
       const group = groups.get(binding.category) ?? [];

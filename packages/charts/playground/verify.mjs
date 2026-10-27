@@ -387,6 +387,7 @@ try {
         panel: panel ? style(panel).backgroundColor : null,
         radius: panel ? Number.parseFloat(style(panel).borderTopLeftRadius) : null,
         scrim: scrim ? style(scrim).backgroundColor : null,
+        empty: Boolean(document.querySelector("[data-atlas-shortcuts-empty]")),
       };
     });
     await page.keyboard.press("Escape");
@@ -428,6 +429,7 @@ try {
     assert.ok(surfaces.picker?.backdrop, "picker must render a scrim");
     assert.equal(surfaces.shortcuts?.panel, visual.resolved.panel, "shortcuts must use the workspace panel color");
     assert.ok(surfaces.shortcuts?.scrim, "shortcuts must render a scrim");
+    assert.equal(surfaces.shortcuts?.empty, true, "shortcuts panel must show its empty state");
     assert.equal(surfaces.headerPopover?.panel, visual.resolved.panel, "header popover must use the workspace panel color");
     assert.equal(surfaces.toast?.panel, visual.resolved.panel, "toast must use the workspace panel color");
     for (const surface of [

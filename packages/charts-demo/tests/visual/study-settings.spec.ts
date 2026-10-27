@@ -275,6 +275,48 @@ test("topbar alignment and settings controls stay on the theme tokens", async ({
   await page.locator("#cancel-study-settings").click();
   await expectNoConsoleErrors(errors);
 });
+
+test("pane scale controls sit over the price scale at the pane corner", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  await page.evaluate(() => (window as unknown as StudySettingsWindow).__chart.addStudy("rsi"));
+  await page.waitForFunction(() => document.querySelectorAll(".pane-chrome__scale-controls").length >= 2);
+
+  const result = await page.evaluate(() => {
+    const host = document.querySelector("#chart-host")?.getBoundingClientRect();
+    if (!host) return null;
+    return {
+      hostRight: host.right,
+      controls: [...document.querySelectorAll<HTMLElement>(".pane-chrome__scale-controls")].map((node) => {
+        const pane = node.closest(".pane-chrome__pane")?.getBoundingClientRect();
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return {
+          paneRight: pane?.right ?? 0,
+          paneBottom: pane?.bottom ?? 0,
+          left: rect.left,
+          right: rect.right,
+          bottom: rect.bottom,
+          background: style.backgroundColor,
+          onTop: hit === node || (hit !== null && node.contains(hit)),
+        };
+      }),
+    };
+  });
+  expect(result).not.toBeNull();
+  expect(result!.controls.length).toBeGreaterThanOrEqual(2);
+  for (const control of result!.controls) {
+    expect(control.left).toBeGreaterThanOrEqual(control.paneRight - 1);
+    expect(control.right).toBeLessThanOrEqual(result!.hostRight + 0.5);
+    expect(control.bottom).toBeLessThanOrEqual(control.paneBottom);
+    expect(control.bottom).toBeGreaterThan(control.paneBottom - 12);
+    expect(control.background).not.toMatch(/rgba\([^)]*,\s*0(?:\.\d+)?\)$/);
+    expect(control.onTop).toBe(true);
+  }
+  await expectNoConsoleErrors(errors);
+});
+
 test("persisted plot color and input flags survive reload", async ({ page }) => {
   const errors = captureErrors(page);
   await page.goto(CHART_URL, { waitUntil: "domcontentloaded" });

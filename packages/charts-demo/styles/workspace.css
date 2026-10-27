@@ -561,12 +561,17 @@
 .pane-indicator__fallback { margin-left: auto; padding-right: 2px; }
 .pane-chrome__scale-controls {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  right: -56px;
+  bottom: 4px;
   z-index: 3;
   display: flex;
   align-items: center;
   gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--chart-bg);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
   pointer-events: auto;
 }
 .pane-chrome__scale-controls[hidden] { display: none; }
@@ -576,9 +581,9 @@
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 1px solid var(--line-soft);
+  border: 1px solid transparent;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--legend-bg) 88%, transparent);
+  background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: 11px;

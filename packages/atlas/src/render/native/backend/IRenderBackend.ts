@@ -1,4 +1,4 @@
-import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type { RenderInvalidation, RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../../core/types.js";
 import type { RenderScene } from "../scene/SceneBuilder.js";
 
@@ -28,5 +28,6 @@ export interface IRenderBackend {
     scene: RenderScene,
     layout: RendererLayout,
     theme: AtlasTheme,
+    invalidation?: RenderInvalidation,
   ): void;
 }

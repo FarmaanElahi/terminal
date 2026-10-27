@@ -1,4 +1,4 @@
-import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type { RenderInvalidation, RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../../core/types.js";
 import { paintAxes } from "../painters/axes.js";
 import { paintCandles } from "../painters/candles.js";
@@ -66,7 +66,17 @@ export class Canvas2DBackend implements IRenderBackend {
     scene: RenderScene,
     layout: RendererLayout,
     theme: AtlasTheme,
+    invalidation?: RenderInvalidation,
   ): void {
+    if (
+      invalidation &&
+      invalidation.grid !== true &&
+      invalidation.data !== true &&
+      invalidation.drawings !== true &&
+      invalidation.overlay !== true
+    ) {
+      return;
+    }
     if (!(surface instanceof CanvasSurface) || !surface.context) return;
     const ctx = surface.context;
     const tokens = NATIVE_THEMES[theme];

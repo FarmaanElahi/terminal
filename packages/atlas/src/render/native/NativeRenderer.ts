@@ -76,14 +76,14 @@ export class NativeRenderer implements IChartRenderer {
     this.lastState = state;
     const scene = this.sceneBuilder.build(state);
     const started = now();
-    const dirty =
-      invalidation === undefined ||
-      invalidation.grid === true ||
-      invalidation.data === true ||
-      invalidation.drawings === true ||
-      invalidation.overlay === true;
-    if (this.surface && this.layout && dirty) {
-      this.backend.render(this.surface, scene, this.layout, this._theme);
+    if (this.surface && this.layout) {
+      this.backend.render(
+        this.surface,
+        scene,
+        this.layout,
+        this._theme,
+        invalidation,
+      );
     }
     this.frames += 1;
     this.lastFrameMs = now() - started;

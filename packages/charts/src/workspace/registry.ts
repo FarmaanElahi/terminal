@@ -32,6 +32,12 @@ export function registeredDockPanels(): readonly DockPanelDescriptor[] {
   return [...dockPanels.values()];
 }
 
+/** Test-only reset for the global registries. Not exported from the package entry. */
+export function clearContributionRegistries(): void {
+  widgetActions.clear();
+  dockPanels.clear();
+}
+
 function assertDescriptor(
   descriptor: { id?: unknown } | null | undefined,
   kind: string,

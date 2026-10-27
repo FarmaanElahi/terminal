@@ -16,7 +16,8 @@ import { formatTimeframe, isTimeframe, parseTimeframe } from "../core/timeframe.
 import type { ChartType, Timeframe } from "../core/types.js";
 import { WorkspaceCellImpl } from "./cell.js";
 import type { CellSyncChange, WorkspaceCellHooks } from "./cell.js";
-import type { WorkspaceDocks } from "./dock.js";
+import type { DockPlacement, DockPlacementState, DockState, WorkspaceDocks } from "./dock.js";
+import { WorkspaceDockController } from "./dock-controller.js";
 import { notImplemented, toError, WorkspaceDestroyedError } from "./errors.js";
 import type { WorkspaceEvents } from "./events.js";
 import { WorkspaceGrid } from "./grid.js";
@@ -75,6 +76,12 @@ export class AtlasWorkspace {
   private grid: WorkspaceGrid | null = null;
   private picker: WorkspacePicker | null = null;
   private header: WorkspaceHeader | null = null;
+  private main: HTMLElement | null = null;
+  private center: HTMLElement | null = null;
+  private leftDock: HTMLElement | null = null;
+  private rightDock: HTMLElement | null = null;
+  private bottomDock: HTMLElement | null = null;
+  private dockController: WorkspaceDockController | null = null;
   private activeWorkspaceId: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private loading: HTMLElement | null = null;
@@ -85,7 +92,7 @@ export class AtlasWorkspace {
 
   readonly workspaces: WorkspaceManager;
   readonly keymap: WorkspaceKeymap;
-  readonly docks: WorkspaceDocks;
+  docks: WorkspaceDocks;
   readonly replay: WorkspaceReplayController;
 
   constructor(host: HTMLElement, options: AtlasWorkspaceOptions = {}) {
@@ -183,8 +190,8 @@ export class AtlasWorkspace {
     this.state = parsed.state;
     this.ensureCellSlots();
     this.ensureActiveVisible();
-    this.syncRuntimeCells();
-    if (this.isReady) this.refreshGrid();
+    if (this.isReady) this.mountWorkspace();
+    else this.syncRuntimeCells();
     this.suppressSync -= 1;
     this.scheduleStateChange();
     if (previousActive !== this.state.activeCellId) {
@@ -297,6 +304,26 @@ export class AtlasWorkspace {
     return { ...this.state.sync };
   }
 
+  getDockState(): DockState {
+    this.assertAlive("ws.getDockState");
+    return {
+      left: cloneDockPlacement(this.state.docks.left),
+      right: cloneDockPlacement(this.state.docks.right),
+      bottom: cloneDockPlacement(this.state.docks.bottom),
+    };
+  }
+
+  updateDockPlacement(placement: DockPlacement, state: DockPlacementState): void {
+    this.assertAlive("ws.updateDockPlacement");
+    this.state.docks[placement] = { ...state };
+    this.scheduleStateChange();
+  }
+
+  requestSave(): void {
+    this.assertAlive("ws.requestSave");
+    this.scheduleStateChange();
+  }
+
   isSingleChartMode(): boolean {
     return this.options.layout === false;
   }
@@ -338,7 +365,9 @@ export class AtlasWorkspace {
   }
 
   refreshContributions(): void {
-    throw notImplemented("ws.refreshContributions", "Phase 5");
+    this.assertAlive("ws.refreshContributions");
+    this.dockController?.refresh();
+    this.header?.refresh();
   }
 
   destroy(): void {
@@ -349,6 +378,8 @@ export class AtlasWorkspace {
     this.isReady = false;
     this.header?.destroy();
     this.header = null;
+    this.dockController?.destroy();
+    this.dockController = null;
     this.picker?.destroy();
     this.picker = null;
     this.grid?.destroy();
@@ -415,12 +446,81 @@ export class AtlasWorkspace {
     this.ensureCellSlots();
     this.syncRuntimeCells();
     this.syncHeader();
+    this.ensureWorkspaceShell();
     if (!this.grid) {
       this.grid = new WorkspaceGrid(this.document);
-      this.body.appendChild(this.grid.element);
+      this.center?.appendChild(this.grid.element);
     }
     this.refreshGrid();
+    if (!this.dockController && this.main) {
+      this.dockController = new WorkspaceDockController({
+        workspace: this,
+        document: this.document,
+        placements: {
+          left: this.leftDock ?? this.document.createElement("div"),
+          right: this.rightDock ?? this.document.createElement("div"),
+          bottom: this.bottomDock ?? this.document.createElement("div"),
+        },
+        main: this.main,
+        body: this.body,
+        onError: (error) => this.reportError(error),
+      });
+      this.docks = this.dockController;
+    } else {
+      this.dockController?.refresh();
+    }
     this.header?.refresh();
+  }
+
+  private ensureWorkspaceShell(): void {
+    if (!this.body) return;
+    if (!this.main) {
+      const main = this.document.createElement("div");
+      main.className = "atlas-workspace-main";
+      main.setAttribute("data-atlas-workspace-main", "");
+      main.style.position = "relative";
+      main.style.display = "flex";
+      main.style.flexDirection = "row";
+      main.style.flex = "1 1 auto";
+      main.style.minWidth = "0";
+      main.style.minHeight = "0";
+      main.style.overflow = "hidden";
+      this.body.appendChild(main);
+      this.main = main;
+    }
+    if (!this.center) {
+      const left = this.document.createElement("div");
+      left.className = "atlas-workspace-dock atlas-workspace-dock--left";
+      left.setAttribute("data-atlas-workspace-dock", "left");
+      left.style.display = "none";
+      const center = this.document.createElement("div");
+      center.className = "atlas-workspace-center";
+      center.setAttribute("data-atlas-workspace-center", "");
+      center.style.position = "relative";
+      center.style.display = "flex";
+      center.style.flex = "1 1 auto";
+      center.style.minWidth = "0";
+      center.style.minHeight = "0";
+      center.style.overflow = "hidden";
+      const right = this.document.createElement("div");
+      right.className = "atlas-workspace-dock atlas-workspace-dock--right";
+      right.setAttribute("data-atlas-workspace-dock", "right");
+      right.style.display = "none";
+      this.main.appendChild(left);
+      this.main.appendChild(center);
+      this.main.appendChild(right);
+      this.leftDock = left;
+      this.center = center;
+      this.rightDock = right;
+    }
+    if (!this.bottomDock) {
+      const bottom = this.document.createElement("div");
+      bottom.className = "atlas-workspace-dock atlas-workspace-dock--bottom";
+      bottom.setAttribute("data-atlas-workspace-dock", "bottom");
+      bottom.style.display = "none";
+      this.body.appendChild(bottom);
+      this.bottomDock = bottom;
+    }
   }
 
   private syncHeader(): void {
@@ -772,6 +872,10 @@ function parseFavorites(values: readonly string[] | undefined): Timeframe[] {
     if (timeframe) parsed.push(timeframe);
   }
   return parsed;
+}
+
+function cloneDockPlacement(state: DockPlacementState | null): DockPlacementState | null {
+  return state ? { ...state } : null;
 }
 
 function seedCellState(source: WorkspaceCellState, id: string): WorkspaceCellState {

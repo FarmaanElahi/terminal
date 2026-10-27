@@ -149,7 +149,7 @@ describe("chart gesture wiring", () => {
     flushAnimationFrames();
     flushAnimationFrames();
     const indexBefore = chart.timeScale.indexForX(plot.midX);
-    wheel(chart, plot.midX, plot.midY, { deltaY: -100, metaKey: true });
+    wheel(chart, plot.midX, plot.midY, { deltaY: -100, ctrlKey: true, metaKey: true });
     flushAnimationFrames();
     expect(chart.timeScale.indexForX(plot.midX)).toBeCloseTo(indexBefore, 0);
   });

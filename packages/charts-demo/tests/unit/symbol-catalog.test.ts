@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   availableSymbolCategories,
   categoryLabel,
+  createSymbolSearchIndex,
   filterSymbolSearchItems,
   normalizeSymbolSearchItems,
   rankSymbolSearchItems,
@@ -35,8 +36,42 @@ describe("symbol catalog", () => {
     expect(symbolSearchCategory({ ticker: "ES1!", type: "future" })).toBe("futures");
     expect(symbolSearchCategory({ ticker: "EURUSD", type: "fx" })).toBe("forex");
     expect(symbolSearchCategory({ ticker: "XAUUSD", type: "commodities" })).toBe("commodities");
+    expect(symbolSearchCategory({ ticker: "NIFTY 50", type: "index" })).toBe("indices");
+    expect(availableSymbolCategories([{ ticker: "NIFTY 50", type: "index" }]).map((item) => item.id)).toEqual([
+      "all",
+      "indices",
+    ]);
     expect(symbolSearchCategory({ ticker: "ABC", type: "prediction-market" })).toBe("other");
     expect(symbolSearchCategory({ ticker: "TEST", type: "prediction", category: "crypto" })).toBe("crypto");
+  });
+
+  it("suppresses option contracts from the ordinary symbol catalog", () => {
+    expect(normalizeSymbolSearchItems([
+      { ticker: "RELIANCE", type: "equity" },
+      { ticker: "RELIANCE 3000 CE 29 DEC 26", type: "CE" },
+      { ticker: "RELIANCE 2800 PE 29 DEC 26", type: "put" },
+    ]).map((item) => item.ticker)).toEqual(["RELIANCE"]);
+  });
+
+  it("orders the catalog by stocks, ETFs, crypto, indices, futures, forex, commodities", () => {
+    const items = [
+      { ticker: "GOLD", type: "commodity" },
+      { ticker: "ES1!", type: "future" },
+      { ticker: "EURUSD", type: "forex" },
+      { ticker: "NIFTY 50", type: "index" },
+      { ticker: "BTCUSD", type: "crypto" },
+      { ticker: "SPY", type: "etf" },
+      { ticker: "NVDA", type: "equity" },
+    ];
+    expect(tickers(rankSymbolSearchItems(items, ""))).toEqual([
+      "NVDA",
+      "SPY",
+      "BTCUSD",
+      "NIFTY 50",
+      "ES1!",
+      "EURUSD",
+      "GOLD",
+    ]);
   });
 
   it("renders badges and category labels from the same vocabulary", () => {
@@ -102,6 +137,17 @@ describe("symbol catalog", () => {
       "MSFT",
     ]);
     expect(filterSymbolSearchItems(ITEMS, { category: "commodities", query: "bitcoin" })).toEqual([]);
+  });
+
+  it("builds a reusable index with bounded results and total matches", () => {
+    const index = createSymbolSearchIndex(ITEMS);
+    const page = index.search({ query: "", category: "all", limit: 3 });
+    expect(page.total).toBe(ITEMS.length);
+    expect(page.items.map((item) => item.ticker)).toEqual(["NVDA", "AAPL", "MSFT"]);
+
+    const crypto = index.search({ category: "crypto", limit: 1 });
+    expect(crypto.total).toBe(2);
+    expect(crypto.items.map((item) => item.ticker)).toEqual(["BTCUSD"]);
   });
 
   it("treats an empty category or query as All and preserves curated order", () => {

@@ -177,6 +177,8 @@ getProvider(name: string): MarketDataProvider | undefined;
 providers(): ProviderSummary[];
 symbols(provider?: string): Promise<readonly SymbolDescriptor[]>;
 symbolsNow(provider?: string): readonly SymbolDescriptor[];
+searchSymbols(query: string, options?: SymbolSearchOptions): Promise<SymbolSearchPage>;
+searchSymbolsNow(query: string, options?: SymbolSearchOptions): SymbolSearchPage;
 resolve(symbol: string, options?: { defaultProvider?: string }): Promise<ResolvedSymbol | null>;
 resolveNow(symbol: string, options?: { defaultProvider?: string }): ResolvedSymbol | null;
 canonicalSymbol(symbol: string): string | null;
@@ -219,6 +221,26 @@ stored by the feed, and searched locally by the shell/autocomplete. Bare-symbol
 resolution checks indexes in registration order and stops at the first match, so
 a huge lower-priority venue does not delay a provider whose index already
 resolved the symbol.
+
+Each provider index also owns a pre-normalized symbol search index. Queries use
+trigram postings for three-character-or-longer tokens, then apply exact ticker,
+prefix, name, keyword, and venue scoring to the candidates. One- and
+two-character queries fall back to the pre-normalized records. The raw catalog
+is not re-normalized on every keystroke.
+
+```ts
+const page = await feed.searchSymbols("reliance", {
+  types: ["equity", "future"],
+  limit: 50,
+});
+// page.total is the full match count before the limit
+```
+
+`searchSymbolsNow()` is the synchronous form for hosts that already awaited
+the provider indexes. Search results default to the feed's deterministic type
+order: stocks (equity), ETFs, crypto, indices, futures, forex, commodities.
+A host can override that with `typePriority`, restrict with `types`, scope with
+`provider`, and bound the returned rows with `limit`.
 
 ## 2.3 History pipeline
 

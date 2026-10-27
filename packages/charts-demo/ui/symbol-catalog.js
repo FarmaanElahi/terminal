@@ -25,6 +25,7 @@ const CATEGORY_DEFINITIONS = [
   { id: "stocks", label: "Stocks" },
   { id: "etfs", label: "ETFs" },
   { id: "crypto", label: "Crypto" },
+  { id: "indices", label: "Indices" },
   { id: "futures", label: "Futures" },
   { id: "forex", label: "Forex" },
   { id: "commodities", label: "Commodities" },
@@ -45,12 +46,16 @@ const CATEGORY_BY_TYPE = Object.freeze({
   shares: "stocks",
   etf: "etfs",
   etfs: "etfs",
+  fund: "etfs",
+  funds: "etfs",
   "exchange-traded-fund": "etfs",
   "exchange-traded-funds": "etfs",
   crypto: "crypto",
   cryptos: "crypto",
   cryptocurrency: "crypto",
   cryptocurrencies: "crypto",
+  index: "indices",
+  indices: "indices",
   future: "futures",
   futures: "futures",
   "future-contract": "futures",
@@ -63,16 +68,25 @@ const CATEGORY_BY_TYPE = Object.freeze({
   "forex-pairs": "forex",
   commodity: "commodities",
   commodities: "commodities",
+  "commodity-future": "commodities",
+  "commodity-futures": "commodities",
 });
 
 const BADGE_LABELS = Object.freeze({
   stocks: "Stock",
   etfs: "ETF",
   crypto: "Crypto",
+  indices: "Index",
   futures: "Futures",
   forex: "Forex",
   commodities: "Commodity",
 });
+
+const OPTION_TYPES = new Set(["option", "options", "call", "put", "ce", "pe"]);
+
+const CATEGORY_PRIORITY = new Map(
+  CATEGORY_DEFINITIONS.map((definition, index) => [definition.id, index]),
+);
 
 function text(value) {
   if (value == null) return "";
@@ -132,6 +146,12 @@ export function normalizeSymbolSearchItems(items) {
     if (!raw || typeof raw !== "object") continue;
     const ticker = text(raw.ticker ?? raw.symbol);
     if (!ticker) continue;
+    const type = text(raw.type) || "unknown";
+    const rawCategory = text(raw.category);
+    if (
+      OPTION_TYPES.has(normalizeTypeKey(type)) ||
+      OPTION_TYPES.has(normalizeTypeKey(rawCategory))
+    ) continue;
     const exchange = text(raw.exchange);
     const provider = text(raw.provider ?? raw.venue);
     const key = `${normalizeText(provider)}\u0000${normalizeText(exchange)}\u0000${normalizeText(ticker)}`;
@@ -143,7 +163,7 @@ export function normalizeSymbolSearchItems(items) {
       ticker,
       name: text(raw.name ?? raw.description) || ticker,
       exchange,
-      type: text(raw.type) || "unknown",
+      type,
       provider,
       ...(iconUrl ? { iconUrl } : {}),
       keywords: keywordList(raw.keywords),
@@ -164,6 +184,28 @@ export function symbolSearchCategory(item) {
   const type = normalizeTypeKey(item.type || item.category);
   return CATEGORY_BY_TYPE[type] ?? "other";
 }
+
+/** Provider-neutral types accepted by the feed search for a category. */
+export function symbolSearchCategoryTypes(category) {
+  const id = normalizeText(category);
+  if (!id || id === "all") return undefined;
+  const types = [];
+  for (const [type, targetCategory] of Object.entries(CATEGORY_BY_TYPE)) {
+    if (targetCategory === id) types.push(type);
+  }
+  return types.length ? types : [];
+}
+
+/** Stable type order used by feed search and local demo search. */
+export const SYMBOL_SEARCH_TYPE_PRIORITY = Object.freeze([
+  "equity",
+  "etf",
+  "crypto",
+  "index",
+  "future",
+  "forex",
+  "commodity",
+]);
 
 /** Human label for a category id, e.g. `commodities` → `Commodities`. */
 export function categoryLabel(category) {
@@ -206,9 +248,12 @@ function buildSearchRecord(item, index) {
   const name = normalizeText(item.name);
   const keywords = item.keywords.map(normalizeText);
   const venues = [normalizeText(item.exchange), normalizeText(item.provider)].filter(Boolean);
+  const category = symbolSearchCategory(item);
   return {
     item,
     index,
+    category,
+    categoryPriority: CATEGORY_PRIORITY.get(category) ?? CATEGORY_PRIORITY.size,
     ticker,
     tickerCompact: compactText(item.ticker),
     name,
@@ -241,12 +286,23 @@ function tokenScore(record, token) {
   return 0;
 }
 
-function rankNormalized(items, query) {
-  const tokens = normalizeText(query).split(/\s+/).filter(Boolean);
-  const records = items.map((item, index) => buildSearchRecord(item, index));
-  if (!tokens.length) return records.map((record) => record.item);
+function searchRecords(records, filter = {}) {
+  const tokens = normalizeText(filter.query ?? "").split(/\s+/).filter(Boolean);
+  const category = normalizeText(filter.category);
+  const scoped = !category || category === "all"
+    ? records
+    : records.filter((record) => record.category === category);
+  if (!tokens.length) {
+    const ordered = [...scoped].sort((left, right) =>
+      left.categoryPriority - right.categoryPriority || left.index - right.index
+    );
+    return {
+      items: ordered.map((record) => record.item),
+      total: ordered.length,
+    };
+  }
   const matches = [];
-  for (const record of records) {
+  for (const record of scoped) {
     let score = 0;
     for (const token of tokens) {
       const tokenMatch = tokenScore(record, token);
@@ -256,10 +312,28 @@ function rankNormalized(items, query) {
       }
       score += tokenMatch;
     }
-    if (score > 0) matches.push({ item: record.item, score, index: record.index });
+    if (score > 0) {
+      matches.push({
+        item: record.item,
+        score,
+        index: record.index,
+        categoryPriority: record.categoryPriority,
+      });
+    }
   }
-  matches.sort((left, right) => right.score - left.score || left.index - right.index);
-  return matches.map((match) => match.item);
+  matches.sort((left, right) =>
+    right.score - left.score ||
+    left.categoryPriority - right.categoryPriority ||
+    left.index - right.index
+  );
+  return {
+    items: matches.map((match) => match.item),
+    total: matches.length,
+  };
+}
+
+function rankNormalized(items, query) {
+  return searchRecords(items.map((item, index) => buildSearchRecord(item, index)), { query }).items;
 }
 
 /** Rank an item list by ticker, name, keyword, and venue relevance. */
@@ -268,16 +342,33 @@ export function rankSymbolSearchItems(items, query = "") {
 }
 
 /**
+ * Prepare a reusable search index. The UI uses this for the deterministic demo
+ * and the feed owns the equivalent index for live provider catalogs.
+ */
+export function createSymbolSearchIndex(items) {
+  const normalized = normalizeSymbolSearchItems(items);
+  const records = normalized.map((item, index) => buildSearchRecord(item, index));
+  return {
+    items: normalized,
+    search(filter = {}) {
+      const { items: matched, total } = searchRecords(records, filter);
+      const limit = Number.isFinite(filter.limit) && filter.limit >= 0
+        ? Math.floor(filter.limit)
+        : Number.POSITIVE_INFINITY;
+      return {
+        items: matched.slice(0, limit),
+        total,
+      };
+    },
+  };
+}
+
+/**
  * Apply a category filter, then rank. An empty/`all` category keeps every row;
  * an unknown category simply yields no results.
  */
 export function filterSymbolSearchItems(items, filter = {}) {
-  const normalized = normalizeSymbolSearchItems(items);
-  const category = normalizeText(filter.category);
-  const scoped = !category || category === "all"
-    ? normalized
-    : normalized.filter((item) => symbolSearchCategory(item) === category);
-  return rankNormalized(scoped, filter.query ?? "");
+  return createSymbolSearchIndex(items).search(filter).items;
 }
 
 /**

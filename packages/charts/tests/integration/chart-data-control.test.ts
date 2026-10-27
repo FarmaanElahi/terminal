@@ -110,6 +110,35 @@ describe("chart-owned data control", () => {
     chart.destroy();
   });
 
+  it("searches provider catalogs through the chart data surface", async () => {
+    const fixture = provider();
+    fixture.info = () => ({
+      name: "fixture",
+      supportedTimeframes: ["1h"],
+      defaultTimeframe: "1h",
+      capabilities: { enumerate: true, stream: false, symbolInfo: true },
+    });
+    fixture.listSymbols = async () => [
+      { ticker: "RELIANCE", name: "Reliance Industries", type: "equity", exchange: "NSE" },
+      { ticker: "RELIANCE FUT", name: "Reliance Industries", type: "future", exchange: "NSE" },
+    ];
+    const chart = new AtlasChart(createHost(), {
+      symbol: "FIXTURE:TEST",
+      timeframe: "1h",
+    });
+    chart.data.registerProvider("fixture", fixture);
+    await chart.whenReady();
+
+    const page = await chart.data.searchSymbols("reliance", { limit: 2 });
+    expect(page.total).toBe(2);
+    expect(page.results.map((result) => result.symbol.ticker)).toEqual(["RELIANCE", "RELIANCE FUT"]);
+    expect(chart.data.searchSymbolsNow("fut", { limit: 1 })).toMatchObject({
+      total: 1,
+      results: [{ symbol: { ticker: "RELIANCE FUT" } }],
+    });
+    chart.destroy();
+  });
+
   it("unregisters providers through the chart data surface", async () => {
     const chart = new AtlasChart(createHost(), {
       symbol: "FIXTURE:TEST",

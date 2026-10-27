@@ -53,6 +53,7 @@ export * from "./study-model/index.js";
 export * from "./study-legend.js";
 export * from "./study-math.js";
 export * from "./study-types.js";
+export * from "./symbol-search.js";
 export * from "./telemetry.js";
 export * from "./timeline.js";
 export {

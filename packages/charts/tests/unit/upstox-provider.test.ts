@@ -157,11 +157,11 @@ describe("upstox provider history", () => {
       },
       {
         segment: "NSE_FO",
-        name: "Ignored",
+        name: "Ignored option",
         exchange: "NSE",
-        instrument_type: "FUT",
+        instrument_type: "CE",
         instrument_key: "NSE_FO|1",
-        trading_symbol: "IGNORED",
+        trading_symbol: "NIFTY 25000 CE",
       },
     ];
     const compressed = gzipSync(JSON.stringify(instruments));
@@ -198,7 +198,7 @@ describe("upstox provider history", () => {
     expect(historical?.pathname).toContain("/NSE_EQ%7CINE002A01018/");
   });
 
-  it("prefers NSE for duplicate tickers and includes MCX futures", async () => {
+  it("prefers NSE, suppresses options and debt, and classifies derivatives and ETFs", async () => {
     const instruments = [
       {
         segment: "BSE_EQ",
@@ -210,6 +210,34 @@ describe("upstox provider history", () => {
         tick_size: 5,
       },
       {
+        segment: "BSE_EQ",
+        name: "IRFC bond",
+        exchange: "BSE",
+        instrument_key: "BSE_EQ|INE053F08270",
+        instrument_type: "F",
+        trading_symbol: "775IRFC33",
+        tick_size: 1,
+      },
+      {
+        segment: "BSE_EQ",
+        name: "Nippon India Mutual Fund",
+        exchange: "BSE",
+        isin: "INF204KB17R6",
+        instrument_key: "BSE_EQ|INF204KB17R6",
+        instrument_type: "B",
+        trading_symbol: "08ABB",
+        tick_size: 1,
+      },
+      {
+        segment: "BSE_EQ",
+        name: "Union Gold ETF",
+        exchange: "BSE",
+        instrument_key: "BSE_EQ|INF582M01KS4",
+        instrument_type: "E",
+        trading_symbol: "UNIONGOLD",
+        tick_size: 1,
+      },
+      {
         segment: "NSE_EQ",
         name: "Reliance NSE",
         exchange: "NSE",
@@ -217,6 +245,47 @@ describe("upstox provider history", () => {
         instrument_type: "EQ",
         trading_symbol: "RELIANCE",
         tick_size: 0.1,
+      },
+      {
+        segment: "NSE_EQ",
+        name: "Nippon Nifty 50 ETF",
+        exchange: "NSE",
+        isin: "INF204KB14I2",
+        instrument_key: "NSE_EQ|INF204KB14I2",
+        instrument_type: "EQ",
+        trading_symbol: "NIFTYBEES",
+        tick_size: 0.01,
+      },
+      {
+        segment: "NSE_EQ",
+        name: "DSPAMC - DSPGOLD",
+        exchange: "NSE",
+        isin: "INF740KA1ZP2",
+        instrument_key: "NSE_EQ|INF740KA1ZP2",
+        instrument_type: "EQ",
+        trading_symbol: "GOLDADD",
+        tick_size: 0.01,
+      },
+      {
+        segment: "NSE_FO",
+        name: "Reliance Industries Limited",
+        exchange: "NSE",
+        asset_symbol: "RELIANCE",
+        underlying_symbol: "RELIANCE",
+        instrument_key: "NSE_FO|59150",
+        instrument_type: "FUT",
+        trading_symbol: "RELIANCE FUT 29 DEC 26",
+        tick_size: 5,
+      },
+      {
+        segment: "NSE_FO",
+        name: "Reliance Industries Limited",
+        exchange: "NSE",
+        underlying_symbol: "RELIANCE",
+        instrument_key: "NSE_FO|59151",
+        instrument_type: "CE",
+        trading_symbol: "RELIANCE 3000 CE 29 DEC 26",
+        tick_size: 5,
       },
       {
         segment: "MCX_FO",
@@ -248,7 +317,17 @@ describe("upstox provider history", () => {
 
     const symbols = await provider.listSymbols();
     expect(symbols.find((symbol) => symbol.ticker === "RELIANCE")).toMatchObject({ exchange: "NSE", prefix: "NSE", minTick: 0.1 });
-    expect(symbols.find((symbol) => symbol.ticker === "ALUMINI FUT 29 JAN 27")).toMatchObject({ exchange: "MCX", type: "future" });
+    expect(symbols.find((symbol) => symbol.ticker === "NIFTYBEES")).toMatchObject({ type: "etf" });
+    expect(symbols.find((symbol) => symbol.ticker === "GOLDADD")).toMatchObject({ type: "etf" });
+    expect(symbols.find((symbol) => symbol.ticker === "UNIONGOLD")).toMatchObject({ type: "etf" });
+    expect(symbols.find((symbol) => symbol.ticker === "RELIANCE FUT 29 DEC 26")).toMatchObject({
+      type: "future",
+      group: "RELIANCE",
+    });
+    expect(symbols.find((symbol) => symbol.ticker === "ALUMINI FUT 29 JAN 27")).toMatchObject({ exchange: "MCX", type: "commodity" });
+    expect(symbols.some((symbol) => symbol.ticker === "775IRFC33")).toBe(false);
+    expect(symbols.some((symbol) => symbol.ticker === "08ABB")).toBe(false);
+    expect(symbols.some((symbol) => symbol.ticker === "RELIANCE 3000 CE 29 DEC 26")).toBe(false);
     expect(symbols.some((symbol) => symbol.ticker === "ALUMINI 250 CE")).toBe(false);
   });
 

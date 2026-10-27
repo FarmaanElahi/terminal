@@ -13,6 +13,14 @@ import type {
   SymbolDescriptor,
 } from "./provider.js";
 import { ProviderError } from "./provider.js";
+import {
+  createSymbolSearchIndex,
+  normalizeSymbolType,
+  rankSymbolSearchResults,
+  type SymbolSearchOptions,
+  type SymbolSearchPage,
+  type SymbolSearchResult,
+} from "./symbol-search.js";
 
 type IndexState = "idle" | "unsupported" | "loading" | "ready" | "error";
 
@@ -23,6 +31,7 @@ interface RegistryEntry {
   descriptors: SymbolDescriptor[];
   byTicker: Map<string, SymbolDescriptor> | null;
   prefixIndex: Map<string, SymbolDescriptor> | null;
+  searchIndex: ReturnType<typeof createSymbolSearchIndex> | null;
   indexPromise: Promise<void> | null;
   indexState: IndexState;
   indexError?: unknown;
@@ -158,6 +167,7 @@ export class ProviderRegistry {
       descriptors: [],
       byTicker: null,
       prefixIndex: null,
+      searchIndex: null,
       indexPromise: null,
       indexState: typeof provider.listSymbols === "function" ? "loading" : "unsupported",
     };
@@ -244,6 +254,52 @@ export class ProviderRegistry {
     return entries.flatMap((entry) =>
       entry.descriptors.map((symbol) => this.annotateSymbol(entry, symbol))
     );
+  }
+
+  /**
+   * Search indexed symbols after building the requested provider index (or all
+   * indexes when no provider is specified). Results are ranked and truncated by
+   * `options.limit`; `total` always reports the full match count.
+   */
+  async search(
+    query: string,
+    options: SymbolSearchOptions = {},
+  ): Promise<SymbolSearchPage> {
+    if (options.provider != null) {
+      const entry = this.entries.get(normalizeProviderName(options.provider));
+      if (!entry) return { results: [], total: 0 };
+      await this.ensureIndex(entry);
+      return this.searchNow(query, options);
+    }
+    await this.ready();
+    return this.searchNow(query, options);
+  }
+
+  /** Search without starting index work; useful for per-keystroke UI queries. */
+  searchNow(query: string, options: SymbolSearchOptions = {}): SymbolSearchPage {
+    const provider = options.provider == null
+      ? null
+      : normalizeProviderName(options.provider);
+    const types = options.types?.length
+      ? new Set(options.types.map(normalizeSymbolType).filter(Boolean))
+      : null;
+    const entries = provider == null
+      ? [...this.entries.values()]
+      : [this.entries.get(provider)].filter(
+          (entry): entry is RegistryEntry => entry != null,
+        );
+    const matches: SymbolSearchResult[] = [];
+    for (const entry of entries) {
+      if (!entry.searchIndex) continue;
+      for (const result of entry.searchIndex.search(query)) {
+        if (types && !types.has(normalizeSymbolType(result.symbol.type))) continue;
+        matches.push(result);
+      }
+    }
+    return rankSymbolSearchResults(matches, {
+      ...(options.typePriority ? { typePriority: options.typePriority } : {}),
+      ...(options.limit !== undefined ? { limit: options.limit } : {}),
+    });
   }
 
   /** Synchronous resolution against indexes already built. */
@@ -402,6 +458,9 @@ export class ProviderRegistry {
       entry.descriptors = indexed.descriptors;
       entry.byTicker = indexed.byTicker;
       entry.prefixIndex = indexed.prefixIndex;
+      entry.searchIndex = createSymbolSearchIndex(
+        indexed.descriptors.map((descriptor) => this.annotateSymbol(entry, descriptor)),
+      );
       entry.indexError = undefined;
       entry.indexState = "ready";
     } catch (error) {
@@ -409,6 +468,7 @@ export class ProviderRegistry {
       entry.descriptors = [];
       entry.byTicker = null;
       entry.prefixIndex = null;
+      entry.searchIndex = null;
       entry.indexState = "error";
       // A transient enumeration failure must not poison the provider for the
       // feed's lifetime. Clearing the promise makes the next ensureIndex()

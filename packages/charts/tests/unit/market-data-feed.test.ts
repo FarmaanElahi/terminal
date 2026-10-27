@@ -186,6 +186,33 @@ describe("market data feed", () => {
     expect(feed.canonicalSymbol("btcusdt")).toBe("binance:BTCUSDT");
   });
 
+  it("searches provider catalogs with type filters, priority, and limits", async () => {
+    const provider = fixtureProvider({
+      listSymbols: async (): Promise<SymbolDescriptor[]> => [
+        { ticker: "BTCUSDT", name: "Bitcoin / TetherUS", type: "crypto", exchange: "BINANCE" },
+        { ticker: "NIFTYBEES", name: "Nippon Nifty 50 ETF", type: "etf", exchange: "NSE", prefix: "NSE" },
+        { ticker: "NIFTY 50", name: "Nifty 50", type: "index", exchange: "NSE", prefix: "NSE" },
+        { ticker: "RELIANCE", name: "Reliance Industries", type: "equity", exchange: "NSE", prefix: "NSE" },
+      ],
+    });
+    const feed = new MarketDataFeed({ providers: { fixture: provider } });
+
+    const page = await feed.searchSymbols("", { limit: 2 });
+    expect(page.total).toBe(4);
+    expect(page.results.map((result) => result.symbol.ticker)).toEqual(["RELIANCE", "NIFTYBEES"]);
+    expect(page.results[0]?.symbol.provider).toBe("fixture");
+
+    const filtered = feed.searchSymbolsNow("", { types: ["crypto"], limit: 10 });
+    expect(filtered.total).toBe(1);
+    expect(filtered.results[0]?.symbol.ticker).toBe("BTCUSDT");
+
+    const prefix = await feed.searchSymbols("nif", { limit: 10 });
+    expect(prefix.results.map((result) => result.symbol.ticker)).toEqual(["NIFTYBEES", "NIFTY 50"]);
+
+    const missing = await feed.searchSymbols("x", { provider: "missing" });
+    expect(missing).toEqual({ results: [], total: 0 });
+  });
+
   it("aborts in-flight history through cancelBars", async () => {
     let started = false;
     const provider = fixtureProvider({

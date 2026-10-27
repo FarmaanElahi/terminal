@@ -13,6 +13,10 @@ import { MarketDataFeed } from "./core/market-data-feed.js";
 import type { FeedResolveOptions } from "./core/market-data-feed.js";
 import type { MarketDataProvider, ProviderInfo, SymbolDescriptor } from "./core/provider.js";
 import type { ProviderSummary, ResolvedSymbol } from "./core/provider-registry.js";
+import type {
+  SymbolSearchOptions,
+  SymbolSearchPage,
+} from "./core/symbol-search.js";
 import type { ChartTypeOption, ChartTypeOptions, PreparedSeries } from "./core/chart-types.js";
 import { alertConstantLevel, alertMatchesChart } from "@terminal/alerts-core";
 import type {
@@ -438,6 +442,8 @@ export interface ChartDataControl {
   providers(): ProviderSummary[];
   symbols(provider?: string): Promise<SymbolDescriptor[]>;
   symbolsNow(provider?: string): SymbolDescriptor[];
+  searchSymbols(query: string, options?: SymbolSearchOptions): Promise<SymbolSearchPage>;
+  searchSymbolsNow(query: string, options?: SymbolSearchOptions): SymbolSearchPage;
   resolve(symbol: string, options?: FeedResolveOptions): Promise<ResolvedSymbol | null>;
   resolveNow(symbol: string, options?: FeedResolveOptions): ResolvedSymbol | null;
   canonicalSymbol(symbol: string): string | null;
@@ -1081,6 +1087,10 @@ export class AtlasChart {
       providers: () => this._providerFeed?.providers() ?? [],
       symbols: (provider) => this._providerFeed?.symbols(provider) ?? Promise.resolve([]),
       symbolsNow: (provider) => this._providerFeed?.symbolsNow(provider) ?? [],
+      searchSymbols: (query, options) =>
+        this._providerFeed?.searchSymbols(query, options) ?? Promise.resolve({ results: [], total: 0 }),
+      searchSymbolsNow: (query, options) =>
+        this._providerFeed?.searchSymbolsNow(query, options) ?? { results: [], total: 0 },
       resolve: (symbol, options) => this._providerFeed?.resolve(symbol, options) ?? Promise.resolve(null),
       resolveNow: (symbol, options) => this._providerFeed?.resolveNow(symbol, options) ?? null,
       canonicalSymbol: (symbol) => this._providerFeed?.canonicalSymbol(symbol) ?? null,

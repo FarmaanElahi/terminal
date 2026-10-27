@@ -2,7 +2,7 @@ import { icon } from "./icons.js";
 import {
   availableSymbolCategories,
   categoryLabel,
-  filterSymbolSearchItems,
+  createSymbolSearchIndex,
   normalizeSymbolSearchItems,
   symbolBadgeLabel,
   symbolSearchCategory,
@@ -17,6 +17,7 @@ import {
  * metadata. No prices or live market state belong in this UI.
  */
 let instanceCount = 0;
+const MAX_RESULTS = 60;
 
 const FOCUSABLE_SELECTOR = [
   'button:not([disabled]):not([tabindex="-1"])',
@@ -38,6 +39,7 @@ function pluralize(count, singular, plural = `${singular}s`) {
 
 export function createSymbolSearch({
   items: initialItems = [],
+  search = null,
   onSelect = () => {},
   onClose = () => {},
   label = "Symbol search",
@@ -109,10 +111,13 @@ export function createSymbolSearch({
       }, { root: resultsEl, rootMargin: "160px" })
     : null;
 
+  let localSearch = null;
   let items = normalizeSymbolSearchItems(initialItems);
+  if (!search) localSearch = createSymbolSearchIndex(items);
   let query = "";
   let category = "all";
   let results = [];
+  let resultTotal = 0;
   let activeIndex = -1;
   let openState = false;
   let lastFocused = null;
@@ -223,7 +228,11 @@ export function createSymbolSearch({
 
   function renderResults() {
     if (!resultsEl) return;
-    results = filterSymbolSearchItems(items, { query, category });
+    const page = search
+      ? search({ query, category, limit: MAX_RESULTS })
+      : localSearch.search({ query, category, limit: MAX_RESULTS });
+    results = page.items;
+    resultTotal = page.total;
     if (!results.length) {
       activeIndex = -1;
     } else if (activeIndex < 0 || activeIndex >= results.length) {
@@ -294,11 +303,13 @@ export function createSymbolSearch({
         resultsEl.appendChild(row);
       });
     }
+    const filtered = Boolean(query.trim()) || (category !== "all" && category !== "");
+    const noun = filtered ? ["match", "matches"] : ["symbol", "symbols"];
     const countText = !items.length
       ? "No symbols"
-      : query || category !== "all"
-        ? `${results.length} of ${pluralize(items.length, "symbol")}`
-        : pluralize(results.length, "symbol");
+      : resultTotal > results.length
+        ? `${results.length} of ${pluralize(resultTotal, noun[0], noun[1])}`
+        : pluralize(resultTotal, noun[0], noun[1]);
     countEl.textContent = statusText || countText;
     syncActiveRow();
   }
@@ -359,12 +370,17 @@ export function createSymbolSearch({
 
   function setItems(nextItems) {
     items = normalizeSymbolSearchItems(nextItems);
+    if (!search) localSearch = createSymbolSearchIndex(items);
     if (category !== "all" && !availableSymbolCategories(items).some((definition) => definition.id === category)) {
       category = "all";
     }
     if (activeIndex >= items.length) activeIndex = 0;
-    renderChips();
-    renderResults();
+    // Building a 13k-row result list while the dialog is hidden blocks first
+    // paint. Render on open instead; open() already calls both renderers.
+    if (openState) {
+      renderChips();
+      renderResults();
+    }
   }
 
   function onKeyDown(event) {

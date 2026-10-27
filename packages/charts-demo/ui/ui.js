@@ -35,7 +35,11 @@ import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.
 import { createContextMenu } from "./context-menu.js";
 import { icon } from "./icons.js";
 import { createSymbolSearch } from "./symbol-search.js";
-import { symbolItemsFromDescriptors } from "./symbol-catalog.js";
+import {
+  SYMBOL_SEARCH_TYPE_PRIORITY,
+  symbolItemsFromDescriptors,
+  symbolSearchCategoryTypes,
+} from "./symbol-catalog.js";
 import { DEMO_SYMBOL_SEARCH_ITEMS } from "./symbol-search-data.js";
 import { MarketDataFeed } from "../../charts/src/core/market-data-feed.js";
 import { BinanceProvider } from "../../charts/src/providers/binance.js";
@@ -2033,6 +2037,20 @@ plot(close, "Close")
 
   const symbolSearch = createSymbolSearch({
     items: deterministic ? DEMO_SYMBOL_SEARCH_ITEMS : [],
+    ...(liveFeed ? {
+      search: ({ query, category, limit }) => {
+        const types = symbolSearchCategoryTypes(category);
+        const page = liveFeed.searchSymbolsNow(query, {
+          ...(types && types.length ? { types } : {}),
+          typePriority: SYMBOL_SEARCH_TYPE_PRIORITY,
+          limit,
+        });
+        return {
+          items: symbolItemsFromDescriptors(page.results.map((result) => result.symbol)),
+          total: page.total,
+        };
+      },
+    } : {}),
     onSelect: (item) => {
       const target = workspace?.activeChart ?? chart;
       const symbol = item.provider && item.provider !== "demo"

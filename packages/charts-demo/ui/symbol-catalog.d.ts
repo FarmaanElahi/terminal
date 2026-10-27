@@ -51,9 +51,23 @@ export interface SymbolDescriptorLike {
 
 export declare const SYMBOL_SEARCH_CATEGORIES: readonly SymbolSearchCategory[];
 
+export declare const SYMBOL_SEARCH_TYPE_PRIORITY: readonly string[];
+
+export interface SymbolSearchPage {
+  items: SymbolSearchItem[];
+  total: number;
+}
+
+export interface SymbolSearchIndex {
+  items: SymbolSearchItem[];
+  search(filter?: SymbolSearchFilter & { limit?: number }): SymbolSearchPage;
+}
+
 export declare function normalizeSymbolSearchItems(items: readonly unknown[]): SymbolSearchItem[];
 
 export declare function symbolSearchCategory(item: Partial<SymbolSearchItem>): string;
+
+export declare function symbolSearchCategoryTypes(category?: string): string[] | undefined;
 
 export declare function categoryLabel(category: string): string;
 
@@ -63,6 +77,10 @@ export declare function availableSymbolCategories(
   items: readonly Partial<SymbolSearchItem>[],
 ): SymbolSearchCategoryCount[];
 
+export declare function createSymbolSearchIndex(
+  items: readonly Partial<SymbolSearchItem>[],
+): SymbolSearchIndex;
+
 export declare function rankSymbolSearchItems(
   items: readonly Partial<SymbolSearchItem>[],
   query?: string,
@@ -70,7 +88,7 @@ export declare function rankSymbolSearchItems(
 
 export declare function filterSymbolSearchItems(
   items: readonly Partial<SymbolSearchItem>[],
-  filter?: SymbolSearchFilter,
+  filter?: SymbolSearchFilter & { limit?: number },
 ): SymbolSearchItem[];
 
 export declare function symbolItemsFromDescriptors(

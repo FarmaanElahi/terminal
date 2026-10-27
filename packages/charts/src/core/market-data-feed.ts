@@ -32,6 +32,10 @@ import {
   type ProviderSummary,
   type ResolvedSymbol,
 } from "./provider-registry.js";
+import type {
+  SymbolSearchOptions,
+  SymbolSearchPage,
+} from "./symbol-search.js";
 import { formatTimeframe } from "./timeframe.js";
 
 export interface MarketDataFeedOptions {
@@ -148,6 +152,22 @@ export class MarketDataFeed implements ChartFeed {
   /** Symbols already available without starting index work. */
   symbolsNow(provider?: string): SymbolDescriptor[] {
     return this.registry.symbolsSync(provider);
+  }
+
+  /** Search the provider catalogs after ensuring the required indexes exist. */
+  searchSymbols(
+    query: string,
+    options: SymbolSearchOptions = {},
+  ): Promise<SymbolSearchPage> {
+    return this.registry.search(query, options);
+  }
+
+  /** Search already-indexed catalogs without starting index work. */
+  searchSymbolsNow(
+    query: string,
+    options: SymbolSearchOptions = {},
+  ): SymbolSearchPage {
+    return this.registry.searchNow(query, options);
   }
 
   /** Resolve a symbol after building the index needed by its form. */

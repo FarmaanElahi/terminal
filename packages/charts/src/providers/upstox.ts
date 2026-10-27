@@ -9,6 +9,8 @@
  *   into the active weekly/monthly candle);
  * - trading holidays and the 09:15–15:30 IST session drive calendars and live
  *   polling guards;
+ * - the instrument master is filtered to equities, ETFs, indices, and futures;
+ *   option contracts are excluded until an option-chain surface exists;
  * - live updates are provider-owned polling until a WebSocket mode is enabled.
  */
 
@@ -76,9 +78,9 @@ export interface UpstoxProviderOptions {
   intradayBaseUrl?: string;
   /** Holiday endpoint; public data is available without a token. */
   holidaysUrl?: string;
-  /** Instrument master roots; defaults to the NSE and BSE gzip files. */
+  /** Instrument master roots; defaults to the complete NSE/BSE/MCX gzip file. */
   instrumentUrls?: readonly string[];
-  /** Exchanges to expose from the instrument master. Defaults to NSE and BSE. */
+  /** Exchanges to expose from the instrument master. Defaults to NSE, BSE, and MCX. */
   exchanges?: readonly UpstoxExchange[];
   /** Include indices in symbol discovery. Defaults to true. */
   includeIndices?: boolean;
@@ -109,6 +111,10 @@ interface UpstoxInstrument {
   trading_symbol?: string;
   short_name?: string;
   security_type?: string;
+  asset_type?: string;
+  underlying_type?: string;
+  underlying_symbol?: string;
+  asset_symbol?: string;
 }
 
 interface UpstoxHoliday {
@@ -268,21 +274,55 @@ function decimalPlaces(value: number): number {
   return dot < 0 ? 0 : text.slice(dot + 1).replace(/0+$/, "").length;
 }
 
+const NSE_EQUITY_SERIES = new Set(["EQ", "BE", "SM", "ST", "BZ", "IT", "SZ"]);
+const BSE_EQUITY_SERIES = new Set(["A", "B", "X", "XT", "T", "MT", "Z", "ZP", "M", "P", "MS", "TS"]);
+const OPTION_TYPES = new Set(["CE", "PE"]);
+
+function isEtfInstrument(
+  instrument: UpstoxInstrument,
+  segment: string,
+  isin: string,
+): boolean {
+  const instrumentType = (instrument.instrument_type ?? "").toUpperCase();
+  if (segment === "NSE_EQ" && isin.startsWith("INF")) return true;
+  if (segment === "BSE_EQ" && instrumentType === "E") return true;
+  const haystack = [
+    instrument.name,
+    instrument.trading_symbol,
+    instrument.short_name,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toUpperCase();
+  return /\bETF\b/.test(haystack) || /\bBEES\b/.test(haystack);
+}
+
 function descriptorFor(instrument: UpstoxInstrument): SymbolDescriptor | null {
   const instrumentKey = instrument.instrument_key?.trim();
   const ticker = (instrument.trading_symbol || instrument.name || instrumentKey)?.trim();
   if (!instrumentKey || !ticker) return null;
-  const exchange = (instrument.exchange || instrument.segment?.split("_")[0] || "").toUpperCase();
+  const segment = instrument.segment ?? "";
+  const exchange = (instrument.exchange || segment.split("_")[0] || "").toUpperCase();
   if (exchange !== "NSE" && exchange !== "BSE" && exchange !== "MCX") return null;
-  const isIndex = instrument.segment?.endsWith("_INDEX") === true || instrument.instrument_type === "INDEX";
-  const type = isIndex ? "index" : exchange === "MCX" ? "future" : "equity";
+  const instrumentType = (instrument.instrument_type ?? "").toUpperCase();
+  const isin = (instrument.isin ?? "").toUpperCase();
+  const isIndex = segment.endsWith("_INDEX") || instrumentType === "INDEX";
+  const isFuture = segment.endsWith("_FO") && instrumentType === "FUT";
+  const isEtf = isEtfInstrument(instrument, segment, isin);
+  const type = isIndex
+    ? "index"
+    : isFuture
+      ? exchange === "MCX" ? "commodity" : "future"
+      : isEtf ? "etf" : "equity";
+  const underlying = (instrument.underlying_symbol || instrument.asset_symbol)?.trim();
   const tickSize = Number(instrument.tick_size);
   return {
     ticker,
     description: instrument.name || ticker,
     name: instrument.name || ticker,
     type,
-    market: instrument.segment,
+    ...(isFuture && underlying ? { group: underlying } : {}),
+    market: segment,
     exchange,
     prefix: exchange,
     currency: "INR",
@@ -576,11 +616,21 @@ export class UpstoxProvider implements MarketDataProvider {
           const segment = instrument.segment ?? "";
           const exchange = (instrument.exchange ?? "").toUpperCase();
           if (!this.exchanges.includes(exchange as UpstoxExchange)) continue;
-          const isEquity = (segment === "NSE_EQ" && (instrument.instrument_type === "EQ" || instrument.instrument_type === "BE"))
-            || segment === "BSE_EQ";
+          const instrumentType = (instrument.instrument_type ?? "").toUpperCase();
+          const isin = (instrument.isin ?? "").toUpperCase();
+          const isEquity = (segment === "NSE_EQ" && NSE_EQUITY_SERIES.has(instrumentType))
+            || (segment === "BSE_EQ" && BSE_EQUITY_SERIES.has(instrumentType));
+          const isEtf = (segment === "NSE_EQ" || segment === "BSE_EQ")
+            && !OPTION_TYPES.has(instrumentType)
+            && isEtfInstrument(instrument, segment, isin);
           const isIndex = segment === "NSE_INDEX" || segment === "BSE_INDEX";
-          const isCommodityFuture = segment === "MCX_FO" && instrument.instrument_type === "FUT";
-          if (!isEquity && !(this.includeIndices && isIndex) && !isCommodityFuture) continue;
+          const isFuture = (segment === "NSE_FO" || segment === "BSE_FO" || segment === "MCX_FO")
+            && instrumentType === "FUT";
+          if (!isEquity && !isEtf && !(this.includeIndices && isIndex) && !isFuture) continue;
+          // BSE puts mutual-fund units in the equity segment and marks them as
+          // B. Their INF ISINs keep them out of the stock autocomplete unless
+          // the name/short name is unambiguously an ETF.
+          if (isin.startsWith("INF") && !isEtf) continue;
           const descriptor = descriptorFor(instrument);
           if (!descriptor) continue;
           const key = descriptor.ticker.toUpperCase();
@@ -603,7 +653,12 @@ export class UpstoxProvider implements MarketDataProvider {
         provider: "upstox",
       });
     }
-    this.descriptors.sort((left, right) => left.ticker.localeCompare(right.ticker));
+    const exchangePriority = new Map(this.exchanges.map((exchange, index) => [exchange, index]));
+    this.descriptors.sort((left, right) => {
+      const leftPriority = exchangePriority.get(left.exchange as UpstoxExchange) ?? 99;
+      const rightPriority = exchangePriority.get(right.exchange as UpstoxExchange) ?? 99;
+      return leftPriority - rightPriority || left.ticker.localeCompare(right.ticker);
+    });
     return this.descriptors;
   }
 

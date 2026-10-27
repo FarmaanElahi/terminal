@@ -39,6 +39,7 @@ import { symbolItemsFromDescriptors } from "./symbol-catalog.js";
 import { DEMO_SYMBOL_SEARCH_ITEMS } from "./symbol-search-data.js";
 import { MarketDataFeed } from "../../charts/src/core/market-data-feed.js";
 import { BinanceProvider } from "../../charts/src/providers/binance.js";
+import { UpstoxProvider } from "../../charts/src/providers/upstox.js";
 import { createWorkerFromSource } from "../workers.js";
 
 const PLATFORM =
@@ -84,10 +85,14 @@ export function mountApp(root, mountOptions = {}) {
   const deterministic = navigator.webdriver ||
     new URLSearchParams(window.location.search).has("static");
   const staticFeed = deterministic ? new MockFeed() : null;
+  const upstoxToken = safeStorageGet("meridian:upstox:token") || undefined;
   const liveFeed = deterministic
     ? null
     : new MarketDataFeed({
-        providers: { binance: new BinanceProvider() },
+        providers: {
+          binance: new BinanceProvider(),
+          upstox: new UpstoxProvider({ accessToken: upstoxToken }),
+        },
       });
   const app = document.createElement("div");
   app.className = "app";
@@ -2038,15 +2043,15 @@ plot(close, "Close")
   });
   app.appendChild(symbolSearch.root);
   if (liveFeed) {
-    symbolSearch.setStatus("Loading Binance symbols…");
+    symbolSearch.setStatus("Loading symbols…");
     void liveFeed.symbols()
       .then((descriptors) => {
         symbolSearch.setItems(orderPopularSymbols(symbolItemsFromDescriptors(descriptors)));
         symbolSearch.setStatus("");
       })
       .catch((error) => {
-        console.warn("Binance symbol index unavailable", error);
-        symbolSearch.setStatus("Binance symbols unavailable");
+        console.warn("Provider symbol index unavailable", error);
+        symbolSearch.setStatus("Symbols unavailable");
       });
   }
 

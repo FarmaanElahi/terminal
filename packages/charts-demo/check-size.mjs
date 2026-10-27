@@ -6,7 +6,9 @@ const root = fileURLToPath(new URL("./", import.meta.url));
 const file = path.join(root, "dist/atlas-chart.html");
 // The demo embeds both the native-study worker and the Pine worker so the
 // single-file reference can exercise the real off-main-thread path.
-const budget = 2600 * 1024;
+// Provider registrations (including the Upstox catalogue client) are part of
+// the single-file reference demo; keep a small margin above the shipped size.
+const budget = 2650 * 1024;
 if (!existsSync(file)) {
   throw new Error("dist/atlas-chart.html is missing. Run `pnpm run demo:build` first.");
 }

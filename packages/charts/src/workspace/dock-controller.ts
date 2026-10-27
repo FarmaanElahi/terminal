@@ -131,6 +131,10 @@ export class WorkspaceDockController implements WorkspaceDocks {
     this.requestSave();
   }
 
+  setTheme(_theme: string): void {
+    this.renderAll();
+  }
+
   notifyActiveCell(): void {
     let cell: WorkspaceCell;
     try {

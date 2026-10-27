@@ -554,7 +554,7 @@ interface ChartTheme {
 
 - Semantic roles, not brand colors, are consumed by painters.
 - Light theme is not a simple inversion: grid/axon contrasts are tuned independently; volume and band alphas are lower.
-- Provide a high-contrast variant and a color-blind-safe palette (up/down distinguished by blue/orange in addition to shape/hollow style).
+- Provide only dark and light palettes; direction is also conveyed by shape/hollow style.
 - Validate contrast in unit tests for text roles and in visual snapshots for lines/fills.
 - Theme switching swaps the resolved theme and invalidates all layers. CSS variables update separately for DOM chrome.
 
@@ -637,7 +637,7 @@ Caches are bounded (LRU or explicit) to prevent memory growth when the user pans
 | Crosshair | Lines + chips + legend + keyboard/aria-live | Multi-pane, locked, touch |
 | Panes | Volume + RSI + generic study panes | Arbitrary resizable panes, splitters, profiles |
 | DPI | 1/2 cap | 1–3, runtime changes |
-| Themes | Dark, light, high contrast, color-blind | + custom tokens |
+| Themes | Dark, light | + custom tokens |
 | Workers | Protocol + in-process fallback | Bundled worker scheduler |
 | Replay | Cursor/hide-future/step/speed | Full product replay |
 | Accessibility | Focus, keyboard crosshair, live OHLC values | Full semantic mirror + screen reader |

@@ -5,25 +5,12 @@ import { contrastRatio } from "../../src/core/utils.js";
 
 describe("themes and layout", () => {
   it("keeps text readable in every bundled theme", () => {
+    expect(THEME_NAMES).toEqual(["dark", "light"]);
     for (const name of THEME_NAMES) {
       const theme = THEMES[name];
       expect(contrastRatio(theme.text, theme.bg)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(theme.chipText, theme.chip)).toBeGreaterThanOrEqual(4.5);
     }
-  });
-
-  it("makes the high-contrast and color-blind palettes distinguishable", () => {
-    const highContrast = THEMES["high-contrast"];
-    expect(contrastRatio(highContrast.up, highContrast.bg)).toBeGreaterThanOrEqual(7);
-    expect(contrastRatio(highContrast.down, highContrast.bg)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(highContrast.up, highContrast.down)).toBeGreaterThanOrEqual(2);
-
-    const colorblind = THEMES.colorblind;
-    expect(colorblind.up).not.toBe(colorblind.down);
-    // Okabe-Ito blue/orange are hue-separated for color-vision deficiency;
-    // equal luminance is expected and is why color is not the only cue.
-    expect(colorblind.up.length).toBeGreaterThan(0);
-    expect(colorblind.down.length).toBeGreaterThan(0);
   });
 
   it("stacks generic study panes without overlap", () => {

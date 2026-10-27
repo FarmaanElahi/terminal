@@ -464,6 +464,8 @@ export class AtlasWorkspace {
         main: this.main,
         body: this.body,
         onError: (error) => this.reportError(error),
+        onDockOpened: (id, placement) => this.emitter.emit("dock:opened", { id, placement }),
+        onDockClosed: (placement) => this.emitter.emit("dock:closed", { placement }),
       });
       this.docks = this.dockController;
     } else {

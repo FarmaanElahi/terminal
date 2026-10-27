@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe("NativeRenderer", () => {
-  it("paints only the invalidated layer", () => {
+  it("repaints the dirty layer and every layer above it", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);
     const container = asElement(dom.document.createElement("div"));
@@ -75,24 +75,31 @@ describe("NativeRenderer", () => {
     renderer.flush();
     expect(backend.layers).toEqual([RENDER_LAYER_OVERLAY]);
 
-    renderer.render(
-      { bars: BARS, visibleRange: null, revision: 2 },
-      RENDER_LAYER_GRID | RENDER_LAYER_DATA,
-    );
+    renderer.render({ bars: BARS, visibleRange: null, revision: 2 }, RENDER_LAYER_OVERLAY);
+    renderer.render({ bars: BARS, visibleRange: null, revision: 3 }, RENDER_LAYER_DATA);
     renderer.flush();
-    expect(backend.layers).toEqual([
-      RENDER_LAYER_OVERLAY,
-      RENDER_LAYER_GRID,
+    expect(backend.layers.slice(1)).toEqual([
       RENDER_LAYER_DATA,
+      RENDER_LAYER_DRAWINGS,
+      RENDER_LAYER_OVERLAY,
     ]);
 
-    renderer.render({ bars: BARS, visibleRange: null, revision: 3 }, RENDER_LAYER_NONE);
+    renderer.render({ bars: BARS, visibleRange: null, revision: 4 }, RENDER_LAYER_GRID);
     renderer.flush();
-    expect(backend.layers).toHaveLength(3);
+    expect(backend.layers.slice(4)).toEqual([
+      RENDER_LAYER_GRID,
+      RENDER_LAYER_DATA,
+      RENDER_LAYER_DRAWINGS,
+      RENDER_LAYER_OVERLAY,
+    ]);
 
-    renderer.render({ bars: BARS, visibleRange: null, revision: 4 }, RENDER_LAYER_ALL);
+    renderer.render({ bars: BARS, visibleRange: null, revision: 5 }, RENDER_LAYER_NONE);
     renderer.flush();
-    expect(backend.layers.slice(3)).toEqual([
+    expect(backend.layers).toHaveLength(8);
+
+    renderer.render({ bars: BARS, visibleRange: null, revision: 6 }, RENDER_LAYER_ALL);
+    renderer.flush();
+    expect(backend.layers.slice(8)).toEqual([
       RENDER_LAYER_GRID,
       RENDER_LAYER_DATA,
       RENDER_LAYER_DRAWINGS,

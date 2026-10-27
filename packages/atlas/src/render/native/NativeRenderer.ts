@@ -22,6 +22,7 @@ import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { Scheduler } from "./scheduler.js";
 
+/** Bottom-to-top. Invalidation expands upward from the first dirty entry. */
 const LAYERS: readonly RenderLayer[] = [
   RENDER_LAYER_GRID,
   RENDER_LAYER_DATA,
@@ -130,11 +131,12 @@ export class NativeRenderer implements IChartRenderer {
     this.events.clear();
   }
 
-  private renderFrame(layers: ReadonlySet<RenderLayer>): void {
+  private renderFrame(dirty: ReadonlySet<RenderLayer>): void {
     const state = this.lastState;
     if (!state || !this.layout) return;
     const scene = this.sceneBuilder.build(state);
-    for (const layer of layers) {
+    for (const layer of LAYERS) {
+      if (!dirty.has(layer)) continue;
       const surface = this.layers.get(layer);
       if (surface) {
         this.backend.render(surface, scene, this.layout, this._theme, layer);
@@ -143,13 +145,13 @@ export class NativeRenderer implements IChartRenderer {
   }
 }
 
+/**
+ * Expand an invalidation mask upward. The lowest dirty layer repaints, and so
+ * does every layer above it, so a lower-layer change can never leave an upper
+ * layer stale. The overlay is therefore always repainted when anything is dirty.
+ */
 function dirtyLayers(invalidation?: RenderInvalidation): readonly RenderLayer[] {
   if (invalidation === undefined) return LAYERS;
-  if (invalidation === 0) return [];
-  const layers: RenderLayer[] = [];
-  if (invalidation & RENDER_LAYER_GRID) layers.push(RENDER_LAYER_GRID);
-  if (invalidation & RENDER_LAYER_DATA) layers.push(RENDER_LAYER_DATA);
-  if (invalidation & RENDER_LAYER_DRAWINGS) layers.push(RENDER_LAYER_DRAWINGS);
-  if (invalidation & RENDER_LAYER_OVERLAY) layers.push(RENDER_LAYER_OVERLAY);
-  return layers;
+  const firstDirty = LAYERS.findIndex((layer) => (invalidation & layer) !== 0);
+  return firstDirty === -1 ? [] : LAYERS.slice(firstDirty);
 }

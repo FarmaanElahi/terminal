@@ -88,7 +88,10 @@ export type RenderLayer =
   | typeof RENDER_LAYER_DRAWINGS
   | typeof RENDER_LAYER_OVERLAY;
 
-/** Bitmask of dirty layers. `0` means nothing is dirty. */
+/**
+ * Bitmask of dirty layers. `0` means nothing is dirty. The renderer repaints
+ * the lowest dirty layer and every layer above it.
+ */
 export type RenderInvalidation = number;
 
 /**

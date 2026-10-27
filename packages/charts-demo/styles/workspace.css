@@ -634,6 +634,52 @@
 .pane-chrome__settings svg {
   display: block;
 }
+.pane-chrome__settings-menu {
+  position: absolute;
+  right: max(6px, calc((var(--pane-axis-width, 64px) - 22px) / 2));
+  bottom: 32px;
+  z-index: 8;
+  width: 230px;
+  max-width: calc(100% - 16px);
+  padding: 4px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+.pane-chrome__settings-menu[hidden] { display: none; }
+.pane-chrome__settings-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.pane-chrome__settings-item:hover:not(:disabled) { background: var(--panel-2); }
+.pane-chrome__settings-item:disabled { opacity: 0.4; cursor: default; }
+.pane-chrome__settings-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex: 0 0 14px;
+  color: var(--accent);
+}
+.pane-chrome__settings-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
 .pane-chrome__button {
   display: grid;
   place-items: center;

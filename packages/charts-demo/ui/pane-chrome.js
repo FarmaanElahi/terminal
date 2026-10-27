@@ -49,11 +49,95 @@ export function createPaneChrome(options) {
   settingsButton.innerHTML = icon("gear", 14);
   settingsButton.title = "Chart settings";
   settingsButton.setAttribute("aria-label", "Chart settings");
+  const settingsMenu = document.createElement("div");
+  settingsMenu.className = "pane-chrome__settings-menu";
+  settingsMenu.setAttribute("role", "menu");
+  settingsMenu.hidden = true;
+  settingsMenu.addEventListener("pointerdown", (event) => event.stopPropagation());
+  root.appendChild(settingsMenu);
+
+  function settingsPane() {
+    return chart.layout?.panes?.find((pane) => pane.main) ?? null;
+  }
+
+  function closeSettingsMenu() {
+    if (settingsMenu.hidden) return;
+    settingsMenu.hidden = true;
+    settingsButton.setAttribute("aria-expanded", "false");
+    settingsButton.focus({ preventScroll: true });
+  }
+
+  function settingsItem(label, checked, disabled, action) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "pane-chrome__settings-item";
+    item.setAttribute("role", "menuitem");
+    item.disabled = disabled;
+    const check = document.createElement("span");
+    check.className = "pane-chrome__settings-check";
+    check.innerHTML = checked ? icon("check", 13) : "";
+    const text = document.createElement("span");
+    text.textContent = label;
+    item.append(check, text);
+    item.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      action();
+      closeSettingsMenu();
+    });
+    return item;
+  }
+
+  function openSettingsMenu() {
+    const pane = settingsPane();
+    const control = pane ? chart.getPaneScaleControls().find((item) => item.paneId === pane.id) ?? null : null;
+    const mode = chart.scaleMode;
+    settingsMenu.innerHTML = "";
+    if (pane && control) {
+      settingsMenu.appendChild(settingsItem(
+        "Auto (fits data to screen)",
+        control.auto,
+        false,
+        () => { if (!control.auto) chart.togglePaneAutoScale(pane.id); },
+      ));
+      settingsMenu.appendChild(settingsItem(
+        "Regular",
+        mode === "linear",
+        false,
+        () => chart.setScaleMode("linear"),
+      ));
+      settingsMenu.appendChild(settingsItem(
+        "Percent",
+        mode === "percent",
+        false,
+        () => chart.setScaleMode("percent"),
+      ));
+      if (control.canLog) {
+        settingsMenu.appendChild(settingsItem(
+          "Logarithmic",
+          mode === "log",
+          false,
+          () => chart.setScaleMode("log"),
+        ));
+      }
+      const divider = document.createElement("div");
+      divider.className = "pane-chrome__settings-divider";
+      settingsMenu.appendChild(divider);
+    }
+    settingsMenu.appendChild(settingsItem("More settings…", false, false, onChartSettings));
+    settingsMenu.hidden = false;
+    settingsButton.setAttribute("aria-expanded", "true");
+    settingsMenu.querySelector("button")?.focus({ preventScroll: true });
+  }
+
+  settingsButton.setAttribute("aria-haspopup", "menu");
+  settingsButton.setAttribute("aria-expanded", "false");
   settingsButton.addEventListener("pointerdown", (event) => event.stopPropagation());
   settingsButton.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    onChartSettings();
+    if (settingsMenu.hidden) openSettingsMenu();
+    else closeSettingsMenu();
   });
   root.appendChild(settingsButton);
 
@@ -568,11 +652,25 @@ export function createPaneChrome(options) {
     setHoveredPane(null);
   };
   const onLayout = (event) => sync(event.detail);
+  const onDocumentPointerDown = (event) => {
+    if (settingsMenu.hidden) return;
+    const target = event.target;
+    if (target instanceof Node && (settingsMenu.contains(target) || settingsButton.contains(target))) return;
+    closeSettingsMenu();
+  };
+  const onDocumentKeyDown = (event) => {
+    if (event.key === "Escape" && !settingsMenu.hidden) {
+      event.preventDefault();
+      closeSettingsMenu();
+    }
+  };
   chart.host.addEventListener("pointermove", onPointerMove);
   chart.host.addEventListener("pointerleave", onPointerLeave);
   chart.host.addEventListener("focusin", onFocusIn);
   chart.host.addEventListener("focusout", onFocusOut);
   chart.host.addEventListener("atlas:pane-layout", onLayout);
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+  document.addEventListener("keydown", onDocumentKeyDown, true);
 
   const onThumbPointerDown = (event) => {
     if (event.button !== 0) return;
@@ -617,6 +715,8 @@ export function createPaneChrome(options) {
       chart.host.removeEventListener("focusin", onFocusIn);
       chart.host.removeEventListener("focusout", onFocusOut);
       chart.host.removeEventListener("atlas:pane-layout", onLayout);
+      document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+      document.removeEventListener("keydown", onDocumentKeyDown, true);
       root.remove();
       paneNodes.clear();
       studyNodes.clear();

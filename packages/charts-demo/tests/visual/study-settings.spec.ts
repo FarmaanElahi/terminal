@@ -24,6 +24,7 @@ type StudySettingsWindow = Window & {
     } | null;
     paneLayout: { panes: Array<{ id: string; studyIds: string[]; scales: Array<{ id: string; domain: string; mode?: string }> }> };
     theme: Record<string, string>;
+    scaleMode: string;
     _studyOutputSources: Map<string, {
       source: {
         paintScene: () => {
@@ -433,6 +434,31 @@ test("scale controls stay hidden until the price scale is hovered", async ({ pag
   );
 
   await page.locator(".pane-chrome__settings").click();
+  const menu = page.locator(".pane-chrome__settings-menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.locator(".pane-chrome__settings-item")).toHaveText([
+    "Auto (fits data to screen)",
+    "Regular",
+    "Percent",
+    "Logarithmic",
+    "More settings…",
+  ]);
+  await menu.getByRole("menuitem", { name: "Logarithmic", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const rsi = chart.studyInstances.find((study) => study.type === "rsi");
+    const rsiScale = chart.paneLayout.panes
+      .find((pane) => pane.id === rsi?.paneId)
+      ?.scales.find((scale) => scale.id === rsi?.scaleId);
+    return { main: chart.scaleMode, rsi: rsiScale?.mode ?? null };
+  })).toEqual({ main: "log", rsi: "normal" });
+  await page.locator(".pane-chrome__settings").click();
+  await menu.getByRole("menuitem", { name: "Regular", exact: true }).click();
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.scaleMode
+  )).toBe("linear");
+  await page.locator(".pane-chrome__settings").click();
+  await menu.getByRole("menuitem", { name: "More settings…", exact: true }).click();
   await expect(page.locator("#chart-settings")).toBeVisible();
   await page.locator("#cancel-chart-settings").click();
   await expect(page.locator("#chart-settings")).toBeHidden();

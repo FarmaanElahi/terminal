@@ -1,17 +1,18 @@
 import { AtlasEmitter } from "../util/events.js";
 import type { AtlasEventMap } from "../util/events.js";
 import type { Bar, RendererSize, Timeframe } from "../types.js";
+import {
+  RENDER_LAYER_ALL,
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_GRID,
+  RENDER_LAYER_OVERLAY,
+} from "../ports/IChartRenderer.js";
 import type { ChartState, IChartRenderer, RenderInvalidation } from "../ports/IChartRenderer.js";
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
 import type { ScriptingEngine } from "../ports/ScriptingEngine.js";
 
 const DEFAULT_TIMEFRAME: Timeframe = "1D";
-const FULL_INVALIDATION: RenderInvalidation = {
-  grid: true,
-  data: true,
-  drawings: true,
-  overlay: true,
-};
+const FULL_INVALIDATION: RenderInvalidation = RENDER_LAYER_ALL;
 
 function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
@@ -130,7 +131,7 @@ export class EngineOrchestrator {
     if (this.destroyed) return;
     this._bars = bars;
     this.revision += 1;
-    this.render({ grid: true, data: true, overlay: true });
+    this.render(RENDER_LAYER_GRID | RENDER_LAYER_DATA | RENDER_LAYER_OVERLAY);
     this.events.emit("bars:loaded", { bars });
     if (initial) this.events.emit("ready", { bars });
   }

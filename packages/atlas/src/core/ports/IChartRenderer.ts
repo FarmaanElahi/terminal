@@ -67,15 +67,29 @@ export interface RendererLabel {
   color?: string;
 }
 
-/** Dirty channels. Absent members mean "unchanged". */
-export type RenderLayer = "grid" | "data" | "drawings" | "overlay";
+/**
+ * Paint layers are numeric bit flags. `0` is the dead/none slot; every real
+ * layer gets its own bit so an invalidation mask can name any combination.
+ */
+export const RENDER_LAYER_NONE = 0;
+export const RENDER_LAYER_GRID = 1;
+export const RENDER_LAYER_DATA = 2;
+export const RENDER_LAYER_DRAWINGS = 4;
+export const RENDER_LAYER_OVERLAY = 8;
+export const RENDER_LAYER_ALL =
+  RENDER_LAYER_GRID |
+  RENDER_LAYER_DATA |
+  RENDER_LAYER_DRAWINGS |
+  RENDER_LAYER_OVERLAY;
 
-export interface RenderInvalidation {
-  grid?: boolean;
-  data?: boolean;
-  drawings?: boolean;
-  overlay?: boolean;
-}
+export type RenderLayer =
+  | typeof RENDER_LAYER_GRID
+  | typeof RENDER_LAYER_DATA
+  | typeof RENDER_LAYER_DRAWINGS
+  | typeof RENDER_LAYER_OVERLAY;
+
+/** Bitmask of dirty layers. `0` means nothing is dirty. */
+export type RenderInvalidation = number;
 
 /**
  * What a renderer can do. The engine reads this before calling optional

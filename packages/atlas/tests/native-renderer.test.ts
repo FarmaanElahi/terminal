@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import {
+  RENDER_LAYER_ALL,
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_DRAWINGS,
+  RENDER_LAYER_GRID,
+  RENDER_LAYER_NONE,
+  RENDER_LAYER_OVERLAY,
+} from "../src/core/ports/IChartRenderer.js";
 import { NativeRenderer } from "../src/render/native/NativeRenderer.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
 import type { RenderLayer, RendererLayout } from "../src/core/ports/IChartRenderer.js";
@@ -16,7 +24,7 @@ class FakeBackend implements IRenderBackend {
   readonly layers: RenderLayer[] = [];
   readonly destroyed: RenderSurface[] = [];
 
-  createSurface(id: string, container: HTMLElement, size: RendererSize): RenderSurface {
+  createSurface(id: RenderLayer, container: HTMLElement, size: RendererSize): RenderSurface {
     const canvas = document.createElement("canvas");
     const surface = {
       id,
@@ -63,13 +71,33 @@ describe("NativeRenderer", () => {
     const container = asElement(dom.document.createElement("div"));
     renderer.mount(container);
 
-    renderer.render({ bars: BARS, visibleRange: null, revision: 1 }, { overlay: true });
+    renderer.render({ bars: BARS, visibleRange: null, revision: 1 }, RENDER_LAYER_OVERLAY);
     renderer.flush();
-    expect(backend.layers).toEqual(["overlay"]);
+    expect(backend.layers).toEqual([RENDER_LAYER_OVERLAY]);
 
-    renderer.render({ bars: BARS, visibleRange: null, revision: 2 }, { grid: true, data: true });
+    renderer.render(
+      { bars: BARS, visibleRange: null, revision: 2 },
+      RENDER_LAYER_GRID | RENDER_LAYER_DATA,
+    );
     renderer.flush();
-    expect(backend.layers).toEqual(["overlay", "grid", "data"]);
+    expect(backend.layers).toEqual([
+      RENDER_LAYER_OVERLAY,
+      RENDER_LAYER_GRID,
+      RENDER_LAYER_DATA,
+    ]);
+
+    renderer.render({ bars: BARS, visibleRange: null, revision: 3 }, RENDER_LAYER_NONE);
+    renderer.flush();
+    expect(backend.layers).toHaveLength(3);
+
+    renderer.render({ bars: BARS, visibleRange: null, revision: 4 }, RENDER_LAYER_ALL);
+    renderer.flush();
+    expect(backend.layers.slice(3)).toEqual([
+      RENDER_LAYER_GRID,
+      RENDER_LAYER_DATA,
+      RENDER_LAYER_DRAWINGS,
+      RENDER_LAYER_OVERLAY,
+    ]);
 
     renderer.destroy();
   });

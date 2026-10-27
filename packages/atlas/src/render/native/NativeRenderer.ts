@@ -1,3 +1,10 @@
+import {
+  RENDER_LAYER_ALL,
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_DRAWINGS,
+  RENDER_LAYER_GRID,
+  RENDER_LAYER_OVERLAY,
+} from "../../core/ports/IChartRenderer.js";
 import type {
   ChartState,
   IChartRenderer,
@@ -15,13 +22,12 @@ import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { Scheduler } from "./scheduler.js";
 
-const LAYERS: readonly RenderLayer[] = ["grid", "data", "drawings", "overlay"];
-const ALL: RenderInvalidation = {
-  grid: true,
-  data: true,
-  drawings: true,
-  overlay: true,
-};
+const LAYERS: readonly RenderLayer[] = [
+  RENDER_LAYER_GRID,
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_DRAWINGS,
+  RENDER_LAYER_OVERLAY,
+];
 
 function devicePixelRatio(): number {
   const value = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
@@ -71,7 +77,8 @@ export class NativeRenderer implements IChartRenderer {
     LAYERS.forEach((layer, index) => {
       const surface = this.backend.createSurface(layer, container, size);
       surface.canvas.style.zIndex = String(index + 1);
-      surface.canvas.style.pointerEvents = layer === "overlay" ? "auto" : "none";
+      surface.canvas.style.pointerEvents =
+        layer === RENDER_LAYER_OVERLAY ? "auto" : "none";
       this.layers.set(layer, surface);
     });
     this.layout = computeChartLayout(size.width, size.height);
@@ -103,7 +110,7 @@ export class NativeRenderer implements IChartRenderer {
   setTheme(theme: AtlasTheme): void {
     if (this._theme === theme) return;
     this._theme = theme;
-    if (this.lastState) this.render(this.lastState, ALL);
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
     this.events.emit("theme:changed", { theme });
   }
 
@@ -137,11 +144,12 @@ export class NativeRenderer implements IChartRenderer {
 }
 
 function dirtyLayers(invalidation?: RenderInvalidation): readonly RenderLayer[] {
-  if (!invalidation) return LAYERS;
+  if (invalidation === undefined) return LAYERS;
+  if (invalidation === 0) return [];
   const layers: RenderLayer[] = [];
-  if (invalidation.grid) layers.push("grid");
-  if (invalidation.data) layers.push("data");
-  if (invalidation.drawings) layers.push("drawings");
-  if (invalidation.overlay) layers.push("overlay");
+  if (invalidation & RENDER_LAYER_GRID) layers.push(RENDER_LAYER_GRID);
+  if (invalidation & RENDER_LAYER_DATA) layers.push(RENDER_LAYER_DATA);
+  if (invalidation & RENDER_LAYER_DRAWINGS) layers.push(RENDER_LAYER_DRAWINGS);
+  if (invalidation & RENDER_LAYER_OVERLAY) layers.push(RENDER_LAYER_OVERLAY);
   return layers;
 }

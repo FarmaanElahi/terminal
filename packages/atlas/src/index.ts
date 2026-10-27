@@ -35,6 +35,14 @@ export type {
   RendererRect,
   RendererScaleHit,
 } from "./core/ports/IChartRenderer.js";
+export {
+  RENDER_LAYER_ALL,
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_DRAWINGS,
+  RENDER_LAYER_GRID,
+  RENDER_LAYER_NONE,
+  RENDER_LAYER_OVERLAY,
+} from "./core/ports/IChartRenderer.js";
 export type {
   PreparedScript,
   ScriptExecutionHandlers,

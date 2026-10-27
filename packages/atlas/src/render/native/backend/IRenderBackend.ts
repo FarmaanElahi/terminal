@@ -4,7 +4,7 @@ import type { RenderScene } from "../scene/SceneBuilder.js";
 
 /** One canvas surface owned by the backend. */
 export interface RenderSurface {
-  readonly id: string;
+  readonly id: RenderLayer;
   readonly canvas: HTMLCanvasElement;
   readonly width: number;
   readonly height: number;
@@ -19,7 +19,7 @@ export interface RenderSurface {
 export interface IRenderBackend {
   readonly kind: "canvas2d" | "webgl";
 
-  createSurface(id: string, container: HTMLElement, size: RendererSize): RenderSurface;
+  createSurface(id: RenderLayer, container: HTMLElement, size: RendererSize): RenderSurface;
   resizeSurface(surface: RenderSurface, size: RendererSize): void;
   destroySurface(surface: RenderSurface): void;
 

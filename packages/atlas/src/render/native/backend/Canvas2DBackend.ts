@@ -1,3 +1,7 @@
+import {
+  RENDER_LAYER_DATA,
+  RENDER_LAYER_GRID,
+} from "../../../core/ports/IChartRenderer.js";
 import type { RenderLayer, RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../../core/types.js";
 import { paintAxes } from "../painters/axes.js";
@@ -9,14 +13,14 @@ import { NATIVE_THEMES } from "../theme.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
 class CanvasSurface implements RenderSurface {
-  readonly id: string;
+  readonly id: RenderLayer;
   readonly canvas: HTMLCanvasElement;
   width: number;
   height: number;
   dpr: number;
   readonly context: CanvasRenderingContext2D | null;
 
-  constructor(id: string, canvas: HTMLCanvasElement, size: RendererSize) {
+  constructor(id: RenderLayer, canvas: HTMLCanvasElement, size: RendererSize) {
     this.id = id;
     this.canvas = canvas;
     this.width = Math.max(1, size.width);
@@ -45,7 +49,7 @@ class CanvasSurface implements RenderSurface {
 export class Canvas2DBackend implements IRenderBackend {
   readonly kind = "canvas2d" as const;
 
-  createSurface(id: string, container: HTMLElement, size: RendererSize): RenderSurface {
+  createSurface(id: RenderLayer, container: HTMLElement, size: RendererSize): RenderSurface {
     const document = container.ownerDocument ?? globalThis.document;
     const canvas = document.createElement("canvas");
     canvas.style.display = "block";
@@ -79,7 +83,7 @@ export class Canvas2DBackend implements IRenderBackend {
     ctx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0);
     ctx.clearRect(0, 0, surface.width, surface.height);
 
-    if (layer === "grid") {
+    if (layer === RENDER_LAYER_GRID) {
       ctx.fillStyle = tokens.background;
       ctx.fillRect(0, 0, surface.width, surface.height);
       const projection = createProjection(scene, layout);
@@ -87,7 +91,7 @@ export class Canvas2DBackend implements IRenderBackend {
         paintGrid(ctx, layout, projection, tokens);
         paintAxes(ctx, layout, projection, tokens);
       }
-    } else if (layer === "data") {
+    } else if (layer === RENDER_LAYER_DATA) {
       const projection = createProjection(scene, layout);
       if (projection) paintCandles(ctx, scene, layout, projection, tokens);
     }

@@ -1,0 +1,25 @@
+{
+  "name": "@terminal/atlas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas: one chart widget and workspace, with a headless engine and external ports",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "dev": "vite --config playground/vite.config.ts",
+    "dev:open": "vite --config playground/vite.config.ts --open",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm run typecheck && pnpm run test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1",
+    "vitest": "^2.1.9"
+  }
+}

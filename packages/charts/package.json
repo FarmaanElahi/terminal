@@ -22,13 +22,18 @@
     "test:integration": "vitest run tests/integration",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "check": "pnpm run typecheck && pnpm run test"
+    "check": "pnpm run typecheck && pnpm run test",
+    "playground:build": "node playground/build.mjs",
+    "playground:serve": "python3 -m http.server 8126 --directory playground/dist",
+    "playground:verify": "node playground/verify.mjs"
   },
   "dependencies": {
     "@terminal/alerts-core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.64.1",
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"
   }

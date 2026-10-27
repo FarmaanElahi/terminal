@@ -44,6 +44,7 @@ import type {
   WorkspaceStateDefaults,
   WorkspaceSync,
 } from "./state.js";
+import { isThemeName } from "./theme.js";
 import type { ThemeName } from "./theme.js";
 import type { Unsubscribe, WorkspaceCell } from "./types.js";
 import { createDocksStub, createReplayStub } from "./stubs.js";
@@ -74,6 +75,7 @@ export class AtlasWorkspace {
   private readonly runtimeCells = new Map<string, WorkspaceCellImpl>();
   private readonly pendingSync = new Map<string, Map<string, () => void>>();
   private state: WorkspaceState;
+  private theme: ThemeName;
   private grid: WorkspaceGrid | null = null;
   private picker: WorkspacePicker | null = null;
   private header: WorkspaceHeader | null = null;
@@ -107,8 +109,10 @@ export class AtlasWorkspace {
     this.host = host;
     this.document = resolveDocument(host);
     this.options = resolved;
+    this.theme = resolved.theme;
     this.state = createDefaultWorkspaceState(this.stateDefaults());
     this.root = this.createShell();
+    applyThemeTokens(this.root, this.theme);
     this.renderLoadingShell();
     host.appendChild(this.root);
 
@@ -174,7 +178,7 @@ export class AtlasWorkspace {
   }
 
   getTheme(): ThemeName {
-    return this.options.theme;
+    return this.theme;
   }
 
   getHost(): HTMLElement {
@@ -211,8 +215,17 @@ export class AtlasWorkspace {
     }, 2600);
   }
 
-  setTheme(_theme: ThemeName): void {
-    throw notImplemented("ws.setTheme", "Phase 7");
+  setTheme(theme: ThemeName): void {
+    this.assertAlive("ws.setTheme");
+    if (!isThemeName(theme)) throw new TypeError(`Unsupported workspace theme "${String(theme)}".`);
+    if (this.theme === theme) return;
+    this.theme = theme;
+    applyThemeTokens(this.root, theme);
+    for (const cell of this.runtimeCells.values()) cell.applyTheme(theme);
+    this.header?.setTheme(theme);
+    this.picker?.setTheme(theme);
+    this.dockController?.setTheme(theme);
+    this.emitter.emit("theme:changed", { theme });
   }
 
   getState(): WorkspaceState {
@@ -950,6 +963,68 @@ function parseFavorites(values: readonly string[] | undefined): Timeframe[] {
     if (timeframe) parsed.push(timeframe);
   }
   return parsed;
+}
+
+function applyThemeTokens(root: HTMLElement, theme: ThemeName): void {
+  root.setAttribute("data-atlas-theme", theme);
+  const palette = theme === "light"
+    ? {
+        surface: "#ffffff",
+        text: "#1d2430",
+        border: "#d6dce6",
+        header: "#f4f6fa",
+        panel: "#ffffff",
+        cell: "#ffffff",
+        dock: "#f4f6fa",
+        rail: "#eef2f8",
+        button: "#eef2f8",
+        input: "#ffffff",
+        accent: "#2f6eb5",
+        accentSoft: "#eaf1ff",
+        toast: "#ffffff",
+        cellActive: "#2f6eb5",
+        cellRibbon: "#2f6eb5",
+      }
+    : {
+        surface: "#171a21",
+        text: "#e7eaf0",
+        border: "#2d3440",
+        header: "#141820",
+        panel: "#171a21",
+        cell: "#0f1218",
+        dock: "#12161d",
+        rail: "#10131a",
+        button: "#202735",
+        input: "#10131a",
+        accent: "#4c8dff",
+        accentSoft: "#1d2636",
+        toast: "#202735",
+        cellActive: "#4c8dff",
+        cellRibbon: "#4c8dff",
+      };
+  setToken(root, "--atlas-surface", palette.surface);
+  setToken(root, "--atlas-text", palette.text);
+  setToken(root, "--atlas-border", palette.border);
+  setToken(root, "--atlas-header-background", palette.header);
+  setToken(root, "--atlas-panel-background", palette.panel);
+  setToken(root, "--atlas-cell-background", palette.cell);
+  setToken(root, "--atlas-dock-background", palette.dock);
+  setToken(root, "--atlas-dock-rail", palette.rail);
+  setToken(root, "--atlas-button", palette.button);
+  setToken(root, "--atlas-input", palette.input);
+  setToken(root, "--atlas-accent", palette.accent);
+  setToken(root, "--atlas-accent-soft", palette.accentSoft);
+  setToken(root, "--atlas-toast", palette.toast);
+  setToken(root, "--atlas-cell-active", palette.cellActive);
+  setToken(root, "--atlas-cell-ribbon", palette.cellRibbon);
+  root.style.color = `var(--atlas-text, ${palette.text})`;
+}
+
+function setToken(element: HTMLElement, name: string, value: string): void {
+  const style = element.style as CSSStyleDeclaration & {
+    setProperty?: (property: string, tokenValue: string) => void;
+  };
+  if (typeof style.setProperty === "function") style.setProperty(name, value);
 }
 
 function cloneDockPlacement(state: DockPlacementState | null): DockPlacementState | null {

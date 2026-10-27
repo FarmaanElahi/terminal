@@ -197,7 +197,7 @@ The observed bundle exports roughly 45 plugin classes. Atlas defines an independ
 | Multi-pane | ● volume band + RSI + generic study panes | ○ arbitrary/resizable | Splitters, keyboard |
 | Drawings | ● 14 Wave 1 + persistence | ○ ~97 | Waves 2–4, style editor |
 | Undo/redo | ● + fuzz | ○ full | Coalescing, multi-select |
-| Themes | ● dark/light/high-contrast/color-blind | ○ custom tokens | Token injection, formal contrast sign-off |
+| Themes | ● dark/light | ○ custom tokens | Token injection, formal contrast sign-off |
 | Compare | ● percent/price/difference overlay; line/columns/OHLC/candle from aligned OHLCV | ○ | Axis/legend controls, missing bars |
 | Sessions/timezones | ● DST-safe helpers + pivots/ORB | ○ | Holidays, resampling separators, extended hours |
 | Replay | ● cursor/hide-future/step/speed | ○ | Session boundaries, alert replay |

@@ -160,12 +160,12 @@ pnpm --filter @terminal/charts demo:check
 | G-10 | Random shapes | 500 random anchors never throw |
 | G-11 | Undo/redo fuzz | 10k mixed operations stay synchronized and round-trip |
 
-#### `tests/unit/render.test.ts` — 4 tests
+#### `tests/unit/render.test.ts` — 3 tests
 
 | # | Case | Assertion |
 | --- | --- | --- |
 | R-01 | Theme contrast | Text/pane/chip pairs meet WCAG AA |
-| R-02 | High-contrast/color-blind | Text contrast and distinct up/down tokens |
+| R-02 | Dark/light tokens | Text contrast and distinct up/down tokens |
 | R-03 | Pane stacking | Main plus generic RSI/MACD study panes do not overlap |
 | R-04 | Layout matrix | Zero/one/two generic pane layouts at 390/768/1440 widths stay bounded |
 
@@ -336,7 +336,7 @@ Run them independently with `pnpm --filter @terminal/charts test:integration`.
 - Renko, line break, Kagi, and point & figure switch to derived display sequences, map display bars back to source bars, and evaluate studies on the display series;
 - a larger `renkoBrickSize` reduces the Renko display length and rebases the right-pinned viewport;
 - weekly switch produces 401 bars and keeps keyed drawings isolated;
-- all four themes apply, including high-contrast and color-blind-safe palettes;
+- dark and light themes apply;
 - volume settings round trip plot color/width/opacity/visibility and can be removed and re-added without a separate pane;
 - explicitly moving volume to a generic separate pane works, and returning it to the main pane restores the band;
 - chart settings Canvas has no volume up/down/opacity controls; the status line exposes a volume visibility toggle, while volume plot styling stays indicator-owned;
@@ -537,7 +537,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 | ID | Test | Type | Phase |
 | --- | --- | --- | --- |
 | UI-001 | Top bar, toolrail, legend, status at 1440/1280/768/390 | visual | P2/P5 |
-| UI-002 | Dark/light/high-contrast tokens | visual | P2 |
+| UI-002 | Dark/light tokens | visual | P2 |
 | UI-003 | Popover positioning/clamping/focus | E2E | P3/P5 |
 | UI-004 | Modal focus trap/restore | E2E | P3 |
 | UI-005 | Toast lifecycle/no duplicate spam | unit | P5 |
@@ -545,7 +545,7 @@ This is a smoke/integration test, not a replacement for the production Playwrigh
 | A11Y-002 | Keyboard-only: chart focus, crosshair, read bar, place drawing, undo | E2E | P3 |
 | A11Y-003 | axe-core clean on main flows | E2E | P5 |
 | A11Y-004 | `aria-live` announcements are concise | manual | P5 |
-| A11Y-005 | Contrast/color-blind test | unit | P2 |
+| A11Y-005 | Contrast test | unit | P2 |
 | A11Y-006 | Reduced motion disables animations | E2E | P5 |
 | RES-001 | No clipping at 320/390 widths; toolbar wraps/collapses | visual | P5 |
 | RES-002 | Safe-area insets on mobile | visual | P5 |

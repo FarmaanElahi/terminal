@@ -157,7 +157,7 @@ registers. Set `parkUnresolved: false` only for fail-fast hosts.
 | `setChartType(type)` | Switch chart type. |
 | `setChartTypeOptions(patch)` | Per-type options (Renko, Kagi, P&F, baseline, line break); merged into `settings.symbol.chartTypeOptions` and persisted. |
 | `setScaleMode(mode)` | Linear/log/percent. Drawdowns force a percent-labelled value scale. |
-| `setTheme(name)` | `dark`, `light`, `high-contrast`, `colorblind`. |
+| `setTheme(name)` | `dark`, `light`. |
 | `getSettings()` / `setSettings(patch)` / `resetSettings()` | Symbol/chart-type appearance, status line, scales, canvas, alerts, events, trading placeholders, and wheel mode. |
 | `setStudies(instances)` | Replace generic study instances. |
 | `addStudy(type, inputs?, config?)` | Add a built-in study; returns the instance id. |

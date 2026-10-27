@@ -125,7 +125,8 @@ describe("AtlasWorkspace lifecycle", () => {
   it("keeps the construction theme and fails clearly for later-phase surfaces", () => {
     const workspace = createWorkspace({ theme: "light" });
     expect(workspace.getTheme()).toBe("light");
-    expect(() => workspace.setTheme("dark")).toThrow(/Phase 7/);
+    workspace.setTheme("dark");
+    expect(workspace.getTheme()).toBe("dark");
     expect(workspace.getState().version).toBe(1);
     expect(workspace.keymap.bindings().length).toBeGreaterThan(0);
     expect(() => workspace.replay.state()).toThrow(/Phase 8/);

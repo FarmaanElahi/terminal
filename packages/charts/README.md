@@ -73,7 +73,7 @@ The migrated reference slice covers:
   chart-type presets, staged apply/cancel, reset, a template menu, document
   persistence, and autosave. Controls whose painter or data source is not
   implemented are disabled and documented instead of simulated.
-- Dark, light, high-contrast, and color-blind-safe themes, DPR-aware four-layer
+- Dark and light themes, DPR-aware four-layer
   rendering, dirty-channel frame coalescing, a generic main-pane volume band,
   arbitrary
   study panes, and a responsive reference shell.

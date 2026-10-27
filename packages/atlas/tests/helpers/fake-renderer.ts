@@ -29,7 +29,6 @@ export class FakeRenderer implements IChartRenderer {
   mounts = 0;
   destroys = 0;
   private _theme: AtlasTheme = "dark";
-  private frames = 0;
   private readonly events = new AtlasEmitter<RendererEventMap>();
 
   mount(container: HTMLElement): void {
@@ -44,8 +43,6 @@ export class FakeRenderer implements IChartRenderer {
   render(state: ChartState, invalidation?: RenderInvalidation): void {
     this.states.push(state);
     this.invalidations.push(invalidation);
-    this.frames += 1;
-    this.events.emit("frame", { frame: this.frames, painted: ["data"] });
   }
 
   get theme(): AtlasTheme {

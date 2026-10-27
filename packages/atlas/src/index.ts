@@ -34,7 +34,6 @@ export type {
   RendererPoint,
   RendererRect,
   RendererScaleHit,
-  RendererStats,
 } from "./core/ports/IChartRenderer.js";
 export type {
   PreparedScript,

@@ -1,7 +1,7 @@
 /**
  * Renderer port. Everything the current canvas renderer does crosses this
  * boundary: surface and layers, frame/invalidation, layout, axes, series,
- * studies, drawings, alerts, crosshair, hit-testing, labels, and stats. Math
+ * studies, drawings, alerts, crosshair, hit-testing, labels, Math
  * stays where it is; the renderer only consumes the engine's state and reports
  * renderer-owned geometry back.
  */
@@ -67,12 +67,6 @@ export interface RendererLabel {
   color?: string;
 }
 
-export interface RendererStats {
-  frames: number;
-  lastFrameMs: number;
-  paintedLayers: readonly string[];
-}
-
 /** Dirty channels. Absent members mean "unchanged". */
 export type RenderLayer = "grid" | "data" | "drawings" | "overlay";
 
@@ -111,7 +105,6 @@ export interface ChartState {
 
 export interface RendererEventMap {
   "theme:changed": { theme: AtlasTheme };
-  frame: { frame: number; painted: readonly RenderLayer[] };
   error: { error: Error };
 }
 
@@ -145,6 +138,4 @@ export interface IChartRenderer {
   studyAt?(point: RendererPoint): RendererHit | null;
   alertAt?(point: RendererPoint): string | null;
 
-  // Diagnostics.
-  stats?(): RendererStats;
 }

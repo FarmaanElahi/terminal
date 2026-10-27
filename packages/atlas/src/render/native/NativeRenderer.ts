@@ -6,7 +6,6 @@ import type {
   RendererCapabilities,
   RendererEventMap,
   RendererLayout,
-  RendererStats,
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
@@ -23,10 +22,6 @@ const ALL: RenderInvalidation = {
   drawings: true,
   overlay: true,
 };
-
-function now(): number {
-  return typeof performance !== "undefined" ? performance.now() : Date.now();
-}
 
 function devicePixelRatio(): number {
   const value = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
@@ -62,9 +57,6 @@ export class NativeRenderer implements IChartRenderer {
   private pendingState: ChartState | null = null;
   private pendingInvalidation: RenderInvalidation = {};
   private readonly scheduler = new Scheduler(() => this.flush());
-  private frames = 0;
-  private lastFrameMs = 0;
-  private lastPainted: readonly RenderLayer[] = [];
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
@@ -109,19 +101,11 @@ export class NativeRenderer implements IChartRenderer {
     this.pendingInvalidation = {};
 
     const scene = this.sceneBuilder.build(state);
-    const started = now();
-    const painted: RenderLayer[] = [];
     for (const layer of dirtyLayers(invalidation)) {
       const surface = this.layers.get(layer);
       if (!surface) continue;
       this.backend.render(surface, scene, this.layout, this._theme, layer);
-      painted.push(layer);
     }
-
-    this.frames += 1;
-    this.lastFrameMs = now() - started;
-    this.lastPainted = painted;
-    this.events.emit("frame", { frame: this.frames, painted });
   }
 
   get theme(): AtlasTheme {
@@ -140,14 +124,6 @@ export class NativeRenderer implements IChartRenderer {
     handler: (payload: RendererEventMap[K]) => void,
   ): () => void {
     return this.events.on(event, handler);
-  }
-
-  stats(): RendererStats {
-    return {
-      frames: this.frames,
-      lastFrameMs: this.lastFrameMs,
-      paintedLayers: this.lastPainted,
-    };
   }
 
   destroy(): void {

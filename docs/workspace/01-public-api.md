@@ -37,6 +37,7 @@ interface AtlasWorkspaceOptions {
   feed?: ChartFeed;
   cells?: readonly WorkspaceCellSeed[];
   autofocus?: boolean;
+  scriptResolver?: WorkspaceScriptResolver;
 }
 ```
 
@@ -192,3 +193,5 @@ Both registries are global and import-time. A subsequently constructed workspace
 - `KeyBinding`
 - `ResolvedKeyBinding`
 - `WorkspaceReplayState`
+- `WorkspaceScriptResolver`
+- `WorkspaceScriptResolution`

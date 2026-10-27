@@ -16,10 +16,6 @@ export { createMemoryStorage } from "./storage.js";
 export type { AtlasStorage } from "./storage.js";
 
 export { registerDockPanel, registerWidgetAction } from "./registry.js";
-export {
-  registerWorkspaceScriptResolver,
-  unregisterWorkspaceScriptResolver,
-} from "./script-registry.js";
 export type {
   WorkspaceScriptResolution,
   WorkspaceScriptResolver,

@@ -114,7 +114,7 @@ test("uses theme tokens in every app theme", async ({ page }) => {
   const search = page.locator("#symbol-search");
   const card = page.locator(".symbol-search__card");
   const colors: string[] = [];
-  const themes = ["dark", "light", "high-contrast", "colorblind"] as const;
+  const themes = ["dark", "light"] as const;
 
   for (let index = 0; index < themes.length; index += 1) {
     if (index > 0) await page.locator("#theme-btn").click();

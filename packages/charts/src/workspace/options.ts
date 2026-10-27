@@ -4,6 +4,7 @@ import { isChartType } from "../core/chart-types.js";
 import type { ChartFeed } from "../core/feed.js";
 import type { MarketDataProvider } from "../core/provider.js";
 import type { ChartType, Timeframe } from "../core/types.js";
+import type { WorkspaceScriptResolver } from "./script-registry.js";
 import { createDefaultStorage } from "./storage.js";
 import type { AtlasStorage } from "./storage.js";
 import type { WorkspaceLayout } from "./state.js";
@@ -26,6 +27,8 @@ export interface AtlasWorkspaceOptions {
   feed?: ChartFeed;
   cells?: readonly WorkspaceCellSeed[];
   autofocus?: boolean;
+  /** Host-owned resolver for persisted custom script indicators. */
+  scriptResolver?: WorkspaceScriptResolver;
 }
 
 /** Normalized construction options used by the workspace foundation. */
@@ -44,6 +47,7 @@ export interface ResolvedWorkspaceOptions {
   feed: ChartFeed | undefined;
   cells: readonly WorkspaceCellSeed[];
   autofocus: boolean;
+  scriptResolver: WorkspaceScriptResolver | undefined;
 }
 
 const DEFAULT_LAYOUT: WorkspaceLayout = { rows: 1, cols: 1 };
@@ -83,6 +87,7 @@ export function resolveWorkspaceOptions(
     feed: options.feed,
     cells: options.cells ? [...options.cells] : [],
     autofocus: options.autofocus ?? true,
+    scriptResolver: options.scriptResolver,
   };
 }
 

@@ -5,12 +5,14 @@ on:
     branches: [charts]
     paths:
       - "packages/charts/**"
+      - "packages/charts-demo/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/workflows/charts.yml"
   pull_request:
     paths:
       - "packages/charts/**"
+      - "packages/charts-demo/**"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".github/workflows/charts.yml"
@@ -30,5 +32,10 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @terminal/charts exec playwright-core install --with-deps chromium
+      - run: pnpm --filter @terminal/charts-demo exec playwright-core install --with-deps chromium
       - run: pnpm --filter @terminal/charts check
+      - run: pnpm --filter @terminal/charts-demo typecheck
+      - run: pnpm --filter @terminal/charts-demo test
+      - run: pnpm --filter @terminal/charts-demo demo:build
+      - run: pnpm --filter @terminal/charts-demo demo:verify
+      - run: pnpm --filter @terminal/charts-demo demo:size

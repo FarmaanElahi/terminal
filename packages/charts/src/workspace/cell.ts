@@ -14,6 +14,7 @@ import { DRAWING_DOCUMENT_VERSION, parseDrawingDocument } from "../core/drawings
 import type { StudyInstance } from "../core/study-types.js";
 import type { InputValue } from "../core/script-engine.js";
 import { resolveWorkspaceScript } from "./script-registry.js";
+import type { WorkspaceScriptResolver } from "./script-registry.js";
 import type { ChartType, Timeframe } from "../core/types.js";
 import type { StoredIndicator } from "./indicator.js";
 import type { WorkspaceCellState } from "./state.js";
@@ -29,6 +30,7 @@ export type CellSyncChange =
 export interface WorkspaceCellHooks {
   getFeed(): ChartFeed | null;
   getTheme(): ThemeName;
+  getScriptResolver(): WorkspaceScriptResolver | undefined;
   isActive(id: string): boolean;
   isSyncSuppressed(): boolean;
   activate(id: string): void;
@@ -415,7 +417,11 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.skippedScripts = [];
     for (const stored of this.cellState.studies) {
       if (stored.kind !== "script" || !stored.scriptId) continue;
-      const resolution = await resolveWorkspaceScript(stored.scriptId, stored.scriptVersion);
+      const resolution = await resolveWorkspaceScript(
+        this.hooks.getScriptResolver(),
+        stored.scriptId,
+        stored.scriptVersion,
+      );
       if (this.chart !== chart) return;
       if (!resolution) {
         this.skippedScripts.push({ ...stored, inputs: { ...stored.inputs } });

@@ -1,9 +1,12 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChartFeed } from "../../src/core/feed.js";
 import type { Bar } from "../../src/core/types.js";
+import type { ExecutionHandlers, ExecutionRequest, ExecutionSession, PreparedScript, ScriptingEngine } from "../../src/core/script-engine.js";
+import type { StudyInputSchema } from "../../src/core/study-types.js";
 import { AtlasWorkspace } from "../../src/workspace/index.js";
-import { clearWorkspaceScriptResolvers } from "../../src/workspace/script-registry.js";
+import type { WorkspaceScriptResolver } from "../../src/workspace/index.js";
+import { createMemoryStorage } from "../../src/workspace/storage.js";
 import { createHost, flushAnimationFrames, installFakeDom } from "../helpers/fake-dom.js";
 
 const bars: Bar[] = Array.from({ length: 20 }, (_, index) => ({
@@ -20,6 +23,48 @@ function fakeFeed(): ChartFeed {
     loadBars: async (request) => ({ bars, requestId: request.requestId }),
     timeframeConfig: { supportedTimeframes: ["1D"], defaultTimeframe: "1D" },
   };
+}
+
+const studyInputs: StudyInputSchema[] = [
+  { id: "length", label: "Length", type: "number", default: 2 },
+];
+const scriptSchema = {
+  id: "fake-script",
+  name: "Fake Script",
+  shortName: "FAKE",
+  category: "custom" as const,
+  inputs: studyInputs,
+  plots: [{ id: "line", title: "Line", type: "line" as const, color: "series" }],
+  pane: "main" as const,
+  scale: "price" as const,
+  warmup: 0,
+};
+
+class FakeScriptEngine implements ScriptingEngine {
+  readonly language = "fake";
+  readonly capabilities = { streaming: false, visibleRange: false, inputs: true };
+
+  async prepare(reference: { engine: string; scriptId: string }, _instanceId: string): Promise<PreparedScript> {
+    return {
+      language: this.language,
+      reference: { ...reference, engine: this.language },
+      inputs: [{ key: "length", title: "Length", type: "int", defval: 2 }],
+      meta: { title: "Fake Script", shorttitle: "FAKE", overlay: true },
+      reactsToViewport: false,
+      token: null,
+      study: scriptSchema,
+    };
+  }
+
+  execute(_request: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+    handlers.onDone?.();
+    return {
+      stop: () => {},
+      update: () => {},
+      setVisibleRange: () => {},
+      notifyBars: () => {},
+    };
+  }
 }
 
 async function until(predicate: () => boolean, attempts = 40): Promise<void> {
@@ -40,7 +85,6 @@ function nativeIndicatorType(workspace: AtlasWorkspace): string {
 }
 
 beforeEach(() => {
-  clearWorkspaceScriptResolvers();
   installFakeDom();
 });
 
@@ -71,7 +115,7 @@ describe("indicator persistence", () => {
   });
 
   it("restores native indicators without entering undo history", async () => {
-    const storage = (await import("../../src/workspace/storage.js")).createMemoryStorage();
+    const storage = createMemoryStorage();
     const first = new AtlasWorkspace(createHost(), { feed: fakeFeed(), storage });
     await first.whenReady();
     first.addIndicator(nativeIndicatorType(first));
@@ -84,6 +128,46 @@ describe("indicator persistence", () => {
     expect(restored.getState().cells[0]?.studies).toHaveLength(1);
     expect(restored.activeCell.chart?.history.canUndo).toBe(false);
     restored.destroy();
+  });
+
+  it("restores custom scripts through the injected constructor resolver", async () => {
+    const resolve = vi.fn((scriptId: string, version?: string) =>
+      scriptId === "demo.script" && version === "1"
+        ? {
+            engine: new FakeScriptEngine(),
+            reference: { engine: "fake", scriptId, revision: version },
+          }
+        : null,
+    );
+    const scriptResolver: WorkspaceScriptResolver = { resolve };
+    const workspace = new AtlasWorkspace(createHost(), {
+      feed: fakeFeed(),
+      scriptResolver,
+    });
+    await workspace.whenReady();
+    const state = workspace.getState();
+    const cell = state.cells[0];
+    if (!cell) throw new Error("Missing cell.");
+    cell.studies = [{
+      id: "script-1",
+      kind: "script",
+      scriptId: "demo.script",
+      scriptVersion: "1",
+      name: "Fake Script",
+      inputs: { length: 2 },
+      visible: true,
+      paneId: null,
+      scaleId: null,
+    }];
+    workspace.applyState(state);
+
+    await until(() => (workspace.activeCell.chart?.studyInstances.length ?? 0) === 1);
+    expect(resolve).toHaveBeenCalledWith("demo.script", "1");
+    const record = workspace.activeCell.chart?.getIndicatorRecords()[0];
+    expect(record?.kind).toBe("script");
+    expect(workspace.getState().cells[0]?.studies[0]?.scriptId).toBe("demo.script");
+    expect(workspace.getState().cells[0]?.studies[0]?.scriptVersion).toBe("1");
+    workspace.destroy();
   });
 
   it("retains indicator state while a cell is dormant", async () => {
@@ -106,7 +190,7 @@ describe("indicator persistence", () => {
     workspace.destroy();
   });
 
-  it("skips missing scripts with a warning and never stores source", async () => {
+  it("skips scripts without a resolver and never stores source", async () => {
     const workspace = new AtlasWorkspace(createHost(), { feed: fakeFeed() });
     await workspace.whenReady();
     const errors: string[] = [];

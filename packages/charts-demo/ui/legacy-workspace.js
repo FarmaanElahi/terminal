@@ -1,3 +1,11 @@
+/**
+ * Legacy multi-chart reference workspace.
+ *
+ * This file is retained only for the single-file reference page. New demo
+ * workspace integration belongs to @terminal/charts/workspace and
+ * ui/package-workspace-demo.js. Do not extend this legacy shell.
+ */
+
 import { AtlasChart } from "../../charts/src/chart.js";
 import { chartTypeOption } from "../../charts/src/core/chart-types.js";
 import { normalizeLegendCollapsed } from "../../charts/src/core/chart-chrome.js";

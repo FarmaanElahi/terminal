@@ -7,8 +7,8 @@
  */
 
 import type { AtlasChart } from "../chart.js";
-import type { Bar } from "../core/types.js";
-import { timeframeStepMs } from "../core/timeframe.js";
+import type { Bar, Timeframe } from "../core/types.js";
+import { parseTimeframe, timeframeStepMs } from "../core/timeframe.js";
 import type { ReplayBounds, ReplayStartOptions, WorkspaceReplayController, WorkspaceReplayEvent, WorkspaceReplayState } from "./replay.js";
 import type { Unsubscribe } from "./types.js";
 import type { AtlasWorkspace } from "./workspace.js";
@@ -44,8 +44,7 @@ export class WorkspaceReplay implements WorkspaceReplayController {
     const originIndex = indexForCut(bars, options.from, chart.timeframe);
     const originBar = bars[originIndex];
     if (!originBar) throw new Error("Replay origin bar is unavailable.");
-    const step = timeframeStepMs(chart.timeframe) ?? 0;
-    this.sharedTime = originBar.t + step;
+    this.sharedTime = startBoundary(originBar, chart.timeframe);
     this.active = true;
     this.playing = false;
     this.intervalMs = DEFAULT_INTERVAL_MS;
@@ -56,6 +55,12 @@ export class WorkspaceReplay implements WorkspaceReplayController {
 
   step(): void {
     if (!this.active) return;
+    const charts = this.participatingCharts();
+    const single = charts[0];
+    if (charts.length === 1 && single) {
+      this.stepSingleCell(single);
+      return;
+    }
     const next = this.nextCloseTime();
     if (next == null) {
       this.stop();
@@ -136,7 +141,7 @@ export class WorkspaceReplay implements WorkspaceReplayController {
       intervalMs: this.intervalMs,
       cursorTime: replay?.time ?? null,
       remaining: Math.max(0, bars.length - cursor - 1),
-      nextTime: bars[cursor + 1]?.t ?? null,
+      nextTime: nextBoundary(bars, cursor, chart.timeframe),
     };
   }
 
@@ -195,6 +200,19 @@ export class WorkspaceReplay implements WorkspaceReplayController {
     this.sharedTime = null;
   }
 
+  private stepSingleCell(chart: AtlasChart): void {
+    const snapshot = chart.stepReplay(1);
+    if (!snapshot) {
+      this.stop();
+      return;
+    }
+    const bar = chart.getBars()[snapshot.cursor];
+    if (bar) this.sharedTime = startBoundary(bar, chart.timeframe);
+    const state = this.state();
+    this.emit("replay:step", state);
+    if (snapshot.atEnd) this.stop();
+  }
+
   private nextCloseTime(): number | null {
     const current = this.sharedTime;
     if (current == null) return null;
@@ -202,11 +220,9 @@ export class WorkspaceReplay implements WorkspaceReplayController {
     for (const chart of this.participatingCharts()) {
       const replay = chart.getReplay();
       if (!replay) continue;
-      const bars = chart.getBars();
-      const bar = bars[replay.cursor + 1];
-      if (!bar) continue;
-      const close = bar.t + (timeframeStepMs(chart.timeframe) ?? 0);
-      if (close > current && (next == null || close < next)) next = close;
+      const boundary = nextBoundary(chart.getBars(), replay.cursor, chart.timeframe);
+      if (boundary == null) continue;
+      if (boundary > current && (next == null || boundary < next)) next = boundary;
     }
     return next;
   }
@@ -268,15 +284,33 @@ export class WorkspaceReplay implements WorkspaceReplayController {
   }
 }
 
-function indexForCut(bars: readonly Bar[], time: number | undefined, timeframe: AtlasChart["timeframe"]): number {
-  const step = timeframeStepMs(timeframe) ?? 0;
+function indexForCut(bars: readonly Bar[], time: number | undefined, timeframe: Timeframe): number {
   if (time == null) return 0;
+  const indexTimeframe = isIndexTimeframe(timeframe);
+  const step = timeframeStepMs(timeframe) ?? 0;
   let index = 0;
   for (let cursor = 0; cursor < bars.length; cursor += 1) {
     const bar = bars[cursor];
     if (!bar) continue;
-    if (bar.t + step <= time) index = cursor;
+    const boundary = indexTimeframe ? bar.t : bar.t + step;
+    if (boundary <= time) index = cursor;
     else break;
   }
   return index;
+}
+
+function isIndexTimeframe(timeframe: Timeframe): boolean {
+  const parsed = typeof timeframe === "string" ? parseTimeframe(timeframe) : timeframe;
+  return typeof parsed === "object" && parsed !== null &&
+    (parsed.type === "tick" || parsed.type === "volume" || parsed.type === "range");
+}
+
+function startBoundary(bar: Bar, timeframe: Timeframe): number {
+  return isIndexTimeframe(timeframe) ? bar.t : bar.t + (timeframeStepMs(timeframe) ?? 0);
+}
+
+function nextBoundary(bars: readonly Bar[], cursor: number, timeframe: Timeframe): number | null {
+  const next = bars[cursor + 1];
+  if (!next) return null;
+  return isIndexTimeframe(timeframe) ? next.t : next.t + (timeframeStepMs(timeframe) ?? 0);
 }

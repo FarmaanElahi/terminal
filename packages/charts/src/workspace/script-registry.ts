@@ -1,8 +1,9 @@
 /**
  * Host-owned script resolution for persisted indicators.
  *
- * Workspace state stores only script ids and versions. The host registers a
- * resolver that maps a reference to a scripting engine and source reference.
+ * Workspace state stores only script ids and versions. The host injects a
+ * resolver through `AtlasWorkspaceOptions.scriptResolver`; the workspace has no
+ * global resolver registry.
  */
 
 import type { ScriptReference, ScriptingEngine } from "../core/script-engine.js";
@@ -23,33 +24,16 @@ export interface WorkspaceScriptResolver {
   ): WorkspaceScriptResolution | null | Promise<WorkspaceScriptResolution | null>;
 }
 
-const resolvers: WorkspaceScriptResolver[] = [];
-
-export function registerWorkspaceScriptResolver(resolver: WorkspaceScriptResolver): void {
-  if (!resolvers.includes(resolver)) resolvers.push(resolver);
-}
-
-export function unregisterWorkspaceScriptResolver(resolver: WorkspaceScriptResolver): void {
-  const index = resolvers.indexOf(resolver);
-  if (index >= 0) resolvers.splice(index, 1);
-}
-
+/** Internal bridge: absent/failing resolvers behave like a missing script. */
 export async function resolveWorkspaceScript(
+  resolver: WorkspaceScriptResolver | undefined,
   scriptId: string,
   version?: string,
 ): Promise<WorkspaceScriptResolution | null> {
-  for (const resolver of [...resolvers]) {
-    try {
-      const resolution = await resolver.resolve(scriptId, version);
-      if (resolution) return resolution;
-    } catch {
-      // A failing resolver is treated like a missing script.
-    }
+  if (!resolver) return null;
+  try {
+    return await resolver.resolve(scriptId, version);
+  } catch {
+    return null;
   }
-  return null;
-}
-
-/** Test-only reset. Not exported from the package entry. */
-export function clearWorkspaceScriptResolvers(): void {
-  resolvers.length = 0;
 }

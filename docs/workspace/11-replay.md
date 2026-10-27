@@ -7,11 +7,16 @@ Workspace replay follows Vela's grid replay model exactly.
 - One shared replay clock across all cells.
 - One cell reads the requested `from` time.
 - Every chart keeps only bars that closed by the shared replay time.
-- The finest timeframe among participating cells sets the step pace.
-- A step moves the clock to the next bar close on any participating chart.
+- A time-based timeframe bar closes at `bar.t + timeframeStepMs(timeframe)`.
+- Tick, volume, and range timeframe bars are supported when historical tick data exists. A non-time bar's replay boundary is the next bar's timestamp.
+- The start cut for a non-time timeframe is the origin bar's timestamp.
+- The next shared boundary is the earliest valid boundary among participating charts. A time-based cell contributes its next bar close; a tick/volume/range cell contributes its next bar timestamp.
+- The finest participating timeframe sets the step pace.
+- A step moves the clock to the next valid bar boundary on any participating chart.
 - Bars are revealed whole in multi-cell layouts.
-- Single-cell mode delegates to that chart's own replay, including tick replay.
+- Single-cell mode delegates to that chart's own replay path, including tick/volume/range timeframe bars advancing by index.
 - Replay never looks ahead.
+- No raw sub-bar tick/trade replay exists in the chart engine today; that would require a future engine capability. No tick data is fabricated when historical tick/volume/range bars are unavailable, and a time-based cell still replays the bars it has.
 - Live subscriptions are suspended while replay is active.
 - Replay ends everywhere together, either explicitly or when any chart reaches its last bar.
 - Replay is transient and never persisted.

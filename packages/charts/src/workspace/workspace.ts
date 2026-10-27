@@ -760,6 +760,7 @@ export class AtlasWorkspace {
     return {
       getFeed: () => this.feed,
       getTheme: () => this.getTheme(),
+      getScriptResolver: () => this.options.scriptResolver,
       isActive: (id) => id === this.state.activeCellId,
       isSyncSuppressed: () => this.suppressSync > 0,
       activate: (id) => {

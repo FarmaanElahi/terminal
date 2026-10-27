@@ -7,19 +7,19 @@ afterEach(() => {
 });
 
 describe("Scheduler", () => {
-  it("coalesces multiple requests into one callback", () => {
+  it("coalesces the dirty layers into one callback", () => {
     vi.useFakeTimers();
-    let calls = 0;
-    const scheduler = new Scheduler(() => {
-      calls += 1;
+    const seen: string[][] = [];
+    const scheduler = new Scheduler<string>((tasks) => {
+      seen.push([...tasks]);
     });
 
-    scheduler.schedule();
-    scheduler.schedule();
-    scheduler.schedule();
-    expect(calls).toBe(0);
+    scheduler.schedule("data");
+    scheduler.schedule("overlay");
+    scheduler.schedule("data");
+    expect(seen).toEqual([]);
 
     vi.runAllTimers();
-    expect(calls).toBe(1);
+    expect(seen).toEqual([["data", "overlay"]]);
   });
 });

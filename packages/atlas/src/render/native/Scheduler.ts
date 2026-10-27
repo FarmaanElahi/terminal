@@ -1,29 +1,45 @@
-/** One-frame rAF scheduler. Coalesces any number of requests into one paint. */
-export class Scheduler {
+/** One-frame scheduler that coalesces a set of tasks into one callback. */
+export class Scheduler<T> {
   private handle = 0;
-  private pending = false;
+  private scheduled = false;
+  private readonly pending = new Set<T>();
 
-  constructor(private readonly callback: () => void) {}
+  constructor(private readonly callback: (tasks: ReadonlySet<T>) => void) {}
 
-  get scheduled(): boolean {
-    return this.pending;
-  }
-
-  schedule(): void {
-    if (this.pending) return;
-    this.pending = true;
+  schedule(task: T): void {
+    this.pending.add(task);
+    if (this.scheduled) return;
+    this.scheduled = true;
     this.handle = requestFrame(() => {
-      this.pending = false;
+      this.scheduled = false;
       this.handle = 0;
-      this.callback();
+      this.run();
     });
   }
 
+  /** Run the pending tasks immediately, regardless of the scheduled frame. */
+  flush(): void {
+    if (!this.scheduled && this.pending.size === 0) return;
+    if (this.scheduled) {
+      cancelFrame(this.handle);
+      this.scheduled = false;
+      this.handle = 0;
+    }
+    this.run();
+  }
+
   cancel(): void {
-    if (!this.pending) return;
-    cancelFrame(this.handle);
-    this.pending = false;
+    if (this.scheduled) cancelFrame(this.handle);
+    this.scheduled = false;
     this.handle = 0;
+    this.pending.clear();
+  }
+
+  private run(): void {
+    if (this.pending.size === 0) return;
+    const tasks = new Set(this.pending);
+    this.pending.clear();
+    this.callback(tasks);
   }
 }
 

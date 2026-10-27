@@ -30,8 +30,7 @@ function devicePixelRatio(): number {
 
 /**
  * Native chart renderer. It owns the layer stack and the rAF scheduler. It
- * builds the scene from state and hands one dirty layer at a time to the
- * backend.
+ * schedules only the dirty layers and hands each one to the backend.
  */
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
@@ -51,12 +50,12 @@ export class NativeRenderer implements IChartRenderer {
   private readonly events = new AtlasEmitter<RendererEventMap>();
   private readonly sceneBuilder = new SceneBuilder();
   private readonly layers = new Map<RenderLayer, RenderSurface>();
+  private readonly scheduler = new Scheduler<RenderLayer>((layers) => {
+    this.renderFrame(layers);
+  });
   private _theme: AtlasTheme = "dark";
   private lastState: ChartState | null = null;
   private layout: RendererLayout | null = null;
-  private pendingState: ChartState | null = null;
-  private pendingInvalidation: RenderInvalidation = {};
-  private readonly scheduler = new Scheduler(() => this.flush());
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
@@ -87,25 +86,14 @@ export class NativeRenderer implements IChartRenderer {
 
   render(state: ChartState, invalidation?: RenderInvalidation): void {
     this.lastState = state;
-    this.pendingState = state;
-    this.mergeInvalidation(invalidation);
-    this.scheduler.schedule();
+    for (const layer of dirtyLayers(invalidation)) {
+      this.scheduler.schedule(layer);
+    }
   }
 
-  /** Paint the pending frame immediately. Useful for tests and forced frames. */
+  /** Paint the scheduled layers immediately. Useful for tests and forced frames. */
   flush(): void {
-    const state = this.pendingState;
-    if (!state || !this.layout) return;
-    const invalidation = this.pendingInvalidation;
-    this.pendingState = null;
-    this.pendingInvalidation = {};
-
-    const scene = this.sceneBuilder.build(state);
-    for (const layer of dirtyLayers(invalidation)) {
-      const surface = this.layers.get(layer);
-      if (!surface) continue;
-      this.backend.render(surface, scene, this.layout, this._theme, layer);
-    }
+    this.scheduler.flush();
   }
 
   get theme(): AtlasTheme {
@@ -135,23 +123,21 @@ export class NativeRenderer implements IChartRenderer {
     this.events.clear();
   }
 
-  private mergeInvalidation(invalidation?: RenderInvalidation): void {
-    if (!invalidation) {
-      this.pendingInvalidation = ALL;
-      return;
+  private renderFrame(layers: ReadonlySet<RenderLayer>): void {
+    const state = this.lastState;
+    if (!state || !this.layout) return;
+    const scene = this.sceneBuilder.build(state);
+    for (const layer of layers) {
+      const surface = this.layers.get(layer);
+      if (surface) {
+        this.backend.render(surface, scene, this.layout, this._theme, layer);
+      }
     }
-    this.pendingInvalidation = {
-      grid: this.pendingInvalidation.grid === true || invalidation.grid === true,
-      data: this.pendingInvalidation.data === true || invalidation.data === true,
-      drawings:
-        this.pendingInvalidation.drawings === true || invalidation.drawings === true,
-      overlay:
-        this.pendingInvalidation.overlay === true || invalidation.overlay === true,
-    };
   }
 }
 
-function dirtyLayers(invalidation: RenderInvalidation): readonly RenderLayer[] {
+function dirtyLayers(invalidation?: RenderInvalidation): readonly RenderLayer[] {
+  if (!invalidation) return LAYERS;
   const layers: RenderLayer[] = [];
   if (invalidation.grid) layers.push("grid");
   if (invalidation.data) layers.push("data");

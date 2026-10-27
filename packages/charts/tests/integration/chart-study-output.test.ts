@@ -165,6 +165,59 @@ describe("chart study output integration", () => {
     chart.destroy();
   });
 
+  it("renders a main-pane volume study in its new pane after moving", async () => {
+    const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
+    await chart.whenReady();
+    const id = chart.addStudy("volume");
+    await vi.waitFor(() => expect(chart.getStudyOutput(id)).not.toBeNull());
+
+    const readPlacement = () => {
+      const instance = chart.studyInstances.find((study) => study.id === id);
+      const scene = (chart as unknown as {
+        _studyOutputSources: Map<string, { source: { paintScene: () => { layers: Array<{ family: string; paneId: string; scaleId: string | null }> } } }>;
+      })._studyOutputSources.get(id)?.source.paintScene();
+      return {
+        instance,
+        valueLayers: scene?.layers.filter((layer) => layer.family === "value") ?? [],
+      };
+    };
+
+    chart.updateStudyConfig(id, { pane: "separate", scale: "volume", noScale: false });
+    await vi.waitFor(() => {
+      const { instance, valueLayers } = readPlacement();
+      expect(instance?.pane).toBe("separate");
+      expect(instance?.paneId).not.toBe("main");
+      expect(valueLayers).toHaveLength(2);
+      expect(valueLayers.every((layer) => layer.paneId === instance?.paneId)).toBe(true);
+      expect(valueLayers.every((layer) => layer.scaleId === instance?.scaleId)).toBe(true);
+    });
+    const firstMove = readPlacement().instance!;
+    expect(chart.layout?.volumeHeight).toBe(0);
+    expect(chart.paneLayout.panes.find((pane) => pane.id === firstMove.paneId)?.scales)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: firstMove.scaleId, domain: "volume" })]));
+
+    chart.moveStudyToNewPane(id, "below");
+    await vi.waitFor(() => {
+      const { instance, valueLayers } = readPlacement();
+      expect(instance?.pane).toBe("separate");
+      expect(valueLayers).toHaveLength(2);
+      expect(valueLayers.every((layer) => layer.paneId === instance?.paneId)).toBe(true);
+      expect(valueLayers.every((layer) => layer.scaleId === instance?.scaleId)).toBe(true);
+    });
+
+    chart.updateStudyConfig(id, { pane: "main", scale: "volume" });
+    await vi.waitFor(() => {
+      const { instance, valueLayers } = readPlacement();
+      expect(instance?.pane).toBe("main");
+      expect(instance?.paneId).toBe("main");
+      expect(valueLayers).toHaveLength(2);
+      expect(valueLayers.every((layer) => layer.paneId === `volume-band:${id}`)).toBe(true);
+      expect(valueLayers.every((layer) => layer.scaleId === instance?.scaleId)).toBe(true);
+      expect(chart.layout?.volumeHeight ?? 0).toBeGreaterThan(0);
+    });
+    chart.destroy();
+  });
+
   it("runtime plot styles win over persisted output styles", async () => {
     const chart = new AtlasChart(createHost(), { feed: feed(), symbol: "NVDA", timeframe: "1D" });
     await chart.whenReady();

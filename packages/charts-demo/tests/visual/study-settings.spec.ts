@@ -10,17 +10,22 @@ type StudySettingsWindow = Window & {
       type: string;
       inputs: Record<string, string | number | boolean | null>;
       plots?: Record<string, { color?: string }>;
+      pane?: "main" | "separate" | "auto";
+      paneId?: string;
       scaleId?: string | null;
       noScale?: boolean;
       inputsInStatusLine?: boolean;
     }>;
-    layout: { volumeHeight: number } | null;
+    layout: { volumeHeight: number; panes?: Array<{ id: string; main: boolean }> } | null;
+    paneLayout: { panes: Array<{ id: string; studyIds: string[]; scales: Array<{ id: string; domain: string }> }> };
     theme: Record<string, string>;
     _studyOutputSources: Map<string, {
       source: {
         paintScene: () => {
           layers: Array<{
             family: string;
+            paneId: string;
+            scaleId: string | null;
             element: {
               key?: string;
               style?: { color?: string; opacity?: number };
@@ -115,6 +120,50 @@ test("volume settings keep the band visible, apply color, and reload the form st
   await expect(page.locator("#study-settings")).toBeVisible();
   await expect(page.locator('[data-plot-color="volume"]')).toHaveValue("#ff0000");
   await page.locator("#cancel-study-settings").click();
+  await expectNoConsoleErrors(errors);
+});
+
+test("moving volume to a new pane renders it there instead of the price pane", async ({ page }) => {
+  const errors = captureErrors(page);
+  await openChart(page);
+  const volumeId = await page.evaluate(() =>
+    (window as unknown as StudySettingsWindow).__chart.studyInstances.find((study) => study.type === "volume")?.id ?? ""
+  );
+  expect(volumeId).not.toBe("");
+
+  await page.evaluate((id) => {
+    (document.querySelector(`[data-study-settings="${id}"]`) as HTMLButtonElement | null)?.click();
+  }, volumeId);
+  await expect(page.locator("#study-settings")).toBeVisible();
+  await page.locator('[data-study-tab="visibility"]').click();
+  await page.locator("[data-study-pane]").selectOption("separate");
+  await page.locator("[data-study-move]").selectOption("new-below");
+  await page.locator("#apply-study-settings").click();
+  await expect(page.locator("#study-settings")).toBeHidden();
+
+  await expect.poll(() => page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const volume = chart.studyInstances.find((study) => study.id === id);
+    const scene = chart._studyOutputSources.get(id)?.source.paintScene();
+    const valueLayers = scene?.layers.filter((layer) => layer.family === "value") ?? [];
+    const pane = chart.paneLayout.panes.find((item) => item.id === volume?.paneId);
+    return {
+      pane: volume?.pane,
+      paneId: volume?.paneId,
+      scaleId: volume?.scaleId,
+      inLayout: !!pane && pane.studyIds.includes(id),
+      scaleDomain: pane?.scales.find((scale) => scale.id === volume?.scaleId)?.domain,
+      volumeHeight: chart.layout?.volumeHeight,
+      layersFollowPane: valueLayers.length === 2 &&
+        valueLayers.every((layer) => layer.paneId === volume?.paneId && layer.scaleId === volume?.scaleId),
+    };
+  }, volumeId)).toMatchObject({
+    pane: "separate",
+    inLayout: true,
+    scaleDomain: "volume",
+    volumeHeight: 0,
+    layersFollowPane: true,
+  });
   await expectNoConsoleErrors(errors);
 });
 

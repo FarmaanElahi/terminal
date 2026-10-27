@@ -2533,15 +2533,19 @@ export class AtlasChart {
     this._adoptOutputStyleOverrides(instance, rawOutput);
     const output = this._applyStudyInstanceStyle(rawOutput, instance);
     const definition = this._studyDefinition(instance.type);
-    const band = definition !== null && effectiveStudyConfig(instance, definition).band;
+    const config = definition ? effectiveStudyConfig(instance, definition) : null;
+    const band = config?.band === true;
+    const separate = config?.pane === "separate";
     const bandPaneId = `volume-band:${instance.id}`;
     const paneId = band ? bandPaneId : instance.paneId ?? MAIN_PANE_ID;
     const scaleId = instance.scaleId === null ? null : instance.scaleId ?? this._mainScaleId();
+    const pricePaneId = band ? bandPaneId : separate ? paneId : MAIN_PANE_ID;
+    const priceScaleId = scaleId ?? this._mainScaleId();
     const placement = {
       paneId,
       scaleId,
-      pricePaneId: band ? bandPaneId : MAIN_PANE_ID,
-      priceScaleId: band ? scaleId ?? this._mainScaleId() : this._mainScaleId(),
+      pricePaneId,
+      priceScaleId,
     };
     const scene = buildStudyRenderScene(output, placement);
     let entry = this._studyOutputSources.get(instance.id);
@@ -3397,6 +3401,8 @@ export class AtlasChart {
         ? "bounded" as const
         : "price" as const;
     const scaleId = instance.scaleId === null ? null : instance.scaleId ?? this._mainScaleId();
+    const separate = config.pane === "separate";
+    const paneId = instance.paneId ?? MAIN_PANE_ID;
     const hidden = new Set<string>();
     for (const element of [
       ...output.series,
@@ -3414,9 +3420,9 @@ export class AtlasChart {
     const sources = createStudyScaleSources(output, {
       timeline: createStudyTimeline(this.preparedSeries.bars.map((bar) => bar.t)),
       placement: {
-        paneId: instance.paneId ?? MAIN_PANE_ID,
+        paneId,
         scaleId,
-        pricePaneId: MAIN_PANE_ID,
+        pricePaneId: separate ? paneId : MAIN_PANE_ID,
         priceScaleId: scaleId,
       },
       domain: studyDomain,

@@ -2414,7 +2414,8 @@ export class AtlasChart {
       const primary = this._primaryPaneScale(pane.id);
       const scale = primary?.scale ?? null;
       const hasRange = !!scale?.manualRange;
-      const canLog = !!scale && scale.domain === "price" && (pane.main
+      const loggable = scale?.domain === "price" || scale?.domain === "volume";
+      const canLog = !!scale && loggable && (pane.main
         ? this.chartType !== "drawdown"
         : true);
       return {

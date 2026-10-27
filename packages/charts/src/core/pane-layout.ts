@@ -739,7 +739,7 @@ export function setPaneScaleLog(
               scale.id === scaleId
                 ? {
                     ...scale,
-                    mode: log && scale.domain === "price" ? "log" : "normal",
+                    mode: log && (scale.domain === "price" || scale.domain === "volume") ? "log" : "normal",
                     manualRange: null,
                     autoScale: true,
                   }

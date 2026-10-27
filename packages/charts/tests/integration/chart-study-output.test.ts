@@ -192,9 +192,19 @@ describe("chart study output integration", () => {
       expect(valueLayers.every((layer) => layer.scaleId === instance?.scaleId)).toBe(true);
     });
     const firstMove = readPlacement().instance!;
+    const firstPaneId = firstMove.paneId!;
+    const firstScaleId = firstMove.scaleId!;
     expect(chart.layout?.volumeHeight).toBe(0);
-    expect(chart.paneLayout.panes.find((pane) => pane.id === firstMove.paneId)?.scales)
-      .toEqual(expect.arrayContaining([expect.objectContaining({ id: firstMove.scaleId, domain: "volume" })]));
+    expect(chart.paneLayout.panes.find((pane) => pane.id === firstPaneId)?.scales)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: firstScaleId, domain: "volume" })]));
+    const volumeControl = chart.getPaneScaleControls().find((control) => control.paneId === firstPaneId);
+    expect(volumeControl?.canLog).toBe(true);
+    expect(volumeControl?.log).toBe(false);
+    expect(chart.togglePaneLogScale(firstPaneId)).toBe(true);
+    expect(chart.getPaneScaleControls().find((control) => control.paneId === firstPaneId)?.log).toBe(true);
+    expect(chart.paneScales.get(firstScaleId)?.mode).toBe("log");
+    expect(chart.togglePaneLogScale(firstPaneId)).toBe(true);
+    expect(chart.paneScales.get(firstScaleId)?.mode).toBe("normal");
 
     chart.moveStudyToNewPane(id, "below");
     await vi.waitFor(() => {

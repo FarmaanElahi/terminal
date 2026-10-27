@@ -22,7 +22,7 @@ type StudySettingsWindow = Window & {
       priceAxisW?: number;
       panes?: Array<{ id: string; main: boolean; top: number; bottom: number; plotRight: number }>;
     } | null;
-    paneLayout: { panes: Array<{ id: string; studyIds: string[]; scales: Array<{ id: string; domain: string }> }> };
+    paneLayout: { panes: Array<{ id: string; studyIds: string[]; scales: Array<{ id: string; domain: string; mode?: string }> }> };
     theme: Record<string, string>;
     _studyOutputSources: Map<string, {
       source: {
@@ -169,6 +169,40 @@ test("moving volume to a new pane renders it there instead of the price pane", a
     volumeHeight: 0,
     layersFollowPane: true,
   });
+
+  const paneGeometry = await page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const volume = chart.studyInstances.find((study) => study.id === id);
+    const pane = chart.layout?.panes?.find((item) => item.id === volume?.paneId);
+    const host = document.querySelector("#chart-host")?.getBoundingClientRect();
+    if (!pane || !host || !chart.layout) return null;
+    return {
+      paneId: volume!.paneId!,
+      x: host.left + chart.layout.plotRight! + chart.layout.priceAxisW! / 2,
+      y: host.top + pane.bottom - 20,
+    };
+  }, volumeId);
+  expect(paneGeometry).not.toBeNull();
+  await page.mouse.move(paneGeometry!.x, paneGeometry!.y);
+  await page.waitForFunction((paneId) => {
+    const wrapper = document.querySelector<HTMLElement>(`.pane-chrome__pane[data-pane-id="${paneId}"]`);
+    const controls = wrapper?.querySelector<HTMLElement>(".pane-chrome__scale-controls");
+    return !!wrapper?.classList.contains("is-scale-hovered") && !!controls && getComputedStyle(controls).opacity === "1";
+  }, paneGeometry!.paneId);
+  const logButton = page.locator(
+    `.pane-chrome__pane[data-pane-id="${paneGeometry!.paneId}"] [data-pane-scale-action="log"]`,
+  );
+  await expect(logButton).toBeVisible();
+  await expect(logButton).not.toBeHidden();
+  await logButton.click();
+  await expect.poll(() => page.evaluate((id) => {
+    const chart = (window as unknown as StudySettingsWindow).__chart;
+    const volume = chart.studyInstances.find((study) => study.id === id);
+    const scale = chart.paneLayout.panes
+      .find((pane) => pane.id === volume?.paneId)
+      ?.scales.find((item) => item.id === volume?.scaleId);
+    return { mode: scale?.mode, pressed: document.querySelector<HTMLElement>(`[data-pane-scale-action="log"]`)?.getAttribute("aria-pressed") };
+  }, volumeId)).toMatchObject({ mode: "log" });
   await expectNoConsoleErrors(errors);
 });
 

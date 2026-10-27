@@ -20,7 +20,6 @@ import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import { computeChartLayout } from "./layout.js";
-import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { Scheduler } from "./scheduler.js";
 
 /** Bottom-to-top. A repaint starts at one layer and continues up. */
@@ -57,7 +56,6 @@ export class NativeRenderer implements IChartRenderer {
 
   private readonly backend: IRenderBackend;
   private readonly events = new AtlasEmitter<RendererEventMap>();
-  private readonly sceneBuilder = new SceneBuilder();
   /** Bottom-to-top layer surfaces. */
   private layers: RenderSurface[] = [];
   private readonly scheduler = new Scheduler(() => this.renderFrame());
@@ -140,10 +138,9 @@ export class NativeRenderer implements IChartRenderer {
     const from = this.repaintFrom;
     this.repaintFrom = RENDER_LAYER_NONE;
     if (!state || !this.layout || from === RENDER_LAYER_NONE) return;
-    const scene = this.sceneBuilder.build(state);
     for (const surface of this.layers) {
       if (!this.shouldRender(surface.id, from)) continue;
-      this.backend.render(surface, scene, this.layout, this._theme, surface.id);
+      this.backend.render(surface, state, this.layout, this._theme, surface.id);
     }
   }
 

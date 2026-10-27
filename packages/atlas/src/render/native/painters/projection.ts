@@ -1,6 +1,7 @@
-import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
-import type { RenderScene } from "../scene/SceneBuilder.js";
-import type { Bar } from "../../../core/types.js";
+import type { ChartState, RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type { Bar, VisibleRange } from "../../../core/types.js";
+
+const DEFAULT_VISIBLE_BARS = 120;
 
 export interface NativeTimeTick {
   x: number;
@@ -18,18 +19,18 @@ export interface NativeProjection {
   yForPrice(price: number): number;
 }
 
-export function createProjection(scene: RenderScene, layout: RendererLayout): NativeProjection | null {
-  const range = scene.visibleRange;
-  if (!range || range.to < range.from || scene.bars.length === 0) return null;
+export function createProjection(state: ChartState, layout: RendererLayout): NativeProjection | null {
+  const range = resolveVisibleRange(state);
+  if (!range || range.to < range.from || state.bars.length === 0) return null;
 
   const from = Math.max(0, Math.floor(range.from));
-  const to = Math.min(scene.bars.length - 1, Math.ceil(range.to));
+  const to = Math.min(state.bars.length - 1, Math.ceil(range.to));
   if (to < from) return null;
 
   let min = Infinity;
   let max = -Infinity;
   for (let index = from; index <= to; index += 1) {
-    const bar = scene.bars[index];
+    const bar = state.bars[index];
     if (!bar) continue;
     if (bar.l < min) min = bar.l;
     if (bar.h > max) max = bar.h;
@@ -50,12 +51,22 @@ export function createProjection(scene: RenderScene, layout: RendererLayout): Na
     priceMin: min,
     priceMax: max,
     priceTicks: makePriceTicks(min, max, 5),
-    timeTicks: makeTimeTicks(scene.bars, from, to, 5, (index) =>
+    timeTicks: makeTimeTicks(state.bars, from, to, 5, (index) =>
       plotLeft + (index - from + 0.5) * spacing,
     ),
     xForIndex: (index) => plotLeft + (index - from + 0.5) * spacing,
     yForPrice: (price) =>
       main.top + ((max - price) / (max - min)) * main.height,
+  };
+}
+
+/** Temporary until TimeScale owns the viewport. */
+function resolveVisibleRange(state: ChartState): VisibleRange | null {
+  if (state.visibleRange) return state.visibleRange;
+  if (state.bars.length === 0) return null;
+  return {
+    from: Math.max(0, state.bars.length - DEFAULT_VISIBLE_BARS),
+    to: state.bars.length - 1,
   };
 }
 

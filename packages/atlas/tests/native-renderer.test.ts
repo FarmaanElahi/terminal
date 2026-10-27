@@ -10,8 +10,7 @@ import {
 } from "../src/core/ports/IChartRenderer.js";
 import { NativeRenderer } from "../src/render/native/NativeRenderer.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
-import type { RenderLayer, RendererLayout } from "../src/core/ports/IChartRenderer.js";
-import type { RenderScene } from "../src/render/native/scene/SceneBuilder.js";
+import type { ChartState, RenderLayer, RendererLayout } from "../src/core/ports/IChartRenderer.js";
 import type { AtlasTheme, Bar, RendererSize } from "../src/core/types.js";
 import { asElement, clearFakeDom, installFakeDom } from "./helpers/fake-dom.js";
 
@@ -45,7 +44,7 @@ class FakeBackend implements IRenderBackend {
 
   render(
     _surface: RenderSurface,
-    _scene: RenderScene,
+    _state: ChartState,
     _layout: RendererLayout,
     _theme: AtlasTheme,
     layer: RenderLayer,

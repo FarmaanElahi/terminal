@@ -1,6 +1,9 @@
-import type { RenderLayer, RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type {
+  ChartState,
+  RenderLayer,
+  RendererLayout,
+} from "../../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../../core/types.js";
-import type { RenderScene } from "../scene/SceneBuilder.js";
 
 /** One canvas surface owned by the backend. */
 export interface RenderSurface {
@@ -12,9 +15,9 @@ export interface RenderSurface {
 }
 
 /**
- * Scene-level render backend. The renderer hands it a built scene, layout, and
- * theme; the backend owns clearing and drawing. Canvas lifecycle and primitive
- * calls are implementation details behind this port.
+ * Native render backend. The renderer hands it chart state, layout, and theme;
+ * the backend owns clearing and drawing. Canvas lifecycle and primitive calls
+ * are implementation details behind this port.
  */
 export interface IRenderBackend {
   readonly kind: "canvas2d" | "webgl";
@@ -25,7 +28,7 @@ export interface IRenderBackend {
 
   render(
     surface: RenderSurface,
-    scene: RenderScene,
+    state: ChartState,
     layout: RendererLayout,
     theme: AtlasTheme,
     layer: RenderLayer,

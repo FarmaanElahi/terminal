@@ -2,13 +2,16 @@ import {
   RENDER_LAYER_DATA,
   RENDER_LAYER_GRID,
 } from "../../../core/ports/IChartRenderer.js";
-import type { RenderLayer, RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type {
+  ChartState,
+  RenderLayer,
+  RendererLayout,
+} from "../../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../../core/types.js";
 import { paintAxes } from "../painters/axes.js";
 import { paintCandles } from "../painters/candles.js";
 import { paintGrid } from "../painters/grid.js";
 import { createProjection } from "../painters/projection.js";
-import type { RenderScene } from "../scene/SceneBuilder.js";
 import { NATIVE_THEMES } from "../theme.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
@@ -45,7 +48,7 @@ class CanvasSurface implements RenderSurface {
   }
 }
 
-/** Canvas 2D scene backend. Canvas APIs stay inside this class. */
+/** Canvas 2D native backend. Canvas APIs stay inside this class. */
 export class Canvas2DBackend implements IRenderBackend {
   readonly kind = "canvas2d" as const;
 
@@ -70,7 +73,7 @@ export class Canvas2DBackend implements IRenderBackend {
 
   render(
     surface: RenderSurface,
-    scene: RenderScene,
+    state: ChartState,
     layout: RendererLayout,
     theme: AtlasTheme,
     layer: RenderLayer,
@@ -86,14 +89,14 @@ export class Canvas2DBackend implements IRenderBackend {
     if (layer === RENDER_LAYER_GRID) {
       ctx.fillStyle = tokens.background;
       ctx.fillRect(0, 0, surface.width, surface.height);
-      const projection = createProjection(scene, layout);
+      const projection = createProjection(state, layout);
       if (projection) {
         paintGrid(ctx, layout, projection, tokens);
         paintAxes(ctx, layout, projection, tokens);
       }
     } else if (layer === RENDER_LAYER_DATA) {
-      const projection = createProjection(scene, layout);
-      if (projection) paintCandles(ctx, scene, layout, projection, tokens);
+      const projection = createProjection(state, layout);
+      if (projection) paintCandles(ctx, state, layout, projection, tokens);
     }
 
     ctx.restore();

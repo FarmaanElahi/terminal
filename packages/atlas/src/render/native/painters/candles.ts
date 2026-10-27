@@ -1,11 +1,10 @@
-import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
-import type { RenderScene } from "../scene/SceneBuilder.js";
+import type { ChartState, RendererLayout } from "../../../core/ports/IChartRenderer.js";
 import type { NativeTheme } from "../theme.js";
 import type { NativeProjection } from "./projection.js";
 
 export function paintCandles(
   ctx: CanvasRenderingContext2D,
-  scene: RenderScene,
+  state: ChartState,
   layout: RendererLayout,
   projection: NativeProjection,
   theme: NativeTheme,
@@ -16,7 +15,7 @@ export function paintCandles(
 
   ctx.lineWidth = 1;
   for (let index = projection.from; index <= projection.to; index += 1) {
-    const bar = scene.bars[index];
+    const bar = state.bars[index];
     if (!bar) continue;
     const color = bar.c >= bar.o ? theme.up : theme.down;
     const x = Math.round(projection.xForIndex(index)) + 0.5;

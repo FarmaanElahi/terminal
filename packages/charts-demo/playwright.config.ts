@@ -55,13 +55,23 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"], ...chromiumUse },
-      testIgnore: ["**/select-wiring.spec.ts", "**/symbol-search.spec.ts", "**/study-settings.spec.ts"],
+      testIgnore: [
+        "**/select-wiring.spec.ts",
+        "**/symbol-search.spec.ts",
+        "**/study-settings.spec.ts",
+        "**/timeframe-palette.spec.ts",
+      ],
     },
     {
       // Non-golden wiring test; keeps selectOption out of the pixel baseline.
       name: "chromium-wiring",
       use: { ...devices["Desktop Chrome"], ...chromiumUse },
-      testMatch: ["**/select-wiring.spec.ts", "**/symbol-search.spec.ts", "**/study-settings.spec.ts"],
+      testMatch: [
+        "**/select-wiring.spec.ts",
+        "**/symbol-search.spec.ts",
+        "**/study-settings.spec.ts",
+        "**/timeframe-palette.spec.ts",
+      ],
     },
     {
       // Declared for T12.4. T12.0 does not require or run this project.

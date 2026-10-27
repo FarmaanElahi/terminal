@@ -23,11 +23,11 @@ fails instead of being written.
 baseline change must be reviewed and land with the `visual-change` label.
 
 `test:visual:wiring` runs the non-golden wiring tests in
-`select-wiring.spec.ts` and `symbol-search.spec.ts`. They assert that
-`#chart-type-select` still changes `getState().chartType` to `"line"` and that
-symbol search auto-opens, traps focus, filters categories, switches the active
-chart symbol, and resolves theme tokens without putting any of that into a
-pixel baseline. The `chart-type-switch` golden itself uses the public
+`select-wiring.spec.ts`, `symbol-search.spec.ts`, `timeframe-palette.spec.ts`,
+and `study-settings.spec.ts`. They assert that `#chart-type-select` still
+changes `getState().chartType` to `"line"`, symbol search auto-opens for
+letters, the interval palette opens for digits and validates against the feed,
+and the rest of the shell wiring stays out of pixel baselines. The `chart-type-switch` golden itself uses the public
 `chart.setChartType("line")` API; it does not use `selectOption`.
 
 `test:visual:select` prints the scenarios affected by changed files. Set

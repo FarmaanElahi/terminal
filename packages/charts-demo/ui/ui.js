@@ -1,14 +1,14 @@
 /**
  * Meridian demo shell.
  *
- * Symbol search intentionally auto-opens on the first printable letter/number
- * typed while the page/chart is focused. That takes precedence over
- * single-letter drawing and chart shortcuts (V, T, H, F, …): the character
- * seeds the palette query instead of selecting a tool. Modifier chords,
- * Escape, arrows, Enter, Tab, and typing inside forms or open dialogs keep
- * their normal behavior. Call `openSymbolSearch(seed?)` for an explicit
- * top-bar trigger; that hook is exposed as `window.__openSymbolSearch` for the
- * next navigation slice.
+ * Symbol search auto-opens only for A–Z typed while the page/chart is focused.
+ * Digits open the interval palette instead, seeded with the typed number. That
+ * takes precedence over single-letter drawing and chart shortcuts (V, T, H, F,
+ * …): the character seeds the active palette instead of selecting a tool.
+ * Modifier chords, Escape, arrows, Enter, Tab, and typing inside forms or open
+ * dialogs keep their normal behavior. Call `openSymbolSearch(seed?)` or
+ * `openTimeframePalette(seed?)` for explicit triggers; both are exposed on
+ * `window`.
  */
 import { mountWorkspace } from "./workspace.js";
 import { getSharedLocalAlertProvider } from "@terminal/alerts-core/local";
@@ -35,6 +35,7 @@ import { buildStudySettingsForm, readStudySettingsForm } from "./study-settings.
 import { createContextMenu } from "./context-menu.js";
 import { icon } from "./icons.js";
 import { createSymbolSearch } from "./symbol-search.js";
+import { createTimeframePalette } from "./timeframe-palette.js";
 import {
   SYMBOL_SEARCH_TYPE_PRIORITY,
   symbolItemsFromDescriptors,
@@ -56,7 +57,8 @@ const TOOL_META = [
   ...DRAWING_TOOLS.map((tool) => ({ id: tool.type, label: tool.label, shortcut: tool.shortcut, anchors: tool.anchors, variable: tool.variable, requiresText: tool.requiresText })),
 ];
 
-const SYMBOL_SEARCH_TRIGGER = /^[\p{L}\p{N}]$/u;
+const SYMBOL_SEARCH_TRIGGER = /^[A-Za-z]$/;
+const TIMEFRAME_TRIGGER = /^[1-9]$/;
 const POPULAR_BINANCE_SYMBOLS = [
   "BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT",
   "ADAUSDT", "AVAXUSDT", "LINKUSDT", "DOTUSDT", "LTCUSDT", "BCHUSDT",
@@ -524,7 +526,7 @@ export function mountApp(root, mountOptions = {}) {
           <span class="shortcuts-count" id="shortcut-count" aria-live="polite"></span>
         </div>
         <div class="shortcuts-list" id="shortcut-list"></div>
-        <p class="modal__note">Typing a printable character with the chart focused opens symbol search and takes precedence over single-letter shortcuts. Use modifier shortcuts for other shell commands. Mouse gestures: drag to pan, scroll or pinch to zoom, drag the price axis to scale, double-click the plot to autoscale, and right-click for chart or drawing actions. Drawing copy/paste uses an in-app clipboard; chart image, data, and state use the system clipboard. Shortcuts are ignored while typing in a field.</p>
+        <p class="modal__note">Typing a letter with the chart focused opens symbol search; typing a digit 1–9 opens interval entry. Both take precedence over single-key shortcuts. Use modifier shortcuts for other shell commands. Mouse gestures: drag to pan, scroll or pinch to zoom, drag the price axis to scale, double-click the plot to autoscale, and right-click for chart or drawing actions. Drawing copy/paste uses an in-app clipboard; chart image, data, and state use the system clipboard. Shortcuts are ignored while typing in a field.</p>
       </div>
     </div>
 
@@ -2066,6 +2068,18 @@ plot(close, "Close")
     if (changed) workspace.saveNow();
   }
 
+  function refreshLiveTimeframes() {
+    if (!workspace) return;
+    for (const cell of workspace.state.cells) {
+      const target = workspace.getChart(cell.id);
+      if (!target || target.destroyed) continue;
+      // Initial chart construction can see the pre-index intersection of all
+      // providers. Once routing settles, refresh so the interval palette uses
+      // the selected symbol's actual feed capabilities.
+      target.refreshTimeframeConfig();
+    }
+  }
+
   const symbolSearch = createSymbolSearch({
     items: deterministic ? DEMO_SYMBOL_SEARCH_ITEMS : [],
     ...(liveFeed ? {
@@ -2091,6 +2105,36 @@ plot(close, "Close")
     },
   });
   app.appendChild(symbolSearch.root);
+
+  const timeframePalette = createTimeframePalette({
+    validate: (timeframe) => {
+      const target = workspace?.activeChart ?? chart;
+      return target?.validateTimeframe(timeframe) ?? {
+        ok: false,
+        timeframe: null,
+        reason: "No active chart is available.",
+      };
+    },
+    currentTimeframe: () => (workspace?.activeChart ?? chart)?.timeframe ?? null,
+    onSelect: (timeframe) => {
+      const target = workspace?.activeChart ?? chart;
+      if (!target) return;
+      try {
+        target.setTimeframe(timeframe);
+        setTimeframeSelect(timeframe);
+      } catch (error) {
+        toast(error instanceof Error ? error.message : "Timeframe could not be applied.");
+      }
+    },
+  });
+  app.appendChild(timeframePalette.root);
+  const openTimeframePalette = (seed = "") => {
+    const target = workspace?.activeChart ?? chart;
+    target?.refreshTimeframeConfig();
+    timeframePalette.open(seed);
+  };
+  window.__openTimeframePalette = openTimeframePalette;
+
   if (liveFeed) {
     symbolSearch.setStatus("Loading symbols…");
     void liveFeed.symbols()
@@ -2098,6 +2142,7 @@ plot(close, "Close")
         symbolSearch.setItems(orderPopularSymbols(symbolItemsFromDescriptors(descriptors)));
         symbolSearch.setStatus("");
         reconcileLiveWorkspace();
+        refreshLiveTimeframes();
       })
       .catch((error) => {
         console.warn("Provider symbol index unavailable", error);
@@ -2113,7 +2158,7 @@ plot(close, "Close")
   window.__openSymbolSearch = openSymbolSearch;
 
   function hasOpenDialog() {
-    if (symbolSearch.isOpen) return true;
+    if (symbolSearch.isOpen || timeframePalette.isOpen) return true;
     if (document.querySelector("dialog[open]")) return true;
     if (app.querySelector(".context-menu")) return true;
     return Boolean(app.querySelector('.modal:not([hidden]), [role="dialog"]:not([hidden])'));
@@ -2401,23 +2446,27 @@ plot(close, "Close")
   window.addEventListener("resize", () => {
     if (!popover.hidden) closeIndicators();
   });
-  // Capture phase, registered before the global shortcut handler below: the
-  // first printable character opens the palette and becomes its query instead
-  // of triggering a single-letter drawing/chart shortcut. Modifier chords,
-  // navigation keys, and native form/dialog typing are never intercepted.
+  // Capture phase, registered before the global shortcut handler below:
+  // letters open the symbol palette, digits open the interval palette, and the
+  // character seeds the active palette instead of triggering a chart shortcut.
+  // Modifier chords, navigation keys, and native form/dialog typing are never
+  // intercepted.
   document.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (isTypingTarget(event.target)) return;
-    if (!SYMBOL_SEARCH_TRIGGER.test(event.key)) return;
+    const symbolTrigger = SYMBOL_SEARCH_TRIGGER.test(event.key);
+    const timeframeTrigger = TIMEFRAME_TRIGGER.test(event.key);
+    if (!symbolTrigger && !timeframeTrigger) return;
     if (hasOpenDialog()) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    openSymbolSearch(event.key);
+    if (symbolTrigger) openSymbolSearch(event.key);
+    else openTimeframePalette(event.key);
   }, true);
 
   document.addEventListener("keydown", (event) => {
-    if (symbolSearch.isOpen) return;
+    if (symbolSearch.isOpen || timeframePalette.isOpen) return;
     if (isTypingTarget(event.target)) return;
     const dialogOpen = !helpModal.hidden || !studySettingsModal.hidden || !!chartSettings?.isOpen;
     const match = matchShortcut(event, {
@@ -2483,7 +2532,7 @@ plot(close, "Close")
     }
   }, true);
   document.addEventListener("keydown", (event) => {
-    if (symbolSearch.isOpen) return;
+    if (symbolSearch.isOpen || timeframePalette.isOpen) return;
     if (event.key === "Escape" && !helpModal.hidden) {
       event.stopPropagation();
       closeHelp();

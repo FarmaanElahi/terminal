@@ -1,0 +1,107 @@
+/* Interval quick-entry palette. Shares the app theme tokens with the symbol
+   palette while keeping the compact, centered reference layout. */
+
+.timeframe-palette {
+  z-index: 115;
+  place-items: center;
+  padding: 20px;
+}
+
+.timeframe-palette__card {
+  position: relative;
+  width: min(460px, 100%);
+  padding: 24px 24px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow), inset 0 1px 0 color-mix(in srgb, var(--text) 6%, transparent);
+  text-align: center;
+  animation: symbol-search-in 130ms ease-out;
+}
+
+.timeframe-palette__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 18px;
+  color: var(--text);
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.timeframe-palette__info {
+  display: inline-flex;
+  color: var(--faint);
+}
+
+.timeframe-palette__input {
+  width: 100%;
+  height: 58px;
+  padding: 0 16px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.timeframe-palette__input:focus {
+  border-color: color-mix(in srgb, var(--focus) 72%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 16%, transparent);
+}
+
+.timeframe-palette__input.is-invalid {
+  border-color: color-mix(in srgb, var(--down) 72%, var(--line));
+}
+
+.timeframe-palette__hint {
+  min-height: 22px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeframe-palette__hint.is-error {
+  color: color-mix(in srgb, var(--down) 80%, var(--text));
+}
+
+.timeframe-palette__foot {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.timeframe-palette__foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timeframe-palette__foot kbd {
+  min-width: 18px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 9px;
+}
+
+@media (max-width: 640px) {
+  .timeframe-palette__card {
+    padding: 20px 18px 14px;
+  }
+
+  .timeframe-palette__title {
+    font-size: 19px;
+  }
+}

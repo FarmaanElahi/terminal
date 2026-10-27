@@ -15,6 +15,7 @@ import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
+import { Scheduler } from "./Scheduler.js";
 
 const LAYERS: readonly RenderLayer[] = ["grid", "data", "drawings", "overlay"];
 const ALL: RenderInvalidation = {
@@ -31,18 +32,6 @@ function now(): number {
 function devicePixelRatio(): number {
   const value = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 1;
-}
-
-function requestFrame(callback: () => void): number {
-  if (typeof requestAnimationFrame === "function") {
-    return requestAnimationFrame(() => callback());
-  }
-  return setTimeout(callback, 16) as unknown as number;
-}
-
-function cancelFrame(id: number): void {
-  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(id);
-  else clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
 }
 
 /**
@@ -73,7 +62,7 @@ export class NativeRenderer implements IChartRenderer {
   private layout: RendererLayout | null = null;
   private pendingState: ChartState | null = null;
   private pendingInvalidation: RenderInvalidation = {};
-  private scheduled = 0;
+  private readonly scheduler = new Scheduler(() => this.flush());
   private frames = 0;
   private lastFrameMs = 0;
   private lastPainted: readonly RenderLayer[] = [];
@@ -109,7 +98,7 @@ export class NativeRenderer implements IChartRenderer {
     this.lastState = state;
     this.pendingState = state;
     this.mergeInvalidation(invalidation);
-    this.schedule();
+    this.scheduler.schedule();
     return {
       frame: this.frames,
       durationMs: 0,
@@ -174,21 +163,12 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   destroy(): void {
-    if (this.scheduled) cancelFrame(this.scheduled);
-    this.scheduled = 0;
+    this.scheduler.cancel();
     for (const surface of this.layers.values()) {
       this.backend.destroySurface(surface);
     }
     this.layers.clear();
     this.events.clear();
-  }
-
-  private schedule(): void {
-    if (this.scheduled) return;
-    this.scheduled = requestFrame(() => {
-      this.scheduled = 0;
-      this.flush();
-    });
   }
 
   private mergeInvalidation(invalidation?: RenderInvalidation): void {

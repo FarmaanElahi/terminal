@@ -20,7 +20,8 @@ export class WorkspaceGrid {
     element.style.minWidth = "0";
     element.style.minHeight = "0";
     element.style.width = "100%";
-    element.style.height = "100%";
+    element.style.height = "auto";
+    element.style.flex = "1 1 auto";
     element.style.overflow = "hidden";
     element.style.background = "var(--atlas-workspace-border, #2a303a)";
     this.element = element;

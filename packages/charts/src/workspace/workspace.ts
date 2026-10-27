@@ -12,7 +12,7 @@ import type { ChartFeed } from "../core/feed.js";
 import { MarketDataFeed } from "../core/market-data-feed.js";
 import type { MarketDataProvider } from "../core/provider.js";
 import { isChartType } from "../core/chart-types.js";
-import { isTimeframe } from "../core/timeframe.js";
+import { formatTimeframe, isTimeframe, parseTimeframe } from "../core/timeframe.js";
 import type { ChartType, Timeframe } from "../core/types.js";
 import { WorkspaceCellImpl } from "./cell.js";
 import type { CellSyncChange, WorkspaceCellHooks } from "./cell.js";
@@ -20,6 +20,7 @@ import type { WorkspaceDocks } from "./dock.js";
 import { notImplemented, toError, WorkspaceDestroyedError } from "./errors.js";
 import type { WorkspaceEvents } from "./events.js";
 import { WorkspaceGrid } from "./grid.js";
+import { WorkspaceHeader } from "./header.js";
 import type { WorkspaceKeymap } from "./keymap.js";
 import { WorkspaceEmitter } from "./lifecycle.js";
 import { WorkspaceManager } from "./manager.js";
@@ -73,6 +74,7 @@ export class AtlasWorkspace {
   private state: WorkspaceState;
   private grid: WorkspaceGrid | null = null;
   private picker: WorkspacePicker | null = null;
+  private header: WorkspaceHeader | null = null;
   private activeWorkspaceId: string | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private loading: HTMLElement | null = null;
@@ -257,6 +259,7 @@ export class AtlasWorkspace {
     }
     this.state.activeCellId = id;
     this.refreshActiveVisuals();
+    this.header?.refresh();
     const cell = this.runtimeCells.get(id);
     if (cell) this.emitter.emit("cell:active", { cell });
     this.scheduleStateChange();
@@ -294,6 +297,46 @@ export class AtlasWorkspace {
     return { ...this.state.sync };
   }
 
+  isSingleChartMode(): boolean {
+    return this.options.layout === false;
+  }
+
+  getTimeframeFavorites(symbol: string): readonly Timeframe[] {
+    this.assertAlive("ws.getTimeframeFavorites");
+    return parseFavorites(this.state.favorites.timeframes[symbol]);
+  }
+
+  setTimeframeFavorites(symbol: string, timeframes: readonly Timeframe[]): void {
+    this.assertAlive("ws.setTimeframeFavorites");
+    const normalized: string[] = [];
+    for (const timeframe of timeframes) {
+      const parsed = parseTimeframe(timeframe);
+      if (!parsed) continue;
+      const formatted = formatTimeframe(parsed);
+      if (!normalized.includes(formatted)) normalized.push(formatted);
+    }
+    if (normalized.length) this.state.favorites.timeframes[symbol] = normalized;
+    else delete this.state.favorites.timeframes[symbol];
+    this.scheduleStateChange();
+  }
+
+  toggleTimeframeFavorite(symbol: string, timeframe: Timeframe): void {
+    this.assertAlive("ws.toggleTimeframeFavorite");
+    const parsed = parseTimeframe(timeframe);
+    if (!parsed) return;
+    const formatted = formatTimeframe(parsed);
+    const current = this.getTimeframeFavorites(symbol).map((item) => formatTimeframe(item));
+    const next = current.includes(formatted)
+      ? current.filter((item) => item !== formatted)
+      : [...current, formatted];
+    const parsedNext: Timeframe[] = [];
+    for (const item of next) {
+      const candidate = parseTimeframe(item);
+      if (candidate) parsedNext.push(candidate);
+    }
+    this.setTimeframeFavorites(symbol, parsedNext);
+  }
+
   refreshContributions(): void {
     throw notImplemented("ws.refreshContributions", "Phase 5");
   }
@@ -304,6 +347,8 @@ export class AtlasWorkspace {
     this.flushState();
     this.destroyed = true;
     this.isReady = false;
+    this.header?.destroy();
+    this.header = null;
     this.picker?.destroy();
     this.picker = null;
     this.grid?.destroy();
@@ -367,13 +412,35 @@ export class AtlasWorkspace {
 
   private mountWorkspace(): void {
     if (!this.body) return;
+    this.ensureCellSlots();
+    this.syncRuntimeCells();
+    this.syncHeader();
     if (!this.grid) {
       this.grid = new WorkspaceGrid(this.document);
       this.body.appendChild(this.grid.element);
     }
-    this.ensureCellSlots();
-    this.syncRuntimeCells();
     this.refreshGrid();
+    this.header?.refresh();
+  }
+
+  private syncHeader(): void {
+    if (!this.body) return;
+    if (!this.state.chrome.header) {
+      this.header?.destroy();
+      this.header = null;
+      return;
+    }
+    if (!this.header) {
+      this.header = new WorkspaceHeader(this, { document: this.document });
+      const first = this.body.children[0];
+      if (first && typeof this.body.insertBefore === "function") {
+        this.body.insertBefore(this.header.element, first);
+      } else {
+        this.body.appendChild(this.header.element);
+      }
+    } else {
+      this.header.refresh();
+    }
   }
 
   private syncRuntimeCells(): void {
@@ -497,7 +564,10 @@ export class AtlasWorkspace {
           // A dormant cell cannot be activated.
         }
       },
-      stateChanged: () => this.scheduleStateChange(),
+      stateChanged: () => {
+        this.header?.refresh();
+        this.scheduleStateChange();
+      },
       loadingChanged: (cell, loading) => this.handleCellLoading(cell, loading),
       sync: (origin, change) => this.applySync(origin, change),
       error: (_cell, error) => this.reportError(error),
@@ -692,6 +762,16 @@ export class AtlasWorkspace {
     this.root.appendChild(body);
     this.body = body;
   }
+}
+
+function parseFavorites(values: readonly string[] | undefined): Timeframe[] {
+  if (!values) return [];
+  const parsed: Timeframe[] = [];
+  for (const value of values) {
+    const timeframe = parseTimeframe(value);
+    if (timeframe) parsed.push(timeframe);
+  }
+  return parsed;
 }
 
 function seedCellState(source: WorkspaceCellState, id: string): WorkspaceCellState {

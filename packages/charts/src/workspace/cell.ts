@@ -11,6 +11,7 @@ import { cloneChartSettings } from "../core/chart-settings.js";
 import type { ChartSettings } from "../core/chart-settings.js";
 import type { ChartTypeOptions } from "../core/chart-types.js";
 import { DRAWING_DOCUMENT_VERSION, parseDrawingDocument } from "../core/drawings.js";
+import type { StudyInstance } from "../core/study-types.js";
 import type { ChartType, Timeframe } from "../core/types.js";
 import type { WorkspaceCellState } from "./state.js";
 import type { ThemeName } from "./theme.js";
@@ -128,6 +129,7 @@ export class WorkspaceCellImpl implements WorkspaceCell {
         chartTypeOptions: { ...this.cellState.chartTypeOptions },
         theme: this.hooks.getTheme(),
         settings: this.cellState.settings,
+        studyInstances: this.nativeStudyInstances(),
         ...(this.cellState.paneLayout ? { paneLayout: this.cellState.paneLayout } : {}),
         persistence: false,
       });
@@ -332,6 +334,7 @@ export class WorkspaceCellImpl implements WorkspaceCell {
         this.loading = payload.loading;
         this.hooks.loadingChanged(this, payload.loading);
       }),
+      chart.on("studies", () => this.captureStudies(chart, true)),
       chart.on("crosshair", (payload) => {
         if (this.shouldOriginate()) {
           this.hooks.sync(this, { type: "crosshair", time: payload?.time ?? null });
@@ -355,12 +358,54 @@ export class WorkspaceCellImpl implements WorkspaceCell {
     this.cellState.chartTypeOptions = { ...chart.chartTypeOptions };
     this.cellState.paneLayout = chart.getPaneLayout();
     this.cellState.viewport = chart.getViewport();
+    this.captureStudies(chart, false);
     const drawings = parseDrawingDocument(chart.exportDrawings());
     if (drawings) this.cellState.drawings = drawings;
     else {
       this.cellState.drawings = { version: DRAWING_DOCUMENT_VERSION, byKey: {} };
     }
     this.refreshMetadata();
+  }
+
+  private nativeStudyInstances(): StudyInstance[] {
+    const instances: StudyInstance[] = [];
+    for (const stored of this.cellState.studies) {
+      if (stored.kind !== "native" || !stored.type) continue;
+      instances.push({
+        id: stored.id,
+        type: stored.type,
+        inputs: stored.inputs as StudyInstance["inputs"],
+        visible: stored.visible,
+        ...(stored.paneId ? { paneId: stored.paneId } : {}),
+        scaleId: stored.scaleId,
+        ...(stored.plots ? { plots: stored.plots as StudyInstance["plots"] } : {}),
+      });
+    }
+    return instances;
+  }
+
+  private captureStudies(chart: AtlasChart, notify: boolean): void {
+    const catalog = new Map(chart.getStudyCatalog().map((entry) => [entry.id, entry]));
+    this.cellState.studies = chart.studyInstances.map((instance) => {
+      const definition = catalog.get(instance.type);
+      return {
+        id: instance.id,
+        kind: instance.script ? "script" : "native",
+        ...(instance.script
+          ? {
+              scriptId: instance.script.scriptId,
+              ...(instance.script.revision ? { scriptVersion: instance.script.revision } : {}),
+            }
+          : { type: instance.type }),
+        name: definition?.name ?? instance.type,
+        inputs: { ...instance.inputs },
+        visible: instance.visible !== false,
+        paneId: instance.paneId ?? null,
+        scaleId: instance.scaleId ?? null,
+        ...(instance.plots ? { plots: { ...instance.plots } } : {}),
+      };
+    });
+    if (notify) this.hooks.stateChanged(this);
   }
 
   private refreshMetadata(): void {

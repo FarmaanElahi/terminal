@@ -3,6 +3,7 @@ import {
   RENDER_LAYER_DATA,
   RENDER_LAYER_DRAWINGS,
   RENDER_LAYER_GRID,
+  RENDER_LAYER_NONE,
   RENDER_LAYER_OVERLAY,
 } from "../../core/ports/IChartRenderer.js";
 import type {
@@ -22,7 +23,7 @@ import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { Scheduler } from "./scheduler.js";
 
-/** Bottom-to-top. Invalidation expands upward from the first dirty entry. */
+/** Bottom-to-top. A repaint starts at the lowest dirty layer and continues up. */
 const LAYERS: readonly RenderLayer[] = [
   RENDER_LAYER_GRID,
   RENDER_LAYER_DATA,
@@ -37,7 +38,8 @@ function devicePixelRatio(): number {
 
 /**
  * Native chart renderer. It owns the layer stack and the rAF scheduler. It
- * schedules only the dirty layers and hands each one to the backend.
+ * repaints from the lowest dirty layer upward and hands each layer to the
+ * backend.
  */
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
@@ -92,11 +94,10 @@ export class NativeRenderer implements IChartRenderer {
     this.layout = computeChartLayout(size.width, size.height);
   }
 
-  render(state: ChartState, invalidation?: RenderInvalidation): void {
+  render(state: ChartState, invalidation: RenderInvalidation = RENDER_LAYER_ALL): void {
     this.lastState = state;
-    for (const layer of dirtyLayers(invalidation)) {
-      this.scheduler.schedule(layer);
-    }
+    if (invalidation === RENDER_LAYER_NONE) return;
+    this.scheduler.schedule(invalidation);
   }
 
   /** Paint the scheduled layers immediately. Useful for tests and forced frames. */
@@ -134,24 +135,14 @@ export class NativeRenderer implements IChartRenderer {
   private renderFrame(dirty: ReadonlySet<RenderLayer>): void {
     const state = this.lastState;
     if (!state || !this.layout) return;
+    const from = Math.min(...dirty);
     const scene = this.sceneBuilder.build(state);
     for (const layer of LAYERS) {
-      if (!dirty.has(layer)) continue;
+      if (layer < from) continue;
       const surface = this.layers.get(layer);
       if (surface) {
         this.backend.render(surface, scene, this.layout, this._theme, layer);
       }
     }
   }
-}
-
-/**
- * Expand an invalidation mask upward. The lowest dirty layer repaints, and so
- * does every layer above it, so a lower-layer change can never leave an upper
- * layer stale. The overlay is therefore always repainted when anything is dirty.
- */
-function dirtyLayers(invalidation?: RenderInvalidation): readonly RenderLayer[] {
-  if (invalidation === undefined) return LAYERS;
-  const firstDirty = LAYERS.findIndex((layer) => (invalidation & layer) !== 0);
-  return firstDirty === -1 ? [] : LAYERS.slice(firstDirty);
 }

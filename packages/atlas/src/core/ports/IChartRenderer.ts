@@ -68,19 +68,18 @@ export interface RendererLabel {
 }
 
 /**
- * Paint layers are numeric bit flags. `0` is the dead/none slot; every real
- * layer gets its own bit so an invalidation mask can name any combination.
+ * Paint layers are ordered bottom-to-top. `0` is the dead/none slot. An
+ * invalidation names the lowest dirty layer; every layer at or above it
+ * repaints.
  */
 export const RENDER_LAYER_NONE = 0;
 export const RENDER_LAYER_GRID = 1;
 export const RENDER_LAYER_DATA = 2;
-export const RENDER_LAYER_DRAWINGS = 4;
-export const RENDER_LAYER_OVERLAY = 8;
-export const RENDER_LAYER_ALL =
-  RENDER_LAYER_GRID |
-  RENDER_LAYER_DATA |
-  RENDER_LAYER_DRAWINGS |
-  RENDER_LAYER_OVERLAY;
+export const RENDER_LAYER_DRAWINGS = 3;
+export const RENDER_LAYER_OVERLAY = 4;
+
+/** Repaint from the bottom layer, i.e. every layer. */
+export const RENDER_LAYER_ALL = RENDER_LAYER_GRID;
 
 export type RenderLayer =
   | typeof RENDER_LAYER_GRID
@@ -88,11 +87,8 @@ export type RenderLayer =
   | typeof RENDER_LAYER_DRAWINGS
   | typeof RENDER_LAYER_OVERLAY;
 
-/**
- * Bitmask of dirty layers. `0` means nothing is dirty. The renderer repaints
- * the lowest dirty layer and every layer above it.
- */
-export type RenderInvalidation = number;
+/** Lowest dirty layer. `0` means nothing is dirty. */
+export type RenderInvalidation = RenderLayer | typeof RENDER_LAYER_NONE;
 
 /**
  * What a renderer can do. The engine reads this before calling optional

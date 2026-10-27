@@ -3,9 +3,7 @@ import type { AtlasEventMap } from "../util/events.js";
 import type { Bar, RendererSize, Timeframe } from "../types.js";
 import {
   RENDER_LAYER_ALL,
-  RENDER_LAYER_DATA,
   RENDER_LAYER_GRID,
-  RENDER_LAYER_OVERLAY,
 } from "../ports/IChartRenderer.js";
 import type { ChartState, IChartRenderer, RenderInvalidation } from "../ports/IChartRenderer.js";
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
@@ -131,7 +129,7 @@ export class EngineOrchestrator {
     if (this.destroyed) return;
     this._bars = bars;
     this.revision += 1;
-    this.render(RENDER_LAYER_GRID | RENDER_LAYER_DATA | RENDER_LAYER_OVERLAY);
+    this.render(RENDER_LAYER_GRID);
     this.events.emit("bars:loaded", { bars });
     if (initial) this.events.emit("ready", { bars });
   }

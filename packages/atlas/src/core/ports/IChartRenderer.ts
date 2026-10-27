@@ -29,6 +29,8 @@ export interface RendererPaneLayout {
 export interface RendererLayout {
   surface: RendererRect;
   plot: RendererRect;
+  priceAxis: RendererRect;
+  timeAxis: RendererRect;
   panes: readonly RendererPaneLayout[];
 }
 
@@ -103,6 +105,8 @@ export interface RenderScene {
   bars: readonly Bar[];
   visibleRange: VisibleRange | null;
   revision: number;
+  layout: RendererLayout;
+  panes: readonly RendererPaneLayout[];
 }
 
 export interface RendererFrame {

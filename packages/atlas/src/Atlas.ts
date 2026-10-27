@@ -68,6 +68,7 @@ export class Atlas {
       deps.engines ?? [],
       options,
     );
+    this.orchestrator.resize(rendererSize(element));
     this.rendererController = new RendererController(renderer);
     this.dataController = new DataController(feed);
     this.paneController = new PaneController(this.orchestrator);

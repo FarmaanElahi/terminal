@@ -10,12 +10,12 @@ import type {
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
+import { paintAxes } from "./painters/axes.js";
+import { paintCandles } from "./painters/candles.js";
+import { paintGrid } from "./painters/grid.js";
+import { createProjection } from "./painters/projection.js";
+import { NATIVE_THEMES } from "./theme.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
-
-const BACKGROUND: Record<AtlasTheme, string> = {
-  dark: "#0C1116",
-  light: "#FFFFFF",
-};
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -34,14 +34,14 @@ export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
   readonly capabilities: RendererCapabilities = {
     panes: false,
-    axes: false,
-    series: false,
+    axes: true,
+    series: true,
     studies: false,
     drawings: false,
     alerts: false,
     crosshair: false,
     hitTesting: false,
-    labels: false,
+    labels: true,
   };
 
   private readonly backend: IRenderBackend;
@@ -80,8 +80,15 @@ export class NativeRenderer implements IChartRenderer {
       invalidation.drawings === true ||
       invalidation.overlay === true;
     if (this.surface && dirty) {
+      const theme = NATIVE_THEMES[this._theme];
       this.backend.begin(this.surface);
-      this.backend.clear(BACKGROUND[this._theme]);
+      this.backend.clear(theme.background);
+      const projection = createProjection(scene);
+      if (projection) {
+        paintGrid(this.backend, scene, projection, theme);
+        paintCandles(this.backend, scene, projection, theme);
+        paintAxes(this.backend, scene, projection, theme);
+      }
       this.backend.end();
     }
     this.frames += 1;
@@ -89,7 +96,7 @@ export class NativeRenderer implements IChartRenderer {
     const frame = {
       frame: this.frames,
       durationMs: this.lastFrameMs,
-      painted: ["background"],
+      painted: ["grid", "data", "axes"],
     };
     this.events.emit("frame", frame);
     return frame;

@@ -48,6 +48,14 @@ function keydown(
   host.dispatchEvent(event as unknown as FakeEvent);
 }
 
+function click(element: FakeElement): void {
+  element.dispatchEvent({
+    type: "click",
+    preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
+  });
+}
+
 function binding(id: string, keys: string | readonly string[], run = vi.fn(), scope: KeyBinding["scope"] = "workspace"): KeyBinding {
   return {
     id,
@@ -133,43 +141,49 @@ describe("workspace keymap", () => {
     workspace.destroy();
   });
 
-  it("opens the shortcuts panel with every binding exactly once", async () => {
+  it("starts with no default bindings and does not fire legacy shortcuts", async () => {
     const workspace = new AtlasWorkspace(createHost());
     await workspace.whenReady();
     const root = (workspace.getHost() as unknown as FakeElement).children[0];
     if (!root) throw new Error("Missing workspace root.");
-    workspace.keymap.register(binding("test.panel", "mod+u"));
+    expect(workspace.keymap.bindings()).toEqual([]);
+
     keydown(root, "?", { shiftKey: true });
+    keydown(root, "k", { ctrlKey: true });
+    keydown(root, "i", { ctrlKey: true });
+    expect(find(root, (candidate) => candidate.hasAttribute("data-atlas-shortcuts-panel"))).toBeNull();
+    workspace.destroy();
+  });
+
+  it("opens an empty shortcuts panel and lists only host bindings", async () => {
+    const workspace = new AtlasWorkspace(createHost());
+    await workspace.whenReady();
+    const root = (workspace.getHost() as unknown as FakeElement).children[0];
+    if (!root) throw new Error("Missing workspace root.");
+
+    workspace.keymap.openPanel();
     const panel = find(root, (candidate) => candidate.hasAttribute("data-atlas-shortcuts-panel"));
     expect(panel).toBeTruthy();
     if (!panel) return;
+    expect(find(panel, (candidate) => candidate.hasAttribute("data-atlas-shortcuts-empty"))).toBeTruthy();
+    const close = find(panel, (candidate) => candidate.getAttribute("data-atlas-shortcuts-action") === "close-shortcuts");
+    if (!close) throw new Error("Missing close button.");
+    click(close);
+
+    workspace.keymap.register(binding("test.panel", "mod+u"));
+    workspace.keymap.openPanel();
+    const reopened = find(root, (candidate) => candidate.hasAttribute("data-atlas-shortcuts-panel"));
+    if (!reopened) throw new Error("Missing shortcuts panel.");
     const rows: FakeElement[] = [];
     const collect = (element: FakeElement) => {
       if (element.hasAttribute("data-atlas-shortcuts-binding")) rows.push(element);
       for (const child of element.children) collect(child);
     };
-    collect(panel);
+    collect(reopened);
     const bindings = workspace.keymap.bindings();
+    expect(bindings.map((item) => item.id)).toEqual(["test.panel"]);
     expect(rows).toHaveLength(bindings.length);
-    const ids = rows.map((row) => row.getAttribute("data-atlas-shortcuts-binding"));
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toContain("workspace.shortcuts");
-    expect(ids).toContain("edit.undo");
-    workspace.destroy();
-  });
-
-  it("routes chart shortcuts through the workspace keymap", async () => {
-    const workspace = new AtlasWorkspace(createHost());
-    await workspace.whenReady();
-    const root = (workspace.getHost() as unknown as FakeElement).children[0];
-    if (!root) throw new Error("Missing workspace root.");
-    const chart = workspace.activeCell.chart;
-    if (!chart) throw new Error("Missing active chart.");
-    const undo = vi.spyOn(chart, "undo");
-    const cell = find(root, (candidate) => candidate.hasAttribute("data-atlas-workspace-cell"));
-    if (!cell) throw new Error("Missing cell.");
-    keydown(root, "z", { ctrlKey: true, target: cell });
-    expect(undo).toHaveBeenCalledTimes(1);
+    expect(rows[0]?.getAttribute("data-atlas-shortcuts-binding")).toBe("test.panel");
     workspace.destroy();
   });
 

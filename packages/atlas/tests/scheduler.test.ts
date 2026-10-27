@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  RENDER_LAYER_DATA,
-  RENDER_LAYER_OVERLAY,
-} from "../src/core/ports/IChartRenderer.js";
 import { Scheduler } from "../src/render/native/scheduler.js";
 
 afterEach(() => {
@@ -11,19 +7,19 @@ afterEach(() => {
 });
 
 describe("Scheduler", () => {
-  it("coalesces the dirty layers into one callback", () => {
+  it("coalesces scheduled frames into one callback", () => {
     vi.useFakeTimers();
-    const seen: number[][] = [];
-    const scheduler = new Scheduler<number>((tasks) => {
-      seen.push([...tasks]);
+    let frames = 0;
+    const scheduler = new Scheduler(() => {
+      frames += 1;
     });
 
-    scheduler.schedule(RENDER_LAYER_DATA);
-    scheduler.schedule(RENDER_LAYER_OVERLAY);
-    scheduler.schedule(RENDER_LAYER_DATA);
-    expect(seen).toEqual([]);
+    scheduler.schedule();
+    scheduler.schedule();
+    scheduler.schedule();
+    expect(frames).toBe(0);
 
     vi.runAllTimers();
-    expect(seen).toEqual([[RENDER_LAYER_DATA, RENDER_LAYER_OVERLAY]]);
+    expect(frames).toBe(1);
   });
 });

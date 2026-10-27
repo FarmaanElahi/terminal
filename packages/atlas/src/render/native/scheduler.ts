@@ -1,45 +1,33 @@
-/** One-frame scheduler that coalesces a set of tasks into one callback. */
-export class Scheduler<T> {
+/** One-frame scheduler that coalesces render requests into one callback. */
+export class Scheduler {
   private handle = 0;
   private scheduled = false;
-  private readonly pending = new Set<T>();
 
-  constructor(private readonly callback: (tasks: ReadonlySet<T>) => void) {}
+  constructor(private readonly callback: () => void) {}
 
-  schedule(task: T): void {
-    this.pending.add(task);
+  schedule(): void {
     if (this.scheduled) return;
     this.scheduled = true;
     this.handle = requestFrame(() => {
       this.scheduled = false;
       this.handle = 0;
-      this.run();
+      this.callback();
     });
   }
 
-  /** Run the pending tasks immediately, regardless of the scheduled frame. */
+  /** Run the scheduled frame immediately. */
   flush(): void {
-    if (!this.scheduled && this.pending.size === 0) return;
-    if (this.scheduled) {
-      cancelFrame(this.handle);
-      this.scheduled = false;
-      this.handle = 0;
-    }
-    this.run();
+    if (!this.scheduled) return;
+    cancelFrame(this.handle);
+    this.scheduled = false;
+    this.handle = 0;
+    this.callback();
   }
 
   cancel(): void {
     if (this.scheduled) cancelFrame(this.handle);
     this.scheduled = false;
     this.handle = 0;
-    this.pending.clear();
-  }
-
-  private run(): void {
-    if (this.pending.size === 0) return;
-    const tasks = new Set(this.pending);
-    this.pending.clear();
-    this.callback(tasks);
   }
 }
 

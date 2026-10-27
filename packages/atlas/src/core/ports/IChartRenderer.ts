@@ -69,7 +69,7 @@ export interface RendererLabel {
 
 /**
  * Paint layers are ordered bottom-to-top. `0` is the dead/none slot. An
- * invalidation names the lowest dirty layer; every layer at or above it
+ * invalidation names the lowest layer to repaint; every layer at or above it
  * repaints.
  */
 export const RENDER_LAYER_NONE = 0;
@@ -87,7 +87,7 @@ export type RenderLayer =
   | typeof RENDER_LAYER_DRAWINGS
   | typeof RENDER_LAYER_OVERLAY;
 
-/** Lowest dirty layer. `0` means nothing is dirty. */
+/** Lowest layer to repaint. `0` means nothing is invalidated. */
 export type RenderInvalidation = RenderLayer | typeof RENDER_LAYER_NONE;
 
 /**

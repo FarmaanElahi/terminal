@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 describe("NativeRenderer", () => {
-  it("repaints the dirty layer and every layer above it", () => {
+  it("repaints from the requested layer upward", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);
     const container = asElement(dom.document.createElement("div"));

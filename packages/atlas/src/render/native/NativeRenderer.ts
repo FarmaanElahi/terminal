@@ -23,7 +23,7 @@ import { computeChartLayout } from "./layout.js";
 import { SceneBuilder } from "./scene/SceneBuilder.js";
 import { Scheduler } from "./scheduler.js";
 
-/** Bottom-to-top. A repaint starts at the lowest dirty layer and continues up. */
+/** Bottom-to-top. A repaint starts at one layer and continues up. */
 const LAYERS: readonly RenderLayer[] = [
   RENDER_LAYER_GRID,
   RENDER_LAYER_DATA,
@@ -38,7 +38,7 @@ function devicePixelRatio(): number {
 
 /**
  * Native chart renderer. It owns the layer stack and the rAF scheduler. It
- * repaints from the lowest dirty layer upward and hands each layer to the
+ * repaints from the requested layer upward and hands each layer to the
  * backend.
  */
 export class NativeRenderer implements IChartRenderer {
@@ -60,11 +60,10 @@ export class NativeRenderer implements IChartRenderer {
   private readonly sceneBuilder = new SceneBuilder();
   /** Bottom-to-top layer surfaces. */
   private layers: RenderSurface[] = [];
-  private readonly scheduler = new Scheduler<RenderLayer>((layers) => {
-    this.renderFrame(layers);
-  });
+  private readonly scheduler = new Scheduler(() => this.renderFrame());
   private _theme: AtlasTheme = "dark";
   private lastState: ChartState | null = null;
+  private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
   private layout: RendererLayout | null = null;
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
@@ -98,10 +97,13 @@ export class NativeRenderer implements IChartRenderer {
   render(state: ChartState, invalidation: RenderInvalidation = RENDER_LAYER_ALL): void {
     this.lastState = state;
     if (invalidation === RENDER_LAYER_NONE) return;
-    this.scheduler.schedule(invalidation);
+    if (this.repaintFrom === RENDER_LAYER_NONE || invalidation < this.repaintFrom) {
+      this.repaintFrom = invalidation;
+    }
+    this.scheduler.schedule();
   }
 
-  /** Paint the scheduled layers immediately. Useful for tests and forced frames. */
+  /** Paint the scheduled frame immediately. Useful for tests and forced frames. */
   flush(): void {
     this.scheduler.flush();
   }
@@ -133,14 +135,19 @@ export class NativeRenderer implements IChartRenderer {
     this.events.clear();
   }
 
-  private renderFrame(dirty: ReadonlySet<RenderLayer>): void {
+  private renderFrame(): void {
     const state = this.lastState;
-    if (!state || !this.layout) return;
-    const from = Math.min(...dirty);
+    const from = this.repaintFrom;
+    this.repaintFrom = RENDER_LAYER_NONE;
+    if (!state || !this.layout || from === RENDER_LAYER_NONE) return;
     const scene = this.sceneBuilder.build(state);
     for (const surface of this.layers) {
-      if (surface.id < from) continue;
+      if (!this.shouldRender(surface.id, from)) continue;
       this.backend.render(surface, scene, this.layout, this._theme, surface.id);
     }
+  }
+
+  private shouldRender(layer: RenderLayer, from: RenderLayer): boolean {
+    return layer >= from;
   }
 }

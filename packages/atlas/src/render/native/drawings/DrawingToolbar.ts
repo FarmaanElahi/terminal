@@ -143,7 +143,15 @@ export class DrawingSettingsToolbar {
   private original: Drawing | null = null;
   private readonly document: Document;
   private customPosition: { left: number; top: number } | null = null;
+  private panelCustomPosition: { left: number; top: number } | null = null;
   private barDrag: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    left: number;
+    top: number;
+  } | null = null;
+  private panelDrag: {
     pointerId: number;
     startX: number;
     startY: number;
@@ -197,6 +205,7 @@ export class DrawingSettingsToolbar {
     this.closePopover();
     this.original = cloneDrawing(this.current);
     this.panelTab = defaultTabFor(drawingSettingsSchema(this.current.type).fields);
+    this.panelCustomPosition = null;
     this.panel?.remove();
     this.panel = this.buildFull(this.current);
     this.root.appendChild(this.panel);
@@ -226,6 +235,8 @@ export class DrawingSettingsToolbar {
     this.panel = null;
     this.panelBody = null;
     this.original = null;
+    this.panelCustomPosition = null;
+    this.panelDrag = null;
   }
 
   private closePopover(): void {
@@ -323,22 +334,31 @@ export class DrawingSettingsToolbar {
     const panel = document.createElement("div");
     panel.className = "atlas-drawing-settings-panel";
     panel.style.cssText =
-      `position:absolute;z-index:31;width:268px;box-sizing:border-box;` +
+      `position:absolute;z-index:31;width:360px;box-sizing:border-box;` +
       `padding:0;border:1px solid ${theme.chip};border-radius:8px;` +
       `background:${theme.background};color:${theme.text};` +
       `font:11px ui-sans-serif,system-ui,-apple-system,sans-serif;` +
       `box-shadow:0 10px 28px rgba(0,0,0,.4);pointer-events:auto;overflow:hidden;`;
-    panel.addEventListener("pointerdown", (event) => event.stopPropagation());
+    panel.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("button, input, select, textarea, label, a")) return;
+      this.beginPanelDrag(event, panel);
+    });
 
     const header = document.createElement("div");
     header.style.cssText =
-      "display:flex;align-items:center;justify-content:space-between;" +
-      "padding:10px 12px 8px;border-bottom:1px solid " + theme.chip + ";";
+      "display:flex;align-items:center;gap:8px;" +
+      "padding:10px 12px 8px;border-bottom:1px solid " + theme.chip + ";cursor:move;";
+    const grip = document.createElement("span");
+    grip.textContent = "⠿";
+    grip.title = "Drag settings";
+    grip.setAttribute("aria-label", "Drag settings");
+    grip.style.cssText = `color:${theme.muted};font-size:13px;cursor:grab;user-select:none;`;
     const title = document.createElement("strong");
     title.textContent = String(drawingTool(drawing.type).label);
-    title.style.cssText = "font-size:13px;font-weight:600;";
-    header.appendChild(title);
-    header.appendChild(this.iconButton("×", "Close settings", () => this.closePanel()));
+    title.style.cssText = "flex:1;font-size:13px;font-weight:600;";
+    header.append(grip, title, this.iconButton("×", "Close settings", () => this.closePanel()));
     panel.appendChild(header);
 
     const tabs = document.createElement("div");
@@ -365,13 +385,13 @@ export class DrawingSettingsToolbar {
     panel.appendChild(tabs);
 
     const body = document.createElement("div");
-    body.style.cssText = "padding:4px 12px 8px;max-height:360px;overflow:auto;";
+    body.style.cssText = "padding:4px 14px 8px;max-height:420px;overflow:auto;";
     this.panelBody = body;
     panel.appendChild(body);
 
     const footer = document.createElement("div");
     footer.style.cssText =
-      "display:flex;justify-content:flex-end;gap:6px;padding:8px 12px;" +
+      "display:flex;justify-content:flex-end;gap:6px;padding:8px 14px;" +
       "border-top:1px solid " + theme.chip + ";";
     footer.appendChild(this.footerButton("Cancel", false, () => this.cancelPanel()));
     footer.appendChild(this.footerButton("Ok", true, () => this.closePanel()));
@@ -1048,31 +1068,62 @@ export class DrawingSettingsToolbar {
   }
 
   /**
-   * Position the floating bar and its panel. The bar is deliberately not
-   * anchored to the selected drawing: moving/pinning the drawing never moves
-   * the toolbar, and a user-dragged position survives selection changes.
+   * Position the floating bar and the full settings dialog. Both are
+   * deliberately independent: moving a drawing never moves either surface,
+   * and the dialog is not tied to the compact toolbar's position.
    */
   private position(): void {
     const bar = this.root.querySelector<HTMLElement>(".atlas-drawing-settings");
     if (!bar) return;
     this.placeBar(bar);
+    if (this.panel) this.placePanel(this.panel);
+  }
 
-    if (this.panel) {
-      const hostWidth = this.root.clientWidth || 800;
-      const hostHeight = this.root.clientHeight || 600;
-      const barLeft = Number.parseFloat(bar.style.left) || bar.offsetLeft;
-      const barTop = Number.parseFloat(bar.style.top) || bar.offsetTop;
-      const barWidth = bar.offsetWidth || 180;
-      const barHeight = bar.offsetHeight || 30;
-      const panelWidth = this.panel.offsetWidth || 268;
-      const panelHeight = this.panel.offsetHeight || 280;
-      let panelLeft = barLeft + barWidth + 8;
-      if (panelLeft + panelWidth > hostWidth - 8) panelLeft = barLeft - panelWidth - 8;
-      panelLeft = Math.max(8, Math.min(panelLeft, hostWidth - panelWidth - 8));
-      const panelTop = Math.max(8, Math.min(barTop + barHeight + 8, hostHeight - panelHeight - 8));
-      this.panel.style.left = `${Math.round(panelLeft)}px`;
-      this.panel.style.top = `${Math.round(panelTop)}px`;
-    }
+  private placePanel(panel: HTMLElement): void {
+    const hostWidth = this.root.clientWidth || 800;
+    const hostHeight = this.root.clientHeight || 600;
+    const width = panel.offsetWidth || 360;
+    const height = panel.offsetHeight || 360;
+    const left = this.panelCustomPosition?.left ?? (hostWidth - width) / 2;
+    const top = this.panelCustomPosition?.top ?? (hostHeight - height) / 2;
+    panel.style.left = `${Math.round(Math.max(8, Math.min(left, hostWidth - width - 8)))}px`;
+    panel.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
+  }
+
+  private beginPanelDrag(event: PointerEvent, panel: HTMLElement): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.closePopover();
+    const left = Number.parseFloat(panel.style.left) || panel.offsetLeft;
+    const top = Number.parseFloat(panel.style.top) || panel.offsetTop;
+    this.panelDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      left,
+      top,
+    };
+    panel.setPointerCapture?.(event.pointerId);
+    const move = (next: PointerEvent): void => {
+      const drag = this.panelDrag;
+      if (!drag || next.pointerId !== drag.pointerId) return;
+      this.panelCustomPosition = {
+        left: drag.left + next.clientX - drag.startX,
+        top: drag.top + next.clientY - drag.startY,
+      };
+      this.placePanel(panel);
+    };
+    const end = (next: PointerEvent): void => {
+      if (!this.panelDrag || next.pointerId !== this.panelDrag.pointerId) return;
+      this.panelDrag = null;
+      panel.releasePointerCapture?.(next.pointerId);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   }
 }
 

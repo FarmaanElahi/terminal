@@ -18,7 +18,7 @@ symbolsRoute.get("/", async (c) => {
 
   if (!obj) {
     return c.json(seedData, 200, {
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": "private, max-age=3600",
     });
   }
 
@@ -31,7 +31,7 @@ symbolsRoute.get("/", async (c) => {
   const body = await obj.text();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "Cache-Control": "public, max-age=300",
+    "Cache-Control": "private, max-age=300",
   };
   if (etag) headers["ETag"] = etag;
 

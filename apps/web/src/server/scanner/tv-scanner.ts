@@ -13,6 +13,7 @@ import {
   resolveKiteSymbol,
   CURATED_KITE_INDEX_SYMBOLS,
 } from "./kite-instrument-mapper";
+import { formatInstrumentKey } from "./upstox-instrument-mapper";
 
 export interface CompactSymbolLookup {
   s: string;
@@ -30,7 +31,8 @@ export interface SymbolsCatalogBackend {
 
 export interface SymbolsCatalogClient {
   exchanges: Record<string, { name: string; timezone: string; currency: string }>;
-  symbols: Omit<BackendSymbolItem, "providers">[];
+  /** The authenticated client catalog carries the provider keys it needs to route bars. */
+  symbols: BackendSymbolItem[];
 }
 
 export const EXCHANGES_CONFIG: Record<
@@ -351,20 +353,26 @@ export async function harvestAllSymbols(): Promise<{
 
   const allSymbols = Array.from(symbolMap.values());
 
+  // 3b. Populate the Upstox key for every Indian equity that has an ISIN.
+  // The broker key is deterministic: NSE_EQ|<ISIN> / BSE_EQ|<ISIN>. Curated
+  // indices keep the explicit segment keys they already carry.
+  for (const item of allSymbols) {
+    if (item.providers?.upstox) continue;
+    if (item.type === "index" || (item.exch !== "NSE" && item.exch !== "BSE")) continue;
+    const key = formatInstrumentKey(item.s, item.isin);
+    if (key) item.providers = { ...(item.providers ?? {}), upstox: key };
+  }
+
   // 4. Construct Backend Catalog
   const backendCatalog: SymbolsCatalogBackend = {
     exchanges: EXCHANGES_CONFIG,
     symbols: allSymbols,
   };
 
-  // 5. Construct Client Catalog (stripping providers for opacity)
+  // 5. Construct Client Catalog (authenticated; includes provider routing keys)
   const clientCatalog: SymbolsCatalogClient = {
     exchanges: EXCHANGES_CONFIG,
-    symbols: allSymbols.map((item) => {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { providers, ...clientFields } = item;
-      return clientFields;
-    }),
+    symbols: allSymbols,
   };
 
   // 6. Construct Compact Lookup (for DO fast routing)

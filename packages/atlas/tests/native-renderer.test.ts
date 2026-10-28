@@ -702,6 +702,7 @@ plot(ta.rsi(close, 14), "RSI")
     );
     if (!editor) throw new Error("missing text editor");
     (editor as unknown as { value: string }).value = "Edited inline";
+    editor.dispatch("input", {});
     editor.dispatch("keydown", {
       key: "Enter",
       shiftKey: false,
@@ -709,6 +710,7 @@ plot(ta.rsi(close, 14), "RSI")
       stopPropagation: vi.fn(),
     });
     expect(events).toEqual([
+      { id: "text-1", text: "Edited inline", action: "change" },
       { id: "text-1", text: "Edited inline", action: "commit" },
     ]);
     renderer.destroy();

@@ -28,6 +28,13 @@ import type {
   DrawingScene,
 } from "../../../core/drawing/types.js";
 import {
+  TEXT_BUBBLE_PAD_X,
+  TEXT_BUBBLE_PAD_Y,
+  drawingTextFontSize,
+  drawingTextLines,
+  textLineHeight,
+} from "../../../core/drawing/text.js";
+import {
   buildDrawingGeometry,
   type DrawingPrimitive,
   type DrawingProjection,
@@ -1014,6 +1021,7 @@ function paintDrawings(ctx: CanvasRenderingContext2D, frame: NativeFrame): void 
   }
   if (scene.preview) paintDrawing(ctx, frame, scene.preview, true);
   for (const drawing of scene.drawings) {
+    if (drawing.id === scene.editingTextId) continue;
     if (drawing.id !== scene.selectedId && drawing.id !== scene.hoveredId) continue;
     paintDrawingHandles(ctx, frame, drawing);
   }
@@ -1168,19 +1176,41 @@ function paintDrawingPrimitive(
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = style.color;
     ctx.stroke();
+    const fontSize = drawingTextFontSize(style.textSize);
+    const lineHeight = textLineHeight(fontSize);
+    const lines = drawingTextLines(primitive.text, "");
     ctx.fillStyle = style.textColor ?? frame.theme.text;
-    ctx.font = `${style.textSize ?? 12}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.font = `${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = primitive.align;
-    ctx.textBaseline = "middle";
-    ctx.fillText(primitive.text, left + 8, (top + bottom) / 2);
+    ctx.textBaseline = "top";
+    const textX =
+      primitive.align === "center"
+        ? (left + right) / 2
+        : primitive.align === "right"
+          ? right - TEXT_BUBBLE_PAD_X
+          : left + TEXT_BUBBLE_PAD_X;
+    lines.forEach((line, index) => {
+      ctx.fillText(line, textX, top + TEXT_BUBBLE_PAD_Y + index * lineHeight);
+    });
     return;
   }
   if (primitive.kind === "text") {
+    if (drawing.id === frame.drawings.editingTextId) return;
+    const fontSize = drawingTextFontSize(style.textSize);
+    const lines = drawingTextLines(primitive.text, "");
     ctx.fillStyle = primitive.color ?? style.textColor ?? frame.theme.text;
-    ctx.font = `${style.textSize ?? 12}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.font = `${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = primitive.align;
-    ctx.textBaseline = "bottom";
-    ctx.fillText(primitive.text, primitive.x, primitive.y);
+    if (primitive.baseline === "top") {
+      ctx.textBaseline = "top";
+      const lineHeight = textLineHeight(fontSize);
+      lines.forEach((line, index) => {
+        ctx.fillText(line, primitive.x, primitive.y + index * lineHeight);
+      });
+    } else {
+      ctx.textBaseline = "bottom";
+      ctx.fillText(primitive.text, primitive.x, primitive.y);
+    }
     return;
   }
   if (primitive.kind === "arrow") {

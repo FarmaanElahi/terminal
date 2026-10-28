@@ -43,6 +43,7 @@ export class DrawingService {
   private draft: DrawingDraft | null = null;
   private editingTextId: string | null = null;
   private editingNew = false;
+  private editingOriginalText: string | undefined;
 
   get tool(): DrawingType | "cursor" {
     return this.activeTool;
@@ -98,6 +99,7 @@ export class DrawingService {
       if (definition.requiresText) {
         this.editingTextId = drawing.id;
         this.editingNew = true;
+        this.editingOriginalText = undefined;
       }
       return drawing;
     }
@@ -132,8 +134,15 @@ export class DrawingService {
     if (!drawing || !drawingTool(drawing.type).requiresText) return false;
     this.editingTextId = id;
     this.editingNew = false;
+    this.editingOriginalText = drawing.text;
     this.selectedId = id;
     return true;
+  }
+
+  /** Update the drawing while the inline editor is open, so its box reflows live. */
+  setEditingText(text: string): Drawing | null {
+    const id = this.editingTextId;
+    return id ? this.writeText(id, text) : null;
   }
 
   commitTextEdit(text: string): Drawing | null {
@@ -142,22 +151,36 @@ export class DrawingService {
     const wasNew = this.editingNew;
     this.editingTextId = null;
     this.editingNew = false;
+    this.editingOriginalText = undefined;
     if (!this.drawings.has(id)) return null;
     if (wasNew && text.trim() === "") {
       this.remove(id);
       return null;
     }
-    return this.update(id, { text });
+    return this.writeText(id, text);
   }
 
   cancelTextEdit(): boolean {
     const id = this.editingTextId;
     const wasNew = this.editingNew;
+    const original = this.editingOriginalText;
     this.editingTextId = null;
     this.editingNew = false;
+    this.editingOriginalText = undefined;
     if (!id) return false;
     if (wasNew) this.remove(id);
+    else this.writeText(id, original);
     return true;
+  }
+
+  private writeText(id: string, text: string | undefined): Drawing | null {
+    const current = this.drawings.get(id);
+    if (!current) return null;
+    const next = { ...current };
+    if (text === undefined) delete next.text;
+    else next.text = text;
+    this.drawings.set(id, next);
+    return next;
   }
 
   private previewFromDraft(draft: DrawingDraft, hover: DrawingAnchor | null): Drawing {
@@ -234,7 +257,11 @@ export class DrawingService {
     const removed = this.drawings.delete(id);
     if (removed && this.selectedId === id) this.selectedId = null;
     if (removed && this.hoveredId === id) this.hoveredId = null;
-    if (removed && this.editingTextId === id) this.editingTextId = null;
+    if (removed && this.editingTextId === id) {
+      this.editingTextId = null;
+      this.editingNew = false;
+      this.editingOriginalText = undefined;
+    }
     return removed;
   }
 
@@ -246,6 +273,7 @@ export class DrawingService {
     this.draft = null;
     this.editingTextId = null;
     this.editingNew = false;
+    this.editingOriginalText = undefined;
   }
 
   get(id: string): Drawing | undefined {

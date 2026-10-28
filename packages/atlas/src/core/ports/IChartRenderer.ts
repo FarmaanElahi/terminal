@@ -87,7 +87,7 @@ export type RendererDrawingPointerHandler = (
 export interface RendererTextEditEvent {
   id: string;
   text: string;
-  action: "commit" | "cancel";
+  action: "change" | "commit" | "cancel";
 }
 
 export type RendererTextEditHandler = (event: RendererTextEditEvent) => void;

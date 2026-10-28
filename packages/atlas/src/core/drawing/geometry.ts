@@ -1,5 +1,12 @@
 import type { Bar } from "../types.js";
 import type { Drawing, DrawingAnchor, DrawingType } from "./types.js";
+import {
+  TEXT_BUBBLE_PAD_X,
+  TEXT_BUBBLE_PAD_Y,
+  drawingTextFontSize,
+  drawingTextLines,
+  textLineHeight,
+} from "./text.js";
 
 export interface DrawingPoint {
   x: number;
@@ -33,6 +40,7 @@ export type DrawingPrimitive =
       text: string;
       align: "left" | "center" | "right";
       color?: string;
+      baseline?: "top" | "bottom";
     }
   | {
       kind: "box";
@@ -465,11 +473,12 @@ export function buildDrawingGeometry(
       if (point) {
         primitives.push({
           kind: "text",
-          x: point.x,
-          y: point.y,
+          x: point.x + 2,
+          y: point.y + 2,
           text: drawing.text ?? "Text",
           align: "left",
           color: style.textColor ?? style.color,
+          baseline: "top",
         });
       }
       break;
@@ -478,7 +487,7 @@ export function buildDrawingGeometry(
       const point = anchors[0];
       if (point) {
         const text = drawing.text ?? "Note";
-        const rect = textRect(point.x - 60, point.y - 28, text);
+        const rect = textRect(point.x - 60, point.y - 28, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: point, text, align: "left" });
       }
       break;
@@ -488,7 +497,7 @@ export function buildDrawingGeometry(
       if (point) {
         const price = drawing.anchors[0]?.price ?? 0;
         const text = price.toFixed(2);
-        const rect = textRect(point.x + 12, point.y - 12, text);
+        const rect = textRect(point.x + 12, point.y - 12, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: point, text, align: "center" });
       }
       break;
@@ -507,10 +516,11 @@ export function buildDrawingGeometry(
         primitives.push({
           kind: "text",
           x: point.x + 8,
-          y: point.y - 12,
+          y: point.y - 24,
           text: drawing.text ?? "Pin",
           align: "left",
           color: style.textColor ?? style.color,
+          baseline: "top",
         });
       }
       break;
@@ -520,7 +530,7 @@ export function buildDrawingGeometry(
       const [a, b] = anchors;
       if (a && b) {
         const text = drawing.text ?? (drawing.type === "comment" ? "Comment" : "Callout");
-        const rect = textRect(b.x - 70, b.y - 24, text);
+        const rect = textRect(b.x - 70, b.y - 24, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: a, text, align: "left" });
       }
       break;
@@ -532,10 +542,11 @@ export function buildDrawingGeometry(
         primitives.push({
           kind: "text",
           x: clip.left + 8,
-          y: point.y - 6,
+          y: point.y - 20,
           text: drawing.text ?? (drawing.anchors[0]?.price.toFixed(2) ?? "Level"),
           align: "left",
           color: style.textColor ?? style.color,
+          baseline: "top",
         });
       }
       break;
@@ -545,7 +556,7 @@ export function buildDrawingGeometry(
       if (a && b) {
         addLine({ x: a.x, y: a.y }, { x: b.x, y: b.y });
         const text = drawing.text ?? "Signpost";
-        const rect = textRect(b.x - 50, b.y - 20, text);
+        const rect = textRect(b.x - 50, b.y - 20, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: b, text, align: "left" });
       }
       break;
@@ -566,10 +577,11 @@ export function buildDrawingGeometry(
           primitives.push({
             kind: "text",
             x: point.x + 22,
-            y: point.y - 12,
+            y: point.y - 24,
             text: drawing.text,
             align: "left",
             color: style.textColor ?? style.color,
+            baseline: "top",
           });
         }
       }
@@ -667,12 +679,20 @@ function rotatedRectangle(a: DrawingPoint, b: DrawingPoint, c: DrawingPoint): Dr
   ];
 }
 
-function textRect(x: number, y: number, text: string): DrawingRect {
+function textRect(
+  x: number,
+  y: number,
+  text: string,
+  textSize: number | undefined,
+): DrawingRect {
+  const fontSize = drawingTextFontSize(textSize);
+  const lines = drawingTextLines(text, "");
+  const longest = Math.max(1, ...lines.map((line) => line.length));
   return {
     left: x,
     top: y,
-    right: x + Math.max(48, text.length * 7 + 16),
-    bottom: y + 22,
+    right: x + Math.max(48, longest * fontSize * 0.6 + TEXT_BUBBLE_PAD_X * 2),
+    bottom: y + lines.length * textLineHeight(fontSize) + TEXT_BUBBLE_PAD_Y * 2,
   };
 }
 

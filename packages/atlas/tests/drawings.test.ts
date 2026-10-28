@@ -206,6 +206,20 @@ describe("DrawingService", () => {
     expect(service.scene().editingTextId).toBeNull();
   });
 
+  it("updates text geometry live and restores the previous text on cancel", () => {
+    const service = new DrawingService();
+    const existing = service.add("text", {
+      anchors: [{ time: 1_000, price: 100 }],
+      text: "Old",
+    });
+    service.beginTextEdit(existing.id);
+    service.setEditingText("New text");
+    expect(service.get(existing.id)?.text).toBe("New text");
+    service.cancelTextEdit();
+    expect(service.get(existing.id)?.text).toBe("Old");
+    expect(service.editingText).toBeNull();
+  });
+
   it("cancels or removes empty inline text edits", () => {
     const service = new DrawingService();
     service.setTool("note");
@@ -217,6 +231,8 @@ describe("DrawingService", () => {
 
     service.setTool("text");
     service.placeAnchor({ time: 2_000, price: 110 }, "main");
+    service.setEditingText("Temporary");
+    expect(service.list()).toHaveLength(1);
     expect(service.commitTextEdit("   ")).toBeNull();
     expect(service.list()).toHaveLength(0);
   });

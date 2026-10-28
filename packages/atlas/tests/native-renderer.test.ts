@@ -181,9 +181,9 @@ describe("NativeRenderer", () => {
     if (!frame) throw new Error("missing frame");
     const viewport = frame.coords.getViewport();
     expect(frame.coords.visibleLogicalRange().from).toBeGreaterThanOrEqual(
-      -viewport.leftOffset - 0.01,
+      -viewport.leftOffsetPx / viewport.barSpacing - 0.01,
     );
-    expect(frame.coords.logicalToX(0)).toBeGreaterThan(0);
+    expect(frame.coords.logicalToX(0)).toBeCloseTo(viewport.leftOffsetPx, 5);
     renderer.destroy();
   });
 

@@ -121,6 +121,7 @@ export class NativeRenderer implements IChartRenderer {
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
   private inputCanvas: HTMLCanvasElement | null = null;
+  private hostPointerTarget: HTMLElement | null = null;
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
   private layout: RendererLayout | null = null;
@@ -193,6 +194,10 @@ export class NativeRenderer implements IChartRenderer {
     overlay.canvas.addEventListener("dblclick", this.handleDoubleClick);
   }
 
+  private readonly handleHostPointer = (event: PointerEvent): void => {
+    if (this.drawingGesture) event.stopPropagation();
+  };
+
   private readonly handleDoubleClick = (event: MouseEvent): void => {
     if (!this.inputCanvas) return;
     const rect = this.inputCanvas.getBoundingClientRect();
@@ -211,6 +216,11 @@ export class NativeRenderer implements IChartRenderer {
   unmount(): void {
     this.inputCanvas?.removeEventListener("dblclick", this.handleDoubleClick);
     this.inputCanvas = null;
+    this.hostPointerTarget?.removeEventListener("pointerdown", this.handleHostPointer);
+    this.hostPointerTarget?.removeEventListener("pointermove", this.handleHostPointer);
+    this.hostPointerTarget?.removeEventListener("pointerup", this.handleHostPointer);
+    this.hostPointerTarget?.removeEventListener("pointercancel", this.handleHostPointer);
+    this.hostPointerTarget = null;
     this.drawings.detach();
     this.keyboard.detach();
     this.input.detach();
@@ -576,6 +586,11 @@ export class NativeRenderer implements IChartRenderer {
   private registerKeyboard(container: HTMLElement): void {
     if (container.tabIndex < 0) container.tabIndex = 0;
     this.host = container;
+    this.hostPointerTarget = container;
+    container.addEventListener("pointerdown", this.handleHostPointer);
+    container.addEventListener("pointermove", this.handleHostPointer);
+    container.addEventListener("pointerup", this.handleHostPointer);
+    container.addEventListener("pointercancel", this.handleHostPointer);
     this.keyboard.attach(container);
     this.drawings.refresh();
   }
@@ -618,6 +633,9 @@ export class NativeRenderer implements IChartRenderer {
     this.input.on("pointer:up", () => {
       if (this.drawings.pointerUp()) this.drawingGesture = true;
       this.endGestures();
+      queueMicrotask(() => {
+        if (!this.drawings.isDragging()) this.drawingGesture = false;
+      });
     });
     this.input.on("pointer:cancel", (event) => {
       this.drawings.pointerCancel(event.point);

@@ -152,6 +152,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
     return this.scene.editingTextId !== null;
   }
 
+  isDragging(): boolean {
+    return this.drag !== null;
+  }
+
   /** NativeRenderer forwards its pointer surface here. */
   pointerDown(point: DrawingsPoint, button: number): boolean {
     if (this.scene.editingTextId) {

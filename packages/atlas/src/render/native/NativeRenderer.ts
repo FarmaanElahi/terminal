@@ -23,6 +23,9 @@ import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { RendererSettings } from "../RendererSettings.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
+import type { DrawingScene } from "../../core/drawing/types.js";
+import { buildDrawingGeometry, drawingAtPoint } from "../../core/drawing/geometry.js";
+import type { DrawingProjection } from "../../core/drawing/geometry.js";
 import type {
   RendererIndicatorHandle,
   RendererIndicatorModel,
@@ -98,7 +101,7 @@ export class NativeRenderer implements IChartRenderer {
     axes: true,
     series: true,
     studies: true,
-    drawings: false,
+    drawings: true,
     alerts: false,
     crosshair: true,
     hitTesting: true,
@@ -114,6 +117,13 @@ export class NativeRenderer implements IChartRenderer {
   private readonly indicators = new Map<string, NativeIndicatorScene>();
   private readonly scales = new PaneScales();
   private readonly nativeData = new Map<string, unknown>();
+  private drawingScene: DrawingScene = {
+    drawings: [],
+    preview: null,
+    selectedId: null,
+    hoveredId: null,
+    activeTool: "cursor",
+  };
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
@@ -414,6 +424,25 @@ export class NativeRenderer implements IChartRenderer {
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
   }
 
+  setDrawingScene(scene: DrawingScene): void {
+    this.drawingScene = scene;
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
+  }
+
+  drawingAt(point: { x: number; y: number }): string | null {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout) return null;
+    for (const drawing of [...this.drawingScene.drawings].reverse()) {
+      const projection = this.drawingProjection(drawing.paneId, state);
+      if (!projection) continue;
+      if (drawingAtPoint(buildDrawingGeometry(drawing, projection), point, 4, false)) {
+        return drawing.id;
+      }
+    }
+    return null;
+  }
+
   private panByBars(bars: number): void {
     if (!this.viewportReady) return;
     this.pan(-bars * this.viewport.barSpacing, 0);
@@ -622,6 +651,7 @@ export class NativeRenderer implements IChartRenderer {
       panes,
       indicators: [...this.indicators.values()],
       nativeData: this.nativeData,
+      drawings: this.drawingScene,
       labels: this.settings.priceLabels,
       crosshair: this.crosshair,
     };
@@ -724,6 +754,24 @@ export class NativeRenderer implements IChartRenderer {
       count + 500,
     );
     this.coords.setViewport(this.viewport);
+  }
+
+  private drawingProjection(paneId: string, state: ChartState): DrawingProjection | null {
+    const bounds = this.paneBounds(paneId);
+    const scale = this.paneScale(paneId);
+    if (!bounds || !scale) return null;
+    return {
+      paneId,
+      pane: {
+        left: 0,
+        top: bounds.top,
+        right: this.layout?.plotWidth ?? 0,
+        bottom: bounds.top + bounds.height,
+      },
+      timeToX: (time) => this.coords.timeToX(time),
+      priceToY: (price) => this.coords.priceToY(price, scale, bounds),
+      bars: state.bars,
+    };
   }
 
   private paneBounds(paneId: string): PaneBounds | null {

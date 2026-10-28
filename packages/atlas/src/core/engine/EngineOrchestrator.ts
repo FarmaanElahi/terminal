@@ -31,6 +31,7 @@ import type { NativeIndicatorContext } from "../indicator/NativeIndicator.js";
 import type { InputValue } from "../indicator/model/inputs.js";
 import { ohlcvFromBars } from "../indicator/model/ohlcv.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
+import type { DrawingScene } from "../drawing/types.js";
 
 const DEFAULT_TIMEFRAME: Timeframe = "1D";
 const FULL_INVALIDATION: RenderInvalidation = RENDER_LAYER_ALL;
@@ -223,6 +224,10 @@ export class EngineOrchestrator {
   /** Current renderer-owned pane layout, when the renderer exposes one. */
   rendererLayout(): RendererLayout | null {
     return this.renderer.getLayout?.() ?? null;
+  }
+
+  setDrawingScene(scene: DrawingScene): void {
+    this.renderer.setDrawingScene?.(scene);
   }
 
   removeIndicator(id: string): void {

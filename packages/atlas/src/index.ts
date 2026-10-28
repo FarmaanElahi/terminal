@@ -1,5 +1,30 @@
 export { Atlas } from "./Atlas.js";
 export { RendererSettings } from "./render/RendererSettings.js";
+export { DrawingService } from "./core/drawing/DrawingService.js";
+export {
+  CURSOR_TOOL,
+  DRAWING_TOOLS,
+  DRAWING_TOOL_GROUPS,
+  drawingTool,
+  drawingDefaultStyle,
+  isDrawingType,
+} from "./core/drawing/tools.js";
+export type {
+  AddDrawingOptions,
+  DrawingDocument,
+  DrawingPatch,
+} from "./core/drawing/DrawingService.js";
+export type {
+  Drawing,
+  DrawingAnchor,
+  DrawingCategory,
+  DrawingLineStyle,
+  DrawingScene,
+  DrawingStyle,
+  DrawingToolDefinition,
+  DrawingToolGroup,
+  DrawingType,
+} from "./core/drawing/types.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
 export { IndicatorController } from "./core/controller/IndicatorController.js";
 export type { IndicatorEngineControl } from "./core/controller/IndicatorController.js";

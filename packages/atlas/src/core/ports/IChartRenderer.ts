@@ -13,6 +13,7 @@ import type {
 } from "../indicator/renderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 import type { LineStyle } from "../indicator/model/series.js";
+import type { DrawingScene } from "../drawing/types.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -242,6 +243,7 @@ export interface IChartRenderer {
   updateIndicator?(handle: RendererIndicatorHandle, output: NativeIndicatorOutput): void;
   removeIndicator?(handle: RendererIndicatorHandle): void;
   setNativeData?(type: string, data: unknown): void;
+  setDrawingScene?(scene: DrawingScene): void;
 
   // Layout, axes, panes.
   getLayout?(): RendererLayout;

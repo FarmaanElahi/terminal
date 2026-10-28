@@ -1,28 +1,24 @@
 import type { EngineOrchestrator } from "../engine/EngineOrchestrator.js";
-import type { DrawingRecord } from "../types.js";
+import type { Drawing, DrawingType } from "../drawing/types.js";
+import { CURSOR_TOOL, isDrawingType } from "../drawing/tools.js";
+import { DrawingService } from "../drawing/DrawingService.js";
+import type { AddDrawingOptions, DrawingPatch } from "../drawing/DrawingService.js";
 
-export const CURSOR_TOOL = "cursor";
-
-/**
- * Drawing object surface. The current slice is the identity model and the
- * active drawing tool; anchors, geometry, hit testing, and persistence arrive
- * with the drawing capability.
- */
+/** Public user-drawing surface. The rail/UI is external to the renderer. */
 export class DrawingsController {
-  private readonly records = new Map<string, DrawingRecord>();
-  private sequence = 0;
-  private currentTool = CURSOR_TOOL;
+  private readonly service = new DrawingService();
 
   constructor(private readonly orchestrator: EngineOrchestrator) {}
 
-  get tool(): string {
-    return this.currentTool;
+  get tool(): DrawingType | "cursor" {
+    return this.service.tool;
   }
 
-  setTool(tool: string): this {
-    if (this.currentTool === tool) return this;
-    this.currentTool = tool;
+  setTool(tool: DrawingType | "cursor"): this {
+    if (tool !== CURSOR_TOOL && !isDrawingType(tool)) return this;
+    this.service.setTool(tool);
     this.orchestrator.emit("tool:changed", { tool });
+    this.changed();
     return this;
   }
 
@@ -30,45 +26,60 @@ export class DrawingsController {
     return this.setTool(CURSOR_TOOL);
   }
 
-  add(type: string, options: { id?: string } = {}): DrawingRecord {
-    const id = options.id ?? `drawing-${++this.sequence}`;
-    if (this.records.has(id)) throw new Error(`Drawing "${id}" already exists`);
-    const record: DrawingRecord = { id, type };
-    this.records.set(id, record);
+  add(type: DrawingType, options: AddDrawingOptions = {}): Drawing {
+    const drawing = this.service.add(type, options);
     this.changed();
-    return record;
+    return drawing;
   }
 
-  update(id: string, type: string): DrawingRecord {
-    const record = this.records.get(id);
-    if (!record) throw new Error(`Unknown drawing "${id}"`);
-    const next: DrawingRecord = { id, type };
-    this.records.set(id, next);
+  update(id: string, patch: DrawingPatch): Drawing {
+    const drawing = this.service.update(id, patch);
     this.changed();
-    return next;
+    return drawing;
   }
 
   remove(id: string): boolean {
-    const removed = this.records.delete(id);
+    const removed = this.service.remove(id);
     if (removed) this.changed();
     return removed;
   }
 
-  get(id: string): DrawingRecord | undefined {
-    return this.records.get(id);
+  get(id: string): Drawing | undefined {
+    return this.service.get(id);
   }
 
-  list(): readonly DrawingRecord[] {
-    return [...this.records.values()];
+  list(): readonly Drawing[] {
+    return this.service.list();
   }
 
   clear(): void {
-    if (this.records.size === 0) return;
-    this.records.clear();
+    this.service.clear();
     this.changed();
   }
 
+  select(id: string | null): this {
+    this.service.select(id);
+    this.changed();
+    return this;
+  }
+
+  scene() {
+    return this.service.scene();
+  }
+
+  toJSON() {
+    return this.service.toJSON();
+  }
+
+  load(value: unknown): this {
+    this.service.load(value);
+    this.changed();
+    return this;
+  }
+
   private changed(): void {
-    this.orchestrator.emit("drawings:changed", { drawings: this.list() });
+    const scene = this.service.scene();
+    this.orchestrator.setDrawingScene(scene);
+    this.orchestrator.emit("drawings:changed", { drawings: scene.drawings });
   }
 }

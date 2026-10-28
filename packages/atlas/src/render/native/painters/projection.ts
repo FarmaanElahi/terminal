@@ -5,6 +5,7 @@ import type {
   RendererThemeTokens,
 } from "../../../core/ports/IChartRenderer.js";
 import type { RendererIndicatorModel } from "../../../core/indicator/renderer.js";
+import type { DrawingScene } from "../../../core/drawing/types.js";
 import type {
   CoordinateSystem,
   PaneBounds,
@@ -35,6 +36,7 @@ export interface NativeFrame {
   panes: readonly NativePane[];
   indicators: readonly NativeIndicatorScene[];
   nativeData: ReadonlyMap<string, unknown>;
+  drawings: DrawingScene;
   labels: RendererPriceLabelOptions;
   crosshair: NativeCrosshair | null;
 }

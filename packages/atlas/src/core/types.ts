@@ -34,11 +34,8 @@ export interface RendererSize {
   dpr: number;
 }
 
-/** In-memory drawing record. Geometry arrives with the drawing capability. */
-export interface DrawingRecord {
-  id: string;
-  type: string;
-}
+/** A renderable user drawing. */
+export type DrawingRecord = import("./drawing/types.js").Drawing;
 
 /** A pane in the current single-pane slice. */
 export interface PaneState {

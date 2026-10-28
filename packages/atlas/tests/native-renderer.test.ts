@@ -562,6 +562,50 @@ plot(ta.rsi(close, 14), "RSI")
     renderer.destroy();
   });
 
+  it("renders and hit-tests a drawing scene", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    const first = MANY_BARS[200];
+    const second = MANY_BARS[220];
+    if (!first || !second) throw new Error("missing bars");
+    const drawing = {
+      id: "trend-1",
+      type: "trendline" as const,
+      paneId: "main",
+      anchors: [
+        { time: first.t, price: first.c },
+        { time: second.t, price: second.c },
+      ],
+      style: { color: "#ff0000", width: 2, lineStyle: "solid" as const },
+      visible: true,
+      locked: false,
+      zOrder: 0,
+    };
+    renderer.setDrawingScene({
+      drawings: [drawing],
+      preview: null,
+      selectedId: null,
+      hoveredId: null,
+      activeTool: "cursor",
+    });
+    renderer.flush();
+    const frame = backend.frames.at(-1);
+    if (!frame) throw new Error("missing frame");
+    expect(frame.drawings.drawings).toHaveLength(1);
+    const x1 = frame.coords.timeToX(first.t);
+    const x2 = frame.coords.timeToX(second.t);
+    const y1 = frame.coords.priceToY(first.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
+    const y2 = frame.coords.priceToY(second.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
+    expect(renderer.drawingAt({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 })).toBe("trend-1");
+    renderer.destroy();
+  });
+
   it("detaches keyboard input on unmount", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

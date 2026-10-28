@@ -1,0 +1,79 @@
+import type {
+  DrawingCategory,
+  DrawingLineStyle,
+  DrawingStyle,
+  DrawingToolDefinition,
+  DrawingToolGroup,
+  DrawingType,
+} from "./types.js";
+
+export const CURSOR_TOOL = "cursor";
+
+export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
+  // Lines
+  { type: "trendline", category: "lines", label: "Trend Line", anchors: 2 },
+  { type: "ray", category: "lines", label: "Ray", anchors: 2 },
+  { type: "info-line", category: "lines", label: "Info Line", anchors: 2 },
+  { type: "extended-line", category: "lines", label: "Extended Line", anchors: 2 },
+  { type: "trend-angle", category: "lines", label: "Trend Angle", anchors: 2 },
+  { type: "horizontal-line", category: "lines", label: "Horizontal Line", anchors: 1 },
+  { type: "horizontal-ray", category: "lines", label: "Horizontal Ray", anchors: 1 },
+  { type: "vertical-line", category: "lines", label: "Vertical Line", anchors: 1 },
+  { type: "crossline", category: "lines", label: "Crossline", anchors: 1 },
+
+  // Channels
+  { type: "parallel-channel", category: "channels", label: "Parallel Channel", anchors: 3 },
+  { type: "regression-channel", category: "channels", label: "Regression Channel", anchors: 3 },
+  { type: "flat-top-bottom", category: "channels", label: "Flat Top/Bottom", anchors: 2 },
+  { type: "disjoint-channel", category: "channels", label: "Disjoint Channel", anchors: 4 },
+
+  // Cycles
+  { type: "cyclic-lines", category: "cycles", label: "Cyclic Lines", anchors: 2 },
+  { type: "time-cycle", category: "cycles", label: "Time Cycle", anchors: 2 },
+  { type: "sine-line", category: "cycles", label: "Sine Line", anchors: 3 },
+];
+
+export const DRAWING_TOOL_GROUPS: readonly DrawingToolGroup[] = [
+  { category: "lines", label: "Lines", tools: DRAWING_TOOLS.filter((tool) => tool.category === "lines") },
+  { category: "channels", label: "Channels", tools: DRAWING_TOOLS.filter((tool) => tool.category === "channels") },
+  { category: "cycles", label: "Cycles", tools: DRAWING_TOOLS.filter((tool) => tool.category === "cycles") },
+];
+
+const BY_TYPE = new Map(DRAWING_TOOLS.map((tool) => [tool.type, tool]));
+
+export function drawingTool(type: DrawingType): DrawingToolDefinition {
+  const tool = BY_TYPE.get(type);
+  if (!tool) throw new Error(`Unknown drawing type "${type}"`);
+  return tool;
+}
+
+export function isDrawingType(value: unknown): value is DrawingType {
+  return typeof value === "string" && BY_TYPE.has(value as DrawingType);
+}
+
+export const DEFAULT_DRAWING_STYLE: DrawingStyle = {
+  color: "#2962ff",
+  width: 2,
+  lineStyle: "solid",
+  fillColor: "#2962ff",
+  fillOpacity: 0.2,
+  textColor: "#2962ff",
+  textSize: 12,
+};
+
+export function drawingDefaultStyle(category: DrawingCategory): DrawingStyle {
+  if (category === "channels") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      fillColor: "#2962ff",
+      fillOpacity: 0.18,
+    };
+  }
+  if (category === "cycles") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      lineStyle: "dashed" as DrawingLineStyle,
+    };
+  }
+  return { ...DEFAULT_DRAWING_STYLE };
+}

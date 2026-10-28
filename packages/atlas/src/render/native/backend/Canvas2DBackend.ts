@@ -1,5 +1,6 @@
 import {
   RENDER_LAYER_DATA,
+  RENDER_LAYER_DRAWINGS,
   RENDER_LAYER_GRID,
   RENDER_LAYER_OVERLAY,
 } from "../../../core/ports/IChartRenderer.js";
@@ -22,6 +23,15 @@ import type {
   NativeIndicatorScene,
   NativePane,
 } from "../painters/projection.js";
+import type {
+  Drawing,
+  DrawingScene,
+} from "../../../core/drawing/types.js";
+import {
+  buildDrawingGeometry,
+  type DrawingPrimitive,
+  type DrawingProjection,
+} from "../../../core/drawing/geometry.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
 class CanvasSurface implements RenderSurface {
@@ -108,6 +118,8 @@ export class Canvas2DBackend implements IRenderBackend {
         }
         ctx.restore();
       }
+    } else if (layer === RENDER_LAYER_DRAWINGS) {
+      paintDrawings(ctx, frame);
     } else if (layer === RENDER_LAYER_OVERLAY) {
       paintCrosshair(ctx, frame, surface.width);
     }
@@ -993,6 +1005,149 @@ function paintCandles(
     ctx.fillRect(geometry.wickLeft, yHigh, geometry.wickWidth, Math.max(0, yLow - yHigh));
     ctx.fillRect(geometry.left, top, geometry.bodyWidth, Math.max(1, bottom - top));
   }
+}
+
+function paintDrawings(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
+  const scene = frame.drawings;
+  for (const drawing of scene.drawings) {
+    paintDrawing(ctx, frame, drawing, false);
+  }
+  if (scene.preview) paintDrawing(ctx, frame, scene.preview, true);
+  for (const drawing of scene.drawings) {
+    if (drawing.id !== scene.selectedId && drawing.id !== scene.hoveredId) continue;
+    paintDrawingHandles(ctx, frame, drawing);
+  }
+  if (scene.preview) paintDrawingHandles(ctx, frame, scene.preview);
+}
+
+function paintDrawing(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  drawing: Drawing,
+  preview: boolean,
+): void {
+  const pane = frame.panes.find((item) => item.id === drawing.paneId);
+  if (!pane) return;
+  const geometry = buildDrawingGeometry(drawing, drawingProjection(frame, pane));
+  if (!geometry.visible) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
+  ctx.clip();
+  if (preview) ctx.globalAlpha = 0.72;
+
+  if (geometry.fill && geometry.fill.length > 2 && drawing.style.fillColor) {
+    ctx.beginPath();
+    const [first, ...rest] = geometry.fill;
+    if (first) {
+      ctx.moveTo(first.x, first.y);
+      for (const point of rest) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.globalAlpha = preview ? 0.35 : drawing.style.fillOpacity ?? 0.2;
+      ctx.fillStyle = drawing.style.fillColor;
+      ctx.fill();
+      ctx.globalAlpha = preview ? 0.72 : 1;
+    }
+  }
+
+  for (const primitive of geometry.primitives) {
+    paintDrawingPrimitive(ctx, frame, drawing, primitive);
+  }
+  ctx.restore();
+}
+
+function paintDrawingPrimitive(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  drawing: Drawing,
+  primitive: DrawingPrimitive,
+): void {
+  const style = drawing.style;
+  ctx.strokeStyle = style.color;
+  ctx.fillStyle = style.color;
+  ctx.lineWidth = Math.max(1, style.width);
+  if (primitive.kind === "line") {
+    setDash(ctx, primitive.dashed ? "dashed" : style.lineStyle);
+    ctx.beginPath();
+    ctx.moveTo(primitive.a.x, primitive.a.y);
+    ctx.lineTo(primitive.b.x, primitive.b.y);
+    ctx.stroke();
+    setDash(ctx, undefined);
+    return;
+  }
+  if (primitive.kind === "polyline") {
+    setDash(ctx, style.lineStyle);
+    ctx.beginPath();
+    const [first, ...rest] = primitive.points;
+    if (first) {
+      ctx.moveTo(first.x, first.y);
+      for (const point of rest) ctx.lineTo(point.x, point.y);
+      if (primitive.closed) ctx.closePath();
+      ctx.stroke();
+    }
+    setDash(ctx, undefined);
+    return;
+  }
+  if (primitive.kind === "text") {
+    ctx.fillStyle = primitive.color ?? style.textColor ?? style.color;
+    ctx.font = `${style.textSize ?? 12}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = primitive.align;
+    ctx.textBaseline = "bottom";
+    ctx.fillText(primitive.text, primitive.x, primitive.y);
+    return;
+  }
+  if (primitive.kind === "arrow") {
+    ctx.save();
+    ctx.translate(primitive.tip.x, primitive.tip.y);
+    ctx.rotate(primitive.angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-primitive.size, primitive.size / 2);
+    ctx.lineTo(-primitive.size, -primitive.size / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function paintDrawingHandles(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  drawing: Drawing,
+): void {
+  const pane = frame.panes.find((item) => item.id === drawing.paneId);
+  if (!pane) return;
+  const geometry = buildDrawingGeometry(drawing, drawingProjection(frame, pane));
+  if (!geometry.visible) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
+  ctx.clip();
+  for (const handle of geometry.handles) {
+    ctx.beginPath();
+    ctx.arc(handle.x, handle.y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = frame.theme.background;
+    ctx.fill();
+    ctx.strokeStyle = drawing.style.color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawingProjection(frame: NativeFrame, pane: NativePane): DrawingProjection {
+  return {
+    paneId: pane.id,
+    pane: {
+      left: 0,
+      top: pane.bounds.top,
+      right: frame.layout.plotWidth,
+      bottom: pane.bounds.top + pane.bounds.height,
+    },
+    timeToX: (time) => frame.coords.timeToX(time),
+    priceToY: (price) => frame.coords.priceToY(price, pane.scale, pane.bounds),
+    bars: frame.state.bars,
+  };
 }
 
 function paintCrosshair(

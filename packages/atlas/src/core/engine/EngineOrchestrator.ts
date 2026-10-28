@@ -13,7 +13,6 @@ import { IndicatorHandleImpl } from "./IndicatorHandleImpl.js";
 import type { IndicatorController, IndicatorHandle } from "./IndicatorHandleImpl.js";
 import { IndicatorRegistry } from "./IndicatorRegistry.js";
 import type { NativeIndicatorRecord } from "./IndicatorRegistry.js";
-import { LiveSession } from "./LiveSession.js";
 import { getNativeIndicator, registerAllNativeIndicators } from "../indicator/index.js";
 import type { NativeIndicatorContext } from "../indicator/NativeIndicator.js";
 import type { InputValue } from "../indicator/model/inputs.js";
@@ -46,7 +45,6 @@ export class EngineOrchestrator {
   private readonly engineByLanguage = new Map<string, ScriptingEngine>();
   private readonly indicators = new IndicatorRegistry();
   private readonly handles = new Map<string, IndicatorHandleImpl>();
-  private readonly live: LiveSession;
   readonly dataController: DataController;
   private revision = 0;
   private readonly readyPromise: Promise<void>;
@@ -68,11 +66,6 @@ export class EngineOrchestrator {
     this.currentSymbol = options.symbol ?? null;
     this.currentTimeframe = options.timeframe ?? DEFAULT_TIMEFRAME;
     this.dataController = new DataController(feed, this);
-    this.live = new LiveSession(
-      feed,
-      { symbol: this.currentSymbol ?? "", timeframe: this.currentTimeframe },
-      (bar) => this.applyLiveBar(bar),
-    );
     for (const engine of engines) this.engineByLanguage.set(engine.language, engine);
     registerAllNativeIndicators();
 
@@ -107,7 +100,6 @@ export class EngineOrchestrator {
     this.currentTimeframe = timeframe;
     const page = await this.feed.loadBars({ symbol, timeframe });
     this.setBars(page.bars);
-    this.startLive();
     this.startNativeIndicators();
   }
 
@@ -221,32 +213,9 @@ export class EngineOrchestrator {
     }
     this.indicators.clear();
     this.handles.clear();
-    this.live.stop();
     this.events.emit("destroy", {});
     this.events.clear();
     this.renderer.destroy();
-  }
-
-  private startLive(): void {
-    if (!this.currentSymbol) return;
-    this.live.update({
-      symbol: this.currentSymbol,
-      timeframe: this.currentTimeframe,
-    });
-    this.live.start();
-  }
-
-  private applyLiveBar(bar: Bar): void {
-    if (this.destroyed) return;
-    const bars = [...this._bars];
-    const last = bars[bars.length - 1];
-    if (last && bar.t < last.t) return;
-    if (last && bar.t === last.t) bars[bars.length - 1] = bar;
-    else bars.push(bar);
-    this._bars = bars;
-    this.render(RENDER_LAYER_GRID);
-    this.pokeNatives();
-    this.events.emit("bars:loaded", { bars });
   }
 
   private startNativeIndicators(): void {
@@ -326,7 +295,6 @@ export class EngineOrchestrator {
         timeframe: this.options.timeframe ?? DEFAULT_TIMEFRAME,
       });
       this.setBars(page.bars, true);
-      this.startLive();
       this.startNativeIndicators();
     } catch (error) {
       this.events.emit("error", { error: asError(error) });

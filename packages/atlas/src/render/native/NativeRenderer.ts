@@ -51,7 +51,6 @@ import type {
   NativeIndicatorScene,
   NativePane,
 } from "./painters/projection.js";
-import { NATIVE_THEMES } from "./theme.js";
 
 /** Bottom-to-top. A repaint starts at one layer and continues up. */
 const LAYERS: readonly RenderLayer[] = [
@@ -611,7 +610,7 @@ export class NativeRenderer implements IChartRenderer {
     const frame: NativeFrame = {
       state,
       layout,
-      theme: NATIVE_THEMES[this.settings.theme],
+      theme: this.settings.themeTokens,
       coords: this.coords,
       panes,
       indicators: [...this.indicators.values()],

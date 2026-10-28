@@ -4,7 +4,7 @@
 // chrome, the pickers, the defaults and the tokens.
 //
 // Theme-dependent colors (surfaces, text, borders, candles) belong to `VelaTheme` in
-// `theme.ts` and must NOT be duplicated here.
+// `render/RendererSettings.ts` and must NOT be duplicated here.
 
 /** Selection/menu accent — active entries, "native" badges, selected controls. */
 export const ACCENT = '#2962ff';

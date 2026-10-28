@@ -2,6 +2,7 @@ import type {
   ChartState,
   RendererLayout,
   RendererPriceLabelOptions,
+  RendererThemeTokens,
 } from "../../../core/ports/IChartRenderer.js";
 import type { RendererIndicatorModel } from "../../../core/indicator/renderer.js";
 import type {
@@ -9,7 +10,6 @@ import type {
   PaneBounds,
   PriceScale,
 } from "../core/CoordinateSystem.js";
-import type { NativeTheme } from "../theme.js";
 
 export interface NativeCrosshair {
   x: number;
@@ -30,7 +30,7 @@ export interface NativeIndicatorScene extends RendererIndicatorModel {
 export interface NativeFrame {
   state: ChartState;
   layout: RendererLayout;
-  theme: NativeTheme;
+  theme: RendererThemeTokens;
   coords: CoordinateSystem;
   panes: readonly NativePane[];
   indicators: readonly NativeIndicatorScene[];

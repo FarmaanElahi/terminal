@@ -13,6 +13,19 @@ describe("RendererSettings", () => {
         lastPriceLineStyle: "dotted",
         indicatorValuesVisible: true,
       },
+      themeTokens: {
+        background: "#0C1116",
+        axis: "#0A0F14",
+        grid: "#1A242C",
+        text: "#DCE4E8",
+        muted: "#7F909B",
+        font: "11px ui-sans-serif, system-ui, -apple-system, sans-serif",
+        up: "#52C7A4",
+        down: "#E27474",
+        crosshair: "#8FA1AC",
+        chip: "#26323B",
+        chipText: "#E9EFF2",
+      },
       paneHeights: {},
     });
   });
@@ -46,6 +59,14 @@ describe("RendererSettings", () => {
       lastPriceLineStyle: "dashed",
       indicatorValuesVisible: false,
     });
+
+    settings.background = "#000000";
+    settings.grid = "#111111";
+    expect(settings.background).toBe("#000000");
+    expect(settings.grid).toBe("#111111");
+    expect(settings.themeTokens.background).toBe("#000000");
+    settings.theme = "light";
+    expect(settings.background).toBe("#FFFFFF");
   });
 
   it("stores and round-trips pane heights", () => {

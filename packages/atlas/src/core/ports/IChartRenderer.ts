@@ -22,6 +22,21 @@ export type RendererScaleMode = "price" | "log" | "percent";
 /** Native-indicator legend/status state. */
 export type IndicatorStatus = "idle" | "loading" | "live";
 
+/** Native/canvas theme tokens. Defaults live with RendererSettings. */
+export interface RendererThemeTokens {
+  background: string;
+  axis: string;
+  grid: string;
+  text: string;
+  muted: string;
+  font: string;
+  up: string;
+  down: string;
+  crosshair: string;
+  chip: string;
+  chipText: string;
+}
+
 /** Axis value-label presentation. Fonts are intentionally renderer-owned. */
 export interface RendererPriceLabelOptions {
   lastPriceLineVisible: boolean;
@@ -37,6 +52,7 @@ export interface RendererPriceLabelOptions {
 export interface RendererSettingsSnapshot {
   version: 1;
   theme: AtlasTheme;
+  themeTokens: RendererThemeTokens;
   priceLabels: RendererPriceLabelOptions;
   /** User-resized study panes, keyed by pane id. */
   paneHeights: Record<string, number>;

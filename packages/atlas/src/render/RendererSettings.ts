@@ -3,14 +3,45 @@ import type { LineStyle } from "../core/indicator/model/series.js";
 import type {
   RendererPriceLabelOptions,
   RendererSettingsSnapshot,
+  RendererThemeTokens,
 } from "../core/ports/IChartRenderer.js";
 
 export type {
   RendererPriceLabelOptions,
   RendererSettingsSnapshot,
+  RendererThemeTokens,
 };
 
 const LINE_STYLES: readonly LineStyle[] = ["solid", "dashed", "dotted"];
+
+const DEFAULT_THEME_TOKENS: Record<AtlasTheme, RendererThemeTokens> = {
+  dark: {
+    background: "#0C1116",
+    axis: "#0A0F14",
+    grid: "#1A242C",
+    text: "#DCE4E8",
+    muted: "#7F909B",
+    font: "11px ui-sans-serif, system-ui, -apple-system, sans-serif",
+    up: "#52C7A4",
+    down: "#E27474",
+    crosshair: "#8FA1AC",
+    chip: "#26323B",
+    chipText: "#E9EFF2",
+  },
+  light: {
+    background: "#FFFFFF",
+    axis: "#F4F0E8",
+    grid: "#E4E0D6",
+    text: "#1F2933",
+    muted: "#68737D",
+    font: "11px ui-sans-serif, system-ui, -apple-system, sans-serif",
+    up: "#1F8A70",
+    down: "#C0504D",
+    crosshair: "#5D6C74",
+    chip: "#E6DFD2",
+    chipText: "#20272C",
+  },
+};
 
 /**
  * One serializable home for renderer settings. Keep behavior in the renderer;
@@ -18,6 +49,7 @@ const LINE_STYLES: readonly LineStyle[] = ["solid", "dashed", "dotted"];
  */
 export class RendererSettings {
   private _theme: AtlasTheme = "dark";
+  private _themeTokens: RendererThemeTokens = { ...DEFAULT_THEME_TOKENS.dark };
   private _lastPriceLineVisible = true;
   private _lastPriceLabelVisible = true;
   private _lastPriceColor: string | undefined;
@@ -30,7 +62,101 @@ export class RendererSettings {
   }
 
   set theme(value: AtlasTheme) {
-    if (value === "dark" || value === "light") this._theme = value;
+    if (value !== "dark" && value !== "light") return;
+    this._theme = value;
+    this._themeTokens = { ...DEFAULT_THEME_TOKENS[value] };
+  }
+
+  get themeTokens(): RendererThemeTokens {
+    return { ...this._themeTokens };
+  }
+
+  get background(): string {
+    return this._themeTokens.background;
+  }
+
+  set background(value: string) {
+    this.setToken("background", value);
+  }
+
+  get axis(): string {
+    return this._themeTokens.axis;
+  }
+
+  set axis(value: string) {
+    this.setToken("axis", value);
+  }
+
+  get grid(): string {
+    return this._themeTokens.grid;
+  }
+
+  set grid(value: string) {
+    this.setToken("grid", value);
+  }
+
+  get text(): string {
+    return this._themeTokens.text;
+  }
+
+  set text(value: string) {
+    this.setToken("text", value);
+  }
+
+  get muted(): string {
+    return this._themeTokens.muted;
+  }
+
+  set muted(value: string) {
+    this.setToken("muted", value);
+  }
+
+  get font(): string {
+    return this._themeTokens.font;
+  }
+
+  set font(value: string) {
+    this.setToken("font", value);
+  }
+
+  get up(): string {
+    return this._themeTokens.up;
+  }
+
+  set up(value: string) {
+    this.setToken("up", value);
+  }
+
+  get down(): string {
+    return this._themeTokens.down;
+  }
+
+  set down(value: string) {
+    this.setToken("down", value);
+  }
+
+  get crosshair(): string {
+    return this._themeTokens.crosshair;
+  }
+
+  set crosshair(value: string) {
+    this.setToken("crosshair", value);
+  }
+
+  get chip(): string {
+    return this._themeTokens.chip;
+  }
+
+  set chip(value: string) {
+    this.setToken("chip", value);
+  }
+
+  get chipText(): string {
+    return this._themeTokens.chipText;
+  }
+
+  set chipText(value: string) {
+    this.setToken("chipText", value);
   }
 
   get lastPriceLineVisible(): boolean {
@@ -106,6 +232,7 @@ export class RendererSettings {
     return {
       version: 1,
       theme: this.theme,
+      themeTokens: this.themeTokens,
       priceLabels: this.priceLabels,
       paneHeights: this.paneHeights,
     };
@@ -115,44 +242,40 @@ export class RendererSettings {
     if (!value || typeof value !== "object") return new RendererSettings();
     const raw = value as {
       theme?: unknown;
+      themeTokens?: Record<string, unknown>;
       priceLabels?: Record<string, unknown>;
       paneHeights?: Record<string, unknown>;
     };
-    const theme = raw.theme === "light" ? "light" : raw.theme === "dark" ? "dark" : undefined;
+    const settings = new RendererSettings();
+    if (raw.theme === "light" || raw.theme === "dark") settings.theme = raw.theme;
+    if (raw.themeTokens && typeof raw.themeTokens === "object") {
+      for (const key of TOKEN_KEYS) {
+        const token = raw.themeTokens[key];
+        if (typeof token === "string" && token.length > 0) {
+          settings.setToken(key, token);
+        }
+      }
+    }
+
     const labels = raw.priceLabels;
-    const priceLabels: Partial<RendererPriceLabelOptions> = {};
     if (labels) {
       if (typeof labels.lastPriceLineVisible === "boolean") {
-        priceLabels.lastPriceLineVisible = labels.lastPriceLineVisible;
+        settings.lastPriceLineVisible = labels.lastPriceLineVisible;
       }
       if (typeof labels.lastPriceLabelVisible === "boolean") {
-        priceLabels.lastPriceLabelVisible = labels.lastPriceLabelVisible;
+        settings.lastPriceLabelVisible = labels.lastPriceLabelVisible;
       }
       if (typeof labels.indicatorValuesVisible === "boolean") {
-        priceLabels.indicatorValuesVisible = labels.indicatorValuesVisible;
+        settings.indicatorValuesVisible = labels.indicatorValuesVisible;
       }
       if (isLineStyle(labels.lastPriceLineStyle)) {
-        priceLabels.lastPriceLineStyle = labels.lastPriceLineStyle;
+        settings.lastPriceLineStyle = labels.lastPriceLineStyle;
       }
       if (typeof labels.lastPriceColor === "string" && labels.lastPriceColor.length > 0) {
-        priceLabels.lastPriceColor = labels.lastPriceColor;
+        settings.lastPriceColor = labels.lastPriceColor;
       }
     }
-    const settings = new RendererSettings();
-    if (theme) settings.theme = theme;
-    if (typeof priceLabels.lastPriceLineVisible === "boolean") {
-      settings.lastPriceLineVisible = priceLabels.lastPriceLineVisible;
-    }
-    if (typeof priceLabels.lastPriceLabelVisible === "boolean") {
-      settings.lastPriceLabelVisible = priceLabels.lastPriceLabelVisible;
-    }
-    if (typeof priceLabels.indicatorValuesVisible === "boolean") {
-      settings.indicatorValuesVisible = priceLabels.indicatorValuesVisible;
-    }
-    if (priceLabels.lastPriceLineStyle) {
-      settings.lastPriceLineStyle = priceLabels.lastPriceLineStyle;
-    }
-    if (priceLabels.lastPriceColor) settings.lastPriceColor = priceLabels.lastPriceColor;
+
     if (raw.paneHeights && typeof raw.paneHeights === "object") {
       for (const [paneId, height] of Object.entries(raw.paneHeights)) {
         if (typeof height === "number" && Number.isFinite(height) && height > 0) {
@@ -162,7 +285,27 @@ export class RendererSettings {
     }
     return settings;
   }
+
+  private setToken(key: TokenKey, value: string): void {
+    if (value.length > 0) this._themeTokens[key] = value;
+  }
 }
+
+const TOKEN_KEYS = [
+  "background",
+  "axis",
+  "grid",
+  "text",
+  "muted",
+  "font",
+  "up",
+  "down",
+  "crosshair",
+  "chip",
+  "chipText",
+] as const;
+
+type TokenKey = (typeof TOKEN_KEYS)[number];
 
 function isLineStyle(value: unknown): value is LineStyle {
   return typeof value === "string" && (LINE_STYLES as readonly string[]).includes(value);

@@ -43,10 +43,9 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   // Shapes
   { type: "rectangle", category: "shapes", label: "Rectangle", anchors: 2 },
   { type: "rotated-rectangle", category: "shapes", label: "Rotated Rectangle", anchors: 3 },
-  { type: "path", category: "shapes", label: "Path", anchors: 2, variable: true },
+  { type: "path", category: "shapes", label: "Path", anchors: 2, variable: true, continuous: true },
   { type: "circle", category: "shapes", label: "Circle", anchors: 2 },
   { type: "ellipse", category: "shapes", label: "Ellipse", anchors: 2 },
-  { type: "polyline", category: "shapes", label: "Polyline", anchors: 2, variable: true },
   { type: "triangle", category: "shapes", label: "Triangle", anchors: 3 },
   { type: "arc", category: "shapes", label: "Arc", anchors: 3 },
   { type: "curve", category: "shapes", label: "Curve", anchors: 3 },

@@ -4,7 +4,7 @@ import type { Drawing, DrawingType } from "../src/core/drawing/types.js";
 import { DrawingService } from "../src/core/drawing/DrawingService.js";
 import { DrawingStore } from "../src/core/drawing/DrawingStore.js";
 import { DrawingHistory } from "../src/core/drawing/DrawingHistory.js";
-import { buildDrawingGeometry } from "../src/core/drawing/geometry.js";
+import { buildDrawingGeometry, drawingAtPoint } from "../src/core/drawing/geometry.js";
 import { DRAWING_TOOL_GROUPS, drawingTool } from "../src/core/drawing/tools.js";
 import { drawingSettingsSchema } from "../src/core/drawing/schema.js";
 
@@ -102,7 +102,6 @@ describe("drawing geometry", () => {
       "path",
       "circle",
       "ellipse",
-      "polyline",
       "triangle",
       "arc",
       "curve",
@@ -284,6 +283,46 @@ describe("DrawingService", () => {
     const undone = history.undo({ version: 1, drawings: store.list().map((item) => ({ ...item })) });
     expect(undone?.drawings).toHaveLength(0);
     expect(history.canRedo()).toBe(true);
+  });
+
+  it("hit-tests filled shapes and text by area, not just their outline", () => {
+    const circle = buildDrawingGeometry(drawing("circle"), projection);
+    expect(drawingAtPoint(circle, { x: 200, y: 300 })).toBe(true);
+
+    const ellipse = buildDrawingGeometry(drawing("ellipse"), projection);
+    expect(drawingAtPoint(ellipse, { x: 203, y: 280 })).toBe(true);
+
+    const triangle = buildDrawingGeometry(drawing("triangle"), projection);
+    const vertices = triangle.primitives
+      .filter((primitive) => primitive.kind === "polyline")
+      .flatMap((primitive) => primitive.points);
+    const [v0, v1, v2] = vertices;
+    if (!v0 || !v1 || !v2) throw new Error("missing triangle vertices");
+    const centroid = {
+      x: (v0.x + v1.x + v2.x) / 3,
+      y: (v0.y + v1.y + v2.y) / 3,
+    };
+    expect(drawingAtPoint(triangle, centroid)).toBe(true);
+
+    const text = buildDrawingGeometry(
+      drawing("text", [{ time: 1_000, price: 100 }]),
+      projection,
+    );
+    expect(drawingAtPoint(text, { x: 210, y: 306 })).toBe(true);
+  });
+
+  it("keeps continuous paths open until an explicit finish", () => {
+    const service = new DrawingService();
+    service.setTool("path");
+    expect(service.placeAnchor({ time: 1_000, price: 100 }, "main")).toBeNull();
+    expect(service.placeAnchor({ time: 2_000, price: 110 }, "main")).toBeNull();
+    expect(service.placeAnchor({ time: 3_000, price: 120 }, "main")).toBeNull();
+    expect(service.tool).toBe("path");
+    expect(service.list()).toHaveLength(0);
+
+    const path = service.finishDraft();
+    expect(path?.anchors).toHaveLength(3);
+    expect(service.tool).toBe("cursor");
   });
 
   it("exposes text settings only for text-bearing drawings", () => {

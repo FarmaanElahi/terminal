@@ -40,7 +40,6 @@ export type DrawingType =
   | "path"
   | "circle"
   | "ellipse"
-  | "polyline"
   | "triangle"
   | "arc"
   | "curve"
@@ -107,6 +106,8 @@ export interface DrawingToolDefinition {
   label: MessageLike;
   anchors: number;
   variable?: boolean;
+  /** Keep collecting anchors until an explicit finish (double-click). */
+  continuous?: boolean;
   requiresText?: boolean;
   /** Whether anchor handles may resize the drawing. Omitted means yes when it has 2+ anchors. */
   resizable?: boolean;

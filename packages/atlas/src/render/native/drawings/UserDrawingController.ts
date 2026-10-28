@@ -234,7 +234,11 @@ export class UserDrawingController implements IDrawingsRendererPort {
 
   /** Double-click a drawing (or its settings bar) opens the full settings panel. */
   doubleClick(point: DrawingsPoint): boolean {
-    if (this.scene.activeTool !== "cursor" || this.scene.editingTextId) return false;
+    if (this.scene.editingTextId) return false;
+    if (this.scene.activeTool !== "cursor") {
+      this.emitPointer("finish", point);
+      return true;
+    }
     const hit = this.hitAt(point);
     if (!hit) return false;
     if (this.scene.selectedId !== hit.drawing.id) {
@@ -259,7 +263,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
     this.settings = null;
   }
 
-  private emitPointer(phase: "anchor" | "move", point: DrawingsPoint): void {
+  private emitPointer(phase: "anchor" | "move" | "finish", point: DrawingsPoint): void {
     if (!this.pointerHandler) return;
     const projected = this.anchorAt(point);
     const event: DrawingsPointerEvent = {

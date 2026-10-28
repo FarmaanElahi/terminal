@@ -47,6 +47,8 @@ export type DrawingPrimitive =
       align: "left" | "center" | "right";
       color?: string;
       baseline?: "top" | "bottom";
+      width?: number;
+      height?: number;
     }
   | {
       kind: "box";
@@ -393,12 +395,6 @@ export function buildDrawingGeometry(
       }
       break;
     }
-    case "polyline": {
-      if (anchors.length >= 2) {
-        primitives.push({ kind: "polyline", points: anchors, closed: false });
-      }
-      break;
-    }
     case "circle": {
       const [a, b] = anchors;
       if (a && b) {
@@ -477,14 +473,17 @@ export function buildDrawingGeometry(
     case "text": {
       const point = anchors[0];
       if (point) {
+        const text = drawing.text ?? "Text";
+        const size = textPrimitiveSize(text, style.textSize);
         primitives.push({
           kind: "text",
           x: point.x + 2,
           y: point.y + 2,
-          text: drawing.text ?? "Text",
+          text,
           align: "left",
           color: style.textColor ?? style.color,
           baseline: "top",
+          ...size,
         });
       }
       break;
@@ -519,14 +518,17 @@ export function buildDrawingGeometry(
             { x: point.x + 6, y: point.y - 12 },
           ],
         });
+        const text = drawing.text ?? "Pin";
+        const size = textPrimitiveSize(text, style.textSize);
         primitives.push({
           kind: "text",
           x: point.x + 8,
           y: point.y - 24,
-          text: drawing.text ?? "Pin",
+          text,
           align: "left",
           color: style.textColor ?? style.color,
           baseline: "top",
+          ...size,
         });
       }
       break;
@@ -674,6 +676,19 @@ function rotatedRectangle(a: DrawingPoint, b: DrawingPoint, c: DrawingPoint): Dr
   ];
 }
 
+function textPrimitiveSize(
+  text: string,
+  textSize: number | undefined,
+): { width: number; height: number } {
+  const fontSize = drawingTextFontSize(textSize);
+  const lines = drawingTextLines(text, "");
+  const longest = Math.max(1, ...lines.map((line) => line.length));
+  return {
+    width: Math.max(20, longest * fontSize * 0.6 + 4),
+    height: lines.length * textLineHeight(fontSize),
+  };
+}
+
 function textRect(
   x: number,
   y: number,
@@ -756,9 +771,13 @@ export function drawingAtPoint(
   if (includeHandles && geometry.handles.some((handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= tolerance + 3)) {
     return true;
   }
+  if (geometry.fill && geometry.fill.length > 2 && pointInPolygon(point, geometry.fill)) {
+    return true;
+  }
   for (const primitive of geometry.primitives) {
     if (primitive.kind === "line" && distanceToSegment(point, primitive.a, primitive.b) <= tolerance) return true;
     if (primitive.kind === "polyline") {
+      if (primitive.closed && pointInPolygon(point, primitive.points)) return true;
       for (let index = 1; index < primitive.points.length; index += 1) {
         const a = primitive.points[index - 1];
         const b = primitive.points[index];
@@ -766,16 +785,33 @@ export function drawingAtPoint(
       }
     }
     if (primitive.kind === "text") {
-      const width = primitive.text.length * 6;
-      if (Math.abs(point.x - primitive.x) <= width / 2 && Math.abs(point.y - primitive.y) <= 8) return true;
+      const width = primitive.width ?? Math.max(20, primitive.text.length * 6);
+      const height = primitive.height ?? 16;
+      const top = primitive.baseline === "top" ? primitive.y : primitive.y - height;
+      const left =
+        primitive.align === "center"
+          ? primitive.x - width / 2
+          : primitive.align === "right"
+            ? primitive.x - width
+            : primitive.x;
+      if (
+        point.x >= left &&
+        point.x <= left + width &&
+        point.y >= top &&
+        point.y <= top + height
+      ) {
+        return true;
+      }
     }
     if (primitive.kind === "box" && pointInRect(point, primitive.rect)) return true;
     if (primitive.kind === "bubble" && pointInRect(point, primitive.rect)) return true;
     if (primitive.kind === "glyph" && pointInPolygon(point, primitive.points)) return true;
     if (primitive.kind === "ellipse") {
-      const dx = (point.x - primitive.center.x) / Math.max(1, primitive.rx);
-      const dy = (point.y - primitive.center.y) / Math.max(1, primitive.ry);
-      if (Math.abs(Math.hypot(dx, dy) - 1) <= tolerance / Math.max(1, Math.min(primitive.rx, primitive.ry))) return true;
+      const rx = Math.max(1, primitive.rx + tolerance);
+      const ry = Math.max(1, primitive.ry + tolerance);
+      const dx = (point.x - primitive.center.x) / rx;
+      const dy = (point.y - primitive.center.y) / ry;
+      if (dx * dx + dy * dy <= 1) return true;
     }
     if (primitive.kind === "arc") {
       const distance = Math.hypot(point.x - primitive.center.x, point.y - primitive.center.y);

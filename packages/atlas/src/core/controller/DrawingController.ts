@@ -99,6 +99,16 @@ export class DrawingController {
       return;
     }
 
+    if (event.phase === "finish") {
+      const previousTool = this.service.tool;
+      this.service.finishDraft();
+      this.changed();
+      if (this.service.tool !== previousTool) {
+        this.events.toolChanged(this.service.tool);
+      }
+      return;
+    }
+
     if (event.phase === "cancel") {
       this.cancelPlacement();
       return;

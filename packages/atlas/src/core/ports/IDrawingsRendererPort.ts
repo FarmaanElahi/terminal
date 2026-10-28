@@ -16,7 +16,7 @@ export interface DrawingsAnchorHit {
 }
 
 export interface DrawingsPointerEvent {
-  phase: "anchor" | "move" | "cancel";
+  phase: "anchor" | "move" | "finish" | "cancel";
   point: DrawingsPoint;
   anchor: DrawingAnchor | null;
   paneId: string | null;

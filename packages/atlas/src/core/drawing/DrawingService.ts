@@ -98,26 +98,46 @@ export class DrawingService {
     }
     this.draft.anchors.push({ ...anchor });
 
-    if (this.draft.anchors.length >= definition.anchors) {
-      const draft = this.draft;
-      const drawing = this.add(draft.type, {
-        anchors: draft.anchors,
-        paneId: draft.paneId,
-      });
-      this.selectedId = drawing.id;
-      this.activeTool = "cursor";
-      this.draft = null;
-      this.preview = null;
-      if (definition.requiresText) {
-        this.editingTextId = drawing.id;
-        this.editingNew = true;
-        this.editingOriginalText = undefined;
-      }
-      return drawing;
+    if (!definition.continuous && this.draft.anchors.length >= definition.anchors) {
+      return this.commitDraft();
     }
 
     this.preview = this.previewFromDraft(this.draft, null);
     return null;
+  }
+
+  /** Finish a continuous draft (path) after an explicit double-click. */
+  finishDraft(): Drawing | null {
+    const draft = this.draft;
+    if (!draft) return null;
+    const definition = drawingTool(draft.type);
+    if (draft.anchors.length < definition.anchors) return null;
+    return this.commitDraft();
+  }
+
+  private commitDraft(): Drawing | null {
+    const draft = this.draft;
+    if (!draft) return null;
+    const definition = drawingTool(draft.type);
+    const anchors = draft.anchors.filter((anchor, index) => {
+      const previous = draft.anchors[index - 1];
+      return !previous || previous.time !== anchor.time || previous.price !== anchor.price;
+    });
+    if (anchors.length < definition.anchors) return null;
+    const drawing = this.add(draft.type, {
+      anchors,
+      paneId: draft.paneId,
+    });
+    this.selectedId = drawing.id;
+    this.activeTool = "cursor";
+    this.draft = null;
+    this.preview = null;
+    if (definition.requiresText) {
+      this.editingTextId = drawing.id;
+      this.editingNew = true;
+      this.editingOriginalText = undefined;
+    }
+    return drawing;
   }
 
   /** Update the in-progress preview without committing an anchor. */

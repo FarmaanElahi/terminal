@@ -36,12 +36,16 @@ const PAN_BARS = 10;
 /** Pure keydown classification. Ctrl/Cmd chords belong to the host. */
 export function keyToAction(
   event: Pick<KeyboardEvent, "key" | "shiftKey"> & {
+    code?: string;
     altKey?: boolean;
     ctrlKey?: boolean;
     metaKey?: boolean;
   },
 ): KeyAction | null {
   if (event.ctrlKey || event.metaKey) return null;
+  if (event.altKey && (event.code === "KeyR" || event.key.toLowerCase() === "r")) {
+    return { kind: "reset" };
+  }
   switch (event.key) {
     case "ArrowLeft":
       return event.shiftKey
@@ -62,8 +66,6 @@ export function keyToAction(
       return { kind: "edge", edge: "first" };
     case "End":
       return { kind: "edge", edge: "last" };
-    case "0":
-      return { kind: "reset" };
     case "Escape":
       return { kind: "clear" };
     default:

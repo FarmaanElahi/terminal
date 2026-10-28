@@ -31,6 +31,7 @@ class FakeKeyTarget {
 function key(overrides: Partial<KeyboardEvent> = {}): KeyboardEvent {
   return {
     key: "",
+    code: "",
     shiftKey: false,
     ctrlKey: false,
     altKey: false,
@@ -66,7 +67,13 @@ describe("KeyboardController", () => {
     expect(keyToAction(key({ key: "-" }))).toEqual({ kind: "zoom", direction: -1 });
     expect(keyToAction(key({ key: "Home" }))).toEqual({ kind: "edge", edge: "first" });
     expect(keyToAction(key({ key: "End" }))).toEqual({ kind: "edge", edge: "last" });
-    expect(keyToAction(key({ key: "0" }))).toEqual({ kind: "reset" });
+    expect(keyToAction(key({ key: "0" }))).toBeNull();
+    expect(keyToAction(key({ key: "r", code: "KeyR", altKey: true }))).toEqual({
+      kind: "reset",
+    });
+    expect(keyToAction(key({ key: "®", code: "KeyR", altKey: true }))).toEqual({
+      kind: "reset",
+    });
     expect(keyToAction(key({ key: "Escape" }))).toEqual({ kind: "clear" });
     expect(keyToAction(key({ key: "ArrowLeft", metaKey: true }))).toBeNull();
   });

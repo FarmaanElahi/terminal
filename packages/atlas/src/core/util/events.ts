@@ -7,6 +7,8 @@ import type {
   PaneState,
   ReplayState,
 } from "../types.js";
+import type { IndicatorStatus } from "../ports/IChartRenderer.js";
+import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 
 export type Unsubscribe = () => void;
 
@@ -20,6 +22,12 @@ export interface AtlasEventMap {
   "panes:changed": { panes: readonly PaneState[] };
   "drawings:changed": { drawings: readonly DrawingRecord[] };
   "replay:changed": { state: ReplayState };
+  "indicator:added": { id: string; type: string };
+  "indicator:removed": { id: string };
+  "indicator:inputs": { id: string };
+  "indicator:output": { id: string; output: NativeIndicatorOutput };
+  "indicator:data": { id: string; data: unknown };
+  "indicator:status": { id: string; status: IndicatorStatus };
 }
 
 type Listener<T> = (payload: T) => void;

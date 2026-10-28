@@ -184,6 +184,29 @@ describe("Atlas data controller", () => {
     atlas.destroy();
   });
 
+  it("executes native indicators through the engine registry", async () => {
+    const container = asElement(dom.document.createElement("div"));
+    const renderer = new FakeRenderer();
+    const feed = new FakeFeed(BARS);
+    const atlas = new Atlas(container, {}, { renderer, dataFeed: feed });
+    await atlas.ready();
+
+    const outputs: unknown[] = [];
+    atlas.on("indicator:output", ({ output }) => outputs.push(output));
+    const handle = atlas.indicators.add("sma", { length: 2 });
+    await Promise.resolve();
+
+    expect(atlas.indicators.list()).toEqual([handle]);
+    expect(Object.keys(handle.inputValues()).length).toBeGreaterThan(0);
+    expect(outputs).toHaveLength(1);
+    expect(handle.visible).toBe(true);
+
+    handle.setVisible(false);
+    handle.remove();
+    expect(atlas.indicators.list()).toHaveLength(0);
+    atlas.destroy();
+  });
+
   it("loads a symbol through the data controller", async () => {
     const container = asElement(dom.document.createElement("div"));
     const renderer = new FakeRenderer();

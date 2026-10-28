@@ -1,5 +1,6 @@
 import { DataController } from "./core/controller/DataController.js";
 import { DrawingsController } from "./core/controller/DrawingsController.js";
+import { IndicatorController } from "./core/controller/IndicatorController.js";
 import { EngineOrchestrator } from "./core/engine/EngineOrchestrator.js";
 import type { AtlasEventMap, Unsubscribe } from "./core/util/events.js";
 import type { IChartRenderer } from "./core/ports/IChartRenderer.js";
@@ -48,6 +49,7 @@ export class Atlas {
   private readonly orchestrator: EngineOrchestrator;
   private readonly rendererController: RendererController;
   private readonly dataController: DataController;
+  private readonly indicatorController: IndicatorController;
   private readonly paneController: PaneController;
   private readonly drawingsController: DrawingsController;
   private readonly replayController: ReplayController;
@@ -79,7 +81,8 @@ export class Atlas {
     );
     this.orchestrator.resize(rendererSize(element));
     this.rendererController = new RendererController(renderer);
-    this.dataController = new DataController(feed, this.orchestrator);
+    this.dataController = this.orchestrator.dataController;
+    this.indicatorController = new IndicatorController(this.orchestrator);
     this.paneController = new PaneController(this.orchestrator);
     this.drawingsController = new DrawingsController(this.orchestrator);
     this.replayController = new ReplayController(this.orchestrator);
@@ -91,6 +94,10 @@ export class Atlas {
 
   get data(): DataController {
     return this.dataController;
+  }
+
+  get indicators(): IndicatorController {
+    return this.indicatorController;
   }
 
   get panes(): PaneController {

@@ -1,5 +1,8 @@
 export { Atlas } from "./Atlas.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
+export { IndicatorController } from "./core/controller/IndicatorController.js";
+export type { IndicatorEngineControl } from "./core/controller/IndicatorController.js";
+export type { IndicatorHandle } from "./core/engine/IndicatorHandleImpl.js";
 
 export * from "./core/indicator/index.js";
 

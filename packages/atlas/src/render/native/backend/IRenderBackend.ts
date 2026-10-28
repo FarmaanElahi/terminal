@@ -1,9 +1,6 @@
-import type {
-  ChartState,
-  RenderLayer,
-  RendererLayout,
-} from "../../../core/ports/IChartRenderer.js";
-import type { AtlasTheme, RendererSize } from "../../../core/types.js";
+import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
+import type { RendererSize } from "../../../core/types.js";
+import type { NativeFrame } from "../painters/projection.js";
 
 /** One canvas surface owned by the backend. */
 export interface RenderSurface {
@@ -15,9 +12,8 @@ export interface RenderSurface {
 }
 
 /**
- * Native render backend. The renderer hands it chart state, layout, and theme;
- * the backend owns clearing and drawing. Canvas lifecycle and primitive calls
- * are implementation details behind this port.
+ * Native render backend. The renderer hands it a frame and a layer; the backend
+ * owns clearing, transforms, and primitive calls.
  */
 export interface IRenderBackend {
   readonly kind: "canvas2d" | "webgl";
@@ -26,11 +22,5 @@ export interface IRenderBackend {
   resizeSurface(surface: RenderSurface, size: RendererSize): void;
   destroySurface(surface: RenderSurface): void;
 
-  render(
-    surface: RenderSurface,
-    state: ChartState,
-    layout: RendererLayout,
-    theme: AtlasTheme,
-    layer: RenderLayer,
-  ): void;
+  render(surface: RenderSurface, frame: NativeFrame, layer: RenderLayer): void;
 }

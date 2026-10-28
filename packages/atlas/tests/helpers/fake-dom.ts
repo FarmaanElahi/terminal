@@ -12,6 +12,7 @@ export class FakeElement {
   clientWidth = 800;
   clientHeight = 600;
   private parent: FakeElement | null = null;
+  private readonly listeners = new Map<string, Set<(event: unknown) => void>>();
 
   constructor(
     readonly tagName: string,
@@ -29,6 +30,38 @@ export class FakeElement {
     const index = this.parent.children.indexOf(this);
     if (index >= 0) this.parent.children.splice(index, 1);
     this.parent = null;
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: (event: unknown) => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  setPointerCapture(): void {}
+
+  releasePointerCapture(): void {}
+
+  getBoundingClientRect(): DOMRect {
+    return {
+      left: 0,
+      top: 0,
+      right: this.clientWidth,
+      bottom: this.clientHeight,
+      width: this.clientWidth,
+      height: this.clientHeight,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    };
+  }
+
+  dispatch(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
 
   setAttribute(name: string, value: string): void {

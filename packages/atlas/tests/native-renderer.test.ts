@@ -10,17 +10,32 @@ import {
 } from "../src/core/ports/IChartRenderer.js";
 import { NativeRenderer } from "../src/render/native/NativeRenderer.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
-import type { ChartState, RenderLayer, RendererLayout } from "../src/core/ports/IChartRenderer.js";
-import type { AtlasTheme, Bar, RendererSize } from "../src/core/types.js";
+import type { RenderLayer } from "../src/core/ports/IChartRenderer.js";
+import type { Bar, RendererSize } from "../src/core/types.js";
+import type { NativeFrame } from "../src/render/native/painters/projection.js";
 import { asElement, clearFakeDom, installFakeDom } from "./helpers/fake-dom.js";
+import type { FakeElement } from "./helpers/fake-dom.js";
 
 const BARS: readonly Bar[] = [
   { t: 1_700_000_000_000, o: 100, h: 102, l: 99, c: 101, v: 10 },
 ];
 
+const MANY_BARS: readonly Bar[] = Array.from({ length: 240 }, (_, index) => {
+  const close = 100 + Math.sin(index / 5) * 10;
+  return {
+    t: 1_700_000_000_000 + index * 60_000,
+    o: close - 1,
+    h: close + 2,
+    l: close - 2,
+    c: close,
+    v: 10,
+  };
+});
+
 class FakeBackend implements IRenderBackend {
   readonly kind = "canvas2d" as const;
   readonly layers: RenderLayer[] = [];
+  readonly frames: NativeFrame[] = [];
   readonly destroyed: RenderSurface[] = [];
 
   createSurface(id: RenderLayer, container: HTMLElement, size: RendererSize): RenderSurface {
@@ -42,14 +57,9 @@ class FakeBackend implements IRenderBackend {
     this.destroyed.push(surface);
   }
 
-  render(
-    _surface: RenderSurface,
-    _state: ChartState,
-    _layout: RendererLayout,
-    _theme: AtlasTheme,
-    layer: RenderLayer,
-  ): void {
+  render(_surface: RenderSurface, frame: NativeFrame, layer: RenderLayer): void {
     this.layers.push(layer);
+    this.frames.push(frame);
   }
 }
 
@@ -104,6 +114,78 @@ describe("NativeRenderer", () => {
       RENDER_LAYER_DRAWINGS,
       RENDER_LAYER_OVERLAY,
     ]);
+
+    renderer.destroy();
+  });
+
+  it("draws the crosshair from pointer input", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    const overlay = (container as unknown as FakeElement).children.at(-1);
+    overlay?.dispatch("pointermove", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      buttons: 0,
+      clientX: 100,
+      clientY: 100,
+      timeStamp: 0,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      pressure: 0,
+      tiltX: 0,
+      tiltY: 0,
+      preventDefault: () => undefined,
+    });
+    renderer.flush();
+
+    expect(backend.frames.at(-1)?.crosshair).toEqual({ x: 100, y: 100 });
+    renderer.destroy();
+  });
+
+  it("pans, zooms, and pinches the viewport", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    const start = backend.frames.at(-1);
+    expect(start?.projection).not.toBeNull();
+    const startFirst = start?.viewport.firstBar ?? 0;
+    const startSpacing = start?.viewport.barSpacing ?? 0;
+
+    renderer.pan(-60, 0);
+    renderer.flush();
+    expect(backend.frames.at(-1)?.viewport.firstBar).toBeGreaterThan(startFirst);
+
+    renderer.pan(0, 20);
+    renderer.flush();
+    expect(backend.frames.at(-1)?.viewport.manualPrice).toBe(true);
+
+    renderer.zoom(1.5, 100);
+    renderer.flush();
+    expect(backend.frames.at(-1)?.viewport.barSpacing).toBeGreaterThan(startSpacing);
+
+    const beforePinch = backend.frames.at(-1)?.viewport.barSpacing ?? 0;
+    renderer.pinch(1.2, 100);
+    renderer.flush();
+    expect(backend.frames.at(-1)?.viewport.barSpacing).toBeGreaterThan(beforePinch);
 
     renderer.destroy();
   });

@@ -1,13 +1,8 @@
-import type { RendererLayout } from "../../../core/ports/IChartRenderer.js";
-import type { NativeTheme } from "../theme.js";
-import type { NativeProjection } from "./projection.js";
+import type { NativeFrame } from "./projection.js";
 
-export function paintGrid(
-  ctx: CanvasRenderingContext2D,
-  layout: RendererLayout,
-  projection: NativeProjection,
-  theme: NativeTheme,
-): void {
+export function paintGrid(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
+  const { layout, projection, theme } = frame;
+  if (!projection) return;
   const { width, height, plotLeft, plotRight, plotBottom, timeAxisH, main } = layout;
 
   ctx.fillStyle = theme.axis;

@@ -1,17 +1,9 @@
-import type { ChartState, RendererLayout } from "../../../core/ports/IChartRenderer.js";
-import type { NativeTheme } from "../theme.js";
-import type { NativeProjection } from "./projection.js";
+import type { NativeFrame } from "./projection.js";
 
-export function paintCandles(
-  ctx: CanvasRenderingContext2D,
-  state: ChartState,
-  layout: RendererLayout,
-  projection: NativeProjection,
-  theme: NativeTheme,
-): void {
-  const count = projection.to - projection.from + 1;
-  const spacing = layout.plotWidth / count;
-  const bodyWidth = Math.max(1, Math.floor(spacing * 0.68));
+export function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
+  const { state, viewport, projection, theme } = frame;
+  if (!projection) return;
+  const bodyWidth = Math.max(1, Math.floor(viewport.barSpacing * 0.68));
 
   ctx.lineWidth = 1;
   for (let index = projection.from; index <= projection.to; index += 1) {

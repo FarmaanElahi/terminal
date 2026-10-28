@@ -1,18 +1,15 @@
 import {
   RENDER_LAYER_DATA,
   RENDER_LAYER_GRID,
+  RENDER_LAYER_OVERLAY,
 } from "../../../core/ports/IChartRenderer.js";
-import type {
-  ChartState,
-  RenderLayer,
-  RendererLayout,
-} from "../../../core/ports/IChartRenderer.js";
-import type { AtlasTheme, RendererSize } from "../../../core/types.js";
+import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
+import type { RendererSize } from "../../../core/types.js";
 import { paintAxes } from "../painters/axes.js";
 import { paintCandles } from "../painters/candles.js";
+import { paintCrosshair } from "../painters/crosshair.js";
 import { paintGrid } from "../painters/grid.js";
-import { createProjection } from "../painters/projection.js";
-import { NATIVE_THEMES } from "../theme.js";
+import type { NativeFrame } from "../painters/projection.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
 class CanvasSurface implements RenderSurface {
@@ -71,32 +68,33 @@ export class Canvas2DBackend implements IRenderBackend {
     surface.canvas.remove();
   }
 
-  render(
-    surface: RenderSurface,
-    state: ChartState,
-    layout: RendererLayout,
-    theme: AtlasTheme,
-    layer: RenderLayer,
-  ): void {
+  render(surface: RenderSurface, frame: NativeFrame, layer: RenderLayer): void {
     if (!(surface instanceof CanvasSurface) || !surface.context) return;
     const ctx = surface.context;
-    const tokens = NATIVE_THEMES[theme];
 
     ctx.save();
     ctx.setTransform(surface.dpr, 0, 0, surface.dpr, 0, 0);
     ctx.clearRect(0, 0, surface.width, surface.height);
 
     if (layer === RENDER_LAYER_GRID) {
-      ctx.fillStyle = tokens.background;
+      ctx.fillStyle = frame.theme.background;
       ctx.fillRect(0, 0, surface.width, surface.height);
-      const projection = createProjection(state, layout);
-      if (projection) {
-        paintGrid(ctx, layout, projection, tokens);
-        paintAxes(ctx, layout, projection, tokens);
-      }
+      paintGrid(ctx, frame);
+      paintAxes(ctx, frame);
     } else if (layer === RENDER_LAYER_DATA) {
-      const projection = createProjection(state, layout);
-      if (projection) paintCandles(ctx, state, layout, projection, tokens);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        frame.layout.plotLeft,
+        frame.layout.main.top,
+        frame.layout.plotWidth,
+        frame.layout.main.height,
+      );
+      ctx.clip();
+      paintCandles(ctx, frame);
+      ctx.restore();
+    } else if (layer === RENDER_LAYER_OVERLAY) {
+      paintCrosshair(ctx, frame);
     }
 
     ctx.restore();

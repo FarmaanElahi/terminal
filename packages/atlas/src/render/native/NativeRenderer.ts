@@ -20,8 +20,16 @@ import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import { InputController } from "./core/InputController.js";
+import type { InputPoint } from "./core/InputController.js";
 import { computeChartLayout } from "./core/layout.js";
 import { Scheduler } from "./core/scheduler.js";
+import { createProjection } from "./painters/projection.js";
+import type {
+  NativeCrosshair,
+  NativeFrame,
+  NativeViewport,
+} from "./painters/projection.js";
+import { NATIVE_THEMES } from "./theme.js";
 
 /** Bottom-to-top. A repaint starts at one layer and continues up. */
 const LAYERS: readonly RenderLayer[] = [
@@ -31,14 +39,17 @@ const LAYERS: readonly RenderLayer[] = [
   RENDER_LAYER_OVERLAY,
 ];
 
+const DEFAULT_VISIBLE_BARS = 120;
+const MIN_BAR_SPACING = 0.5;
+
 function devicePixelRatio(): number {
   const value = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 1;
 }
 
 /**
- * Native chart renderer. It owns the layer stack and the rAF scheduler. It
- * repaints from the requested layer upward and hands each layer to the
+ * Native chart renderer. It owns the layer stack, viewport, and rAF scheduler.
+ * It repaints from the requested layer upward and hands each layer to the
  * backend.
  */
 export class NativeRenderer implements IChartRenderer {
@@ -51,7 +62,7 @@ export class NativeRenderer implements IChartRenderer {
     studies: false,
     drawings: false,
     alerts: false,
-    crosshair: false,
+    crosshair: true,
     hitTesting: false,
     labels: true,
   };
@@ -65,9 +76,43 @@ export class NativeRenderer implements IChartRenderer {
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
   private layout: RendererLayout | null = null;
+  private viewport: NativeViewport = {
+    firstBar: 0,
+    barSpacing: 8,
+    priceMin: 0,
+    priceMax: 1,
+    manualPrice: false,
+  };
+  private viewportReady = false;
+  private lastRevision = -1;
+  private crosshair: NativeCrosshair | null = null;
+  private pinchScale = 1;
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
+    this.input.on("pointer:down", (event) => this.updateCrosshair(event.point));
+    this.input.on("pointer:move", (event) => this.updateCrosshair(event.point));
+    this.input.on("pointer:leave", () => this.clearCrosshair());
+    this.input.on("pan", (event) => {
+      if (event.phase === "change") this.pan(event.deltaX, event.deltaY);
+    });
+    this.input.on("zoom", (event) => {
+      if (event.source !== "wheel") return;
+      this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);
+    });
+    this.input.on("pinch", (event) => {
+      if (event.phase === "start") {
+        this.pinchScale = 1;
+        return;
+      }
+      if (event.phase === "end" || event.phase === "cancel") {
+        this.pinchScale = 1;
+        return;
+      }
+      const factor = event.scale / this.pinchScale;
+      this.pinchScale = event.scale;
+      if (factor > 0 && factor !== 1) this.pinch(factor, event.midpoint.x);
+    });
   }
 
   mount(container: HTMLElement): void {
@@ -94,15 +139,80 @@ export class NativeRenderer implements IChartRenderer {
       this.backend.resizeSurface(surface, size);
     }
     this.layout = computeChartLayout(size.width, size.height);
+    if (this.lastState && this.viewportReady) {
+      this.clampViewport(this.lastState);
+      this.recalcPriceRange(this.lastState);
+    }
   }
 
   render(state: ChartState, invalidation: RenderInvalidation = RENDER_LAYER_ALL): void {
     this.lastState = state;
+    this.syncViewport(state);
     if (invalidation === RENDER_LAYER_NONE) return;
     if (this.repaintFrom === RENDER_LAYER_NONE || invalidation < this.repaintFrom) {
       this.repaintFrom = invalidation;
     }
     this.scheduler.schedule();
+  }
+
+  /** Pan the viewport by a content delta in pixels. */
+  pan(deltaX: number, deltaY: number): void {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout || !this.viewportReady) return;
+
+    if (deltaX !== 0) {
+      this.viewport.firstBar -= deltaX / this.viewport.barSpacing;
+    }
+    if (deltaY !== 0) {
+      const span = this.viewport.priceMax - this.viewport.priceMin;
+      const priceDelta = (deltaY / Math.max(1, layout.main.height)) * span;
+      this.viewport.priceMin += priceDelta;
+      this.viewport.priceMax += priceDelta;
+      this.viewport.manualPrice = true;
+    }
+
+    this.clampViewport(state);
+    this.recalcPriceRange(state);
+    this.render(state, RENDER_LAYER_GRID);
+  }
+
+  /**
+   * Zoom time around a pixel anchor. Omitting the anchor keeps the right edge
+   * fixed.
+   */
+  zoom(factor: number, anchorX: number | null = null): void {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout || !this.viewportReady || !(factor > 0)) return;
+
+    const left = layout.plotLeft;
+    const width = layout.plotWidth;
+    const right = this.viewport.firstBar + width / this.viewport.barSpacing;
+    const anchor = anchorX === null ? left + width : clamp(anchorX, left, left + width);
+    const anchorIndex = Math.round(
+      this.viewport.firstBar + (anchor - left) / this.viewport.barSpacing - 0.5,
+    );
+    const nextSpacing = clamp(
+      this.viewport.barSpacing * factor,
+      MIN_BAR_SPACING,
+      Math.max(MIN_BAR_SPACING, width / 2),
+    );
+    if (nextSpacing === this.viewport.barSpacing) return;
+
+    this.viewport.barSpacing = nextSpacing;
+    this.viewport.firstBar =
+      anchorX === null
+        ? right - width / nextSpacing
+        : anchorIndex - (anchor - left) / nextSpacing + 0.5;
+    this.clampViewport(state);
+    this.recalcPriceRange(state);
+    this.render(state, RENDER_LAYER_GRID);
+  }
+
+  /** Apply one pinch step around its midpoint. */
+  pinch(factor: number, anchorX: number): void {
+    this.zoom(factor, anchorX);
   }
 
   /** Paint the scheduled frame immediately. Useful for tests and forced frames. */
@@ -140,16 +250,160 @@ export class NativeRenderer implements IChartRenderer {
 
   private renderFrame(): void {
     const state = this.lastState;
+    const layout = this.layout;
     const from = this.repaintFrom;
     this.repaintFrom = RENDER_LAYER_NONE;
-    if (!state || !this.layout || from === RENDER_LAYER_NONE) return;
+    if (!state || !layout || from === RENDER_LAYER_NONE) return;
+
+    const frame: NativeFrame = {
+      state,
+      layout,
+      theme: NATIVE_THEMES[this._theme],
+      viewport: this.viewport,
+      projection: createProjection(state, layout, this.viewport),
+      crosshair: this.crosshair,
+    };
     for (const surface of this.layers) {
       if (!this.shouldRender(surface.id, from)) continue;
-      this.backend.render(surface, state, this.layout, this._theme, surface.id);
+      this.backend.render(surface, frame, surface.id);
     }
   }
 
   private shouldRender(layer: RenderLayer, from: RenderLayer): boolean {
     return layer >= from;
   }
+
+  private syncViewport(state: ChartState): void {
+    if (!this.layout) return;
+    if (!this.viewportReady || state.revision !== this.lastRevision) {
+      this.resetViewport(state);
+      this.lastRevision = state.revision;
+      return;
+    }
+    this.clampViewport(state);
+    this.recalcPriceRange(state);
+  }
+
+  private resetViewport(state: ChartState): void {
+    const layout = this.layout;
+    if (!layout) return;
+    const bars = state.bars;
+    if (bars.length === 0) {
+      this.viewport = {
+        firstBar: 0,
+        barSpacing: 8,
+        priceMin: 0,
+        priceMax: 1,
+        manualPrice: false,
+      };
+      this.viewportReady = true;
+      return;
+    }
+
+    const range = state.visibleRange;
+    let from = range ? Math.max(0, Math.floor(range.from)) : Math.max(0, bars.length - DEFAULT_VISIBLE_BARS);
+    let to = range
+      ? Math.min(bars.length - 1, Math.ceil(range.to))
+      : bars.length - 1;
+    if (to < from) {
+      from = Math.max(0, bars.length - DEFAULT_VISIBLE_BARS);
+      to = bars.length - 1;
+    }
+    const count = Math.max(1, to - from + 1);
+    this.viewport = {
+      firstBar: from,
+      barSpacing: clamp(
+        layout.plotWidth / count,
+        MIN_BAR_SPACING,
+        Math.max(MIN_BAR_SPACING, layout.plotWidth / 2),
+      ),
+      priceMin: 0,
+      priceMax: 1,
+      manualPrice: false,
+    };
+    this.viewportReady = true;
+    this.recalcPriceRange(state);
+  }
+
+  private clampViewport(state: ChartState): void {
+    const layout = this.layout;
+    if (!layout) return;
+    const width = layout.plotWidth;
+    this.viewport.barSpacing = clamp(
+      this.viewport.barSpacing,
+      MIN_BAR_SPACING,
+      Math.max(MIN_BAR_SPACING, width / 2),
+    );
+    if (state.bars.length === 0) {
+      this.viewport.firstBar = 0;
+      return;
+    }
+    const visibleCount = width / this.viewport.barSpacing;
+    const maxFirst = Math.max(0, state.bars.length - visibleCount);
+    this.viewport.firstBar = clamp(this.viewport.firstBar, 0, maxFirst);
+  }
+
+  private recalcPriceRange(state: ChartState): void {
+    const layout = this.layout;
+    if (!layout || this.viewport.manualPrice) return;
+    if (state.bars.length === 0) {
+      this.viewport.priceMin = 0;
+      this.viewport.priceMax = 1;
+      return;
+    }
+
+    const from = Math.max(0, Math.floor(this.viewport.firstBar));
+    const to = Math.min(
+      state.bars.length - 1,
+      Math.ceil(this.viewport.firstBar + layout.plotWidth / this.viewport.barSpacing),
+    );
+    let min = Infinity;
+    let max = -Infinity;
+    for (let index = from; index <= to; index += 1) {
+      const bar = state.bars[index];
+      if (!bar) continue;
+      if (bar.l < min) min = bar.l;
+      if (bar.h > max) max = bar.h;
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
+      this.viewport.priceMin = 0;
+      this.viewport.priceMax = 1;
+      return;
+    }
+    const padding = (max - min) * 0.08 || Math.max(1, Math.abs(max) * 0.01);
+    this.viewport.priceMin = min - padding;
+    this.viewport.priceMax = max + padding;
+  }
+
+  private updateCrosshair(point: InputPoint): void {
+    const layout = this.layout;
+    if (!layout) return;
+    const inside =
+      point.x >= layout.plotLeft &&
+      point.x <= layout.plotRight &&
+      point.y >= layout.main.top &&
+      point.y <= layout.main.bottom;
+    const next = inside ? { x: point.x, y: point.y } : null;
+    if (next === null && this.crosshair === null) return;
+    if (
+      next &&
+      this.crosshair &&
+      next.x === this.crosshair.x &&
+      next.y === this.crosshair.y
+    ) {
+      return;
+    }
+    this.crosshair = next;
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_OVERLAY);
+  }
+
+  private clearCrosshair(): void {
+    if (!this.crosshair) return;
+    this.crosshair = null;
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_OVERLAY);
+  }
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }

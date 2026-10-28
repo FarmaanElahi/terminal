@@ -74,7 +74,7 @@ export function createProjection(
     priceMin,
     priceMax,
     priceTicks: makePriceTicks(priceMin, priceMax, 5),
-    timeTicks: makeTimeTicks(state.bars, from, to, 5, xForIndex).filter(
+    timeTicks: makeTimeTicks(state.bars, layout, viewport, xForIndex).filter(
       (tick) => tick.x >= plotLeft && tick.x <= plotLeft + plotWidth,
     ),
     xForIndex,
@@ -87,28 +87,49 @@ export function createProjection(
 }
 
 function makePriceTicks(min: number, max: number, count: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return [];
+  const step = niceStep((max - min) / Math.max(1, count));
+  const first = Math.ceil(min / step) * step;
   const ticks: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    ticks.push(min + ((max - min) * index) / (count - 1));
+  for (let value = first; value <= max + step * 1e-6 && ticks.length < 128; value += step) {
+    ticks.push(Number(value.toFixed(10)));
   }
   return ticks;
 }
 
 function makeTimeTicks(
   bars: readonly Bar[],
-  from: number,
-  to: number,
-  count: number,
+  layout: RendererLayout,
+  viewport: NativeViewport,
   xForIndex: (index: number) => number,
 ): NativeTimeTick[] {
+  if (bars.length === 0 || viewport.barSpacing <= 0) return [];
+  const visible = layout.plotWidth / viewport.barSpacing;
+  const step = Math.max(1, Math.round(niceStep(96 / viewport.barSpacing)));
+  const start = Math.ceil(viewport.firstBar / step) * step;
+  const end = viewport.firstBar + visible;
   const ticks: NativeTimeTick[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const barIndex = Math.round(from + ((to - from) * index) / (count - 1));
-    const bar = bars[barIndex];
+  for (
+    let index = Math.max(0, start);
+    index <= Math.min(bars.length - 1, Math.floor(end)) && ticks.length < 64;
+    index += step
+  ) {
+    const bar = bars[index];
     if (!bar) continue;
-    ticks.push({ x: xForIndex(barIndex), label: formatTimeLabel(bar.t) });
+    ticks.push({ x: xForIndex(index), label: formatTimeLabel(bar.t) });
   }
   return ticks;
+}
+
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const normalized = raw / magnitude;
+  if (normalized <= 1) return magnitude;
+  if (normalized <= 2) return 2 * magnitude;
+  if (normalized <= 2.5) return 2.5 * magnitude;
+  if (normalized <= 5) return 5 * magnitude;
+  return 10 * magnitude;
 }
 
 export function formatTimeLabel(time: number): string {

@@ -16,6 +16,8 @@ fill(fast, slow, color.new(color.blue, 85))
 `,
 );
 
+const pine = new PineEngine({ sourceResolver: pineSources.resolve });
+
 const workspace = new AtlasWorkspace(
   "#workspace",
   {
@@ -27,7 +29,7 @@ const workspace = new AtlasWorkspace(
     providers: {
       binance: new BinanceProvider(),
     },
-    engines: [new PineEngine({ sourceResolver: pineSources.resolve })],
+    engines: [pine],
   },
 );
 
@@ -46,6 +48,29 @@ void workspace.ready().then(async () => {
 
 // Debug handle for the console while the workspace is being built.
 (globalThis as { atlasWorkspace?: AtlasWorkspace }).atlasWorkspace = workspace;
+const atlasPine = {
+  engine: pine,
+  sources: pineSources,
+  async add(
+    source: string,
+    id = `console-pine-${Date.now()}`,
+    inputs?: Record<string, number | string | boolean>,
+  ) {
+    const revision = String(Date.now());
+    pineSources.set(id, source, { revision });
+    return workspace.atlas.indicators.addScript(
+      "pine",
+      { engine: "pine", scriptId: id, revision },
+      inputs,
+    );
+  },
+  remove(id: string) {
+    const handle = workspace.atlas.indicators.list().find((item) => item.id === id);
+    handle?.remove();
+    return handle !== undefined;
+  },
+};
+(globalThis as { atlasPine?: typeof atlasPine }).atlasPine = atlasPine;
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => workspace.destroy());

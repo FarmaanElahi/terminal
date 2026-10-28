@@ -18,9 +18,12 @@ import type {
   RendererPaneScale,
   RendererPriceLabelOptions,
   RendererScaleMode,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
+import { RendererSettings } from "../../core/settings/RendererSettings.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
 import type {
   RendererIndicatorHandle,
@@ -110,7 +113,6 @@ export class NativeRenderer implements IChartRenderer {
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private dpr = 1;
-  private _theme: AtlasTheme = "dark";
   private host: HTMLElement | null = null;
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
@@ -120,12 +122,7 @@ export class NativeRenderer implements IChartRenderer {
   private crosshair: NativeCrosshair | null = null;
   private pinchScale = 1;
   private readonly paneHeights = new Map<string, number>();
-  private labelOptions: RendererPriceLabelOptions = {
-    lastPriceLineVisible: true,
-    lastPriceLabelVisible: true,
-    lastPriceLineStyle: "dotted",
-    indicatorValuesVisible: true,
-  };
+  private readonly settings = new RendererSettings();
   private axisDrag: {
     paneId: string;
     startY: number;
@@ -243,12 +240,25 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   setPriceLabelOptions(options: Partial<RendererPriceLabelOptions>): void {
-    this.labelOptions = { ...this.labelOptions, ...options };
+    this.settings.update({ priceLabels: options });
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
   }
 
   getPriceLabelOptions(): RendererPriceLabelOptions {
-    return { ...this.labelOptions };
+    return { ...this.settings.priceLabels };
+  }
+
+  getSettings(): RendererSettingsSnapshot {
+    return this.settings.toJSON();
+  }
+
+  setSettings(settings: RendererSettingsPatch): void {
+    const previousTheme = this.settings.theme;
+    this.settings.update(settings);
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
+    if (previousTheme !== this.settings.theme) {
+      this.events.emit("theme:changed", { theme: this.settings.theme });
+    }
   }
 
   setScaleMode(paneId: string, mode: RendererScaleMode): void {
@@ -472,12 +482,12 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   get theme(): AtlasTheme {
-    return this._theme;
+    return this.settings.theme;
   }
 
   setTheme(theme: AtlasTheme): void {
-    if (this._theme === theme) return;
-    this._theme = theme;
+    if (this.settings.theme === theme) return;
+    this.settings.update({ theme });
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
     this.events.emit("theme:changed", { theme });
   }
@@ -599,12 +609,12 @@ export class NativeRenderer implements IChartRenderer {
     const frame: NativeFrame = {
       state,
       layout,
-      theme: NATIVE_THEMES[this._theme],
+      theme: NATIVE_THEMES[this.settings.theme],
       coords: this.coords,
       panes,
       indicators: [...this.indicators.values()],
       nativeData: this.nativeData,
-      labels: this.labelOptions,
+      labels: this.settings.priceLabels,
       crosshair: this.crosshair,
     };
     for (const surface of this.layers) {

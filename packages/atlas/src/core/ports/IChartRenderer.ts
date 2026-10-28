@@ -12,7 +12,16 @@ import type {
   RendererIndicatorModel,
 } from "../indicator/renderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
-import type { LineStyle } from "../indicator/model/series.js";
+import type {
+  RendererPriceLabelOptions,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
+} from "../settings/RendererSettings.js";
+export type {
+  RendererPriceLabelOptions,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
+} from "../settings/RendererSettings.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -21,17 +30,6 @@ export type RendererScaleMode = "price" | "log" | "percent";
 
 /** Native-indicator legend/status state. */
 export type IndicatorStatus = "idle" | "loading" | "live";
-
-/** Axis value-label presentation. Fonts are intentionally renderer-owned. */
-export interface RendererPriceLabelOptions {
-  lastPriceLineVisible: boolean;
-  lastPriceLabelVisible: boolean;
-  /** Fixed color; absent means direction-based theme color. */
-  lastPriceColor?: string;
-  lastPriceLineStyle: LineStyle;
-  /** Show the latest value chip for each visible indicator series. */
-  indicatorValuesVisible: boolean;
-}
 
 export interface RendererPoint {
   x: number;
@@ -225,6 +223,8 @@ export interface IChartRenderer {
   resetScale?(paneId: string): void;
   setPriceLabelOptions?(options: Partial<RendererPriceLabelOptions>): void;
   getPriceLabelOptions?(): RendererPriceLabelOptions;
+  getSettings?(): RendererSettingsSnapshot;
+  setSettings?(settings: RendererSettingsPatch): void;
 
   // Hit-testing: studies, drawings, alerts.
   drawingAt?(point: RendererPoint): string | null;

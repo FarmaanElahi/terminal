@@ -458,6 +458,10 @@ plot(ta.rsi(close, 14), "RSI")
       lastPriceLineStyle: "dotted",
       indicatorValuesVisible: false,
     });
+
+    renderer.setSettings({ theme: "light" });
+    expect(renderer.theme).toBe("light");
+    expect(renderer.getSettings().theme).toBe("light");
     renderer.destroy();
   });
 

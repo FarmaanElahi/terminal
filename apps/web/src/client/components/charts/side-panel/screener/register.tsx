@@ -35,7 +35,9 @@ export function registerScreenerPanel(): void {
       body.style.overflow = "hidden";
 
       const root = createRoot(body);
-      root.render(<ScreenerPanel />);
+      root.render(
+        <ScreenerPanel onSymbolSelect={(symbol) => _ctx.setSymbol(symbol)} />,
+      );
 
       return {
         destroy() {

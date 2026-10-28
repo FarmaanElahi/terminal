@@ -19,6 +19,7 @@ import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
+import { InputController } from "./core/InputController.js";
 import { computeChartLayout } from "./core/layout.js";
 import { Scheduler } from "./core/scheduler.js";
 
@@ -42,6 +43,7 @@ function devicePixelRatio(): number {
  */
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
+  readonly input = new InputController();
   readonly capabilities: RendererCapabilities = {
     panes: false,
     axes: true,
@@ -82,6 +84,8 @@ export class NativeRenderer implements IChartRenderer {
         layer === RENDER_LAYER_OVERLAY ? "auto" : "none";
       return surface;
     });
+    const overlay = this.layers.find((surface) => surface.id === RENDER_LAYER_OVERLAY);
+    if (overlay) this.input.attach(overlay.canvas);
     this.layout = computeChartLayout(size.width, size.height);
   }
 
@@ -125,6 +129,7 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   destroy(): void {
+    this.input.destroy();
     this.scheduler.cancel();
     for (const surface of this.layers) {
       this.backend.destroySurface(surface);

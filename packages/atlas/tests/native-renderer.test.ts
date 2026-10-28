@@ -326,6 +326,44 @@ plot(ta.rsi(close, 14), "RSI")
     engine.destroy();
   });
 
+  it("autoscales own-pane indicator columns from their baseline", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    const points = MANY_BARS.map((bar, index) => ({
+      time: bar.t,
+      value: 100 + index,
+    }));
+    renderer.mountIndicator({
+      id: "columns",
+      title: "Columns",
+      overlay: false,
+      paneHint: "new",
+      output: {
+        series: [{
+          id: "columns-series",
+          title: "Columns",
+          paneId: "study",
+          kind: "columns",
+          points,
+          style: { color: "#2196f3", width: 1, lineStyle: "solid", base: 0 },
+        }],
+      },
+    });
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    expect(frame?.panes).toHaveLength(2);
+    expect(frame?.panes[1]?.scale.min).toBeLessThanOrEqual(0);
+    expect(frame?.panes[1]?.scale.max).toBeGreaterThanOrEqual(239);
+    renderer.destroy();
+  });
+
   it("supports price, percent, and log pane scale controls", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

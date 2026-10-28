@@ -19,6 +19,7 @@ import type {
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
+import { seriesInScale } from "../../core/indicator/model/series.js";
 import type {
   RendererIndicatorHandle,
   RendererIndicatorModel,
@@ -913,12 +914,20 @@ function outputValueRange(
   let min = Infinity;
   let max = -Infinity;
   for (const series of output.series ?? []) {
+    if (!seriesInScale(series)) continue;
     if ("points" in series) {
       for (let index = from; index <= to && index < series.points.length; index += 1) {
         const value = series.points[index]?.value;
         if (value == null || !Number.isFinite(value)) continue;
         if (value < min) min = value;
         if (value > max) max = value;
+      }
+      if (series.kind === "histogram" || series.kind === "columns") {
+        const base = series.style.base ?? 0;
+        if (Number.isFinite(base)) {
+          if (base < min) min = base;
+          if (base > max) max = base;
+        }
       }
     } else if ("bars" in series) {
       for (let index = from; index <= to && index < series.bars.length; index += 1) {

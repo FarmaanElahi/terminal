@@ -6,6 +6,7 @@ import {
 import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
 import type { RendererSize } from "../../../core/types.js";
 import type { PriceScale } from "../core/CoordinateSystem.js";
+import { seriesShownOn } from "../../../core/indicator/model/series.js";
 import type { SeriesSpec } from "../../../core/indicator/model/series.js";
 import type {
   VpvrLayerData,
@@ -261,6 +262,7 @@ function paintIndicator(
   }
 
   for (const series of output.series ?? []) {
+    if (!seriesShownOn(series, "pane")) continue;
     paintSeries(ctx, frame, pane, series);
   }
 

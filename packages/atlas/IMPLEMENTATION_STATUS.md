@@ -32,7 +32,7 @@ Constraints:
 - [x] Atlas script-indicator lifecycle (`indicators.addScript`)
 - [x] Pine worker engine and worker protocol
 - [x] Manual/log/percent per-pane scale controls
-- [ ] Own-scale indicator columns
+- [x] Own-scale indicator columns
 - [ ] Axis drag and pane resize gestures
 - [x] Indicator drawings: boxes, labels, tables, linefills
 - [ ] Full Vela InputController parity (fling, long-press, touch axis sheets)

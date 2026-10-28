@@ -7,6 +7,11 @@
  */
 
 import type { AtlasTheme, Bar, RendererSize, VisibleRange } from "../types.js";
+import type {
+  RendererIndicatorHandle,
+  RendererIndicatorModel,
+} from "../indicator/renderer.js";
+import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -187,6 +192,12 @@ export interface IChartRenderer {
 
   /** Invalidate without painting; the next `render` repaints the channels. */
   invalidate?(invalidation: RenderInvalidation): void;
+
+  // Native indicator scenes and bespoke layer payloads.
+  mountIndicator?(model: RendererIndicatorModel): RendererIndicatorHandle;
+  updateIndicator?(handle: RendererIndicatorHandle, output: NativeIndicatorOutput): void;
+  removeIndicator?(handle: RendererIndicatorHandle): void;
+  setNativeData?(type: string, data: unknown): void;
 
   // Layout, axes, panes.
   getLayout?(): RendererLayout;

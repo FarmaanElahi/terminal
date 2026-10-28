@@ -9,6 +9,8 @@ import {
   RENDER_LAYER_OVERLAY,
 } from "../src/core/ports/IChartRenderer.js";
 import { NativeRenderer } from "../src/render/native/NativeRenderer.js";
+import { EngineOrchestrator } from "../src/core/engine/EngineOrchestrator.js";
+import { MultiProviderFeed } from "../src/data/feed/MultiProviderFeed.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
 import type { RenderLayer } from "../src/core/ports/IChartRenderer.js";
 import type { Bar, RendererSize } from "../src/core/types.js";
@@ -178,6 +180,56 @@ describe("NativeRenderer", () => {
     expect(preventDefault).toHaveBeenCalled();
     expect(backend.frames.at(-1)?.crosshair).not.toBeNull();
     renderer.destroy();
+  });
+
+  it("mounts engine indicators and layer data into the frame", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+
+    engine.addNativeIndicator("sma", { inputs: { length: 20 } });
+    engine.addNativeIndicator("volume");
+    await Promise.resolve();
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    expect(frame?.indicators.map((indicator) => indicator.id)).toContain("native-1");
+    expect(frame?.indicators[0]?.output.series?.length).toBeGreaterThan(0);
+    expect(frame?.nativeData.has("volume")).toBe(true);
+    engine.destroy();
+  });
+
+  it("routes non-overlay indicators into study panes", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+
+    engine.addNativeIndicator("rsi");
+    await Promise.resolve();
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    expect(frame?.panes).toHaveLength(2);
+    expect(frame?.panes[1]?.kind).toBe("study");
+    expect(frame?.indicators[0]?.paneId).toContain("study:");
+    expect(Number.isFinite(frame?.panes[1]?.scale.min ?? Number.NaN)).toBe(true);
+    engine.destroy();
   });
 
   it("detaches keyboard input on unmount", () => {

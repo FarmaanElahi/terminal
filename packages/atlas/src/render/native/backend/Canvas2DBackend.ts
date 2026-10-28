@@ -6,8 +6,17 @@ import {
 import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
 import type { RendererSize } from "../../../core/types.js";
 import type { PriceScale } from "../core/CoordinateSystem.js";
+import type { SeriesSpec } from "../../../core/indicator/model/series.js";
+import type {
+  VpvrLayerData,
+  VolumeLayerData,
+} from "../../../core/indicator/model/volume-layers.js";
 import { formatTimeLabel } from "../painters/projection.js";
-import type { NativeFrame, NativePane } from "../painters/projection.js";
+import type {
+  NativeFrame,
+  NativeIndicatorScene,
+  NativePane,
+} from "../painters/projection.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
 class CanvasSurface implements RenderSurface {
@@ -80,13 +89,17 @@ export class Canvas2DBackend implements IRenderBackend {
       paintGrid(ctx, frame);
       paintAxes(ctx, frame, surface.width);
     } else if (layer === RENDER_LAYER_DATA) {
-      const pricePane = frame.panes.find((pane) => pane.kind === "price");
-      if (pricePane) {
+      for (const pane of frame.panes) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(0, pricePane.bounds.top, frame.layout.plotWidth, pricePane.bounds.height);
+        ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
         ctx.clip();
-        paintCandles(ctx, frame, pricePane, surface.dpr);
+        paintIndicators(ctx, frame, pane);
+        if (pane.kind === "price") {
+          paintVolume(ctx, frame, pane);
+          paintCandles(ctx, frame, pane, surface.dpr);
+          paintVpvr(ctx, frame, pane);
+        }
         ctx.restore();
       }
     } else if (layer === RENDER_LAYER_OVERLAY) {
@@ -187,6 +200,444 @@ function paintAxes(ctx: CanvasRenderingContext2D, frame: NativeFrame, _width: nu
     if (tick.x <= 8 || tick.x >= plotRight - 8) continue;
     ctx.fillText(tick.label, tick.x, plotBottom + 6);
   }
+}
+
+function paintIndicators(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+): void {
+  for (const indicator of frame.indicators) {
+    if (indicator.paneId !== pane.id) continue;
+    paintIndicator(ctx, frame, pane, indicator);
+  }
+}
+
+function paintIndicator(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  indicator: NativeIndicatorScene,
+): void {
+  const output = indicator.output;
+  for (const background of output.backgrounds ?? []) {
+    const from = frame.coords.timeToLogical(background.from);
+    const to = frame.coords.timeToLogical(background.to);
+    if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
+    const x = frame.coords.logicalToX(Math.min(from, to));
+    const width = Math.max(1, frame.coords.logicalToX(Math.max(from, to)) - x);
+    ctx.fillStyle = background.color;
+    ctx.fillRect(x, pane.bounds.top, width, pane.bounds.height);
+  }
+
+  for (const fill of output.fills ?? []) {
+    const from = findPoints(output.series, fill.fromSeriesId);
+    const to = findPoints(output.series, fill.toSeriesId);
+    if (!from || !to) continue;
+    paintFill(ctx, frame, pane, from, to, fill);
+  }
+
+  for (const series of output.series ?? []) {
+    paintSeries(ctx, frame, pane, series);
+  }
+
+  for (const line of output.lines ?? []) {
+    const x1 = line.xloc === "bar_time"
+      ? frame.coords.timeToLogical(line.x1)
+      : line.x1;
+    const x2 = line.xloc === "bar_time"
+      ? frame.coords.timeToLogical(line.x2)
+      : line.x2;
+    ctx.save();
+    ctx.strokeStyle = line.color ?? frame.theme.text;
+    ctx.lineWidth = Math.max(0.5, line.width);
+    setDash(ctx, line.style);
+    ctx.beginPath();
+    ctx.moveTo(frame.coords.logicalToX(x1), frame.coords.priceToY(line.y1, pane.scale, pane.bounds));
+    ctx.lineTo(frame.coords.logicalToX(x2), frame.coords.priceToY(line.y2, pane.scale, pane.bounds));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const polyline of output.polylines ?? []) {
+    if (polyline.points.length < 2) continue;
+    ctx.save();
+    ctx.beginPath();
+    for (let index = 0; index < polyline.points.length; index += 1) {
+      const point = polyline.points[index];
+      if (!point) continue;
+      const logical = point.xloc === "bar_time"
+        ? frame.coords.timeToLogical(point.x)
+        : point.x;
+      const x = frame.coords.logicalToX(logical);
+      const y = frame.coords.priceToY(point.price, pane.scale, pane.bounds);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    if (polyline.fillColor) {
+      ctx.closePath();
+      ctx.fillStyle = polyline.fillColor;
+      ctx.fill();
+    }
+    if (polyline.lineColor) {
+      ctx.strokeStyle = polyline.lineColor;
+      ctx.lineWidth = Math.max(0.5, polyline.lineWidth);
+      setDash(ctx, polyline.lineStyle);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  for (const priceLine of output.priceLines ?? []) {
+    const y = frame.coords.priceToY(priceLine.price, pane.scale, pane.bounds);
+    if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) continue;
+    ctx.save();
+    ctx.strokeStyle = priceLine.color ?? frame.theme.muted;
+    ctx.lineWidth = priceLine.width ?? 1;
+    setDash(ctx, priceLine.lineStyle);
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(y) + 0.5);
+    ctx.lineTo(frame.layout.plotRight, Math.round(y) + 0.5);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function paintFill(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  from: readonly { value: number | null }[],
+  to: readonly { value: number | null }[],
+  fill: { color?: string; colors?: Array<string | null> },
+): void {
+  const range = visibleIndexRange(frame, Math.min(from.length, to.length));
+  let started = false;
+  ctx.beginPath();
+  for (let index = range.from; index <= range.to; index += 1) {
+    const top = from[index]?.value;
+    const bottom = to[index]?.value;
+    if (top == null || bottom == null || !Number.isFinite(top) || !Number.isFinite(bottom)) {
+      started = false;
+      continue;
+    }
+    const x = frame.coords.logicalToX(index);
+    const y = frame.coords.priceToY(top, pane.scale, pane.bounds);
+    if (!started) {
+      ctx.moveTo(x, y);
+      started = true;
+    } else {
+      ctx.lineTo(x, y);
+    }
+  }
+  for (let index = range.to; index >= range.from; index -= 1) {
+    const top = from[index]?.value;
+    const bottom = to[index]?.value;
+    if (top == null || bottom == null || !Number.isFinite(top) || !Number.isFinite(bottom)) {
+      continue;
+    }
+    ctx.lineTo(
+      frame.coords.logicalToX(index),
+      frame.coords.priceToY(bottom, pane.scale, pane.bounds),
+    );
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill.color ?? "rgba(91,156,246,0.1)";
+  ctx.fill();
+}
+
+function paintSeries(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  series: SeriesSpec,
+): void {
+  if ("points" in series) {
+    paintLineLike(ctx, frame, pane, series);
+  } else if ("bars" in series) {
+    paintCandleSeries(ctx, frame, pane, series);
+  } else if ("markers" in series) {
+    paintMarkers(ctx, frame, pane, series);
+  }
+}
+
+function paintLineLike(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  series: Extract<SeriesSpec, { points: unknown }>,
+): void {
+  const range = visibleIndexRange(frame, series.points.length);
+  const baseValue = series.style.base ?? 0;
+  const baseY = frame.coords.priceToY(baseValue, pane.scale, pane.bounds);
+  const width = Math.max(1, Math.floor(frame.coords.bodySpacing() * 0.9));
+
+  if (series.kind === "histogram" || series.kind === "columns") {
+    for (let index = range.from; index <= range.to; index += 1) {
+      const point = series.points[index];
+      if (point?.value == null || !Number.isFinite(point.value)) continue;
+      const x = frame.coords.logicalToX(index);
+      const y = frame.coords.priceToY(point.value, pane.scale, pane.bounds);
+      ctx.fillStyle = point.color ?? series.style.color;
+      ctx.fillRect(x - width / 2, Math.min(y, baseY), width, Math.max(1, Math.abs(baseY - y)));
+    }
+    return;
+  }
+
+  if (series.kind === "circles" || series.kind === "cross") {
+    for (let index = range.from; index <= range.to; index += 1) {
+      const point = series.points[index];
+      if (point?.value == null || !Number.isFinite(point.value)) continue;
+      const x = frame.coords.logicalToX(index);
+      const y = frame.coords.priceToY(point.value, pane.scale, pane.bounds);
+      ctx.fillStyle = point.color ?? series.style.color;
+      if (series.kind === "circles") {
+        ctx.beginPath();
+        ctx.arc(x, y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(x - 2, y - 0.5, 4, 1);
+        ctx.fillRect(x - 0.5, y - 2, 1, 4);
+      }
+    }
+    return;
+  }
+
+  if (series.kind === "area") {
+    ctx.beginPath();
+    let started = false;
+    let lastX = 0;
+    for (let index = range.from; index <= range.to; index += 1) {
+      const point = series.points[index];
+      if (point?.value == null || !Number.isFinite(point.value)) continue;
+      const x = frame.coords.logicalToX(index);
+      const y = frame.coords.priceToY(point.value, pane.scale, pane.bounds);
+      if (!started) {
+        ctx.moveTo(x, baseY);
+        ctx.lineTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      lastX = x;
+    }
+    if (started) {
+      ctx.lineTo(lastX, baseY);
+      ctx.closePath();
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = series.style.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  ctx.save();
+  ctx.strokeStyle = series.style.color;
+  ctx.lineWidth = Math.max(0.5, series.style.width ?? 1);
+  setDash(ctx, series.style.lineStyle);
+  ctx.beginPath();
+  let started = false;
+  for (let index = range.from; index <= range.to; index += 1) {
+    const point = series.points[index];
+    if (point?.value == null || !Number.isFinite(point.value)) {
+      started = false;
+      continue;
+    }
+    const x = frame.coords.logicalToX(index);
+    const y = frame.coords.priceToY(point.value, pane.scale, pane.bounds);
+    if (!started) {
+      ctx.moveTo(x, y);
+      started = true;
+    } else if (series.kind === "step") {
+      const previous = series.points[index - 1]?.value;
+      if (previous != null && Number.isFinite(previous)) {
+        ctx.lineTo(x, frame.coords.priceToY(previous, pane.scale, pane.bounds));
+      }
+      ctx.lineTo(x, y);
+    } else {
+      ctx.lineTo(x, y);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintCandleSeries(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  series: Extract<SeriesSpec, { bars: unknown }>,
+): void {
+  const range = visibleIndexRange(frame, series.bars.length);
+  for (let index = range.from; index <= range.to; index += 1) {
+    const bar = series.bars[index];
+    if (!bar) continue;
+    const x = frame.coords.logicalToX(index);
+    const geometry = candleGeometry(x, frame.coords.bodySpacing(), 1);
+    if (!geometry) continue;
+    const color = bar.close >= bar.open
+      ? series.style?.up ?? frame.theme.up
+      : series.style?.down ?? frame.theme.down;
+    const yHigh = frame.coords.priceToY(bar.high, pane.scale, pane.bounds);
+    const yLow = frame.coords.priceToY(bar.low, pane.scale, pane.bounds);
+    const top = Math.min(
+      frame.coords.priceToY(bar.open, pane.scale, pane.bounds),
+      frame.coords.priceToY(bar.close, pane.scale, pane.bounds),
+    );
+    const bottom = Math.max(
+      frame.coords.priceToY(bar.open, pane.scale, pane.bounds),
+      frame.coords.priceToY(bar.close, pane.scale, pane.bounds),
+    );
+    ctx.fillStyle = color;
+    ctx.fillRect(geometry.wickLeft, yHigh, geometry.wickWidth, Math.max(0, yLow - yHigh));
+    ctx.fillRect(geometry.left, top, geometry.bodyWidth, Math.max(1, bottom - top));
+  }
+}
+
+function paintMarkers(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  series: Extract<SeriesSpec, { markers: unknown }>,
+): void {
+  for (const marker of series.markers) {
+    const index = frame.coords.timeToLogical(marker.time);
+    if (!Number.isFinite(index)) continue;
+    const x = frame.coords.logicalToX(index);
+    const y =
+      marker.position === "aboveBar"
+        ? pane.bounds.top + 10
+        : marker.position === "belowBar"
+          ? pane.bounds.top + pane.bounds.height - 10
+          : frame.coords.priceToY(0, pane.scale, pane.bounds);
+    ctx.fillStyle = marker.color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + 4, y + 3);
+    ctx.lineTo(x - 4, y + 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+function paintVolume(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+): void {
+  const data = frame.nativeData.get("volume") as VolumeLayerData | undefined;
+  if (!data) return;
+  const range = visibleIndexRange(frame, frame.state.bars.length);
+  let max = 0;
+  for (let index = range.from; index <= range.to; index += 1) {
+    max = Math.max(max, frame.state.bars[index]?.v ?? 0);
+  }
+  if (max <= 0) return;
+  const height = pane.bounds.height * data.heightFrac;
+  const bottom = pane.bounds.top + pane.bounds.height;
+  const width = Math.max(1, frame.coords.bodySpacing() * 0.9);
+  for (let index = range.from; index <= range.to; index += 1) {
+    const bar = frame.state.bars[index];
+    if (!bar) continue;
+    const x = frame.coords.logicalToX(index);
+    const barHeight = (bar.v / max) * height;
+    ctx.fillStyle = bar.c >= bar.o ? data.upColor : data.downColor;
+    ctx.fillRect(x - width / 2, bottom - barHeight, width, barHeight);
+  }
+}
+
+function paintVpvr(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+): void {
+  const data = frame.nativeData.get("vpvr") as VpvrLayerData | undefined;
+  if (!data) return;
+  const range = visibleIndexRange(frame, frame.state.bars.length);
+  if (range.to < range.from) return;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = range.from; index <= range.to; index += 1) {
+    const bar = frame.state.bars[index];
+    if (!bar) continue;
+    low = Math.min(low, bar.l);
+    high = Math.max(high, bar.h);
+  }
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+  const rows = Math.max(2, data.rows);
+  const width = high === low ? 0.01 : (high - low) / rows;
+  const bins = Array.from({ length: rows }, () => ({ up: 0, down: 0 }));
+  for (let index = range.from; index <= range.to; index += 1) {
+    const bar = frame.state.bars[index];
+    if (!bar) continue;
+    const bucket = Math.max(
+      0,
+      Math.min(rows - 1, Math.floor((((bar.h + bar.l + bar.c) / 3) - low) / width)),
+    );
+    const bin = bins[bucket];
+    if (!bin) continue;
+    if (bar.c >= bar.o) bin.up += bar.v;
+    else bin.down += bar.v;
+  }
+  let max = 0;
+  for (const bin of bins) max = Math.max(max, bin.up + bin.down);
+  if (max <= 0) return;
+  const plotWidth = frame.layout.plotWidth * data.widthFrac;
+  for (let row = 0; row < bins.length; row += 1) {
+    const bin = bins[row];
+    if (!bin) continue;
+    const price = low + width * (row + 0.5);
+    const y = frame.coords.priceToY(price, pane.scale, pane.bounds);
+    const total = bin.up + bin.down;
+    const barWidth = (total / max) * plotWidth;
+    ctx.fillStyle = bin.up >= bin.down ? data.upColor : data.downColor;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(frame.layout.plotRight - barWidth, y - 1, barWidth, 2);
+  }
+  ctx.globalAlpha = 1;
+  if (data.showPoc) {
+    let poc = 0;
+    for (let row = 1; row < bins.length; row += 1) {
+      const current = bins[row];
+      const best = bins[poc];
+      if (current && best && current.up + current.down > best.up + best.down) poc = row;
+    }
+    const y = frame.coords.priceToY(low + width * (poc + 0.5), pane.scale, pane.bounds);
+    ctx.strokeStyle = frame.theme.text;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(frame.layout.plotRight - plotWidth, y);
+    ctx.lineTo(frame.layout.plotRight, y);
+    ctx.stroke();
+  }
+}
+
+function findPoints(
+  series: readonly SeriesSpec[] | undefined,
+  id: string,
+): readonly { value: number | null }[] | null {
+  for (const candidate of series ?? []) {
+    if (candidate.id === id && "points" in candidate) return candidate.points;
+  }
+  return null;
+}
+
+function visibleIndexRange(
+  frame: NativeFrame,
+  length: number,
+): { from: number; to: number } {
+  const range = frame.coords.visibleLogicalRange();
+  return {
+    from: Math.max(0, Math.floor(range.from)),
+    to: Math.min(length - 1, Math.ceil(range.to)),
+  };
+}
+
+function setDash(
+  ctx: CanvasRenderingContext2D,
+  style: "solid" | "dashed" | "dotted" | undefined,
+): void {
+  ctx.setLineDash(style === "dashed" ? [5, 3] : style === "dotted" ? [1, 3] : []);
 }
 
 function paintCandles(

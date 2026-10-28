@@ -17,6 +17,11 @@ import type {
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
+import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
+import type {
+  RendererIndicatorHandle,
+  RendererIndicatorModel,
+} from "../../core/indicator/renderer.js";
 import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import {
@@ -36,6 +41,7 @@ import {
 import type {
   NativeCrosshair,
   NativeFrame,
+  NativeIndicatorScene,
   NativePane,
 } from "./painters/projection.js";
 import { NATIVE_THEMES } from "./theme.js";
@@ -91,8 +97,12 @@ export class NativeRenderer implements IChartRenderer {
   private layers: RenderSurface[] = [];
   private readonly scheduler = new Scheduler(() => this.renderFrame());
   private readonly coords = new CoordinateSystem();
+  private readonly indicators = new Map<string, NativeIndicatorScene>();
+  private readonly indicatorScales = new Map<string, PriceScale>();
+  private readonly nativeData = new Map<string, unknown>();
   private viewport: ViewportState = defaultViewport();
   private priceScale: PriceScale = { min: 0, max: 1 };
+  private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private dpr = 1;
   private _theme: AtlasTheme = "dark";
   private host: HTMLElement | null = null;
@@ -127,9 +137,9 @@ export class NativeRenderer implements IChartRenderer {
     const overlay = this.layers.find((surface) => surface.id === RENDER_LAYER_OVERLAY);
     if (overlay) this.input.attach(overlay.canvas);
     this.registerKeyboard(container);
-    this.layout = computeChartLayout(size.width, size.height);
+    this.size = size;
     this.dpr = size.dpr;
-    this.syncCoordinateSize();
+    this.recomputeLayout();
   }
 
   /** Detach host listeners without destroying the layer surfaces. */
@@ -143,13 +153,9 @@ export class NativeRenderer implements IChartRenderer {
     for (const surface of this.layers) {
       this.backend.resizeSurface(surface, size);
     }
-    this.layout = computeChartLayout(size.width, size.height);
+    this.size = size;
     this.dpr = size.dpr;
-    this.syncCoordinateSize();
-    if (this.lastState && this.viewportReady) {
-      this.clampViewport(this.lastState);
-      this.recalcPriceRange(this.lastState);
-    }
+    this.recomputeLayout();
   }
 
   render(state: ChartState, invalidation: RenderInvalidation = RENDER_LAYER_ALL): void {
@@ -180,7 +186,7 @@ export class NativeRenderer implements IChartRenderer {
     }
 
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
     this.render(state, RENDER_LAYER_GRID);
   }
 
@@ -206,13 +212,52 @@ export class NativeRenderer implements IChartRenderer {
       (width - anchor) / nextSpacing -
       (state.bars.length - 1);
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
     this.render(state, RENDER_LAYER_GRID);
   }
 
   /** Apply one pinch step around its midpoint. */
   pinch(factor: number, anchorX: number): void {
     this.zoom(factor, anchorX);
+  }
+
+  mountIndicator(model: RendererIndicatorModel): RendererIndicatorHandle {
+    this.indicators.set(model.id, {
+      ...model,
+      paneId: model.overlay || model.paneHint === "price" ? "main" : `study:${model.id}`,
+    });
+    this.recomputeLayout();
+    if (this.lastState) {
+      this.recalculateScales(this.lastState);
+      this.render(this.lastState, RENDER_LAYER_GRID);
+    }
+    return { id: model.id };
+  }
+
+  updateIndicator(handle: RendererIndicatorHandle, output: NativeIndicatorOutput): void {
+    const model = this.indicators.get(handle.id);
+    if (!model) return;
+    model.output = output;
+    if (this.lastState) {
+      this.recalculateScales(this.lastState);
+      this.render(this.lastState, RENDER_LAYER_GRID);
+    }
+  }
+
+  removeIndicator(handle: RendererIndicatorHandle): void {
+    if (!this.indicators.delete(handle.id)) return;
+    this.indicatorScales.delete(handle.id);
+    this.recomputeLayout();
+    if (this.lastState) {
+      this.recalculateScales(this.lastState);
+      this.render(this.lastState, RENDER_LAYER_GRID);
+    }
+  }
+
+  setNativeData(type: string, data: unknown): void {
+    if (data === undefined || data === null) this.nativeData.delete(type);
+    else this.nativeData.set(type, data);
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
   }
 
   private panByBars(bars: number): void {
@@ -253,7 +298,7 @@ export class NativeRenderer implements IChartRenderer {
     if (!state || state.bars.length === 0) return;
     this.viewport.rightOffset = RIGHT_MARGIN_BARS;
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
     this.render(state, RENDER_LAYER_GRID);
   }
 
@@ -265,7 +310,7 @@ export class NativeRenderer implements IChartRenderer {
     if (next < range.from) this.viewport.rightOffset -= range.from - next;
     else if (next > range.to) this.viewport.rightOffset += next - range.to;
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
 
     const layout = this.layout;
     const y =
@@ -362,12 +407,29 @@ export class NativeRenderer implements IChartRenderer {
         scale: this.priceScale,
       },
     ];
+    for (const studyPane of layout.studyPanes) {
+      const indicator = [...this.indicators.values()].find(
+        (item) => item.paneId === studyPane.id,
+      );
+      panes.push({
+        id: studyPane.id,
+        kind: "study",
+        bounds: { top: studyPane.top, height: studyPane.height },
+        scale:
+          (indicator && this.indicatorScales.get(indicator.id)) ?? {
+            min: 0,
+            max: 1,
+          },
+      });
+    }
     const frame: NativeFrame = {
       state,
       layout,
       theme: NATIVE_THEMES[this._theme],
       coords: this.coords,
       panes,
+      indicators: [...this.indicators.values()],
+      nativeData: this.nativeData,
       crosshair: this.crosshair,
     };
     for (const surface of this.layers) {
@@ -380,10 +442,26 @@ export class NativeRenderer implements IChartRenderer {
     return layer >= from;
   }
 
+  private recomputeLayout(): void {
+    const studyPanes = [...this.indicators.values()]
+      .filter((indicator) => indicator.paneId !== "main")
+      .map((indicator) => ({ id: indicator.paneId, title: indicator.title }));
+    this.layout = computeChartLayout(this.size.width, this.size.height, studyPanes);
+    this.syncCoordinateSize();
+    if (this.lastState && this.viewportReady) {
+      this.clampViewport(this.lastState);
+      this.recalculateScales(this.lastState);
+    }
+  }
+
   private syncCoordinateSize(): void {
     const layout = this.layout;
     if (!layout) return;
-    this.coords.setSize(layout.plotWidth, layout.main.height, this.dpr);
+    this.coords.setSize(
+      layout.plotWidth,
+      layout.plotBottom - layout.top,
+      this.dpr,
+    );
     this.coords.setViewport(this.viewport);
   }
 
@@ -395,7 +473,7 @@ export class NativeRenderer implements IChartRenderer {
       return;
     }
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
   }
 
   private resetViewport(state: ChartState): void {
@@ -426,7 +504,7 @@ export class NativeRenderer implements IChartRenderer {
     this.manualPrice = false;
     this.viewportReady = true;
     this.clampViewport(state);
-    this.recalcPriceRange(state);
+    this.recalculateScales(state);
   }
 
   private clampViewport(state: ChartState): void {
@@ -442,29 +520,50 @@ export class NativeRenderer implements IChartRenderer {
     this.coords.setViewport(this.viewport);
   }
 
-  private recalcPriceRange(state: ChartState): void {
-    if (this.manualPrice) return;
-    if (state.bars.length === 0) {
-      this.priceScale = { min: 0, max: 1 };
-      return;
-    }
+  private recalculateScales(state: ChartState): void {
     const range = this.coords.visibleLogicalRange();
     const from = Math.max(0, Math.floor(range.from));
     const to = Math.min(state.bars.length - 1, Math.ceil(range.to));
-    let min = Infinity;
-    let max = -Infinity;
-    for (let index = from; index <= to; index += 1) {
-      const bar = state.bars[index];
-      if (!bar) continue;
-      if (bar.l < min) min = bar.l;
-      if (bar.h > max) max = bar.h;
+
+    if (!this.manualPrice) {
+      let min = Infinity;
+      let max = -Infinity;
+      for (let index = from; index <= to; index += 1) {
+        const bar = state.bars[index];
+        if (!bar) continue;
+        if (bar.l < min) min = bar.l;
+        if (bar.h > max) max = bar.h;
+      }
+      for (const indicator of this.indicators.values()) {
+        if (indicator.paneId !== "main") continue;
+        const indicatorRange = outputValueRange(indicator.output, from, to);
+        if (!indicatorRange) continue;
+        if (indicatorRange.min < min) min = indicatorRange.min;
+        if (indicatorRange.max > max) max = indicatorRange.max;
+      }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) {
+        this.priceScale = { min: 0, max: 1 };
+      } else {
+        const padding = (max - min) * 0.08 || Math.max(1, Math.abs(max) * 0.01);
+        this.priceScale = { min: min - padding, max: max + padding };
+      }
     }
-    if (!Number.isFinite(min) || !Number.isFinite(max)) {
-      this.priceScale = { min: 0, max: 1 };
-      return;
+
+    for (const indicator of this.indicators.values()) {
+      if (indicator.paneId === "main") continue;
+      const indicatorRange = outputValueRange(indicator.output, from, to);
+      if (!indicatorRange) {
+        this.indicatorScales.set(indicator.id, { min: 0, max: 1 });
+        continue;
+      }
+      const padding =
+        (indicatorRange.max - indicatorRange.min) * 0.08 ||
+        Math.max(1, Math.abs(indicatorRange.max) * 0.01);
+      this.indicatorScales.set(indicator.id, {
+        min: indicatorRange.min - padding,
+        max: indicatorRange.max + padding,
+      });
     }
-    const padding = (max - min) * 0.08 || Math.max(1, Math.abs(max) * 0.01);
-    this.priceScale = { min: min - padding, max: max + padding };
   }
 
   private updateCrosshair(point: InputPoint): void {
@@ -473,8 +572,8 @@ export class NativeRenderer implements IChartRenderer {
     const inside =
       point.x >= 0 &&
       point.x <= layout.plotWidth &&
-      point.y >= layout.main.top &&
-      point.y <= layout.main.top + layout.main.height;
+      point.y >= layout.top &&
+      point.y <= layout.plotBottom;
     const next = inside ? { x: point.x, y: point.y } : null;
     if (next === null && this.crosshair === null) return;
     if (
@@ -494,6 +593,33 @@ export class NativeRenderer implements IChartRenderer {
     this.crosshair = null;
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_OVERLAY);
   }
+}
+
+function outputValueRange(
+  output: NativeIndicatorOutput,
+  from: number,
+  to: number,
+): { min: number; max: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const series of output.series ?? []) {
+    if ("points" in series) {
+      for (let index = from; index <= to && index < series.points.length; index += 1) {
+        const value = series.points[index]?.value;
+        if (value == null || !Number.isFinite(value)) continue;
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+    } else if ("bars" in series) {
+      for (let index = from; index <= to && index < series.bars.length; index += 1) {
+        const bar = series.bars[index];
+        if (!bar) continue;
+        if (bar.low < min) min = bar.low;
+        if (bar.high > max) max = bar.high;
+      }
+    }
+  }
+  return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
 }
 
 function clamp(value: number, min: number, max: number): number {

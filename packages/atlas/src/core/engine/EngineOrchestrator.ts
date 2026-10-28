@@ -142,6 +142,7 @@ export class EngineOrchestrator {
       output: null,
       layerData: null,
       status: "idle",
+      renderHandle: null,
     };
     this.indicators.add(record);
     this.events.emit("indicator:added", { id, type });
@@ -159,6 +160,8 @@ export class EngineOrchestrator {
     if (record.started) record.instance.stop();
     record.revokeContext?.();
     record.revokeContext = null;
+    if (record.renderHandle) this.renderer.removeIndicator?.(record.renderHandle);
+    record.renderHandle = null;
     this.handles.delete(id);
     this.events.emit("indicator:removed", { id });
   }
@@ -181,12 +184,28 @@ export class EngineOrchestrator {
     if (!record) return;
     record.visible = visible;
     this.handles.get(id)?.setVisibleState(visible);
+    if (!visible && record.renderHandle) {
+      this.renderer.removeIndicator?.(record.renderHandle);
+      record.renderHandle = null;
+    }
     if (!record.started) {
       if (visible) void this.startNativeIndicator(id);
       return;
     }
-    if (visible) record.instance.resume();
-    else record.instance.suspend();
+    if (visible) {
+      record.instance.resume();
+      if (!record.renderHandle && record.output) {
+        record.renderHandle = this.renderer.mountIndicator?.({
+          id,
+          title: record.title,
+          overlay: record.descriptor.overlay,
+          paneHint: record.descriptor.paneHint,
+          output: record.output,
+        }) ?? null;
+      }
+    } else {
+      record.instance.suspend();
+    }
   }
 
   resize(size: RendererSize): void {
@@ -210,6 +229,8 @@ export class EngineOrchestrator {
     for (const record of this.indicators.all()) {
       if (record.started) record.instance.stop();
       record.revokeContext?.();
+      if (record.renderHandle) this.renderer.removeIndicator?.(record.renderHandle);
+      record.renderHandle = null;
     }
     this.indicators.clear();
     this.handles.clear();
@@ -244,11 +265,23 @@ export class EngineOrchestrator {
       emit: (output) => {
         if (!alive) return;
         record.output = output;
+        if (record.renderHandle) {
+          this.renderer.updateIndicator?.(record.renderHandle, output);
+        } else {
+          record.renderHandle = this.renderer.mountIndicator?.({
+            id,
+            title: record.title,
+            overlay: record.descriptor.overlay,
+            paneHint: record.descriptor.paneHint,
+            output,
+          }) ?? null;
+        }
         this.events.emit("indicator:output", { id, output });
       },
       pushData: (data) => {
         if (!alive) return;
         record.layerData = data;
+        this.renderer.setNativeData?.(record.type, data);
         this.events.emit("indicator:data", { id, data });
       },
       setStatus: (status) => {

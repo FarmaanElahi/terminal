@@ -4,6 +4,7 @@ import type {
   NativeIndicatorDescriptor,
   NativeIndicatorOutput,
 } from "../indicator/NativeIndicator.js";
+import type { RendererIndicatorHandle } from "../indicator/renderer.js";
 import type { InputValue } from "../indicator/model/inputs.js";
 
 /** One native indicator instance owned by the engine. */
@@ -21,6 +22,7 @@ export interface NativeIndicatorRecord {
   output: NativeIndicatorOutput | null;
   layerData: unknown;
   status: IndicatorStatus;
+  renderHandle: RendererIndicatorHandle | null;
 }
 
 /** The engine's per-chart indicator records. Future script indicators share this registry. */

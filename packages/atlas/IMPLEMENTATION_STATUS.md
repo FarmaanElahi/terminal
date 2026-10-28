@@ -16,17 +16,17 @@ Constraints:
 
 - [x] ViewportState, bar-time, CoordinateSystem ported
 - [x] Replace NativeViewport/createProjection with CoordinateSystem
-- [ ] Per-pane PriceScale and pane layout
+- [x] Per-pane PriceScale and pane layout
 - [x] Candle painter on CoordinateSystem
 - [x] Grid/axes/crosshair on CoordinateSystem
 - [x] Input pan/zoom/pinch direct on viewport and pane scale
-- [ ] Indicator model store and mount/update/remove
-- [ ] Overlay indicator series/fills/price lines rendered
-- [ ] Overlay series included in autoscale
-- [ ] Volume layer rendered
-- [ ] VPVR layer rendered
-- [ ] Separate-pane indicators rendered
-- [ ] Current tests updated and passing
+- [x] Indicator model store and mount/update/remove
+- [x] Overlay indicator series/fills/price lines rendered
+- [x] Overlay series included in autoscale
+- [x] Volume layer rendered
+- [x] VPVR layer rendered
+- [x] Separate-pane indicators rendered
+- [x] Current tests updated and passing
 
 ## Known current state
 

@@ -1,10 +1,11 @@
-import type { Drawing, DrawingStyle, DrawingType } from "../../../core/drawing/types.js";
+import type { Drawing, DrawingStyle, DrawingType, FibLevel } from "../../../core/drawing/types.js";
 import type { DrawingToolbarDefinition } from "../../../core/drawing/toolbar.js";
 import type { DrawingsPatch } from "../../../core/ports/IDrawingsRendererPort.js";
 import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
 import { drawingTool } from "../../../core/drawing/registry.js";
 import { drawingSettingsSchema } from "../../../core/drawing/schema.js";
-import type { DrawingSettingField } from "../../../core/drawing/schema.js";
+import type { DrawingSettingField, DrawingSettingsSchema } from "../../../core/drawing/schema.js";
+import { FIB_PRESETS } from "../../../core/drawing/fibPresets.js";
 
 export interface DrawingToolbarOptions {
   onSelect(tool: DrawingType | "cursor"): void;
@@ -131,10 +132,11 @@ export interface DrawingSettingsActions {
   dismiss?(): void;
 }
 
-type SettingsTab = "style" | "text" | "coordinates" | "visibility";
+type SettingsTab = "style" | "levels" | "text" | "coordinates" | "visibility";
 
 const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
   { id: "style", label: "Style" },
+  { id: "levels", label: "Levels" },
   { id: "text", label: "Text" },
   { id: "coordinates", label: "Coordinates" },
   { id: "visibility", label: "Visibility" },
@@ -228,7 +230,7 @@ export class DrawingSettingsToolbar {
     this.closePopover();
     this.setBarVisible(false);
     this.original = cloneDrawing(this.current);
-    this.panelTab = defaultTabFor(drawingSettingsSchema(this.current.type).fields);
+    this.panelTab = defaultTabFor(drawingSettingsSchema(this.current.type));
     this.panelCustomPosition = null;
     this.panel?.remove();
     this.panel = this.buildFull(this.current);
@@ -351,6 +353,12 @@ export class DrawingSettingsToolbar {
       if (field.kind === "color") this.paintColorControl(control, field, drawing);
       else if (field.kind === "lineWidth") this.refreshWidthControl(control, drawing);
       else if (field.kind === "lineStyle") this.refreshStyleControl(control, drawing);
+      else if (field.kind === "boolean") this.paintBooleanControl(control, field, drawing);
+    }
+    for (const button of bar.querySelectorAll<HTMLElement>("[data-bool-path]")) {
+      const path = button.dataset.boolPath;
+      const field = fields.find((item) => item.path === path);
+      if (field) this.paintBooleanControl(button, field, drawing);
     }
     const lock = bar.querySelector<HTMLButtonElement>('[data-action="lock"]');
     if (lock) {
@@ -395,7 +403,7 @@ export class DrawingSettingsToolbar {
     const tabs = document.createElement("div");
     tabs.style.cssText =
       "display:flex;gap:12px;padding:8px 12px 0;border-bottom:1px solid " + theme.chip + ";";
-    const available = availableTabs(drawingSettingsSchema(drawing.type).fields);
+    const available = availableTabs(drawingSettingsSchema(drawing.type));
     for (const tab of SETTINGS_TABS.filter((item) => available.includes(item.id))) {
       const button = document.createElement("button");
       button.type = "button";
@@ -450,6 +458,10 @@ export class DrawingSettingsToolbar {
       this.renderCoordinates(body, drawing);
       return;
     }
+    if (this.panelTab === "levels") {
+      this.renderLevelEditor(body, drawing);
+      return;
+    }
     const groups: readonly ("line" | "fill" | "text" | "behavior")[] =
       this.panelTab === "style"
         ? ["line", "fill"]
@@ -478,6 +490,197 @@ export class DrawingSettingsToolbar {
       empty.style.cssText = `padding:14px 0;color:${this.theme().muted};`;
       body.appendChild(empty);
     }
+  }
+
+  private renderLevelEditor(body: HTMLElement, drawing: Drawing): void {
+    const levels = drawing.props?.levels ?? [];
+    if (levels.length === 0) {
+      const empty = document.createElement("div");
+      empty.textContent = "No levels configured.";
+      empty.style.cssText = `padding:14px 0;color:${this.theme().muted};`;
+      body.appendChild(empty);
+      return;
+    }
+    const theme = this.theme();
+    const schema = drawingSettingsSchema(drawing.type);
+    const chip = (label: string, active: boolean, run: () => void): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.style.cssText =
+        `height:22px;padding:0 7px;border:1px solid ${active ? theme.text : theme.chip};` +
+        `border-radius:3px;background:${active ? theme.chip : "transparent"};` +
+        `color:${active ? theme.text : theme.muted};font:10px inherit;cursor:pointer;`;
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        run();
+      });
+      return button;
+    };
+
+    if (schema.levelEditor === "fib-retracement") {
+      const presets = document.createElement("div");
+      presets.style.cssText = "display:flex;align-items:center;gap:3px;margin:8px 0 4px;";
+      const label = document.createElement("span");
+      label.textContent = "Preset";
+      label.style.cssText = `margin-right:4px;color:${theme.muted};`;
+      presets.appendChild(label);
+      for (const preset of FIB_PRESETS) {
+        presets.appendChild(chip(preset.label, false, () => {
+          this.actions.edit(drawing.id, {
+            props: {
+              levels: preset.levels.map((level) => ({ ...level })),
+              reverse: preset.reverse,
+            },
+          });
+          this.renderPanelTabSoon();
+        }));
+      }
+      body.appendChild(presets);
+    }
+
+    const display = document.createElement("div");
+    display.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:4px 0 8px;";
+    display.appendChild(chip("Ratios", drawing.props?.showRatios !== false, () => {
+      this.actions.edit(drawing.id, { props: { showRatios: drawing.props?.showRatios === false } });
+      this.renderPanelTabSoon();
+    }));
+    display.appendChild(chip("Prices", drawing.props?.showPrices !== false, () => {
+      this.actions.edit(drawing.id, { props: { showPrices: drawing.props?.showPrices === false } });
+      this.renderPanelTabSoon();
+    }));
+    display.appendChild(chip("Background", drawing.props?.background === true, () => {
+      this.actions.edit(drawing.id, { props: { background: drawing.props?.background !== true } });
+      this.renderPanelTabSoon();
+    }));
+    if (schema.levelEditor === "fib-retracement") {
+      display.appendChild(chip("Reverse", drawing.props?.reverse === true, () => {
+        this.actions.edit(drawing.id, { props: { reverse: drawing.props?.reverse !== true } });
+        this.renderPanelTabSoon();
+      }));
+    }
+    body.appendChild(display);
+
+    const sideRow = document.createElement("label");
+    sideRow.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;";
+    const sideLabel = document.createElement("span");
+    sideLabel.textContent = "Label side";
+    sideLabel.style.cssText = `color:${theme.muted};`;
+    const side = document.createElement("select");
+    side.title = "Label side";
+    side.style.cssText =
+      `height:22px;border:1px solid ${theme.chip};border-radius:3px;background:${theme.background};` +
+      `color:${theme.text};font:11px inherit;`;
+    for (const option of [{ value: "left", label: "Left" }, { value: "right", label: "Right" }]) {
+      const item = document.createElement("option");
+      item.value = option.value;
+      item.textContent = option.label;
+      side.appendChild(item);
+    }
+    side.value = drawing.props?.labelSide ?? "left";
+    side.addEventListener("change", () => {
+      this.actions.edit(drawing.id, { props: { labelSide: side.value as "left" | "right" } });
+      this.renderPanelTabSoon();
+    });
+    sideRow.append(sideLabel, side);
+    body.appendChild(sideRow);
+
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:3px 10px;margin:4px 0 10px;";
+    levels.forEach((level, index) => {
+      const cell = document.createElement("div");
+      cell.style.cssText =
+        "display:grid;grid-template-columns:16px 46px 20px;gap:4px;align-items:center;" +
+        `opacity:${level.enabled ? "1" : "0.5"};`;
+      const enabled = document.createElement("input");
+      enabled.type = "checkbox";
+      enabled.checked = level.enabled;
+      enabled.title = `Enable ${level.ratio}`;
+      enabled.style.cssText = "accent-color:#2962ff;margin:0;";
+      enabled.addEventListener("change", () => {
+        this.updateLevel(drawing, index, { enabled: enabled.checked });
+      });
+      const ratio = document.createElement("input");
+      ratio.type = "number";
+      ratio.step = "0.001";
+      ratio.value = String(level.ratio);
+      ratio.title = `Ratio ${level.ratio}`;
+      ratio.style.cssText =
+        `width:46px;height:20px;border:1px solid ${theme.chip};border-radius:3px;` +
+        `background:${theme.background};color:${theme.text};font:10px inherit;padding:0 3px;`;
+      ratio.addEventListener("change", () => {
+        const value = Number(ratio.value);
+        if (Number.isFinite(value)) this.updateLevel(drawing, index, { ratio: value });
+      });
+      const swatch = document.createElement("button");
+      swatch.type = "button";
+      swatch.title = `Level ${level.ratio} color`;
+      swatch.setAttribute("aria-label", swatch.title);
+      swatch.style.cssText =
+        `width:20px;height:20px;padding:0;border:1px solid ${theme.chip};` +
+        `border-radius:3px;background:${level.color};cursor:pointer;`;
+      swatch.addEventListener("pointerdown", (event) => event.stopPropagation());
+      swatch.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.openLevelColorPopover(drawing, index, swatch);
+      });
+      cell.append(enabled, ratio, swatch);
+      grid.appendChild(cell);
+    });
+    body.appendChild(grid);
+  }
+
+  private updateLevel(
+    drawing: Drawing,
+    index: number,
+    patch: Partial<FibLevel>,
+  ): void {
+    const levels = (drawing.props?.levels ?? []).map((level, levelIndex) => (
+      levelIndex === index ? { ...level, ...patch } : { ...level }
+    ));
+    this.actions.edit(drawing.id, { props: { levels } });
+    this.renderPanelTabSoon();
+  }
+
+  private renderPanelTabSoon(): void {
+    globalThis.setTimeout(() => this.renderPanelTab(), 0);
+  }
+
+  private openLevelColorPopover(drawing: Drawing, index: number, anchor: HTMLElement): void {
+    this.closePopover();
+    const theme = this.theme();
+    const current = drawing.props?.levels?.[index]?.color;
+    const popover = document.createElement("div");
+    popover.className = "atlas-drawing-color-popover";
+    popover.style.cssText =
+      `position:absolute;z-index:40;width:244px;box-sizing:border-box;padding:10px;` +
+      `border:1px solid ${theme.chip};border-radius:8px;background:${theme.background};` +
+      `box-shadow:0 12px 32px rgba(0,0,0,.45);pointer-events:auto;`;
+    popover.addEventListener("pointerdown", (event) => event.stopPropagation());
+    const header = document.createElement("div");
+    header.textContent = "Level color";
+    header.style.cssText = `margin-bottom:8px;color:${theme.text};font-weight:600;`;
+    popover.appendChild(header);
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(8,1fr);gap:4px;";
+    for (const color of COLOR_PALETTE) {
+      const swatch = document.createElement("button");
+      swatch.type = "button";
+      swatch.title = color;
+      swatch.setAttribute("aria-label", `Level color ${color}`);
+      swatch.style.cssText =
+        `width:24px;height:24px;padding:0;border:1px solid ${color.toLowerCase() === current?.toLowerCase() ? theme.text : "transparent"};` +
+        `border-radius:4px;background:${color};cursor:pointer;`;
+      swatch.addEventListener("click", () => {
+        this.updateLevel(drawing, index, { color });
+        this.closePopover();
+      });
+      grid.appendChild(swatch);
+    }
+    popover.appendChild(grid);
+    this.root.appendChild(popover);
+    this.popover = popover;
+    this.placePopover(popover, anchor);
   }
 
   private renderCoordinates(body: HTMLElement, drawing: Drawing): void {
@@ -564,6 +767,7 @@ export class DrawingSettingsToolbar {
     }
 
     if (field.kind === "boolean") {
+      if (!full) return this.compactBooleanControl(field, drawing);
       const input = document.createElement("input");
       input.type = "checkbox";
       input.title = field.label;
@@ -590,6 +794,36 @@ export class DrawingSettingsToolbar {
     input.style.cssText = common + "width:110px;padding:0 5px;";
     input.addEventListener("input", () => this.actions.edit(drawing.id, patchForPath(field.path, input.value)));
     return input;
+  }
+
+  private compactBooleanControl(field: DrawingSettingField, drawing: Drawing): HTMLElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.boolPath = field.path;
+    button.title = field.label;
+    button.setAttribute("aria-label", field.label);
+    button.setAttribute("aria-pressed", "false");
+    button.textContent = field.icon === "price" ? "ΔP" : field.icon === "date" ? "ΔD" : "✓";
+    button.style.cssText =
+      "display:inline-flex;align-items:center;justify-content:center;width:25px;height:24px;" +
+      "border:1px solid transparent;border-radius:4px;background:transparent;" +
+      "color:inherit;font:10px inherit;font-weight:600;cursor:pointer;padding:0;";
+    button.addEventListener("pointerdown", (event) => event.stopPropagation());
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const current = this.current?.id === drawing.id ? this.current : drawing;
+      this.actions.edit(current.id, patchForPath(field.path, readValue(field.path, current) !== true));
+    });
+    this.paintBooleanControl(button, field, drawing);
+    return button;
+  }
+
+  private paintBooleanControl(button: HTMLElement, field: DrawingSettingField, drawing: Drawing): void {
+    const active = readValue(field.path, drawing) === true;
+    button.style.background = active ? this.theme().chip : "transparent";
+    button.style.borderColor = active ? this.theme().muted : "transparent";
+    button.style.color = active ? this.theme().text : this.theme().muted;
+    button.setAttribute("aria-pressed", String(active));
   }
 
   private colorControl(field: DrawingSettingField, drawing: Drawing): HTMLButtonElement {
@@ -1215,17 +1449,19 @@ function cloneDrawing(drawing: Drawing): Drawing {
   };
 }
 
-function availableTabs(fields: readonly DrawingSettingField[]): SettingsTab[] {
+function availableTabs(schema: DrawingSettingsSchema): SettingsTab[] {
   const tabs: SettingsTab[] = [];
+  const fields = schema.fields;
   if (fields.some((field) => field.group === "line" || field.group === "fill")) tabs.push("style");
+  if (schema.levelEditor) tabs.push("levels");
   if (fields.some((field) => field.path === "text")) tabs.push("text");
   tabs.push("coordinates");
   if (fields.some((field) => field.group === "behavior")) tabs.push("visibility");
   return tabs;
 }
 
-function defaultTabFor(fields: readonly DrawingSettingField[]): SettingsTab {
-  return availableTabs(fields)[0] ?? "coordinates";
+function defaultTabFor(schema: DrawingSettingsSchema): SettingsTab {
+  return availableTabs(schema)[0] ?? "coordinates";
 }
 
 function formatTime(time: number): string {

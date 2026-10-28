@@ -5,6 +5,7 @@ import type {
   DrawingToolDefinition,
   DrawingType,
 } from "./types.js";
+import { defaultExtensionLevels, defaultFibLevels } from "./fibPresets.js";
 
 export const CURSOR_TOOL = "cursor";
 
@@ -50,8 +51,9 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
 
   // Measurements and forecasts
   { type: "date-price-range", category: "measurements", label: "Date & Price Range", anchors: 2, defaultProps: { showPrice: true, showDate: true } },
-  { type: "fib-extension", category: "forecasts", label: "Fib Extension", anchors: 2, defaultProps: { showRatios: true, showPrices: true, labelSide: "left" } },
-  { type: "fib-extension-trend", category: "forecasts", label: "Trend-Based Fib Extension", anchors: 3, defaultProps: { showRatios: true, showPrices: true, labelSide: "left" } },
+  { type: "fib-retracement", category: "forecasts", label: "Fib Retracement", anchors: 2, defaultProps: { levels: defaultFibLevels(), reverse: false, background: true, showRatios: true, showPrices: true, labelSide: "left" } },
+  { type: "fib-extension", category: "forecasts", label: "Fib Extension", anchors: 2, defaultProps: { levels: defaultExtensionLevels(false), showRatios: true, showPrices: true, labelSide: "left" } },
+  { type: "fib-extension-trend", category: "forecasts", label: "Trend-Based Fib Extension", anchors: 3, defaultProps: { levels: defaultExtensionLevels(true), showRatios: true, showPrices: true, labelSide: "left" } },
 
   // Text and notes
   { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, inlineText: true, resizable: false },

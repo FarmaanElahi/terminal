@@ -10,7 +10,7 @@ export type DrawingSettingKind =
   | "lineStyle";
 
 export type DrawingSettingGroup = "line" | "fill" | "text" | "behavior";
-export type DrawingSettingIcon = "line" | "text" | "fill" | "stamp";
+export type DrawingSettingIcon = "line" | "text" | "fill" | "stamp" | "price" | "date";
 
 export interface DrawingSettingOption {
   value: string;
@@ -31,12 +31,18 @@ export interface DrawingSettingField {
   options?: readonly DrawingSettingOption[];
   /** Show in the compact selection bar as well as the full settings panel. */
   compact?: boolean;
+  /** Conditional visibility for dependent fields. */
+  when?: { path: string; in: readonly unknown[] };
+  /** Optional label for a paired control row. */
+  rowLabel?: string;
 }
 
 export interface DrawingSettingsSchema {
   fields: readonly DrawingSettingField[];
   /** The text is the drawing itself, not an optional label on a shape. */
   textIsContent?: boolean;
+  /** Renderer hook for the shared multi-level editor. */
+  levelEditor?: "fib-retracement" | "fib-levels";
 }
 
 const GLYPH_OPTIONS: readonly DrawingSettingOption[] = ["★", "☆", "●", "◆", "▲", "▼", "➤", "⚑", "✚", "✕", "❤", "♦"].map((glyph) => ({ value: glyph, label: glyph }));
@@ -101,21 +107,16 @@ const MEASURE_FIELDS: readonly DrawingSettingField[] = [
   { path: "style.lineStyle", label: "Line style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
   { path: "style.textColor", label: "Label color", kind: "color", group: "line", icon: "text", compact: true },
   { path: "style.textSize", label: "Label size", kind: "number", group: "line", min: 8, max: 48, step: 1 },
-  { path: "props.showPrice", label: "Show price", kind: "boolean", group: "behavior" },
-  { path: "props.showDate", label: "Show date", kind: "boolean", group: "behavior" },
+  { path: "props.showPrice", label: "Show price", kind: "boolean", group: "behavior", icon: "price", compact: true },
+  { path: "props.showDate", label: "Show date", kind: "boolean", group: "behavior", icon: "date", compact: true },
 ];
 
 const FIB_FIELDS: readonly DrawingSettingField[] = [
-  { path: "style.color", label: "Line color", kind: "color", group: "line", icon: "line", compact: true },
   { path: "style.width", label: "Line width", kind: "lineWidth", group: "line", min: 1, max: 4, step: 1, compact: true },
   { path: "style.lineStyle", label: "Line style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
   { path: "style.extendLeft", label: "Extend left", kind: "boolean", group: "line" },
   { path: "style.extendRight", label: "Extend right", kind: "boolean", group: "line" },
-  { path: "style.textColor", label: "Label color", kind: "color", group: "line", icon: "text", compact: true },
   { path: "style.textSize", label: "Label size", kind: "number", group: "line", min: 8, max: 48, step: 1 },
-  { path: "props.showRatios", label: "Show ratios", kind: "boolean", group: "behavior" },
-  { path: "props.showPrices", label: "Show prices", kind: "boolean", group: "behavior" },
-  { path: "props.labelSide", label: "Label side", kind: "select", group: "behavior", options: LABEL_SIDE_OPTIONS },
 ];
 
 const VISIBILITY_FIELDS: readonly DrawingSettingField[] = [
@@ -174,8 +175,9 @@ const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   "flag-mark": { fields: stamp },
   iconstamp: { fields: stamp },
   "date-price-range": { fields: measure },
-  "fib-extension": { fields: fib },
-  "fib-extension-trend": { fields: fib },
+  "fib-retracement": { fields: fib, levelEditor: "fib-retracement" },
+  "fib-extension": { fields: fib, levelEditor: "fib-levels" },
+  "fib-extension-trend": { fields: fib, levelEditor: "fib-levels" },
 };
 
 /**

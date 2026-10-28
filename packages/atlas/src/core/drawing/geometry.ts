@@ -1,6 +1,7 @@
 import type { Bar } from "../types.js";
-import type { Drawing, DrawingAnchor, DrawingType } from "./types.js";
+import type { Drawing, DrawingAnchor, DrawingType, FibLevel } from "./types.js";
 import { drawingTool } from "./registry.js";
+import { defaultExtensionLevels, defaultFibLevels } from "./fibPresets.js";
 import {
   TEXT_BUBBLE_PAD_X,
   TEXT_BUBBLE_PAD_Y,
@@ -41,6 +42,7 @@ export type DrawingPrimitive =
       b: DrawingPoint;
       role: "stroke" | "channel" | "median";
       dashed?: boolean;
+      color?: string;
     }
   | {
       kind: "polyline";
@@ -65,6 +67,7 @@ export type DrawingPrimitive =
       fillColor?: string;
       strokeColor?: string;
       fillOpacity?: number;
+      stroke?: boolean;
     }
   | {
       kind: "ellipse";
@@ -403,29 +406,40 @@ export function buildDrawingGeometry(
       }
       break;
     }
+    case "fib-retracement": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const x1 = style.extendLeft ? clip.left : Math.min(a.x, b.x);
+        const x2 = style.extendRight ? clip.right : Math.max(a.x, b.x);
+        const reverse = drawing.props?.reverse === true;
+        renderFibLevels(
+          drawing,
+          projection,
+          primitives,
+          x1,
+          x2,
+          resolvedFibLevels(drawing),
+          (ratio) => reverse
+            ? (drawing.anchors[0]?.price ?? 0) + ratio * ((drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0))
+            : (drawing.anchors[1]?.price ?? 0) + ratio * ((drawing.anchors[0]?.price ?? 0) - (drawing.anchors[1]?.price ?? 0)),
+        );
+      }
+      break;
+    }
     case "fib-extension": {
       const [a, b] = anchors;
       if (a && b) {
         const x1 = style.extendLeft ? clip.left : Math.min(a.x, b.x);
         const x2 = style.extendRight ? clip.right : Math.max(a.x, b.x);
-        for (const ratio of FIB_EXTENSION_LEVELS) {
-          const price = (drawing.anchors[0]?.price ?? 0) + ratio * ((drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0));
-          const y = projection.priceToY(price);
-          addLine({ x: x1, y }, { x: x2, y });
-          const label = fibLabel(drawing, ratio, price);
-          if (label) {
-            const right = drawing.props?.labelSide === "right";
-            primitives.push({
-              kind: "text",
-              x: right ? x2 - 4 : x1 + 4,
-              y: y - 5,
-              text: label,
-              align: right ? "right" : "left",
-              baseline: "bottom",
-              color: style.textColor ?? style.color,
-            });
-          }
-        }
+        renderFibLevels(
+          drawing,
+          projection,
+          primitives,
+          x1,
+          x2,
+          resolvedFibLevels(drawing),
+          (ratio) => (drawing.anchors[0]?.price ?? 0) + ratio * ((drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0)),
+        );
       }
       break;
     }
@@ -435,24 +449,15 @@ export function buildDrawingGeometry(
         const x1 = style.extendLeft ? clip.left : Math.min(a.x, b.x, c.x);
         const x2 = style.extendRight ? clip.right : Math.max(a.x, b.x, c.x);
         const move = (drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0);
-        for (const ratio of FIB_EXTENSION_TREND_LEVELS) {
-          const price = (drawing.anchors[2]?.price ?? 0) + ratio * move;
-          const y = projection.priceToY(price);
-          addLine({ x: x1, y }, { x: x2, y });
-          const label = fibLabel(drawing, ratio, price);
-          if (label) {
-            const right = drawing.props?.labelSide === "right";
-            primitives.push({
-              kind: "text",
-              x: right ? x2 - 4 : x1 + 4,
-              y: y - 5,
-              text: label,
-              align: right ? "right" : "left",
-              baseline: "bottom",
-              color: style.textColor ?? style.color,
-            });
-          }
-        }
+        renderFibLevels(
+          drawing,
+          projection,
+          primitives,
+          x1,
+          x2,
+          resolvedFibLevels(drawing),
+          (ratio) => (drawing.anchors[2]?.price ?? 0) + ratio * move,
+        );
       }
       break;
     }
@@ -649,8 +654,67 @@ export function buildDrawingGeometry(
   return geometry;
 }
 
-const FIB_EXTENSION_LEVELS = [0, 0.382, 0.5, 0.618, 1, 1.272, 1.618, 2.618] as const;
-const FIB_EXTENSION_TREND_LEVELS = [0, 0.382, 0.5, 0.618, 1, 1.618, 2.618] as const;
+function resolvedFibLevels(drawing: Drawing): FibLevel[] {
+  if (drawing.props?.levels && drawing.props.levels.length > 0) return drawing.props.levels;
+  if (drawing.type === "fib-retracement") return defaultFibLevels();
+  return defaultExtensionLevels(drawing.type === "fib-extension-trend");
+}
+
+function renderFibLevels(
+  drawing: Drawing,
+  projection: DrawingProjection,
+  primitives: DrawingPrimitive[],
+  x1: number,
+  x2: number,
+  levels: readonly FibLevel[],
+  priceFor: (ratio: number) => number,
+): void {
+  const style = drawing.style;
+  const active = levels
+    .filter((level) => level.enabled)
+    .map((level) => {
+      const price = priceFor(level.ratio);
+      return { level, price, y: projection.priceToY(price) };
+    });
+  if (drawing.props?.background === true) {
+    const sorted = [...active].sort((a, b) => a.level.ratio - b.level.ratio);
+    for (let index = 1; index < sorted.length; index += 1) {
+      const previous = sorted[index - 1];
+      const current = sorted[index];
+      if (!previous || !current) continue;
+      primitives.push({
+        kind: "box",
+        rect: { left: x1, right: x2, top: Math.min(previous.y, current.y), bottom: Math.max(previous.y, current.y) },
+        fill: true,
+        fillColor: current.level.color,
+        fillOpacity: 0.06,
+        stroke: false,
+      });
+    }
+  }
+  const right = drawing.props?.labelSide === "right";
+  for (const item of active) {
+    primitives.push({
+      kind: "line",
+      a: { x: x1, y: item.y },
+      b: { x: x2, y: item.y },
+      role: "stroke",
+      color: item.level.color,
+    });
+    const label = fibLabel(drawing, item.level.ratio, item.price);
+    if (label) {
+      primitives.push({
+        kind: "text",
+        x: right ? x2 - 4 : x1 + 4,
+        y: item.y - 5,
+        text: label,
+        align: right ? "right" : "left",
+        baseline: "bottom",
+        color: item.level.color,
+      });
+    }
+  }
+}
 
 function signed(value: number): string {
   return `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;

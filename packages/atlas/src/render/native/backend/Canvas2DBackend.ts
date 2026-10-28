@@ -1081,6 +1081,7 @@ function paintDrawingPrimitive(
   ctx.lineWidth = Math.max(1, style.width);
   if (primitive.kind === "line") {
     setDash(ctx, primitive.dashed ? "dashed" : style.lineStyle);
+    ctx.strokeStyle = primitive.color ?? style.color;
     ctx.beginPath();
     ctx.moveTo(primitive.a.x, primitive.a.y);
     ctx.lineTo(primitive.b.x, primitive.b.y);
@@ -1115,11 +1116,13 @@ function paintDrawingPrimitive(
         ctx.globalAlpha = alpha;
       }
     }
-    ctx.strokeStyle = primitive.strokeColor ?? style.color;
-    ctx.lineWidth = Math.max(1, style.width);
-    setDash(ctx, style.lineStyle);
-    ctx.strokeRect(left, top, right - left, bottom - top);
-    setDash(ctx, undefined);
+    if (primitive.stroke !== false) {
+      ctx.strokeStyle = primitive.strokeColor ?? style.color;
+      ctx.lineWidth = Math.max(1, style.width);
+      setDash(ctx, style.lineStyle);
+      ctx.strokeRect(left, top, right - left, bottom - top);
+      setDash(ctx, undefined);
+    }
     return;
   }
   if (primitive.kind === "ellipse") {

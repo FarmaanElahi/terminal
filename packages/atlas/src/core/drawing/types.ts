@@ -53,7 +53,8 @@ export type DrawingType =
   | "iconstamp"
   | "date-price-range"
   | "fib-extension"
-  | "fib-extension-trend";
+  | "fib-extension-trend"
+  | "fib-retracement";
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
 
@@ -75,7 +76,17 @@ export interface DrawingStyle {
   extendRight?: boolean;
 }
 
+export interface FibLevel {
+  ratio: number;
+  color: string;
+  enabled: boolean;
+  label?: string;
+}
+
 export interface DrawingProps {
+  levels?: FibLevel[];
+  reverse?: boolean;
+  background?: boolean;
   showPrice?: boolean;
   showDate?: boolean;
   showRatios?: boolean;

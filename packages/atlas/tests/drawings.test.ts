@@ -72,6 +72,7 @@ describe("drawing geometry", () => {
     expect(DRAWING_TOOL_GROUPS[5]?.tools.map((tool) => tool.type)).toContain("iconstamp");
     expect(DRAWING_TOOL_GROUPS[6]?.tools.map((tool) => tool.type)).toContain("date-price-range");
     expect(DRAWING_TOOL_GROUPS[7]?.tools.map((tool) => tool.type)).toEqual([
+      "fib-retracement",
       "fib-extension",
       "fib-extension-trend",
     ]);
@@ -476,6 +477,36 @@ describe("DrawingService", () => {
     expect(labels.some((item) => item.kind === "text" && item.text.includes("bars"))).toBe(true);
   });
 
+  it("renders per-level Fibonacci retracement colors and the master ladder", () => {
+    const source = drawing("fib-retracement", [
+      { time: 1_000, price: 100 },
+      { time: 20_000, price: 120 },
+    ]);
+    source.props = {
+      levels: [
+        { ratio: 0, color: "#787b86", enabled: true },
+        { ratio: 0.382, color: "#ff9800", enabled: true },
+        { ratio: 0.618, color: "#089981", enabled: true },
+        { ratio: 1, color: "#787b86", enabled: true },
+        { ratio: 1.618, color: "#f23645", enabled: false },
+      ],
+      reverse: false,
+      background: false,
+      showRatios: true,
+      showPrices: true,
+      labelSide: "left",
+    };
+    const geometry = buildDrawingGeometry(source, projection);
+    expect(geometry.primitives.filter((item) => item.kind === "line")).toHaveLength(4);
+    const colors = geometry.primitives
+      .filter((item) => item.kind === "line")
+      .map((item) => item.kind === "line" ? item.color : undefined);
+    expect(colors).toEqual(["#787b86", "#ff9800", "#089981", "#787b86"]);
+    const labels = geometry.primitives.filter((item) => item.kind === "text");
+    expect(labels).toHaveLength(4);
+    if (labels[1]?.kind === "text") expect(labels[1].color).toBe("#ff9800");
+  });
+
   it("renders Fibonacci extension levels", () => {
     const extension = buildDrawingGeometry(
       drawing("fib-extension", [
@@ -504,7 +535,8 @@ describe("DrawingService", () => {
     const measure = service.add("date-price-range");
     expect(measure.props).toEqual({ showPrice: true, showDate: true });
     const fib = service.add("fib-extension");
-    expect(fib.props).toEqual({ showRatios: true, showPrices: true, labelSide: "left" });
+    expect(fib.props).toMatchObject({ showRatios: true, showPrices: true, labelSide: "left" });
+    expect(fib.props?.levels?.length).toBeGreaterThan(0);
     service.update(measure.id, { props: { showPrice: false } });
     expect(service.get(measure.id)?.props).toEqual({ showPrice: false, showDate: true });
   });

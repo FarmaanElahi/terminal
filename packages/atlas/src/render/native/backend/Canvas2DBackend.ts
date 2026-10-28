@@ -1035,6 +1035,7 @@ function paintDrawing(
   ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
   ctx.clip();
   if (preview) ctx.globalAlpha = 0.72;
+  if (drawing.type === "highlighter") ctx.globalAlpha *= 0.35;
 
   if (geometry.fill && geometry.fill.length > 2 && drawing.style.fillColor) {
     ctx.beginPath();
@@ -1063,6 +1064,7 @@ function paintDrawingPrimitive(
   primitive: DrawingPrimitive,
 ): void {
   const style = drawing.style;
+  const alpha = ctx.globalAlpha;
   ctx.strokeStyle = style.color;
   ctx.fillStyle = style.color;
   ctx.lineWidth = Math.max(1, style.width);
@@ -1077,6 +1079,8 @@ function paintDrawingPrimitive(
   }
   if (primitive.kind === "polyline") {
     setDash(ctx, style.lineStyle);
+    ctx.lineCap = drawing.type === "brush" || drawing.type === "highlighter" ? "round" : "butt";
+    ctx.lineJoin = drawing.type === "brush" || drawing.type === "highlighter" ? "round" : "miter";
     ctx.beginPath();
     const [first, ...rest] = primitive.points;
     if (first) {
@@ -1086,6 +1090,84 @@ function paintDrawingPrimitive(
       ctx.stroke();
     }
     setDash(ctx, undefined);
+    return;
+  }
+  if (primitive.kind === "box") {
+    const { left, top, right, bottom } = primitive.rect;
+    if (primitive.fill && style.fillColor) {
+      ctx.fillStyle = style.fillColor;
+      ctx.fillRect(left, top, right - left, bottom - top);
+      ctx.globalAlpha = alpha;
+    }
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = Math.max(1, style.width);
+    setDash(ctx, style.lineStyle);
+    ctx.strokeRect(left, top, right - left, bottom - top);
+    setDash(ctx, undefined);
+    return;
+  }
+  if (primitive.kind === "ellipse") {
+    ctx.beginPath();
+    ctx.ellipse(primitive.center.x, primitive.center.y, primitive.rx, primitive.ry, primitive.rotation, 0, Math.PI * 2);
+    if (style.fillColor) {
+      ctx.fillStyle = style.fillColor;
+      ctx.fill();
+    }
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = Math.max(1, style.width);
+    ctx.stroke();
+    return;
+  }
+  if (primitive.kind === "arc") {
+    ctx.beginPath();
+    ctx.arc(primitive.center.x, primitive.center.y, primitive.radius, primitive.startAngle, primitive.endAngle);
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = Math.max(1, style.width);
+    ctx.stroke();
+    return;
+  }
+  if (primitive.kind === "glyph") {
+    const [first, ...rest] = primitive.points;
+    if (first) {
+      ctx.beginPath();
+      ctx.moveTo(first.x, first.y);
+      for (const point of rest) ctx.lineTo(point.x, point.y);
+      ctx.closePath();
+      ctx.fillStyle = style.color;
+      ctx.fill();
+    }
+    return;
+  }
+  if (primitive.kind === "bubble") {
+    const { left, top, right, bottom } = primitive.rect;
+    const radius = 4;
+    ctx.beginPath();
+    if (primitive.tail) {
+      ctx.moveTo(primitive.tail.x, primitive.tail.y);
+      ctx.lineTo(
+        Math.max(left, Math.min(right, primitive.tail.x)),
+        primitive.tail.y < top ? top : bottom,
+      );
+    }
+    ctx.moveTo(left + radius, top);
+    ctx.lineTo(right - radius, top);
+    ctx.quadraticCurveTo(right, top, right, top + radius);
+    ctx.lineTo(right, bottom - radius);
+    ctx.quadraticCurveTo(right, bottom, right - radius, bottom);
+    ctx.lineTo(left + radius, bottom);
+    ctx.quadraticCurveTo(left, bottom, left, bottom - radius);
+    ctx.lineTo(left, top + radius);
+    ctx.quadraticCurveTo(left, top, left + radius, top);
+    ctx.closePath();
+    ctx.fillStyle = style.fillColor ?? style.color;
+    ctx.fill();
+    ctx.strokeStyle = style.color;
+    ctx.stroke();
+    ctx.fillStyle = style.textColor ?? frame.theme.text;
+    ctx.font = `${style.textSize ?? 12}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = primitive.align;
+    ctx.textBaseline = "middle";
+    ctx.fillText(primitive.text, left + 8, (top + bottom) / 2);
     return;
   }
   if (primitive.kind === "text") {
@@ -1109,6 +1191,7 @@ function paintDrawingPrimitive(
     ctx.restore();
   }
 }
+
 
 function paintDrawingHandles(
   ctx: CanvasRenderingContext2D,

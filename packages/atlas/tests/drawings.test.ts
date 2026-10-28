@@ -3,7 +3,7 @@ import type { Bar } from "../src/core/types.js";
 import type { Drawing, DrawingType } from "../src/core/drawing/types.js";
 import { DrawingService } from "../src/core/drawing/DrawingService.js";
 import { buildDrawingGeometry } from "../src/core/drawing/geometry.js";
-import { DRAWING_TOOL_GROUPS } from "../src/core/drawing/tools.js";
+import { DRAWING_TOOL_GROUPS, drawingTool } from "../src/core/drawing/tools.js";
 
 const bars: Bar[] = Array.from({ length: 40 }, (_, index) => ({
   t: 1_000 + index * 60_000,
@@ -32,7 +32,7 @@ function drawing(type: DrawingType, anchors = [
     id: type,
     type,
     paneId: "main",
-    anchors: anchors.slice(0, type === "disjoint-channel" ? 4 : type === "sine-line" || type === "parallel-channel" || type === "regression-channel" ? 3 : type === "horizontal-line" || type === "horizontal-ray" || type === "vertical-line" || type === "crossline" ? 1 : 2),
+    anchors: anchors.slice(0, drawingTool(type).anchors),
     style: {
       color: "#2962ff",
       width: 2,
@@ -52,10 +52,21 @@ describe("drawing geometry", () => {
       "lines",
       "channels",
       "cycles",
+      "brushes",
+      "arrows",
+      "shapes",
+      "annotations",
     ]);
     expect(DRAWING_TOOL_GROUPS[0]?.tools.map((tool) => tool.type)).toContain("info-line");
     expect(DRAWING_TOOL_GROUPS[1]?.tools.map((tool) => tool.type)).toContain("regression-channel");
     expect(DRAWING_TOOL_GROUPS[2]?.tools.map((tool) => tool.type)).toContain("sine-line");
+    expect(DRAWING_TOOL_GROUPS[3]?.tools.map((tool) => tool.type)).toEqual([
+      "brush",
+      "highlighter",
+    ]);
+    expect(DRAWING_TOOL_GROUPS[4]?.tools.map((tool) => tool.type)).toContain("arrow-mark-up");
+    expect(DRAWING_TOOL_GROUPS[5]?.tools.map((tool) => tool.type)).toContain("double-curve");
+    expect(DRAWING_TOOL_GROUPS[6]?.tools.map((tool) => tool.type)).toContain("flag-mark");
   });
 
   it("projects line-family drawings", () => {
@@ -73,6 +84,40 @@ describe("drawing geometry", () => {
       const geometry = buildDrawingGeometry(drawing(type), projection);
       expect(geometry.visible).toBe(true);
       expect(geometry.primitives.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("projects brushes, arrows, shapes, and annotations", () => {
+    const types = [
+      "brush",
+      "highlighter",
+      "arrow",
+      "arrow-mark-up",
+      "arrow-mark-down",
+      "rectangle",
+      "rotated-rectangle",
+      "path",
+      "circle",
+      "ellipse",
+      "polyline",
+      "triangle",
+      "arc",
+      "curve",
+      "double-curve",
+      "text",
+      "note",
+      "price-note",
+      "pin",
+      "callout",
+      "comment",
+      "price-level",
+      "signpost",
+      "flag-mark",
+    ] as const;
+    for (const type of types) {
+      const geometry = buildDrawingGeometry(drawing(type), projection);
+      expect(geometry.visible, type).toBe(true);
+      expect(geometry.primitives.length, type).toBeGreaterThan(0);
     }
   });
 

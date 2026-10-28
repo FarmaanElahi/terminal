@@ -1,6 +1,13 @@
 import type { MessageLike } from "../indicator/i18n/types.js";
 
-export type DrawingCategory = "lines" | "channels" | "cycles";
+export type DrawingCategory =
+  | "lines"
+  | "channels"
+  | "cycles"
+  | "brushes"
+  | "arrows"
+  | "shapes"
+  | "annotations";
 
 /**
  * Core drawing set. The registry is intentionally open-ended: adding a type
@@ -22,7 +29,31 @@ export type DrawingType =
   | "disjoint-channel"
   | "cyclic-lines"
   | "time-cycle"
-  | "sine-line";
+  | "sine-line"
+  | "brush"
+  | "highlighter"
+  | "arrow"
+  | "arrow-mark-up"
+  | "arrow-mark-down"
+  | "rectangle"
+  | "rotated-rectangle"
+  | "path"
+  | "circle"
+  | "ellipse"
+  | "polyline"
+  | "triangle"
+  | "arc"
+  | "curve"
+  | "double-curve"
+  | "text"
+  | "note"
+  | "price-note"
+  | "pin"
+  | "callout"
+  | "comment"
+  | "price-level"
+  | "signpost"
+  | "flag-mark";
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
 

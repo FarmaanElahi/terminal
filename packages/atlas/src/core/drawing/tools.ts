@@ -31,12 +31,48 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "cyclic-lines", category: "cycles", label: "Cyclic Lines", anchors: 2 },
   { type: "time-cycle", category: "cycles", label: "Time Cycle", anchors: 2 },
   { type: "sine-line", category: "cycles", label: "Sine Line", anchors: 3 },
+
+  // Brushes
+  { type: "brush", category: "brushes", label: "Brush", anchors: 2, variable: true },
+  { type: "highlighter", category: "brushes", label: "Highlighter", anchors: 2, variable: true },
+
+  // Arrows
+  { type: "arrow", category: "arrows", label: "Arrow", anchors: 2 },
+  { type: "arrow-mark-up", category: "arrows", label: "Arrow Mark Up", anchors: 1 },
+  { type: "arrow-mark-down", category: "arrows", label: "Arrow Mark Down", anchors: 1 },
+
+  // Shapes
+  { type: "rectangle", category: "shapes", label: "Rectangle", anchors: 2 },
+  { type: "rotated-rectangle", category: "shapes", label: "Rotated Rectangle", anchors: 3 },
+  { type: "path", category: "shapes", label: "Path", anchors: 2, variable: true },
+  { type: "circle", category: "shapes", label: "Circle", anchors: 2 },
+  { type: "ellipse", category: "shapes", label: "Ellipse", anchors: 2 },
+  { type: "polyline", category: "shapes", label: "Polyline", anchors: 2, variable: true },
+  { type: "triangle", category: "shapes", label: "Triangle", anchors: 3 },
+  { type: "arc", category: "shapes", label: "Arc", anchors: 3 },
+  { type: "curve", category: "shapes", label: "Curve", anchors: 3 },
+  { type: "double-curve", category: "shapes", label: "Double Curve", anchors: 4 },
+
+  // Text and notes
+  { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true },
+  { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true },
+  { type: "price-note", category: "annotations", label: "Price Note", anchors: 1 },
+  { type: "pin", category: "annotations", label: "Pin", anchors: 1, requiresText: true },
+  { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true },
+  { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true },
+  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1, requiresText: true },
+  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2, requiresText: true },
+  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1, requiresText: true },
 ];
 
 export const DRAWING_TOOL_GROUPS: readonly DrawingToolGroup[] = [
   { category: "lines", label: "Lines", tools: DRAWING_TOOLS.filter((tool) => tool.category === "lines") },
   { category: "channels", label: "Channels", tools: DRAWING_TOOLS.filter((tool) => tool.category === "channels") },
   { category: "cycles", label: "Cycles", tools: DRAWING_TOOLS.filter((tool) => tool.category === "cycles") },
+  { category: "brushes", label: "Brushes", tools: DRAWING_TOOLS.filter((tool) => tool.category === "brushes") },
+  { category: "arrows", label: "Arrows", tools: DRAWING_TOOLS.filter((tool) => tool.category === "arrows") },
+  { category: "shapes", label: "Shapes", tools: DRAWING_TOOLS.filter((tool) => tool.category === "shapes") },
+  { category: "annotations", label: "Text and Notes", tools: DRAWING_TOOLS.filter((tool) => tool.category === "annotations") },
 ];
 
 const BY_TYPE = new Map(DRAWING_TOOLS.map((tool) => [tool.type, tool]));
@@ -67,6 +103,14 @@ export function drawingDefaultStyle(category: DrawingCategory): DrawingStyle {
       ...DEFAULT_DRAWING_STYLE,
       fillColor: "#2962ff",
       fillOpacity: 0.18,
+    };
+  }
+  if (category === "brushes") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      width: 12,
+      fillColor: undefined,
+      fillOpacity: 0,
     };
   }
   if (category === "cycles") {

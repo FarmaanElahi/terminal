@@ -35,6 +35,36 @@ export type DrawingPrimitive =
       color?: string;
     }
   | {
+      kind: "box";
+      rect: DrawingRect;
+      fill?: boolean;
+    }
+  | {
+      kind: "ellipse";
+      center: DrawingPoint;
+      rx: number;
+      ry: number;
+      rotation: number;
+    }
+  | {
+      kind: "arc";
+      center: DrawingPoint;
+      radius: number;
+      startAngle: number;
+      endAngle: number;
+    }
+  | {
+      kind: "glyph";
+      points: DrawingPoint[];
+    }
+  | {
+      kind: "bubble";
+      rect: DrawingRect;
+      tail: DrawingPoint | null;
+      text: string;
+      align: "left" | "center" | "right";
+    }
+  | {
       kind: "arrow";
       tip: DrawingPoint;
       angle: number;
@@ -282,12 +312,275 @@ export function buildDrawingGeometry(
       }
       break;
     }
+    case "brush":
+    case "highlighter": {
+      if (anchors.length >= 2) {
+        primitives.push({ kind: "polyline", points: anchors, closed: false });
+      }
+      break;
+    }
+    case "arrow": {
+      const [a, b] = anchors;
+      if (a && b) {
+        addLine(a, b);
+        const angle = Math.atan2(b.y - a.y, b.x - a.x);
+        primitives.push({ kind: "arrow", tip: b, angle, size: 9 });
+      }
+      break;
+    }
+    case "arrow-mark-up":
+    case "arrow-mark-down": {
+      const point = anchors[0];
+      if (point) {
+        const down = drawing.type === "arrow-mark-down";
+        const direction = down ? -1 : 1;
+        primitives.push({
+          kind: "glyph",
+          points: [
+            { x: point.x, y: point.y },
+            { x: point.x - 5, y: point.y + 11 * direction },
+            { x: point.x + 5, y: point.y + 11 * direction },
+          ],
+        });
+      }
+      break;
+    }
+    case "rectangle": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const rect = rectFromPoints(a, b);
+        primitives.push({ kind: "box", rect, fill: true });
+        geometryFill(geometry, polygonFromRect(rect));
+      }
+      break;
+    }
+    case "rotated-rectangle": {
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        const corners = rotatedRectangle(a, b, c);
+        primitives.push({ kind: "polyline", points: corners, closed: true });
+        geometryFill(geometry, corners);
+      }
+      break;
+    }
+    case "path": {
+      if (anchors.length >= 2) {
+        primitives.push({ kind: "polyline", points: anchors, closed: false });
+        const last = anchors[anchors.length - 1];
+        const previous = anchors[anchors.length - 2];
+        if (last && previous) {
+          primitives.push({
+            kind: "arrow",
+            tip: last,
+            angle: Math.atan2(last.y - previous.y, last.x - previous.x),
+            size: 9,
+          });
+        }
+      }
+      break;
+    }
+    case "polyline": {
+      if (anchors.length >= 2) {
+        primitives.push({ kind: "polyline", points: anchors, closed: false });
+      }
+      break;
+    }
+    case "circle": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const radius = Math.hypot(b.x - a.x, b.y - a.y);
+        primitives.push({ kind: "ellipse", center: a, rx: radius, ry: radius, rotation: 0 });
+      }
+      break;
+    }
+    case "ellipse": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const rect = rectFromPoints(a, b);
+        primitives.push({
+          kind: "ellipse",
+          center: { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 },
+          rx: Math.abs(rect.right - rect.left) / 2,
+          ry: Math.abs(rect.bottom - rect.top) / 2,
+          rotation: 0,
+        });
+      }
+      break;
+    }
+    case "triangle": {
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        primitives.push({ kind: "polyline", points: [a, b, c], closed: true });
+        geometryFill(geometry, [a, b, c]);
+      }
+      break;
+    }
+    case "arc": {
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        primitives.push({
+          kind: "arc",
+          center: a,
+          radius: Math.hypot(b.x - a.x, b.y - a.y),
+          startAngle: Math.atan2(b.y - a.y, b.x - a.x),
+          endAngle: Math.atan2(c.y - a.y, c.x - a.x),
+        });
+      }
+      break;
+    }
+    case "curve": {
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        const points: DrawingPoint[] = [];
+        for (let index = 0; index <= 32; index += 1) {
+          const t = index / 32;
+          const mt = 1 - t;
+          points.push({
+            x: mt * mt * a.x + 2 * mt * t * b.x + t * t * c.x,
+            y: mt * mt * a.y + 2 * mt * t * b.y + t * t * c.y,
+          });
+        }
+        primitives.push({ kind: "polyline", points, closed: false });
+      }
+      break;
+    }
+    case "double-curve": {
+      const [a, b, c, d] = anchors;
+      if (a && b && c && d) {
+        const points: DrawingPoint[] = [];
+        for (let index = 0; index <= 48; index += 1) {
+          const t = index / 48;
+          const mt = 1 - t;
+          points.push({
+            x: mt ** 3 * a.x + 3 * mt * mt * t * b.x + 3 * mt * t * t * c.x + t ** 3 * d.x,
+            y: mt ** 3 * a.y + 3 * mt * mt * t * b.y + 3 * mt * t * t * c.y + t ** 3 * d.y,
+          });
+        }
+        primitives.push({ kind: "polyline", points, closed: false });
+      }
+      break;
+    }
+    case "text": {
+      const point = anchors[0];
+      if (point) {
+        primitives.push({
+          kind: "text",
+          x: point.x,
+          y: point.y,
+          text: drawing.text ?? "Text",
+          align: "left",
+          color: style.textColor ?? style.color,
+        });
+      }
+      break;
+    }
+    case "note": {
+      const point = anchors[0];
+      if (point) {
+        const text = drawing.text ?? "Note";
+        const rect = textRect(point.x - 60, point.y - 28, text);
+        primitives.push({ kind: "bubble", rect, tail: point, text, align: "left" });
+      }
+      break;
+    }
+    case "price-note": {
+      const point = anchors[0];
+      if (point) {
+        const price = drawing.anchors[0]?.price ?? 0;
+        const text = price.toFixed(2);
+        const rect = textRect(point.x + 12, point.y - 12, text);
+        primitives.push({ kind: "bubble", rect, tail: point, text, align: "center" });
+      }
+      break;
+    }
+    case "pin": {
+      const point = anchors[0];
+      if (point) {
+        primitives.push({
+          kind: "glyph",
+          points: [
+            { x: point.x, y: point.y },
+            { x: point.x - 6, y: point.y - 12 },
+            { x: point.x + 6, y: point.y - 12 },
+          ],
+        });
+        primitives.push({
+          kind: "text",
+          x: point.x + 8,
+          y: point.y - 12,
+          text: drawing.text ?? "Pin",
+          align: "left",
+          color: style.textColor ?? style.color,
+        });
+      }
+      break;
+    }
+    case "callout":
+    case "comment": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const text = drawing.text ?? (drawing.type === "comment" ? "Comment" : "Callout");
+        const rect = textRect(b.x - 70, b.y - 24, text);
+        primitives.push({ kind: "bubble", rect, tail: a, text, align: "left" });
+      }
+      break;
+    }
+    case "price-level": {
+      const point = anchors[0];
+      if (point) {
+        addLine({ x: clip.left, y: point.y }, { x: clip.right, y: point.y });
+        primitives.push({
+          kind: "text",
+          x: clip.left + 8,
+          y: point.y - 6,
+          text: drawing.text ?? (drawing.anchors[0]?.price.toFixed(2) ?? "Level"),
+          align: "left",
+          color: style.textColor ?? style.color,
+        });
+      }
+      break;
+    }
+    case "signpost": {
+      const [a, b] = anchors;
+      if (a && b) {
+        addLine({ x: a.x, y: a.y }, { x: b.x, y: b.y });
+        const text = drawing.text ?? "Signpost";
+        const rect = textRect(b.x - 50, b.y - 20, text);
+        primitives.push({ kind: "bubble", rect, tail: b, text, align: "left" });
+      }
+      break;
+    }
+    case "flag-mark": {
+      const point = anchors[0];
+      if (point) {
+        primitives.push({
+          kind: "glyph",
+          points: [
+            { x: point.x, y: point.y },
+            { x: point.x, y: point.y - 20 },
+            { x: point.x + 18, y: point.y - 15 },
+            { x: point.x, y: point.y - 9 },
+          ],
+        });
+        if (drawing.text) {
+          primitives.push({
+            kind: "text",
+            x: point.x + 22,
+            y: point.y - 12,
+            text: drawing.text,
+            align: "left",
+            color: style.textColor ?? style.color,
+          });
+        }
+      }
+      break;
+    }
     default:
       break;
   }
 
   geometry.primitives = primitives;
-  geometry.handles = anchors;
+  geometry.handles = drawing.type === "brush" || drawing.type === "highlighter" ? [] : anchors;
   if (options.provisional) {
     geometry.handles = anchors.slice(0, 1);
   }
@@ -338,6 +631,49 @@ function regressionLine(
     { x: firstX, y: yAt(firstX) },
     { x: lastX, y: yAt(lastX) },
   ];
+}
+
+function rectFromPoints(a: DrawingPoint, b: DrawingPoint): DrawingRect {
+  return {
+    left: Math.min(a.x, b.x),
+    top: Math.min(a.y, b.y),
+    right: Math.max(a.x, b.x),
+    bottom: Math.max(a.y, b.y),
+  };
+}
+
+function polygonFromRect(rect: DrawingRect): DrawingPoint[] {
+  return [
+    { x: rect.left, y: rect.top },
+    { x: rect.right, y: rect.top },
+    { x: rect.right, y: rect.bottom },
+    { x: rect.left, y: rect.bottom },
+  ];
+}
+
+function rotatedRectangle(a: DrawingPoint, b: DrawingPoint, c: DrawingPoint): DrawingPoint[] {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const nx = -dy / length;
+  const ny = dx / length;
+  const width = (c.x - a.x) * nx + (c.y - a.y) * ny;
+  const off = { x: nx * width, y: ny * width };
+  return [
+    a,
+    b,
+    { x: b.x + off.x, y: b.y + off.y },
+    { x: a.x + off.x, y: a.y + off.y },
+  ];
+}
+
+function textRect(x: number, y: number, text: string): DrawingRect {
+  return {
+    left: x,
+    top: y,
+    right: x + Math.max(48, text.length * 7 + 16),
+    bottom: y + 22,
+  };
 }
 
 function clipSegment(a: DrawingPoint, b: DrawingPoint, rect: DrawingRect): [DrawingPoint, DrawingPoint] | null {
@@ -428,8 +764,56 @@ export function drawingAtPoint(
       const width = primitive.text.length * 6;
       if (Math.abs(point.x - primitive.x) <= width / 2 && Math.abs(point.y - primitive.y) <= 8) return true;
     }
+    if (primitive.kind === "box" && pointInRect(point, primitive.rect)) return true;
+    if (primitive.kind === "bubble" && pointInRect(point, primitive.rect)) return true;
+    if (primitive.kind === "glyph" && pointInPolygon(point, primitive.points)) return true;
+    if (primitive.kind === "ellipse") {
+      const dx = (point.x - primitive.center.x) / Math.max(1, primitive.rx);
+      const dy = (point.y - primitive.center.y) / Math.max(1, primitive.ry);
+      if (Math.abs(Math.hypot(dx, dy) - 1) <= tolerance / Math.max(1, Math.min(primitive.rx, primitive.ry))) return true;
+    }
+    if (primitive.kind === "arc") {
+      const distance = Math.hypot(point.x - primitive.center.x, point.y - primitive.center.y);
+      if (Math.abs(distance - primitive.radius) <= tolerance) {
+        const angle = Math.atan2(point.y - primitive.center.y, point.x - primitive.center.x);
+        if (angleBetween(angle, primitive.startAngle, primitive.endAngle)) return true;
+      }
+    }
   }
   return false;
+}
+
+function pointInRect(point: DrawingPoint, rect: DrawingRect): boolean {
+  return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+}
+
+function pointInPolygon(point: DrawingPoint, points: readonly DrawingPoint[]): boolean {
+  let inside = false;
+  for (let index = 0, previous = points.length - 1; index < points.length; previous = index, index += 1) {
+    const a = points[index];
+    const b = points[previous];
+    if (!a || !b) continue;
+    if (
+      (a.y > point.y) !== (b.y > point.y) &&
+      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y || 1e-9) + a.x
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function angleBetween(angle: number, start: number, end: number): boolean {
+  const normalize = (value: number): number => {
+    let result = value;
+    while (result < 0) result += Math.PI * 2;
+    while (result >= Math.PI * 2) result -= Math.PI * 2;
+    return result;
+  };
+  const a = normalize(angle);
+  const s = normalize(start);
+  const e = normalize(end);
+  return s <= e ? a >= s && a <= e : a >= s || a <= e;
 }
 
 export function projectAnchor(anchor: DrawingAnchor, projection: DrawingProjection): DrawingPoint {

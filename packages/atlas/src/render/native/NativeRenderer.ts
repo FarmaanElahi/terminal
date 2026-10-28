@@ -16,9 +16,7 @@ import type {
   RendererLayout,
   RendererPaneLayout,
   RendererPaneScale,
-  RendererPriceLabelOptions,
   RendererScaleMode,
-  RendererSettingsPatch,
   RendererSettingsSnapshot,
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
@@ -130,7 +128,7 @@ export class NativeRenderer implements IChartRenderer {
   private crosshair: NativeCrosshair | null = null;
   private pinchScale = 1;
   private readonly paneHeights = new Map<string, number>();
-  private readonly settings = new RendererSettings();
+  private settings = new RendererSettings();
   private axisDrag: {
     paneId: string;
     startY: number;
@@ -257,22 +255,13 @@ export class NativeRenderer implements IChartRenderer {
     this.zoom(factor, anchorX);
   }
 
-  setPriceLabelOptions(options: Partial<RendererPriceLabelOptions>): void {
-    this.settings.update({ priceLabels: options });
-    if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
-  }
-
-  getPriceLabelOptions(): RendererPriceLabelOptions {
-    return { ...this.settings.priceLabels };
-  }
-
   getSettings(): RendererSettingsSnapshot {
     return this.settings.toJSON();
   }
 
-  setSettings(settings: RendererSettingsPatch): void {
+  setSettings(settings: RendererSettingsSnapshot): void {
     const previousTheme = this.settings.theme;
-    this.settings.update(settings);
+    this.settings = RendererSettings.fromJSON(settings);
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
     if (previousTheme !== this.settings.theme) {
       this.events.emit("theme:changed", { theme: this.settings.theme });
@@ -505,7 +494,7 @@ export class NativeRenderer implements IChartRenderer {
 
   setTheme(theme: AtlasTheme): void {
     if (this.settings.theme === theme) return;
-    this.settings.update({ theme });
+    this.settings.theme = theme;
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
     this.events.emit("theme:changed", { theme });
   }

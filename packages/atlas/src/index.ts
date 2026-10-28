@@ -41,7 +41,6 @@ export type {
   RendererPaneRect,
   RendererPaneScale,
   RendererPriceLabelOptions,
-  RendererSettingsPatch,
   RendererSettingsSnapshot,
   RendererPoint,
   RendererRect,

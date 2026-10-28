@@ -16,11 +16,11 @@ describe("RendererSettings", () => {
     });
   });
 
-  it("updates and clears the optional last-price color", () => {
+  it("sets and clears the optional last-price color", () => {
     const settings = new RendererSettings();
-    settings.update({ priceLabels: { lastPriceColor: "#000000" } });
+    settings.lastPriceColor = "#000000";
     expect(settings.priceLabels.lastPriceColor).toBe("#000000");
-    settings.update({ priceLabels: { lastPriceColor: undefined } });
+    settings.lastPriceColor = undefined;
     expect(settings.priceLabels.lastPriceColor).toBeUndefined();
   });
 
@@ -48,14 +48,11 @@ describe("RendererSettings", () => {
   });
 
   it("round-trips through JSON", () => {
-    const source = new RendererSettings({
-      theme: "light",
-      priceLabels: {
-        lastPriceLineVisible: false,
-        lastPriceColor: "#ff00aa",
-        lastPriceLineStyle: "dashed",
-      },
-    });
+    const source = new RendererSettings();
+    source.theme = "light";
+    source.lastPriceLineVisible = false;
+    source.lastPriceColor = "#ff00aa";
+    source.lastPriceLineStyle = "dashed";
     const restored = RendererSettings.fromJSON(JSON.parse(JSON.stringify(source)));
     expect(restored.toJSON()).toEqual(source.toJSON());
   });

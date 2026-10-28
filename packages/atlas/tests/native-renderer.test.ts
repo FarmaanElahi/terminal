@@ -437,18 +437,22 @@ plot(ta.rsi(close, 14), "RSI")
     );
     renderer.flush();
 
-    expect(renderer.getPriceLabelOptions()).toMatchObject({
+    expect(renderer.getSettings().priceLabels).toMatchObject({
       lastPriceLineVisible: true,
       lastPriceLabelVisible: true,
       lastPriceLineStyle: "dotted",
       indicatorValuesVisible: true,
     });
-    renderer.setPriceLabelOptions({
-      lastPriceLineVisible: false,
-      lastPriceLabelVisible: false,
-      lastPriceColor: "#123456",
-      lastPriceLineStyle: "dotted",
-      indicatorValuesVisible: false,
+    const settings = renderer.getSettings();
+    renderer.setSettings({
+      ...settings,
+      priceLabels: {
+        ...settings.priceLabels,
+        lastPriceLineVisible: false,
+        lastPriceLabelVisible: false,
+        lastPriceColor: "#123456",
+        indicatorValuesVisible: false,
+      },
     });
     renderer.flush();
     expect(backend.frames.at(-1)?.labels).toEqual({
@@ -459,7 +463,9 @@ plot(ta.rsi(close, 14), "RSI")
       indicatorValuesVisible: false,
     });
 
-    renderer.setSettings({ theme: "light" });
+    const light = renderer.getSettings();
+    light.theme = "light";
+    renderer.setSettings(light);
     expect(renderer.theme).toBe("light");
     expect(renderer.getSettings().theme).toBe("light");
     renderer.destroy();

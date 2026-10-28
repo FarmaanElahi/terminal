@@ -2,21 +2,12 @@ import type { AtlasTheme } from "../core/types.js";
 import type { LineStyle } from "../core/indicator/model/series.js";
 import type {
   RendererPriceLabelOptions,
-  RendererSettingsPatch,
   RendererSettingsSnapshot,
 } from "../core/ports/IChartRenderer.js";
 
 export type {
   RendererPriceLabelOptions,
-  RendererSettingsPatch,
   RendererSettingsSnapshot,
-};
-
-const DEFAULT_PRICE_LABELS: RendererPriceLabelOptions = {
-  lastPriceLineVisible: true,
-  lastPriceLabelVisible: true,
-  lastPriceLineStyle: "dotted",
-  indicatorValuesVisible: true,
 };
 
 const LINE_STYLES: readonly LineStyle[] = ["solid", "dashed", "dotted"];
@@ -32,10 +23,6 @@ export class RendererSettings {
   private _lastPriceColor: string | undefined;
   private _lastPriceLineStyle: LineStyle = "dotted";
   private _indicatorValuesVisible = true;
-
-  constructor(initial: RendererSettingsPatch = {}) {
-    this.update(initial);
-  }
 
   get theme(): AtlasTheme {
     return this._theme;
@@ -96,31 +83,6 @@ export class RendererSettings {
     };
   }
 
-  update(patch: RendererSettingsPatch): this {
-    if (patch.theme === "dark" || patch.theme === "light") {
-      this.theme = patch.theme;
-    }
-    const labels = patch.priceLabels;
-    if (labels) {
-      if (typeof labels.lastPriceLineVisible === "boolean") {
-        this.lastPriceLineVisible = labels.lastPriceLineVisible;
-      }
-      if (typeof labels.lastPriceLabelVisible === "boolean") {
-        this.lastPriceLabelVisible = labels.lastPriceLabelVisible;
-      }
-      if (typeof labels.indicatorValuesVisible === "boolean") {
-        this.indicatorValuesVisible = labels.indicatorValuesVisible;
-      }
-      if (isLineStyle(labels.lastPriceLineStyle)) {
-        this.lastPriceLineStyle = labels.lastPriceLineStyle;
-      }
-      if ("lastPriceColor" in labels) {
-        this.lastPriceColor = labels.lastPriceColor;
-      }
-    }
-    return this;
-  }
-
   toJSON(): RendererSettingsSnapshot {
     return {
       version: 1,
@@ -155,10 +117,22 @@ export class RendererSettings {
         priceLabels.lastPriceColor = labels.lastPriceColor;
       }
     }
-    return new RendererSettings({
-      ...(theme ? { theme } : {}),
-      priceLabels,
-    });
+    const settings = new RendererSettings();
+    if (theme) settings.theme = theme;
+    if (typeof priceLabels.lastPriceLineVisible === "boolean") {
+      settings.lastPriceLineVisible = priceLabels.lastPriceLineVisible;
+    }
+    if (typeof priceLabels.lastPriceLabelVisible === "boolean") {
+      settings.lastPriceLabelVisible = priceLabels.lastPriceLabelVisible;
+    }
+    if (typeof priceLabels.indicatorValuesVisible === "boolean") {
+      settings.indicatorValuesVisible = priceLabels.indicatorValuesVisible;
+    }
+    if (priceLabels.lastPriceLineStyle) {
+      settings.lastPriceLineStyle = priceLabels.lastPriceLineStyle;
+    }
+    if (priceLabels.lastPriceColor) settings.lastPriceColor = priceLabels.lastPriceColor;
+    return settings;
   }
 }
 

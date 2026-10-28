@@ -1,9 +1,7 @@
 import type {
   IChartRenderer,
   RendererCapabilities,
-  RendererPriceLabelOptions,
   RendererScaleMode,
-  RendererSettingsPatch,
   RendererSettingsSnapshot,
 } from "../ports/IChartRenderer.js";
 import type { AtlasTheme } from "../types.js";
@@ -51,20 +49,11 @@ export class RendererController {
     return this;
   }
 
-  setPriceLabelOptions(options: Partial<RendererPriceLabelOptions>): this {
-    this.renderer.setPriceLabelOptions?.(options);
-    return this;
-  }
-
-  getPriceLabelOptions(): RendererPriceLabelOptions | null {
-    return this.renderer.getPriceLabelOptions?.() ?? null;
-  }
-
   getSettings(): RendererSettingsSnapshot | null {
     return this.renderer.getSettings?.() ?? null;
   }
 
-  setSettings(settings: RendererSettingsPatch): this {
+  setSettings(settings: RendererSettingsSnapshot): this {
     this.renderer.setSettings?.(settings);
     return this;
   }

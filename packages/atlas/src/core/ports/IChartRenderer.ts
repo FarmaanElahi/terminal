@@ -40,12 +40,6 @@ export interface RendererSettingsSnapshot {
   priceLabels: RendererPriceLabelOptions;
 }
 
-/** Partial update accepted by the renderer settings surface. */
-export interface RendererSettingsPatch {
-  theme?: AtlasTheme;
-  priceLabels?: Partial<RendererPriceLabelOptions>;
-}
-
 export interface RendererPoint {
   x: number;
   y: number;
@@ -236,10 +230,8 @@ export interface IChartRenderer {
   getScaleMode?(paneId: string): RendererScaleMode | null;
   setScaleRange?(paneId: string, min: number, max: number): void;
   resetScale?(paneId: string): void;
-  setPriceLabelOptions?(options: Partial<RendererPriceLabelOptions>): void;
-  getPriceLabelOptions?(): RendererPriceLabelOptions;
   getSettings?(): RendererSettingsSnapshot;
-  setSettings?(settings: RendererSettingsPatch): void;
+  setSettings?(settings: RendererSettingsSnapshot): void;
 
   // Hit-testing: studies, drawings, alerts.
   drawingAt?(point: RendererPoint): string | null;

@@ -217,7 +217,7 @@ function createCandles(plot: PinePlot, ctx: OutputContext): CandleSeries | null 
     id,
     title: plot.title ?? plot.key,
     paneId: ctx.paneId,
-    kind: plotStyle(plot) === "ohlc" ? "bar" : "candle",
+    kind: plotStyle(plot) === "candle" ? "candle" : "bar",
     bars: valid,
     style: {
       up: normColor(plot.options.colorup) ?? normColor(plot.options.color) ?? "#089981",
@@ -244,7 +244,7 @@ function createMarkers(plot: PinePlot, ctx: OutputContext): MarkerSeries | null 
   const offset = Math.trunc(asNumber(plot.options.offset) ?? 0);
   const step = interval(ctx.bars);
   const markers: MarkerPoint[] = [];
-  const shape = markerShape(plot.options.shape);
+  const configuredShape = asString(plot.options.shape);
   const position = markerPosition(plot.options.location);
   for (const point of plot.data) {
     if (point.value === false || point.value === null || point.value === 0) continue;
@@ -252,6 +252,8 @@ function createMarkers(plot: PinePlot, ctx: OutputContext): MarkerSeries | null 
     if (baseIndex === undefined) continue;
     const target = baseIndex + offset;
     if (target < 0) continue;
+    const numeric = finiteNumber(point.value);
+    const shape = markerShape(configuredShape ?? (numeric !== null && numeric < 0 ? "arrowdown" : "arrowup"));
     const text = asString(point.options?.text) ?? asString(point.options?.char) ?? asString(plot.options.text);
     const color = pointColor(point) ?? normColor(plot.options.color) ?? DEFAULT_COLOR;
     markers.push({
@@ -655,7 +657,7 @@ export function toNativeOutput(
       }
       continue;
     }
-    if (style === "candle" || style === "ohlc") {
+    if (style === "candle" || style === "ohlc" || style === "bar") {
       const candles = createCandles(plot, ctx);
       if (candles) {
         series.push(candles);

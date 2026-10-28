@@ -269,6 +269,37 @@ plot(ta.sma(close, len), "SMA")
     engine.destroy();
   });
 
+  it("puts a non-overlay PineTS script in a study pane", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const library = new PineSourceLibrary().set("rsi", `//@version=6
+indicator("Pine RSI", overlay=false)
+plot(ta.rsi(close, 14), "RSI")
+`);
+    const pine = new PineEngine({ sourceResolver: library.resolve, streamIntervalMs: 16 });
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [pine],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+    const emitted = new Promise<void>((resolve) => {
+      engine.events.on("indicator:output", () => resolve());
+    });
+    await engine.addScriptIndicator("pine", { engine: "pine", scriptId: "rsi" });
+    await emitted;
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    expect(frame?.panes).toHaveLength(2);
+    expect(frame?.panes[1]?.kind).toBe("study");
+    expect(frame?.indicators[0]?.paneId).toContain("study:");
+    engine.destroy();
+  });
+
   it("detaches keyboard input on unmount", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

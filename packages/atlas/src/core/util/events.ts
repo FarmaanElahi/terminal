@@ -9,6 +9,7 @@ import type {
 } from "../types.js";
 import type { IndicatorStatus } from "../ports/IChartRenderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
+import type { EngineAlert, EngineWarning } from "../ports/ScriptingEngine.js";
 
 export type Unsubscribe = () => void;
 
@@ -28,6 +29,8 @@ export interface AtlasEventMap {
   "indicator:output": { id: string; output: NativeIndicatorOutput };
   "indicator:data": { id: string; data: unknown };
   "indicator:status": { id: string; status: IndicatorStatus };
+  "indicator:warning": { id: string; warning: EngineWarning };
+  "indicator:alert": { id: string; alert: EngineAlert };
 }
 
 type Listener<T> = (payload: T) => void;

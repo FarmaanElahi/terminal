@@ -438,6 +438,12 @@ export class EngineOrchestrator {
     };
     const handlers: ExecutionHandlers = {
       onOutput: applyOutput,
+      onWarning: (warning) => {
+        this.events.emit("indicator:warning", { id, warning });
+      },
+      onAlert: (alert) => {
+        this.events.emit("indicator:alert", { id, alert });
+      },
       onError: (error) => {
         record.started = false;
         record.session = null;

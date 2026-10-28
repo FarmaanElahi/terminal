@@ -682,6 +682,37 @@ export function toNativeOutput(
     }
   }
 
+  if (run.trades?.length) {
+    const markers: MarkerPoint[] = [];
+    for (const trade of run.trades) {
+      markers.push({
+        time: trade.entryTime,
+        position: trade.side === "long" ? "belowBar" : "aboveBar",
+        shape: trade.side === "long" ? "arrowUp" : "arrowDown",
+        color: trade.side === "long" ? "#089981" : "#f23645",
+        text: trade.side === "long" ? "Long" : "Short",
+      });
+      if (trade.exitTime !== undefined) {
+        markers.push({
+          time: trade.exitTime,
+          position: trade.side === "long" ? "aboveBar" : "belowBar",
+          shape: trade.side === "long" ? "arrowDown" : "arrowUp",
+          color: "#787b86",
+          text: "Exit",
+        });
+      }
+    }
+    if (markers.length) {
+      series.push({
+        id: ids.next("marker", "trades", "strategy"),
+        title: "Trades",
+        paneId,
+        kind: "markers",
+        markers,
+      });
+    }
+  }
+
   return {
     output: {
       series,

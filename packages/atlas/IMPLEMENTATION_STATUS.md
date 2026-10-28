@@ -45,6 +45,8 @@ Constraints:
 - Volume and VPVR render on the main price pane.
 - Gestures update the viewport and pane scale directly; there is no eased viewport animation.
 - Candles use our device-pixel candle geometry.
+- Each pane supports price, logarithmic, and percent scale modes, manual ranges, right-axis dragging, and study-pane height resizing.
+- Touch input includes fling, long-press, and a right-edge axis-sheet gesture; gestures update state directly without a viewport animator.
 - PineTS runs in-package through `PineEngine` or `PineWorkerEngine`; scripts use the same scene mount/update/remove path as native indicators.
 - Pine output currently covers plots/candles, fills, levels, backgrounds, markers, bar colors, labels/lines/boxes/polylines/linefills/tables, alerts, and strategy context.
 - Pine source libraries, import resolution, footprint gateways, secondary-series fetches, and worker execution are exposed from the Atlas package.

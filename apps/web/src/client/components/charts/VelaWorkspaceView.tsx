@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { VelaWorkspace } from "@luxalgo/vela/workspace";
 import type { Vela } from "@luxalgo/vela";
-import { VELA_WORKSPACE_OPTIONS, velaTheme } from "./config";
-import { useLayoutStore } from "../../stores/layout-store";
+import { VELA_WORKSPACE_OPTIONS } from "./config";
 import { enableScrollBackHistory } from "./history-loader";
 import { registerChartPlugins } from "./plugins";
 
 registerChartPlugins();
+
+/** Vela canonicalizes calendar timeframes to minutes; the provider expects calendar ids. */
+function normalizeChartTimeframe(timeframe: string): string {
+  if (timeframe === "1440") return "1D";
+  if (timeframe === "10080") return "1W";
+  if (timeframe === "43200") return "1M";
+  return timeframe;
+}
 
 /**
  * Mounts the Vela WORKSPACE edge to edge.
@@ -20,8 +27,6 @@ registerChartPlugins();
  */
 export function VelaWorkspaceView(): React.ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const workspaceRef = useRef<VelaWorkspace | null>(null);
-  const appTheme = useLayoutStore((state) => state.theme);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,17 +38,23 @@ export function VelaWorkspaceView(): React.ReactElement {
     const decorated = new WeakSet<Vela>();
 
     try {
-      const instance = new VelaWorkspace(host, {
-        ...VELA_WORKSPACE_OPTIONS,
-        theme: velaTheme(useLayoutStore.getState().theme),
-      });
+      const instance = new VelaWorkspace(host, VELA_WORKSPACE_OPTIONS);
       workspace = instance;
-      workspaceRef.current = instance;
 
       const decorate = (chart: Vela): void => {
         if (decorated.has(chart)) return;
         decorated.add(chart);
 
+        const normalizeTimeframe = (): void => {
+          const current = chart.market.timeframe ?? "";
+          const next = normalizeChartTimeframe(current);
+          if (next !== current) {
+            void chart.setMarket({ timeframe: next });
+          }
+        };
+
+        normalizeTimeframe();
+        disposers.push(chart.on("market:changed", normalizeTimeframe));
         disposers.push(
           enableScrollBackHistory(chart, { initialBars: VELA_WORKSPACE_OPTIONS.bars ?? 500 }),
         );
@@ -67,14 +78,9 @@ export function VelaWorkspaceView(): React.ReactElement {
 
     return () => {
       for (const dispose of disposers) dispose();
-      workspaceRef.current = null;
       workspace?.destroy();
     };
   }, []);
-
-  useEffect(() => {
-    workspaceRef.current?.setTheme(velaTheme(appTheme));
-  }, [appTheme]);
 
   return (
     <div className="relative h-full w-full">

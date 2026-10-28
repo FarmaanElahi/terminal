@@ -29,7 +29,6 @@ export function VelaWorkspaceView(): React.ReactElement {
     if (!host) return;
 
     let workspace: VelaWorkspace | null = null;
-    let disposed = false;
     const disposers: Array<() => void> = [];
     const decorated = new WeakSet<Vela>();
 
@@ -58,22 +57,6 @@ export function VelaWorkspaceView(): React.ReactElement {
         }),
       );
 
-      // Canvas text does not reflow when a webfont finishes loading. Load the
-      // weights the chart uses, then repaint so indicator drawings pick up Inter.
-      void (async () => {
-        try {
-          await Promise.all([
-            document.fonts.load('12px "Inter"'),
-            document.fonts.load('600 12px "Inter"'),
-            document.fonts.load('bold 12px "Inter"'),
-          ]);
-        } catch {
-          // Fall through to a repaint; the chart keeps its fallback stack.
-        }
-        if (disposed) return;
-        for (const cell of instance.cells()) cell.chart.resize();
-      })();
-
       // Dev-only handle for the /charts spike (headless checks, console poking).
       if (import.meta.env.DEV) {
         (window as unknown as { __velaWorkspace?: VelaWorkspace }).__velaWorkspace = instance;
@@ -83,7 +66,6 @@ export function VelaWorkspaceView(): React.ReactElement {
     }
 
     return () => {
-      disposed = true;
       for (const dispose of disposers) dispose();
       workspaceRef.current = null;
       workspace?.destroy();

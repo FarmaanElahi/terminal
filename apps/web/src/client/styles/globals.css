@@ -184,11 +184,17 @@
 
 
 /* ─── Vela chart text ────────────────────────────────────────────── */
-/* Vela's legend/axis chrome hardcodes a system font; keep it on the app font. */
+/*
+ * Vela's indicator legend container hardcodes
+ * `-apple-system, Segoe UI, sans-serif` internally instead of using
+ * `--vela-font`. Keep the legend on the terminal font so the indicator
+ * title/values match the rest of the chart chrome.
+ */
 [data-vela-pane] {
   font-family: var(--font-sans) !important;
 }
 
+/* Vela's price-axis scale buttons also hardcode the system stack. */
 .vela-axis-btn {
   font-family: var(--font-sans) !important;
 }

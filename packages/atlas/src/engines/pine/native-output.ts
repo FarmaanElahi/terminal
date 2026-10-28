@@ -665,7 +665,7 @@ export function toNativeOutput(
       }
       continue;
     }
-    if (style.startsWith("drawing_") || style === "label") {
+    if (style.startsWith("drawing_") || style === "label" || style === "linefill" || style === "table") {
       const drawings = createDrawings(plot, ctx);
       lines.push(...drawings.lines);
       boxes.push(...drawings.boxes);

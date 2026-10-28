@@ -116,6 +116,11 @@ b = plot(open, "Open")
 fill(a, b, color.new(color.blue, 80))
 hline(100, "Level")
 label.new(bar_index, high, "Label")
+l1 = line.new(bar_index - 1, low, bar_index, high)
+l2 = line.new(bar_index - 1, high, bar_index, low)
+linefill.new(l1, l2, color.new(color.blue, 70))
+var table t = table.new(position.top_right, 1, 1)
+table.cell(t, 0, 0, "Cell")
 `;
     const library = new PineSourceLibrary().set("scene", outputSource);
     const engine = new PineEngine({ sourceResolver: library.resolve });
@@ -125,5 +130,7 @@ label.new(bar_index, high, "Label")
     expect(result.output.fills?.length).toBe(1);
     expect(result.output.priceLines?.[0]?.price).toBe(100);
     expect(result.output.labels?.length).toBeGreaterThan(0);
+    expect(result.output.linefills?.length).toBeGreaterThan(0);
+    expect(result.output.tables?.length).toBeGreaterThan(0);
   });
 });

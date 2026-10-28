@@ -13,7 +13,8 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
-    "live:ticks": "node apps/web/scripts/watch-live-ticks.mjs"
+    "live:ticks": "node apps/web/scripts/watch-live-ticks.mjs",
+    "deploy": "pnpm --filter @terminal/web deploy"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
@@ -21,5 +22,10 @@
   },
   "dependencies": {
     "@opus-aether-ai/pine-transpiler": "^0.4.11"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "@luxalgo/vela@0.9.0": "patches/@luxalgo__vela@0.9.0.patch"
+    }
   }
 }

@@ -54,6 +54,14 @@ export const VELA_WORKSPACE_OPTIONS: VelaWorkspaceOptions = {
   // Vela itself never paginates on pan.
   bars: 1500,
   timezone: "exchange",
+  // The watermark label is a localization message, not a dedicated watermark-text
+  // option. Override it through the public i18n contract to show the ticker only.
+  messages: {
+    "widget.watermark.mark": "{symbol}",
+  },
+  // Restore the full workspace document from localStorage: layout, active cell,
+  // symbol/timeframe, chart style, drawings, indicators and sync settings.
+  persist: true,
   live: true,
   nativeBackend: "canvas2d",
   theme: { ...DARK_THEME, fontFamily: FONT_FAMILY },

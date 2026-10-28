@@ -32,7 +32,6 @@ import {
 } from "../../../core/drawing/text.js";
 import {
   DrawingSettingsToolbar,
-  type DrawingSettingsAnchor,
 } from "./DrawingToolbar.js";
 
 interface TextEditorLayout {
@@ -262,9 +261,8 @@ export class UserDrawingController implements IDrawingsRendererPort {
       });
       return true;
     }
-    const bounds = this.bounds(hit.drawing);
     const settings = this.ensureSettings();
-    if (bounds && settings) settings.sync(hit.drawing, bounds);
+    settings?.sync(hit.drawing);
     settings?.openFull();
     return true;
   }
@@ -381,12 +379,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
       this.settings?.close();
       return;
     }
-    const bounds = this.bounds(drawing);
-    if (!bounds) {
-      this.settings?.close();
-      return;
-    }
-    this.ensureSettings()?.sync(drawing, bounds);
+    this.ensureSettings()?.sync(drawing);
   }
 
   private ensureSettings(): DrawingSettingsToolbar | null {
@@ -401,60 +394,6 @@ export class UserDrawingController implements IDrawingsRendererPort {
       });
     }
     return this.settings;
-  }
-
-  private bounds(drawing: Drawing): DrawingSettingsAnchor | null {
-    const projection = this.deps.projection(drawing.paneId);
-    if (!projection) return null;
-    const geometry = buildDrawingGeometry(drawing, projection);
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    const add = (x: number, y: number): void => {
-      minX = Math.min(minX, x);
-      minY = Math.min(minY, y);
-      maxX = Math.max(maxX, x);
-      maxY = Math.max(maxY, y);
-    };
-
-    for (const primitive of geometry.primitives) {
-      if (primitive.kind === "line") {
-        add(primitive.a.x, primitive.a.y);
-        add(primitive.b.x, primitive.b.y);
-      } else if (primitive.kind === "polyline") {
-        for (const point of primitive.points) add(point.x, point.y);
-      } else if (primitive.kind === "text") {
-        add(primitive.x, primitive.y - 12);
-        add(primitive.x + Math.max(24, primitive.text.length * 6), primitive.y + 8);
-      } else if (primitive.kind === "box" || primitive.kind === "bubble") {
-        add(primitive.rect.left, primitive.rect.top);
-        add(primitive.rect.right, primitive.rect.bottom);
-      } else if (primitive.kind === "ellipse") {
-        add(primitive.center.x - primitive.rx, primitive.center.y - primitive.ry);
-        add(primitive.center.x + primitive.rx, primitive.center.y + primitive.ry);
-      } else if (primitive.kind === "arc") {
-        add(primitive.center.x - primitive.radius, primitive.center.y - primitive.radius);
-        add(primitive.center.x + primitive.radius, primitive.center.y + primitive.radius);
-      } else if (primitive.kind === "glyph") {
-        for (const point of primitive.points) add(point.x, point.y);
-      } else if (primitive.kind === "stamp") {
-        add(primitive.x - primitive.sizePx / 2, primitive.y - primitive.sizePx / 2);
-        add(primitive.x + primitive.sizePx / 2, primitive.y + primitive.sizePx / 2);
-      } else if (primitive.kind === "arrow") {
-        add(primitive.tip.x, primitive.tip.y);
-      }
-    }
-
-    for (const handle of geometry.handles) add(handle.x, handle.y);
-    if (!Number.isFinite(minX)) return null;
-    const pad = 6;
-    return {
-      left: minX - pad,
-      top: minY - pad,
-      width: Math.max(1, maxX - minX + pad * 2),
-      height: Math.max(1, maxY - minY + pad * 2),
-    };
   }
 
   private syncTextEditor(): void {

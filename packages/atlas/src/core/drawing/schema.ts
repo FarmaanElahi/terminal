@@ -86,8 +86,8 @@ const TEXT_STYLE_FIELDS: readonly DrawingSettingField[] = [
 ];
 
 const STAMP_FIELDS: readonly DrawingSettingField[] = [
-  { path: "glyph", label: "Glyph", kind: "select", group: "text", options: GLYPH_OPTIONS, compact: true },
-  { path: "size", label: "Size", kind: "select", group: "text", options: STAMP_SIZE_OPTIONS, compact: true },
+  { path: "glyph", label: "Glyph", kind: "select", group: "line", options: GLYPH_OPTIONS, compact: true },
+  { path: "size", label: "Size", kind: "select", group: "line", options: STAMP_SIZE_OPTIONS, compact: true },
   { path: "style.color", label: "Color", kind: "color", group: "line", icon: "stamp", compact: true },
 ];
 

@@ -47,7 +47,6 @@ export {
 } from "./render/native/drawings/DrawingToolbar.js";
 export type {
   DrawingSettingsActions,
-  DrawingSettingsAnchor,
   DrawingToolbarOptions,
 } from "./render/native/drawings/DrawingToolbar.js";
 export { IndicatorController } from "./core/controller/IndicatorController.js";

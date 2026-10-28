@@ -101,13 +101,6 @@ export class DrawingToolbar {
   }
 }
 
-export interface DrawingSettingsAnchor {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 export interface DrawingSettingsActions {
   edit(id: string, patch: DrawingsPatch): void;
   remove(id: string): void;
@@ -143,7 +136,6 @@ export class DrawingSettingsToolbar {
   private readonly theme: () => RendererThemeTokens;
   private readonly actions: DrawingSettingsActions;
   private current: Drawing | null = null;
-  private anchor: DrawingSettingsAnchor | null = null;
   private panel: HTMLElement | null = null;
   private panelBody: HTMLElement | null = null;
   private popover: HTMLElement | null = null;
@@ -189,14 +181,13 @@ export class DrawingSettingsToolbar {
     this.close();
   }
 
-  sync(drawing: Drawing, anchor: DrawingSettingsAnchor): void {
+  sync(drawing: Drawing): void {
     const bar = this.root.querySelector(".atlas-drawing-settings");
     if (this.current?.id !== drawing.id || !bar) {
       this.close();
       this.build(drawing);
     }
     this.current = drawing;
-    this.anchor = anchor;
     this.refreshBar();
     this.position();
   }
@@ -227,10 +218,6 @@ export class DrawingSettingsToolbar {
     this.closePanel();
     this.closePopover();
     this.current = null;
-    this.anchor = null;
-    // A custom drag position belongs to one selection. Do not make the next
-    // drawing's toolbar appear where the previous drawing's bar was left.
-    this.customPosition = null;
   }
 
   private closePanel(): void {
@@ -357,7 +344,8 @@ export class DrawingSettingsToolbar {
     const tabs = document.createElement("div");
     tabs.style.cssText =
       "display:flex;gap:12px;padding:8px 12px 0;border-bottom:1px solid " + theme.chip + ";";
-    for (const tab of SETTINGS_TABS) {
+    const available = availableTabs(drawingSettingsSchema(drawing.type).fields);
+    for (const tab of SETTINGS_TABS.filter((item) => available.includes(item.id))) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.settingsTab = tab.id;
@@ -608,82 +596,171 @@ export class DrawingSettingsToolbar {
   private widthControl(field: DrawingSettingField, drawing: Drawing): HTMLElement {
     const wrap = document.createElement("div");
     wrap.dataset.fieldPath = field.path;
-    wrap.style.cssText = "display:inline-flex;align-items:center;gap:2px;";
-    const min = Math.max(1, Math.round(field.min ?? 1));
-    const max = Math.max(min, Math.round(field.max ?? 4));
-    for (let value = min; value <= max; value += 1) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.width = String(value);
-      button.title = `${field.label} ${value}px`;
-      button.setAttribute("aria-label", button.title);
-      button.style.cssText =
-        "display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;" +
-        "border:1px solid transparent;border-radius:3px;background:transparent;cursor:pointer;padding:0;";
-      const line = document.createElement("span");
-      line.style.cssText =
-        `display:block;width:13px;height:${value}px;border-radius:2px;background:${this.theme().text};`;
-      button.appendChild(line);
-      button.addEventListener("pointerdown", (event) => event.stopPropagation());
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        this.refreshWidthControl(wrap, previewStyle(drawing, field.path, value));
-        this.actions.edit(drawing.id, patchForPath(field.path, value));
-      });
-      wrap.appendChild(button);
-    }
+    wrap.style.cssText = "display:inline-flex;align-items:center;";
+    const button = this.dropdownButton(field);
+    const preview = document.createElement("span");
+    preview.className = "atlas-width-preview";
+    preview.style.cssText = "display:block;width:14px;border-radius:2px;background:" + this.theme().text + ";";
+    const value = document.createElement("span");
+    value.className = "atlas-width-value";
+    value.style.cssText = "min-width:18px;text-align:left;";
+    button.append(preview, value, this.chevron());
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.openWidthDropdown(field, drawing, button, wrap);
+    });
+    wrap.appendChild(button);
     this.refreshWidthControl(wrap, drawing);
     return wrap;
   }
 
   private refreshWidthControl(wrap: HTMLElement, drawing: Drawing): void {
     const value = typeof drawing.style.width === "number" ? drawing.style.width : 2;
-    for (const button of wrap.querySelectorAll<HTMLButtonElement>("[data-width]")) {
-      const active = Number(button.dataset.width) === value;
-      button.style.background = active ? this.theme().chip : "transparent";
-      button.style.borderColor = active ? this.theme().muted : "transparent";
+    const preview = wrap.querySelector<HTMLElement>(".atlas-width-preview");
+    const label = wrap.querySelector<HTMLElement>(".atlas-width-value");
+    const button = wrap.querySelector<HTMLButtonElement>("button");
+    if (preview) preview.style.height = `${Math.max(1, value)}px`;
+    if (label) label.textContent = `${value}px`;
+    if (button) {
+      button.title = `Line width: ${value}px`;
+      button.setAttribute("aria-label", button.title);
     }
+  }
+
+  private openWidthDropdown(field: DrawingSettingField, drawing: Drawing, anchor: HTMLElement, wrap: HTMLElement): void {
+    this.closePopover();
+    const current = this.current?.id === drawing.id ? this.current : drawing;
+    const menu = this.dropdownMenu();
+    const min = Math.max(1, Math.round(field.min ?? 1));
+    const max = Math.max(min, Math.round(field.max ?? 4));
+    const selected = typeof current.style.width === "number" ? current.style.width : 2;
+    for (let value = min; value <= max; value += 1) {
+      const row = this.dropdownRow(`${value}px`, value === selected, () => {
+        this.refreshWidthControl(wrap, previewStyle(current, field.path, value));
+        this.actions.edit(current.id, patchForPath(field.path, value));
+        this.closePopover();
+      });
+      const preview = document.createElement("span");
+      preview.style.cssText =
+        `display:block;width:18px;height:${value}px;border-radius:2px;background:${this.theme().text};`;
+      row.prepend(preview);
+      menu.appendChild(row);
+    }
+    this.root.appendChild(menu);
+    this.popover = menu;
+    this.placePopover(menu, anchor);
   }
 
   private styleControl(field: DrawingSettingField, drawing: Drawing): HTMLElement {
     const wrap = document.createElement("div");
     wrap.dataset.fieldPath = field.path;
-    wrap.style.cssText = "display:inline-flex;align-items:center;gap:2px;";
-    for (const option of field.options ?? []) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.lineStyle = option.value;
-      button.title = `${field.label}: ${option.label}`;
-      button.setAttribute("aria-label", button.title);
-      button.style.cssText =
-        "display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;" +
-        "border:1px solid transparent;border-radius:3px;background:transparent;cursor:pointer;padding:0;";
-      const line = document.createElement("span");
-      line.dataset.lineGlyph = "true";
-      line.style.cssText =
-        "display:block;width:14px;height:0;border-top:2px " +
-        (option.value === "solid" ? "solid" : option.value === "dashed" ? "dashed" : "dotted") +
-        " " + this.theme().text + ";";
-      button.appendChild(line);
-      button.addEventListener("pointerdown", (event) => event.stopPropagation());
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        this.refreshStyleControl(wrap, previewStyle(drawing, field.path, option.value));
-        this.actions.edit(drawing.id, patchForPath(field.path, option.value));
-      });
-      wrap.appendChild(button);
-    }
+    wrap.style.cssText = "display:inline-flex;align-items:center;";
+    const button = this.dropdownButton(field);
+    const preview = document.createElement("span");
+    preview.className = "atlas-style-preview";
+    preview.style.cssText =
+      "display:block;width:16px;height:0;border-top:2px solid " + this.theme().text + ";";
+    button.append(preview, this.chevron());
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.openStyleDropdown(field, drawing, button, wrap);
+    });
+    wrap.appendChild(button);
     this.refreshStyleControl(wrap, drawing);
     return wrap;
   }
 
   private refreshStyleControl(wrap: HTMLElement, drawing: Drawing): void {
     const value = drawing.style.lineStyle;
-    for (const button of wrap.querySelectorAll<HTMLButtonElement>("[data-line-style]")) {
-      const active = button.dataset.lineStyle === value;
-      button.style.background = active ? this.theme().chip : "transparent";
-      button.style.borderColor = active ? this.theme().muted : "transparent";
+    const preview = wrap.querySelector<HTMLElement>(".atlas-style-preview");
+    const button = wrap.querySelector<HTMLButtonElement>("button");
+    if (preview) preview.style.borderTopStyle = value;
+    if (button) {
+      const label = value === "dashed" ? "Dashed" : value === "dotted" ? "Dotted" : "Solid";
+      button.title = `Line style: ${label}`;
+      button.setAttribute("aria-label", button.title);
     }
+  }
+
+  private openStyleDropdown(field: DrawingSettingField, drawing: Drawing, anchor: HTMLElement, wrap: HTMLElement): void {
+    this.closePopover();
+    const current = this.current?.id === drawing.id ? this.current : drawing;
+    const menu = this.dropdownMenu();
+    for (const option of field.options ?? []) {
+      const row = this.dropdownRow(option.label, current.style.lineStyle === option.value, () => {
+        this.refreshStyleControl(wrap, previewStyle(current, field.path, option.value));
+        this.actions.edit(current.id, patchForPath(field.path, option.value));
+        this.closePopover();
+      });
+      const preview = document.createElement("span");
+      preview.style.cssText =
+        "display:block;width:18px;height:0;border-top:2px " +
+        (option.value === "solid" ? "solid" : option.value === "dashed" ? "dashed" : "dotted") +
+        " " + this.theme().text + ";";
+      row.prepend(preview);
+      menu.appendChild(row);
+    }
+    this.root.appendChild(menu);
+    this.popover = menu;
+    this.placePopover(menu, anchor);
+  }
+
+  private dropdownButton(field: DrawingSettingField): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = field.label;
+    button.setAttribute("aria-label", field.label);
+    button.setAttribute("aria-haspopup", "listbox");
+    button.style.cssText =
+      "display:inline-flex;align-items:center;gap:5px;height:24px;min-width:48px;padding:0 5px;" +
+      "border:1px solid transparent;border-radius:4px;background:transparent;" +
+      "color:" + this.theme().text + ";font:11px inherit;cursor:pointer;";
+    button.addEventListener("pointerdown", (event) => event.stopPropagation());
+    return button;
+  }
+
+  private dropdownMenu(): HTMLElement {
+    const theme = this.theme();
+    const menu = document.createElement("div");
+    menu.className = "atlas-drawing-dropdown";
+    menu.setAttribute("role", "listbox");
+    menu.style.cssText =
+      "position:absolute;z-index:40;min-width:116px;box-sizing:border-box;padding:4px;" +
+      "border:1px solid " + theme.chip + ";border-radius:6px;background:" + theme.background + ";" +
+      "box-shadow:0 12px 32px rgba(0,0,0,.45);pointer-events:auto;";
+    menu.addEventListener("pointerdown", (event) => event.stopPropagation());
+    return menu;
+  }
+
+  private dropdownRow(label: string, active: boolean, run: () => void): HTMLButtonElement {
+    const theme = this.theme();
+    const row = document.createElement("button");
+    row.type = "button";
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(active));
+    row.style.cssText =
+      "display:flex;align-items:center;gap:8px;width:100%;height:26px;padding:0 6px;" +
+      "border:0;border-radius:3px;background:" + (active ? theme.chip : "transparent") + ";" +
+      "color:" + theme.text + ";font:11px inherit;text-align:left;cursor:pointer;white-space:nowrap;";
+    const text = document.createElement("span");
+    text.textContent = label;
+    text.style.cssText = "flex:1;";
+    const check = document.createElement("span");
+    check.textContent = active ? "✓" : "";
+    check.style.cssText = "width:10px;color:" + theme.muted + ";";
+    row.append(text, check);
+    row.addEventListener("click", (event) => {
+      event.stopPropagation();
+      run();
+    });
+    return row;
+  }
+
+  private chevron(): HTMLElement {
+    const chevron = document.createElement("span");
+    chevron.textContent = "⌄";
+    chevron.style.cssText = `color:${this.theme().muted};font-size:10px;line-height:1;`;
+    return chevron;
   }
 
   private openColorPopover(field: DrawingSettingField, drawing: Drawing, anchor: HTMLElement): void {
@@ -963,35 +1040,36 @@ export class DrawingSettingsToolbar {
     const hostHeight = this.root.clientHeight || 600;
     const width = bar.offsetWidth || 180;
     const height = bar.offsetHeight || 30;
-    const left = this.customPosition?.left ?? 8;
-    const top = this.customPosition?.top ?? 8;
+    const defaultLeft = Math.max(8, (hostWidth - width) / 2);
+    const left = this.customPosition?.left ?? defaultLeft;
+    const top = this.customPosition?.top ?? 12;
     bar.style.left = `${Math.round(Math.max(8, Math.min(left, hostWidth - width - 8)))}px`;
     bar.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
   }
 
+  /**
+   * Position the floating bar and its panel. The bar is deliberately not
+   * anchored to the selected drawing: moving/pinning the drawing never moves
+   * the toolbar, and a user-dragged position survives selection changes.
+   */
   private position(): void {
     const bar = this.root.querySelector<HTMLElement>(".atlas-drawing-settings");
-    const anchor = this.anchor;
-    if (!bar || !anchor) return;
-    const hostWidth = this.root.clientWidth || 800;
-    const hostHeight = this.root.clientHeight || 600;
-    const width = bar.offsetWidth || 180;
-    const height = bar.offsetHeight || 30;
-    if (this.customPosition) {
-      this.placeBar(bar);
-    } else {
-      const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - width / 2, hostWidth - width - 8));
-      let top = anchor.top - height - 8;
-      if (top < 8) top = anchor.top + anchor.height + 8;
-      bar.style.left = `${Math.round(left)}px`;
-      bar.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
-    }
+    if (!bar) return;
+    this.placeBar(bar);
 
     if (this.panel) {
+      const hostWidth = this.root.clientWidth || 800;
+      const hostHeight = this.root.clientHeight || 600;
+      const barLeft = Number.parseFloat(bar.style.left) || bar.offsetLeft;
+      const barTop = Number.parseFloat(bar.style.top) || bar.offsetTop;
+      const barWidth = bar.offsetWidth || 180;
+      const barHeight = bar.offsetHeight || 30;
       const panelWidth = this.panel.offsetWidth || 268;
       const panelHeight = this.panel.offsetHeight || 280;
-      const panelLeft = Math.max(8, Math.min(anchor.left + anchor.width + 8, hostWidth - panelWidth - 8));
-      const panelTop = Math.max(8, Math.min(anchor.top, hostHeight - panelHeight - 8));
+      let panelLeft = barLeft + barWidth + 8;
+      if (panelLeft + panelWidth > hostWidth - 8) panelLeft = barLeft - panelWidth - 8;
+      panelLeft = Math.max(8, Math.min(panelLeft, hostWidth - panelWidth - 8));
+      const panelTop = Math.max(8, Math.min(barTop + barHeight + 8, hostHeight - panelHeight - 8));
       this.panel.style.left = `${Math.round(panelLeft)}px`;
       this.panel.style.top = `${Math.round(panelTop)}px`;
     }
@@ -1047,11 +1125,17 @@ function cloneDrawing(drawing: Drawing): Drawing {
   };
 }
 
+function availableTabs(fields: readonly DrawingSettingField[]): SettingsTab[] {
+  const tabs: SettingsTab[] = [];
+  if (fields.some((field) => field.group === "line" || field.group === "fill")) tabs.push("style");
+  if (fields.some((field) => field.path === "text")) tabs.push("text");
+  tabs.push("coordinates");
+  if (fields.some((field) => field.group === "behavior")) tabs.push("visibility");
+  return tabs;
+}
+
 function defaultTabFor(fields: readonly DrawingSettingField[]): SettingsTab {
-  if (fields.some((field) => field.group === "line" || field.group === "fill")) return "style";
-  if (fields.some((field) => field.group === "text")) return "text";
-  if (fields.some((field) => field.group === "behavior")) return "visibility";
-  return "coordinates";
+  return availableTabs(fields)[0] ?? "coordinates";
 }
 
 function formatTime(time: number): string {

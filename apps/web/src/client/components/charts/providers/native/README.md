@@ -95,15 +95,5 @@ session open (09:15 IST for NSE/BSE, 09:00 IST for MCX), not UTC midnight.
 
 `config.ts` registers one `native` provider and uses `NSE:RELIANCE`. It also
 registers a lightweight `upstox:` alias so persisted `upstox:RELIANCE`
-workspaces keep working. The alias has no symbol index; it delegates to native,
-so the catalog is not duplicated.
-
-The old direct provider is still in the codebase. To replace the alias with the
-real direct provider for comparison:
-
-```js
-localStorage.setItem("terminal:chart:legacy-upstox", "1");
-```
-
-Reload afterwards. Explicit `upstox:RELIANCE` then resolves to the direct
-provider; `NSE:RELIANCE` stays native.
+workspaces keep working. The alias has no symbol index and no data code; it
+delegates to the native provider, so there is only one adapter and one catalog.

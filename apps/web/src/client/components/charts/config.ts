@@ -13,7 +13,32 @@ import { loadVelaIndicators } from "./side-panel/pine-editor/api";
 
 /** The local provider resolves this through the cached Upstox instrument master. */
 export const DEFAULT_SYMBOL = "NSE:RELIANCE";
-export const DEFAULT_TIMEFRAME = "1D";
+export const DEFAULT_TIMEFRAME = "D";
+
+/**
+ * Timeframes the native provider supports, in Vela's canonical vocabulary
+ * (`60` = 1h, `D` = daily, `W` = weekly, `M` = monthly). Vela sorts the
+ * favorite chips by duration on its own.
+ */
+export const DEFAULT_TIMEFRAMES = [
+  "1",
+  "3",
+  "5",
+  "15",
+  "30",
+  "45",
+  "60",
+  "120",
+  "240",
+  "D",
+  "W",
+  "2W",
+  "M",
+  "3M",
+] as const;
+
+/** First-run chips: intraday staples plus the three higher timeframes. */
+export const DEFAULT_TIMEFRAME_FAVORITES = ["1", "5", "15", "60", "D", "W"] as const;
 
 let nativeProvider: NativeProvider | null = null;
 function getNativeProvider(): NativeProvider {
@@ -67,9 +92,14 @@ export const VELA_WORKSPACE_OPTIONS: VelaWorkspaceOptions = {
   messages: {
     "widget.watermark.mark": "{symbol}",
   },
-  // Restore the full workspace document from localStorage: layout, active cell,
-  // symbol/timeframe, chart style, drawings, indicators and sync settings.
-  persist: true,
+  // Persistence is owned by the named chart-workspace collection (see
+  // `stores/layout-store.ts` and `VelaWorkspaceView`), which applies the active
+  // document after construction. Leaving Vela's own key on would fork the state.
+  persist: false,
+  // The chart is the page's main content: shortcuts (including the timeframe
+  // entry) work from the first keystroke instead of waiting for a click.
+  autofocus: true,
+  timeframes: [...DEFAULT_TIMEFRAMES],
   live: true,
   nativeBackend: "canvas2d",
   // Chart theming is paused. The app's OKLCH tokens cannot be handed to Vela

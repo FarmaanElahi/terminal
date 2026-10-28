@@ -167,7 +167,9 @@ export function setupIframeBridge(): () => void {
               await savePreferences(prefs);
               usePrefsStore.getState().initialize(prefs);
               if (prefs.layout && typeof prefs.layout === "object") {
-                useLayoutStore.getState().initializeLayout(prefs.layout as any);
+                useLayoutStore.getState().initializeLayout(prefs.layout as any, {
+                  replaceChartWorkspaces: true,
+                });
                 try {
                   if (typeof localStorage !== "undefined") {
                     localStorage.setItem("@terminal/layout-state", JSON.stringify(prefs.layout));

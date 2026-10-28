@@ -1,9 +1,24 @@
-import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
 
 import { useLayoutStore } from "../../stores/layout-store";
+import { cn } from "../../lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu";
 
+/**
+ * Dashboard layout tabs.
+ *
+ * The row actions live in an absolutely positioned menu button, so hovering a
+ * tab reveals controls WITHOUT changing the tab's width or shifting the strip
+ * (the old `group-hover:flex` cluster collapsed the tab under the pointer).
+ */
 export function LayoutTabsList(): React.ReactElement {
   const layouts = useLayoutStore((s) => s.layouts);
   const activeLayoutId = useLayoutStore((s) => s.activeLayoutId);
@@ -30,76 +45,93 @@ export function LayoutTabsList(): React.ReactElement {
 
   return (
     <div className="flex items-center gap-0.5">
-      {layouts.map((layout) => (
-        <div key={layout.id} className="group flex items-center">
-          {editingId === layout.id ? (
-            <input
-              className="h-5 w-24 rounded-sm border border-primary bg-card px-2 font-mono text-xs outline-none"
-              value={editValue}
-              onChange={(e) => setEditValue(e.target.value)}
-              onBlur={commitEdit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitEdit();
-                if (e.key === "Escape") setEditingId(null);
-              }}
-              autoFocus
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => switchLayout(layout.id)}
-              onDoubleClick={() => startEditing(layout.id, layout.name)}
-              className={`
-                h-5 rounded-sm px-3 text-xs transition-colors
-                ${
-                  layout.id === activeLayoutId
-                    ? "border border-primary/30 bg-primary/15 text-primary"
-                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                }
-              `}
-            >
-              {layout.name}
-            </button>
-          )}
-
-          {layout.id === activeLayoutId ? (
-            <div className="ml-0.5 hidden items-center gap-0.5 group-hover:flex">
-              <button
-                type="button"
-                onClick={() => startEditing(layout.id, layout.name)}
-                className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-                title="Rename"
-              >
-                <Pencil className="h-2.5 w-2.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => duplicateLayout(layout.id)}
-                className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-                title="Duplicate"
-              >
-                <Copy className="h-2.5 w-2.5" />
-              </button>
-              {layouts.length > 1 ? (
+      {layouts.map((layout) => {
+        const isActive = layout.id === activeLayoutId;
+        return (
+          <div
+            key={layout.id}
+            className={cn(
+              "group relative flex h-6 items-center rounded-none transition-colors",
+              isActive
+                ? "border border-primary/30 bg-primary/12 text-primary"
+                : "border border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+            )}
+          >
+            {editingId === layout.id ? (
+              <input
+                className="h-5 w-28 rounded-[3px] border border-primary/60 bg-background px-2 font-mono text-[11px] text-foreground outline-none"
+                value={editValue}
+                onChange={(e) => setEditValue(e.target.value)}
+                onBlur={commitEdit}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitEdit();
+                  if (e.key === "Escape") setEditingId(null);
+                }}
+                autoFocus
+              />
+            ) : (
+              <>
                 <button
                   type="button"
-                  onClick={() => deleteLayout(layout.id)}
-                  className="rounded-sm p-0.5 text-muted-foreground hover:text-destructive"
-                  title="Delete"
+                  onClick={() => switchLayout(layout.id)}
+                  onDoubleClick={() => startEditing(layout.id, layout.name)}
+                  className="flex h-full max-w-[180px] items-center truncate pl-2.5 pr-6 text-[11px] font-medium focus-visible:outline-none"
+                  title={`${layout.name} — double-click to rename`}
                 >
-                  <Trash2 className="h-2.5 w-2.5" />
+                  <span className="truncate">{layout.name}</span>
                 </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ))}
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className={cn(
+                        "absolute right-0.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-none text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100",
+                        isActive
+                          ? "opacity-70 group-hover:opacity-100"
+                          : "opacity-0 group-hover:opacity-100",
+                      )}
+                      aria-label={`Manage ${layout.name}`}
+                      title="Rename, duplicate, delete"
+                    >
+                      <MoreHorizontal className="h-3 w-3" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="min-w-[150px]">
+                    <DropdownMenuItem className="rounded-none" onSelect={() => startEditing(layout.id, layout.name)}>
+                      <Pencil className="h-3 w-3" />
+                      Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="rounded-none" onSelect={() => duplicateLayout(layout.id)}>
+                      <Copy className="h-3 w-3" />
+                      Duplicate
+                    </DropdownMenuItem>
+                    {layouts.length > 1 ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() => deleteLayout(layout.id)}
+                          className="rounded-none text-destructive focus:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Delete
+                        </DropdownMenuItem>
+                      </>
+                    ) : null}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
+          </div>
+        );
+      })}
 
       <button
         type="button"
         onClick={createLayout}
-        className="h-5 rounded-sm px-1.5 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-        title="New Layout"
+        className="flex h-6 w-6 items-center justify-center rounded-none text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+        title="New layout"
+        aria-label="New layout"
       >
         <Plus className="h-3 w-3" />
       </button>

@@ -13,6 +13,19 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
 const WEEK_MS = 7 * DAY_MS;
 
+/** Provider ids → Vela canonical ids (`1m` → `1`, `1D` → `D`, …). */
+export function toVelaTimeframe(timeframe: string): string {
+  const raw = timeframe.trim();
+  const minutes = /^(\d+)m$/.exec(raw);
+  if (minutes?.[1]) return minutes[1];
+  const hours = /^(\d+)h$/.exec(raw);
+  if (hours?.[1]) return String(Number(hours[1]) * 60);
+  if (raw === "1D" || raw === "1d") return "D";
+  if (raw === "1W" || raw === "1w") return "W";
+  if (raw === "1M") return "M";
+  return raw;
+}
+
 /** Fixed Monday used to anchor 2W/3W buckets consistently. */
 const EPOCH_MONDAY_MS = Date.UTC(1970, 0, 5);
 

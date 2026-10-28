@@ -3,6 +3,7 @@ import { HTML5Backend } from "react-dnd-html5-backend";
 import { registerAllWidgets } from "../../lib/register-widgets.js";
 import { WidgetPortalProvider } from "../../components/dashboard/widget-portal.js";
 import { AppHeader } from "../../components/layout/AppHeader.js";
+import { LayoutTabsList } from "../../components/dashboard/layout-tabs-bar.js";
 import { LayoutEngine } from "../../components/dashboard/LayoutEngine.js";
 import { KiteOrderDialog } from "../../components/widgets/kite/kite-order-dialog.js";
 import { Toaster } from "../../components/ui/toast.js";
@@ -19,7 +20,9 @@ export function DashboardPage(): React.ReactElement {
     <DndProvider backend={HTML5Backend}>
       <WidgetPortalProvider>
         <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground select-none">
-          <AppHeader />
+          <AppHeader>
+            <LayoutTabsList />
+          </AppHeader>
           <div className="flex-1 min-h-0 relative">
             <LayoutEngine />
           </div>

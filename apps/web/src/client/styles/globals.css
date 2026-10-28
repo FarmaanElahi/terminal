@@ -198,3 +198,19 @@
 .vela-axis-btn {
   font-family: var(--font-sans) !important;
 }
+
+/* ─── Vela overlay stacking ─────────────────────────────────────── */
+/*
+ * Vela appends menus/tooltips/dialogs to the workspace root as direct
+ * `.vela-ui-layer` children. The positioning layer carries a `transform`, which
+ * creates a stacking context at `z-index: auto`; because the chart grid paints
+ * after it, the status line and canvases sit ON TOP of the timeframe menu.
+ * Pointer travel into the menu then lands on the chart, and the menu's outside
+ * handler closes it. Promote every workspace-level layer above the grid.
+ *
+ * Upstream: LuxAlgo/Vela#310 ("Timeframe menu closes when pointer moves from
+ * trigger toward menu"). Remove when the packaged release fixes the layer host.
+ */
+.vela-workspace > .vela-ui-layer {
+  z-index: 80;
+}

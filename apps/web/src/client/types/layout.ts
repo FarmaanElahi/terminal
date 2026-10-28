@@ -56,6 +56,28 @@ export interface WorkspaceState {
   channelContexts: Record<ChannelColor, ChannelContext>;
   globalContext: ChannelContext;
   theme: Theme;
+  /**
+   * Named chart workspaces (`/charts`). One collection per user, each entry
+   * carrying an opaque Vela state document. Stored in the same sync blob as the
+   * dashboard layouts so the existing local-first sync covers both.
+   */
+  chartWorkspaces?: ChartWorkspaceCollection;
+}
+
+// ─── Chart workspaces (`/charts`) ──────────────────────────────────
+
+export interface ChartWorkspaceEntry {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Opaque `VelaWorkspace.getState()` document; null = brand-new defaults. */
+  state: Record<string, unknown> | null;
+}
+
+export interface ChartWorkspaceCollection {
+  workspaces: ChartWorkspaceEntry[];
+  activeId: string;
 }
 
 // ─── Channel linking ───────────────────────────────────────────────

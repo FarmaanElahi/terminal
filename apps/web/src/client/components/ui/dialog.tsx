@@ -30,7 +30,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/60",
+        "fixed inset-0 z-[90] bg-black/60",
         className,
       )}
       {...props}
@@ -38,6 +38,9 @@ function DialogOverlay({
   );
 }
 
+// Layering order: Vela workspace overlays (80) < dialog overlay (90) < dialog
+// content (100) < menus/selects/context menus (110). Menus must sit above a
+// dialog so an icon dropdown opened inside one is never clipped.
 function DialogContent({
   className,
   children,
@@ -54,7 +57,7 @@ function DialogContent({
         data-slot="dialog-content"
         aria-describedby={ariaDescribedBy}
         className={cn(
-          "bg-card text-card-foreground fixed top-1/2 left-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-3 rounded-md border border-border p-4 shadow-2xl outline-none",
+          "bg-card text-card-foreground fixed top-1/2 left-1/2 z-[100] grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-3 rounded-md border border-border p-4 shadow-2xl outline-none",
           className,
         )}
         {...props}

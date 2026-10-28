@@ -29,7 +29,7 @@ import type { RichSymbolDescriptor, SymbolCatalog } from "./catalog-source.js";
 import { buildNativeCatalog, getSharedSymbolCatalog } from "./catalog-source.js";
 
 import { CandleEngine } from "./candle-engine.js";
-import { parseTimeframe } from "./timeframe.js";
+import { parseTimeframe, toVelaTimeframe } from "./timeframe.js";
 import { readStoredUpstoxToken } from "./token.js";
 import { UpstoxV3Adapter } from "./upstox/adapter.js";
 
@@ -126,7 +126,7 @@ export class NativeProvider implements DataProvider {
         ? `Upstox ${this.exchange} (local)`
         : "Upstox (local)",
       requiresApiKey: false,
-      supportedTimeframes: [...NATIVE_TIMEFRAMES],
+      supportedTimeframes: NATIVE_TIMEFRAMES.map(toVelaTimeframe),
       capabilities: {
         enumerate: true,
         stream: true,
@@ -173,7 +173,7 @@ export class NativeProvider implements DataProvider {
       ...(descriptor.session ? { session: descriptor.session } : {}),
       ...(descriptor.minTick !== undefined ? { minTick: descriptor.minTick } : {}),
       ...(descriptor.priceScale !== undefined ? { priceScale: descriptor.priceScale } : {}),
-      supportedTimeframes: [...NATIVE_TIMEFRAMES],
+      supportedTimeframes: NATIVE_TIMEFRAMES.map(toVelaTimeframe),
       dataStatus: this.token ? "streaming" : "polling",
     };
   }

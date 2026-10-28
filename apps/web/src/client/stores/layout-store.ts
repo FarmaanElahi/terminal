@@ -9,9 +9,21 @@
 import { create } from "zustand";
 import { getWidget } from "../lib/widget-registry.js";
 import { syncManager } from "../lib/sync/sync-manager.js";
+import {
+  cloneWorkspaceState,
+  createChartWorkspaceEntry,
+  createDefaultChartWorkspaces,
+  isPristineChartWorkspaces,
+  mergeChartWorkspaces,
+  newChartWorkspaceId,
+  nextChartWorkspaceName,
+  sanitizeChartWorkspaces,
+} from "../lib/chart-workspaces.js";
 import type {
   ChannelColor,
   ChannelContext,
+  ChartWorkspaceCollection,
+  ChartWorkspaceEntry,
   DropZone,
   FloatingWindow,
   LayoutNode,
@@ -51,10 +63,17 @@ function mutateActiveLayout(
   };
 }
 
+function chartWorkspacesOf(state: LayoutStore): ChartWorkspaceCollection {
+  return state.chartWorkspaces ?? createDefaultChartWorkspaces();
+}
+
 // ─── Actions ───────────────────────────────────────────────────────
 
 export interface LayoutActions {
-  initializeLayout: (state: WorkspaceState) => void;
+  initializeLayout: (
+    state: WorkspaceState,
+    options?: { replaceChartWorkspaces?: boolean },
+  ) => void;
 
   splitPane: (
     paneId: string,
@@ -105,6 +124,21 @@ export interface LayoutActions {
   resetToDefaultLayout: () => void;
 
   getActiveLayout: () => LayoutTab | null;
+
+  // ─── Chart workspaces (`/charts`) ───────────────────────────────
+  createChartWorkspace: (
+    name?: string,
+    state?: Record<string, unknown> | null,
+  ) => string;
+  renameChartWorkspace: (id: string, name: string) => void;
+  duplicateChartWorkspace: (id: string) => string | null;
+  deleteChartWorkspace: (id: string) => void;
+  switchChartWorkspace: (id: string) => void;
+  saveChartWorkspaceState: (
+    id: string,
+    state: Record<string, unknown>,
+  ) => void;
+  getActiveChartWorkspace: () => ChartWorkspaceEntry | null;
 }
 
 export type LayoutStore = WorkspaceState & LayoutActions;
@@ -120,6 +154,7 @@ function getStoredState(): WorkspaceState {
     channelContexts: { blue: {}, red: {}, green: {}, yellow: {} },
     globalContext: { symbol: "NSE:NIFTY" },
     theme: "dark",
+    chartWorkspaces: createDefaultChartWorkspaces(),
   };
 
   if (typeof window === "undefined" || !window.localStorage) {
@@ -145,6 +180,8 @@ function getStoredState(): WorkspaceState {
       channelContexts: parsed.channelContexts ?? { blue: {}, red: {}, green: {}, yellow: {} },
       globalContext: parsed.globalContext ?? { symbol: "NSE:NIFTY" },
       theme: parsed.theme === "light" ? "light" : "dark",
+      chartWorkspaces:
+        sanitizeChartWorkspaces(parsed.chartWorkspaces) ?? createDefaultChartWorkspaces(),
     };
   } catch (err) {
     console.warn("[layout-store] failed to parse localStorage:", err);
@@ -161,6 +198,7 @@ function persistState(state: LayoutStore): void {
     channelContexts: state.channelContexts,
     globalContext: state.globalContext,
     theme: state.theme,
+    chartWorkspaces: state.chartWorkspaces,
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
@@ -183,7 +221,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
   return {
     ...initial,
 
-    initializeLayout: (serverState) => {
+    initializeLayout: (serverState, options) => {
       if (serverState.layouts.length === 0) return;
       const first = serverState.layouts[0];
       const activeId =
@@ -215,6 +253,20 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         yellow: { ...serverState.channelContexts?.yellow, ...currentChannels.yellow },
       };
 
+      // Chart workspaces ride the same sync blob. Merge per workspace by
+      // `updatedAt` so a local edit made just before close beats an older server
+      // copy; a fresh device still hydrates from the server. An explicit restore
+      // (backup import) replaces the collection instead.
+      const incomingChartWorkspaces = sanitizeChartWorkspaces(serverState.chartWorkspaces);
+      const localChartWorkspaces = get().chartWorkspaces;
+      const chartWorkspaces =
+        options?.replaceChartWorkspaces === true && incomingChartWorkspaces
+          ? incomingChartWorkspaces
+          : incomingChartWorkspaces && isPristineChartWorkspaces(localChartWorkspaces)
+            ? incomingChartWorkspaces
+            : mergeChartWorkspaces(localChartWorkspaces, incomingChartWorkspaces) ??
+              createDefaultChartWorkspaces();
+
       // Set directly to avoid re-triggering a push of server data back to server
       set({
         layouts: serverState.layouts,
@@ -223,6 +275,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         channelContexts: mergedChannels,
         globalContext: mergedGlobal,
         theme,
+        chartWorkspaces,
       });
 
       // Update localStorage synchronously
@@ -235,6 +288,7 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
             channelContexts: mergedChannels,
             globalContext: mergedGlobal,
             theme,
+            chartWorkspaces,
           };
           localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
         } catch (err) {
@@ -743,6 +797,128 @@ export const useLayoutStore = create<LayoutStore>((set, get) => {
         activeLayoutId: fallback.id,
         maximizedPaneId: null,
       });
+    },
+
+    // ─── Chart workspaces (`/charts`) ───────────────────────────────
+
+    createChartWorkspace: (name, state) => {
+      const current = chartWorkspacesOf(get());
+      const entry = createChartWorkspaceEntry(
+        name?.trim() ? name : nextChartWorkspaceName(current),
+        state ?? null,
+      );
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        return {
+          chartWorkspaces: {
+            workspaces: [...collection.workspaces, entry],
+            activeId: entry.id,
+          },
+        };
+      });
+      return entry.id;
+    },
+
+    renameChartWorkspace: (id, name) => {
+      const trimmed = name.trim();
+      if (trimmed.length === 0) return;
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        return {
+          chartWorkspaces: {
+            ...collection,
+            workspaces: collection.workspaces.map((workspace) =>
+              workspace.id === id
+                ? { ...workspace, name: trimmed, updatedAt: Date.now() }
+                : workspace,
+            ),
+          },
+        };
+      });
+    },
+
+    duplicateChartWorkspace: (id) => {
+      const current = chartWorkspacesOf(get());
+      const source = current.workspaces.find((workspace) => workspace.id === id);
+      if (!source) return null;
+
+      const usedNames = new Set(current.workspaces.map((workspace) => workspace.name));
+      const baseName = `${source.name} (Copy)`;
+      let name = baseName;
+      let copyIndex = 2;
+      while (usedNames.has(name)) {
+        name = `${source.name} (Copy ${copyIndex})`;
+        copyIndex += 1;
+      }
+
+      const entry: ChartWorkspaceEntry = {
+        id: newChartWorkspaceId(),
+        name,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        state: cloneWorkspaceState(source.state),
+      };
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        const sourceIndex = collection.workspaces.findIndex((workspace) => workspace.id === id);
+        const next = [...collection.workspaces];
+        next.splice(sourceIndex + 1, 0, entry);
+        return {
+          chartWorkspaces: { workspaces: next, activeId: entry.id },
+        };
+      });
+      return entry.id;
+    },
+
+    deleteChartWorkspace: (id) => {
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        if (collection.workspaces.length <= 1) return {};
+        const next = collection.workspaces.filter((workspace) => workspace.id !== id);
+        const first = next[0];
+        if (!first) return {};
+        return {
+          chartWorkspaces: {
+            workspaces: next,
+            activeId: collection.activeId === id ? first.id : collection.activeId,
+          },
+        };
+      });
+    },
+
+    switchChartWorkspace: (id) => {
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        if (!collection.workspaces.some((workspace) => workspace.id === id)) return {};
+        return { chartWorkspaces: { ...collection, activeId: id } };
+      });
+    },
+
+    saveChartWorkspaceState: (id, state) => {
+      syncSet((store) => {
+        const collection = chartWorkspacesOf(store);
+        if (!collection.workspaces.some((workspace) => workspace.id === id)) return {};
+        const now = Date.now();
+        return {
+          chartWorkspaces: {
+            ...collection,
+            workspaces: collection.workspaces.map((workspace) =>
+              workspace.id === id
+                ? { ...workspace, state, updatedAt: now }
+                : workspace,
+            ),
+          },
+        };
+      });
+    },
+
+    getActiveChartWorkspace: () => {
+      const collection = chartWorkspacesOf(get());
+      return (
+        collection.workspaces.find((workspace) => workspace.id === collection.activeId) ??
+        collection.workspaces[0] ??
+        null
+      );
     },
 
     getActiveLayout: () => {

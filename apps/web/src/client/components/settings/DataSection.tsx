@@ -75,6 +75,7 @@ export function DataSection(): React.ReactElement {
           channelContexts: layoutState.channelContexts,
           globalContext: layoutState.globalContext,
           theme: layoutState.theme,
+          chartWorkspaces: layoutState.chartWorkspaces,
         },
       };
 
@@ -143,7 +144,9 @@ export function DataSection(): React.ReactElement {
       usePrefsStore.getState().initialize(normalized);
 
       if (normalized.layout && typeof normalized.layout === "object") {
-        useLayoutStore.getState().initializeLayout(normalized.layout as any);
+        useLayoutStore.getState().initializeLayout(normalized.layout as any, {
+          replaceChartWorkspaces: true,
+        });
         try {
           if (typeof localStorage !== "undefined") {
             localStorage.setItem("@terminal/layout-state", JSON.stringify(normalized.layout));

@@ -1,6 +1,8 @@
 export { Atlas } from "./Atlas.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
 
+export * from "./core/indicator/index.js";
+
 export type { AtlasDeps, AtlasOptions } from "./Atlas.js";
 export type { AtlasWorkspaceOptions } from "./AtlasWorkspace.js";
 export type {

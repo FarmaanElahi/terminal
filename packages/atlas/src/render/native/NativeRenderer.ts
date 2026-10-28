@@ -12,11 +12,7 @@ import type {
   RenderInvalidation,
   RenderLayer,
   RendererCapabilities,
-  RendererDrawingPointerEvent,
-  RendererDrawingPointerHandler,
   RendererEventMap,
-  RendererRect,
-  RendererTextEditHandler,
   RendererLayout,
   RendererPaneLayout,
   RendererPaneScale,
@@ -27,19 +23,8 @@ import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { RendererSettings } from "../RendererSettings.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
-import type { Drawing, DrawingScene } from "../../core/drawing/types.js";
-import {
-  TEXT_BUBBLE_PAD_X,
-  TEXT_BUBBLE_PAD_Y,
-  TEXT_CARET_ROOM,
-  TEXT_FRAME_INSET,
-  TEXT_FRAME_RISE,
-  drawingTextFontSize,
-  drawingTextLines,
-  textLineHeight,
-} from "../../core/drawing/text.js";
-import { buildDrawingGeometry, drawingAtPoint } from "../../core/drawing/geometry.js";
 import type { DrawingProjection } from "../../core/drawing/geometry.js";
+import { UserDrawingController } from "./drawings/UserDrawingController.js";
 import type {
   RendererIndicatorHandle,
   RendererIndicatorModel,
@@ -79,15 +64,6 @@ const LAYERS: readonly RenderLayer[] = [
 
 const DEFAULT_VISIBLE_BARS = 120;
 const RIGHT_MARGIN_BARS = 6;
-
-interface NativeTextEditorLayout {
-  mode: "text" | "bubble";
-  rect: RendererRect;
-  fontSize: number;
-  lineHeight: number;
-  lines: string[];
-  align: "left" | "center" | "right";
-}
 
 function devicePixelRatio(): number {
   const value = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
@@ -140,22 +116,7 @@ export class NativeRenderer implements IChartRenderer {
   private readonly indicators = new Map<string, NativeIndicatorScene>();
   private readonly scales = new PaneScales();
   private readonly nativeData = new Map<string, unknown>();
-  private drawingScene: DrawingScene = {
-    drawings: [],
-    preview: null,
-    selectedId: null,
-    hoveredId: null,
-    activeTool: "cursor",
-    editingTextId: null,
-  };
-  private drawingPointerHandler: RendererDrawingPointerHandler | null = null;
-  private drawingTextEditHandler: RendererTextEditHandler | null = null;
-  private textEditor: {
-    id: string;
-    element: HTMLTextAreaElement;
-    ready: boolean;
-  } | null = null;
-  private textMeasureContext: CanvasRenderingContext2D | null | undefined;
+  readonly drawings: UserDrawingController;
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
@@ -182,6 +143,20 @@ export class NativeRenderer implements IChartRenderer {
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
+    this.drawings = new UserDrawingController({
+      host: () => this.host,
+      theme: () => this.settings.themeTokens,
+      size: () => this.size,
+      projection: (paneId) => {
+        const state = this.lastState;
+        return state ? this.drawingProjection(paneId, state) : null;
+      },
+      anchorAt: (point) => this.drawingAnchorAt(point),
+      requestRender: () => {
+        if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
+      },
+      cancelInput: () => this.input.cancel(),
+    });
     this.registerInputs();
   }
 
@@ -220,7 +195,7 @@ export class NativeRenderer implements IChartRenderer {
 
   /** Detach host listeners without destroying the layer surfaces. */
   unmount(): void {
-    this.closeTextEditor();
+    this.drawings.detach();
     this.keyboard.detach();
     this.input.detach();
     this.host = null;
@@ -457,21 +432,6 @@ export class NativeRenderer implements IChartRenderer {
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
   }
 
-  setDrawingScene(scene: DrawingScene): void {
-    this.drawingScene = scene;
-    this.syncTextEditor();
-    if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
-  }
-
-  setDrawingPointerHandler(handler: RendererDrawingPointerHandler | null): void {
-    this.drawingPointerHandler = handler;
-  }
-
-  setDrawingTextEditHandler(handler: RendererTextEditHandler | null): void {
-    this.drawingTextEditHandler = handler;
-    this.syncTextEditor();
-  }
-
   drawingAnchorAt(point: { x: number; y: number }): { anchor: { time: number; price: number }; paneId: string } | null {
     const state = this.lastState;
     const layout = this.layout;
@@ -491,302 +451,6 @@ export class NativeRenderer implements IChartRenderer {
         price: this.coords.yToPrice(point.y, scale, bounds),
       },
     };
-  }
-
-  drawingAt(point: { x: number; y: number }): string | null {
-    const state = this.lastState;
-    const layout = this.layout;
-    if (!state || !layout) return null;
-    for (const drawing of [...this.drawingScene.drawings].reverse()) {
-      const projection = this.drawingProjection(drawing.paneId, state);
-      if (!projection) continue;
-      if (drawingAtPoint(buildDrawingGeometry(drawing, projection), point, 4, false)) {
-        return drawing.id;
-      }
-    }
-    return null;
-  }
-
-  private handleDrawingPointer(
-    phase: RendererDrawingPointerEvent["phase"],
-    point: { x: number; y: number },
-  ): boolean {
-    const handler = this.drawingPointerHandler;
-    if (!handler || this.drawingScene.activeTool === "cursor") return false;
-    const projected = this.drawingAnchorAt(point);
-    handler({
-      phase,
-      point,
-      anchor: projected?.anchor ?? null,
-      paneId: projected?.paneId ?? null,
-    });
-    return true;
-  }
-
-  private clearDrawingPreview(point: { x: number; y: number } | null): void {
-    const handler = this.drawingPointerHandler;
-    if (!handler || this.drawingScene.activeTool === "cursor") return;
-    handler({
-      phase: "move",
-      point: point ?? { x: 0, y: 0 },
-      anchor: null,
-      paneId: null,
-    });
-  }
-
-  private cancelDrawingPointer(point: { x: number; y: number } | null): void {
-    const handler = this.drawingPointerHandler;
-    if (!handler || this.drawingScene.activeTool === "cursor") return;
-    handler({
-      phase: "cancel",
-      point: point ?? { x: 0, y: 0 },
-      anchor: null,
-      paneId: null,
-    });
-  }
-
-  private syncTextEditor(): void {
-    if (!this.drawingTextEditHandler) {
-      this.closeTextEditor();
-      return;
-    }
-    const id = this.drawingScene.editingTextId;
-    if (!id) {
-      this.closeTextEditor();
-      return;
-    }
-    const drawing = this.drawingScene.drawings.find((item) => item.id === id);
-    if (!drawing) {
-      this.closeTextEditor();
-      return;
-    }
-    if (!this.textEditor || this.textEditor.id !== id) {
-      this.openTextEditor(drawing);
-      return;
-    }
-    this.positionTextEditor(drawing);
-  }
-
-  private openTextEditor(drawing: Drawing): void {
-    const host = this.host;
-    if (!host) return;
-    const element = host.ownerDocument.createElement("textarea");
-    element.className = "atlas-drawing-text-editor";
-    element.value = drawing.text ?? "";
-    element.placeholder = "Enter Text";
-    element.rows = 1;
-    element.spellcheck = false;
-    element.setAttribute("aria-label", "Drawing text");
-    this.textEditor = { id: drawing.id, element, ready: false };
-    element.addEventListener("pointerdown", (event) => event.stopPropagation());
-    element.addEventListener("input", () => {
-      if (this.textEditor?.id !== drawing.id) return;
-      this.drawingTextEditHandler?.({
-        id: drawing.id,
-        text: element.value,
-        action: "change",
-      });
-    });
-    element.addEventListener("blur", () => {
-      if (this.textEditor?.id === drawing.id && this.textEditor.ready) {
-        this.commitTextEditor();
-      }
-    });
-    element.addEventListener("keydown", (event) => {
-      event.stopPropagation();
-      if (event.key === "Escape") {
-        event.preventDefault();
-        this.cancelTextEditor();
-        return;
-      }
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        this.commitTextEditor();
-      }
-    });
-    host.appendChild(element);
-    this.input.cancel();
-    this.styleTextEditor(element, drawing, this.textEditorLayout(drawing));
-    this.positionTextEditor(drawing);
-    // Pointer-down default focus opts the chart host; wait one task so focus
-    // does not immediately blur the new editor and commit an empty label.
-    globalThis.setTimeout(() => {
-      if (this.textEditor?.id !== drawing.id) return;
-      this.textEditor.ready = true;
-      element.focus?.({ preventScroll: true });
-      const end = element.value.length;
-      element.setSelectionRange?.(end, end);
-    }, 0);
-  }
-
-  private styleTextEditor(
-    element: HTMLTextAreaElement,
-    drawing: Drawing,
-    layout: NativeTextEditorLayout | null,
-  ): void {
-    const theme = this.settings.themeTokens;
-    const fontSize = layout?.fontSize ?? drawingTextFontSize(drawing.style.textSize);
-    const lineHeight = layout?.lineHeight ?? textLineHeight(fontSize);
-    const isBubble = layout?.mode === "bubble";
-    const color = isBubble
-      ? drawing.style.textColor ?? theme.text
-      : drawing.style.textColor ?? drawing.style.color;
-    element.style.position = "absolute";
-    element.style.zIndex = "10";
-    element.style.boxSizing = "border-box";
-    element.style.margin = "0";
-    element.style.resize = "none";
-    element.style.overflow = "hidden";
-    element.style.outline = "none";
-    element.style.pointerEvents = "auto";
-    element.style.whiteSpace = "pre";
-    element.style.textAlign = layout?.align ?? "left";
-    element.style.font = `${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
-    element.style.lineHeight = `${lineHeight}px`;
-    element.style.color = color;
-    element.style.caretColor = color;
-    if (isBubble) {
-      element.style.padding = `${TEXT_BUBBLE_PAD_Y - 1}px ${TEXT_BUBBLE_PAD_X - 1}px`;
-      element.style.border = `1px solid ${drawing.style.color}`;
-      element.style.borderRadius = "4px";
-      element.style.background = blendedColor(
-        drawing.style.fillColor ?? theme.background,
-        theme.background,
-        drawing.style.fillOpacity ?? 0.2,
-      );
-    } else {
-      element.style.padding = `${TEXT_FRAME_RISE - 1}px ${TEXT_FRAME_INSET - 1}px`;
-      element.style.border = `1px solid ${withAlpha(theme.text, 0.3)}`;
-      element.style.borderRadius = "4px";
-      element.style.background = "transparent";
-    }
-    element.style.boxShadow = isBubble ? "0 4px 12px rgba(0, 0, 0, 0.28)" : "none";
-  }
-
-  private positionTextEditor(drawing: Drawing): void {
-    const editor = this.textEditor;
-    if (!editor) return;
-    const layout = this.textEditorLayout(drawing);
-    if (!layout) return;
-    this.styleTextEditor(editor.element, drawing, layout);
-    editor.element.style.left = `${Math.round(layout.rect.left)}px`;
-    editor.element.style.top = `${Math.round(layout.rect.top)}px`;
-    editor.element.style.width = `${Math.max(1, Math.round(layout.rect.width))}px`;
-    editor.element.style.height = `${Math.max(1, Math.round(layout.rect.height))}px`;
-  }
-
-  private textEditorLayout(drawing: Drawing): NativeTextEditorLayout | null {
-    const state = this.lastState;
-    if (!state) return null;
-    const projection = this.drawingProjection(drawing.paneId, state);
-    if (!projection) return null;
-    const geometry = buildDrawingGeometry(drawing, projection);
-    if (!geometry.visible) return null;
-
-    const fontSize = drawingTextFontSize(drawing.style.textSize);
-    const lineHeight = textLineHeight(fontSize);
-
-    for (const primitive of geometry.primitives) {
-      if (primitive.kind === "bubble") {
-        return {
-          mode: "bubble",
-          rect: {
-            left: primitive.rect.left,
-            top: primitive.rect.top,
-            width: Math.max(1, primitive.rect.right - primitive.rect.left),
-            height: Math.max(1, primitive.rect.bottom - primitive.rect.top),
-          },
-          fontSize,
-          lineHeight,
-          lines: drawingTextLines(primitive.text, ""),
-          align: primitive.align,
-        };
-      }
-    }
-
-    for (const primitive of geometry.primitives) {
-      if (primitive.kind !== "text") continue;
-      const lines = drawingTextLines(primitive.text, "");
-      const width = Math.max(
-        8,
-        ...lines.map((line) => this.measureTextWidth(line, fontSize)),
-      );
-      return {
-        mode: "text",
-        rect: {
-          left: primitive.x - TEXT_FRAME_INSET,
-          top: primitive.y - (lineHeight - fontSize) / 2 - TEXT_FRAME_RISE,
-          width: width + TEXT_CARET_ROOM + TEXT_FRAME_INSET * 2,
-          height: lines.length * lineHeight + TEXT_FRAME_RISE * 2,
-        },
-        fontSize,
-        lineHeight,
-        lines,
-        align: primitive.align,
-      };
-    }
-
-    const anchor = drawing.anchors[drawing.anchors.length - 1] ?? drawing.anchors[0];
-    if (!anchor) return null;
-    const x = projection.timeToX(anchor.time);
-    const y = projection.priceToY(anchor.price);
-    return {
-      mode: "text",
-      rect: {
-        left: x + 2 - TEXT_FRAME_INSET,
-        top: y + 2 - TEXT_FRAME_RISE,
-        width: 160,
-        height: lineHeight + TEXT_FRAME_RISE * 2,
-      },
-      fontSize,
-      lineHeight,
-      lines: [""],
-      align: "left",
-    };
-  }
-
-  private measureTextWidth(value: string, fontSize: number): number {
-    const context = this.getTextMeasureContext();
-    if (!context) return Math.max(8, value.length * fontSize * 0.6);
-    const previous = context.font;
-    context.font = `${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
-    const width = context.measureText(value).width;
-    context.font = previous;
-    return width;
-  }
-
-  private getTextMeasureContext(): CanvasRenderingContext2D | null {
-    if (this.textMeasureContext !== undefined) return this.textMeasureContext;
-    const host = this.host;
-    if (!host) {
-      this.textMeasureContext = null;
-      return null;
-    }
-    const canvas = host.ownerDocument.createElement("canvas");
-    this.textMeasureContext = canvas.getContext?.("2d") ?? null;
-    return this.textMeasureContext;
-  }
-
-  private commitTextEditor(): void {
-    const editor = this.textEditor;
-    if (!editor) return;
-    const text = editor.element.value;
-    this.closeTextEditor();
-    this.drawingTextEditHandler?.({ id: editor.id, text, action: "commit" });
-  }
-
-  private cancelTextEditor(): void {
-    const editor = this.textEditor;
-    if (!editor) return;
-    this.closeTextEditor();
-    this.drawingTextEditHandler?.({ id: editor.id, text: "", action: "cancel" });
-  }
-
-  private closeTextEditor(): void {
-    const editor = this.textEditor;
-    if (!editor) return;
-    this.textEditor = null;
-    editor.element.remove();
   }
 
   private panByBars(bars: number): void {
@@ -897,16 +561,13 @@ export class NativeRenderer implements IChartRenderer {
     if (container.tabIndex < 0) container.tabIndex = 0;
     this.host = container;
     this.keyboard.attach(container);
+    this.drawings.refresh();
   }
 
   private registerInputs(): void {
     this.input.on("pointer:down", (event) => {
-      if (this.drawingScene.editingTextId) {
-        this.commitTextEditor();
-        return;
-      }
+      if (this.drawings.pointerDown(event.point, event.button)) return;
       this.host?.focus?.({ preventScroll: true });
-      if (event.button === 0 && this.handleDrawingPointer("anchor", event.point)) return;
       const scale = this.scaleAt(event.point);
       if (scale) {
         this.startAxisDrag(scale.paneId, event.point.y);
@@ -920,9 +581,8 @@ export class NativeRenderer implements IChartRenderer {
       this.updateCrosshair(event.point);
     });
     this.input.on("pointer:move", (event) => {
-      if (this.drawingScene.editingTextId) return;
-      if (this.handleDrawingPointer("move", event.point)) {
-        this.updateCrosshair(event.point);
+      if (this.drawings.pointerMove(event.point)) {
+        if (!this.drawings.isEditingText()) this.updateCrosshair(event.point);
         return;
       }
       if (this.axisDrag) {
@@ -937,24 +597,22 @@ export class NativeRenderer implements IChartRenderer {
     });
     this.input.on("pointer:up", () => this.endGestures());
     this.input.on("pointer:cancel", (event) => {
-      this.cancelDrawingPointer(event.point);
+      this.drawings.pointerCancel(event.point);
       this.endGestures();
     });
     this.input.on("pointer:leave", () => {
-      this.clearDrawingPreview(this.crosshair);
+      this.drawings.pointerLeave();
       if (!this.axisDrag && !this.paneDrag) this.clearCrosshair();
     });
     this.input.on("pan", (event) => {
-      if (this.drawingScene.editingTextId) return;
-      if (this.drawingScene.activeTool !== "cursor") return;
+      if (this.drawings.isEditingText() || this.drawings.isToolActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       if (event.phase === "change") {
         this.pan(event.deltaX, event.deltaY, this.paneAt(event.point) ?? "main");
       }
     });
     this.input.on("fling", (event) => {
-      if (this.drawingScene.editingTextId) return;
-      if (this.drawingScene.activeTool !== "cursor") return;
+      if (this.drawings.isEditingText() || this.drawings.isToolActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       this.pan(
         clamp(event.velocityX * 120, -240, 240),
@@ -963,12 +621,12 @@ export class NativeRenderer implements IChartRenderer {
       );
     });
     this.input.on("zoom", (event) => {
-      if (this.drawingScene.editingTextId) return;
+      if (this.drawings.isEditingText()) return;
       if (event.source !== "wheel") return;
       this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);
     });
     this.input.on("pinch", (event) => {
-      if (this.drawingScene.editingTextId) return;
+      if (this.drawings.isEditingText()) return;
       if (event.phase === "start") {
         this.pinchScale = 1;
         return;
@@ -1017,7 +675,7 @@ export class NativeRenderer implements IChartRenderer {
       panes,
       indicators: [...this.indicators.values()],
       nativeData: this.nativeData,
-      drawings: this.drawingScene,
+      drawings: this.drawings.sceneState(),
       labels: this.settings.priceLabels,
       crosshair: this.crosshair,
     };
@@ -1025,7 +683,7 @@ export class NativeRenderer implements IChartRenderer {
       if (!this.shouldRender(surface.id, from)) continue;
       this.backend.render(surface, frame, surface.id);
     }
-    this.syncTextEditor();
+    this.drawings.refresh();
   }
 
   private shouldRender(layer: RenderLayer, from: RenderLayer): boolean {

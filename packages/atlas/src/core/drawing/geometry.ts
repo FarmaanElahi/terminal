@@ -7,6 +7,12 @@ import {
   drawingTextLines,
   textLineHeight,
 } from "./text.js";
+import {
+  angleWithin,
+  distanceToSegment,
+  pointInPolygon,
+  pointInRect,
+} from "./hitTest.js";
 
 export interface DrawingPoint {
   x: number;
@@ -750,16 +756,6 @@ function rayToBounds(a: DrawingPoint, b: DrawingPoint, rect: DrawingRect): Drawi
   return clipped ? clipped[1] : null;
 }
 
-/** Distance from a point to a screen-space line segment. */
-export function distanceToSegment(point: DrawingPoint, a: DrawingPoint, b: DrawingPoint): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lengthSq = dx * dx + dy * dy;
-  if (lengthSq === 0) return Math.hypot(point.x - a.x, point.y - a.y);
-  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSq));
-  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
-}
-
 /** Hit-test a projected drawing. Handles are optional. */
 export function drawingAtPoint(
   geometry: DrawingGeometry,
@@ -796,44 +792,11 @@ export function drawingAtPoint(
       const distance = Math.hypot(point.x - primitive.center.x, point.y - primitive.center.y);
       if (Math.abs(distance - primitive.radius) <= tolerance) {
         const angle = Math.atan2(point.y - primitive.center.y, point.x - primitive.center.x);
-        if (angleBetween(angle, primitive.startAngle, primitive.endAngle)) return true;
+        if (angleWithin(angle, primitive.startAngle, primitive.endAngle)) return true;
       }
     }
   }
   return false;
-}
-
-function pointInRect(point: DrawingPoint, rect: DrawingRect): boolean {
-  return point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
-}
-
-function pointInPolygon(point: DrawingPoint, points: readonly DrawingPoint[]): boolean {
-  let inside = false;
-  for (let index = 0, previous = points.length - 1; index < points.length; previous = index, index += 1) {
-    const a = points[index];
-    const b = points[previous];
-    if (!a || !b) continue;
-    if (
-      (a.y > point.y) !== (b.y > point.y) &&
-      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y || 1e-9) + a.x
-    ) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function angleBetween(angle: number, start: number, end: number): boolean {
-  const normalize = (value: number): number => {
-    let result = value;
-    while (result < 0) result += Math.PI * 2;
-    while (result >= Math.PI * 2) result -= Math.PI * 2;
-    return result;
-  };
-  const a = normalize(angle);
-  const s = normalize(start);
-  const e = normalize(end);
-  return s <= e ? a >= s && a <= e : a >= s || a <= e;
 }
 
 export function projectAnchor(anchor: DrawingAnchor, projection: DrawingProjection): DrawingPoint {

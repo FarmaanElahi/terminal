@@ -96,6 +96,11 @@ export interface DrawingScene {
   editingTextId: string | null;
 }
 
+export interface DrawingDocument {
+  version: 1;
+  drawings: Drawing[];
+}
+
 export interface DrawingToolDefinition {
   type: DrawingType;
   category: DrawingCategory;

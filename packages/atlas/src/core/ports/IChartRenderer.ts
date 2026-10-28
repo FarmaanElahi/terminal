@@ -13,7 +13,7 @@ import type {
 } from "../indicator/renderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 import type { LineStyle } from "../indicator/model/series.js";
-import type { DrawingAnchor, DrawingScene } from "../drawing/types.js";
+import type { IDrawingsRendererPort } from "./IDrawingsRendererPort.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -67,30 +67,6 @@ export interface RendererPoint {
   x: number;
   y: number;
 }
-
-export interface RendererDrawingAnchor {
-  anchor: DrawingAnchor;
-  paneId: string;
-}
-
-export interface RendererDrawingPointerEvent {
-  phase: "anchor" | "move" | "cancel";
-  point: RendererPoint;
-  anchor: DrawingAnchor | null;
-  paneId: string | null;
-}
-
-export type RendererDrawingPointerHandler = (
-  event: RendererDrawingPointerEvent,
-) => void;
-
-export interface RendererTextEditEvent {
-  id: string;
-  text: string;
-  action: "change" | "commit" | "cancel";
-}
-
-export type RendererTextEditHandler = (event: RendererTextEditEvent) => void;
 
 export interface RendererRect {
   left: number;
@@ -248,6 +224,8 @@ export interface IChartRenderer {
   readonly name: string;
   readonly capabilities: RendererCapabilities;
   readonly theme: AtlasTheme;
+  /** Optional renderer-owned drawing surface. Core drawing state lives elsewhere. */
+  readonly drawings?: IDrawingsRendererPort;
 
   mount(container: HTMLElement): void;
   resize(size: RendererSize): void;
@@ -267,10 +245,6 @@ export interface IChartRenderer {
   updateIndicator?(handle: RendererIndicatorHandle, output: NativeIndicatorOutput): void;
   removeIndicator?(handle: RendererIndicatorHandle): void;
   setNativeData?(type: string, data: unknown): void;
-  setDrawingScene?(scene: DrawingScene): void;
-  setDrawingPointerHandler?(handler: RendererDrawingPointerHandler | null): void;
-  setDrawingTextEditHandler?(handler: RendererTextEditHandler | null): void;
-  drawingAnchorAt?(point: RendererPoint): RendererDrawingAnchor | null;
 
   // Layout, axes, panes.
   getLayout?(): RendererLayout;
@@ -284,8 +258,7 @@ export interface IChartRenderer {
   getSettings?(): RendererSettingsSnapshot;
   setSettings?(settings: RendererSettingsSnapshot): void;
 
-  // Hit-testing: studies, drawings, alerts.
-  drawingAt?(point: RendererPoint): string | null;
+  // Hit-testing: studies, alerts.
   studyAt?(point: RendererPoint): RendererHit | null;
   alertAt?(point: RendererPoint): string | null;
 

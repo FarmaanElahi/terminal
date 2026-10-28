@@ -1,12 +1,12 @@
 import {
   AtlasWorkspace,
   BinanceProvider,
-  DRAWING_TOOL_GROUPS,
-  drawingTool,
+  buildDrawingToolbar,
   PineEngine,
   PineSourceLibrary,
 } from "../src/index.ts";
 import type { DrawingType } from "../src/index.ts";
+import { DrawingToolbar } from "../src/render/native/drawings/DrawingToolbar.ts";
 
 const pineSources = new PineSourceLibrary().set(
   "demo-sma",
@@ -49,87 +49,19 @@ void workspace.ready().then(async () => {
   );
 });
 
-// Temporary demo-only drawing rail. The real rail belongs to the workspace/UI
-// layer; this exists so the core drawing tools can be exercised in the playground.
-type DemoTool = DrawingType | "cursor";
-let activeTool: DemoTool = "cursor";
-const buttons = new Map<DemoTool, HTMLButtonElement>();
-const rail = buildDrawingRail();
-const status = document.createElement("div");
-status.className = "atlas-demo-rail__status";
-rail.appendChild(status);
-const clearButton = document.createElement("button");
-clearButton.type = "button";
-clearButton.textContent = "Clear drawings";
-clearButton.className = "atlas-demo-rail__clear";
-clearButton.addEventListener("click", (event) => {
-  event.stopPropagation();
-  workspace.atlas.drawings.clear();
-  updateStatus();
+// Temporary demo-only drawing rail. The drawing model and toolbar schema are core;
+// this renderer-side presentation is reused until the workspace owns its toolbar.
+const drawingToolbar = new DrawingToolbar(document.body, buildDrawingToolbar(), {
+  className: "atlas-demo-rail",
+  onSelect: (tool) => {
+    if (tool === "cursor") workspace.atlas.drawings.cancelTool();
+    else workspace.atlas.drawings.setTool(tool);
+  },
+  onClear: () => workspace.atlas.drawings.clear(),
 });
-rail.appendChild(clearButton);
-document.body.appendChild(rail);
-
 workspace.atlas.on("tool:changed", ({ tool }) => {
-  syncRailTool(tool as DemoTool);
+  drawingToolbar.setActive(tool as DrawingType | "cursor");
 });
-syncRailTool("cursor");
-
-function buildDrawingRail(): HTMLElement {
-  const aside = document.createElement("aside");
-  aside.className = "atlas-demo-rail";
-  const title = document.createElement("div");
-  title.className = "atlas-demo-rail__title";
-  title.textContent = "Drawing tools";
-  aside.appendChild(title);
-
-  const cursor = document.createElement("button");
-  cursor.type = "button";
-  cursor.textContent = "Cursor";
-  cursor.addEventListener("click", (event) => {
-    event.stopPropagation();
-    selectTool("cursor");
-  });
-  buttons.set("cursor", cursor);
-  aside.appendChild(cursor);
-
-  for (const group of DRAWING_TOOL_GROUPS) {
-    const heading = document.createElement("div");
-    heading.className = "atlas-demo-rail__group";
-    heading.textContent = String(group.label);
-    aside.appendChild(heading);
-    for (const tool of group.tools) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = String(tool.label);
-      button.dataset.tool = tool.type;
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        selectTool(tool.type);
-      });
-      buttons.set(tool.type, button);
-      aside.appendChild(button);
-    }
-  }
-  return aside;
-}
-
-function selectTool(tool: DemoTool): void {
-  workspace.atlas.drawings.setTool(tool);
-}
-
-function syncRailTool(tool: DemoTool): void {
-  activeTool = tool;
-  for (const [type, button] of buttons) {
-    button.classList.toggle("is-active", type === tool);
-  }
-  updateStatus();
-}
-
-function updateStatus(): void {
-  const label = activeTool === "cursor" ? "Cursor" : String(drawingTool(activeTool).label);
-  status.textContent = label;
-}
 
 globalThis.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;

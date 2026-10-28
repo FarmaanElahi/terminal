@@ -1,0 +1,450 @@
+import type { Drawing, DrawingScene } from "../../../core/drawing/types.js";
+import type {
+  DrawingsAnchorHit,
+  DrawingsPointerEvent,
+  DrawingsPointerHandler,
+  DrawingsPoint,
+  DrawingsTextEditEvent,
+  DrawingsTextEditHandler,
+  IDrawingsRendererPort,
+} from "../../../core/ports/IDrawingsRendererPort.js";
+import type { RendererSize } from "../../../core/types.js";
+import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
+import {
+  buildDrawingGeometry,
+  drawingAtPoint,
+  type DrawingProjection,
+} from "../../../core/drawing/geometry.js";
+import {
+  TEXT_BUBBLE_PAD_X,
+  TEXT_BUBBLE_PAD_Y,
+  TEXT_CARET_ROOM,
+  TEXT_FRAME_INSET,
+  TEXT_FRAME_RISE,
+  drawingTextFontSize,
+  drawingTextLines,
+  textLineHeight,
+} from "../../../core/drawing/text.js";
+
+interface TextEditorLayout {
+  mode: "text" | "bubble";
+  rect: { left: number; top: number; width: number; height: number };
+  fontSize: number;
+  lineHeight: number;
+  lines: string[];
+  align: "left" | "center" | "right";
+}
+
+export interface UserDrawingControllerDeps {
+  host(): HTMLElement | null;
+  theme(): RendererThemeTokens;
+  size(): RendererSize;
+  projection(paneId: string): DrawingProjection | null;
+  anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null;
+  requestRender(): void;
+  /** Clear the renderer's own pointer/pan session before the editor takes focus. */
+  cancelInput(): void;
+}
+
+const EMPTY_SCENE: DrawingScene = {
+  drawings: [],
+  preview: null,
+  selectedId: null,
+  hoveredId: null,
+  activeTool: "cursor",
+  editingTextId: null,
+};
+
+/**
+ * Native renderer implementation of the drawing presentation port.
+ *
+ * This class is deliberately renderer-owned: projection, hit-testing, the
+ * inline text editor and pointer acquisition live here. The core controller
+ * only sees scene + normalized drawing intents.
+ */
+export class UserDrawingController implements IDrawingsRendererPort {
+  private scene: DrawingScene = EMPTY_SCENE;
+  private pointerHandler: DrawingsPointerHandler | null = null;
+  private textEditHandler: DrawingsTextEditHandler | null = null;
+  private textEditor: {
+    id: string;
+    element: HTMLTextAreaElement;
+    ready: boolean;
+  } | null = null;
+  private textMeasureContext: CanvasRenderingContext2D | null | undefined;
+
+  constructor(private readonly deps: UserDrawingControllerDeps) {}
+
+  setScene(scene: DrawingScene): void {
+    this.scene = scene;
+    this.syncTextEditor();
+    this.deps.requestRender();
+  }
+
+  setPointerHandler(handler: DrawingsPointerHandler | null): void {
+    this.pointerHandler = handler;
+  }
+
+  setTextEditHandler(handler: DrawingsTextEditHandler | null): void {
+    this.textEditHandler = handler;
+    if (!handler) this.closeTextEditor();
+    else this.syncTextEditor();
+  }
+
+  anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null {
+    return this.deps.anchorAt(point);
+  }
+
+  drawingAt(point: DrawingsPoint): string | null {
+    for (const drawing of [...this.scene.drawings].reverse()) {
+      const projection = this.deps.projection(drawing.paneId);
+      if (!projection) continue;
+      if (drawingAtPoint(buildDrawingGeometry(drawing, projection), point, 4, false)) {
+        return drawing.id;
+      }
+    }
+    return null;
+  }
+
+  sceneState(): DrawingScene {
+    return this.scene;
+  }
+
+  isToolActive(): boolean {
+    return this.scene.activeTool !== "cursor";
+  }
+
+  isEditingText(): boolean {
+    return this.scene.editingTextId !== null;
+  }
+
+  /** NativeRenderer forwards its pointer surface here. */
+  pointerDown(point: DrawingsPoint, button: number): boolean {
+    if (this.scene.editingTextId) {
+      if (button === 0) this.commitTextEditor();
+      return true;
+    }
+    if (button !== 0 || this.scene.activeTool === "cursor") return false;
+    this.emitPointer("anchor", point);
+    return true;
+  }
+
+  pointerMove(point: DrawingsPoint): boolean {
+    if (this.scene.editingTextId) return true;
+    if (this.scene.activeTool === "cursor") return false;
+    this.emitPointer("move", point);
+    return true;
+  }
+
+  pointerCancel(point: DrawingsPoint | null): boolean {
+    if (this.scene.editingTextId || this.scene.activeTool === "cursor") return false;
+    const projected = point ? this.anchorAt(point) : null;
+    this.pointerHandler?.({
+      phase: "cancel",
+      point: point ?? { x: 0, y: 0 },
+      anchor: projected?.anchor ?? null,
+      paneId: projected?.paneId ?? null,
+    });
+    return true;
+  }
+
+  pointerLeave(): void {
+    if (this.scene.editingTextId || this.scene.activeTool === "cursor") return;
+    this.pointerHandler?.({
+      phase: "move",
+      point: { x: 0, y: 0 },
+      anchor: null,
+      paneId: null,
+    });
+  }
+
+  /** Mount lifecycle: if the scene already requested text editing, open it now. */
+  refresh(): void {
+    this.syncTextEditor();
+  }
+
+  detach(): void {
+    this.closeTextEditor();
+  }
+
+  private emitPointer(phase: "anchor" | "move", point: DrawingsPoint): void {
+    if (!this.pointerHandler) return;
+    const projected = this.anchorAt(point);
+    const event: DrawingsPointerEvent = {
+      phase,
+      point,
+      anchor: projected?.anchor ?? null,
+      paneId: projected?.paneId ?? null,
+    };
+    this.pointerHandler(event);
+  }
+
+  private syncTextEditor(): void {
+    if (!this.textEditHandler) {
+      this.closeTextEditor();
+      return;
+    }
+    const id = this.scene.editingTextId;
+    if (!id) {
+      this.closeTextEditor();
+      return;
+    }
+    const drawing = this.scene.drawings.find((item) => item.id === id);
+    if (!drawing) {
+      this.closeTextEditor();
+      return;
+    }
+    if (!this.textEditor || this.textEditor.id !== id) {
+      this.openTextEditor(drawing);
+      return;
+    }
+    this.positionTextEditor(drawing);
+  }
+
+  private openTextEditor(drawing: Drawing): void {
+    const host = this.deps.host();
+    if (!host) return;
+    const element = host.ownerDocument.createElement("textarea");
+    element.className = "atlas-drawing-text-editor";
+    element.value = drawing.text ?? "";
+    element.placeholder = "Enter Text";
+    element.rows = 1;
+    element.spellcheck = false;
+    element.setAttribute("aria-label", "Drawing text");
+    this.textEditor = { id: drawing.id, element, ready: false };
+    element.addEventListener("pointerdown", (event) => event.stopPropagation());
+    element.addEventListener("input", () => {
+      if (this.textEditor?.id !== drawing.id) return;
+      this.textEditHandler?.({
+        id: drawing.id,
+        text: element.value,
+        action: "change",
+      });
+    });
+    element.addEventListener("blur", () => {
+      if (this.textEditor?.id === drawing.id && this.textEditor.ready) {
+        this.commitTextEditor();
+      }
+    });
+    element.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.cancelTextEditor();
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        this.commitTextEditor();
+      }
+    });
+    host.appendChild(element);
+    this.deps.cancelInput();
+    this.positionTextEditor(drawing);
+    // Pointer-down default focus opts the chart host; wait one task so focus
+    // does not immediately blur the new editor and commit an empty label.
+    globalThis.setTimeout(() => {
+      if (this.textEditor?.id !== drawing.id) return;
+      this.textEditor.ready = true;
+      element.focus?.({ preventScroll: true });
+      const end = element.value.length;
+      element.setSelectionRange?.(end, end);
+    }, 0);
+  }
+
+  private positionTextEditor(drawing: Drawing): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    const layout = this.textEditorLayout(drawing);
+    if (!layout) return;
+    this.styleTextEditor(editor.element, drawing, layout);
+    editor.element.style.left = `${Math.round(layout.rect.left)}px`;
+    editor.element.style.top = `${Math.round(layout.rect.top)}px`;
+    editor.element.style.width = `${Math.max(1, Math.round(layout.rect.width))}px`;
+    editor.element.style.height = `${Math.max(1, Math.round(layout.rect.height))}px`;
+  }
+
+  private styleTextEditor(
+    element: HTMLTextAreaElement,
+    drawing: Drawing,
+    layout: TextEditorLayout,
+  ): void {
+    const theme = this.deps.theme();
+    const isBubble = layout.mode === "bubble";
+    const color = isBubble
+      ? drawing.style.textColor ?? theme.text
+      : drawing.style.textColor ?? drawing.style.color;
+    element.style.position = "absolute";
+    element.style.zIndex = "10";
+    element.style.boxSizing = "border-box";
+    element.style.margin = "0";
+    element.style.resize = "none";
+    element.style.overflow = "hidden";
+    element.style.outline = "none";
+    element.style.pointerEvents = "auto";
+    element.style.whiteSpace = "pre";
+    element.style.textAlign = layout.align;
+    element.style.font = `${layout.fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    element.style.lineHeight = `${layout.lineHeight}px`;
+    element.style.color = color;
+    element.style.caretColor = color;
+    if (isBubble) {
+      element.style.padding = `${TEXT_BUBBLE_PAD_Y - 1}px ${TEXT_BUBBLE_PAD_X - 1}px`;
+      element.style.border = `1px solid ${drawing.style.color}`;
+      element.style.borderRadius = "4px";
+      element.style.background = blendedColor(
+        drawing.style.fillColor ?? theme.background,
+        theme.background,
+        drawing.style.fillOpacity ?? 0.2,
+      );
+    } else {
+      element.style.padding = `${TEXT_FRAME_RISE - 1}px ${TEXT_FRAME_INSET - 1}px`;
+      element.style.border = `1px solid ${withAlpha(theme.text, 0.3)}`;
+      element.style.borderRadius = "4px";
+      element.style.background = "transparent";
+    }
+    element.style.boxShadow = isBubble ? "0 4px 12px rgba(0, 0, 0, 0.28)" : "none";
+  }
+
+  private textEditorLayout(drawing: Drawing): TextEditorLayout | null {
+    const projection = this.deps.projection(drawing.paneId);
+    if (!projection) return null;
+    const geometry = buildDrawingGeometry(drawing, projection);
+    if (!geometry.visible) return null;
+
+    const fontSize = drawingTextFontSize(drawing.style.textSize);
+    const lineHeight = textLineHeight(fontSize);
+
+    for (const primitive of geometry.primitives) {
+      if (primitive.kind === "bubble") {
+        return {
+          mode: "bubble",
+          rect: {
+            left: primitive.rect.left,
+            top: primitive.rect.top,
+            width: Math.max(1, primitive.rect.right - primitive.rect.left),
+            height: Math.max(1, primitive.rect.bottom - primitive.rect.top),
+          },
+          fontSize,
+          lineHeight,
+          lines: drawingTextLines(primitive.text, ""),
+          align: primitive.align,
+        };
+      }
+    }
+
+    for (const primitive of geometry.primitives) {
+      if (primitive.kind !== "text") continue;
+      const lines = drawingTextLines(primitive.text, "");
+      const width = Math.max(
+        8,
+        ...lines.map((line) => this.measureTextWidth(line, fontSize)),
+      );
+      return {
+        mode: "text",
+        rect: {
+          left: primitive.x - TEXT_FRAME_INSET,
+          top: primitive.y - (lineHeight - fontSize) / 2 - TEXT_FRAME_RISE,
+          width: width + TEXT_CARET_ROOM + TEXT_FRAME_INSET * 2,
+          height: lines.length * lineHeight + TEXT_FRAME_RISE * 2,
+        },
+        fontSize,
+        lineHeight,
+        lines,
+        align: primitive.align,
+      };
+    }
+
+    const anchor = drawing.anchors[drawing.anchors.length - 1] ?? drawing.anchors[0];
+    if (!anchor) return null;
+    const x = projection.timeToX(anchor.time);
+    const y = projection.priceToY(anchor.price);
+    return {
+      mode: "text",
+      rect: {
+        left: x + 2 - TEXT_FRAME_INSET,
+        top: y + 2 - TEXT_FRAME_RISE,
+        width: 160,
+        height: lineHeight + TEXT_FRAME_RISE * 2,
+      },
+      fontSize,
+      lineHeight,
+      lines: [""],
+      align: "left",
+    };
+  }
+
+  private measureTextWidth(value: string, fontSize: number): number {
+    const context = this.getTextMeasureContext();
+    if (!context) return Math.max(8, value.length * fontSize * 0.6);
+    const previous = context.font;
+    context.font = `${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    const width = context.measureText(value).width;
+    context.font = previous;
+    return width;
+  }
+
+  private getTextMeasureContext(): CanvasRenderingContext2D | null {
+    if (this.textMeasureContext !== undefined) return this.textMeasureContext;
+    const host = this.deps.host();
+    if (!host) {
+      this.textMeasureContext = null;
+      return null;
+    }
+    const canvas = host.ownerDocument.createElement("canvas");
+    this.textMeasureContext = canvas.getContext?.("2d") ?? null;
+    return this.textMeasureContext;
+  }
+
+  private commitTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    const text = editor.element.value;
+    this.closeTextEditor();
+    this.textEditHandler?.({ id: editor.id, text, action: "commit" });
+  }
+
+  private cancelTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    this.closeTextEditor();
+    this.textEditHandler?.({ id: editor.id, text: "", action: "cancel" });
+  }
+
+  private closeTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    this.textEditor = null;
+    editor.element.remove();
+  }
+}
+
+function parseHexColor(value: string): { r: number; g: number; b: number } | null {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim());
+  if (!match?.[1]) return null;
+  const hex = match[1].length === 3
+    ? match[1].split("").map((part) => part + part).join("")
+    : match[1];
+  return {
+    r: parseInt(hex.slice(0, 2), 16),
+    g: parseInt(hex.slice(2, 4), 16),
+    b: parseInt(hex.slice(4, 6), 16),
+  };
+}
+
+function blendedColor(fill: string, background: string, alpha: number): string {
+  const fg = parseHexColor(fill);
+  const bg = parseHexColor(background);
+  if (!fg) return background;
+  const amount = Math.max(0, Math.min(1, alpha));
+  if (!bg) return fill;
+  return `rgb(${Math.round(fg.r * amount + bg.r * (1 - amount))}, ${Math.round(
+    fg.g * amount + bg.g * (1 - amount),
+  )}, ${Math.round(fg.b * amount + bg.b * (1 - amount))})`;
+}
+
+function withAlpha(color: string, alpha: number): string {
+  const rgb = parseHexColor(color);
+  if (!rgb) return color;
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Math.max(0, Math.min(1, alpha))})`;
+}

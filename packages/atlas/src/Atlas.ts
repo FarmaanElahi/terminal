@@ -1,5 +1,5 @@
 import { DataController } from "./core/controller/DataController.js";
-import { DrawingsController } from "./core/controller/DrawingsController.js";
+import { DrawingController } from "./core/controller/DrawingController.js";
 import { IndicatorController } from "./core/controller/IndicatorController.js";
 import { EngineOrchestrator } from "./core/engine/EngineOrchestrator.js";
 import type { AtlasEventMap, Unsubscribe } from "./core/util/events.js";
@@ -51,7 +51,7 @@ export class Atlas {
   private readonly dataController: DataController;
   private readonly indicatorController: IndicatorController;
   private readonly paneController: PaneController;
-  private readonly drawingsController: DrawingsController;
+  private readonly drawingController: DrawingController;
   private readonly replayController: ReplayController;
   private readonly rendererPort: IChartRenderer;
 
@@ -84,14 +84,15 @@ export class Atlas {
     this.dataController = this.orchestrator.dataController;
     this.indicatorController = new IndicatorController(this.orchestrator);
     this.paneController = new PaneController(this.orchestrator);
-    this.drawingsController = new DrawingsController(this.orchestrator);
+    this.drawingController = new DrawingController(renderer, {
+      toolChanged: (tool) => {
+        this.orchestrator.emit("tool:changed", { tool });
+      },
+      drawingsChanged: (drawings) => {
+        this.orchestrator.emit("drawings:changed", { drawings });
+      },
+    });
     this.replayController = new ReplayController(this.orchestrator);
-    this.rendererPort.setDrawingPointerHandler?.((event) =>
-      this.drawingsController.handlePointer(event),
-    );
-    this.rendererPort.setDrawingTextEditHandler?.((event) =>
-      this.drawingsController.handleTextEdit(event),
-    );
   }
 
   get renderer(): RendererController {
@@ -110,8 +111,8 @@ export class Atlas {
     return this.paneController;
   }
 
-  get drawings(): DrawingsController {
-    return this.drawingsController;
+  get drawings(): DrawingController {
+    return this.drawingController;
   }
 
   get replay(): ReplayController {
@@ -146,8 +147,7 @@ export class Atlas {
   }
 
   destroy(): void {
-    this.rendererPort.setDrawingPointerHandler?.(null);
-    this.rendererPort.setDrawingTextEditHandler?.(null);
+    this.drawingController.destroy();
     this.orchestrator.destroy();
   }
 }

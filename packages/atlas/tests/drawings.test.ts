@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Bar } from "../src/core/types.js";
 import type { Drawing, DrawingType } from "../src/core/drawing/types.js";
 import { DrawingService } from "../src/core/drawing/DrawingService.js";
+import { DrawingStore } from "../src/core/drawing/DrawingStore.js";
+import { DrawingHistory } from "../src/core/drawing/DrawingHistory.js";
 import { buildDrawingGeometry } from "../src/core/drawing/geometry.js";
 import { DRAWING_TOOL_GROUPS, drawingTool } from "../src/core/drawing/tools.js";
 
@@ -235,6 +237,52 @@ describe("DrawingService", () => {
     expect(service.list()).toHaveLength(1);
     expect(service.commitTextEdit("   ")).toBeNull();
     expect(service.list()).toHaveLength(0);
+  });
+
+  it("stores drawings and records undo/redo snapshots", () => {
+    const service = new DrawingService();
+    const created = service.add("trendline", {
+      anchors: [{ time: 1_000, price: 100 }, { time: 20_000, price: 120 }],
+    });
+    expect(service.canUndo).toBe(true);
+
+    expect(service.undo()).toBe(true);
+    expect(service.list()).toHaveLength(0);
+    expect(service.redo()).toBe(true);
+    expect(service.list()).toHaveLength(1);
+
+    service.update(created.id, { style: { color: "#000000" } });
+    expect(service.get(created.id)?.style.color).toBe("#000000");
+    expect(service.undo()).toBe(true);
+    expect(service.get(created.id)?.style.color).not.toBe("#000000");
+
+    expect(service.remove(created.id)).toBe(true);
+    expect(service.undo()).toBe(true);
+    expect(service.get(created.id)).toBeDefined();
+  });
+
+  it("keeps store identity and history independent", () => {
+    const store = new DrawingStore();
+    const history = new DrawingHistory();
+    const id = store.nextId();
+    const drawing = {
+      id,
+      type: "horizontal-line" as const,
+      paneId: "main",
+      anchors: [{ time: 1_000, price: 100 }],
+      style: { color: "#2962ff", width: 2, lineStyle: "solid" as const },
+      visible: true,
+      locked: false,
+      zOrder: 0,
+    };
+    const before = { version: 1 as const, drawings: [] };
+    store.add(drawing);
+    history.record(before);
+    expect(store.list()).toHaveLength(1);
+    expect(history.canUndo()).toBe(true);
+    const undone = history.undo({ version: 1, drawings: store.list().map((item) => ({ ...item })) });
+    expect(undone?.drawings).toHaveLength(0);
+    expect(history.canRedo()).toBe(true);
   });
 
   it("creates, updates, removes, and serializes drawings", () => {

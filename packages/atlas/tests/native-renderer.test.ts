@@ -14,10 +14,8 @@ import { MultiProviderFeed } from "../src/data/feed/MultiProviderFeed.js";
 import { PineEngine } from "../src/engines/pine/PineEngine.js";
 import { PineSourceLibrary } from "../src/engines/pine/PineSourceLibrary.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
-import type {
-  RenderLayer,
-  RendererDrawingPointerEvent,
-} from "../src/core/ports/IChartRenderer.js";
+import type { RenderLayer } from "../src/core/ports/IChartRenderer.js";
+import type { DrawingsPointerEvent } from "../src/core/ports/IDrawingsRendererPort.js";
 import type { Bar, RendererSize } from "../src/core/types.js";
 import type { NativeFrame } from "../src/render/native/painters/projection.js";
 import { asElement, clearFakeDom, installFakeDom } from "./helpers/fake-dom.js";
@@ -590,7 +588,7 @@ plot(ta.rsi(close, 14), "RSI")
       locked: false,
       zOrder: 0,
     };
-    renderer.setDrawingScene({
+    renderer.drawings.setScene({
       drawings: [drawing],
       preview: null,
       selectedId: null,
@@ -606,7 +604,7 @@ plot(ta.rsi(close, 14), "RSI")
     const x2 = frame.coords.timeToX(second.t);
     const y1 = frame.coords.priceToY(first.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
     const y2 = frame.coords.priceToY(second.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
-    expect(renderer.drawingAt({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 })).toBe("trend-1");
+    expect(renderer.drawings.drawingAt({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 })).toBe("trend-1");
     renderer.destroy();
   });
 
@@ -620,7 +618,7 @@ plot(ta.rsi(close, 14), "RSI")
       RENDER_LAYER_GRID,
     );
     renderer.flush();
-    renderer.setDrawingScene({
+    renderer.drawings.setScene({
       drawings: [],
       preview: null,
       selectedId: null,
@@ -630,8 +628,8 @@ plot(ta.rsi(close, 14), "RSI")
     });
     renderer.flush();
 
-    const events: RendererDrawingPointerEvent[] = [];
-    renderer.setDrawingPointerHandler((event) => events.push(event));
+    const events: DrawingsPointerEvent[] = [];
+    renderer.drawings.setPointerHandler((event) => events.push(event));
     const overlay = (container as unknown as FakeElement).children.at(-1);
     const layout = renderer.getLayout();
     const pointer = (x: number, y: number, buttons: number) => ({
@@ -675,7 +673,7 @@ plot(ta.rsi(close, 14), "RSI")
     renderer.flush();
     const first = MANY_BARS[200];
     if (!first) throw new Error("missing bar");
-    renderer.setDrawingScene({
+    renderer.drawings.setScene({
       drawings: [
         {
           id: "text-1",
@@ -696,7 +694,7 @@ plot(ta.rsi(close, 14), "RSI")
     });
 
     const events: Array<{ id: string; text: string; action: string }> = [];
-    renderer.setDrawingTextEditHandler((event) => events.push(event));
+    renderer.drawings.setTextEditHandler((event) => events.push(event));
     const editor = (container as unknown as FakeElement).children.find(
       (child) => child.tagName === "textarea",
     );

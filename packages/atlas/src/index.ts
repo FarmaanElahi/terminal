@@ -1,6 +1,10 @@
 export { Atlas } from "./Atlas.js";
+export { DrawingController } from "./core/controller/DrawingController.js";
+export type { DrawingEventSink } from "./core/controller/DrawingController.js";
 export { RendererSettings } from "./render/RendererSettings.js";
 export { DrawingService } from "./core/drawing/DrawingService.js";
+export { DrawingStore } from "./core/drawing/DrawingStore.js";
+export { DrawingHistory } from "./core/drawing/DrawingHistory.js";
 export {
   CURSOR_TOOL,
   DRAWING_TOOLS,
@@ -8,6 +12,8 @@ export {
   drawingTool,
   drawingDefaultStyle,
   isDrawingType,
+  buildDrawingToolbar,
+  type DrawingToolbarDefinition,
 } from "./core/drawing/tools.js";
 export type {
   AddDrawingOptions,
@@ -26,6 +32,8 @@ export type {
   DrawingType,
 } from "./core/drawing/types.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
+export { DrawingToolbar } from "./render/native/drawings/DrawingToolbar.js";
+export type { DrawingToolbarOptions } from "./render/native/drawings/DrawingToolbar.js";
 export { IndicatorController } from "./core/controller/IndicatorController.js";
 export type { IndicatorEngineControl } from "./core/controller/IndicatorController.js";
 export type { IndicatorHandle } from "./core/engine/IndicatorHandleImpl.js";
@@ -57,9 +65,6 @@ export type {
   RenderInvalidation,
   RenderLayer,
   RendererCapabilities,
-  RendererDrawingAnchor,
-  RendererDrawingPointerEvent,
-  RendererDrawingPointerHandler,
   RendererEventMap,
   RendererHit,
   RendererHitKind,
@@ -76,9 +81,16 @@ export type {
   RendererScaleMode,
   RendererThemeTokens,
   RendererStudyPane,
-  RendererTextEditEvent,
-  RendererTextEditHandler,
 } from "./core/ports/IChartRenderer.js";
+export type {
+  DrawingsAnchorHit,
+  DrawingsPoint,
+  DrawingsPointerEvent,
+  DrawingsPointerHandler,
+  DrawingsTextEditEvent,
+  DrawingsTextEditHandler,
+  IDrawingsRendererPort,
+} from "./core/ports/IDrawingsRendererPort.js";
 export {
   RENDER_LAYER_ALL,
   RENDER_LAYER_DATA,

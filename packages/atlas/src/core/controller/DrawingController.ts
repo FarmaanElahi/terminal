@@ -1,18 +1,36 @@
-import type { EngineOrchestrator } from "../engine/EngineOrchestrator.js";
+import type { IChartRenderer } from "../ports/IChartRenderer.js";
+import type {
+  DrawingsPointerEvent,
+  DrawingsTextEditEvent,
+} from "../ports/IDrawingsRendererPort.js";
 import type { Drawing, DrawingType } from "../drawing/types.js";
-import { CURSOR_TOOL, isDrawingType } from "../drawing/tools.js";
+import { CURSOR_TOOL, isDrawingType } from "../drawing/registry.js";
 import { DrawingService } from "../drawing/DrawingService.js";
 import type { AddDrawingOptions, DrawingPatch } from "../drawing/DrawingService.js";
-import type {
-  RendererDrawingPointerEvent,
-  RendererTextEditEvent,
-} from "../ports/IChartRenderer.js";
 
-/** Public user-drawing surface. The rail/UI is external to the renderer. */
-export class DrawingsController {
+/** Events exposed by the drawing controller without coupling it to the engine. */
+export interface DrawingEventSink {
+  toolChanged(tool: string): void;
+  drawingsChanged(drawings: readonly Drawing[]): void;
+}
+
+/**
+ * Engine-level drawing controller. It owns the renderer-independent drawing
+ * state and command flow. The renderer contributes projection, hit-testing,
+ * gesture acquisition and text chrome through {@link IDrawingsRendererPort}.
+ */
+export class DrawingController {
   private readonly service = new DrawingService();
 
-  constructor(private readonly orchestrator: EngineOrchestrator) {}
+  constructor(
+    private readonly renderer: IChartRenderer,
+    private readonly events: DrawingEventSink,
+  ) {
+    const port = this.renderer.drawings;
+    port?.setPointerHandler((event) => this.handlePointer(event));
+    port?.setTextEditHandler((event) => this.handleTextEdit(event));
+    port?.setScene(this.service.scene());
+  }
 
   get tool(): DrawingType | "cursor" {
     return this.service.tool;
@@ -21,7 +39,7 @@ export class DrawingsController {
   setTool(tool: DrawingType | "cursor"): this {
     if (tool !== CURSOR_TOOL && !isDrawingType(tool)) return this;
     this.service.setTool(tool);
-    this.orchestrator.emit("tool:changed", { tool });
+    this.events.toolChanged(tool);
     this.changed();
     return this;
   }
@@ -41,7 +59,7 @@ export class DrawingsController {
     return this;
   }
 
-  handleTextEdit(event: RendererTextEditEvent): void {
+  handleTextEdit(event: DrawingsTextEditEvent): void {
     if (this.service.editingText !== event.id) return;
     if (event.action === "change") this.service.setEditingText(event.text);
     else if (event.action === "commit") this.service.commitTextEdit(event.text);
@@ -49,11 +67,8 @@ export class DrawingsController {
     this.changed();
   }
 
-  /**
-   * Renderer-level drawing input. Placement and live preview live here, not in
-   * the demo or the toolbar.
-   */
-  handlePointer(event: RendererDrawingPointerEvent): void {
+  /** Renderer-level drawing input. Placement and live preview live here. */
+  handlePointer(event: DrawingsPointerEvent): void {
     const tool = this.service.tool;
     if (tool === CURSOR_TOOL) return;
 
@@ -73,7 +88,7 @@ export class DrawingsController {
     this.service.placeAnchor(event.anchor, event.paneId);
     this.changed();
     if (this.service.tool !== previousTool) {
-      this.orchestrator.emit("tool:changed", { tool: this.service.tool });
+      this.events.toolChanged(this.service.tool);
     }
   }
 
@@ -108,6 +123,16 @@ export class DrawingsController {
     this.changed();
   }
 
+  undo(): this {
+    if (this.service.undo()) this.changed();
+    return this;
+  }
+
+  redo(): this {
+    if (this.service.redo()) this.changed();
+    return this;
+  }
+
   select(id: string | null): this {
     this.service.select(id);
     this.changed();
@@ -128,9 +153,15 @@ export class DrawingsController {
     return this;
   }
 
+  destroy(): void {
+    const port = this.renderer.drawings;
+    port?.setPointerHandler(null);
+    port?.setTextEditHandler(null);
+  }
+
   private changed(): void {
     const scene = this.service.scene();
-    this.orchestrator.setDrawingScene(scene);
-    this.orchestrator.emit("drawings:changed", { drawings: scene.drawings });
+    this.renderer.drawings?.setScene(scene);
+    this.events.drawingsChanged(scene.drawings);
   }
 }

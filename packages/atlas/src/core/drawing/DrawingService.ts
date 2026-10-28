@@ -1,11 +1,16 @@
 import type {
   Drawing,
   DrawingAnchor,
+  DrawingDocument,
   DrawingScene,
   DrawingStyle,
   DrawingType,
 } from "./types.js";
-import { drawingDefaultStyle, drawingTool } from "./tools.js";
+import { DrawingHistory } from "./DrawingHistory.js";
+import { DrawingStore } from "./DrawingStore.js";
+import { drawingDefaultStyle, drawingTool } from "./registry.js";
+
+export type { DrawingDocument } from "./types.js";
 
 export interface DrawingPatch {
   anchors?: readonly DrawingAnchor[];
@@ -21,21 +26,20 @@ export interface AddDrawingOptions extends DrawingPatch {
   id?: string;
 }
 
-export interface DrawingDocument {
-  version: 1;
-  drawings: Drawing[];
-}
-
 interface DrawingDraft {
   readonly type: DrawingType;
   readonly paneId: string;
   readonly anchors: DrawingAnchor[];
 }
 
-/** Serialized, renderer-independent drawing state. */
+/**
+ * Renderer-independent drawing document service. Storage, history and screen
+ * projection are separate seams; this class owns commands, tool/draft state and
+ * the live preview document.
+ */
 export class DrawingService {
-  private readonly drawings = new Map<string, Drawing>();
-  private sequence = 0;
+  private readonly store = new DrawingStore();
+  private readonly history = new DrawingHistory();
   private activeTool: DrawingType | "cursor" = "cursor";
   private selectedId: string | null = null;
   private hoveredId: string | null = null;
@@ -55,6 +59,14 @@ export class DrawingService {
 
   get editingText(): string | null {
     return this.editingTextId;
+  }
+
+  get canUndo(): boolean {
+    return this.history.canUndo();
+  }
+
+  get canRedo(): boolean {
+    return this.history.canRedo();
   }
 
   setTool(tool: DrawingType | "cursor"): void {
@@ -130,7 +142,7 @@ export class DrawingService {
 
   /** Begin inline editing for a drawing that carries a user label. */
   beginTextEdit(id: string): boolean {
-    const drawing = this.drawings.get(id);
+    const drawing = this.store.get(id);
     if (!drawing || !drawingTool(drawing.type).requiresText) return false;
     this.editingTextId = id;
     this.editingNew = false;
@@ -149,10 +161,8 @@ export class DrawingService {
     const id = this.editingTextId;
     if (!id) return null;
     const wasNew = this.editingNew;
-    this.editingTextId = null;
-    this.editingNew = false;
-    this.editingOriginalText = undefined;
-    if (!this.drawings.has(id)) return null;
+    this.clearTextEditState();
+    if (!this.store.has(id)) return null;
     if (wasNew && text.trim() === "") {
       this.remove(id);
       return null;
@@ -164,23 +174,26 @@ export class DrawingService {
     const id = this.editingTextId;
     const wasNew = this.editingNew;
     const original = this.editingOriginalText;
-    this.editingTextId = null;
-    this.editingNew = false;
-    this.editingOriginalText = undefined;
+    this.clearTextEditState();
     if (!id) return false;
     if (wasNew) this.remove(id);
     else this.writeText(id, original);
     return true;
   }
 
+  private clearTextEditState(): void {
+    this.editingTextId = null;
+    this.editingNew = false;
+    this.editingOriginalText = undefined;
+  }
+
   private writeText(id: string, text: string | undefined): Drawing | null {
-    const current = this.drawings.get(id);
+    const current = this.store.get(id);
     if (!current) return null;
     const next = { ...current };
     if (text === undefined) delete next.text;
     else next.text = text;
-    this.drawings.set(id, next);
-    return next;
+    return this.store.replace(next);
   }
 
   private previewFromDraft(draft: DrawingDraft, hover: DrawingAnchor | null): Drawing {
@@ -199,11 +212,11 @@ export class DrawingService {
   }
 
   select(id: string | null): void {
-    this.selectedId = id && this.drawings.has(id) ? id : null;
+    this.selectedId = id && this.store.has(id) ? id : null;
   }
 
   hover(id: string | null): void {
-    this.hoveredId = id && this.drawings.has(id) ? id : null;
+    this.hoveredId = id && this.store.has(id) ? id : null;
   }
 
   get selected(): string | null {
@@ -216,8 +229,9 @@ export class DrawingService {
 
   add(type: DrawingType, options: AddDrawingOptions = {}): Drawing {
     const definition = drawingTool(type);
-    const id = options.id ?? `drawing-${++this.sequence}`;
-    if (this.drawings.has(id)) throw new Error(`Drawing "${id}" already exists`);
+    const id = options.id ?? this.store.nextId();
+    if (this.store.has(id)) throw new Error(`Drawing "${id}" already exists`);
+    const before = this.toJSON();
     const drawing: Drawing = {
       id,
       type,
@@ -230,15 +244,17 @@ export class DrawingService {
       ...(options.text !== undefined ? { text: options.text } : {}),
       visible: options.visible ?? true,
       locked: options.locked ?? false,
-      zOrder: options.zOrder ?? this.drawings.size,
+      zOrder: options.zOrder ?? this.store.size(),
     };
-    this.drawings.set(id, drawing);
+    this.store.add(drawing);
+    this.history.record(before);
     return drawing;
   }
 
   update(id: string, patch: DrawingPatch): Drawing {
-    const current = this.drawings.get(id);
+    const current = this.store.get(id);
     if (!current) throw new Error(`Unknown drawing "${id}"`);
+    const before = this.toJSON();
     const next: Drawing = {
       ...current,
       ...(patch.anchors ? { anchors: patch.anchors.map((anchor) => ({ ...anchor })) } : {}),
@@ -249,44 +265,38 @@ export class DrawingService {
       ...(patch.zOrder !== undefined ? { zOrder: patch.zOrder } : {}),
       ...(patch.paneId !== undefined ? { paneId: patch.paneId } : {}),
     };
-    this.drawings.set(id, next);
+    this.store.replace(next);
+    this.history.record(before);
     return next;
   }
 
   remove(id: string): boolean {
-    const removed = this.drawings.delete(id);
+    const before = this.toJSON();
+    const removed = this.store.remove(id);
+    if (removed) this.history.record(before);
     if (removed && this.selectedId === id) this.selectedId = null;
     if (removed && this.hoveredId === id) this.hoveredId = null;
-    if (removed && this.editingTextId === id) {
-      this.editingTextId = null;
-      this.editingNew = false;
-      this.editingOriginalText = undefined;
-    }
+    if (removed && this.editingTextId === id) this.clearTextEditState();
     return removed;
   }
 
   clear(): void {
-    this.drawings.clear();
-    this.selectedId = null;
-    this.hoveredId = null;
-    this.preview = null;
-    this.draft = null;
-    this.editingTextId = null;
-    this.editingNew = false;
-    this.editingOriginalText = undefined;
+    if (this.store.size() > 0) this.history.record(this.toJSON());
+    this.store.clear();
+    this.resetInteractionState();
   }
 
   get(id: string): Drawing | undefined {
-    return this.drawings.get(id);
+    return this.store.get(id);
   }
 
   list(): readonly Drawing[] {
-    return [...this.drawings.values()].sort((a, b) => a.zOrder - b.zOrder);
+    return this.store.list();
   }
 
   scene(): DrawingScene {
     return {
-      drawings: this.list(),
+      drawings: this.store.list(),
       preview: this.preview,
       selectedId: this.selectedId,
       hoveredId: this.hoveredId,
@@ -296,22 +306,59 @@ export class DrawingService {
   }
 
   toJSON(): DrawingDocument {
-    return { version: 1, drawings: this.list().map(cloneDrawing) };
+    return { version: 1, drawings: this.store.list().map(cloneDrawing) };
   }
 
   load(value: unknown): void {
-    this.clear();
-    if (!value || typeof value !== "object") return;
+    this.resetInteractionState();
+    if (!value || typeof value !== "object") {
+      this.store.load([]);
+      this.history.clear();
+      return;
+    }
     const raw = value as { drawings?: unknown };
-    if (!Array.isArray(raw.drawings)) return;
+    if (!Array.isArray(raw.drawings)) {
+      this.store.load([]);
+      this.history.clear();
+      return;
+    }
+    const drawings: Drawing[] = [];
     for (const entry of raw.drawings) {
       if (!entry || typeof entry !== "object") continue;
       const drawing = entry as Drawing;
       if (!drawing.id || !drawing.type || !Array.isArray(drawing.anchors)) continue;
       if (!drawingToolSafe(drawing.type)) continue;
-      this.drawings.set(drawing.id, cloneDrawing(drawing));
+      drawings.push(cloneDrawing(drawing));
     }
-    this.sequence = this.drawings.size;
+    this.store.load(drawings);
+    this.history.clear();
+  }
+
+  undo(): boolean {
+    const previous = this.history.undo(this.toJSON());
+    if (!previous) return false;
+    this.restore(previous);
+    return true;
+  }
+
+  redo(): boolean {
+    const next = this.history.redo(this.toJSON());
+    if (!next) return false;
+    this.restore(next);
+    return true;
+  }
+
+  private restore(document: DrawingDocument): void {
+    this.store.load(document.drawings.map(cloneDrawing));
+    this.resetInteractionState();
+  }
+
+  private resetInteractionState(): void {
+    this.selectedId = null;
+    this.hoveredId = null;
+    this.preview = null;
+    this.draft = null;
+    this.clearTextEditState();
   }
 }
 

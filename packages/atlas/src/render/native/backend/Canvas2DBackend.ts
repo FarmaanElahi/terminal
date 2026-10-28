@@ -5,6 +5,7 @@ import {
 } from "../../../core/ports/IChartRenderer.js";
 import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
 import type { RendererSize } from "../../../core/types.js";
+import { deviceCandlePixels } from "../core/bar-width.js";
 import { formatTimeLabel } from "../painters/projection.js";
 import type { NativeFrame, NativeProjection } from "../painters/projection.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
@@ -88,7 +89,7 @@ export class Canvas2DBackend implements IRenderBackend {
         frame.layout.main.height,
       );
       ctx.clip();
-      paintCandles(ctx, frame);
+      paintCandles(ctx, frame, surface.dpr);
       ctx.restore();
     } else if (layer === RENDER_LAYER_OVERLAY) {
       paintCrosshair(ctx, frame);
@@ -147,32 +148,35 @@ function paintAxes(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
   }
 }
 
-function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
+function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame, hpr: number): void {
   const { state, viewport, projection, theme } = frame;
   if (!projection) return;
-  const bodyWidth = Math.max(1, Math.floor(viewport.barSpacing * 0.68));
 
-  ctx.lineWidth = 1;
   for (let index = projection.from; index <= projection.to; index += 1) {
     const bar = state.bars[index];
     if (!bar) continue;
     const color = bar.c >= bar.o ? theme.up : theme.down;
-    const x = Math.round(projection.xForIndex(index)) + 0.5;
-    const high = projection.yForPrice(bar.h);
-    const low = projection.yForPrice(bar.l);
-    const open = projection.yForPrice(bar.o);
-    const close = projection.yForPrice(bar.c);
+    const geometry = deviceCandlePixels(
+      projection.xForIndex(index),
+      viewport.barSpacing,
+      hpr,
+    );
+    const yHigh = Math.round(projection.yForPrice(bar.h));
+    const yLow = Math.round(projection.yForPrice(bar.l));
+    const top = Math.round(Math.min(projection.yForPrice(bar.o), projection.yForPrice(bar.c)));
+    const bottom = Math.round(
+      Math.max(projection.yForPrice(bar.o), projection.yForPrice(bar.c)),
+    );
+    const height = Math.max(1, bottom - top);
 
-    ctx.strokeStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(x, high);
-    ctx.lineTo(x, low);
-    ctx.stroke();
-
-    const top = Math.min(open, close);
-    const height = Math.max(1, Math.abs(close - open));
     ctx.fillStyle = color;
-    ctx.fillRect(x - bodyWidth / 2, top, bodyWidth, height);
+    ctx.fillRect(
+      geometry.wickLeft,
+      yHigh,
+      geometry.wickWidth,
+      Math.max(0, yLow - yHigh),
+    );
+    ctx.fillRect(geometry.left, top, geometry.bodyWidth, height);
   }
 }
 

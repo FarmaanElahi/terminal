@@ -46,8 +46,9 @@ function getNativeProvider(): NativeProvider {
   return nativeProvider;
 }
 
-/** The terminal's UI font (styles/globals.css sets `--font-sans` to Inter). */
-const FONT_FAMILY = '"Inter", ui-sans-serif, system-ui, sans-serif';
+/** The terminal's UI font (mirrors `--font-sans` in styles/globals.css). */
+const FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
 
 /**
  * Pan/zoom/live-bar feel.

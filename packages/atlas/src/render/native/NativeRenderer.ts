@@ -19,7 +19,6 @@ import type {
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
-import { seriesInScale } from "../../core/indicator/model/series.js";
 import type {
   RendererIndicatorHandle,
   RendererIndicatorModel,
@@ -35,6 +34,7 @@ import { InputController } from "./core/InputController.js";
 import type { InputPoint } from "./core/InputController.js";
 import { KeyboardController } from "./core/KeyboardController.js";
 import { computeChartLayout } from "./core/layout.js";
+import { PaneScales } from "./core/PaneScales.js";
 import { Scheduler } from "./core/scheduler.js";
 import {
   clampBarSpacing,
@@ -101,13 +101,9 @@ export class NativeRenderer implements IChartRenderer {
   private readonly scheduler = new Scheduler(() => this.renderFrame());
   private readonly coords = new CoordinateSystem();
   private readonly indicators = new Map<string, NativeIndicatorScene>();
-  private readonly indicatorScales = new Map<string, PriceScale>();
-  private readonly scaleModes = new Map<string, RendererScaleMode>();
-  private readonly scaleBases = new Map<string, number>();
-  private readonly manualScales = new Map<string, PriceScale>();
+  private readonly scales = new PaneScales();
   private readonly nativeData = new Map<string, unknown>();
   private viewport: ViewportState = defaultViewport();
-  private priceScale: PriceScale = { min: 0, max: 1 };
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private dpr = 1;
   private _theme: AtlasTheme = "dark";
@@ -117,7 +113,6 @@ export class NativeRenderer implements IChartRenderer {
   private layout: RendererLayout | null = null;
   private viewportReady = false;
   private lastRevision = -1;
-  private manualPrice = false;
   private crosshair: NativeCrosshair | null = null;
   private pinchScale = 1;
   private readonly paneHeights = new Map<string, number>();
@@ -198,19 +193,7 @@ export class NativeRenderer implements IChartRenderer {
     }
     if (deltaY !== 0) {
       const bounds = this.paneBounds(paneId);
-      const scale = this.paneScale(paneId);
-      if (bounds && scale) {
-        const span = scale.max - scale.min;
-        const priceDelta = (deltaY / Math.max(1, bounds.height)) * span;
-        const next = {
-          ...scale,
-          min: scale.min + priceDelta,
-          max: scale.max + priceDelta,
-        };
-        this.manualScales.set(paneId, next);
-        this.setPaneScale(paneId, next);
-        if (paneId === "main") this.manualPrice = true;
-      }
+      if (bounds) this.scales.pan(paneId, deltaY, bounds.height);
     }
 
     this.clampViewport(state);
@@ -251,54 +234,29 @@ export class NativeRenderer implements IChartRenderer {
 
   setScaleMode(paneId: string, mode: RendererScaleMode): void {
     if (!this.paneBounds(paneId)) return;
-    this.scaleModes.set(paneId, mode);
-    this.manualScales.delete(paneId);
-    if (paneId === "main") this.manualPrice = false;
-    if (mode === "percent") {
-      const range = this.coords.visibleLogicalRange();
-      const base = this.firstPaneValue(
-        paneId,
-        Math.max(0, Math.floor(range.from)),
-        Math.floor(range.to),
-      );
-      if (base !== null && base !== 0) this.scaleBases.set(paneId, base);
-    }
     const state = this.lastState;
-    if (state) {
-      this.recalculateScales(state);
-      this.render(state, RENDER_LAYER_GRID);
-    }
+    if (!state) return;
+    this.scales.setMode(paneId, mode, this.scaleContext(state));
+    this.render(state, RENDER_LAYER_GRID);
   }
 
   getScaleMode(paneId: string): RendererScaleMode | null {
     if (!this.paneBounds(paneId)) return null;
-    return this.scaleModes.get(paneId) ?? "price";
+    return this.scales.getMode(paneId);
   }
 
   setScaleRange(paneId: string, min: number, max: number): void {
-    if (!this.paneBounds(paneId) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
-      return;
-    }
-    const current = this.paneScale(paneId) ?? { min, max };
-    const next: PriceScale = { ...current, min, max };
-    this.manualScales.set(paneId, next);
-    this.setPaneScale(paneId, next);
-    if (paneId === "main") this.manualPrice = true;
+    if (!this.paneBounds(paneId) || !this.scales.setRange(paneId, min, max)) return;
     const state = this.lastState;
     if (state) this.render(state, RENDER_LAYER_GRID);
   }
 
   resetScale(paneId: string): void {
     if (!this.paneBounds(paneId)) return;
-    this.manualScales.delete(paneId);
-    this.scaleModes.delete(paneId);
-    this.scaleBases.delete(paneId);
-    if (paneId === "main") this.manualPrice = false;
     const state = this.lastState;
-    if (state) {
-      this.recalculateScales(state);
-      this.render(state, RENDER_LAYER_GRID);
-    }
+    if (!state) return;
+    this.scales.reset(paneId, this.scaleContext(state));
+    this.render(state, RENDER_LAYER_GRID);
   }
 
   getLayout(): RendererLayout {
@@ -349,11 +307,8 @@ export class NativeRenderer implements IChartRenderer {
   removeIndicator(handle: RendererIndicatorHandle): void {
     const model = this.indicators.get(handle.id);
     if (!this.indicators.delete(handle.id)) return;
-    this.indicatorScales.delete(handle.id);
     if (model && model.paneId !== "main") {
-      this.manualScales.delete(model.paneId);
-      this.scaleModes.delete(model.paneId);
-      this.scaleBases.delete(model.paneId);
+      this.scales.remove(model.paneId);
       this.paneHeights.delete(model.paneId);
     }
     this.recomputeLayout();
@@ -548,7 +503,7 @@ export class NativeRenderer implements IChartRenderer {
         id: "main",
         kind: "price",
         bounds: { top: layout.main.top, height: layout.main.height },
-        scale: this.priceScale,
+        scale: this.scales.get("main") ?? { min: 0, max: 1 },
       },
     ];
     for (const studyPane of layout.studyPanes) {
@@ -623,10 +578,7 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   private resetScaleState(): void {
-    this.manualPrice = false;
-    this.manualScales.clear();
-    this.scaleModes.clear();
-    this.scaleBases.clear();
+    this.scales.resetAll();
   }
 
   private resetViewport(state: ChartState, resetScales = false): void {
@@ -637,7 +589,7 @@ export class NativeRenderer implements IChartRenderer {
 
     if (state.bars.length === 0) {
       this.viewport = defaultViewport();
-      this.priceScale = { min: 0, max: 1 };
+      this.scales.set("main", { min: 0, max: 1 });
       if (resetScales) this.resetScaleState();
       this.viewportReady = true;
       this.coords.setViewport(this.viewport);
@@ -684,133 +636,26 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   private paneScale(paneId: string): PriceScale | null {
-    if (paneId === "main") return this.priceScale;
-    const indicator = [...this.indicators.values()].find(
-      (item) => item.paneId === paneId,
-    );
-    return indicator ? this.indicatorScales.get(indicator.id) ?? null : null;
+    return this.scales.get(paneId);
   }
 
-  private setPaneScale(paneId: string, scale: PriceScale): void {
-    if (paneId === "main") {
-      this.priceScale = scale;
-      return;
-    }
-    const indicator = [...this.indicators.values()].find(
-      (item) => item.paneId === paneId,
-    );
-    if (indicator) this.indicatorScales.set(indicator.id, scale);
-  }
-
-  private firstPaneValue(paneId: string, from: number, to: number): number | null {
-    if (paneId === "main") {
-      const bar = this.lastState?.bars[from];
-      return bar ? bar.c : null;
-    }
-    const indicator = [...this.indicators.values()].find(
-      (item) => item.paneId === paneId,
-    );
-    if (!indicator) return null;
-    for (const series of indicator.output.series ?? []) {
-      if ("points" in series) {
-        for (let index = from; index <= to && index < series.points.length; index += 1) {
-          const value = series.points[index]?.value;
-          if (value != null && Number.isFinite(value)) return value;
-        }
-      } else if ("bars" in series) {
-        for (let index = from; index <= to && index < series.bars.length; index += 1) {
-          const bar = series.bars[index];
-          if (bar) return bar.close;
-        }
-      }
-    }
-    return null;
-  }
-
-  private scaleWithMode(
-    paneId: string,
-    min: number,
-    max: number,
-    from: number,
-    to: number,
-  ): PriceScale {
-    const mode = this.scaleModes.get(paneId) ?? "price";
-    const scale: PriceScale = { min, max };
-    if (mode === "log" && min > 0) scale.log = true;
-    if (mode === "percent") {
-      let base = this.scaleBases.get(paneId);
-      if (base === undefined || base === 0) {
-        base = this.firstPaneValue(paneId, from, to) ?? (min + max) / 2;
-        if (base !== 0) this.scaleBases.set(paneId, base);
-      }
-      if (base !== 0) {
-        scale.mode = "percent";
-        scale.base = base;
-      }
-    }
-    return scale;
+  private scaleContext(state: ChartState): {
+    bars: ChartState["bars"];
+    indicators: NativeIndicatorScene[];
+    from: number;
+    to: number;
+  } {
+    const range = this.coords.visibleLogicalRange();
+    return {
+      bars: state.bars,
+      indicators: [...this.indicators.values()],
+      from: Math.max(0, Math.floor(range.from)),
+      to: Math.min(state.bars.length - 1, Math.ceil(range.to)),
+    };
   }
 
   private recalculateScales(state: ChartState): void {
-    const range = this.coords.visibleLogicalRange();
-    const from = Math.max(0, Math.floor(range.from));
-    const to = Math.min(state.bars.length - 1, Math.ceil(range.to));
-    const mainManual = this.manualScales.get("main");
-    if (mainManual) {
-      this.priceScale = mainManual;
-    } else if (!this.manualPrice) {
-      let min = Infinity;
-      let max = -Infinity;
-      for (let index = from; index <= to; index += 1) {
-        const bar = state.bars[index];
-        if (!bar) continue;
-        if (bar.l < min) min = bar.l;
-        if (bar.h > max) max = bar.h;
-      }
-      for (const indicator of this.indicators.values()) {
-        if (indicator.paneId !== "main") continue;
-        const indicatorRange = outputValueRange(indicator.output, from, to);
-        if (!indicatorRange) continue;
-        if (indicatorRange.min < min) min = indicatorRange.min;
-        if (indicatorRange.max > max) max = indicatorRange.max;
-      }
-      if (!Number.isFinite(min) || !Number.isFinite(max)) {
-        this.priceScale = this.scaleWithMode("main", 0, 1, from, to);
-      } else {
-        const padding = (max - min) * 0.08 || Math.max(1, Math.abs(max) * 0.01);
-        this.priceScale = this.scaleWithMode("main", min - padding, max + padding, from, to);
-      }
-    }
-
-    for (const indicator of this.indicators.values()) {
-      if (indicator.paneId === "main") continue;
-      const manual = this.manualScales.get(indicator.paneId);
-      if (manual) {
-        this.indicatorScales.set(indicator.id, manual);
-        continue;
-      }
-      const indicatorRange = outputValueRange(indicator.output, from, to);
-      if (!indicatorRange) {
-        this.indicatorScales.set(
-          indicator.id,
-          this.scaleWithMode(indicator.paneId, 0, 1, from, to),
-        );
-        continue;
-      }
-      const padding =
-        (indicatorRange.max - indicatorRange.min) * 0.08 ||
-        Math.max(1, Math.abs(indicatorRange.max) * 0.01);
-      this.indicatorScales.set(
-        indicator.id,
-        this.scaleWithMode(
-          indicator.paneId,
-          indicatorRange.min - padding,
-          indicatorRange.max + padding,
-          from,
-          to,
-        ),
-      );
-    }
+    this.scales.recalculate(this.scaleContext(state));
   }
 
   private paneResizeAt(point: { x: number; y: number }): string | null {
@@ -842,14 +687,7 @@ export class NativeRenderer implements IChartRenderer {
     if (!drag || !state) return;
     const span = drag.max - drag.min;
     const delta = ((y - drag.startY) / Math.max(1, drag.height)) * span;
-    const next: PriceScale = {
-      ...(this.paneScale(drag.paneId) ?? { min: drag.min, max: drag.max }),
-      min: drag.min - delta,
-      max: drag.max - delta,
-    };
-    this.manualScales.set(drag.paneId, next);
-    this.setPaneScale(drag.paneId, next);
-    if (drag.paneId === "main") this.manualPrice = true;
+    this.scales.setRange(drag.paneId, drag.min - delta, drag.max - delta);
     this.render(state, RENDER_LAYER_GRID);
   }
 
@@ -916,41 +754,6 @@ export class NativeRenderer implements IChartRenderer {
     this.crosshair = null;
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_OVERLAY);
   }
-}
-
-function outputValueRange(
-  output: NativeIndicatorOutput,
-  from: number,
-  to: number,
-): { min: number; max: number } | null {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const series of output.series ?? []) {
-    if (!seriesInScale(series)) continue;
-    if ("points" in series) {
-      for (let index = from; index <= to && index < series.points.length; index += 1) {
-        const value = series.points[index]?.value;
-        if (value == null || !Number.isFinite(value)) continue;
-        if (value < min) min = value;
-        if (value > max) max = value;
-      }
-      if (series.kind === "histogram" || series.kind === "columns") {
-        const base = series.style.base ?? 0;
-        if (Number.isFinite(base)) {
-          if (base < min) min = base;
-          if (base > max) max = base;
-        }
-      }
-    } else if ("bars" in series) {
-      for (let index = from; index <= to && index < series.bars.length; index += 1) {
-        const bar = series.bars[index];
-        if (!bar) continue;
-        if (bar.low < min) min = bar.low;
-        if (bar.high > max) max = bar.high;
-      }
-    }
-  }
-  return Number.isFinite(min) && Number.isFinite(max) ? { min, max } : null;
 }
 
 function clamp(value: number, min: number, max: number): number {

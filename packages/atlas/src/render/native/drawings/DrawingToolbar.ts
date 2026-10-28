@@ -203,6 +203,7 @@ export class DrawingSettingsToolbar {
   openFull(): void {
     if (!this.current) return;
     this.closePopover();
+    this.setBarVisible(false);
     this.original = cloneDrawing(this.current);
     this.panelTab = defaultTabFor(drawingSettingsSchema(this.current.type).fields);
     this.panelCustomPosition = null;
@@ -237,6 +238,13 @@ export class DrawingSettingsToolbar {
     this.original = null;
     this.panelCustomPosition = null;
     this.panelDrag = null;
+    this.setBarVisible(true);
+    this.position();
+  }
+
+  private setBarVisible(visible: boolean): void {
+    const bar = this.root.querySelector<HTMLElement>(".atlas-drawing-settings");
+    if (bar) bar.style.display = visible ? "flex" : "none";
   }
 
   private closePopover(): void {

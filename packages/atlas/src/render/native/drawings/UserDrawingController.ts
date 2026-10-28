@@ -256,6 +256,13 @@ export class UserDrawingController implements IDrawingsRendererPort {
     return true;
   }
 
+  /** Enter finishes a continuous placement. */
+  finishPlacement(): boolean {
+    if (!this.pointerHandler || this.scene.activeTool === "cursor") return false;
+    this.emitPointer("finish", { x: 0, y: 0 });
+    return true;
+  }
+
   /** Mount lifecycle: if the scene already requested text editing, open it now. */
   refresh(): void {
     this.syncTextEditor();
@@ -334,56 +341,15 @@ export class UserDrawingController implements IDrawingsRendererPort {
     const dt = anchor.time - drag.startTime;
     const dp = anchor.price - drag.startPrice;
     const handle = drag.handle;
-    let anchors: Drawing["anchors"];
-    if (handle?.role.startsWith("rect-")) {
-      anchors = this.resizeRect(drag.original, handle.role, anchor);
-    } else if (handle?.role === "circle-radius" && drag.original[0]) {
-      anchors = [{ ...drag.original[0] }, { ...anchor }];
-    } else if (handle?.role === "circle-center") {
-      anchors = drag.original.map((original) => ({
-        time: original.time + dt,
-        price: original.price + dp,
-      }));
-    } else if (handle?.index !== null && handle?.index !== undefined) {
-      anchors = drag.original.map((original, index) => (
-        index === handle.index ? { ...anchor } : { ...original }
-      ));
-    } else {
-      anchors = drag.original.map((original) => ({
-        time: original.time + dt,
-        price: original.price + dp,
-      }));
-    }
+    const anchors = handle?.index !== null && handle?.index !== undefined
+      ? drag.original.map((original, index) => (
+          index === handle.index ? { ...anchor } : { ...original }
+        ))
+      : drag.original.map((original) => ({
+          time: original.time + dt,
+          price: original.price + dp,
+        }));
     this.editHandler?.({ id: drag.id, patch: { anchors } });
-  }
-
-  private resizeRect(
-    original: Drawing["anchors"],
-    role: DrawingHandle["role"],
-    anchor: Drawing["anchors"][number],
-  ): Drawing["anchors"] {
-    const times = original.map((item) => item.time);
-    const prices = original.map((item) => item.price);
-    let minTime = Math.min(...times);
-    let maxTime = Math.max(...times);
-    let minPrice = Math.min(...prices);
-    let maxPrice = Math.max(...prices);
-    if (role === "rect-left-top" || role === "rect-left-bottom" || role === "rect-left") {
-      minTime = Math.min(anchor.time, maxTime);
-    }
-    if (role === "rect-right-top" || role === "rect-right-bottom" || role === "rect-right") {
-      maxTime = Math.max(anchor.time, minTime);
-    }
-    if (role === "rect-left-top" || role === "rect-right-top" || role === "rect-top") {
-      maxPrice = Math.max(anchor.price, minPrice);
-    }
-    if (role === "rect-left-bottom" || role === "rect-right-bottom" || role === "rect-bottom") {
-      minPrice = Math.min(anchor.price, maxPrice);
-    }
-    return [
-      { time: minTime, price: minPrice },
-      { time: maxTime, price: maxPrice },
-    ];
   }
 
   private syncSettings(): void {
@@ -453,6 +419,9 @@ export class UserDrawingController implements IDrawingsRendererPort {
         add(primitive.center.x + primitive.radius, primitive.center.y + primitive.radius);
       } else if (primitive.kind === "glyph") {
         for (const point of primitive.points) add(point.x, point.y);
+      } else if (primitive.kind === "stamp") {
+        add(primitive.x - primitive.sizePx / 2, primitive.y - primitive.sizePx / 2);
+        add(primitive.x + primitive.sizePx / 2, primitive.y + primitive.sizePx / 2);
       } else if (primitive.kind === "arrow") {
         add(primitive.tip.x, primitive.tip.y);
       }

@@ -22,14 +22,11 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
 
   // Channels
   { type: "parallel-channel", category: "channels", label: "Parallel Channel", anchors: 3 },
-  { type: "regression-channel", category: "channels", label: "Regression Channel", anchors: 3 },
-  { type: "flat-top-bottom", category: "channels", label: "Flat Top/Bottom", anchors: 2 },
+  { type: "regression-channel", category: "channels", label: "Regression Channel", anchors: 2 },
+  { type: "flat-top-bottom", category: "channels", label: "Flat Top/Bottom", anchors: 3 },
   { type: "disjoint-channel", category: "channels", label: "Disjoint Channel", anchors: 4 },
 
   // Cycles
-  { type: "cyclic-lines", category: "cycles", label: "Cyclic Lines", anchors: 2 },
-  { type: "time-cycle", category: "cycles", label: "Time Cycle", anchors: 2 },
-  { type: "sine-line", category: "cycles", label: "Sine Line", anchors: 3 },
 
   // Brushes
   { type: "brush", category: "brushes", label: "Brush", anchors: 2, variable: true, lineCap: "round", lineJoin: "round" },
@@ -44,23 +41,23 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "rectangle", category: "shapes", label: "Rectangle", anchors: 2 },
   { type: "rotated-rectangle", category: "shapes", label: "Rotated Rectangle", anchors: 3 },
   { type: "path", category: "shapes", label: "Path", anchors: 2, variable: true, continuous: true },
+  { type: "polyline", category: "shapes", label: "Polyline", anchors: 2, variable: true, continuous: true },
   { type: "circle", category: "shapes", label: "Circle", anchors: 2 },
   { type: "ellipse", category: "shapes", label: "Ellipse", anchors: 2 },
   { type: "triangle", category: "shapes", label: "Triangle", anchors: 3 },
   { type: "arc", category: "shapes", label: "Arc", anchors: 3 },
   { type: "curve", category: "shapes", label: "Curve", anchors: 3 },
-  { type: "double-curve", category: "shapes", label: "Double Curve", anchors: 4 },
 
   // Text and notes
-  { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, resizable: false },
+  { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, inlineText: true, resizable: false },
   { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true, resizable: false },
-  { type: "price-note", category: "annotations", label: "Price Note", anchors: 1, resizable: false },
-  { type: "pin", category: "annotations", label: "Pin", anchors: 1, requiresText: true, resizable: false },
-  { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true },
+  { type: "price-note", category: "annotations", label: "Price Note", anchors: 2, resizable: false },
+  { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true, inlineText: true },
   { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true },
-  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1, resizable: false },
-  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2 },
-  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1, resizable: false },
+  { type: "price-level", category: "annotations", label: "Price Label", anchors: 1, resizable: false },
+  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2, requiresText: true },
+  { type: "flag-mark", category: "annotations", label: "Flag", anchors: 1, resizable: false },
+  { type: "iconstamp", category: "annotations", label: "Icon", anchors: 1, resizable: false },
 ];
 
 const BY_TYPE = new Map(DRAWING_TOOLS.map((tool) => [tool.type, tool]));
@@ -99,12 +96,6 @@ export function drawingDefaultStyle(category: DrawingCategory): DrawingStyle {
       width: 12,
       fillColor: undefined,
       fillOpacity: 0,
-    };
-  }
-  if (category === "cycles") {
-    return {
-      ...DEFAULT_DRAWING_STYLE,
-      lineStyle: "dashed" as DrawingLineStyle,
     };
   }
   if (category === "annotations") {

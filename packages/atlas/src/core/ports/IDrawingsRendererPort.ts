@@ -29,6 +29,8 @@ export interface DrawingsPatch {
   anchors?: readonly DrawingAnchor[];
   style?: Partial<DrawingStyle>;
   text?: string;
+  glyph?: string;
+  size?: "small" | "normal" | "large" | "huge";
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;

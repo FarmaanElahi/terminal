@@ -11,7 +11,6 @@ function groups(): DrawingToolGroup[] {
     [
       ["lines", "Lines"],
       ["channels", "Channels"],
-      ["cycles", "Cycles"],
       ["brushes", "Brushes"],
       ["arrows", "Arrows"],
       ["shapes", "Shapes"],

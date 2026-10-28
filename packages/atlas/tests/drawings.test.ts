@@ -5,7 +5,7 @@ import { DrawingService } from "../src/core/drawing/DrawingService.js";
 import { DrawingStore } from "../src/core/drawing/DrawingStore.js";
 import { DrawingHistory } from "../src/core/drawing/DrawingHistory.js";
 import { buildDrawingGeometry, drawingAtPoint } from "../src/core/drawing/geometry.js";
-import { DRAWING_TOOL_GROUPS, drawingTool } from "../src/core/drawing/tools.js";
+import { DRAWING_TOOL_GROUPS, DRAWING_TOOLS, drawingTool } from "../src/core/drawing/tools.js";
 import { drawingSettingsSchema } from "../src/core/drawing/schema.js";
 
 const bars: Bar[] = Array.from({ length: 40 }, (_, index) => ({
@@ -54,7 +54,6 @@ describe("drawing geometry", () => {
     expect(DRAWING_TOOL_GROUPS.map((group) => group.category)).toEqual([
       "lines",
       "channels",
-      "cycles",
       "brushes",
       "arrows",
       "shapes",
@@ -62,14 +61,13 @@ describe("drawing geometry", () => {
     ]);
     expect(DRAWING_TOOL_GROUPS[0]?.tools.map((tool) => tool.type)).toContain("info-line");
     expect(DRAWING_TOOL_GROUPS[1]?.tools.map((tool) => tool.type)).toContain("regression-channel");
-    expect(DRAWING_TOOL_GROUPS[2]?.tools.map((tool) => tool.type)).toContain("sine-line");
-    expect(DRAWING_TOOL_GROUPS[3]?.tools.map((tool) => tool.type)).toEqual([
+    expect(DRAWING_TOOL_GROUPS[2]?.tools.map((tool) => tool.type)).toEqual([
       "brush",
       "highlighter",
     ]);
-    expect(DRAWING_TOOL_GROUPS[4]?.tools.map((tool) => tool.type)).toContain("arrow-mark-up");
-    expect(DRAWING_TOOL_GROUPS[5]?.tools.map((tool) => tool.type)).toContain("double-curve");
-    expect(DRAWING_TOOL_GROUPS[6]?.tools.map((tool) => tool.type)).toContain("flag-mark");
+    expect(DRAWING_TOOL_GROUPS[3]?.tools.map((tool) => tool.type)).toContain("arrow-mark-up");
+    expect(DRAWING_TOOL_GROUPS[4]?.tools.map((tool) => tool.type)).toContain("polyline");
+    expect(DRAWING_TOOL_GROUPS[5]?.tools.map((tool) => tool.type)).toContain("iconstamp");
   });
 
   it("projects line-family drawings", () => {
@@ -100,21 +98,21 @@ describe("drawing geometry", () => {
       "rectangle",
       "rotated-rectangle",
       "path",
+      "polyline",
       "circle",
       "ellipse",
       "triangle",
       "arc",
       "curve",
-      "double-curve",
       "text",
       "note",
       "price-note",
-      "pin",
       "callout",
       "comment",
       "price-level",
       "signpost",
       "flag-mark",
+      "iconstamp",
     ] as const;
     for (const type of types) {
       const geometry = buildDrawingGeometry(drawing(type), projection);
@@ -123,22 +121,18 @@ describe("drawing geometry", () => {
     }
   });
 
-  it("projects channels and cycles", () => {
+  it("projects channels", () => {
     for (const type of [
       "parallel-channel",
       "regression-channel",
       "flat-top-bottom",
       "disjoint-channel",
-      "cyclic-lines",
-      "time-cycle",
-      "sine-line",
     ] as const) {
       const geometry = buildDrawingGeometry(drawing(type), projection);
       expect(geometry.visible).toBe(true);
       expect(geometry.primitives.length).toBeGreaterThan(0);
     }
     expect(buildDrawingGeometry(drawing("parallel-channel"), projection).fill).not.toBeNull();
-    expect(buildDrawingGeometry(drawing("sine-line"), projection).primitives.some((item) => item.kind === "polyline")).toBe(true);
   });
 });
 
@@ -225,18 +219,23 @@ describe("DrawingService", () => {
   it("cancels or removes empty inline text edits", () => {
     const service = new DrawingService();
     service.setTool("note");
-    const created = service.placeAnchor({ time: 1_000, price: 100 }, "main");
+    service.placeAnchor({ time: 1_000, price: 100 }, "main");
     expect(service.list()).toHaveLength(1);
-    expect(service.cancelTextEdit()).toBe(true);
-    expect(service.list()).toHaveLength(0);
     expect(service.editingText).toBeNull();
 
     service.setTool("text");
     service.placeAnchor({ time: 2_000, price: 110 }, "main");
-    service.setEditingText("Temporary");
+    expect(service.editingText).not.toBeNull();
+    service.cancelTextEdit();
     expect(service.list()).toHaveLength(1);
+    expect(service.editingText).toBeNull();
+
+    service.setTool("text");
+    service.placeAnchor({ time: 2_500, price: 115 }, "main");
+    service.setEditingText("Temporary");
+    expect(service.list()).toHaveLength(2);
     expect(service.commitTextEdit("   ")).toBeNull();
-    expect(service.list()).toHaveLength(0);
+    expect(service.list()).toHaveLength(1);
   });
 
   it("stores drawings and records undo/redo snapshots", () => {
@@ -311,10 +310,32 @@ describe("DrawingService", () => {
     expect(drawingAtPoint(text, { x: 210, y: 306 })).toBe(true);
   });
 
-  it("derives edge and corner handles for resizable 2D shapes", () => {
-    expect(buildDrawingGeometry(drawing("rectangle"), projection).handles).toHaveLength(8);
-    expect(buildDrawingGeometry(drawing("ellipse"), projection).handles).toHaveLength(8);
-    expect(buildDrawingGeometry(drawing("circle"), projection).handles).toHaveLength(5);
+  it("keeps unfilled shapes stroke-only and filled shapes area-hit", () => {
+    const unfilled = drawing("rectangle");
+    unfilled.style.fillColor = undefined;
+    const rectangle = buildDrawingGeometry(unfilled, projection);
+    expect(drawingAtPoint(rectangle, { x: 203, y: 280 }, 1)).toBe(false);
+    expect(drawingAtPoint(rectangle, { x: 200, y: 280 }, 1)).toBe(true);
+
+    const filled = drawing("rectangle");
+    expect(drawingAtPoint(buildDrawingGeometry(filled, projection), { x: 203, y: 280 }, 1)).toBe(true);
+  });
+
+  it("matches Vela anchor counts and keeps polyline restored", () => {
+    expect(drawingTool("regression-channel").anchors).toBe(2);
+    expect(drawingTool("flat-top-bottom").anchors).toBe(3);
+    expect(drawingTool("price-note").anchors).toBe(2);
+    expect(drawingTool("polyline").continuous).toBe(true);
+    expect(DRAWING_TOOLS.map((tool) => tool.type)).not.toContain("cyclic-lines");
+    expect(DRAWING_TOOLS.map((tool) => tool.type)).not.toContain("double-curve");
+    expect(DRAWING_TOOLS.map((tool) => tool.type)).not.toContain("pin");
+    expect(DRAWING_TOOLS.map((tool) => tool.type)).toContain("iconstamp");
+  });
+
+  it("keeps Vela's two-handle model for 2D shapes", () => {
+    expect(buildDrawingGeometry(drawing("rectangle"), projection).handles).toHaveLength(2);
+    expect(buildDrawingGeometry(drawing("ellipse"), projection).handles).toHaveLength(2);
+    expect(buildDrawingGeometry(drawing("circle"), projection).handles).toHaveLength(2);
   });
 
   it("keeps continuous paths open until an explicit finish", () => {
@@ -335,22 +356,20 @@ describe("DrawingService", () => {
     expect(drawingSettingsSchema("text").fields.some((field) => field.path === "text")).toBe(true);
     expect(drawingSettingsSchema("note").fields.some((field) => field.path === "text")).toBe(true);
     expect(drawingSettingsSchema("flag-mark").fields.some((field) => field.path === "text")).toBe(false);
-    expect(drawingSettingsSchema("signpost").fields.some((field) => field.path === "text")).toBe(false);
+    expect(drawingSettingsSchema("signpost").fields.some((field) => field.path === "text")).toBe(true);
     expect(drawingSettingsSchema("price-level").fields.some((field) => field.path === "text")).toBe(false);
   });
 
-  it("renders price level as a label and flag/signpost without text", () => {
+  it("renders a price label, a signpost plate, and a glyph flag", () => {
     const price = buildDrawingGeometry(drawing("price-level"), projection);
     expect(price.primitives.some((item) => item.kind === "line")).toBe(false);
     expect(price.primitives.some((item) => item.kind === "bubble")).toBe(true);
 
     const signpost = buildDrawingGeometry(drawing("signpost"), projection);
-    expect(signpost.primitives.some((item) => item.kind === "bubble")).toBe(false);
-    expect(signpost.primitives.some((item) => item.kind === "text")).toBe(false);
+    expect(signpost.primitives.some((item) => item.kind === "bubble")).toBe(true);
 
     const flag = buildDrawingGeometry(drawing("flag-mark"), projection);
-    expect(flag.primitives.some((item) => item.kind === "text")).toBe(false);
-    expect(flag.primitives.some((item) => item.kind === "glyph")).toBe(true);
+    expect(flag.primitives.some((item) => item.kind === "stamp")).toBe(true);
   });
 
   it("creates, updates, removes, and serializes drawings", () => {

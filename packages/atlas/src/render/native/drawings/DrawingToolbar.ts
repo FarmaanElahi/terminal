@@ -460,6 +460,8 @@ export class DrawingSettingsToolbar {
 
 function readValue(path: string, drawing: Drawing): unknown {
   if (path === "text") return drawing.text ?? "";
+  if (path === "glyph") return drawing.glyph ?? (drawing.type === "flag-mark" ? "⚑" : "★");
+  if (path === "size") return drawing.size ?? "normal";
   if (path === "visible") return drawing.visible;
   if (path === "locked") return drawing.locked;
   if (path.startsWith("style.")) {
@@ -471,6 +473,8 @@ function readValue(path: string, drawing: Drawing): unknown {
 
 function patchForPath(path: string, value: unknown): DrawingsPatch {
   if (path === "text") return { text: String(value) };
+  if (path === "glyph") return { glyph: String(value) };
+  if (path === "size") return { size: value as Drawing["size"] };
   if (path === "visible") return { visible: Boolean(value) };
   if (path === "locked") return { locked: Boolean(value) };
   if (path.startsWith("style.")) {

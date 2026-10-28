@@ -26,18 +26,7 @@ export interface DrawingRect {
   bottom: number;
 }
 
-export type DrawingHandleRole =
-  | "anchor"
-  | "rect-left-top"
-  | "rect-right-top"
-  | "rect-right-bottom"
-  | "rect-left-bottom"
-  | "rect-left"
-  | "rect-right"
-  | "rect-top"
-  | "rect-bottom"
-  | "circle-center"
-  | "circle-radius";
+export type DrawingHandleRole = "anchor";
 
 export interface DrawingHandle extends DrawingPoint {
   index: number | null;
@@ -92,6 +81,14 @@ export type DrawingPrimitive =
       points: DrawingPoint[];
     }
   | {
+      kind: "stamp";
+      x: number;
+      y: number;
+      glyph: string;
+      sizePx: number;
+      color?: string;
+    }
+  | {
       kind: "bubble";
       rect: DrawingRect;
       tail: DrawingPoint | null;
@@ -114,6 +111,7 @@ export interface DrawingGeometry {
   primitives: readonly DrawingPrimitive[];
   handles: readonly DrawingHandle[];
   fill: readonly DrawingPoint[] | null;
+  filled: boolean;
   clip: DrawingRect;
 }
 
@@ -153,6 +151,7 @@ export function buildDrawingGeometry(
     primitives: [],
     handles: [],
     fill: null,
+    filled: Boolean(drawing.style.fillColor),
     clip,
   };
   if (!visible || anchors.length === 0) return geometry;
@@ -272,34 +271,35 @@ export function buildDrawingGeometry(
       break;
     }
     case "regression-channel": {
-      const [a, b, c] = anchors;
-      if (a && b && c) {
+      const [a, b] = anchors;
+      if (a && b) {
         const regression = regressionLine(drawing, projection, a, b);
         if (regression) {
-          addInfinite(regression[0], regression[1]);
-          const offset = offsetFromLine(regression[0], regression[1], c);
-          const farA = { x: regression[0].x + offset.x, y: regression[0].y + offset.y };
-          const farB = { x: regression[1].x + offset.x, y: regression[1].y + offset.y };
-          addInfinite(farA, farB);
-          geometryFill(geometry, [regression[0], regression[1], farB, farA]);
+          addLine(regression[0], regression[1]);
+          const band = regressionBand(drawing, projection, a, b, regression);
+          if (band) {
+            addLine(band.upper[0], band.upper[1]);
+            addLine(band.lower[0], band.lower[1]);
+            geometryFill(geometry, [band.upper[0], band.upper[1], band.lower[1], band.lower[0]]);
+          }
         } else {
-          addInfinite(a, b);
+          addLine(a, b);
         }
       }
       break;
     }
     case "flat-top-bottom": {
-      const [a, b] = anchors;
-      if (a && b) {
-        const top = Math.min(a.y, b.y);
-        const bottom = Math.max(a.y, b.y);
-        addLine({ x: clip.left, y: top }, { x: clip.right, y: top });
-        addLine({ x: clip.left, y: bottom }, { x: clip.right, y: bottom });
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        const left = Math.min(a.x, b.x);
+        const right = Math.max(a.x, b.x);
+        addLine(a, b);
+        addLine({ x: left, y: c.y }, { x: right, y: c.y });
         geometryFill(geometry, [
-          { x: clip.left, y: top },
-          { x: clip.right, y: top },
-          { x: clip.right, y: bottom },
-          { x: clip.left, y: bottom },
+          a,
+          b,
+          { x: right, y: c.y },
+          { x: left, y: c.y },
         ]);
       }
       break;
@@ -310,39 +310,6 @@ export function buildDrawingGeometry(
         addInfinite(a, b);
         addInfinite(c, d);
         geometryFill(geometry, [a, b, d, c]);
-      }
-      break;
-    }
-    case "cyclic-lines":
-    case "time-cycle": {
-      const [a, b] = anchors;
-      if (a && b) {
-        const period = b.x - a.x;
-        if (Math.abs(period) > 1) {
-          const count = Math.ceil((clip.right - clip.left) / Math.abs(period)) + 2;
-          for (let index = -count; index <= count; index += 1) {
-            const x = a.x + index * period;
-            if (x < clip.left || x > clip.right) continue;
-            addLine({ x, y: clip.top }, { x, y: clip.bottom });
-          }
-        }
-      }
-      break;
-    }
-    case "sine-line": {
-      const [a, b, c] = anchors;
-      if (a && b && c && Math.abs(b.x - a.x) > 1) {
-        const points: DrawingPoint[] = [];
-        const baseAtC = a.y + ((c.x - a.x) / (b.x - a.x)) * (b.y - a.y);
-        const amplitude = c.y - baseAtC;
-        const steps = 96;
-        for (let index = 0; index <= steps; index += 1) {
-          const t = index / steps;
-          const x = a.x + (b.x - a.x) * t;
-          const y = a.y + (b.y - a.y) * t + amplitude * Math.sin(t * Math.PI * 2);
-          points.push({ x, y });
-        }
-        primitives.push({ kind: "polyline", points, closed: false });
       }
       break;
     }
@@ -413,6 +380,12 @@ export function buildDrawingGeometry(
       }
       break;
     }
+    case "polyline": {
+      if (anchors.length >= 2) {
+        primitives.push({ kind: "polyline", points: anchors, closed: false });
+      }
+      break;
+    }
     case "circle": {
       const [a, b] = anchors;
       if (a && b) {
@@ -472,22 +445,6 @@ export function buildDrawingGeometry(
       }
       break;
     }
-    case "double-curve": {
-      const [a, b, c, d] = anchors;
-      if (a && b && c && d) {
-        const points: DrawingPoint[] = [];
-        for (let index = 0; index <= 48; index += 1) {
-          const t = index / 48;
-          const mt = 1 - t;
-          points.push({
-            x: mt ** 3 * a.x + 3 * mt * mt * t * b.x + 3 * mt * t * t * c.x + t ** 3 * d.x,
-            y: mt ** 3 * a.y + 3 * mt * mt * t * b.y + 3 * mt * t * t * c.y + t ** 3 * d.y,
-          });
-        }
-        primitives.push({ kind: "polyline", points, closed: false });
-      }
-      break;
-    }
     case "text": {
       const point = anchors[0];
       if (point) {
@@ -516,37 +473,64 @@ export function buildDrawingGeometry(
       break;
     }
     case "price-note": {
+      const [target, box] = anchors;
+      if (target && box) {
+        const price = drawing.anchors[0]?.price ?? 0;
+        const text = price.toFixed(2);
+        addLine(target, box);
+        primitives.push({
+          kind: "ellipse",
+          center: target,
+          rx: 3,
+          ry: 3,
+          rotation: 0,
+        });
+        const rect = textRect(box.x - 30, box.y - 12, text, style.textSize);
+        primitives.push({ kind: "bubble", rect, tail: null, text, align: "center" });
+      }
+      break;
+    }
+    case "price-level": {
       const point = anchors[0];
       if (point) {
         const price = drawing.anchors[0]?.price ?? 0;
         const text = price.toFixed(2);
-        const rect = textRect(point.x + 12, point.y - 12, text, style.textSize);
+        const rect = textRect(point.x + 10, point.y - 12, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: point, text, align: "center" });
       }
       break;
     }
-    case "pin": {
+    case "signpost": {
+      const [base, sign] = anchors;
+      if (base && sign) {
+        addLine(base, sign);
+        primitives.push({
+          kind: "ellipse",
+          center: base,
+          rx: 3.5,
+          ry: 3.5,
+          rotation: 0,
+        });
+        const text = drawing.text ?? "Signpost";
+        const rect = textRect(sign.x - 48, sign.y - 18, text, style.textSize);
+        primitives.push({ kind: "bubble", rect, tail: null, text, align: "center" });
+      }
+      break;
+    }
+    case "flag-mark":
+    case "iconstamp": {
       const point = anchors[0];
       if (point) {
+        const glyph = drawing.glyph ?? (drawing.type === "flag-mark" ? "⚑" : "★");
+        const size = drawing.size ?? "normal";
+        const sizePx = size === "small" ? 16 : size === "large" ? 32 : size === "huge" ? 44 : 22;
         primitives.push({
-          kind: "glyph",
-          points: [
-            { x: point.x, y: point.y },
-            { x: point.x - 6, y: point.y - 12 },
-            { x: point.x + 6, y: point.y - 12 },
-          ],
-        });
-        const text = drawing.text ?? "Pin";
-        const size = textPrimitiveSize(text, style.textSize);
-        primitives.push({
-          kind: "text",
-          x: point.x + 8,
-          y: point.y - 24,
-          text,
-          align: "left",
+          kind: "stamp",
+          x: point.x,
+          y: point.y,
+          glyph,
+          sizePx,
           color: style.textColor ?? style.color,
-          baseline: "top",
-          ...size,
         });
       }
       break;
@@ -558,47 +542,6 @@ export function buildDrawingGeometry(
         const text = drawing.text ?? (drawing.type === "comment" ? "Comment" : "Callout");
         const rect = textRect(b.x - 70, b.y - 24, text, style.textSize);
         primitives.push({ kind: "bubble", rect, tail: a, text, align: "left" });
-      }
-      break;
-    }
-    case "price-level": {
-      const point = anchors[0];
-      if (point) {
-        const price = drawing.anchors[0]?.price ?? 0;
-        const text = price.toFixed(2);
-        const rect = textRect(point.x + 6, point.y - 12, text, style.textSize);
-        primitives.push({ kind: "bubble", rect, tail: null, text, align: "center" });
-      }
-      break;
-    }
-    case "signpost": {
-      const [a, b] = anchors;
-      if (a && b) {
-        addLine({ x: a.x, y: a.y }, { x: b.x, y: b.y });
-        const sign: DrawingPoint[] = [
-          { x: b.x - 22, y: b.y - 9 },
-          { x: b.x + 20, y: b.y - 9 },
-          { x: b.x + 28, y: b.y },
-          { x: b.x + 20, y: b.y + 9 },
-          { x: b.x - 22, y: b.y + 9 },
-        ];
-        primitives.push({ kind: "polyline", points: sign, closed: true });
-        geometryFill(geometry, sign);
-      }
-      break;
-    }
-    case "flag-mark": {
-      const point = anchors[0];
-      if (point) {
-        addLine({ x: point.x, y: point.y }, { x: point.x, y: point.y - 22 });
-        primitives.push({
-          kind: "glyph",
-          points: [
-            { x: point.x, y: point.y - 22 },
-            { x: point.x + 18, y: point.y - 17 },
-            { x: point.x, y: point.y - 12 },
-          ],
-        });
       }
       break;
     }
@@ -660,6 +603,34 @@ function regressionLine(
   ];
 }
 
+function regressionBand(
+  drawing: Drawing,
+  projection: DrawingProjection,
+  a: DrawingPoint,
+  b: DrawingPoint,
+  line: [DrawingPoint, DrawingPoint],
+): { upper: [DrawingPoint, DrawingPoint]; lower: [DrawingPoint, DrawingPoint] } | null {
+  const bars = projection.bars?.filter((bar) => {
+    const x = projection.timeToX(bar.t);
+    return x >= Math.min(a.x, b.x) && x <= Math.max(a.x, b.x);
+  });
+  if (!bars || bars.length < 2) return null;
+  const meanY = bars.reduce((sum, bar) => sum + projection.priceToY(bar.c), 0) / bars.length;
+  const residuals = bars.map((bar) => projection.priceToY(bar.c) - meanY);
+  const sigma = Math.sqrt(residuals.reduce((sum, value) => sum + value * value, 0) / bars.length);
+  const dev = Math.max(2, sigma * 2);
+  return {
+    upper: [
+      { x: line[0].x, y: line[0].y - dev },
+      { x: line[1].x, y: line[1].y - dev },
+    ],
+    lower: [
+      { x: line[0].x, y: line[0].y + dev },
+      { x: line[1].x, y: line[1].y + dev },
+    ],
+  };
+}
+
 function rectFromPoints(a: DrawingPoint, b: DrawingPoint): DrawingRect {
   return {
     left: Math.min(a.x, b.x),
@@ -698,40 +669,12 @@ function buildDrawingHandles(
   drawing: Drawing,
   anchors: readonly DrawingPoint[],
 ): DrawingHandle[] {
-  const anchorHandles = anchors.map((anchor, index) => ({
+  if (drawing.type === "brush" || drawing.type === "highlighter") return [];
+  return anchors.map((anchor, index) => ({
     ...anchor,
     index,
     role: "anchor" as const,
   }));
-  if (drawing.type === "brush" || drawing.type === "highlighter") return [];
-  if (drawing.type === "circle") {
-    const [center, edge] = anchors;
-    if (!center || !edge) return anchorHandles;
-    const radius = Math.hypot(edge.x - center.x, edge.y - center.y);
-    return [
-      { ...center, index: 0, role: "circle-center" },
-      { x: center.x + radius, y: center.y, index: null, role: "circle-radius" },
-      { x: center.x - radius, y: center.y, index: null, role: "circle-radius" },
-      { x: center.x, y: center.y + radius, index: null, role: "circle-radius" },
-      { x: center.x, y: center.y - radius, index: null, role: "circle-radius" },
-    ];
-  }
-  if (drawing.type !== "rectangle" && drawing.type !== "ellipse") return anchorHandles;
-  const [a, b] = anchors;
-  if (!a || !b) return anchorHandles;
-  const rect = rectFromPoints(a, b);
-  const midX = (rect.left + rect.right) / 2;
-  const midY = (rect.top + rect.bottom) / 2;
-  return [
-    { x: rect.left, y: rect.top, index: null, role: "rect-left-top" },
-    { x: rect.right, y: rect.top, index: null, role: "rect-right-top" },
-    { x: rect.right, y: rect.bottom, index: null, role: "rect-right-bottom" },
-    { x: rect.left, y: rect.bottom, index: null, role: "rect-left-bottom" },
-    { x: rect.left, y: midY, index: null, role: "rect-left" },
-    { x: rect.right, y: midY, index: null, role: "rect-right" },
-    { x: midX, y: rect.top, index: null, role: "rect-top" },
-    { x: midX, y: rect.bottom, index: null, role: "rect-bottom" },
-  ];
 }
 
 function textPrimitiveSize(
@@ -829,13 +772,18 @@ export function drawingAtPoint(
   if (includeHandles && geometry.handles.some((handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= tolerance + 3)) {
     return true;
   }
-  if (geometry.fill && geometry.fill.length > 2 && pointInPolygon(point, geometry.fill)) {
+  if (
+    geometry.filled &&
+    geometry.fill &&
+    geometry.fill.length > 2 &&
+    pointInPolygon(point, geometry.fill)
+  ) {
     return true;
   }
   for (const primitive of geometry.primitives) {
     if (primitive.kind === "line" && distanceToSegment(point, primitive.a, primitive.b) <= tolerance) return true;
     if (primitive.kind === "polyline") {
-      if (primitive.closed && pointInPolygon(point, primitive.points)) return true;
+      if (geometry.filled && primitive.closed && pointInPolygon(point, primitive.points)) return true;
       for (let index = 1; index < primitive.points.length; index += 1) {
         const a = primitive.points[index - 1];
         const b = primitive.points[index];
@@ -861,15 +809,27 @@ export function drawingAtPoint(
         return true;
       }
     }
-    if (primitive.kind === "box" && pointInRect(point, primitive.rect)) return true;
+    if (primitive.kind === "box") {
+      if (geometry.filled && pointInRect(point, primitive.rect)) return true;
+      if (distanceToRectEdges(point, primitive.rect) <= tolerance) return true;
+    }
     if (primitive.kind === "bubble" && pointInRect(point, primitive.rect)) return true;
     if (primitive.kind === "glyph" && pointInPolygon(point, primitive.points)) return true;
     if (primitive.kind === "ellipse") {
-      const rx = Math.max(1, primitive.rx + tolerance);
-      const ry = Math.max(1, primitive.ry + tolerance);
+      const rx = Math.max(1, primitive.rx);
+      const ry = Math.max(1, primitive.ry);
       const dx = (point.x - primitive.center.x) / rx;
       const dy = (point.y - primitive.center.y) / ry;
-      if (dx * dx + dy * dy <= 1) return true;
+      if (geometry.filled && dx * dx + dy * dy <= 1) return true;
+      if (Math.abs(Math.hypot(dx, dy) - 1) <= tolerance / Math.max(1, Math.min(rx, ry))) {
+        return true;
+      }
+    }
+    if (primitive.kind === "stamp") {
+      const half = primitive.sizePx / 2 + tolerance;
+      if (Math.abs(point.x - primitive.x) <= half && Math.abs(point.y - primitive.y) <= half) {
+        return true;
+      }
     }
     if (primitive.kind === "arc") {
       const distance = Math.hypot(point.x - primitive.center.x, point.y - primitive.center.y);
@@ -880,6 +840,16 @@ export function drawingAtPoint(
     }
   }
   return false;
+}
+
+function distanceToRectEdges(point: DrawingPoint, rect: DrawingRect): number {
+  const edges: Array<[DrawingPoint, DrawingPoint]> = [
+    [{ x: rect.left, y: rect.top }, { x: rect.right, y: rect.top }],
+    [{ x: rect.right, y: rect.top }, { x: rect.right, y: rect.bottom }],
+    [{ x: rect.right, y: rect.bottom }, { x: rect.left, y: rect.bottom }],
+    [{ x: rect.left, y: rect.bottom }, { x: rect.left, y: rect.top }],
+  ];
+  return Math.min(...edges.map(([a, b]) => distanceToSegment(point, a, b)));
 }
 
 export function projectAnchor(anchor: DrawingAnchor, projection: DrawingProjection): DrawingPoint {

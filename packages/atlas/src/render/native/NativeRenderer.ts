@@ -198,6 +198,15 @@ export class NativeRenderer implements IChartRenderer {
     if (this.drawingGesture) event.stopPropagation();
   };
 
+  private readonly handleDrawingKey = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" || event.defaultPrevented) return;
+    if (this.drawings.isEditingText()) return;
+    if (this.drawings.finishPlacement()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
   private readonly handleDoubleClick = (event: MouseEvent): void => {
     if (!this.inputCanvas) return;
     const rect = this.inputCanvas.getBoundingClientRect();
@@ -216,6 +225,7 @@ export class NativeRenderer implements IChartRenderer {
   unmount(): void {
     this.inputCanvas?.removeEventListener("dblclick", this.handleDoubleClick);
     this.inputCanvas = null;
+    this.hostPointerTarget?.removeEventListener("keydown", this.handleDrawingKey, true);
     this.hostPointerTarget?.removeEventListener("pointerdown", this.handleHostPointer);
     this.hostPointerTarget?.removeEventListener("pointermove", this.handleHostPointer);
     this.hostPointerTarget?.removeEventListener("pointerup", this.handleHostPointer);
@@ -587,6 +597,7 @@ export class NativeRenderer implements IChartRenderer {
     if (container.tabIndex < 0) container.tabIndex = 0;
     this.host = container;
     this.hostPointerTarget = container;
+    container.addEventListener("keydown", this.handleDrawingKey, true);
     container.addEventListener("pointerdown", this.handleHostPointer);
     container.addEventListener("pointermove", this.handleHostPointer);
     container.addEventListener("pointerup", this.handleHostPointer);

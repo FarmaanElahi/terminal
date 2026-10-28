@@ -3,7 +3,6 @@ import type { MessageLike } from "../indicator/i18n/types.js";
 export type DrawingCategory =
   | "lines"
   | "channels"
-  | "cycles"
   | "brushes"
   | "arrows"
   | "shapes"
@@ -27,9 +26,6 @@ export type DrawingType =
   | "regression-channel"
   | "flat-top-bottom"
   | "disjoint-channel"
-  | "cyclic-lines"
-  | "time-cycle"
-  | "sine-line"
   | "brush"
   | "highlighter"
   | "arrow"
@@ -38,21 +34,21 @@ export type DrawingType =
   | "rectangle"
   | "rotated-rectangle"
   | "path"
+  | "polyline"
   | "circle"
   | "ellipse"
   | "triangle"
   | "arc"
   | "curve"
-  | "double-curve"
   | "text"
   | "note"
   | "price-note"
-  | "pin"
   | "callout"
   | "comment"
   | "price-level"
   | "signpost"
-  | "flag-mark";
+  | "flag-mark"
+  | "iconstamp";
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
 
@@ -81,6 +77,8 @@ export interface Drawing {
   anchors: DrawingAnchor[];
   style: DrawingStyle;
   text?: string;
+  glyph?: string;
+  size?: "small" | "normal" | "large" | "huge";
   visible: boolean;
   locked: boolean;
   zOrder: number;
@@ -109,6 +107,8 @@ export interface DrawingToolDefinition {
   /** Keep collecting anchors until an explicit finish (double-click). */
   continuous?: boolean;
   requiresText?: boolean;
+  /** Use the inline chart editor; otherwise text is edited in settings. */
+  inlineText?: boolean;
   /** Whether anchor handles may resize the drawing. Omitted means yes when it has 2+ anchors. */
   resizable?: boolean;
   /** Tool-owned stroke presentation, consumed by renderers instead of type checks. */

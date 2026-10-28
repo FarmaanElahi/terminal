@@ -1197,6 +1197,14 @@ function paintDrawingPrimitive(
     });
     return;
   }
+  if (primitive.kind === "stamp") {
+    ctx.fillStyle = primitive.color ?? style.textColor ?? style.color;
+    ctx.font = `${primitive.sizePx}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(primitive.glyph, primitive.x, primitive.y);
+    return;
+  }
   if (primitive.kind === "text") {
     if (drawing.id === frame.drawings.editingTextId) return;
     const fontSize = drawingTextFontSize(style.textSize);

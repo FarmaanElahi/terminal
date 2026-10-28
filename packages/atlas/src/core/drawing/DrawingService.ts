@@ -16,6 +16,8 @@ export interface DrawingPatch {
   anchors?: readonly DrawingAnchor[];
   style?: Partial<DrawingStyle>;
   text?: string;
+  glyph?: string;
+  size?: "small" | "normal" | "large" | "huge";
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;
@@ -132,7 +134,7 @@ export class DrawingService {
     this.activeTool = "cursor";
     this.draft = null;
     this.preview = null;
-    if (definition.requiresText) {
+    if (definition.inlineText) {
       this.editingTextId = drawing.id;
       this.editingNew = true;
       this.editingOriginalText = undefined;
@@ -262,6 +264,8 @@ export class DrawingService {
         ...(options.style ?? {}),
       },
       ...(options.text !== undefined ? { text: options.text } : {}),
+      ...(options.glyph !== undefined ? { glyph: options.glyph } : {}),
+      ...(options.size !== undefined ? { size: options.size } : {}),
       visible: options.visible ?? true,
       locked: options.locked ?? false,
       zOrder: options.zOrder ?? this.store.size(),
@@ -280,6 +284,8 @@ export class DrawingService {
       ...(patch.anchors ? { anchors: patch.anchors.map((anchor) => ({ ...anchor })) } : {}),
       ...(patch.style ? { style: { ...current.style, ...patch.style } } : {}),
       ...(patch.text !== undefined ? { text: patch.text } : {}),
+      ...(patch.glyph !== undefined ? { glyph: patch.glyph } : {}),
+      ...(patch.size !== undefined ? { size: patch.size } : {}),
       ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
       ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
       ...(patch.zOrder !== undefined ? { zOrder: patch.zOrder } : {}),

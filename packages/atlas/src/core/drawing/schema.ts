@@ -32,6 +32,14 @@ export interface DrawingSettingsSchema {
   textIsContent?: boolean;
 }
 
+const GLYPH_OPTIONS: readonly DrawingSettingOption[] = ["★", "☆", "●", "◆", "▲", "▼", "➤", "⚑", "✚", "✕", "❤", "♦"].map((glyph) => ({ value: glyph, label: glyph }));
+const STAMP_SIZE_OPTIONS: readonly DrawingSettingOption[] = [
+  { value: "small", label: "Small" },
+  { value: "normal", label: "Normal" },
+  { value: "large", label: "Large" },
+  { value: "huge", label: "Huge" },
+];
+
 const LINE_STYLE_OPTIONS: readonly DrawingSettingOption[] = [
   { value: "solid", label: "Solid" },
   { value: "dashed", label: "Dashed" },
@@ -47,6 +55,13 @@ export function drawingSettingsSchema(type: DrawingType): DrawingSettingsSchema 
   const category = definition.category;
   const text = definition.requiresText === true;
   const fields: DrawingSettingField[] = [];
+
+  if (type === "flag-mark" || type === "iconstamp") {
+    fields.push(
+      { path: "glyph", label: "Glyph", kind: "select", options: GLYPH_OPTIONS, compact: true },
+      { path: "size", label: "Size", kind: "select", options: STAMP_SIZE_OPTIONS, compact: true },
+    );
+  }
 
   if (!text || category === "annotations") {
     fields.push({

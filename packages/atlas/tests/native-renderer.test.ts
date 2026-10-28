@@ -220,26 +220,33 @@ describe("NativeRenderer", () => {
     renderer.flush();
 
     const start = backend.frames.at(-1);
-    expect(start?.projection).not.toBeNull();
-    const startFirst = start?.viewport.firstBar ?? 0;
-    const startSpacing = start?.viewport.barSpacing ?? 0;
+    expect(start?.coords.barCount).toBe(MANY_BARS.length);
+    const startOffset = start?.coords.getViewport().rightOffset ?? 0;
+    const startSpacing = start?.coords.getViewport().barSpacing ?? 0;
+    const startPrice = start?.panes[0]?.scale.min ?? 0;
 
     renderer.pan(-60, 0);
     renderer.flush();
-    expect(backend.frames.at(-1)?.viewport.firstBar).toBeGreaterThan(startFirst);
+    expect(backend.frames.at(-1)?.coords.getViewport().rightOffset).toBeGreaterThan(
+      startOffset,
+    );
 
     renderer.pan(0, 20);
     renderer.flush();
-    expect(backend.frames.at(-1)?.viewport.manualPrice).toBe(true);
+    expect(backend.frames.at(-1)?.panes[0]?.scale.min).toBeGreaterThan(startPrice);
 
     renderer.zoom(1.5, 100);
     renderer.flush();
-    expect(backend.frames.at(-1)?.viewport.barSpacing).toBeGreaterThan(startSpacing);
+    expect(backend.frames.at(-1)?.coords.getViewport().barSpacing).toBeGreaterThan(
+      startSpacing,
+    );
 
-    const beforePinch = backend.frames.at(-1)?.viewport.barSpacing ?? 0;
+    const beforePinch = backend.frames.at(-1)?.coords.getViewport().barSpacing ?? 0;
     renderer.pinch(1.2, 100);
     renderer.flush();
-    expect(backend.frames.at(-1)?.viewport.barSpacing).toBeGreaterThan(beforePinch);
+    expect(backend.frames.at(-1)?.coords.getViewport().barSpacing).toBeGreaterThan(
+      beforePinch,
+    );
 
     renderer.destroy();
   });

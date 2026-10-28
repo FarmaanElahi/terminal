@@ -5,8 +5,9 @@ import {
 } from "../../../core/ports/IChartRenderer.js";
 import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
 import type { RendererSize } from "../../../core/types.js";
+import type { PriceScale } from "../core/CoordinateSystem.js";
 import { formatTimeLabel } from "../painters/projection.js";
-import type { NativeFrame, NativeProjection } from "../painters/projection.js";
+import type { NativeFrame, NativePane } from "../painters/projection.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
 
 class CanvasSurface implements RenderSurface {
@@ -77,31 +78,67 @@ export class Canvas2DBackend implements IRenderBackend {
       ctx.fillStyle = frame.theme.background;
       ctx.fillRect(0, 0, surface.width, surface.height);
       paintGrid(ctx, frame);
-      paintAxes(ctx, frame);
+      paintAxes(ctx, frame, surface.width);
     } else if (layer === RENDER_LAYER_DATA) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(
-        frame.layout.plotLeft,
-        frame.layout.main.top,
-        frame.layout.plotWidth,
-        frame.layout.main.height,
-      );
-      ctx.clip();
-      paintCandles(ctx, frame, surface.dpr);
-      ctx.restore();
+      const pricePane = frame.panes.find((pane) => pane.kind === "price");
+      if (pricePane) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, pricePane.bounds.top, frame.layout.plotWidth, pricePane.bounds.height);
+        ctx.clip();
+        paintCandles(ctx, frame, pricePane, surface.dpr);
+        ctx.restore();
+      }
     } else if (layer === RENDER_LAYER_OVERLAY) {
-      paintCrosshair(ctx, frame);
+      paintCrosshair(ctx, frame, surface.width);
     }
 
     ctx.restore();
   }
 }
 
+function paneAt(frame: NativeFrame, y: number): NativePane | null {
+  let fallback: NativePane | null = null;
+  for (const pane of frame.panes) {
+    if (y >= pane.bounds.top && y <= pane.bounds.top + pane.bounds.height) return pane;
+    fallback ??= pane;
+  }
+  return fallback;
+}
+
+function priceTicks(scale: PriceScale, height: number): number[] {
+  const count = Math.max(2, Math.floor(height / 48));
+  const step = niceStep((scale.max - scale.min) / count);
+  const first = Math.ceil(scale.min / step) * step;
+  const ticks: number[] = [];
+  for (let value = first; value <= scale.max + step * 1e-6 && ticks.length < 128; value += step) {
+    ticks.push(Number(value.toFixed(10)));
+  }
+  return ticks;
+}
+
+function timeTicks(frame: NativeFrame): Array<{ x: number; label: string }> {
+  const { coords, state, layout } = frame;
+  const spacing = coords.pxPerBar();
+  if (spacing <= 0 || state.bars.length === 0) return [];
+  const step = Math.max(1, Math.round(niceStep(96 / spacing)));
+  const range = coords.visibleLogicalRange();
+  const from = Math.max(0, Math.ceil(range.from / step) * step);
+  const to = Math.min(state.bars.length - 1, Math.floor(range.to));
+  const ticks: Array<{ x: number; label: string }> = [];
+  for (let index = from; index <= to && ticks.length < 64; index += step) {
+    const bar = state.bars[index];
+    if (!bar) continue;
+    const x = coords.logicalToX(index);
+    if (x < 0 || x > layout.plotWidth) continue;
+    ticks.push({ x, label: formatTimeLabel(bar.t) });
+  }
+  return ticks;
+}
+
 function paintGrid(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
-  const { layout, projection, theme } = frame;
-  if (!projection) return;
-  const { width, height, plotLeft, plotRight, plotBottom, timeAxisH, main } = layout;
+  const { layout, theme } = frame;
+  const { width, height, plotRight, plotBottom, timeAxisH } = layout;
 
   ctx.fillStyle = theme.axis;
   ctx.fillRect(plotRight, 0, width - plotRight, height);
@@ -110,81 +147,167 @@ function paintGrid(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
   ctx.strokeStyle = theme.grid;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (const price of projection.priceTicks) {
-    const y = Math.round(projection.yForPrice(price)) + 0.5;
-    ctx.moveTo(plotLeft, y);
-    ctx.lineTo(plotRight, y);
+  for (const pane of frame.panes) {
+    for (const price of priceTicks(pane.scale, pane.bounds.height)) {
+      const y = Math.round(frame.coords.priceToY(price, pane.scale, pane.bounds)) + 0.5;
+      if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) continue;
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotRight, y);
+    }
   }
-  for (const tick of projection.timeTicks) {
+  const top = frame.panes[0]?.bounds.top ?? layout.main.top;
+  for (const tick of timeTicks(frame)) {
     const x = Math.round(tick.x) + 0.5;
-    ctx.moveTo(x, main.top);
+    ctx.moveTo(x, top);
     ctx.lineTo(x, plotBottom);
   }
   ctx.stroke();
 }
 
-function paintAxes(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
-  const { layout, projection, theme } = frame;
-  if (!projection) return;
-  const { plotRight, plotBottom, main } = layout;
+function paintAxes(ctx: CanvasRenderingContext2D, frame: NativeFrame, _width: number): void {
+  const { layout, theme } = frame;
+  const { plotRight, plotBottom } = layout;
 
   ctx.font = theme.font;
   ctx.fillStyle = theme.muted;
 
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  for (const price of projection.priceTicks) {
-    const y = projection.yForPrice(price);
-    if (y < main.top + 6 || y > main.bottom - 6) continue;
-    ctx.fillText(formatPrice(price, projection), plotRight + 5, y);
+  for (const pane of frame.panes) {
+    for (const price of priceTicks(pane.scale, pane.bounds.height)) {
+      const y = frame.coords.priceToY(price, pane.scale, pane.bounds);
+      if (y < pane.bounds.top + 6 || y > pane.bounds.top + pane.bounds.height - 6) continue;
+      ctx.fillText(formatPrice(price, pane.scale), plotRight + 5, y);
+    }
   }
 
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const tick of projection.timeTicks) {
-    if (tick.x <= layout.plotLeft + 8 || tick.x >= plotRight - 8) continue;
+  for (const tick of timeTicks(frame)) {
+    if (tick.x <= 8 || tick.x >= plotRight - 8) continue;
     ctx.fillText(tick.label, tick.x, plotBottom + 6);
   }
 }
 
-function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame, hpr: number): void {
-  const { state, viewport, projection, theme } = frame;
-  if (!projection) return;
+function paintCandles(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+  hpr: number,
+): void {
+  const { coords, state, theme } = frame;
+  const range = coords.visibleLogicalRange();
+  const from = Math.max(0, Math.floor(range.from));
+  const to = Math.min(state.bars.length - 1, Math.ceil(range.to));
+  const spacing = coords.bodySpacing();
 
-  for (let index = projection.from; index <= projection.to; index += 1) {
+  for (let index = from; index <= to; index += 1) {
     const bar = state.bars[index];
     if (!bar) continue;
-    const geometry = candleGeometry(
-      projection.xForIndex(index),
-      viewport.barSpacing,
-      hpr,
-    );
+    const x = coords.logicalToX(index);
+    if (x < -20 || x > frame.layout.plotWidth + 20) continue;
+    const geometry = candleGeometry(x, spacing, hpr);
+    if (!geometry) continue;
     const color = bar.c >= bar.o ? theme.up : theme.down;
-    const yHigh = Math.round(projection.yForPrice(bar.h));
-    const yLow = Math.round(projection.yForPrice(bar.l));
-    const top = Math.round(Math.min(projection.yForPrice(bar.o), projection.yForPrice(bar.c)));
-    const bottom = Math.round(
-      Math.max(projection.yForPrice(bar.o), projection.yForPrice(bar.c)),
+    const yHigh = Math.round(coords.priceToY(bar.h, pane.scale, pane.bounds));
+    const yLow = Math.round(coords.priceToY(bar.l, pane.scale, pane.bounds));
+    const top = Math.round(
+      Math.min(
+        coords.priceToY(bar.o, pane.scale, pane.bounds),
+        coords.priceToY(bar.c, pane.scale, pane.bounds),
+      ),
     );
-    const height = Math.max(1, bottom - top);
+    const bottom = Math.round(
+      Math.max(
+        coords.priceToY(bar.o, pane.scale, pane.bounds),
+        coords.priceToY(bar.c, pane.scale, pane.bounds),
+      ),
+    );
 
     ctx.fillStyle = color;
-    ctx.fillRect(
-      geometry.wickLeft,
-      yHigh,
-      geometry.wickWidth,
-      Math.max(0, yLow - yHigh),
-    );
-    ctx.fillRect(geometry.left, top, geometry.bodyWidth, height);
+    ctx.fillRect(geometry.wickLeft, yHigh, geometry.wickWidth, Math.max(0, yLow - yHigh));
+    ctx.fillRect(geometry.left, top, geometry.bodyWidth, Math.max(1, bottom - top));
   }
 }
 
-/** Integer-device-pixel candle body and wick geometry, returned in CSS pixels. */
+function paintCrosshair(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  width: number,
+): void {
+  const { crosshair, layout, theme } = frame;
+  if (!crosshair) return;
+  const x = clamp(crosshair.x, 0, layout.plotWidth);
+  const y = crosshair.y;
+  const pane = paneAt(frame, y);
+  if (!pane) return;
+
+  const lineX = Math.round(x) + 0.5;
+  ctx.save();
+  ctx.strokeStyle = theme.crosshair;
+  ctx.globalAlpha = 0.75;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(lineX, frame.panes[0]?.bounds.top ?? 0);
+  ctx.lineTo(lineX, layout.plotBottom);
+  if (y >= pane.bounds.top && y <= pane.bounds.top + pane.bounds.height) {
+    const lineY = Math.round(y) + 0.5;
+    ctx.moveTo(0, lineY);
+    ctx.lineTo(layout.plotRight, lineY);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  if (y >= pane.bounds.top && y <= pane.bounds.top + pane.bounds.height) {
+    const price = frame.coords.yToPrice(y, pane.scale, pane.bounds);
+    const chipWidth = Math.max(52, layout.priceAxisW - 10);
+    const chipHeight = 18;
+    const chipY = clamp(
+      y - chipHeight / 2,
+      pane.bounds.top + 1,
+      pane.bounds.top + pane.bounds.height - chipHeight - 1,
+    );
+    ctx.fillStyle = theme.chip;
+    ctx.fillRect(layout.plotRight + 5, chipY, chipWidth, chipHeight);
+    ctx.fillStyle = theme.chipText;
+    ctx.font = theme.font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      formatPrice(price, pane.scale),
+      layout.plotRight + 5 + chipWidth / 2,
+      chipY + chipHeight / 2,
+    );
+  }
+
+  const time = frame.coords.logicalToTime(frame.coords.xToLogical(x));
+  if (Number.isFinite(time)) {
+    const chipWidth = 84;
+    const chipHeight = 18;
+    const chipX = clamp(x - chipWidth / 2, 0, width - chipWidth);
+    ctx.fillStyle = theme.chip;
+    ctx.fillRect(chipX, layout.plotBottom + 4, chipWidth, chipHeight);
+    ctx.fillStyle = theme.chipText;
+    ctx.font = theme.font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      formatTimeLabel(time),
+      chipX + chipWidth / 2,
+      layout.plotBottom + 4 + chipHeight / 2,
+    );
+  }
+
+  ctx.restore();
+}
+
 function candleGeometry(
   x: number,
   barSpacing: number,
   hpr: number,
-): { left: number; bodyWidth: number; wickLeft: number; wickWidth: number } {
+): { left: number; bodyWidth: number; wickLeft: number; wickWidth: number } | null {
   const ratio = Number.isFinite(hpr) && hpr > 0 ? hpr : 1;
   const slot = Math.max(1, Number.isFinite(barSpacing) ? barSpacing : 1);
   const anchor = Math.round(x * ratio);
@@ -227,79 +350,23 @@ function alignedWickWidth(slot: number, candleWidth: number, hpr: number): numbe
   return Math.max(base, Math.min(width, body));
 }
 
-function paintCrosshair(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
-  const { crosshair, layout, projection, state, theme } = frame;
-  if (!crosshair || !projection) return;
-
-  const { width, plotLeft, plotRight, plotBottom, priceAxisW, main } = layout;
-  const x = clamp(crosshair.x, plotLeft, plotRight);
-  const y = crosshair.y;
-  const lineX = Math.round(x) + 0.5;
-  const inMain = y >= main.top && y <= main.bottom;
-
-  ctx.save();
-  ctx.strokeStyle = theme.crosshair;
-  ctx.globalAlpha = 0.75;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
-  ctx.beginPath();
-  ctx.moveTo(lineX, main.top);
-  ctx.lineTo(lineX, plotBottom);
-  if (inMain) {
-    const lineY = Math.round(y) + 0.5;
-    ctx.moveTo(plotLeft, lineY);
-    ctx.lineTo(plotRight, lineY);
-  }
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.globalAlpha = 1;
-
-  if (inMain) {
-    const price = projection.priceForY(y);
-    const chipWidth = Math.max(52, priceAxisW - 10);
-    const chipHeight = 18;
-    const chipY = clamp(y - chipHeight / 2, main.top + 1, main.bottom - chipHeight - 1);
-    ctx.fillStyle = theme.chip;
-    ctx.fillRect(plotRight + 5, chipY, chipWidth, chipHeight);
-    ctx.fillStyle = theme.chipText;
-    ctx.font = theme.font;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(
-      formatPrice(price, projection),
-      plotRight + 5 + chipWidth / 2,
-      chipY + chipHeight / 2,
-    );
-  }
-
-  const index = Math.round(projection.indexForX(x));
-  const bar = state.bars[clamp(index, 0, state.bars.length - 1)];
-  if (bar) {
-    const chipWidth = 84;
-    const chipHeight = 18;
-    const chipX = clamp(x - chipWidth / 2, 0, width - chipWidth);
-    ctx.fillStyle = theme.chip;
-    ctx.fillRect(chipX, plotBottom + 4, chipWidth, chipHeight);
-    ctx.fillStyle = theme.chipText;
-    ctx.font = theme.font;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(
-      formatTimeLabel(bar.t),
-      chipX + chipWidth / 2,
-      plotBottom + 4 + chipHeight / 2,
-    );
-  }
-
-  ctx.restore();
-}
-
-function formatPrice(price: number, projection: NativeProjection): string {
-  const span = projection.priceMax - projection.priceMin;
+function formatPrice(price: number, scale: PriceScale): string {
+  const span = scale.max - scale.min;
   if (span < 1) return price.toFixed(4);
   if (span < 10) return price.toFixed(3);
   if (span < 1000) return price.toFixed(2);
   return price.toFixed(0);
+}
+
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const normalized = raw / magnitude;
+  if (normalized <= 1) return magnitude;
+  if (normalized <= 2) return 2 * magnitude;
+  if (normalized <= 2.5) return 2.5 * magnitude;
+  if (normalized <= 5) return 5 * magnitude;
+  return 10 * magnitude;
 }
 
 function clamp(value: number, min: number, max: number): number {

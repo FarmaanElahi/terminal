@@ -123,7 +123,7 @@ export class NativeRenderer implements IChartRenderer {
   private labelOptions: RendererPriceLabelOptions = {
     lastPriceLineVisible: true,
     lastPriceLabelVisible: true,
-    lastPriceLineStyle: "dashed",
+    lastPriceLineStyle: "dotted",
     indicatorValuesVisible: true,
   };
   private axisDrag: {

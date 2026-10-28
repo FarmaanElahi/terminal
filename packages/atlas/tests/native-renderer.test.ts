@@ -440,6 +440,7 @@ plot(ta.rsi(close, 14), "RSI")
     expect(renderer.getPriceLabelOptions()).toMatchObject({
       lastPriceLineVisible: true,
       lastPriceLabelVisible: true,
+      lastPriceLineStyle: "dotted",
       indicatorValuesVisible: true,
     });
     renderer.setPriceLabelOptions({

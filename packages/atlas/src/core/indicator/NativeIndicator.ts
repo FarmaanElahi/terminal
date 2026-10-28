@@ -34,6 +34,14 @@ export interface NativeIndicatorOutput {
     polylines?: DrawingPolyline[];
     linefills?: DrawingLinefill[];
     tables?: DrawingTable[];
+    /** Per-bar candle recolors (Pine `barcolor`), aligned by time. */
+    barColors?: Array<{
+        time: number;
+        color?: string;
+        bodyColor?: string;
+        wickColor?: string;
+        borderColor?: string;
+    }>;
 }
 
 /** Services the host gives a running native indicator. */

@@ -288,6 +288,132 @@ function paintIndicator(
     ctx.restore();
   }
 
+  for (const box of output.boxes ?? []) {
+    const left = frame.coords.logicalToX(
+      box.xloc === "bar_time" ? frame.coords.timeToLogical(box.left) : box.left,
+    );
+    const right = frame.coords.logicalToX(
+      box.xloc === "bar_time" ? frame.coords.timeToLogical(box.right) : box.right,
+    );
+    const top = frame.coords.priceToY(box.top, pane.scale, pane.bounds);
+    const bottom = frame.coords.priceToY(box.bottom, pane.scale, pane.bounds);
+    if (box.bgColor) {
+      ctx.fillStyle = box.bgColor;
+      ctx.fillRect(Math.min(left, right), Math.min(top, bottom), Math.abs(right - left), Math.abs(bottom - top));
+    }
+    if (box.borderColor && box.borderWidth > 0) {
+      ctx.strokeStyle = box.borderColor;
+      ctx.lineWidth = box.borderWidth;
+      setDash(ctx, box.borderStyle);
+      ctx.strokeRect(Math.min(left, right), Math.min(top, bottom), Math.abs(right - left), Math.abs(bottom - top));
+      setDash(ctx, undefined);
+    }
+    if (box.text) {
+      ctx.fillStyle = box.textColor ?? frame.theme.text;
+      ctx.font = frame.theme.font;
+      ctx.textAlign = box.hAlign;
+      ctx.textBaseline = box.vAlign === "top" ? "top" : box.vAlign === "bottom" ? "bottom" : "middle";
+      ctx.fillText(
+        box.text,
+        box.hAlign === "left" ? Math.min(left, right) + 3 : box.hAlign === "right" ? Math.max(left, right) - 3 : (left + right) / 2,
+        box.vAlign === "top" ? Math.min(top, bottom) + 3 : box.vAlign === "bottom" ? Math.max(top, bottom) - 3 : (top + bottom) / 2,
+      );
+    }
+  }
+
+  for (const label of output.labels ?? []) {
+    const x = frame.coords.logicalToX(
+      label.xloc === "bar_time" ? frame.coords.timeToLogical(label.x) : label.x,
+    );
+    const y = label.yloc === "abovebar"
+      ? pane.bounds.top + 12
+      : label.yloc === "belowbar"
+        ? pane.bounds.top + pane.bounds.height - 12
+        : label.yloc === "top"
+          ? pane.bounds.top + 12
+          : label.yloc === "bottom"
+            ? pane.bounds.top + pane.bounds.height - 12
+            : frame.coords.priceToY(label.y, pane.scale, pane.bounds);
+    if (label.color && label.color !== "#00000000") {
+      ctx.fillStyle = label.color;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (label.text) {
+      ctx.fillStyle = label.textColor ?? frame.theme.text;
+      ctx.font = frame.theme.font;
+      ctx.textAlign = label.textAlign;
+      ctx.textBaseline = "middle";
+      ctx.fillText(label.text, x, y - 6);
+    }
+  }
+
+  for (const linefill of output.linefills ?? []) {
+    const line1 = linefill.line1;
+    const line2 = linefill.line2;
+    const x1 = frame.coords.logicalToX(line1.xloc === "bar_time" ? frame.coords.timeToLogical(line1.x1) : line1.x1);
+    const x2 = frame.coords.logicalToX(line1.xloc === "bar_time" ? frame.coords.timeToLogical(line1.x2) : line1.x2);
+    const y1 = frame.coords.priceToY(line1.y1, pane.scale, pane.bounds);
+    const y2 = frame.coords.priceToY(line1.y2, pane.scale, pane.bounds);
+    const x3 = frame.coords.logicalToX(line2.xloc === "bar_time" ? frame.coords.timeToLogical(line2.x1) : line2.x1);
+    const x4 = frame.coords.logicalToX(line2.xloc === "bar_time" ? frame.coords.timeToLogical(line2.x2) : line2.x2);
+    const y3 = frame.coords.priceToY(line2.y1, pane.scale, pane.bounds);
+    const y4 = frame.coords.priceToY(line2.y2, pane.scale, pane.bounds);
+    ctx.fillStyle = linefill.color ?? "rgba(91,156,246,0.15)";
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x4, y4);
+    ctx.lineTo(x3, y3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  for (const table of output.tables ?? []) {
+    const width = Math.min(frame.layout.plotWidth * 0.4, table.columns * 72);
+    const height = Math.min(pane.bounds.height * 0.5, table.rows * 20);
+    const left = table.position.includes("left")
+      ? 4
+      : table.position.includes("center")
+        ? (frame.layout.plotWidth - width) / 2
+        : frame.layout.plotWidth - width - 4;
+    const top = table.position.includes("top")
+      ? pane.bounds.top + 4
+      : table.position.includes("middle")
+        ? pane.bounds.top + (pane.bounds.height - height) / 2
+        : pane.bounds.top + pane.bounds.height - height - 4;
+    ctx.fillStyle = table.bgColor ?? "rgba(12,17,22,0.75)";
+    ctx.fillRect(left, top, width, height);
+    ctx.strokeStyle = table.frameColor ?? frame.theme.grid;
+    ctx.lineWidth = Math.max(1, table.frameWidth);
+    ctx.strokeRect(left, top, width, height);
+    const cellWidth = width / Math.max(1, table.columns);
+    const cellHeight = height / Math.max(1, table.rows);
+    for (let row = 0; row < table.cells.length; row += 1) {
+      const cells = table.cells[row] ?? [];
+      for (let column = 0; column < cells.length; column += 1) {
+        const cell = cells[column];
+        if (!cell) continue;
+        if (cell.bgColor) {
+          ctx.fillStyle = cell.bgColor;
+          ctx.fillRect(left + column * cellWidth, top + row * cellHeight, cellWidth, cellHeight);
+        }
+        if (cell.text) {
+          ctx.fillStyle = cell.textColor ?? frame.theme.text;
+          ctx.font = frame.theme.font;
+          ctx.textAlign = cell.hAlign;
+          ctx.textBaseline = "middle";
+          ctx.fillText(
+            cell.text,
+            left + column * cellWidth + (cell.hAlign === "left" ? 3 : cell.hAlign === "right" ? cellWidth - 3 : cellWidth / 2),
+            top + row * cellHeight + cellHeight / 2,
+          );
+        }
+      }
+    }
+  }
+
   for (const priceLine of output.priceLines ?? []) {
     const y = frame.coords.priceToY(priceLine.price, pane.scale, pane.bounds);
     if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) continue;
@@ -651,6 +777,13 @@ function paintCandles(
   const from = Math.max(0, Math.floor(range.from));
   const to = Math.min(state.bars.length - 1, Math.ceil(range.to));
   const spacing = coords.bodySpacing();
+  const colorOverrides = new Map<number, string>();
+  for (const indicator of frame.indicators) {
+    for (const override of indicator.output.barColors ?? []) {
+      const color = override.bodyColor ?? override.color;
+      if (color) colorOverrides.set(override.time, color);
+    }
+  }
 
   for (let index = from; index <= to; index += 1) {
     const bar = state.bars[index];
@@ -659,7 +792,7 @@ function paintCandles(
     if (x < -20 || x > frame.layout.plotWidth + 20) continue;
     const geometry = candleGeometry(x, spacing, hpr);
     if (!geometry) continue;
-    const color = bar.c >= bar.o ? theme.up : theme.down;
+    const color = colorOverrides.get(bar.t) ?? (bar.c >= bar.o ? theme.up : theme.down);
     const yHigh = Math.round(coords.priceToY(bar.h, pane.scale, pane.bounds));
     const yLow = Math.round(coords.priceToY(bar.l, pane.scale, pane.bounds));
     const top = Math.round(

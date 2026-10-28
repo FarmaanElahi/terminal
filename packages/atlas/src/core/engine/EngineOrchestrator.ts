@@ -7,7 +7,15 @@ import {
 } from "../ports/IChartRenderer.js";
 import type { ChartState, IChartRenderer, RenderInvalidation } from "../ports/IChartRenderer.js";
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
-import type { ScriptingEngine } from "../ports/ScriptingEngine.js";
+import type {
+  ExecutionHandlers,
+  ExecutionSession,
+  PreparedScript,
+  ScriptIndicatorMeta,
+  ScriptReference,
+  ScriptingEngine,
+} from "../ports/ScriptingEngine.js";
+import { mergeScriptInputs } from "../ports/ScriptingEngine.js";
 import { DataController } from "../controller/DataController.js";
 import { IndicatorHandleImpl } from "./IndicatorHandleImpl.js";
 import type { IndicatorController, IndicatorHandle } from "./IndicatorHandleImpl.js";
@@ -17,12 +25,29 @@ import { getNativeIndicator, registerAllNativeIndicators } from "../indicator/in
 import type { NativeIndicatorContext } from "../indicator/NativeIndicator.js";
 import type { InputValue } from "../indicator/model/inputs.js";
 import { ohlcvFromBars } from "../indicator/model/ohlcv.js";
+import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 
 const DEFAULT_TIMEFRAME: Timeframe = "1D";
 const FULL_INVALIDATION: RenderInvalidation = RENDER_LAYER_ALL;
 
 function asError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
+}
+
+interface ScriptIndicatorRecord {
+  readonly kind: "script";
+  readonly id: string;
+  readonly language: string;
+  title: string;
+  readonly prepared: PreparedScript;
+  readonly engine: ScriptingEngine;
+  inputValues: Record<string, InputValue>;
+  visible: boolean;
+  started: boolean;
+  session: ExecutionSession | null;
+  output: NativeIndicatorOutput | null;
+  meta: ScriptIndicatorMeta;
+  renderHandle: import("../indicator/renderer.js").RendererIndicatorHandle | null;
 }
 
 /** The engine's own input shape; the public AtlasOptions is structurally compatible. */
@@ -44,6 +69,7 @@ export class EngineOrchestrator {
   private readonly options: EngineOptions;
   private readonly engineByLanguage = new Map<string, ScriptingEngine>();
   private readonly indicators = new IndicatorRegistry();
+  private readonly scripts = new Map<string, ScriptIndicatorRecord>();
   private readonly handles = new Map<string, IndicatorHandleImpl>();
   readonly dataController: DataController;
   private revision = 0;
@@ -150,11 +176,58 @@ export class EngineOrchestrator {
     return handle;
   }
 
+  /** Add a script indicator through a registered scripting engine. */
+  async addScriptIndicator(
+    language: string,
+    reference: ScriptReference,
+    options: { inputs?: Record<string, InputValue> } = {},
+  ): Promise<IndicatorHandle> {
+    const engine = this.engineByLanguage.get(language);
+    if (!engine) throw new Error(`[atlas] no scripting engine registered for "${language}".`);
+    const id = this.indicators.nextId(language === "pine" ? "pine" : "script");
+    const prepared = await engine.prepare(reference, id);
+    const inputValues = mergeScriptInputs(prepared.inputs, options.inputs);
+    const handle = new IndicatorHandleImpl(id, prepared.meta.title, language, this);
+    handle.setSchema(prepared.inputs);
+    const record: ScriptIndicatorRecord = {
+      kind: "script",
+      id,
+      language,
+      title: prepared.meta.title,
+      prepared,
+      engine,
+      inputValues,
+      visible: true,
+      started: false,
+      session: null,
+      output: null,
+      meta: prepared.meta,
+      renderHandle: null,
+    };
+    this.scripts.set(id, record);
+    this.handles.set(id, handle);
+    this.events.emit("indicator:added", { id, type: language });
+    void this.startScriptIndicator(id);
+    return handle;
+  }
+
   indicatorHandles(): readonly IndicatorHandle[] {
     return [...this.handles.values()];
   }
 
   removeIndicator(id: string): void {
+    const script = this.scripts.get(id);
+    if (script) {
+      script.session?.stop();
+      script.session = null;
+      script.started = false;
+      if (script.renderHandle) this.renderer.removeIndicator?.(script.renderHandle);
+      script.renderHandle = null;
+      this.scripts.delete(id);
+      this.handles.delete(id);
+      this.events.emit("indicator:removed", { id });
+      return;
+    }
     const record = this.indicators.remove(id);
     if (!record) return;
     if (record.started) record.instance.stop();
@@ -167,10 +240,20 @@ export class EngineOrchestrator {
   }
 
   inputValuesOf(id: string): Record<string, InputValue> {
-    return { ...(this.indicators.get(id)?.inputValues ?? {}) };
+    return {
+      ...(this.indicators.get(id)?.inputValues ?? this.scripts.get(id)?.inputValues ?? {}),
+    };
   }
 
   applyInputs(id: string, values: Record<string, InputValue>): void {
+    const script = this.scripts.get(id);
+    if (script) {
+      script.inputValues = { ...script.inputValues, ...values };
+      this.handles.get(id)?.emit("inputs", { values: { ...script.inputValues } });
+      if (script.started && script.visible) script.session?.update(script.inputValues);
+      this.events.emit("indicator:inputs", { id });
+      return;
+    }
     const record = this.indicators.get(id);
     if (!record) return;
     record.inputValues = { ...record.inputValues, ...values };
@@ -180,6 +263,21 @@ export class EngineOrchestrator {
   }
 
   setVisible(id: string, visible: boolean): void {
+    const script = this.scripts.get(id);
+    if (script) {
+      script.visible = visible;
+      this.handles.get(id)?.setVisibleState(visible);
+      if (!visible) {
+        script.session?.stop();
+        script.session = null;
+        script.started = false;
+        if (script.renderHandle) this.renderer.removeIndicator?.(script.renderHandle);
+        script.renderHandle = null;
+      } else if (!script.started) {
+        void this.startScriptIndicator(id);
+      }
+      return;
+    }
     const record = this.indicators.get(id);
     if (!record) return;
     record.visible = visible;
@@ -232,6 +330,13 @@ export class EngineOrchestrator {
       if (record.renderHandle) this.renderer.removeIndicator?.(record.renderHandle);
       record.renderHandle = null;
     }
+    for (const script of this.scripts.values()) {
+      script.session?.stop();
+      script.session = null;
+      if (script.renderHandle) this.renderer.removeIndicator?.(script.renderHandle);
+      script.renderHandle = null;
+    }
+    this.scripts.clear();
     this.indicators.clear();
     this.handles.clear();
     this.events.emit("destroy", {});
@@ -305,9 +410,93 @@ export class EngineOrchestrator {
     }
   }
 
+  private async startScriptIndicator(id: string): Promise<void> {
+    await this.readyPromise;
+    const record = this.scripts.get(id);
+    if (!record || !record.visible || record.started || this.destroyed) return;
+    const handle = this.handles.get(id);
+    const applyOutput = (
+      output: NativeIndicatorOutput,
+      meta: ScriptIndicatorMeta,
+    ): void => {
+      record.output = output;
+      record.meta = meta;
+      record.title = meta.title;
+      if (handle) handle.title = meta.title;
+      if (record.renderHandle) {
+        this.renderer.updateIndicator?.(record.renderHandle, output);
+      } else {
+        record.renderHandle = this.renderer.mountIndicator?.({
+          id,
+          title: meta.title,
+          overlay: meta.overlay,
+          paneHint: meta.overlay ? "price" : "new",
+          output,
+        }) ?? null;
+      }
+      this.events.emit("indicator:output", { id, output });
+    };
+    const handlers: ExecutionHandlers = {
+      onOutput: applyOutput,
+      onError: (error) => {
+        record.started = false;
+        record.session = null;
+        handle?.emit("error", { error });
+        this.events.emit("error", { error });
+      },
+      onDone: () => {
+        handle?.emit("status", { status: "idle" });
+        this.events.emit("indicator:status", { id, status: "idle" });
+      },
+    };
+    try {
+      record.session = record.engine.execute(
+        {
+          prepared: record.prepared,
+          market: {
+            symbol: this.currentSymbol ?? "",
+            timeframe: this.currentTimeframe,
+          },
+          bars: this._bars,
+          getBars: () => this._bars,
+          fetchSeries: async (symbol, timeframe, range) => {
+            const page = await this.feed.loadBars({
+              symbol,
+              timeframe,
+              ...(range.from !== undefined ? { from: range.from } : {}),
+              ...(range.to !== undefined ? { to: range.to } : {}),
+              ...(range.limit !== undefined ? { count: range.limit } : {}),
+            });
+            return page.bars;
+          },
+          inputs: record.inputValues,
+          mode: "live",
+          historyState: "complete",
+        },
+        handlers,
+      );
+      record.started = true;
+      handle?.emit("ready", {});
+    } catch (error) {
+      record.started = false;
+      record.session = null;
+      handle?.emit("error", {
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+    }
+  }
+
   private pokeNatives(): void {
     for (const record of this.indicators.all()) {
       if (record.started && record.visible) record.instance.onBars();
+    }
+  }
+
+  private pokeScripts(): void {
+    for (const record of this.scripts.values()) {
+      if (!record.visible) continue;
+      if (!record.started) void this.startScriptIndicator(record.id);
+      else record.session?.notifyBars("complete");
     }
   }
 
@@ -340,6 +529,7 @@ export class EngineOrchestrator {
     this.revision += 1;
     this.render(RENDER_LAYER_GRID);
     this.pokeNatives();
+    this.pokeScripts();
     this.events.emit("bars:loaded", { bars });
     if (initial) this.events.emit("ready", { bars });
   }

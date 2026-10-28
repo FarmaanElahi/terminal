@@ -23,12 +23,25 @@ const BARS: readonly Bar[] = [
 function fakeEngine(): ScriptingEngine {
   return {
     language: "test",
-    async prepare(source, instanceId) {
-      return { id: instanceId ?? "script", language: "test", source };
+    capabilities: { streaming: false, visibleRange: false, inputs: true },
+    async prepare(reference) {
+      return {
+        language: "test",
+        reference,
+        inputs: [],
+        meta: { title: "Test", overlay: false },
+        reactsToViewport: false,
+        token: null,
+      };
     },
     execute(_request, handlers) {
-      handlers.onResult?.({ ok: true });
-      return { id: "run", stop() {} };
+      handlers.onDone?.();
+      return {
+        stop() {},
+        update() {},
+        setVisibleRange() {},
+        notifyBars() {},
+      };
     },
   };
 }

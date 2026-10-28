@@ -27,10 +27,14 @@ Constraints:
 - [x] VPVR layer rendered
 - [x] Separate-pane indicators rendered
 - [x] Current tests updated and passing
+- [x] PineTS engine inside `@terminal/atlas` (no separate addon package)
+- [x] Pine output mapped to `NativeIndicatorOutput` and the native renderer
+- [x] Atlas script-indicator lifecycle (`indicators.addScript`)
+- [x] Pine worker engine and worker protocol
 - [ ] Manual/log/percent per-pane scale controls
 - [ ] Own-scale indicator columns
 - [ ] Axis drag and pane resize gestures
-- [ ] Indicator drawings: boxes, labels, tables, linefills
+- [x] Indicator drawings: boxes, labels, tables, linefills
 - [ ] Full Vela InputController parity (fling, long-press, touch axis sheets)
 
 ## Known current state
@@ -41,3 +45,6 @@ Constraints:
 - Volume and VPVR render on the main price pane.
 - Gestures update the viewport and pane scale directly; there is no eased viewport animation.
 - Candles use our device-pixel candle geometry.
+- PineTS runs in-package through `PineEngine` or `PineWorkerEngine`; scripts use the same scene mount/update/remove path as native indicators.
+- Pine output currently covers plots/candles, fills, levels, backgrounds, markers, bar colors, labels/lines/boxes/polylines/linefills/tables, alerts, and strategy context.
+- Pine source libraries, import resolution, footprint gateways, secondary-series fetches, and worker execution are exposed from the Atlas package.

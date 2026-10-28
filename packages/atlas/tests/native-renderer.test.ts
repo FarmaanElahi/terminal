@@ -11,6 +11,8 @@ import {
 import { NativeRenderer } from "../src/render/native/NativeRenderer.js";
 import { EngineOrchestrator } from "../src/core/engine/EngineOrchestrator.js";
 import { MultiProviderFeed } from "../src/data/feed/MultiProviderFeed.js";
+import { PineEngine } from "../src/engines/pine/PineEngine.js";
+import { PineSourceLibrary } from "../src/engines/pine/PineSourceLibrary.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
 import type { RenderLayer } from "../src/core/ports/IChartRenderer.js";
 import type { Bar, RendererSize } from "../src/core/types.js";
@@ -229,6 +231,41 @@ describe("NativeRenderer", () => {
     expect(frame?.panes[1]?.kind).toBe("study");
     expect(frame?.indicators[0]?.paneId).toContain("study:");
     expect(Number.isFinite(frame?.panes[1]?.scale.min ?? Number.NaN)).toBe(true);
+    engine.destroy();
+  });
+
+  it("renders a PineTS script indicator through the same scene path", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const library = new PineSourceLibrary().set("sma", `//@version=6
+indicator("Pine SMA", overlay=true)
+len = input.int(5, "Length")
+plot(ta.sma(close, len), "SMA")
+`);
+    const pine = new PineEngine({ sourceResolver: library.resolve, streamIntervalMs: 16 });
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [pine],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+    const emitted = new Promise<void>((resolve) => {
+      engine.events.on("indicator:output", () => resolve());
+    });
+    await engine.addScriptIndicator(
+      "pine",
+      { engine: "pine", scriptId: "sma" },
+      { inputs: { len: 5 } },
+    );
+    await emitted;
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    expect(frame?.indicators[0]?.id).toBe("pine-1");
+    expect(frame?.indicators[0]?.output.series?.length).toBe(1);
     engine.destroy();
   });
 

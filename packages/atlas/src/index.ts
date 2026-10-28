@@ -53,12 +53,51 @@ export {
   RENDER_LAYER_OVERLAY,
 } from "./core/ports/IChartRenderer.js";
 export type {
+  BarsChangeReason,
+  EngineAlert,
+  EngineCapabilities,
+  EngineContextSnapshot,
+  EngineWarning,
+  ExecutionHandlers,
+  ExecutionMarket,
+  ExecutionMode,
+  ExecutionRequest,
+  ExecutionSession,
+  FetchFootprint,
+  FetchLowerTimeframe,
+  FetchSeries,
+  FootprintBar,
+  FootprintLevel,
+  Inputs,
+  LowerTimeframeSeries,
   PreparedScript,
-  ScriptExecutionHandlers,
-  ScriptExecutionRequest,
-  ScriptExecutionSession,
+  ScriptIndicatorMeta,
+  ScriptLanguage,
+  ScriptReference,
+  ScriptStrategyState,
+  ScriptSymbolInfo,
+  ScriptTrade,
   ScriptingEngine,
+  VisibleBarRange,
 } from "./core/ports/ScriptingEngine.js";
+
+export { PineEngine } from "./engines/pine/PineEngine.js";
+export type { PineEngineOptions, PineSource, PineSourceResolver } from "./engines/pine/PineEngine.js";
+export { PineSourceLibrary } from "./engines/pine/PineSourceLibrary.js";
+export { PineWorkerEngine } from "./engines/pine/PineWorkerEngine.js";
+export type { PineWorkerEngineOptions } from "./engines/pine/PineWorkerEngine.js";
+export type {
+  PineWorkerIn,
+  PineWorkerLike,
+  PineWorkerOut,
+} from "./engines/pine/worker/protocol.js";
+export type {
+  FootprintBar as PineFootprintBar,
+  FootprintLevel as PineFootprintLevel,
+  FootprintRange as PineFootprintRange,
+  FootprintSource as PineFootprintSource,
+} from "./engines/pine/footprints.js";
+export type { PineLibraryImport, PineLibraryResolver } from "./engines/pine/libraries.js";
 
 export { MultiProviderFeed } from "./data/feed/MultiProviderFeed.js";
 export type { ProviderFeed } from "./data/feed/MultiProviderFeed.js";

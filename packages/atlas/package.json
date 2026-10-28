@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Atlas: one chart widget and workspace, with a headless engine and external ports",
+  "license": "AGPL-3.0-only",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./worker": "./src/engines/pine/worker/index.ts",
+    "./worker/entry": "./src/engines/pine/worker/entry.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
@@ -15,6 +18,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "check": "pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "pinets": "^0.13.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",

@@ -90,29 +90,7 @@ export class NativeRenderer implements IChartRenderer {
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
-    this.input.on("pointer:down", (event) => this.updateCrosshair(event.point));
-    this.input.on("pointer:move", (event) => this.updateCrosshair(event.point));
-    this.input.on("pointer:leave", () => this.clearCrosshair());
-    this.input.on("pan", (event) => {
-      if (event.phase === "change") this.pan(event.deltaX, event.deltaY);
-    });
-    this.input.on("zoom", (event) => {
-      if (event.source !== "wheel") return;
-      this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);
-    });
-    this.input.on("pinch", (event) => {
-      if (event.phase === "start") {
-        this.pinchScale = 1;
-        return;
-      }
-      if (event.phase === "end" || event.phase === "cancel") {
-        this.pinchScale = 1;
-        return;
-      }
-      const factor = event.scale / this.pinchScale;
-      this.pinchScale = event.scale;
-      if (factor > 0 && factor !== 1) this.pinch(factor, event.midpoint.x);
-    });
+    this.registerInputs();
   }
 
   mount(container: HTMLElement): void {
@@ -246,6 +224,32 @@ export class NativeRenderer implements IChartRenderer {
     }
     this.layers = [];
     this.events.clear();
+  }
+
+  private registerInputs(): void {
+    this.input.on("pointer:down", (event) => this.updateCrosshair(event.point));
+    this.input.on("pointer:move", (event) => this.updateCrosshair(event.point));
+    this.input.on("pointer:leave", () => this.clearCrosshair());
+    this.input.on("pan", (event) => {
+      if (event.phase === "change") this.pan(event.deltaX, event.deltaY);
+    });
+    this.input.on("zoom", (event) => {
+      if (event.source !== "wheel") return;
+      this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);
+    });
+    this.input.on("pinch", (event) => {
+      if (event.phase === "start") {
+        this.pinchScale = 1;
+        return;
+      }
+      if (event.phase === "end" || event.phase === "cancel") {
+        this.pinchScale = 1;
+        return;
+      }
+      const factor = event.scale / this.pinchScale;
+      this.pinchScale = event.scale;
+      if (factor > 0 && factor !== 1) this.pinch(factor, event.midpoint.x);
+    });
   }
 
   private renderFrame(): void {

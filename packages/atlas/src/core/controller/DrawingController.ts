@@ -90,6 +90,7 @@ export class DrawingController {
 
   handleAction(event: DrawingsActionEvent): void {
     if (event.kind === "delete") this.remove(event.id);
+    else if (event.kind === "duplicate") this.duplicate(event.id);
   }
 
   /** Renderer-level drawing input. Placement and live preview live here. */
@@ -143,6 +144,12 @@ export class DrawingController {
     const removed = this.service.remove(id);
     if (removed) this.changed();
     return removed;
+  }
+
+  duplicate(id: string): Drawing | null {
+    const copy = this.service.duplicate(id);
+    if (copy) this.changed();
+    return copy;
   }
 
   get(id: string): Drawing | undefined {

@@ -390,6 +390,35 @@ describe("DrawingService", () => {
     expect(paths("price-level")).not.toContain("text");
   });
 
+  it("exposes segmented line widths and color icon hints", () => {
+    const width = drawingSettingsSchema("trendline").fields.find((field) => field.path === "style.width");
+    expect(width?.kind).toBe("lineWidth");
+    expect(width?.min).toBe(1);
+    expect(width?.max).toBe(4);
+    expect(width?.compact).toBe(true);
+
+    expect(drawingSettingsSchema("trendline").fields.find((field) => field.path === "style.color")?.icon).toBe("line");
+    expect(drawingSettingsSchema("note").fields.find((field) => field.path === "style.textColor")?.icon).toBe("text");
+    expect(drawingSettingsSchema("rectangle").fields.find((field) => field.path === "style.fillColor")?.icon).toBe("fill");
+    expect(drawingSettingsSchema("flag-mark").fields.find((field) => field.path === "style.color")?.icon).toBe("stamp");
+    expect(drawingSettingsSchema("brush").fields.find((field) => field.path === "style.width")?.kind).toBe("number");
+  });
+
+  it("duplicates a drawing into a new selected instance", () => {
+    const service = new DrawingService();
+    const original = service.add("trendline", {
+      anchors: [{ time: 1_000, price: 100 }, { time: 20_000, price: 120 }],
+      text: "edge",
+    });
+    const copy = service.duplicate(original.id);
+    expect(copy?.id).not.toBe(original.id);
+    expect(copy?.type).toBe("trendline");
+    expect(copy?.anchors).toEqual(original.anchors);
+    expect(copy?.text).toBe("edge");
+    expect(service.selected).toBe(copy?.id);
+    expect(service.list()).toHaveLength(2);
+  });
+
   it("uses one pinned target handle for plate annotations", () => {
     for (const type of ["callout", "comment", "signpost", "price-note"] as const) {
       const geometry = buildDrawingGeometry(drawing(type), projection);
@@ -430,6 +459,13 @@ describe("DrawingService", () => {
 
     const flag = buildDrawingGeometry(drawing("flag-mark"), projection);
     expect(flag.primitives.some((item) => item.kind === "stamp")).toBe(true);
+  });
+
+  it("removes optional text through a null patch", () => {
+    const service = new DrawingService();
+    const note = service.add("note", { text: "temporary" });
+    service.update(note.id, { text: null });
+    expect(service.get(note.id)?.text).toBeUndefined();
   });
 
   it("creates, updates, removes, and serializes drawings", () => {

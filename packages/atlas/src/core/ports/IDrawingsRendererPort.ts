@@ -28,9 +28,10 @@ export type DrawingsPointerHandler = (event: DrawingsPointerEvent) => void;
 export interface DrawingsPatch {
   anchors?: readonly DrawingAnchor[];
   style?: Partial<DrawingStyle>;
-  text?: string;
-  glyph?: string;
-  size?: "small" | "normal" | "large" | "huge";
+  /** `null` removes the optional property. */
+  text?: string | null;
+  glyph?: string | null;
+  size?: "small" | "normal" | "large" | "huge" | null;
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;
@@ -47,7 +48,7 @@ export type DrawingsEditHandler = (event: DrawingsEditEvent) => void;
 export type DrawingsSelectionHandler = (id: string | null) => void;
 
 export interface DrawingsActionEvent {
-  kind: "delete";
+  kind: "delete" | "duplicate";
   id: string;
 }
 

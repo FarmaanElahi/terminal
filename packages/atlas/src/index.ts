@@ -24,6 +24,7 @@ export { drawingSettingsSchema } from "./core/drawing/schema.js";
 export type {
   DrawingSettingField,
   DrawingSettingGroup,
+  DrawingSettingIcon,
   DrawingSettingKind,
   DrawingSettingOption,
   DrawingSettingsSchema,

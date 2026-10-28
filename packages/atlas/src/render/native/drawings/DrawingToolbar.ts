@@ -2,6 +2,7 @@ import type { Drawing, DrawingStyle, DrawingType } from "../../../core/drawing/t
 import type { DrawingToolbarDefinition } from "../../../core/drawing/toolbar.js";
 import type { DrawingsPatch } from "../../../core/ports/IDrawingsRendererPort.js";
 import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
+import { drawingTool } from "../../../core/drawing/registry.js";
 import { drawingSettingsSchema } from "../../../core/drawing/schema.js";
 import type { DrawingSettingField } from "../../../core/drawing/schema.js";
 
@@ -110,13 +111,32 @@ export interface DrawingSettingsAnchor {
 export interface DrawingSettingsActions {
   edit(id: string, patch: DrawingsPatch): void;
   remove(id: string): void;
+  duplicate?(id: string): void;
   dismiss?(): void;
 }
 
+type SettingsTab = "style" | "text" | "coordinates" | "visibility";
+
+const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
+  { id: "style", label: "Style" },
+  { id: "text", label: "Text" },
+  { id: "coordinates", label: "Coordinates" },
+  { id: "visibility", label: "Visibility" },
+];
+
+const COLOR_PALETTE = [
+  "#ffffff", "#d1d4dc", "#b2b5be", "#8e929b", "#5d606b", "#363a45", "#131722", "#000000",
+  "#f23645", "#ff9800", "#ffeb3b", "#4caf50", "#089981", "#2962ff", "#673ab7", "#e91e63",
+  "#f5c6cb", "#ffe0b2", "#fff9c4", "#c8e6c9", "#b2dfdb", "#bbdefb", "#d1c4e9", "#f8bbd0",
+  "#ef9a9a", "#ffcc80", "#fff59d", "#a5d6a7", "#80cbc4", "#90caf9", "#b39ddb", "#f48fb1",
+  "#e53935", "#fb8c00", "#fdd835", "#43a047", "#00897b", "#1e88e5", "#5e35b1", "#d81b60",
+  "#b71c1c", "#e65100", "#f57f17", "#2e7d32", "#00695c", "#1565c0", "#4527a0", "#ad1457",
+] as const;
+
 /**
- * Compact settings bar for the selected drawing, with a double-click/gear full
- * panel. It renders the core settings schema; it does not decide what settings
- * exist or mutate drawings directly.
+ * Compact settings bar for the selected drawing, with a schema-driven full
+ * settings panel. It renders controls from the core schema; it never decides
+ * which tools have which settings or mutates drawings directly.
  */
 export class DrawingSettingsToolbar {
   private readonly root: HTMLElement;
@@ -125,6 +145,10 @@ export class DrawingSettingsToolbar {
   private current: Drawing | null = null;
   private anchor: DrawingSettingsAnchor | null = null;
   private panel: HTMLElement | null = null;
+  private panelBody: HTMLElement | null = null;
+  private popover: HTMLElement | null = null;
+  private panelTab: SettingsTab = "style";
+  private original: Drawing | null = null;
   private readonly document: Document;
   private customPosition: { left: number; top: number } | null = null;
   private barDrag: {
@@ -138,12 +162,12 @@ export class DrawingSettingsToolbar {
   private readonly onDocumentPointerDown = (event: PointerEvent): void => {
     if (!this.current) return;
     const target = event.target;
-    // The chart canvas owns its own outside-click handling; this listener
-    // dismisses for the rest of the host padding and for external chrome (e.g.
-    // a separate workspace toolbar).
     if (target instanceof Node) {
       if (this.contains(target)) return;
-      if ((target as HTMLElement).tagName === "CANVAS") return;
+      if ((target as HTMLElement).tagName === "CANVAS") {
+        this.closePopover();
+        return;
+      }
     }
     this.actions.dismiss?.();
   };
@@ -166,17 +190,22 @@ export class DrawingSettingsToolbar {
   }
 
   sync(drawing: Drawing, anchor: DrawingSettingsAnchor): void {
-    if (this.current?.id !== drawing.id || !this.root.querySelector(".atlas-drawing-settings")) {
+    const bar = this.root.querySelector(".atlas-drawing-settings");
+    if (this.current?.id !== drawing.id || !bar) {
       this.close();
       this.build(drawing);
     }
     this.current = drawing;
     this.anchor = anchor;
+    this.refreshBar();
     this.position();
   }
 
   openFull(): void {
     if (!this.current) return;
+    this.closePopover();
+    this.original = cloneDrawing(this.current);
+    this.panelTab = defaultTabFor(drawingSettingsSchema(this.current.type).fields);
     this.panel?.remove();
     this.panel = this.buildFull(this.current);
     this.root.appendChild(this.panel);
@@ -187,14 +216,16 @@ export class DrawingSettingsToolbar {
     const el = this.root.querySelector(".atlas-drawing-settings");
     return (
       node !== null &&
-      (el?.contains(node) === true || this.panel?.contains(node) === true)
+      (el?.contains(node) === true ||
+        this.panel?.contains(node) === true ||
+        this.popover?.contains(node) === true)
     );
   }
 
   close(): void {
     this.root.querySelector(".atlas-drawing-settings")?.remove();
-    this.panel?.remove();
-    this.panel = null;
+    this.closePanel();
+    this.closePopover();
     this.current = null;
     this.anchor = null;
     // A custom drag position belongs to one selection. Do not make the next
@@ -202,13 +233,26 @@ export class DrawingSettingsToolbar {
     this.customPosition = null;
   }
 
+  private closePanel(): void {
+    this.closePopover();
+    this.panel?.remove();
+    this.panel = null;
+    this.panelBody = null;
+    this.original = null;
+  }
+
+  private closePopover(): void {
+    this.popover?.remove();
+    this.popover = null;
+  }
+
   private build(drawing: Drawing): void {
     const theme = this.theme();
     const bar = document.createElement("div");
     bar.className = "atlas-drawing-settings";
     bar.style.cssText =
-      `position:absolute;z-index:30;display:flex;align-items:center;gap:4px;` +
-      `padding:4px;border:1px solid ${theme.chip};border-radius:6px;` +
+      `position:absolute;z-index:30;display:flex;align-items:center;gap:3px;` +
+      `padding:4px;border:1px solid ${theme.chip};border-radius:7px;` +
       `background:${theme.background};color:${theme.text};` +
       `font:11px ui-sans-serif,system-ui,-apple-system,sans-serif;` +
       `box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:auto;white-space:nowrap;`;
@@ -220,6 +264,8 @@ export class DrawingSettingsToolbar {
       this.beginBarDrag(event, bar);
     });
     bar.addEventListener("dblclick", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("button, input, select, textarea")) return;
       event.stopPropagation();
       this.openFull();
     });
@@ -229,24 +275,60 @@ export class DrawingSettingsToolbar {
     grip.title = "Drag toolbar";
     grip.setAttribute("aria-label", "Drag toolbar");
     grip.style.cssText =
-      `display:inline-flex;align-items:center;justify-content:center;width:18px;height:22px;` +
+      `display:inline-flex;align-items:center;justify-content:center;width:16px;height:24px;` +
       `color:${theme.muted};cursor:grab;touch-action:none;user-select:none;`;
     grip.addEventListener("pointerdown", (event) => this.beginBarDrag(event, bar));
     bar.appendChild(grip);
+
+    bar.appendChild(this.iconButton("⚙", "Settings", () => this.openFull()));
 
     const schema = drawingSettingsSchema(drawing.type);
     for (const field of schema.fields.filter((item) => item.compact)) {
       bar.appendChild(this.control(field, drawing, false));
     }
 
-    bar.appendChild(this.actionButton("⚙", "Settings", () => this.openFull()));
-    bar.appendChild(
-      this.actionButton("×", "Delete drawing", () => {
-        this.actions.remove(drawing.id);
-        this.close();
-      }),
+    const lock = this.iconButton(
+      drawing.locked ? "🔒" : "🔓",
+      drawing.locked ? "Unlock drawing" : "Lock drawing",
+      () => {
+        const current = this.current ?? drawing;
+        this.actions.edit(current.id, { locked: !current.locked });
+      },
     );
+    lock.dataset.action = "lock";
+    bar.appendChild(lock);
+
+    bar.appendChild(this.iconButton("🗑", "Delete drawing", () => {
+      this.actions.remove(drawing.id);
+      this.close();
+    }));
+    bar.appendChild(this.iconButton("⋯", "More actions", () => {
+      const current = this.current ?? drawing;
+      this.openOverflow(current, bar);
+    }));
+
     this.root.appendChild(bar);
+  }
+
+  private refreshBar(): void {
+    const drawing = this.current;
+    const bar = this.root.querySelector<HTMLElement>(".atlas-drawing-settings");
+    if (!drawing || !bar) return;
+    const fields = drawingSettingsSchema(drawing.type).fields;
+    for (const control of bar.querySelectorAll<HTMLElement>("[data-field-path]")) {
+      const path = control.dataset.fieldPath;
+      const field = fields.find((item) => item.path === path);
+      if (!field) continue;
+      if (field.kind === "color") this.paintColorControl(control, field, drawing);
+      else if (field.kind === "lineWidth") this.refreshWidthControl(control, drawing);
+      else if (field.kind === "lineStyle") this.refreshStyleControl(control, drawing);
+    }
+    const lock = bar.querySelector<HTMLButtonElement>('[data-action="lock"]');
+    if (lock) {
+      lock.textContent = drawing.locked ? "🔒" : "🔓";
+      lock.title = drawing.locked ? "Unlock drawing" : "Lock drawing";
+      lock.setAttribute("aria-label", lock.title);
+    }
   }
 
   private buildFull(drawing: Drawing): HTMLElement {
@@ -254,76 +336,162 @@ export class DrawingSettingsToolbar {
     const panel = document.createElement("div");
     panel.className = "atlas-drawing-settings-panel";
     panel.style.cssText =
-      `position:absolute;z-index:31;width:238px;box-sizing:border-box;` +
-      `padding:10px;border:1px solid ${theme.chip};border-radius:8px;` +
+      `position:absolute;z-index:31;width:268px;box-sizing:border-box;` +
+      `padding:0;border:1px solid ${theme.chip};border-radius:8px;` +
       `background:${theme.background};color:${theme.text};` +
       `font:11px ui-sans-serif,system-ui,-apple-system,sans-serif;` +
-      `box-shadow:0 10px 28px rgba(0,0,0,.4);pointer-events:auto;`;
+      `box-shadow:0 10px 28px rgba(0,0,0,.4);pointer-events:auto;overflow:hidden;`;
     panel.addEventListener("pointerdown", (event) => event.stopPropagation());
 
     const header = document.createElement("div");
-    header.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;";
+    header.style.cssText =
+      "display:flex;align-items:center;justify-content:space-between;" +
+      "padding:10px 12px 8px;border-bottom:1px solid " + theme.chip + ";";
     const title = document.createElement("strong");
-    title.textContent = "Settings";
+    title.textContent = String(drawingTool(drawing.type).label);
+    title.style.cssText = "font-size:13px;font-weight:600;";
     header.appendChild(title);
-    header.appendChild(this.actionButton("×", "Close settings", () => {
-      panel.remove();
-      this.panel = null;
-    }));
+    header.appendChild(this.iconButton("×", "Close settings", () => this.closePanel()));
     panel.appendChild(header);
 
-    const groups: Array<{ id: "line" | "fill" | "text" | "behavior"; label: string }> = [
-      { id: "line", label: "Line" },
-      { id: "fill", label: "Fill" },
-      { id: "text", label: "Text" },
-      { id: "behavior", label: "Behavior" },
-    ];
-    const fields = drawingSettingsSchema(drawing.type).fields;
-    for (const group of groups) {
-      const groupFields = fields.filter((field) => field.group === group.id);
-      if (groupFields.length === 0) continue;
-      const heading = document.createElement("div");
-      heading.textContent = group.label;
-      heading.style.cssText =
-        `margin:8px 0 3px;color:${theme.muted};font-size:9px;` +
-        `font-weight:600;letter-spacing:.08em;text-transform:uppercase;`;
-      panel.appendChild(heading);
-      for (const field of groupFields) {
-        const row = document.createElement("label");
-        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0;";
-        const name = document.createElement("span");
-        name.textContent = field.label;
-        name.style.cssText = `color:${theme.muted};`;
-        row.appendChild(name);
-        row.appendChild(this.control(field, drawing, true));
-        panel.appendChild(row);
-      }
+    const tabs = document.createElement("div");
+    tabs.style.cssText =
+      "display:flex;gap:12px;padding:8px 12px 0;border-bottom:1px solid " + theme.chip + ";";
+    for (const tab of SETTINGS_TABS) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.settingsTab = tab.id;
+      button.textContent = tab.label;
+      button.style.cssText =
+        `height:25px;padding:0 0 6px;border:0;border-bottom:2px solid transparent;` +
+        `background:transparent;color:${theme.muted};font:11px inherit;cursor:pointer;`;
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.closePopover();
+        this.panelTab = tab.id;
+        this.refreshTabs(tabs);
+        this.renderPanelTab();
+      });
+      tabs.appendChild(button);
     }
+    panel.appendChild(tabs);
 
-    panel.appendChild(
-      this.actionButton("Delete drawing", "Delete drawing", () => {
-        this.actions.remove(drawing.id);
-        this.close();
-      }, true),
-    );
+    const body = document.createElement("div");
+    body.style.cssText = "padding:4px 12px 8px;max-height:360px;overflow:auto;";
+    this.panelBody = body;
+    panel.appendChild(body);
+
+    const footer = document.createElement("div");
+    footer.style.cssText =
+      "display:flex;justify-content:flex-end;gap:6px;padding:8px 12px;" +
+      "border-top:1px solid " + theme.chip + ";";
+    footer.appendChild(this.footerButton("Cancel", false, () => this.cancelPanel()));
+    footer.appendChild(this.footerButton("Ok", true, () => this.closePanel()));
+    panel.appendChild(footer);
+
+    this.refreshTabs(tabs);
+    this.renderPanelTab();
     return panel;
   }
 
+  private refreshTabs(tabs: HTMLElement): void {
+    for (const button of tabs.querySelectorAll<HTMLButtonElement>("[data-settings-tab]")) {
+      const active = button.dataset.settingsTab === this.panelTab;
+      button.style.color = active ? this.theme().text : this.theme().muted;
+      button.style.borderBottomColor = active ? this.theme().text : "transparent";
+    }
+  }
+
+  private renderPanelTab(): void {
+    const body = this.panelBody;
+    const drawing = this.current;
+    if (!body || !drawing) return;
+    body.replaceChildren();
+    if (this.panelTab === "coordinates") {
+      this.renderCoordinates(body, drawing);
+      return;
+    }
+    const groups: readonly ("line" | "fill" | "text" | "behavior")[] =
+      this.panelTab === "style"
+        ? ["line", "fill"]
+        : this.panelTab === "text"
+          ? ["text"]
+          : ["behavior"];
+    const fields = drawingSettingsSchema(drawing.type).fields;
+    let added = false;
+    for (const group of groups) {
+      const groupFields = fields.filter((field) => field.group === group);
+      if (groupFields.length === 0) continue;
+      const heading = document.createElement("div");
+      heading.textContent = group === "line" ? "Line" : group === "fill" ? "Fill" : group === "text" ? "Text" : "Visibility";
+      heading.style.cssText =
+        `margin:9px 0 4px;color:${this.theme().muted};font-size:9px;` +
+        "font-weight:600;letter-spacing:.08em;text-transform:uppercase;";
+      body.appendChild(heading);
+      for (const field of groupFields) {
+        body.appendChild(this.row(field, drawing));
+        added = true;
+      }
+    }
+    if (!added) {
+      const empty = document.createElement("div");
+      empty.textContent = "No settings for this tab.";
+      empty.style.cssText = `padding:14px 0;color:${this.theme().muted};`;
+      body.appendChild(empty);
+    }
+  }
+
+  private renderCoordinates(body: HTMLElement, drawing: Drawing): void {
+    if (drawing.anchors.length === 0) {
+      const empty = document.createElement("div");
+      empty.textContent = "No anchors yet.";
+      empty.style.cssText = `padding:14px 0;color:${this.theme().muted};`;
+      body.appendChild(empty);
+      return;
+    }
+    const heading = document.createElement("div");
+    heading.textContent = "Anchors";
+    heading.style.cssText =
+      `margin:9px 0 4px;color:${this.theme().muted};font-size:9px;` +
+      "font-weight:600;letter-spacing:.08em;text-transform:uppercase;";
+    body.appendChild(heading);
+    drawing.anchors.forEach((anchor, index) => {
+      const row = document.createElement("div");
+      row.style.cssText =
+        "display:grid;grid-template-columns:24px 1fr 1fr;gap:6px;align-items:center;" +
+        "margin:5px 0;color:" + this.theme().muted + ";";
+      const number = document.createElement("strong");
+      number.textContent = `P${index + 1}`;
+      const time = document.createElement("span");
+      time.textContent = formatTime(anchor.time);
+      time.style.cssText = "text-align:right;";
+      const price = document.createElement("span");
+      price.textContent = anchor.price.toFixed(2);
+      price.style.cssText = "text-align:right;color:" + this.theme().text + ";";
+      row.append(number, time, price);
+      body.appendChild(row);
+    });
+  }
+
+  private row(field: DrawingSettingField, drawing: Drawing): HTMLElement {
+    const row = document.createElement("label");
+    row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0;";
+    const name = document.createElement("span");
+    name.textContent = field.label;
+    name.style.cssText = `color:${this.theme().muted};white-space:nowrap;`;
+    row.appendChild(name);
+    row.appendChild(this.control(field, drawing, true));
+    return row;
+  }
+
   private control(field: DrawingSettingField, drawing: Drawing, full: boolean): HTMLElement {
+    if (field.kind === "color") return this.colorControl(field, drawing);
+    if (field.kind === "lineWidth") return this.widthControl(field, drawing);
+    if (field.kind === "lineStyle") return this.styleControl(field, drawing);
     const value = readValue(field.path, drawing);
     const common = "box-sizing:border-box;height:22px;border:1px solid " +
       this.theme().chip + ";border-radius:3px;background:" +
       this.theme().background + ";color:" + this.theme().text + ";font:11px inherit;";
-
-    if (field.kind === "color") {
-      const input = document.createElement("input");
-      input.type = "color";
-      input.title = field.label;
-      input.value = typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : "#2962ff";
-      input.style.cssText = common + "width:28px;padding:1px;cursor:pointer;";
-      input.addEventListener("input", () => this.actions.edit(drawing.id, patchForPath(field.path, input.value)));
-      return input;
-    }
 
     if (field.kind === "number") {
       const input = document.createElement("input");
@@ -344,7 +512,7 @@ export class DrawingSettingsToolbar {
     if (field.kind === "select") {
       const select = document.createElement("select");
       select.title = field.label;
-      select.style.cssText = common + "width:" + (full ? "100px" : "74px") + ";";
+      select.style.cssText = common + "width:" + (full ? "108px" : "74px") + ";";
       for (const option of field.options ?? []) {
         const item = document.createElement("option");
         item.value = option.value;
@@ -385,15 +553,351 @@ export class DrawingSettingsToolbar {
     return input;
   }
 
-  private actionButton(label: string, title: string, run: () => void, wide = false): HTMLButtonElement {
+  private colorControl(field: DrawingSettingField, drawing: Drawing): HTMLButtonElement {
     const button = document.createElement("button");
     button.type = "button";
-    button.title = title;
+    button.dataset.fieldPath = field.path;
+    button.title = field.label;
+    button.setAttribute("aria-label", field.label);
+    button.style.cssText =
+      "position:relative;display:inline-flex;align-items:center;justify-content:center;" +
+      "width:25px;height:24px;border:1px solid transparent;border-radius:4px;" +
+      "background:transparent;color:inherit;font:12px inherit;cursor:pointer;padding:0 0 3px;";
+    const icon = document.createElement("span");
+    icon.className = "atlas-color-icon";
+    icon.style.cssText = "font-size:13px;line-height:1;";
+    const underline = document.createElement("span");
+    underline.className = "atlas-color-swatch";
+    underline.style.cssText =
+      "position:absolute;left:5px;right:5px;bottom:2px;height:2px;border-radius:1px;";
+    button.append(icon, underline);
+    button.addEventListener("pointerdown", (event) => event.stopPropagation());
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.openColorPopover(field, drawing, button);
+    });
+    this.paintColorControl(button, field, drawing);
+    return button;
+  }
+
+  private paintColorControl(button: HTMLElement, field: DrawingSettingField, drawing: Drawing): void {
+    const icon = button.querySelector<HTMLElement>(".atlas-color-icon");
+    const underline = button.querySelector<HTMLElement>(".atlas-color-swatch");
+    if (!icon || !underline) return;
+    const value = colorValue(field.path, drawing);
+    const color = value ?? (field.path === "style.fillColor" ? "transparent" : this.theme().text);
+    if (field.icon === "fill") {
+      icon.textContent = "⬢";
+      icon.style.color = color;
+    } else if (field.icon === "text") {
+      icon.textContent = "T";
+      icon.style.color = this.theme().muted;
+    } else if (field.icon === "stamp") {
+      icon.textContent = "●";
+      icon.style.color = color;
+    } else {
+      icon.textContent = "✎";
+      icon.style.color = this.theme().muted;
+    }
+    underline.style.background = color;
+    underline.style.borderTop = field.path === "style.fillColor" && !value
+      ? `1px dashed ${this.theme().muted}`
+      : "0";
+  }
+
+  private widthControl(field: DrawingSettingField, drawing: Drawing): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.dataset.fieldPath = field.path;
+    wrap.style.cssText = "display:inline-flex;align-items:center;gap:2px;";
+    const min = Math.max(1, Math.round(field.min ?? 1));
+    const max = Math.max(min, Math.round(field.max ?? 4));
+    for (let value = min; value <= max; value += 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.width = String(value);
+      button.title = `${field.label} ${value}px`;
+      button.setAttribute("aria-label", button.title);
+      button.style.cssText =
+        "display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;" +
+        "border:1px solid transparent;border-radius:3px;background:transparent;cursor:pointer;padding:0;";
+      const line = document.createElement("span");
+      line.style.cssText =
+        `display:block;width:13px;height:${value}px;border-radius:2px;background:${this.theme().text};`;
+      button.appendChild(line);
+      button.addEventListener("pointerdown", (event) => event.stopPropagation());
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.refreshWidthControl(wrap, previewStyle(drawing, field.path, value));
+        this.actions.edit(drawing.id, patchForPath(field.path, value));
+      });
+      wrap.appendChild(button);
+    }
+    this.refreshWidthControl(wrap, drawing);
+    return wrap;
+  }
+
+  private refreshWidthControl(wrap: HTMLElement, drawing: Drawing): void {
+    const value = typeof drawing.style.width === "number" ? drawing.style.width : 2;
+    for (const button of wrap.querySelectorAll<HTMLButtonElement>("[data-width]")) {
+      const active = Number(button.dataset.width) === value;
+      button.style.background = active ? this.theme().chip : "transparent";
+      button.style.borderColor = active ? this.theme().muted : "transparent";
+    }
+  }
+
+  private styleControl(field: DrawingSettingField, drawing: Drawing): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.dataset.fieldPath = field.path;
+    wrap.style.cssText = "display:inline-flex;align-items:center;gap:2px;";
+    for (const option of field.options ?? []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.lineStyle = option.value;
+      button.title = `${field.label}: ${option.label}`;
+      button.setAttribute("aria-label", button.title);
+      button.style.cssText =
+        "display:inline-flex;align-items:center;justify-content:center;width:20px;height:22px;" +
+        "border:1px solid transparent;border-radius:3px;background:transparent;cursor:pointer;padding:0;";
+      const line = document.createElement("span");
+      line.dataset.lineGlyph = "true";
+      line.style.cssText =
+        "display:block;width:14px;height:0;border-top:2px " +
+        (option.value === "solid" ? "solid" : option.value === "dashed" ? "dashed" : "dotted") +
+        " " + this.theme().text + ";";
+      button.appendChild(line);
+      button.addEventListener("pointerdown", (event) => event.stopPropagation());
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.refreshStyleControl(wrap, previewStyle(drawing, field.path, option.value));
+        this.actions.edit(drawing.id, patchForPath(field.path, option.value));
+      });
+      wrap.appendChild(button);
+    }
+    this.refreshStyleControl(wrap, drawing);
+    return wrap;
+  }
+
+  private refreshStyleControl(wrap: HTMLElement, drawing: Drawing): void {
+    const value = drawing.style.lineStyle;
+    for (const button of wrap.querySelectorAll<HTMLButtonElement>("[data-line-style]")) {
+      const active = button.dataset.lineStyle === value;
+      button.style.background = active ? this.theme().chip : "transparent";
+      button.style.borderColor = active ? this.theme().muted : "transparent";
+    }
+  }
+
+  private openColorPopover(field: DrawingSettingField, drawing: Drawing, anchor: HTMLElement): void {
+    this.closePopover();
+    const currentDrawing = this.current?.id === drawing.id ? this.current : drawing;
+    const theme = this.theme();
+    const popover = document.createElement("div");
+    popover.className = "atlas-drawing-color-popover";
+    popover.style.cssText =
+      `position:absolute;z-index:40;width:244px;box-sizing:border-box;padding:10px;` +
+      `border:1px solid ${theme.chip};border-radius:8px;background:${theme.background};` +
+      `box-shadow:0 12px 32px rgba(0,0,0,.45);pointer-events:auto;`;
+    popover.addEventListener("pointerdown", (event) => event.stopPropagation());
+
+    const header = document.createElement("div");
+    header.textContent = field.label;
+    header.style.cssText = `margin-bottom:8px;color:${theme.text};font-weight:600;`;
+    popover.appendChild(header);
+
+    const current = colorValue(field.path, currentDrawing);
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:grid;grid-template-columns:repeat(8,1fr);gap:4px;";
+    for (const color of COLOR_PALETTE) {
+      const swatch = document.createElement("button");
+      swatch.type = "button";
+      swatch.title = color;
+      swatch.setAttribute("aria-label", `${field.label} ${color}`);
+      swatch.style.cssText =
+        `width:24px;height:24px;padding:0;border:1px solid ${color.toLowerCase() === current?.toLowerCase() ? theme.text : "transparent"};` +
+        `border-radius:4px;background:${color};cursor:pointer;`;
+      swatch.addEventListener("click", () => {
+        this.paintColorControl(anchor, field, previewStyle(currentDrawing, field.path, color));
+        this.actions.edit(currentDrawing.id, patchForPath(field.path, color));
+        this.closePopover();
+      });
+      grid.appendChild(swatch);
+    }
+    popover.appendChild(grid);
+
+    const customRow = document.createElement("div");
+    customRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:10px;";
+    const customLabel = document.createElement("span");
+    customLabel.textContent = "Custom";
+    customLabel.style.cssText = `color:${theme.muted};`;
+    const custom = document.createElement("input");
+    custom.type = "color";
+    custom.value = isHex(current) ? current : "#2962ff";
+    custom.title = field.label;
+    custom.style.cssText =
+      "width:36px;height:24px;padding:1px;border:1px solid " + theme.chip + ";border-radius:4px;" +
+      "background:" + theme.background + ";cursor:pointer;";
+    custom.addEventListener("input", () => {
+      this.paintColorControl(anchor, field, previewStyle(currentDrawing, field.path, custom.value));
+      this.actions.edit(currentDrawing.id, patchForPath(field.path, custom.value));
+    });
+    customRow.append(customLabel, custom);
+    if (field.path === "style.fillColor") {
+      const none = document.createElement("button");
+      none.type = "button";
+      none.textContent = "No fill";
+      none.style.cssText =
+        `margin-left:auto;border:1px solid ${theme.chip};border-radius:3px;` +
+        `background:transparent;color:${theme.muted};font:10px inherit;cursor:pointer;padding:2px 5px;`;
+      none.addEventListener("click", () => {
+        this.paintColorControl(anchor, field, previewStyle(currentDrawing, field.path, undefined));
+        this.actions.edit(currentDrawing.id, patchForPath(field.path, undefined));
+        this.closePopover();
+      });
+      customRow.appendChild(none);
+    }
+    popover.appendChild(customRow);
+
+    if (field.path === "style.fillColor") {
+      const opacityRow = document.createElement("div");
+      opacityRow.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:10px;";
+      const label = document.createElement("span");
+      label.textContent = "Opacity";
+      label.style.cssText = `color:${theme.muted};`;
+      const opacity = currentDrawing.style.fillOpacity ?? 0.2;
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "1";
+      slider.step = "0.05";
+      slider.value = String(opacity);
+      slider.style.cssText = "flex:1;accent-color:#2962ff;";
+      const value = document.createElement("span");
+      value.textContent = `${Math.round(opacity * 100)}%`;
+      value.style.cssText = `width:32px;text-align:right;color:${theme.text};`;
+      slider.addEventListener("input", () => {
+        const next = Number(slider.value);
+        value.textContent = `${Math.round(next * 100)}%`;
+        this.actions.edit(currentDrawing.id, { style: { fillOpacity: next } });
+      });
+      opacityRow.append(label, slider, value);
+      popover.appendChild(opacityRow);
+    }
+
+    this.root.appendChild(popover);
+    this.popover = popover;
+    this.placePopover(popover, anchor);
+  }
+
+  private openOverflow(drawing: Drawing, anchor: HTMLElement): void {
+    this.closePopover();
+    const current = this.current?.id === drawing.id ? this.current : drawing;
+    const theme = this.theme();
+    const menu = document.createElement("div");
+    menu.className = "atlas-drawing-overflow";
+    menu.style.cssText =
+      `position:absolute;z-index:40;min-width:178px;box-sizing:border-box;padding:5px;` +
+      `border:1px solid ${theme.chip};border-radius:7px;background:${theme.background};` +
+      `box-shadow:0 12px 32px rgba(0,0,0,.45);pointer-events:auto;`;
+    menu.addEventListener("pointerdown", (event) => event.stopPropagation());
+
+    const item = (label: string, run: () => void): HTMLButtonElement => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.style.cssText =
+        `display:block;width:100%;height:26px;padding:0 8px;text-align:left;` +
+        `border:0;border-radius:3px;background:transparent;color:${theme.text};` +
+        `font:11px inherit;cursor:pointer;white-space:nowrap;`;
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        run();
+      });
+      menu.appendChild(button);
+      return button;
+    };
+
+    item("Settings", () => {
+      this.closePopover();
+      this.openFull();
+    });
+    item("Clone", () => {
+      this.actions.duplicate?.(current.id);
+      this.closePopover();
+    });
+    item("Copy", () => {
+      void this.copyDrawing(current);
+      this.closePopover();
+    });
+    item(current.visible ? "Hide" : "Show", () => {
+      this.actions.edit(current.id, { visible: !current.visible });
+      this.closePopover();
+    });
+    const divider = document.createElement("div");
+    divider.style.cssText = `height:1px;margin:4px 0;background:${theme.chip};`;
+    menu.appendChild(divider);
+    const deleteItem = item("Delete", () => {
+      this.actions.remove(current.id);
+      this.close();
+    });
+    deleteItem.style.color = "#e27474";
+
+    this.root.appendChild(menu);
+    this.popover = menu;
+    this.placePopover(menu, anchor);
+  }
+
+  private async copyDrawing(drawing: Drawing): Promise<void> {
+    try {
+      await this.document.defaultView?.navigator.clipboard?.writeText(JSON.stringify(drawing));
+    } catch {
+      // Clipboard access is optional; the menu item still closes cleanly.
+    }
+  }
+
+  private cancelPanel(): void {
+    const original = this.original;
+    this.closePanel();
+    if (!original) return;
+    const patch: DrawingsPatch = {
+      anchors: original.anchors.map((anchor) => ({ ...anchor })),
+      style: { ...original.style },
+      visible: original.visible,
+      locked: original.locked,
+      zOrder: original.zOrder,
+      paneId: original.paneId,
+      text: original.text ?? null,
+      glyph: original.glyph ?? null,
+      size: original.size ?? null,
+    };
+    this.actions.edit(original.id, patch);
+  }
+
+  private footerButton(label: string, primary: boolean, run: () => void): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
     button.textContent = label;
     button.style.cssText =
-      `height:22px;border:0;border-radius:3px;background:transparent;color:${this.theme().muted};` +
-      `font:11px inherit;cursor:pointer;padding:0 5px;` +
-      (wide ? "width:100%;text-align:left;margin-top:8px;color:#e27474;" : "");
+      `height:26px;min-width:54px;padding:0 10px;border-radius:4px;` +
+      `border:1px solid ${primary ? this.theme().text : this.theme().chip};` +
+      `background:${primary ? this.theme().text : "transparent"};` +
+      `color:${primary ? this.theme().background : this.theme().text};` +
+      "font:11px inherit;cursor:pointer;";
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      run();
+    });
+    return button;
+  }
+
+  private iconButton(label: string, title: string, run: () => void): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.style.cssText =
+      `display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;` +
+      `border:0;border-radius:4px;background:transparent;color:${this.theme().muted};` +
+      "font:12px inherit;cursor:pointer;padding:0;";
     button.addEventListener("pointerdown", (event) => event.stopPropagation());
     button.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -402,9 +906,25 @@ export class DrawingSettingsToolbar {
     return button;
   }
 
+  private placePopover(popover: HTMLElement, anchor: HTMLElement): void {
+    const rootRect = this.root.getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
+    const width = popover.offsetWidth || 244;
+    const height = popover.offsetHeight || 260;
+    let left = rect.left - rootRect.left + rect.width / 2 - width / 2;
+    let top = rect.bottom - rootRect.top + 6;
+    left = Math.max(8, Math.min(left, this.root.clientWidth - width - 8));
+    if (top + height > this.root.clientHeight - 8) {
+      top = Math.max(8, rect.top - rootRect.top - height - 6);
+    }
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
+
   private beginBarDrag(event: PointerEvent, bar: HTMLElement): void {
     event.preventDefault();
     event.stopPropagation();
+    this.closePopover();
     const left = Number.parseFloat(bar.style.left) || bar.offsetLeft;
     const top = Number.parseFloat(bar.style.top) || bar.offsetTop;
     this.barDrag = {
@@ -468,8 +988,8 @@ export class DrawingSettingsToolbar {
     }
 
     if (this.panel) {
-      const panelWidth = this.panel.offsetWidth || 238;
-      const panelHeight = this.panel.offsetHeight || 240;
+      const panelWidth = this.panel.offsetWidth || 268;
+      const panelHeight = this.panel.offsetHeight || 280;
       const panelLeft = Math.max(8, Math.min(anchor.left + anchor.width + 8, hostWidth - panelWidth - 8));
       const panelTop = Math.max(8, Math.min(anchor.top, hostHeight - panelHeight - 8));
       this.panel.style.left = `${Math.round(panelLeft)}px`;
@@ -502,4 +1022,43 @@ function patchForPath(path: string, value: unknown): DrawingsPatch {
     return { style: { [key]: value } as Partial<DrawingStyle> };
   }
   return {};
+}
+
+function colorValue(path: string, drawing: Drawing): string | undefined {
+  const value = readValue(path, drawing);
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function isHex(value: string | undefined): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+function previewStyle(drawing: Drawing, path: string, value: unknown): Drawing {
+  if (!path.startsWith("style.")) return drawing;
+  const key = path.slice(6) as keyof DrawingStyle;
+  return { ...drawing, style: { ...drawing.style, [key]: value } };
+}
+
+function cloneDrawing(drawing: Drawing): Drawing {
+  return {
+    ...drawing,
+    anchors: drawing.anchors.map((anchor) => ({ ...anchor })),
+    style: { ...drawing.style },
+  };
+}
+
+function defaultTabFor(fields: readonly DrawingSettingField[]): SettingsTab {
+  if (fields.some((field) => field.group === "line" || field.group === "fill")) return "style";
+  if (fields.some((field) => field.group === "text")) return "text";
+  if (fields.some((field) => field.group === "behavior")) return "visibility";
+  return "coordinates";
+}
+
+function formatTime(time: number): string {
+  return new Date(time).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }

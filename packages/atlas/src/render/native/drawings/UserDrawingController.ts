@@ -396,6 +396,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
       this.settings = new DrawingSettingsToolbar(host, () => this.deps.theme(), {
         edit: (id, patch) => this.editHandler?.({ id, patch }),
         remove: (id) => this.actionHandler?.({ kind: "delete", id }),
+        duplicate: (id) => this.actionHandler?.({ kind: "duplicate", id }),
         dismiss: () => this.selectionHandler?.(null),
       });
     }

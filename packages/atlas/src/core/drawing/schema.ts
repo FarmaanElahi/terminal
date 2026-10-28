@@ -5,9 +5,12 @@ export type DrawingSettingKind =
   | "number"
   | "select"
   | "boolean"
-  | "text";
+  | "text"
+  | "lineWidth"
+  | "lineStyle";
 
 export type DrawingSettingGroup = "line" | "fill" | "text" | "behavior";
+export type DrawingSettingIcon = "line" | "text" | "fill" | "stamp";
 
 export interface DrawingSettingOption {
   value: string;
@@ -20,6 +23,8 @@ export interface DrawingSettingField {
   label: string;
   kind: DrawingSettingKind;
   group: DrawingSettingGroup;
+  /** Renderer-neutral icon hint for controls that do not carry a text label. */
+  icon?: DrawingSettingIcon;
   min?: number;
   max?: number;
   step?: number;
@@ -48,37 +53,42 @@ const LINE_STYLE_OPTIONS: readonly DrawingSettingOption[] = [
 ];
 
 const LINE_FIELDS: readonly DrawingSettingField[] = [
-  { path: "style.color", label: "Line color", kind: "color", group: "line", compact: true },
-  { path: "style.width", label: "Line width", kind: "number", group: "line", min: 1, max: 20, step: 1, compact: true },
-  { path: "style.lineStyle", label: "Line style", kind: "select", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
+  { path: "style.color", label: "Line color", kind: "color", group: "line", icon: "line", compact: true },
+  { path: "style.width", label: "Line width", kind: "lineWidth", group: "line", min: 1, max: 4, step: 1, compact: true },
+  { path: "style.lineStyle", label: "Line style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
 ];
 
 const BORDER_FIELDS: readonly DrawingSettingField[] = [
-  { path: "style.color", label: "Border color", kind: "color", group: "line", compact: true },
-  { path: "style.width", label: "Border width", kind: "number", group: "line", min: 1, max: 20, step: 1, compact: true },
-  { path: "style.lineStyle", label: "Border style", kind: "select", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
+  { path: "style.color", label: "Border color", kind: "color", group: "line", icon: "line", compact: true },
+  { path: "style.width", label: "Border width", kind: "lineWidth", group: "line", min: 1, max: 4, step: 1, compact: true },
+  { path: "style.lineStyle", label: "Border style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
+];
+
+const BRUSH_FIELDS: readonly DrawingSettingField[] = [
+  { path: "style.color", label: "Brush color", kind: "color", group: "line", icon: "line", compact: true },
+  { path: "style.width", label: "Brush width", kind: "number", group: "line", min: 1, max: 24, step: 1, compact: true },
 ];
 
 const FILL_FIELDS: readonly DrawingSettingField[] = [
-  { path: "style.fillColor", label: "Fill color", kind: "color", group: "fill", compact: true },
+  { path: "style.fillColor", label: "Fill color", kind: "color", group: "fill", icon: "fill", compact: true },
   { path: "style.fillOpacity", label: "Fill opacity", kind: "number", group: "fill", min: 0, max: 1, step: 0.05 },
 ];
 
 const TEXT_FIELDS: readonly DrawingSettingField[] = [
   { path: "text", label: "Text", kind: "text", group: "text" },
-  { path: "style.textColor", label: "Text color", kind: "color", group: "text", compact: true },
+  { path: "style.textColor", label: "Text color", kind: "color", group: "text", icon: "text", compact: true },
   { path: "style.textSize", label: "Text size", kind: "number", group: "text", min: 8, max: 48, step: 1 },
 ];
 
 const TEXT_STYLE_FIELDS: readonly DrawingSettingField[] = [
-  { path: "style.textColor", label: "Text color", kind: "color", group: "text", compact: true },
+  { path: "style.textColor", label: "Text color", kind: "color", group: "text", icon: "text", compact: true },
   { path: "style.textSize", label: "Text size", kind: "number", group: "text", min: 8, max: 48, step: 1 },
 ];
 
 const STAMP_FIELDS: readonly DrawingSettingField[] = [
   { path: "glyph", label: "Glyph", kind: "select", group: "text", options: GLYPH_OPTIONS, compact: true },
   { path: "size", label: "Size", kind: "select", group: "text", options: STAMP_SIZE_OPTIONS, compact: true },
-  { path: "style.color", label: "Color", kind: "color", group: "line", compact: true },
+  { path: "style.color", label: "Color", kind: "color", group: "line", icon: "stamp", compact: true },
 ];
 
 const VISIBILITY_FIELDS: readonly DrawingSettingField[] = [
@@ -89,11 +99,12 @@ const VISIBILITY_FIELDS: readonly DrawingSettingField[] = [
 const line = [...LINE_FIELDS, ...VISIBILITY_FIELDS];
 const border = [...BORDER_FIELDS, ...VISIBILITY_FIELDS];
 const lineFill = [...LINE_FIELDS, ...FILL_FIELDS, ...VISIBILITY_FIELDS];
+const brush = [...BRUSH_FIELDS, ...VISIBILITY_FIELDS];
 const borderFill = [...BORDER_FIELDS, ...FILL_FIELDS, ...VISIBILITY_FIELDS];
 const textOnly = [...TEXT_FIELDS, ...VISIBILITY_FIELDS];
 const textStyleOnly = [...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
-const annotation = [...BORDER_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS, ...VISIBILITY_FIELDS];
-const annotationNoContent = [...BORDER_FIELDS, ...FILL_FIELDS, ...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
+const annotation = [...LINE_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS, ...VISIBILITY_FIELDS];
+const annotationNoContent = [...LINE_FIELDS, ...FILL_FIELDS, ...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
 const stamp = [...STAMP_FIELDS, ...VISIBILITY_FIELDS];
 
 const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
@@ -110,8 +121,8 @@ const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   "regression-channel": { fields: lineFill },
   "flat-top-bottom": { fields: lineFill },
   "disjoint-channel": { fields: lineFill },
-  brush: { fields: line },
-  highlighter: { fields: line },
+  brush: { fields: brush },
+  highlighter: { fields: brush },
   arrow: { fields: line },
   "arrow-mark-up": { fields: line },
   "arrow-mark-down": { fields: line },

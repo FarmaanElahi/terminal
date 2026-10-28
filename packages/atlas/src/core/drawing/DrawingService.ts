@@ -15,9 +15,10 @@ export type { DrawingDocument } from "./types.js";
 export interface DrawingPatch {
   anchors?: readonly DrawingAnchor[];
   style?: Partial<DrawingStyle>;
-  text?: string;
-  glyph?: string;
-  size?: "small" | "normal" | "large" | "huge";
+  /** `null` removes the optional property (used by settings Cancel). */
+  text?: string | null;
+  glyph?: string | null;
+  size?: "small" | "normal" | "large" | "huge" | null;
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;
@@ -263,9 +264,9 @@ export class DrawingService {
         ...drawingDefaultStyle(definition.category),
         ...(options.style ?? {}),
       },
-      ...(options.text !== undefined ? { text: options.text } : {}),
-      ...(options.glyph !== undefined ? { glyph: options.glyph } : {}),
-      ...(options.size !== undefined ? { size: options.size } : {}),
+      ...(options.text !== undefined && options.text !== null ? { text: options.text } : {}),
+      ...(options.glyph !== undefined && options.glyph !== null ? { glyph: options.glyph } : {}),
+      ...(options.size !== undefined && options.size !== null ? { size: options.size } : {}),
       visible: options.visible ?? true,
       locked: options.locked ?? false,
       zOrder: options.zOrder ?? this.store.size(),
@@ -273,6 +274,24 @@ export class DrawingService {
     this.store.add(drawing);
     this.history.record(before);
     return drawing;
+  }
+
+  /** Clone a drawing into a new selected instance. */
+  duplicate(id: string): Drawing | null {
+    const current = this.store.get(id);
+    if (!current) return null;
+    const copy = this.add(current.type, {
+      anchors: current.anchors,
+      paneId: current.paneId,
+      style: current.style,
+      ...(current.text !== undefined ? { text: current.text } : {}),
+      ...(current.glyph !== undefined ? { glyph: current.glyph } : {}),
+      ...(current.size !== undefined ? { size: current.size } : {}),
+      visible: current.visible,
+      locked: current.locked,
+    });
+    this.selectedId = copy.id;
+    return copy;
   }
 
   update(id: string, patch: DrawingPatch): Drawing {
@@ -283,14 +302,17 @@ export class DrawingService {
       ...current,
       ...(patch.anchors ? { anchors: patch.anchors.map((anchor) => ({ ...anchor })) } : {}),
       ...(patch.style ? { style: { ...current.style, ...patch.style } } : {}),
-      ...(patch.text !== undefined ? { text: patch.text } : {}),
-      ...(patch.glyph !== undefined ? { glyph: patch.glyph } : {}),
-      ...(patch.size !== undefined ? { size: patch.size } : {}),
       ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
       ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
       ...(patch.zOrder !== undefined ? { zOrder: patch.zOrder } : {}),
       ...(patch.paneId !== undefined ? { paneId: patch.paneId } : {}),
     };
+    if (patch.text === null) delete next.text;
+    else if (patch.text !== undefined) next.text = patch.text;
+    if (patch.glyph === null) delete next.glyph;
+    else if (patch.glyph !== undefined) next.glyph = patch.glyph;
+    if (patch.size === null) delete next.size;
+    else if (patch.size !== undefined) next.size = patch.size;
     this.store.replace(next);
     this.history.record(before);
     return next;

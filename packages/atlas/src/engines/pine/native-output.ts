@@ -96,10 +96,6 @@ function styleKind(plot: PinePlot): LineLikeKind | null {
   return null;
 }
 
-function isOverlay(plot: PinePlot, prepared: PreparedScript): boolean {
-  return plot.options.force_overlay === true || prepared.meta.overlay;
-}
-
 function interval(bars: readonly Bar[]): number {
   for (let index = bars.length - 1; index > 0; index -= 1) {
     const current = bars[index];
@@ -132,7 +128,6 @@ function seriesPoints(
   plot: PinePlot,
   bars: readonly Bar[],
   step: number,
-  color: string,
 ): SeriesPoint[] {
   const offset = Math.trunc(asNumber(plot.options.offset) ?? 0);
   const byTime = new Map(bars.map((bar, index) => [bar.t, index]));
@@ -182,7 +177,7 @@ function createSeries(plot: PinePlot, ctx: OutputContext): SeriesSpec | null {
     title: plot.title ?? plot.key,
     paneId: ctx.paneId,
     kind,
-    points: seriesPoints(plot, ctx.bars, interval(ctx.bars), color),
+    points: seriesPoints(plot, ctx.bars, interval(ctx.bars)),
     style: {
       color,
       width,
@@ -239,7 +234,7 @@ function markerShape(value: unknown): string {
 function markerPosition(value: unknown): MarkerPoint["position"] {
   const raw = (asString(value) ?? "abovebar").toLowerCase().replace(/^location[._]/, "");
   if (raw.includes("below")) return "belowBar";
-  if (raw.includes("absolute") || raw.includes("bar")) return "inBar";
+  if (raw.includes("absolute")) return "aboveBar";
   return "aboveBar";
 }
 

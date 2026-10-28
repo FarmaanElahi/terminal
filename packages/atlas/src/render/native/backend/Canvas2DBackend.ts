@@ -637,12 +637,44 @@ function paintMarkers(
           ? pane.bounds.top + pane.bounds.height - 10
           : frame.coords.priceToY(0, pane.scale, pane.bounds);
     ctx.fillStyle = marker.color;
-    ctx.beginPath();
-    ctx.moveTo(x, y - 4);
-    ctx.lineTo(x + 4, y + 3);
-    ctx.lineTo(x - 4, y + 3);
-    ctx.closePath();
-    ctx.fill();
+    if (marker.shape === "circle") {
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (marker.shape === "square") {
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    } else if (marker.shape === "diamond") {
+      ctx.beginPath();
+      ctx.moveTo(x, y - 5);
+      ctx.lineTo(x + 4, y);
+      ctx.lineTo(x, y + 5);
+      ctx.lineTo(x - 4, y);
+      ctx.closePath();
+      ctx.fill();
+    } else if (marker.shape === "cross" || marker.shape === "xcross") {
+      ctx.fillRect(x - 4, y - 0.5, 8, 1);
+      ctx.fillRect(x - 0.5, y - 4, 1, 8);
+    } else {
+      ctx.beginPath();
+      if (marker.shape === "arrowDown" || marker.shape === "triangleDown") {
+        ctx.moveTo(x, y + 4);
+        ctx.lineTo(x + 4, y - 3);
+        ctx.lineTo(x - 4, y - 3);
+      } else {
+        ctx.moveTo(x, y - 4);
+        ctx.lineTo(x + 4, y + 3);
+        ctx.lineTo(x - 4, y + 3);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    if (marker.text) {
+      ctx.fillStyle = frame.theme.text;
+      ctx.font = frame.theme.font;
+      ctx.textAlign = "center";
+      ctx.textBaseline = marker.position === "aboveBar" ? "bottom" : "top";
+      ctx.fillText(marker.text, x, marker.position === "aboveBar" ? y - 6 : y + 6);
+    }
   }
 }
 

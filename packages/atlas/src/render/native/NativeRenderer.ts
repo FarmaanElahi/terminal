@@ -71,6 +71,14 @@ function devicePixelRatio(): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 1;
 }
 
+function measureContainer(container: HTMLElement): RendererSize {
+  return {
+    width: Math.max(1, container.clientWidth || 1),
+    height: Math.max(1, container.clientHeight || 1),
+    dpr: devicePixelRatio(),
+  };
+}
+
 /**
  * Native chart renderer. It owns the layer stack, coordinate system, viewport,
  * and rAF scheduler. It repaints from the requested layer upward and hands each
@@ -142,12 +150,19 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   mount(container: HTMLElement): void {
+    this.prepareContainer(container);
+    const size = measureContainer(container);
+    this.createLayerSurfaces(container, size);
+    this.attachInputSurface();
+    this.registerKeyboard(container);
+    this.applySize(size);
+  }
+
+  private prepareContainer(container: HTMLElement): void {
     if (!container.style.position) container.style.position = "relative";
-    const size: RendererSize = {
-      width: Math.max(1, container.clientWidth || 1),
-      height: Math.max(1, container.clientHeight || 1),
-      dpr: devicePixelRatio(),
-    };
+  }
+
+  private createLayerSurfaces(container: HTMLElement, size: RendererSize): void {
     this.layers = LAYERS.map((layer, index) => {
       const surface = this.backend.createSurface(layer, container, size);
       surface.canvas.style.zIndex = String(index + 1);
@@ -155,9 +170,14 @@ export class NativeRenderer implements IChartRenderer {
         layer === RENDER_LAYER_OVERLAY ? "auto" : "none";
       return surface;
     });
+  }
+
+  private attachInputSurface(): void {
     const overlay = this.layers.find((surface) => surface.id === RENDER_LAYER_OVERLAY);
     if (overlay) this.input.attach(overlay.canvas);
-    this.registerKeyboard(container);
+  }
+
+  private applySize(size: RendererSize): void {
     this.size = size;
     this.dpr = size.dpr;
     this.recomputeLayout();
@@ -174,9 +194,7 @@ export class NativeRenderer implements IChartRenderer {
     for (const surface of this.layers) {
       this.backend.resizeSurface(surface, size);
     }
-    this.size = size;
-    this.dpr = size.dpr;
-    this.recomputeLayout();
+    this.applySize(size);
   }
 
   render(state: ChartState, invalidation: RenderInvalidation = RENDER_LAYER_ALL): void {

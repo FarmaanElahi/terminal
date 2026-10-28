@@ -38,7 +38,7 @@ describe("App Route Guard & Router", () => {
     expect(html).toContain("Verifying terminal credentials...");
   });
 
-  it("renders AuthView when user is not authenticated", () => {
+  it("guards the chart route when the user is not authenticated", () => {
     vi.mocked(useSession).mockReturnValue({
       data: null,
       isPending: false,
@@ -50,8 +50,8 @@ describe("App Route Guard & Router", () => {
         <App />
       </MemoryRouter>,
     );
-    expect(html).not.toContain("Verifying terminal credentials...");
-    expect(html).toBeDefined();
+    expect(html).toContain("Initializing Terminal Auth...");
+    expect(html).not.toContain("Loading chart workspace...");
   });
 
   it("renders dashboard on / route when authenticated", () => {
@@ -74,7 +74,7 @@ describe("App Route Guard & Router", () => {
     expect(html).toContain("Terminal");
   });
 
-  it("no longer serves the standalone chart route", () => {
+  it("lets authenticated users reach the chart route", () => {
     vi.mocked(useSession).mockReturnValue({
       data: {
         user: { id: "user_123", email: "trader@terminal.local", name: "Trader" },
@@ -89,8 +89,9 @@ describe("App Route Guard & Router", () => {
         <App />
       </MemoryRouter>,
     );
-    // The /charts route was removed (charts disabled); it falls through to the
-    // catch-all redirect instead of rendering the full-screen chart container.
-    expect(html).not.toContain("w-screen h-screen");
+    // The route is allowed through; the lazy chart page shows its suspense fallback
+    // during this synchronous render.
+    expect(html).toContain("Loading chart workspace...");
+    expect(html).not.toContain("Terminal Authentication");
   });
 });

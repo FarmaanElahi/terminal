@@ -27,27 +27,50 @@ function RouteFallback(): React.ReactElement {
   );
 }
 
+function AuthGate({ children }: { children: React.ReactNode }): React.ReactElement {
+  const { data: session, isPending } = useSession();
+
+  if (isPending) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground select-none">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          <span className="text-xs text-muted-foreground font-mono">Verifying terminal credentials...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session?.user) {
+    return <AuthView />;
+  }
+
+  return <>{children}</>;
+}
+
 export function AppRoutes(): React.ReactElement {
   return (
-    <Routes>
-      <Route path="/" element={<DashboardPage />} />
-      <Route
-        path="/charts"
-        element={
-          <Suspense fallback={<RouteFallback />}>
-            <ChartsPage />
-          </Suspense>
-        }
-      />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <AuthGate>
+      <Routes>
+        <Route path="/" element={<DashboardPage />} />
+        <Route
+          path="/charts"
+          element={
+            <Suspense fallback={<RouteFallback />}>
+              <ChartsPage />
+            </Suspense>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AuthGate>
   );
 }
 
 export function App(): React.ReactElement {
   const inRouter = useInRouterContext();
   const theme = useLayoutStore((s) => s.theme);
-  const { data: session, isPending } = useSession();
+  const { data: session } = useSession();
 
   useEffect(() => {
     if (!session?.user) return;
@@ -85,23 +108,6 @@ export function App(): React.ReactElement {
       document.documentElement.classList.add(theme);
     }
   }, [theme]);
-
-  // While validating session
-  if (isPending) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-background text-foreground select-none">
-        <div className="flex flex-col items-center gap-3">
-          <Loader2 className="h-6 w-6 animate-spin text-primary" />
-          <span className="text-xs text-muted-foreground font-mono">Verifying terminal credentials...</span>
-        </div>
-      </div>
-    );
-  }
-
-  // If not authenticated, render Passkey login / registration view
-  if (!session?.user) {
-    return <AuthView />;
-  }
 
   if (inRouter) {
     return <AppRoutes />;

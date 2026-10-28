@@ -51,7 +51,10 @@ import type {
 } from "./painters/projection.js";
 import { NATIVE_THEMES } from "./theme.js";
 
-/** Bottom-to-top. A repaint starts at one layer and continues up. */
+/**
+ * Bottom-to-top. A repaint starts at one layer and continues up. See
+ * packages/atlas/docs/rendering-layers.md for layer ownership.
+ */
 const LAYERS: readonly RenderLayer[] = [
   RENDER_LAYER_GRID,
   RENDER_LAYER_DATA,

@@ -15,6 +15,9 @@ subpaths:
 - `renderers/native` — the default canvas renderer behind `IChartRenderer`
 - `data` — feed adapters behind `MarketDataFeed`
 
+See [docs/rendering-layers.md](docs/rendering-layers.md) for the ownership and
+repaint contract of each native render layer.
+
 The current slice includes the entry, ports, controls, lifecycle, the Canvas
 renderer, market-data providers, native indicators, and PineTS script support.
 

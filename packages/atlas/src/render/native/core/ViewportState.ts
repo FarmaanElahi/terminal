@@ -4,6 +4,8 @@
  * - `barSpacing`: pixels between adjacent bar centers (the zoom level).
  * - `rightOffset`: how many bar-widths the LAST bar sits from the right edge
  *   (the pan position). May be negative (last bar scrolled off the right).
+ * - `leftOffset`: empty bar-widths kept before the FIRST bar when scrolled to
+ *   the beginning, so the first candle does not touch the plot edge.
  *
  * The chart width and bar count are NOT part of this state — they are owned by
  * the renderer (resize / setBars) and combined with the viewport in the
@@ -12,6 +14,7 @@
 export interface ViewportState {
     barSpacing: number;
     rightOffset: number;
+    leftOffset: number;
 }
 
 export const MIN_BAR_SPACING = 0.5;
@@ -25,7 +28,7 @@ export const MAX_BAR_SPACING = 1000;
 
 /** Default zoom/pan before any data is loaded. */
 export function defaultViewport(): ViewportState {
-    return { barSpacing: 8, rightOffset: 6 };
+    return { barSpacing: 8, rightOffset: 6, leftOffset: 6 };
 }
 
 export function clampBarSpacing(spacing: number): number {

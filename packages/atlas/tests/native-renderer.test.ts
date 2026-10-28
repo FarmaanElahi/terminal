@@ -157,6 +157,36 @@ describe("NativeRenderer", () => {
     renderer.destroy();
   });
 
+  it("keeps a left margin before the first bar", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    (container as unknown as FakeElement).dispatch("keydown", {
+      key: "Home",
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault: () => undefined,
+    });
+    renderer.flush();
+    const frame = backend.frames.at(-1);
+    if (!frame) throw new Error("missing frame");
+    const viewport = frame.coords.getViewport();
+    expect(frame.coords.visibleLogicalRange().from).toBeGreaterThanOrEqual(
+      -viewport.leftOffset - 0.01,
+    );
+    expect(frame.coords.logicalToX(0)).toBeGreaterThan(0);
+    renderer.destroy();
+  });
+
   it("handles keyboard navigation through the renderer", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

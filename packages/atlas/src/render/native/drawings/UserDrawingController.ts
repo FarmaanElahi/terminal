@@ -16,6 +16,7 @@ import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js"
 import {
   buildDrawingGeometry,
   drawingAtPoint,
+  type DrawingHandle,
   type DrawingProjection,
 } from "../../../core/drawing/geometry.js";
 import { drawingTool } from "../../../core/drawing/registry.js";
@@ -49,12 +50,12 @@ interface DrawingDrag {
   startTime: number;
   startPrice: number;
   original: Drawing["anchors"];
-  handleIndex: number | null;
+  handle: DrawingHandle | null;
 }
 
 interface DrawingHit {
   drawing: Drawing;
-  handleIndex: number | null;
+  handle: DrawingHandle | null;
 }
 
 export interface UserDrawingControllerDeps {
@@ -180,7 +181,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
       startTime: projected.anchor.time,
       startPrice: projected.anchor.price,
       original: hit.drawing.anchors.map((anchor) => ({ ...anchor })),
-      handleIndex: hit.handleIndex,
+      handle: hit.handle,
     };
     return true;
   }
@@ -282,14 +283,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
     if (selected) {
       const geometry = this.geometryFor(selected);
       if (geometry) {
-        const handleIndex = geometry.handles.findIndex(
-          (handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= 8,
+        const handle = geometry.handles.find(
+          (item) => Math.hypot(item.x - point.x, item.y - point.y) <= 8,
         );
-        if (handleIndex >= 0 && this.canResize(selected)) {
-          return { drawing: selected, handleIndex };
+        if (handle && this.canResize(selected)) {
+          return { drawing: selected, handle };
         }
         if (drawingAtPoint(geometry, point, 4, false)) {
-          return { drawing: selected, handleIndex: null };
+          return { drawing: selected, handle: null };
         }
       }
     }
@@ -298,14 +299,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
       if (drawing.id === selected?.id) continue;
       const geometry = this.geometryFor(drawing);
       if (!geometry) continue;
-      const handleIndex = geometry.handles.findIndex(
-        (handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= 8,
+      const handle = geometry.handles.find(
+        (item) => Math.hypot(item.x - point.x, item.y - point.y) <= 8,
       );
-      if (handleIndex >= 0 && this.canResize(drawing)) {
-        return { drawing, handleIndex };
+      if (handle && this.canResize(drawing)) {
+        return { drawing, handle };
       }
       if (drawingAtPoint(geometry, point, 4, false)) {
-        return { drawing, handleIndex: null };
+        return { drawing, handle: null };
       }
     }
     return null;
@@ -317,7 +318,6 @@ export class UserDrawingController implements IDrawingsRendererPort {
   }
 
   private canResize(drawing: Drawing): boolean {
-    if (drawing.anchors.length < 2) return false;
     return drawingTool(drawing.type).resizable !== false;
   }
 
@@ -329,15 +329,57 @@ export class UserDrawingController implements IDrawingsRendererPort {
     const anchor = projected.anchor;
     const dt = anchor.time - drag.startTime;
     const dp = anchor.price - drag.startPrice;
-    const anchors = drag.handleIndex !== null
-      ? drag.original.map((original, index) => (
-          index === drag.handleIndex ? { ...anchor } : { ...original }
-        ))
-      : drag.original.map((original) => ({
-          time: original.time + dt,
-          price: original.price + dp,
-        }));
+    const handle = drag.handle;
+    let anchors: Drawing["anchors"];
+    if (handle?.role.startsWith("rect-")) {
+      anchors = this.resizeRect(drag.original, handle.role, anchor);
+    } else if (handle?.role === "circle-radius" && drag.original[0]) {
+      anchors = [{ ...drag.original[0] }, { ...anchor }];
+    } else if (handle?.role === "circle-center") {
+      anchors = drag.original.map((original) => ({
+        time: original.time + dt,
+        price: original.price + dp,
+      }));
+    } else if (handle?.index !== null && handle?.index !== undefined) {
+      anchors = drag.original.map((original, index) => (
+        index === handle.index ? { ...anchor } : { ...original }
+      ));
+    } else {
+      anchors = drag.original.map((original) => ({
+        time: original.time + dt,
+        price: original.price + dp,
+      }));
+    }
     this.editHandler?.({ id: drag.id, patch: { anchors } });
+  }
+
+  private resizeRect(
+    original: Drawing["anchors"],
+    role: DrawingHandle["role"],
+    anchor: Drawing["anchors"][number],
+  ): Drawing["anchors"] {
+    const times = original.map((item) => item.time);
+    const prices = original.map((item) => item.price);
+    let minTime = Math.min(...times);
+    let maxTime = Math.max(...times);
+    let minPrice = Math.min(...prices);
+    let maxPrice = Math.max(...prices);
+    if (role === "rect-left-top" || role === "rect-left-bottom" || role === "rect-left") {
+      minTime = Math.min(anchor.time, maxTime);
+    }
+    if (role === "rect-right-top" || role === "rect-right-bottom" || role === "rect-right") {
+      maxTime = Math.max(anchor.time, minTime);
+    }
+    if (role === "rect-left-top" || role === "rect-right-top" || role === "rect-top") {
+      maxPrice = Math.max(anchor.price, minPrice);
+    }
+    if (role === "rect-left-bottom" || role === "rect-right-bottom" || role === "rect-bottom") {
+      minPrice = Math.min(anchor.price, maxPrice);
+    }
+    return [
+      { time: minTime, price: minPrice },
+      { time: maxTime, price: maxPrice },
+    ];
   }
 
   private syncSettings(): void {

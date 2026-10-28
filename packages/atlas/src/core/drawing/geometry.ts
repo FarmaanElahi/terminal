@@ -26,6 +26,24 @@ export interface DrawingRect {
   bottom: number;
 }
 
+export type DrawingHandleRole =
+  | "anchor"
+  | "rect-left-top"
+  | "rect-right-top"
+  | "rect-right-bottom"
+  | "rect-left-bottom"
+  | "rect-left"
+  | "rect-right"
+  | "rect-top"
+  | "rect-bottom"
+  | "circle-center"
+  | "circle-radius";
+
+export interface DrawingHandle extends DrawingPoint {
+  index: number | null;
+  role: DrawingHandleRole;
+}
+
 export type DrawingPrimitive =
   | {
       kind: "line";
@@ -94,7 +112,7 @@ export interface DrawingGeometry {
   visible: boolean;
   anchors: readonly DrawingPoint[];
   primitives: readonly DrawingPrimitive[];
-  handles: readonly DrawingPoint[];
+  handles: readonly DrawingHandle[];
   fill: readonly DrawingPoint[] | null;
   clip: DrawingRect;
 }
@@ -133,7 +151,7 @@ export function buildDrawingGeometry(
     visible,
     anchors,
     primitives: [],
-    handles: anchors,
+    handles: [],
     fill: null,
     clip,
   };
@@ -589,9 +607,9 @@ export function buildDrawingGeometry(
   }
 
   geometry.primitives = primitives;
-  geometry.handles = drawing.type === "brush" || drawing.type === "highlighter" ? [] : anchors;
+  geometry.handles = buildDrawingHandles(drawing, anchors);
   if (options.provisional) {
-    geometry.handles = anchors.slice(0, 1);
+    geometry.handles = geometry.handles.slice(0, 1);
   }
   return geometry;
 }
@@ -673,6 +691,46 @@ function rotatedRectangle(a: DrawingPoint, b: DrawingPoint, c: DrawingPoint): Dr
     b,
     { x: b.x + off.x, y: b.y + off.y },
     { x: a.x + off.x, y: a.y + off.y },
+  ];
+}
+
+function buildDrawingHandles(
+  drawing: Drawing,
+  anchors: readonly DrawingPoint[],
+): DrawingHandle[] {
+  const anchorHandles = anchors.map((anchor, index) => ({
+    ...anchor,
+    index,
+    role: "anchor" as const,
+  }));
+  if (drawing.type === "brush" || drawing.type === "highlighter") return [];
+  if (drawing.type === "circle") {
+    const [center, edge] = anchors;
+    if (!center || !edge) return anchorHandles;
+    const radius = Math.hypot(edge.x - center.x, edge.y - center.y);
+    return [
+      { ...center, index: 0, role: "circle-center" },
+      { x: center.x + radius, y: center.y, index: null, role: "circle-radius" },
+      { x: center.x - radius, y: center.y, index: null, role: "circle-radius" },
+      { x: center.x, y: center.y + radius, index: null, role: "circle-radius" },
+      { x: center.x, y: center.y - radius, index: null, role: "circle-radius" },
+    ];
+  }
+  if (drawing.type !== "rectangle" && drawing.type !== "ellipse") return anchorHandles;
+  const [a, b] = anchors;
+  if (!a || !b) return anchorHandles;
+  const rect = rectFromPoints(a, b);
+  const midX = (rect.left + rect.right) / 2;
+  const midY = (rect.top + rect.bottom) / 2;
+  return [
+    { x: rect.left, y: rect.top, index: null, role: "rect-left-top" },
+    { x: rect.right, y: rect.top, index: null, role: "rect-right-top" },
+    { x: rect.right, y: rect.bottom, index: null, role: "rect-right-bottom" },
+    { x: rect.left, y: rect.bottom, index: null, role: "rect-left-bottom" },
+    { x: rect.left, y: midY, index: null, role: "rect-left" },
+    { x: rect.right, y: midY, index: null, role: "rect-right" },
+    { x: midX, y: rect.top, index: null, role: "rect-top" },
+    { x: midX, y: rect.bottom, index: null, role: "rect-bottom" },
   ];
 }
 

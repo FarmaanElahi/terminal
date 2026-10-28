@@ -3,12 +3,14 @@ import type { LineStyle } from "../core/indicator/model/series.js";
 import type {
   RendererPriceLabelOptions,
   RendererSettingsSnapshot,
+  RendererThemeSettings,
   RendererThemeTokens,
 } from "../core/ports/IChartRenderer.js";
 
 export type {
   RendererPriceLabelOptions,
   RendererSettingsSnapshot,
+  RendererThemeSettings,
   RendererThemeTokens,
 };
 
@@ -231,8 +233,10 @@ export class RendererSettings {
   toJSON(): RendererSettingsSnapshot {
     return {
       version: 1,
-      theme: this.theme,
-      themeTokens: this.themeTokens,
+      theme: {
+        mode: this.theme,
+        ...this.themeTokens,
+      },
       priceLabels: this.priceLabels,
       paneHeights: this.paneHeights,
     };
@@ -247,10 +251,15 @@ export class RendererSettings {
       paneHeights?: Record<string, unknown>;
     };
     const settings = new RendererSettings();
-    if (raw.theme === "light" || raw.theme === "dark") settings.theme = raw.theme;
-    if (raw.themeTokens && typeof raw.themeTokens === "object") {
+    const rawTheme = raw.theme && typeof raw.theme === "object"
+      ? raw.theme as Record<string, unknown>
+      : null;
+    const mode = rawTheme?.mode ?? raw.theme;
+    if (mode === "light" || mode === "dark") settings.theme = mode;
+    const tokenSource = rawTheme ?? raw.themeTokens;
+    if (tokenSource) {
       for (const key of TOKEN_KEYS) {
-        const token = raw.themeTokens[key];
+        const token = tokenSource[key];
         if (typeof token === "string" && token.length > 0) {
           settings.setToken(key, token);
         }

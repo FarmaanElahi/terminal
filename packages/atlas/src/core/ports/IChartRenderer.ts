@@ -37,6 +37,11 @@ export interface RendererThemeTokens {
   chipText: string;
 }
 
+/** Serializable theme block: preset plus the actual token values. */
+export interface RendererThemeSettings extends RendererThemeTokens {
+  mode: AtlasTheme;
+}
+
 /** Axis value-label presentation. Fonts are intentionally renderer-owned. */
 export interface RendererPriceLabelOptions {
   lastPriceLineVisible: boolean;
@@ -51,8 +56,7 @@ export interface RendererPriceLabelOptions {
 /** Serializable renderer state. Bump the version when the shape changes. */
 export interface RendererSettingsSnapshot {
   version: 1;
-  theme: AtlasTheme;
-  themeTokens: RendererThemeTokens;
+  theme: RendererThemeSettings;
   priceLabels: RendererPriceLabelOptions;
   /** User-resized study panes, keyed by pane id. */
   paneHeights: Record<string, number>;

@@ -6,14 +6,8 @@ describe("RendererSettings", () => {
     const settings = new RendererSettings();
     expect(settings.toJSON()).toEqual({
       version: 1,
-      theme: "dark",
-      priceLabels: {
-        lastPriceLineVisible: true,
-        lastPriceLabelVisible: true,
-        lastPriceLineStyle: "dotted",
-        indicatorValuesVisible: true,
-      },
-      themeTokens: {
+      theme: {
+        mode: "dark",
         background: "#0C1116",
         axis: "#0A0F14",
         grid: "#1A242C",
@@ -25,6 +19,12 @@ describe("RendererSettings", () => {
         crosshair: "#8FA1AC",
         chip: "#26323B",
         chipText: "#E9EFF2",
+      },
+      priceLabels: {
+        lastPriceLineVisible: true,
+        lastPriceLabelVisible: true,
+        lastPriceLineStyle: "dotted",
+        indicatorValuesVisible: true,
       },
       paneHeights: {},
     });

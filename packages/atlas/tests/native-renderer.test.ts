@@ -497,10 +497,10 @@ plot(ta.rsi(close, 14), "RSI")
     });
 
     const light = renderer.getSettings();
-    light.theme = "light";
+    light.theme.mode = "light";
     renderer.setSettings(light);
     expect(renderer.theme).toBe("light");
-    expect(renderer.getSettings().theme).toBe("light");
+    expect(renderer.getSettings().theme.mode).toBe("light");
     renderer.destroy();
   });
 

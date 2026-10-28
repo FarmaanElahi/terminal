@@ -113,12 +113,10 @@ export class NativeRenderer implements IChartRenderer {
   private readonly scheduler = new Scheduler(() => this.renderFrame());
   private readonly coords = new CoordinateSystem();
   private readonly indicators = new Map<string, NativeIndicatorScene>();
-  private readonly paneIndicators = new Map<string, NativeIndicatorScene>();
   private readonly scales = new PaneScales();
   private readonly nativeData = new Map<string, unknown>();
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
-  private dpr = 1;
   private host: HTMLElement | null = null;
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
@@ -127,7 +125,6 @@ export class NativeRenderer implements IChartRenderer {
   private lastRevision = -1;
   private crosshair: NativeCrosshair | null = null;
   private pinchScale = 1;
-  private readonly paneHeights = new Map<string, number>();
   private settings = new RendererSettings();
   private axisDrag: {
     paneId: string;
@@ -177,7 +174,6 @@ export class NativeRenderer implements IChartRenderer {
 
   private applySize(size: RendererSize): void {
     this.size = size;
-    this.dpr = size.dpr;
     this.recomputeLayout();
   }
 
@@ -262,6 +258,7 @@ export class NativeRenderer implements IChartRenderer {
   setSettings(settings: RendererSettingsSnapshot): void {
     const previousTheme = this.settings.theme;
     this.settings = RendererSettings.fromJSON(settings);
+    this.recomputeLayout();
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_ALL);
     if (previousTheme !== this.settings.theme) {
       this.events.emit("theme:changed", { theme: this.settings.theme });
@@ -356,7 +353,9 @@ export class NativeRenderer implements IChartRenderer {
       bottom: rect.bottom,
       height: rect.height,
     };
-    const indicator = this.paneIndicators.get(paneId);
+    const indicator = [...this.indicators.values()].find(
+      (item) => item.paneId === paneId,
+    );
     return {
       id: paneId,
       main,
@@ -378,7 +377,6 @@ export class NativeRenderer implements IChartRenderer {
       paneId: model.overlay || model.paneHint === "price" ? "main" : `study:${model.id}`,
     };
     this.indicators.set(model.id, scene);
-    this.paneIndicators.set(scene.paneId, scene);
     this.recomputeLayout();
     if (this.lastState) {
       this.recalculateScales(this.lastState);
@@ -400,12 +398,9 @@ export class NativeRenderer implements IChartRenderer {
   removeIndicator(handle: RendererIndicatorHandle): void {
     const model = this.indicators.get(handle.id);
     if (!this.indicators.delete(handle.id)) return;
-    if (model && this.paneIndicators.get(model.paneId)?.id === handle.id) {
-      this.paneIndicators.delete(model.paneId);
-    }
     if (model && model.paneId !== "main") {
       this.scales.remove(model.paneId);
-      this.paneHeights.delete(model.paneId);
+      this.settings.clearPaneHeight(model.paneId);
     }
     this.recomputeLayout();
     if (this.lastState) {
@@ -640,8 +635,8 @@ export class NativeRenderer implements IChartRenderer {
       .map((indicator) => ({
         id: indicator.paneId,
         title: indicator.title,
-        ...(this.paneHeights.has(indicator.paneId)
-          ? { height: this.paneHeights.get(indicator.paneId) }
+        ...(this.settings.getPaneHeight(indicator.paneId) !== undefined
+          ? { height: this.settings.getPaneHeight(indicator.paneId) }
           : {}),
       }));
     this.layout = computeChartLayout(this.size.width, this.size.height, studyPanes);
@@ -658,7 +653,7 @@ export class NativeRenderer implements IChartRenderer {
     this.coords.setSize(
       layout.plotWidth,
       layout.plotBottom - layout.top,
-      this.dpr,
+      this.size.dpr,
     );
     this.coords.setViewport(this.viewport);
   }
@@ -682,7 +677,7 @@ export class NativeRenderer implements IChartRenderer {
     const layout = this.layout;
     if (!layout) return;
     this.coords.setBars(state.bars.map((bar) => bar.t));
-    this.coords.setSize(layout.plotWidth, layout.main.height, this.dpr);
+    this.coords.setSize(layout.plotWidth, layout.main.height, this.size.dpr);
 
     if (state.bars.length === 0) {
       this.viewport = defaultViewport();
@@ -808,7 +803,7 @@ export class NativeRenderer implements IChartRenderer {
     if (!drag || !state || !layout) return;
     const max = Math.max(36, layout.plotBottom - layout.top - 90);
     const next = clamp(drag.height - (y - drag.startY), 36, max);
-    this.paneHeights.set(drag.paneId, next);
+    this.settings.setPaneHeight(drag.paneId, next);
     this.recomputeLayout();
     this.render(state, RENDER_LAYER_GRID);
   }

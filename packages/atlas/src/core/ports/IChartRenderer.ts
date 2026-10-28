@@ -38,6 +38,8 @@ export interface RendererSettingsSnapshot {
   version: 1;
   theme: AtlasTheme;
   priceLabels: RendererPriceLabelOptions;
+  /** User-resized study panes, keyed by pane id. */
+  paneHeights: Record<string, number>;
 }
 
 export interface RendererPoint {

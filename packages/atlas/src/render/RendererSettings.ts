@@ -23,6 +23,7 @@ export class RendererSettings {
   private _lastPriceColor: string | undefined;
   private _lastPriceLineStyle: LineStyle = "dotted";
   private _indicatorValuesVisible = true;
+  private readonly _paneHeights = new Map<string, number>();
 
   get theme(): AtlasTheme {
     return this._theme;
@@ -72,6 +73,24 @@ export class RendererSettings {
     this._indicatorValuesVisible = value;
   }
 
+  get paneHeights(): Readonly<Record<string, number>> {
+    return Object.fromEntries(this._paneHeights);
+  }
+
+  getPaneHeight(paneId: string): number | undefined {
+    return this._paneHeights.get(paneId);
+  }
+
+  setPaneHeight(paneId: string, height: number): void {
+    if (paneId && Number.isFinite(height) && height > 0) {
+      this._paneHeights.set(paneId, height);
+    }
+  }
+
+  clearPaneHeight(paneId: string): void {
+    this._paneHeights.delete(paneId);
+  }
+
   /** Read-only aggregate for frame construction and display. */
   get priceLabels(): RendererPriceLabelOptions {
     return {
@@ -88,6 +107,7 @@ export class RendererSettings {
       version: 1,
       theme: this.theme,
       priceLabels: this.priceLabels,
+      paneHeights: this.paneHeights,
     };
   }
 
@@ -96,6 +116,7 @@ export class RendererSettings {
     const raw = value as {
       theme?: unknown;
       priceLabels?: Record<string, unknown>;
+      paneHeights?: Record<string, unknown>;
     };
     const theme = raw.theme === "light" ? "light" : raw.theme === "dark" ? "dark" : undefined;
     const labels = raw.priceLabels;
@@ -132,6 +153,13 @@ export class RendererSettings {
       settings.lastPriceLineStyle = priceLabels.lastPriceLineStyle;
     }
     if (priceLabels.lastPriceColor) settings.lastPriceColor = priceLabels.lastPriceColor;
+    if (raw.paneHeights && typeof raw.paneHeights === "object") {
+      for (const [paneId, height] of Object.entries(raw.paneHeights)) {
+        if (typeof height === "number" && Number.isFinite(height) && height > 0) {
+          settings.setPaneHeight(paneId, height);
+        }
+      }
+    }
     return settings;
   }
 }

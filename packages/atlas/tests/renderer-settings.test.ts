@@ -13,6 +13,7 @@ describe("RendererSettings", () => {
         lastPriceLineStyle: "dotted",
         indicatorValuesVisible: true,
       },
+      paneHeights: {},
     });
   });
 
@@ -45,6 +46,17 @@ describe("RendererSettings", () => {
       lastPriceLineStyle: "dashed",
       indicatorValuesVisible: false,
     });
+  });
+
+  it("stores and round-trips pane heights", () => {
+    const settings = new RendererSettings();
+    settings.setPaneHeight("study:a", 120);
+    expect(settings.getPaneHeight("study:a")).toBe(120);
+    expect(settings.paneHeights).toEqual({ "study:a": 120 });
+    const restored = RendererSettings.fromJSON(settings.toJSON());
+    expect(restored.getPaneHeight("study:a")).toBe(120);
+    restored.clearPaneHeight("study:a");
+    expect(restored.getPaneHeight("study:a")).toBeUndefined();
   });
 
   it("round-trips through JSON", () => {

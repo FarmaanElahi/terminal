@@ -27,10 +27,17 @@ Constraints:
 - [x] VPVR layer rendered
 - [x] Separate-pane indicators rendered
 - [x] Current tests updated and passing
+- [ ] Manual/log/percent per-pane scale controls
+- [ ] Own-scale indicator columns
+- [ ] Axis drag and pane resize gestures
+- [ ] Indicator drawings: boxes, labels, tables, linefills
+- [ ] Full Vela InputController parity (fling, long-press, touch axis sheets)
 
 ## Known current state
 
-- Native indicators execute and emit `indicator:output` / `indicator:data`.
-- `Canvas2DBackend` still renders only candles, grid, axes, crosshair.
-- `NativeRenderer` still owns the temporary single-pane viewport/projection.
-- `CoordinateSystem` is not wired.
+- `CoordinateSystem` is wired for candles, grid, axes, crosshair, pan/zoom/pinch, and study panes.
+- Native indicators mount/update/remove and render overlay series, fills, price lines, markers, lines, and polylines.
+- Separate-pane indicators get their own auto-scaled pane.
+- Volume and VPVR render on the main price pane.
+- Gestures update the viewport and pane scale directly; there is no eased viewport animation.
+- Candles use our device-pixel candle geometry.

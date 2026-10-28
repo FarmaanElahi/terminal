@@ -127,6 +127,7 @@ export class NativeRenderer implements IChartRenderer {
   private viewportReady = false;
   private lastRevision = -1;
   private crosshair: NativeCrosshair | null = null;
+  private drawingGesture = false;
   private pinchScale = 1;
   private settings = new RendererSettings();
   private axisDrag: {
@@ -581,7 +582,11 @@ export class NativeRenderer implements IChartRenderer {
 
   private registerInputs(): void {
     this.input.on("pointer:down", (event) => {
-      if (this.drawings.pointerDown(event.point, event.button)) return;
+      this.drawingGesture = false;
+      if (this.drawings.pointerDown(event.point, event.button)) {
+        this.drawingGesture = true;
+        return;
+      }
       this.host?.focus?.({ preventScroll: true });
       const scale = this.scaleAt(event.point);
       if (scale) {
@@ -611,7 +616,7 @@ export class NativeRenderer implements IChartRenderer {
       this.updateCrosshair(event.point);
     });
     this.input.on("pointer:up", () => {
-      this.drawings.pointerUp();
+      if (this.drawings.pointerUp()) this.drawingGesture = true;
       this.endGestures();
     });
     this.input.on("pointer:cancel", (event) => {
@@ -623,14 +628,14 @@ export class NativeRenderer implements IChartRenderer {
       if (!this.axisDrag && !this.paneDrag) this.clearCrosshair();
     });
     this.input.on("pan", (event) => {
-      if (this.drawings.isEditingText() || this.drawings.isToolActive()) return;
+      if (this.drawingGesture || this.drawings.isEditingText() || this.drawings.isToolActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       if (event.phase === "change") {
         this.pan(event.deltaX, event.deltaY, this.paneAt(event.point) ?? "main");
       }
     });
     this.input.on("fling", (event) => {
-      if (this.drawings.isEditingText() || this.drawings.isToolActive()) return;
+      if (this.drawingGesture || this.drawings.isEditingText() || this.drawings.isToolActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       this.pan(
         clamp(event.velocityX * 120, -240, 240),

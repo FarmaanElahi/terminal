@@ -311,6 +311,12 @@ describe("DrawingService", () => {
     expect(drawingAtPoint(text, { x: 210, y: 306 })).toBe(true);
   });
 
+  it("derives edge and corner handles for resizable 2D shapes", () => {
+    expect(buildDrawingGeometry(drawing("rectangle"), projection).handles).toHaveLength(8);
+    expect(buildDrawingGeometry(drawing("ellipse"), projection).handles).toHaveLength(8);
+    expect(buildDrawingGeometry(drawing("circle"), projection).handles).toHaveLength(5);
+  });
+
   it("keeps continuous paths open until an explicit finish", () => {
     const service = new DrawingService();
     service.setTool("path");

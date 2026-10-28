@@ -21,6 +21,7 @@ import { Canvas2DBackend } from "./backend/Canvas2DBackend.js";
 import type { IRenderBackend, RenderSurface } from "./backend/IRenderBackend.js";
 import { InputController } from "./core/InputController.js";
 import type { InputPoint } from "./core/InputController.js";
+import { KeyboardController } from "./core/KeyboardController.js";
 import { computeChartLayout } from "./core/layout.js";
 import { Scheduler } from "./core/scheduler.js";
 import { createProjection } from "./painters/projection.js";
@@ -55,6 +56,15 @@ function devicePixelRatio(): number {
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
   readonly input = new InputController();
+  private readonly keyboard = new KeyboardController({
+    panByBars: (bars) => this.panByBars(bars),
+    zoomByStep: (direction) => this.zoomByStep(direction),
+    stepCrosshair: (delta) => this.stepCrosshair(delta),
+    jumpToEdge: (edge) => this.jumpToEdge(edge),
+    resetView: () => this.resetView(),
+    scrollToRealtime: () => this.scrollToRealtime(),
+    clearCrosshair: () => this.clearCrosshair(),
+  });
   readonly capabilities: RendererCapabilities = {
     panes: false,
     axes: true,
@@ -73,6 +83,7 @@ export class NativeRenderer implements IChartRenderer {
   private layers: RenderSurface[] = [];
   private readonly scheduler = new Scheduler(() => this.renderFrame());
   private _theme: AtlasTheme = "dark";
+  private host: HTMLElement | null = null;
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
   private layout: RendererLayout | null = null;
@@ -109,6 +120,9 @@ export class NativeRenderer implements IChartRenderer {
     });
     const overlay = this.layers.find((surface) => surface.id === RENDER_LAYER_OVERLAY);
     if (overlay) this.input.attach(overlay.canvas);
+    if (container.tabIndex < 0) container.tabIndex = 0;
+    this.host = container;
+    this.keyboard.attach(container);
     this.layout = computeChartLayout(size.width, size.height);
   }
 
@@ -193,6 +207,77 @@ export class NativeRenderer implements IChartRenderer {
     this.zoom(factor, anchorX);
   }
 
+  private panByBars(bars: number): void {
+    if (!this.viewportReady) return;
+    this.pan(-bars * this.viewport.barSpacing, 0);
+  }
+
+  private zoomByStep(direction: 1 | -1): void {
+    this.zoom(direction > 0 ? 1.18 : 1 / 1.18, null);
+  }
+
+  private stepCrosshair(delta: number): void {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout || !this.viewportReady || state.bars.length === 0) return;
+    const projection = createProjection(state, layout, this.viewport);
+    if (!projection) return;
+    const current = this.crosshair
+      ? Math.round(projection.indexForX(this.crosshair.x))
+      : Math.round(this.viewport.firstBar + layout.plotWidth / this.viewport.barSpacing - 1);
+    this.focusBar(current + delta);
+  }
+
+  private jumpToEdge(edge: "first" | "last"): void {
+    const state = this.lastState;
+    if (!state || state.bars.length === 0) return;
+    this.focusBar(edge === "first" ? 0 : state.bars.length - 1);
+  }
+
+  private resetView(): void {
+    const state = this.lastState;
+    if (!state) return;
+    this.resetViewport(state);
+    this.lastRevision = state.revision;
+    this.crosshair = null;
+    this.render(state, RENDER_LAYER_GRID);
+  }
+
+  private scrollToRealtime(): void {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout || state.bars.length === 0) return;
+    const visibleCount = layout.plotWidth / this.viewport.barSpacing;
+    this.viewport.firstBar = Math.max(0, state.bars.length - visibleCount);
+    this.clampViewport(state);
+    this.recalcPriceRange(state);
+    this.render(state, RENDER_LAYER_GRID);
+  }
+
+  private focusBar(index: number): void {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout || state.bars.length === 0) return;
+    const next = clamp(Math.round(index), 0, state.bars.length - 1);
+    const visibleCount = layout.plotWidth / this.viewport.barSpacing;
+    if (next < this.viewport.firstBar) {
+      this.viewport.firstBar = next;
+    } else if (next >= this.viewport.firstBar + visibleCount) {
+      this.viewport.firstBar = next - visibleCount + 1;
+    }
+    this.clampViewport(state);
+    this.recalcPriceRange(state);
+
+    const projection = createProjection(state, layout, this.viewport);
+    if (!projection) return;
+    const y = this.crosshair?.y ?? layout.main.top + layout.main.height / 2;
+    this.crosshair = {
+      x: clamp(projection.xForIndex(next), layout.plotLeft, layout.plotRight),
+      y,
+    };
+    this.render(state, RENDER_LAYER_GRID);
+  }
+
   /** Paint the scheduled frame immediately. Useful for tests and forced frames. */
   flush(): void {
     this.scheduler.flush();
@@ -217,17 +302,22 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   destroy(): void {
+    this.keyboard.detach();
     this.input.destroy();
     this.scheduler.cancel();
     for (const surface of this.layers) {
       this.backend.destroySurface(surface);
     }
     this.layers = [];
+    this.host = null;
     this.events.clear();
   }
 
   private registerInputs(): void {
-    this.input.on("pointer:down", (event) => this.updateCrosshair(event.point));
+    this.input.on("pointer:down", (event) => {
+      this.host?.focus?.({ preventScroll: true });
+      this.updateCrosshair(event.point);
+    });
     this.input.on("pointer:move", (event) => this.updateCrosshair(event.point));
     this.input.on("pointer:leave", () => this.clearCrosshair());
     this.input.on("pan", (event) => {

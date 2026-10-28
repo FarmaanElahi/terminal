@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   RENDER_LAYER_ALL,
@@ -150,6 +150,33 @@ describe("NativeRenderer", () => {
     renderer.flush();
 
     expect(backend.frames.at(-1)?.crosshair).toEqual({ x: 100, y: 100 });
+    renderer.destroy();
+  });
+
+  it("handles keyboard navigation through the renderer", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    const preventDefault = vi.fn();
+    (container as unknown as FakeElement).dispatch("keydown", {
+      key: "ArrowLeft",
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault,
+    });
+    renderer.flush();
+
+    expect(preventDefault).toHaveBeenCalled();
+    expect(backend.frames.at(-1)?.crosshair).not.toBeNull();
     renderer.destroy();
   });
 

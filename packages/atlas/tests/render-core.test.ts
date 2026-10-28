@@ -8,7 +8,7 @@ describe("CoordinateSystem", () => {
     const coords = new CoordinateSystem();
     coords.setSize(800, 400, 2);
     coords.setBars([0, 60_000, 120_000, 180_000, 240_000, 300_000, 360_000, 420_000, 480_000, 540_000]);
-    coords.setViewport({ barSpacing: 10, rightOffset: 0, leftOffsetPx: 500 });
+    coords.setViewport({ barSpacing: 10, rightOffset: 0, leftOffset: 500 });
 
     expect(coords.barCount).toBe(10);
     expect(coords.logicalToX(9)).toBe(800);
@@ -44,6 +44,6 @@ describe("CoordinateSystem", () => {
   it("clamps viewport spacing and exposes a default viewport", () => {
     expect(clampBarSpacing(0)).toBe(0.5);
     expect(clampBarSpacing(10_000)).toBe(1000);
-    expect(defaultViewport()).toEqual({ barSpacing: 8, rightOffset: 6, leftOffsetPx: 500 });
+    expect(defaultViewport()).toEqual({ barSpacing: 8, rightOffset: 6, leftOffset: 500 });
   });
 });

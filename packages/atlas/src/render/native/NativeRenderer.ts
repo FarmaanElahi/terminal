@@ -462,10 +462,9 @@ export class NativeRenderer implements IChartRenderer {
     const next = clamp(Math.round(index), 0, state.bars.length - 1);
     const range = this.coords.visibleLogicalRange();
     if (next === 0) {
-      const leftBars = this.viewport.leftOffsetPx / Math.max(0.5, this.viewport.barSpacing);
       const visibleBars = this.coords.width / Math.max(0.5, this.viewport.barSpacing);
       this.viewport.rightOffset =
-        visibleBars - leftBars - (state.bars.length - 1);
+        visibleBars - this.viewport.leftOffset - (state.bars.length - 1);
     } else if (next < range.from) {
       this.viewport.rightOffset -= range.from - next;
     } else if (next > range.to) {
@@ -704,7 +703,7 @@ export class NativeRenderer implements IChartRenderer {
       rightOffset: range
         ? state.bars.length - 1 - range.to
         : Math.min(RIGHT_MARGIN_BARS, Math.max(0, state.bars.length - 1)),
-      leftOffsetPx: this.viewport.leftOffsetPx,
+      leftOffset: this.viewport.leftOffset,
     };
     if (resetScales) this.resetScaleState();
     this.viewportReady = true;
@@ -718,8 +717,7 @@ export class NativeRenderer implements IChartRenderer {
     this.viewport.barSpacing = Math.min(this.viewport.barSpacing, maxSpacing);
     const count = Math.max(1, state.bars.length);
     const visibleBars = this.coords.width / Math.max(0.5, this.viewport.barSpacing);
-    const leftBars = this.viewport.leftOffsetPx / Math.max(0.5, this.viewport.barSpacing);
-    const minRightOffset = visibleBars - leftBars - (count - 1);
+    const minRightOffset = visibleBars - this.viewport.leftOffset - (count - 1);
     this.viewport.rightOffset = clamp(
       this.viewport.rightOffset,
       Math.min(minRightOffset, count + 500),

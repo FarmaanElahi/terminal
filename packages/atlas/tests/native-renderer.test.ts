@@ -596,6 +596,7 @@ plot(ta.rsi(close, 14), "RSI")
       selectedId: null,
       hoveredId: null,
       activeTool: "cursor",
+      editingTextId: null,
     });
     renderer.flush();
     const frame = backend.frames.at(-1);
@@ -625,6 +626,7 @@ plot(ta.rsi(close, 14), "RSI")
       selectedId: null,
       hoveredId: null,
       activeTool: "trendline",
+      editingTextId: null,
     });
     renderer.flush();
 
@@ -658,6 +660,57 @@ plot(ta.rsi(close, 14), "RSI")
     expect(events[0]?.paneId).toBe("main");
     expect(events[0]?.anchor?.time).toBeTypeOf("number");
     expect(events[1]?.anchor?.time).not.toBe(events[0]?.anchor?.time);
+    renderer.destroy();
+  });
+
+  it("opens an inline editor for a text drawing and commits on Enter", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+    const first = MANY_BARS[200];
+    if (!first) throw new Error("missing bar");
+    renderer.setDrawingScene({
+      drawings: [
+        {
+          id: "text-1",
+          type: "text",
+          paneId: "main",
+          anchors: [{ time: first.t, price: first.c }],
+          style: { color: "#2962ff", width: 2, lineStyle: "solid" },
+          visible: true,
+          locked: false,
+          zOrder: 0,
+        },
+      ],
+      preview: null,
+      selectedId: "text-1",
+      hoveredId: null,
+      activeTool: "cursor",
+      editingTextId: "text-1",
+    });
+
+    const events: Array<{ id: string; text: string; action: string }> = [];
+    renderer.setDrawingTextEditHandler((event) => events.push(event));
+    const editor = (container as unknown as FakeElement).children.find(
+      (child) => child.tagName === "textarea",
+    );
+    if (!editor) throw new Error("missing text editor");
+    (editor as unknown as { value: string }).value = "Edited inline";
+    editor.dispatch("keydown", {
+      key: "Enter",
+      shiftKey: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    });
+    expect(events).toEqual([
+      { id: "text-1", text: "Edited inline", action: "commit" },
+    ]);
     renderer.destroy();
   });
 

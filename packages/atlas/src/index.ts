@@ -57,6 +57,9 @@ export type {
   RenderInvalidation,
   RenderLayer,
   RendererCapabilities,
+  RendererDrawingAnchor,
+  RendererDrawingPointerEvent,
+  RendererDrawingPointerHandler,
   RendererEventMap,
   RendererHit,
   RendererHitKind,
@@ -73,6 +76,8 @@ export type {
   RendererScaleMode,
   RendererThemeTokens,
   RendererStudyPane,
+  RendererTextEditEvent,
+  RendererTextEditHandler,
 } from "./core/ports/IChartRenderer.js";
 export {
   RENDER_LAYER_ALL,

@@ -84,6 +84,14 @@ export type RendererDrawingPointerHandler = (
   event: RendererDrawingPointerEvent,
 ) => void;
 
+export interface RendererTextEditEvent {
+  id: string;
+  text: string;
+  action: "commit" | "cancel";
+}
+
+export type RendererTextEditHandler = (event: RendererTextEditEvent) => void;
+
 export interface RendererRect {
   left: number;
   top: number;
@@ -261,6 +269,7 @@ export interface IChartRenderer {
   setNativeData?(type: string, data: unknown): void;
   setDrawingScene?(scene: DrawingScene): void;
   setDrawingPointerHandler?(handler: RendererDrawingPointerHandler | null): void;
+  setDrawingTextEditHandler?(handler: RendererTextEditHandler | null): void;
   drawingAnchorAt?(point: RendererPoint): RendererDrawingAnchor | null;
 
   // Layout, axes, panes.

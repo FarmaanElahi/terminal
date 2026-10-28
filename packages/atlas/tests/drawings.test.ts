@@ -190,6 +190,37 @@ describe("DrawingService", () => {
     expect(service.scene().preview).toBeNull();
   });
 
+  it("opens text tools in inline editing mode and commits their label", () => {
+    const service = new DrawingService();
+    service.setTool("text");
+    const created = service.placeAnchor({ time: 1_000, price: 100 }, "main");
+    expect(created?.type).toBe("text");
+    expect(created?.text).toBeUndefined();
+    expect(service.tool).toBe("cursor");
+    expect(service.editingText).toBe(created?.id);
+    expect(service.scene().editingTextId).toBe(created?.id);
+
+    const committed = service.commitTextEdit("Hello Atlas");
+    expect(committed?.text).toBe("Hello Atlas");
+    expect(service.editingText).toBeNull();
+    expect(service.scene().editingTextId).toBeNull();
+  });
+
+  it("cancels or removes empty inline text edits", () => {
+    const service = new DrawingService();
+    service.setTool("note");
+    const created = service.placeAnchor({ time: 1_000, price: 100 }, "main");
+    expect(service.list()).toHaveLength(1);
+    expect(service.cancelTextEdit()).toBe(true);
+    expect(service.list()).toHaveLength(0);
+    expect(service.editingText).toBeNull();
+
+    service.setTool("text");
+    service.placeAnchor({ time: 2_000, price: 110 }, "main");
+    expect(service.commitTextEdit("   ")).toBeNull();
+    expect(service.list()).toHaveLength(0);
+  });
+
   it("creates, updates, removes, and serializes drawings", () => {
     const service = new DrawingService();
     const created = service.add("trendline", {

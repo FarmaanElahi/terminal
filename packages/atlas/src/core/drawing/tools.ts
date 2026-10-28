@@ -119,5 +119,11 @@ export function drawingDefaultStyle(category: DrawingCategory): DrawingStyle {
       lineStyle: "dashed" as DrawingLineStyle,
     };
   }
+  if (category === "annotations") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      textColor: undefined,
+    };
+  }
   return { ...DEFAULT_DRAWING_STYLE };
 }

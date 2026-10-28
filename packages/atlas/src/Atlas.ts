@@ -89,6 +89,9 @@ export class Atlas {
     this.rendererPort.setDrawingPointerHandler?.((event) =>
       this.drawingsController.handlePointer(event),
     );
+    this.rendererPort.setDrawingTextEditHandler?.((event) =>
+      this.drawingsController.handleTextEdit(event),
+    );
   }
 
   get renderer(): RendererController {
@@ -144,6 +147,7 @@ export class Atlas {
 
   destroy(): void {
     this.rendererPort.setDrawingPointerHandler?.(null);
+    this.rendererPort.setDrawingTextEditHandler?.(null);
     this.orchestrator.destroy();
   }
 }

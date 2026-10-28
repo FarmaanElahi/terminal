@@ -70,10 +70,6 @@ clearButton.addEventListener("click", (event) => {
 rail.appendChild(clearButton);
 document.body.appendChild(rail);
 
-workspace.atlas.drawings.setTextResolver((tool) => {
-  const value = globalThis.prompt?.(`${String(tool.label)} text`, "");
-  return value ?? null;
-});
 workspace.atlas.on("tool:changed", ({ tool }) => {
   syncRailTool(tool as DemoTool);
 });

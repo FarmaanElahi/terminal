@@ -93,6 +93,7 @@ export interface DrawingScene {
   selectedId: string | null;
   hoveredId: string | null;
   activeTool: DrawingType | "cursor";
+  editingTextId: string | null;
 }
 
 export interface DrawingToolDefinition {

@@ -15,6 +15,8 @@ import type {
   RendererDrawingPointerEvent,
   RendererDrawingPointerHandler,
   RendererEventMap,
+  RendererRect,
+  RendererTextEditHandler,
   RendererLayout,
   RendererPaneLayout,
   RendererPaneScale,
@@ -25,7 +27,7 @@ import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
 import { RendererSettings } from "../RendererSettings.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
-import type { DrawingScene } from "../../core/drawing/types.js";
+import type { Drawing, DrawingScene } from "../../core/drawing/types.js";
 import { buildDrawingGeometry, drawingAtPoint } from "../../core/drawing/geometry.js";
 import type { DrawingProjection } from "../../core/drawing/geometry.js";
 import type {
@@ -125,8 +127,15 @@ export class NativeRenderer implements IChartRenderer {
     selectedId: null,
     hoveredId: null,
     activeTool: "cursor",
+    editingTextId: null,
   };
   private drawingPointerHandler: RendererDrawingPointerHandler | null = null;
+  private drawingTextEditHandler: RendererTextEditHandler | null = null;
+  private textEditor: {
+    id: string;
+    element: HTMLTextAreaElement;
+    ready: boolean;
+  } | null = null;
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
@@ -191,6 +200,7 @@ export class NativeRenderer implements IChartRenderer {
 
   /** Detach host listeners without destroying the layer surfaces. */
   unmount(): void {
+    this.closeTextEditor();
     this.keyboard.detach();
     this.input.detach();
     this.host = null;
@@ -429,11 +439,17 @@ export class NativeRenderer implements IChartRenderer {
 
   setDrawingScene(scene: DrawingScene): void {
     this.drawingScene = scene;
+    this.syncTextEditor();
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
   }
 
   setDrawingPointerHandler(handler: RendererDrawingPointerHandler | null): void {
     this.drawingPointerHandler = handler;
+  }
+
+  setDrawingTextEditHandler(handler: RendererTextEditHandler | null): void {
+    this.drawingTextEditHandler = handler;
+    this.syncTextEditor();
   }
 
   drawingAnchorAt(point: { x: number; y: number }): { anchor: { time: number; price: number }; paneId: string } | null {
@@ -507,6 +523,173 @@ export class NativeRenderer implements IChartRenderer {
       anchor: null,
       paneId: null,
     });
+  }
+
+  private syncTextEditor(): void {
+    if (!this.drawingTextEditHandler) {
+      this.closeTextEditor();
+      return;
+    }
+    const id = this.drawingScene.editingTextId;
+    if (!id) {
+      this.closeTextEditor();
+      return;
+    }
+    const drawing = this.drawingScene.drawings.find((item) => item.id === id);
+    if (!drawing) {
+      this.closeTextEditor();
+      return;
+    }
+    if (!this.textEditor || this.textEditor.id !== id) {
+      this.openTextEditor(drawing);
+      return;
+    }
+    this.styleTextEditor(this.textEditor.element);
+    this.positionTextEditor(drawing);
+  }
+
+  private openTextEditor(drawing: Drawing): void {
+    const host = this.host;
+    if (!host) return;
+    const element = host.ownerDocument.createElement("textarea");
+    element.className = "atlas-drawing-text-editor";
+    element.value = drawing.text ?? "";
+    element.placeholder = "Type text…";
+    element.rows = 1;
+    element.spellcheck = false;
+    element.setAttribute("aria-label", "Drawing text");
+    this.textEditor = { id: drawing.id, element, ready: false };
+    this.styleTextEditor(element);
+    this.positionTextEditor(drawing);
+    element.addEventListener("input", () => this.resizeTextEditor(element));
+    element.addEventListener("blur", () => {
+      if (this.textEditor?.id === drawing.id && this.textEditor.ready) {
+        this.commitTextEditor();
+      }
+    });
+    element.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.cancelTextEditor();
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        this.commitTextEditor();
+      }
+    });
+    host.appendChild(element);
+    this.input.cancel();
+    this.resizeTextEditor(element);
+    // Pointer-down default focus opts the chart host; wait one task so focus
+    // does not immediately blur the new editor and commit an empty label.
+    globalThis.setTimeout(() => {
+      if (this.textEditor?.id !== drawing.id) return;
+      this.textEditor.ready = true;
+      element.focus?.({ preventScroll: true });
+      if (element.value) element.select?.();
+    }, 0);
+  }
+
+  private styleTextEditor(element: HTMLTextAreaElement): void {
+    const theme = this.settings.themeTokens;
+    element.style.position = "absolute";
+    element.style.zIndex = "10";
+    element.style.boxSizing = "border-box";
+    element.style.minHeight = "28px";
+    element.style.maxHeight = "120px";
+    element.style.padding = "3px 6px";
+    element.style.border = `1px solid #2962ff`;
+    element.style.borderRadius = "4px";
+    element.style.background = theme.background;
+    element.style.color = theme.text;
+    element.style.caretColor = theme.text;
+    element.style.font = theme.font;
+    element.style.lineHeight = "1.35";
+    element.style.outline = "none";
+    element.style.resize = "none";
+    element.style.overflow = "hidden";
+    element.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.28)";
+  }
+
+  private positionTextEditor(drawing: Drawing): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    const rect = this.textEditorRect(drawing);
+    if (!rect) return;
+    const layout = this.layout;
+    const width = Math.max(140, Math.min(280, rect.width));
+    const left = clamp(rect.left, 4, Math.max(4, (layout?.plotWidth ?? this.size.width) - width - 4));
+    const top = clamp(rect.top, 4, Math.max(4, this.size.height - 34));
+    editor.element.style.left = `${Math.round(left)}px`;
+    editor.element.style.top = `${Math.round(top)}px`;
+    editor.element.style.width = `${Math.round(width)}px`;
+  }
+
+  private resizeTextEditor(element: HTMLTextAreaElement): void {
+    const height = Math.min(120, Math.max(28, Number(element.scrollHeight) || 28));
+    element.style.height = `${height}px`;
+  }
+
+  private textEditorRect(drawing: Drawing): RendererRect | null {
+    const state = this.lastState;
+    if (!state) return null;
+    const projection = this.drawingProjection(drawing.paneId, state);
+    if (!projection) return null;
+    const geometry = buildDrawingGeometry(drawing, projection);
+    if (!geometry.visible) return null;
+
+    let rect: RendererRect | null = null;
+    for (const primitive of geometry.primitives) {
+      if (primitive.kind === "bubble") {
+        rect = {
+          left: primitive.rect.left + 4,
+          top: primitive.rect.top + 2,
+          width: Math.max(1, primitive.rect.right - primitive.rect.left - 8),
+          height: Math.max(1, primitive.rect.bottom - primitive.rect.top - 4),
+        };
+      } else if (primitive.kind === "text") {
+        const width = Math.max(150, Math.min(280, primitive.text.length * 7 + 20));
+        rect = {
+          left: primitive.x,
+          top: primitive.y - 20,
+          width,
+          height: 28,
+        };
+      }
+    }
+
+    if (!rect) {
+      const anchor = drawing.anchors[drawing.anchors.length - 1] ?? drawing.anchors[0];
+      if (!anchor) return null;
+      const x = projection.timeToX(anchor.time);
+      const y = projection.priceToY(anchor.price);
+      rect = { left: x + 8, top: y - 20, width: 160, height: 28 };
+    }
+    return rect;
+  }
+
+  private commitTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    const text = editor.element.value;
+    this.closeTextEditor();
+    this.drawingTextEditHandler?.({ id: editor.id, text, action: "commit" });
+  }
+
+  private cancelTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    this.closeTextEditor();
+    this.drawingTextEditHandler?.({ id: editor.id, text: "", action: "cancel" });
+  }
+
+  private closeTextEditor(): void {
+    const editor = this.textEditor;
+    if (!editor) return;
+    this.textEditor = null;
+    editor.element.remove();
   }
 
   private panByBars(bars: number): void {
@@ -621,6 +804,10 @@ export class NativeRenderer implements IChartRenderer {
 
   private registerInputs(): void {
     this.input.on("pointer:down", (event) => {
+      if (this.drawingScene.editingTextId) {
+        this.commitTextEditor();
+        return;
+      }
       this.host?.focus?.({ preventScroll: true });
       if (event.button === 0 && this.handleDrawingPointer("anchor", event.point)) return;
       const scale = this.scaleAt(event.point);
@@ -636,6 +823,7 @@ export class NativeRenderer implements IChartRenderer {
       this.updateCrosshair(event.point);
     });
     this.input.on("pointer:move", (event) => {
+      if (this.drawingScene.editingTextId) return;
       if (this.handleDrawingPointer("move", event.point)) {
         this.updateCrosshair(event.point);
         return;
@@ -660,6 +848,7 @@ export class NativeRenderer implements IChartRenderer {
       if (!this.axisDrag && !this.paneDrag) this.clearCrosshair();
     });
     this.input.on("pan", (event) => {
+      if (this.drawingScene.editingTextId) return;
       if (this.drawingScene.activeTool !== "cursor") return;
       if (this.axisDrag || this.paneDrag) return;
       if (event.phase === "change") {
@@ -667,6 +856,7 @@ export class NativeRenderer implements IChartRenderer {
       }
     });
     this.input.on("fling", (event) => {
+      if (this.drawingScene.editingTextId) return;
       if (this.drawingScene.activeTool !== "cursor") return;
       if (this.axisDrag || this.paneDrag) return;
       this.pan(
@@ -676,10 +866,12 @@ export class NativeRenderer implements IChartRenderer {
       );
     });
     this.input.on("zoom", (event) => {
+      if (this.drawingScene.editingTextId) return;
       if (event.source !== "wheel") return;
       this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);
     });
     this.input.on("pinch", (event) => {
+      if (this.drawingScene.editingTextId) return;
       if (event.phase === "start") {
         this.pinchScale = 1;
         return;
@@ -736,6 +928,7 @@ export class NativeRenderer implements IChartRenderer {
       if (!this.shouldRender(surface.id, from)) continue;
       this.backend.render(surface, frame, surface.id);
     }
+    this.syncTextEditor();
   }
 
   private shouldRender(layer: RenderLayer, from: RenderLayer): boolean {

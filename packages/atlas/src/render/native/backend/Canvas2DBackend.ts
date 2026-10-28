@@ -1096,6 +1096,7 @@ function paintDrawingPrimitive(
     const { left, top, right, bottom } = primitive.rect;
     if (primitive.fill && style.fillColor) {
       ctx.fillStyle = style.fillColor;
+      ctx.globalAlpha = alpha * (style.fillOpacity ?? 1);
       ctx.fillRect(left, top, right - left, bottom - top);
       ctx.globalAlpha = alpha;
     }
@@ -1111,7 +1112,9 @@ function paintDrawingPrimitive(
     ctx.ellipse(primitive.center.x, primitive.center.y, primitive.rx, primitive.ry, primitive.rotation, 0, Math.PI * 2);
     if (style.fillColor) {
       ctx.fillStyle = style.fillColor;
+      ctx.globalAlpha = alpha * (style.fillOpacity ?? 1);
       ctx.fill();
+      ctx.globalAlpha = alpha;
     }
     ctx.strokeStyle = style.color;
     ctx.lineWidth = Math.max(1, style.width);
@@ -1160,7 +1163,9 @@ function paintDrawingPrimitive(
     ctx.quadraticCurveTo(left, top, left + radius, top);
     ctx.closePath();
     ctx.fillStyle = style.fillColor ?? style.color;
+    ctx.globalAlpha = alpha * (style.fillOpacity ?? 1);
     ctx.fill();
+    ctx.globalAlpha = alpha;
     ctx.strokeStyle = style.color;
     ctx.stroke();
     ctx.fillStyle = style.textColor ?? frame.theme.text;
@@ -1171,7 +1176,7 @@ function paintDrawingPrimitive(
     return;
   }
   if (primitive.kind === "text") {
-    ctx.fillStyle = primitive.color ?? style.textColor ?? style.color;
+    ctx.fillStyle = primitive.color ?? style.textColor ?? frame.theme.text;
     ctx.font = `${style.textSize ?? 12}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = primitive.align;
     ctx.textBaseline = "bottom";

@@ -1,20 +1,16 @@
 import type { EngineOrchestrator } from "../engine/EngineOrchestrator.js";
-import type {
-  Drawing,
-  DrawingToolDefinition,
-  DrawingType,
-} from "../drawing/types.js";
-import { CURSOR_TOOL, drawingTool, isDrawingType } from "../drawing/tools.js";
+import type { Drawing, DrawingType } from "../drawing/types.js";
+import { CURSOR_TOOL, isDrawingType } from "../drawing/tools.js";
 import { DrawingService } from "../drawing/DrawingService.js";
 import type { AddDrawingOptions, DrawingPatch } from "../drawing/DrawingService.js";
-import type { RendererDrawingPointerEvent } from "../ports/IChartRenderer.js";
-
-export type DrawingTextResolver = (tool: DrawingToolDefinition) => string | null;
+import type {
+  RendererDrawingPointerEvent,
+  RendererTextEditEvent,
+} from "../ports/IChartRenderer.js";
 
 /** Public user-drawing surface. The rail/UI is external to the renderer. */
 export class DrawingsController {
   private readonly service = new DrawingService();
-  private textResolver: DrawingTextResolver | null = null;
 
   constructor(private readonly orchestrator: EngineOrchestrator) {}
 
@@ -34,15 +30,22 @@ export class DrawingsController {
     return this.setTool(CURSOR_TOOL);
   }
 
-  /** Optional UI hook for tools whose label is supplied by the user. */
-  setTextResolver(resolver: DrawingTextResolver | null): this {
-    this.textResolver = resolver;
-    return this;
-  }
-
   cancelPlacement(): this {
     if (this.service.cancelDraft()) this.changed();
     return this;
+  }
+
+  /** Open the inline editor for an existing text-bearing drawing. */
+  editText(id: string): this {
+    if (this.service.beginTextEdit(id)) this.changed();
+    return this;
+  }
+
+  handleTextEdit(event: RendererTextEditEvent): void {
+    if (this.service.editingText !== event.id) return;
+    if (event.action === "commit") this.service.commitTextEdit(event.text);
+    else this.service.cancelTextEdit();
+    this.changed();
   }
 
   /**
@@ -65,17 +68,6 @@ export class DrawingsController {
     }
 
     if (!event.anchor || !event.paneId) return;
-    const definition = drawingTool(tool);
-    const willComplete = this.service.draftAnchorCount + 1 >= definition.anchors;
-    if (willComplete && definition.requiresText && this.service.draftText === undefined) {
-      const text = this.textResolver?.(definition);
-      if (text === null) {
-        this.cancelPlacement();
-        return;
-      }
-      this.service.setDraftText(text ?? "");
-    }
-
     const previousTool = this.service.tool;
     this.service.placeAnchor(event.anchor, event.paneId);
     this.changed();

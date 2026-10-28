@@ -435,6 +435,13 @@ plot(ta.rsi(close, 14), "RSI")
     expect(backend.frames.at(-1)?.panes[0]?.scale.mode).toBe("percent");
     expect(backend.frames.at(-1)?.panes[0]?.scale.base).toBeGreaterThan(0);
 
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 2 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+    expect(backend.frames.at(-1)?.panes[0]?.scale.mode).toBe("percent");
+
     renderer.setScaleRange("main", 90, 110);
     renderer.flush();
     expect(backend.frames.at(-1)?.panes[0]?.scale).toMatchObject({

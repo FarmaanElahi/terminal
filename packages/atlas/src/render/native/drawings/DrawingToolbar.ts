@@ -269,15 +269,32 @@ export class DrawingSettingsToolbar {
     }));
     panel.appendChild(header);
 
-    for (const field of drawingSettingsSchema(drawing.type).fields) {
-      const row = document.createElement("label");
-      row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0;";
-      const name = document.createElement("span");
-      name.textContent = field.label;
-      name.style.cssText = `color:${theme.muted};`;
-      row.appendChild(name);
-      row.appendChild(this.control(field, drawing, true));
-      panel.appendChild(row);
+    const groups: Array<{ id: "line" | "fill" | "text" | "behavior"; label: string }> = [
+      { id: "line", label: "Line" },
+      { id: "fill", label: "Fill" },
+      { id: "text", label: "Text" },
+      { id: "behavior", label: "Behavior" },
+    ];
+    const fields = drawingSettingsSchema(drawing.type).fields;
+    for (const group of groups) {
+      const groupFields = fields.filter((field) => field.group === group.id);
+      if (groupFields.length === 0) continue;
+      const heading = document.createElement("div");
+      heading.textContent = group.label;
+      heading.style.cssText =
+        `margin:8px 0 3px;color:${theme.muted};font-size:9px;` +
+        `font-weight:600;letter-spacing:.08em;text-transform:uppercase;`;
+      panel.appendChild(heading);
+      for (const field of groupFields) {
+        const row = document.createElement("label");
+        row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin:5px 0;";
+        const name = document.createElement("span");
+        name.textContent = field.label;
+        name.style.cssText = `color:${theme.muted};`;
+        row.appendChild(name);
+        row.appendChild(this.control(field, drawing, true));
+        panel.appendChild(row);
+      }
     }
 
     panel.appendChild(

@@ -24,6 +24,29 @@ describe("RendererSettings", () => {
     expect(settings.priceLabels.lastPriceColor).toBeUndefined();
   });
 
+  it("exposes each setting through its own getter and setter", () => {
+    const settings = new RendererSettings();
+    settings.theme = "light";
+    settings.lastPriceLineVisible = false;
+    settings.lastPriceLabelVisible = false;
+    settings.lastPriceColor = "#000000";
+    settings.lastPriceLineStyle = "dashed";
+    settings.indicatorValuesVisible = false;
+
+    expect(settings.theme).toBe("light");
+    expect(settings.lastPriceLineVisible).toBe(false);
+    expect(settings.lastPriceLabelVisible).toBe(false);
+    expect(settings.lastPriceColor).toBe("#000000");
+    expect(settings.lastPriceLineStyle).toBe("dashed");
+    expect(settings.indicatorValuesVisible).toBe(false);
+    expect(settings.priceLabels).toMatchObject({
+      lastPriceLineVisible: false,
+      lastPriceColor: "#000000",
+      lastPriceLineStyle: "dashed",
+      indicatorValuesVisible: false,
+    });
+  });
+
   it("round-trips through JSON", () => {
     const source = new RendererSettings({
       theme: "light",

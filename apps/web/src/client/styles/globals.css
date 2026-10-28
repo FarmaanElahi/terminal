@@ -182,3 +182,13 @@
   }
 }
 
+
+/* ─── Vela chart text ────────────────────────────────────────────── */
+/* Vela's legend/axis chrome hardcodes a system font; keep it on the app font. */
+[data-vela-pane] {
+  font-family: var(--font-sans) !important;
+}
+
+.vela-axis-btn {
+  font-family: var(--font-sans) !important;
+}

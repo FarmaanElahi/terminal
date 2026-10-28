@@ -3,53 +3,70 @@ import type { PaneState } from "../types.js";
 
 const MAIN_PANE_ID = "main";
 
+interface PaneFlags {
+  collapsed: boolean;
+  maximized: boolean;
+}
+
 /**
- * Pane surface. The current slice has one main pane; split layouts, heights,
- * and per-pane scales arrive with the pane capability.
+ * Pane surface. It reflects the renderer's current pane layout and keeps the
+ * per-pane chrome state keyed by pane id.
  */
 export class PaneController {
-  private collapsed = false;
-  private maximized = false;
+  private readonly states = new Map<string, PaneFlags>();
 
   constructor(private readonly orchestrator: EngineOrchestrator) {}
 
   list(): readonly PaneState[] {
-    return [
-      {
-        id: MAIN_PANE_ID,
-        collapsed: this.collapsed,
-        maximized: this.maximized,
-      },
-    ];
+    return this.paneIds().map((id) => ({
+      id,
+      ...this.flags(id),
+    }));
   }
 
   collapse(id = MAIN_PANE_ID, collapsed = true): this {
     this.assertPane(id);
-    if (this.collapsed === collapsed) return this;
-    this.collapsed = collapsed;
+    const flags = this.flags(id);
+    if (flags.collapsed === collapsed) return this;
+    flags.collapsed = collapsed;
     this.changed();
     return this;
   }
 
   maximize(id = MAIN_PANE_ID, maximized = true): this {
     this.assertPane(id);
-    if (this.maximized === maximized) return this;
-    this.maximized = maximized;
+    const flags = this.flags(id);
+    if (flags.maximized === maximized) return this;
+    flags.maximized = maximized;
     this.changed();
     return this;
   }
 
   reset(id = MAIN_PANE_ID): this {
     this.assertPane(id);
-    if (!this.collapsed && !this.maximized) return this;
-    this.collapsed = false;
-    this.maximized = false;
+    const flags = this.flags(id);
+    if (!flags.collapsed && !flags.maximized) return this;
+    flags.collapsed = false;
+    flags.maximized = false;
     this.changed();
     return this;
   }
 
+  private paneIds(): string[] {
+    const panes = this.orchestrator.rendererLayout()?.panes ?? [];
+    return panes.length ? panes.map((pane) => pane.id) : [MAIN_PANE_ID];
+  }
+
+  private flags(id: string): PaneFlags {
+    const existing = this.states.get(id);
+    if (existing) return existing;
+    const flags = { collapsed: false, maximized: false };
+    this.states.set(id, flags);
+    return flags;
+  }
+
   private assertPane(id: string): void {
-    if (id !== MAIN_PANE_ID) throw new Error(`Unknown pane "${id}"`);
+    if (!this.paneIds().includes(id)) throw new Error(`Unknown pane "${id}"`);
   }
 
   private changed(): void {

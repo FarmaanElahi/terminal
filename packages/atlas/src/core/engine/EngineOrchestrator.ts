@@ -5,7 +5,12 @@ import {
   RENDER_LAYER_ALL,
   RENDER_LAYER_GRID,
 } from "../ports/IChartRenderer.js";
-import type { ChartState, IChartRenderer, RenderInvalidation } from "../ports/IChartRenderer.js";
+import type {
+  ChartState,
+  IChartRenderer,
+  RendererLayout,
+  RenderInvalidation,
+} from "../ports/IChartRenderer.js";
 import type { MarketDataFeed } from "../ports/MarketDataFeed.js";
 import type {
   ExecutionHandlers,
@@ -213,6 +218,11 @@ export class EngineOrchestrator {
 
   indicatorHandles(): readonly IndicatorHandle[] {
     return [...this.handles.values()];
+  }
+
+  /** Current renderer-owned pane layout, when the renderer exposes one. */
+  rendererLayout(): RendererLayout | null {
+    return this.renderer.getLayout?.() ?? null;
   }
 
   removeIndicator(id: string): void {

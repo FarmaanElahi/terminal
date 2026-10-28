@@ -231,6 +231,14 @@ describe("NativeRenderer", () => {
     expect(frame?.panes[1]?.kind).toBe("study");
     expect(frame?.indicators[0]?.paneId).toContain("study:");
     expect(Number.isFinite(frame?.panes[1]?.scale.min ?? Number.NaN)).toBe(true);
+
+    const layout = renderer.getLayout();
+    expect(layout.panes.map((pane) => pane.id)).toEqual(["main", "study:native-1"]);
+    expect(layout.panes[1]?.studyIds).toEqual(["native-1"]);
+    expect(layout.panes[1]?.scales[0]).toMatchObject({
+      mode: "price",
+      format: "number",
+    });
     engine.destroy();
   });
 
@@ -418,6 +426,16 @@ plot(ta.rsi(close, 14), "RSI")
     engine.destroy();
   });
 
+  it("reports pane, study, and hit-testing capabilities", () => {
+    const renderer = new NativeRenderer(new FakeBackend());
+    expect(renderer.capabilities).toMatchObject({
+      panes: true,
+      studies: true,
+      hitTesting: true,
+    });
+    renderer.destroy();
+  });
+
   it("supports price, percent, and log pane scale controls", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);
@@ -434,6 +452,10 @@ plot(ta.rsi(close, 14), "RSI")
     expect(renderer.getScaleMode("main")).toBe("percent");
     expect(backend.frames.at(-1)?.panes[0]?.scale.mode).toBe("percent");
     expect(backend.frames.at(-1)?.panes[0]?.scale.base).toBeGreaterThan(0);
+    expect(renderer.getLayout().panes[0]?.scales[0]).toMatchObject({
+      mode: "percent",
+      format: "percent",
+    });
 
     renderer.render(
       { bars: MANY_BARS, visibleRange: null, revision: 2 },

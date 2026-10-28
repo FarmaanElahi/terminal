@@ -14,6 +14,8 @@ import type {
   RendererCapabilities,
   RendererEventMap,
   RendererLayout,
+  RendererPaneLayout,
+  RendererPaneScale,
   RendererScaleMode,
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
@@ -83,14 +85,14 @@ export class NativeRenderer implements IChartRenderer {
     clearCrosshair: () => this.clearCrosshair(),
   });
   readonly capabilities: RendererCapabilities = {
-    panes: false,
+    panes: true,
     axes: true,
     series: true,
-    studies: false,
+    studies: true,
     drawings: false,
     alerts: false,
     crosshair: true,
-    hitTesting: false,
+    hitTesting: true,
     labels: true,
   };
 
@@ -101,6 +103,7 @@ export class NativeRenderer implements IChartRenderer {
   private readonly scheduler = new Scheduler(() => this.renderFrame());
   private readonly coords = new CoordinateSystem();
   private readonly indicators = new Map<string, NativeIndicatorScene>();
+  private readonly paneIndicators = new Map<string, NativeIndicatorScene>();
   private readonly scales = new PaneScales();
   private readonly nativeData = new Map<string, unknown>();
   private viewport: ViewportState = defaultViewport();
@@ -260,7 +263,8 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   getLayout(): RendererLayout {
-    return this.layout ?? computeChartLayout(this.size.width, this.size.height);
+    const layout = this.layout ?? computeChartLayout(this.size.width, this.size.height);
+    return { ...layout, panes: this.buildPaneLayouts(layout) };
   }
 
   paneAt(point: { x: number; y: number }): string | null {
@@ -281,11 +285,67 @@ export class NativeRenderer implements IChartRenderer {
     return { paneId, scaleId: `${paneId}:right`, side: "right" };
   }
 
+  private buildPaneLayouts(layout: RendererLayout): RendererPaneLayout[] {
+    const main = this.buildPaneLayout("main", layout.main, true, layout);
+    const studies = layout.studyPanes.map((pane) =>
+      this.buildPaneLayout(
+        pane.id,
+        { top: pane.top, bottom: pane.bottom, height: pane.height },
+        false,
+        layout,
+      ),
+    );
+    return [main, ...studies];
+  }
+
+  private buildPaneLayout(
+    paneId: string,
+    rect: { top: number; bottom: number; height: number },
+    main: boolean,
+    layout: RendererLayout,
+  ): RendererPaneLayout {
+    const scale = this.scales.get(paneId) ?? { min: 0, max: 1 };
+    const mode = this.scales.getMode(paneId);
+    const percent = mode === "percent" || scale.mode === "percent";
+    const scaleLayout: RendererPaneScale = {
+      id: `${paneId}:right`,
+      side: "right",
+      mode: percent ? "percent" : "price",
+      log: scale.log === true,
+      min: scale.min,
+      max: scale.max,
+      domain: main ? "price" : "ratio",
+      format: percent ? "percent" : main ? "price" : "number",
+      axisVisible: true,
+      axisX: layout.plotRight,
+      axisWidth: layout.priceAxisW,
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+    };
+    const indicator = this.paneIndicators.get(paneId);
+    return {
+      id: paneId,
+      main,
+      collapsed: false,
+      visible: true,
+      studyIds: indicator ? [indicator.id] : [],
+      scales: [scaleLayout],
+      plotLeft: 0,
+      plotRight: layout.plotRight,
+      top: rect.top,
+      bottom: rect.bottom,
+      height: rect.height,
+    };
+  }
+
   mountIndicator(model: RendererIndicatorModel): RendererIndicatorHandle {
-    this.indicators.set(model.id, {
+    const scene = {
       ...model,
       paneId: model.overlay || model.paneHint === "price" ? "main" : `study:${model.id}`,
-    });
+    };
+    this.indicators.set(model.id, scene);
+    this.paneIndicators.set(scene.paneId, scene);
     this.recomputeLayout();
     if (this.lastState) {
       this.recalculateScales(this.lastState);
@@ -307,6 +367,9 @@ export class NativeRenderer implements IChartRenderer {
   removeIndicator(handle: RendererIndicatorHandle): void {
     const model = this.indicators.get(handle.id);
     if (!this.indicators.delete(handle.id)) return;
+    if (model && this.paneIndicators.get(model.paneId)?.id === handle.id) {
+      this.paneIndicators.delete(model.paneId);
+    }
     if (model && model.paneId !== "main") {
       this.scales.remove(model.paneId);
       this.paneHeights.delete(model.paneId);

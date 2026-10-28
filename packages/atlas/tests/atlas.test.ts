@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Atlas } from "../src/Atlas.js";
 import type { AtlasEventMap } from "../src/core/util/events.js";
 import type { ScriptingEngine } from "../src/core/ports/ScriptingEngine.js";
+import type { RendererLayout } from "../src/core/ports/IChartRenderer.js";
 import type { Bar } from "../src/core/types.js";
+import { computeChartLayout } from "../src/render/native/core/layout.js";
 import {
   asElement,
   clearFakeDom,
@@ -19,6 +21,21 @@ const BARS: readonly Bar[] = [
   { t: 1_700_000_060_000, o: 101, h: 103, l: 100, c: 102, v: 11 },
   { t: 1_700_000_120_000, o: 102, h: 104, l: 101, c: 103, v: 12 },
 ];
+
+class LayoutRenderer extends FakeRenderer {
+  getLayout(): RendererLayout {
+    const base = computeChartLayout(800, 600, [{ id: "study:a", title: "A" }]);
+    const main = base.panes[0];
+    if (!main) throw new Error("missing main pane");
+    return {
+      ...base,
+      panes: [
+        main,
+        { ...main, id: "study:a", main: false, studyIds: ["a"] },
+      ],
+    };
+  }
+}
 
 function fakeEngine(): ScriptingEngine {
   return {
@@ -115,6 +132,21 @@ describe("Atlas entry", () => {
       { id: "main", collapsed: false, maximized: false },
     ]);
     expect(changes).toEqual([1, 1, 1]);
+  });
+
+  it("lists study panes from the renderer layout", async () => {
+    const atlas = new Atlas(
+      asElement(dom.document.createElement("div")),
+      { data: BARS },
+      { renderer: new LayoutRenderer(), dataFeed: new FakeFeed(BARS) },
+    );
+    await atlas.ready();
+
+    expect(atlas.panes.list().map((pane) => pane.id)).toEqual(["main", "study:a"]);
+    atlas.panes.collapse("study:a");
+    expect(atlas.panes.list().find((pane) => pane.id === "study:a")?.collapsed).toBe(true);
+    expect(() => atlas.panes.collapse("missing")).toThrow('Unknown pane "missing"');
+    atlas.destroy();
   });
 
   it("keeps drawings and replay in the engine, not in the renderer", async () => {

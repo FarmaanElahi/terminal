@@ -17,9 +17,96 @@ export const DEFAULT_TIMEFRAME = "1D";
 /** The terminal's UI font (styles/globals.css sets `--font-sans` to Inter). */
 const FONT_FAMILY = '"Inter", ui-sans-serif, system-ui, sans-serif';
 
+/** App theme tokens mapped onto Vela's seven theme fields. */
+export interface ChartThemeTokens {
+  background: string;
+  foreground: string;
+  muted: string;
+  border: string;
+  fontFamily: string;
+}
+
+function channelHex(value: number): string {
+  return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0");
+}
+
+function oklchToHex(lightness: number, chroma: number, hue: number): string {
+  const h = (hue * Math.PI) / 180;
+  const a = chroma * Math.cos(h);
+  const b = chroma * Math.sin(h);
+  const lPrime = lightness + 0.3963377774 * a + 0.2158037573 * b;
+  const mPrime = lightness - 0.1055613458 * a - 0.0638541728 * b;
+  const sPrime = lightness - 0.0894841775 * a - 1.291485548 * b;
+  const l = lPrime ** 3;
+  const m = mPrime ** 3;
+  const s = sPrime ** 3;
+  const linear = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  const gamma = (value: number) => (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055);
+  return `#${linear.map((value) => channelHex(gamma(value) * 255)).join("")}`;
+}
+
+/** Vela's parser accepts hex/rgb only; app tokens are oklch. */
+export function cssColorToHex(input: string): string | null {
+  const color = input.trim();
+  if (!color) return null;
+
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color);
+  if (hex?.[1]) {
+    const value = hex[1].length === 3 ? hex[1].split("").map((part) => part + part).join("") : hex[1].slice(0, 6);
+    return `#${value.toLowerCase()}`;
+  }
+
+  const rgb = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(color);
+  if (rgb?.[1] && rgb[2] && rgb[3]) {
+    return `#${channelHex(Number(rgb[1]))}${channelHex(Number(rgb[2]))}${channelHex(Number(rgb[3]))}`;
+  }
+
+  const oklch = /^oklch\(\s*([\d.]+)%?\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*[\d.]+)?\s*\)$/i.exec(color);
+  if (oklch?.[1] && oklch[2] && oklch[3]) {
+    const lightness = oklch[1].endsWith("%") ? Number(oklch[1].slice(0, -1)) / 100 : Number(oklch[1]);
+    return oklchToHex(lightness, Number(oklch[2]), Number(oklch[3]));
+  }
+
+  return null;
+}
+
+function readToken(mode: "dark" | "light", token: string): string {
+  if (typeof document === "undefined" || !document.body) return "";
+  const probe = document.createElement("div");
+  probe.className = mode === "light" ? "light" : "dark";
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none";
+  document.body.appendChild(probe);
+  const value = getComputedStyle(probe).getPropertyValue(token).trim();
+  probe.remove();
+  return value;
+}
+
+export function buildVelaTheme(mode: "dark" | "light", tokens: ChartThemeTokens): VelaTheme {
+  const fallback = mode === "light" ? LIGHT_THEME : DARK_THEME;
+  return {
+    background: cssColorToHex(tokens.background) ?? fallback.background,
+    textColor: cssColorToHex(tokens.foreground) ?? fallback.textColor,
+    gridColor: cssColorToHex(tokens.muted) ?? fallback.gridColor,
+    borderColor: cssColorToHex(tokens.border) ?? fallback.borderColor,
+    upColor: "#089981",
+    downColor: "#f23645",
+    fontFamily: tokens.fontFamily || FONT_FAMILY,
+  };
+}
+
 /** Vela does not persist its theme; the app's layout store is the source. */
 export function velaTheme(mode: "dark" | "light"): VelaTheme {
-  return { ...(mode === "light" ? LIGHT_THEME : DARK_THEME), fontFamily: FONT_FAMILY };
+  return buildVelaTheme(mode, {
+    background: readToken(mode, "--background"),
+    foreground: readToken(mode, "--foreground"),
+    muted: readToken(mode, "--muted"),
+    border: readToken(mode, "--border"),
+    fontFamily: readToken(mode, "--font-sans"),
+  });
 }
 
 /**
@@ -70,7 +157,7 @@ export const VELA_WORKSPACE_OPTIONS: VelaWorkspaceOptions = {
   persist: true,
   live: true,
   nativeBackend: "canvas2d",
-  theme: velaTheme("dark"),
+  theme: { ...DARK_THEME, fontFamily: FONT_FAMILY },
   animations: VELA_FEEL,
   providers: {
     upstox: () => new UpstoxProvider(),

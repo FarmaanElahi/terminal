@@ -56,7 +56,15 @@ function devicePixelRatio(): number {
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
   readonly input = new InputController();
-  private readonly keyboard: KeyboardController;
+  private readonly keyboard = new KeyboardController({
+    panByBars: (bars) => this.panByBars(bars),
+    zoomByStep: (direction) => this.zoomByStep(direction),
+    stepCrosshair: (delta) => this.stepCrosshair(delta),
+    jumpToEdge: (edge) => this.jumpToEdge(edge),
+    resetView: () => this.resetView(),
+    scrollToRealtime: () => this.scrollToRealtime(),
+    clearCrosshair: () => this.clearCrosshair(),
+  });
   readonly capabilities: RendererCapabilities = {
     panes: false,
     axes: true,
@@ -93,15 +101,6 @@ export class NativeRenderer implements IChartRenderer {
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
-    this.keyboard = new KeyboardController({
-      panByBars: (bars) => this.panByBars(bars),
-      zoomByStep: (direction) => this.zoomByStep(direction),
-      stepCrosshair: (delta) => this.stepCrosshair(delta),
-      jumpToEdge: (edge) => this.jumpToEdge(edge),
-      resetView: () => this.resetView(),
-      scrollToRealtime: () => this.scrollToRealtime(),
-      clearCrosshair: () => this.clearCrosshair(),
-    });
     this.registerInputs();
   }
 

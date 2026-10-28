@@ -426,6 +426,40 @@ plot(ta.rsi(close, 14), "RSI")
     engine.destroy();
   });
 
+  it("configures last-price and indicator value labels", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    expect(renderer.getPriceLabelOptions()).toMatchObject({
+      lastPriceLineVisible: true,
+      lastPriceLabelVisible: true,
+      indicatorValuesVisible: true,
+    });
+    renderer.setPriceLabelOptions({
+      lastPriceLineVisible: false,
+      lastPriceLabelVisible: false,
+      lastPriceColor: "#123456",
+      lastPriceLineStyle: "dotted",
+      indicatorValuesVisible: false,
+    });
+    renderer.flush();
+    expect(backend.frames.at(-1)?.labels).toEqual({
+      lastPriceLineVisible: false,
+      lastPriceLabelVisible: false,
+      lastPriceColor: "#123456",
+      lastPriceLineStyle: "dotted",
+      indicatorValuesVisible: false,
+    });
+    renderer.destroy();
+  });
+
   it("reports pane, study, and hit-testing capabilities", () => {
     const renderer = new NativeRenderer(new FakeBackend());
     expect(renderer.capabilities).toMatchObject({

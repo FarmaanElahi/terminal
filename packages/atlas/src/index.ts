@@ -39,6 +39,7 @@ export type {
   RendererPaneLayout,
   RendererPaneRect,
   RendererPaneScale,
+  RendererPriceLabelOptions,
   RendererPoint,
   RendererRect,
   RendererScaleHit,

@@ -114,7 +114,7 @@ export function anchorPlot(key: string, title: string, length: number, level: nu
         title,
         values: new Array<number>(length).fill(level),
         color: transp(NEUTRAL, 100),
-        display: { pane: false, legend: false, dataWindow: false },
+        display: { pane: false, priceScale: false, legend: false, dataWindow: false },
     };
 }
 

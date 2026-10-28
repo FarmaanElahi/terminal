@@ -1,4 +1,8 @@
-import type { ChartState, RendererLayout } from "../../../core/ports/IChartRenderer.js";
+import type {
+  ChartState,
+  RendererLayout,
+  RendererPriceLabelOptions,
+} from "../../../core/ports/IChartRenderer.js";
 import type { RendererIndicatorModel } from "../../../core/indicator/renderer.js";
 import type {
   CoordinateSystem,
@@ -31,6 +35,7 @@ export interface NativeFrame {
   panes: readonly NativePane[];
   indicators: readonly NativeIndicatorScene[];
   nativeData: ReadonlyMap<string, unknown>;
+  labels: RendererPriceLabelOptions;
   crosshair: NativeCrosshair | null;
 }
 

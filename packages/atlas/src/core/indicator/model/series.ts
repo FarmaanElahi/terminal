@@ -99,6 +99,11 @@ interface SeriesBase {
     display?: SeriesDisplay;
     /** `force_overlay` → render on the price pane regardless of the indicator's pane. */
     overlay?: boolean;
+    /**
+     * Show this series' latest finite value as an axis chip. Defaults to `true`;
+     * set `false` for a plot that should not contribute a last-value label.
+     */
+    showLastValue?: boolean;
 }
 
 export interface LineLikeSeries extends SeriesBase {

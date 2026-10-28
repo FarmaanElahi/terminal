@@ -13,6 +13,10 @@ import type {
   VolumeLayerData,
 } from "../../../core/indicator/model/volume-layers.js";
 import { formatTimeLabel } from "../painters/projection.js";
+import {
+  indicatorValueLabels,
+  lastBarValue,
+} from "../painters/axis-labels.js";
 import type {
   NativeFrame,
   NativeIndicatorScene,
@@ -100,6 +104,7 @@ export class Canvas2DBackend implements IRenderBackend {
           paintVolume(ctx, frame, pane);
           paintCandles(ctx, frame, pane, surface.dpr);
           paintVpvr(ctx, frame, pane);
+          paintLastPrice(ctx, frame, pane);
         }
         ctx.restore();
       }
@@ -224,6 +229,125 @@ function paintAxes(ctx: CanvasRenderingContext2D, frame: NativeFrame, _width: nu
     if (tick.x <= 8 || tick.x >= plotRight - 8) continue;
     ctx.fillText(tick.label, tick.x, plotBottom + 6);
   }
+
+  paintAxisValueLabels(ctx, frame);
+}
+
+function paintLastPrice(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  pane: NativePane,
+): void {
+  if (!frame.labels.lastPriceLineVisible) return;
+  const last = lastBarValue(frame.state.bars);
+  if (last === null) return;
+  const y = frame.coords.priceToY(last, pane.scale, pane.bounds);
+  if (y < pane.bounds.top || y > pane.bounds.top + pane.bounds.height) return;
+  const bar = frame.state.bars[frame.state.bars.length - 1];
+  if (!bar) return;
+  const color = frame.labels.lastPriceColor ??
+    (bar.c >= bar.o ? frame.theme.up : frame.theme.down);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1;
+  setDash(ctx, frame.labels.lastPriceLineStyle);
+  ctx.beginPath();
+  ctx.moveTo(0, Math.round(y) + 0.5);
+  ctx.lineTo(frame.layout.plotRight, Math.round(y) + 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function paintAxisValueLabels(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+): void {
+  const { layout, theme } = frame;
+  const axisX = layout.plotRight;
+  const axisWidth = layout.priceAxisW;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(axisX, layout.main.top, axisWidth, layout.plotBottom - layout.main.top);
+  ctx.clip();
+
+  if (frame.labels.indicatorValuesVisible) {
+    for (const pane of frame.panes) {
+      const labels = indicatorValueLabels(
+        frame.indicators,
+        pane.id,
+        theme.up,
+        theme.down,
+      );
+      for (const label of labels) {
+        const y = frame.coords.priceToY(label.value, pane.scale, pane.bounds);
+        if (y < pane.bounds.top + 7 || y > pane.bounds.top + pane.bounds.height - 7) continue;
+        paintAxisChip(ctx, frame, axisX, axisWidth, y, label.value, pane.scale, label.color, false);
+      }
+    }
+  }
+
+  if (frame.labels.lastPriceLabelVisible) {
+    const last = lastBarValue(frame.state.bars);
+    const pricePane = frame.panes.find((pane) => pane.kind === "price");
+    const bar = frame.state.bars[frame.state.bars.length - 1];
+    if (last !== null && pricePane && bar) {
+      const y = frame.coords.priceToY(last, pricePane.scale, pricePane.bounds);
+      if (y >= pricePane.bounds.top && y <= pricePane.bounds.top + pricePane.bounds.height) {
+        const color = frame.labels.lastPriceColor ??
+          (bar.c >= bar.o ? theme.up : theme.down);
+        paintAxisChip(
+          ctx,
+          frame,
+          axisX,
+          axisWidth,
+          clamp(y, pricePane.bounds.top + 9, pricePane.bounds.top + pricePane.bounds.height - 9),
+          last,
+          pricePane.scale,
+          color,
+          true,
+        );
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+function paintAxisChip(
+  ctx: CanvasRenderingContext2D,
+  frame: NativeFrame,
+  axisX: number,
+  axisWidth: number,
+  y: number,
+  value: number,
+  scale: PriceScale,
+  color: string,
+  filled: boolean,
+): void {
+  const chipWidth = Math.max(48, axisWidth - 10);
+  const chipHeight = filled ? 18 : 14;
+  const left = axisX + 5;
+  const top = y - chipHeight / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(axisX, top - 2, axisWidth, chipHeight + 4);
+  ctx.clip();
+  ctx.fillStyle = filled ? color : frame.theme.chip;
+  ctx.fillRect(left, top, chipWidth, chipHeight);
+  if (!filled) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(left + 0.5, top + 0.5, chipWidth - 1, chipHeight - 1);
+  }
+  ctx.fillStyle = filled ? frame.theme.chipText : color;
+  ctx.font = filled
+    ? "600 10.5px ui-sans-serif, system-ui, -apple-system, sans-serif"
+    : "600 9.5px ui-sans-serif, system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(formatPrice(value, scale), left + chipWidth / 2, y);
+  ctx.restore();
 }
 
 function paintIndicators(

@@ -16,6 +16,7 @@ import type {
   RendererLayout,
   RendererPaneLayout,
   RendererPaneScale,
+  RendererPriceLabelOptions,
   RendererScaleMode,
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
@@ -119,6 +120,12 @@ export class NativeRenderer implements IChartRenderer {
   private crosshair: NativeCrosshair | null = null;
   private pinchScale = 1;
   private readonly paneHeights = new Map<string, number>();
+  private labelOptions: RendererPriceLabelOptions = {
+    lastPriceLineVisible: true,
+    lastPriceLabelVisible: true,
+    lastPriceLineStyle: "dashed",
+    indicatorValuesVisible: true,
+  };
   private axisDrag: {
     paneId: string;
     startY: number;
@@ -233,6 +240,15 @@ export class NativeRenderer implements IChartRenderer {
   /** Apply one pinch step around its midpoint. */
   pinch(factor: number, anchorX: number): void {
     this.zoom(factor, anchorX);
+  }
+
+  setPriceLabelOptions(options: Partial<RendererPriceLabelOptions>): void {
+    this.labelOptions = { ...this.labelOptions, ...options };
+    if (this.lastState) this.render(this.lastState, RENDER_LAYER_GRID);
+  }
+
+  getPriceLabelOptions(): RendererPriceLabelOptions {
+    return { ...this.labelOptions };
   }
 
   setScaleMode(paneId: string, mode: RendererScaleMode): void {
@@ -588,6 +604,7 @@ export class NativeRenderer implements IChartRenderer {
       panes,
       indicators: [...this.indicators.values()],
       nativeData: this.nativeData,
+      labels: this.labelOptions,
       crosshair: this.crosshair,
     };
     for (const surface of this.layers) {

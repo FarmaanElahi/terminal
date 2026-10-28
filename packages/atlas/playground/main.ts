@@ -10,7 +10,9 @@ const pineSources = new PineSourceLibrary().set(
   `//@version=6
 indicator("Pine SMA", overlay=true)
 len = input.int(20, "Length")
-plot(ta.sma(close, len), "SMA", color=color.orange)
+fast = plot(ta.sma(close, 8), "Fast", color=color.orange)
+slow = plot(ta.sma(close, len), "Slow", color=color.blue)
+fill(fast, slow, color.new(color.blue, 85))
 `,
 );
 

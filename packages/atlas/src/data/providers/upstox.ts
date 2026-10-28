@@ -27,7 +27,7 @@ import type {
 import type { ProviderSubscriptionOptions } from "../../core/ports/MarketDataProvider.js";
 import { ProviderError } from "../../core/ports/MarketDataProvider.js";
 import { formatTimeframe } from "../../core/timeframe.js";
-import { normalizeBars } from "../../core/data/normalize.js";
+import { normalizeBars } from "../utils/normalize.js";
 
 const REST_BASE = "https://api.upstox.com/v3/historical-candle";
 const INTRADAY_BASE = "https://api.upstox.com/v3/historical-candle/intraday";

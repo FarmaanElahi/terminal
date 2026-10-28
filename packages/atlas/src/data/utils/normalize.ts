@@ -1,4 +1,4 @@
-import type { Bar } from "../types.js";
+import type { Bar } from "../../core/types.js";
 
 /** Validate, de-duplicate by open time, and sort provider bars. */
 export function normalizeBars(bars: readonly Bar[]): Bar[] {

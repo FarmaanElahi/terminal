@@ -23,7 +23,7 @@ import type {
 import type { ProviderSubscriptionOptions } from "../../core/ports/MarketDataProvider.js";
 import { ProviderError } from "../../core/ports/MarketDataProvider.js";
 import { formatTimeframe } from "../../core/timeframe.js";
-import { normalizeBars } from "../../core/data/normalize.js";
+import { normalizeBars } from "../utils/normalize.js";
 
 const REST_BASE = "https://data-api.binance.vision/api/v3";
 const WS_BASE = "wss://data-stream.binance.vision/ws";

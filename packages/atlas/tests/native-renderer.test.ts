@@ -180,6 +180,33 @@ describe("NativeRenderer", () => {
     renderer.destroy();
   });
 
+  it("detaches keyboard input on unmount", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+    const frames = backend.frames.length;
+
+    renderer.unmount();
+    (container as unknown as FakeElement).dispatch("keydown", {
+      key: "ArrowLeft",
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault: vi.fn(),
+    });
+    renderer.flush();
+
+    expect(backend.frames.length).toBe(frames);
+    renderer.destroy();
+  });
+
   it("pans, zooms, and pinches the viewport", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

@@ -56,7 +56,7 @@ function devicePixelRatio(): number {
 export class NativeRenderer implements IChartRenderer {
   readonly name = "native";
   readonly input = new InputController();
-  private keyboard: KeyboardController | null = null;
+  private readonly keyboard: KeyboardController;
   readonly capabilities: RendererCapabilities = {
     panes: false,
     axes: true,
@@ -93,6 +93,15 @@ export class NativeRenderer implements IChartRenderer {
 
   constructor(backend: IRenderBackend = new Canvas2DBackend()) {
     this.backend = backend;
+    this.keyboard = new KeyboardController({
+      panByBars: (bars) => this.panByBars(bars),
+      zoomByStep: (direction) => this.zoomByStep(direction),
+      stepCrosshair: (delta) => this.stepCrosshair(delta),
+      jumpToEdge: (edge) => this.jumpToEdge(edge),
+      resetView: () => this.resetView(),
+      scrollToRealtime: () => this.scrollToRealtime(),
+      clearCrosshair: () => this.clearCrosshair(),
+    });
     this.registerInputs();
   }
 
@@ -114,6 +123,13 @@ export class NativeRenderer implements IChartRenderer {
     if (overlay) this.input.attach(overlay.canvas);
     this.registerKeyboard(container);
     this.layout = computeChartLayout(size.width, size.height);
+  }
+
+  /** Detach host listeners without destroying the layer surfaces. */
+  unmount(): void {
+    this.keyboard.detach();
+    this.input.detach();
+    this.host = null;
   }
 
   resize(size: RendererSize): void {
@@ -292,8 +308,7 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   destroy(): void {
-    this.keyboard?.detach();
-    this.keyboard = null;
+    this.unmount();
     this.input.destroy();
     this.scheduler.cancel();
     for (const surface of this.layers) {
@@ -307,16 +322,6 @@ export class NativeRenderer implements IChartRenderer {
   private registerKeyboard(container: HTMLElement): void {
     if (container.tabIndex < 0) container.tabIndex = 0;
     this.host = container;
-    this.keyboard?.detach();
-    this.keyboard = new KeyboardController({
-      panByBars: (bars) => this.panByBars(bars),
-      zoomByStep: (direction) => this.zoomByStep(direction),
-      stepCrosshair: (delta) => this.stepCrosshair(delta),
-      jumpToEdge: (edge) => this.jumpToEdge(edge),
-      resetView: () => this.resetView(),
-      scrollToRealtime: () => this.scrollToRealtime(),
-      clearCrosshair: () => this.clearCrosshair(),
-    });
     this.keyboard.attach(container);
   }
 

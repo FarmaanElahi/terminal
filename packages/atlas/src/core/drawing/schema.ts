@@ -73,7 +73,16 @@ export function drawingSettingsSchema(type: DrawingType): DrawingSettingsSchema 
     });
   }
 
-  if (category === "channels" || category === "shapes" || category === "annotations") {
+  const fillable =
+    category === "channels" ||
+    category === "shapes" ||
+    type === "note" ||
+    type === "callout" ||
+    type === "comment" ||
+    type === "price-note" ||
+    type === "price-level" ||
+    type === "signpost";
+  if (fillable) {
     fields.push({
       path: "style.fillColor",
       label: "Fill color",
@@ -90,7 +99,7 @@ export function drawingSettingsSchema(type: DrawingType): DrawingSettingsSchema 
     });
   }
 
-  if (text) {
+  if (text || type === "price-note" || type === "price-level") {
     fields.push({
       path: "style.textColor",
       label: "Text color",

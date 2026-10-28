@@ -661,6 +661,86 @@ plot(ta.rsi(close, 14), "RSI")
     renderer.destroy();
   });
 
+  it("selects and drags a drawing body", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+    const first = MANY_BARS[200];
+    const second = MANY_BARS[220];
+    if (!first || !second) throw new Error("missing bars");
+    renderer.drawings.setScene({
+      drawings: [
+        {
+          id: "trend-1",
+          type: "trendline",
+          paneId: "main",
+          anchors: [
+            { time: first.t, price: first.c },
+            { time: second.t, price: second.c },
+          ],
+          style: { color: "#2962ff", width: 2, lineStyle: "solid" },
+          visible: true,
+          locked: false,
+          zOrder: 0,
+        },
+      ],
+      preview: null,
+      selectedId: null,
+      hoveredId: null,
+      activeTool: "cursor",
+      editingTextId: null,
+    });
+    renderer.flush();
+
+    const frame = backend.frames.at(-1);
+    if (!frame) throw new Error("missing frame");
+    const x1 = frame.coords.timeToX(first.t);
+    const x2 = frame.coords.timeToX(second.t);
+    const y1 = frame.coords.priceToY(first.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
+    const y2 = frame.coords.priceToY(second.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
+    const overlay = (container as unknown as FakeElement).children.at(-1);
+    const pointer = (x: number, y: number, buttons: number) => ({
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      buttons,
+      clientX: x,
+      clientY: y,
+      timeStamp: 0,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      pressure: 0,
+      tiltX: 0,
+      tiltY: 0,
+      preventDefault: () => undefined,
+    });
+    const selections: Array<string | null> = [];
+    const edits: Array<{ id: string; anchors: readonly { time: number; price: number }[] }> = [];
+    renderer.drawings.setSelectionHandler((id) => selections.push(id));
+    renderer.drawings.setEditHandler((event) => {
+      if (event.patch.anchors) edits.push({ id: event.id, anchors: event.patch.anchors });
+    });
+
+    const midX = (x1 + x2) / 2;
+    const midY = (y1 + y2) / 2;
+    overlay?.dispatch("pointerdown", pointer(midX, midY, 1));
+    overlay?.dispatch("pointermove", pointer(midX + 30, midY + 12, 1));
+    overlay?.dispatch("pointerup", pointer(midX + 30, midY + 12, 0));
+    expect(selections).toEqual(["trend-1"]);
+    expect(edits.at(-1)?.id).toBe("trend-1");
+    expect(edits.at(-1)?.anchors[0]?.time).not.toBe(first.t);
+    expect(edits.at(-1)?.anchors[1]?.time).not.toBe(second.t);
+    renderer.destroy();
+  });
+
   it("opens an inline editor for a text drawing and commits on Enter", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

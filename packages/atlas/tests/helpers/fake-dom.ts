@@ -25,6 +25,25 @@ export class FakeElement {
     return child;
   }
 
+  querySelector(selector: string): FakeElement | null {
+    const matches = (element: FakeElement): boolean => {
+      if (selector.startsWith("#")) return element.id === selector.slice(1);
+      if (selector.startsWith(".")) {
+        return element.className.split(/\s+/).includes(selector.slice(1));
+      }
+      return false;
+    };
+    const visit = (element: FakeElement): FakeElement | null => {
+      for (const child of element.children) {
+        if (matches(child)) return child;
+        const nested = visit(child);
+        if (nested) return nested;
+      }
+      return null;
+    };
+    return visit(this);
+  }
+
   remove(): void {
     if (!this.parent) return;
     const index = this.parent.children.indexOf(this);

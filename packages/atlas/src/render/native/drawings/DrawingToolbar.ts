@@ -1,5 +1,9 @@
-import type { DrawingType } from "../../../core/drawing/types.js";
+import type { Drawing, DrawingStyle, DrawingType } from "../../../core/drawing/types.js";
 import type { DrawingToolbarDefinition } from "../../../core/drawing/toolbar.js";
+import type { DrawingsPatch } from "../../../core/ports/IDrawingsRendererPort.js";
+import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
+import { drawingSettingsSchema } from "../../../core/drawing/schema.js";
+import type { DrawingSettingField } from "../../../core/drawing/schema.js";
 
 export interface DrawingToolbarOptions {
   onSelect(tool: DrawingType | "cursor"): void;
@@ -96,13 +100,6 @@ export class DrawingToolbar {
   }
 }
 
-import type { Drawing, DrawingStyle } from "../../../core/drawing/types.js";
-import type { DrawingsPatch } from "../../../core/ports/IDrawingsRendererPort.js";
-import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
-import { drawingSettingsSchema } from "../../../core/drawing/schema.js";
-import type { DrawingSettingField } from "../../../core/drawing/schema.js";
-import { drawingTool } from "../../../core/drawing/registry.js";
-
 export interface DrawingSettingsAnchor {
   left: number;
   top: number;
@@ -128,6 +125,15 @@ export class DrawingSettingsToolbar {
   private current: Drawing | null = null;
   private anchor: DrawingSettingsAnchor | null = null;
   private panel: HTMLElement | null = null;
+  private readonly document: Document;
+  private customPosition: { left: number; top: number } | null = null;
+  private barDrag: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    left: number;
+    top: number;
+  } | null = null;
 
   private readonly onDocumentPointerDown = (event: PointerEvent): void => {
     if (!this.current) return;
@@ -150,11 +156,12 @@ export class DrawingSettingsToolbar {
     this.root = host;
     this.theme = theme;
     this.actions = actions;
-    host.ownerDocument.addEventListener("pointerdown", this.onDocumentPointerDown, true);
+    this.document = host.ownerDocument;
+    this.document.addEventListener?.("pointerdown", this.onDocumentPointerDown, true);
   }
 
   destroy(): void {
-    this.root.ownerDocument.removeEventListener("pointerdown", this.onDocumentPointerDown, true);
+    this.document.removeEventListener?.("pointerdown", this.onDocumentPointerDown, true);
     this.close();
   }
 
@@ -202,16 +209,27 @@ export class DrawingSettingsToolbar {
       `background:${theme.background};color:${theme.text};` +
       `font:11px ui-sans-serif,system-ui,-apple-system,sans-serif;` +
       `box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:auto;white-space:nowrap;`;
-    bar.addEventListener("pointerdown", (event) => event.stopPropagation());
+    bar.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, select, button, textarea, .atlas-drawing-settings-panel")) return;
+      if (target?.closest("[aria-label='Drag toolbar']")) return;
+      this.beginBarDrag(event, bar);
+    });
     bar.addEventListener("dblclick", (event) => {
       event.stopPropagation();
       this.openFull();
     });
 
-    const label = document.createElement("span");
-    label.textContent = String(drawingTool(drawing.type).label);
-    label.style.cssText = `padding:0 4px;color:${theme.muted};`;
-    bar.appendChild(label);
+    const grip = document.createElement("span");
+    grip.textContent = "⠿";
+    grip.title = "Drag toolbar";
+    grip.setAttribute("aria-label", "Drag toolbar");
+    grip.style.cssText =
+      `display:inline-flex;align-items:center;justify-content:center;width:18px;height:22px;` +
+      `color:${theme.muted};cursor:grab;touch-action:none;user-select:none;`;
+    grip.addEventListener("pointerdown", (event) => this.beginBarDrag(event, bar));
+    bar.appendChild(grip);
 
     const schema = drawingSettingsSchema(drawing.type);
     for (const field of schema.fields.filter((item) => item.compact)) {
@@ -243,7 +261,7 @@ export class DrawingSettingsToolbar {
     const header = document.createElement("div");
     header.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;";
     const title = document.createElement("strong");
-    title.textContent = `${String(drawingTool(drawing.type).label)} settings`;
+    title.textContent = "Settings";
     header.appendChild(title);
     header.appendChild(this.actionButton("×", "Close settings", () => {
       panel.remove();
@@ -364,6 +382,53 @@ export class DrawingSettingsToolbar {
     return button;
   }
 
+  private beginBarDrag(event: PointerEvent, bar: HTMLElement): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const left = Number.parseFloat(bar.style.left) || bar.offsetLeft;
+    const top = Number.parseFloat(bar.style.top) || bar.offsetTop;
+    this.barDrag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      left,
+      top,
+    };
+    const grip = event.currentTarget as HTMLElement;
+    grip.setPointerCapture?.(event.pointerId);
+    const move = (next: PointerEvent): void => {
+      const drag = this.barDrag;
+      if (!drag || next.pointerId !== drag.pointerId) return;
+      this.customPosition = {
+        left: drag.left + next.clientX - drag.startX,
+        top: drag.top + next.clientY - drag.startY,
+      };
+      this.placeBar(bar);
+    };
+    const end = (next: PointerEvent): void => {
+      if (!this.barDrag || next.pointerId !== this.barDrag.pointerId) return;
+      this.barDrag = null;
+      grip.releasePointerCapture?.(next.pointerId);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+
+  private placeBar(bar: HTMLElement): void {
+    const hostWidth = this.root.clientWidth || 800;
+    const hostHeight = this.root.clientHeight || 600;
+    const width = bar.offsetWidth || 180;
+    const height = bar.offsetHeight || 30;
+    const left = this.customPosition?.left ?? 8;
+    const top = this.customPosition?.top ?? 8;
+    bar.style.left = `${Math.round(Math.max(8, Math.min(left, hostWidth - width - 8)))}px`;
+    bar.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
+  }
+
   private position(): void {
     const bar = this.root.querySelector<HTMLElement>(".atlas-drawing-settings");
     const anchor = this.anchor;
@@ -372,11 +437,15 @@ export class DrawingSettingsToolbar {
     const hostHeight = this.root.clientHeight || 600;
     const width = bar.offsetWidth || 180;
     const height = bar.offsetHeight || 30;
-    const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - width / 2, hostWidth - width - 8));
-    let top = anchor.top - height - 8;
-    if (top < 8) top = anchor.top + anchor.height + 8;
-    bar.style.left = `${Math.round(left)}px`;
-    bar.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
+    if (this.customPosition) {
+      this.placeBar(bar);
+    } else {
+      const left = Math.max(8, Math.min(anchor.left + anchor.width / 2 - width / 2, hostWidth - width - 8));
+      let top = anchor.top - height - 8;
+      if (top < 8) top = anchor.top + anchor.height + 8;
+      bar.style.left = `${Math.round(left)}px`;
+      bar.style.top = `${Math.round(Math.max(8, Math.min(top, hostHeight - height - 8)))}px`;
+    }
 
     if (this.panel) {
       const panelWidth = this.panel.offsetWidth || 238;

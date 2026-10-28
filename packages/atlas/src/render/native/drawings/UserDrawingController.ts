@@ -292,7 +292,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
     for (const drawing of [...this.scene.drawings].reverse()) {
       if (drawing.id === selected?.id) continue;
       const geometry = this.geometryFor(drawing);
-      if (geometry && drawingAtPoint(geometry, point, 4, false)) {
+      if (!geometry) continue;
+      const handleIndex = geometry.handles.findIndex(
+        (handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= 8,
+      );
+      if (handleIndex >= 0 && this.canResize(drawing)) {
+        return { drawing, handleIndex };
+      }
+      if (drawingAtPoint(geometry, point, 4, false)) {
         return { drawing, handleIndex: null };
       }
     }

@@ -5,7 +5,7 @@ import type { Fill, Background, PriceLine } from './model/scene';
 import type { DrawingLine, DrawingBox, DrawingLabel, DrawingPolyline, DrawingLinefill, DrawingTable } from './model/drawings';
 import type { InputSchema, InputValue } from './model/inputs';
 import type { IndicatorStatus, VisibleRange } from '../ports/IChartRenderer';
-import type { DataControl } from './DataControl';
+import type { DataController } from '../controller/DataController';
 import type { MessageLike, Translator } from './i18n/types';
 import { textOf } from './i18n/text';
 
@@ -54,7 +54,7 @@ export interface NativeIndicatorContext {
     /** The canonical bar array (a live accessor — always current). */
     bars(): readonly OHLCV[];
     /** Market-data access (trades / capabilities) for data-driven natives. */
-    readonly data: DataControl;
+    readonly data: DataController;
     /**
      * Push a fresh render output; the chart mounts it (first call) or patches it (subsequent).
      * Series payloads are index-aligned: one slot per bar of `bars()` AS IT STANDS AT THE
@@ -159,7 +159,7 @@ export interface NativeIndicatorDescriptor {
      * Whether this native indicator applies to `symbol` (a type may need a provider capability).
      * Absent ⇒ always supported. Used to gate auto-add + an "add native indicator" menu.
      */
-    isSupported?(symbol: string, data: DataControl): boolean | Promise<boolean>;
+    isSupported?(symbol: string, data: DataController): boolean | Promise<boolean>;
 }
 
 /**

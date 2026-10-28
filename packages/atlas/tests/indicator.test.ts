@@ -38,7 +38,7 @@ function context(data: readonly OHLCV[]) {
     timeframe: "1h",
     live: false,
     bars: () => data,
-    data: {},
+    data: {} as NativeIndicatorContext["data"],
     emit: (output) => emitted.push(output),
     pushData: (payload) => pushed.push(payload),
     setStatus: (status) => statuses.push(status),

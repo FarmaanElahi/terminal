@@ -4,7 +4,7 @@ import type { SeriesSpec } from './model/series';
 import type { Fill, Background, PriceLine } from './model/scene';
 import type { DrawingLine, DrawingBox, DrawingLabel, DrawingPolyline, DrawingLinefill, DrawingTable } from './model/drawings';
 import type { InputSchema, InputValue } from './model/inputs';
-import type { VisibleRange, IndicatorStatus } from './ports/IChartRenderer';
+import type { IndicatorStatus, VisibleRange } from '../ports/IChartRenderer';
 import type { DataControl } from './DataControl';
 import type { MessageLike, Translator } from './i18n/types';
 import { textOf } from './i18n/text';

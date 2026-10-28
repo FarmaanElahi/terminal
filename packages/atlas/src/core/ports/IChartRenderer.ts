@@ -8,6 +8,11 @@
 
 import type { AtlasTheme, Bar, RendererSize, VisibleRange } from "../types.js";
 
+export type { VisibleRange } from "../types.js";
+
+/** Native-indicator legend/status state. */
+export type IndicatorStatus = "idle" | "loading" | "live";
+
 export interface RendererPoint {
   x: number;
   y: number;

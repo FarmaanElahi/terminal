@@ -24,6 +24,7 @@ export type {
 export type {
   ChartState,
   IChartRenderer,
+  IndicatorStatus,
   RenderInvalidation,
   RenderLayer,
   RendererCapabilities,

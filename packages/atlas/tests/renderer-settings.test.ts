@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RendererSettings } from "../src/core/settings/RendererSettings.js";
+import { RendererSettings } from "../src/render/RendererSettings.js";
 
 describe("RendererSettings", () => {
   it("starts with the renderer defaults", () => {

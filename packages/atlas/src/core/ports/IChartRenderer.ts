@@ -12,16 +12,7 @@ import type {
   RendererIndicatorModel,
 } from "../indicator/renderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
-import type {
-  RendererPriceLabelOptions,
-  RendererSettingsPatch,
-  RendererSettingsSnapshot,
-} from "../settings/RendererSettings.js";
-export type {
-  RendererPriceLabelOptions,
-  RendererSettingsPatch,
-  RendererSettingsSnapshot,
-} from "../settings/RendererSettings.js";
+import type { LineStyle } from "../indicator/model/series.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -30,6 +21,30 @@ export type RendererScaleMode = "price" | "log" | "percent";
 
 /** Native-indicator legend/status state. */
 export type IndicatorStatus = "idle" | "loading" | "live";
+
+/** Axis value-label presentation. Fonts are intentionally renderer-owned. */
+export interface RendererPriceLabelOptions {
+  lastPriceLineVisible: boolean;
+  lastPriceLabelVisible: boolean;
+  /** Fixed color; absent means direction-based theme color. */
+  lastPriceColor?: string;
+  lastPriceLineStyle: LineStyle;
+  /** Show the latest value chip for each visible indicator series. */
+  indicatorValuesVisible: boolean;
+}
+
+/** Serializable renderer state. Bump the version when the shape changes. */
+export interface RendererSettingsSnapshot {
+  version: 1;
+  theme: AtlasTheme;
+  priceLabels: RendererPriceLabelOptions;
+}
+
+/** Partial update accepted by the renderer settings surface. */
+export interface RendererSettingsPatch {
+  theme?: AtlasTheme;
+  priceLabels?: Partial<RendererPriceLabelOptions>;
+}
 
 export interface RendererPoint {
   x: number;

@@ -1,5 +1,5 @@
 export { Atlas } from "./Atlas.js";
-export { RendererSettings } from "./core/settings/RendererSettings.js";
+export { RendererSettings } from "./render/RendererSettings.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
 export { IndicatorController } from "./core/controller/IndicatorController.js";
 export type { IndicatorEngineControl } from "./core/controller/IndicatorController.js";
@@ -41,6 +41,8 @@ export type {
   RendererPaneRect,
   RendererPaneScale,
   RendererPriceLabelOptions,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
   RendererPoint,
   RendererRect,
   RendererScaleHit,

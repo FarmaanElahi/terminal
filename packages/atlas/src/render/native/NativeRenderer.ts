@@ -23,7 +23,7 @@ import type {
 } from "../../core/ports/IChartRenderer.js";
 import type { AtlasTheme, RendererSize } from "../../core/types.js";
 import { AtlasEmitter } from "../../core/util/events.js";
-import { RendererSettings } from "../../core/settings/RendererSettings.js";
+import { RendererSettings } from "../RendererSettings.js";
 import type { NativeIndicatorOutput } from "../../core/indicator/NativeIndicator.js";
 import type {
   RendererIndicatorHandle,

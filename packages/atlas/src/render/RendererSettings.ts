@@ -1,29 +1,16 @@
-import type { AtlasTheme } from "../types.js";
-import type { LineStyle } from "../indicator/model/series.js";
+import type { AtlasTheme } from "../core/types.js";
+import type { LineStyle } from "../core/indicator/model/series.js";
+import type {
+  RendererPriceLabelOptions,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
+} from "../core/ports/IChartRenderer.js";
 
-/** Axis value-label presentation. Fonts are intentionally renderer-owned. */
-export interface RendererPriceLabelOptions {
-  lastPriceLineVisible: boolean;
-  lastPriceLabelVisible: boolean;
-  /** Fixed color; absent means direction-based theme color. */
-  lastPriceColor?: string;
-  lastPriceLineStyle: LineStyle;
-  /** Show the latest value chip for each visible indicator series. */
-  indicatorValuesVisible: boolean;
-}
-
-/** Serializable renderer state. Bump the version when the shape changes. */
-export interface RendererSettingsSnapshot {
-  version: 1;
-  theme: AtlasTheme;
-  priceLabels: RendererPriceLabelOptions;
-}
-
-/** Partial update accepted by the renderer settings surface. */
-export interface RendererSettingsPatch {
-  theme?: AtlasTheme;
-  priceLabels?: Partial<RendererPriceLabelOptions>;
-}
+export type {
+  RendererPriceLabelOptions,
+  RendererSettingsPatch,
+  RendererSettingsSnapshot,
+};
 
 const DEFAULT_PRICE_LABELS: RendererPriceLabelOptions = {
   lastPriceLineVisible: true,

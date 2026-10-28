@@ -49,7 +49,11 @@ function writeSettings(settings: Record<string, unknown>): void {
   }
 }
 
-export function ScreenerPanel(): React.ReactElement {
+export function ScreenerPanel({
+  onSymbolSelect,
+}: {
+  onSymbolSelect?: (symbol: string) => void;
+}): React.ReactElement {
   const [settings, setSettings] = useState<Record<string, unknown>>(readSettings);
 
   const handleSettingsChange = useCallback(
@@ -69,6 +73,7 @@ export function ScreenerPanel(): React.ReactElement {
         instanceId={INSTANCE_ID}
         settings={settings}
         onSettingsChange={handleSettingsChange}
+        onSymbolSelect={onSymbolSelect}
       />
     </DndProvider>
   );

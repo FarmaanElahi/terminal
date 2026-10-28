@@ -70,6 +70,11 @@ interface ScreenerSettings {
   liveFilter?: boolean;
 }
 
+interface ScreenerWidgetProps extends WidgetProps {
+  /** Optional host hook (chart side panel) fired when the primary row changes. */
+  onSymbolSelect?: (symbol: string) => void;
+}
+
 const SORT_INDICATOR_DURATION_MS = 1500;
 
 /**
@@ -81,7 +86,8 @@ export function ScreenerWidget({
   instanceId,
   settings,
   onSettingsChange,
-}: WidgetProps): React.ReactElement {
+  onSymbolSelect,
+}: ScreenerWidgetProps): React.ReactElement {
   const typed = settings as unknown as ScreenerSettings;
   const listId = typed.listId ?? null;
   const columnSetId = typed.columnSetId ?? null;
@@ -210,7 +216,15 @@ export function ScreenerWidget({
     return -1;
   }, [displayRows, flaggedSymbols, sort.flagged]);
 
-  const { selectedSymbol, setSelectedSymbol } = useWidgetChannel(instanceId);
+  const { selectedSymbol, setSelectedSymbol: setChannelSymbol } =
+    useWidgetChannel(instanceId);
+  const setSelectedSymbol = useCallback(
+    (symbol: string) => {
+      setChannelSymbol(symbol);
+      onSymbolSelect?.(symbol);
+    },
+    [setChannelSymbol, onSymbolSelect],
+  );
 
   // Modular selection state
   const {

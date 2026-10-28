@@ -5,7 +5,6 @@ import {
 } from "../../../core/ports/IChartRenderer.js";
 import type { RenderLayer } from "../../../core/ports/IChartRenderer.js";
 import type { RendererSize } from "../../../core/types.js";
-import { deviceCandlePixels } from "../core/bar-width.js";
 import { formatTimeLabel } from "../painters/projection.js";
 import type { NativeFrame, NativeProjection } from "../painters/projection.js";
 import type { IRenderBackend, RenderSurface } from "./IRenderBackend.js";
@@ -155,12 +154,12 @@ function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame, hpr: nu
   for (let index = projection.from; index <= projection.to; index += 1) {
     const bar = state.bars[index];
     if (!bar) continue;
-    const color = bar.c >= bar.o ? theme.up : theme.down;
-    const geometry = deviceCandlePixels(
+    const geometry = candleGeometry(
       projection.xForIndex(index),
       viewport.barSpacing,
       hpr,
     );
+    const color = bar.c >= bar.o ? theme.up : theme.down;
     const yHigh = Math.round(projection.yForPrice(bar.h));
     const yLow = Math.round(projection.yForPrice(bar.l));
     const top = Math.round(Math.min(projection.yForPrice(bar.o), projection.yForPrice(bar.c)));
@@ -178,6 +177,54 @@ function paintCandles(ctx: CanvasRenderingContext2D, frame: NativeFrame, hpr: nu
     );
     ctx.fillRect(geometry.left, top, geometry.bodyWidth, height);
   }
+}
+
+/** Integer-device-pixel candle body and wick geometry, returned in CSS pixels. */
+function candleGeometry(
+  x: number,
+  barSpacing: number,
+  hpr: number,
+): { left: number; bodyWidth: number; wickLeft: number; wickWidth: number } {
+  const ratio = Number.isFinite(hpr) && hpr > 0 ? hpr : 1;
+  const slot = Math.max(1, Number.isFinite(barSpacing) ? barSpacing : 1);
+  const anchor = Math.round(x * ratio);
+  const bodyWidth = alignedCandlestickWidth(slot, ratio);
+  const bodyLeft = anchor - Math.floor(bodyWidth / 2);
+  const wickWidth = alignedWickWidth(slot, bodyWidth, ratio);
+  const wickLeft = anchor - Math.floor(wickWidth / 2);
+  return {
+    left: bodyLeft / ratio,
+    bodyWidth: bodyWidth / ratio,
+    wickLeft: wickLeft / ratio,
+    wickWidth: wickWidth / ratio,
+  };
+}
+
+function alignedCandlestickWidth(slot: number, hpr: number): number {
+  const ratio = Number.isFinite(hpr) && hpr > 0 ? hpr : 1;
+  const size = Number.isFinite(slot) && slot > 0 ? slot : 1;
+  let width: number;
+  if (size >= 2.5 && size <= 4) {
+    width = Math.floor(3 * ratio);
+  } else {
+    const shrink = 1 - (0.2 * Math.atan(Math.max(4, size) - 4)) / (0.5 * Math.PI);
+    const shrinkWidth = Math.floor(size * shrink * ratio);
+    const fullWidth = Math.floor(size * ratio);
+    width = Math.max(Math.floor(ratio), Math.min(shrinkWidth, fullWidth));
+  }
+  if (width >= 2 && Math.floor(ratio) % 2 !== width % 2) width -= 1;
+  return width;
+}
+
+function alignedWickWidth(slot: number, candleWidth: number, hpr: number): number {
+  const ratio = Number.isFinite(hpr) && hpr > 0 ? hpr : 1;
+  const size = Number.isFinite(slot) && slot > 0 ? slot : 1;
+  const body = Math.max(1, Number.isFinite(candleWidth) ? Math.floor(candleWidth) : 1);
+  const base = Math.floor(ratio);
+  const cssWidth = size <= 50 ? 1 : size <= 180 ? 3 : 5;
+  let width = Math.floor(cssWidth * ratio);
+  if (width % 2 !== base % 2) width -= 1;
+  return Math.max(base, Math.min(width, body));
 }
 
 function paintCrosshair(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {

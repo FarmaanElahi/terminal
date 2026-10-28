@@ -42,6 +42,7 @@ export type {
   RendererPoint,
   RendererRect,
   RendererScaleHit,
+  RendererScaleMode,
   RendererStudyPane,
 } from "./core/ports/IChartRenderer.js";
 export {

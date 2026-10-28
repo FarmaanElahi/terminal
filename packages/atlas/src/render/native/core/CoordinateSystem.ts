@@ -9,6 +9,10 @@ export interface PriceScale {
     max: number;
     log?: boolean;
     invert?: boolean;
+    /** Price scale presentation: absolute price or percent from {@link base}. */
+    mode?: "price" | "percent";
+    /** Reference value for percent mode. */
+    base?: number;
 }
 
 /** A pane's vertical pixel extent within the chart's data area (media px). */
@@ -154,6 +158,16 @@ export class CoordinateSystem {
     //   `t` is the fraction from min (0) to max (1); a normal axis puts max at the top
     //   (`1 - t`), an inverted axis puts it at the bottom (`t`).
     priceToY(price: number, scale: PriceScale, bounds: PaneBounds): number {
+        if (scale.mode === "percent" && scale.base !== undefined && scale.base !== 0 && scale.max > scale.min) {
+            const base = scale.base;
+            const p = ((price - base) / base) * 100;
+            const pMin = ((scale.min - base) / base) * 100;
+            const pMax = ((scale.max - base) / base) * 100;
+            const percentSpan = pMax - pMin;
+            if (percentSpan <= 0) return bounds.top + bounds.height / 2;
+            const t = (p - pMin) / percentSpan;
+            return bounds.top + bounds.height * (scale.invert ? t : 1 - t);
+        }
         if (scale.log && scale.min > 0 && scale.max > scale.min && price > 0) {
             const lo = Math.log(scale.min);
             const t = (Math.log(price) - lo) / (Math.log(scale.max) - lo);
@@ -169,6 +183,12 @@ export class CoordinateSystem {
         if (bounds.height <= 0) return scale.min;
         const u = (y - bounds.top) / bounds.height; // 0 at the top edge … 1 at the bottom
         const t = scale.invert ? u : 1 - u;
+        if (scale.mode === "percent" && scale.base !== undefined && scale.base !== 0) {
+            const base = scale.base;
+            const pMin = ((scale.min - base) / base) * 100;
+            const pMax = ((scale.max - base) / base) * 100;
+            return base + ((pMin + (pMax - pMin) * t) / 100) * base;
+        }
         if (scale.log && scale.min > 0 && scale.max > scale.min) {
             const lo = Math.log(scale.min);
             return Math.exp(lo + t * (Math.log(scale.max) - lo));

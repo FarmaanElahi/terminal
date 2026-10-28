@@ -121,6 +121,29 @@ function paneAt(frame: NativeFrame, y: number): NativePane | null {
 
 function priceTicks(scale: PriceScale, height: number): number[] {
   const count = Math.max(2, Math.floor(height / 48));
+  if (scale.mode === "percent" && scale.base !== undefined && scale.base !== 0) {
+    const base = scale.base;
+    const pMin = ((scale.min - base) / base) * 100;
+    const pMax = ((scale.max - base) / base) * 100;
+    const step = niceStep((pMax - pMin) / count);
+    const first = Math.ceil(pMin / step) * step;
+    const ticks: number[] = [];
+    for (let percent = first; percent <= pMax + step * 1e-6 && ticks.length < 128; percent += step) {
+      ticks.push(base + (percent / 100) * base);
+    }
+    return ticks;
+  }
+  if (scale.log && scale.min > 0 && scale.max > scale.min) {
+    const lo = Math.log10(scale.min);
+    const hi = Math.log10(scale.max);
+    const step = niceStep((hi - lo) / count);
+    const first = Math.ceil(lo / step) * step;
+    const ticks: number[] = [];
+    for (let exponent = first; exponent <= hi + step * 1e-6 && ticks.length < 128; exponent += step) {
+      ticks.push(10 ** exponent);
+    }
+    return ticks;
+  }
   const step = niceStep((scale.max - scale.min) / count);
   const first = Math.ceil(scale.min / step) * step;
   const ticks: number[] = [];
@@ -967,6 +990,9 @@ function alignedWickWidth(slot: number, candleWidth: number, hpr: number): numbe
 }
 
 function formatPrice(price: number, scale: PriceScale): string {
+  if (scale.mode === "percent" && scale.base !== undefined && scale.base !== 0) {
+    return `${(((price - scale.base) / scale.base) * 100).toFixed(2)}%`;
+  }
   const span = scale.max - scale.min;
   if (span < 1) return price.toFixed(4);
   if (span < 10) return price.toFixed(3);

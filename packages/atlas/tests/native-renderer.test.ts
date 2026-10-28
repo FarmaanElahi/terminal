@@ -300,6 +300,69 @@ plot(ta.rsi(close, 14), "RSI")
     engine.destroy();
   });
 
+  it("applies scale mode controls to study panes", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+    engine.addNativeIndicator("rsi");
+    await Promise.resolve();
+    renderer.flush();
+
+    const paneId = backend.frames.at(-1)?.indicators[0]?.paneId;
+    expect(paneId).toContain("study:");
+    if (!paneId) throw new Error("missing study pane");
+    renderer.setScaleMode(paneId, "percent");
+    renderer.flush();
+    expect(renderer.getScaleMode(paneId)).toBe("percent");
+    expect(backend.frames.at(-1)?.panes[1]?.scale.mode).toBe("percent");
+    engine.destroy();
+  });
+
+  it("supports price, percent, and log pane scale controls", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+
+    renderer.setScaleMode("main", "percent");
+    renderer.flush();
+    expect(renderer.getScaleMode("main")).toBe("percent");
+    expect(backend.frames.at(-1)?.panes[0]?.scale.mode).toBe("percent");
+    expect(backend.frames.at(-1)?.panes[0]?.scale.base).toBeGreaterThan(0);
+
+    renderer.setScaleRange("main", 90, 110);
+    renderer.flush();
+    expect(backend.frames.at(-1)?.panes[0]?.scale).toMatchObject({
+      min: 90,
+      max: 110,
+      mode: "percent",
+    });
+
+    renderer.setScaleMode("main", "log");
+    renderer.flush();
+    expect(backend.frames.at(-1)?.panes[0]?.scale.log).toBe(true);
+
+    renderer.resetScale("main");
+    renderer.flush();
+    expect(renderer.getScaleMode("main")).toBe("price");
+    expect(backend.frames.at(-1)?.panes[0]?.scale.log).toBeUndefined();
+    expect(backend.frames.at(-1)?.panes[0]?.scale.mode).toBeUndefined();
+    renderer.destroy();
+  });
+
   it("detaches keyboard input on unmount", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

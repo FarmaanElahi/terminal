@@ -12,7 +12,7 @@ const TIME_AXIS_H = 28;
 export function computeChartLayout(
   width: number,
   height: number,
-  studyPanes: readonly { id: string; title: string }[] = [],
+  studyPanes: readonly { id: string; title: string; height?: number }[] = [],
 ): RendererLayout {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -33,13 +33,18 @@ export function computeChartLayout(
   for (let index = paneCount - 1; index >= 0; index -= 1) {
     const descriptor = studyPanes[index];
     if (!descriptor) continue;
-    const topEdge = paneBottom - paneHeight;
+    const height = clamp(
+      descriptor.height ?? paneHeight,
+      36,
+      Math.max(36, plotBottom - top - 90),
+    );
+    const topEdge = paneBottom - height;
     panes[index] = {
       id: descriptor.id,
       title: descriptor.title,
       top: topEdge,
       bottom: paneBottom,
-      height: paneHeight,
+      height,
     };
     paneBottom = topEdge - gap;
   }

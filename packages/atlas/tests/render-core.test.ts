@@ -32,6 +32,13 @@ describe("CoordinateSystem", () => {
 
     expect(coords.priceToY(100, { min: 100, max: 200, invert: true }, bounds)).toBe(0);
     expect(coords.priceToY(200, { min: 100, max: 200, invert: true }, bounds)).toBe(400);
+
+    expect(
+      coords.priceToY(100, { min: 90, max: 110, mode: "percent", base: 100 }, bounds),
+    ).toBeCloseTo(200, 8);
+    expect(
+      coords.yToPrice(0, { min: 90, max: 110, mode: "percent", base: 100 }, bounds),
+    ).toBeCloseTo(110, 8);
   });
 
   it("clamps viewport spacing and exposes a default viewport", () => {

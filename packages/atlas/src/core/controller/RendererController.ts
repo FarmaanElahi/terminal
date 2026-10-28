@@ -1,4 +1,8 @@
-import type { IChartRenderer, RendererCapabilities } from "../ports/IChartRenderer.js";
+import type {
+  IChartRenderer,
+  RendererCapabilities,
+  RendererScaleMode,
+} from "../ports/IChartRenderer.js";
 import type { AtlasTheme } from "../types.js";
 
 /**
@@ -22,6 +26,25 @@ export class RendererController {
 
   setTheme(theme: AtlasTheme): this {
     this.renderer.setTheme(theme);
+    return this;
+  }
+
+  setScaleMode(paneId: string, mode: RendererScaleMode): this {
+    this.renderer.setScaleMode?.(paneId, mode);
+    return this;
+  }
+
+  getScaleMode(paneId: string): RendererScaleMode | null {
+    return this.renderer.getScaleMode?.(paneId) ?? null;
+  }
+
+  setScaleRange(paneId: string, min: number, max: number): this {
+    this.renderer.setScaleRange?.(paneId, min, max);
+    return this;
+  }
+
+  resetScale(paneId: string): this {
+    this.renderer.resetScale?.(paneId);
     return this;
   }
 }

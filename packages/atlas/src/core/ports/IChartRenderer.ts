@@ -15,6 +15,9 @@ import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 
 export type { VisibleRange } from "../types.js";
 
+/** The per-pane vertical scale presentation. */
+export type RendererScaleMode = "price" | "log" | "percent";
+
 /** Native-indicator legend/status state. */
 export type IndicatorStatus = "idle" | "loading" | "live";
 
@@ -204,6 +207,10 @@ export interface IChartRenderer {
   paneAt?(point: RendererPoint): string | null;
   scaleAt?(point: RendererPoint): RendererScaleHit | null;
   studyLabels?(): readonly RendererLabel[];
+  setScaleMode?(paneId: string, mode: RendererScaleMode): void;
+  getScaleMode?(paneId: string): RendererScaleMode | null;
+  setScaleRange?(paneId: string, min: number, max: number): void;
+  resetScale?(paneId: string): void;
 
   // Hit-testing: studies, drawings, alerts.
   drawingAt?(point: RendererPoint): string | null;

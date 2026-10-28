@@ -24,6 +24,8 @@
     "*://tradingview.com/*",
     "*://kite.zerodha.com/*",
     "*://tv.zerodha.com/*",
+    "*://tv.dhan.co/*",
+    "*://tv-web.dhan.co/*",
     "http://localhost:*/*",
     "https://*.workers.dev/*",
     "<all_urls>"
@@ -33,7 +35,9 @@
     {
       "matches": [
         "*://kite.zerodha.com/*",
-        "*://tv.zerodha.com/*"
+        "*://tv.zerodha.com/*",
+        "*://tv.dhan.co/*",
+        "*://tv-web.dhan.co/*"
       ],
       "js": [
         "indicator-injector.js"

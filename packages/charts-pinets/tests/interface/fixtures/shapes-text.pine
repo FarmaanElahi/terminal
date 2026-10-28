@@ -1,9 +1,0 @@
-//@version=6
-indicator("Interface shapes and text", overlay = true)
-
-plotshape(bar_index % 5 == 0, "Triangle", shape.triangleup, location.abovebar, color.green, text = "UP\n", textcolor = color.white, size = size.normal)
-plotchar(bar_index % 7 == 0, "Star", "★", location.belowbar, color.orange, size = size.small)
-plotarrow(close - open, "Arrow", colorup = color.teal, colordown = color.red, minheight = 4, maxheight = 20)
-
-if barstate.islast
-    label.new(bar_index, high, "Label\nBold", yloc = yloc.abovebar, style = label.style_label_up, color = color.blue, textcolor = color.white, size = size.large, textalign = text.align_left, text_formatting = text.format_bold, tooltip = "label tip")

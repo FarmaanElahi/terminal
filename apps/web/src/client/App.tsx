@@ -1,46 +1,44 @@
-import React, { useEffect } from "react";
+import React, { Suspense, lazy, useEffect } from "react";
 import { useInRouterContext, BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { DndProvider } from "react-dnd";
-import { HTML5Backend } from "react-dnd-html5-backend";
 import { Loader2 } from "lucide-react";
-import { registerAllWidgets } from "./lib/register-widgets.js";
-import { WidgetPortalProvider } from "./components/dashboard/widget-portal.js";
-import { AppHeader } from "./components/layout/AppHeader.js";
-import { LayoutEngine } from "./components/dashboard/LayoutEngine.js";
 import { useLayoutStore } from "./stores/layout-store.js";
 import { useSymbolStore } from "./stores/symbol-store.js";
 import { usePrefsStore } from "./stores/prefs-store.js";
 import { loadPreferences } from "./lib/storage/prefs.js";
 import { setupIframeBridge } from "./lib/iframe-bridge.js";
-import { KiteOrderDialog } from "./components/widgets/kite/kite-order-dialog.js";
-import { Toaster } from "./components/ui/toast.js";
 import { useSession } from "./lib/auth-client.js";
 import { AuthView } from "./components/auth/AuthView.js";
+import { DashboardPage } from "./pages/dashboard/page.js";
 
-// Ensure all widgets are registered before render
-registerAllWidgets();
+// The chart workspace pulls in the full native charting engine. Keep it out of
+// the dashboard/auth entry chunk and load it only when /charts is visited.
+const ChartsPage = lazy(() =>
+  import("./pages/charts/page.js").then((module) => ({ default: module.ChartsPage })),
+);
 
-function DashboardView(): React.ReactElement {
+function RouteFallback(): React.ReactElement {
   return (
-    <DndProvider backend={HTML5Backend}>
-      <WidgetPortalProvider>
-        <div className="flex flex-col h-screen w-screen overflow-hidden bg-background text-foreground select-none">
-          <AppHeader />
-          <div className="flex-1 min-h-0 relative">
-            <LayoutEngine />
-          </div>
-          <KiteOrderDialog />
-          <Toaster />
-        </div>
-      </WidgetPortalProvider>
-    </DndProvider>
+    <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
+      <div className="flex flex-col items-center gap-3">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        <span className="text-xs text-muted-foreground font-mono">Loading chart workspace...</span>
+      </div>
+    </div>
   );
 }
 
 export function AppRoutes(): React.ReactElement {
   return (
     <Routes>
-      <Route path="/" element={<DashboardView />} />
+      <Route path="/" element={<DashboardPage />} />
+      <Route
+        path="/charts"
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <ChartsPage />
+          </Suspense>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

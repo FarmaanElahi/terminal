@@ -4,10 +4,21 @@
  * Responsibilities:
  * 1. Open sidepanel on extension icon click.
  * 2. Dispatch symbol changes to registered ChartHosts (TradingView, Zerodha Kite, etc.).
- * 3. Auto-inject indicator engine into existing Kite tabs on startup.
+ * 3. Auto-inject the indicator engine into existing supported chart tabs on startup.
  */
 
 import { defaultHostRegistry } from "../hosts/index.js";
+
+/**
+ * TradingView charting-library hosts the indicator injector supports.
+ * Keep in sync with content_scripts in public/manifest.json.
+ */
+const CHART_TAB_URL_PATTERNS = [
+  "*://kite.zerodha.com/*",
+  "*://tv.zerodha.com/*",
+  "*://tv.dhan.co/*",
+  "*://tv-web.dhan.co/*",
+];
 
 // Configure side panel to open on action click
 if (chrome.sidePanel?.setPanelBehavior) {
@@ -57,13 +68,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-async function injectIntoExistingKiteTabs(): Promise<void> {
+async function injectIntoExistingChartTabs(): Promise<void> {
   try {
-    const tabs = await chrome.tabs.query({
-      url: ["*://kite.zerodha.com/*", "*://tv.zerodha.com/*"],
-    });
+    const tabs = await chrome.tabs.query({ url: CHART_TAB_URL_PATTERNS });
     if (tabs.length === 0) return;
-    console.log(`[terminal:extension:sw] injecting indicator engine into ${tabs.length} existing Kite tabs`);
+    console.log(
+      `[terminal:extension:sw] injecting indicator engine into ${tabs.length} existing chart tab(s)`,
+    );
     for (const tab of tabs) {
       if (tab.id === undefined) continue;
       try {
@@ -72,20 +83,25 @@ async function injectIntoExistingKiteTabs(): Promise<void> {
           files: ["indicator-injector.js"],
           world: "MAIN",
         });
-        console.log(`[terminal:extension:sw] injected indicator engine into Kite tab ${tab.id}`);
+        console.log(
+          `[terminal:extension:sw] injected indicator engine into chart tab ${tab.id}`,
+        );
       } catch (err) {
-        console.warn(`[terminal:extension:sw] Kite injection failed for tab ${tab.id}:`, err);
+        console.warn(
+          `[terminal:extension:sw] indicator injection failed for tab ${tab.id}:`,
+          err,
+        );
       }
     }
   } catch (err) {
-    console.warn("[terminal:extension:sw] injectIntoExistingKiteTabs failed:", err);
+    console.warn("[terminal:extension:sw] injectIntoExistingChartTabs failed:", err);
   }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  void injectIntoExistingKiteTabs();
+  void injectIntoExistingChartTabs();
 });
 
-void injectIntoExistingKiteTabs();
+void injectIntoExistingChartTabs();
 
 export {};

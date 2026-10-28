@@ -1,13 +1,17 @@
 /**
- * PineEngine — Zerodha Kite & Broker Synchronous Indicator Injector & Symbol Switcher (MAIN world)
+ * PineEngine — Synchronous Broker Indicator Injector & Symbol Switcher (MAIN world)
  *
  * Built as a standalone IIFE bundle (indicator-injector.js).
  * Executes synchronously at document_start in the MAIN page execution context
  * before any page scripts or TradingView runs:
- * 1. Chains Terminal Smart Candles into custom_indicators_getter.
+ * 1. Chains Terminal studies into custom_indicators_getter / getCustomIndicators.
  * 2. Traps TradingView.widget constructor & container properties to capture widget instances.
  * 3. Bridges incoming "kiteChangeSymbol" window postMessages to switch active chart symbol in-place across all iframes (Kite terminal mode, embedded charts, and pop-outs).
  * 4. NEVER performs full page reloads.
+ *
+ * Works with any broker running the TradingView Charting Library, including
+ * Zerodha Kite (kite.zerodha.com / tv.zerodha.com) and Dhan
+ * (tv.dhan.co / tv-web.dhan.co).
  */
 
 import { PineEngine } from "./pine-engine.js";
@@ -15,9 +19,11 @@ import type { BrokerChartOptions } from "./types.js";
 
 declare global {
   interface Window {
+    __terminalPineEnginePatched?: boolean;
     __pineEngineZerodhaPatched?: boolean;
-    __kiteActiveWidget?: unknown;
+    __terminalActiveWidget?: unknown;
     __terminalKiteActiveWidget?: unknown;
+    __kiteActiveWidget?: unknown;
     tvWidget?: unknown;
     TradingView?: {
       widget?: unknown;
@@ -31,15 +37,23 @@ declare global {
 (function () {
   "use strict";
 
-  if (typeof window === "undefined" || window.__pineEngineZerodhaPatched) {
+  if (
+    typeof window === "undefined" ||
+    window.__terminalPineEnginePatched ||
+    window.__pineEngineZerodhaPatched
+  ) {
     return;
   }
+  window.__terminalPineEnginePatched = true;
   window.__pineEngineZerodhaPatched = true;
 
+  const host = window.location.hostname || "chart";
+
   console.log(
-    "%c[PineEngine]%c Synchronous injector & symbol switcher initialized at document_start (MAIN world)",
+    "%c[PineEngine]%c Synchronous injector & symbol switcher initialized at document_start (MAIN world) on %s",
     "color: #10b981; font-weight: bold;",
     "",
+    host,
   );
 
   const pineEngine = new PineEngine();
@@ -61,6 +75,8 @@ declare global {
 
     const tracked: TrackedWidget = { instance, options, isReady: false };
     trackedWidgets.add(tracked);
+    window.__terminalActiveWidget = instance;
+    // Preserve the Kite-specific globals for existing consumers.
     window.__terminalKiteActiveWidget = instance;
     window.__kiteActiveWidget = instance;
 
@@ -73,9 +89,10 @@ declare global {
     }
 
     console.log(
-      "%c[PineEngine:Kite]%c Registered TradingView widget instance",
+      "%c[PineEngine:%s]%c Registered TradingView widget instance",
       "color: #10b981; font-weight: bold;",
       "",
+      host,
       instance,
     );
 
@@ -84,13 +101,14 @@ declare global {
         instance.onChartReady(() => {
           tracked.isReady = true;
           console.log(
-            "%c[PineEngine:Kite]%c Chart widget onChartReady fired",
+            "%c[PineEngine:%s]%c Chart widget onChartReady fired",
             "color: #10b981; font-weight: bold;",
             "",
+            host,
           );
         });
       } catch (err) {
-        console.warn("[PineEngine:Kite] onChartReady registration error:", err);
+        console.warn(`[PineEngine:${host}] onChartReady registration error:`, err);
       }
     } else {
       setTimeout(() => {

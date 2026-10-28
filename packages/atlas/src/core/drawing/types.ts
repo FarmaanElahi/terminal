@@ -108,6 +108,13 @@ export interface DrawingToolDefinition {
   anchors: number;
   variable?: boolean;
   requiresText?: boolean;
+  /** Whether anchor handles may resize the drawing. Omitted means yes when it has 2+ anchors. */
+  resizable?: boolean;
+  /** Tool-owned stroke presentation, consumed by renderers instead of type checks. */
+  lineCap?: "butt" | "round" | "square";
+  lineJoin?: "bevel" | "round" | "miter";
+  /** Extra global alpha applied while painting (e.g. highlighter). */
+  alpha?: number;
 }
 
 export interface DrawingToolGroup {

@@ -32,8 +32,8 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "sine-line", category: "cycles", label: "Sine Line", anchors: 3 },
 
   // Brushes
-  { type: "brush", category: "brushes", label: "Brush", anchors: 2, variable: true },
-  { type: "highlighter", category: "brushes", label: "Highlighter", anchors: 2, variable: true },
+  { type: "brush", category: "brushes", label: "Brush", anchors: 2, variable: true, lineCap: "round", lineJoin: "round" },
+  { type: "highlighter", category: "brushes", label: "Highlighter", anchors: 2, variable: true, lineCap: "round", lineJoin: "round", alpha: 0.35 },
 
   // Arrows
   { type: "arrow", category: "arrows", label: "Arrow", anchors: 2 },
@@ -53,15 +53,15 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "double-curve", category: "shapes", label: "Double Curve", anchors: 4 },
 
   // Text and notes
-  { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true },
-  { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true },
-  { type: "price-note", category: "annotations", label: "Price Note", anchors: 1 },
-  { type: "pin", category: "annotations", label: "Pin", anchors: 1, requiresText: true },
+  { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, resizable: false },
+  { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true, resizable: false },
+  { type: "price-note", category: "annotations", label: "Price Note", anchors: 1, resizable: false },
+  { type: "pin", category: "annotations", label: "Pin", anchors: 1, requiresText: true, resizable: false },
   { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true },
   { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true },
-  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1 },
+  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1, resizable: false },
   { type: "signpost", category: "annotations", label: "Signpost", anchors: 2 },
-  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1 },
+  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1, resizable: false },
 ];
 
 const BY_TYPE = new Map(DRAWING_TOOLS.map((tool) => [tool.type, tool]));

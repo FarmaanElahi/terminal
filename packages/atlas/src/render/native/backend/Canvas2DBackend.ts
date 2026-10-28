@@ -27,6 +27,7 @@ import type {
   Drawing,
   DrawingScene,
 } from "../../../core/drawing/types.js";
+import { drawingTool } from "../../../core/drawing/registry.js";
 import {
   TEXT_BUBBLE_PAD_X,
   TEXT_BUBBLE_PAD_Y,
@@ -1043,7 +1044,8 @@ function paintDrawing(
   ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
   ctx.clip();
   if (preview) ctx.globalAlpha = 0.72;
-  if (drawing.type === "highlighter") ctx.globalAlpha *= 0.35;
+  const tool = drawingTool(drawing.type);
+  if (tool.alpha !== undefined) ctx.globalAlpha *= tool.alpha;
 
   if (geometry.fill && geometry.fill.length > 2 && drawing.style.fillColor) {
     ctx.beginPath();
@@ -1087,8 +1089,9 @@ function paintDrawingPrimitive(
   }
   if (primitive.kind === "polyline") {
     setDash(ctx, style.lineStyle);
-    ctx.lineCap = drawing.type === "brush" || drawing.type === "highlighter" ? "round" : "butt";
-    ctx.lineJoin = drawing.type === "brush" || drawing.type === "highlighter" ? "round" : "miter";
+    const tool = drawingTool(drawing.type);
+    ctx.lineCap = tool.lineCap ?? "butt";
+    ctx.lineJoin = tool.lineJoin ?? "miter";
     ctx.beginPath();
     const [first, ...rest] = primitive.points;
     if (first) {

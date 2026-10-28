@@ -18,6 +18,7 @@ import {
   drawingAtPoint,
   type DrawingProjection,
 } from "../../../core/drawing/geometry.js";
+import { drawingTool } from "../../../core/drawing/registry.js";
 import {
   TEXT_BUBBLE_PAD_X,
   TEXT_BUBBLE_PAD_Y,
@@ -313,14 +314,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
 
   private canResize(drawing: Drawing): boolean {
     if (drawing.anchors.length < 2) return false;
-    return ![
-      "text",
-      "note",
-      "price-note",
-      "pin",
-      "price-level",
-      "flag-mark",
-    ].includes(drawing.type);
+    return drawingTool(drawing.type).resizable !== false;
   }
 
   private dragTo(point: DrawingsPoint): void {

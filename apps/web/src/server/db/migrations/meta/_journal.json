@@ -57,6 +57,13 @@
       "when": 1792181912570,
       "tag": "0007_mean_goliath",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1793189739506,
+      "tag": "0008_gigantic_secret_warriors",
+      "breakpoints": true
     }
   ]
 }

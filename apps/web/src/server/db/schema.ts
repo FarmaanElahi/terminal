@@ -326,5 +326,43 @@ export const pushSubscriptions = sqliteTable(
   ],
 );
 
+export const scripts = sqliteTable(
+  "scripts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    nameKey: text("nameKey").notNull(),
+    source: text("source").notNull(),
+    language: text("language").notNull().default("pine"),
+    version: integer("version").notNull().default(1),
+    isFavorite: integer("isFavorite", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("scripts_user_updated_idx").on(table.userId, table.updatedAt),
+    uniqueIndex("scripts_user_name_uidx").on(table.userId, table.nameKey),
+  ],
+);
+
+export const scriptVersions = sqliteTable(
+  "script_versions",
+  {
+    id: text("id").primaryKey(),
+    scriptId: text("scriptId").notNull().references(() => scripts.id, { onDelete: "cascade" }),
+    userId: text("userId").notNull().references(() => user.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    name: text("name").notNull(),
+    source: text("source").notNull(),
+    language: text("language").notNull().default("pine"),
+    createdAt: integer("createdAt", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("script_versions_script_version_uidx").on(table.scriptId, table.version),
+    index("script_versions_user_script_idx").on(table.userId, table.scriptId),
+  ],
+);
+
 
 

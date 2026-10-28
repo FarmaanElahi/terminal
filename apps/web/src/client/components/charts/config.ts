@@ -6,8 +6,9 @@
 
 import { PineEngine } from "@luxalgo/vela-pinets";
 import type { VelaWorkspaceOptions } from "@luxalgo/vela/workspace";
-import { DARK_THEME } from "@luxalgo/vela";
+import { DARK_THEME, LIGHT_THEME, type VelaTheme } from "@luxalgo/vela";
 import { UpstoxProvider } from "./providers/upstox/provider";
+import { loadVelaIndicators } from "./side-panel/pine-editor/api";
 
 /** `provider:ticker` — the explicit prefix skips the symbol index on first paint. */
 export const DEFAULT_SYMBOL = "upstox:RELIANCE";
@@ -15,6 +16,11 @@ export const DEFAULT_TIMEFRAME = "1D";
 
 /** The terminal's UI font (styles/globals.css sets `--font-sans` to Inter). */
 const FONT_FAMILY = '"Inter", ui-sans-serif, system-ui, sans-serif';
+
+/** Vela does not persist its theme; the app's layout store is the source. */
+export function velaTheme(mode: "dark" | "light"): VelaTheme {
+  return { ...(mode === "light" ? LIGHT_THEME : DARK_THEME), fontFamily: FONT_FAMILY };
+}
 
 /**
  * Pan/zoom/live-bar feel.
@@ -64,12 +70,20 @@ export const VELA_WORKSPACE_OPTIONS: VelaWorkspaceOptions = {
   persist: true,
   live: true,
   nativeBackend: "canvas2d",
-  theme: { ...DARK_THEME, fontFamily: FONT_FAMILY },
+  theme: velaTheme("dark"),
   animations: VELA_FEEL,
   providers: {
     upstox: () => new UpstoxProvider(),
   },
   engines: {
     pine: () => new PineEngine(),
+  },
+  indicators: async () => {
+    try {
+      return { indicators: await loadVelaIndicators() };
+    } catch (err) {
+      console.warn("[pine] indicator manifest unavailable", err);
+      return { indicators: [] };
+    }
   },
 };

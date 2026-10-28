@@ -59,6 +59,7 @@ canonical contract.
 | Document | Purpose |
 | --- | --- |
 | [`ALERTS_ARCHITECTURE.md`](./ALERTS_ARCHITECTURE.md) | Alerts architecture. |
+| [`PINE_EDITOR.md`](./PINE_EDITOR.md) | Pine Editor side panel, script storage, and API. |
 | [`CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md`](./CLOUDFLARE_QUIRKS_AND_ARCHITECTURAL_GUIDE.md) | Cloudflare-specific architecture notes. |
 | [`DO_TIMER_REMOVAL_PLAN.md`](./DO_TIMER_REMOVAL_PLAN.md) | Durable Object timer removal plan. |
 | [`UPSTOX_V3_INTEGRATION_AND_TIMELINE_GUIDE.md`](./UPSTOX_V3_INTEGRATION_AND_TIMELINE_GUIDE.md) | Upstox v3 integration guide. |

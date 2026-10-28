@@ -12,10 +12,6 @@ patchedDependencies:
 importers:
 
   .:
-    dependencies:
-      '@opus-aether-ai/pine-transpiler':
-        specifier: ^0.4.11
-        version: 0.4.11
     devDependencies:
       typescript:
         specifier: ^5.9.3
@@ -214,21 +210,30 @@ importers:
       '@codemirror/autocomplete':
         specifier: ^6.20.3
         version: 6.20.3
+      '@codemirror/language':
+        specifier: ^6.12.4
+        version: 6.12.4
+      '@codemirror/lint':
+        specifier: ^6.9.7
+        version: 6.9.7
       '@codemirror/state':
         specifier: ^6.7.6
         version: 6.7.6
       '@codemirror/theme-one-dark':
         specifier: ^6.1.3
         version: 6.1.3
+      '@codemirror/view':
+        specifier: ^6.43.13
+        version: 6.43.13
+      '@lezer/highlight':
+        specifier: ^1.2.3
+        version: 1.2.3
       '@luxalgo/vela':
         specifier: ^0.9.0
         version: 0.9.0(patch_hash=en4ftvx2pu37fontybgymiyo7m)
       '@luxalgo/vela-pinets':
         specifier: ^0.3.0
         version: 0.3.0(@luxalgo/vela@0.9.0(patch_hash=en4ftvx2pu37fontybgymiyo7m))(pinets@0.13.0)
-      '@opus-aether-ai/pine-transpiler':
-        specifier: ^0.4.11
-        version: 0.4.11
       '@radix-ui/react-context-menu':
         specifier: ^2.2.4
         version: 2.2.16(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -2289,11 +2294,6 @@ packages:
   '@opentelemetry/semantic-conventions@1.43.0':
     resolution: {integrity: sha512-eSYWTm620tTk45EKSedaUL8MFYI8hW164hIXsgIHyxu3VobUB3fFCu5t0hQby6OoWRPsG1KkKUG2M5UadiLiVg==}
     engines: {node: '>=14'}
-
-  '@opus-aether-ai/pine-transpiler@0.4.11':
-    resolution: {integrity: sha512-qEmX0zlawFJMobFQKFmfs8dMxrxbJEtzfbD4Ltce9tw1v4f0BCnxtmJo/BMkVqshBrCS3+hOHET3nqgglsf5RQ==}
-    engines: {node: '>=18.0.0'}
-    hasBin: true
 
   '@peculiar/asn1-android@2.9.5':
     resolution: {integrity: sha512-KnNE4l033gbJ3ZzfYk7fJpSZwhd5xT+dPAnrB8bcwqylHiLN2zjZ0OyFao0LDIOI/ZdXRabV0n3Ww/KvpgZq6w==}
@@ -5756,8 +5756,6 @@ snapshots:
       fastq: 1.20.1
 
   '@opentelemetry/semantic-conventions@1.43.0': {}
-
-  '@opus-aether-ai/pine-transpiler@0.4.11': {}
 
   '@peculiar/asn1-android@2.9.5':
     dependencies:

@@ -13,6 +13,7 @@ import proxyRoute from "./routes/proxy";
 import kiteRoute from "./routes/kite";
 import screenerRoute from "./routes/screener";
 import userDataRoute from "./routes/user-data";
+import scriptsRoute from "./routes/scripts";
 import brokerRoute from "./routes/broker";
 import journalRoute from "./routes/journal";
 import earningsRoute from "./routes/earnings";
@@ -36,7 +37,7 @@ app.use(
   "*",
   cors({
     origin: (origin) => origin || "*",
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowHeaders: ["*"],
     credentials: true,
   }),
@@ -111,6 +112,7 @@ app.route("/api/scan", screenerRoute);
 app.route("/scan", screenerRoute);
 app.route("/api/kite", kiteRoute);
 app.route("/api/user", userDataRoute);
+app.route("/api/scripts", scriptsRoute);
 app.route("/api/broker", brokerRoute);
 app.route("/api/journal", journalRoute);
 app.route("/api/earnings", earningsRoute);

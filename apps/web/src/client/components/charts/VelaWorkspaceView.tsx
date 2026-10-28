@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { VelaWorkspace } from "@luxalgo/vela/workspace";
 import type { Vela } from "@luxalgo/vela";
-import { VELA_WORKSPACE_OPTIONS } from "./config";
+import { VELA_WORKSPACE_OPTIONS, velaTheme } from "./config";
+import { useLayoutStore } from "../../stores/layout-store";
 import { enableScrollBackHistory } from "./history-loader";
+import { registerChartPlugins } from "./plugins";
+
+registerChartPlugins();
 
 /**
  * Mounts the Vela WORKSPACE edge to edge.
@@ -16,6 +20,8 @@ import { enableScrollBackHistory } from "./history-loader";
  */
 export function VelaWorkspaceView(): React.ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<VelaWorkspace | null>(null);
+  const appTheme = useLayoutStore((state) => state.theme);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,8 +33,12 @@ export function VelaWorkspaceView(): React.ReactElement {
     const decorated = new WeakSet<Vela>();
 
     try {
-      const instance = new VelaWorkspace(host, VELA_WORKSPACE_OPTIONS);
+      const instance = new VelaWorkspace(host, {
+        ...VELA_WORKSPACE_OPTIONS,
+        theme: velaTheme(useLayoutStore.getState().theme),
+      });
       workspace = instance;
+      workspaceRef.current = instance;
 
       const decorate = (chart: Vela): void => {
         if (decorated.has(chart)) return;
@@ -57,9 +67,14 @@ export function VelaWorkspaceView(): React.ReactElement {
 
     return () => {
       for (const dispose of disposers) dispose();
+      workspaceRef.current = null;
       workspace?.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    workspaceRef.current?.setTheme(velaTheme(appTheme));
+  }, [appTheme]);
 
   return (
     <div className="relative h-full w-full">

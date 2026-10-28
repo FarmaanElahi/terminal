@@ -364,6 +364,60 @@ plot(ta.rsi(close, 14), "RSI")
     renderer.destroy();
   });
 
+  it("drags the price axis and resizes a study pane", async () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    const engine = new EngineOrchestrator(
+      renderer,
+      new MultiProviderFeed(),
+      [],
+      { data: MANY_BARS },
+    );
+    await engine.ready();
+    engine.addNativeIndicator("rsi");
+    await Promise.resolve();
+    renderer.flush();
+
+    const overlay = (container as unknown as FakeElement).children.at(-1);
+    const pointer = (pointerId: number, x: number, y: number, buttons: number) => ({
+      pointerId,
+      pointerType: "mouse",
+      button: 0,
+      buttons,
+      clientX: x,
+      clientY: y,
+      timeStamp: 0,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      pressure: 0,
+      tiltX: 0,
+      tiltY: 0,
+      preventDefault: () => undefined,
+    });
+    const layout = renderer.getLayout();
+    const initialMin = backend.frames.at(-1)?.panes[0]?.scale.min ?? 0;
+    overlay?.dispatch("pointerdown", pointer(1, layout.plotRight + 10, layout.main.top + 40, 1));
+    overlay?.dispatch("pointermove", pointer(1, layout.plotRight + 10, layout.main.top + 70, 1));
+    overlay?.dispatch("pointerup", pointer(1, layout.plotRight + 10, layout.main.top + 70, 0));
+    renderer.flush();
+    expect(backend.frames.at(-1)?.panes[0]?.scale.min).not.toBe(initialMin);
+
+    const study = renderer.getLayout().studyPanes[0];
+    if (!study) throw new Error("missing study pane");
+    const beforeHeight = study.height;
+    const dividerY = study.top - 4;
+    overlay?.dispatch("pointerdown", pointer(2, 200, dividerY, 1));
+    overlay?.dispatch("pointermove", pointer(2, 200, dividerY + 20, 1));
+    overlay?.dispatch("pointerup", pointer(2, 200, dividerY + 20, 0));
+    renderer.flush();
+    expect(renderer.getLayout().studyPanes[0]?.height).not.toBe(beforeHeight);
+    engine.destroy();
+  });
+
   it("supports price, percent, and log pane scale controls", () => {
     const backend = new FakeBackend();
     const renderer = new NativeRenderer(backend);

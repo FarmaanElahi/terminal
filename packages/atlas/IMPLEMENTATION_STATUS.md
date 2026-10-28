@@ -33,7 +33,7 @@ Constraints:
 - [x] Pine worker engine and worker protocol
 - [x] Manual/log/percent per-pane scale controls
 - [x] Own-scale indicator columns
-- [ ] Axis drag and pane resize gestures
+- [x] Axis drag and pane resize gestures
 - [x] Indicator drawings: boxes, labels, tables, linefills
 - [ ] Full Vela InputController parity (fling, long-press, touch axis sheets)
 

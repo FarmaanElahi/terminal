@@ -46,6 +46,7 @@ interface TextEditorLayout {
 
 interface DrawingDrag {
   id: string;
+  type: Drawing["type"];
   paneId: string;
   startTime: number;
   startPrice: number;
@@ -181,6 +182,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
     if (!projected) return true;
     this.drag = {
       id: hit.drawing.id,
+      type: hit.drawing.type,
       paneId: hit.drawing.paneId,
       startTime: projected.anchor.time,
       startPrice: projected.anchor.price,
@@ -237,7 +239,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
     });
   }
 
-  /** Double-click a drawing (or its settings bar) opens the full settings panel. */
+  /**
+   * Double-click edits inline text directly. Other drawings open the full
+   * settings panel; the settings bar has its own double-click handler.
+   */
   doubleClick(point: DrawingsPoint): boolean {
     if (this.scene.editingTextId) return false;
     if (this.scene.activeTool !== "cursor") {
@@ -248,6 +253,14 @@ export class UserDrawingController implements IDrawingsRendererPort {
     if (!hit) return false;
     if (this.scene.selectedId !== hit.drawing.id) {
       this.selectionHandler?.(hit.drawing.id);
+    }
+    if (drawingTool(hit.drawing.type).inlineText) {
+      this.textEditHandler?.({
+        id: hit.drawing.id,
+        text: hit.drawing.text ?? "",
+        action: "open",
+      });
+      return true;
     }
     const bounds = this.bounds(hit.drawing);
     const settings = this.ensureSettings();
@@ -341,14 +354,19 @@ export class UserDrawingController implements IDrawingsRendererPort {
     const dt = anchor.time - drag.startTime;
     const dp = anchor.price - drag.startPrice;
     const handle = drag.handle;
+    const bodyMove = drawingTool(drag.type).bodyMove;
     const anchors = handle?.index !== null && handle?.index !== undefined
       ? drag.original.map((original, index) => (
           index === handle.index ? { ...anchor } : { ...original }
         ))
-      : drag.original.map((original) => ({
-          time: original.time + dt,
-          price: original.price + dp,
-        }));
+      : bodyMove === "last"
+        ? drag.original.map((original, index) => index === 0
+          ? { ...original }
+          : { time: original.time + dt, price: original.price + dp })
+        : drag.original.map((original) => ({
+            time: original.time + dt,
+            price: original.price + dp,
+          }));
     this.editHandler?.({ id: drag.id, patch: { anchors } });
   }
 

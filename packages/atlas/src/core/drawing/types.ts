@@ -109,6 +109,10 @@ export interface DrawingToolDefinition {
   requiresText?: boolean;
   /** Use the inline chart editor; otherwise text is edited in settings. */
   inlineText?: boolean;
+  /** Which anchors expose resize handles. `first` pins the target/anchor 0. */
+  handleMode?: "all" | "first";
+  /** Body drag behavior for pinned annotations. `last` keeps anchor 0 fixed. */
+  bodyMove?: "all" | "last";
   /** Whether anchor handles may resize the drawing. Omitted means yes when it has 2+ anchors. */
   resizable?: boolean;
   /** Tool-owned stroke presentation, consumed by renderers instead of type checks. */

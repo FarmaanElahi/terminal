@@ -56,7 +56,7 @@ export type DrawingsActionHandler = (event: DrawingsActionEvent) => void;
 export interface DrawingsTextEditEvent {
   id: string;
   text: string;
-  action: "change" | "commit" | "cancel";
+  action: "open" | "change" | "commit" | "cancel";
 }
 
 export type DrawingsTextEditHandler = (event: DrawingsTextEditEvent) => void;

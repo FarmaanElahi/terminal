@@ -360,6 +360,66 @@ describe("DrawingService", () => {
     expect(drawingSettingsSchema("price-level").fields.some((field) => field.path === "text")).toBe(false);
   });
 
+  it("keeps settings schemas scoped to each tool", () => {
+    const paths = (type: DrawingType): string[] =>
+      drawingSettingsSchema(type).fields.map((field) => field.path);
+
+    expect(paths("text")).toContain("text");
+    expect(paths("text")).toContain("style.textColor");
+    expect(paths("text")).toContain("style.textSize");
+    expect(paths("text")).not.toContain("style.width");
+    expect(paths("text")).not.toContain("style.lineStyle");
+    expect(paths("text")).not.toContain("style.fillColor");
+
+    expect(paths("path")).toContain("style.color");
+    expect(paths("path")).not.toContain("style.fillColor");
+    expect(paths("polyline")).not.toContain("style.fillColor");
+
+    expect(paths("flag-mark")).toContain("glyph");
+    expect(paths("flag-mark")).toContain("size");
+    expect(paths("flag-mark")).toContain("style.color");
+    expect(paths("flag-mark")).not.toContain("style.width");
+    expect(paths("flag-mark")).not.toContain("style.lineStyle");
+    expect(paths("iconstamp")).toContain("style.color");
+    expect(paths("iconstamp")).not.toContain("style.width");
+
+    for (const type of ["note", "callout", "comment", "signpost"] as const) {
+      expect(paths(type)).toContain("text");
+    }
+    expect(paths("price-note")).not.toContain("text");
+    expect(paths("price-level")).not.toContain("text");
+  });
+
+  it("uses one pinned target handle for plate annotations", () => {
+    for (const type of ["callout", "comment", "signpost", "price-note"] as const) {
+      const geometry = buildDrawingGeometry(drawing(type), projection);
+      expect(geometry.handles, type).toHaveLength(1);
+      expect(geometry.handles[0]?.x, type).toBe(200);
+      expect(geometry.handles[0]?.y, type).toBe(300);
+    }
+  });
+
+  it("puts the flat-top handle at the baseline midpoint", () => {
+    const geometry = buildDrawingGeometry(
+      drawing("flat-top-bottom", [
+        { time: 1_000, price: 100 },
+        { time: 20_000, price: 120 },
+        { time: 30_000, price: 130 },
+      ]),
+      projection,
+    );
+    expect(geometry.handles).toHaveLength(3);
+    expect(geometry.handles[2]?.x).toBeCloseTo((200 + (200 + 19_000 / 3_000)) / 2);
+    expect(geometry.handles[2]?.y).toBe(240);
+  });
+
+  it("renders a note as a plate without a speech tail", () => {
+    const geometry = buildDrawingGeometry(drawing("note"), projection);
+    const bubble = geometry.primitives.find((item) => item.kind === "bubble");
+    expect(bubble?.kind).toBe("bubble");
+    if (bubble?.kind === "bubble") expect(bubble.tail).toBeNull();
+  });
+
   it("renders a price label, a signpost plate, and a glyph flag", () => {
     const price = buildDrawingGeometry(drawing("price-level"), projection);
     expect(price.primitives.some((item) => item.kind === "line")).toBe(false);

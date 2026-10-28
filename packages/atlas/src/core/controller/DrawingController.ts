@@ -66,6 +66,10 @@ export class DrawingController {
   }
 
   handleTextEdit(event: DrawingsTextEditEvent): void {
+    if (event.action === "open") {
+      if (this.service.beginTextEdit(event.id)) this.changed();
+      return;
+    }
     if (this.service.editingText !== event.id) return;
     if (event.action === "change") this.service.setEditingText(event.text);
     else if (event.action === "commit") this.service.commitTextEdit(event.text);

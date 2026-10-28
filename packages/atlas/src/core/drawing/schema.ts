@@ -78,6 +78,7 @@ const TEXT_STYLE_FIELDS: readonly DrawingSettingField[] = [
 const STAMP_FIELDS: readonly DrawingSettingField[] = [
   { path: "glyph", label: "Glyph", kind: "select", group: "text", options: GLYPH_OPTIONS, compact: true },
   { path: "size", label: "Size", kind: "select", group: "text", options: STAMP_SIZE_OPTIONS, compact: true },
+  { path: "style.color", label: "Color", kind: "color", group: "line", compact: true },
 ];
 
 const VISIBILITY_FIELDS: readonly DrawingSettingField[] = [
@@ -94,7 +95,6 @@ const textStyleOnly = [...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
 const annotation = [...BORDER_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS, ...VISIBILITY_FIELDS];
 const annotationNoContent = [...BORDER_FIELDS, ...FILL_FIELDS, ...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
 const stamp = [...STAMP_FIELDS, ...VISIBILITY_FIELDS];
-const stampWithLine = [...STAMP_FIELDS, ...LINE_FIELDS, ...VISIBILITY_FIELDS];
 
 const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   trendline: { fields: line },
@@ -131,7 +131,7 @@ const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   comment: { fields: annotation, textIsContent: true },
   "price-level": { fields: annotationNoContent },
   signpost: { fields: annotation, textIsContent: true },
-  "flag-mark": { fields: stampWithLine },
+  "flag-mark": { fields: stamp },
   iconstamp: { fields: stamp },
 };
 

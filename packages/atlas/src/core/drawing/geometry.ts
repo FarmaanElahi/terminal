@@ -1,5 +1,6 @@
 import type { Bar } from "../types.js";
 import type { Drawing, DrawingAnchor, DrawingType } from "./types.js";
+import { drawingTool } from "./registry.js";
 import {
   TEXT_BUBBLE_PAD_X,
   TEXT_BUBBLE_PAD_Y,
@@ -456,7 +457,7 @@ export function buildDrawingGeometry(
           y: point.y + 2,
           text,
           align: "left",
-          color: style.textColor ?? style.color,
+          color: style.color,
           baseline: "top",
           ...size,
         });
@@ -468,7 +469,7 @@ export function buildDrawingGeometry(
       if (point) {
         const text = drawing.text ?? "Note";
         const rect = textRect(point.x - 60, point.y - 28, text, style.textSize);
-        primitives.push({ kind: "bubble", rect, tail: point, text, align: "left" });
+        primitives.push({ kind: "bubble", rect, tail: null, text, align: "left" });
       }
       break;
     }
@@ -530,7 +531,7 @@ export function buildDrawingGeometry(
           y: point.y,
           glyph,
           sizePx,
-          color: style.textColor ?? style.color,
+          color: style.color,
         });
       }
       break;
@@ -670,7 +671,19 @@ function buildDrawingHandles(
   anchors: readonly DrawingPoint[],
 ): DrawingHandle[] {
   if (drawing.type === "brush" || drawing.type === "highlighter") return [];
-  return anchors.map((anchor, index) => ({
+  const tool = drawingTool(drawing.type);
+  const limited = tool.handleMode === "first" ? anchors.slice(0, 1) : anchors;
+  if (drawing.type === "flat-top-bottom") {
+    const [a, b, c] = anchors;
+    if (a && b && c) {
+      return [
+        { ...a, index: 0, role: "anchor" as const },
+        { ...b, index: 1, role: "anchor" as const },
+        { x: (a.x + b.x) / 2, y: c.y, index: 2, role: "anchor" as const },
+      ];
+    }
+  }
+  return limited.map((anchor, index) => ({
     ...anchor,
     index,
     role: "anchor" as const,

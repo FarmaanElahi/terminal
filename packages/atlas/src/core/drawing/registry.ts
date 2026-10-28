@@ -51,11 +51,11 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   // Text and notes
   { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, inlineText: true, resizable: false },
   { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true, resizable: false },
-  { type: "price-note", category: "annotations", label: "Price Note", anchors: 2, resizable: false },
-  { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true, inlineText: true },
-  { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true },
+  { type: "price-note", category: "annotations", label: "Price Note", anchors: 2, resizable: false, handleMode: "first", bodyMove: "last" },
+  { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true, inlineText: true, handleMode: "first", bodyMove: "last" },
+  { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true, handleMode: "first", bodyMove: "last" },
   { type: "price-level", category: "annotations", label: "Price Label", anchors: 1, resizable: false },
-  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2, requiresText: true },
+  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2, requiresText: true, handleMode: "first", bodyMove: "last" },
   { type: "flag-mark", category: "annotations", label: "Flag", anchors: 1, resizable: false },
   { type: "iconstamp", category: "annotations", label: "Icon", anchors: 1, resizable: false },
 ];

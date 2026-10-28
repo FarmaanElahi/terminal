@@ -197,6 +197,9 @@ export class DrawingSettingsToolbar {
     this.panel = null;
     this.current = null;
     this.anchor = null;
+    // A custom drag position belongs to one selection. Do not make the next
+    // drawing's toolbar appear where the previous drawing's bar was left.
+    this.customPosition = null;
   }
 
   private build(drawing: Drawing): void {

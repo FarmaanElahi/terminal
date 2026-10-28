@@ -6,7 +6,9 @@ export type DrawingCategory =
   | "brushes"
   | "arrows"
   | "shapes"
-  | "annotations";
+  | "annotations"
+  | "measurements"
+  | "forecasts";
 
 /**
  * Core drawing set. The registry is intentionally open-ended: adding a type
@@ -48,7 +50,10 @@ export type DrawingType =
   | "price-level"
   | "signpost"
   | "flag-mark"
-  | "iconstamp";
+  | "iconstamp"
+  | "date-price-range"
+  | "fib-extension"
+  | "fib-extension-trend";
 
 export type DrawingLineStyle = "solid" | "dashed" | "dotted";
 
@@ -70,6 +75,14 @@ export interface DrawingStyle {
   extendRight?: boolean;
 }
 
+export interface DrawingProps {
+  showPrice?: boolean;
+  showDate?: boolean;
+  showRatios?: boolean;
+  showPrices?: boolean;
+  labelSide?: "left" | "right";
+}
+
 export interface Drawing {
   id: string;
   type: DrawingType;
@@ -79,6 +92,7 @@ export interface Drawing {
   text?: string;
   glyph?: string;
   size?: "small" | "normal" | "large" | "huge";
+  props?: DrawingProps;
   visible: boolean;
   locked: boolean;
   zOrder: number;
@@ -109,6 +123,8 @@ export interface DrawingToolDefinition {
   requiresText?: boolean;
   /** Use the inline chart editor; otherwise text is edited in settings. */
   inlineText?: boolean;
+  /** Optional props seeded for a new instance. */
+  defaultProps?: DrawingProps;
   /** Which anchors expose resize handles. `first` pins the target/anchor 0. */
   handleMode?: "all" | "first";
   /** Body drag behavior for pinned annotations. `last` keeps anchor 0 fixed. */

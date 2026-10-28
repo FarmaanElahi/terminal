@@ -972,6 +972,7 @@ export class DrawingSettingsToolbar {
       text: original.text ?? null,
       glyph: original.glyph ?? null,
       size: original.size ?? null,
+      props: original.props ? { ...original.props } : null,
     };
     this.actions.edit(original.id, patch);
   }
@@ -1141,6 +1142,12 @@ function readValue(path: string, drawing: Drawing): unknown {
   if (path === "size") return drawing.size ?? "normal";
   if (path === "visible") return drawing.visible;
   if (path === "locked") return drawing.locked;
+  if (path === "props.showPrice") return drawing.props?.showPrice ?? true;
+  if (path === "props.showDate") return drawing.props?.showDate ?? true;
+  if (path === "props.showRatios") return drawing.props?.showRatios ?? true;
+  if (path === "props.showPrices") return drawing.props?.showPrices ?? true;
+  if (path === "props.labelSide") return drawing.props?.labelSide ?? "left";
+  if (path.startsWith("props.")) return drawing.props?.[path.slice(6) as keyof typeof drawing.props];
   if (path.startsWith("style.")) {
     const key = path.slice(6) as keyof DrawingStyle;
     return drawing.style[key];
@@ -1154,6 +1161,7 @@ function patchForPath(path: string, value: unknown): DrawingsPatch {
   if (path === "size") return { size: value as Drawing["size"] };
   if (path === "visible") return { visible: Boolean(value) };
   if (path === "locked") return { locked: Boolean(value) };
+  if (path.startsWith("props.")) return { props: { [path.slice(6)]: value } };
   if (path.startsWith("style.")) {
     const key = path.slice(6) as keyof DrawingStyle;
     return { style: { [key]: value } as Partial<DrawingStyle> };

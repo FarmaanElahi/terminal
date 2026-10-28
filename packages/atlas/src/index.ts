@@ -34,6 +34,7 @@ export type {
   DrawingAnchor,
   DrawingCategory,
   DrawingLineStyle,
+  DrawingProps,
   DrawingScene,
   DrawingStyle,
   DrawingToolDefinition,

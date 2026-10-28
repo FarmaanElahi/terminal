@@ -1105,13 +1105,16 @@ function paintDrawingPrimitive(
   }
   if (primitive.kind === "box") {
     const { left, top, right, bottom } = primitive.rect;
-    if (primitive.fill && style.fillColor) {
-      ctx.fillStyle = style.fillColor;
-      ctx.globalAlpha = alpha * (style.fillOpacity ?? 1);
-      ctx.fillRect(left, top, right - left, bottom - top);
-      ctx.globalAlpha = alpha;
+    if (primitive.fill) {
+      const fill = primitive.fillColor ?? style.fillColor;
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.globalAlpha = alpha * (primitive.fillOpacity ?? style.fillOpacity ?? 1);
+        ctx.fillRect(left, top, right - left, bottom - top);
+        ctx.globalAlpha = alpha;
+      }
     }
-    ctx.strokeStyle = style.color;
+    ctx.strokeStyle = primitive.strokeColor ?? style.color;
     ctx.lineWidth = Math.max(1, style.width);
     setDash(ctx, style.lineStyle);
     ctx.strokeRect(left, top, right - left, bottom - top);
@@ -1214,6 +1217,12 @@ function paintDrawingPrimitive(
     ctx.textAlign = primitive.align;
     if (primitive.baseline === "top") {
       ctx.textBaseline = "top";
+      const lineHeight = textLineHeight(fontSize);
+      lines.forEach((line, index) => {
+        ctx.fillText(line, primitive.x, primitive.y + index * lineHeight);
+      });
+    } else if (primitive.baseline === "middle") {
+      ctx.textBaseline = "middle";
       const lineHeight = textLineHeight(fontSize);
       lines.forEach((line, index) => {
         ctx.fillText(line, primitive.x, primitive.y + index * lineHeight);

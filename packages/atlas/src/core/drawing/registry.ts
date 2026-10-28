@@ -48,6 +48,11 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "arc", category: "shapes", label: "Arc", anchors: 3 },
   { type: "curve", category: "shapes", label: "Curve", anchors: 3 },
 
+  // Measurements and forecasts
+  { type: "date-price-range", category: "measurements", label: "Date & Price Range", anchors: 2, defaultProps: { showPrice: true, showDate: true } },
+  { type: "fib-extension", category: "forecasts", label: "Fib Extension", anchors: 2, defaultProps: { showRatios: true, showPrices: true, labelSide: "left" } },
+  { type: "fib-extension-trend", category: "forecasts", label: "Trend-Based Fib Extension", anchors: 3, defaultProps: { showRatios: true, showPrices: true, labelSide: "left" } },
+
   // Text and notes
   { type: "text", category: "annotations", label: "Text", anchors: 1, requiresText: true, inlineText: true, resizable: false },
   { type: "note", category: "annotations", label: "Note", anchors: 1, requiresText: true, resizable: false },
@@ -102,6 +107,22 @@ export function drawingDefaultStyle(category: DrawingCategory): DrawingStyle {
     return {
       ...DEFAULT_DRAWING_STYLE,
       textColor: undefined,
+    };
+  }
+  if (category === "measurements") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      width: 1,
+      fillColor: "#089981",
+      fillOpacity: 0.12,
+    };
+  }
+  if (category === "forecasts") {
+    return {
+      ...DEFAULT_DRAWING_STYLE,
+      width: 1,
+      fillColor: undefined,
+      fillOpacity: 0,
     };
   }
   return { ...DEFAULT_DRAWING_STYLE };

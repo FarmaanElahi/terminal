@@ -2,6 +2,7 @@ import type {
   Drawing,
   DrawingAnchor,
   DrawingDocument,
+  DrawingProps,
   DrawingScene,
   DrawingStyle,
   DrawingType,
@@ -19,6 +20,7 @@ export interface DrawingPatch {
   text?: string | null;
   glyph?: string | null;
   size?: "small" | "normal" | "large" | "huge" | null;
+  props?: Partial<DrawingProps> | null;
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;
@@ -267,6 +269,9 @@ export class DrawingService {
       ...(options.text !== undefined && options.text !== null ? { text: options.text } : {}),
       ...(options.glyph !== undefined && options.glyph !== null ? { glyph: options.glyph } : {}),
       ...(options.size !== undefined && options.size !== null ? { size: options.size } : {}),
+      ...(definition.defaultProps || options.props
+        ? { props: { ...definition.defaultProps, ...options.props } }
+        : {}),
       visible: options.visible ?? true,
       locked: options.locked ?? false,
       zOrder: options.zOrder ?? this.store.size(),
@@ -287,6 +292,7 @@ export class DrawingService {
       ...(current.text !== undefined ? { text: current.text } : {}),
       ...(current.glyph !== undefined ? { glyph: current.glyph } : {}),
       ...(current.size !== undefined ? { size: current.size } : {}),
+      ...(current.props ? { props: { ...current.props } } : {}),
       visible: current.visible,
       locked: current.locked,
     });
@@ -306,7 +312,9 @@ export class DrawingService {
       ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
       ...(patch.zOrder !== undefined ? { zOrder: patch.zOrder } : {}),
       ...(patch.paneId !== undefined ? { paneId: patch.paneId } : {}),
+      ...(patch.props ? { props: { ...current.props, ...patch.props } } : {}),
     };
+    if (patch.props === null) delete next.props;
     if (patch.text === null) delete next.text;
     else if (patch.text !== undefined) next.text = patch.text;
     if (patch.glyph === null) delete next.glyph;

@@ -91,6 +91,33 @@ const STAMP_FIELDS: readonly DrawingSettingField[] = [
   { path: "style.color", label: "Color", kind: "color", group: "line", icon: "stamp", compact: true },
 ];
 
+const LABEL_SIDE_OPTIONS: readonly DrawingSettingOption[] = [
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+];
+
+const MEASURE_FIELDS: readonly DrawingSettingField[] = [
+  { path: "style.width", label: "Line width", kind: "lineWidth", group: "line", min: 1, max: 4, step: 1, compact: true },
+  { path: "style.lineStyle", label: "Line style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
+  { path: "style.textColor", label: "Label color", kind: "color", group: "line", icon: "text", compact: true },
+  { path: "style.textSize", label: "Label size", kind: "number", group: "line", min: 8, max: 48, step: 1 },
+  { path: "props.showPrice", label: "Show price", kind: "boolean", group: "behavior" },
+  { path: "props.showDate", label: "Show date", kind: "boolean", group: "behavior" },
+];
+
+const FIB_FIELDS: readonly DrawingSettingField[] = [
+  { path: "style.color", label: "Line color", kind: "color", group: "line", icon: "line", compact: true },
+  { path: "style.width", label: "Line width", kind: "lineWidth", group: "line", min: 1, max: 4, step: 1, compact: true },
+  { path: "style.lineStyle", label: "Line style", kind: "lineStyle", group: "line", options: LINE_STYLE_OPTIONS, compact: true },
+  { path: "style.extendLeft", label: "Extend left", kind: "boolean", group: "line" },
+  { path: "style.extendRight", label: "Extend right", kind: "boolean", group: "line" },
+  { path: "style.textColor", label: "Label color", kind: "color", group: "line", icon: "text", compact: true },
+  { path: "style.textSize", label: "Label size", kind: "number", group: "line", min: 8, max: 48, step: 1 },
+  { path: "props.showRatios", label: "Show ratios", kind: "boolean", group: "behavior" },
+  { path: "props.showPrices", label: "Show prices", kind: "boolean", group: "behavior" },
+  { path: "props.labelSide", label: "Label side", kind: "select", group: "behavior", options: LABEL_SIDE_OPTIONS },
+];
+
 const VISIBILITY_FIELDS: readonly DrawingSettingField[] = [
   { path: "visible", label: "Visible", kind: "boolean", group: "behavior" },
   { path: "locked", label: "Locked", kind: "boolean", group: "behavior" },
@@ -106,6 +133,8 @@ const textStyleOnly = [...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
 const annotation = [...LINE_FIELDS, ...FILL_FIELDS, ...TEXT_FIELDS, ...VISIBILITY_FIELDS];
 const annotationNoContent = [...LINE_FIELDS, ...FILL_FIELDS, ...TEXT_STYLE_FIELDS, ...VISIBILITY_FIELDS];
 const stamp = [...STAMP_FIELDS, ...VISIBILITY_FIELDS];
+const measure = [...MEASURE_FIELDS, ...VISIBILITY_FIELDS];
+const fib = [...FIB_FIELDS, ...VISIBILITY_FIELDS];
 
 const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   trendline: { fields: line },
@@ -144,6 +173,9 @@ const SETTINGS_SCHEMAS: Record<DrawingType, DrawingSettingsSchema> = {
   signpost: { fields: annotation, textIsContent: true },
   "flag-mark": { fields: stamp },
   iconstamp: { fields: stamp },
+  "date-price-range": { fields: measure },
+  "fib-extension": { fields: fib },
+  "fib-extension-trend": { fields: fib },
 };
 
 /**

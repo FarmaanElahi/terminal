@@ -54,7 +54,7 @@ export type DrawingPrimitive =
       text: string;
       align: "left" | "center" | "right";
       color?: string;
-      baseline?: "top" | "bottom";
+      baseline?: "top" | "bottom" | "middle";
       width?: number;
       height?: number;
     }
@@ -62,6 +62,9 @@ export type DrawingPrimitive =
       kind: "box";
       rect: DrawingRect;
       fill?: boolean;
+      fillColor?: string;
+      strokeColor?: string;
+      fillOpacity?: number;
     }
   | {
       kind: "ellipse";
@@ -365,6 +368,94 @@ export function buildDrawingGeometry(
       }
       break;
     }
+    case "date-price-range": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const rect = rectFromPoints(a, b);
+        const up = (drawing.anchors[1]?.price ?? 0) >= (drawing.anchors[0]?.price ?? 0);
+        const color = up ? "#089981" : "#f23645";
+        primitives.push({
+          kind: "box",
+          rect,
+          fill: true,
+          fillColor: color,
+          strokeColor: color,
+          fillOpacity: 0.12,
+        });
+        geometry.filled = true;
+        const lines = measureLabelLines(drawing, projection);
+        const fontSize = drawingTextFontSize(style.textSize);
+        const lineHeight = textLineHeight(fontSize);
+        const centerX = (rect.left + rect.right) / 2;
+        const centerY = (rect.top + rect.bottom) / 2;
+        const startY = centerY - ((lines.length - 1) * lineHeight) / 2;
+        lines.forEach((line, index) => {
+          primitives.push({
+            kind: "text",
+            x: centerX,
+            y: startY + index * lineHeight,
+            text: line,
+            align: "center",
+            baseline: "middle",
+            color: style.textColor ?? style.color,
+          });
+        });
+      }
+      break;
+    }
+    case "fib-extension": {
+      const [a, b] = anchors;
+      if (a && b) {
+        const x1 = style.extendLeft ? clip.left : Math.min(a.x, b.x);
+        const x2 = style.extendRight ? clip.right : Math.max(a.x, b.x);
+        for (const ratio of FIB_EXTENSION_LEVELS) {
+          const price = (drawing.anchors[0]?.price ?? 0) + ratio * ((drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0));
+          const y = projection.priceToY(price);
+          addLine({ x: x1, y }, { x: x2, y });
+          const label = fibLabel(drawing, ratio, price);
+          if (label) {
+            const right = drawing.props?.labelSide === "right";
+            primitives.push({
+              kind: "text",
+              x: right ? x2 - 4 : x1 + 4,
+              y: y - 5,
+              text: label,
+              align: right ? "right" : "left",
+              baseline: "bottom",
+              color: style.textColor ?? style.color,
+            });
+          }
+        }
+      }
+      break;
+    }
+    case "fib-extension-trend": {
+      const [a, b, c] = anchors;
+      if (a && b && c) {
+        const x1 = style.extendLeft ? clip.left : Math.min(a.x, b.x, c.x);
+        const x2 = style.extendRight ? clip.right : Math.max(a.x, b.x, c.x);
+        const move = (drawing.anchors[1]?.price ?? 0) - (drawing.anchors[0]?.price ?? 0);
+        for (const ratio of FIB_EXTENSION_TREND_LEVELS) {
+          const price = (drawing.anchors[2]?.price ?? 0) + ratio * move;
+          const y = projection.priceToY(price);
+          addLine({ x: x1, y }, { x: x2, y });
+          const label = fibLabel(drawing, ratio, price);
+          if (label) {
+            const right = drawing.props?.labelSide === "right";
+            primitives.push({
+              kind: "text",
+              x: right ? x2 - 4 : x1 + 4,
+              y: y - 5,
+              text: label,
+              align: right ? "right" : "left",
+              baseline: "bottom",
+              color: style.textColor ?? style.color,
+            });
+          }
+        }
+      }
+      break;
+    }
     case "path": {
       if (anchors.length >= 2) {
         primitives.push({ kind: "polyline", points: anchors, closed: false });
@@ -556,6 +647,60 @@ export function buildDrawingGeometry(
     geometry.handles = geometry.handles.slice(0, 1);
   }
   return geometry;
+}
+
+const FIB_EXTENSION_LEVELS = [0, 0.382, 0.5, 0.618, 1, 1.272, 1.618, 2.618] as const;
+const FIB_EXTENSION_TREND_LEVELS = [0, 0.382, 0.5, 0.618, 1, 1.618, 2.618] as const;
+
+function signed(value: number): string {
+  return `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+}
+
+function formatDuration(ms: number): string {
+  const duration = Math.abs(ms);
+  const day = 86_400_000;
+  const hour = 3_600_000;
+  const minute = 60_000;
+  if (duration >= day) {
+    const days = Math.floor(duration / day);
+    const hours = Math.round((duration % day) / hour);
+    return hours ? `${days}d ${hours}h` : `${days}d`;
+  }
+  if (duration >= hour) {
+    const hours = Math.floor(duration / hour);
+    const minutes = Math.round((duration % hour) / minute);
+    return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  if (duration >= minute) return `${Math.round(duration / minute)}m`;
+  return `${Math.round(duration / 1000)}s`;
+}
+
+function measureLabelLines(drawing: Drawing, projection: DrawingProjection): string[] {
+  const [a, b] = drawing.anchors;
+  if (!a || !b) return [];
+  const lines: string[] = [];
+  if (drawing.props?.showPrice !== false) {
+    const delta = b.price - a.price;
+    const percent = a.price !== 0 ? (delta / a.price) * 100 : 0;
+    lines.push(`${signed(delta)} (${signed(percent)}%)`);
+  }
+  if (drawing.props?.showDate !== false) {
+    const from = Math.min(a.time, b.time);
+    const to = Math.max(a.time, b.time);
+    const bars = projection.bars?.filter((bar) => bar.t >= from && bar.t <= to).length;
+    const duration = formatDuration(b.time - a.time);
+    lines.push(bars === undefined ? duration : `${bars} bars, ${duration}`);
+  }
+  return lines;
+}
+
+function fibLabel(drawing: Drawing, ratio: number, price: number): string {
+  const showRatios = drawing.props?.showRatios !== false;
+  const showPrices = drawing.props?.showPrices !== false;
+  if (!showRatios && !showPrices) return "";
+  const priceText = price.toFixed(2);
+  if (showRatios && showPrices) return `${ratio} (${priceText})`;
+  return showRatios ? String(ratio) : priceText;
 }
 
 function geometryFill(geometry: DrawingGeometry, points: DrawingPoint[]): void {

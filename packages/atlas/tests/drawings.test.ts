@@ -58,6 +58,8 @@ describe("drawing geometry", () => {
       "arrows",
       "shapes",
       "annotations",
+      "measurements",
+      "forecasts",
     ]);
     expect(DRAWING_TOOL_GROUPS[0]?.tools.map((tool) => tool.type)).toContain("info-line");
     expect(DRAWING_TOOL_GROUPS[1]?.tools.map((tool) => tool.type)).toContain("regression-channel");
@@ -68,6 +70,11 @@ describe("drawing geometry", () => {
     expect(DRAWING_TOOL_GROUPS[3]?.tools.map((tool) => tool.type)).toContain("arrow-mark-up");
     expect(DRAWING_TOOL_GROUPS[4]?.tools.map((tool) => tool.type)).toContain("polyline");
     expect(DRAWING_TOOL_GROUPS[5]?.tools.map((tool) => tool.type)).toContain("iconstamp");
+    expect(DRAWING_TOOL_GROUPS[6]?.tools.map((tool) => tool.type)).toContain("date-price-range");
+    expect(DRAWING_TOOL_GROUPS[7]?.tools.map((tool) => tool.type)).toEqual([
+      "fib-extension",
+      "fib-extension-trend",
+    ]);
   });
 
   it("projects line-family drawings", () => {
@@ -447,6 +454,59 @@ describe("DrawingService", () => {
     const bubble = geometry.primitives.find((item) => item.kind === "bubble");
     expect(bubble?.kind).toBe("bubble");
     if (bubble?.kind === "bubble") expect(bubble.tail).toBeNull();
+  });
+
+  it("renders the date and price range measurement", () => {
+    const geometry = buildDrawingGeometry(
+      drawing("date-price-range", [
+        { time: 1_000, price: 100 },
+        { time: 20_000, price: 120 },
+      ]),
+      projection,
+    );
+    const box = geometry.primitives.find((item) => item.kind === "box");
+    expect(box?.kind).toBe("box");
+    if (box?.kind === "box") {
+      expect(box.fillColor).toBe("#089981");
+      expect(box.fillOpacity).toBe(0.12);
+    }
+    expect(geometry.filled).toBe(true);
+    const labels = geometry.primitives.filter((item) => item.kind === "text");
+    expect(labels.some((item) => item.kind === "text" && item.text.includes("+20.00 (+20.00%)"))).toBe(true);
+    expect(labels.some((item) => item.kind === "text" && item.text.includes("bars"))).toBe(true);
+  });
+
+  it("renders Fibonacci extension levels", () => {
+    const extension = buildDrawingGeometry(
+      drawing("fib-extension", [
+        { time: 1_000, price: 100 },
+        { time: 20_000, price: 120 },
+      ]),
+      projection,
+    );
+    expect(extension.primitives.filter((item) => item.kind === "line")).toHaveLength(8);
+    expect(extension.primitives.some((item) => item.kind === "text" && item.text.startsWith("0.618"))).toBe(true);
+
+    const trend = buildDrawingGeometry(
+      drawing("fib-extension-trend", [
+        { time: 1_000, price: 100 },
+        { time: 20_000, price: 120 },
+        { time: 30_000, price: 110 },
+      ]),
+      projection,
+    );
+    expect(trend.primitives.filter((item) => item.kind === "line")).toHaveLength(7);
+    expect(trend.primitives.some((item) => item.kind === "text" && item.text.includes("(120.00)"))).toBe(true);
+  });
+
+  it("seeds measurement and forecast props", () => {
+    const service = new DrawingService();
+    const measure = service.add("date-price-range");
+    expect(measure.props).toEqual({ showPrice: true, showDate: true });
+    const fib = service.add("fib-extension");
+    expect(fib.props).toEqual({ showRatios: true, showPrices: true, labelSide: "left" });
+    service.update(measure.id, { props: { showPrice: false } });
+    expect(service.get(measure.id)?.props).toEqual({ showPrice: false, showDate: true });
   });
 
   it("renders a price label, a signpost plate, and a glyph flag", () => {

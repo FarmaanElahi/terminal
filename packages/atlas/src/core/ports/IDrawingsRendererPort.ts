@@ -1,5 +1,6 @@
 import type {
   DrawingAnchor,
+  DrawingProps,
   DrawingScene,
   DrawingStyle,
 } from "../drawing/types.js";
@@ -32,6 +33,7 @@ export interface DrawingsPatch {
   text?: string | null;
   glyph?: string | null;
   size?: "small" | "normal" | "large" | "huge" | null;
+  props?: Partial<DrawingProps> | null;
   visible?: boolean;
   locked?: boolean;
   zOrder?: number;

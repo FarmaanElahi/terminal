@@ -15,6 +15,8 @@ function groups(): DrawingToolGroup[] {
       ["arrows", "Arrows"],
       ["shapes", "Shapes"],
       ["annotations", "Text and Notes"],
+      ["measurements", "Measurements"],
+      ["forecasts", "Forecasts"],
     ] as const
   ).map(([category, label]) => ({
     category,

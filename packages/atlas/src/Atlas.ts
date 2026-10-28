@@ -86,6 +86,9 @@ export class Atlas {
     this.paneController = new PaneController(this.orchestrator);
     this.drawingsController = new DrawingsController(this.orchestrator);
     this.replayController = new ReplayController(this.orchestrator);
+    this.rendererPort.setDrawingPointerHandler?.((event) =>
+      this.drawingsController.handlePointer(event),
+    );
   }
 
   get renderer(): RendererController {
@@ -140,6 +143,7 @@ export class Atlas {
   }
 
   destroy(): void {
+    this.rendererPort.setDrawingPointerHandler?.(null);
     this.orchestrator.destroy();
   }
 }

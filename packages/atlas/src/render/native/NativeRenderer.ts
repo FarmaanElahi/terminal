@@ -12,6 +12,8 @@ import type {
   RenderInvalidation,
   RenderLayer,
   RendererCapabilities,
+  RendererDrawingPointerEvent,
+  RendererDrawingPointerHandler,
   RendererEventMap,
   RendererLayout,
   RendererPaneLayout,
@@ -124,6 +126,7 @@ export class NativeRenderer implements IChartRenderer {
     hoveredId: null,
     activeTool: "cursor",
   };
+  private drawingPointerHandler: RendererDrawingPointerHandler | null = null;
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
@@ -429,6 +432,10 @@ export class NativeRenderer implements IChartRenderer {
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
   }
 
+  setDrawingPointerHandler(handler: RendererDrawingPointerHandler | null): void {
+    this.drawingPointerHandler = handler;
+  }
+
   drawingAnchorAt(point: { x: number; y: number }): { anchor: { time: number; price: number }; paneId: string } | null {
     const state = this.lastState;
     const layout = this.layout;
@@ -462,6 +469,44 @@ export class NativeRenderer implements IChartRenderer {
       }
     }
     return null;
+  }
+
+  private handleDrawingPointer(
+    phase: RendererDrawingPointerEvent["phase"],
+    point: { x: number; y: number },
+  ): boolean {
+    const handler = this.drawingPointerHandler;
+    if (!handler || this.drawingScene.activeTool === "cursor") return false;
+    const projected = this.drawingAnchorAt(point);
+    handler({
+      phase,
+      point,
+      anchor: projected?.anchor ?? null,
+      paneId: projected?.paneId ?? null,
+    });
+    return true;
+  }
+
+  private clearDrawingPreview(point: { x: number; y: number } | null): void {
+    const handler = this.drawingPointerHandler;
+    if (!handler || this.drawingScene.activeTool === "cursor") return;
+    handler({
+      phase: "move",
+      point: point ?? { x: 0, y: 0 },
+      anchor: null,
+      paneId: null,
+    });
+  }
+
+  private cancelDrawingPointer(point: { x: number; y: number } | null): void {
+    const handler = this.drawingPointerHandler;
+    if (!handler || this.drawingScene.activeTool === "cursor") return;
+    handler({
+      phase: "cancel",
+      point: point ?? { x: 0, y: 0 },
+      anchor: null,
+      paneId: null,
+    });
   }
 
   private panByBars(bars: number): void {
@@ -577,6 +622,7 @@ export class NativeRenderer implements IChartRenderer {
   private registerInputs(): void {
     this.input.on("pointer:down", (event) => {
       this.host?.focus?.({ preventScroll: true });
+      if (event.button === 0 && this.handleDrawingPointer("anchor", event.point)) return;
       const scale = this.scaleAt(event.point);
       if (scale) {
         this.startAxisDrag(scale.paneId, event.point.y);
@@ -590,6 +636,10 @@ export class NativeRenderer implements IChartRenderer {
       this.updateCrosshair(event.point);
     });
     this.input.on("pointer:move", (event) => {
+      if (this.handleDrawingPointer("move", event.point)) {
+        this.updateCrosshair(event.point);
+        return;
+      }
       if (this.axisDrag) {
         this.handleAxisDrag(event.point.y);
         return;
@@ -601,17 +651,23 @@ export class NativeRenderer implements IChartRenderer {
       this.updateCrosshair(event.point);
     });
     this.input.on("pointer:up", () => this.endGestures());
-    this.input.on("pointer:cancel", () => this.endGestures());
+    this.input.on("pointer:cancel", (event) => {
+      this.cancelDrawingPointer(event.point);
+      this.endGestures();
+    });
     this.input.on("pointer:leave", () => {
+      this.clearDrawingPreview(this.crosshair);
       if (!this.axisDrag && !this.paneDrag) this.clearCrosshair();
     });
     this.input.on("pan", (event) => {
+      if (this.drawingScene.activeTool !== "cursor") return;
       if (this.axisDrag || this.paneDrag) return;
       if (event.phase === "change") {
         this.pan(event.deltaX, event.deltaY, this.paneAt(event.point) ?? "main");
       }
     });
     this.input.on("fling", (event) => {
+      if (this.drawingScene.activeTool !== "cursor") return;
       if (this.axisDrag || this.paneDrag) return;
       this.pan(
         clamp(event.velocityX * 120, -240, 240),

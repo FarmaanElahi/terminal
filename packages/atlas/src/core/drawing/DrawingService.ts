@@ -26,6 +26,13 @@ export interface DrawingDocument {
   drawings: Drawing[];
 }
 
+interface DrawingDraft {
+  readonly type: DrawingType;
+  readonly paneId: string;
+  readonly anchors: DrawingAnchor[];
+  text?: string;
+}
+
 /** Serialized, renderer-independent drawing state. */
 export class DrawingService {
   private readonly drawings = new Map<string, Drawing>();
@@ -34,18 +41,109 @@ export class DrawingService {
   private selectedId: string | null = null;
   private hoveredId: string | null = null;
   private preview: Drawing | null = null;
+  private draft: DrawingDraft | null = null;
 
   get tool(): DrawingType | "cursor" {
     return this.activeTool;
   }
 
+  get hasDraft(): boolean {
+    return this.draft !== null;
+  }
+
+  get draftAnchorCount(): number {
+    return this.draft?.anchors.length ?? 0;
+  }
+
+  get draftText(): string | undefined {
+    return this.draft?.text;
+  }
+
   setTool(tool: DrawingType | "cursor"): void {
     this.activeTool = tool;
     this.preview = null;
+    this.draft = null;
   }
 
   setPreview(preview: Drawing | null): void {
     this.preview = preview;
+  }
+
+  setDraftText(text: string | undefined): void {
+    if (this.draft && text !== undefined) this.draft.text = text;
+  }
+
+  /**
+   * Place one anchor for the active tool. Multi-anchor tools remain in a draft
+   * with a live preview until their final anchor is placed. Completing a
+   * drawing resets the active tool to the cursor.
+   */
+  placeAnchor(anchor: DrawingAnchor, paneId: string): Drawing | null {
+    if (this.activeTool === "cursor") return null;
+    if (this.draft && this.draft.paneId !== paneId) return null;
+
+    const definition = drawingTool(this.activeTool);
+    if (!this.draft) {
+      this.draft = {
+        type: this.activeTool,
+        paneId,
+        anchors: [],
+      };
+    }
+    this.draft.anchors.push({ ...anchor });
+
+    if (this.draft.anchors.length >= definition.anchors) {
+      const draft = this.draft;
+      const drawing = this.add(draft.type, {
+        anchors: draft.anchors,
+        paneId: draft.paneId,
+        ...(draft.text !== undefined ? { text: draft.text } : {}),
+      });
+      this.selectedId = drawing.id;
+      this.activeTool = "cursor";
+      this.draft = null;
+      this.preview = null;
+      return drawing;
+    }
+
+    this.preview = this.previewFromDraft(this.draft, null);
+    return null;
+  }
+
+  /** Update the in-progress preview without committing an anchor. */
+  previewAnchor(anchor: DrawingAnchor | null, paneId: string | null): boolean {
+    const draft = this.draft;
+    if (!draft) return false;
+    if (!anchor || (paneId !== null && paneId !== draft.paneId)) {
+      if (!this.preview) return false;
+      this.preview = null;
+      return true;
+    }
+    this.preview = this.previewFromDraft(draft, anchor);
+    return true;
+  }
+
+  cancelDraft(): boolean {
+    if (!this.draft && !this.preview) return false;
+    this.draft = null;
+    this.preview = null;
+    return true;
+  }
+
+  private previewFromDraft(draft: DrawingDraft, hover: DrawingAnchor | null): Drawing {
+    const anchors = draft.anchors.map((anchor) => ({ ...anchor }));
+    if (hover) anchors.push({ ...hover });
+    return {
+      id: "preview",
+      type: draft.type,
+      paneId: draft.paneId,
+      anchors,
+      style: drawingDefaultStyle(drawingTool(draft.type).category),
+      ...(draft.text !== undefined ? { text: draft.text } : {}),
+      visible: true,
+      locked: false,
+      zOrder: Number.MAX_SAFE_INTEGER,
+    };
   }
 
   select(id: string | null): void {
@@ -115,6 +213,7 @@ export class DrawingService {
     this.selectedId = null;
     this.hoveredId = null;
     this.preview = null;
+    this.draft = null;
   }
 
   get(id: string): Drawing | undefined {

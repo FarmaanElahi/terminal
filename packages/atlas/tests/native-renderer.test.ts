@@ -14,7 +14,10 @@ import { MultiProviderFeed } from "../src/data/feed/MultiProviderFeed.js";
 import { PineEngine } from "../src/engines/pine/PineEngine.js";
 import { PineSourceLibrary } from "../src/engines/pine/PineSourceLibrary.js";
 import type { IRenderBackend, RenderSurface } from "../src/render/native/backend/IRenderBackend.js";
-import type { RenderLayer } from "../src/core/ports/IChartRenderer.js";
+import type {
+  RenderLayer,
+  RendererDrawingPointerEvent,
+} from "../src/core/ports/IChartRenderer.js";
 import type { Bar, RendererSize } from "../src/core/types.js";
 import type { NativeFrame } from "../src/render/native/painters/projection.js";
 import { asElement, clearFakeDom, installFakeDom } from "./helpers/fake-dom.js";
@@ -603,6 +606,58 @@ plot(ta.rsi(close, 14), "RSI")
     const y1 = frame.coords.priceToY(first.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
     const y2 = frame.coords.priceToY(second.c, frame.panes[0]!.scale, frame.panes[0]!.bounds);
     expect(renderer.drawingAt({ x: (x1 + x2) / 2, y: (y1 + y2) / 2 })).toBe("trend-1");
+    renderer.destroy();
+  });
+
+  it("routes drawing anchors and live pointer previews to the core handler", () => {
+    const backend = new FakeBackend();
+    const renderer = new NativeRenderer(backend);
+    const container = asElement(dom.document.createElement("div"));
+    renderer.mount(container);
+    renderer.render(
+      { bars: MANY_BARS, visibleRange: null, revision: 1 },
+      RENDER_LAYER_GRID,
+    );
+    renderer.flush();
+    renderer.setDrawingScene({
+      drawings: [],
+      preview: null,
+      selectedId: null,
+      hoveredId: null,
+      activeTool: "trendline",
+    });
+    renderer.flush();
+
+    const events: RendererDrawingPointerEvent[] = [];
+    renderer.setDrawingPointerHandler((event) => events.push(event));
+    const overlay = (container as unknown as FakeElement).children.at(-1);
+    const layout = renderer.getLayout();
+    const pointer = (x: number, y: number, buttons: number) => ({
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      buttons,
+      clientX: x,
+      clientY: y,
+      timeStamp: 0,
+      shiftKey: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      pressure: 0,
+      tiltX: 0,
+      tiltY: 0,
+      preventDefault: () => undefined,
+    });
+    const x = layout.plotWidth / 2;
+    const y = layout.main.top + layout.main.height / 2;
+    overlay?.dispatch("pointerdown", pointer(x, y, 1));
+    overlay?.dispatch("pointermove", pointer(x + 40, y + 20, 0));
+
+    expect(events.map((event) => event.phase)).toEqual(["anchor", "move"]);
+    expect(events[0]?.paneId).toBe("main");
+    expect(events[0]?.anchor?.time).toBeTypeOf("number");
+    expect(events[1]?.anchor?.time).not.toBe(events[0]?.anchor?.time);
     renderer.destroy();
   });
 

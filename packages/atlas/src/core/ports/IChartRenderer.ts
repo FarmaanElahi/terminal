@@ -73,6 +73,17 @@ export interface RendererDrawingAnchor {
   paneId: string;
 }
 
+export interface RendererDrawingPointerEvent {
+  phase: "anchor" | "move" | "cancel";
+  point: RendererPoint;
+  anchor: DrawingAnchor | null;
+  paneId: string | null;
+}
+
+export type RendererDrawingPointerHandler = (
+  event: RendererDrawingPointerEvent,
+) => void;
+
 export interface RendererRect {
   left: number;
   top: number;
@@ -249,6 +260,7 @@ export interface IChartRenderer {
   removeIndicator?(handle: RendererIndicatorHandle): void;
   setNativeData?(type: string, data: unknown): void;
   setDrawingScene?(scene: DrawingScene): void;
+  setDrawingPointerHandler?(handler: RendererDrawingPointerHandler | null): void;
   drawingAnchorAt?(point: RendererPoint): RendererDrawingAnchor | null;
 
   // Layout, axes, panes.

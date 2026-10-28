@@ -141,6 +141,55 @@ describe("drawing geometry", () => {
 });
 
 describe("DrawingService", () => {
+  it("keeps a live preview and resets the tool after completion", () => {
+    const service = new DrawingService();
+    service.setTool("trendline");
+
+    expect(service.placeAnchor({ time: 1_000, price: 100 }, "main")).toBeNull();
+    expect(service.tool).toBe("trendline");
+    expect(service.scene().preview?.anchors).toHaveLength(1);
+
+    expect(service.previewAnchor({ time: 2_000, price: 110 }, "main")).toBe(true);
+    expect(service.scene().preview?.anchors).toHaveLength(2);
+    expect(service.scene().preview?.anchors[1]?.price).toBe(110);
+    expect(service.list()).toHaveLength(0);
+
+    const completed = service.placeAnchor({ time: 3_000, price: 120 }, "main");
+    expect(completed?.anchors).toHaveLength(2);
+    expect(service.tool).toBe("cursor");
+    expect(service.scene().preview).toBeNull();
+    expect(service.scene().selectedId).toBe(completed?.id);
+  });
+
+  it("waits for every anchor of a three-point tool", () => {
+    const service = new DrawingService();
+    service.setTool("triangle");
+
+    expect(service.placeAnchor({ time: 1_000, price: 100 }, "main")).toBeNull();
+    expect(service.placeAnchor({ time: 2_000, price: 110 }, "main")).toBeNull();
+    expect(service.tool).toBe("triangle");
+    expect(service.scene().preview?.anchors).toHaveLength(2);
+
+    const completed = service.placeAnchor({ time: 3_000, price: 120 }, "main");
+    expect(completed?.anchors).toHaveLength(3);
+    expect(service.tool).toBe("cursor");
+  });
+
+  it("completes a one-anchor tool immediately and clears drafts on tool changes", () => {
+    const service = new DrawingService();
+    service.setTool("horizontal-line");
+    const completed = service.placeAnchor({ time: 1_000, price: 100 }, "main");
+    expect(completed?.type).toBe("horizontal-line");
+    expect(service.tool).toBe("cursor");
+
+    service.setTool("trendline");
+    service.placeAnchor({ time: 1_000, price: 100 }, "main");
+    expect(service.hasDraft).toBe(true);
+    service.setTool("rectangle");
+    expect(service.hasDraft).toBe(false);
+    expect(service.scene().preview).toBeNull();
+  });
+
   it("creates, updates, removes, and serializes drawings", () => {
     const service = new DrawingService();
     const created = service.add("trendline", {

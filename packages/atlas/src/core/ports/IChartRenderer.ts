@@ -13,7 +13,7 @@ import type {
 } from "../indicator/renderer.js";
 import type { NativeIndicatorOutput } from "../indicator/NativeIndicator.js";
 import type { LineStyle } from "../indicator/model/series.js";
-import type { DrawingScene } from "../drawing/types.js";
+import type { DrawingAnchor, DrawingScene } from "../drawing/types.js";
 
 export type { VisibleRange } from "../types.js";
 
@@ -66,6 +66,11 @@ export interface RendererSettingsSnapshot {
 export interface RendererPoint {
   x: number;
   y: number;
+}
+
+export interface RendererDrawingAnchor {
+  anchor: DrawingAnchor;
+  paneId: string;
 }
 
 export interface RendererRect {
@@ -244,6 +249,7 @@ export interface IChartRenderer {
   removeIndicator?(handle: RendererIndicatorHandle): void;
   setNativeData?(type: string, data: unknown): void;
   setDrawingScene?(scene: DrawingScene): void;
+  drawingAnchorAt?(point: RendererPoint): RendererDrawingAnchor | null;
 
   // Layout, axes, panes.
   getLayout?(): RendererLayout;

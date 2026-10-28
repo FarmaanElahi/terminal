@@ -1,6 +1,7 @@
 import type {
   IChartRenderer,
   RendererCapabilities,
+  RendererDrawingAnchor,
   RendererScaleMode,
   RendererSettingsSnapshot,
 } from "../ports/IChartRenderer.js";
@@ -56,5 +57,9 @@ export class RendererController {
   setSettings(settings: RendererSettingsSnapshot): this {
     this.renderer.setSettings?.(settings);
     return this;
+  }
+
+  drawingAnchorAt(point: { x: number; y: number }): RendererDrawingAnchor | null {
+    return this.renderer.drawingAnchorAt?.(point) ?? null;
   }
 }

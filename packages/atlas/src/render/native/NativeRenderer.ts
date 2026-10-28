@@ -429,6 +429,27 @@ export class NativeRenderer implements IChartRenderer {
     if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
   }
 
+  drawingAnchorAt(point: { x: number; y: number }): { anchor: { time: number; price: number }; paneId: string } | null {
+    const state = this.lastState;
+    const layout = this.layout;
+    if (!state || !layout) return null;
+    if (point.x < 0 || point.x > layout.plotWidth || point.y < layout.top || point.y > layout.plotBottom) {
+      return null;
+    }
+    const paneId = this.paneAt(point);
+    const bounds = paneId ? this.paneBounds(paneId) : null;
+    const scale = paneId ? this.paneScale(paneId) : null;
+    if (!paneId || !bounds || !scale) return null;
+    const logical = this.coords.xToLogical(point.x);
+    return {
+      paneId,
+      anchor: {
+        time: this.coords.logicalToTime(logical),
+        price: this.coords.yToPrice(point.y, scale, bounds),
+      },
+    };
+  }
+
   drawingAt(point: { x: number; y: number }): string | null {
     const state = this.lastState;
     const layout = this.layout;

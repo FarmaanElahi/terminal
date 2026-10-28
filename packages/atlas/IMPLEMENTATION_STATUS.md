@@ -35,7 +35,7 @@ Constraints:
 - [x] Own-scale indicator columns
 - [x] Axis drag and pane resize gestures
 - [x] Indicator drawings: boxes, labels, tables, linefills
-- [ ] Full Vela InputController parity (fling, long-press, touch axis sheets)
+- [x] Full Vela InputController parity (fling, long-press, touch axis sheets)
 
 ## Known current state
 

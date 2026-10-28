@@ -509,6 +509,14 @@ export class NativeRenderer implements IChartRenderer {
         this.pan(event.deltaX, event.deltaY, this.paneAt(event.point) ?? "main");
       }
     });
+    this.input.on("fling", (event) => {
+      if (this.axisDrag || this.paneDrag) return;
+      this.pan(
+        clamp(event.velocityX * 120, -240, 240),
+        clamp(event.velocityY * 120, -160, 160),
+        this.paneAt(event.point) ?? "main",
+      );
+    });
     this.input.on("zoom", (event) => {
       if (event.source !== "wheel") return;
       this.zoom(event.factor, event.anchor.kind === "cursor" ? event.anchor.x : null);

@@ -72,6 +72,27 @@ export interface ClickInput {
   modifiers: InputModifiers;
 }
 
+/** Inertial pan intent after a pointer is released. */
+export interface FlingInput {
+  point: InputPoint;
+  velocityX: number;
+  velocityY: number;
+}
+
+/** A held pointer that did not turn into a pan. */
+export interface LongPressInput {
+  pointerId: number;
+  point: InputPoint;
+  duration: number;
+}
+
+/** Touch gesture on a pane's price-axis edge. */
+export interface AxisSheetInput {
+  point: InputPoint;
+  side: "left" | "right";
+  phase: "open" | "close";
+}
+
 export interface InputEventMap {
   "pointer:down": PointerInput;
   "pointer:move": PointerMoveInput;
@@ -83,6 +104,9 @@ export interface InputEventMap {
   zoom: ZoomInput;
   pinch: PinchInput;
   click: ClickInput;
+  fling: FlingInput;
+  "long-press": LongPressInput;
+  "axis:sheet": AxisSheetInput;
 }
 
 export interface InputControllerOptions {
@@ -113,6 +137,13 @@ export class InputController {
   private down: { point: InputPoint; button: number; modifiers: InputModifiers } | null = null;
   private panning = false;
   private pinch: PinchSession | null = null;
+  private longPressTimer: ReturnType<typeof setTimeout> | null = null;
+  private longPressPoint: InputPoint | null = null;
+  private longPressPointerId: number | null = null;
+  private axisSheetPointerId: number | null = null;
+  private lastMoveTime = 0;
+  private velocityX = 0;
+  private velocityY = 0;
 
   constructor(options: InputControllerOptions = {}) {
     this.platform = options.platform ?? detectPlatform();
@@ -161,6 +192,8 @@ export class InputController {
   }
 
   cancel(): void {
+    this.cancelLongPress();
+    this.closeAxisSheet(null);
     if (this.pinch) this.endPinch("cancel", null);
     if (this.panning) {
       const point = this.down?.point ?? emptyPoint();
@@ -179,6 +212,8 @@ export class InputController {
     this.down = null;
     this.panning = false;
     this.pinch = null;
+    this.velocityX = 0;
+    this.velocityY = 0;
   }
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
@@ -207,6 +242,14 @@ export class InputController {
     this.lastPoints.set(event.pointerId, point);
     this.down = { point, button: event.button, modifiers };
     this.pointer.press(point);
+    this.lastMoveTime = event.timeStamp || Date.now();
+    this.velocityX = 0;
+    this.velocityY = 0;
+    this.startLongPress(event.pointerId, point);
+    if (event.pointerType === "touch" && this.isAxisPoint(point)) {
+      this.axisSheetPointerId = event.pointerId;
+      this.events.emit("axis:sheet", { point, side: "right", phase: "open" });
+    }
     this.capture(event.pointerId);
   };
 
@@ -217,6 +260,14 @@ export class InputController {
     const deltaX = previous ? point.x - previous.x : 0;
     const deltaY = previous ? point.y - previous.y : 0;
     this.lastPoints.set(event.pointerId, point);
+    if (event.pointerId === this.primaryPointerId) {
+      const now = event.timeStamp || Date.now();
+      const dt = Math.max(8, now - this.lastMoveTime);
+      this.lastMoveTime = now;
+      this.velocityX = this.velocityX * 0.65 + (deltaX / dt) * 0.35;
+      this.velocityY = this.velocityY * 0.65 + (deltaY / dt) * 0.35;
+      if (Math.abs(deltaX) + Math.abs(deltaY) > 0) this.cancelLongPress();
+    }
     this.events.emit("pointer:move", {
       pointerId: event.pointerId,
       point,
@@ -272,6 +323,8 @@ export class InputController {
     });
     this.releaseCapture(event.pointerId);
     this.lastPoints.delete(event.pointerId);
+    this.cancelLongPress();
+    this.closeAxisSheet(point, event.pointerId);
 
     if (event.pointerType === "touch") {
       this.pointers.delete(event.pointerId);
@@ -292,6 +345,13 @@ export class InputController {
         phase: "end",
         point,
       });
+      if (Math.hypot(this.velocityX, this.velocityY) > 0.05) {
+        this.events.emit("fling", {
+          point,
+          velocityX: this.velocityX,
+          velocityY: this.velocityY,
+        });
+      }
     } else if (result.click) {
       this.events.emit("click", {
         point: this.down?.point ?? point,
@@ -301,6 +361,8 @@ export class InputController {
     }
     this.primaryPointerId = null;
     this.down = null;
+    this.velocityX = 0;
+    this.velocityY = 0;
   };
 
   private readonly handlePointerCancel = (event: PointerEvent): void => {
@@ -312,6 +374,8 @@ export class InputController {
     this.releaseCapture(event.pointerId);
     this.lastPoints.delete(event.pointerId);
     this.pointers.delete(event.pointerId);
+    this.cancelLongPress();
+    this.closeAxisSheet(point, event.pointerId);
     if (this.pinch) {
       this.endPinch("cancel", point);
       return;
@@ -330,10 +394,13 @@ export class InputController {
     }
     this.primaryPointerId = null;
     this.down = null;
+    this.velocityX = 0;
+    this.velocityY = 0;
   };
 
   private readonly handlePointerLeave = (): void => {
     if (this.panning || this.pinch) return;
+    this.cancelLongPress();
     this.lastPoints.clear();
     this.events.emit("pointer:leave", { point: null });
   };
@@ -389,7 +456,51 @@ export class InputController {
     if (intent.handled && this.preventDefault) event.preventDefault();
   };
 
+  private isAxisPoint(point: InputPoint): boolean {
+    const width = this.target?.getBoundingClientRect?.().width ?? 0;
+    return width > 0 && point.x >= width - 64;
+  }
+
+  private startLongPress(pointerId: number, point: InputPoint): void {
+    this.cancelLongPress();
+    this.longPressPointerId = pointerId;
+    this.longPressPoint = point;
+    this.longPressTimer = setTimeout(() => {
+      this.longPressTimer = null;
+      if (
+        this.longPressPointerId === pointerId &&
+        this.primaryPointerId === pointerId &&
+        this.down &&
+        this.pointer.phase === "pressed"
+      ) {
+        this.events.emit("long-press", { pointerId, point, duration: 450 });
+      }
+    }, 450);
+  }
+
+  private cancelLongPress(): void {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+    this.longPressPointerId = null;
+    this.longPressPoint = null;
+  }
+
+  private closeAxisSheet(point: InputPoint | null, pointerId?: number): void {
+    if (this.axisSheetPointerId === null) return;
+    if (pointerId !== undefined && pointerId !== this.axisSheetPointerId) return;
+    this.axisSheetPointerId = null;
+    this.events.emit("axis:sheet", {
+      point: point ?? this.down?.point ?? emptyPoint(),
+      side: "right",
+      phase: "close",
+    });
+  }
+
   private beginPinch(): void {
+    this.cancelLongPress();
+    this.closeAxisSheet(null);
     const points = [...this.pointers.values()];
     const first = points[0];
     const second = points[1];

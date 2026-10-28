@@ -4,6 +4,9 @@ import { InputController } from "../src/render/native/core/InputController.js";
 import type {
   ClickInput,
   InputPoint,
+  AxisSheetInput,
+  FlingInput,
+  LongPressInput,
   PanInput,
   PinchInput,
   PointerInput,
@@ -189,6 +192,48 @@ describe("InputController", () => {
       tiltY: -3,
     });
 
+    controller.destroy();
+  });
+
+  it("emits a fling after a fast pan", () => {
+    const { target, controller } = setup();
+    const flings: FlingInput[] = [];
+    controller.on("fling", (event) => flings.push(event));
+    target.dispatch("pointerdown", pointer({ clientX: 10, clientY: 10, timeStamp: 0 }));
+    target.dispatch("pointermove", pointer({ clientX: 40, clientY: 10, buttons: 1, timeStamp: 16 }));
+    target.dispatch("pointermove", pointer({ clientX: 140, clientY: 10, buttons: 1, timeStamp: 32 }));
+    target.dispatch("pointerup", pointer({ clientX: 140, clientY: 10, buttons: 0, timeStamp: 48 }));
+    expect(flings).toHaveLength(1);
+    expect(flings[0]?.velocityX).toBeGreaterThan(0.05);
+    controller.destroy();
+  });
+
+  it("emits long-press when a pointer is held without dragging", () => {
+    vi.useFakeTimers();
+    const { target, controller } = setup();
+    const presses: LongPressInput[] = [];
+    controller.on("long-press", (event) => presses.push(event));
+    target.dispatch("pointerdown", pointer({ clientX: 10, clientY: 10 }));
+    vi.advanceTimersByTime(500);
+    expect(presses).toHaveLength(1);
+    target.dispatch("pointerup", pointer({ clientX: 10, clientY: 10, buttons: 0 }));
+    controller.destroy();
+    vi.useRealTimers();
+  });
+
+  it("opens and closes a touch axis sheet on the right edge", () => {
+    const { target, controller } = setup();
+    const sheets: AxisSheetInput[] = [];
+    controller.on("axis:sheet", (event) => sheets.push(event));
+    target.dispatch(
+      "pointerdown",
+      pointer({ pointerId: 7, pointerType: "touch", clientX: 760, clientY: 200 }),
+    );
+    target.dispatch(
+      "pointerup",
+      pointer({ pointerId: 7, pointerType: "touch", clientX: 760, clientY: 200, buttons: 0 }),
+    );
+    expect(sheets.map((event) => event.phase)).toEqual(["open", "close"]);
     controller.destroy();
   });
 

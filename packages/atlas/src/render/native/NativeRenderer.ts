@@ -396,7 +396,7 @@ export class NativeRenderer implements IChartRenderer {
   private resetView(): void {
     const state = this.lastState;
     if (!state) return;
-    this.resetViewport(state);
+    this.resetViewport(state, true);
     this.lastRevision = state.revision;
     this.crosshair = null;
     this.render(state, RENDER_LAYER_GRID);
@@ -622,7 +622,14 @@ export class NativeRenderer implements IChartRenderer {
     this.recalculateScales(state);
   }
 
-  private resetViewport(state: ChartState): void {
+  private resetScaleState(): void {
+    this.manualPrice = false;
+    this.manualScales.clear();
+    this.scaleModes.clear();
+    this.scaleBases.clear();
+  }
+
+  private resetViewport(state: ChartState, resetScales = false): void {
     const layout = this.layout;
     if (!layout) return;
     this.coords.setBars(state.bars.map((bar) => bar.t));
@@ -631,7 +638,7 @@ export class NativeRenderer implements IChartRenderer {
     if (state.bars.length === 0) {
       this.viewport = defaultViewport();
       this.priceScale = { min: 0, max: 1 };
-      this.manualPrice = false;
+      if (resetScales) this.resetScaleState();
       this.viewportReady = true;
       this.coords.setViewport(this.viewport);
       return;
@@ -647,10 +654,7 @@ export class NativeRenderer implements IChartRenderer {
         ? state.bars.length - 1 - range.to
         : Math.min(RIGHT_MARGIN_BARS, Math.max(0, state.bars.length - 1)),
     };
-    this.manualPrice = false;
-    this.manualScales.clear();
-    this.scaleModes.clear();
-    this.scaleBases.clear();
+    if (resetScales) this.resetScaleState();
     this.viewportReady = true;
     this.clampViewport(state);
     this.recalculateScales(state);

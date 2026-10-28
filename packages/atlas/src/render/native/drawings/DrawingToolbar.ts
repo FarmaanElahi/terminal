@@ -8,10 +8,12 @@ import type { DrawingSettingField } from "../../../core/drawing/schema.js";
 
 export interface DrawingToolbarOptions {
   onSelect(tool: DrawingType | "cursor"): void;
+  onMeasure?(): void;
   onClear?(): void;
   className?: string;
   title?: string;
   cursorLabel?: string;
+  measureLabel?: string;
   clearLabel?: string;
 }
 
@@ -26,6 +28,7 @@ export class DrawingToolbar {
   private readonly labels = new Map<DrawingType | "cursor", string>();
   private readonly options: DrawingToolbarOptions;
   private active: DrawingType | "cursor" = "cursor";
+  private measureButton: HTMLButtonElement | null = null;
 
   constructor(
     host: HTMLElement,
@@ -42,6 +45,19 @@ export class DrawingToolbar {
     this.root.appendChild(title);
 
     this.addButton("cursor", options.cursorLabel ?? "Cursor");
+    if (options.onMeasure) {
+      const measure = document.createElement("button");
+      measure.type = "button";
+      measure.textContent = options.measureLabel ?? "Measure";
+      measure.setAttribute("aria-pressed", "false");
+      measure.addEventListener("click", (event) => {
+        event.stopPropagation();
+        options.onMeasure?.();
+      });
+      this.measureButton = measure;
+      this.root.appendChild(measure);
+    }
+
     for (const group of definition.groups) {
       const heading = document.createElement("div");
       heading.className = "atlas-demo-rail__group";
@@ -78,6 +94,13 @@ export class DrawingToolbar {
       button.classList.toggle("is-active", type === tool);
     }
     this.status.textContent = this.labels.get(tool) ?? String(tool);
+  }
+
+  setMeasureActive(active: boolean): void {
+    const button = this.measureButton;
+    if (!button) return;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
   }
 
   destroy(): void {

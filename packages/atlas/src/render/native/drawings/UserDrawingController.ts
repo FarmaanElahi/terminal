@@ -13,6 +13,7 @@ import type {
 } from "../../../core/ports/IDrawingsRendererPort.js";
 import type { RendererSize } from "../../../core/types.js";
 import type { RendererThemeTokens } from "../../../core/ports/IChartRenderer.js";
+import type { NativeMeasurement } from "../painters/projection.js";
 import {
   buildDrawingGeometry,
   drawingAtPoint,
@@ -67,6 +68,8 @@ export interface UserDrawingControllerDeps {
   requestRender(): void;
   /** Clear the renderer's own pointer/pan session before the editor takes focus. */
   cancelInput(): void;
+  /** Clear the resting crosshair when a renderer-local mode takes over. */
+  clearCrosshair?(): void;
 }
 
 const EMPTY_SCENE: DrawingScene = {
@@ -98,8 +101,12 @@ export class UserDrawingController implements IDrawingsRendererPort {
   private selectionHandler: DrawingsSelectionHandler | null = null;
   private editHandler: DrawingsEditHandler | null = null;
   private actionHandler: DrawingsActionHandler | null = null;
+  private measureChangeHandler: ((active: boolean) => void) | null = null;
   private drag: DrawingDrag | null = null;
   private settings: DrawingSettingsToolbar | null = null;
+  private measureMode = false;
+  private measurement: NativeMeasurement | null = null;
+  private measurePress: DrawingsPoint | null = null;
 
   constructor(private readonly deps: UserDrawingControllerDeps) {}
 
@@ -132,6 +139,10 @@ export class UserDrawingController implements IDrawingsRendererPort {
     this.actionHandler = handler;
   }
 
+  setMeasureChangeHandler(handler: ((active: boolean) => void) | null): void {
+    this.measureChangeHandler = handler;
+  }
+
   anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null {
     return this.deps.anchorAt(point);
   }
@@ -156,13 +167,71 @@ export class UserDrawingController implements IDrawingsRendererPort {
     return this.drag !== null;
   }
 
+  isMeasureActive(): boolean {
+    return this.measureMode;
+  }
+
+  measurementState(): NativeMeasurement | null {
+    return this.measurement;
+  }
+
+  setMeasureActive(active: boolean): void {
+    if (this.measureMode === active) {
+      if (!active) this.clearMeasure();
+      return;
+    }
+    this.measureMode = active;
+    this.measurement = null;
+    this.measurePress = null;
+    this.measureChangeHandler?.(active);
+    if (active) {
+      this.settings?.close();
+      this.deps.cancelInput();
+      this.deps.clearCrosshair?.();
+    }
+    this.deps.requestRender();
+  }
+
+  toggleMeasure(): boolean {
+    this.setMeasureActive(!this.measureMode);
+    return this.measureMode;
+  }
+
+  clearMeasure(): void {
+    if (!this.measurement && !this.measurePress) return;
+    this.measurement = null;
+    this.measurePress = null;
+    this.deps.requestRender();
+  }
+
+  cancelMeasure(): boolean {
+    if (!this.measureMode && !this.measurement) return false;
+    const wasActive = this.measureMode;
+    this.measureMode = false;
+    this.measurement = null;
+    this.measurePress = null;
+    if (wasActive) this.measureChangeHandler?.(false);
+    this.deps.requestRender();
+    return true;
+  }
+
   /** NativeRenderer forwards its pointer surface here. */
   pointerDown(point: DrawingsPoint, button: number): boolean {
     if (this.scene.editingTextId) {
       if (button === 0) this.commitTextEditor();
       return true;
     }
-    if (button !== 0) return false;
+    if (button !== 0) {
+      if (this.measureMode) {
+        this.cancelMeasure();
+        return true;
+      }
+      return false;
+    }
+    if (this.measureMode) {
+      this.measureDown(point);
+      return true;
+    }
     if (this.scene.activeTool !== "cursor") {
       this.emitPointer("anchor", point);
       return true;
@@ -193,6 +262,13 @@ export class UserDrawingController implements IDrawingsRendererPort {
 
   pointerMove(point: DrawingsPoint): boolean {
     if (this.scene.editingTextId) return true;
+    if (this.measureMode) {
+      if (this.measurement && !this.measurement.finished) {
+        this.measurement = { ...this.measurement, end: { ...point } };
+        this.deps.requestRender();
+      }
+      return true;
+    }
     if (this.drag) {
       this.dragTo(point);
       return true;
@@ -202,13 +278,29 @@ export class UserDrawingController implements IDrawingsRendererPort {
     return true;
   }
 
-  pointerUp(): boolean {
+  pointerUp(point?: DrawingsPoint): boolean {
+    if (this.measureMode) {
+      const measurement = this.measurement;
+      const press = this.measurePress;
+      if (measurement && !measurement.finished && press && point) {
+        if (Math.hypot(point.x - press.x, point.y - press.y) > 3) {
+          this.measurement = { ...measurement, end: { ...point }, finished: true };
+          this.measurePress = null;
+        }
+      }
+      this.deps.requestRender();
+      return true;
+    }
     const hadDrag = this.drag !== null;
     this.drag = null;
     return hadDrag;
   }
 
   pointerCancel(point: DrawingsPoint | null): boolean {
+    if (this.measureMode) {
+      this.clearMeasure();
+      return true;
+    }
     if (this.drag) {
       this.editHandler?.({
         id: this.drag.id,
@@ -284,6 +376,26 @@ export class UserDrawingController implements IDrawingsRendererPort {
     this.closeTextEditor();
     this.settings?.destroy();
     this.settings = null;
+  }
+
+  private measureDown(point: DrawingsPoint): void {
+    if (this.measurement?.finished) this.measurement = null;
+    if (!this.measurement) {
+      this.measurement = {
+        start: { ...point },
+        end: { ...point },
+        finished: false,
+      };
+      this.measurePress = { ...point };
+    } else {
+      this.measurement = {
+        ...this.measurement,
+        end: { ...point },
+        finished: true,
+      };
+      this.measurePress = null;
+    }
+    this.deps.requestRender();
   }
 
   private emitPointer(phase: "anchor" | "move" | "finish", point: DrawingsPoint): void {

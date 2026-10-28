@@ -91,6 +91,9 @@ export class Atlas {
       drawingsChanged: (drawings) => {
         this.orchestrator.emit("drawings:changed", { drawings });
       },
+      measureChanged: (active) => {
+        this.orchestrator.emit("measure:changed", { active });
+      },
     });
     this.replayController = new ReplayController(this.orchestrator);
   }

@@ -20,6 +20,7 @@ export interface AtlasEventMap {
   "bars:loaded": { bars: readonly Bar[] };
   "theme:changed": { theme: AtlasTheme };
   "tool:changed": { tool: string };
+  "measure:changed": { active: boolean };
   "panes:changed": { panes: readonly PaneState[] };
   "drawings:changed": { drawings: readonly DrawingRecord[] };
   "replay:changed": { state: ReplayState };

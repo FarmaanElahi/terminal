@@ -159,6 +159,7 @@ export class NativeRenderer implements IChartRenderer {
         if (this.lastState) this.render(this.lastState, RENDER_LAYER_DRAWINGS);
       },
       cancelInput: () => this.input.cancel(),
+      clearCrosshair: () => this.clearCrosshair(),
     });
     this.registerInputs();
   }
@@ -199,7 +200,12 @@ export class NativeRenderer implements IChartRenderer {
   };
 
   private readonly handleDrawingKey = (event: KeyboardEvent): void => {
-    if (event.key !== "Enter" || event.defaultPrevented) return;
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape" && this.drawings.cancelMeasure()) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key !== "Enter") return;
     if (this.drawings.isEditingText()) return;
     if (this.drawings.finishPlacement()) {
       event.preventDefault();
@@ -238,6 +244,7 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   resize(size: RendererSize): void {
+    this.drawings.clearMeasure();
     for (const surface of this.layers) {
       this.backend.resizeSurface(surface, size);
     }
@@ -256,6 +263,7 @@ export class NativeRenderer implements IChartRenderer {
 
   /** Pan the viewport by a content delta in pixels. */
   pan(deltaX: number, deltaY: number, paneId = "main"): void {
+    this.drawings.clearMeasure();
     const state = this.lastState;
     const layout = this.layout;
     if (!state || !layout || !this.viewportReady) return;
@@ -278,6 +286,7 @@ export class NativeRenderer implements IChartRenderer {
    * fixed.
    */
   zoom(factor: number, anchorX: number | null = null): void {
+    this.drawings.clearMeasure();
     const state = this.lastState;
     const layout = this.layout;
     if (!state || !layout || !this.viewportReady || !(factor > 0)) return;
@@ -320,6 +329,7 @@ export class NativeRenderer implements IChartRenderer {
 
   setScaleMode(paneId: string, mode: RendererScaleMode): void {
     if (!this.paneBounds(paneId)) return;
+    this.drawings.clearMeasure();
     const state = this.lastState;
     if (!state) return;
     this.scales.setMode(paneId, mode, this.scaleContext(state));
@@ -332,13 +342,16 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   setScaleRange(paneId: string, min: number, max: number): void {
-    if (!this.paneBounds(paneId) || !this.scales.setRange(paneId, min, max)) return;
+    if (!this.paneBounds(paneId)) return;
+    this.drawings.clearMeasure();
+    if (!this.scales.setRange(paneId, min, max)) return;
     const state = this.lastState;
     if (state) this.render(state, RENDER_LAYER_GRID);
   }
 
   resetScale(paneId: string): void {
     if (!this.paneBounds(paneId)) return;
+    this.drawings.clearMeasure();
     const state = this.lastState;
     if (!state) return;
     this.scales.reset(paneId, this.scaleContext(state));
@@ -514,6 +527,7 @@ export class NativeRenderer implements IChartRenderer {
   }
 
   private resetView(): void {
+    this.drawings.clearMeasure();
     const state = this.lastState;
     if (!state) return;
     this.resetViewport(state, true);
@@ -628,7 +642,9 @@ export class NativeRenderer implements IChartRenderer {
     });
     this.input.on("pointer:move", (event) => {
       if (this.drawings.pointerMove(event.point)) {
-        if (!this.drawings.isEditingText()) this.updateCrosshair(event.point);
+        if (!this.drawings.isEditingText() && !this.drawings.isMeasureActive()) {
+          this.updateCrosshair(event.point);
+        }
         return;
       }
       if (this.axisDrag) {
@@ -641,8 +657,8 @@ export class NativeRenderer implements IChartRenderer {
       }
       this.updateCrosshair(event.point);
     });
-    this.input.on("pointer:up", () => {
-      if (this.drawings.pointerUp()) this.drawingGesture = true;
+    this.input.on("pointer:up", (event) => {
+      if (this.drawings.pointerUp(event.point)) this.drawingGesture = true;
       this.endGestures();
       queueMicrotask(() => {
         if (!this.drawings.isDragging()) this.drawingGesture = false;
@@ -658,6 +674,7 @@ export class NativeRenderer implements IChartRenderer {
     });
     this.input.on("pan", (event) => {
       if (this.drawingGesture || this.drawings.isEditingText() || this.drawings.isToolActive()) return;
+      if (this.drawings.isMeasureActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       if (event.phase === "change") {
         this.pan(event.deltaX, event.deltaY, this.paneAt(event.point) ?? "main");
@@ -665,6 +682,7 @@ export class NativeRenderer implements IChartRenderer {
     });
     this.input.on("fling", (event) => {
       if (this.drawingGesture || this.drawings.isEditingText() || this.drawings.isToolActive()) return;
+      if (this.drawings.isMeasureActive()) return;
       if (this.axisDrag || this.paneDrag) return;
       this.pan(
         clamp(event.velocityX * 120, -240, 240),
@@ -730,6 +748,7 @@ export class NativeRenderer implements IChartRenderer {
       drawings: this.drawings.sceneState(),
       labels: this.settings.priceLabels,
       crosshair: this.crosshair,
+      measurement: this.drawings.measurementState(),
     };
     for (const surface of this.layers) {
       if (!this.shouldRender(surface.id, from)) continue;

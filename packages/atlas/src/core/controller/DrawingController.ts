@@ -14,6 +14,7 @@ import type { AddDrawingOptions, DrawingPatch } from "../drawing/DrawingService.
 export interface DrawingEventSink {
   toolChanged(tool: string): void;
   drawingsChanged(drawings: readonly Drawing[]): void;
+  measureChanged?(active: boolean): void;
 }
 
 /**
@@ -34,6 +35,7 @@ export class DrawingController {
     port?.setSelectionHandler((id) => this.handleSelection(id));
     port?.setEditHandler((event) => this.handleEdit(event));
     port?.setActionHandler((event) => this.handleAction(event));
+    port?.setMeasureChangeHandler?.((active) => this.events.measureChanged?.(active));
     port?.setScene(this.service.scene());
   }
 
@@ -43,6 +45,7 @@ export class DrawingController {
 
   setTool(tool: DrawingType | "cursor"): this {
     if (tool !== CURSOR_TOOL && !isDrawingType(tool)) return this;
+    this.renderer.drawings?.setMeasureActive?.(false);
     this.service.select(null);
     this.service.setTool(tool);
     this.events.toolChanged(tool);
@@ -52,6 +55,20 @@ export class DrawingController {
 
   cancelTool(): this {
     return this.setTool(CURSOR_TOOL);
+  }
+
+  /** Toggle the transient measurement ruler. Arming it clears tool/selection state. */
+  toggleMeasure(): boolean {
+    const active = this.renderer.drawings?.toggleMeasure?.() ?? false;
+    if (active) {
+      this.service.cancelDraft();
+      if (this.service.editingText) this.service.cancelTextEdit();
+      this.service.select(null);
+      this.service.setTool(CURSOR_TOOL);
+      this.events.toolChanged(CURSOR_TOOL);
+      this.changed();
+    }
+    return active;
   }
 
   cancelPlacement(): this {
@@ -202,6 +219,8 @@ export class DrawingController {
     port?.setSelectionHandler(null);
     port?.setEditHandler(null);
     port?.setActionHandler(null);
+    port?.setMeasureChangeHandler?.(null);
+    port?.setMeasureActive?.(false);
   }
 
   private changed(): void {

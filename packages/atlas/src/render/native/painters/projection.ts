@@ -17,6 +17,12 @@ export interface NativeCrosshair {
   y: number;
 }
 
+export interface NativeMeasurement {
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  finished: boolean;
+}
+
 export interface NativePane {
   id: string;
   kind: "price" | "study";
@@ -39,6 +45,7 @@ export interface NativeFrame {
   drawings: DrawingScene;
   labels: RendererPriceLabelOptions;
   crosshair: NativeCrosshair | null;
+  measurement: NativeMeasurement | null;
 }
 
 export function formatTimeLabel(time: number): string {

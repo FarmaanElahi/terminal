@@ -130,6 +130,7 @@ export class Canvas2DBackend implements IRenderBackend {
       paintDrawings(ctx, frame);
     } else if (layer === RENDER_LAYER_OVERLAY) {
       paintCrosshair(ctx, frame, surface.width);
+      paintMeasurement(ctx, frame);
     }
 
     ctx.restore();
@@ -1286,6 +1287,112 @@ function drawingProjection(frame: NativeFrame, pane: NativePane): DrawingProject
     priceToY: (price) => frame.coords.priceToY(price, pane.scale, pane.bounds),
     bars: frame.state.bars,
   };
+}
+
+function paintMeasurement(ctx: CanvasRenderingContext2D, frame: NativeFrame): void {
+  const measurement = frame.measurement;
+  if (!measurement) return;
+  const start = measurement.start;
+  const end = measurement.end;
+  const pane = paneAt(frame, start.y) ?? paneAt(frame, end.y);
+  if (!pane) return;
+  const startPrice = frame.coords.yToPrice(start.y, pane.scale, pane.bounds);
+  const endPrice = frame.coords.yToPrice(end.y, pane.scale, pane.bounds);
+  const startTime = frame.coords.logicalToTime(frame.coords.xToLogical(start.x));
+  const endTime = frame.coords.logicalToTime(frame.coords.xToLogical(end.x));
+  const delta = endPrice - startPrice;
+  const percent = startPrice !== 0 ? (delta / startPrice) * 100 : 0;
+  const up = delta >= 0;
+  const color = up ? frame.theme.up : frame.theme.down;
+  const left = Math.min(start.x, end.x);
+  const right = Math.max(start.x, end.x);
+  const top = Math.min(start.y, end.y);
+  const bottom = Math.max(start.y, end.y);
+  const midX = (start.x + end.x) / 2;
+  const midY = (start.y + end.y) / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, pane.bounds.top, frame.layout.plotWidth, pane.bounds.height);
+  ctx.clip();
+
+  ctx.globalAlpha = 0.12;
+  ctx.fillStyle = color;
+  ctx.fillRect(left, top, right - left, bottom - top);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(midX, start.y);
+  ctx.lineTo(midX, end.y);
+  ctx.moveTo(start.x, midY);
+  ctx.lineTo(end.x, midY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const arrowY = up ? top : bottom;
+  const direction = up ? 1 : -1;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(midX, arrowY);
+  ctx.lineTo(midX - 5, arrowY + direction * 7);
+  ctx.lineTo(midX + 5, arrowY + direction * 7);
+  ctx.closePath();
+  ctx.fill();
+
+  const signed = (value: number): string => `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+  const hasTime = Number.isFinite(startTime) && Number.isFinite(endTime);
+  const duration = hasTime ? formatMeasurementDuration(endTime - startTime) : "";
+  const bars = hasTime
+    ? frame.state.bars.filter((bar) => bar.t >= Math.min(startTime, endTime) && bar.t <= Math.max(startTime, endTime)).length
+    : 0;
+  const lines = [
+    `${signed(delta)} (${signed(percent)}%)`,
+    duration ? (bars > 0 ? `${bars} bars, ${duration}` : duration) : "",
+  ];
+  ctx.font = "12px ui-sans-serif, system-ui, -apple-system, sans-serif";
+  const width = Math.max(20, ...lines.map((line) => ctx.measureText(line).width)) + 16;
+  const lineHeight = 16;
+  const height = lines.length * lineHeight + 8;
+  const labelX = Math.max(8, Math.min(midX - width / 2, frame.layout.plotWidth - width - 8));
+  let labelY = bottom + 8;
+  if (labelY + height > pane.bounds.top + pane.bounds.height) labelY = top - height - 8;
+  labelY = Math.max(pane.bounds.top + 8, labelY);
+  ctx.fillStyle = frame.theme.background;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.rect(labelX, labelY, width, height);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = frame.theme.text;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const center = labelX + width / 2;
+  lines.forEach((line, index) => {
+    ctx.fillText(line, center, labelY + 8 + lineHeight / 2 + index * lineHeight);
+  });
+  ctx.restore();
+}
+
+function formatMeasurementDuration(ms: number): string {
+  const duration = Math.abs(ms);
+  const day = 86_400_000;
+  const hour = 3_600_000;
+  const minute = 60_000;
+  if (duration >= day) {
+    const days = Math.floor(duration / day);
+    const hours = Math.round((duration % day) / hour);
+    return hours ? `${days}d ${hours}h` : `${days}d`;
+  }
+  if (duration >= hour) {
+    const hours = Math.floor(duration / hour);
+    const minutes = Math.round((duration % hour) / minute);
+    return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  if (duration >= minute) return `${Math.round(duration / minute)}m`;
+  return `${Math.round(duration / 1000)}s`;
 }
 
 function paintCrosshair(

@@ -54,17 +54,26 @@ void workspace.ready().then(async () => {
 const drawingToolbar = new DrawingToolbar(document.body, buildDrawingToolbar(), {
   className: "atlas-demo-rail",
   onSelect: (tool) => {
+    drawingToolbar.setMeasureActive(false);
     if (tool === "cursor") workspace.atlas.drawings.cancelTool();
     else workspace.atlas.drawings.setTool(tool);
+  },
+  onMeasure: () => {
+    const active = workspace.atlas.drawings.toggleMeasure();
+    drawingToolbar.setMeasureActive(active);
   },
   onClear: () => workspace.atlas.drawings.clear(),
 });
 workspace.atlas.on("tool:changed", ({ tool }) => {
   drawingToolbar.setActive(tool as DrawingType | "cursor");
 });
+workspace.atlas.on("measure:changed", ({ active }) => {
+  drawingToolbar.setMeasureActive(active);
+});
 
 globalThis.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  drawingToolbar.setMeasureActive(false);
   workspace.atlas.drawings.cancelPlacement();
   workspace.atlas.drawings.cancelTool();
 });

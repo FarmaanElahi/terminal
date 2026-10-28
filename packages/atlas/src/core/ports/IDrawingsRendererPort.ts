@@ -81,4 +81,10 @@ export interface IDrawingsRendererPort {
   setActionHandler(handler: DrawingsActionHandler | null): void;
   anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null;
   drawingAt(point: DrawingsPoint): string | null;
+  /** Toggle the renderer-local transient measurement ruler. */
+  toggleMeasure?(): boolean;
+  /** Enable/disable the transparent measurement ruler mode. */
+  setMeasureActive?(active: boolean): void;
+  /** Notify the controller when measurement mode changes (Escape/right-click included). */
+  setMeasureChangeHandler?(handler: ((active: boolean) => void) | null): void;
 }

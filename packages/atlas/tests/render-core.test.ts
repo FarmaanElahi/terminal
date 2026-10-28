@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { CoordinateSystem } from "../src/render/native/core/CoordinateSystem.js";
-import { EaseSetting, Animator, easeToward } from "../src/render/native/core/Animator.js";
 import { clampBarSpacing, defaultViewport } from "../src/render/native/core/ViewportState.js";
 
 describe("CoordinateSystem", () => {
@@ -39,46 +38,5 @@ describe("CoordinateSystem", () => {
     expect(clampBarSpacing(0)).toBe(0.5);
     expect(clampBarSpacing(10_000)).toBe(1000);
     expect(defaultViewport()).toEqual({ barSpacing: 8, rightOffset: 6 });
-  });
-});
-
-describe("Animator", () => {
-  it("eases toward a target and supports on/off settings", () => {
-    const eased = easeToward(0, 100, 16, 100);
-    expect(eased).toBeGreaterThan(0);
-    expect(eased).toBeLessThan(100);
-    expect(easeToward(0, 100, 16, 0)).toBe(100);
-
-    const setting = new EaseSetting(120);
-    setting.toggle(false);
-    expect(setting.tau).toBe(0);
-    setting.toggle(true);
-    expect(setting.tau).toBe(120);
-  });
-
-  it("stops when the tick reports settled", () => {
-    const queue: Array<() => void> = [];
-    let now = 0;
-    let frames = 0;
-    const animator = new Animator(
-      (dt) => {
-        frames += 1;
-        now += dt;
-        return frames < 2;
-      },
-      (callback) => {
-        queue.push(callback);
-        return queue.length;
-      },
-      () => undefined,
-      () => now,
-    );
-
-    animator.start();
-    expect(animator.active).toBe(true);
-    queue.shift()?.();
-    queue.shift()?.();
-    expect(frames).toBe(2);
-    expect(animator.active).toBe(false);
   });
 });

@@ -8,11 +8,31 @@ import { PineEngine } from "@luxalgo/vela-pinets";
 import type { VelaWorkspaceOptions } from "@luxalgo/vela/workspace";
 import { DARK_THEME, LIGHT_THEME, type VelaTheme } from "@luxalgo/vela";
 import { UpstoxProvider } from "./providers/upstox/provider";
+import { NativeProvider } from "./providers/native/provider";
+import { UpstoxAliasProvider } from "./providers/native/alias-provider";
 import { loadVelaIndicators } from "./side-panel/pine-editor/api";
 
-/** `provider:ticker` — the explicit prefix skips the symbol index on first paint. */
-export const DEFAULT_SYMBOL = "upstox:RELIANCE";
+/** The local provider resolves this through the cached Upstox instrument master. */
+export const DEFAULT_SYMBOL = "NSE:RELIANCE";
 export const DEFAULT_TIMEFRAME = "1D";
+
+/** Set to `1` in devtools to also register the direct/legacy `upstox:` provider. */
+const LEGACY_UPSTOX_STORAGE_KEY = "terminal:chart:legacy-upstox";
+
+function legacyUpstoxEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(LEGACY_UPSTOX_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+let nativeProvider: NativeProvider | null = null;
+function getNativeProvider(): NativeProvider {
+  nativeProvider = nativeProvider ?? new NativeProvider({ name: "native" });
+  return nativeProvider;
+}
 
 /** The terminal's UI font (styles/globals.css sets `--font-sans` to Inter). */
 const FONT_FAMILY = '"Inter", ui-sans-serif, system-ui, sans-serif';
@@ -160,7 +180,14 @@ export const VELA_WORKSPACE_OPTIONS: VelaWorkspaceOptions = {
   theme: { ...DARK_THEME, fontFamily: FONT_FAMILY },
   animations: VELA_FEEL,
   providers: {
-    upstox: () => new UpstoxProvider(),
+    // Native is the default chart path: local V3 engine + app symbol catalog.
+    // The `upstox:` alias keeps old persisted symbols working without a second
+    // symbol index. Set terminal:chart:legacy-upstox=1 to replace the alias with
+    // the real direct provider for comparison.
+    native: () => getNativeProvider(),
+    upstox: () => legacyUpstoxEnabled()
+      ? new UpstoxProvider()
+      : new UpstoxAliasProvider(getNativeProvider()),
   },
   engines: {
     pine: () => new PineEngine(),

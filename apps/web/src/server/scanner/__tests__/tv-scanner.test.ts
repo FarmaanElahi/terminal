@@ -65,7 +65,7 @@ describe("TradingView Scanner Ingestion (apps/web)", () => {
       expect(reliance?.isin).toBe("INE002A01018");
       expect(reliance?.external_kite_symbol).toBe("NSE:RELIANCE:738561");
       expect(typeof reliance?.external_kite_symbol).toBe("string");
-      expect((reliance as any).providers).toBeUndefined();
+      expect(reliance?.providers?.upstox).toBe("NSE_EQ|INE002A01018");
 
       // 3. US equities are present without Kite tokens/symbols
       const aapl = clientCatalog.symbols.find((s) => s.s === "NASDAQ:AAPL");

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildVelaTheme, cssColorToHex } from "../config";
+import {
+  DEFAULT_SYMBOL,
+  VELA_WORKSPACE_OPTIONS,
+  buildVelaTheme,
+  cssColorToHex,
+} from "../config";
 
 const dark = {
   background: "oklch(0.13 0.01 250)",
@@ -16,6 +21,16 @@ const light = {
   border: "oklch(0.82 0.005 250)",
   fontFamily: '"Inter", ui-sans-serif, system-ui, sans-serif',
 };
+
+describe("chart workspace wiring", () => {
+  it("defaults to the local native provider and NSE:RELIANCE", () => {
+    expect(DEFAULT_SYMBOL).toBe("NSE:RELIANCE");
+    expect(Object.keys(VELA_WORKSPACE_OPTIONS.providers ?? {})).toEqual([
+      "native",
+      "upstox",
+    ]);
+  });
+});
 
 describe("chart theme mapping", () => {
   it("converts oklch tokens to hex for Vela", () => {

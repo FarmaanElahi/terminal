@@ -1,9 +1,12 @@
 import type { Drawing, DrawingScene } from "../../../core/drawing/types.js";
 import type {
+  DrawingsActionHandler,
   DrawingsAnchorHit,
+  DrawingsEditHandler,
   DrawingsPointerEvent,
   DrawingsPointerHandler,
   DrawingsPoint,
+  DrawingsSelectionHandler,
   DrawingsTextEditEvent,
   DrawingsTextEditHandler,
   IDrawingsRendererPort,
@@ -25,6 +28,10 @@ import {
   drawingTextLines,
   textLineHeight,
 } from "../../../core/drawing/text.js";
+import {
+  DrawingSettingsToolbar,
+  type DrawingSettingsAnchor,
+} from "./DrawingToolbar.js";
 
 interface TextEditorLayout {
   mode: "text" | "bubble";
@@ -33,6 +40,20 @@ interface TextEditorLayout {
   lineHeight: number;
   lines: string[];
   align: "left" | "center" | "right";
+}
+
+interface DrawingDrag {
+  id: string;
+  paneId: string;
+  startTime: number;
+  startPrice: number;
+  original: Drawing["anchors"];
+  handleIndex: number | null;
+}
+
+interface DrawingHit {
+  drawing: Drawing;
+  handleIndex: number | null;
 }
 
 export interface UserDrawingControllerDeps {
@@ -72,12 +93,18 @@ export class UserDrawingController implements IDrawingsRendererPort {
     ready: boolean;
   } | null = null;
   private textMeasureContext: CanvasRenderingContext2D | null | undefined;
+  private selectionHandler: DrawingsSelectionHandler | null = null;
+  private editHandler: DrawingsEditHandler | null = null;
+  private actionHandler: DrawingsActionHandler | null = null;
+  private drag: DrawingDrag | null = null;
+  private settings: DrawingSettingsToolbar | null = null;
 
   constructor(private readonly deps: UserDrawingControllerDeps) {}
 
   setScene(scene: DrawingScene): void {
     this.scene = scene;
     this.syncTextEditor();
+    this.syncSettings();
     this.deps.requestRender();
   }
 
@@ -91,19 +118,24 @@ export class UserDrawingController implements IDrawingsRendererPort {
     else this.syncTextEditor();
   }
 
+  setSelectionHandler(handler: DrawingsSelectionHandler | null): void {
+    this.selectionHandler = handler;
+  }
+
+  setEditHandler(handler: DrawingsEditHandler | null): void {
+    this.editHandler = handler;
+  }
+
+  setActionHandler(handler: DrawingsActionHandler | null): void {
+    this.actionHandler = handler;
+  }
+
   anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null {
     return this.deps.anchorAt(point);
   }
 
   drawingAt(point: DrawingsPoint): string | null {
-    for (const drawing of [...this.scene.drawings].reverse()) {
-      const projection = this.deps.projection(drawing.paneId);
-      if (!projection) continue;
-      if (drawingAtPoint(buildDrawingGeometry(drawing, projection), point, 4, false)) {
-        return drawing.id;
-      }
-    }
-    return null;
+    return this.hitAt(point)?.drawing.id ?? null;
   }
 
   sceneState(): DrawingScene {
@@ -124,19 +156,60 @@ export class UserDrawingController implements IDrawingsRendererPort {
       if (button === 0) this.commitTextEditor();
       return true;
     }
-    if (button !== 0 || this.scene.activeTool === "cursor") return false;
-    this.emitPointer("anchor", point);
+    if (button !== 0) return false;
+    if (this.scene.activeTool !== "cursor") {
+      this.emitPointer("anchor", point);
+      return true;
+    }
+
+    const hit = this.hitAt(point);
+    if (!hit) {
+      if (this.scene.selectedId) this.selectionHandler?.(null);
+      return false;
+    }
+    if (this.scene.selectedId !== hit.drawing.id) {
+      this.selectionHandler?.(hit.drawing.id);
+    }
+    if (hit.drawing.locked) return true;
+    const projected = this.anchorAt(point);
+    if (!projected) return true;
+    this.drag = {
+      id: hit.drawing.id,
+      paneId: hit.drawing.paneId,
+      startTime: projected.anchor.time,
+      startPrice: projected.anchor.price,
+      original: hit.drawing.anchors.map((anchor) => ({ ...anchor })),
+      handleIndex: hit.handleIndex,
+    };
     return true;
   }
 
   pointerMove(point: DrawingsPoint): boolean {
     if (this.scene.editingTextId) return true;
+    if (this.drag) {
+      this.dragTo(point);
+      return true;
+    }
     if (this.scene.activeTool === "cursor") return false;
     this.emitPointer("move", point);
     return true;
   }
 
+  pointerUp(): boolean {
+    const hadDrag = this.drag !== null;
+    this.drag = null;
+    return hadDrag;
+  }
+
   pointerCancel(point: DrawingsPoint | null): boolean {
+    if (this.drag) {
+      this.editHandler?.({
+        id: this.drag.id,
+        patch: { anchors: this.drag.original },
+      });
+      this.drag = null;
+      return true;
+    }
     if (this.scene.editingTextId || this.scene.activeTool === "cursor") return false;
     const projected = point ? this.anchorAt(point) : null;
     this.pointerHandler?.({
@@ -149,7 +222,7 @@ export class UserDrawingController implements IDrawingsRendererPort {
   }
 
   pointerLeave(): void {
-    if (this.scene.editingTextId || this.scene.activeTool === "cursor") return;
+    if (this.drag || this.scene.editingTextId || this.scene.activeTool === "cursor") return;
     this.pointerHandler?.({
       phase: "move",
       point: { x: 0, y: 0 },
@@ -158,13 +231,31 @@ export class UserDrawingController implements IDrawingsRendererPort {
     });
   }
 
+  /** Double-click a drawing (or its settings bar) opens the full settings panel. */
+  doubleClick(point: DrawingsPoint): boolean {
+    if (this.scene.activeTool !== "cursor" || this.scene.editingTextId) return false;
+    const hit = this.hitAt(point);
+    if (!hit) return false;
+    if (this.scene.selectedId !== hit.drawing.id) {
+      this.selectionHandler?.(hit.drawing.id);
+    }
+    const bounds = this.bounds(hit.drawing);
+    const settings = this.ensureSettings();
+    if (bounds && settings) settings.sync(hit.drawing, bounds);
+    settings?.openFull();
+    return true;
+  }
+
   /** Mount lifecycle: if the scene already requested text editing, open it now. */
   refresh(): void {
     this.syncTextEditor();
+    this.syncSettings();
   }
 
   detach(): void {
     this.closeTextEditor();
+    this.settings?.destroy();
+    this.settings = null;
   }
 
   private emitPointer(phase: "anchor" | "move", point: DrawingsPoint): void {
@@ -177,6 +268,154 @@ export class UserDrawingController implements IDrawingsRendererPort {
       paneId: projected?.paneId ?? null,
     };
     this.pointerHandler(event);
+  }
+
+  private hitAt(point: DrawingsPoint): DrawingHit | null {
+    const selected = this.scene.selectedId
+      ? this.scene.drawings.find((drawing) => drawing.id === this.scene.selectedId)
+      : undefined;
+    if (selected) {
+      const geometry = this.geometryFor(selected);
+      if (geometry) {
+        const handleIndex = geometry.handles.findIndex(
+          (handle) => Math.hypot(handle.x - point.x, handle.y - point.y) <= 8,
+        );
+        if (handleIndex >= 0 && this.canResize(selected)) {
+          return { drawing: selected, handleIndex };
+        }
+        if (drawingAtPoint(geometry, point, 4, false)) {
+          return { drawing: selected, handleIndex: null };
+        }
+      }
+    }
+
+    for (const drawing of [...this.scene.drawings].reverse()) {
+      if (drawing.id === selected?.id) continue;
+      const geometry = this.geometryFor(drawing);
+      if (geometry && drawingAtPoint(geometry, point, 4, false)) {
+        return { drawing, handleIndex: null };
+      }
+    }
+    return null;
+  }
+
+  private geometryFor(drawing: Drawing) {
+    const projection = this.deps.projection(drawing.paneId);
+    return projection ? buildDrawingGeometry(drawing, projection) : null;
+  }
+
+  private canResize(drawing: Drawing): boolean {
+    if (drawing.anchors.length < 2) return false;
+    return ![
+      "text",
+      "note",
+      "price-note",
+      "pin",
+      "price-level",
+      "flag-mark",
+    ].includes(drawing.type);
+  }
+
+  private dragTo(point: DrawingsPoint): void {
+    const drag = this.drag;
+    if (!drag) return;
+    const projected = this.anchorAt(point);
+    if (!projected || projected.paneId !== drag.paneId) return;
+    const anchor = projected.anchor;
+    const dt = anchor.time - drag.startTime;
+    const dp = anchor.price - drag.startPrice;
+    const anchors = drag.handleIndex !== null
+      ? drag.original.map((original, index) => (
+          index === drag.handleIndex ? { ...anchor } : { ...original }
+        ))
+      : drag.original.map((original) => ({
+          time: original.time + dt,
+          price: original.price + dp,
+        }));
+    this.editHandler?.({ id: drag.id, patch: { anchors } });
+  }
+
+  private syncSettings(): void {
+    if (this.scene.activeTool !== "cursor" || this.scene.editingTextId) {
+      this.settings?.close();
+      return;
+    }
+    const id = this.scene.selectedId;
+    const drawing = id ? this.scene.drawings.find((item) => item.id === id) : undefined;
+    if (!drawing) {
+      this.settings?.close();
+      return;
+    }
+    const bounds = this.bounds(drawing);
+    if (!bounds) {
+      this.settings?.close();
+      return;
+    }
+    this.ensureSettings()?.sync(drawing, bounds);
+  }
+
+  private ensureSettings(): DrawingSettingsToolbar | null {
+    const host = this.deps.host();
+    if (!host) return null;
+    if (!this.settings) {
+      this.settings = new DrawingSettingsToolbar(host, () => this.deps.theme(), {
+        edit: (id, patch) => this.editHandler?.({ id, patch }),
+        remove: (id) => this.actionHandler?.({ kind: "delete", id }),
+        dismiss: () => this.selectionHandler?.(null),
+      });
+    }
+    return this.settings;
+  }
+
+  private bounds(drawing: Drawing): DrawingSettingsAnchor | null {
+    const projection = this.deps.projection(drawing.paneId);
+    if (!projection) return null;
+    const geometry = buildDrawingGeometry(drawing, projection);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const add = (x: number, y: number): void => {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    };
+
+    for (const primitive of geometry.primitives) {
+      if (primitive.kind === "line") {
+        add(primitive.a.x, primitive.a.y);
+        add(primitive.b.x, primitive.b.y);
+      } else if (primitive.kind === "polyline") {
+        for (const point of primitive.points) add(point.x, point.y);
+      } else if (primitive.kind === "text") {
+        add(primitive.x, primitive.y - 12);
+        add(primitive.x + Math.max(24, primitive.text.length * 6), primitive.y + 8);
+      } else if (primitive.kind === "box" || primitive.kind === "bubble") {
+        add(primitive.rect.left, primitive.rect.top);
+        add(primitive.rect.right, primitive.rect.bottom);
+      } else if (primitive.kind === "ellipse") {
+        add(primitive.center.x - primitive.rx, primitive.center.y - primitive.ry);
+        add(primitive.center.x + primitive.rx, primitive.center.y + primitive.ry);
+      } else if (primitive.kind === "arc") {
+        add(primitive.center.x - primitive.radius, primitive.center.y - primitive.radius);
+        add(primitive.center.x + primitive.radius, primitive.center.y + primitive.radius);
+      } else if (primitive.kind === "glyph") {
+        for (const point of primitive.points) add(point.x, point.y);
+      } else if (primitive.kind === "arrow") {
+        add(primitive.tip.x, primitive.tip.y);
+      }
+    }
+
+    for (const handle of geometry.handles) add(handle.x, handle.y);
+    if (!Number.isFinite(minX)) return null;
+    const pad = 6;
+    return {
+      left: minX - pad,
+      top: minY - pad,
+      width: Math.max(1, maxX - minX + pad * 2),
+      height: Math.max(1, maxY - minY + pad * 2),
+    };
   }
 
   private syncTextEditor(): void {

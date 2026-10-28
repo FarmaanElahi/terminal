@@ -59,9 +59,9 @@ export const DRAWING_TOOLS: readonly DrawingToolDefinition[] = [
   { type: "pin", category: "annotations", label: "Pin", anchors: 1, requiresText: true },
   { type: "callout", category: "annotations", label: "Callout", anchors: 2, requiresText: true },
   { type: "comment", category: "annotations", label: "Comment", anchors: 2, requiresText: true },
-  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1, requiresText: true },
-  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2, requiresText: true },
-  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1, requiresText: true },
+  { type: "price-level", category: "annotations", label: "Price Level", anchors: 1 },
+  { type: "signpost", category: "annotations", label: "Signpost", anchors: 2 },
+  { type: "flag-mark", category: "annotations", label: "Flag Mark", anchors: 1 },
 ];
 
 const BY_TYPE = new Map(DRAWING_TOOLS.map((tool) => [tool.type, tool]));

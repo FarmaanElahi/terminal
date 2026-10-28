@@ -120,6 +120,7 @@ export class NativeRenderer implements IChartRenderer {
   private viewport: ViewportState = defaultViewport();
   private size: RendererSize = { width: 1, height: 1, dpr: 1 };
   private host: HTMLElement | null = null;
+  private inputCanvas: HTMLCanvasElement | null = null;
   private lastState: ChartState | null = null;
   private repaintFrom: RenderInvalidation = RENDER_LAYER_NONE;
   private layout: RendererLayout | null = null;
@@ -185,8 +186,20 @@ export class NativeRenderer implements IChartRenderer {
 
   private attachInputSurface(): void {
     const overlay = this.layers.find((surface) => surface.id === RENDER_LAYER_OVERLAY);
-    if (overlay) this.input.attach(overlay.canvas);
+    if (!overlay) return;
+    this.input.attach(overlay.canvas);
+    this.inputCanvas = overlay.canvas;
+    overlay.canvas.addEventListener("dblclick", this.handleDoubleClick);
   }
+
+  private readonly handleDoubleClick = (event: MouseEvent): void => {
+    if (!this.inputCanvas) return;
+    const rect = this.inputCanvas.getBoundingClientRect();
+    this.drawings.doubleClick({
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    });
+  };
 
   private applySize(size: RendererSize): void {
     this.size = size;
@@ -195,6 +208,8 @@ export class NativeRenderer implements IChartRenderer {
 
   /** Detach host listeners without destroying the layer surfaces. */
   unmount(): void {
+    this.inputCanvas?.removeEventListener("dblclick", this.handleDoubleClick);
+    this.inputCanvas = null;
     this.drawings.detach();
     this.keyboard.detach();
     this.input.detach();
@@ -595,7 +610,10 @@ export class NativeRenderer implements IChartRenderer {
       }
       this.updateCrosshair(event.point);
     });
-    this.input.on("pointer:up", () => this.endGestures());
+    this.input.on("pointer:up", () => {
+      this.drawings.pointerUp();
+      this.endGestures();
+    });
     this.input.on("pointer:cancel", (event) => {
       this.drawings.pointerCancel(event.point);
       this.endGestures();

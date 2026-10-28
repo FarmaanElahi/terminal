@@ -544,16 +544,10 @@ export function buildDrawingGeometry(
     case "price-level": {
       const point = anchors[0];
       if (point) {
-        addLine({ x: clip.left, y: point.y }, { x: clip.right, y: point.y });
-        primitives.push({
-          kind: "text",
-          x: clip.left + 8,
-          y: point.y - 20,
-          text: drawing.text ?? (drawing.anchors[0]?.price.toFixed(2) ?? "Level"),
-          align: "left",
-          color: style.textColor ?? style.color,
-          baseline: "top",
-        });
+        const price = drawing.anchors[0]?.price ?? 0;
+        const text = price.toFixed(2);
+        const rect = textRect(point.x + 6, point.y - 12, text, style.textSize);
+        primitives.push({ kind: "bubble", rect, tail: null, text, align: "center" });
       }
       break;
     }
@@ -561,35 +555,30 @@ export function buildDrawingGeometry(
       const [a, b] = anchors;
       if (a && b) {
         addLine({ x: a.x, y: a.y }, { x: b.x, y: b.y });
-        const text = drawing.text ?? "Signpost";
-        const rect = textRect(b.x - 50, b.y - 20, text, style.textSize);
-        primitives.push({ kind: "bubble", rect, tail: b, text, align: "left" });
+        const sign: DrawingPoint[] = [
+          { x: b.x - 22, y: b.y - 9 },
+          { x: b.x + 20, y: b.y - 9 },
+          { x: b.x + 28, y: b.y },
+          { x: b.x + 20, y: b.y + 9 },
+          { x: b.x - 22, y: b.y + 9 },
+        ];
+        primitives.push({ kind: "polyline", points: sign, closed: true });
+        geometryFill(geometry, sign);
       }
       break;
     }
     case "flag-mark": {
       const point = anchors[0];
       if (point) {
+        addLine({ x: point.x, y: point.y }, { x: point.x, y: point.y - 22 });
         primitives.push({
           kind: "glyph",
           points: [
-            { x: point.x, y: point.y },
-            { x: point.x, y: point.y - 20 },
-            { x: point.x + 18, y: point.y - 15 },
-            { x: point.x, y: point.y - 9 },
+            { x: point.x, y: point.y - 22 },
+            { x: point.x + 18, y: point.y - 17 },
+            { x: point.x, y: point.y - 12 },
           ],
         });
-        if (drawing.text) {
-          primitives.push({
-            kind: "text",
-            x: point.x + 22,
-            y: point.y - 24,
-            text: drawing.text,
-            align: "left",
-            color: style.textColor ?? style.color,
-            baseline: "top",
-          });
-        }
       }
       break;
     }

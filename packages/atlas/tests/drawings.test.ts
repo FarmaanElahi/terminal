@@ -6,6 +6,7 @@ import { DrawingStore } from "../src/core/drawing/DrawingStore.js";
 import { DrawingHistory } from "../src/core/drawing/DrawingHistory.js";
 import { buildDrawingGeometry } from "../src/core/drawing/geometry.js";
 import { DRAWING_TOOL_GROUPS, drawingTool } from "../src/core/drawing/tools.js";
+import { drawingSettingsSchema } from "../src/core/drawing/schema.js";
 
 const bars: Bar[] = Array.from({ length: 40 }, (_, index) => ({
   t: 1_000 + index * 60_000,
@@ -283,6 +284,28 @@ describe("DrawingService", () => {
     const undone = history.undo({ version: 1, drawings: store.list().map((item) => ({ ...item })) });
     expect(undone?.drawings).toHaveLength(0);
     expect(history.canRedo()).toBe(true);
+  });
+
+  it("exposes text settings only for text-bearing drawings", () => {
+    expect(drawingSettingsSchema("text").fields.some((field) => field.path === "text")).toBe(true);
+    expect(drawingSettingsSchema("note").fields.some((field) => field.path === "text")).toBe(true);
+    expect(drawingSettingsSchema("flag-mark").fields.some((field) => field.path === "text")).toBe(false);
+    expect(drawingSettingsSchema("signpost").fields.some((field) => field.path === "text")).toBe(false);
+    expect(drawingSettingsSchema("price-level").fields.some((field) => field.path === "text")).toBe(false);
+  });
+
+  it("renders price level as a label and flag/signpost without text", () => {
+    const price = buildDrawingGeometry(drawing("price-level"), projection);
+    expect(price.primitives.some((item) => item.kind === "line")).toBe(false);
+    expect(price.primitives.some((item) => item.kind === "bubble")).toBe(true);
+
+    const signpost = buildDrawingGeometry(drawing("signpost"), projection);
+    expect(signpost.primitives.some((item) => item.kind === "bubble")).toBe(false);
+    expect(signpost.primitives.some((item) => item.kind === "text")).toBe(false);
+
+    const flag = buildDrawingGeometry(drawing("flag-mark"), projection);
+    expect(flag.primitives.some((item) => item.kind === "text")).toBe(false);
+    expect(flag.primitives.some((item) => item.kind === "glyph")).toBe(true);
   });
 
   it("creates, updates, removes, and serializes drawings", () => {

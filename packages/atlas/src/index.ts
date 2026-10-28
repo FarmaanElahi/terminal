@@ -20,6 +20,13 @@ export type {
   DrawingDocument,
   DrawingPatch,
 } from "./core/drawing/DrawingService.js";
+export { drawingSettingsSchema } from "./core/drawing/schema.js";
+export type {
+  DrawingSettingField,
+  DrawingSettingKind,
+  DrawingSettingOption,
+  DrawingSettingsSchema,
+} from "./core/drawing/schema.js";
 export type {
   Drawing,
   DrawingAnchor,
@@ -32,8 +39,15 @@ export type {
   DrawingType,
 } from "./core/drawing/types.js";
 export { AtlasWorkspace } from "./AtlasWorkspace.js";
-export { DrawingToolbar } from "./render/native/drawings/DrawingToolbar.js";
-export type { DrawingToolbarOptions } from "./render/native/drawings/DrawingToolbar.js";
+export {
+  DrawingToolbar,
+  DrawingSettingsToolbar,
+} from "./render/native/drawings/DrawingToolbar.js";
+export type {
+  DrawingSettingsActions,
+  DrawingSettingsAnchor,
+  DrawingToolbarOptions,
+} from "./render/native/drawings/DrawingToolbar.js";
 export { IndicatorController } from "./core/controller/IndicatorController.js";
 export type { IndicatorEngineControl } from "./core/controller/IndicatorController.js";
 export type { IndicatorHandle } from "./core/engine/IndicatorHandleImpl.js";

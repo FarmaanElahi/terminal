@@ -1,5 +1,7 @@
 import type { IChartRenderer } from "../ports/IChartRenderer.js";
 import type {
+  DrawingsActionEvent,
+  DrawingsEditEvent,
   DrawingsPointerEvent,
   DrawingsTextEditEvent,
 } from "../ports/IDrawingsRendererPort.js";
@@ -29,6 +31,9 @@ export class DrawingController {
     const port = this.renderer.drawings;
     port?.setPointerHandler((event) => this.handlePointer(event));
     port?.setTextEditHandler((event) => this.handleTextEdit(event));
+    port?.setSelectionHandler((id) => this.handleSelection(id));
+    port?.setEditHandler((event) => this.handleEdit(event));
+    port?.setActionHandler((event) => this.handleAction(event));
     port?.setScene(this.service.scene());
   }
 
@@ -38,6 +43,7 @@ export class DrawingController {
 
   setTool(tool: DrawingType | "cursor"): this {
     if (tool !== CURSOR_TOOL && !isDrawingType(tool)) return this;
+    this.service.select(null);
     this.service.setTool(tool);
     this.events.toolChanged(tool);
     this.changed();
@@ -65,6 +71,21 @@ export class DrawingController {
     else if (event.action === "commit") this.service.commitTextEdit(event.text);
     else this.service.cancelTextEdit();
     this.changed();
+  }
+
+  handleSelection(id: string | null): void {
+    this.service.select(id);
+    this.changed();
+  }
+
+  handleEdit(event: DrawingsEditEvent): void {
+    if (!this.service.get(event.id)) return;
+    this.service.update(event.id, event.patch);
+    this.changed();
+  }
+
+  handleAction(event: DrawingsActionEvent): void {
+    if (event.kind === "delete") this.remove(event.id);
   }
 
   /** Renderer-level drawing input. Placement and live preview live here. */
@@ -157,6 +178,9 @@ export class DrawingController {
     const port = this.renderer.drawings;
     port?.setPointerHandler(null);
     port?.setTextEditHandler(null);
+    port?.setSelectionHandler(null);
+    port?.setEditHandler(null);
+    port?.setActionHandler(null);
   }
 
   private changed(): void {

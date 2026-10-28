@@ -1,6 +1,7 @@
 import type {
   DrawingAnchor,
   DrawingScene,
+  DrawingStyle,
 } from "../drawing/types.js";
 
 /** Screen-space point used by drawing gestures and hit-testing. */
@@ -23,6 +24,33 @@ export interface DrawingsPointerEvent {
 
 export type DrawingsPointerHandler = (event: DrawingsPointerEvent) => void;
 
+/** A renderer edit is deliberately plain data; it never crosses as a Drawing instance. */
+export interface DrawingsPatch {
+  anchors?: readonly DrawingAnchor[];
+  style?: Partial<DrawingStyle>;
+  text?: string;
+  visible?: boolean;
+  locked?: boolean;
+  zOrder?: number;
+  paneId?: string;
+}
+
+export interface DrawingsEditEvent {
+  id: string;
+  patch: DrawingsPatch;
+}
+
+export type DrawingsEditHandler = (event: DrawingsEditEvent) => void;
+
+export type DrawingsSelectionHandler = (id: string | null) => void;
+
+export interface DrawingsActionEvent {
+  kind: "delete";
+  id: string;
+}
+
+export type DrawingsActionHandler = (event: DrawingsActionEvent) => void;
+
 export interface DrawingsTextEditEvent {
   id: string;
   text: string;
@@ -43,6 +71,9 @@ export interface IDrawingsRendererPort {
   setScene(scene: DrawingScene): void;
   setPointerHandler(handler: DrawingsPointerHandler | null): void;
   setTextEditHandler(handler: DrawingsTextEditHandler | null): void;
+  setSelectionHandler(handler: DrawingsSelectionHandler | null): void;
+  setEditHandler(handler: DrawingsEditHandler | null): void;
+  setActionHandler(handler: DrawingsActionHandler | null): void;
   anchorAt(point: DrawingsPoint): DrawingsAnchorHit | null;
   drawingAt(point: DrawingsPoint): string | null;
 }
